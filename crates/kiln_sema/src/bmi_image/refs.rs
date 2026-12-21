@@ -36,9 +36,9 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlReach, AdlSet, AdlSetId, AssumedTemplateLookup, DeduceRegion, DeduceRegions, DeductionExtra,
-    DeductionParamKind, FailReason, FoundDecl, FoundSetId, KnownDivergence, KnownDivergenceKind,
-    OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
-    REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    DeductionParamKind, DelegationRole, FailReason, FoundDecl, FoundSetId, KnownDivergence,
+    KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink,
+    QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
     REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
     REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
     ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
@@ -89,6 +89,7 @@ const KEY_SPELLING: u8 = 4;
 const KEYS_ON: u8 = 1;
 const KEYS_DIAG_SCHEMA: u8 = 2;
 const DELEG_LINKED: u8 = 0x80;
+const DELEG_ATTEMPT: u8 = 0x40;
 const DIAG_SCHEMA_HASH: u64 = <kiln_diag::DiagId as kiln_snap::Snap>::SCHEMA_HASH;
 const KEY_ROW_BYTES: usize = 7 * 4 + 2;
 const REGION_SPAN_BYTES: usize = 4 + 4 + 1 + 2;
@@ -451,6 +452,11 @@ pub(super) struct RefsRec {
     /// The caller events of the carried instantiations (§18.9.3, WP-4987),
     /// strictly sorted by `(entity, reach)`.
     inst_caller_events: Vec<InstCallerRec>,
+    /// Produced substitution keys handed on by each carried function template
+    /// specialization's signature substitution (`(spec_word, key_indices)`),
+    /// strictly sorted by `spec_word`, each key list non-empty and
+    /// duplicate-free (§18.14.12, WP-5479).
+    fn_sig_keys: Vec<(u32, Vec<u32>)>,
     /// The made-by links of template-keyed rows (§18.14.12, WP-5087):
     /// `(row_tag, row_idx, kind, unkeyed, keys)` with `row_tag` `1=Spec,
     /// 2=TokenLess`, `kind` and `unkeyed` `SpecUnkeyedKind` bits (a maker
@@ -645,6 +651,9 @@ pub(super) struct DelegRec {
     /// (`WrittenRefs::is_delegation_linked`), meaning the producer's stored
     /// `unaccounted` count did not charge `+1` for this edge.
     linked: bool,
+    /// Whether this delegation edge has [`DelegationRole::Attempt`]
+    /// (else [`DelegationRole::Produced`]; §18.14.12, WP-5479).
+    attempt: bool,
     template: u32,
     args: Vec<ArgRec>,
     extra: u32,
@@ -1208,6 +1217,7 @@ impl Writer<'_, '_, '_> {
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
+        self.ref_fn_sig_keys(&key_map, &mut out);
         self.ref_late(&mut out);
         self.ref_friend_heads(&map, &mut out)?;
         self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
@@ -1643,6 +1653,10 @@ impl Writer<'_, '_, '_> {
         out.deduction_inputs = recs;
     }
 
+    /// Bit 7 of `place_attempts`'s tag byte: link carries
+    /// [`DelegationRole::Produced`] (bit clear = `Attempt`; §18.14.12, WP-5479).
+    const PLACE_PRODUCED: u8 = 0x80;
+
     fn ref_place_attempts(
         &self,
         map: &[u32],
@@ -1655,9 +1669,9 @@ impl Writer<'_, '_, '_> {
             return;
         }
         let t = &self.s.ast.written_refs;
-        let mut links = Vec::new();
+        let mut links: Vec<(u8, u32, u32, u32)> = Vec::new();
         let mut parent_omitted = Vec::new();
-        for (place, key) in t.sorted_selection_attempt_links() {
+        for (place, key, role) in t.sorted_selection_attempt_links_with_roles() {
             let Some(&kidx) = key_map.get(&key) else { continue };
             let mapped = match place {
                 SelectionPlace::Written(id) => {
@@ -1683,16 +1697,28 @@ impl Writer<'_, '_, '_> {
             if let Some((tag, pidx, extra)) = mapped
                 && !(tag == 3 && pidx == kidx)
             {
-                links.push((tag, pidx, extra, kidx));
+                let tag_bits =
+                    if role == DelegationRole::Produced { tag | Self::PLACE_PRODUCED } else { tag };
+                links.push((tag_bits, pidx, extra, kidx));
             } else if mapped.is_none() && matches!(place, SelectionPlace::Subst(_)) {
                 // The enclosing attempt is left out of the image: the key
                 // fails closed (§18.14.12).
                 parent_omitted.push(kidx);
             }
         }
-        links.sort_unstable();
-        links.dedup();
-        out.place_attempts = links;
+        links.sort_unstable_by_key(|&(tag, p, e, k)| (tag & !Self::PLACE_PRODUCED, p, e, k));
+        let mut deduped: Vec<(u8, u32, u32, u32)> = Vec::with_capacity(links.len());
+        for (tag, p, e, k) in links {
+            if let Some(last) = deduped.last_mut()
+                && (last.0 & !Self::PLACE_PRODUCED, last.1, last.2, last.3)
+                    == (tag & !Self::PLACE_PRODUCED, p, e, k)
+            {
+                last.0 |= tag & Self::PLACE_PRODUCED;
+            } else {
+                deduped.push((tag, p, e, k));
+            }
+        }
+        out.place_attempts = deduped;
         self.ref_deduction_inputs(map, spec_map, tl_map, key_map, out);
         let mut incomplete: FxHashMap<u32, u8> = FxHashMap::default();
         for (key, reason) in t.sorted_place_incomplete() {
@@ -1835,6 +1861,47 @@ impl Writer<'_, '_, '_> {
         drop_dangling_inst_caller_recs(&mut out.inst_caller_events);
     }
 
+    /// Carries produced signature substitution key lists for carried function
+    /// template specializations (§18.14.12, WP-5479).
+    fn ref_fn_sig_keys(&self, key_map: &FxHashMap<SubstKeyId, u32>, out: &mut RefsRec) {
+        if !out.keys_on {
+            return;
+        }
+        let mut recs: Vec<(u32, Vec<u32>)> = Vec::new();
+        for (spec, keys) in self.s.ast.written_refs.sorted_fn_sig_keys() {
+            let Some(entity) = self.ref_word_non_proto(spec).filter(|&w| w != LEX_TU) else {
+                continue;
+            };
+            let mut mapped: Vec<u32> = Vec::with_capacity(keys.len());
+            for k in keys {
+                if let Some(&kidx) = key_map.get(&k)
+                    && !mapped.contains(&kidx)
+                {
+                    mapped.push(kidx);
+                }
+            }
+            if !mapped.is_empty() {
+                recs.push((entity, mapped));
+            }
+        }
+        recs.sort_unstable_by_key(|&(w, _)| w);
+        let mut deduped: Vec<(u32, Vec<u32>)> = Vec::with_capacity(recs.len());
+        for (w, ks) in recs {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == w
+            {
+                for k in ks {
+                    if !last.1.contains(&k) {
+                        last.1.push(k);
+                    }
+                }
+            } else {
+                deduped.push((w, ks));
+            }
+        }
+        out.fn_sig_keys = deduped;
+    }
+
     /// Carries the late-charge graph (spec/ast.md §18.14.11, WP-5121):
     /// the pending extent bits, the keys waiting on a late charge, and the
     /// vertices they reach, renumbered in order. A key the image cannot
@@ -1940,6 +2007,7 @@ impl Writer<'_, '_, '_> {
         Some(DelegRec {
             kind: d.kind as u8,
             linked,
+            attempt: false,
             template: self.ref_word(d.template)?,
             args: self
                 .spec_arg_recs_with_holes(
@@ -2011,7 +2079,7 @@ impl Writer<'_, '_, '_> {
                     root.push(self.slot_rec(slot)?);
                 }
                 let mut delegations = Vec::with_capacity(t.subst_delegations(id).len());
-                for &d in t.subst_delegations(id) {
+                for (d, role) in t.subst_delegations_with_roles(id) {
                     let dextra = match d.kind {
                         SubstKind::Deduction => d.deduction()?.encode(),
                         SubstKind::DefaultArg | SubstKind::NttpType => {
@@ -2022,6 +2090,7 @@ impl Writer<'_, '_, '_> {
                     delegations.push(DelegRec {
                         kind: d.kind as u8,
                         linked: t.is_delegation_linked(&s.ast, d),
+                        attempt: role == DelegationRole::Attempt,
                         template: self.ref_key_word(d.template)?,
                         args: self
                             .spec_arg_recs_with_holes(
@@ -2213,6 +2282,7 @@ impl Writer<'_, '_, '_> {
                     Some(DelegRec {
                         kind: SubstKind::Deduction as u8,
                         linked: false,
+                        attempt: false,
                         template: self.ref_word(d.template)?,
                         args: self.spec_arg_recs_with_holes(d.args, false).ok()?,
                         extra: d.extra,
@@ -2781,6 +2851,7 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     w.0.extend_from_slice(&b.0);
 }
 
+#[allow(clippy::too_many_lines, reason = "encodes refs tail subtables in fixed wire order")]
 fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     b.len(t.ref_paths.len());
     for &(entry, path) in &t.ref_paths {
@@ -2868,6 +2939,14 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
                     b.u32(d.extra);
                 }
             }
+        }
+    }
+    b.len(t.fn_sig_keys.len());
+    for (entity, keys) in &t.fn_sig_keys {
+        b.u32(*entity);
+        b.len(keys.len());
+        for &k in keys {
+            b.u32(k);
         }
     }
     encode_words(b, &t.extent_miss);
@@ -2984,6 +3063,7 @@ fn decode_late_deleg(r: &mut Rd) -> Res<DelegRec> {
     Ok(DelegRec {
         kind,
         linked: false,
+        attempt: false,
         template: r.u32()?,
         args: r.args_with_holes(matches!(
             SubstKind::from_u8(kind),
@@ -3161,7 +3241,8 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         b.len(k.delegations.len());
         for d in &k.delegations {
             let linked = if d.linked { DELEG_LINKED } else { 0 };
-            b.u8(d.kind | linked);
+            let attempt = if d.attempt { DELEG_ATTEMPT } else { 0 };
+            b.u8(d.kind | linked | attempt);
             b.u32(d.template);
             b.args(&d.args);
             b.u32(d.extra);
@@ -3426,6 +3507,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     Ok(Refs::Table(Box::new(t)))
 }
 
+#[allow(clippy::too_many_lines, reason = "decodes refs tail subtables in fixed wire order")]
 fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(REF_PATH_BYTES)? {
         t.ref_paths.push((r.u32()?, UdirPathRec::decode(r)?));
@@ -3490,6 +3572,7 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
                 InstCallerEvent::Edge(DelegRec {
                     kind,
                     linked: false,
+                    attempt: false,
                     template: r.u32()?,
                     args: r.args_with_holes(matches!(
                         SubstKind::from_u8(kind),
@@ -3500,6 +3583,14 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             });
         }
         t.inst_caller_events.push(InstCallerRec { entity, reach, events });
+    }
+    for _ in 0..r.count(4 + 1)? {
+        let entity = r.u32()?;
+        let mut keys = Vec::new();
+        for _ in 0..r.count(4)? {
+            keys.push(r.u32()?);
+        }
+        t.fn_sig_keys.push((entity, keys));
     }
     for _ in 0..r.count(4)? {
         t.extent_miss.push(r.u32()?);
@@ -3666,10 +3757,11 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let mut delegations = Vec::new();
         for _ in 0..r.count(DELEG_BYTES)? {
             let word = r.u8()?;
-            let kind = word & !DELEG_LINKED;
+            let kind = word & !(DELEG_LINKED | DELEG_ATTEMPT);
             delegations.push(DelegRec {
                 kind,
                 linked: word & DELEG_LINKED != 0,
+                attempt: word & DELEG_ATTEMPT != 0,
                 template: r.u32()?,
                 args: r.args_with_holes(matches!(
                     SubstKind::from_u8(kind),
@@ -3783,6 +3875,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             let d = DelegRec {
                 kind: SubstKind::Deduction as u8,
                 linked: false,
+                attempt: false,
                 template: r.u32()?,
                 args: r.args_with_holes(false)?,
                 extra: r.u32()?,
@@ -4121,9 +4214,14 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     && has_tilde(companion)
                     && has_tilde(primary)
             });
+    let place_produced: u8 = 0x80;
     let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
-        && t.place_attempts.windows(2).all(|w| w[0] < w[1])
-        && t.place_attempts.iter().all(|&(tag, place, extra, key)| {
+        && t.place_attempts.windows(2).all(|w| {
+            (w[0].0 & !place_produced, w[0].1, w[0].2, w[0].3)
+                < (w[1].0 & !place_produced, w[1].1, w[1].2, w[1].3)
+        })
+        && t.place_attempts.iter().all(|&(raw_tag, place, extra, key)| {
+            let tag = raw_tag & !place_produced;
             let kind_ok = (key as usize) < t.keys.len();
             let place_ok = match tag {
                 0 => place < ne && extra == 0,
@@ -4650,6 +4748,16 @@ fn keys_ok(
                 })
                 && t.late_keys.iter().all(|k| deleg_ok(&k.key) && edges_ok(&k.edges, vertices))
         }
+        && t.fn_sig_keys.windows(2).all(|w| w[0].0 < w[1].0)
+        && t.fn_sig_keys.iter().all(|(entity, keys)| {
+            *entity != LEX_TU
+                && word_ok(*entity)
+                && !keys.is_empty()
+                && keys
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &k)| (k as usize) < t.keys.len() && !keys[..i].contains(&k))
+        })
         && (t.keys_on
             || (t.keys.is_empty()
                 && t.keys_left_out == [0, 0]
@@ -4658,6 +4766,7 @@ fn keys_ok(
                 && t.key_passes.is_empty()
                 && t.key_fail_regions.is_empty()
                 && t.inst_caller_events.is_empty()
+                && t.fn_sig_keys.is_empty()
                 && t.late_vertices.is_empty()
                 && t.late_nodes.is_empty()
                 && t.late_keys.is_empty()))
@@ -4939,9 +5048,15 @@ impl Sema<'_, '_> {
         self.image_groups(t, &dec);
         let key_ids = self.image_keys(img, tys, cx, t, &pushed, (&dec, &set, &route_ids));
         let tl_ids = self.image_token_less(cx, t, &loc, (&dec, &set, &route_ids));
-        for &(tag, place, extra, key) in &t.place_attempts {
+        for &(raw_tag, place, extra, key) in &t.place_attempts {
             let Some(kid) = key_ids.get(key as usize).copied().flatten() else {
                 continue;
+            };
+            let tag = raw_tag & !0x80;
+            let role = if raw_tag & 0x80 != 0 {
+                DelegationRole::Produced
+            } else {
+                DelegationRole::Attempt
             };
             let mapped = match tag {
                 0 => pushed.get(place as usize).copied().map(SelectionPlace::Written),
@@ -4954,7 +5069,7 @@ impl Sema<'_, '_> {
                 _ => None,
             };
             if let Some(p) = mapped {
-                self.ast.written_refs.restore_selection_attempt_link(p, kid);
+                self.ast.written_refs.restore_selection_attempt_link_as(p, kid, role);
             } else if tag == 3 {
                 // The enclosing attempt did not import (§18.14.12).
                 self.ast.written_refs.note_place_incomplete(kid, PlaceIncomplete::ParentOmitted);
@@ -5038,6 +5153,17 @@ impl Sema<'_, '_> {
         }
         if t.keys_on {
             self.image_inst_caller_events(img, tys, cx, t, &dec);
+            for (entity_w, key_idxs) in &t.fn_sig_keys {
+                let Some(spec) = dec(*entity_w) else { continue };
+                let spec = self.ast.first(spec);
+                let mapped: Vec<SubstKeyId> = key_idxs
+                    .iter()
+                    .filter_map(|&k| key_ids.get(k as usize).copied().flatten())
+                    .collect();
+                if !mapped.is_empty() {
+                    self.ast.written_refs.restore_fn_sig_keys(spec, mapped);
+                }
+            }
         }
         for &w in &t.extent_miss {
             if let Some(d) = dec(w) {
@@ -5816,6 +5942,7 @@ impl Sema<'_, '_> {
                     root.push(self.image_root_slot(img, tys, cx.ids, x)?);
                 }
                 let mut delegations = Vec::with_capacity(k.delegations.len());
+                let mut delegation_roles = Vec::with_capacity(k.delegations.len());
                 for d in &k.delegations {
                     let dk = SubstKind::from_u8(d.kind)?;
                     let dt = self.ast.first(dec(d.template)?);
@@ -5836,6 +5963,11 @@ impl Sema<'_, '_> {
                         template: dt,
                         args: da,
                         extra: de,
+                    });
+                    delegation_roles.push(if d.attempt {
+                        DelegationRole::Attempt
+                    } else {
+                        DelegationRole::Produced
                     });
                 }
                 let mut not_reached = Vec::with_capacity(k.not_reached.len());
@@ -5900,6 +6032,7 @@ impl Sema<'_, '_> {
                         misses: k.misses,
                         region_decl,
                         delegations: &delegations,
+                        delegation_roles: &delegation_roles,
                         not_reached,
                         after_failure,
                         failure,
@@ -6345,6 +6478,7 @@ mod tests {
                 delegations: vec![DelegRec {
                     kind: SubstKind::Alias as u8,
                     linked: false,
+                    attempt: false,
                     template: 7,
                     args: vec![ArgRec::Type(int)],
                     extra: 0,
@@ -6492,7 +6626,8 @@ mod tests {
         second.outcome = SubstOutcome::Unsatisfied as u8;
         second.rows = 0;
         table.keys.push(second);
-        table.keys[2].delegations[0] = DelegRec { kind, linked: true, template: 7, args, extra: 0 };
+        table.keys[2].delegations[0] =
+            DelegRec { kind, linked: true, attempt: false, template: 7, args, extra: 0 };
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
     }
 
@@ -6542,6 +6677,7 @@ mod tests {
         t.keys[1].delegations.push(DelegRec {
             kind: deduction.kind,
             linked: true,
+            attempt: true,
             template: deduction.template,
             args: deduction.args.clone(),
             extra: deduction.extra,
@@ -6555,6 +6691,7 @@ mod tests {
         t.keys[1].delegations.push(DelegRec {
             kind: SubstKind::PartialMatch as u8,
             linked: true,
+            attempt: false,
             template: 7,
             args: partial_args,
             extra: 0,
@@ -6564,6 +6701,7 @@ mod tests {
         t.key_passes.push(DelegRec {
             kind: SubstKind::Deduction as u8,
             linked: false,
+            attempt: false,
             template: pass.template,
             args: pass.args.clone(),
             extra: DeductionExtra::new(DeductionStep::Signature, 1, 0).encode(),
@@ -6572,6 +6710,7 @@ mod tests {
         let rec = |extra| DelegRec {
             kind: SubstKind::Deduction as u8,
             linked: false,
+            attempt: false,
             template: pass.template,
             args: pass.args.clone(),
             extra,
@@ -7958,11 +8097,17 @@ mod tests {
         check_bad("key out of range", bad);
 
         // Every key kind has a place list (WP-4981): a link to the
-        // `DefaultArg` key and a flag on the `Alias` key round-trip.
+        // `DefaultArg` key (with `Produced` role bit 0x80) and a flag on the
+        // `Alias` key round-trip; a duplicate `(place, key)` differing only in
+        // role bit is rejected.
         let mut other = img.clone();
-        table(&mut other).place_attempts.insert(0, (0, 0, 0, 1));
+        table(&mut other).place_attempts.insert(0, (0x80, 0, 0, 1));
         table(&mut other).place_incomplete.insert(0, (0, PlaceIncomplete::UnsweptSpecReplay as u8));
         assert_eq!(decode(&encode(&other)), Ok(other.clone()));
+
+        let mut bad_role_dup = other.clone();
+        table(&mut bad_role_dup).place_attempts.insert(1, (0, 0, 0, 1));
+        check_bad("duplicate link with differing role bit", bad_role_dup);
 
         let mut bad = img.clone();
         table(&mut bad).place_attempts = vec![(3, 3, 0, 3)];
@@ -8147,7 +8292,7 @@ mod tests {
     fn late_selection_nodes_round_trip_and_validation() {
         let mut img = with_attempt_keys();
         let t = table(&mut img);
-        let key = DelegRec { linked: false, ..t.keys[1].delegations[0].clone() };
+        let key = DelegRec { linked: false, attempt: false, ..t.keys[1].delegations[0].clone() };
         t.late_vertices = vec![vec![LateEdgeRec::Key(key)]];
         t.late_nodes = vec![
             LateNodeRec { tag: 0, decl: 0, vertex: 0 },
@@ -8178,7 +8323,11 @@ mod tests {
     fn inst_caller_events_round_trip_and_validation() {
         let mut img = with_attempt_keys();
         let edge = |t: &RefsRec, i: usize| {
-            InstCallerEvent::Edge(DelegRec { linked: false, ..t.keys[1].delegations[i].clone() })
+            InstCallerEvent::Edge(DelegRec {
+                linked: false,
+                attempt: false,
+                ..t.keys[1].delegations[i].clone()
+            })
         };
         let t = table(&mut img);
         let (deduce, partial) = (edge(t, 0), edge(t, 1));

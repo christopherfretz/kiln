@@ -747,7 +747,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }
         }
         self.key_scopes.constexpr_eval_instantiations += 1;
-        self.lend_oven(oven, |s| s.instantiate_function_definition(f, poi));
+        self.lend_oven(oven, |s| {
+            s.instantiate_function_definition(f, poi);
+            s.note_part_key_use(f, kiln_ast::written_refs::SubstKind::ConstexprBody);
+        });
         self.key_scopes.constexpr_eval_instantiations -= 1;
         self.defined_body(f)
     }

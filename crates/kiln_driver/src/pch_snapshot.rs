@@ -519,7 +519,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
-pub(crate) const FORMAT_VERSION: u32 = 351;
+pub(crate) const FORMAT_VERSION: u32 = 352;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -767,7 +767,7 @@ const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 /// made-by links of template-keyed rows, a keyless run's template-keyed
 /// rows marked `unkeyed`, and `PlaceIncomplete::ParentOmitted`.
 const ATTEMPT_EVIDENCE: &str = "written-reference attempt evidence";
-const ATTEMPT_EVIDENCE_POLICY: &str = "5";
+const ATTEMPT_EVIDENCE_POLICY: &str = "6";
 
 /// The producer always recorded origins of instantiated member-template defaults.
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS: &str = "member template default origins";

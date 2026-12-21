@@ -2005,6 +2005,7 @@ keys  key=alias:PO@208:26<SNC<long>> place=written:template@222:15
 keys  key=alias:PO@208:26<SNC<long>> made=spec:208:49-208:53 type 'type' -> POne<SNC<long>>::type@207:75 spec=PO@208:26
 keys  key=alias:PO@208:26<SNC<long>> root[0]=typename POne<SNC<long>>::type
 keys  key=alias:RA@392:26<long> rows=1 unaccounted=1 cert=0
+keys  key=alias:RA@392:26<long> delegation=alias:TA@72:26<long>
 keys  key=alias:RA@392:26<long> place=written:template@395:13
 keys  key=alias:RA@392:26<long> made=spec:392:40-392:44 expr 'sigf' -> sigf<long>@387:26 found=sigf@387:26 spec=RA@392:26 adl-ns= routes=ord(::->sigf@387:26)
 keys  key=alias:RA@392:26<long> root[0]=decltype(sigf(long()))
@@ -2181,6 +2182,7 @@ keys  key=alias:SX2C<long>::rd@218:9<char> made=spec:218:95-218:99 type 'type' -
 keys  key=alias:SX2C<long>::rd@218:9<char> root[0]=Pick<sizeof(char) == 1, typename IsOne<Pick<sizeof(char) != 0, SN3C<long>, int>::type>::type, int>
 keys  key=alias:TA@72:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:TA@72:26<long> place=spec:expr@389:25 in=SB6c<long>@388:27
+keys  key=alias:TA@72:26<long> place=spec:expr@392:40 in=RA@392:26
 keys  key=alias:TA@72:26<long> place=spec:expr@412:40 in=VB@412:26
 keys  key=alias:TA@72:26<long> place=subst:base-clause:SG1@149:27<long>
 keys  key=alias:TA@72:26<long> place=subst:base-clause:SL1::Nb@452:10<long>
@@ -2200,6 +2202,7 @@ keys  key=alias:TA@72:26<long> root[0]=typename TrB<long>::type
 keys  key=alias:TA@72:26<long> unaccounted-misses=1
 keys  key=alias:TAC@73:26<long> rows=1 unaccounted=0 cert=1
 keys  key=alias:TAC@73:26<long> place=spec:expr@398:25 in=SB6cC<long>@397:27
+keys  key=alias:TAC@73:26<long> place=spec:expr@401:41 in=RAC@401:26
 keys  key=alias:TAC@73:26<long> place=spec:expr@421:41 in=VBC@421:26
 keys  key=alias:TAC@73:26<long> place=subst:base-clause:SG1C@155:27<long>
 keys  key=alias:TAC@73:26<long> place=subst:base-clause:SL1C::Nb@463:10<long>
@@ -2252,41 +2255,49 @@ keys  key=alias:VCC@423:26<long> place=written:template@426:14
 keys  key=alias:VCC@423:26<long> made=spec:423:41-423:46 expr 'sigcc' -> sigcc<long>@422:38 found=sigcc@422:38 spec=VCC@423:26 adl-ns= routes=ord(::->sigcc@422:38)
 keys  key=alias:VCC@423:26<long> root[0]=decltype(sigcc(long()))
 keys  key=base-clause:Agc@654:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:Agc@654:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Agc@654:27<long> place=written:type@646:46
 keys  key=base-clause:Agc@654:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), Ag2, Ag1>::type
 keys  key=base-clause:Agw@648:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:Agw@648:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Agw@648:27<long> place=written:type@646:46
 keys  key=base-clause:Agw@648:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), Ag2, Ag1>::type
 keys  key=base-clause:Agw@648:27<long> unaccounted-misses=1
 keys  key=base-clause:And@182:27<SN<long>> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:And@182:27<SN<long>> delegation=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1
-keys  key=base-clause:And@182:27<SN<long>> place=unplaced reason=class-definition
+keys  key=base-clause:And@182:27<SN<long>> place=spec-entry:nns@185:63 in=SA<long>@184:27
+keys  key=base-clause:And@182:27<SN<long>> place=subst:alias:AV@183:26<SN<long>>
 keys  key=base-clause:And@182:27<SN<long>> root[0]=decltype(and_fn<SN<long>>(0))
 keys  key=base-clause:And@182:27<SN<long>> unaccounted-misses=1
 keys  key=base-clause:And@182:27<SNC<long>> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:And@182:27<SNC<long>> place=unplaced reason=class-definition
+keys  key=base-clause:And@182:27<SNC<long>> place=spec-entry:nns@191:63 in=SAC<long>@190:27
+keys  key=base-clause:And@182:27<SNC<long>> place=subst:alias:AV@183:26<SNC<long>>
 keys  key=base-clause:And@182:27<SNC<long>> root[0]=decltype(and_fn<SNC<long>>(0))
 keys  key=base-clause:NQ@89:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:NQ@89:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:NQ@89:27<long> place=spec-entry:base@90:32 in=TQ<int>@90:27
+keys  key=base-clause:NQ@89:27<long> place=written:base@90:32
+keys  key=base-clause:NQ@89:27<long> place=written:base@95:13
 keys  key=base-clause:NQ@89:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MQ, OQ>::type
 keys  key=base-clause:NQ@89:27<long> unaccounted-misses=1
 keys  key=base-clause:NQC@101:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:NQC@101:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:NQC@101:27<long> place=spec-entry:base@102:33 in=TQC<int>@102:27
+keys  key=base-clause:NQC@101:27<long> place=written:base@102:33
+keys  key=base-clause:NQC@101:27<long> place=written:base@106:14
 keys  key=base-clause:NQC@101:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MQ, OQ>::type
 keys  key=base-clause:NZ@118:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:NZ@118:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:NZ@118:27<long> place=subst:partial:HasQ@121:27<NZ<long>, void>
+keys  key=base-clause:NZ@118:27<long> place=subst:sat:HasZc@122:28<NZ<long>>
 keys  key=base-clause:NZ@118:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MZ, OZ>::type
 keys  key=base-clause:NZ@118:27<long> unaccounted-misses=1
 keys  key=base-clause:NZC@119:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:NZC@119:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:NZC@119:27<long> place=subst:partial:HasQ@121:27<NZC<long>, void>
+keys  key=base-clause:NZC@119:27<long> place=subst:sat:HasZc@122:28<NZC<long>>
 keys  key=base-clause:NZC@119:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MZ, OZ>::type
 keys  key=base-clause:SG1@149:27<long> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:SG1@149:27<long> delegation=alias:TA@72:26<long>
-keys  key=base-clause:SG1@149:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SG1@149:27<long> place=written:nns@153:13
 keys  key=base-clause:SG1@149:27<long> root[0]=Pick<__is_same(TA<long>, Meta), MB, OB>::type
 keys  key=base-clause:SG1C@155:27<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:SG1C@155:27<long> delegation=alias:TAC@73:26<long>
-keys  key=base-clause:SG1C@155:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SG1C@155:27<long> place=written:nns@159:14
 keys  key=base-clause:SG1C@155:27<long> root[0]=Pick<__is_same(TAC<long>, Meta), MB, OB>::type
 keys  key=base-clause:SL1::Nb@452:10<long> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:SL1::Nb@452:10<long> delegation=alias:TA@72:26<long>
@@ -2297,26 +2308,82 @@ keys  key=base-clause:SL1C::Nb@463:10<long> delegation=alias:TAC@73:26<long>
 keys  key=base-clause:SL1C::Nb@463:10<long> place=unplaced reason=class-definition
 keys  key=base-clause:SL1C::Nb@463:10<long> root[0]=Pick<__is_same(TAC<long>, Meta), MB, OB>::type
 keys  key=base-clause:SN3@201:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:SN3@201:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SN3@201:27<long> place=subst:default:IsOne@198:47<SN3<long>>#1
 keys  key=base-clause:SN3@201:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:SN3@201:27<long> unaccounted-misses=1
 keys  key=base-clause:SN3C@215:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:SN3C@215:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SN3C@215:27<long> place=subst:default:IsOne@198:47<SN3C<long>>#1
 keys  key=base-clause:SN3C@215:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:SN@70:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:SN@70:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SN@70:27<long> place=spec-entry:base@163:33 in=SH3<long>@163:27
+keys  key=base-clause:SN@70:27<long> place=spec-entry:base@673:33 in=TH4<int>@673:27
+keys  key=base-clause:SN@70:27<long> place=spec-entry:nns@164:9 in=SH3<long>@163:27
+keys  key=base-clause:SN@70:27<long> place=spec-entry:type@68:27 in=SI1<long>@600:27
+keys  key=base-clause:SN@70:27<long> place=spec:expr@595:63 in=SC3a<long>@594:27
+keys  key=base-clause:SN@70:27<long> place=spec:expr@597:40 in=NA@597:26
+keys  key=base-clause:SN@70:27<long> place=spec:expr@601:63 in=SI1<long>@600:27
+keys  key=base-clause:SN@70:27<long> place=spec:expr@603:40 in=IA@603:26
+keys  key=base-clause:SN@70:27<long> place=spec:expr@604:41 in=ICv@604:26
+keys  key=base-clause:SN@70:27<long> place=subst:alias:GetOwn@547:26<SN<long>>
+keys  key=base-clause:SN@70:27<long> place=subst:alias:IA@603:26<SN<long>>
+keys  key=base-clause:SN@70:27<long> place=subst:alias:NB@598:26<SN<long>>
+keys  key=base-clause:SN@70:27<long> place=subst:alias:NE2@599:26<SN<long>>
+keys  key=base-clause:SN@70:27<long> place=subst:deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1
+keys  key=base-clause:SN@70:27<long> place=subst:default:IsOne@198:47<SN<long>>#1
+keys  key=base-clause:SN@70:27<long> place=subst:partial:POne@207:27<SN<long>, void>
+keys  key=base-clause:SN@70:27<long> place=subst:sat:COne@209:28<SN<long>>
+keys  key=base-clause:SN@70:27<long> place=written:base@572:13
+keys  key=base-clause:SN@70:27<long> place=written:base@669:14
+keys  key=base-clause:SN@70:27<long> place=written:base@670:15
+keys  key=base-clause:SN@70:27<long> place=written:base@671:14
+keys  key=base-clause:SN@70:27<long> place=written:base@672:14
+keys  key=base-clause:SN@70:27<long> place=written:base@673:33
+keys  key=base-clause:SN@70:27<long> place=written:base@674:14
+keys  key=base-clause:SN@70:27<long> place=written:nns@629:28
+keys  key=base-clause:SN@70:27<long> place=written:nns@706:61
+keys  key=base-clause:SN@70:27<long> place=written:nns@707:39
+keys  key=base-clause:SN@70:27<long> place=written:nns@710:30
 keys  key=base-clause:SN@70:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:SN@70:27<long> unaccounted-misses=1
 keys  key=base-clause:SNC@71:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:SNC@71:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SNC@71:27<long> place=spec-entry:base@168:34 in=SH3C<long>@168:27
+keys  key=base-clause:SNC@71:27<long> place=spec-entry:base@690:34 in=TH4C<int>@690:27
+keys  key=base-clause:SNC@71:27<long> place=spec-entry:nns@169:9 in=SH3C<long>@168:27
+keys  key=base-clause:SNC@71:27<long> place=spec-entry:type@590:19 in=SC3aC<long>@612:27
+keys  key=base-clause:SNC@71:27<long> place=spec-entry:type@63:26 in=SI1C<long>@615:27
+keys  key=base-clause:SNC@71:27<long> place=spec:expr@182:42 in=And<SNC<long>>@182:27
+keys  key=base-clause:SNC@71:27<long> place=spec:expr@597:40 in=NA@597:26
+keys  key=base-clause:SNC@71:27<long> place=spec:expr@603:40 in=IA@603:26
+keys  key=base-clause:SNC@71:27<long> place=spec:expr@604:41 in=ICv@604:26
+keys  key=base-clause:SNC@71:27<long> place=spec:expr@613:63 in=SC3aC<long>@612:27
+keys  key=base-clause:SNC@71:27<long> place=spec:expr@616:63 in=SI1C<long>@615:27
+keys  key=base-clause:SNC@71:27<long> place=subst:alias:IA@603:26<SNC<long>>
+keys  key=base-clause:SNC@71:27<long> place=subst:alias:ICv@604:26<SNC<long>>
+keys  key=base-clause:SNC@71:27<long> place=subst:alias:NA@597:26<SNC<long>>
+keys  key=base-clause:SNC@71:27<long> place=subst:alias:NB@598:26<SNC<long>>
+keys  key=base-clause:SNC@71:27<long> place=subst:alias:NE2@599:26<SNC<long>>
+keys  key=base-clause:SNC@71:27<long> place=subst:default:IsOne@198:47<SNC<long>>#1
+keys  key=base-clause:SNC@71:27<long> place=subst:partial:POne@207:27<SNC<long>, void>
+keys  key=base-clause:SNC@71:27<long> place=subst:sat:COne@209:28<SNC<long>>
+keys  key=base-clause:SNC@71:27<long> place=tokenless:conversion-function@604:45 in=ICv@604:26
+keys  key=base-clause:SNC@71:27<long> place=written:base@577:14
+keys  key=base-clause:SNC@71:27<long> place=written:base@687:15
+keys  key=base-clause:SNC@71:27<long> place=written:base@688:15
+keys  key=base-clause:SNC@71:27<long> place=written:base@689:15
+keys  key=base-clause:SNC@71:27<long> place=written:base@690:34
+keys  key=base-clause:SNC@71:27<long> place=written:base@691:15
+keys  key=base-clause:SNC@71:27<long> place=written:nns@632:28
+keys  key=base-clause:SNC@71:27<long> place=written:nns@716:62
+keys  key=base-clause:SNC@71:27<long> place=written:nns@717:40
+keys  key=base-clause:SNC@71:27<long> place=written:nns@720:30
 keys  key=base-clause:SNC@71:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:SQ@147:27<long> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:SQ@147:27<long> delegation=alias:TA@72:26<long>
-keys  key=base-clause:SQ@147:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SQ@147:27<long> place=subst:alias:GetQ@148:26<SQ<long>>
 keys  key=base-clause:SQ@147:27<long> root[0]=Pick<__is_same(TA<long>, Meta), MB, OB>::type
 keys  key=base-clause:SQC@154:27<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:SQC@154:27<long> delegation=alias:TAC@73:26<long>
-keys  key=base-clause:SQC@154:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SQC@154:27<long> place=subst:alias:GetQ@148:26<SQC<long>>
 keys  key=base-clause:SQC@154:27<long> root[0]=Pick<__is_same(TAC<long>, Meta), MB, OB>::type
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 fail=sema_no_member at=180:52

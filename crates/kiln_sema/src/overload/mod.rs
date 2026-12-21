@@ -354,6 +354,12 @@ pub(crate) struct OverloadCandidateSet {
     /// as discarded (spec/ast.md §18.14.14), none of which may be viable
     /// at selection.
     pub dm_discarded: Vec<u32>,
+    /// Transient per-candidate ranges in an active [`AttemptCollector`]
+    /// (`(cand_range, collector_idx, collector_serial, buf_range)`) so losing
+    /// candidates demote their collected place attachments to `Attempt`
+    /// (WP-5479).
+    #[snap(skip)]
+    pub cand_attempts: Vec<(Range<u32>, usize, u32, Range<u32>)>,
 }
 
 impl Default for OverloadCandidateSet {
@@ -377,6 +383,7 @@ impl Default for OverloadCandidateSet {
             no_perfect: false,
             deferred: Vec::new(),
             dm_discarded: Vec::new(),
+            cand_attempts: Vec::new(),
         }
     }
 }
@@ -402,6 +409,7 @@ impl OverloadCandidateSet {
         self.no_perfect = false;
         self.deferred.clear();
         self.dm_discarded.clear();
+        self.cand_attempts.clear();
     }
 
     /// Adds `cand` as a non-viable candidate failing with `failure`.

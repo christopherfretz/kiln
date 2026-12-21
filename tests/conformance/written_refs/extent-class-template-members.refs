@@ -1239,86 +1239,98 @@ keys  key=alias:SV@40:26<B4<int>> made=spec:40:43-40:44 expr 'v' -> B4<int>::v@1
 keys  key=alias:SV@40:26<B4<int>> root[0]=decltype(B4<int>::v)
 keys  key=alias:SV@40:26<B4<int>> unaccounted-misses=1
 keys  key=base-clause:GB5@285:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:GB5@285:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GB5@285:27<long> place=written:nns@288:13
 keys  key=base-clause:GB5@285:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GB5@285:27<long> unaccounted-misses=1
 keys  key=base-clause:GBC5@313:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:GBC5@313:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GBC5@313:27<long> place=written:nns@316:14
 keys  key=base-clause:GBC5@313:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GC5@293:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:GC5@293:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GC5@293:27<long> place=subst:alias:GC5<long>::rd@295:9<char>
+keys  key=base-clause:GC5@293:27<long> place=written:nns@297:13
 keys  key=base-clause:GC5@293:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GC5@293:27<long> unaccounted-misses=1
 keys  key=base-clause:GCC5@321:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:GCC5@321:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GCC5@321:27<long> place=subst:alias:GCC5<long>::rd@323:9<char>
+keys  key=base-clause:GCC5@321:27<long> place=written:nns@325:14
 keys  key=base-clause:GCC5@321:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GF5@298:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:GF5@298:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GF5@298:27<long> place=subst:alias:GF5<long>::rd@300:9<char>
+keys  key=base-clause:GF5@298:27<long> place=written:nns@302:13
 keys  key=base-clause:GF5@298:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GF5@298:27<long> unaccounted-misses=1
 keys  key=base-clause:GFC5@326:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:GFC5@326:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GFC5@326:27<long> place=subst:alias:GFC5<long>::rd@328:9<char>
+keys  key=base-clause:GFC5@326:27<long> place=written:nns@330:14
 keys  key=base-clause:GFC5@326:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GHidMid5@341:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:GHidMid5@341:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GHidMid5@341:27<long> place=spec-entry:base@344:35 in=GHid5<long>@344:27
 keys  key=base-clause:GHidMid5@341:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GHidMid5@341:27<long> unaccounted-misses=1
 keys  key=base-clause:GL5@289:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:GL5@289:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GL5@289:27<long> place=written:nns@292:13
 keys  key=base-clause:GL5@289:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GL5@289:27<long> unaccounted-misses=1
 keys  key=base-clause:GLC5@317:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:GLC5@317:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GLC5@317:27<long> place=written:nns@320:14
 keys  key=base-clause:GLC5@317:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GN5@303:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:GN5@303:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GN5@303:27<long> place=spec-entry:base@305:33 in=GQ5<int>@305:27
+keys  key=base-clause:GN5@303:27<long> place=subst:alias:MemT@39:26<GN5<long>>
+keys  key=base-clause:GN5@303:27<long> place=written:base@305:33
+keys  key=base-clause:GN5@303:27<long> place=written:base@309:14
 keys  key=base-clause:GN5@303:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GN5@303:27<long> unaccounted-misses=1
 keys  key=base-clause:GNC5@331:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:GNC5@331:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GNC5@331:27<long> place=spec-entry:base@333:34 in=GQC5<int>@333:27
+keys  key=base-clause:GNC5@331:27<long> place=subst:alias:MemT@39:26<GNC5<long>>
+keys  key=base-clause:GNC5@331:27<long> place=written:base@333:34
+keys  key=base-clause:GNC5@331:27<long> place=written:base@337:15
 keys  key=base-clause:GNC5@331:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB5, OB5>::type
 keys  key=base-clause:GZ5@311:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:GZ5@311:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GZ5@311:27<long> place=subst:partial:HasZ@284:27<GZ5<long>, void>
 keys  key=base-clause:GZ5@311:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MZ5, OB5>::type
 keys  key=base-clause:GZ5@311:27<long> unaccounted-misses=1
 keys  key=base-clause:GZC5@339:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:GZC5@339:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:GZC5@339:27<long> place=subst:partial:HasZ@284:27<GZC5<long>, void>
 keys  key=base-clause:GZC5@339:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), OB5, MZ5>::type
 keys  key=base-clause:Mid@225:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:Mid@225:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:Mid@225:27<long> place=spec-entry:base@226:33 in=S11<long>@226:27
 keys  key=base-clause:Mid@225:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:Mid@225:27<long> unaccounted-misses=1
 keys  key=base-clause:MidC@265:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:MidC@265:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:MidC@265:27<long> place=spec-entry:base@266:34 in=SC11<long>@266:27
 keys  key=base-clause:MidC@265:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:S12@230:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:S12@230:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:S12@230:27<long> place=written:nns@234:13
 keys  key=base-clause:S12@230:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:S12@230:27<long> unaccounted-misses=1
 keys  key=base-clause:S5@213:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:S5@213:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:S5@213:27<long> place=written:nns@216:12
 keys  key=base-clause:S5@213:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:S5@213:27<long> unaccounted-misses=1
 keys  key=base-clause:S6@217:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:S6@217:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:S6@217:27<long> place=written:nns@220:12
 keys  key=base-clause:S6@217:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:S6@217:27<long> unaccounted-misses=1
 keys  key=base-clause:S7@221:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:S7@221:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:S7@221:27<long> place=written:nns@224:12
 keys  key=base-clause:S7@221:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:S7@221:27<long> unaccounted-misses=1
 keys  key=base-clause:S8@235:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:S8@235:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:S8@235:27<long> place=written:nns@241:12
+keys  key=base-clause:S8@235:27<long> place=written:nns@242:13
+keys  key=base-clause:S8@235:27<long> place=written:nns@243:13
 keys  key=base-clause:S8@235:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:S8@235:27<long> unaccounted-misses=1
 keys  key=base-clause:SC5@253:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:SC5@253:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SC5@253:27<long> place=written:nns@256:13
 keys  key=base-clause:SC5@253:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:SC6@257:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:SC6@257:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SC6@257:27<long> place=written:nns@260:13
 keys  key=base-clause:SC6@257:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB, OB>::type
 keys  key=base-clause:SC7@261:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:SC7@261:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SC7@261:27<long> place=written:nns@264:13
 keys  key=base-clause:SC7@261:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), MB, OB>::type
 keys  key=partial:BP@124:27<char, int> rows=0 unaccounted=1 cert=0
 keys  key=partial:BP@124:27<char, int> place=subst:alias:MemT@39:26<BP<char, int>>
