@@ -1801,13 +1801,20 @@ replacement list), and what made it:
   (followed through `origin` / `made` exactly as for a valid `Paste` row:
   macro-argument tokens reach the call's argument range via `Origin::Arg`,
   body tokens via `Origin::Body`, and earlier-paste tokens via `Origin::Made`).
+  In a chained paste whose later `##` fails, the failed paste's left operand
+  has no entry of its own: it is the row's text (for example `ab`) while
+  `operands` lists every token joined so far followed by the rejected token
+  (for example `[a, b, ::]`).
   The link is derived in O(log n) from entry order (no extra stored fields,
   no cost per valid or failed paste) and survives PCH snapshot carry
-  wherever the preprocessing record is carried. `invalid_paste_row` returns
-  `None` for any non-`InvalidPaste` location, on a `Structure` record, or
-  when the paired invalid `Paste` row is absent or truncated. Valid `Paste`
-  rows and invalid-paste diagnostic text and locations are unchanged; named
-  module images do not carry the preprocessing record.
+  wherever the preprocessing record is carried; named module images do not
+  carry the preprocessing record. `invalid_paste_row` returns `None` for any
+  non-`InvalidPaste` location, on a `Structure` record, when the paired
+  invalid `Paste` row is absent or truncated, or when the `InvalidPaste`
+  entry itself was not recorded (location-space exhaustion, where the
+  diagnostic falls back to the `##` body location). Not specified: the
+  macro-body range of an invalid `Paste` row (it may stop at the failing
+  `##` rather than spanning the right-hand operand).
 
 `mades()` lists every made entry's base in order, `mades_of(e)` those of
 expansion `e`, `made_text(sm, loc)` the spelling of the whole entry, and

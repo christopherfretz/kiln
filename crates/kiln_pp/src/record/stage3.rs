@@ -2047,6 +2047,7 @@ record_methods! {
     /// `Paste` row was not recorded (e.g. location-space exhaustion or
     /// truncation).
     pub fn invalid_paste_row(&self, sm: &SourceManager, loc: Loc) -> Option<Made<'_>> {
+        // Fast path: a Structure record stores no entries.
         if !self.is_full() {
             return None;
         }
@@ -2057,6 +2058,7 @@ record_methods! {
             return None;
         }
         let &(next_base, next_v) = self.entries.get(idx + 1)?;
+        // Next-entry `EntryKind::Paste` and `m.kind == MadeKind::Paste` below imply each other.
         if EntryKind::from_bits(next_v >> 28) != EntryKind::Paste
             || (next_v & IX_MASK) != (v & IX_MASK)
         {
@@ -2647,6 +2649,30 @@ mod invalid_paste_row_tests {
         let mut rec = PpRecord::new(va_opt, crate::PpRecordScope::Full);
         rec.entry(inv, EntryKind::InvalidPaste, NONE);
         rec.entry(next, EntryKind::Paste, NONE);
+        assert!(rec.invalid_paste_row(&sm, inv).is_none());
+
+        // 5. Location-space exhaustion drops the 2-byte `InvalidPaste` entry so an earlier
+        //    `Body` entry of the same expansion directly precedes the invalid `Paste` entry:
+        //    `invalid_paste_row` at the `Body` entry must return `None`.
+        let mut rec = PpRecord::new(va_opt, crate::PpRecordScope::Full);
+        rec.entry(inv, EntryKind::Body, NONE);
+        rec.entry(next, EntryKind::Paste, NONE);
+        rec.ops_clear();
+        rec.op(f0);
+        rec.made_ops(next, true, false);
+        assert!(rec.invalid_paste_row(&sm, inv).is_none());
+
+        // 6. Same adjacency with a valid `Paste` entry directly preceding an invalid `Paste`
+        //    entry in the same expansion: `invalid_paste_row` at the valid `Paste` must return `None`.
+        let mut rec = PpRecord::new(va_opt, crate::PpRecordScope::Full);
+        rec.entry(inv, EntryKind::Paste, NONE);
+        rec.ops_clear();
+        rec.op(f0);
+        rec.made_ops(inv, false, false);
+        rec.entry(next, EntryKind::Paste, NONE);
+        rec.ops_clear();
+        rec.op(f0);
+        rec.made_ops(next, true, false);
         assert!(rec.invalid_paste_row(&sm, inv).is_none());
     }
 }
