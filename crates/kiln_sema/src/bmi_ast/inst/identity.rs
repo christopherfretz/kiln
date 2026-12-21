@@ -526,11 +526,35 @@ impl<'a> IdentityCx<'a> {
             self.work.push(Work::Ent { d: template, moved });
             self.work.push(Work::Args(ast.types.canonical_args(args)));
         } else {
+            // A closure type encodes its identity from its own mangling owner
+            // and number (`push_identity_closure`), never through its template
+            // pattern. Its members (call operator, conversion function, static
+            // invoker, capture fields, init-capture variables, and their
+            // member templates) likewise encode under that closure rather than
+            // walking `instantiated_from` into the pattern closure, which may
+            // be unnumbered or reside in another namespace (e.g. an alias
+            // template).
+            let is_closure_member = ast.decls.get(canonical).ctx().is_some_and(|c| {
+                ast.closure_lambda(c).is_some()
+                    || (ast.decls.get(canonical).kind() == DeclKind::Var
+                        && ast.call_op_lambda(c).is_some_and(|l| {
+                            ast.exprs
+                                .lambdas
+                                .get(l)
+                                .captures
+                                .iter()
+                                .any(|cap| cap.init && cap.var == Some(canonical))
+                        }))
+            });
             let inst = ast
                 .member_spec_info(canonical)
                 .map(|(_, m)| (ENT_MEMBER, m.instantiated_from))
                 .or_else(|| {
-                    ast.templates.instantiated_from_map(canonical).map(|p| (ENT_PATTERN, p))
+                    (!is_closure_member)
+                        .then(|| {
+                            ast.templates.instantiated_from_map(canonical).map(|p| (ENT_PATTERN, p))
+                        })
+                        .flatten()
                 });
             if let Some((tag, pattern)) = inst {
                 self.push_identity_inst_decl(canonical, pattern, tag, moved)?;

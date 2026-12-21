@@ -1718,9 +1718,16 @@ impl Sema<'_, '_> {
     /// the pattern template of that defining friend redeclaration
     /// ([temp.friend]/1), else `tmpl`.
     pub(crate) fn inst_template(&self, tmpl: DeclId) -> DeclId {
-        let is_member =
-            self.ast.decls.get(tmpl).ctx().is_some_and(|c| self.kind_of(c) == DeclKind::CXXRecord);
-        if is_member {
+        // A generic lambda's call operator, conversion, or invoker template
+        // already has its own pattern substituted with the enclosing
+        // template's arguments; only a class template's member template
+        // instantiates from the enclosing template's pattern.
+        if let Some(c) = self.ast.decls.get(tmpl).ctx()
+            && self.kind_of(c) == DeclKind::CXXRecord
+        {
+            if self.ast.closure_lambda(c).is_some() {
+                return tmpl;
+            }
             return self
                 .ast
                 .templates
@@ -2440,6 +2447,9 @@ impl Sema<'_, '_> {
     /// defined or its pattern has no definition (a link-time reference).
     pub fn instantiate_function_definition(&mut self, f: DeclId, poi: Loc) {
         let f = self.member_redecl_instance(f);
+        if self.ast.closure_thunk(f).is_some() {
+            return;
+        }
         if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
             self.note_anon_inst_entry(f);
         }
@@ -3406,6 +3416,9 @@ impl Sema<'_, '_> {
     /// the end of the translation unit ([temp.point]/7).
     pub(crate) fn note_used_for_instantiation(&mut self, f: DeclId, loc: Loc) {
         let f = self.member_redecl_instance(f);
+        if self.ast.closure_thunk(f).is_some() {
+            return;
+        }
         if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
             self.note_anon_request(f);
         }
@@ -4658,3 +4671,111 @@ impl Substituter<'_, '_, '_> {
 /// the outermost [`Sema::in_inst_context`] switched from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OuterAnchor(pub(crate) Option<(DeclId, bool)>);
+
+#[cfg(test)]
+mod closure_thunk_guard_tests {
+    use std::sync::Arc;
+
+    use kiln_ast::Ast;
+    use kiln_ast::builder::DeclHead;
+    use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, FnSpec, FnStorage, TagKind};
+    use kiln_ast::ids::{ArgListId, QualType};
+    use kiln_ast::lambda::LambdaData;
+    use kiln_ast::names::{DeclName, OverloadedOperator};
+    use kiln_ast::types::{ExcSpec, FuncInfo, TypeContext};
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    use crate::Sema;
+    use crate::target::{Arch, Target};
+
+    #[test]
+    fn closure_thunk_not_instantiated_or_queued() {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", "int x;\n".to_owned()).unwrap();
+        let loc = sm.loc(file, 0);
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+        let target = Target::for_arch(Arch::AArch64);
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &engine, target);
+        let tu = s.ast.tu;
+
+        // Class template C<T> and specialization C<int>.
+        let c_sym = s.ast.symbols().intern("C");
+        let pat_c = s.ast.builder().record(
+            DeclHead::new(tu, DeclName::ident(c_sym), loc),
+            TagKind::Struct,
+            None,
+        );
+        let plist = s.ast.builder().template_param_list(loc, loc, loc, 0, &[], None);
+        let tmpl = s.ast.builder().template_decl(DeclKind::ClassTemplate, pat_c, plist, None);
+        let spec_c =
+            s.ast.builder().class_spec(tmpl, ArgListId::EMPTY, ArgListId::EMPTY, TagKind::Struct);
+
+        let call_ty = s.ast.types.function(QualType::INT, &[], FuncInfo::default(), ExcSpec::None);
+        let fn_ptr_ty = s.ast.types.pointer_to(call_ty);
+        let conv_ty =
+            s.ast.types.function(fn_ptr_ty, &[], FuncInfo::default(), ExcSpec::BasicNoexcept);
+        let conv_name = s.ast.names.conversion(s.ast.types.canonical(fn_ptr_ty));
+        let inv_name = DeclName::ident(s.ast.symbols().intern("__invoke"));
+
+        let make_closure = |s: &mut Sema<'_, '_>, ctx| {
+            let cls = s.ast.builder().closure_record(
+                DeclHead::new(ctx, DeclName::EMPTY, loc).flags(DeclFlags::IMPLICIT),
+                true,
+            );
+            let lid = s.ast.exprs.lambdas.push(LambdaData::new(cls, loc));
+            s.ast.decls.set_closure(cls, lid);
+            let op = s.ast.builder().function(
+                DeclHead::new(cls, DeclName::operator(OverloadedOperator::Call), loc),
+                DeclKind::CXXMethod,
+                call_ty,
+                FnSpec::new().with_inline(true).with_constexpr_kind(ConstexprKind::Constexpr),
+                None,
+            );
+            s.ast.exprs.lambdas.get_mut(lid).call_op = Some(op);
+            let conv = s.ast.builder().function(
+                DeclHead::new(cls, conv_name, loc).flags(DeclFlags::IMPLICIT),
+                DeclKind::CXXConversion,
+                conv_ty,
+                FnSpec::new().with_inline(true).with_constexpr_kind(ConstexprKind::Constexpr),
+                None,
+            );
+            let inv = s.ast.builder().function(
+                DeclHead::new(cls, inv_name, loc).flags(DeclFlags::IMPLICIT),
+                DeclKind::CXXMethod,
+                call_ty,
+                FnSpec::new().with_inline(true).with_storage(FnStorage::Static),
+                None,
+            );
+            (cls, op, conv, inv)
+        };
+
+        let (pat_cls, _, pat_conv, pat_inv) = make_closure(&mut s, pat_c);
+        let (inst_cls, _, inst_conv, inst_inv) = make_closure(&mut s, spec_c);
+        s.ast.templates.set_instantiated_from(inst_cls, pat_cls);
+        s.ast.templates.set_instantiated_from(inst_conv, pat_conv);
+        s.ast.templates.set_instantiated_from(inst_inv, pat_inv);
+        assert!(s.ast.closure_thunk(inst_conv).is_some());
+
+        // 1. Bodyless pattern conv: `note_used_for_instantiation` must NOT queue `inst_conv`.
+        s.note_used_for_instantiation(inst_conv, loc);
+        assert!(
+            s.inst.pending.is_empty(),
+            "closure conversion thunk must never be queued for pending instantiation"
+        );
+        assert!(!s.inst.queued.contains(&inst_conv));
+
+        // 2. Pattern conv with a body: `instantiate_function_definition` must NOT instantiate it.
+        let body = s.ast.builder().compound(&[], loc, loc);
+        let _ = s.ast.builder().set_body(pat_conv, body);
+        s.instantiate_function_definition(inst_conv, loc);
+        assert!(
+            s.ast.definition(inst_conv).is_none(),
+            "closure conversion thunk must never be instantiated from pattern body"
+        );
+    }
+}

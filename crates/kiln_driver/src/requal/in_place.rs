@@ -4904,4 +4904,126 @@ int legacy::detail::anchor() { return helper(42L); }
             check(&tu.ast, false);
         }
     }
+
+    /// Pins `RetainedUseChecker::using_target_sides` on an alias-template
+    /// closure and its `operator()` member for both moved and retained
+    /// namespace openings: with closure `instantiated_from` links (after)
+    /// vs cleared to pre-WP-5495 state (before).
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "pins moved and retained closure using_target_sides before and after links"
+    )]
+    fn closure_in_using_target_sides_before_and_after_pattern_links() {
+        use kiln_ast::ids::LambdaId;
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::Std;
+        use kiln_parse::{ConstexprLimits, ParseOptions, parse_preprocessed};
+        use kiln_pp::{PpOptions, Preprocessor};
+        use kiln_sema::target::{Arch, Target};
+        use kiln_source::SourceManager;
+        use kiln_source::symbol::Interner;
+        use std::sync::Arc;
+
+        let source = "\
+namespace n {
+template <class T> using A = decltype([](T x) { return x; });
+}
+namespace n {
+template <class T> using B = decltype([](T x) { return x; });
+}
+using n::A;
+using AInt = n::A<int>;
+struct WA : AInt { using AInt::operator(); };
+using BInt = n::B<int>;
+struct WB : BInt { using BInt::operator(); };
+";
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("closure_using_sides.cpp", source.to_owned()).unwrap();
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs: true,
+            decl_extents: true,
+            ..ParseOptions::default()
+        };
+        let mut ppo = PpOptions::new(opts.std);
+        ppo.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
+        pp.enter_main_file(file);
+        let (mut tu, pp) = parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert!(sink.take().is_empty(), "unexpected diagnostics");
+        let pp_rec = pp.record().unwrap();
+
+        let n_sym = tu.ast.symbols().get("n").unwrap();
+        let openings: Vec<DeclId> = tu
+            .ast
+            .namespace_defs()
+            .filter(|nd| tu.ast.decls.get(nd.decl).name().as_ident() == Some(n_sym))
+            .map(|nd| nd.decl)
+            .collect();
+        assert_eq!(openings.len(), 2);
+        let n_primary = tu.ast.primary_context(openings[0]);
+        let selected: HashSet<DeclId> = [openings[0]].into_iter().collect();
+
+        let a_sym = tu.ast.symbols().get("A").unwrap();
+        let alias_a = tu.ast.lookup_local(n_primary, DeclName::ident(a_sym)).single().unwrap();
+        let closures: Vec<(LambdaId, DeclId)> = (1..=tu.ast.exprs.lambdas.len())
+            .map(|i| {
+                let l = LambdaId::new(u32::try_from(i).unwrap());
+                (l, tu.ast.exprs.lambdas.get(l).closure)
+            })
+            .collect();
+        let lc = |d: DeclId| {
+            let p = sm.line_col(tu.ast.decls.get(d).loc()).unwrap();
+            (p.line, p.col)
+        };
+        let inst_a = closures
+            .iter()
+            .copied()
+            .find(|&(_, c)| lc(c) == (2, 39) && tu.ast.instantiated_from(c).is_some())
+            .expect("instantiated closure A<int>");
+        let inst_b = closures
+            .iter()
+            .copied()
+            .find(|&(_, c)| lc(c) == (5, 39) && tu.ast.instantiated_from(c).is_some())
+            .expect("instantiated closure B<int>");
+        let op_a = tu.ast.exprs.lambdas.get(inst_a.0).call_op.unwrap();
+        let op_b = tu.ast.exprs.lambdas.get(inst_b.0).call_op.unwrap();
+
+        // AFTER (head, with closure `instantiated_from` links recorded):
+        {
+            let session = RequalSession::new(&tu.ast, &sm, pp_rec, &NsCounterfactual::NONE);
+            let checker = RetainedUseChecker::new(&session, n_primary, &selected);
+            assert_eq!(checker.using_target_sides(alias_a), (true, false));
+            assert_eq!(checker.using_target_sides(inst_a.1), (true, false));
+            assert_eq!(checker.using_target_sides(op_a), (true, false));
+            assert_eq!(checker.using_target_sides(inst_b.1), (false, true));
+            assert_eq!(checker.using_target_sides(op_b), (false, true));
+        }
+
+        // BEFORE (main, without closure `instantiated_from` links):
+        tu.ast.templates.clear_instantiated_from(inst_a.1);
+        tu.ast.templates.clear_instantiated_from(op_a);
+        tu.ast.templates.clear_instantiated_from(inst_b.1);
+        tu.ast.templates.clear_instantiated_from(op_b);
+        {
+            let session = RequalSession::new(&tu.ast, &sm, pp_rec, &NsCounterfactual::NONE);
+            let checker = RetainedUseChecker::new(&session, n_primary, &selected);
+            assert_eq!(checker.using_target_sides(alias_a), (true, false));
+            assert_eq!(checker.using_target_sides(inst_a.1), (false, false));
+            assert_eq!(checker.using_target_sides(op_a), (false, false));
+            assert_eq!(checker.using_target_sides(inst_b.1), (false, false));
+            assert_eq!(checker.using_target_sides(op_b), (false, false));
+        }
+    }
 }
