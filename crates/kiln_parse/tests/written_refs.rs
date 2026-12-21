@@ -48436,3 +48436,343 @@ static_assert(__is_same(First, Second));
         assert_eq!(account("alias:After<"), Some(Some(1)), "compat {compat}:\n{dump}");
     }
 }
+
+/// Pins written-reference entries, found sets, routes, and specialization rows
+/// for a call spelled in an outer macro's replacement list and stringized by an
+/// inner macro (`OUTER` -> `INNER`), reduced from real code (WP-5512):
+/// - Base ordinary function (`m.cpp`) and function template (`b.cpp`)
+/// - Variants: repeated calls with different arguments, macro-call argument,
+///   three levels of forwarding, implicit instantiation, two instantiations
+///   (`use<int>`, `use<long>`), nested template, lambda inside a template, and
+///   dependent callee name — all at `-fclang-compat=19` and `22` with target
+///   pinned to `Arch::Aarch64`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins base cases and all variants across compat 19 and 22"
+)]
+fn wp5512_outer_body_stringized_by_inner_written_refs_and_variants() {
+    use kiln_ast::written_refs::{RefRole, RouteKind};
+    use kiln_pp::{MemoryResolver, PpOptions, Preprocessor};
+
+    const HDR: &str = "\
+namespace old::detail { template <class T> int take(T &) { return 1; } }
+int check(const char*,int,int);
+#define INNER(v, m) check(#v, v, m)
+#define OUTER(e, m) INNER(old::detail::take(e), m)
+";
+
+    let parse_with_hdr = |hdr: &str, main_name: &str, main_src: &str, clang_compat: u32| {
+        let sm = SourceManager::new();
+        let main = sm.add_virtual(main_name, main_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat,
+            written_refs: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let mut pp_opts = PpOptions::new(opts.std);
+        pp_opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+        pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("t.h", hdr)));
+        pp.enter_main_file(main);
+        let (tu, _pp) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::AArch64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        let diags = sink.take();
+        assert!(diags.is_empty(), "{main_name} compat={clang_compat}: {diags:?}");
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(main));
+        drop(_pp);
+        drop(engine);
+        (tu, sm, dump)
+    };
+
+    let decl_ident = |ast: &kiln_ast::Ast, d: kiln_ast::ids::DeclId| -> String {
+        ast.decls
+            .get(d)
+            .name()
+            .as_ident()
+            .map(|s| s.as_str(ast.symbols()).to_owned())
+            .unwrap_or_default()
+    };
+
+    let spell_ref = |sm: &SourceManager, loc: kiln_source::Loc| -> String {
+        let sp = sm.spelling_loc(loc);
+        let (fid, off) = sm.offset_of(sp).expect("valid spelling loc");
+        let tail = &sm.text(fid)[off as usize..];
+        tail.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect()
+    };
+
+    for compat in [19u32, 22u32] {
+        // Base 1: ordinary function (`m.cpp`) — direct resolved entries, no found_set, no specs.
+        {
+            let src = "#include \"t.h\"\nint run(int x){ return OUTER(x, 1); }\n";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "m.cpp", src, compat);
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            let checks: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "check")
+                .collect();
+            assert_eq!(takes.len(), 1, "m.cpp compat={compat}:\n{dump}");
+            assert_eq!(checks.len(), 1, "m.cpp compat={compat}:\n{dump}");
+
+            let (tid, tr) = takes[0];
+            assert!(tr.entity.is_some(), "m.cpp take entity:\n{dump}");
+            assert_eq!(decl_ident(&tu.ast, tr.entity.unwrap()), "take");
+            assert!(tr.found.is_some(), "m.cpp take found:\n{dump}");
+            assert_eq!(decl_ident(&tu.ast, tr.found.unwrap()), "take");
+            assert!(
+                wr.found_set_id(tid).is_none(),
+                "m.cpp take found_set_id must be None:\n{dump}"
+            );
+            assert_eq!(wr.specs_of(tid).count(), 0, "m.cpp take specs must be empty:\n{dump}");
+            assert_eq!(wr.routes(tid).len(), 1, "m.cpp take routes:\n{dump}");
+            assert!(
+                matches!(wr.routes(tid)[0].kind, RouteKind::Qualified { .. }),
+                "m.cpp take expected Qualified route:\n{dump}"
+            );
+
+            let (cid, cr) = checks[0];
+            assert!(cr.entity.is_some(), "m.cpp check entity:\n{dump}");
+            assert_eq!(decl_ident(&tu.ast, cr.entity.unwrap()), "check");
+            assert!(cr.found.is_none(), "m.cpp check found:\n{dump}");
+            assert!(
+                wr.found_set_id(cid).is_none(),
+                "m.cpp check found_set_id must be None:\n{dump}"
+            );
+            assert_eq!(wr.specs_of(cid).count(), 0, "m.cpp check specs must be empty:\n{dump}");
+            assert_eq!(wr.routes(cid).len(), 1, "m.cpp check routes:\n{dump}");
+            assert!(
+                matches!(wr.routes(cid)[0].kind, RouteKind::Ordinary { .. }),
+                "m.cpp check expected Ordinary route:\n{dump}"
+            );
+        }
+
+        // Base 2: function template + explicit instantiation (`b.cpp`).
+        // Also checks: implicit instantiation, two instantiations (`use<int>`, `use<long>`),
+        // macro-call argument (`ARG(x)`), and three levels of forwarding (`WRAP`).
+        let template_cases: &[(&str, &str, &str, usize)] = &[
+            (
+                "b_explicit.cpp",
+                HDR,
+                "#include \"t.h\"\ntemplate<class T> int use(T x){ return OUTER(x, 1); }\ntemplate int use<int>(int);\n",
+                1,
+            ),
+            (
+                "b_implicit.cpp",
+                HDR,
+                "#include \"t.h\"\ntemplate<class T> int use(T x){ return OUTER(x, 1); }\nint call_it(int v){ return use(v); }\n",
+                1,
+            ),
+            (
+                "b_two_insts.cpp",
+                HDR,
+                "#include \"t.h\"\ntemplate<class T> int use(T x){ return OUTER(x, 1); }\ntemplate int use<int>(int);\ntemplate int use<long>(long);\n",
+                2,
+            ),
+            (
+                "b_arg_macro.cpp",
+                HDR,
+                "#include \"t.h\"\n#define ARG(z) z\ntemplate<class T> int use(T x){ return OUTER(ARG(x), 1); }\ntemplate int use<int>(int);\n",
+                1,
+            ),
+            (
+                "b_three_level.cpp",
+                "namespace old::detail { template <class T> int take(T &) { return 1; } }\n\
+                 int check(const char*,int,int);\n\
+                 #define INNER(v, m) check(#v, v, m)\n\
+                 #define OUTER(e, m) INNER(old::detail::take(e), m)\n\
+                 #define WRAP(e, m) OUTER(e, m)\n",
+                "#include \"t.h\"\ntemplate<class T> int use(T x){ return WRAP(x, 1); }\ntemplate int use<int>(int);\n",
+                1,
+            ),
+        ];
+
+        for &(name, hdr, src, want_specs) in template_cases {
+            let (tu, sm, dump) = parse_with_hdr(hdr, name, src, compat);
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            let checks: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "check")
+                .collect();
+            assert_eq!(takes.len(), 1, "{name} compat={compat}:\n{dump}");
+            assert_eq!(checks.len(), 1, "{name} compat={compat}:\n{dump}");
+
+            let (tid, tr) = takes[0];
+            assert!(tr.entity.is_none(), "{name} pattern take entity must be None:\n{dump}");
+            assert!(tr.found.is_none(), "{name} pattern take found must be None:\n{dump}");
+            let t_fsid = wr
+                .found_set_id(tid)
+                .unwrap_or_else(|| panic!("{name} pattern take missing found_set_id:\n{dump}"));
+            let t_fs = wr.found_set(t_fsid);
+            assert_eq!(t_fs.decls.len(), 1, "{name} pattern take found_set:\n{dump}");
+            assert_eq!(decl_ident(&tu.ast, t_fs.decls[0].decl), "take");
+            assert_eq!(wr.routes(tid).len(), 1, "{name} pattern take routes:\n{dump}");
+            assert!(matches!(wr.routes(tid)[0].kind, RouteKind::Qualified { .. }));
+            let t_specs: Vec<_> = wr.specs_of(tid).collect();
+            assert_eq!(t_specs.len(), want_specs, "{name} take specs_of len:\n{dump}");
+            for (_, sr) in &t_specs {
+                assert_eq!(decl_ident(&tu.ast, sr.spec), "use");
+                let ent = sr.entity.expect("take spec entity");
+                let fnd = sr.found.expect("take spec found");
+                assert_eq!(decl_ident(&tu.ast, ent), "take");
+                assert_eq!(decl_ident(&tu.ast, fnd), "take");
+                assert_ne!(ent, fnd, "{name}: spec entity is specialization, found is template");
+                assert_eq!(wr.spec_routes(sr).len(), 1);
+                assert!(matches!(wr.spec_routes(sr)[0].kind, RouteKind::Qualified { .. }));
+            }
+            if want_specs == 2 {
+                assert_ne!(
+                    t_specs[0].1.entity, t_specs[1].1.entity,
+                    "{name}: use<int> and use<long> must select distinct take specializations"
+                );
+            }
+
+            let (cid, cr) = checks[0];
+            assert!(cr.entity.is_none(), "{name} pattern check entity must be None:\n{dump}");
+            assert!(cr.found.is_none(), "{name} pattern check found must be None:\n{dump}");
+            let c_fsid = wr
+                .found_set_id(cid)
+                .unwrap_or_else(|| panic!("{name} pattern check missing found_set_id:\n{dump}"));
+            let c_fs = wr.found_set(c_fsid);
+            assert_eq!(c_fs.decls.len(), 1, "{name} pattern check found_set:\n{dump}");
+            assert_eq!(decl_ident(&tu.ast, c_fs.decls[0].decl), "check");
+            assert!(
+                wr.routes(cid).is_empty(),
+                "{name} pattern check routes must be empty:\n{dump}"
+            );
+            let c_specs: Vec<_> = wr.specs_of(cid).collect();
+            assert_eq!(c_specs.len(), want_specs, "{name} check specs_of len:\n{dump}");
+            for (_, sr) in &c_specs {
+                assert_eq!(decl_ident(&tu.ast, sr.spec), "use");
+                assert_eq!(decl_ident(&tu.ast, sr.entity.expect("check spec entity")), "check");
+                assert!(sr.found.is_none());
+                assert_eq!(wr.spec_routes(sr).len(), 1);
+                assert!(matches!(wr.spec_routes(sr)[0].kind, RouteKind::Ordinary { .. }));
+            }
+        }
+
+        // Variant: OUTER called twice with different arguments (ordinary function and template).
+        {
+            let fn_src =
+                "#include \"t.h\"\nint run(int x, int y){ return OUTER(x, 1) + OUTER(y, 2); }\n";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "twice_fn.cpp", fn_src, compat);
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            assert_eq!(takes.len(), 2, "twice_fn compat={compat}:\n{dump}");
+            assert_ne!(
+                sm.expansion_loc(takes[0].1.range.lo),
+                sm.expansion_loc(takes[1].1.range.lo)
+            );
+            for (tid, tr) in takes {
+                assert!(tr.entity.is_some() && tr.found.is_some());
+                assert!(wr.found_set_id(tid).is_none());
+            }
+
+            let tmpl_src = "\
+#include \"t.h\"
+template<class T> int use(T x, T y){ return OUTER(x, 1) + OUTER(y, 2); }
+template int use<int>(int, int);
+";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "twice_tmpl.cpp", tmpl_src, compat);
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            assert_eq!(takes.len(), 2, "twice_tmpl compat={compat}:\n{dump}");
+            for (tid, tr) in takes {
+                assert!(tr.entity.is_none() && tr.found.is_none());
+                assert!(wr.found_set_id(tid).is_some());
+                assert_eq!(wr.specs_of(tid).count(), 1);
+            }
+        }
+
+        // Variant: OUTER in a nested template, in a lambda inside a template, and with a dependent callee.
+        {
+            let nested_src = "\
+#include \"t.h\"
+template<class A> struct Box {
+  template<class B> int m(B x) { return OUTER(x, 1); }
+};
+int u(Box<int> &b, long v) { return b.m(v); }
+";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "nested_tmpl.cpp", nested_src, compat);
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            assert_eq!(takes.len(), 1, "nested_tmpl compat={compat}:\n{dump}");
+            let (tid, tr) = takes[0];
+            assert!(tr.entity.is_none() && tr.found.is_none());
+            assert!(wr.found_set_id(tid).is_some());
+            assert_eq!(wr.specs_of(tid).count(), 1, "nested_tmpl specs:\n{dump}");
+
+            let lambda_src = "\
+#include \"t.h\"
+template<class T> int lam(T x) { return [&]() { return OUTER(x, 1); }(); }
+template int lam<int>(int);
+";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "lambda_tmpl.cpp", lambda_src, compat);
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            assert_eq!(takes.len(), 1, "lambda_tmpl compat={compat}:\n{dump}");
+            let (tid, tr) = takes[0];
+            assert!(tr.entity.is_none() && tr.found.is_none());
+            assert!(wr.found_set_id(tid).is_some());
+            assert_eq!(wr.specs_of(tid).count(), 1, "lambda_tmpl specs:\n{dump}");
+
+            let dep_hdr = "\
+int check(const char*,int,int);
+#define INNER(v, m) check(#v, v, m)
+#define OUTER_DEP(e, m) INNER(T::take(e), m)
+";
+            let dep_src = "\
+#include \"t.h\"
+struct S { static int take(int &) { return 1; } };
+template<class T> int use_dep(int x) { return OUTER_DEP(x, 1); }
+template int use_dep<S>(int);
+";
+            let (tu, sm, dump) = parse_with_hdr(dep_hdr, "dep_callee.cpp", dep_src, compat);
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            assert_eq!(takes.len(), 1, "dep_callee compat={compat}:\n{dump}");
+            let (tid, tr) = takes[0];
+            assert!(tr.entity.is_none() && tr.found.is_none());
+            // Dependent qualified member `T::take` has no definition-time found_set,
+            // and resolves in `specs_of(tid)` to `S::take`.
+            assert!(wr.found_set_id(tid).is_none(), "dep_callee take found_set_id:\n{dump}");
+            let specs: Vec<_> = wr.specs_of(tid).collect();
+            assert_eq!(specs.len(), 1, "dep_callee take specs:\n{dump}");
+            assert_eq!(decl_ident(&tu.ast, specs[0].1.entity.expect("S::take")), "take");
+        }
+    }
+}
