@@ -2094,6 +2094,12 @@ template <class T> struct Pick<T**> { static constexpr int v = 2; };
 template <class T> requires __is_same(T, double) struct Pick<T*> { static constexpr int v = 3; };
 static_assert(Pick<int**>::v == 2);
 
+template <class T> constexpr int vpick = 0;
+template <class T> constexpr int vpick<T*> = 1;
+template <class T> constexpr int vpick<T**> = 2;
+template <class T> requires __is_same(T, double) constexpr int vpick<T*> = 3;
+static_assert(vpick<int**> == 2);
+
 struct OnlyIntTag {};
 int tag_of(OnlyIntTag);
 template <class T> concept DirectConcept = requires(T x) { tag_of(x); };
@@ -2110,36 +2116,86 @@ int call_holder(Holder<long> h) { return h.pick(1L); }
         let wr = &fe.ast.written_refs;
         let idx = wr.subst_outcome_index();
 
-        // Counterexample 1: Pick<int*> has 2 Substituted partials + 1 Failed partial at the same place.
-        let mut prod_pm = 0;
-        let mut att_sub_pm = 0;
-        let mut att_fail_pm = 0;
+        // Counterexample 1a: class partial through NNS (`Pick<int**>::v`) —
+        // winner is Produced/InOutcome; unselected & failed partials carry
+        // Attempt + PlaceIncomplete::UnrecordedSelection -> Unplaced(UnrecordedSelection).
+        // Counterexample 1b: variable template partial with a recorded
+        // selection place (`vpick<int**>`) — winner is Produced/InOutcome;
+        // unselected & failed partials have no PlaceIncomplete -> EvidenceOnly.
+        let mut class_prod_pm = 0;
+        let mut class_att_sub_pm = 0;
+        let mut class_att_fail_pm = 0;
+        let mut var_prod_pm = 0;
+        let mut var_att_sub_pm = 0;
+        let mut var_att_fail_pm = 0;
         for (id, k) in wr.subst_keys() {
             if k.kind != SubstKind::PartialMatch {
                 continue;
             }
+            let name =
+                fe.ast.decls.get(k.template).name().as_ident().map(|s| s.as_str(fe.ast.symbols()));
             let places: Vec<_> = wr.subst_attempt_places_with_roles(id).collect();
             assert!(!places.is_empty(), "PartialMatch should have a place attachment");
+            let is_var = name == Some("vpick");
             if k.outcome == SubstOutcome::Substituted
                 && places.iter().any(|&(_, r)| r == DelegationRole::Produced)
             {
                 assert_eq!(idx.key_membership(id), KeyOutcomeMembership::InOutcome);
                 assert!(idx.key_in_outcome(id));
-                prod_pm += 1;
+                if is_var {
+                    var_prod_pm += 1;
+                } else {
+                    class_prod_pm += 1;
+                }
             } else if k.outcome == SubstOutcome::Substituted {
                 assert!(places.iter().all(|&(_, r)| r == DelegationRole::Attempt));
-                assert_eq!(idx.key_membership(id), KeyOutcomeMembership::EvidenceOnly);
+                if is_var {
+                    assert_eq!(wr.subst_place_incomplete(id), None);
+                    assert_eq!(idx.key_membership(id), KeyOutcomeMembership::EvidenceOnly);
+                    var_att_sub_pm += 1;
+                } else {
+                    assert_eq!(
+                        wr.subst_place_incomplete(id),
+                        Some(PlaceIncomplete::UnrecordedSelection)
+                    );
+                    assert_eq!(
+                        idx.key_membership(id),
+                        KeyOutcomeMembership::Unplaced(PlaceIncomplete::UnrecordedSelection)
+                    );
+                    class_att_sub_pm += 1;
+                }
                 assert!(!idx.key_in_outcome(id));
-                att_sub_pm += 1;
             } else {
                 assert!(places.iter().all(|&(_, r)| r == DelegationRole::Attempt));
-                assert_eq!(idx.key_membership(id), KeyOutcomeMembership::EvidenceOnly);
-                att_fail_pm += 1;
+                if is_var {
+                    assert_eq!(wr.subst_place_incomplete(id), None);
+                    assert_eq!(idx.key_membership(id), KeyOutcomeMembership::EvidenceOnly);
+                    var_att_fail_pm += 1;
+                } else {
+                    assert_eq!(
+                        wr.subst_place_incomplete(id),
+                        Some(PlaceIncomplete::UnrecordedSelection)
+                    );
+                    assert_eq!(
+                        idx.key_membership(id),
+                        KeyOutcomeMembership::Unplaced(PlaceIncomplete::UnrecordedSelection)
+                    );
+                    class_att_fail_pm += 1;
+                }
             }
         }
-        assert_eq!(prod_pm, 1, "exactly one winning PartialMatch is Produced/InOutcome");
-        assert_eq!(att_sub_pm, 1, "less-specialized matching PartialMatch is Attempt/EvidenceOnly");
-        assert_eq!(att_fail_pm, 1, "non-matching PartialMatch is Attempt/EvidenceOnly");
+        assert_eq!(class_prod_pm, 1, "winning class PartialMatch is Produced/InOutcome");
+        assert_eq!(
+            class_att_sub_pm, 1,
+            "unselected class PartialMatch with UnrecordedSelection is Unplaced(UnrecordedSelection)"
+        );
+        assert_eq!(
+            class_att_fail_pm, 1,
+            "failed class PartialMatch with UnrecordedSelection is Unplaced(UnrecordedSelection)"
+        );
+        assert_eq!(var_prod_pm, 1, "winning var PartialMatch is Produced/InOutcome");
+        assert_eq!(var_att_sub_pm, 1, "unselected var PartialMatch is Attempt/EvidenceOnly");
+        assert_eq!(var_att_fail_pm, 1, "failed var PartialMatch is Attempt/EvidenceOnly");
 
         // Counterexample 2: both DirectConcept<long> and CandConcept<long> are Unsatisfied
         // Satisfaction keys attached to Written places, with opposite roles and memberships.
@@ -2398,5 +2454,68 @@ int r = try_only(0);
             "discarded-only ClassDefinition base-clause must read Unplaced(ClassDefinition), not EvidenceOnly"
         );
         assert!(!idx.key_in_outcome(disc_bc));
+    });
+}
+
+/// Pins 3-valued least-fixed-point propagation (`InOutcome > Unplaced > EvidenceOnly`)
+/// in real C++:
+/// - An `Alias` produced ONLY under an unattached `ClassDefinition` `base-clause`
+///   key reads `Unplaced(PlaceIncomplete::ClassDefinition)` (not `EvidenceOnly`).
+/// - An `Alias` produced under an unattached `ClassDefinition` `base-clause` key
+///   AND also reached from a real `Written` place reads `InOutcome`.
+#[test]
+fn outcome_membership_three_valued_unplaced_propagation_and_precedence() {
+    let src = r"
+template <class T, bool V> struct IC { static constexpr bool value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) > 0); };
+template <class T> struct Box { using type = IC<bool, noexcept(W<T>())>; };
+template <class T> using OnlyInBase = typename Box<T>::type;
+template <class T> using SharedWithReal = typename Box<T>::type;
+
+template <class T> struct Der1 : OnlyInBase<T> {};
+template <class T> struct Der2 : SharedWithReal<T> {};
+
+Der1<int> d1;
+Der2<int> d2;
+using RealUse = SharedWithReal<int>;
+";
+    parse_with_keys("three_val_prop", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+
+        let find_alias = |name: &str| {
+            wr.subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::Alias
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == name)
+                })
+                .map_or_else(|| panic!("expected Alias key `{name}`"), |(id, _)| id)
+        };
+
+        let only_base = find_alias("OnlyInBase");
+        assert!(
+            !idx.key_owners(only_base).is_empty(),
+            "OnlyInBase has its BaseClause holder as a Produced owner"
+        );
+        assert_eq!(
+            idx.key_membership(only_base),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition),
+            "key produced under an unattached ClassDefinition BaseClause must propagate to Unplaced(ClassDefinition)"
+        );
+        assert!(!idx.key_in_outcome(only_base));
+
+        let shared = find_alias("SharedWithReal");
+        assert_eq!(
+            idx.key_membership(shared),
+            KeyOutcomeMembership::InOutcome,
+            "Unplaced-reachable key also reached from a real Written seed must read InOutcome"
+        );
+        assert!(idx.key_in_outcome(shared));
     });
 }

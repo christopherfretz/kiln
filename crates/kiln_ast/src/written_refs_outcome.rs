@@ -384,26 +384,32 @@ pub struct SubstKeyOutcome {
 /// Three-valued recursive outcome membership of a committed substitution key
 /// (spec/ast.md §18.14.12, WP-5479).
 ///
-/// Computed as the least fixed point over [`DelegationRole::Produced`]
-/// attachments: a key is [`Self::InOutcome`] iff it is reachable via
-/// `Produced` attachments from at least one non-[`SelectionPlace::Subst`]
-/// `Produced` place attachment. An unreached key with no attachments and a
-/// recorded [`PlaceIncomplete`] reason stays [`Self::Unplaced`] (unknown),
-/// rather than being misclassified as [`Self::EvidenceOnly`]. Everything else
-/// — including attempt-only attachments and unreachable memo cycles — is
-/// [`Self::EvidenceOnly`].
+/// Computed as the three-valued least fixed point over
+/// [`DelegationRole::Produced`] attachments (`InOutcome > Unplaced >
+/// EvidenceOnly`):
+/// - [`Self::InOutcome`]: reachable via `Produced` attachments from at least
+///   one non-[`SelectionPlace::Subst`] `Produced` place attachment.
+/// - [`Self::Unplaced`]: not `InOutcome`, and either carries its own
+///   [`PlaceIncomplete`] mark (regardless of existing attachments), fails
+///   closed with zero owners, or is reachable via `Produced` attachments from
+///   an `Unplaced` seed. When reached only by propagation, carries the minimum
+///   `PlaceIncomplete` discriminant among all reaching `Unplaced` seeds.
+/// - [`Self::EvidenceOnly`]: everything else (attempt-only attachments without
+///   `PlaceIncomplete`, keys reachable only through `Attempt` edges/holders,
+///   and unreachable cycles without `PlaceIncomplete`).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KeyOutcomeMembership {
     /// Reachable from a non-`Subst` `Produced` place attachment via `Produced`
     /// edges.
     InOutcome,
-    /// Not part of the unit's outcome (attempt-only, reachable only through
-    /// `Attempt` edges/holders, or an unreachable cycle).
+    /// Not part of the unit's outcome (attempt-only without `PlaceIncomplete`,
+    /// reachable only through `Attempt` edges/holders, or an unreachable cycle).
     EvidenceOnly,
-    /// Placement is incomplete with no attachments recorded; whether the key
-    /// belongs to the outcome is unknown, so a consumer comparing two images
-    /// treats it as part of the outcome rather than discarding it as evidence.
+    /// Placement is incomplete (on this key itself or on an ancestor reaching
+    /// it via `Produced` edges); whether the key belongs to the outcome is
+    /// unknown, so a consumer comparing two images treats it as part of the
+    /// outcome rather than discarding it as evidence.
     Unplaced(PlaceIncomplete),
 }
 
@@ -436,6 +442,10 @@ impl SubstOutcomeIndex {
     /// Builds the owner, role, and recursive outcome-membership index for all
     /// committed substitution keys in `wr`.
     #[must_use]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "three-valued least-fixed-point BFS (InOutcome > Unplaced > EvidenceOnly)"
+    )]
     pub fn build(wr: &WrittenRefs) -> Self {
         let n = wr.subst_key_len();
         if n == 0 {
@@ -496,6 +506,47 @@ impl SubstOutcomeIndex {
             }
         }
 
+        // Second pass (Unknown / Unplaced least fixed point, O(V + E)):
+        // Bucket non-InOutcome Unknown seeds by PlaceIncomplete discriminant
+        // and drain each bucket in ascending discriminant order so every
+        // reached non-InOutcome key receives the minimum reaching
+        // PlaceIncomplete discriminant without revisiting any edge.
+        let mut unknown_buckets: [Vec<SubstKeyId>; PlaceIncomplete::ALL.len()] =
+            std::array::from_fn(|_| Vec::new());
+        for (i, list) in raw_owners.iter().enumerate() {
+            if in_outcome[i] {
+                continue;
+            }
+            let id = SubstKeyId::from_index(i);
+            let seed_pi = wr
+                .subst_place_incomplete(id)
+                .or_else(|| list.is_empty().then_some(PlaceIncomplete::Unplaced));
+            if let Some(pi) = seed_pi {
+                unknown_buckets[pi as usize].push(id);
+            }
+        }
+        let mut reached_unknown: Vec<Option<PlaceIncomplete>> = vec![None; n];
+        for (disc, seeds) in unknown_buckets.into_iter().enumerate() {
+            if seeds.is_empty() {
+                continue;
+            }
+            let pi = PlaceIncomplete::ALL[disc];
+            for seed in seeds {
+                if reached_unknown[seed.index()].is_none() {
+                    reached_unknown[seed.index()] = Some(pi);
+                    queue.push_back(seed);
+                }
+            }
+            while let Some(holder) = queue.pop_front() {
+                for &child in &prod_out[holder.index()] {
+                    if !in_outcome[child.index()] && reached_unknown[child.index()].is_none() {
+                        reached_unknown[child.index()] = Some(pi);
+                        queue.push_back(child);
+                    }
+                }
+            }
+        }
+
         let mut owners_pool = Vec::new();
         let mut owners_spans = Vec::with_capacity(n);
         let mut roles = Vec::with_capacity(n);
@@ -523,9 +574,7 @@ impl SubstOutcomeIndex {
             let id = SubstKeyId::from_index(i);
             let mem = if in_outcome[i] {
                 KeyOutcomeMembership::InOutcome
-            } else if deduped.is_empty()
-                && let Some(pi) = wr.subst_place_incomplete(id)
-            {
+            } else if let Some(pi) = wr.subst_place_incomplete(id).or(reached_unknown[i]) {
                 KeyOutcomeMembership::Unplaced(pi)
             } else {
                 KeyOutcomeMembership::EvidenceOnly
@@ -1753,5 +1802,222 @@ mod tests {
             ordered,
             vec![(w_invalid, true), (w_early, true), (w_early, false), (w_late, true)]
         );
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "pins 3-valued least fixed point propagation, precedence, min-discriminant, and fail-closed"
+    )]
+    fn outcome_index_three_valued_propagation_and_precedence() {
+        use super::super::{PlaceIncomplete, RefQualifier, RefRole, WrittenRef};
+        use kiln_source::Span;
+
+        let (mut ast, sm, file) = make_ast_and_sm();
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let tu = ast.tu;
+        let mut args = |qt| ast.types.arg_list(&[TemplateArg::ty(qt)]);
+        let a_a = args(QualType::INT);
+        let a_b = args(QualType::LONG);
+        let a_c = args(QualType::CHAR);
+        let a_d = args(QualType::SHORT);
+        let a_e = args(QualType::BOOL);
+        let a_f = args(QualType::FLOAT);
+        let a_g = args(QualType::DOUBLE);
+        let a_h = args(QualType::UCHAR);
+
+        let lo = sm.unique_file_loc(file, 0).unwrap();
+        let w = ast
+            .written_refs
+            .push(WrittenRef {
+                range: Span::new(lo, lo),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: 0,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            })
+            .unwrap();
+
+        let del = |a| SubstDelegation { kind: SubstKind::Alias, template: tu, args: a, extra: 0 };
+
+        // 1. Key produced under an unattached ClassDefinition holder reads Unplaced(ClassDefinition).
+        let k_child_under_unplaced = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_b,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit::default(),
+            )
+            .unwrap();
+        let k_unplaced_holder = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::BaseClause,
+                SubstOutcome::Substituted,
+                tu,
+                a_a,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit {
+                    delegations: &[del(a_b)],
+                    delegation_roles: &[DelegationRole::Produced],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        ast.written_refs.note_place_incomplete(k_unplaced_holder, PlaceIncomplete::ClassDefinition);
+
+        // 2. Key with place_incomplete + ONLY an Attempt attachment reads Unplaced(pi).
+        let k_att_with_pi = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::PartialMatch,
+                SubstOutcome::Substituted,
+                tu,
+                a_c,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit::default(),
+            )
+            .unwrap();
+        ast.written_refs.restore_selection_attempt_link_as(
+            SelectionPlace::Written(w),
+            k_att_with_pi,
+            DelegationRole::Attempt,
+        );
+        ast.written_refs.note_place_incomplete(k_att_with_pi, PlaceIncomplete::UnrecordedSelection);
+
+        // 3. Key reachable from BOTH an Unplaced seed and a real InOutcome seed reads InOutcome.
+        let k_shared_in_out = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_d,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit::default(),
+            )
+            .unwrap();
+        let k_in_holder = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_e,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit {
+                    delegations: &[del(a_d)],
+                    delegation_roles: &[DelegationRole::Produced],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        ast.written_refs.restore_selection_attempt_link_as(
+            SelectionPlace::Written(w),
+            k_in_holder,
+            DelegationRole::Produced,
+        );
+        ast.written_refs.note_place_incomplete(k_shared_in_out, PlaceIncomplete::ClassDefinition);
+
+        // 4. Two Unknown seeds (ClassDefinition=8, ConstEval=6) reach k_min_desc -> min discriminant (ConstEval=6).
+        //    And a 0-owner key with place_incomplete==None fails closed to Unplaced(Unplaced=0).
+        let k_min_desc = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_f,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit::default(),
+            )
+            .unwrap();
+        let k_seed_const_eval = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_g,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit {
+                    delegations: &[
+                        del(a_f),
+                        SubstDelegation {
+                            kind: SubstKind::BaseClause,
+                            template: tu,
+                            args: a_a,
+                            extra: 0,
+                        },
+                    ],
+                    delegation_roles: &[DelegationRole::Produced, DelegationRole::Produced],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        ast.written_refs.note_place_incomplete(k_seed_const_eval, PlaceIncomplete::ConstEval);
+        // k_unplaced_holder (ClassDefinition=8) is reached by k_seed_const_eval (ConstEval=6),
+        // yet keeps its OWN ClassDefinition, while k_child_under_unplaced (own None) gets min = ConstEval(6)!
+        let k_fail_closed = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                tu,
+                a_h,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit::default(),
+            )
+            .unwrap();
+
+        let idx = ast.written_refs.subst_outcome_index();
+        assert_eq!(
+            idx.key_membership(k_unplaced_holder),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ClassDefinition)
+        );
+        // k_child_under_unplaced is reached by k_seed_const_eval (6) via k_unplaced_holder (8).
+        assert_eq!(
+            idx.key_membership(k_child_under_unplaced),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ConstEval)
+        );
+        assert_eq!(
+            idx.key_membership(k_att_with_pi),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::UnrecordedSelection)
+        );
+        assert_eq!(idx.key_membership(k_shared_in_out), KeyOutcomeMembership::InOutcome);
+        assert!(idx.key_in_outcome(k_shared_in_out));
+        assert_eq!(
+            idx.key_membership(k_min_desc),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::ConstEval)
+        );
+        assert_eq!(
+            idx.key_membership(k_fail_closed),
+            KeyOutcomeMembership::Unplaced(PlaceIncomplete::Unplaced)
+        );
+        assert!(!idx.key_in_outcome(k_fail_closed));
     }
 }

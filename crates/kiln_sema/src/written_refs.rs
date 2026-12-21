@@ -2631,10 +2631,22 @@ impl Sema<'_, '_> {
             }
         }
 
+        let outcome_index = wr.subst_outcome_index();
         for (id, k) in wr.subst_keys() {
             let at = sm.spelling_loc(self.ast.decls.get(k.template).loc());
             let region_decl = wr.subst_region_decl(&self.ast, id);
             let has_region = wr.has_subst_region_for(region_decl, k.kind);
+
+            if outcome_index.key_owners(id).is_empty() && wr.subst_place_incomplete(id).is_none() {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} ({:?}) has zero owners (no delegations and no places) without PlaceIncomplete",
+                        id.index(),
+                        k.kind
+                    ),
+                );
+            }
 
             // Failure-point presence, reason, and child bounds across every key kind (WP-4670 PR 5).
             let fail = wr.subst_fail(id);
