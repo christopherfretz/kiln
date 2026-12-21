@@ -235,19 +235,37 @@ keys  key=alias:Copy@57:26<MA<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Copy@57:26<MA<int>> place=written:template@58:12
 keys  key=alias:Copy@57:26<MA<int>> root[0]=IC<bool, __is_constructible(MA<int>, const MA<int> &)>
 keys  key=base-clause:H@28:27<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:H@28:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:H@28:27<int> place=spec-entry:template@42:32 in=DT<int>@42:27
+keys  key=base-clause:H@28:27<int> place=spec-entry:type@34:82 in=ctor_v<DT<int>>@34:54
+keys  key=base-clause:H@28:27<int> place=subst:alias:Conv@32:35<Sel<DT<int>>, Meta>
 keys  key=base-clause:H@28:27<int> root[0]=Pick<noexcept(W<int>()), Meta, Other>::type
 keys  key=base-clause:H@28:27<int> unaccounted-misses=1
 keys  key=base-clause:H@28:27<long> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:H@28:27<long> place=spec-entry:expr@40:26 in=Sel<DT<long>>@39:27
+keys  key=base-clause:H@28:27<long> place=spec-entry:template@42:32 in=DT<long>@42:27
+keys  key=base-clause:H@28:27<long> place=spec-entry:type@34:82 in=ctor_v<DT<long>>@34:54
+keys  key=base-clause:H@28:27<long> place=subst:alias:Copy@57:26<MA<DT<long>>>
+keys  key=base-clause:H@28:27<long> place=subst:deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0
+keys  key=base-clause:H@28:27<long> place=tokenless:type-query@32:51 in=Conv@32:35
 keys  key=base-clause:H@28:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:H@28:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
 keys  key=base-clause:H@28:27<long> unaccounted-misses=1
 keys  key=base-clause:HT@67:27<int> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:HT@67:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:HT@67:27<int> place=spec-entry:nns@68:81 in=ctor_t_v<int>@68:42
+keys  key=base-clause:HT@67:27<int> place=spec-entry:nns@77:42 in=SelR<int>@76:27
+keys  key=base-clause:HT@67:27<int> place=spec-entry:nns@80:54 in=SelRaw<int>@79:27
+keys  key=base-clause:HT@67:27<int> place=subst:alias:Conv@32:35<SelR<int>, Meta>
+keys  key=base-clause:HT@67:27<int> place=subst:alias:Conv@32:35<SelRaw<int>, Meta>
+keys  key=base-clause:HT@67:27<int> place=subst:alias:Conv@32:35<SelT<int>, Meta>
 keys  key=base-clause:HT@67:27<int> root[0]=Pick<noexcept(W<int>()), PI, PD>::type
 keys  key=base-clause:HT@67:27<int> unaccounted-misses=1
 keys  key=base-clause:HT@67:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:HT@67:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:HT@67:27<long> place=spec-entry:nns@68:81 in=ctor_t_v<long>@68:42
+keys  key=base-clause:HT@67:27<long> place=spec-entry:nns@77:42 in=SelR<long>@76:27
+keys  key=base-clause:HT@67:27<long> place=spec-entry:nns@80:54 in=SelRaw<long>@79:27
+keys  key=base-clause:HT@67:27<long> place=subst:alias:Conv@32:35<SelR<long>, Meta>
+keys  key=base-clause:HT@67:27<long> place=subst:alias:Conv@32:35<SelRaw<long>, Meta>
+keys  key=base-clause:HT@67:27<long> place=subst:alias:Conv@32:35<SelT<long>, Meta>
 keys  key=base-clause:HT@67:27<long> root[0]=Pick<noexcept(W<long>()), PI, PD>::type
 keys  key=base-clause:HT@67:27<long> unaccounted-misses=1
 keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 rows=1 unaccounted=1 failed cert=0
@@ -287,10 +305,13 @@ keys  key=partial:Pick@25:37<false, PI, PD> root[0]=false
 keys  key=partial:Pick@25:37<false, PI, PD> root[1]=PI
 keys  key=partial:Pick@25:37<false, PI, PD> root[2]=PD
 keys  key=var-init:ctor_v@34:54<Del, pack<>...> rows=0 unaccounted=0 cert=1
-keys  key=var-init:ctor_v@34:54<Del, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_v@34:54<Del, pack<>...> place=spec-entry:expr@77:26 in=SelR<long>@76:27
 keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> rows=0 unaccounted=0 cert=1
-keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> place=spec-entry:base@55:33 in=Opt<HC<long>>@55:27
+keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> place=spec-entry:expr@40:26 in=Sel<HC<long>>@39:27
 keys  key=var-init:ctor_v@34:54<int, pack<>...> rows=0 unaccounted=0 cert=1
-keys  key=var-init:ctor_v@34:54<int, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_v@34:54<int, pack<>...> place=spec-entry:base@55:33 in=Opt<int>@55:27
+keys  key=var-init:ctor_v@34:54<int, pack<>...> place=spec-entry:expr@40:26 in=Sel<int>@39:27
+keys  key=var-init:ctor_v@34:54<int, pack<>...> place=spec-entry:expr@77:26 in=SelR<int>@76:27
 token-less  32:51  type-query -> (none) in=Conv@32:35 spec=Conv@32:35
 token-less  57:42  type-query -> (none) in=Copy@57:26 spec=Copy@57:26

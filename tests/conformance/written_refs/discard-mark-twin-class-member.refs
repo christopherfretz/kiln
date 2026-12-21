@@ -48,10 +48,10 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:ded
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1>@12:58 for=written:expr@14:22@14:22
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1>@12:58 for=written:expr@17:22@17:22
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, dm::Meta> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, dm::Meta> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, dm::Meta> place=spec-entry:nns@11:60 in=Box<Meta2>::ok@11:55
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, dm::Meta> root[0]=integral_constant<bool, __is_convertible(Meta2, dm::Meta)>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=spec-entry:nns@11:60 in=Box<dm::Str>::ok@11:55
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Meta)>
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><Meta2>#default1/e0 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><Meta2>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
