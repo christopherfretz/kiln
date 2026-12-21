@@ -711,9 +711,6 @@ impl Sema<'_, '_> {
             self.keep_template_id_end(ule, e);
             let Some(x) = self.member_overload(e) else {
                 // `this` is type-dependent: resolved at instantiation.
-                if let Some(begin) = self.ast.templates.expr_begin.get(ule).copied() {
-                    let _ = self.ast.templates.expr_begin.insert(e, begin);
-                }
                 return ControlFlow::Break(Some(UnresolvedCall::Dependent(e)));
             };
             self.retarget_written_ref(ule, x);
