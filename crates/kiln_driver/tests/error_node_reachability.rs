@@ -3226,11 +3226,10 @@ fn wp5507_bmi_carry_property_across_export_and_reference_shapes() {
                         || (n.kind() == DeclKind::Function
                             && ast.spec_info(d).is_some()
                             && ast.decls.function(d).is_some_and(|f| {
-                                f.params.iter().any(|&p| {
-                                    ast.decls
-                                        .get(p)
-                                        .ty()
-                                        .is_some_and(|t| t == kiln_ast::types::QualType::INT)
+                                ast.lists.iter::<DeclId>(f.params).any(|p| {
+                                    ast.decls.get(p).ty().is_some_and(|t| {
+                                        ast.types.builtin(t) == Some(BuiltinType::Int)
+                                    })
                                 })
                             }));
                     assert!(
