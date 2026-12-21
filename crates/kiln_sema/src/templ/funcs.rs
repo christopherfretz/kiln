@@ -1089,6 +1089,35 @@ impl Sema<'_, '_> {
                     })
                     .collect()
             }
+            Some(q) if self.kind_of(q) == DeclKind::CXXRecord => {
+                let def = self.ast.definition(q).unwrap_or(q);
+                self.lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary)
+                    .found
+                    .into_iter()
+                    .filter(|&c| {
+                        !matches!(
+                            self.kind_of(c),
+                            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
+                        )
+                    })
+                    .collect()
+            }
+            Some(q)
+                if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) =>
+            {
+                self.lookup_in_dn(q, name, crate::lookup::LookupKind::Ordinary)
+                    .found
+                    .into_iter()
+                    .filter_map(|c| {
+                        if self.kind_of(c) == DeclKind::UsingShadow {
+                            let t = self.ast.strip_shadow(c);
+                            self.decl_in_namespace_or_inline_set(q, t).then_some(t)
+                        } else {
+                            Some(c)
+                        }
+                    })
+                    .collect()
+            }
             Some(_) => self.prev_candidates_dn(name, d.qualifier),
         };
         let templates = self.function_templates_in(&found);
@@ -1776,7 +1805,15 @@ impl Sema<'_, '_> {
         if !in_spec {
             return None;
         }
-        let mut cands = self.prev_candidates_dn(name, Some(q));
+        let def = self.ast.definition(q).unwrap_or(q);
+        let mut cands: Vec<DeclId> = self
+            .lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary)
+            .found
+            .into_iter()
+            .filter(|&c| {
+                !matches!(self.kind_of(c), DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow)
+            })
+            .collect();
         // An invalid out-of-line declaration is not found (clang does
         // not add it to its context).
         cands.retain(|&c| !self.ast.decls.get(c).has(DeclFlags::INVALID));

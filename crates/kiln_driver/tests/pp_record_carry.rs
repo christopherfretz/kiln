@@ -2638,3 +2638,203 @@ int pre_v = 1;
         }
     }
 }
+
+/// WP-5496 (10) & (9): `PpRecord::invalid_paste_row` through a restored PCH
+/// snapshot whose prefix holds the macro and whose main file makes the failing
+/// call, plus C mode and `-fclang-compat=19` / `22` diagnostic parity.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers PCH snapshot restore, C++ mode, and C mode at both compat levels"
+)]
+fn invalid_paste_row_across_pch_snapshot_and_compat_modes() {
+    use kiln_diag::DiagId;
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+    use kiln_pp::{MadeKind, Origin};
+
+    let d = tree(
+        "wp5496-pch-invalid-paste",
+        &[
+            (
+                "prefix.h",
+                "#define DROP(...)\n\
+                 #define USE(x) DROP(prefix_ ## x) x\n",
+            ),
+            (
+                "main.cpp",
+                "namespace n { struct X {}; }\n\
+                 using T = USE(::n::X);\n",
+            ),
+            (
+                "standalone.cpp",
+                "#define DROP(...)\n\
+                 #define USE(x) DROP(prefix_ ## x) x\n\
+                 namespace n { struct X {}; }\n\
+                 using T = USE(::n::X);\n",
+            ),
+            (
+                "main.c",
+                "#define DROP(...)\n\
+                 #define USE(x) DROP(prefix_ ## x) x\n\
+                 int USE(+);\n",
+            ),
+        ],
+    );
+
+    for compat in ["19", "22"] {
+        let pch_name = format!("prefix-c{compat}.pch");
+        // Build a PCH snapshot carrying the full preprocessing record at this compat level.
+        ok(
+            d.as_path(),
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                &format!("-fclang-compat={compat}"),
+                "-x",
+                "c++-header",
+                "-fkiln-pch-snapshot=write",
+                "-fkiln-pp-record",
+                "prefix.h",
+                "-o",
+                &pch_name,
+            ],
+        );
+
+        let via_pch = run(
+            d.as_path(),
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                &format!("-fclang-compat={compat}"),
+                "-include-pch",
+                &pch_name,
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main.cpp",
+            ],
+        );
+        assert_ne!(via_pch.code, 0, "compat={compat}: expected invalid-paste error");
+        assert!(
+            via_pch.stderr.contains("snapshot matches; restoring it"),
+            "compat={compat}: {}",
+            via_pch.stderr
+        );
+        assert!(
+            via_pch.stderr.contains("pasting formed 'prefix_::', an invalid preprocessing token"),
+            "compat={compat}: {}",
+            via_pch.stderr
+        );
+        let via_inc = run(
+            d.as_path(),
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                &format!("-fclang-compat={compat}"),
+                "-include",
+                "prefix.h",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(via_pch.stdout, via_inc.stdout, "compat={compat}: PCH vs -include dump");
+
+        let mut opts = FrontEndOptions::default();
+        opts.working_directory = Some(d.as_path().to_path_buf());
+        opts.call_on_cut_short = true;
+        let args: Vec<String> = [
+            "-std=c++20",
+            "--target=aarch64-unknown-linux-gnu",
+            &format!("-fclang-compat={compat}"),
+            "-fkiln-pp-record",
+            "-fsyntax-only",
+            "standalone.cpp",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+        let rep = run_front_end("kiln++", &args, opts, |fe| {
+            let rec = fe.pp.record().expect("pp record active after PCH restore");
+            let invs: Vec<_> = rec
+                .mades()
+                .filter(|&b| rec.made(fe.sm, b).is_some_and(|m| m.kind == MadeKind::InvalidPaste))
+                .collect();
+            assert_eq!(invs.len(), 1, "compat={compat}: expected 1 InvalidPaste");
+            let row = rec.invalid_paste_row(fe.sm, invs[0]).expect("paired invalid Paste row");
+            assert_eq!(row.kind, MadeKind::Paste);
+            assert!(row.invalid);
+            assert_eq!(row.operands.len(), 2);
+            assert!(matches!(rec.origin(fe.sm, row.operands[0]), Origin::Body { .. }));
+            let Origin::Arg { exp, arg: 0, .. } = rec.origin(fe.sm, row.operands[1]) else {
+                panic!("compat={compat}: expected right operand Origin::Arg");
+            };
+            let a = rec.args(exp).next().expect("arg 0");
+            let (f, lo) = fe.sm.offset_of(fe.sm.spelling_loc(a.span.lo)).unwrap();
+            let (_, hi) = fe.sm.offset_of(fe.sm.spelling_loc(a.span.hi)).unwrap();
+            fe.sm.text(f)[lo as usize..hi as usize].to_owned()
+        })
+        .expect("run_front_end");
+
+        let arg_slice = rep.value.unwrap_or_else(|| {
+            panic!("compat={compat}: closure did not run: {:?}", rep.diagnostics)
+        });
+        assert_eq!(arg_slice, "::n::X", "compat={compat}");
+        let pds: Vec<_> = rep
+            .diagnostics
+            .iter()
+            .filter(|diag| diag.id == Some(DiagId::pp_paste_invalid_token))
+            .collect();
+        assert_eq!(pds.len(), 1, "compat={compat}: diags={:?}", rep.diagnostics);
+        assert_eq!(
+            pds[0].message, "pasting formed 'prefix_::', an invalid preprocessing token",
+            "compat={compat}"
+        );
+
+        // C mode at both compat 19 and 22: diagnostic text and operand resolution match.
+        let mut copts = FrontEndOptions::default();
+        copts.working_directory = Some(d.as_path().to_path_buf());
+        copts.call_on_cut_short = true;
+        let cargs: Vec<String> = [
+            "-std=c11",
+            "--target=aarch64-unknown-linux-gnu",
+            &format!("-fclang-compat={compat}"),
+            "-fkiln-pp-record",
+            "-fsyntax-only",
+            "main.c",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let crep = run_front_end("kiln", &cargs, copts, |fe| {
+            let rec = fe.pp.record().expect("pp record active in C mode");
+            let invs: Vec<_> = rec
+                .mades()
+                .filter(|&b| rec.made(fe.sm, b).is_some_and(|m| m.kind == MadeKind::InvalidPaste))
+                .collect();
+            assert_eq!(invs.len(), 1, "C compat={compat}");
+            let row = rec.invalid_paste_row(fe.sm, invs[0]).expect("C invalid paste row");
+            let Origin::Arg { exp, arg: 0, .. } = rec.origin(fe.sm, row.operands[1]) else {
+                panic!("C compat={compat}: expected right operand Origin::Arg");
+            };
+            let a = rec.args(exp).next().unwrap();
+            let (f, lo) = fe.sm.offset_of(fe.sm.spelling_loc(a.span.lo)).unwrap();
+            let (_, hi) = fe.sm.offset_of(fe.sm.spelling_loc(a.span.hi)).unwrap();
+            fe.sm.text(f)[lo as usize..hi as usize].to_owned()
+        })
+        .expect("C run_front_end");
+        assert_eq!(crep.value.as_deref(), Some("+"), "C compat={compat}");
+        let cpds: Vec<_> = crep
+            .diagnostics
+            .iter()
+            .filter(|diag| diag.id == Some(DiagId::pp_paste_invalid_token))
+            .collect();
+        assert_eq!(cpds.len(), 1, "C compat={compat}");
+        assert_eq!(
+            cpds[0].message, "pasting formed 'prefix_+', an invalid preprocessing token",
+            "C compat={compat}"
+        );
+    }
+}

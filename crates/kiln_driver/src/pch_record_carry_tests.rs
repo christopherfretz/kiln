@@ -398,3 +398,138 @@ fn macro_records_through_a_real_pch_prefix_answer_as_include() {
     assert_eq!(live.len(), restored.len());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+fn extract_invalid_paste_operands(sm: &SourceManager, rec: &PpRecord) -> (String, String, String) {
+    use kiln_pp::{MadeKind, Origin};
+
+    let invs: Vec<Loc> = rec
+        .mades()
+        .filter(|&b| rec.made(sm, b).is_some_and(|m| m.kind == MadeKind::InvalidPaste))
+        .collect();
+    assert_eq!(invs.len(), 1, "expected exactly 1 InvalidPaste entry");
+    let row = rec.invalid_paste_row(sm, invs[0]).expect("paired invalid Paste row");
+    assert_eq!(row.kind, MadeKind::Paste);
+    assert!(row.invalid);
+    assert_eq!(row.operands.len(), 2);
+    assert!(matches!(rec.origin(sm, row.operands[0]), Origin::Body { .. }));
+    let left_text = rec.made_text(sm, row.base).unwrap().to_owned();
+    let Origin::Arg { exp, arg: 0, .. } = rec.origin(sm, row.operands[1]) else {
+        panic!("expected right operand Origin::Arg");
+    };
+    let a = rec.args(exp).next().expect("arg 0");
+    let (f, lo) = sm.offset_of(sm.spelling_loc(a.span.lo)).unwrap();
+    let (_, hi) = sm.offset_of(sm.spelling_loc(a.span.hi)).unwrap();
+    let arg_slice = sm.text(f)[lo as usize..hi as usize].to_owned();
+    let (rf, ro) = sm.offset_of(sm.spelling_loc(row.operands[1])).unwrap();
+    let rhs_tok = sm.text(rf)[ro as usize..ro as usize + 2].to_owned();
+    (left_text, rhs_tok, arg_slice)
+}
+
+/// WP-5496 (10): `PpRecord::invalid_paste_row` through a real PCH snapshot
+/// whose prefix defines the pasting macro and whose main file triggers the
+/// failing paste matches `-include`.
+#[test]
+fn invalid_paste_row_through_real_pch_snapshot_matches_include() {
+    let d =
+        std::env::temp_dir().join(format!("kiln-wp5496-pch-invalid-paste-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let (h_path, pch_path, use_path) = (d.join("h.h"), d.join("h.pch"), d.join("use.cpp"));
+    std::fs::write(
+        &h_path,
+        "#define DROP(...)\n\
+         #define USE(x) DROP(prefix_ ## x) x\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &use_path,
+        "namespace n { struct X {}; }\n\
+         using T = USE(::n::X);\n",
+    )
+    .unwrap();
+    let (h_s, pch_s, use_s) = (
+        h_path.to_str().unwrap().to_owned(),
+        pch_path.to_str().unwrap().to_owned(),
+        use_path.to_str().unwrap().to_owned(),
+    );
+
+    let prod_err = Capture::default();
+    let prod_rc = crate::run_as(
+        "kiln++",
+        &[
+            "-std=c++20",
+            "--target=aarch64-unknown-linux-gnu",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            &h_s,
+            "-o",
+            &pch_s,
+        ]
+        .map(String::from),
+        crate::Io {
+            stdout: Box::new(Capture::default()),
+            stderr: SharedWriter::new(prod_err.clone()),
+            stdin: Box::new(std::io::empty()),
+        },
+    );
+    assert_eq!(prod_rc, 0, "{}", prod_err.text());
+
+    // Fresh `-include h.h use.cpp`.
+    let inc_argv = [
+        "-std=c++20",
+        "--target=aarch64-unknown-linux-gnu",
+        "-fkiln-pp-record",
+        "-fsyntax-only",
+        "-include",
+        &h_s,
+        &use_s,
+    ];
+    let live = with_job(&inc_argv, &use_s, |sjob, _, err| {
+        let sm = SourceManager::new();
+        let interner = Interner::new();
+        let diag_opts = crate::diag_options(sjob.0.args);
+        let engine = crate::make_engine(&sm, &diag_opts, SharedWriter::new(err.clone()), None);
+        let inputs = sjob.0.pp_inputs(&sm, &engine).expect("pp inputs");
+        let (mut pp, _deps) =
+            sjob.0.build_preprocessor(&sm, &engine, &interner, inputs, true).expect("pp");
+        let _ = received(&mut pp);
+        assert_eq!(engine.error_count(), 1, "{}", err.text());
+        extract_invalid_paste_operands(&sm, pp.record().expect("recording"))
+    });
+
+    // Restored `-include-pch h.pch use.cpp`.
+    let pch_argv = [
+        "-std=c++20",
+        "--target=aarch64-unknown-linux-gnu",
+        "-fkiln-pp-record",
+        "-fkiln-pch-snapshot=load",
+        "-fsyntax-only",
+        "-include-pch",
+        &pch_s,
+        &use_s,
+    ];
+    let restored = with_job(&pch_argv, &use_s, |sjob, args, err| {
+        let snap = args.pch.snapshot_use.as_ref().expect("snapshot must match consumer flags");
+        let (sm, interner, mut restore) = open(snap).expect("open snapshot");
+        let diag_opts = crate::diag_options(args);
+        let mut engine = crate::make_engine(&sm, &diag_opts, SharedWriter::new(err.clone()), None);
+        engine.snap_restore(&mut restore.reader).expect("restore diag engine");
+        let inputs = sjob.0.pp_inputs(&sm, &engine).expect("pp inputs");
+        let target = sjob.target(&engine).expect("target");
+        let (_sema, mut pp, _deps, _popts) = sjob
+            .0
+            .restore_front(&sm, &engine, &interner, inputs, &mut restore, &target, || {
+                sjob.parse_options()
+            })
+            .expect("restore_front");
+        let _ = received(&mut pp);
+        assert_eq!(engine.error_count(), 1, "{}", err.text());
+        extract_invalid_paste_operands(&sm, pp.record().expect("recording"))
+    });
+
+    assert_eq!(live, ("prefix_".to_owned(), "::".to_owned(), "::n::X".to_owned()));
+    assert_eq!(restored, live);
+    let _ = std::fs::remove_dir_all(&d);
+}
