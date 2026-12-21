@@ -292,6 +292,7 @@ impl Substituter<'_, '_, '_> {
             if r != e
                 && self.sema.ast.written_refs.subst_keys_on()
                 && self.sema.in_template()
+                && !self.sema.is_err_expr(r)
                 && self
                     .sema
                     .ast
@@ -334,6 +335,7 @@ impl Substituter<'_, '_, '_> {
             if r != e
                 && self.sema.ast.written_refs.subst_keys_on()
                 && self.sema.in_template()
+                && !self.sema.is_err_expr(r)
                 && self
                     .sema
                     .ast

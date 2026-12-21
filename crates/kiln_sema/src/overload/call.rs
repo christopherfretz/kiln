@@ -611,7 +611,7 @@ impl Sema<'_, '_> {
             && let ControlFlow::Break(r) =
                 self.implicit_object_call(ule, &cands, naming, args, braced)
         {
-            return r.map(|e| UnresolvedCall::Resolved(e, false));
+            return r;
         }
         let mut set = self.begin_set(SetKind::Normal, at);
         self.defer_templates(&mut set);
@@ -694,7 +694,7 @@ impl Sema<'_, '_> {
         naming: Option<DeclId>,
         args: &[ExprId],
         braced: &[Option<InitList>],
-    ) -> ControlFlow<Option<ExprId>> {
+    ) -> ControlFlow<Option<UnresolvedCall>> {
         let (name, loc) = (self.ast.unresolved_name(ule), self.ast.exprs.get(ule).loc());
         // `f<args>(…)` / `C::f<args>(…)` naming member function templates
         // where `this` may be used: the object argument is the implicit
@@ -711,13 +711,19 @@ impl Sema<'_, '_> {
             self.keep_template_id_end(ule, e);
             let Some(x) = self.member_overload(e) else {
                 // `this` is type-dependent: resolved at instantiation.
-                return ControlFlow::Break(Some(e));
+                if let Some(begin) = self.ast.templates.expr_begin.get(ule).copied() {
+                    let _ = self.ast.templates.expr_begin.insert(e, begin);
+                }
+                return ControlFlow::Break(Some(UnresolvedCall::Dependent(e)));
             };
             self.retarget_written_ref(ule, x);
             // The access ends at the template-id's `>`, as the member it
             // resolves to does.
             self.keep_template_id_end(ule, x);
-            return ControlFlow::Break(self.resolve_member_call(e, args, braced));
+            return ControlFlow::Break(
+                self.resolve_member_call(e, args, braced)
+                    .map(|r| UnresolvedCall::Resolved(r, false)),
+            );
         }
         if self.lacks_implicit_object(cands) {
             // [expr.prim.id.general]/3, [over.match.call.general]/2.2:

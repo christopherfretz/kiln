@@ -24,6 +24,10 @@ pub use kiln_diag::{
 };
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
+pub use kiln_pp::{
+    SkippedDroppedDirReason, SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin,
+    SkippedProbeOutcome,
+};
 use kiln_sema::Oven;
 use kiln_sema::stack_guard::StackGuard;
 use kiln_sema::target::Target;
@@ -362,6 +366,24 @@ pub struct FrontEnd<'r, 'sm> {
     /// How far the unit got: [`UnitEnd::Complete`], unless
     /// [`FrontEndOptions::call_on_cut_short`] is set (WP-5444).
     pub unit_end: &'r UnitEnd,
+}
+
+impl FrontEnd<'_, '_> {
+    /// Cumulative, deterministically sorted (by `path` bytes) snapshot of all
+    /// candidate paths probed outside entered files during post-parse queries
+    /// on this unit (WP-5477, `spec/ast.md` §4.3.1).
+    ///
+    /// Returns `Some(Vec::new())` when no post-parse query has probed any
+    /// skipped header (including when the unit was parsed without a
+    /// preprocessing record), and `None` only if a custom
+    /// [`kiln_pp::SkippedIncludeLookup`] does not record probes.
+    #[must_use]
+    pub fn skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>> {
+        match self.pp.record() {
+            Some(pp) => pp.skipped_probes(),
+            None => Some(Vec::new()),
+        }
+    }
 }
 
 impl std::fmt::Debug for FrontEnd<'_, '_> {

@@ -95,6 +95,7 @@ impl Sema<'_, '_> {
             m.targs,
             loc,
         );
+        self.retarget_written_ref(x, r);
         self.keep_template_id_end(x, r);
         Some(r)
     }
