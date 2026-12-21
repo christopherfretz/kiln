@@ -178,7 +178,7 @@ impl WrittenRefs {
             State::Open => Status::Unknown(Unknown::OpenUnit),
             State::Gap(why) => Status::Unknown(why),
             State::Sealed => {
-                let chain = pattern_chain(ast, owner);
+                let chain = pattern_chain(self, ast, owner);
                 if self.instantiation.prefix_decls != 0
                     && !chain.as_deref().is_some_and(|ids| self.observes_chain(ids))
                 {
@@ -227,12 +227,12 @@ impl WrittenRefs {
         if row.role != RefRole::Operator || row.flags & REF_INEXACT != 0 {
             return None;
         }
-        let mut written = lift_parm(ast, row.enclosing?);
+        let mut written = lift_parm(self, ast, row.enclosing?);
         // A requires-expression body is a scope of its written declaration.
         if ast.decls.get(written).kind() == DeclKind::RequiresExprBody {
             written = ast.decls.get(written).ctx()?;
         }
-        let pattern = super::entity_of(ast, written);
+        let pattern = super::entity_of(self, ast, written);
         if ast.decls.get(pattern).kind() == DeclKind::FunctionTemplate {
             let function = ast.template_info(pattern)?.pattern?;
             return (ast.decls.get(function).kind() != DeclKind::CXXDeductionGuide
@@ -294,7 +294,7 @@ impl WrittenRefs {
         self.iter()
             .filter_map(|(id, row)| {
                 let owner = self.instantiation_site_owner(ast, id)?;
-                let chain = pattern_chain(ast, owner)?;
+                let chain = pattern_chain(self, ast, owner)?;
                 if !self.observes_chain(&chain) {
                     return None;
                 }
@@ -390,7 +390,7 @@ impl Ast {
         let normalize = |ids: &FxHashSet<DeclId>| {
             let mut patterns = FxHashSet::default();
             for &d in ids {
-                patterns.extend(pattern_chain(self, d)?);
+                patterns.extend(pattern_chain(refs, self, d)?);
             }
             Some(patterns)
         };
@@ -403,7 +403,7 @@ impl Ast {
         let mut discards = FxHashMap::<DeclId, Vec<Span>>::default();
         for (&id, ranges) in &refs.instantiation.discards {
             let written = WrittenRefs::subst_written_decl(self, id);
-            discards.entry(super::entity_of(self, written)).or_default().extend(ranges);
+            discards.entry(super::entity_of(refs, self, written)).or_default().extend(ranges);
         }
         self.written_refs.instantiation = InstantiationRecord {
             state: State::Sealed,
@@ -433,7 +433,7 @@ impl InstantiationIndex {
 }
 
 /// Source owners and family fallbacks, for evidence that can block absence.
-fn pattern_chain(ast: &Ast, start: DeclId) -> Option<Vec<DeclId>> {
+fn pattern_chain(refs: &WrittenRefs, ast: &Ast, start: DeclId) -> Option<Vec<DeclId>> {
     let mut result = Vec::new();
     let mut current = start;
     let mut selected_partial = None;
@@ -445,7 +445,7 @@ fn pattern_chain(ast: &Ast, start: DeclId) -> Option<Vec<DeclId>> {
             return (!result.is_empty()).then_some(result);
         }
         let first = ast.first(current);
-        let id = super::entity_of(ast, current);
+        let id = super::entity_of(refs, ast, current);
         if !result.contains(&id) {
             result.push(id);
         }

@@ -11220,12 +11220,30 @@ costs nothing for the constructors that are no patterns. The empty
 list is a record too because a tooling client must see that the
 definition writes no ctor-initializer without reading the source again
 (the client request), and an absent record already means "no pattern".
-A constructor
-that is no pattern (a non-template class's non-template constructor, or
-any instantiation) does not get a record: its resolved initializers,
-implicit ones included, are `ColdDeclData::ctor_inits` (§2.4,
-`Ast::ctor_inits`), as before. A failed constructor whose definition is
-`INVALID` keeps no list.
+
+Contract (both ways, WP-5466):
+- A constructor definition has a `PatternMemInits` record if and only if
+  it is a user-written definition with a body written in a template (its
+  mem-initializers are unresolved and its resolved `Ast::ctor_inits` list
+  is empty) — `= default` in a template/pattern has no `PatternMemInits`
+  record — with the `INVALID` exception stated above (an `INVALID`
+  pattern definition gets a record only when a mem-initializer failed,
+  and keeps no resolved list).
+- With no `PatternMemInits` record, `Ast::ctor_inits`
+  (`ColdDeclData::ctor_inits`, §2.4) of a defined constructor (it has a
+  body) is the complete resolved list, implicit initializers included,
+  with two exceptions: a failed mem-initializer is left out of
+  `ctor_inits` while the other initializers stay resolved (so the list
+  is not complete and the constructor is not `INVALID`, whether written
+  directly or instantiated from a pattern with a failed initializer),
+  and an `INVALID` constructor definition keeps no resolved `ctor_inits`
+  list even when it has a body.
+- Implicit, explicitly defaulted, and inheriting constructors never have
+  a `PatternMemInits` record and have an empty `Ast::ctor_inits` list
+  until their first odr-use defines them (gives them a body).
+- A delegating constructor's resolved `Ast::ctor_inits` list is its
+  single `CtorInitKind::Delegating` initializer (no base or member
+  initializers alongside it).
 
 Carriage: PCH snapshots carry the map with the `Ast` (§17; snapshot
 format 166, 171 since `colon` is an `Option`). Module images carry the
@@ -11247,7 +11265,10 @@ resolved list per pattern constructor.
 
 Tests: `crates/kiln_parse/tests/pattern_mem_inits.rs` (every kind, a
 failed and an unresolved one, the empty list of every kind of pattern
-constructor, the record after a prefix snapshot round trip), `crates/kiln_driver/tests/front_end.rs`
+constructor, the two-way `PatternMemInits` / `ctor_inits` contract
+across pattern, instantiation, non-template, implicit, defaulted,
+inheriting and delegating constructors, and the record after a prefix
+snapshot round trip), `crates/kiln_driver/tests/front_end.rs`
 (`pattern_mem_inits_through_a_module_image`).
 
 ### 8.7 Pattern syntax and the AST (WP-3027)
@@ -25349,9 +25370,9 @@ keys read, keys on records (on the declaration itself, never read by a key:
 - `FunctionDefault`, a written function default argument on its parameter,
   including one parsed after the enclosing class definition. A default
   template argument stays on its writing template parameter.
-- `DeclType`, the decl-specifier-seq's type entries of a templated
-  variable at namespace or class scope (a static data member, a variable
-  template);
+- `DeclType`, the decl-specifier-seq's and declarator chunks' type entries
+  of a templated variable at namespace or class scope (a static data member,
+  a variable template);
 - `EnumBase`, the enum-base of a templated enumeration;
 - `Contract(i)`, the predicate of the `i`th function contract specifier of
   a templated function, on the function template it describes;
@@ -25476,6 +25497,10 @@ the entity pairs or does not write the part, and open when one has no
 region table (`NoRegion`) or fails a leg (`NotEquivalent`, `Shape`,
 `Found{at}`). A site in a unique part, or whose owner (its `enclosing`,
 lifted from a parameter) has one declaration, is a closed group of one.
+For a parameter of a nested function type that does not declare a function
+or lambda (whose AST `ctx` remains the surrounding lexical scope, §18.3.2),
+the lift follows `WrittenRefs::prototype_param_owner` to its canonical
+text-owning declaration before walking `Decl::ctx`.
 Kiln substitutes one copy of a part per specialization or key and does not
 say which (the first declaration's head and trailing requires-clause, the
 named declaration's class template head, the definition's partial

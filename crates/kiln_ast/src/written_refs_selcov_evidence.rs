@@ -130,11 +130,12 @@ pub(super) fn origin_of(ast: &Ast, d: DeclId) -> Option<DeclId> {
     None
 }
 
-/// Pushes `inst_first` into `map[entity_of(ast, p)]` for every pattern `p`
+/// Pushes `inst_first` into `map[entity_of(refs, ast, p)]` for every pattern `p`
 /// reachable along `d`'s `instantiated_from` chain (also checking `first(d)`
 /// when the specialization link sits on the first redeclaration). Returns
 /// whether at least one pattern was recorded.
 fn record_chain(
+    refs: &WrittenRefs,
     ast: &Ast,
     d: DeclId,
     inst_first: DeclId,
@@ -151,7 +152,7 @@ fn record_chain(
         if seen > 16 {
             break;
         }
-        let key = entity_of(ast, p);
+        let key = entity_of(refs, ast, p);
         let list = map.entry(key).or_default();
         if !list.contains(&inst_first) {
             list.push(inst_first);
@@ -180,11 +181,11 @@ enum InstClass {
 /// Classifies one `SpecKind` on a `Specialization` or `MemberOfSpecialization`
 /// link into `InstClass` (exhaustive across every `SpecKind` variant).
 fn classify_spec_kind(
+    refs: &WrittenRefs,
     ast: &Ast,
     d: DeclId,
     spec_kind: SpecKind,
-    is_record: bool,
-    is_complete_record: bool,
+    record_complete: Option<bool>,
     fallback_pat: DeclId,
     is_member_spec: bool,
 ) -> InstClass {
@@ -192,7 +193,7 @@ fn classify_spec_kind(
         SpecKind::ImplicitInstantiation
         | SpecKind::ExplicitInstantiationDeclaration
         | SpecKind::ExplicitInstantiationDefinition => {
-            if is_record && !is_complete_record {
+            if record_complete == Some(false) {
                 InstClass::NotAnInst
             } else {
                 InstClass::Concrete(Some(fallback_pat))
@@ -200,32 +201,26 @@ fn classify_spec_kind(
         }
         SpecKind::ExplicitSpecialization => {
             if !is_member_spec && let Some(pat) = ast.class_scope_specialization_pattern(d) {
-                if is_record && !is_complete_record {
+                if record_complete == Some(false) {
                     InstClass::NotAnInst
                 } else {
-                    InstClass::Concrete(Some(entity_of(ast, pat)))
+                    InstClass::Concrete(Some(entity_of(refs, ast, pat)))
                 }
             } else {
                 InstClass::NotAnInst
             }
         }
-        SpecKind::Undeclared => {
-            if is_record {
-                if is_complete_record {
-                    InstClass::Unclassified(fallback_pat)
-                } else {
-                    InstClass::NotAnInst
-                }
-            } else {
-                InstClass::Concrete(Some(fallback_pat))
-            }
-        }
+        SpecKind::Undeclared => match record_complete {
+            Some(true) => InstClass::Unclassified(fallback_pat),
+            Some(false) => InstClass::NotAnInst,
+            None => InstClass::Concrete(Some(fallback_pat)),
+        },
     }
 }
 
 /// Exhaustively classifies `d` across every [`TemplLinkKind`] and [`SpecKind`]
 /// so no instantiation is silently dropped.
-fn classify_inst_decl(ast: &Ast, d: DeclId) -> InstClass {
+fn classify_inst_decl(refs: &WrittenRefs, ast: &Ast, d: DeclId) -> InstClass {
     let node = ast.decls.get(d);
     if node.has(DeclFlags::DEPENDENT_CTX)
         || node.has(DeclFlags::INVALID)
@@ -242,6 +237,7 @@ fn classify_inst_decl(ast: &Ast, d: DeclId) -> InstClass {
     }
     let is_complete_record =
         is_record && ast.decls.record(d).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE));
+    let record_complete = is_record.then_some(is_complete_record);
     let first = ast.first(d);
     let link = ast
         .templ_link(d)
@@ -256,12 +252,12 @@ fn classify_inst_decl(ast: &Ast, d: DeclId) -> InstClass {
                 return InstClass::UnclassifiedAll;
             };
             classify_spec_kind(
+                refs,
                 ast,
                 d,
                 info.kind,
-                is_record,
-                is_complete_record,
-                entity_of(ast, info.template),
+                record_complete,
+                entity_of(refs, ast, info.template),
                 false,
             )
         }
@@ -270,12 +266,12 @@ fn classify_inst_decl(ast: &Ast, d: DeclId) -> InstClass {
                 return InstClass::UnclassifiedAll;
             };
             classify_spec_kind(
+                refs,
                 ast,
                 d,
                 info.kind,
-                is_record,
-                is_complete_record,
-                entity_of(ast, info.instantiated_from),
+                record_complete,
+                entity_of(refs, ast, info.instantiated_from),
                 true,
             )
         }
@@ -290,7 +286,7 @@ fn classify_inst_decl(ast: &Ast, d: DeclId) -> InstClass {
                 if is_record && !is_complete_record {
                     InstClass::NotAnInst
                 } else {
-                    InstClass::Concrete(Some(entity_of(ast, p)))
+                    InstClass::Concrete(Some(entity_of(refs, ast, p)))
                 }
             } else {
                 InstClass::NotAnInst
@@ -304,7 +300,7 @@ fn classify_inst_decl(ast: &Ast, d: DeclId) -> InstClass {
 pub(super) fn build(refs: &WrittenRefs, ast: &Ast, sm: &SourceManager) -> EvidenceIndex {
     let mut ix = EvidenceIndex::default();
     for d in ast.decls.ids() {
-        let fallback = match classify_inst_decl(ast, d) {
+        let fallback = match classify_inst_decl(refs, ast, d) {
             InstClass::NotAnInst => continue,
             InstClass::UnclassifiedAll => {
                 ix.unclassified_all = true;
@@ -319,15 +315,15 @@ pub(super) fn build(refs: &WrittenRefs, ast: &Ast, sm: &SourceManager) -> Eviden
         let kind = ast.decls.get(d).kind();
         let inst_first = ast.first(d);
         let recorded = if kind == DeclKind::CXXRecord {
-            record_chain(ast, d, inst_first, &mut ix.class_insts)
+            record_chain(refs, ast, d, inst_first, &mut ix.class_insts)
         } else if kind.is_function() {
-            let r1 = record_chain(ast, d, inst_first, &mut ix.fn_specs);
+            let r1 = record_chain(refs, ast, d, inst_first, &mut ix.fn_specs);
             if ast.decls.function(d).is_some_and(|f| f.body.is_some()) {
-                record_chain(ast, d, inst_first, &mut ix.fn_defs);
+                record_chain(refs, ast, d, inst_first, &mut ix.fn_defs);
             }
             r1
         } else if kind == DeclKind::Var {
-            record_chain(ast, d, inst_first, &mut ix.var_insts)
+            record_chain(refs, ast, d, inst_first, &mut ix.var_insts)
         } else {
             true
         };
@@ -404,7 +400,11 @@ fn verify_spec_start(
 /// in `ast.decls` independently and verifies that every concrete class,
 /// function, and variable specialization instantiating a pattern is present in
 /// `ev` (or marked unclassified/fail-closed).
-pub(super) fn verify_enumeration(ast: &Ast, ev: &EvidenceIndex) -> Vec<(Loc, &'static str)> {
+pub(super) fn verify_enumeration(
+    refs: &WrittenRefs,
+    ast: &Ast,
+    ev: &EvidenceIndex,
+) -> Vec<(Loc, &'static str)> {
     let mut faults = Vec::new();
     if ev.unclassified_all {
         return faults;
@@ -437,7 +437,7 @@ pub(super) fn verify_enumeration(ast: &Ast, ev: &EvidenceIndex) -> Vec<(Loc, &'s
             continue;
         };
         for _ in 0..16 {
-            let pat = entity_of(ast, cur);
+            let pat = entity_of(refs, ast, cur);
             if is_record {
                 if !has_entry(&ev.class_insts, pat, first) {
                     faults.push((
@@ -513,8 +513,8 @@ fn decl_prefix_has_friend_kw(sm: &SourceManager, loc: Loc) -> bool {
 
 /// Whether `d` is a non-defining friend declaration (`DeclKind::Friend`, or a
 /// friend-declared entity without a function body).
-fn is_non_defining_friend(ast: &Ast, d: DeclId) -> bool {
-    let d = lift_parm(ast, d);
+fn is_non_defining_friend(refs: &WrittenRefs, ast: &Ast, d: DeclId) -> bool {
+    let d = lift_parm(refs, ast, d);
     if ast.decls.get(d).kind() == DeclKind::Friend {
         return true;
     }
@@ -531,8 +531,8 @@ fn is_non_defining_friend(ast: &Ast, d: DeclId) -> bool {
 
 /// Whether `d` is a block-scope function declaration (not a friend, not a
 /// lambda or local-class member).
-fn is_block_scope_fn(ast: &Ast, d: DeclId) -> bool {
-    let d = lift_parm(ast, d);
+fn is_block_scope_fn(refs: &WrittenRefs, ast: &Ast, d: DeclId) -> bool {
+    let d = lift_parm(refs, ast, d);
     let t = ast.described_template(d).unwrap_or(d);
     let pat = ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t);
     if !ast.decls.get(pat).kind().is_function()
@@ -594,8 +594,8 @@ enum OwnerKind {
     Other,
 }
 
-fn classify_owner(ast: &Ast, d: DeclId) -> OwnerKind {
-    let d = lift_parm(ast, d);
+fn classify_owner(refs: &WrittenRefs, ast: &Ast, d: DeclId) -> OwnerKind {
+    let d = lift_parm(refs, ast, d);
     if ast.decls.get(d).kind() == DeclKind::Friend {
         return OwnerKind::FriendNonDef;
     }
@@ -637,7 +637,7 @@ fn classify_owner(ast: &Ast, d: DeclId) -> OwnerKind {
 
 /// Clause 1 (*Keyed*): whether `part` belongs to a substitution kind of its
 /// owner (§18.14.11).
-fn is_keyed_part(ast: &Ast, part: &PatternPart) -> bool {
+fn is_keyed_part(refs: &WrittenRefs, ast: &Ast, part: &PatternPart) -> bool {
     let decl = part.decl;
     let kind = ast.decls.get(decl).kind();
     match part.span.part {
@@ -670,7 +670,7 @@ fn is_keyed_part(ast: &Ast, part: &PatternPart) -> bool {
         }
         RegionPart::Args => ast.partial_spec_info(decl).is_some(),
         RegionPart::Constraint => {
-            !is_non_defining_friend(ast, decl) && !is_block_scope_fn(ast, decl)
+            !is_non_defining_friend(refs, ast, decl) && !is_block_scope_fn(refs, ast, decl)
         }
         RegionPart::ReturnType
         | RegionPart::ParamType
@@ -775,10 +775,7 @@ fn is_in_friend_decl(refs: &WrittenRefs, ast: &Ast, ev: &EvidenceIndex, id: Writ
         return true;
     }
     let raw = refs.get(id).enclosing;
-    raw.is_some_and(|e| {
-        is_non_defining_friend(ast, e)
-            || refs.prototype_param_owner(e).is_some_and(|o| is_non_defining_friend(ast, o))
-    })
+    raw.is_some_and(|e| is_non_defining_friend(refs, ast, e))
 }
 
 /// Required instantiations for a pattern under Clause 2 or Clause 4.
@@ -804,6 +801,7 @@ fn lookup_insts<'a>(
 /// Nearest enclosing instantiable pattern for Clause 4 (*Lazy, untrusted*),
 /// returning its required list of concrete instantiations.
 fn required_insts_for_untrusted<'a>(
+    refs: &WrittenRefs,
     ast: &Ast,
     ev: &'a EvidenceIndex,
     owner_decl: DeclId,
@@ -812,13 +810,13 @@ fn required_insts_for_untrusted<'a>(
     if ev.unclassified_all {
         return RequiredInsts::Unclassified;
     }
-    let d = lift_parm(ast, owner_decl);
+    let d = lift_parm(refs, ast, owner_decl);
     let t = ast.described_template(d).unwrap_or(d);
     let pat = ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t);
     match owner_kind {
         OwnerKind::FriendNonDef => {
             if let Some(cls) = enclosing_pattern_class(ast, pat) {
-                return lookup_insts(ev, &ev.class_insts, entity_of(ast, cls));
+                return lookup_insts(ev, &ev.class_insts, entity_of(refs, ast, cls));
             }
             RequiredInsts::List(&[])
         }
@@ -828,9 +826,9 @@ fn required_insts_for_untrusted<'a>(
             } else {
                 pat
             };
-            enclosing_instantiable_insts(ast, ev, start)
+            enclosing_instantiable_insts(refs, ast, ev, start)
         }
-        OwnerKind::Fn { defined: false } => lookup_insts(ev, &ev.fn_specs, entity_of(ast, t)),
+        OwnerKind::Fn { defined: false } => lookup_insts(ev, &ev.fn_specs, entity_of(refs, ast, t)),
         OwnerKind::Fn { defined: true }
         | OwnerKind::HiddenFriendDef
         | OwnerKind::LocalClassMember => {
@@ -838,13 +836,13 @@ fn required_insts_for_untrusted<'a>(
                 && ast.decls.get(pat).ctx() == Some(cls)
                 && ast.described_template(pat).is_none()
             {
-                return lookup_insts(ev, &ev.class_insts, entity_of(ast, cls));
+                return lookup_insts(ev, &ev.class_insts, entity_of(refs, ast, cls));
             }
-            lookup_insts(ev, &ev.fn_defs, entity_of(ast, t))
+            lookup_insts(ev, &ev.fn_defs, entity_of(refs, ast, t))
         }
-        OwnerKind::Var => lookup_insts(ev, &ev.var_insts, entity_of(ast, t)),
-        OwnerKind::Class => lookup_insts(ev, &ev.class_insts, entity_of(ast, t)),
-        OwnerKind::Field | OwnerKind::Other => enclosing_instantiable_insts(ast, ev, pat),
+        OwnerKind::Var => lookup_insts(ev, &ev.var_insts, entity_of(refs, ast, t)),
+        OwnerKind::Class => lookup_insts(ev, &ev.class_insts, entity_of(refs, ast, t)),
+        OwnerKind::Field | OwnerKind::Other => enclosing_instantiable_insts(refs, ast, ev, pat),
     }
 }
 
@@ -865,6 +863,7 @@ fn enclosing_pattern_class(ast: &Ast, mut d: DeclId) -> Option<DeclId> {
 }
 
 fn enclosing_instantiable_insts<'a>(
+    refs: &WrittenRefs,
     ast: &Ast,
     ev: &'a EvidenceIndex,
     mut d: DeclId,
@@ -885,7 +884,7 @@ fn enclosing_instantiable_insts<'a>(
                 .and_then(|c| ast.decls.record(c))
                 .is_some_and(|r| r.defn.contains(DefinitionBits::LAMBDA));
             if !is_lambda {
-                let key = entity_of(ast, next);
+                let key = entity_of(refs, ast, next);
                 if fn_has_definition_in_unit(ast, next) {
                     return lookup_insts(ev, &ev.fn_defs, key);
                 }
@@ -894,9 +893,9 @@ fn enclosing_instantiable_insts<'a>(
         } else if kind == DeclKind::CXXRecord
             && ast.decls.record(next).is_none_or(|r| !r.defn.contains(DefinitionBits::LAMBDA))
         {
-            return lookup_insts(ev, &ev.class_insts, entity_of(ast, next));
+            return lookup_insts(ev, &ev.class_insts, entity_of(refs, ast, next));
         } else if kind == DeclKind::Var && ast.decls.get(next).has(DeclFlags::DEPENDENT_CTX) {
-            return lookup_insts(ev, &ev.var_insts, entity_of(ast, next));
+            return lookup_insts(ev, &ev.var_insts, entity_of(refs, ast, next));
         }
         d = next;
     }
@@ -918,8 +917,8 @@ pub(super) fn gap(
 ) -> Option<super::Uncovered> {
     // Clause 1: Keyed (any twin part in the group being keyed covers the
     // group through its closed key account).
-    if part.is_some_and(|p| is_keyed_part(ast, p))
-        || group_parts.iter().any(|p| is_keyed_part(ast, p))
+    if part.is_some_and(|p| is_keyed_part(refs, ast, p))
+        || group_parts.iter().any(|p| is_keyed_part(refs, ast, p))
     {
         return None;
     }
@@ -928,9 +927,9 @@ pub(super) fn gap(
 
     // Clause 2: Eager (`Members`, or no part with a class owner).
     if part.is_some_and(|p| p.span.part == RegionPart::Members)
-        || (part.is_none() && classify_owner(ast, site_owner) == OwnerKind::Class)
+        || (part.is_none() && classify_owner(refs, ast, site_owner) == OwnerKind::Class)
     {
-        let class_pat = entity_of(ast, part.map_or(site_owner, |p| p.decl));
+        let class_pat = entity_of(refs, ast, part.map_or(site_owner, |p| p.decl));
         let missing = match lookup_insts(ev, &ev.class_insts, class_pat) {
             RequiredInsts::Unclassified => true,
             RequiredInsts::List(insts) => {
@@ -949,13 +948,13 @@ pub(super) fn gap(
 
     // Clause 3: Lazy, trusted.
     let owner_decl = part.map_or(site_owner, |p| p.decl);
-    let owner_kind = classify_owner(ast, owner_decl);
+    let owner_kind = classify_owner(refs, ast, owner_decl);
     if is_lazy_trusted(owner_kind, part.map(|p| p.span.part)) {
         return None;
     }
 
     // Clause 4: Lazy, untrusted.
-    let missing = match required_insts_for_untrusted(ast, ev, owner_decl, owner_kind) {
+    let missing = match required_insts_for_untrusted(refs, ast, ev, owner_decl, owner_kind) {
         RequiredInsts::Unclassified => true,
         RequiredInsts::List(insts) => {
             insts.iter().any(|&inst| !members_have_row_for(ast, ev, members, inst))

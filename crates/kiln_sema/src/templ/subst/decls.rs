@@ -1572,7 +1572,7 @@ impl Substituter<'_, '_, '_> {
                 // pattern's `default` keyword.
                 let first = self.sema.ast.first(d);
                 let at = self.sema.special.cmp.default_loc.get(&first).map_or(loc, |&(_, l)| l);
-                self.sema.act_on_defaulted(f, at);
+                self.sema.act_on_instantiated_defaulted(f, d, at);
             }
         }
         Ok(r)
