@@ -317,11 +317,19 @@ or default argument, and returns `false` for the template pattern, successful
 sibling specializations, kind 4/6 declarations themselves, and unmarked
 descendants hanging solely under kind 4 or 6. PCH snapshots carry
 `subst_failed` and `closure_owner` so `in_failed_substitution` answers
-identically after restore; when an interface-internal failed trial builds
-declarations (such as a lambda closure), the C++20 BMI module image imports
-those declarations with their `subst_failed` marks and `closure_owner`, and
-`Ast::in_failed_substitution` answers in the consumer identically to the
-interface (while lambda-free failed trials carry no such declarations).
+identically after restore. When an interface-internal failed trial builds
+declarations, the C++20 BMI module image imports them with their
+`subst_failed` marks and `closure_owner`, and `Ast::in_failed_substitution`
+answers in the consumer identically to the interface: a module consumer
+receives carried `subst_failed` declarations for closures of failed
+signatures (together with the failed `FunctionSignature` specialization and
+`LocalOfFailedSignature` closure marks) and for kind 6 (`OtherTrapped`) trap
+declarations from interface-internal failed `requires`-expression
+statement-expression trials (structured bindings and their hidden `Var`,
+range-for loop variables, `if` init-statement variables with failing
+initializers, and dependent CTAD variables), whereas an interface-internal
+failed function-template signature with no closure and no trap declaration
+carries none.
 
 **Rule A.** A declaration created while a marked kind 1 or 2
 specialization S was formed belongs to something; none sits unmarked and

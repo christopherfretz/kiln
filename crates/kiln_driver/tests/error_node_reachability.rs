@@ -2180,11 +2180,12 @@ int use_def() { return with_def_lam(1); }
         assert_eq!(r2.errors, 0, "{:?}", r2.first_error);
     }
 
-    // C++20 module image (lambda-free interface-internal failed trial): carries
-    // no failed-substitution declarations; a consumer that imports the module
-    // without triggering a new failure sees zero `subst_failed` declarations,
-    // while a consumer that triggers its own SFINAE failure marks only the
-    // consumer's new specialization.
+    // C++20 module image (interface-internal failed function-template signature
+    // with no closure and no trap declaration): carries no failed-substitution
+    // declarations; a consumer that imports the module without triggering a new
+    // failure sees zero `subst_failed` declarations, while a consumer that
+    // triggers its own SFINAE failure marks only the consumer's new
+    // specialization.
     {
         let mdir = scratch("in_failed_subst_mod");
         let mod_src = "\
@@ -2224,8 +2225,9 @@ int internal_sfinae_trigger() { return mod_probe(0); }
         assert_eq!(code, 0, "module precompile failed:\n{err}");
         let mod_file = format!("-fmodule-file=failed_subst_mod={pcm_str}");
 
-        // Consumer that only succeeds: lambda-free interface-internal trial
-        // carried no failed-substitution declarations.
+        // Consumer that only succeeds: interface-internal failed signature with
+        // no closure and no trap declaration carried no failed-substitution
+        // declarations.
         let cl_clean: Vec<String> = [
             "-fsyntax-only",
             "-std=c++20",
@@ -2240,7 +2242,7 @@ int internal_sfinae_trigger() { return mod_probe(0); }
         let rc = run_front_end("kiln++", &cl_clean, FrontEndOptions::default(), |fe| {
             assert!(
                 fe.ast.decls.subst_failed_decls().is_empty(),
-                "lambda-free BMI image must carry no interface-internal subst_failed decls: {:?}",
+                "BMI image for a failed signature with no closure or trap declaration must carry no interface-internal subst_failed decls: {:?}",
                 fe.ast.decls.subst_failed_decls()
             );
             for d in fe.ast.decls.ids() {
@@ -2453,6 +2455,209 @@ inline int internal_trigger() { int a = 0; return lam(a); }
             })
             .unwrap();
             assert_eq!(r.errors, 0, "pch_failed_lam[keys={keys}]: {:?}", r.first_error);
+            assert_eq!(r.unit_end, UnitEnd::Complete);
+        }
+    }
+
+    // C++20 module image & PCH snapshot carrying interface-internal failed
+    // `requires`-expression statement-expression trials that produce kind 6
+    // (`OtherTrapped`) trap declarations (structured bindings and their hidden
+    // `Var`, range-for loop variable, `if` init-statement variable with failing
+    // initializer, and dependent CTAD variable): both BMI import and PCH
+    // restore preserve the `OtherTrapped` marks with `in_failed_substitution ==
+    // false` and pass rules (i)/(ii) cleanly with keys off and on.
+    {
+        let check_trapped_carry_ast = |ast: &Ast, sm: &SourceManager, tag: &str| {
+            let name_of = |d: DeclId| -> Option<&str> {
+                ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s))
+            };
+            let failed = ast.decls.subst_failed_decls();
+            assert_eq!(
+                failed.len(),
+                6,
+                "{tag}: expected 6 carried OtherTrapped decls, got {failed:?}"
+            );
+            let mut saw_binding_a = false;
+            let mut saw_binding_b = false;
+            let mut saw_hidden_var = false;
+            let mut saw_rfor_var_e = false;
+            let mut saw_if_init_var_v = false;
+            let mut saw_ctad_var_b = false;
+            for &(d, kind) in &failed {
+                assert_eq!(
+                    kind,
+                    SubstFailedKind::OtherTrapped,
+                    "{tag}: expected OtherTrapped on {d:?}"
+                );
+                assert!(
+                    !ast.in_failed_substitution(d),
+                    "{tag}: OtherTrapped decl {d:?} must not satisfy in_failed_substitution"
+                );
+                let dk = ast.decls.get(d).kind();
+                let nm = name_of(d);
+                let has_err_ty = ast.decls.get(d).ty().is_some_and(|q| is_error_type(ast, q.ty()));
+                match (dk, nm) {
+                    (DeclKind::Binding, Some("a")) => {
+                        assert!(has_err_ty, "{tag}: expected error type on Binding a");
+                        saw_binding_a = true;
+                    }
+                    (DeclKind::Binding, Some("b")) => {
+                        assert!(has_err_ty, "{tag}: expected error type on Binding b");
+                        saw_binding_b = true;
+                    }
+                    (DeclKind::Var, None) => {
+                        saw_hidden_var = true;
+                    }
+                    (DeclKind::Var, Some("e")) => {
+                        assert!(has_err_ty, "{tag}: expected error type on range-for Var e");
+                        saw_rfor_var_e = true;
+                    }
+                    (DeclKind::Var, Some("v")) => {
+                        saw_if_init_var_v = true;
+                    }
+                    (DeclKind::Var, Some("b")) => {
+                        assert!(has_err_ty, "{tag}: expected error type on CTAD Var b");
+                        saw_ctad_var_b = true;
+                    }
+                    other => panic!("{tag}: unexpected carried subst_failed decl {other:?}"),
+                }
+            }
+            assert!(saw_binding_a, "{tag}: missing OtherTrapped Binding a");
+            assert!(saw_binding_b, "{tag}: missing OtherTrapped Binding b");
+            assert!(saw_hidden_var, "{tag}: missing OtherTrapped hidden Var");
+            assert!(saw_rfor_var_e, "{tag}: missing OtherTrapped range-for Var e");
+            assert!(saw_if_init_var_v, "{tag}: missing OtherTrapped if-init Var v");
+            assert!(saw_ctad_var_b, "{tag}: missing OtherTrapped CTAD Var b");
+            let rep = audit_ast(ast, sm);
+            assert_contract_clean(tag, &rep);
+            assert!(
+                rep.reachable_error_types_via_failed >= 1,
+                "{tag}: expected reachable error types via carried OtherTrapped decls"
+            );
+        };
+
+        // Module image producer + consumer (keys OFF and ON).
+        let mdir = scratch("in_failed_subst_mod_trap_carry");
+        let mod_src = "\
+export module trap_carry_mod;
+template<class T> struct TrapBox { TrapBox(T*); };
+template<class T> constexpr bool p_sbind() {
+  return requires(T x) { ({ auto [a, b] = x; a; }); };
+}
+template<class T> constexpr bool p_rfor() {
+  return requires(T x) { ({ for (auto e : x) {} 0; }); };
+}
+template<class T> constexpr bool p_if_init() {
+  return requires(T x) { ({ if (auto v = x.nope; v) {} 0; }); };
+}
+template<class T> constexpr bool p_ctad() {
+  return requires(T x) { ({ TrapBox b(x); b; }); };
+}
+export int trig() {
+  return (p_sbind<int>() ? 1 : 0)
+      + (p_rfor<int>() ? 2 : 0)
+      + (p_if_init<int>() ? 4 : 0)
+      + (p_ctad<int>() ? 8 : 0);
+}
+";
+        let use_src = "\
+import trap_carry_mod;
+int u() { return trig(); }
+";
+        std::fs::write(mdir.join("m.cppm"), mod_src).unwrap();
+        std::fs::write(mdir.join("use.cpp"), use_src).unwrap();
+        let pcm = mdir.join("trap_carry_mod.pcm");
+        let pcm_str = pcm.to_str().unwrap();
+        let (code, _, err) = kiln(
+            &mdir,
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "m.cppm",
+                "-o",
+                pcm_str,
+            ],
+        );
+        assert_eq!(code, 0, "trap_carry_mod precompile failed:\n{err}");
+        let mod_file = format!("-fmodule-file=trap_carry_mod={pcm_str}");
+        for keys in [false, true] {
+            let cl: Vec<String> = [
+                "-fsyntax-only",
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                &mod_file,
+                mdir.join("use.cpp").to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            opts.odr_uses = true;
+            let r = run_front_end("kiln++", &cl, opts, |fe| {
+                check_trapped_carry_ast(fe.ast, fe.sm, &format!("module_trap_carry[keys={keys}]"));
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "module_trap_carry[keys={keys}]: {:?}", r.first_error);
+            assert_eq!(r.unit_end, UnitEnd::Complete);
+        }
+
+        // PCH snapshot round-trip of the same shapes (keys OFF and ON).
+        let pdir = scratch("in_failed_subst_pch_trap_carry");
+        let hdr_src = "\
+#pragma once
+template<class T> struct TrapBox { TrapBox(T*); };
+template<class T> constexpr bool p_sbind() {
+  return requires(T x) { ({ auto [a, b] = x; a; }); };
+}
+template<class T> constexpr bool p_rfor() {
+  return requires(T x) { ({ for (auto e : x) {} 0; }); };
+}
+template<class T> constexpr bool p_if_init() {
+  return requires(T x) { ({ if (auto v = x.nope; v) {} 0; }); };
+}
+template<class T> constexpr bool p_ctad() {
+  return requires(T x) { ({ TrapBox b(x); b; }); };
+}
+inline int trig() {
+  return (p_sbind<int>() ? 1 : 0)
+      + (p_rfor<int>() ? 2 : 0)
+      + (p_if_init<int>() ? 4 : 0)
+      + (p_ctad<int>() ? 8 : 0);
+}
+";
+        let main_src = "int u() { return trig(); }\n";
+        std::fs::write(pdir.join("h.h"), hdr_src).unwrap();
+        std::fs::write(pdir.join("use.cpp"), main_src).unwrap();
+        for keys in [false, true] {
+            let cl: Vec<String> = [
+                "-fsyntax-only",
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-include",
+                pdir.join("h.h").to_str().unwrap(),
+                pdir.join("use.cpp").to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            opts.odr_uses = true;
+            let r = run_front_end("kiln++", &cl, opts, |fe| {
+                let bytes = kiln_snap::to_bytes(fe.ast);
+                let restored: Ast = kiln_snap::from_bytes(&bytes).expect("Ast snapshot decode");
+                check_trapped_carry_ast(&restored, fe.sm, &format!("pch_trap_carry[keys={keys}]"));
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "pch_trap_carry[keys={keys}]: {:?}", r.first_error);
             assert_eq!(r.unit_end, UnitEnd::Complete);
         }
     }
