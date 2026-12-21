@@ -418,7 +418,6 @@ fn contract_1b_explicit_specializations() {
     assert_eq!(specs[0].pair, (true, true));
     assert_eq!(specs[1].pair, (false, false));
 }
-
 // =========================================================================
 // Core Contract 1c: Non-template class in-class default (late parsed)
 // =========================================================================
@@ -2096,4 +2095,570 @@ fn explicit_spec_after_unevaluated_use_and_later_redecls() {
     assert_eq!(specs.len(), 2);
     assert_eq!(specs[0].pair, (true, true));
     assert_eq!(specs[1].pair, (false, false));
+}
+
+/// Runs `src` at both `-fclang-compat=19` and `-fclang-compat=22` under C++20
+/// and returns `(default_arg_notes, disabled_notes)` as `(line, col, message)`
+/// tuples for each compat level, asserting they match `expected_default` and
+/// `expected_disabled`.
+fn assert_enable_if_scoping_notes(
+    tag: &str,
+    src: &str,
+    expected_default: &[(u32, u32, &str)],
+    expected_disabled: &[(u32, u32, &str)],
+) {
+    for compat in [19u32, 22u32] {
+        let compat_flag = format!("-fclang-compat={compat}");
+        let rep = parse_unit_report(
+            &format!("{tag}-c{compat}"),
+            src,
+            &["-std=c++20", &compat_flag],
+            |_| (),
+        );
+        let default_notes: Vec<(u32, u32, String)> = rep
+            .diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .filter(|n| n.message.contains("in instantiation of default function argument"))
+            .map(|n| {
+                let loc = n.location.as_ref().expect("default-arg note location");
+                (loc.line, loc.column, n.message.clone())
+            })
+            .collect();
+        let disabled_notes: Vec<(u32, u32, String)> = rep
+            .diagnostics
+            .iter()
+            .flat_map(|d| d.notes.iter())
+            .filter(|n| n.message.contains("candidate disabled:"))
+            .map(|n| {
+                let loc = n.location.as_ref().expect("disabled note location");
+                (loc.line, loc.column, n.message.clone())
+            })
+            .collect();
+        assert_eq!(
+            default_notes.len(),
+            expected_default.len(),
+            "{tag} compat={compat}: default_notes={default_notes:?} diags={:?}",
+            rep.diagnostics
+        );
+        for (got, &(line, col, sub)) in default_notes.iter().zip(expected_default) {
+            assert_eq!(
+                (got.0, got.1),
+                (line, col),
+                "{tag} compat={compat}: wrong default-arg note loc: got={got:?}"
+            );
+            assert!(got.2.contains(sub), "{tag} compat={compat}: expected `{sub}` in `{}`", got.2);
+        }
+        assert_eq!(
+            disabled_notes.len(),
+            expected_disabled.len(),
+            "{tag} compat={compat}: disabled_notes={disabled_notes:?} diags={:?}",
+            rep.diagnostics
+        );
+        for (got, &(line, col, sub)) in disabled_notes.iter().zip(expected_disabled) {
+            assert_eq!(
+                (got.0, got.1),
+                (line, col),
+                "{tag} compat={compat}: wrong disabled note loc: got={got:?}"
+            );
+            assert!(got.2.contains(sub), "{tag} compat={compat}: expected `{sub}` in `{}`", got.2);
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "pins nested arg conversion enable_if_loc scoping")]
+fn enable_if_scoping_no_inheritance_across_arg_conversions() {
+    // 1. Converting constructor inside an enable_if-constrained callee:
+    //    inner note points at arg `1` (12:9), never outer call `k` (11:5).
+    let conv_ctor = "\
+template <class T> struct BadInner { static constexpr int v = T::missing_inner; };
+template <class T> struct BadOuter { static constexpr int v = T::missing_outer; };
+template <class T> struct Inner {
+    Inner(int x, int d = BadInner<T>::v) __attribute__((enable_if(d > 0, \"inner\")));
+};
+template <class T> struct Outer {
+    static void k(Inner<T> a, int d = BadOuter<T>::v) __attribute__((enable_if(d > 0, \"outer\")));
+    static void k(double);
+};
+void use() {
+    Outer<int>::k(
+        1
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-inherit-conv-ctor",
+        conv_ctor,
+        &[(12, 9, "'Inner<int>'")],
+        &[],
+    );
+
+    // 2. Conversion function feeding an enable_if-constrained callee:
+    //    outer default note points at `k` (10:5) and disables `outer`.
+    let conv_fn_outer = "\
+template <class T> struct BadOuter { static constexpr int v = T::missing_outer; };
+struct Src {
+    operator int() const { return 1; }
+};
+template <class T> struct Callee {
+    static void k(int, int d = BadOuter<T>::v) __attribute__((enable_if(d > 0, \"outer\")));
+};
+void use() {
+    Src s;
+    Callee<int>::k(
+        s
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-inherit-conv-fn-outer",
+        conv_fn_outer,
+        &[(10, 5, "'k<int>'")],
+        &[(6, 17, "candidate disabled: outer")],
+    );
+
+    // 3. Conversion function template whose enable_if invokes a helper with a
+    //    deferred default during argument conversion: inner default notes point
+    //    at `ok(1)` (8:49), never at outer `k` (17:5).
+    let conv_fn_tmpl = "\
+template <class U> struct BadInner { static constexpr int v = U::missing_inner; };
+template <class U> struct Helper {
+    static constexpr bool ok(int, int d = BadInner<U>::v) __attribute__((enable_if(d > 0, \"inner\")));
+    static constexpr bool ok(double) { return false; }
+};
+struct Src {
+    template <class U>
+    operator U() const __attribute__((enable_if(Helper<U>::ok(1), \"conv\")));
+};
+template <class T> struct BadOuter { static constexpr int v = T::missing_outer; };
+template <class T> struct Callee {
+    static void k(int, int d = BadOuter<T>::v) __attribute__((enable_if(d > 0, \"outer\")));
+    static void k(double);
+};
+void use() {
+    Src s;
+    Callee<int>::k(
+        s
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-inherit-conv-fn-tmpl",
+        conv_fn_tmpl,
+        &[(8, 49, "'ok<int>'"), (8, 49, "'ok<double>'")],
+        &[(8, 5, "candidate disabled: conv")],
+    );
+
+    // 4. Nested braced init `Host<int>::k({ { 1 } })` at all three levels:
+    //    - Inner fails -> `{ 1 }` (17:13)
+    //    - Mid fails   -> `{ { 1 } }` (13:9)
+    //    - Outer fails -> `k` (9:5)
+    let nested_inner = "\
+template <class T> struct BadInner { static constexpr int v = T::missing_inner; };
+template <class T> struct BadMid { static constexpr int v = T::missing_mid; };
+template <class T> struct BadOuter { static constexpr int v = T::missing_outer; };
+template <class T> struct Inner {
+    Inner(int, int d = BadInner<T>::v) __attribute__((enable_if(d > 0, \"inner\")));
+};
+template <class T> struct Mid {
+    Mid(Inner<T>, int d = BadMid<T>::v) __attribute__((enable_if(d > 0, \"mid\")));
+};
+template <class T> struct Host {
+    static void k(Mid<T>, int d = BadOuter<T>::v) __attribute__((enable_if(d > 0, \"outer\")));
+    static void k(double);
+};
+void use() {
+    Host<int>::k(
+        {
+            { 1 }
+        }
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-inherit-nested-braced-inner",
+        nested_inner,
+        &[(17, 13, "'Inner<int>'")],
+        &[],
+    );
+
+    let nested_mid = "\
+template <class T> struct BadMid { static constexpr int v = T::missing_mid; };
+template <class T> struct BadOuter { static constexpr int v = T::missing_outer; };
+template <class T> struct Inner { Inner(int); };
+template <class T> struct Mid {
+    Mid(Inner<T>, int d = BadMid<T>::v) __attribute__((enable_if(d > 0, \"mid\")));
+};
+template <class T> struct Host {
+    static void k(Mid<T>, int d = BadOuter<T>::v) __attribute__((enable_if(d > 0, \"outer\")));
+    static void k(double);
+};
+void use() {
+    Host<int>::k(
+        {
+            { 1 }
+        }
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-inherit-nested-braced-mid",
+        nested_mid,
+        &[(13, 9, "'Mid<int>'")],
+        &[],
+    );
+
+    let nested_outer = "\
+template <class T> struct BadOuter { static constexpr int v = T::missing_outer; };
+template <class T> struct Inner { Inner(int); };
+template <class T> struct Mid { Mid(Inner<T>); };
+template <class T> struct Host {
+    static void k(Mid<T>, int d = BadOuter<T>::v) __attribute__((enable_if(d > 0, \"outer\")));
+    static void k(double);
+};
+void use() {
+    Host<int>::k(
+        {
+            { 1 }
+        }
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-inherit-nested-braced-outer",
+        nested_outer,
+        &[(9, 5, "'k<int>'")],
+        &[(5, 17, "candidate disabled: outer")],
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "pins enable_if_loc retention across all candidate paths")]
+fn enable_if_scoping_no_loss_across_candidate_paths() {
+    // 1. Two candidates of ONE set each with enable_if + deferred default:
+    //    both direct call (8:5) and copy-init (10:9) preserve loc for candidate 2.
+    let two_cands_call = "\
+template <class T> struct Bad1 { static constexpr int v = T::missing1; };
+template <class T> struct Bad2 { static constexpr int v = T::missing2; };
+template <class T> struct S {
+    static int f(int x, int d = Bad1<T>::v) __attribute__((enable_if(d > 0, \"c1\")));
+    static int f(long x, int d = Bad2<T>::v) __attribute__((enable_if(d > 0, \"c2\")));
+};
+void use() {
+    S<int>::f(1);
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-two-cands-call",
+        two_cands_call,
+        &[(8, 5, "'f<int>'"), (8, 5, "'f<int>'")],
+        &[(4, 16, "candidate disabled: c1"), (5, 16, "candidate disabled: c2")],
+    );
+
+    let two_cands_copy = "\
+template <class T> struct Bad1 { static constexpr int v = T::missing1; };
+template <class T> struct Bad2 { static constexpr int v = T::missing2; };
+template <class T> struct Box {
+    Box(int, int d = Bad1<T>::v) __attribute__((enable_if(d > 0, \"c1\")));
+    Box(long, int d = Bad2<T>::v) __attribute__((enable_if(d > 0, \"c2\")));
+};
+void sink(Box<int>);
+void use() {
+    sink(
+        1
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-two-cands-copy",
+        two_cands_copy,
+        &[(10, 9, "'Box<int>'"), (10, 9, "'Box<int>'")],
+        &[],
+    );
+
+    // 2. Deferred template candidate injected by `defer.rs` (compat 22 two-phase
+    //    and compat 19 eager): both copy-init (10:9) and free call (6:5).
+    let deferred_copy = "\
+template <class T> struct Bad { static constexpr int v = T::missing; };
+template <class T> struct Box {
+    Box(double);
+    template <class U>
+    Box(U, int d = Bad<T>::v) __attribute__((enable_if(d > 0, \"deferred_tmpl\")));
+};
+void sink(Box<int>);
+void use() {
+    sink(
+        1
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-deferred-copy",
+        deferred_copy,
+        &[(10, 9, "'Box<int>'")],
+        &[],
+    );
+
+    let deferred_call = "\
+template <class T> struct Bad { static constexpr int v = T::missing; };
+void f(double);
+template <class U>
+void f(U, int d = Bad<U>::v) __attribute__((enable_if(d > 0, \"deferred_call\")));
+void use() {
+    f(
+        1
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-deferred-call",
+        deferred_call,
+        &[(6, 5, "'f<int>'")],
+        &[],
+    );
+
+    // 3. Template candidate whose deduction ran first in copy-init (`ics.rs`):
+    //    `deduce_call` clears enable_if_loc and restores it for `add_candidate_body`.
+    let tmpl_deduce_copy = "\
+template <class T> struct Bad { static constexpr int v = T::missing; };
+template <class T> struct Box {
+    template <class U>
+    Box(U, int d = Bad<T>::v) __attribute__((enable_if(d > 0, \"tmpl_ctor\")));
+};
+void sink(Box<int>);
+void use() {
+    sink(
+        1
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-tmpl-deduce-copy",
+        tmpl_deduce_copy,
+        &[(9, 9, "'Box<int>'")],
+        &[],
+    );
+
+    // 4. Inherited constructors (2-arg direct at `d` 12:18 + copy-init at `2L` 14:9)
+    //    plus explicit copy-ctor-before-converting-ctor control (at `1` 7:17).
+    let inherited = "\
+template <class T> struct Bad1 { static constexpr int v = T::missing1; };
+template <class T> struct Bad2 { static constexpr int v = T::missing2; };
+template <class T> struct Base {
+    Base(int, int, int d = Bad1<T>::v) __attribute__((enable_if(d > 0, \"inh2\")));
+    Base(long, int d = Bad2<T>::v) __attribute__((enable_if(d > 0, \"inh1\")));
+};
+template <class T> struct Derived : Base<T> {
+    using Base<T>::Base;
+};
+void sink(Derived<int>);
+void use() {
+    Derived<int> d(1, 2);
+    sink(
+        2L
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-inherited-ctor",
+        inherited,
+        &[(12, 18, "'Base<int>'"), (14, 9, "'Base<int>'")],
+        &[],
+    );
+
+    let copy_ctor_first = "\
+template <class T> struct Bad { static constexpr int v = T::missing; };
+template <class T> struct Base {
+    Base(const Base&) = default;
+    Base(int, int d = Bad<T>::v) __attribute__((enable_if(d > 0, \"b\")));
+};
+void use() {
+    Base<int> b(1);
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-copy-ctor-first",
+        copy_ctor_first,
+        &[(7, 17, "'Base<int>'")],
+        &[(4, 5, "candidate disabled: b")],
+    );
+
+    // 5. CTAD implicit guide from enable_if constructor (`Box b(1)` at 6:9).
+    let ctad = "\
+template <class T> struct Bad { static constexpr int v = T::missing; };
+template <class T> struct Box {
+    Box(T, int d = Bad<T>::v) __attribute__((enable_if(d > 0, \"ctad\")));
+};
+void use() {
+    Box b(
+        1
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-ctad",
+        ctad,
+        &[(6, 9, "'Box<int>'")],
+        &[(3, 5, "candidate disabled: ctad")],
+    );
+
+    // 6. Both phases of list-initialization: direct (`L<int> a{ 1 }` at 15:12)
+    //    and copy-list-init (`sink({ 1 })` at 17:9).
+    let list_direct = "\
+namespace std {
+template <class E> class initializer_list {
+    const E *p; __SIZE_TYPE__ n;
+public:
+    constexpr initializer_list() : p(nullptr), n(0) {}
+};
+}
+template <class T> struct Bad1 { static constexpr int v = T::missing1; };
+template <class T> struct Bad2 { static constexpr int v = T::missing2; };
+template <class T> struct L {
+    L(std::initializer_list<int>, int d = Bad1<T>::v) __attribute__((enable_if(d > 0, \"p1\")));
+    L(int, int d = Bad2<T>::v) __attribute__((enable_if(d > 0, \"p2\")));
+};
+void use() {
+    L<int> a{ 1 };
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-list-direct",
+        list_direct,
+        &[(15, 12, "'L<int>'"), (15, 12, "'L<int>'")],
+        &[(12, 5, "candidate disabled: p2")],
+    );
+
+    let list_copy = "\
+namespace std {
+template <class E> class initializer_list {
+    const E *p; __SIZE_TYPE__ n;
+public:
+    constexpr initializer_list() : p(nullptr), n(0) {}
+};
+}
+template <class T> struct Bad1 { static constexpr int v = T::missing1; };
+template <class T> struct Bad2 { static constexpr int v = T::missing2; };
+template <class T> struct L {
+    L(std::initializer_list<int>, int d = Bad1<T>::v) __attribute__((enable_if(d > 0, \"p1\")));
+    L(int, int d = Bad2<T>::v) __attribute__((enable_if(d > 0, \"p2\")));
+};
+void sink(L<int>);
+void use() {
+    sink(
+        { 1 }
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-list-copy",
+        list_copy,
+        &[(17, 9, "'L<int>'"), (17, 9, "'L<int>'")],
+        &[],
+    );
+
+    // 7. Rewritten (`!=`) and reversed (`1 == e`) operator candidates with
+    //    enable_if: both converting-ctor argument (13:9) and template enable_if
+    //    condition calling a deferred-default helper (8:55).
+    let oper_arg_conv = "\
+template <class T> struct Bad { static constexpr int v = T::missing; };
+template <class T> struct Arg {
+    Arg(int, int d = Bad<T>::v) __attribute__((enable_if(d > 0, \"arg\")));
+};
+template <class T> struct Eq {
+    bool operator==(Arg<T>) const __attribute__((enable_if(true, \"eq\")));
+    bool operator==(double) const { return true; }
+};
+void use() {
+    Eq<int> e;
+    bool b1 = (
+        e !=
+        1
+    );
+    bool b2 = (
+        1
+        == e
+    );
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-oper-arg-conv",
+        oper_arg_conv,
+        &[(13, 9, "'Arg<int>'")],
+        &[],
+    );
+
+    let oper_tmpl = "\
+template <class U> struct Bad { static constexpr int v = U::missing; };
+template <class U> struct Helper {
+    static constexpr bool ok(int, int d = Bad<U>::v) __attribute__((enable_if(d > 0, \"inner\")));
+    static constexpr bool ok(double) { return false; }
+};
+struct Eq {
+    template <class U>
+    bool operator==(U) const __attribute__((enable_if(Helper<U>::ok(1), \"eq\")));
+};
+void use() {
+    Eq e;
+    bool b1 = (e != 1);
+    bool b2 = (1 == e);
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-loss-oper-tmpl",
+        oper_tmpl,
+        &[(8, 55, "'ok<int>'")],
+        &[(8, 10, "candidate disabled: eq"), (8, 10, "candidate disabled: eq")],
+    );
+}
+
+#[test]
+fn enable_if_scoping_no_stale_loc_inside_check() {
+    // 1. Class instantiation (`Helper<int>::val`) triggered inside the outer
+    //    enable_if deferred default: inner `pick(1)` gets its own call site
+    //    (5:32), while outer `f(1)` gets (11:5).
+    let class_inst_inside = "\
+template <class T> struct BadInner { static constexpr int v = T::missing_inner; };
+template <class T> struct Helper {
+    static constexpr int pick(int, int d = BadInner<T>::v) __attribute__((enable_if(d > 0, \"hi\")));
+    static constexpr int pick(double) { return 1; }
+    static constexpr int val = pick(1);
+};
+template <class T> struct Outer {
+    static int f(int, int d = Helper<T>::val) __attribute__((enable_if(d > 0, \"ho\")));
+};
+void use() {
+    Outer<int>::f(1);
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-stale-class-inst",
+        class_inst_inside,
+        &[(5, 32, "'pick<int>'"), (11, 5, "'f<int>'")],
+        &[],
+    );
+
+    // 2. Default-argument instantiation (`Inner<int>::g(1)`) triggered inside
+    //    the outer enable_if deferred default: inner `g(1)` gets its own call
+    //    site (7:31), while outer `f(1)` gets (10:5).
+    let default_inst_inside = "\
+template <class T> struct BadInner { static constexpr int v = T::missing_inner; };
+template <class T> struct Inner {
+    static constexpr int g(int, int d = BadInner<T>::v) __attribute__((enable_if(d > 0, \"gi\")));
+    static constexpr int g(double) { return 1; }
+};
+template <class T> struct Outer {
+    static int f(int, int d = Inner<T>::g(1)) __attribute__((enable_if(d > 0, \"fo\")));
+};
+void use() {
+    Outer<int>::f(1);
+}
+";
+    assert_enable_if_scoping_notes(
+        "scope-stale-default-inst",
+        default_inst_inside,
+        &[(7, 31, "'g<int>'"), (10, 5, "'f<int>'")],
+        &[],
+    );
 }
