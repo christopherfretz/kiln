@@ -3179,10 +3179,10 @@ static_assert(sizeof(C<int>().f(C<int>(), 2)) == sizeof(long));
                 .collect();
             assert_eq!(inst_params.len(), 4, "{tag} compat {compat}: rows={rows:?}");
             let expected = [
-                (0usize, "self", (false, false)),
-                (1usize, "a", (false, false)),
-                (2usize, "b", (false, false)),
-                (3usize, "x", (false, true)),
+                (0u16, "self", (false, false)),
+                (1u16, "a", (false, false)),
+                (2u16, "b", (false, false)),
+                (3u16, "x", (false, true)),
             ];
             for (idx, name, want_pair) in expected {
                 let row = inst_params.iter().find(|r| r.idx == idx).unwrap_or_else(|| {
