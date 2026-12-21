@@ -3930,3 +3930,6 @@ mod wp5418;
 
 #[path = "ns_requal/wp5503.rs"]
 mod wp5503;
+
+#[path = "ns_requal/wp5518.rs"]
+mod wp5518;

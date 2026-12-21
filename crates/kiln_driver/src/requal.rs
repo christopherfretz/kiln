@@ -87,9 +87,11 @@ pub use kept_qualified::{
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use landing::{
-    Before, Landing, LandingReason, MacroDefinitionWitness, PlacementCertificate, RenamedHeader,
-    StringizedKind, placement_certificate, respell_stringized_argument_admissible,
-    stringized_argument_certificate, stringized_literal_kind, stringized_literal_kind_in,
+    Before, HoldersInexactReason, Landing, LandingReason, MacroDefinitionWitness,
+    PlacementCertificate, RenamedHeader, StringizedHolder, StringizedHolders, StringizedKind,
+    placement_certificate, respell_stringized_argument_admissible, stringized_argument_certificate,
+    stringized_literal_holders, stringized_literal_holders_at, stringized_literal_kind,
+    stringized_literal_kind_in,
 };
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
