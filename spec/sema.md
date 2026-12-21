@@ -1057,7 +1057,7 @@ translation unit that fails costs about what it costs clang:
     using-declaration target in that namespace or its inline namespaces with
     `sema_using_decl_conflict_reverse` (`declaration conflicts with target of
     using declaration already in scope`).
-  In addition (WP-4597):
+  In addition (WP-4597, WP-5515):
   - under `[dcl.meaning.general]/3` and `[basic.scope.scope]/7`, a qualified
     function or function-template declaration or definition in a namespace
     (`find_prev_function` / `diagnose_qualified_fn_using_conflict`) cannot
@@ -1068,20 +1068,29 @@ translation unit that fails costs about what it costs clang:
     its inline namespace set, it is diagnosed with
     `sema_using_decl_conflict_reverse` (`declaration conflicts with target of
     using declaration already in scope`) with notes at the target and the
-    using-declaration, and marked invalid without a cascading no-match error;
-    the hidden-friend fallback in `find_prev_function` skips `UsingShadow`
-    entries so a non-matching overload signature reports
-    `sema_member_def_no_match` / `sema_member_decl_no_match` rather than a
-    kind conflict;
+    using-declaration — even when the target declaration itself is invalid
+    (matching clang 19 and 22) — and marked invalid without a cascading
+    no-match or later ambiguity error; the hidden-friend fallback in
+    `find_prev_function` skips `UsingShadow` entries so a non-matching
+    overload signature reports `sema_member_def_no_match` /
+    `sema_member_decl_no_match` rather than a kind conflict;
   - under `[dcl.meaning.general]/3`, `[temp.expl.spec]/3`,
     `[temp.explicit]/3`, and `[class.mfct]/3`, qualified explicit
     specializations and explicit instantiations of function templates
     (`match_function_spec`), explicit specializations of class-template
     members (`member_of_spec_candidate`), and out-of-line member function
-    definitions (`member_redecl_prev`) ignore `UsingShadow` /
-    `ConstructorUsingShadow` entries unless (for a namespace qualifier) the
-    stripped target belongs to the nominated namespace or its inline
-    namespace set.
+    definitions (`member_redecl_prev`) use `lookup_in_dn(...).found` directly
+    so `UsingShadow` and `ConstructorUsingShadow` entries remain unstripped
+    (`PayloadClass::None`) and never match a class's own member function or
+    template (and for a namespace qualifier in `match_function_spec`, a
+    `UsingShadow` is admitted only if its stripped target belongs to the
+    nominated namespace or its inline namespace set); `non_function_member`
+    skips `UsingShadow`, `UnresolvedUsingValue`, and
+    `UnresolvedUsingTypename` (constructor shadows are already recognized as
+    functions through `strip_shadow`) so an out-of-line definition through a
+    base or dependent-base using-declaration reports
+    `sema_member_def_no_match` / `sema_member_decl_no_match` (with
+    `note: ... defined here` at compat >= 22), matching clang 19 and 22.
   In addition (WP-3819):
   - under `[temp.inst]/4` and `[basic.def.odr]/1`, instantiating a class
     template (or partial specialization / nested class of one) that defines a

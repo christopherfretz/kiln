@@ -1091,16 +1091,9 @@ impl Sema<'_, '_> {
             }
             Some(q) if self.kind_of(q) == DeclKind::CXXRecord => {
                 let def = self.ast.definition(q).unwrap_or(q);
-                self.lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary)
-                    .found
-                    .into_iter()
-                    .filter(|&c| {
-                        !matches!(
-                            self.kind_of(c),
-                            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
-                        )
-                    })
-                    .collect()
+                // `.found` leaves shadows unstripped; `function_templates_in` keeps
+                // only `DeclKind::FunctionTemplate`.
+                self.lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary).found
             }
             Some(q)
                 if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) =>
@@ -1806,14 +1799,10 @@ impl Sema<'_, '_> {
             return None;
         }
         let def = self.ast.definition(q).unwrap_or(q);
-        let mut cands: Vec<DeclId> = self
-            .lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary)
-            .found
-            .into_iter()
-            .filter(|&c| {
-                !matches!(self.kind_of(c), DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow)
-            })
-            .collect();
+        // `.found` leaves shadows unstripped; the loop below skips non-functions
+        // and non-templates.
+        let mut cands: Vec<DeclId> =
+            self.lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary).found;
         // An invalid out-of-line declaration is not found (clang does
         // not add it to its context).
         cands.retain(|&c| !self.ast.decls.get(c).has(DeclFlags::INVALID));
