@@ -3017,3 +3017,968 @@ fn explicit_instantiation_decls_stay_in_evidence_set() {
         }
     }
 }
+
+/// Resolves a written-reference entry `id` to its owning declaration using the
+/// public `holders(id)` -> `prototype_param_owner` / `text_owner` route, then
+/// lifts real function/template parameters, `Friend` wrappers, and template
+/// patterns to the writing template (or lambda call operator for a nested
+/// prototype inside a lambda).
+fn resolved_owner_via_holders(
+    ast: &kiln_ast::Ast,
+    refs: &kiln_ast::written_refs::WrittenRefs,
+    id: kiln_ast::written_refs::WrittenRefId,
+) -> kiln_ast::DeclId {
+    use kiln_ast::decl::{DeclKind, FriendTarget};
+
+    let holders = refs.holders(id);
+    assert_eq!(holders.len(), 1, "expected single holder for entry {id:?}, got {holders:?}");
+    let mut cur = refs.text_owner(holders[0]);
+    for _ in 0..16 {
+        if let Some(owner) = refs.prototype_param_owner(cur) {
+            cur = owner;
+            continue;
+        }
+        match ast.decls.get(cur).kind() {
+            DeclKind::ParmVar
+            | DeclKind::RequiresExprBody
+            | DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm => {
+                cur = ast.decls.get(cur).ctx().expect("parameter has declaring ctx");
+            }
+            DeclKind::Friend => match ast.decls.friend_target(cur) {
+                FriendTarget::Decl(target) => cur = target,
+                FriendTarget::Type { .. } => break,
+            },
+            _ => break,
+        }
+    }
+    ast.described_template(cur).unwrap_or(cur)
+}
+
+fn decl_name_str(ast: &kiln_ast::Ast, d: kiln_ast::DeclId) -> String {
+    let n = ast.decls.get(d);
+    match n.name().as_ident() {
+        Some(sym) => ast.symbols().as_str(sym).to_owned(),
+        None => format!("{:?}", n.kind()),
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests single/reopened namespace and keys off/on across CLI and front-end API"
+)]
+fn nested_prototype_param_reopened_namespace_regression() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{
+        CoverageGap, REF_DEPENDENT, RegionPart, SelectionCoverage, Uncovered,
+    };
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let dir = scratch("selection-coverage-nested-proto-repro");
+    let body = "\
+namespace std {
+template <class It> struct iterator_traits { using value_type = int; };
+template <class T> T &&declval() noexcept;
+}
+";
+    let templates = "\
+template <class IteratorTy>
+void sort1(IteratorTy a, IteratorTy b,
+           int (*Compare)(const typename std::iterator_traits<IteratorTy>::value_type *,
+                          const typename std::iterator_traits<IteratorTy>::value_type *)) {}
+
+template <typename IterTy,
+          typename Pred = bool (*)(const decltype(*std::declval<IterTy>()) &)>
+bool has_n(IterTy &&b, IterTy &&e, unsigned n, Pred &&p) { return true; }
+";
+
+    for (tag, reopen) in [("single", false), ("reopened", true)] {
+        let ns_head = if reopen {
+            "namespace lib { struct early {}; }\nnamespace lib {\n"
+        } else {
+            "namespace lib {\nstruct early {};\n"
+        };
+        let src = format!("{body}{ns_head}{templates}}}\n");
+        let file = format!("repro_{tag}.cpp");
+        let path = dir.join(&file);
+        std::fs::write(&path, &src).unwrap();
+
+        let vt_pos = positions(&src, "value_type *");
+        assert_eq!(vt_pos.len(), 2, "{tag}: expected two value_type sites");
+        let declval_pos = positions(&src, "declval<IterTy>");
+        assert_eq!(declval_pos.len(), 1, "{tag}: expected declval site");
+        let star_pos = positions(&src, "*std::declval");
+        assert_eq!(star_pos.len(), 1, "{tag}: expected unary '*' site");
+
+        for keys in [false, true] {
+            // CLI dump-written-refs: exit 0 and `in=(anonymous)@` preserved.
+            let mut cli_args = vec![
+                "--target=aarch64-unknown-linux-gnu",
+                "-std=c++17",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+            ];
+            if keys {
+                cli_args.push("-fkiln-written-ref-keys");
+            }
+            cli_args.push(&file);
+            let out = kiln(&dir, &cli_args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{tag} keys={keys}: dump-written-refs failed:\n{stderr}");
+            assert!(stderr.is_empty(), "{tag} keys={keys}: unexpected diagnostics:\n{stderr}");
+            let wdump = String::from_utf8(out.stdout).unwrap();
+            for pos in vt_pos.iter().chain(&declval_pos).chain(&star_pos) {
+                assert!(
+                    wdump.lines().any(
+                        |l| l.starts_with(&format!("{pos}-")) && l.contains(" in=(anonymous)@")
+                    ),
+                    "{tag} keys={keys}: missing prototype-param enclosing at {pos}\n{wdump}"
+                );
+            }
+
+            if keys {
+                let cov_out = kiln(
+                    &dir,
+                    &[
+                        "--target=aarch64-unknown-linux-gnu",
+                        "-std=c++17",
+                        "-fsyntax-only",
+                        "-fkiln-written-refs",
+                        "-fkiln-written-ref-keys",
+                        "-fkiln-dump-selection-coverage",
+                        &file,
+                    ],
+                );
+                let cov_err = String::from_utf8_lossy(&cov_out.stderr);
+                assert!(
+                    cov_out.status.success(),
+                    "{tag}: dump-selection-coverage failed:\n{cov_err}"
+                );
+                let cov_dump = String::from_utf8(cov_out.stdout).unwrap();
+                for pos in &vt_pos {
+                    assert_eq!(
+                        section(&cov_dump, pos),
+                        vec!["complete part=ParamType[2] rows=0".to_owned()],
+                        "{tag} at {pos}\n{cov_dump}"
+                    );
+                }
+                for pos in declval_pos.iter().chain(&star_pos) {
+                    assert_eq!(
+                        section(&cov_dump, pos),
+                        vec![
+                            "incomplete(uncovered(spliced-pattern)) part=DefaultArg[1] rows=0"
+                                .to_owned()
+                        ],
+                        "{tag} at {pos}\n{cov_dump}"
+                    );
+                }
+            }
+
+            // Front-end API checks: holders -> prototype_param_owner, parts, coverage, faults.
+            let fe_args = [
+                "--target=aarch64-unknown-linux-gnu",
+                "-std=c++17",
+                "-fsyntax-only",
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_owned);
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            let fe_out = run_front_end("kiln++", &fe_args, opts, |fe| {
+                let ast = fe.ast;
+                let refs = &ast.written_refs;
+                let ix = refs.selection_coverage_index(ast, fe.sm);
+                assert!(
+                    refs.selection_partition_faults(ast, &ix).is_empty(),
+                    "{tag} keys={keys}: unexpected partition faults"
+                );
+                let dep_entries: Vec<_> =
+                    refs.iter().filter(|(_, r)| r.flags & REF_DEPENDENT != 0).collect();
+                assert_eq!(dep_entries.len(), 4, "{tag} keys={keys}: expected 4 dependent sites");
+
+                for (id, row) in dep_entries {
+                    let enc = row.enclosing.expect("prototype param enclosing");
+                    assert_eq!(ast.decls.get(enc).kind(), DeclKind::ParmVar);
+                    assert!(
+                        refs.prototype_param_owner(enc).is_some(),
+                        "{tag} keys={keys}: missing prototype_param_owner for {enc:?}"
+                    );
+                    let owner = resolved_owner_via_holders(ast, refs, id);
+                    assert_eq!(ast.decls.get(owner).kind(), DeclKind::FunctionTemplate);
+                    let spelling = fe.sm.span_text(row.range).unwrap();
+                    match spelling {
+                        "value_type" => {
+                            assert_eq!(decl_name_str(ast, owner), "sort1");
+                            if keys {
+                                let g = refs.selection_group(ast, &ix, id).expect("sort1 group");
+                                let p = g.part.expect("sort1 part");
+                                assert_eq!((p.span.part, p.span.index), (RegionPart::ParamType, 2));
+                                assert_eq!(
+                                    refs.selection_coverage(ast, &ix, id),
+                                    SelectionCoverage::Complete
+                                );
+                                assert_eq!(
+                                    refs.holder_coverage(ast, &ix, enc),
+                                    SelectionCoverage::Complete
+                                );
+                            } else {
+                                assert_eq!(
+                                    refs.selection_coverage(ast, &ix, id),
+                                    SelectionCoverage::Incomplete(CoverageGap::KeysOff)
+                                );
+                            }
+                        }
+                        "declval" | "*" => {
+                            assert_eq!(decl_name_str(ast, owner), "has_n");
+                            if keys {
+                                let g = refs.selection_group(ast, &ix, id).expect("has_n group");
+                                let p = g.part.expect("has_n part");
+                                assert_eq!(
+                                    (p.span.part, p.span.index),
+                                    (RegionPart::DefaultArg, 1)
+                                );
+                                let spliced =
+                                    SelectionCoverage::Incomplete(CoverageGap::Uncovered {
+                                        kind: Uncovered::SplicedPattern,
+                                    });
+                                assert_eq!(refs.selection_coverage(ast, &ix, id), spliced);
+                                assert_eq!(refs.holder_coverage(ast, &ix, enc), spliced);
+                            } else {
+                                assert_eq!(
+                                    refs.selection_coverage(ast, &ix, id),
+                                    SelectionCoverage::Incomplete(CoverageGap::KeysOff)
+                                );
+                            }
+                        }
+                        other => panic!("unexpected dependent site '{other}'"),
+                    }
+                }
+            })
+            .unwrap();
+            assert!(fe_out.value.is_some(), "{tag} keys={keys}: front-end failed: {fe_out:?}");
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers full family of nested prototype-param shapes")]
+fn nested_prototype_param_full_family_owners_and_coverage() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{
+        CoverageGap, REF_DEPENDENT, RefRole, RegionPart, SelectionCoverage, Uncovered,
+    };
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let dir = scratch("selection-coverage-nested-proto-family");
+    let preamble = "\
+namespace std {
+template <class It> struct iterator_traits { using value_type = int; };
+template <class T> T &&declval() noexcept;
+}
+";
+    let body = "\
+struct Host {};
+template <class It> struct tr { using value_type = int; };
+
+// (a) Function parameter shapes
+template <class T>
+void fn_ptr(int (*Compare)(const typename std::iterator_traits<T>::value_type *)) {}
+
+template <class T>
+void fn_ref(int (&Compare)(const typename std::iterator_traits<T>::value_type *)) {}
+
+template <class T>
+void fn_memptr(int (Host::*Pm)(const typename std::iterator_traits<T>::value_type *)) {}
+
+template <class T>
+void fn_adjusted(int Compare(const typename std::iterator_traits<T>::value_type *)) {}
+
+template <class T>
+void fn_two_level(int (*Outer)(int (*Inner)(const typename std::iterator_traits<T>::value_type *))) {}
+
+template <class T>
+void fn_named_inner(int (*Compare)(const typename std::iterator_traits<T>::value_type *arg)) {}
+
+// (b) Default template argument shapes
+template <class T, typename Pred = bool (*)(const decltype(*std::declval<T>()) &)>
+bool def_fn_tmpl(T &&b, Pred &&p) { return true; }
+
+template <class T, typename Pred = bool (*)(const decltype(*std::declval<T>()) &)>
+struct DefClassTmpl {};
+
+template <class T, typename Pred = bool (*)(const decltype(*std::declval<T>()) &)>
+int def_var_tmpl = 0;
+
+template <class T, typename Pred = bool (*)(const decltype(*std::declval<T>()) &)>
+using DefAliasTmpl = Pred;
+
+// (c) Nested declarator suffixes
+template <class T>
+void trailing_ret_param(auto (*f)(int) -> typename std::iterator_traits<T>::value_type) {}
+
+template <class T, typename P = auto (*)(int) -> typename std::iterator_traits<T>::value_type>
+void trailing_ret_targ() {}
+
+template <class T>
+void trailing_ret_nested(void (*outer)(auto (*inner)(int) -> typename std::iterator_traits<T>::value_type)) {}
+
+template <class T>
+void noexcept_param(void (*f)() noexcept(noexcept(*std::declval<T>()))) {}
+
+template <class T, typename P = void (*)() noexcept(noexcept(*std::declval<T>()))>
+void noexcept_targ() {}
+
+template <class T>
+void noexcept_nested(void (*outer)(void (*inner)() noexcept(noexcept(*std::declval<T>())))) {}
+
+template <class T>
+concept ReqConcept = requires (int (*cb)(const typename std::iterator_traits<T>::value_type *)) { cb; };
+
+template <class T>
+requires requires (int (*cb)(const typename std::iterator_traits<T>::value_type *)) { cb; }
+void req_head(T) {}
+
+template <class T>
+void req_tail(T) requires requires (int (*cb)(const typename std::iterator_traits<T>::value_type *)) { cb; } {}
+
+// (d) Contexts & real redeclarations
+struct MemberHost;
+struct MemberHost {
+  template <class T>
+  void member_fn(int (*Compare)(const typename std::iterator_traits<T>::value_type *));
+
+  template <class T, typename Pred = bool (*)(const decltype(*std::declval<T>()) &)>
+  void member_def_targ();
+};
+
+template <class T>
+void MemberHost::member_fn(int (*Compare)(const typename std::iterator_traits<T>::value_type *)) {}
+
+template <class T, typename Pred>
+void MemberHost::member_def_targ() {}
+
+template <class U>
+struct RedeclClassTmpl;
+template <class U>
+struct RedeclClassTmpl {
+  void mf(int (*cb)(const typename std::iterator_traits<U>::value_type *));
+  template <class T>
+  void mft(int (*cb)(const typename std::iterator_traits<T>::value_type *));
+  static int (*static_cb)(const typename std::iterator_traits<U>::value_type *);
+};
+template <class U>
+void RedeclClassTmpl<U>::mf(int (*cb)(const typename std::iterator_traits<U>::value_type *)) {}
+template <class U>
+template <class T>
+void RedeclClassTmpl<U>::mft(int (*cb)(const typename std::iterator_traits<T>::value_type *)) {}
+template <class U>
+int (*RedeclClassTmpl<U>::static_cb)(const typename std::iterator_traits<U>::value_type *) = nullptr;
+
+struct FriendHost;
+struct FriendHost {
+  template <class T>
+  friend void friend_fn_def(int (*Compare)(const typename std::iterator_traits<T>::value_type *)) {}
+
+  template <class T>
+  friend void friend_fn_decl(int (*Compare)(const typename std::iterator_traits<T>::value_type *));
+};
+
+template <class T>
+void friend_fn_decl(int (*Compare)(const typename std::iterator_traits<T>::value_type *)) {}
+
+template <class T, typename Pred = bool (*)(const decltype(*std::declval<T>()) &)>
+void redecl_tmpl(int (*Compare)(const typename std::iterator_traits<T>::value_type *), Pred p);
+
+template <class T, typename Pred>
+void redecl_tmpl(int (*Compare)(const typename std::iterator_traits<T>::value_type *), Pred p) {}
+
+template <class T>
+void owned_ns_qual(int (*Compare)(const typename lib::tr<T>::value_type *)) {}
+
+template <class T>
+void lam_param_def(int x = [](const typename std::iterator_traits<T>::value_type *) { return 0; }(nullptr)) {}
+
+template <class T>
+void lam_nested_fnptr_def(int x = [](int (*cb)(const typename std::iterator_traits<T>::value_type *)) { return 0; }(nullptr)) {}
+
+template <class T>
+void glam_def(int x = [](auto *p) { return typename std::iterator_traits<T>::value_type{}; }((int*)nullptr)) {}
+";
+
+    for (tag, reopen) in [("single", false), ("reopened", true)] {
+        let ns_head = if reopen {
+            "namespace lib { struct early {}; }\nnamespace lib {\n"
+        } else {
+            "namespace lib {\nstruct early {};\n"
+        };
+        let src = format!("{preamble}{ns_head}{body}}}\n");
+        let file = format!("family_{tag}.cpp");
+        let path = dir.join(&file);
+        std::fs::write(&path, &src).unwrap();
+
+        let line_of = |needle: &str| -> u32 {
+            src.lines()
+                .enumerate()
+                .find(|(_, l)| l.contains(needle))
+                .map_or_else(|| panic!("{tag}: missing line '{needle}'"), |(i, _)| i as u32 + 1)
+        };
+
+        for keys in [false, true] {
+            let mut cli_args = vec![
+                "--target=aarch64-unknown-linux-gnu",
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+            ];
+            if keys {
+                cli_args.push("-fkiln-written-ref-keys");
+            }
+            cli_args.push(&file);
+            let out = kiln(&dir, &cli_args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{tag} keys={keys}: dump-written-refs failed:\n{stderr}");
+            assert!(stderr.is_empty(), "{tag} keys={keys}: unexpected diagnostics:\n{stderr}");
+
+            let fe_args = [
+                "--target=aarch64-unknown-linux-gnu",
+                "-std=c++20",
+                "-fsyntax-only",
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_owned);
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            let fe_out = run_front_end("kiln++", &fe_args, opts, |fe| {
+                let ast = fe.ast;
+                let refs = &ast.written_refs;
+                let ix = refs.selection_coverage_index(ast, fe.sm);
+                if keys {
+                    assert!(
+                        refs.selection_partition_faults(ast, &ix).is_empty(),
+                        "{tag} keys={keys}: partition faults: {:?}",
+                        refs.selection_partition_faults(ast, &ix)
+                    );
+                }
+
+                let entries_on = |needle: &str, text: &str| {
+                    let ln = line_of(needle);
+                    let matched: Vec<_> = refs
+                        .iter()
+                        .filter(|(_, r)| {
+                            fe.sm.line_col(r.range.lo).is_some_and(|lc| lc.line == ln)
+                                && fe.sm.span_text(r.range) == Some(text)
+                        })
+                        .collect();
+                    assert!(
+                        !matched.is_empty(),
+                        "{tag} keys={keys}: missing '{text}' on line '{needle}'"
+                    );
+                    matched
+                };
+
+                // (a) Function parameter shapes + (c) nested suffixes + (d) members/friends/redecl/owned-ns
+                let expected_complete: &[(&str, &str, &str, RegionPart, usize)] = &[
+                    ("void fn_ptr(", "value_type", "fn_ptr", RegionPart::ParamType, 0),
+                    ("void fn_ref(", "value_type", "fn_ref", RegionPart::ParamType, 0),
+                    ("void fn_memptr(", "value_type", "fn_memptr", RegionPart::ParamType, 0),
+                    ("void fn_adjusted(", "value_type", "fn_adjusted", RegionPart::ParamType, 0),
+                    ("void fn_two_level(", "value_type", "fn_two_level", RegionPart::ParamType, 0),
+                    ("void fn_named_inner(", "value_type", "fn_named_inner", RegionPart::ParamType, 0),
+                    ("void trailing_ret_param(", "value_type", "trailing_ret_param", RegionPart::ParamType, 0),
+                    ("void trailing_ret_nested(", "value_type", "trailing_ret_nested", RegionPart::ParamType, 0),
+                    ("void noexcept_param(", "declval", "noexcept_param", RegionPart::ParamType, 0),
+                    ("void noexcept_param(", "*", "noexcept_param", RegionPart::ParamType, 0),
+                    ("void noexcept_nested(", "declval", "noexcept_nested", RegionPart::ParamType, 0),
+                    ("void noexcept_nested(", "*", "noexcept_nested", RegionPart::ParamType, 0),
+                    ("concept ReqConcept =", "value_type", "ReqConcept", RegionPart::Constraint, 0),
+                    ("requires requires (int (*cb)", "value_type", "req_head", RegionPart::Constraint, 0),
+                    ("void req_tail(T)", "value_type", "req_tail", RegionPart::Constraint, 0),
+                    ("void member_fn(", "value_type", "member_fn", RegionPart::ParamType, 1),
+                    ("void MemberHost::member_fn(", "value_type", "member_fn", RegionPart::ParamType, 1),
+                    ("void mf(int (*cb)", "value_type", "mf", RegionPart::ParamType, 1),
+                    ("void RedeclClassTmpl<U>::mf(", "value_type", "mf", RegionPart::ParamType, 1),
+                    ("void mft(int (*cb)", "value_type", "mft", RegionPart::ParamType, 1),
+                    ("void RedeclClassTmpl<U>::mft(", "value_type", "mft", RegionPart::ParamType, 1),
+                    ("static int (*static_cb)(", "value_type", "static_cb", RegionPart::DeclType, 1),
+                    ("int (*RedeclClassTmpl<U>::static_cb)(", "value_type", "static_cb", RegionPart::DeclType, 1),
+                    ("friend void friend_fn_def(", "value_type", "friend_fn_def", RegionPart::ParamType, 0),
+                    ("friend void friend_fn_decl(", "value_type", "friend_fn_decl", RegionPart::ParamType, 1),
+                    ("void friend_fn_decl(int (*Compare)", "value_type", "friend_fn_decl", RegionPart::ParamType, 1),
+                    ("void redecl_tmpl(int (*Compare)(const typename std::iterator_traits<T>::value_type *), Pred p);", "value_type", "redecl_tmpl", RegionPart::ParamType, 1),
+                    ("void redecl_tmpl(int (*Compare)(const typename std::iterator_traits<T>::value_type *), Pred p) {}", "value_type", "redecl_tmpl", RegionPart::ParamType, 1),
+                    ("void owned_ns_qual(", "value_type", "owned_ns_qual", RegionPart::ParamType, 0),
+                ];
+
+                for &(needle, text, owner_name, expected_part, expected_twins) in expected_complete {
+                    for (id, row) in entries_on(needle, text) {
+                        assert_ne!(
+                            row.flags & REF_DEPENDENT,
+                            0,
+                            "{tag} keys={keys}: expected dependent '{text}' on '{needle}'"
+                        );
+                        let owner = resolved_owner_via_holders(ast, refs, id);
+                        assert_eq!(
+                            decl_name_str(ast, owner),
+                            owner_name,
+                            "{tag} keys={keys}: wrong owner for '{text}' on '{needle}'"
+                        );
+                        if keys {
+                            let g = refs.selection_group(ast, &ix, id).unwrap_or_else(|gap| {
+                                panic!("{tag}: unexpected gap {gap:?} on '{needle}' '{text}'")
+                            });
+                            assert_eq!(
+                                g.part.expect("part").span.part,
+                                expected_part,
+                                "{tag}: wrong part on '{needle}' '{text}'"
+                            );
+                            assert_eq!(
+                                g.twins.len(),
+                                expected_twins,
+                                "{tag}: wrong twin count on '{needle}' '{text}'"
+                            );
+                            assert_eq!(
+                                refs.selection_coverage(ast, &ix, id),
+                                SelectionCoverage::Complete,
+                                "{tag}: expected Complete on '{needle}' '{text}'"
+                            );
+                        }
+                    }
+                }
+
+                // Owned-namespace qualified name: BOTH `nns` (`lib`, `tr`) and `value_type`
+                // entries resolve to `owned_ns_qual` via `holders` -> `prototype_param_owner`.
+                for (text, role) in [("lib", RefRole::Nns), ("tr", RefRole::Nns), ("value_type", RefRole::Type)] {
+                    let rows = entries_on("void owned_ns_qual(", text);
+                    assert_eq!(rows.len(), 1);
+                    let (id, row) = rows[0];
+                    assert_eq!(row.role, role);
+                    let enc = row.enclosing.expect("proto param");
+                    assert_eq!(ast.decls.get(enc).kind(), DeclKind::ParmVar);
+                    assert!(refs.prototype_param_owner(enc).is_some());
+                    assert_eq!(decl_name_str(ast, resolved_owner_via_holders(ast, refs, id)), "owned_ns_qual");
+                }
+
+                // (b) Default template argument shapes (unique part on first decl; spliced-pattern)
+                let expected_defaults: &[(&str, &str, &str)] = &[
+                    ("bool def_fn_tmpl(", "declval", "def_fn_tmpl"),
+                    ("bool def_fn_tmpl(", "*", "def_fn_tmpl"),
+                    ("struct DefClassTmpl {};", "declval", "DefClassTmpl"),
+                    ("struct DefClassTmpl {};", "*", "DefClassTmpl"),
+                    ("int def_var_tmpl = 0;", "declval", "def_var_tmpl"),
+                    ("int def_var_tmpl = 0;", "*", "def_var_tmpl"),
+                    ("using DefAliasTmpl = Pred;", "declval", "DefAliasTmpl"),
+                    ("using DefAliasTmpl = Pred;", "*", "DefAliasTmpl"),
+                    ("void trailing_ret_targ()", "value_type", "trailing_ret_targ"),
+                    ("void noexcept_targ()", "declval", "noexcept_targ"),
+                    ("void noexcept_targ()", "*", "noexcept_targ"),
+                    ("void member_def_targ();", "declval", "member_def_targ"),
+                    ("void member_def_targ();", "*", "member_def_targ"),
+                    ("void redecl_tmpl(int (*Compare)(const typename std::iterator_traits<T>::value_type *), Pred p);", "declval", "redecl_tmpl"),
+                    ("void redecl_tmpl(int (*Compare)(const typename std::iterator_traits<T>::value_type *), Pred p);", "*", "redecl_tmpl"),
+                ];
+                let spliced = SelectionCoverage::Incomplete(CoverageGap::Uncovered {
+                    kind: Uncovered::SplicedPattern,
+                });
+                for &(decl_needle, text, owner_name) in expected_defaults {
+                    // The template head is on the line immediately preceding `decl_needle`.
+                    let head_ln = line_of(decl_needle) - 1;
+                    let matched: Vec<_> = refs
+                        .iter()
+                        .filter(|(_, r)| {
+                            fe.sm.line_col(r.range.lo).is_some_and(|lc| lc.line == head_ln)
+                                && fe.sm.span_text(r.range) == Some(text)
+                        })
+                        .collect();
+                    assert!(
+                        !matched.is_empty(),
+                        "{tag} keys={keys}: missing '{text}' on template head before '{decl_needle}'"
+                    );
+                    for (id, _) in matched {
+                        let owner = resolved_owner_via_holders(ast, refs, id);
+                        assert_eq!(
+                            decl_name_str(ast, owner),
+                            owner_name,
+                            "{tag} keys={keys}: wrong owner for default template arg '{text}' on '{owner_name}'"
+                        );
+                        if keys {
+                            let g = refs.selection_group(ast, &ix, id).unwrap_or_else(|gap| {
+                                panic!("{tag}: unexpected gap {gap:?} on default arg '{owner_name}' '{text}'")
+                            });
+                            assert_eq!(g.part.expect("part").span.part, RegionPart::DefaultArg);
+                            assert!(g.twins.is_empty(), "{tag}: default arg must be unique part");
+                            assert_eq!(refs.selection_coverage(ast, &ix, id), spliced);
+                        }
+                    }
+                }
+
+                // Lambda parameter, nested fn-ptr inside lambda, and generic lambda in default arguments
+                for (needle, expected_fn_name) in [
+                    ("void lam_param_def(", "lam_param_def"),
+                    ("void lam_nested_fnptr_def(", "lam_nested_fnptr_def"),
+                    ("void glam_def(", "glam_def"),
+                ] {
+                    for (id, _) in entries_on(needle, "value_type") {
+                        let op = resolved_owner_via_holders(ast, refs, id);
+                        let op_pat = ast.template_info(op).and_then(|i| i.pattern).unwrap_or(op);
+                        let closure = ast.decls.get(op_pat).ctx().expect("lambda closure class");
+                        let closure_owner = ast.closure_owner(closure).expect("closure owner");
+                        let outer_fn = if ast.decls.get(closure_owner).kind() == DeclKind::ParmVar {
+                            ast.decls.get(closure_owner).ctx().expect("parm fn")
+                        } else {
+                            closure_owner
+                        };
+                        let outer_tmpl = ast.described_template(outer_fn).unwrap_or(outer_fn);
+                        assert_eq!(
+                            decl_name_str(ast, outer_tmpl),
+                            expected_fn_name,
+                            "{tag} keys={keys}: wrong enclosing template for lambda '{needle}'"
+                        );
+                        if keys {
+                            let g = refs.selection_group(ast, &ix, id).expect("lambda group");
+                            assert_eq!(
+                                g.part.expect("part").span.part,
+                                RegionPart::FunctionDefault
+                            );
+                            assert_eq!(
+                                refs.selection_coverage(ast, &ix, id),
+                                SelectionCoverage::Complete
+                            );
+                        }
+                    }
+                }
+            })
+            .unwrap();
+            assert!(fe_out.value.is_some(), "{tag} keys={keys}: front-end failed: {fe_out:?}");
+        }
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers both PCH snapshot and BMI declaration-image round-trips"
+)]
+fn nested_prototype_param_pch_and_module_round_trip() {
+    use kiln_ast::written_refs::REF_DEPENDENT;
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let dir = scratch("selection-coverage-nested-proto-carry");
+    let hdr = "\
+namespace std {
+template <class It> struct iterator_traits { using value_type = int; };
+template <class T> T &&declval() noexcept;
+}
+namespace lib { struct early {}; }
+namespace lib {
+template <class IteratorTy>
+void sort1(IteratorTy a, IteratorTy b,
+           int (*Compare)(const typename std::iterator_traits<IteratorTy>::value_type *,
+                          const typename std::iterator_traits<IteratorTy>::value_type *)) {}
+
+template <typename IterTy,
+          typename Pred = bool (*)(const decltype(*std::declval<IterTy>()) &)>
+bool has_n(IterTy &&b, IterTy &&e, unsigned n, Pred &&p) { return true; }
+
+template <class T>
+void redecl_cb(int (*Compare)(const typename std::iterator_traits<T>::value_type *));
+template <class T>
+void redecl_cb(int (*Compare)(const typename std::iterator_traits<T>::value_type *)) {}
+}
+";
+    let pch_use = "int anchor = 0;\n";
+    let mod_src = "\
+export module nested_proto_mod;
+export namespace std {
+template <class It> struct iterator_traits { using value_type = int; };
+}
+export namespace lib { struct early {}; }
+export namespace lib {
+template <class IteratorTy>
+void sort1(IteratorTy a, IteratorTy b,
+           int (*Compare)(const typename std::iterator_traits<IteratorTy>::value_type *,
+                          const typename std::iterator_traits<IteratorTy>::value_type *)) {}
+template <typename IterTy,
+          typename Pred = bool (*)(const typename std::iterator_traits<IterTy>::value_type *)>
+bool has_t(IterTy &&b, Pred &&p) { return true; }
+}
+";
+    let mod_use = "import nested_proto_mod;\nint anchor = 0;\n";
+
+    std::fs::write(dir.join("nested.hpp"), hdr).unwrap();
+    std::fs::write(dir.join("pch_use.cpp"), pch_use).unwrap();
+    std::fs::write(dir.join("nested_proto_mod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("mod_use.cpp"), mod_use).unwrap();
+
+    // 1. PCH build, snapshot check, dump parity, and front-end API check.
+    let build_pch = kiln(
+        &dir,
+        &[
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-header",
+            "nested.hpp",
+            "-o",
+            "nested.pch",
+        ],
+    );
+    assert!(
+        build_pch.status.success(),
+        "pch build failed:\n{}",
+        String::from_utf8_lossy(&build_pch.stderr)
+    );
+
+    let check_pch = kiln(
+        &dir,
+        &[
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-pch-snapshot=check",
+            "-include-pch",
+            "nested.pch",
+            "-fsyntax-only",
+            "pch_use.cpp",
+        ],
+    );
+    assert!(
+        check_pch.status.success(),
+        "pch check failed:\n{}",
+        String::from_utf8_lossy(&check_pch.stderr)
+    );
+
+    for flag in ["-fkiln-dump-written-refs", "-fkiln-dump-selection-coverage"] {
+        let restored = kiln(
+            &dir,
+            &[
+                "--target=aarch64-unknown-linux-gnu",
+                "-std=c++20",
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                flag,
+                "-fkiln-pch-snapshot=load",
+                "-include-pch",
+                "nested.pch",
+                "-fsyntax-only",
+                "pch_use.cpp",
+            ],
+        );
+        assert!(
+            restored.status.success(),
+            "restored {flag}:\n{}",
+            String::from_utf8_lossy(&restored.stderr)
+        );
+        let direct = kiln(
+            &dir,
+            &[
+                "--target=aarch64-unknown-linux-gnu",
+                "-std=c++20",
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                flag,
+                "-include",
+                "nested.hpp",
+                "-fsyntax-only",
+                "pch_use.cpp",
+            ],
+        );
+        assert!(
+            direct.status.success(),
+            "direct {flag}:\n{}",
+            String::from_utf8_lossy(&direct.stderr)
+        );
+        let restored_out = String::from_utf8(restored.stdout).unwrap();
+        let direct_out = String::from_utf8(direct.stdout).unwrap();
+        assert_eq!(restored_out, direct_out, "restored PCH {flag} differed from direct -include");
+        if flag == "-fkiln-dump-selection-coverage" {
+            for pos in positions(hdr, "value_type *") {
+                let key = format!("nested.hpp:{pos}");
+                let lines = section(&restored_out, &key);
+                assert_eq!(lines.len(), 1, "missing restored coverage at {key}\n{restored_out}");
+                assert!(
+                    lines[0].starts_with("complete part=ParamType["),
+                    "wrong restored coverage at {key}: {}\n{restored_out}",
+                    lines[0]
+                );
+            }
+            for pos in
+                positions(hdr, "declval<IterTy>").into_iter().chain(positions(hdr, "*std::declval"))
+            {
+                let key = format!("nested.hpp:{pos}");
+                assert_eq!(
+                    section(&restored_out, &key),
+                    vec![
+                        "incomplete(uncovered(spliced-pattern)) part=DefaultArg[1] rows=0"
+                            .to_owned()
+                    ],
+                    "wrong restored default-arg coverage at {key}\n{restored_out}"
+                );
+            }
+        }
+    }
+
+    // 2. Module declaration image (BMI) round-trip.
+    let build_mod = kiln(
+        &dir,
+        &[
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "nested_proto_mod.cppm",
+            "-o",
+            "nested_proto_mod.pcm",
+        ],
+    );
+    assert!(
+        build_mod.status.success(),
+        "module build failed:\n{}",
+        String::from_utf8_lossy(&build_mod.stderr)
+    );
+
+    let use_mod = kiln(
+        &dir,
+        &[
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-selection-coverage",
+            "-fkiln-bmi-image",
+            "-fmodule-file=nested_proto_mod=nested_proto_mod.pcm",
+            "mod_use.cpp",
+        ],
+    );
+    let mod_err = String::from_utf8(use_mod.stderr).unwrap();
+    assert!(use_mod.status.success(), "module import failed:\n{mod_err}");
+    assert!(
+        mod_err.contains("imported 'nested_proto_mod' from its declaration image"),
+        "expected declaration image import:\n{mod_err}"
+    );
+    let pcm_path = dir.join("nested_proto_mod.pcm");
+    let mod_use_path = dir.join("mod_use.cpp");
+    let mod_fe_args = [
+        "--target=aarch64-unknown-linux-gnu",
+        "-std=c++20",
+        "-fkiln-bmi-image",
+        &format!("-fmodule-file=nested_proto_mod={}", pcm_path.display()),
+        "-fsyntax-only",
+        mod_use_path.to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let mut mod_opts = FrontEndOptions::default();
+    mod_opts.written_refs = true;
+    mod_opts.written_ref_keys = true;
+    let mod_fe = run_front_end("kiln++", &mod_fe_args, mod_opts, |fe| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let ix = refs.selection_coverage_index(ast, fe.sm);
+        assert!(refs.selection_partition_faults(ast, &ix).is_empty());
+        let deps: Vec<_> = refs.iter().filter(|(_, r)| r.flags & REF_DEPENDENT != 0).collect();
+        assert_eq!(deps.len(), 3);
+        let mut names: Vec<String> = deps
+            .into_iter()
+            .map(|(id, _)| decl_name_str(ast, resolved_owner_via_holders(ast, refs, id)))
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["has_t", "sort1", "sort1"]);
+    })
+    .unwrap();
+    assert!(mod_fe.value.is_some(), "BMI front-end check failed: {mod_fe:?}");
+}
+
+#[test]
+fn nested_prototype_param_instantiated_twins_and_defaults() {
+    let dir = scratch("selection-coverage-nested-proto-inst");
+    let src = "\
+namespace std {
+template <class It> struct iterator_traits { using value_type = int; };
+template <class T> T &&declval() noexcept;
+}
+namespace lib {
+struct early {};
+template <class It> struct tr { using value_type = int; };
+struct Tag { int x; };
+constexpr int operator*(Tag t) { return t.x; }
+}
+namespace lib {
+template <class IteratorTy>
+void sort1(IteratorTy a, IteratorTy b,
+           int (*Compare)(const typename std::iterator_traits<IteratorTy>::value_type *,
+                          const typename std::iterator_traits<IteratorTy>::value_type *)) {}
+
+template <typename IterTy,
+          typename Pred = bool (*)(const decltype(*std::declval<IterTy>()) &)>
+bool has_n(IterTy &&b, IterTy &&e, unsigned n, Pred &&p = nullptr) { return true; }
+
+template <class T>
+void redecl_cb(int (*Compare)(const typename std::iterator_traits<T>::value_type *));
+template <class T>
+void redecl_cb(int (*Compare)(const typename std::iterator_traits<T>::value_type *)) {}
+
+template <class T>
+void owned_ns_qual(int (*Compare)(const typename lib::tr<T>::value_type *)) {}
+
+int cmp2(const int *, const int *) { return 0; }
+int cmp1(const int *) { return 0; }
+
+void use() {
+  int a = 0, b = 1;
+  sort1(&a, &b, cmp2);
+  Tag t{1};
+  has_n(t, t, 1);
+  redecl_cb<int>(cmp1);
+  owned_ns_qual<int>(cmp1);
+}
+}
+";
+    std::fs::write(dir.join("inst.cpp"), src).unwrap();
+    let out = kiln(
+        &dir,
+        &[
+            "--target=aarch64-unknown-linux-gnu",
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-selection-coverage",
+            "inst.cpp",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "instantiated verify failed:\n{stderr}");
+    assert!(stderr.is_empty(), "unexpected diagnostics:\n{stderr}");
+    let dump = String::from_utf8(out.stdout).unwrap();
+    for pos in positions(src, "value_type *") {
+        let lines = section(&dump, &pos);
+        assert_eq!(lines.len(), 1, "missing coverage at {pos}\n{dump}");
+        assert!(
+            lines[0].starts_with("complete part=ParamType[") && !lines[0].ends_with(" rows=0"),
+            "expected complete with rows at {pos}: {}\n{dump}",
+            lines[0]
+        );
+    }
+    for pos in positions(src, "declval<IterTy>").into_iter().chain(positions(src, "*std::declval"))
+    {
+        assert_eq!(
+            section(&dump, &pos),
+            vec!["incomplete(uncovered(spliced-pattern)) part=DefaultArg[1] rows=1".to_owned()],
+            "expected DefaultArg[1] rows=1 at {pos}\n{dump}"
+        );
+    }
+}

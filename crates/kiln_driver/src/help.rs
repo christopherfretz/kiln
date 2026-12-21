@@ -343,6 +343,9 @@ KILN DEVELOPMENT:
                           clients; carried in PCHs and module files)
   -fkiln-written-ref-keys [kiln] With the written names, record what each
                           dependent name bound to per substitution
+  -fkiln-discard-marks=<on|off>
+                          [kiln] Record discarded-only marks on substitution
+                          keys (default on with -fkiln-written-ref-keys)
   -fkiln-static-init-facts
                           [kiln] Record how each static variable is
                           initialized and destroyed (shown by -fdump-ast)
@@ -609,8 +612,12 @@ mod tests {
             "-fconstexpr-profile[=<format>|<file>]",
             "-fconstexpr-profile-limit=<n>",
             "-fconstexpr-profile-split",
+            "-fkiln-discard-marks=<on|off>",
         ] {
             assert!(all.contains(&want), "--help does not list {want}");
+        }
+        for hidden in ["-fkiln-discard-trials-log", "-fkiln-discard-trials-skip"] {
+            assert!(!HELP.contains(hidden), "--help must not list hidden switch {hidden}");
         }
         for (forms, desc) in &entries {
             let kiln_only = forms.iter().any(|f| {

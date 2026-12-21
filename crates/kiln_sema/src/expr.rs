@@ -7172,7 +7172,7 @@ impl Sema<'_, '_> {
             && let Some(dep) = self.dependent_object_member_overload(callee)
         {
             if self.ast.written_refs.has_spec_pending() {
-                self.written_spec_call_dependent(callee);
+                self.written_spec_call_dependent(dep);
             }
             self.rebuild_parens(callee, dep)
         } else if self.member_overload(callee).is_some() && !args_dep {
