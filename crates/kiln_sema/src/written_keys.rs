@@ -5185,7 +5185,10 @@ impl Sema<'_, '_> {
     /// under a key scope is placed when that scope closes; this is for a
     /// reuse that opened none (a cached result).
     pub(crate) fn note_subst_key_use(&mut self, d: SubstDelegation) {
-        if !self.ast.written_refs.subst_keys_on() || d.kind.is_selection_attempt() {
+        if !self.ast.written_refs.subst_keys_on()
+            || self.key_scopes.image_builds != 0
+            || d.kind.is_selection_attempt()
+        {
             return;
         }
         if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
@@ -5197,7 +5200,7 @@ impl Sema<'_, '_> {
     /// `ConstexprBody`) for `entity` in the caller's current home with role
     /// [`DelegationRole::Produced`] (spec/ast.md §18.14.12, WP-5479).
     pub(crate) fn note_part_key_use(&mut self, entity: DeclId, kind: SubstKind) {
-        if !self.ast.written_refs.subst_keys_on() {
+        if !self.ast.written_refs.subst_keys_on() || self.key_scopes.image_builds != 0 {
             return;
         }
         let identity = match kind {
@@ -5830,13 +5833,6 @@ impl Sema<'_, '_> {
                 found.push(k);
             }
         }
-        if let Some((bc_tmpl, bc_args)) = self.base_clause_key_identity(spec)
-            && let Some(k) =
-                self.ast.written_refs.subst_key_of(SubstKind::BaseClause, bc_tmpl, bc_args, 0)
-            && !found.contains(&k)
-        {
-            found.push(k);
-        }
         if !found.is_empty() {
             self.key_scopes.spec_partial_keys.insert(spec, found);
         }
@@ -6301,11 +6297,12 @@ impl Sema<'_, '_> {
         selected_override: Option<DeclId>,
         base_clause_only: bool,
     ) {
-        if !self.ast.written_refs.subst_keys_on() {
+        if !self.ast.written_refs.subst_keys_on() || self.key_scopes.image_builds != 0 {
             return;
         }
         let spec = self.ast.first(spec);
-        if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
+        let kind = self.kind_of(spec);
+        if !matches!(kind, DeclKind::CXXRecord | DeclKind::Var)
             || self.ast.spec_info(spec).is_none()
         {
             return;
@@ -6328,45 +6325,43 @@ impl Sema<'_, '_> {
                 cur = self.ast.decls.get(d).ctx();
             }
         }
-        self.ensure_spec_partial_keys_cached(spec);
-        let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec).cloned() else {
-            return;
-        };
-        if keys.is_empty() {
-            return;
-        }
-        let selected_partial = if base_clause_only {
-            None
-        } else {
-            selected_override.map(|d| self.ast.first(d)).or_else(|| {
-                self.ast
-                    .spec_info(spec)
-                    .and_then(|(_, info)| info.from_args.map(|_| self.ast.first(info.from)))
-            })
-        };
         let mut stamped = self.key_scopes.attempt_pool.pop().unwrap_or_default();
-        for k in keys {
-            let kv = *self.ast.written_refs.subst_key(k);
-            if base_clause_only && kv.kind != SubstKind::BaseClause {
-                continue;
+        if !base_clause_only {
+            self.ensure_spec_partial_keys_cached(spec);
+            if let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec).cloned() {
+                let selected_partial = selected_override.map(|d| self.ast.first(d)).or_else(|| {
+                    self.ast
+                        .spec_info(spec)
+                        .and_then(|(_, info)| info.from_args.map(|_| self.ast.first(info.from)))
+                });
+                for k in keys {
+                    let kv = *self.ast.written_refs.subst_key(k);
+                    let role = if kv.outcome == SubstOutcome::Substituted
+                        && selected_partial.is_some_and(|sel| {
+                            kv.template == sel
+                                || self
+                                    .ast
+                                    .templates
+                                    .instantiated_from_map(kv.template)
+                                    .is_some_and(|pat| self.ast.first(pat) == sel)
+                        }) {
+                        DelegationRole::Produced
+                    } else {
+                        DelegationRole::Attempt
+                    };
+                    if let Some(a) = self.stamp_attempt_as(k, role) {
+                        push_attempt(&mut stamped, a);
+                    }
+                }
             }
-            let role = if kv.kind == SubstKind::BaseClause
-                || (kv.outcome == SubstOutcome::Substituted
-                    && selected_partial.is_some_and(|sel| {
-                        kv.template == sel
-                            || self
-                                .ast
-                                .templates
-                                .instantiated_from_map(kv.template)
-                                .is_some_and(|pat| self.ast.first(pat) == sel)
-                    })) {
-                DelegationRole::Produced
-            } else {
-                DelegationRole::Attempt
-            };
-            if let Some(a) = self.stamp_attempt_as(k, role) {
-                push_attempt(&mut stamped, a);
-            }
+        }
+        if kind == DeclKind::CXXRecord
+            && let Some((bc_tmpl, bc_args)) = self.base_clause_key_identity(spec)
+            && let Some(k) =
+                self.ast.written_refs.subst_key_of(SubstKind::BaseClause, bc_tmpl, bc_args, 0)
+            && let Some(a) = self.stamp_attempt_as(k, DelegationRole::Produced)
+        {
+            push_attempt(&mut stamped, a);
         }
         if stamped.is_empty() {
             self.recycle_attempt_vec(stamped);
