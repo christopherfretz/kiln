@@ -4874,6 +4874,48 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether an [`AttemptCollector`] frame is currently open.
+    #[inline]
+    pub(crate) fn has_attempt_collector(&self) -> bool {
+        !self.key_scopes.attempt_collectors.is_empty()
+    }
+
+    /// Ends a [`Self::collector_attempt_mark`] bracket without demoting yet,
+    /// returning the `(collector_idx, serial, buf_start, buf_end)` range so a
+    /// caller can demote an eliminated candidate later via
+    /// [`Self::demote_collector_range`] (e.g. `[over.over]/5`, WP-5479).
+    #[inline]
+    pub(crate) fn end_collector_range(
+        &mut self,
+        mark: Option<(usize, u32, usize, usize)>,
+    ) -> Option<(usize, u32, usize, usize)> {
+        let (idx, serial, start, prev) = mark?;
+        let c = self.key_scopes.attempt_collectors.get_mut(idx)?;
+        if c.serial != serial {
+            return None;
+        }
+        c.cand_depth = c.cand_depth.saturating_sub(1);
+        c.cand_start = prev;
+        let end = c.buf.len();
+        (end > start).then_some((idx, serial, start, end))
+    }
+
+    /// Demotes collected attempts in `range` (from [`Self::end_collector_range`])
+    /// to [`DelegationRole::Attempt`] (WP-5479).
+    #[inline]
+    pub(crate) fn demote_collector_range(&mut self, range: Option<(usize, u32, usize, usize)>) {
+        let Some((idx, serial, start, end)) = range else { return };
+        let Some(c) = self.key_scopes.attempt_collectors.get_mut(idx) else { return };
+        if c.serial != serial {
+            return;
+        }
+        let lo = start.min(c.buf.len());
+        let hi = end.min(c.buf.len());
+        for a in &mut c.buf[lo..hi] {
+            a.role = DelegationRole::Attempt;
+        }
+    }
+
     /// Pops the innermost selection-place attempt collector frame (R2).
     #[inline]
     pub fn pop_attempt_collector(&mut self) -> AttemptBuf {

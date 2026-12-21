@@ -122,9 +122,7 @@ impl Sema<'_, '_> {
         let cands = self.set_candidates(x);
         let direct: Vec<(DeclId, DeclId)> =
             cands.into_iter().filter(|&(d, _)| self.address_matches(d, fnty)).collect();
-        let templates = self.address_template_candidates(x, target);
-        let loc = self.ast.exprs.get(x).loc();
-        self.prefer_non_templates(direct, templates, loc)
+        self.select_address_candidates(x, direct, target)
     }
 
     /// [over.over]/5: the matching non-templates when there are any,
@@ -141,29 +139,72 @@ impl Sema<'_, '_> {
     /// ([temp.constr.order]/7: the same non-object parameter-type-lists,
     /// direct members of the same class, the same object parameter
     /// type). `loc` is where satisfaction is checked.
+    ///
+    /// Eliminated candidates (constrained non-templates beaten by partial
+    /// ordering, template candidates eliminated by a matching non-template,
+    /// or ambiguous sets) have their collected substitution attempts demoted
+    /// to [`DelegationRole::Attempt`] so only the selected candidate's keys
+    /// remain `Produced` (spec/ast.md §18.14.12, WP-5479).
     fn prefer_non_templates(
         &mut self,
-        mut direct: Vec<(DeclId, DeclId)>,
-        templates: Vec<(DeclId, DeclId)>,
+        direct: Vec<(DeclId, DeclId)>,
+        templates: Vec<(DeclId, DeclId, Option<(usize, u32, usize, usize)>)>,
         loc: Loc,
     ) -> Vec<(DeclId, DeclId)> {
         // Fast path: no constrained candidate, nothing to eliminate.
+        let mut kept_direct: Vec<(DeclId, DeclId, Option<(usize, u32, usize, usize)>)>;
         if direct.iter().any(|&(d, _)| self.ast.templates.trailing_requires.get(d).is_some()) {
-            direct.retain(|&(d, _)| self.function_constraints_satisfied(d, loc));
-            if direct.len() > 1 {
-                let fs: Vec<DeclId> = direct.iter().map(|&(d, _)| d).collect();
+            kept_direct = Vec::with_capacity(direct.len());
+            for (d, f) in direct {
+                let mark = self.collector_attempt_mark();
+                let ok = match self.check_function_constraints(d, loc) {
+                    Some(sat) => self.sat_ok(sat),
+                    None => true,
+                };
+                if ok {
+                    let range = self.end_collector_range(mark);
+                    kept_direct.push((d, f, range));
+                } else {
+                    self.end_collector_attempt_mark(mark, false);
+                }
+            }
+            if kept_direct.len() > 1 {
+                let fs: Vec<DeclId> = kept_direct.iter().map(|&(d, _, _)| d).collect();
                 let beaten: Vec<bool> = fs
                     .iter()
                     .map(|&f0| fs.iter().any(|&f| f != f0 && self.more_po_constrained(f, f0)))
                     .collect();
-                let mut i = 0;
-                direct.retain(|_| {
-                    i += 1;
-                    !beaten[i - 1]
-                });
+                let mut survivors = Vec::with_capacity(kept_direct.len());
+                for ((d, f, range), is_beaten) in kept_direct.into_iter().zip(beaten) {
+                    if is_beaten {
+                        self.demote_collector_range(range);
+                    } else {
+                        survivors.push((d, f, range));
+                    }
+                }
+                kept_direct = survivors;
             }
+            if kept_direct.len() > 1 {
+                for &(_, _, range) in &kept_direct {
+                    self.demote_collector_range(range);
+                }
+            }
+        } else {
+            kept_direct = direct.into_iter().map(|(d, f)| (d, f, None)).collect();
         }
-        if direct.is_empty() { templates } else { direct }
+        if kept_direct.is_empty() {
+            if templates.len() != 1 {
+                for &(_, _, range) in &templates {
+                    self.demote_collector_range(range);
+                }
+            }
+            templates.into_iter().map(|(d, f, _)| (d, f)).collect()
+        } else {
+            for &(_, _, range) in &templates {
+                self.demote_collector_range(range);
+            }
+            kept_direct.into_iter().map(|(d, f, _)| (d, f)).collect()
+        }
     }
 
     /// Whether the constraints of non-template function `f` are
@@ -389,13 +430,14 @@ impl Sema<'_, '_> {
         cands.into_iter().filter(|&(d, _)| self.address_matches(d, fnty)).collect()
     }
 
-    /// The specializations of the templates of `ule` (an overload set,
-    /// see [`Self::set_candidates`]) deduced from the function type of
-    /// `target` that match it, the most specialized kept ([over.over]/3,
-    /// /5).
-    fn address_template_candidates(
+    /// Deduces the template candidates of `ule` and selects against `direct`
+    /// ([over.over]/3, /5) inside a single selection-place attempt collector
+    /// so every eliminated candidate's attempts are demoted before attachment
+    /// (spec/ast.md §18.14.12, WP-5479).
+    fn select_address_candidates(
         &mut self,
         ule: ExprId,
+        direct: Vec<(DeclId, DeclId)>,
         target: QualType,
     ) -> Vec<(DeclId, DeclId)> {
         let explicit = self.ast.templates.expr_targs.get(ule).copied();
@@ -405,26 +447,49 @@ impl Sema<'_, '_> {
             .pending_written_ref(ule)
             .map(|w| crate::performer::Performer::written_expr(w, loc))
             .or_else(|| self.expr_row_performer(ule));
-        self.with_collected_selection_place(place, |s| {
-            s.template_candidates(cands, explicit, loc, target)
-        })
+        self.select_address_candidates_with(direct, cands, explicit, loc, target, place)
+    }
+
+    fn select_address_candidates_with(
+        &mut self,
+        direct: Vec<(DeclId, DeclId)>,
+        cands: Vec<(DeclId, DeclId)>,
+        explicit: Option<kiln_ast::ids::ArgListId>,
+        loc: Loc,
+        target: QualType,
+        place: Option<crate::performer::Performer>,
+    ) -> Vec<(DeclId, DeclId)> {
+        let run = |s: &mut Self| {
+            let templates = s.template_candidates(cands, explicit, loc, target);
+            s.prefer_non_templates(direct, templates, loc)
+        };
+        if place.is_some() {
+            self.with_collected_selection_place(place, run)
+        } else if !self.has_attempt_collector() && self.push_attempt_collector() {
+            let out = run(self);
+            let attempts = self.pop_attempt_collector();
+            self.propagate_selection_attempts(attempts);
+            out
+        } else {
+            run(self)
+        }
     }
 
     /// Of `cands`, the specializations of the templates deduced from
     /// `target` (with the `explicit` template arguments) that match it,
-    /// the most specialized kept.
+    /// the most specialized kept, paired with each survivor's collector range.
     fn template_candidates(
         &mut self,
         cands: Vec<(DeclId, DeclId)>,
         explicit: Option<kiln_ast::ids::ArgListId>,
         loc: Loc,
         target: QualType,
-    ) -> Vec<(DeclId, DeclId)> {
+    ) -> Vec<(DeclId, DeclId, Option<(usize, u32, usize, usize)>)> {
         let (fnty, member) = self.address_target(target);
         if !self.ast.types.is_function(fnty) {
             return Vec::new();
         }
-        let mut out: Vec<(DeclId, DeclId, DeclId)> = Vec::new();
+        let mut out: Vec<(DeclId, DeclId, DeclId, Option<(usize, u32, usize, usize)>)> = Vec::new();
         for (d, f) in cands {
             // clang `AddMatchingTemplateFunction`: only the templates
             // whose kind of member the target can point to are deduced.
@@ -433,12 +498,19 @@ impl Sema<'_, '_> {
             {
                 continue;
             }
-            let Ok(spec) = self.deduce_funcaddr(d, explicit, fnty, loc) else { continue };
+            let mark = self.collector_attempt_mark();
+            let Ok(spec) = self.deduce_funcaddr(d, explicit, fnty, loc) else {
+                self.end_collector_attempt_mark(mark, false);
+                continue;
+            };
             // A dependent noexcept-specifier left uninstantiated by the
             // deduction (DR1330) is part of the type compared now.
             self.resolve_exc_for_type(spec, loc);
             if self.address_matches_ignoring_exc(spec, (fnty, member)) {
-                out.push((spec, f, d));
+                let range = self.end_collector_range(mark);
+                out.push((spec, f, d, range));
+            } else {
+                self.end_collector_attempt_mark(mark, false);
             }
         }
         if out.len() > 1 {
@@ -452,10 +524,15 @@ impl Sema<'_, '_> {
                 })
                 .collect();
             if let Some(i) = keep.iter().position(|&k| k) {
-                return vec![(out[i].0, out[i].1)];
+                for (j, &(_, _, _, range)) in out.iter().enumerate() {
+                    if j != i {
+                        self.demote_collector_range(range);
+                    }
+                }
+                return vec![(out[i].0, out[i].1, out[i].3)];
             }
         }
-        out.into_iter().map(|(s, f, _)| (s, f)).collect()
+        out.into_iter().map(|(s, f, _, r)| (s, f, r)).collect()
     }
 
     /// The candidates of the overloaded member access `x` matching the
@@ -482,8 +559,11 @@ impl Sema<'_, '_> {
         } else {
             self.matching_candidates(cands.clone(), target)
         };
-        let templates = self.template_candidates(cands, explicit, loc, target);
-        self.prefer_non_templates(found, templates, loc)
+        let place = self
+            .pending_written_ref(x)
+            .map(|w| crate::performer::Performer::written_expr(w, loc))
+            .or_else(|| self.expr_row_performer(x));
+        self.select_address_candidates_with(found, cands, explicit, loc, target, place)
     }
 
     /// The function an expression of overloaded-function type `e`
@@ -526,9 +606,7 @@ impl Sema<'_, '_> {
             return Some(d);
         }
         let direct = self.address_candidates(ule, target);
-        let templates = self.address_template_candidates(ule, target);
-        let loc = self.ast.exprs.get(ule).loc();
-        let r = match self.prefer_non_templates(direct, templates, loc).as_slice() {
+        let r = match self.select_address_candidates(ule, direct, target).as_slice() {
             [(d, _)] => Some(*d),
             _ => None,
         };
@@ -564,19 +642,48 @@ impl Sema<'_, '_> {
             return (None, false);
         }
         let loc = self.ast.exprs.get(ule).loc();
-        let mut found = Vec::new();
-        for (d, f) in self.ule_candidates(ule) {
-            // A template-id names only templates: a non-template found
-            // with them is not a candidate (clang's template-name lookup
-            // filters it out, `FilterAcceptableTemplateNames`).
-            if self.kind_of(d) != DeclKind::FunctionTemplate {
-                continue;
+        let place = self
+            .pending_written_ref(ule)
+            .map(|w| crate::performer::Performer::written_expr(w, loc))
+            .or_else(|| self.expr_row_performer(ule));
+        let run = |s: &mut Self| {
+            let mut found = Vec::new();
+            let mut ranges = Vec::new();
+            for (d, f) in s.ule_candidates(ule) {
+                // A template-id names only templates: a non-template found
+                // with them is not a candidate (clang's template-name lookup
+                // filters it out, `FilterAcceptableTemplateNames`).
+                if s.kind_of(d) != DeclKind::FunctionTemplate {
+                    continue;
+                }
+                let mark = s.collector_attempt_mark();
+                let Ok(spec) = s.deduce_explicit_only(d, Some(explicit), loc) else {
+                    s.end_collector_attempt_mark(mark, false);
+                    continue;
+                };
+                let range = s.end_collector_range(mark);
+                found.push((spec, f, d));
+                ranges.push(range);
             }
-            let Ok(spec) = self.deduce_explicit_only(d, Some(explicit), loc) else { continue };
-            found.push((spec, f, d));
+            let any = !found.is_empty();
+            let winner = s.most_specialized_spec(&found);
+            for (&(spec, _, _), &range) in found.iter().zip(&ranges) {
+                if winner.is_none_or(|(ws, _)| ws != spec) {
+                    s.demote_collector_range(range);
+                }
+            }
+            (winner, any)
+        };
+        if place.is_some() {
+            self.with_collected_selection_place(place, run)
+        } else if !self.has_attempt_collector() && self.push_attempt_collector() {
+            let out = run(self);
+            let attempts = self.pop_attempt_collector();
+            self.propagate_selection_attempts(attempts);
+            out
+        } else {
+            run(self)
         }
-        let any = !found.is_empty();
-        (self.most_specialized_spec(&found), any)
     }
 
     /// Of the specializations `found` (specialization, found
@@ -1053,6 +1160,7 @@ impl Sema<'_, '_> {
         let run = |s: &mut Self| {
             s.with_collected_selection_place(rerun_place, |s| {
                 s.holding_pending_uses(|s| {
+                    let mark = s.collector_attempt_mark();
                     for (d, _) in s.ule_candidates(ule) {
                         // `AddMatchingTemplateFunction` deduces only the
                         // templates whose kind of member the target can point
@@ -1064,6 +1172,7 @@ impl Sema<'_, '_> {
                         }
                         let _ = s.deduce_funcaddr(d, explicit, fnty, loc);
                     }
+                    s.end_collector_attempt_mark(mark, false);
                     s.discard_explicit_nttp_resolutions(explicit);
                 });
             });
@@ -1374,9 +1483,7 @@ impl Sema<'_, '_> {
             // from the target ([temp.deduct.funcaddr]); /5: a non-template
             // beats it, and of several the more specialized.
             let direct = self.address_candidates(ule, target);
-            let templates = self.address_template_candidates(ule, target);
-            let loc = self.ast.exprs.get(ule).loc();
-            let matches = self.prefer_non_templates(direct, templates, loc);
+            let matches = self.select_address_candidates(ule, direct, target);
             let attempts = if collecting {
                 self.pop_attempt_collector()
             } else {
@@ -1517,6 +1624,7 @@ impl Sema<'_, '_> {
                         continue;
                     }
                     let at = s.ast.decls.get(d).loc();
+                    let mark = s.collector_attempt_mark();
                     match s.deduce_funcaddr(d, explicit, fnty, loc) {
                         Err(f) if f.tdk != crate::templ::deduce::Tdk::Invalid => {
                             failed.push((at, s.deduction_note(d, &f, at)));
@@ -1540,6 +1648,7 @@ impl Sema<'_, '_> {
                         }
                         Err(_) => {}
                     }
+                    s.end_collector_attempt_mark(mark, false);
                 }
             });
             self.discard_explicit_nttp_resolutions(explicit);

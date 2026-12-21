@@ -3486,3 +3486,271 @@ fn outcome_membership_base_clause_derived_to_base_cross_tu_pch_and_bmi() {
         );
     }
 }
+
+/// Address-of overload resolution (`[over.over]/5`, WP-5479): a template
+/// candidate deduced during address resolution and then eliminated (by a
+/// matching non-template or by a more specialized template via partial
+/// ordering) demotes its signature and constraint keys to `EvidenceOnly`,
+/// matching the call form of the same overload set. Controls where the
+/// template is selected (`&g<int>`, or only the template matches) stay
+/// `InOutcome`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins every [over.over] address-of form and its call-form parity"
+)]
+fn outcome_address_of_eliminated_template_candidates_are_evidence_only() {
+    let base_hdr = "\
+template <bool B, class T> struct en3 { using type = T; };
+template <bool B, class T> using en3_t = typename en3<B, T>::type;
+";
+
+    let check_membership =
+        |tag: &str, src: &str, kind: SubstKind, name: &str, want: KeyOutcomeMembership| {
+            parse_with_keys(tag, src, |fe| {
+                let wr = &fe.ast.written_refs;
+                let idx = wr.subst_outcome_index();
+                let key_id = wr
+                    .subst_keys()
+                    .find(|(_, k)| {
+                        k.kind == kind
+                            && fe
+                                .ast
+                                .decls
+                                .get(k.template)
+                                .name()
+                                .as_ident()
+                                .is_some_and(|s| s.as_str(fe.ast.symbols()) == name)
+                    })
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{tag}: expected {kind:?} key `{name}`\ndump:\n{}",
+                            wr.dump(fe.ast, fe.sm, fe.main_file)
+                        )
+                    })
+                    .0;
+                assert_eq!(
+                    idx.key_membership(key_id),
+                    want,
+                    "{tag}: wrong membership for {kind:?} `{name}`\ndump:\n{}",
+                    wr.dump(fe.ast, fe.sm, fe.main_file)
+                );
+            });
+        };
+
+    let check_call_not_in_outcome = |tag: &str, src: &str, kind: SubstKind, name: &str| {
+        parse_with_keys(tag, src, |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            if let Some((key_id, _)) = wr.subst_keys().find(|(_, k)| {
+                k.kind == kind
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == name)
+            }) {
+                assert_eq!(
+                    idx.key_membership(key_id),
+                    KeyOutcomeMembership::EvidenceOnly,
+                    "{tag}: call-form eliminated {kind:?} `{name}` must read EvidenceOnly\ndump:\n{}",
+                    wr.dump(fe.ast, fe.sm, fe.main_file)
+                );
+            }
+        });
+    };
+
+    // Call-form parity baseline: `g(0)` selects `int g(int)` and leaves
+    // `alias:en3_t<true, int>` absent or `EvidenceOnly` (never in outcome).
+    let free_set = format!(
+        "{base_hdr}\
+         template <class T> en3_t<true, T> g(T);\n\
+         int g(int);\n"
+    );
+    check_call_not_in_outcome(
+        "addr_call_baseline",
+        &format!("{free_set}int r = g(0);\n"),
+        SubstKind::Alias,
+        "en3_t",
+    );
+
+    // Every free-function address-of form where `int g(int)` eliminates the template.
+    let free_forms = [
+        ("addr_init_amp", "int (*real)(int) = &g;\n"),
+        ("addr_init_bare", "int (*real)(int) = g;\n"),
+        ("addr_static_cast", "auto real = static_cast<int (*)(int)>(g);\n"),
+        ("addr_fn_arg", "void take(int (*)(int));\nvoid u() { take(g); }\n"),
+        ("addr_nttp", "template <int (*F)(int)> struct H {};\nH<&g> h;\n"),
+        ("addr_return", "using Fp = int (*)(int);\nFp ret() { return &g; }\n"),
+    ];
+    for (tag, tail) in free_forms {
+        check_membership(
+            tag,
+            &format!("{free_set}{tail}"),
+            SubstKind::Alias,
+            "en3_t",
+            KeyOutcomeMembership::EvidenceOnly,
+        );
+    }
+
+    // Member function `&M::g` (non-static and static), plus implicit member
+    // inside `M`, compared against the member call form.
+    let member_set = format!(
+        "{base_hdr}\
+         struct M {{\n\
+           template <class T> en3_t<true, T> g(T);\n\
+           int g(int);\n\
+           template <class T> static en3_t<true, T> s(T);\n\
+           static int s(int);\n\
+           static int (*implicit_addr())(int) {{ return s; }}\n\
+         }};\n"
+    );
+    check_call_not_in_outcome(
+        "addr_member_call_baseline",
+        &format!("{member_set}int u(M &m) {{ return m.g(0); }}\n"),
+        SubstKind::Alias,
+        "en3_t",
+    );
+    check_membership(
+        "addr_member_ptr",
+        &format!("{member_set}int (M::*real)(int) = &M::g;\n"),
+        SubstKind::Alias,
+        "en3_t",
+        KeyOutcomeMembership::EvidenceOnly,
+    );
+    check_membership(
+        "addr_static_member_ptr",
+        &format!("{member_set}int (*real)(int) = &M::s;\n"),
+        SubstKind::Alias,
+        "en3_t",
+        KeyOutcomeMembership::EvidenceOnly,
+    );
+
+    // Satisfaction variant: constrained template eliminated by non-template;
+    // `Satisfaction` key reads `EvidenceOnly` in address-of and is absent or
+    // `EvidenceOnly` in call form.
+    let sat_set = "\
+template <class T> concept IsInt = __is_same(T, int);
+template <class T> requires IsInt<T> int g(T);
+int g(int);
+";
+    check_call_not_in_outcome(
+        "addr_sat_call_baseline",
+        &format!("{sat_set}int r = g(0);\n"),
+        SubstKind::Satisfaction,
+        "g",
+    );
+    check_membership(
+        "addr_sat_eliminated",
+        &format!("{sat_set}int (*real)(int) = &g;\n"),
+        SubstKind::Satisfaction,
+        "g",
+        KeyOutcomeMembership::EvidenceOnly,
+    );
+
+    // Partial ordering: `g(T*)` beats `g(T)`; `en3_t<true, int*>` reads
+    // `EvidenceOnly` in both call and address-of forms.
+    let po_set = format!(
+        "{base_hdr}\
+         template <class T> en3_t<true, T> g(T);\n\
+         template <class T> int g(T *);\n"
+    );
+    check_call_not_in_outcome(
+        "addr_po_call_baseline",
+        &format!("{po_set}int r = g(static_cast<int *>(nullptr));\n"),
+        SubstKind::Alias,
+        "en3_t",
+    );
+    check_membership(
+        "addr_po_eliminated",
+        &format!("{po_set}int (*real)(int *) = &g;\n"),
+        SubstKind::Alias,
+        "en3_t",
+        KeyOutcomeMembership::EvidenceOnly,
+    );
+
+    // Controls where the template IS selected: `&g<int>` and only-template-matches.
+    check_membership(
+        "addr_control_explicit_targ",
+        &format!("{free_set}int (*real)(int) = &g<int>;\n"),
+        SubstKind::Alias,
+        "en3_t",
+        KeyOutcomeMembership::InOutcome,
+    );
+    check_membership(
+        "addr_control_only_template",
+        &format!("{base_hdr}template <class T> en3_t<true, T> g(T);\nint (*real)(int) = &g;\n"),
+        SubstKind::Alias,
+        "en3_t",
+        KeyOutcomeMembership::InOutcome,
+    );
+}
+
+/// Regression test (WP-5479): keeping `BaseClause` keys out of
+/// `spec_partial_keys` ensures a partial specialization whose own `BaseClause`
+/// key has a miss does not poison `collect_accepted_partial_delegation` for an
+/// enclosing class template's `BaseClause` key — the outer key keeps
+/// `unaccounted=0` and its `delegation=base-clause:...` edge.
+#[test]
+fn outcome_base_clause_delegation_preserved_when_child_has_miss() {
+    let src = "\
+template <bool V> struct bc { using type = bc<V>; static constexpr bool value = V; };
+struct S { ~S() noexcept(false); };
+template <class T> struct helper {
+  static bc<noexcept(static_cast<T*>(nullptr)->~T())> probe(int);
+  static bc<false> probe(...);
+  using type = decltype(probe(0));
+};
+template <class T, bool = false> struct inner;
+template <class T> struct inner<T, false> : helper<T>::type {};
+template <class T> struct outer : inner<T>::type {};
+static_assert(!outer<S>::value);
+";
+    parse_with_keys("base_clause_child_miss_delegation", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let outer_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::BaseClause
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "outer")
+            })
+            .unwrap_or_else(|| panic!("missing BaseClause key for outer<S>\n{dump}"))
+            .0;
+        let inner_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::BaseClause
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "inner")
+            })
+            .unwrap_or_else(|| panic!("missing BaseClause key for inner<S, false>\n{dump}"))
+            .0;
+        assert_eq!(
+            wr.subst_key(outer_k).unaccounted(),
+            Some(0),
+            "outer<S> BaseClause must remain unaccounted=0:\n{dump}"
+        );
+        let delegates_to_inner = wr
+            .subst_delegations(outer_k)
+            .iter()
+            .any(|&d| wr.subst_delegation_key(d) == Some(inner_k));
+        assert!(
+            delegates_to_inner,
+            "outer<S> BaseClause must delegate to inner<S, false> BaseClause:\n{dump}"
+        );
+    });
+}
