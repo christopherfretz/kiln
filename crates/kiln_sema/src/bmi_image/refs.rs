@@ -2851,6 +2851,7 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     w.0.extend_from_slice(&b.0);
 }
 
+#[allow(clippy::too_many_lines, reason = "encodes refs tail subtables in fixed wire order")]
 fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     b.len(t.ref_paths.len());
     for &(entry, path) in &t.ref_paths {
@@ -3506,6 +3507,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     Ok(Refs::Table(Box::new(t)))
 }
 
+#[allow(clippy::too_many_lines, reason = "decodes refs tail subtables in fixed wire order")]
 fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(REF_PATH_BYTES)? {
         t.ref_paths.push((r.u32()?, UdirPathRec::decode(r)?));

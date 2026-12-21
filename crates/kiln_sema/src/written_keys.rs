@@ -5227,21 +5227,18 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        match self.selection_home() {
-            SelectionHome::Key(id) => {
-                let s = self.key_scopes.scopes.get(id.0 as usize)?;
-                Some(FnSigKeyCapture::Scope {
-                    id,
-                    serial: s.serial,
-                    att_lo: s.attempt_keys.len(),
-                    sfinae_lo: s.sfinae_attempt_keys.len(),
-                })
-            }
-            _ => {
-                let first = self.ast.first(spec);
-                self.key_scopes.fn_sig_direct_capture.push((first, Vec::new()));
-                Some(FnSigKeyCapture::Direct(first))
-            }
+        if let SelectionHome::Key(id) = self.selection_home() {
+            let s = self.key_scopes.scopes.get(id.0 as usize)?;
+            Some(FnSigKeyCapture::Scope {
+                id,
+                serial: s.serial,
+                att_lo: s.attempt_keys.len(),
+                sfinae_lo: s.sfinae_attempt_keys.len(),
+            })
+        } else {
+            let first = self.ast.first(spec);
+            self.key_scopes.fn_sig_direct_capture.push((first, Vec::new()));
+            Some(FnSigKeyCapture::Direct(first))
         }
     }
 
@@ -6353,18 +6350,16 @@ impl Sema<'_, '_> {
             if base_clause_only && kv.kind != SubstKind::BaseClause {
                 continue;
             }
-            let role = if kv.kind == SubstKind::BaseClause {
-                DelegationRole::Produced
-            } else if kv.outcome == SubstOutcome::Substituted
-                && selected_partial.is_some_and(|sel| {
-                    kv.template == sel
-                        || self
-                            .ast
-                            .templates
-                            .instantiated_from_map(kv.template)
-                            .is_some_and(|pat| self.ast.first(pat) == sel)
-                })
-            {
+            let role = if kv.kind == SubstKind::BaseClause
+                || (kv.outcome == SubstOutcome::Substituted
+                    && selected_partial.is_some_and(|sel| {
+                        kv.template == sel
+                            || self
+                                .ast
+                                .templates
+                                .instantiated_from_map(kv.template)
+                                .is_some_and(|pat| self.ast.first(pat) == sel)
+                    })) {
                 DelegationRole::Produced
             } else {
                 DelegationRole::Attempt

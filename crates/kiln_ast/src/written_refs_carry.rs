@@ -1913,7 +1913,7 @@ impl Ast {
         if !tagged(&s.subst_deduction_failed_regions, false) {
             return Err("a failed deduction region out of order or out of range");
         }
-        if !s.subst_fn_sig_keys.iter().all(|(d, _)| in_space(space::DECL, d.index() as u32)) {
+        if !s.subst_fn_sig_keys.iter().all(|(d, _)| in_space(space::DECL, d.index())) {
             return Err("a function signature key's specialization declaration out of range");
         }
         let slots_ok = s.subst_root_slots.iter().all(|x| {

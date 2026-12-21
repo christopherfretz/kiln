@@ -2598,11 +2598,7 @@ template <class R> struct ref<R()> {
 
     let collect = |tag: &str, src: &str| {
         let mut non_ev = Vec::new();
-        let mut bc_info: Option<(
-            KeyOutcomeMembership,
-            Vec<(SubstKeyOwner, DelegationRole)>,
-            Vec<SubstKind>,
-        )> = None;
+        let mut bc_info: Option<(KeyOutcomeMembership, Vec<SubstKind>)> = None;
         parse_with_keys(tag, src, |fe| {
             let wr = &fe.ast.written_refs;
             let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
@@ -2616,8 +2612,8 @@ template <class R> struct ref<R()> {
                         .as_ident()
                         .is_some_and(|s| s.as_str(fe.ast.symbols()) == "is_convertible")
                 {
-                    let owners = ctx.key_owners(id).to_vec();
-                    let holder_kinds: Vec<SubstKind> = owners
+                    let holder_kinds: Vec<SubstKind> = ctx
+                        .key_owners(id)
                         .iter()
                         .filter_map(|&(o, _)| match o {
                             SubstKeyOwner::Place(SelectionPlace::Subst(h)) => {
@@ -2626,7 +2622,7 @@ template <class R> struct ref<R()> {
                             _ => None,
                         })
                         .collect();
-                    bc_info = Some((ctx.key_membership(id), owners, holder_kinds));
+                    bc_info = Some((ctx.key_membership(id), holder_kinds));
                 }
                 if ctx.key_membership(id) != KeyOutcomeMembership::EvidenceOnly {
                     non_ev.push(ctx.key_outcome(id));
@@ -2640,7 +2636,7 @@ template <class R> struct ref<R()> {
     let (pre_non_ev, pre_bc) = collect("conv_ref_pre", &pre);
     let (post_non_ev, post_bc) = collect("conv_ref_post", &post);
 
-    let (mem, _owners, holder_kinds) =
+    let (mem, holder_kinds) =
         pre_bc.expect("pre must record base-clause:is_convertible<Str, Meta>");
     assert_eq!(
         mem,
@@ -2769,10 +2765,12 @@ struct B {};
 template<class T, class = enable_if_t<is_base_v<A, T>>> int fv(T);
 int fv(...);
 ";
-    let vt_a = format!("{vt_prelude}\nint r = fv(B{{}});\nstatic_assert(!is_base_v<A, B>);\n");
-    let vt_b = format!("{vt_prelude}\nstatic_assert(!is_base_v<A, B>);\nint r = fv(B{{}});\n");
-    let vma = collect_key_memberships_by_header("vt_order_a", &vt_a);
-    let vmb = collect_key_memberships_by_header("vt_order_b", &vt_b);
+    let var_tmpl_a =
+        format!("{vt_prelude}\nint r = fv(B{{}});\nstatic_assert(!is_base_v<A, B>);\n");
+    let var_tmpl_b =
+        format!("{vt_prelude}\nstatic_assert(!is_base_v<A, B>);\nint r = fv(B{{}});\n");
+    let vma = collect_key_memberships_by_header("vt_order_a", &var_tmpl_a);
+    let vmb = collect_key_memberships_by_header("vt_order_b", &var_tmpl_b);
     assert_eq!(vma, vmb, "variable-template VarInit memberships must match in both orders");
     let v_vi = vma.iter().find(|(k, _, _)| *k == SubstKind::VarInit).expect("VarInit key");
     assert_ne!(v_vi.2, KeyOutcomeMembership::EvidenceOnly);

@@ -3010,6 +3010,10 @@ impl Sema<'_, '_> {
     /// in the namespace of that definition, initialized as it is. Nothing
     /// happens while the pattern has no out-of-line definition (a later
     /// one is found at the next reference or at the end of the TU).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "instantiates out-of-line static data member definition with attributes and initializer"
+    )]
     pub fn instantiate_static_member_def(&mut self, v: DeclId, poi: Loc) {
         if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
             self.note_anon_inst_entry(v);
