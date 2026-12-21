@@ -187,12 +187,21 @@ impl Sema<'_, '_> {
             return;
         }
         // The converted arguments, by parameter index (`None`: no value).
+        // Mirrors clang's `convertArgsForAvailabilityChecks`: stop at the
+        // first argument conversion failure (or missing non-defaulted
+        // parameter on the strict path, or failed deferred-default
+        // instantiation) before instantiating any subsequent deferred default,
+        // suppress speculative conversion diagnostics, and disable the
+        // candidate by its first `enable_if` attribute.
+        let variadic = self.fn_params(f).is_some_and(|(_, v)| v);
         let mut conv_args: Vec<Option<ExprId>> = Vec::with_capacity(params.len());
-        let mut unbound = false;
+        let mut failed = false;
         for (j, &p) in params.iter().enumerate().skip(skip) {
             let i = j - skip;
             let arg = if let Some(a) = args.get(i) {
-                let r = a.list.is_none().then_some(a.expr).flatten().and_then(|e| {
+                if a.list.is_none()
+                    && let Some(e) = a.expr
+                {
                     let pt = conv::strip_cv(self, p);
                     let to = if self.ast.types.is_reference(p) { p } else { pt };
                     let tl = self.token_less_rollback_mark();
@@ -200,18 +209,39 @@ impl Sema<'_, '_> {
                         s.capturing(|s| conv::implicit_convert(s, e, to, ConvCtx::Argument))
                     });
                     self.rollback_token_less(tl);
-                    r.ok().filter(|_| !diags.has_error())
-                });
-                unbound |= r.is_none();
+                    if let Some(x) = r.ok().filter(|&x| !diags.has_error() && !self.is_err_expr(x))
+                    {
+                        Some(x)
+                    } else {
+                        failed = true;
+                        break;
+                    }
+                } else {
+                    if strict {
+                        failed = true;
+                        break;
+                    }
+                    None
+                }
+            } else if !self.nth_param_has_default(f, j) {
+                if strict {
+                    failed = true;
+                    break;
+                }
+                None
+            } else if variadic {
+                // Clang's `convertArgsForAvailabilityChecks` skips default
+                // arguments for C-variadic functions (`!Function->isVariadic()`).
+                None
+            } else if let Ok(r) = self.enable_if_default_arg(f, j, loc) {
                 r
             } else {
-                let r = self.enable_if_default_arg(f, j);
-                unbound |= r.is_none() && !self.nth_param_has_default(f, j);
-                r
+                failed = true;
+                break;
             };
             conv_args.push(arg);
         }
-        if strict && unbound {
+        if failed {
             let first = self
                 .ast
                 .lists
@@ -310,21 +340,32 @@ impl Sema<'_, '_> {
     }
 
     /// The default argument of parameter `j` of `f` as a call omitting
-    /// it would use it, if it has one that is instantiated.
-    fn enable_if_default_arg(&mut self, f: DeclId, j: usize) -> Option<ExprId> {
-        let p = self
-            .ast
-            .decls
-            .function(f)
-            .and_then(|x| self.ast.lists.iter::<DeclId>(x.params).nth(j))?;
-        if self.inst.lazy_defaults.contains_key(&p) {
-            return None;
+    /// it would use it, instantiating a deferred default ([temp.inst]/12)
+    /// at `loc` if needed (as clang's `CheckEnableIf` does). Returns `Err(())`
+    /// when instantiating a deferred default fails with an error so the
+    /// candidate can be disabled with its first `enable_if` attribute.
+    fn enable_if_default_arg(
+        &mut self,
+        f: DeclId,
+        j: usize,
+        loc: Loc,
+    ) -> Result<Option<ExprId>, ()> {
+        let Some(p) =
+            self.ast.decls.function(f).and_then(|x| self.ast.lists.iter::<DeclId>(x.params).nth(j))
+        else {
+            return Ok(None);
+        };
+        let poi = if loc.is_valid() { loc } else { self.decl_loc(f) };
+        if self.inst.lazy_defaults.contains_key(&p) && !self.instantiate_lazy_default(f, p, poi) {
+            return Err(());
         }
-        let e = self.ast.decls.param(p)?.default_arg?;
+        let Some(e) = self.ast.decls.param(p).and_then(|x| x.default_arg) else {
+            return Ok(None);
+        };
         self.probe_default_part_extent(p);
         let x = *self.ast.exprs.get(e);
         let used = self.ctx;
-        Some(self.builder().default_arg(p, used, x.ty(), x.value_category(), Loc::INVALID))
+        Ok(Some(self.builder().default_arg(p, used, x.ty(), x.value_category(), Loc::INVALID)))
     }
 
     /// Whether condition `cond` of an `enable_if` attribute written on
@@ -544,6 +585,7 @@ impl Substituter<'_, '_, '_> {
                     availability_checked: false,
                     cwg1558_clang_notes: Vec::new(),
                     attr: crate::templ::stack::FrameAttr::default(),
+                    local_trial: false,
                 });
                 Some(saved)
             }
