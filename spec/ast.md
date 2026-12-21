@@ -22981,16 +22981,35 @@ special-member, type-trait, and partial-specialization match attempts:
     `key_owners(id)`, `key_role(id)`, `key_membership(id)`,
     `key_in_outcome(id)`, `index()`, `key_identity(id)`,
     `delegation_identity(d)`, `fail_diagnostic(id)`, `key_attempts(id)`,
-    `place_attempts(place)`, and `outcome_decl(d)`. Whole-record queries
-    (`unaccounted`, `subst_certified`, `subst_delegations`) are unchanged;
-    a partial-specialization match used through a type/NNS name remains
-    `PlaceIncomplete::UnrecordedSelection`; `-fkiln-dump-written-refs` adds no
-    role token and keeps every row, summary, `unaccounted=`, `cert=`, `root`,
-    and `fail=` line unchanged, while entity-part use-site placement and
+    `place_attempts(place)`, and `outcome_decl(d)`. Each key's own local
+    `unaccounted` count is unchanged, and a partial-specialization match used
+    through a type/NNS name remains `PlaceIncomplete::UnrecordedSelection`.
+    `subst_delegations(k)` gains a `DelegationRole::Attempt` delegation edge
+    whenever a closing recording key scope `k` (`KeyMode::Record`, including
+    keys whose own `unaccounted == 0`, across `close_attempt_key` and
+    `Failed`/`Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
+    child key `c` — from (i) a key-homed non-attempt key routed back into `k`
+    instead of `UnsweptHook` when a site sheds non-attempt keys, (ii) a
+    replayed `Produced` signature/explicit-specifier key of a reused memoized
+    function template specialization, or (iii) a `VarInit` or `ConstexprBody`
+    entity-part key placed at a use inside `k` — that is not already reachable
+    from `k`'s existing delegations (within the 256-node BFS bound) and whose
+    delegation closure is charged (`subst_closures_charged`: reaches a key with
+    `unaccounted() != Some(0)`, a `Failed` deduction, a `Rejected` default-arg
+    deduction, or exceeds the closure limit). Such promoted edges appear in
+    `subst_delegations(k)` and `subst_attempt_delegations(k)` (never in
+    `subst_produced_delegations(k)` unless `k` already carried a `Produced`
+    edge to that target), while the `SelectionPlace::Subst(k)` place link
+    retains the child's stamped role (`Produced` or `Attempt`). When an
+    `unaccounted == 0` receiving key gains such a placement/edge to an
+    uncertified child, `subst_certified(k)` flips fail-closed from `true` to
+    `false`. `-fkiln-dump-written-refs` adds no role token and keeps every row,
+    summary, `unaccounted=`, `root`, and `fail=` line unchanged, while
+    entity-part use-site placement, key-homed non-attempt shedding, and
     function-specialization signature-key replay move `place=` lines (across
     100 `written_refs` conformance goldens: 589 `place=unplaced` lines removed,
-    1,120 `place=` lines added) and add 3 `delegation=` lines where a replayed
-    charged signature key is promoted into its caller key. Carried in PCH snapshots
+    1,120 `place=` lines added) and add promoted `delegation=` lines (3 across
+    those goldens). Carried in PCH snapshots
     (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
     `subst_delegation_roles` and `subst_place_attempt_roles`) and native module
     declaration images (`IMAGE_VERSION = 225`: `DELEG_ATTEMPT = 0x40` packed

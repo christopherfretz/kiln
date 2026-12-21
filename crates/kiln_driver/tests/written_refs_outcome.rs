@@ -85,6 +85,28 @@ fn parse_with_keys<T: Send>(
     parse_with_keys_args(name, src, &[], check)
 }
 
+fn parse_with_keys_expect_errors<T: Send>(
+    name: &str,
+    src: &str,
+    check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
+) -> T {
+    let dir = scratch(name);
+    let path = dir.join("unit.cpp");
+    fs::write(&path, src).unwrap();
+    let args = vec![
+        "--target=aarch64-unknown-linux-gnu".to_owned(),
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        path.to_str().unwrap().to_owned(),
+    ];
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.written_ref_keys = true;
+    let report = run_front_end("kiln++", &args, opts, check).unwrap();
+    assert!(report.errors > 0, "expected at least one error in {name}");
+    report.value.unwrap()
+}
+
 fn dump_of(name: &str, src: &str) -> String {
     parse_with_keys(name, src, |fe| fe.ast.written_refs.dump(fe.ast, fe.sm, fe.main_file))
 }
@@ -3650,26 +3672,74 @@ int g(int);
         KeyOutcomeMembership::EvidenceOnly,
     );
 
-    // Partial ordering: `g(T*)` beats `g(T)`; `en3_t<true, int*>` reads
-    // `EvidenceOnly` in both call and address-of forms.
+    // Partial ordering: both `g(T)` and `g(T*)` match `int*(*)(int*)`; `g(T*)`
+    // beats `g(T)` by partial ordering, so `en3_t<true, int*>` reads
+    // `EvidenceOnly` and `en3_t<false, int*>` reads `InOutcome` in both call
+    // and address-of forms.
     let po_set = format!(
         "{base_hdr}\
          template <class T> en3_t<true, T> g(T);\n\
-         template <class T> int g(T *);\n"
+         template <class T> en3_t<false, T *> g(T *);\n"
     );
-    check_call_not_in_outcome(
+    parse_with_keys(
         "addr_po_call_baseline",
-        &format!("{po_set}int r = g(static_cast<int *>(nullptr));\n"),
-        SubstKind::Alias,
-        "en3_t",
+        &format!("{po_set}int *r = g(static_cast<int *>(nullptr));\n"),
+        |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+            for (kid, k) in wr.subst_keys() {
+                if k.kind != SubstKind::Alias {
+                    continue;
+                }
+                let hdr =
+                    wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file).key_identity(kid).header;
+                if hdr.contains("en3_t") && hdr.contains("<true,") {
+                    assert_eq!(
+                        idx.key_membership(kid),
+                        KeyOutcomeMembership::EvidenceOnly,
+                        "addr_po_call_baseline: loser en3_t<true, int*> must read EvidenceOnly\n{dump}"
+                    );
+                } else if hdr.contains("en3_t") && hdr.contains("<false,") {
+                    assert_eq!(
+                        idx.key_membership(kid),
+                        KeyOutcomeMembership::InOutcome,
+                        "addr_po_call_baseline: winner en3_t<false, int*> must read InOutcome\n{dump}"
+                    );
+                }
+            }
+        },
     );
-    check_membership(
-        "addr_po_eliminated",
-        &format!("{po_set}int (*real)(int *) = &g;\n"),
-        SubstKind::Alias,
-        "en3_t",
-        KeyOutcomeMembership::EvidenceOnly,
-    );
+    parse_with_keys("addr_po_eliminated", &format!("{po_set}int *(*real)(int *) = &g;\n"), |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let mut saw_loser = false;
+        let mut saw_winner = false;
+        for (kid, k) in wr.subst_keys() {
+            if k.kind != SubstKind::Alias {
+                continue;
+            }
+            let hdr = ctx.key_identity(kid).header;
+            if hdr.contains("en3_t") && hdr.contains("<true,") {
+                saw_loser = true;
+                assert_eq!(
+                    idx.key_membership(kid),
+                    KeyOutcomeMembership::EvidenceOnly,
+                    "addr_po_eliminated: loser en3_t<true, int*> must read EvidenceOnly\n{dump}"
+                );
+            } else if hdr.contains("en3_t") && hdr.contains("<false,") {
+                saw_winner = true;
+                assert_eq!(
+                    idx.key_membership(kid),
+                    KeyOutcomeMembership::InOutcome,
+                    "addr_po_eliminated: winner en3_t<false, int*> must read InOutcome\n{dump}"
+                );
+            }
+        }
+        assert!(saw_loser && saw_winner, "addr_po_eliminated: expected both en3_t keys\n{dump}");
+    });
 
     // Controls where the template IS selected: `&g<int>` and only-template-matches.
     check_membership(
@@ -3838,4 +3908,654 @@ Box<int> b;
             },
         );
     }
+}
+
+/// Pins partial-ordering elimination in address-of template resolution
+/// (`address_template_candidates`): both `g(T)` and `g(T*)` match `int*(*)(int*)`;
+/// the less specialized `g(T)`'s `en3_t<true, int*>` reads `EvidenceOnly` and
+/// the selected `g(T*)`'s `en3_t<false, int*>` reads `InOutcome`, matching call form.
+#[test]
+fn outcome_address_of_partial_ordering_demotes_loser() {
+    let set = "\
+template <bool B, class T> struct en3 { using type = T; };
+template <bool B, class T> using en3_t = typename en3<B, T>::type;
+template <class T> en3_t<true, T> g(T);
+template <class T> en3_t<false, T *> g(T *);
+";
+    for (tag, tail) in [
+        ("po_call", "int *r = g(static_cast<int *>(nullptr));\n"),
+        ("po_addr", "int *(*p)(int *) = &g;\n"),
+    ] {
+        parse_with_keys(tag, &format!("{set}{tail}"), |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+            let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+            let mut saw_loser = false;
+            let mut saw_winner = false;
+            for (kid, k) in wr.subst_keys() {
+                if k.kind != SubstKind::Alias {
+                    continue;
+                }
+                let hdr = ctx.key_identity(kid).header;
+                if hdr.contains("en3_t") && hdr.contains("<true,") {
+                    saw_loser = true;
+                    assert_eq!(
+                        idx.key_membership(kid),
+                        KeyOutcomeMembership::EvidenceOnly,
+                        "{tag}: loser en3_t<true, int*> must read EvidenceOnly\n{dump}"
+                    );
+                } else if hdr.contains("en3_t") && hdr.contains("<false,") {
+                    saw_winner = true;
+                    assert_eq!(
+                        idx.key_membership(kid),
+                        KeyOutcomeMembership::InOutcome,
+                        "{tag}: winner en3_t<false, int*> must read InOutcome\n{dump}"
+                    );
+                }
+            }
+            assert!(saw_winner, "{tag}: missing winner en3_t<false, int*>\n{dump}");
+            if tag == "po_addr" {
+                assert!(saw_loser, "{tag}: missing loser en3_t<true, int*>\n{dump}");
+            }
+        });
+    }
+}
+
+/// Pins constraint-subsumption elimination of a non-template overload in
+/// address-of resolution (`prefer_non_templates`): the less constrained `C1`
+/// overload's `Satisfaction` key reads `EvidenceOnly` while the winning `C2`
+/// overload's reads `InOutcome`, matching the call form.
+#[test]
+fn outcome_address_of_beaten_constrained_nontemplate_demotes_loser() {
+    let set = "\
+template <class T> concept C1 = sizeof(T) > 0;
+template <class T> concept C2 = C1<T> && sizeof(T) >= 1;
+template <class T> struct W {
+  static int g(int) requires C1<T>;
+  static int g(int) requires C2<T>;
+};
+";
+    for (tag, tail) in [
+        ("subsumed_call", "int r = W<int>::g(0);\n"),
+        ("subsumed_addr", "int (*p)(int) = &W<int>::g;\n"),
+    ] {
+        parse_with_keys(tag, &format!("{set}{tail}"), |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+            let mut sats: Vec<_> = wr
+                .subst_keys()
+                .filter(|(_, k)| {
+                    k.kind == SubstKind::Satisfaction
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == "g")
+                })
+                .map(|(kid, k)| {
+                    (fe.sm.line_col(fe.ast.decls.get(k.template).loc()).unwrap().line, kid)
+                })
+                .collect();
+            sats.sort_unstable_by_key(|&(line, _)| line);
+            assert_eq!(sats.len(), 2, "{tag}: expected 2 Satisfaction keys for W<int>::g\n{dump}");
+            assert_eq!(
+                idx.key_membership(sats[0].1),
+                KeyOutcomeMembership::EvidenceOnly,
+                "{tag}: beaten C1 overload Satisfaction must read EvidenceOnly\n{dump}"
+            );
+            assert_eq!(
+                idx.key_membership(sats[1].1),
+                KeyOutcomeMembership::InOutcome,
+                "{tag}: winning C2 overload Satisfaction must read InOutcome\n{dump}"
+            );
+        });
+    }
+}
+
+/// Pins elimination of an unsatisfied constrained non-template overload in
+/// address-of resolution (`prefer_non_templates`) when a template wins: the
+/// unsatisfied non-template's `Satisfaction` key reads `EvidenceOnly` and the
+/// winning template's `en3_t` key reads `InOutcome`, matching the call form.
+#[test]
+fn outcome_address_of_unsatisfied_constrained_nontemplate_demotes_loser() {
+    let set = "\
+template <bool B, class T> struct en3 { using type = T; };
+template <bool B, class T> using en3_t = typename en3<B, T>::type;
+template <class T> concept IsChar = __is_same(T, char);
+template <class T> struct W {
+  static int g(int) requires IsChar<T>;
+  template <class U> static en3_t<true, U> g(U);
+};
+";
+    for (tag, tail) in [
+        ("unsat_nt_call", "int r = W<int>::g(0);\n"),
+        ("unsat_nt_addr", "int (*p)(int) = &W<int>::g;\n"),
+    ] {
+        parse_with_keys(tag, &format!("{set}{tail}"), |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+            let sat_k = wr
+                .subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::Satisfaction
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == "g")
+                })
+                .unwrap_or_else(|| panic!("{tag}: missing Satisfaction key for W<int>::g\n{dump}"))
+                .0;
+            let alias_k = wr
+                .subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::Alias
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == "en3_t")
+                })
+                .unwrap_or_else(|| panic!("{tag}: missing Alias key for en3_t\n{dump}"))
+                .0;
+            assert_eq!(
+                idx.key_membership(sat_k),
+                KeyOutcomeMembership::EvidenceOnly,
+                "{tag}: unsatisfied non-template Satisfaction must read EvidenceOnly\n{dump}"
+            );
+            assert_eq!(
+                idx.key_membership(alias_k),
+                KeyOutcomeMembership::InOutcome,
+                "{tag}: winning template en3_t must read InOutcome\n{dump}"
+            );
+        });
+    }
+}
+
+/// Pins failed template deduction / unsatisfied template constraint in
+/// address-of resolution (`address_template_candidates`): when `K<long>` is
+/// false and non-template `g(long)` wins, the template's `Satisfaction` key
+/// reads `EvidenceOnly`, matching the call form.
+#[test]
+fn outcome_address_of_unsatisfied_template_constraint_demotes_loser() {
+    let set = "\
+template <class T> concept K = __is_same(T, int);
+template <class T> requires K<T> int g(T);
+int g(long);
+";
+    // Call form may skip deducing the template when non-template `g(long)` is
+    // an exact match or may record the template's Satisfaction as EvidenceOnly.
+    parse_with_keys("unsat_tmpl_call", &format!("{set}int r = g(0L);\n"), |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        if let Some((sat_k, _)) = wr.subst_keys().find(|(_, k)| {
+            k.kind == SubstKind::Satisfaction
+                && fe
+                    .ast
+                    .decls
+                    .get(k.template)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|s| s.as_str(fe.ast.symbols()) == "g")
+        }) {
+            assert_eq!(
+                idx.key_membership(sat_k),
+                KeyOutcomeMembership::EvidenceOnly,
+                "unsat_tmpl_call: unsatisfied template Satisfaction must read EvidenceOnly\n{dump}"
+            );
+        }
+    });
+    parse_with_keys("unsat_tmpl_addr", &format!("{set}int (*p)(long) = &g;\n"), |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let sat_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Satisfaction
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "g")
+            })
+            .unwrap_or_else(|| panic!("unsat_tmpl_addr: missing Satisfaction key for g\n{dump}"))
+            .0;
+        assert_eq!(
+            idx.key_membership(sat_k),
+            KeyOutcomeMembership::EvidenceOnly,
+            "unsat_tmpl_addr: unsatisfied template Satisfaction must read EvidenceOnly\n{dump}"
+        );
+    });
+}
+
+/// Pins explicit template-id loser demotion in targetless/early address-of
+/// resolution (`single_template_spec_counted`): `&g<int>` selects the more
+/// specialized `g(T, int)` (`en3_t<false, int>` -> `InOutcome`) and demotes the
+/// less specialized `g(T, U)` (`en3_t<true, int>` -> `EvidenceOnly`), matching
+/// the call form.
+#[test]
+fn outcome_address_of_explicit_template_id_less_specialized_demotes_loser() {
+    let set = "\
+template <bool B, class T> struct en3 { using type = T; };
+template <bool B, class T> using en3_t = typename en3<B, T>::type;
+template <class T, class U = int> en3_t<true, T> g(T, U);
+template <class T> en3_t<false, T> g(T, int);
+";
+    for (tag, tail) in [
+        ("expl_po_call", "int r = g<int>(0, 0);\n"),
+        ("expl_po_addr", "using P = decltype(&g<int>);\n"),
+    ] {
+        parse_with_keys(tag, &format!("{set}{tail}"), |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+            let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+            let mut saw_loser = false;
+            let mut saw_winner = false;
+            for (kid, k) in wr.subst_keys() {
+                if k.kind != SubstKind::Alias {
+                    continue;
+                }
+                let hdr = ctx.key_identity(kid).header;
+                if hdr.contains("en3_t") && hdr.contains("<true,") {
+                    saw_loser = true;
+                    assert_eq!(
+                        idx.key_membership(kid),
+                        KeyOutcomeMembership::EvidenceOnly,
+                        "{tag}: less specialized g<int>(T, U) en3_t<true, int> must read EvidenceOnly\n{dump}"
+                    );
+                } else if hdr.contains("en3_t") && hdr.contains("<false,") {
+                    saw_winner = true;
+                    assert_eq!(
+                        idx.key_membership(kid),
+                        KeyOutcomeMembership::InOutcome,
+                        "{tag}: winning g<int>(T, int) en3_t<false, int> must read InOutcome\n{dump}"
+                    );
+                }
+            }
+            assert!(saw_winner, "{tag}: missing winner en3_t<false, int>\n{dump}");
+            if tag == "expl_po_addr" {
+                assert!(saw_loser, "{tag}: missing loser en3_t<true, int>\n{dump}");
+            }
+        });
+    }
+}
+
+/// Pins explicit template-id failed constraint demotion in targetless
+/// address-of resolution (`single_template_spec_counted`): `&g<long>` drops
+/// the unsatisfied `K<long>` template (`EvidenceOnly`) while the unconstrained
+/// overload wins (`InOutcome`), matching the call form.
+#[test]
+fn outcome_address_of_explicit_template_id_unsatisfied_demotes_loser() {
+    let set = "\
+template <bool B, class T> struct en3 { using type = T; };
+template <bool B, class T> using en3_t = typename en3<B, T>::type;
+template <class T> concept K = __is_same(T, int);
+template <class T> requires K<T> int g(T);
+template <class T> en3_t<true, T> g(T, int);
+";
+    // Call form may skip checking `g(T)` due to arity mismatch or record its
+    // Satisfaction as EvidenceOnly; winning `en3_t` is InOutcome in both.
+    parse_with_keys("expl_unsat_call", &format!("{set}long r = g<long>(0L, 0);\n"), |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        if let Some((sat_k, _)) = wr.subst_keys().find(|(_, k)| {
+            k.kind == SubstKind::Satisfaction
+                && fe
+                    .ast
+                    .decls
+                    .get(k.template)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|s| s.as_str(fe.ast.symbols()) == "g")
+        }) {
+            assert_eq!(
+                idx.key_membership(sat_k),
+                KeyOutcomeMembership::EvidenceOnly,
+                "expl_unsat_call: unsatisfied g<long> Satisfaction must read EvidenceOnly\n{dump}"
+            );
+        }
+        let alias_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "en3_t")
+            })
+            .unwrap_or_else(|| panic!("expl_unsat_call: missing Alias key for en3_t\n{dump}"))
+            .0;
+        assert_eq!(
+            idx.key_membership(alias_k),
+            KeyOutcomeMembership::InOutcome,
+            "expl_unsat_call: winning g<long>(long, int) en3_t must read InOutcome\n{dump}"
+        );
+    });
+    parse_with_keys("expl_unsat_addr", &format!("{set}long (*p)(long, int) = &g<long>;\n"), |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let sat_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Satisfaction
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "g")
+            })
+            .unwrap_or_else(|| panic!("expl_unsat_addr: missing Satisfaction key for g\n{dump}"))
+            .0;
+        let alias_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "en3_t")
+            })
+            .unwrap_or_else(|| panic!("expl_unsat_addr: missing Alias key for en3_t\n{dump}"))
+            .0;
+        assert_eq!(
+            idx.key_membership(sat_k),
+            KeyOutcomeMembership::EvidenceOnly,
+            "expl_unsat_addr: unsatisfied g<long> Satisfaction must read EvidenceOnly\n{dump}"
+        );
+        assert_eq!(
+            idx.key_membership(alias_k),
+            KeyOutcomeMembership::InOutcome,
+            "expl_unsat_addr: winning g<long>(long, int) en3_t must read InOutcome\n{dump}"
+        );
+    });
+}
+
+/// Pins ambiguous constrained non-template set demotion in address-of
+/// resolution (`prefer_non_templates`): neither `C1` nor `C2` subsumes the
+/// other, so both `Satisfaction` keys read `EvidenceOnly`, matching the
+/// ambiguous call form.
+#[test]
+fn outcome_address_of_ambiguous_constrained_nontemplates_demotes_all() {
+    let set = "\
+template <class T> concept C1 = sizeof(T) > 0;
+template <class T> concept C2 = alignof(T) > 0;
+template <class T> struct W {
+  static int g(int) requires C1<T>;
+  static int g(int) requires C2<T>;
+};
+";
+    for (tag, tail) in [
+        ("amb_nt_call", "int r = W<int>::g(0);\n"),
+        ("amb_nt_addr", "int (*p)(int) = &W<int>::g;\n"),
+    ] {
+        parse_with_keys_expect_errors(tag, &format!("{set}{tail}"), |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+            let sats: Vec<_> = wr
+                .subst_keys()
+                .filter(|(_, k)| {
+                    k.kind == SubstKind::Satisfaction
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == "g")
+                })
+                .map(|(kid, _)| kid)
+                .collect();
+            assert_eq!(sats.len(), 2, "{tag}: expected 2 Satisfaction keys for W<int>::g\n{dump}");
+            for kid in sats {
+                assert_eq!(
+                    idx.key_membership(kid),
+                    KeyOutcomeMembership::EvidenceOnly,
+                    "{tag}: ambiguous constrained non-template Satisfaction must read EvidenceOnly\n{dump}"
+                );
+            }
+        });
+    }
+}
+
+/// Pins ambiguous template set demotion in address-of resolution
+/// (`prefer_non_templates` when `kept_direct` is empty and `templates.len() > 1`):
+/// both matching templates' `en3_t` and `Satisfaction` keys read `EvidenceOnly`,
+/// matching the ambiguous call form.
+#[test]
+fn outcome_address_of_ambiguous_templates_demotes_all() {
+    let set = "\
+template <bool B, class T> struct en3 { using type = T; };
+template <bool B, class T> using en3_t = typename en3<B, T>::type;
+template <class T> concept C1 = sizeof(T) > 0;
+template <class T> concept C2 = alignof(T) > 0;
+template <class T> requires C1<T> en3_t<true, T> g(T);
+template <class T> requires C2<T> en3_t<false, T> g(T);
+";
+    for (tag, tail) in
+        [("amb_tmpl_call", "int r = g(0);\n"), ("amb_tmpl_addr", "int (*p)(int) = &g;\n")]
+    {
+        parse_with_keys_expect_errors(tag, &format!("{set}{tail}"), |fe| {
+            let wr = &fe.ast.written_refs;
+            let idx = wr.subst_outcome_index();
+            let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+            let aliases: Vec<_> = wr
+                .subst_keys()
+                .filter(|(_, k)| {
+                    k.kind == SubstKind::Alias
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == "en3_t")
+                })
+                .map(|(kid, _)| kid)
+                .collect();
+            assert_eq!(aliases.len(), 2, "{tag}: expected 2 en3_t keys\n{dump}");
+            for kid in aliases {
+                assert_eq!(
+                    idx.key_membership(kid),
+                    KeyOutcomeMembership::EvidenceOnly,
+                    "{tag}: ambiguous template en3_t must read EvidenceOnly\n{dump}"
+                );
+            }
+        });
+    }
+}
+
+/// Pins no-match diagnostic-note demotion in address-of resolution
+/// (`addr_no_match_notes`): when no overload matches the target function type,
+/// re-probing templates to produce diagnostic notes must not upgrade their
+/// signature keys to `InOutcome`; `en3_t<true, int>` stays `EvidenceOnly`.
+#[test]
+fn outcome_address_of_no_match_notes_demotes_reprobed_template() {
+    let src = "\
+template <bool B, class T> struct en3 { using type = T; };
+template <bool B, class T> using en3_t = typename en3<B, T>::type;
+template <class T> en3_t<true, T> g(T);
+double (*p)(int) = &g;
+";
+    parse_with_keys_expect_errors("no_match_addr", src, |fe| {
+        let wr = &fe.ast.written_refs;
+        let idx = wr.subst_outcome_index();
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let alias_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "en3_t")
+            })
+            .unwrap_or_else(|| panic!("no_match_addr: missing en3_t key\n{dump}"))
+            .0;
+        assert_eq!(
+            idx.key_membership(alias_k),
+            KeyOutcomeMembership::EvidenceOnly,
+            "no_match_addr: re-probed template en3_t must remain EvidenceOnly\n{dump}"
+        );
+    });
+}
+
+/// Pins promoted charged-child delegation edges in `subst_delegations`
+/// (§18.14.12):
+/// 1. When a recording key scope with `unaccounted == 0` reuses a memoized
+///    function specialization whose captured signature key has a charged
+///    closure (here, `TA<int>` delegates to a failed deduction), closing the
+///    scope promotes `TA<int>` into `subst_delegations(caller)` with
+///    `DelegationRole::Attempt`, while the `Subst(caller)` place link keeps
+///    `DelegationRole::Produced`.
+/// 2. When a recording key scope sheds a key-homed non-attempt `Satisfaction`
+///    key whose closure is charged (e.g. a constrained constructor checked
+///    under `__is_constructible`), closing the scope promotes that key into
+///    `subst_delegations(caller)` with `DelegationRole::Attempt`.
+#[test]
+fn outcome_promoted_charged_child_adds_attempt_delegation_edge() {
+    // Part 1: receiving key has unaccounted == 0, reuses memoized `sigf<int>`
+    // whose signature key `TA<int>` is charged by a failed deduction child.
+    let src_replay = "\
+template <class U> void probe(U, typename U::missing *);
+int probe(...);
+template <class T> using TA = decltype(probe(T{}, nullptr));
+template <class T> TA<T> sigf(T);
+using warm = decltype(sigf(0));
+template <class T> using CleanCaller = decltype(sigf(T{}));
+using r = CleanCaller<int>;
+";
+    parse_with_keys("promoted_replay_unaccounted_zero", src_replay, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let caller_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "CleanCaller")
+            })
+            .unwrap_or_else(|| panic!("missing CleanCaller key\n{dump}"))
+            .0;
+        let ta_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "TA")
+            })
+            .unwrap_or_else(|| panic!("missing TA key\n{dump}"))
+            .0;
+        assert_eq!(
+            wr.subst_key(caller_k).unaccounted(),
+            Some(0),
+            "CleanCaller<int> itself must have unaccounted == 0\n{dump}"
+        );
+        let role_in_deleg = wr
+            .subst_delegations_with_roles(caller_k)
+            .find(|&(d, _)| wr.subst_delegation_key(d) == Some(ta_k))
+            .map(|(_, role)| role);
+        assert_eq!(
+            role_in_deleg,
+            Some(DelegationRole::Attempt),
+            "CleanCaller<int> must gain a promoted DelegationRole::Attempt edge to TA<int>\n{dump}"
+        );
+        assert!(
+            wr.subst_attempt_places_with_roles(ta_k).any(|(p, r)| matches!(
+                p,
+                SelectionPlace::Spec(_)
+            ) && r
+                == DelegationRole::Produced),
+            "Spec call-row place link for TA<int> inside CleanCaller<int> must remain Produced\n{dump}"
+        );
+    });
+
+    // Part 2: receiving key sheds a key-homed charged Satisfaction key inside
+    // `__is_constructible(VC<long>)` and promotes it with DelegationRole::Attempt.
+    let src_shed = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> constexpr bool dc = __is_constructible(T);
+template <class T> struct VC : TrB<T>::type {
+  using own = T;
+  VC() requires dc<own> && __is_convertible(VC *, Meta *) = default;
+};
+template <class X> using DC = IC<bool, __is_constructible(X)>;
+constexpr int z = sizeof(VC<long>);
+using r = DC<VC<long>>;
+";
+    parse_with_keys("promoted_shed_satisfaction", src_shed, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let dc_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "DC")
+            })
+            .unwrap_or_else(|| panic!("missing DC key\n{dump}"))
+            .0;
+        let sat_k = wr
+            .subst_keys()
+            .find(|(_, k)| k.kind == SubstKind::Satisfaction)
+            .unwrap_or_else(|| panic!("missing Satisfaction key for VC<long>::VC\n{dump}"))
+            .0;
+        let role_in_deleg = wr
+            .subst_delegations_with_roles(dc_k)
+            .find(|&(d, _)| wr.subst_delegation_key(d) == Some(sat_k))
+            .map(|(_, role)| role);
+        assert_eq!(
+            role_in_deleg,
+            Some(DelegationRole::Attempt),
+            "DC<VC<long>> must gain a promoted DelegationRole::Attempt edge to sat:VC<long>::VC\n{dump}"
+        );
+    });
 }
