@@ -14964,7 +14964,15 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `CXXDependentScopeMemberExpr`'s base, so `->` is recorded once at the
   definition with no `PatternNode::Oper` and the member name carries its
   definition-time found set or variable template alongside its
-  per-specialization rows, WP-5475), and `PatternNode::Template(n, loc)` for a dependent template name
+  per-specialization rows, WP-5475; and a call to a non-static member
+  function template-id on implicit `this`, qualified base `B::f<A>()`,
+  explicit `this->f<A>()` / `(*this).f<A>()`, or another type-dependent
+  object inside a class template stays a `DEPENDENT` pattern entry with
+  its definition-time found set and no `routes=none`, retargeting
+  `PatternNode::Expr` onto the rebuilt `CXXDependentScopeMemberExpr` so
+  each instantiation records its specialization row with zero `spec-miss`
+  regardless of whether the explicit template arguments are dependent,
+  WP-5492), and `PatternNode::Template(n, loc)` for a dependent template name
   `n` (`nns::template name`, interned) written as a template template
   argument or a template template parameter's default (`Def<T::template
   Z>`, `template <class> class Tm = T::template Z`; WP-3919), at its
