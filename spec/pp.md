@@ -1729,8 +1729,20 @@ inside a private `LoggingSkippedFs` (never exposing the raw
 queries (`resolve_skipped`, `resolve_skipped_readable`, and internal
 `resolve_skipped_path`) passes through one logging seam and records
 `SkippedProbeEntry { path, origin, outcome }` into a lazy per-unit
-`OnceLock<Mutex<BTreeMap<String, _>>>`. `MemoryResolver`'s
-`MemorySkippedLookup` logs its `InMemory` probes into the same structure.
+`OnceLock<Mutex<BTreeMap<String, _>>>`. Every `Found` probe carries its
+resolved `identity` (canonical real path on disk, `"overlay:<id>"` for an
+overlay-created file, or `"memory:<key>"` for an in-memory file) alongside
+`text_read`. `SearchList::build` retains dropped-directory probe metadata
+(`Nonexistent`, `NotADirectory`, or `Duplicate { kept, canonical }`, with
+search-list position and group) independently of `record_lookups`; whenever
+`HeaderSearchSkippedLookup` walks past a search-list slot (or reaches the
+end of the list without a hit), it lazily records any active dropped search
+directories at that position as `SkippedProbeOutcome::DroppedSearchDir`
+(skipping `DirGroup::Quoted` drops on angled `<...>` searches).
+`MemoryResolver`'s `MemorySkippedLookup` logs its `InMemory` probes into
+the same structure. Repeat probes of the same path merge monotonically in
+rank order `Missing < DroppedSearchDir(_) < Found { text_read: false, .. }
+< Found { text_read: true, .. } < Opaque(_)`.
 `SkippedIncludeLookup::skipped_probes(&self) -> Option<Vec<SkippedProbeEntry>>`
 defaults to `None` (untracked custom lookup); `PpRecord::skipped_probes()`
 delegates to the attached lookup and returns `Some(Vec::new())` when no

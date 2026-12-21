@@ -69,9 +69,9 @@ pub use features::{
 pub use ifeval::IfEval;
 pub use include::{
     EmbedData, EmbedRequest, IncludeKind, IncludeRequest, IncludeResolver, MemoryResolver,
-    NoIncludes, ResolvedInclude, ResolvedSkippedHeader, SkippedIncludeLookup, SkippedLookupResult,
-    SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin, SkippedProbeOutcome,
-    SkippedTargetKey,
+    NoIncludes, ResolvedInclude, ResolvedSkippedHeader, SkippedDroppedDirReason,
+    SkippedIncludeLookup, SkippedLookupResult, SkippedOpaqueReason, SkippedProbeEntry,
+    SkippedProbeOrigin, SkippedProbeOutcome, SkippedTargetKey,
 };
 pub use lookups::{Found, Lookup, LookupForm, LookupLog, Trust};
 pub use macros::{AttrMacro, MacroDef, MacroTable};

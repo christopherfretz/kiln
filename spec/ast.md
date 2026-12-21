@@ -5126,43 +5126,83 @@ The position must satisfy each step in order.
    queries can resolve and read non-entered headers reachable through
    skipped `#include` directives (including transitive children) without
    entering them into `SourceManager`, `FrontEnd::consulted`, or
-   `FrontEnd::lookups`. To let a tooling client build an exact cache key
-   for its post-parse answers, kiln keeps one cumulative per-unit probe log
-   behind `PpRecord`'s `SkippedIncludeLookup`, read as a snapshot via
-   `FrontEnd::skipped_probes()`, `PpRecord::skipped_probes()`, and
-   `SkippedIncludeLookup::skipped_probes()` ->
+   `FrontEnd::lookups`. To let a tooling client build a self-contained,
+   exact dependency key for its post-parse answers (without requiring
+   `record_lookups` or `LookupLog::dropped`), kiln keeps one cumulative
+   per-unit probe log behind `PpRecord`'s `SkippedIncludeLookup`, read as a
+   snapshot via `FrontEnd::skipped_probes()`, `PpRecord::skipped_probes()`,
+   and `SkippedIncludeLookup::skipped_probes()` ->
    `Option<Vec<SkippedProbeEntry>>` (all types `#[non_exhaustive]`,
    re-exported from `kiln_pp`, `kiln_driver::front_end`, and
    `kiln_driver`):
 
-   - *Coverage and identity space.* Every candidate path probed by kiln's
+   - *Coverage and identity space.* Every filesystem decision made by kiln's
      own skipped-include resolution (`resolve_skipped`,
-     `resolve_skipped_readable`, transitive closure walks, and A2'
-     platform-system checks) is recorded in the exact same spelling /
-     identity space as `SourceManager::file_name` and `Consulted::path`
-     (relative to `SourceManager::work_dir()`, or absolute). Each
-     `SkippedProbeEntry` records `{ path, origin, outcome }`:
-     - `origin: SkippedProbeOrigin` (`Disk`, `Overlay`, `InMemory`),
-       distinguishing disk probes from entries served by an active
-       `Overlay` or in-memory resolver/buffer;
-     - `outcome: SkippedProbeOutcome`: `Found { text_read }`, `Missing`
-       (including absent paths and directories at candidate paths earlier
-       on the search path), or `Opaque(SkippedOpaqueReason)` (`StatError`,
-       `NotRegularFile`, `CanonicalizeFailed`, `TooLarge`, `ReadError`,
-       `OverlayLoadFailed`, `InvalidUtf8`).
-   - *Lazy, cumulative, monotone, deterministic.* The log allocates nothing
-     and takes no lock until the first skipped-header probe runs. It is
-     cumulative across all queries on the unit (no per-query attribution),
-     merges repeat probes of the same `path` monotonically
-     (`Missing < Found { text_read: false } < Found { text_read: true } <
-     Opaque(_)`), recovers from mutex poisoning without panicking or
-     dropping entries, and returns entries sorted by `path` bytes (one
-     entry per path). When no query ran, or when no `PpRecord` or
+     `resolve_skipped_readable`, transitive closure walks, A2'
+     platform-system checks, and dropped search directories passed during
+     header search) is recorded in the exact same spelling / identity space
+     as `SourceManager::file_name` and `Consulted::path` (relative to
+     `SourceManager::work_dir()`, or absolute). Each `SkippedProbeEntry`
+     records `{ path, origin, outcome }` with `origin: SkippedProbeOrigin`
+     (`Disk`, `Overlay`, `InMemory`) distinguishing disk probes from entries
+     served by an active `Overlay` or in-memory resolver/buffer.
+   - *Per-outcome dependency semantics.* If every entry in `skipped_probes()`
+     still holds (in addition to the unit's entered files, options, and
+     main-file inputs), every queried post-parse answer is unchanged:
+     - `Found { text_read: true, identity }`: depends on existence as a
+       regular file at `path`, its resolved `identity` (canonical real path
+       on disk, `"overlay:<id>"` for an overlay-created file, or
+       `"memory:<key>"` for an in-memory file), **and** its file bytes. A
+       client must key on `(path, outcome, identity, bytes)`: a path whose
+       resolved `identity` changes with equal bytes (for example, replacing
+       a symlink cycle with a real directory holding a byte-identical
+       header, or retargeting a symlink to a different file with equal
+       bytes) invalidates the entry.
+     - `Found { text_read: false, identity }`: depends on existence as a
+       regular file at `path` **and** its resolved `identity`, **not** its
+       file bytes (used when A2' probes an angled platform/system header for
+       existence without reading its text).
+     - `Missing`: depends on `path` staying absent as a regular file
+       (remaining nonexistent, a directory at that candidate path, or
+       missing an ancestor directory along `path`).
+     - `Opaque(reason)` (`StatError`, `NotRegularFile`,
+       `CanonicalizeFailed`, `TooLarge`, `ReadError`, `OverlayLoadFailed`,
+       `InvalidUtf8`): depends on `path` remaining opaque (still failing
+       stat/canonicalization/read/UTF-8, remaining over the size limit, or
+       remaining a non-regular file).
+     - `DroppedSearchDir(reason)`: self-contained dependency on a search
+       directory dropped when `SearchList` was built, recorded lazily when
+       a skipped-include search walks past that directory's search-order
+       position (regardless of whether `record_lookups` is enabled):
+       - `Nonexistent`: `path` remains nonexistent (does not become a
+         directory).
+       - `NotADirectory`: `path` remains a non-directory.
+       - `Duplicate { kept, canonical }`: **both** `path` and `kept`
+         continue resolving to the same `canonical` directory identity
+         (replacing `path` with a distinct directory, or repointing `kept`
+         away from `canonical`, invalidates the entry).
+   - *Laziness, cumulative semantics, and per-unit caches.* The log is lazy:
+     when no post-parse query runs (or when no skipped include is probed),
+     it performs zero allocations, takes no lock, and issues zero system
+     calls (`skipped_probes()` returns `Some(Vec::new())`). It is
+     cumulative across all queries on the unit, merges repeat probes of the
+     same `path` monotonically (`Missing < DroppedSearchDir(_) < Found {
+     text_read: false, .. } < Found { text_read: true, .. } < Opaque(_)`),
+     recovers from mutex poisoning without panicking or dropping entries,
+     and returns entries sorted ascending by `path` bytes (one entry per
+     `path`). Per-unit caches — specifically `PlacementIndex`,
+     `SkippedHeaderCache`, and `StdintClosureCache` — cannot hide a probe
+     from `skipped_probes()`: every underlying filesystem probe is recorded
+     in the lookup's cumulative log on first execution **before** any of
+     those caches stores its file summary or verdict, and later queries
+     (or queries at other positions on the same unit) that hit a cached
+     summary or verdict still observe every probe that populated the cache
+     in the unit's cumulative snapshot. When no `PpRecord` or
      `SkippedIncludeLookup` is attached (in which case queries fail closed
      without reading any non-entered file), `skipped_probes()` returns
      `Some(Vec::new())`. A custom `SkippedIncludeLookup` that does not
-     override `skipped_probes()` returns `None` so callers never mistake
-     an unlogged resolver for "no probes".
+     override `skipped_probes()` returns `None` so callers never mistake an
+     unlogged resolver for "no probes".
    - *PCH snapshots and module images.* `PpRecord::skipped_lookup` stays
      `#[snap(skip)]` (no PCH `FORMAT_VERSION`, `SCHEMA_HASH`, or
      `MODULE_IMAGE_VERSION` change). A PCH consumer restored via
@@ -5185,6 +5225,15 @@ The position must satisfy each step in order.
      `symlink_alias_is_unknown`, `hard_link_alias_is_unknown`,
      `same_path_other_content_is_unknown`,
      `absent_query_path_and_vanished_buffers`).
+   - *Not specified.* The following are intentionally left unspecified:
+     - the temporal order in which probes execute within or across queries
+       (only the final snapshot's ascending `path`-byte order is specified);
+     - per-query attribution (which individual query triggered which probe);
+     - collapsing distinct path spellings that resolve to the same target
+       (two spellings such as `"./a.h"` and `"./sub/a.h"` appear as
+       separate entries carrying the same `Found.identity`);
+     - which specific `SkippedOpaqueReason` is reported when multiple
+       opaque failure conditions hold simultaneously on an OS/filesystem.
 
    For a set `U` of commands that read the same file bytes, the caller
    accepts a cut only if `U` is its whole configuration set (C1), every

@@ -25,7 +25,8 @@ pub use kiln_diag::{
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
 pub use kiln_pp::{
-    SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin, SkippedProbeOutcome,
+    SkippedDroppedDirReason, SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin,
+    SkippedProbeOutcome,
 };
 use kiln_sema::Oven;
 use kiln_sema::stack_guard::StackGuard;
