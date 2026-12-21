@@ -99,6 +99,10 @@ impl Sema<'_, '_> {
         let Some(ty) = self.ast.decls.get(target).ty() else { return };
         let Some(tname) = self.ast.decls.get(target).name().as_ident() else { return };
         let tu = self.ast.tu;
+        // `#pragma weak alias = target` may be encountered while parsing a
+        // template body; the alias is always a translation-unit declaration,
+        // never in a dependent context (WP-5466).
+        let saved_dep = std::mem::take(&mut self.ast.templates.dependent_depth);
         let h = DeclHead::new(tu, DeclName::ident(alias), loc);
         let d = if self.kind_of(target) == DeclKind::Var {
             let spec = self.ast.decls.var(target).map(|v| v.spec).unwrap_or_default();
@@ -117,6 +121,7 @@ impl Sema<'_, '_> {
             }
             f
         };
+        self.ast.templates.dependent_depth = saved_dep;
         let bytes = self.ast.symbols().as_str(tname).as_bytes().to_vec();
         let lit = self.ast.strings.intern(StringEncoding::Ordinary, &bytes);
         let implicit = AttrNode::IMPLICIT;

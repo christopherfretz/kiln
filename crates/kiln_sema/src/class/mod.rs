@@ -30,11 +30,11 @@ mod temporary;
 mod r#virtual;
 pub(crate) use r#virtual::VtableUse;
 
-use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, TagKind};
+use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, FnSpec, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::written_refs::RefRole;
-use kiln_ast::{AttrId, DeclId, ExprId, QualType};
+use kiln_ast::{AttrId, DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
@@ -400,6 +400,20 @@ impl Sema<'_, '_> {
         let first = self.ast.first(f);
         let fp = self.fp_pragma_state();
         let _ = self.special.fp_at_decl.insert(first, fp);
+        self.defaulted_impl(f, loc);
+    }
+
+    /// Instantiation of an explicitly defaulted declaration from `pattern`
+    /// (`Subst::fn_decl`, spec/sema-class.md §4.4, WP-5466): inherits
+    /// `pattern`'s [`special::SpecialState::fp_at_decl`] rather than reading
+    /// the ambient FP pragma state at the instantiation site.
+    pub(crate) fn act_on_instantiated_defaulted(&mut self, f: DeclId, pattern: DeclId, loc: Loc) {
+        self.no_builtin_defined(f, true);
+        let first = self.ast.first(f);
+        let pfirst = self.ast.first(pattern);
+        if let Some(&fp) = self.special.fp_at_decl.get(&pfirst) {
+            let _ = self.special.fp_at_decl.insert(first, fp);
+        }
         self.defaulted_impl(f, loc);
     }
 
@@ -1029,6 +1043,73 @@ impl Sema<'_, '_> {
         };
         // [expr.prim.this]/2: a pointer to const in a contract predicate.
         if self.contract_ctx.is_empty() { t } else { t.map(|t| self.contract_this(t)) }
+    }
+
+    /// Runs `build` with `ast.templates.dependent_depth` set to match
+    /// whether `class` carries [`DeclFlags::DEPENDENT_CTX`], then restores
+    /// the ambient depth.
+    ///
+    /// An implicit member of `class` (and its parameters) is in a
+    /// dependent context exactly when `class` is ([temp.dep]/1, WP-335,
+    /// WP-5466): the first use of a non-template class or concrete
+    /// specialization may sit inside a template definition
+    /// (`dependent_depth > 0`), and must not stamp `DEPENDENT_CTX` onto
+    /// the member or its parameters.
+    pub(crate) fn with_class_dependence<R>(
+        &mut self,
+        class: DeclId,
+        build: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let dep = self.ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX);
+        let saved = self.ast.templates.dependent_depth;
+        self.ast.templates.dependent_depth = if dep { saved.max(1) } else { 0 };
+        let r = build(self);
+        self.ast.templates.dependent_depth = saved;
+        r
+    }
+
+    /// Declares an implicit member of class `h.ctx` following that class's
+    /// [`DeclFlags::DEPENDENT_CTX`] ([temp.dep]/1, WP-335, WP-5466), builds
+    /// its parameters under the same dependence via `make_params`, and
+    /// records [`special::SpecialState::fp_at_decl`] from the ambient FP
+    /// pragma state when the class is not dependent (WP-1808).
+    pub(crate) fn declare_implicit_member(
+        &mut self,
+        h: DeclHead,
+        kind: DeclKind,
+        ty: QualType,
+        spec: FnSpec,
+        make_params: impl FnOnce(&mut Self, DeclId) -> Vec<DeclId>,
+    ) -> DeclId {
+        let fp = (!self.ast.decls.get(h.ctx).has(DeclFlags::DEPENDENT_CTX))
+            .then(|| self.fp_pragma_state());
+        self.declare_implicit_member_with_fp(h, kind, ty, spec, fp, make_params)
+    }
+
+    /// Like [`Self::declare_implicit_member`], but records an explicit
+    /// [`special::SpecialState::fp_at_decl`] value (`None` records nothing)
+    /// instead of reading the ambient FP pragma state.
+    pub(crate) fn declare_implicit_member_with_fp(
+        &mut self,
+        h: DeclHead,
+        kind: DeclKind,
+        ty: QualType,
+        spec: FnSpec,
+        fp: Option<kiln_ast::fp::FpOverride>,
+        make_params: impl FnOnce(&mut Self, DeclId) -> Vec<DeclId>,
+    ) -> DeclId {
+        let class = h.ctx;
+        self.with_class_dependence(class, |s| {
+            let f = s.builder().append_implicit_member(h, kind, ty, spec);
+            if let Some(fp) = fp {
+                let _ = s.special.fp_at_decl.insert(f, fp);
+            }
+            let ps = make_params(s, f);
+            if !ps.is_empty() {
+                let _ = s.builder().set_params(f, &ps);
+            }
+            f
+        })
     }
 }
 

@@ -67,19 +67,17 @@ impl Sema<'_, '_> {
         let name = self.ast.decls.get(bc).name();
         let access = self.ast.decls.get(bc).misc().access();
         let h = DeclHead::new(d, name, loc).flags(DeclFlags::IMPLICIT).access(access);
-        let dc = self.builder().append_implicit_member(h, DeclKind::CXXConstructor, fty, spec);
-        let ps: Vec<DeclId> = params
-            .iter()
-            .enumerate()
-            .map(|(i, &t)| {
-                let i = u16::try_from(i).unwrap_or(u16::MAX);
-                let h = DeclHead::new(dc, DeclName::EMPTY, loc).flags(DeclFlags::IMPLICIT);
-                self.builder().param_head(h, t, i, 0)
-            })
-            .collect();
-        if !ps.is_empty() {
-            let _ = self.builder().set_params(dc, &ps);
-        }
+        let dc = self.declare_implicit_member(h, DeclKind::CXXConstructor, fty, spec, |s, dc| {
+            params
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| {
+                    let i = u16::try_from(i).unwrap_or(u16::MAX);
+                    let h = DeclHead::new(dc, DeclName::EMPTY, loc).flags(DeclFlags::IMPLICIT);
+                    s.builder().param_head(h, t, i, 0)
+                })
+                .collect()
+        });
         let t = self.with_exc_spec(fty, ExcSpec::Deferred(dc));
         self.ast.decls.set_ty(dc, t);
         if bspec.is_deleted() {
@@ -224,5 +222,144 @@ impl Sema<'_, '_> {
                         && self.special_kind_of(t) == Some(super::SpecialKind::DefaultCtor)
                 })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, FnSpec, TagKind};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+    use kiln_ast::{Ast, DeclHead, DeclId, QualType};
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_source::{Loc, SourceManager, symbol::Interner};
+
+    use crate::Sema;
+
+    fn run_with_sema(f: impl FnOnce(&mut Sema<'_, '_>)) {
+        let sm = SourceManager::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = TargetTypes::default();
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.clone()));
+        let mut sema = Sema::new(ast, &engine, target);
+        f(&mut sema);
+    }
+
+    /// Declaring an inheriting constructor follows the derived class's
+    /// `DEPENDENT_CTX` in both directions: a dependent class keeps
+    /// `DEPENDENT_CTX` on both the constructor and its parameters even at
+    /// ambient `dependent_depth == 0` (and records no `fp_at_decl`), while a
+    /// non-dependent class drops it even at ambient `dependent_depth > 0`
+    /// (and records `fp_at_decl`).
+    #[test]
+    fn inheriting_ctor_follows_class_dependence_both_ways() {
+        run_with_sema(|s| {
+            let tu = s.ast.tu;
+            let b_sym = s.ast.symbols().intern("B");
+            let b = s.builder().record(
+                DeclHead::new(tu, DeclName::ident(b_sym), Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let _ = s.builder().begin_record_definition(b);
+            let b_ty = s.ast.decls.get(b).ty().unwrap();
+            let bc_name = s.ast.names.constructor(b_ty.ty());
+            let bc_fty = s.ast.types.function(
+                QualType::VOID,
+                &[QualType::INT],
+                FuncInfo::new(),
+                ExcSpec::None,
+            );
+            let bc = s.builder().function(
+                DeclHead::new(b, bc_name, Loc::INVALID),
+                DeclKind::CXXConstructor,
+                bc_fty,
+                FnSpec::new(),
+                None,
+            );
+            let bp = s.builder().param(bc, DeclName::EMPTY, Loc::INVALID, QualType::INT, 0, 0);
+            let _ = s.builder().set_params(bc, &[bp]);
+            s.builder().complete_record_definition(b, DefinitionBits::COMPLETE);
+
+            // 1) Dependent derived class declared while `dependent_depth == 1`,
+            //    inheriting ctor declared while ambient `dependent_depth == 0`.
+            s.ast.templates.dependent_depth = 1;
+            let dep_sym = s.ast.symbols().intern("Dep");
+            let dep_cls = s.builder().record(
+                DeclHead::new(tu, DeclName::ident(dep_sym), Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let _ = s.builder().begin_record_definition(dep_cls);
+            let dep_ty = s.ast.decls.get(dep_cls).ty().unwrap();
+            let dep_ctor_name = s.ast.names.constructor(dep_ty.ty());
+            let dep_shadow = s.builder().constructor_using_shadow(
+                DeclHead::new(dep_cls, dep_ctor_name, Loc::INVALID),
+                bc,
+                None,
+            );
+            s.builder().complete_record_definition(dep_cls, DefinitionBits::COMPLETE);
+            assert!(s.ast.decls.get(dep_cls).has(DeclFlags::DEPENDENT_CTX));
+
+            s.ast.templates.dependent_depth = 0;
+            let dep_dc = s.find_inheriting_ctor(dep_shadow, bc);
+            assert!(
+                s.ast.decls.get(dep_dc).has(DeclFlags::DEPENDENT_CTX),
+                "dependent class's inheriting ctor must keep DEPENDENT_CTX"
+            );
+            let dep_ps: Vec<DeclId> = s
+                .ast
+                .decls
+                .function(dep_dc)
+                .map(|f| s.ast.lists.iter::<DeclId>(f.params).collect())
+                .unwrap_or_default();
+            assert_eq!(dep_ps.len(), 1);
+            assert!(
+                s.ast.decls.get(dep_ps[0]).has(DeclFlags::DEPENDENT_CTX),
+                "dependent class's inheriting ctor param must keep DEPENDENT_CTX"
+            );
+            assert!(!s.special.fp_at_decl.contains_key(&dep_dc));
+
+            // 2) Non-dependent derived class declared while `dependent_depth == 0`,
+            //    inheriting ctor declared while ambient `dependent_depth == 1`.
+            let plain_sym = s.ast.symbols().intern("Plain");
+            let plain_cls = s.builder().record(
+                DeclHead::new(tu, DeclName::ident(plain_sym), Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let _ = s.builder().begin_record_definition(plain_cls);
+            let plain_ty = s.ast.decls.get(plain_cls).ty().unwrap();
+            let plain_ctor_name = s.ast.names.constructor(plain_ty.ty());
+            let plain_shadow = s.builder().constructor_using_shadow(
+                DeclHead::new(plain_cls, plain_ctor_name, Loc::INVALID),
+                bc,
+                None,
+            );
+            s.builder().complete_record_definition(plain_cls, DefinitionBits::COMPLETE);
+            assert!(!s.ast.decls.get(plain_cls).has(DeclFlags::DEPENDENT_CTX));
+
+            s.ast.templates.dependent_depth = 1;
+            let plain_dc = s.find_inheriting_ctor(plain_shadow, bc);
+            assert_eq!(s.ast.templates.dependent_depth, 1, "ambient depth restored");
+            assert!(
+                !s.ast.decls.get(plain_dc).has(DeclFlags::DEPENDENT_CTX),
+                "non-dependent class's inheriting ctor must not carry DEPENDENT_CTX"
+            );
+            let plain_ps: Vec<DeclId> = s
+                .ast
+                .decls
+                .function(plain_dc)
+                .map(|f| s.ast.lists.iter::<DeclId>(f.params).collect())
+                .unwrap_or_default();
+            assert_eq!(plain_ps.len(), 1);
+            assert!(
+                !s.ast.decls.get(plain_ps[0]).has(DeclFlags::DEPENDENT_CTX),
+                "non-dependent class's inheriting ctor param must not carry DEPENDENT_CTX"
+            );
+            assert!(s.special.fp_at_decl.contains_key(&plain_dc));
+        });
     }
 }
