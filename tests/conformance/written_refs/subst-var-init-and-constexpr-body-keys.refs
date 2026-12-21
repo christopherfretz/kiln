@@ -244,13 +244,15 @@ keys  key=base-clause:uses_format_provider@79:8<const int &> delegation=var-init
 keys  key=base-clause:uses_format_provider@79:8<const int &> place=unplaced reason=class-definition
 keys  key=base-clause:uses_format_provider@79:8<const int &> root[0]=IC<bool, has_format_provider<const int &>::value>
 keys  key=constexpr-body:call_is_nt@105:16<TwoArgNt, pack<int, double>...> rows=4 unaccounted=0 cert=1
-keys  key=constexpr-body:call_is_nt@105:16<TwoArgNt, pack<int, double>...> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_is_nt@105:16<TwoArgNt, pack<int, double>...> place=spec:expr@110:35 in=call_is_nothrow<TwoArgNt, int, double>@110:8
 keys  key=constexpr-body:call_is_nt@105:16<ZeroArgNt, pack<>...> rows=2 unaccounted=0 cert=1
-keys  key=constexpr-body:call_is_nt@105:16<ZeroArgNt, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_is_nt@105:16<ZeroArgNt, pack<>...> place=spec:expr@110:35 in=call_is_nothrow<ZeroArgNt>@110:8
 keys  key=constexpr-body:call_is_nt@105:16<const Hash<int> &, pack<const int &>...> rows=3 unaccounted=0 cert=1
-keys  key=constexpr-body:call_is_nt@105:16<const Hash<int> &, pack<const int &>...> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_is_nt@105:16<const Hash<int> &, pack<const int &>...> place=spec:expr@110:35 in=call_is_nothrow<const Hash<int> &, const int &>@110:8
+keys  key=constexpr-body:call_is_nt@105:16<const Hash<int> &, pack<const int &>...> place=spec:expr@113:36 in=call_is_nothrow2<const Hash<int> &, const int &>@113:8
 keys  key=constexpr-body:call_is_nt@105:16<const Hash<long> &, pack<const long &>...> rows=3 unaccounted=0 cert=1
-keys  key=constexpr-body:call_is_nt@105:16<const Hash<long> &, pack<const long &>...> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_is_nt@105:16<const Hash<long> &, pack<const long &>...> place=spec:expr@110:35 in=call_is_nothrow<const Hash<long> &, const long &>@110:8
+keys  key=constexpr-body:call_is_nt@105:16<const Hash<long> &, pack<const long &>...> place=spec:expr@113:36 in=call_is_nothrow2<const Hash<long> &, const long &>@113:8
 keys  key=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1 fail=sema_template_implicit_instantiate_undefined at=70:38
 keys  key=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1 place=spec:expr@75:15 in=has_format_provider<const Missing &>@64:7
@@ -279,10 +281,16 @@ keys  key=partial:remove_ref@20:8<const int &> place=subst:alias:decay_t@36:7<co
 keys  key=partial:remove_ref@20:8<const int &> root[0]=const int &
 keys  key=var-init:has_format_provider::value@74:21<const Missing &> rows=1 unaccounted=0 cert=1
 keys  key=var-init:has_format_provider::value@74:21<const Missing &> delegation=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1
+keys  key=var-init:has_format_provider::value@74:21<const Missing &> place=subst:base-clause:uses_format_provider2@82:8<const Missing &>
+keys  key=var-init:has_format_provider::value@74:21<const Missing &> place=subst:base-clause:uses_format_provider@79:8<const Missing &>
 keys  key=var-init:has_format_provider::value@74:21<const Missing &> place=unplaced reason=class-definition
 keys  key=var-init:has_format_provider::value@74:21<const char *const &> rows=1 unaccounted=0 cert=1
+keys  key=var-init:has_format_provider::value@74:21<const char *const &> place=subst:base-clause:uses_format_provider2@82:8<const char *const &>
+keys  key=var-init:has_format_provider::value@74:21<const char *const &> place=subst:base-clause:uses_format_provider@79:8<const char *const &>
 keys  key=var-init:has_format_provider::value@74:21<const char *const &> place=unplaced reason=class-definition
 keys  key=var-init:has_format_provider::value@74:21<const int &> rows=1 unaccounted=0 cert=1
+keys  key=var-init:has_format_provider::value@74:21<const int &> place=subst:base-clause:uses_format_provider2@82:8<const int &>
+keys  key=var-init:has_format_provider::value@74:21<const int &> place=subst:base-clause:uses_format_provider@79:8<const int &>
 keys  key=var-init:has_format_provider::value@74:21<const int &> place=unplaced reason=class-definition
 token-less  75:46  builtin-conversion -> (builtin) in=has_format_provider::value@74:21 spec=has_format_provider<const char *const &>@64:7 how=builtin
 token-less  75:46  builtin-conversion -> (builtin) in=has_format_provider::value@74:21 spec=has_format_provider<const int &>@64:7 how=builtin

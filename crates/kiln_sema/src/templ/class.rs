@@ -2737,6 +2737,11 @@ impl Sema<'_, '_> {
     /// only the declaration (an unevaluated operand written in the
     /// source).
     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        self.note_var_reference_inner(v, loc, odr, decl_only);
+        self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
+    }
+
+    fn note_var_reference_inner(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
         if self.reach_part_active() && self.var_pattern_deduces_type(v) {
             self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, v);
         }
@@ -3009,6 +3014,7 @@ impl Sema<'_, '_> {
             self.note_anon_inst_entry(v);
         }
         if self.member_def_not_pending(v) {
+            self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
             return;
         }
         if self.is_var_spec(v) {
@@ -3152,6 +3158,7 @@ impl Sema<'_, '_> {
         });
         self.sess_window_end(crate::session::Key::Init(self.ast.first(v)), unit);
         self.pop_inst_frame();
+        self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
     }
 
     /// Instantiates the deferred initializer of static data member `v`.
@@ -3159,7 +3166,11 @@ impl Sema<'_, '_> {
         if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
             self.note_anon_inst_entry(v);
         }
-        if self.inst.fatal || !self.inst.deferred_inits.contains(&v) {
+        if self.inst.fatal {
+            return;
+        }
+        if !self.inst.deferred_inits.contains(&v) {
+            self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
             return;
         }
         // [temp.explicit]/12: an explicit instantiation declaration
@@ -3245,6 +3256,7 @@ impl Sema<'_, '_> {
         });
         self.sess_window_end(crate::session::Key::Init(self.ast.first(v)), unit);
         self.pop_inst_frame();
+        self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
     }
 
     /// Instantiates the deferred default member initializer of field
@@ -3406,6 +3418,11 @@ impl Sema<'_, '_> {
     /// the end of the translation unit ([temp.point]/7).
     pub(crate) fn note_used_for_instantiation(&mut self, f: DeclId, loc: Loc) {
         let f = self.member_redecl_instance(f);
+        self.note_used_for_instantiation_inner(f, loc);
+        self.note_part_key_use(f, kiln_ast::written_refs::SubstKind::ConstexprBody);
+    }
+
+    fn note_used_for_instantiation_inner(&mut self, f: DeclId, loc: Loc) {
         if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
             self.note_anon_request(f);
         }

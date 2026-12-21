@@ -204,7 +204,7 @@ keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if
 keys  key=var-init:and_v@32:34<is_int<int *>> rows=1 unaccounted=0 cert=1
 keys  key=var-init:and_v@32:34<is_int<int *>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1
 keys  key=var-init:and_v@32:34<is_int<int *>> delegation=base-clause:and_@31:26<is_int<int *>>
-keys  key=var-init:and_v@32:34<is_int<int *>> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:and_v@32:34<is_int<int *>> place=subst:deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0
 token-less  40:37  converting-ctor -> cls::opt::opt@37:3 in=cls::a@40:6 how=member
 token-less  41:37  converting-ctor -> cls::opt::opt@37:3 in=cls::b@41:6 how=member
 token-less  49:30  converting-ctor -> var::opt::opt@46:3 in=var::a@49:6 how=member

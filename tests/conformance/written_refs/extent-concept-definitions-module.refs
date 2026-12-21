@@ -155,9 +155,9 @@ keys  key=alias:RE@36:26<int> delegation=sat:CE@extent_concept_definitions_mod.c
 keys  key=alias:RE@36:26<int> place=written:template@37:12
 keys  key=alias:RE@36:26<int> root[0]=IC<bool, CE<int>>
 keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<false, int> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<false, int> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<false, int> place=spec:expr@extent_concept_definitions_mod.cppm:13:40 in=C6@extent_concept_definitions_mod.cppm:13:35
 keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<true, int> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<true, int> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<true, int> place=spec:expr@extent_concept_definitions_mod.cppm:14:86 in=CE@extent_concept_definitions_mod.cppm:14:35
 keys  key=sat:C1@extent_concept_definitions_mod.cppm:7:35<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:C1@extent_concept_definitions_mod.cppm:7:35<int> place=subst:alias:R1@17:26<int>
 keys  key=sat:C1@extent_concept_definitions_mod.cppm:7:35<int> place=written:concept@extent_concept_definitions_mod.cppm:15:16

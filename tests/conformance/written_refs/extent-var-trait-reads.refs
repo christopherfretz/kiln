@@ -287,10 +287,13 @@ keys  key=partial:Pick@25:37<false, PI, PD> root[0]=false
 keys  key=partial:Pick@25:37<false, PI, PD> root[1]=PI
 keys  key=partial:Pick@25:37<false, PI, PD> root[2]=PD
 keys  key=var-init:ctor_v@34:54<Del, pack<>...> rows=0 unaccounted=0 cert=1
-keys  key=var-init:ctor_v@34:54<Del, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_v@34:54<Del, pack<>...> place=spec-entry:expr@77:26 in=SelR<long>@76:27
 keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> rows=0 unaccounted=0 cert=1
-keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> place=spec-entry:base@55:33 in=Opt<HC<long>>@55:27
+keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> place=spec-entry:expr@40:26 in=Sel<HC<long>>@39:27
 keys  key=var-init:ctor_v@34:54<int, pack<>...> rows=0 unaccounted=0 cert=1
-keys  key=var-init:ctor_v@34:54<int, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_v@34:54<int, pack<>...> place=spec-entry:base@55:33 in=Opt<int>@55:27
+keys  key=var-init:ctor_v@34:54<int, pack<>...> place=spec-entry:expr@40:26 in=Sel<int>@39:27
+keys  key=var-init:ctor_v@34:54<int, pack<>...> place=spec-entry:expr@77:26 in=SelR<int>@76:27
 token-less  32:51  type-query -> (none) in=Conv@32:35 spec=Conv@32:35
 token-less  57:42  type-query -> (none) in=Copy@57:26 spec=Copy@57:26

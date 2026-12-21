@@ -147,7 +147,8 @@ keys  key=base-clause:UseSibling@59:27<char> place=unplaced reason=class-definit
 keys  key=base-clause:UseSibling@59:27<char> root[0]=Probe<char, Sibling<char>::a>
 keys  key=base-clause:UseSibling@59:27<char> unaccounted-misses=1
 keys  key=constexpr-body:sz@51:44<char> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:sz@51:44<char> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:sz@51:44<char> place=spec:expr@52:47 in=Call<char>@52:27
+keys  key=constexpr-body:sz@51:44<char> place=spec:expr@58:65 in=Sibling<char>@58:27
 token-less  15:46  builtin-conversion -> (builtin) in=Cap::cap@15:40 how=builtin
 token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<Box<int>>@15:27 how=builtin
 token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<Late>@15:27 how=builtin

@@ -429,7 +429,7 @@ keys  key=base-clause:CtorBase@74:27<Plain> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:CtorBase@74:27<Plain> place=unplaced reason=class-definition
 keys  key=base-clause:CtorBase@74:27<Plain> root[0]=IC<bool, __is_constructible(Plain, int)>
 keys  key=var-init:ntctor_v@75:35<NsdmiClean<long>> rows=0 unaccounted=0 cert=1
-keys  key=var-init:ntctor_v@75:35<NsdmiClean<long>> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ntctor_v@75:35<NsdmiClean<long>> place=subst:alias:ReadNtV@76:26<NsdmiClean<long>>
 token-less  15:59  builtin-conversion -> (builtin) in=f@15:34 how=builtin
 token-less  26:45  defaulted-cmp-member[0] -> (builtin) in=EqC::operator==@26:45 spec=EqC<int>@26:27 how=builtin routes=none
 token-less  32:78  builtin-conversion -> (builtin) in=ConvOp::operator int@32:36 how=builtin

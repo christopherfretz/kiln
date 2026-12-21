@@ -3405,10 +3405,18 @@ impl Sema<'_, '_> {
                 || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_))));
         // WP-4981: a key of another kind than an attempt is placed where it
         // was substituted, from the home the closed scope leaves.
+        // WP-5479: entity-part keys closed in their own entity frame are
+        // placed where the entity is used rather than stamped
+        // `PLACE_INCOMPLETE` from the entity's own frame; keep only the
+        // extent-charging half of `note_unplaced_key`.
         if !s.kind.is_selection_attempt()
             && let Some(k) = owner_key
         {
-            self.note_selection_attempt_key_as(k, DelegationRole::Produced);
+            if self.is_entity_part_own_frame_close(s.kind) {
+                self.charge_unplaced_key_extent(k);
+            } else {
+                self.note_selection_attempt_key_as(k, DelegationRole::Produced);
+            }
         }
         let identity =
             SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
@@ -4975,14 +4983,19 @@ impl Sema<'_, '_> {
     }
 
     /// Marks `key` as `PLACE_INCOMPLETE(reason)` and enforces the link rule
-    /// (spec/ast.md §18.14.11, WP-5094): a charged key that cannot be placed
-    /// charges its reader directly unless the reader already delegates to it
-    /// (or D2 exempts a class's own `BaseClause` key from charging that
-    /// class's extent). A certified or still-unsettled key registers a late
-    /// wait on the reader so a later divergence or uncertified closure still
-    /// reaches it.
+    /// (spec/ast.md §18.14.11, WP-5094).
     fn note_unplaced_key(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
         self.ast.written_refs.note_place_incomplete(key, reason);
+        self.charge_unplaced_key_extent(key);
+    }
+
+    /// Enforces the extent-charging link rule (spec/ast.md §18.14.11, WP-5094)
+    /// for `key`: a charged key that cannot be placed charges its reader
+    /// directly unless the reader already delegates to it (or D2 exempts a
+    /// class's own `BaseClause` key from charging that class's extent). A
+    /// certified or still-unsettled key registers a late wait on the reader so
+    /// a later divergence or uncertified closure still reaches it.
+    fn charge_unplaced_key_extent(&mut self, key: SubstKeyId) {
         if !self.records_written_refs()
             || !self.ast.written_refs.subst_keys_on()
             || self.key_scopes.shadow_alias_replays != 0
@@ -5007,6 +5020,25 @@ impl Sema<'_, '_> {
             self.note_extent_miss(None, ExtentChargeEvent::ChildKey);
         } else {
             self.late_inherit(LateEdge::Key(identity), None);
+        }
+    }
+
+    /// Whether a closing key scope of `kind` is an entity-part key closing in
+    /// its own entity instantiation frame (placed at uses of the entity rather
+    /// than stamped `PLACE_INCOMPLETE` from its own frame; WP-5479).
+    fn is_entity_part_own_frame_close(&self, kind: SubstKind) -> bool {
+        let floor = self.synth.last().map_or(0, |s| s.inst_depth);
+        let Some(top) = self.inst.stack.frames.get(floor..).and_then(|fs| fs.last()) else {
+            return false;
+        };
+        match kind {
+            SubstKind::VarInit => {
+                matches!(top.kind, FrameKind::StaticDataMember | FrameKind::VarTemplateInit)
+            }
+            SubstKind::ConstexprBody => {
+                matches!(top.kind, FrameKind::FunctionSpec | FrameKind::MemberFunction)
+            }
+            _ => false,
         }
     }
 
@@ -5120,6 +5152,30 @@ impl Sema<'_, '_> {
         if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
             self.note_selection_attempt_key_as(k, DelegationRole::Produced);
         }
+    }
+
+    /// Records a use of an entity-part substitution key (`VarInit` or
+    /// `ConstexprBody`) for `entity` in the caller's current home with role
+    /// [`DelegationRole::Produced`] (spec/ast.md §18.14.12, WP-5479).
+    pub(crate) fn note_part_key_use(&mut self, entity: DeclId, kind: SubstKind) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let identity = match kind {
+            SubstKind::VarInit => self.var_init_key_identity(entity).or_else(|| {
+                let first = self.ast.first(entity);
+                (first != entity).then(|| self.var_init_key_identity(first)).flatten()
+            }),
+            SubstKind::ConstexprBody => self.constexpr_body_key_identity(entity).or_else(|| {
+                let first = self.ast.first(entity);
+                (first != entity).then(|| self.constexpr_body_key_identity(first)).flatten()
+            }),
+            _ => None,
+        };
+        let Some((template, args)) = identity else {
+            return;
+        };
+        self.note_subst_key_use(SubstDelegation { kind, template, args, extra: 0 });
     }
 
     /// Test hook: stamps `key` in the current home and sends it directly to

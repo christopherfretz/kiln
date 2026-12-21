@@ -514,7 +514,7 @@ keys  key=base-clause:CB@107:27<long> delegation=default:CN@102:72<long>#1
 keys  key=base-clause:CB@107:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:CB@107:27<long> root[0]=IC<int, CN<long>::value>
 keys  key=constexpr-body:fn@52:48<long, 2> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:fn@52:48<long, 2> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:fn@52:48<long, 2> place=spec:expr@65:39 in=AF@65:26
 keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=128:71
 keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=default:SN@33:41<long>#1

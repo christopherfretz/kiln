@@ -1510,7 +1510,15 @@ keys  key=sat:VT<long>::VT@287:62<long> delegation=var-init:dc@280:35<long>
 keys  key=sat:VT<long>::VT@287:62<long> place=unplaced reason=unswept:spec-replay
 keys  key=sat:VT<long>::VT@287:62<long> root[0]=dc
 keys  key=var-init:dc@280:35<long> rows=0 unaccounted=0 cert=1
-keys  key=var-init:dc@280:35<long> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:dc@280:35<long> place=subst:sat:VC2<long>::VC2@307:3<long>
+keys  key=var-init:dc@280:35<long> place=subst:sat:VC3<long>::VC3@311:3<long>
+keys  key=var-init:dc@280:35<long> place=subst:sat:VD2<long>::~VD2@315:3<long>
+keys  key=var-init:dc@280:35<long> place=subst:sat:VD<long>::~VD@290:62<long>
+keys  key=var-init:dc@280:35<long> place=subst:sat:VF<long>::g@288:66<long>
+keys  key=var-init:dc@280:35<long> place=subst:sat:VH<long>::h@289:73<long>
+keys  key=var-init:dc@280:35<long> place=subst:sat:VI<long>::VI@286:62<long>
+keys  key=var-init:dc@280:35<long> place=subst:sat:VK<long>::VK@285:62<long>
+keys  key=var-init:dc@280:35<long> place=subst:sat:VT<long>::VT@287:62<long>
 token-less  42:40  type-query -> (none) in=Cv@42:26 spec=Cv@42:26
 token-less  53:21  builtin-conversion -> (builtin) in=z10@53:15 how=builtin
 token-less  54:20  builtin-conversion -> (builtin) in=z9@54:15 how=builtin
