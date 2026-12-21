@@ -323,25 +323,25 @@ identically after restore (including kinds 2 `ExplicitSpecifier`, 3
 only where the image emits them, importing each carried declaration with its
 `subst_failed` mark and `closure_owner` so `Ast::in_failed_substitution` and
 rules (i)/(ii) answer identically in the consumer:
-- kinds 1 (`FunctionSignature`) and 5 (`LocalOfFailedSignature`): carried
-  when the failed signature builds a closure (together with the failed
-  `FunctionSignature` specialization, `LocalOfFailedSignature` marks, and
-  `closure_owner`), whereas an interface-internal failed function-template
-  signature with no closure and no trap declaration carries none;
+- kinds 1 (`FunctionSignature`) and 5 (`LocalOfFailedSignature`) with a
+  closure: carried when the failed signature builds a closure (together with
+  the failed `FunctionSignature` specialization, `LocalOfFailedSignature`
+  marks, and `closure_owner`);
 - kind 6 (`OtherTrapped`): trap declarations from interface-internal failed
   `requires`-expression statement-expression trials (structured bindings and
   their hidden `Var`, range-for loop variables, `if` init-statement variables
   with failing initializers, and dependent CTAD variables) are carried into
   the BMI image with their `OtherTrapped` marks;
-- kinds 2 (`ExplicitSpecifier`), 3 (`VariablePartialAmbiguity`), and 4
+- kind 1 (`FunctionSignature`) without a closure, kind 2
+  (`ExplicitSpecifier`), kind 3 (`VariablePartialAmbiguity`), and kind 4
   (`ClassPartialAmbiguity`): for a consumer of a BMI image, whether a
   failed-trial declaration of the interface (interface-internal or exported)
   is present is **unspecified**—it depends on what the image has to emit, and
   a client must not rely on its presence or absence. What is guaranteed (and
   pinned): if such a declaration is present in the consumer, it is marked
-  (`subst_failed` with its kind, listed by `subst_failed_decls()`), has
-  `DeclFlags::INVALID` set, answers the same `Ast::in_failed_substitution` as
-  in the interface's own unit, and is never received as an unmarked copy;
+  (`subst_failed` with its kind, listed by `DeclArena::subst_failed_decls()`),
+  has `DeclFlags::INVALID` set, answers the same `Ast::in_failed_substitution`
+  as in the interface's own unit, and is never received as an unmarked copy;
   rules (i) and (ii) hold in the consumer (`assert_contract_clean`), with
   keys off and on.
 
