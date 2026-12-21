@@ -201,6 +201,11 @@ pub struct WrittenRefsSection {
     /// `(entity, reach)`, each list non-empty and in the order given, an
     /// edge at most once (§18.9.3, WP-4987).
     subst_inst_caller_events: Vec<((DeclId, InstReach), Vec<CallerEvent>)>,
+    /// Produced substitution keys handed on by each function template
+    /// specialization's signature substitution, strictly sorted by
+    /// specialization `DeclId`, each list non-empty and duplicate-free
+    /// (§18.14.12, WP-5479).
+    subst_fn_sig_keys: Vec<(DeclId, Vec<SubstKeyId>)>,
     /// Sorted.
     expanded_nodes: Vec<PatternNode>,
     /// Token-less selections (§18.15, WP-3706), live rows only.
@@ -464,6 +469,7 @@ impl WrittenRefs {
             subst_token_less_made_by,
             subst_pattern_heads: self.sorted_pattern_heads(),
             subst_inst_caller_events: self.sorted_inst_caller_events(),
+            subst_fn_sig_keys: self.sorted_fn_sig_keys(),
             expanded_nodes: {
                 let mut v: Vec<PatternNode> = self.subst.expanded_nodes.iter().copied().collect();
                 v.sort_unstable();
@@ -861,6 +867,26 @@ impl WrittenRefs {
             }
         }
         let inst_caller_events = s.subst_inst_caller_events.drain(..).collect();
+        if !s.keys_on && !s.subst_fn_sig_keys.is_empty() {
+            return Err("function signature keys present while substitution keys are off");
+        }
+        if !s.subst_fn_sig_keys.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("function signature keys out of order or duplicate");
+        }
+        for (_, keys) in &s.subst_fn_sig_keys {
+            if keys.is_empty() {
+                return Err("function signature keys list empty");
+            }
+            for (i, &k) in keys.iter().enumerate() {
+                if k.index() >= s.subst_keys.len() {
+                    return Err("function signature key out of range");
+                }
+                if keys[..i].contains(&k) {
+                    return Err("function signature keys list has duplicate key");
+                }
+            }
+        }
+        let fn_sig_keys = s.subst_fn_sig_keys.drain(..).collect();
         let attempt_keys = u32::try_from(
             s.subst_keys
                 .iter()
@@ -937,6 +963,7 @@ impl WrittenRefs {
             spec_made_by: FxHashMap::default(),
             token_less_made_by: FxHashMap::default(),
             key_place_incomplete,
+            fn_sig_keys,
             pattern_heads,
             inst_caller_events,
             inst_caller_seen,
@@ -1885,6 +1912,9 @@ impl Ast {
         }
         if !tagged(&s.subst_deduction_failed_regions, false) {
             return Err("a failed deduction region out of order or out of range");
+        }
+        if !s.subst_fn_sig_keys.iter().all(|(d, _)| in_space(space::DECL, d.index() as u32)) {
+            return Err("a function signature key's specialization declaration out of range");
         }
         let slots_ok = s.subst_root_slots.iter().all(|x| {
             (x.reserved() == 0 || x.tag == RootTag::NotReached)

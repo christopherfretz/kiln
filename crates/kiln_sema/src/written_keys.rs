@@ -1791,6 +1791,14 @@ struct PendingDeductionInput {
     operands_start: u32,
 }
 
+/// Active capture token for produced keys handed on by a function template
+/// specialization's signature or explicit-specifier substitution (WP-5479).
+#[derive(Clone, Copy)]
+pub(crate) enum FnSigKeyCapture {
+    Scope { id: KeyScopeId, serial: u32, att_lo: usize, sfinae_lo: usize },
+    Direct(DeclId),
+}
+
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
@@ -1885,6 +1893,9 @@ pub(crate) struct KeyScopes {
     pub(crate) verified_inst_patterns: Option<FxHashMap<DeclId, (DeclId, Option<DeclId>)>>,
     /// Only concrete, recording satisfaction runs populate these facts.
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
+    /// Active direct (non-deduction-scope) function-signature key captures
+    /// (`(first_spec, produced_keys)`; WP-5479).
+    fn_sig_direct_capture: Vec<(DeclId, Vec<SubstKeyId>)>,
     /// The next scope's serial.
     serial: u32,
     /// The next entity extent's or deduction attempt's holder serial
@@ -4074,6 +4085,15 @@ impl Sema<'_, '_> {
         owner: AttemptOwner,
         role: DelegationRole,
     ) {
+        if !self.key_scopes.fn_sig_direct_capture.is_empty()
+            && role == DelegationRole::Produced
+            && let AttemptOwner::Entity { entity, synth_class: None } = owner
+            && let Some((cap_spec, keys)) = self.key_scopes.fn_sig_direct_capture.last_mut()
+            && *cap_spec == entity
+            && !keys.contains(&key)
+        {
+            keys.push(key);
+        }
         let _ = self.ast.link_attempt_as(place, key, owner, role);
     }
 
@@ -5188,6 +5208,102 @@ impl Sema<'_, '_> {
             return;
         };
         self.note_subst_key_use(SubstDelegation { kind, template, args, extra: 0 });
+    }
+
+    /// Starts capturing produced keys handed on by function template
+    /// specialization `spec`'s signature or explicit-specifier substitution
+    /// (§18.14.12, WP-5479).
+    pub(crate) fn begin_fn_sig_key_capture(&mut self, spec: DeclId) -> Option<FnSigKeyCapture> {
+        if !self.ast.written_refs.subst_keys_on()
+            || self.key_scopes.image_builds != 0
+            || self.key_scopes.replaying_alias_root.is_some()
+        {
+            return None;
+        }
+        match self.selection_home() {
+            SelectionHome::Key(id) => {
+                let s = self.key_scopes.scopes.get(id.0 as usize)?;
+                Some(FnSigKeyCapture::Scope {
+                    id,
+                    serial: s.serial,
+                    att_lo: s.attempt_keys.len(),
+                    sfinae_lo: s.sfinae_attempt_keys.len(),
+                })
+            }
+            _ => {
+                let first = self.ast.first(spec);
+                self.key_scopes.fn_sig_direct_capture.push((first, Vec::new()));
+                Some(FnSigKeyCapture::Direct(first))
+            }
+        }
+    }
+
+    /// Finishes a [`Self::begin_fn_sig_key_capture`] bracket, recording the
+    /// produced keys on `spec` when `ok` is true (§18.14.12, WP-5479).
+    pub(crate) fn end_fn_sig_key_capture(
+        &mut self,
+        cap: Option<FnSigKeyCapture>,
+        spec: DeclId,
+        ok: bool,
+    ) {
+        let Some(cap) = cap else { return };
+        let first = self.ast.first(spec);
+        match cap {
+            FnSigKeyCapture::Direct(expected) => {
+                if let Some((got, keys)) = self.key_scopes.fn_sig_direct_capture.pop() {
+                    debug_assert_eq!(got, expected);
+                    if ok && !keys.is_empty() {
+                        self.ast.written_refs.record_fn_sig_keys(first, &keys);
+                    }
+                }
+            }
+            FnSigKeyCapture::Scope { id, serial, att_lo, sfinae_lo } => {
+                if !ok {
+                    return;
+                }
+                let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else {
+                    return;
+                };
+                if s.serial != serial {
+                    return;
+                }
+                let mut keys: Vec<SubstKeyId> = Vec::new();
+                for a in s
+                    .attempt_keys
+                    .get(att_lo..)
+                    .unwrap_or_default()
+                    .iter()
+                    .chain(s.sfinae_attempt_keys.get(sfinae_lo..).unwrap_or_default())
+                {
+                    if a.role == DelegationRole::Produced && !keys.contains(&a.key) {
+                        keys.push(a.key);
+                    }
+                }
+                if !keys.is_empty() {
+                    self.ast.written_refs.record_fn_sig_keys(first, &keys);
+                }
+            }
+        }
+    }
+
+    /// Replays the produced signature substitution keys of memoized function
+    /// specialization `spec` into the caller's current home with role
+    /// [`DelegationRole::Produced`] (§18.14.12, WP-5479).
+    pub(crate) fn replay_fn_spec_sig_keys(&mut self, spec: DeclId) {
+        if !self.ast.written_refs.subst_keys_on()
+            || self.key_scopes.image_builds != 0
+            || self.key_scopes.replaying_alias_root.is_some()
+        {
+            return;
+        }
+        let first = self.ast.first(spec);
+        if self.ast.written_refs.fn_sig_keys(first).is_empty() {
+            return;
+        }
+        let keys: Vec<SubstKeyId> = self.ast.written_refs.fn_sig_keys(first).to_vec();
+        for k in keys {
+            self.note_selection_attempt_key_as(k, DelegationRole::Produced);
+        }
     }
 
     /// Test hook: stamps `key` in the current home and sends it directly to

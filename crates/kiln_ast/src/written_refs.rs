@@ -2280,6 +2280,11 @@ struct SubstTable {
     /// Carried `PLACE_INCOMPLETE` flags per key (§18.14.12, WP-4790,
     /// WP-4981). Sparse: empty when all keys are placed.
     key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
+    /// Produced substitution keys handed on by each function template
+    /// specialization's signature substitution, keyed by first declaration so
+    /// specialization memo hits replay them into the caller's home (§18.14.12,
+    /// WP-5479). Sparse: empty when keys are off or no signature handed on keys.
+    fn_sig_keys: FxHashMap<DeclId, Vec<SubstKeyId>>,
     /// Carried AST/token head locations for pattern-place nodes
     /// (`PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`), written
     /// only from the performer's token/node head location (§18.14.12, WP-4790).

@@ -660,7 +660,9 @@ keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> root[0]=false
 keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> root[1]=BaseNt
 keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> root[2]=BaseThrow
 keys  key=partial:EI@30:8<true, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:EI@30:8<true, void> place=spec:expr@223:38 in=HasTargetFnTmpl<int>::test<FnTmplProv<int>>@223:15
 keys  key=partial:EI@30:8<true, void> place=spec:expr@226:36 in=HasTargetFnTmpl<int>@220:8
+keys  key=partial:EI@30:8<true, void> place=spec:expr@244:38 in=HasTargetPlainPlusTmpl<int>::test<PlainPlusTmplProv<int>>@244:15
 keys  key=partial:EI@30:8<true, void> place=spec:expr@247:36 in=HasTargetPlainPlusTmpl<int>@241:8
 keys  key=partial:EI@30:8<true, void> root[0]=true
 keys  key=partial:EI@30:8<true, void> root[1]=void

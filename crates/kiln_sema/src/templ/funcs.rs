@@ -88,6 +88,7 @@ impl Sema<'_, '_> {
         let s = self.ast.templates.find_spec(tmpl, canonical)?;
         self.dm_use_fn_spec(s);
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
+            self.replay_fn_spec_sig_keys(s);
             return Some(Ok(s));
         }
         // During `replay_alias_key_root` (`-fkiln-written-ref-keys`), the
@@ -218,6 +219,7 @@ impl Sema<'_, '_> {
         let after = self.decl_count();
         // The names its signature resolves are the specialization's
         // (spec/ast.md §18.9.2), though the frames say the template.
+        let sig_key_cap = self.begin_fn_sig_key_capture(spec);
         let depth = self.inst.stack.len() as u32;
         let wkey = self
             .records_written_refs()
@@ -248,6 +250,8 @@ impl Sema<'_, '_> {
         // signature (spec/sema-lambda.md §3.6).
         self.claim_substituted_closures(after, spec, pattern);
         let captured = self.sfinae_errors() > trapped;
+        let sig_ok = r.is_ok() && !captured;
+        self.end_fn_sig_key_capture(sig_key_cap, spec, sig_ok);
         let warnings = self.take_sfinae_warnings(held);
         if !warnings.is_empty() && r.is_ok() && !captured {
             let _ = self.templ.suppressed_diags.insert(spec, warnings);
@@ -365,6 +369,7 @@ impl Sema<'_, '_> {
         let first = self.ast.decls.len();
         // The names its explicit-specifier resolves are the specialization's
         // (spec/ast.md §18.9.2), though the SFINAE frame says the template.
+        let sig_key_cap = self.begin_fn_sig_key_capture(spec);
         let depth = self.inst.stack.len() as u32;
         let wkey = self
             .records_written_refs()
@@ -382,6 +387,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_spec_key(prev);
         }
         let captured = self.sfinae_errors() > trapped;
+        self.end_fn_sig_key_capture(sig_key_cap, spec, r.is_ok() && !captured);
         if r.is_err() || captured {
             self.invalidate_as(spec, SubstFailedKind::ExplicitSpecifier);
             self.claim_failed_locals(first);

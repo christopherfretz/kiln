@@ -452,6 +452,11 @@ pub(super) struct RefsRec {
     /// The caller events of the carried instantiations (§18.9.3, WP-4987),
     /// strictly sorted by `(entity, reach)`.
     inst_caller_events: Vec<InstCallerRec>,
+    /// Produced substitution keys handed on by each carried function template
+    /// specialization's signature substitution (`(spec_word, key_indices)`),
+    /// strictly sorted by `spec_word`, each key list non-empty and
+    /// duplicate-free (§18.14.12, WP-5479).
+    fn_sig_keys: Vec<(u32, Vec<u32>)>,
     /// The made-by links of template-keyed rows (§18.14.12, WP-5087):
     /// `(row_tag, row_idx, kind, unkeyed, keys)` with `row_tag` `1=Spec,
     /// 2=TokenLess`, `kind` and `unkeyed` `SpecUnkeyedKind` bits (a maker
@@ -1212,6 +1217,7 @@ impl Writer<'_, '_, '_> {
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
+        self.ref_fn_sig_keys(&key_map, &mut out);
         self.ref_late(&mut out);
         self.ref_friend_heads(&map, &mut out)?;
         self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
@@ -1853,6 +1859,47 @@ impl Writer<'_, '_, '_> {
         out.inst_caller_events.sort_unstable_by_key(|r| (r.entity, r.reach));
         out.inst_caller_events.dedup_by_key(|r| (r.entity, r.reach));
         drop_dangling_inst_caller_recs(&mut out.inst_caller_events);
+    }
+
+    /// Carries produced signature substitution key lists for carried function
+    /// template specializations (§18.14.12, WP-5479).
+    fn ref_fn_sig_keys(&self, key_map: &FxHashMap<SubstKeyId, u32>, out: &mut RefsRec) {
+        if !out.keys_on {
+            return;
+        }
+        let mut recs: Vec<(u32, Vec<u32>)> = Vec::new();
+        for (spec, keys) in self.s.ast.written_refs.sorted_fn_sig_keys() {
+            let Some(entity) = self.ref_word_non_proto(spec).filter(|&w| w != LEX_TU) else {
+                continue;
+            };
+            let mut mapped: Vec<u32> = Vec::with_capacity(keys.len());
+            for k in keys {
+                if let Some(&kidx) = key_map.get(&k)
+                    && !mapped.contains(&kidx)
+                {
+                    mapped.push(kidx);
+                }
+            }
+            if !mapped.is_empty() {
+                recs.push((entity, mapped));
+            }
+        }
+        recs.sort_unstable_by_key(|&(w, _)| w);
+        let mut deduped: Vec<(u32, Vec<u32>)> = Vec::with_capacity(recs.len());
+        for (w, ks) in recs {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == w
+            {
+                for k in ks {
+                    if !last.1.contains(&k) {
+                        last.1.push(k);
+                    }
+                }
+            } else {
+                deduped.push((w, ks));
+            }
+        }
+        out.fn_sig_keys = deduped;
     }
 
     /// Carries the late-charge graph (spec/ast.md §18.14.11, WP-5121):
@@ -2893,6 +2940,14 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
             }
         }
     }
+    b.len(t.fn_sig_keys.len());
+    for (entity, keys) in &t.fn_sig_keys {
+        b.u32(*entity);
+        b.len(keys.len());
+        for &k in keys {
+            b.u32(k);
+        }
+    }
     encode_words(b, &t.extent_miss);
     encode_words(b, &t.exc_spec_miss);
     encode_made_by(b, &t.made_by);
@@ -3526,6 +3581,14 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             });
         }
         t.inst_caller_events.push(InstCallerRec { entity, reach, events });
+    }
+    for _ in 0..r.count(4 + 1)? {
+        let entity = r.u32()?;
+        let mut keys = Vec::new();
+        for _ in 0..r.count(4)? {
+            keys.push(r.u32()?);
+        }
+        t.fn_sig_keys.push((entity, keys));
     }
     for _ in 0..r.count(4)? {
         t.extent_miss.push(r.u32()?);
@@ -4683,6 +4746,16 @@ fn keys_ok(
                 })
                 && t.late_keys.iter().all(|k| deleg_ok(&k.key) && edges_ok(&k.edges, vertices))
         }
+        && t.fn_sig_keys.windows(2).all(|w| w[0].0 < w[1].0)
+        && t.fn_sig_keys.iter().all(|(entity, keys)| {
+            *entity != LEX_TU
+                && word_ok(*entity)
+                && !keys.is_empty()
+                && keys
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &k)| (k as usize) < t.keys.len() && !keys[..i].contains(&k))
+        })
         && (t.keys_on
             || (t.keys.is_empty()
                 && t.keys_left_out == [0, 0]
@@ -4691,6 +4764,7 @@ fn keys_ok(
                 && t.key_passes.is_empty()
                 && t.key_fail_regions.is_empty()
                 && t.inst_caller_events.is_empty()
+                && t.fn_sig_keys.is_empty()
                 && t.late_vertices.is_empty()
                 && t.late_nodes.is_empty()
                 && t.late_keys.is_empty()))
@@ -5077,6 +5151,17 @@ impl Sema<'_, '_> {
         }
         if t.keys_on {
             self.image_inst_caller_events(img, tys, cx, t, &dec);
+            for (entity_w, key_idxs) in &t.fn_sig_keys {
+                let Some(spec) = dec(*entity_w) else { continue };
+                let spec = self.ast.first(spec);
+                let mapped: Vec<SubstKeyId> = key_idxs
+                    .iter()
+                    .filter_map(|&k| key_ids.get(k as usize).copied().flatten())
+                    .collect();
+                if !mapped.is_empty() {
+                    self.ast.written_refs.restore_fn_sig_keys(spec, mapped);
+                }
+            }
         }
         for &w in &t.extent_miss {
             if let Some(d) = dec(w) {

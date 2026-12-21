@@ -260,9 +260,11 @@ keys  key=alias:U_x@86:26<x::Tag> root[0]=Sel<(b_x && sizeof(x::Tag))>
 keys  key=alias:U_x@86:26<x::Tag> unaccounted-misses=1
 keys  key=base-clause:and_@22:27<c::Tag> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:and_@22:27<c::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><c::Tag>#signature/e1
+keys  key=base-clause:and_@22:27<c::Tag> place=spec:expr@25:39 in=U@25:26
 keys  key=base-clause:and_@22:27<c::Tag> place=written:expr@46:22
 keys  key=base-clause:and_@22:27<c::Tag> root[0]=decltype(and_fn<c::Tag>(0))
 keys  key=base-clause:and_@22:27<e::Tag> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:and_@22:27<e::Tag> place=spec:expr@25:39 in=U@25:26
 keys  key=base-clause:and_@22:27<e::Tag> place=written:expr@41:22
 keys  key=base-clause:and_@22:27<e::Tag> root[0]=decltype(and_fn<e::Tag>(0))
 keys  key=base-clause:and_@22:27<f::Tag> rows=1 unaccounted=0 cert=0
@@ -272,14 +274,17 @@ keys  key=base-clause:and_@22:27<f::Tag> place=written:template@56:29
 keys  key=base-clause:and_@22:27<f::Tag> root[0]=decltype(and_fn<f::Tag>(0))
 keys  key=base-clause:and_@22:27<k::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<k::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><k::Tag>#signature/e1
+keys  key=base-clause:and_@22:27<k::Tag> place=spec:expr@89:46 in=h_k<k::Tag>@89:25
 keys  key=base-clause:and_@22:27<k::Tag> place=written:expr@91:22
 keys  key=base-clause:and_@22:27<k::Tag> root[0]=decltype(and_fn<k::Tag>(0))
 keys  key=base-clause:and_@22:27<ns::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<ns::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><ns::Tag>#signature/e1
+keys  key=base-clause:and_@22:27<ns::Tag> place=spec:expr@25:39 in=U@25:26
 keys  key=base-clause:and_@22:27<ns::Tag> place=written:expr@28:23
 keys  key=base-clause:and_@22:27<ns::Tag> root[0]=decltype(and_fn<ns::Tag>(0))
 keys  key=base-clause:and_@22:27<o::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<o::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><o::Tag>#signature/e1
+keys  key=base-clause:and_@22:27<o::Tag> place=spec:expr@25:39 in=U@25:26
 keys  key=base-clause:and_@22:27<o::Tag> place=written:expr@34:22
 keys  key=base-clause:and_@22:27<o::Tag> root[0]=decltype(and_fn<o::Tag>(0))
 keys  key=base-clause:and_@22:27<t::Tag> rows=1 unaccounted=0 cert=0
@@ -289,6 +294,7 @@ keys  key=base-clause:and_@22:27<t::Tag> root[0]=decltype(and_fn<t::Tag>(0))
 keys  key=base-clause:and_@22:27<v::Tag> rows=1 unaccounted=0 cert=0
 keys  key=base-clause:and_@22:27<v::Tag> delegation=deduce:and_fn(int) -> decltype(first_fn(type-parameter-0-0{}) , IC<bool, true>{}) template<type-parameter-0-0><v::Tag>#signature/e1
 keys  key=base-clause:and_@22:27<v::Tag> place=spec:expr@73:46 in=h_v<v::Tag>@73:25
+keys  key=base-clause:and_@22:27<v::Tag> place=spec:expr@78:41 in=U_v@78:26
 keys  key=base-clause:and_@22:27<v::Tag> place=written:expr@75:22
 keys  key=base-clause:and_@22:27<v::Tag> root[0]=decltype(and_fn<v::Tag>(0))
 keys  key=base-clause:and_@22:27<x::Tag> rows=1 unaccounted=0 cert=0

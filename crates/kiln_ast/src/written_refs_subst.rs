@@ -1753,6 +1753,64 @@ impl WrittenRefs {
         !self.subst.inst_caller_events.is_empty()
     }
 
+    /// Produced substitution keys handed on by function template
+    /// specialization `spec`'s (first declaration) signature substitution
+    /// (§18.14.12, WP-5479).
+    #[inline]
+    pub fn fn_sig_keys(&self, spec: DeclId) -> &[SubstKeyId] {
+        self.subst.fn_sig_keys.get(&spec).map_or(&[], Vec::as_slice)
+    }
+
+    /// Appends `keys` (deduplicated in insertion order) to the signature-key
+    /// list of function template specialization `spec` (first declaration;
+    /// §18.14.12, WP-5479). Ignored when keys are off or `keys` is empty.
+    pub fn record_fn_sig_keys(&mut self, spec: DeclId, keys: &[SubstKeyId]) {
+        if !self.subst_keys_on() || keys.is_empty() {
+            return;
+        }
+        let dst = self.subst.fn_sig_keys.entry(spec).or_default();
+        for &k in keys {
+            if k.index() < self.subst.keys.len() && !dst.contains(&k) {
+                dst.push(k);
+            }
+        }
+        if dst.is_empty() {
+            let _ = self.subst.fn_sig_keys.remove(&spec);
+        }
+    }
+
+    /// Restores a carried signature-key list for function specialization `spec`
+    /// (first declaration) from a PCH snapshot or BMI image (§18.14.12,
+    /// WP-5479).
+    pub fn restore_fn_sig_keys(&mut self, spec: DeclId, keys: Vec<SubstKeyId>) {
+        if !self.subst_keys_on() || keys.is_empty() {
+            return;
+        }
+        let dst = self.subst.fn_sig_keys.entry(spec).or_default();
+        for k in keys {
+            if k.index() < self.subst.keys.len() && !dst.contains(&k) {
+                dst.push(k);
+            }
+        }
+        if dst.is_empty() {
+            let _ = self.subst.fn_sig_keys.remove(&spec);
+        }
+    }
+
+    /// Every carried function specialization signature-key list, sorted by
+    /// specialization `DeclId` (§18.14.12, WP-5479).
+    pub fn sorted_fn_sig_keys(&self) -> Vec<(DeclId, Vec<SubstKeyId>)> {
+        let mut out: Vec<(DeclId, Vec<SubstKeyId>)> = self
+            .subst
+            .fn_sig_keys
+            .iter()
+            .filter(|(_, ks)| !ks.is_empty())
+            .map(|(&d, ks)| (d, ks.clone()))
+            .collect();
+        out.sort_unstable_by_key(|&(d, _)| d);
+        out
+    }
+
     /// The caller events the instantiation of `entity` (a first
     /// declaration) gave at `reach`, in the order given (§18.9.3, WP-4987).
     #[inline]
@@ -2725,6 +2783,31 @@ impl WrittenRefs {
                 }
             }
         }
+        if !self.subst.fn_sig_keys.is_empty()
+            && (key_remap.is_some() || self.subst.fn_sig_keys.keys().any(|d| d.index() > m.decls))
+        {
+            let old_fn_sig = std::mem::take(&mut self.subst.fn_sig_keys);
+            for (spec, old_keys) in old_fn_sig {
+                if spec.index() > m.decls {
+                    continue;
+                }
+                let mut kept = Vec::with_capacity(old_keys.len());
+                for old_k in old_keys {
+                    let new_k = match key_remap.as_deref() {
+                        Some(map) => map.get(old_k.index()).copied().flatten(),
+                        None => (old_k.index() < self.subst.keys.len()).then_some(old_k),
+                    };
+                    if let Some(k) = new_k
+                        && !kept.contains(&k)
+                    {
+                        kept.push(k);
+                    }
+                }
+                if !kept.is_empty() {
+                    self.subst.fn_sig_keys.insert(spec, kept);
+                }
+            }
+        }
         if !self.subst.deduction_inputs.is_empty()
             && (key_remap.is_some()
                 || entries_truncated
@@ -2895,6 +2978,7 @@ impl WrittenRefs {
             });
         let (rlive, rres) = self.regions_mem();
         let (caller_live, caller_res) = self.inst_caller_events_mem();
+        let (fn_sig_live, fn_sig_res) = self.fn_sig_keys_mem();
         let (ded_live, ded_res) = self.deduction_inputs_mem();
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
@@ -2930,6 +3014,7 @@ impl WrittenRefs {
             + place_many_live
             + attempt_many_live
             + caller_live
+            + fn_sig_live
             + ded_live
             + rlive;
         let reserved = t.keys.capacity() as u64 * key
@@ -2966,6 +3051,7 @@ impl WrittenRefs {
             + place_many_res
             + attempt_many_res
             + caller_res
+            + fn_sig_res
             + ded_res
             + rres;
         (live, reserved)
@@ -3006,6 +3092,23 @@ impl WrittenRefs {
                 + t.deduction_inputs_by_key.capacity() as u64 * key_slot
                 + place_res
                 + key_res,
+        )
+    }
+
+    /// Live and reserved bytes of function specialization signature key lists
+    /// (WP-5479).
+    fn fn_sig_keys_mem(&self) -> (u64, u64) {
+        let t = &self.subst;
+        if t.fn_sig_keys.is_empty() {
+            return (0, 0);
+        }
+        let slot = (size_of::<(DeclId, Vec<SubstKeyId>)>() + 1) as u64;
+        let elem = size_of::<SubstKeyId>() as u64;
+        let vec_live: u64 = t.fn_sig_keys.values().map(|v| v.len() as u64 * elem).sum();
+        let vec_res: u64 = t.fn_sig_keys.values().map(|v| v.capacity() as u64 * elem).sum();
+        (
+            t.fn_sig_keys.len() as u64 * slot + vec_live,
+            t.fn_sig_keys.capacity() as u64 * slot + vec_res,
         )
     }
 
