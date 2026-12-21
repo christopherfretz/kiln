@@ -1637,6 +1637,20 @@ record_methods! {
         self.skipped_lookup.as_ref()
     }
 
+    /// Cumulative, deterministically sorted (by `path` bytes) snapshot of all
+    /// non-entered candidate paths probed through this record's skipped-include
+    /// lookup during post-parse queries (WP-5477).
+    ///
+    /// Returns `Some(Vec::new())` when no skipped-include lookup is attached
+    /// (so no skipped-include probe could have occurred), or `None` when a
+    /// custom lookup is attached that does not track probes.
+    pub fn skipped_probes(&self) -> Option<Vec<crate::include::SkippedProbeEntry>> {
+        match &self.skipped_lookup {
+            Some(lookup) => lookup.skipped_probes(),
+            None => Some(Vec::new()),
+        }
+    }
+
     /// Attaches a read-only `#include` lookup snapshot to this record.
     pub(crate) fn set_skipped_include_lookup(
         &mut self,
