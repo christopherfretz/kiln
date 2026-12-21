@@ -776,7 +776,16 @@ fn outer_body_stringized_by_inner_origins_and_fates() {
                     panic!("{main_name}: expected Origin::Body for `old`");
                 };
                 assert_eq!(first_tok, 2, "{main_name}: `old` is tok 2 in OUTER's replacement list");
-                // Verify outer_exp is OUTER's expansion (at main_name:call_line:call_col), not INNER's.
+                // Verify outer_exp's definition is OUTER (at t.h line 4, not INNER at line 3)
+                // and its outermost expansion site is main_name:call_line:call_col.
+                let outer_def_lc = sm.line_col(rec.def(rec.exp(outer_exp).def).hash).unwrap();
+                assert!(
+                    sm.file_name(outer_def_lc.file).ends_with("t.h") && outer_def_lc.line == 4,
+                    "{main_name}: expected outer_exp def to be OUTER at t.h:4, got {}:{}:{}",
+                    sm.file_name(outer_def_lc.file),
+                    outer_def_lc.line,
+                    outer_def_lc.col
+                );
                 let exp_lc = sm.line_col(sm.expansion_loc(toks[0].0)).unwrap();
                 assert_eq!((exp_lc.line, exp_lc.col), (call_line, call_col), "{main_name}");
 

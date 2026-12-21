@@ -48640,10 +48640,22 @@ int check(const char*,int,int);
                 assert!(matches!(wr.spec_routes(sr)[0].kind, RouteKind::Qualified { .. }));
             }
             if want_specs == 2 {
-                assert_ne!(
-                    t_specs[0].1.entity, t_specs[1].1.entity,
-                    "{name}: use<int> and use<long> must select distinct take specializations"
-                );
+                // Pair each spec row by its exact owning specialization (`use<int>` -> `take<int>`,
+                // `use<long>` -> `take<long>`) and assert both `check` spec rows with routes.
+                let lines: Vec<&str> = dump.lines().collect();
+                for want_line in [
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<long>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<long>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@2:23 exp=2:40 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<long>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                ] {
+                    assert!(
+                        lines.contains(&want_line),
+                        "{name} compat={compat} missing exact row:\n  want: {want_line}\ndump:\n{dump}"
+                    );
+                }
             }
 
             let (cid, cr) = checks[0];
@@ -48701,12 +48713,53 @@ template int use<int>(int, int);
                 .iter()
                 .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
                 .collect();
+            let checks: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "check")
+                .collect();
             assert_eq!(takes.len(), 2, "twice_tmpl compat={compat}:\n{dump}");
+            assert_eq!(checks.len(), 2, "twice_tmpl checks compat={compat}:\n{dump}");
             for (tid, tr) in takes {
                 assert!(tr.entity.is_none() && tr.found.is_none());
-                assert!(wr.found_set_id(tid).is_some());
+                let fsid = wr.found_set_id(tid).expect("twice_tmpl take found_set_id");
+                assert_eq!(wr.found_set(fsid).decls.len(), 1);
+                assert_eq!(decl_ident(&tu.ast, wr.found_set(fsid).decls[0].decl), "take");
                 assert_eq!(wr.specs_of(tid).count(), 1);
             }
+            let lines: Vec<&str> = dump.lines().collect();
+            for want_line in [
+                "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=use@2:23 exp=2:45 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=use@2:23 exp=2:59 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@2:23 exp=2:45 def=1+adl",
+                "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@2:23 exp=2:59 def=1+adl",
+                "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+            ] {
+                assert!(
+                    lines.contains(&want_line),
+                    "twice_tmpl compat={compat} missing exact row:\n  want: {want_line}\ndump:\n{dump}"
+                );
+            }
+            assert_eq!(
+                lines
+                    .iter()
+                    .filter(|&&l| l
+                        == "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)")
+                    .count(),
+                2,
+                "twice_tmpl must emit two exact take spec rows:\n{dump}"
+            );
+            assert_eq!(
+                lines
+                    .iter()
+                    .filter(|&&l| l
+                        == "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)")
+                    .count(),
+                2,
+                "twice_tmpl must emit two exact check spec rows:\n{dump}"
+            );
         }
 
         // Variant: OUTER in a nested template, in a lambda inside a template, and with a dependent callee.
@@ -48724,11 +48777,32 @@ int u(Box<int> &b, long v) { return b.m(v); }
                 .iter()
                 .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
                 .collect();
+            let checks: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "check")
+                .collect();
             assert_eq!(takes.len(), 1, "nested_tmpl compat={compat}:\n{dump}");
+            assert_eq!(checks.len(), 1, "nested_tmpl checks compat={compat}:\n{dump}");
             let (tid, tr) = takes[0];
             assert!(tr.entity.is_none() && tr.found.is_none());
-            assert!(wr.found_set_id(tid).is_some());
+            let t_fsid = wr.found_set_id(tid).expect("nested_tmpl take found_set_id");
+            assert_eq!(wr.found_set(t_fsid).decls.len(), 1);
+            assert_eq!(decl_ident(&tu.ast, wr.found_set(t_fsid).decls[0].decl), "take");
             assert_eq!(wr.specs_of(tid).count(), 1, "nested_tmpl specs:\n{dump}");
+            let lines: Vec<&str> = dump.lines().collect();
+            for want_line in [
+                "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=Box::m@3:25 exp=3:41 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                "t.h:4:40-4:44  expr  'take' -> old::detail::take<long>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=Box<int>::m<long>@3:25 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                "t.h:3:21-3:26  expr  'check' -> (dependent) in=Box::m@3:25 exp=3:41 def=1+adl",
+                "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=Box<int>::m<long>@3:25 adl-ns= routes=ord(::->check@t.h:2:5)",
+            ] {
+                assert!(
+                    lines.contains(&want_line),
+                    "nested_tmpl compat={compat} missing exact row:\n  want: {want_line}\ndump:\n{dump}"
+                );
+            }
 
             let lambda_src = "\
 #include \"t.h\"
@@ -48741,11 +48815,36 @@ template int lam<int>(int);
                 .iter()
                 .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
                 .collect();
+            let checks: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "check")
+                .collect();
             assert_eq!(takes.len(), 1, "lambda_tmpl compat={compat}:\n{dump}");
+            assert_eq!(checks.len(), 1, "lambda_tmpl checks compat={compat}:\n{dump}");
             let (tid, tr) = takes[0];
             assert!(tr.entity.is_none() && tr.found.is_none());
-            assert!(wr.found_set_id(tid).is_some());
+            let t_fsid = wr.found_set_id(tid).expect("lambda_tmpl take found_set_id");
+            assert_eq!(wr.found_set(t_fsid).decls.len(), 1);
+            assert_eq!(decl_ident(&tu.ast, wr.found_set(t_fsid).decls[0].decl), "take");
             assert_eq!(wr.specs_of(tid).count(), 1, "lambda_tmpl specs:\n{dump}");
+            let lines: Vec<&str> = dump.lines().collect();
+            for want_line in [
+                "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=lam<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=lam<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+            ] {
+                assert!(
+                    lines.contains(&want_line),
+                    "lambda_tmpl compat={compat} missing exact row:\n  want: {want_line}\ndump:\n{dump}"
+                );
+            }
+            assert!(
+                lines.iter().any(|l| l.starts_with("t.h:3:21-3:26  expr  'check' -> (dependent)")
+                    && l.contains("exp=2:56")
+                    && l.ends_with("def=1+adl")),
+                "lambda_tmpl compat={compat} missing check pattern row:\n{dump}"
+            );
 
             let dep_hdr = "\
 int check(const char*,int,int);
@@ -48764,7 +48863,12 @@ template int use_dep<S>(int);
                 .iter()
                 .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
                 .collect();
+            let checks: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "check")
+                .collect();
             assert_eq!(takes.len(), 1, "dep_callee compat={compat}:\n{dump}");
+            assert_eq!(checks.len(), 1, "dep_callee checks compat={compat}:\n{dump}");
             let (tid, tr) = takes[0];
             assert!(tr.entity.is_none() && tr.found.is_none());
             // Dependent qualified member `T::take` has no definition-time found_set,
@@ -48772,7 +48876,20 @@ template int use_dep<S>(int);
             assert!(wr.found_set_id(tid).is_none(), "dep_callee take found_set_id:\n{dump}");
             let specs: Vec<_> = wr.specs_of(tid).collect();
             assert_eq!(specs.len(), 1, "dep_callee take specs:\n{dump}");
-            assert_eq!(decl_ident(&tu.ast, specs[0].1.entity.expect("S::take")), "take");
+            assert!(specs[0].1.found.is_none(), "dep_callee take spec found:\n{dump}");
+            let lines: Vec<&str> = dump.lines().collect();
+            for want_line in [
+                "t.h:3:34-3:38  expr  'take' -> (dependent) q=t.h:3:31 in=use_dep@3:23 dep-lookup=type-member exp=3:47",
+                "t.h:3:34-3:38  expr  'take' -> S::take@2:23 spec=use_dep<S>@3:23",
+                "t.h:2:21-2:26  expr  'check' -> (dependent) in=use_dep@3:23 exp=3:47 def=1+adl",
+                "t.h:2:21-2:26  expr  'check' def=check@t.h:1:5",
+                "t.h:2:21-2:26  expr  'check' -> check@t.h:1:5 spec=use_dep<S>@3:23 adl-ns= routes=ord(::->check@t.h:1:5)",
+            ] {
+                assert!(
+                    lines.contains(&want_line),
+                    "dep_callee compat={compat} missing exact row:\n  want: {want_line}\ndump:\n{dump}"
+                );
+            }
         }
     }
 }
