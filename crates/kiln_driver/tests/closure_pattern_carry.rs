@@ -458,3 +458,182 @@ int use() { return u(); }
     .unwrap();
     assert_eq!(r.errors, 0, "{:?}", r.first_error);
 }
+
+/// Pins that the `step_ent` closure-member guard in `bmi_ast/inst/identity.rs`
+/// is narrowed to members of the closure record and init-capture variables
+/// only, leaving body locals (`static int s`, plain `int l`, local `struct L`
+/// and `L::m`, structured-binding decomposition variable, and nested lambdas)
+/// and `symbols_depending_on` for the enclosing namespace unchanged against
+/// main.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins body locals, nested lambda, and static local linkage"
+)]
+fn body_locals_and_nested_lambda_in_closure_keep_main_identity_and_linkage() {
+    use kiln_ast::names::DeclName;
+    use kiln_driver::{
+        DependencyMatches, UnkeyableReason, attributed_linkage_names, decl_identity_key,
+        decl_identity_key_or_reason,
+    };
+
+    let dir = scratch("wp5495_body_locals_nested");
+    let src = "\
+namespace n {
+struct Pair { int a; int b; };
+template <class T>
+auto f() {
+  return [x = T()](T a) {
+    static int s;
+    int l = 0;
+    struct L { int m; };
+    auto [p, q] = Pair{a, a};
+    auto inner = [a](int y) { return a + y; };
+    return x + a + s + l + p + q + L{1}.m + inner(2);
+  };
+}
+}
+inline int call_f() { return n::f<int>()(1); }
+int entry() { return call_f(); }
+";
+    let path = dir.join("u.cpp");
+    std::fs::write(&path, src).unwrap();
+    let cl: Vec<String> =
+        [TARGET, "-fsyntax-only", "-std=c++20", "-fkiln-written-refs", path.to_str().unwrap()]
+            .iter()
+            .map(|&s| s.to_owned())
+            .collect();
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.static_init_facts = true;
+    let r = run_front_end("kiln++", &cl, opts, |fe| {
+        let ast = fe.ast;
+        let sm = fe.sm;
+        let closures: Vec<(LambdaId, DeclId)> = (1..=ast.exprs.lambdas.len())
+            .map(|i| {
+                let l = LambdaId::new(u32::try_from(i).unwrap());
+                (l, ast.exprs.lambdas.get(l).closure)
+            })
+            .collect();
+        let outer_inst = closures
+            .iter()
+            .copied()
+            .find(|&(_, c)| lc(sm, ast, c) == (5, 10) && ast.instantiated_from(c).is_some())
+            .expect("instantiated outer closure");
+        let inner_inst = closures
+            .iter()
+            .copied()
+            .find(|&(_, c)| lc(sm, ast, c) == (10, 18) && ast.instantiated_from(c).is_some())
+            .expect("instantiated nested closure");
+        let outer_op = ast.exprs.lambdas.get(outer_inst.0).call_op.unwrap();
+        let inner_op = ast.exprs.lambdas.get(inner_inst.0).call_op.unwrap();
+
+        // Init-capture variable `x` (matched by the narrowed guard -> Local).
+        let init_cap_x = ast
+            .exprs
+            .lambdas
+            .get(outer_inst.0)
+            .captures
+            .iter()
+            .find_map(|cap| (cap.init).then_some(cap.var).flatten())
+            .expect("init-capture x");
+        assert!(ast.instantiated_from(init_cap_x).is_some());
+        assert_eq!(
+            decl_identity_key_or_reason(ast, sm, init_cap_x, None),
+            Err(UnkeyableReason::Local)
+        );
+
+        // Body locals under `outer_op` (NOT matched by the narrowed guard).
+        let find_var = |name: &str| {
+            let sym = ast.symbols().get(name).unwrap();
+            ast.decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Var
+                        && ast.decls.get(d).ctx() == Some(outer_op)
+                        && ast.decls.get(d).name() == DeclName::ident(sym)
+                })
+                .unwrap_or_else(|| panic!("missing var {name}"))
+        };
+        let static_s = find_var("s");
+        let local_l = find_var("l");
+        let decomp_v = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::Var
+                    && ast.decls.get(d).ctx() == Some(outer_op)
+                    && ast.decls.get(d).name().is_empty()
+                    && ast.decls.var(d).is_some()
+                    && d != init_cap_x
+            })
+            .expect("structured binding decomposition var");
+        let local_cls = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::CXXRecord
+                    && ast.decls.get(d).ctx() == Some(outer_op)
+                    && ast.closure_lambda(d).is_none()
+            })
+            .expect("local struct L");
+        let local_m = ast
+            .members(ast.first(local_cls))
+            .find(|&d| ast.decls.get(d).kind() == DeclKind::Field)
+            .expect("L::m");
+
+        // All body locals stay unkeyable (Local) as on main, while the outer
+        // and nested closure records and call operators keep their exact
+        // `L` / `ENT_IDENTITY` keys.
+        let s_res = decl_identity_key_or_reason(ast, sm, static_s, None);
+        let l_res = decl_identity_key_or_reason(ast, sm, local_l, None);
+        let d_res = decl_identity_key_or_reason(ast, sm, decomp_v, None);
+        let cls_res = decl_identity_key_or_reason(ast, sm, local_cls, None);
+        let m_res = decl_identity_key_or_reason(ast, sm, local_m, None);
+        let outer_cls_key = decl_identity_key(ast, sm, outer_inst.1, None)
+            .expect("outer instantiated closure must have a key");
+        let outer_op_key = decl_identity_key(ast, sm, outer_op, None)
+            .expect("outer instantiated call operator must have a key");
+        let inner_cls_key = decl_identity_key(ast, sm, inner_inst.1, None)
+            .expect("nested instantiated closure must have a key");
+        let inner_op_key = decl_identity_key(ast, sm, inner_op, None)
+            .expect("nested instantiated call operator must have a key");
+        assert_eq!(s_res, Err(UnkeyableReason::Local));
+        assert_eq!(l_res, Err(UnkeyableReason::Local));
+        assert_eq!(d_res, Err(UnkeyableReason::Local));
+        assert_eq!(cls_res, Err(UnkeyableReason::Local));
+        assert_eq!(m_res, Err(UnkeyableReason::Local));
+        assert_eq!(outer_cls_key[0], b'L');
+        assert_eq!(outer_op_key[0], b'I');
+        assert_eq!(inner_cls_key[0], b'L');
+        assert_eq!(inner_op_key[0], b'I');
+
+        // Verify `attributed_linkage_names` + `symbols_depending_on(&[ns_key])`
+        // finds the `static int s` symbol (in `n::f<int>`'s group) depending on `n`.
+        let tu = attributed_linkage_names(fe, None);
+        let ns_sym = ast.symbols().get("n").unwrap();
+        let ns = ast.lookup_local(ast.tu, DeclName::ident(ns_sym)).single().unwrap();
+        let ns_key = decl_identity_key(ast, sm, ns, None).unwrap();
+        let matches = tu.symbols_depending_on(&[&ns_key]);
+        let deps = match &matches {
+            DependencyMatches::Complete(v) => v.as_slice(),
+            DependencyMatches::Partial { dependents, .. } => dependents.as_slice(),
+        };
+        let dep_names: Vec<&str> = deps
+            .iter()
+            .filter_map(|&(ei, si)| {
+                tu.entities[ei].symbols.as_ref().ok()?.get(si).map(|s| s.name.as_ref())
+            })
+            .collect();
+        assert!(
+            matches!(matches, DependencyMatches::Complete(_)),
+            "expected Complete dependency match for namespace n, got {matches:?}"
+        );
+        assert!(
+            dep_names.contains(&"_ZZZN1n1fIiEEDavENKUliE_clEiE1s"),
+            "expected static local `s` symbol in namespace n dependents, got {dep_names:?}"
+        );
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}

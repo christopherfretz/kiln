@@ -537,7 +537,14 @@ impl<'a> IdentityCx<'a> {
             let is_closure_member = ast.decls.get(canonical).ctx().is_some_and(|c| {
                 ast.closure_lambda(c).is_some()
                     || (ast.decls.get(canonical).kind() == DeclKind::Var
-                        && ast.call_op_lambda(c).is_some())
+                        && ast.call_op_lambda(c).is_some_and(|l| {
+                            ast.exprs
+                                .lambdas
+                                .get(l)
+                                .captures
+                                .iter()
+                                .any(|cap| cap.init && cap.var == Some(canonical))
+                        }))
             });
             let inst = ast
                 .member_spec_info(canonical)
