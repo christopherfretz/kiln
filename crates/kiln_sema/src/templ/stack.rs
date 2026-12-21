@@ -284,6 +284,11 @@ pub struct InstFrame {
     pub(crate) cwg1558_clang_notes: Vec<(&'static str, Loc)>,
     /// What a diagnostic's record says about the frame (WP-5447).
     pub(crate) attr: FrameAttr,
+    /// True for a local SFINAE probe (`push_constraint_trial`, analogous to
+    /// clang's `SFINAETrap`): suppresses diagnostics in immediate context
+    /// without printing a constraint-substitution context note when an
+    /// enclosed hard error escapes.
+    pub(crate) local_trial: bool,
 }
 
 /// The value of an origin link ([`InstantiationStack::origins`]): no
@@ -345,6 +350,7 @@ impl InstFrame {
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
             attr: FrameAttr::default(),
+            local_trial: false,
         }
     }
 }
@@ -492,6 +498,9 @@ impl InstantiationStack {
         let mut link = beyond;
         let base = if self.drain_phase { self.drain_base as usize } else { 0 };
         for f in self.frames.get(base..).unwrap_or(&[]) {
+            if f.local_trial {
+                continue;
+            }
             let n = f.attr.node.get();
             if n != 0 {
                 link = n;
@@ -522,6 +531,7 @@ impl InstantiationStack {
             .own_frames()
             .iter()
             .rev()
+            .filter(|f| !f.local_trial)
             .map(|f| FrameSpec {
                 note: f.kind.note(),
                 poi: f.poi,
@@ -695,14 +705,18 @@ impl InstantiationStack {
         }
         self.last_emitted.set(n);
         let mut out = Vec::new();
-        // Innermost first, as clang prints them.
-        let order: Vec<&InstFrame> = self.frames.iter().rev().collect();
-        let (skip_lo, skip_hi) = if limit != 0 && n > limit {
+        // Innermost first, as clang prints them; skip local SFINAE probe frames.
+        let order: Vec<&InstFrame> = self.frames.iter().rev().filter(|f| !f.local_trial).collect();
+        let shown = order.len() as u32;
+        if shown == 0 {
+            return Vec::new();
+        }
+        let (skip_lo, skip_hi) = if limit != 0 && shown > limit {
             let head = limit.div_ceil(2);
             let tail = limit / 2;
-            (head, n - tail)
+            (head, shown - tail)
         } else {
-            (n, n)
+            (shown, shown)
         };
         for (i, f) in order.iter().enumerate() {
             let i = i as u32;
@@ -895,6 +909,7 @@ impl Sema<'_, '_> {
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
             attr: FrameAttr::default(),
+            local_trial,
             trace: match kind {
                 FrameKind::ClassInstantiation | FrameKind::MemberClass => {
                     kiln_source::trace::begin("InstantiateClass")
@@ -1454,6 +1469,7 @@ mod tests {
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
             attr: FrameAttr::default(),
+            local_trial: false,
         }
     }
 

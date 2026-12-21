@@ -16,8 +16,10 @@
 //! - uninstantiated patterns and multiple specializations (`Common<false>`,
 //!   `Common<true>`),
 //! - multi-level inheritance (`FunctionPass : Pass`), `using`-declarations,
-//!   overloaded member function templates (`const`/non-`const`, two arities),
-//!   dependent base alongside non-dependent base, and current-instantiation base,
+//!   overloaded member function templates (arity, `const`/non-`const`, and
+//!   `const &`/`&&` ref-qualifiers), dependent base alongside non-dependent
+//!   base, dependent base template (`DepBaseTmpl<B>`), and a base that is the
+//!   current instantiation (`A<T>::D : A<T>`),
 //! - lambdas, default member initializers, default arguments, `decltype`,
 //!   `noexcept`, and C++20 `requires`-expressions,
 //! - exact full-set row assertions in both keys-off and keys-on modes with zero
@@ -275,10 +277,10 @@ template <class X> struct Outer {
   };
 };
 
-template <bool B> struct CIBase {
+template <bool B> struct DepBaseTmpl {
   template <class T> T &getAnalysis() const;
 };
-template <bool B> struct CIDerived : CIBase<B> {
+template <bool B> struct DepDerivedTmpl : DepBaseTmpl<B> {
   int f(int x) { return this->template getAnalysis<Info>().get(x); }
 };
 
@@ -288,11 +290,11 @@ int use(int x) {
   Overloaded<false> o;
   ExplicitObj<false> e;
   Outer<int>::Inner<false> n;
-  CIDerived<false> ci;
+  DepDerivedTmpl<false> db;
   return d.f1(x) + d.f2(x) + d.f3(x)
        + u.f(x) + o.f(x) + o.fc(x)
        + e.f(e, x) + e.g(x)
-       + n.f(x) + ci.f(x);
+       + n.f(x) + db.f(x);
 }
 ";
 
@@ -336,8 +338,8 @@ fn inheritance_overloads_dependent_bases_and_explicit_objects() {
         "33:62-33:73  member  'getAnalysis' -> (dependent) in=Outer::Inner::f@33:9 def=1",
         "33:62-33:73  member  'getAnalysis' def=Pass::getAnalysis@3:25",
         "33:62-33:73  member  'getAnalysis' -> Pass::getAnalysis<Info>@3:25 found=Pass::getAnalysis@3:25 spec=Outer<int>::Inner<false>::f@33:9 naming=Outer<int>::Inner<false>@32:28",
-        "41:40-41:51  template  'getAnalysis' -> (dependent) in=CIDerived::f@41:7",
-        "41:40-41:51  template  'getAnalysis' -> CIBase<false>::getAnalysis<Info>@38:25 found=CIBase<false>::getAnalysis@38:25 spec=CIDerived<false>::f@41:7 naming=CIDerived<false>@40:26",
+        "41:40-41:51  template  'getAnalysis' -> (dependent) in=DepDerivedTmpl::f@41:7",
+        "41:40-41:51  template  'getAnalysis' -> DepBaseTmpl<false>::getAnalysis<Info>@38:25 found=DepBaseTmpl<false>::getAnalysis@38:25 spec=DepDerivedTmpl<false>::f@41:7 naming=DepDerivedTmpl<false>@40:26",
     ];
     let (nk, wk) = dump_both_modes("wp5492-variants", "-std=c++17", VARIANTS_SRC);
     for (mode, dump) in [("no-keys", &nk), ("with-keys", &wk)] {
@@ -348,6 +350,106 @@ fn inheritance_overloads_dependent_bases_and_explicit_objects() {
             expected,
             &format!("variants ({mode})"),
         );
+    }
+}
+
+#[test]
+fn current_instantiation_base_member_template_id() {
+    let src = "\
+struct Info { int get(int f); };
+template <class T> struct A {
+  template <class U> U &g() const;
+  template <class U> U &g();
+  struct D;
+};
+template <class T> struct A<T>::D : A<T> {
+  int f() { return g<Info>().get(0) + A::template g<Info>().get(0) + A<T>::template g<Info>().get(0); }
+  int fc() const { return g<Info>().get(0); }
+};
+int use() {
+  A<int>::D d; const A<int>::D &cd = d;
+  A<long>::D d2; const A<long>::D &cd2 = d2;
+  return d.f() + cd.fc() + d2.f() + cd2.fc();
+}
+";
+    let expected = &[
+        "8:20-8:21  expr  'g' -> (dependent) in=A::D::f@8:7 def=2",
+        "8:20-8:21  expr  'g' def=A::g@3:25",
+        "8:20-8:21  expr  'g' def=A::g@4:25",
+        "8:20-8:21  expr  'g' -> A<int>::g<Info>@4:25 found=A<int>::g@4:25 spec=A<int>::D::f@8:7 routes=none",
+        "8:20-8:21  expr  'g' -> A<long>::g<Info>@4:25 found=A<long>::g@4:25 spec=A<long>::D::f@8:7 routes=none",
+        "8:51-8:52  expr  'g' -> (dependent) q=8:39 in=A::D::f@8:7 def=2",
+        "8:51-8:52  expr  'g' def=A::g@3:25",
+        "8:51-8:52  expr  'g' def=A::g@4:25",
+        "8:51-8:52  expr  'g' -> A<int>::g<Info>@4:25 found=A<int>::g@4:25 spec=A<int>::D::f@8:7",
+        "8:51-8:52  expr  'g' -> A<long>::g<Info>@4:25 found=A<long>::g@4:25 spec=A<long>::D::f@8:7",
+        "8:85-8:86  expr  'g' -> (dependent) q=8:70 in=A::D::f@8:7 def=2",
+        "8:85-8:86  expr  'g' def=A::g@3:25",
+        "8:85-8:86  expr  'g' def=A::g@4:25",
+        "8:85-8:86  expr  'g' -> A<int>::g<Info>@4:25 found=A<int>::g@4:25 spec=A<int>::D::f@8:7",
+        "8:85-8:86  expr  'g' -> A<long>::g<Info>@4:25 found=A<long>::g@4:25 spec=A<long>::D::f@8:7",
+        "9:27-9:28  expr  'g' -> (dependent) in=A::D::fc@9:7 def=2",
+        "9:27-9:28  expr  'g' def=A::g@3:25",
+        "9:27-9:28  expr  'g' def=A::g@4:25",
+        "9:27-9:28  expr  'g' -> A<int>::g<Info>@3:25 found=A<int>::g@3:25 spec=A<int>::D::fc@9:7 routes=none",
+        "9:27-9:28  expr  'g' -> A<long>::g<Info>@3:25 found=A<long>::g@3:25 spec=A<long>::D::fc@9:7 routes=none",
+    ];
+    let (nk, wk) = dump_both_modes("wp5504-ci-base", "-std=c++17", src);
+    for (mode, dump) in [("no-keys", &nk), ("with-keys", &wk)] {
+        assert_no_spec_miss(dump, &format!("ci-base ({mode})"));
+        assert_exact_named_rows(dump, &["g"], expected, &format!("ci-base ({mode})"));
+    }
+}
+
+#[test]
+fn cv_and_ref_qualifier_overloads_implicit_this() {
+    let src = "\
+struct A { int v; }; struct B2 { long w; };
+struct Pass {
+  template <class T> A &g() const;
+  template <class T> B2 &g();
+  template <class T> A &h() const &;
+  template <class T> B2 &h() &&;
+};
+template <bool B> struct C : Pass {
+  int fc() const { return g<int>().v; }
+  long fn() { return g<int>().w; }
+  int hc() const & { return h<int>().v; }
+  long hr() && { return static_cast<C&&>(*this).template h<int>().w; }
+};
+int use() {
+  C<false> c; const C<false> &cc = c;
+  C<true> c2; const C<true> &cc2 = c2;
+  return cc.fc() + c.fn() + cc.hc() + static_cast<C<false>&&>(c).hr()
+       + cc2.fc() + c2.fn() + cc2.hc() + static_cast<C<true>&&>(c2).hr();
+}
+";
+    let expected = &[
+        "9:27-9:28  expr  'g' -> (dependent) in=C::fc@9:7 def=2",
+        "9:27-9:28  expr  'g' def=Pass::g@3:25",
+        "9:27-9:28  expr  'g' def=Pass::g@4:26",
+        "9:27-9:28  expr  'g' -> Pass::g<int>@3:25 found=Pass::g@3:25 spec=C<false>::fc@9:7 routes=none",
+        "9:27-9:28  expr  'g' -> Pass::g<int>@3:25 found=Pass::g@3:25 spec=C<true>::fc@9:7 routes=none",
+        "10:22-10:23  expr  'g' -> (dependent) in=C::fn@10:8 def=2",
+        "10:22-10:23  expr  'g' def=Pass::g@3:25",
+        "10:22-10:23  expr  'g' def=Pass::g@4:26",
+        "10:22-10:23  expr  'g' -> Pass::g<int>@4:26 found=Pass::g@4:26 spec=C<false>::fn@10:8 routes=none",
+        "10:22-10:23  expr  'g' -> Pass::g<int>@4:26 found=Pass::g@4:26 spec=C<true>::fn@10:8 routes=none",
+        "11:29-11:30  expr  'h' -> (dependent) in=C::hc@11:7 def=2",
+        "11:29-11:30  expr  'h' def=Pass::h@5:25",
+        "11:29-11:30  expr  'h' def=Pass::h@6:26",
+        "11:29-11:30  expr  'h' -> Pass::h<int>@5:25 found=Pass::h@5:25 spec=C<false>::hc@11:7 routes=none",
+        "11:29-11:30  expr  'h' -> Pass::h<int>@5:25 found=Pass::h@5:25 spec=C<true>::hc@11:7 routes=none",
+        "12:58-12:59  template  'h' -> (dependent) in=C::hr@12:8 def=2",
+        "12:58-12:59  template  'h' def=Pass::h@5:25",
+        "12:58-12:59  template  'h' def=Pass::h@6:26",
+        "12:58-12:59  template  'h' -> Pass::h<int>@6:26 found=Pass::h@6:26 spec=C<false>::hr@12:8 naming=C<false>@8:26",
+        "12:58-12:59  template  'h' -> Pass::h<int>@6:26 found=Pass::h@6:26 spec=C<true>::hr@12:8 naming=C<true>@8:26",
+    ];
+    let (nk, wk) = dump_both_modes("wp5504-cv-ref", "-std=c++17", src);
+    for (mode, dump) in [("no-keys", &nk), ("with-keys", &wk)] {
+        assert_no_spec_miss(dump, &format!("cv-ref ({mode})"));
+        assert_exact_named_rows(dump, &["g", "h"], expected, &format!("cv-ref ({mode})"));
     }
 }
 

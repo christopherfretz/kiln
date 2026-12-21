@@ -3,6 +3,7 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_source::Loc;
 
 use super::{
     Candidate, CandidateFailure, CandidateKind, Ics, IcsOptions, OverloadCandidateSet, OvlOutcome,
@@ -50,6 +51,16 @@ impl Sema<'_, '_> {
         self.try_implicit_conversion(a, p, opts)
     }
 
+    /// Runs `f` with `loc` as the transient `enable_if` deferred-default point
+    /// of instantiation for candidates added to the current overload set
+    /// (`Loc::INVALID` falls back to `set.loc`).
+    pub(crate) fn with_enable_if_loc<R>(&mut self, loc: Loc, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = std::mem::replace(&mut self.cand_scratch.enable_if_loc, loc);
+        let r = f(self);
+        self.cand_scratch.enable_if_loc = prev;
+        r
+    }
+
     /// Adds function `f` (found as `found`) to `set` as a candidate of
     /// kind `kind` for the set's arguments (and object argument): checks
     /// arity ([over.match.viable]/2), then computes one conversion
@@ -63,6 +74,21 @@ impl Sema<'_, '_> {
         found: DeclId,
         kind: CandidateKind,
         first_opts: IcsOptions,
+    ) {
+        let enable_if_loc = self.cand_scratch.enable_if_loc;
+        self.with_enable_if_loc(Loc::INVALID, |s| {
+            s.add_candidate_body_at(set, f, found, kind, first_opts, enable_if_loc);
+        });
+    }
+
+    fn add_candidate_body_at(
+        &mut self,
+        set: &mut OverloadCandidateSet,
+        f: DeclId,
+        found: DeclId,
+        kind: CandidateKind,
+        first_opts: IcsOptions,
+        enable_if_loc: Loc,
     ) {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("add_candidate");
@@ -171,7 +197,7 @@ impl Sema<'_, '_> {
         if cand.viable {
             // clang `CheckEnableIf`, after the candidate is otherwise
             // viable.
-            self.candidate_enable_if(&mut cand, set, &params, oper_fn, explicit_obj);
+            self.candidate_enable_if(&mut cand, set, &params, oper_fn, explicit_obj, enable_if_loc);
         }
         cand.ics.end = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
         set.params = params;
@@ -190,16 +216,18 @@ impl Sema<'_, '_> {
         params: &[QualType],
         oper_fn: bool,
         explicit_obj: bool,
+        enable_if_loc: Loc,
     ) {
+        let loc = if enable_if_loc.is_valid() { enable_if_loc } else { set.loc };
         let mut args = std::mem::take(&mut set.args);
         match set.object {
             Some(o) if oper_fn => {
                 args.insert(0, o);
-                self.check_enable_if(cand, &args, params, 0, false, set.loc);
+                self.check_enable_if(cand, &args, params, 0, false, loc);
                 args.remove(0);
             }
-            _ if explicit_obj => self.check_enable_if(cand, &args, params, 0, true, set.loc),
-            _ => self.check_enable_if(cand, &args, params, 0, false, set.loc),
+            _ if explicit_obj => self.check_enable_if(cand, &args, params, 0, true, loc),
+            _ => self.check_enable_if(cand, &args, params, 0, false, loc),
         }
         set.args = args;
     }
