@@ -867,6 +867,11 @@ int use_holders() {
     for compat in [19u8, 22u8] {
         parse_pinned(src, compat, |fe, session| {
             let ast = fe.ast;
+            assert_no_non_pattern_holder_deferred(
+                ast,
+                session,
+                &format!("lambdas compat={compat}"),
+            );
             // Never-instantiated patterns answer Deferred with zero instantiations.
             for (fn_name, needle) in [("never_fn", "never_fn_lit"), ("run_never", "never_cls_lit")]
             {
@@ -1064,7 +1069,7 @@ template<class T> struct PLam {
     int run_lam_arr(T x) { return [&]{ return rep_arr(S(lam_cls_arr), x); }(); }
 };
 
-// 2. Generic lambda in an ordinary function (decayed + array-ref twin)
+// 2. Generic lambda in an ordinary function (decayed, array-ref, and uninstantiated twins)
 int ord_gen_dec() {
     auto g = [](auto x) { return rep_dec(S(gen_ord_dec), x); };
     return g(1);
@@ -1072,6 +1077,11 @@ int ord_gen_dec() {
 int ord_gen_arr() {
     auto g = [](auto x) { return rep_arr(S(gen_ord_arr), x); };
     return g(1);
+}
+int ord_gen_none() {
+    auto g = [](auto x) { return rep_arr(S(gen_ord_none), x); };
+    (void)g;
+    return 0;
 }
 
 // 3. Generic lambda in a template pattern (decayed + array-ref twin)
@@ -1118,6 +1128,11 @@ int use_lambdas() {
     for compat in [19u8, 22u8] {
         parse_pinned(src, compat, |fe, session| {
             let ast = fe.ast;
+            assert_no_non_pattern_holder_deferred(
+                ast,
+                session,
+                &format!("lambdas compat={compat}"),
+            );
 
             // 1. Lambda in class template member
             for (fn_name, needle, inst_want) in [
@@ -1150,7 +1165,9 @@ int use_lambdas() {
                 }
             }
 
-            // 2. Generic lambda in ordinary function
+            // 2. Generic lambda in ordinary function: non-pattern enclosing fn
+            // never answers Deferred; the generic lambda pattern and its
+            // specialization remain askable as holders of their own.
             for (fn_name, needle, spec_want) in [
                 ("ord_gen_dec", "gen_ord_dec", StringizedKind::Unknown),
                 ("ord_gen_arr", "gen_ord_arr", StringizedKind::LengthObserved),
@@ -1161,11 +1178,12 @@ int use_lambdas() {
                 let ops = call_ops_under(ast, fns[0]);
                 let pat_op = *ops.iter().find(|&&d| is_pattern_fn(ast, d)).unwrap();
                 let spec_op = *ops.iter().find(|&&d| !is_pattern_fn(ast, d)).unwrap();
-                // Enclosing fn and generic lambda pattern BOTH answer Deferred
+                // Non-pattern enclosing fn answers Unknown (never Deferred)
                 assert_eq!(
                     stringized_literal_kind_in(session, fns[0], lit),
-                    StringizedKind::Deferred
+                    StringizedKind::Unknown
                 );
+                // Generic lambda pattern answers Deferred
                 assert_eq!(
                     stringized_literal_kind_in(session, pat_op, lit),
                     StringizedKind::Deferred
@@ -1180,6 +1198,21 @@ int use_lambdas() {
                         fn_name,
                     );
                 }
+            }
+            {
+                let lit = find_literal_containing(ast, "gen_ord_none");
+                let fns = find_fn_decls(ast, "ord_gen_none");
+                assert_eq!(fns.len(), 1);
+                let ops = call_ops_under(ast, fns[0]);
+                assert_eq!(ops.len(), 1);
+                assert_eq!(
+                    stringized_literal_kind_in(session, fns[0], lit),
+                    StringizedKind::Unknown
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, ops[0], lit),
+                    StringizedKind::Deferred
+                );
             }
 
             // 3. Generic lambda in template pattern
@@ -1201,11 +1234,12 @@ int use_lambdas() {
                 let inst_ops = call_ops_under(ast, insts[0]);
                 let inst_pat_op = *inst_ops.iter().find(|&&d| is_pattern_fn(ast, d)).unwrap();
                 let inst_spec_op = *inst_ops.iter().find(|&&d| !is_pattern_fn(ast, d)).unwrap();
-                // Concrete outer fn holds generic lambda pattern lexically -> Deferred via both
+                // Concrete outer specialization is not a pattern -> Unknown (never Deferred)
                 assert_eq!(
                     stringized_literal_kind_in(session, insts[0], lit),
-                    StringizedKind::Deferred
+                    StringizedKind::Unknown
                 );
+                // Generic lambda call-operator pattern -> Deferred
                 assert_eq!(
                     stringized_literal_kind_in(session, inst_pat_op, lit),
                     StringizedKind::Deferred
@@ -1552,5 +1586,302 @@ int use_mod() {
             .unwrap();
             assert_eq!(report.errors, 0, "compat {compat} BMI consumer: {:?}", report.first_error);
         }
+    }
+}
+
+#[test]
+fn nested_macro_stringized_call_holders() {
+    let header_dec = r"
+namespace old::detail { template <class T> int take(T &) { return 1; } }
+int check(const char*, int, int);
+#define INNER(v, m) check(#v, v, m)
+#define OUTER(e, m) INNER(old::detail::take(e), m)
+";
+    let header_arr = r"
+namespace old::detail { template <class T> int take(T &) { return 1; } }
+template<unsigned long N> int check(const char (&)[N], int, int);
+#define INNER(v, m) check(#v, v, m)
+#define OUTER(e, m) INNER(old::detail::take(e), m)
+";
+    let run_src = format!("{header_dec}\nint run(int x) {{ return OUTER(x, 1); }}\n");
+    let use_dec_src = format!(
+        "{header_dec}\ntemplate<class T> int use(T x) {{ return OUTER(x, 1); }}\ntemplate int use<int>(int);\n"
+    );
+    let use_arr_src = format!(
+        "{header_arr}\ntemplate<class T> int use(T x) {{ return OUTER(x, 1); }}\ntemplate int use<int>(int);\n"
+    );
+
+    for compat in [19u8, 22u8] {
+        parse_pinned(&run_src, compat, |fe, session| {
+            let ast = fe.ast;
+            let lit = find_literal_containing(ast, "old::detail::take");
+            let fns = find_fn_decls(ast, "run");
+            assert_eq!(fns.len(), 1);
+            let k_in = stringized_literal_kind_in(session, fns[0], lit);
+            let loc = ast.string_token_locs(lit).next().unwrap();
+            let k_loc = stringized_literal_kind(session, loc);
+            assert_eq!(k_in, StringizedKind::Decays);
+            assert_eq!(k_loc, StringizedKind::Decays);
+        });
+        parse_pinned(&use_dec_src, compat, |fe, session| {
+            let ast = fe.ast;
+            let lit = find_literal_containing(ast, "old::detail::take");
+            let (pat, insts) = split_pattern_and_insts(ast, "use");
+            assert_eq!(insts.len(), 1);
+            let k_pat = stringized_literal_kind_in(session, pat, lit);
+            let k_inst = stringized_literal_kind_in(session, insts[0], lit);
+            let loc = ast.string_token_locs(lit).next().unwrap();
+            let k_loc = stringized_literal_kind(session, loc);
+            assert_eq!(k_pat, StringizedKind::Deferred);
+            assert_eq!(k_inst, StringizedKind::Decays);
+            assert_eq!(k_loc, StringizedKind::Unknown);
+        });
+        parse_pinned(&use_arr_src, compat, |fe, session| {
+            let ast = fe.ast;
+            let lit = find_literal_containing(ast, "old::detail::take");
+            let (pat, insts) = split_pattern_and_insts(ast, "use");
+            assert_eq!(insts.len(), 1);
+            let k_pat = stringized_literal_kind_in(session, pat, lit);
+            let k_inst = stringized_literal_kind_in(session, insts[0], lit);
+            let loc = ast.string_token_locs(lit).next().unwrap();
+            let k_loc = stringized_literal_kind(session, loc);
+            assert_eq!(k_pat, StringizedKind::Deferred);
+            assert_eq!(k_inst, StringizedKind::LengthObserved);
+            assert_eq!(k_loc, StringizedKind::Unknown);
+            assert_no_decay_of_literal_in_body(
+                ast,
+                ast.decls.function(insts[0]).unwrap().body.unwrap(),
+                lit,
+                "use<int> arr",
+            );
+        });
+    }
+}
+
+/// Checks the invariant that no non-pattern holder in `ast` ever answers
+/// `StringizedKind::Deferred` for any string literal in the unit.
+fn assert_no_non_pattern_holder_deferred(ast: &Ast, session: &RequalSession<'_, '_>, label: &str) {
+    let mut lits = Vec::new();
+    for i in 1..=ast.exprs.len() {
+        let e = ExprId::new(u32::try_from(i).unwrap());
+        if ast.exprs.get(e).kind() == ExprKind::StringLiteral {
+            lits.push(e);
+        }
+    }
+    for d in ast.decls.ids() {
+        let Some(f) = ast.decls.function(d) else { continue };
+        if f.body.is_none() {
+            continue;
+        }
+        // Check whether `d` is itself a template pattern (own pattern, member
+        // of a template pattern record, or a lambda whose enclosing owner is a
+        // pattern).
+        let is_pat = is_holder_pattern(ast, d);
+        if is_pat {
+            continue;
+        }
+        for &lit in &lits {
+            let got = stringized_literal_kind_in(session, d, lit);
+            assert_ne!(
+                got,
+                StringizedKind::Deferred,
+                "{label}: non-pattern holder {d:?} ({:?}) answered Deferred for {lit:?}",
+                ast.decls.get(d).name()
+            );
+        }
+    }
+}
+
+fn is_holder_pattern(ast: &Ast, d: DeclId) -> bool {
+    if is_pattern_fn(ast, d) {
+        return true;
+    }
+    if ast.call_op_lambda(d).is_some()
+        && let Some(closure) = ast.decls.get(d).ctx()
+        && let Some(owner) = ast.closure_owner(closure)
+    {
+        return is_holder_pattern(ast, owner);
+    }
+    false
+}
+
+#[test]
+fn non_pattern_holders_never_answer_deferred_and_bounds_and_exclusions() {
+    // 1. Last declaration in the unit is a valid holder (1-based id == decls.len()).
+    let last_decl_src = r"
+#define S(x) #x
+int rep(const char *, int x) { return x; }
+int last() { return rep(S(zz_last), 1); }
+";
+    // 2. Last expression in the unit is a valid StringLiteral (1-based id == exprs.len()).
+    let last_expr_src = r"
+#define S(x) #x
+void last_expr_fn() { S(zz_last_expr); }
+";
+    // 3. Spec-listed exclusions + non-pattern-never-Deferred sweep.
+    let excl_src = r#"
+#define S(x) #x
+int rep(const char *, int x) { return x; }
+template<unsigned long N> int rep_arr(const char (&)[N], int x) { return int(N) + x; }
+
+// Constexpr local generic lambda in a pattern
+template<class T> int cexpr_local_gen(T x) {
+    constexpr auto g = [](auto v) { return rep(S(cexpr_local_lit), v); };
+    return g(x);
+}
+// Constexpr namespace-scope generic lambda
+constexpr auto cexpr_ns_gen = [](auto v) { return rep(S(cexpr_ns_lit), v); };
+// Non-namespace static inline class-member generic lambda
+struct StaticMemberHost {
+    static inline auto l = [](auto v) { return rep(S(static_member_lit), v); };
+};
+// Wide string literal on rhs of dependent <<
+template<class T> int wide_shl(T &os) {
+    return (void)(os << L"" S(wide_shl_lit)), 1;
+}
+// Generic lambdas in concrete holders (decayed + array-ref + uninstantiated)
+int concrete_gen_arr() {
+    auto g = [](auto v) { return rep_arr(S(cgen_arr_lit), v); };
+    return g(1);
+}
+int concrete_gen_dec() {
+    auto g = [](auto v) { return rep(S(cgen_dec_lit), v); };
+    return g(1);
+}
+int concrete_gen_none() {
+    auto g = [](auto v) { return rep_arr(S(cgen_none_lit), v); };
+    (void)g;
+    return 0;
+}
+// Escalated immediate lambda check: non-dependent consteval call on a parameter
+// escalates the generic lambda's call-operator pattern itself (P2564), while the
+// stringized literal sits in a deferred call.
+consteval int ce_id(int x) { return x; }
+auto esc_ns_gen = [](int a, auto v) { (void)ce_id(a); return rep(S(esc_lam_lit), v); };
+int use_excl() {
+    return cexpr_local_gen(1) + cexpr_ns_gen(1) + StaticMemberHost::l(1)
+        + concrete_gen_arr() + concrete_gen_dec();
+}
+"#;
+
+    for compat in [19u8, 22u8] {
+        parse_pinned(last_decl_src, compat, |fe, session| {
+            let ast = fe.ast;
+            let fns = find_fn_decls(ast, "last");
+            assert_eq!(fns.len(), 1);
+            assert_eq!(
+                fns[0].index() as usize,
+                ast.decls.len(),
+                "last() must be the final declaration (id == decls.len())"
+            );
+            let lit = find_literal_containing(ast, "zz_last");
+            let loc = ast.string_token_locs(lit).next().unwrap();
+            assert_eq!(stringized_literal_kind_in(session, fns[0], lit), StringizedKind::Decays);
+            assert_eq!(stringized_literal_kind(session, loc), StringizedKind::Decays);
+            assert_no_non_pattern_holder_deferred(ast, session, "last_decl");
+        });
+
+        parse_pinned(last_expr_src, compat, |fe, session| {
+            let ast = fe.ast;
+            let fns = find_fn_decls(ast, "last_expr_fn");
+            assert_eq!(fns.len(), 1);
+            let lit = find_literal_containing(ast, "zz_last_expr");
+            assert_eq!(
+                lit.index() as usize,
+                ast.exprs.len(),
+                "last literal must be the final expression (id == exprs.len())"
+            );
+            assert_eq!(stringized_literal_kind_in(session, fns[0], lit), StringizedKind::Unknown);
+        });
+
+        parse_pinned(excl_src, compat, |fe, session| {
+            let ast = fe.ast;
+            assert_no_non_pattern_holder_deferred(ast, session, &format!("excl compat={compat}"));
+
+            // Constexpr local generic lambda in a pattern: pattern, specialization, and lambda ops all Unknown
+            {
+                let lit = find_literal_containing(ast, "cexpr_local_lit");
+                let (pat, insts) = split_pattern_and_insts(ast, "cexpr_local_gen");
+                assert_eq!(insts.len(), 1);
+                for h in [pat, insts[0]] {
+                    assert_eq!(
+                        stringized_literal_kind_in(session, h, lit),
+                        StringizedKind::Unknown
+                    );
+                    for op in call_ops_under(ast, h) {
+                        assert_eq!(
+                            stringized_literal_kind_in(session, op, lit),
+                            StringizedKind::Unknown
+                        );
+                    }
+                }
+            }
+            // Constexpr namespace-scope generic lambda: every call op Unknown
+            {
+                let lit = find_literal_containing(ast, "cexpr_ns_lit");
+                let sym = ast.symbols().intern("cexpr_ns_gen");
+                let var = ast
+                    .decls
+                    .ids()
+                    .find(|&d| ast.decls.get(d).name() == kiln_ast::names::DeclName::ident(sym))
+                    .unwrap();
+                let ops = call_ops_under(ast, var);
+                assert!(!ops.is_empty());
+                for op in ops {
+                    assert_eq!(
+                        stringized_literal_kind_in(session, op, lit),
+                        StringizedKind::Unknown
+                    );
+                }
+            }
+            // Static inline class-member generic lambda: every call op Unknown
+            {
+                let lit = find_literal_containing(ast, "static_member_lit");
+                let sym = ast.symbols().intern("l");
+                let var = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::Var
+                            && ast.decls.get(d).name() == kiln_ast::names::DeclName::ident(sym)
+                    })
+                    .unwrap();
+                let ops = call_ops_under(ast, var);
+                assert!(!ops.is_empty());
+                for op in ops {
+                    assert_eq!(
+                        stringized_literal_kind_in(session, op, lit),
+                        StringizedKind::Unknown
+                    );
+                }
+            }
+            // Wide string literal on rhs of dependent << -> Unknown
+            {
+                let lit = find_literal_containing(ast, "wide_shl_lit");
+                let (pat, _) = split_pattern_and_insts(ast, "wide_shl");
+                assert_eq!(stringized_literal_kind_in(session, pat, lit), StringizedKind::Unknown);
+            }
+            // Escalated immediate generic lambda (P2564): `is_immediate()` is true while
+            // `constexpr_kind()` is `Constexpr` -> must stay Unknown.
+            {
+                let lit = find_literal_containing(ast, "esc_lam_lit");
+                let sym = ast.symbols().intern("esc_ns_gen");
+                let var = ast
+                    .decls
+                    .ids()
+                    .find(|&d| ast.decls.get(d).name() == kiln_ast::names::DeclName::ident(sym))
+                    .unwrap();
+                let ops = call_ops_under(ast, var);
+                assert!(!ops.is_empty());
+                for &op in &ops {
+                    let f = ast.decls.function(op).unwrap();
+                    assert!(f.spec.is_immediate(), "expected P2564 escalated immediate lambda");
+                    assert_eq!(
+                        stringized_literal_kind_in(session, op, lit),
+                        StringizedKind::Unknown
+                    );
+                }
+            }
+        });
     }
 }

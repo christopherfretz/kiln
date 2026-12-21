@@ -8,7 +8,7 @@ use kiln_ast::expr::{BinaryOp, CastKind, ExprKind as E, StringKind, TraitKind};
 use kiln_ast::ids::{LambdaId, ListId};
 use kiln_ast::stmt::{IfKind, StmtKind as S};
 use kiln_ast::types::{BuiltinType, TypeView};
-use kiln_ast::{Ast, DeclId, ExprId, QualType, StmtId};
+use kiln_ast::{Ast, DeclId, ExprId, StmtId};
 use kiln_source::Loc;
 
 use super::RequalSession;
@@ -22,12 +22,14 @@ pub enum StringizedKind {
     Decays,
     /// The expression observes the array type or bound.
     LengthObserved,
-    /// In a template pattern, the literal is only a direct argument of a
-    /// call whose resolution is deferred to instantiation. Proves only that
-    /// the pattern holds no observer; every instantiation must be judged on
-    /// its own.
+    /// In a template pattern (a holder that is itself a template pattern), the
+    /// literal is only a direct argument of a call whose resolution is deferred
+    /// to instantiation. Proves only that the pattern holds no observer; every
+    /// instantiation must be judged on its own. Never answered for a
+    /// non-pattern holder.
     Deferred,
-    /// No proof, including a missing or ambiguous expression.
+    /// No proof, including a literal not in the queried holder, a missing or
+    /// ambiguous expression, or an unproved call shape.
     Unknown,
 }
 
@@ -52,16 +54,22 @@ pub fn stringized_literal_kind(session: &RequalSession<'_, '_>, at: Loc) -> Stri
 ///
 /// Unlike [`stringized_literal_kind`], this judges pattern and each
 /// instantiation apart even when they share one `StringLiteral` `ExprId`.
-/// [`StringizedKind::Deferred`] proves only that the pattern holds no
-/// observer; every instantiation must still be judged on its own.
+/// [`StringizedKind::Deferred`] is answered only when `holder` itself is a
+/// template pattern and proves only that the pattern holds no observer; a
+/// non-pattern holder that reaches `literal` only through a generic lambda's
+/// call-operator pattern answers [`StringizedKind::Unknown`].
+/// [`StringizedKind::Unknown`] covers both a literal absent from `holder` and
+/// one present with no proof; this query does not enumerate holders, so a
+/// caller must judge the pattern and every instantiation or lambda
+/// specialization it finds on its own.
 pub fn stringized_literal_kind_in(
     session: &RequalSession<'_, '_>,
     holder: DeclId,
     literal: ExprId,
 ) -> StringizedKind {
     let ast = session.ast;
-    if u32::try_from(ast.decls.len()).is_ok_and(|n| holder.index() >= n)
-        || u32::try_from(ast.exprs.len()).is_ok_and(|n| literal.index() >= n)
+    if u32::try_from(ast.decls.len()).is_ok_and(|n| holder.index() > n)
+        || u32::try_from(ast.exprs.len()).is_ok_and(|n| literal.index() > n)
     {
         return StringizedKind::Unknown;
     }
@@ -71,6 +79,11 @@ pub fn stringized_literal_kind_in(
     let Some(def) = normalize_function_holder(ast, holder) else {
         return StringizedKind::Unknown;
     };
+    let Some(root_mode) = ensure_holder_index(session, def) else {
+        return StringizedKind::Unknown;
+    };
+    let root_is_pattern =
+        matches!(root_mode, HolderMode::PatternRuntime | HolderMode::PatternLambda);
     let mut visited_holders = HashSet::new();
     let mut hits = Vec::new();
     collect_holder_hits(session, def, literal, &mut visited_holders, &mut hits);
@@ -78,6 +91,7 @@ pub fn stringized_literal_kind_in(
         return StringizedKind::LengthObserved;
     }
     match hits.as_slice() {
+        [StringizedKind::Deferred] if !root_is_pattern => StringizedKind::Unknown,
         [only] => *only,
         _ => StringizedKind::Unknown,
     }
@@ -148,6 +162,8 @@ fn is_disallowed_non_lambda_fn(ast: &Ast, d: DeclId) -> bool {
             || ast.decls.function(r).is_some_and(|f| {
                 f.spec.constexpr_kind() != ConstexprKind::None
                     || f.spec.is_immediate()
+                    // Defensive: sema does not currently set FnSpec's immediate-escalating bit,
+                    // though module image restore preserves it.
                     || f.spec.immediate_escalating()
             })
     })
@@ -170,6 +186,9 @@ fn classify_holder(session: &RequalSession<'_, '_>, def: DeclId) -> Option<Holde
             return None;
         }
         let closure = ast.decls.get(def).ctx()?;
+        // Defensive: lambdas inside a requires-expression are already excluded from
+        // `child_lambdas` because neither `inspect` nor `find_lambdas_in_expr` enters
+        // `RequiresExpr`.
         if ast
             .decls
             .get(closure)
@@ -632,10 +651,8 @@ fn is_deferred_call(ast: &Ast, call: ExprId) -> bool {
     ) {
         return true;
     }
-    if cn.kind() == E::MemberExpr && matches!(cn.ty(), QualType::OVERLOAD | QualType::BOUND_MEMBER)
-    {
-        return true;
-    }
+    // Defensive: sema already builds calls with a type-dependent argument as
+    // `QualType::DEPENDENT`, so `is_type_dependent()` above already holds today.
     ast.lists.iter::<ExprId>(x.call_args(call)).any(|a| x.get(a).is_type_dependent())
 }
 
