@@ -920,11 +920,13 @@ pub struct Args {
     /// sets `written_refs`. Outside a precompiled header's identity and an
     /// implicit module's cache key (a module image carries no marks).
     pub written_ref_marks: bool,
-    /// The hidden switches of the discarded-only marks' use graph
-    /// (spec/ast.md §18.14.14): `-fkiln-discard-marks=off` turns it off,
+    /// Discarded-only marks on substitution keys (spec/ast.md §18.14.14):
+    /// `-fkiln-discard-marks=on|off` (default `on` when keys are recorded,
+    /// `off` skips the use graph and marks; no effect without
+    /// `-fkiln-written-ref-keys`), and the hidden two-pass check switches
     /// `-fkiln-discard-trials-log=<path>` and
-    /// `-fkiln-discard-trials-skip=<path>` run the two passes of the
-    /// over-mark check. Outside a precompiled header's identity.
+    /// `-fkiln-discard-trials-skip=<path>`. Outside a precompiled header's
+    /// identity and an implicit module's cache key.
     pub discard_check: kiln_sema::DiscardCheck,
     /// `-fkiln-static-init-facts`: record each static variable's
     /// static-initialization fact (spec/ast.md §25) for a tooling client;

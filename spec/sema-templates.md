@@ -7477,11 +7477,27 @@ immediate context: errors are hard.
 - **Default template arguments of function templates** are used only for
   parameters that are neither deduced nor given explicitly. They are
   substituted in order and may name earlier parameters.
-- **Default function arguments** are instantiated at the call that uses
-  them, under the frame `DefaultFunctionArgumentInstantiation` (a hard
-  error). The note is "in instantiation of default function argument
-  expression for 'f<int>' required here". The instantiated argument is
-  cached per instantiated `ParmVar` in `default_args`.
+- **Default function arguments** are deferred at specialization creation
+  (`defer_default_args`, marking each parameter `ParamData::DEFAULT_ARG_PENDING`
+  with `default_arg == None` and recording `(pattern, pattern_param)` in
+  `InstState::lazy_defaults`; also carried onto explicit specializations
+  inheriting the primary's defaults) and instantiated at the first use that
+  needs them ([temp.inst]/12), under the frame
+  `DefaultFunctionArgumentInstantiation` (a hard error, including inside
+  SFINAE `decltype` and `requires` contexts per [temp.deduct]/8). The note is
+  "in instantiation of default function argument expression for 'f<int>'
+  required here". Once materialized, `ParamData::default_arg` holds the
+  instantiated expression while `DEFAULT_ARG_PENDING` remains set; on
+  instantiation failure `reset_failed_default_arg` restores
+  `(None, DEFAULT_ARG_PENDING)` and re-inserts the `lazy_defaults` entry so a
+  later use reports it again. Local class members inside a function template
+  instantiate their defaults eagerly at local-class completion (matching clang
+  `isInLocalScopeForInstantiation`), and function-scoped generic lambda
+  call-operator specializations (block scope or function template body)
+  likewise instantiate defaults eagerly (`(Some, clear)`), whereas closures at
+  namespace scope, in an in-class default member initializer, or in a variable
+  template initializer defer defaults lazily. See spec/ast.md §16.10 for the
+  full `(default_arg, DEFAULT_ARG_PENDING)` reading contract (WP-5474).
 - A braced default argument (`C<sizeof(T)> c = {}`, `int y = {sizeof(T)}`)
   is stored in the pattern as its `InitListExpr`. When it needs a rebuild,
   substitution rebuilds the list's elements and hands them to

@@ -112,7 +112,7 @@ After a node is created its header and side record are immutable, except:
 | `LetData.value` (`LifetimeExtendedTemporary`) | once | Oven via bridge |
 | `FnSpec::deleted` | once, at `}` (`= default` members found deleted; part of `FnSpec::LATE`) | sema |
 | `FnSpec` `defaulted` (`Explicit`), `constexpr` (`Constexpr`) | once, at `= default` after the declarator (WP-067a; part of `FnSpec::LATE`, ORed in from `No`/`None` only) | sema |
-| `ParamData::DEFAULT_ARG_PENDING`, `ParamData.default_arg` | the flag set at the declaration; the argument once, when the late-parsed tokens are parsed ([class.mem]/7) | parser / sema |
+| `ParamData::DEFAULT_ARG_PENDING`, `ParamData.default_arg` | the flag set when the default is deferred (late-parsed in-class member [class.mem]/7, deferred template/explicit specialization default [temp.inst]/12, deferred local-class member default, or reset after a failed instantiation); `default_arg` set when parsed or instantiated at a use, and reset to `None` with the flag kept on instantiation failure; the flag persists once set (§16.10) | parser / sema / module-image importer |
 | `DeclNode.ty` | re-pointed for deduced return types and resolved exception specs | sema |
 | `RedeclGroup.latest/definition` | on each redeclaration / definition | sema |
 | `DeclFlags::{USED, REFERENCED, INVALID}` | monotone set | sema |
@@ -12228,6 +12228,88 @@ These refine or replace the text above where they differ; each says why.
     enclosing its own (clang's `getFunctionScopeDepth`; `scope_depth()`,
     `scope_depth_flags(depth)`; WP-305, used by the `fL` mangling and the
     canonical profile of a parameter reference, spec/abi.md §8.15).
+
+    **`DEFAULT_ARG_PENDING` and `default_arg` contract (WP-5474).** Readers
+    must inspect the **pair** `(param.default_arg, param.flags &
+    ParamData::DEFAULT_ARG_PENDING != 0)`, never the flag bit alone. Setting
+    `default_arg` (`set_default_arg`) does **not** clear
+    `DEFAULT_ARG_PENDING`.
+
+    | `default_arg` | `DEFAULT_ARG_PENDING` | Meaning (at the end of a complete unit) |
+    |---|---|---|
+    | `None` | set | **Pending**: deferred and not yet materialized, or reset after a failed default-argument instantiation (which always emits an error diagnostic). |
+    | `Some(expr)` | set | **Was deferred, since materialized**: late-parsed in-class default after class replay ([class.mem]/7), local-class member default materialized at local-class completion, or deferred template / explicit-specialization default materialized on demand (the bit persists once set). |
+    | `Some(expr)` | clear | **Never deferred on that declaration**: parsed in place (e.g. primary function template pattern), imported already materialized on a pattern from a module declaration image, copied already materialized onto a written explicit specialization after an earlier unevaluated use materialized the implicit match, or eagerly instantiated on a function-scoped generic lambda's call-operator specialization (block scope or function template body). |
+    | `None` | clear | **No default on this declaration**: parameter with no default written or inherited, or a later redeclaration (including a separate out-of-line definition) of a function or member explicit specialization whose first declaration carries the inherited default. |
+
+    - *Pinned setters of `DEFAULT_ARG_PENDING`:*
+      1. late-parsed in-class member defaults (`DefaultArg::Unparsed`,
+         [class.mem]/7, spec/sema-class.md §2.7), materialized at class
+         replay (`(Some, set)`);
+      2. deferred template defaults (`defer_default_args`, [temp.inst]/12)
+         on implicit instantiations, explicit instantiation declarations and
+         definitions, class-template member functions, member function
+         templates (including parameters shifted after an expanded pack),
+         instantiated member-template patterns (`S<int>::m<U>`), CTAD
+         deduction-guide specializations, and non-function-scoped generic
+         lambda call-operator specializations (closures at namespace scope,
+         in an in-class default member initializer, or in a variable
+         template initializer; matching clang 19/22);
+      3. explicit specializations inheriting a primary template's deferred
+         default (`carry_function_spec_params`, both explicit template
+         arguments and deduced `<>`, and class-template member explicit
+         specializations on their in-class declaration): **only the first
+         declaration** of a function or member explicit specialization
+         carries the inherited `(None, set)` / `(Some, set)` pair;
+         subsequent redeclarations (including a separate out-of-line
+         definition) read `(None, clear)` both when called and when uncalled
+         (differs from clang 19/22, which merges/instantiates the inherited
+         default onto later redeclarations / the latest declaration). If an
+         earlier unevaluated use already materialized the default on the
+         implicit match before the explicit specialization is written,
+         `carry_function_spec_params` copies `default_arg` without setting
+         `DEFAULT_ARG_PENDING`, so the written explicit specialization reads
+         `(Some, clear)`;
+      4. deferred local-class member defaults inside a function template
+         (`defer_local_default_args`), materialized eagerly at local-class
+         completion (`(Some, set)` even when every call supplies every
+         argument, matching clang `isInLocalScopeForInstantiation`);
+      5. module declaration-image import (`image_spec_defaults_and_messages`,
+         `protoparams.rs`, spec/modules.md §11.11), matching capsule replay
+         on specializations while imported patterns with materialized
+         defaults read `(Some, clear)`;
+      6. failed default-argument instantiation (`reset_failed_default_arg`):
+         restores `(None, set)` and always emits an error diagnostic (even
+         inside SFINAE `decltype` or `requires` per [temp.deduct]/8), so a
+         later use omitting that argument instantiates and reports it again.
+    - *Generic-lambda split by closure scope:* a generic lambda's
+      call-operator specialization is deferred (`(None, set)` unused,
+      `(Some, set)` used, matching clang 19/22) when the closure is written
+      at namespace scope, in an in-class default member initializer, or in a
+      variable template's initializer; when the closure is written in a
+      function scope (block scope of a non-template function or inside a
+      function template body), `decl_in_local_scope` instantiates the
+      default eagerly and the specialization reads `(Some, clear)` both
+      unused and used (differs from clang 19/22, which defers generic lambda
+      call-operator defaults in all five closure scopes).
+    - *End-of-unit meaning with zero errors:* in a complete translation unit
+      with zero error diagnostics, `(None, set)` on a parameter means the
+      parameter has a deferred default argument that was never materialized:
+      no call, unevaluated operand (`decltype`, `noexcept`, `sizeof`),
+      `requires`-expression, constant evaluation, constructor call,
+      inheriting-constructor call, or allocation lookup needed it; or the
+      parameter belongs to an instantiated `CXXDeductionGuide`
+      specialization (whose placeholder default is never evaluated, matching
+      clang 19/22) or an instantiated member function template pattern
+      (`S<int>::m<U>`, whose specializations materialize defaults on use).
+      *Exception (known defect, WP-5494):* an `__attribute__((enable_if(...)))`
+      condition that reads a deferred default does not instantiate it, so the
+      pair stays `(None, set)` with zero errors even though the check needed
+      the value (differs from clang 19/22, which instantiates the deferred
+      default during the `enable_if` check).
+    - *Not specified:* cut-short units, units with prior unrelated errors,
+      and any other redeclaration/inheritance path not pinned above. Tests:
+      `crates/kiln_driver/tests/default_arg_pending.rs`.
 11. **`DeclRefExpr`/`MemberExpr` `aux` = `NonOdrUse`** ([basic.def.odr]/5
     classification, filled by sema).
 12. **String literals:** `AstBuilder::string_literal` takes an already
@@ -22982,8 +23064,16 @@ their return type get distinct designators,
 `discard-mark-return-type-designators.cpp`),
 `subst_discard_marked_len()`.
 
-**Driver.** On whenever keys are (`-fkiln-written-ref-keys`); the hidden
-`-fkiln-discard-marks=off` turns it off. The two-pass check runs with
+**Driver and library entry.** On whenever keys are
+(`-fkiln-written-ref-keys`); `-fkiln-discard-marks=on|off` (last one wins;
+default `on` when keys are recorded; any other value is `invalid value`)
+and `FrontEndOptions::discard_marks` (`Option<bool>`, default `None`
+following the command line; `Some(false)` / `Some(true)` overriding it
+either way; WP-5473) control it. Without `-fkiln-written-ref-keys`,
+`-fkiln-discard-marks=on|off` (and `FrontEndOptions::discard_marks`) has
+no effect and emits no diagnostic. The switch is outside both the PCH
+identity and an implicit module's cache key. The hidden two-pass check
+runs with
 `-fkiln-discard-trials-log=<path>` (the first pass writes the identity
 of every trial, `D|` when it was discarded and `V|` when it was viable,
 sorted) and `-fkiln-discard-trials-skip=<path>` (the second pass reads
@@ -22991,6 +23081,27 @@ the log and skips every trial that was discarded and never viable,
 leaving a non-viable placeholder candidate in its set); a key marked by
 the first pass must be absent from the second (`cargo xtask
 written-refs discard-check`).
+
+**Marks-off contract (WP-5473).** When discarded-only marks are turned off
+(`-fkiln-discard-marks=off` or `FrontEndOptions::discard_marks = Some(false)`),
+the use graph is not built and `subst_discard_marks(key)` is empty for
+every key (`subst_discard_marked_len() == 0`). A consumer may rely on:
+
+- **(a) `spec_misses` identity:** `spec_misses()` and each entry's
+  `SpecMissFrame` class — `DiscardedNoKey`, `CommittedRepeat`, and
+  `Instantiation` included (§18.9.4) — are identical with marks on and
+  with marks off.
+- **(b) PCH-restored vs textual equality:** a unit that restores a PCH
+  snapshot and the same unit including the header textually produce
+  byte-identical key dumps with marks off (whereas with marks on they
+  differ only by the discarded-only marks a snapshot does not carry).
+- **(c) Cross-consumption of PCH snapshots and module images:** a PCH
+  snapshot or module declaration image produced with marks on is consumed
+  unchanged by a run with marks off, and one produced with marks off is
+  consumed unchanged by a run with marks on — no refusal, no warning, and
+  identical rows.
+
+Tests: `crates/kiln_driver/tests/discard_marks.rs`.
 
 **Verifier.** A marked key exists; every named root has a candidate
 declaration at or below the table's declarations and a live place; no
