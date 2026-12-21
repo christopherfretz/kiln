@@ -315,21 +315,39 @@ kinds 1–3, their abandoned parameters, closure classes, call operators,
 captures, and nested local classes/members created inside a failed signature
 or default argument, and returns `false` for the template pattern, successful
 sibling specializations, kind 4/6 declarations themselves, and unmarked
-descendants hanging solely under kind 4 or 6. PCH snapshots carry
-`subst_failed` and `closure_owner` so `in_failed_substitution` answers
-identically after restore. When an interface-internal failed trial builds
-declarations, the C++20 BMI module image imports them with their
-`subst_failed` marks and `closure_owner`, and `Ast::in_failed_substitution`
-answers in the consumer identically to the interface: a module consumer
-receives carried `subst_failed` declarations for closures of failed
-signatures (together with the failed `FunctionSignature` specialization and
-`LocalOfFailedSignature` closure marks) and for kind 6 (`OtherTrapped`) trap
-declarations from interface-internal failed `requires`-expression
-statement-expression trials (structured bindings and their hidden `Var`,
-range-for loop variables, `if` init-statement variables with failing
-initializers, and dependent CTAD variables), whereas an interface-internal
-failed function-template signature with no closure and no trap declaration
-carries none.
+descendants hanging solely under kind 4 or 6. PCH snapshots restore the full
+AST arena—including `subst_failed` and `closure_owner`—so all six failed-trial
+kinds (1–6) survive a PCH snapshot restore and `in_failed_substitution` answers
+identically after restore (including kinds 2 `ExplicitSpecifier`, 3
+`VariablePartialAmbiguity`, and 4 `ClassPartialAmbiguity`). In contrast, a
+C++20 BMI module image carries
+declarations from failed trials only where the image emits them, importing
+each carried declaration with its `subst_failed` mark and `closure_owner` so
+`Ast::in_failed_substitution` and rules (i)/(ii) answer identically in the
+consumer. Specifically, for interface-internal (non-exported) failed trials:
+- kinds 1 (`FunctionSignature`) and 5 (`LocalOfFailedSignature`): carried
+  when the failed signature builds a closure (together with the failed
+  `FunctionSignature` specialization, `LocalOfFailedSignature` marks, and
+  `closure_owner`), whereas an interface-internal failed function-template
+  signature with no closure and no trap declaration carries none;
+- kind 2 (`ExplicitSpecifier`): carries none into a BMI image (neither marked
+  nor as an unmarked copy);
+- kinds 3 (`VariablePartialAmbiguity`) and 4 (`ClassPartialAmbiguity`): carry
+  none into a BMI image (the interface's textual unit holds the marked
+  `INVALID` specialization, while a consumer that only calls an exported
+  trigger receives it neither marked nor as an unmarked copy; a consumer that
+  instantiates an exported template exercising the failed choice produces its
+  own marked specialization locally with rules (i)/(ii) clean);
+- kind 6 (`OtherTrapped`): trap declarations from interface-internal failed
+  `requires`-expression statement-expression trials (structured bindings and
+  their hidden `Var`, range-for loop variables, `if` init-statement variables
+  with failing initializers, and dependent CTAD variables) are carried into
+  the BMI image with their `OtherTrapped` marks.
+
+When the failing template or class itself is `export`ed (so the BMI image
+emits its specialization table), its marked failed specializations of kinds
+2, 3, and 4 are imported with their `subst_failed` marks intact and rules
+(i)/(ii) clean.
 
 **Rule A.** A declaration created while a marked kind 1 or 2
 specialization S was formed belongs to something; none sits unmarked and
