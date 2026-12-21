@@ -14,6 +14,8 @@ use kiln_source::Loc;
 use crate::Sema;
 use crate::type_diff::DiffArgs as _;
 
+type CandRange = Option<(usize, u32, usize, usize)>;
+
 /// How a failed resolution is reported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AddrCtx {
@@ -148,11 +150,11 @@ impl Sema<'_, '_> {
     fn prefer_non_templates(
         &mut self,
         direct: Vec<(DeclId, DeclId)>,
-        templates: Vec<(DeclId, DeclId, Option<(usize, u32, usize, usize)>)>,
+        templates: Vec<(DeclId, DeclId, CandRange)>,
         loc: Loc,
     ) -> Vec<(DeclId, DeclId)> {
         // Fast path: no constrained candidate, nothing to eliminate.
-        let mut kept_direct: Vec<(DeclId, DeclId, Option<(usize, u32, usize, usize)>)>;
+        let mut kept_direct: Vec<(DeclId, DeclId, CandRange)>;
         if direct.iter().any(|&(d, _)| self.ast.templates.trailing_requires.get(d).is_some()) {
             kept_direct = Vec::with_capacity(direct.len());
             for (d, f) in direct {
@@ -484,12 +486,12 @@ impl Sema<'_, '_> {
         explicit: Option<kiln_ast::ids::ArgListId>,
         loc: Loc,
         target: QualType,
-    ) -> Vec<(DeclId, DeclId, Option<(usize, u32, usize, usize)>)> {
+    ) -> Vec<(DeclId, DeclId, CandRange)> {
         let (fnty, member) = self.address_target(target);
         if !self.ast.types.is_function(fnty) {
             return Vec::new();
         }
-        let mut out: Vec<(DeclId, DeclId, DeclId, Option<(usize, u32, usize, usize)>)> = Vec::new();
+        let mut out: Vec<(DeclId, DeclId, DeclId, CandRange)> = Vec::new();
         for (d, f) in cands {
             // clang `AddMatchingTemplateFunction`: only the templates
             // whose kind of member the target can point to are deduced.

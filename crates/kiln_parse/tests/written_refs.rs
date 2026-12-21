@@ -42102,6 +42102,8 @@ using u6 = Ctor<T6, Src2>;
     reason = "order-independence matrix across reaches, nesting, rollback, and keys-off"
 )]
 fn wp4999_keyless_first_instantiation_order_independent_keys() {
+    type LiveUseDrop<'a> = (std::ops::RangeInclusive<u32>, &'a str, usize);
+
     let prelude = "\
 template<bool B, class T = void> struct enable_if {};
 template<class T> struct enable_if<true, T> { using type = T; };
@@ -42124,7 +42126,7 @@ struct node;
     // entity-part key, just as `discarded-only=` is already skipped).
     let key_lines = |src: &str,
                      clang_compat: u32,
-                     drop_b_live_use: Option<(std::ops::RangeInclusive<u32>, &str, usize)>|
+                     drop_b_live_use: Option<LiveUseDrop<'_>>|
      -> Vec<String> {
         let opts = ParseOptions {
             std: kiln_lex::Std::Cxx17,
@@ -42190,7 +42192,7 @@ struct node;
         out
     };
 
-    let pairs: &[(&str, &str, &str, Option<(std::ops::RangeInclusive<u32>, &str, usize)>)] = &[
+    let pairs: &[(&str, &str, &str, Option<LiveUseDrop<'_>>)] = &[
         (
             "class_def",
             "struct opt {
