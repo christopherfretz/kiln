@@ -48481,7 +48481,7 @@ int check(const char*,int,int);
         let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
         pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("t.h", hdr)));
         pp.enter_main_file(main);
-        let (tu, _pp) = kiln_parse::parse_preprocessed(
+        let (tu, pp_out) = kiln_parse::parse_preprocessed(
             pp,
             Arc::clone(&interner),
             &engine,
@@ -48492,7 +48492,7 @@ int check(const char*,int,int);
         let diags = sink.take();
         assert!(diags.is_empty(), "{main_name} compat={clang_compat}: {diags:?}");
         let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(main));
-        drop(_pp);
+        drop(pp_out);
         drop(engine);
         (tu, sm, dump)
     };
