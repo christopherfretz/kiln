@@ -303,6 +303,20 @@ pub(crate) struct PendingFriendCmp {
     pub(crate) pairs: Vec<(DeclId, DeclId)>,
 }
 
+/// Reused candidate-addition scratch buffers and transient `enable_if` POI
+/// override (not snapshotted).
+#[derive(Debug, Default)]
+pub(crate) struct CandScratch {
+    /// Argument and option buffers of call-candidate deductions, one entry
+    /// per nesting level (WP-657).
+    pub(crate) args: Vec<(Vec<overload::ArgInfo>, Vec<overload::IcsOptions>)>,
+    /// Transient point of instantiation for `enable_if` deferred-default
+    /// checks on candidates added to the current overload set (`Loc::INVALID`
+    /// falls back to `set.loc`), cleared across nested operations so it never
+    /// leaks to inner overload resolutions.
+    pub(crate) enable_if_loc: Loc,
+}
+
 /// The semantic-analysis state of one translation unit (spec/sema.md §1).
 ///
 /// `'a` is the borrow of the diagnostics engine and `'sm` the source
@@ -1369,8 +1383,9 @@ pub struct Sema<'a, 'sm> {
     /// The reused buffers of [`Sema::exprs_equivalent`] (WP-645).
     pub(crate) equiv_scratch: std::cell::RefCell<kiln_ast::types::EquivScratch>,
     /// The reused argument and option buffers of call-candidate
-    /// deductions, one entry per nesting level (WP-657).
-    pub(crate) cand_scratch: Vec<(Vec<overload::ArgInfo>, Vec<overload::IcsOptions>)>,
+    /// deductions, one entry per nesting level (WP-657), plus the transient
+    /// `enable_if` point-of-instantiation override.
+    pub(crate) cand_scratch: CandScratch,
     /// The reused template-parameter buffers of deductions, one entry per
     /// nesting level (WP-657).
     pub(crate) deduce_scratch: Vec<Vec<DeclId>>,
@@ -2058,7 +2073,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             inst_outer_anchor: None,
             conv_walk_stack: Vec::new(),
             equiv_scratch: std::cell::RefCell::default(),
-            cand_scratch: Vec::new(),
+            cand_scratch: CandScratch::default(),
             deduce_scratch: Vec::new(),
             delegating: Vec::new(),
             c_tentatives: Vec::new(),
@@ -2357,7 +2372,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let inner = self
             .synth
             .last()
-            .map_or(0, |c| self.inst.stack.len().saturating_sub(c.inst_depth))
+            .map_or(0, |c| {
+                self.inst
+                    .stack
+                    .frames
+                    .get(c.inst_depth..)
+                    .map_or(0, |fs| fs.iter().filter(|f| !f.local_trial).count())
+            })
             .min(inst_notes.len());
         let outer = inst_notes.split_off(inner);
         inst_notes.extend(synth_notes);

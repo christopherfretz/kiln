@@ -1356,12 +1356,13 @@ impl Sema<'_, '_> {
                         // overload (`FK_ConstructorOverloadFailed`):
                         // every viable candidate is noted, the deleted
                         // best among them.
-                        let (set, _) = self.ctor_overload(
+                        let (set, _) = self.ctor_overload_at(
                             class,
                             call.args,
                             crate::class::ctor_select::InitStyle::Direct,
                             false,
                             false,
+                            sites.deleted,
                         );
                         let mut order: Vec<u32> = (0..u32::try_from(set.cands.len())
                             .unwrap_or(u32::MAX))

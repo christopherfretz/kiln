@@ -790,6 +790,7 @@ impl Sema<'_, '_> {
                     availability_checked: false,
                     cwg1558_clang_notes: Vec::new(),
                     attr: crate::templ::stack::FrameAttr::default(),
+                    local_trial: false,
                 });
                 let ctx = self.sess_context();
                 let _ = self.inst.stack.pop();
