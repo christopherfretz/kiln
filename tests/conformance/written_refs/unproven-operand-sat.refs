@@ -2,9 +2,9 @@
 11:54-11:55  type  'T' -> T@11:17 in=IC::value@11:56
 11:64-11:65  expr  'v' -> v@11:22 in=IC::value@11:56
 12:20-12:21  type  'T' -> T@12:17 in=declval@12:24
-14:14-14:18  base  'Base' -> Base@13:8 in=Yes@14:8
-16:12-16:15  type  'Yes' -> Yes@14:8 in=(anonymous)@16:15
-17:12-17:14  type  'No' -> No@15:8 in=(anonymous)@17:14
+14:14-14:18  base  'Base' -> Base@13:8 in=Yes@14:8 routes=ord(::->Base@13:8)
+16:12-16:15  type  'Yes' -> Yes@14:8 in=(anonymous)@16:15 routes=ord(::->Yes@14:8)
+17:12-17:14  type  'No' -> No@15:8 in=(anonymous)@17:14 routes=ord(::->No@15:8)
 19:23-19:24  type  'T' -> T@18:17 in=Inner::Inner<T>@19:26
 19:52-19:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@19:26 held def=2+adl
 19:52-19:57  expr  'probe' def=probe@16:6
@@ -17,15 +17,15 @@
 19:58-19:65  expr  'declval' -> declval<No>@12:24 found=declval@12:24 spec=Inner<No>::Inner<No>@19:26 adl-ns= routes=ord(::->declval@12:24)
 19:58-19:65  expr  'declval' -> declval<Yes>@12:24 found=declval@12:24 spec=Inner<Yes>::Inner<Yes>@19:26 adl-ns= routes=ord(::->declval@12:24)
 21:37-21:38  type  'T' -> T@21:17 in=W::m@21:40
-21:31-21:36  template  'Inner' -> Inner@18:27 in=W::m@21:40
+21:31-21:36  template  'Inner' -> Inner@18:27 in=W::m@21:40 routes=ord(::->Inner@18:27)
 22:33-22:34  base  'T' -> T@22:17 in=Box@22:27
 23:43-23:44  type  'T' -> T@23:17 in=N@23:28
-23:41-23:42  template  'W' -> W@21:27 in=N@23:28
+23:41-23:42  template  'W' -> W@21:27 in=N@23:28 routes=ord(::->W@21:27)
 24:43-24:44  type  'T' -> T@24:17 in=S@24:28
-24:39-24:42  template  'Box' -> Box@22:27 in=S@24:28
-25:46-25:50  type  'Base' -> Base@13:8 in=Tr@25:28
+24:39-24:42  template  'Box' -> Box@22:27 in=S@24:28 routes=ord(::->Box@22:27)
+25:46-25:50  type  'Base' -> Base@13:8 in=Tr@25:28 routes=ord(::->Base@13:8)
 25:56-25:57  type  'T' -> T@25:17 in=Tr@25:28
-25:52-25:55  template  'Box' -> Box@22:27 in=Tr@25:28
+25:52-25:55  template  'Box' -> Box@22:27 in=Tr@25:28 routes=ord(::->Box@22:27)
 26:42-26:43  type  'T' -> T@26:17 in=Rq@26:28
 26:51-26:56  expr  'probe' -> (dependent) in=Rq@26:28 held def=2+adl
 26:51-26:56  expr  'probe' def=probe@16:6
@@ -41,26 +41,26 @@
 27:54-27:55  member  'v' -> Yes::v@14:25 spec=Plain@27:28
 27:54-27:55  member  'v' -> (unresolved) key=sat:Plain@27:28<No> unsatisfied
 27:54-27:55  member  'v' -> Yes::v@14:25 key=sat:Plain@27:28<Yes>
-28:17-28:20  type  'Yes' -> Yes@14:8 in=static_assert@28:1
-28:15-28:16  concept  'N' -> N@23:28 in=static_assert@28:1
-28:28-28:30  type  'No' -> No@15:8 in=static_assert@28:1
-28:26-28:27  concept  'N' -> N@23:28 in=static_assert@28:1
-29:17-29:20  type  'Yes' -> Yes@14:8 in=static_assert@29:1
-29:15-29:16  concept  'S' -> S@24:28 in=static_assert@29:1
-29:28-29:30  type  'No' -> No@15:8 in=static_assert@29:1
-29:26-29:27  concept  'S' -> S@24:28 in=static_assert@29:1
-30:18-30:21  type  'Yes' -> Yes@14:8 in=static_assert@30:1
-30:15-30:17  concept  'Tr' -> Tr@25:28 in=static_assert@30:1
-30:30-30:32  type  'No' -> No@15:8 in=static_assert@30:1
-30:27-30:29  concept  'Tr' -> Tr@25:28 in=static_assert@30:1
-31:18-31:21  type  'Yes' -> Yes@14:8 in=static_assert@31:1
-31:15-31:17  concept  'Rq' -> Rq@26:28 in=static_assert@31:1
-31:30-31:32  type  'No' -> No@15:8 in=static_assert@31:1
-31:27-31:29  concept  'Rq' -> Rq@26:28 in=static_assert@31:1
-32:21-32:24  type  'Yes' -> Yes@14:8 in=static_assert@32:1
-32:15-32:20  concept  'Plain' -> Plain@27:28 in=static_assert@32:1
-32:36-32:38  type  'No' -> No@15:8 in=static_assert@32:1
-32:30-32:35  concept  'Plain' -> Plain@27:28 in=static_assert@32:1
+28:17-28:20  type  'Yes' -> Yes@14:8 in=static_assert@28:1 routes=ord(::->Yes@14:8)
+28:15-28:16  concept  'N' -> N@23:28 in=static_assert@28:1 routes=ord(::->N@23:28)
+28:28-28:30  type  'No' -> No@15:8 in=static_assert@28:1 routes=ord(::->No@15:8)
+28:26-28:27  concept  'N' -> N@23:28 in=static_assert@28:1 routes=ord(::->N@23:28)
+29:17-29:20  type  'Yes' -> Yes@14:8 in=static_assert@29:1 routes=ord(::->Yes@14:8)
+29:15-29:16  concept  'S' -> S@24:28 in=static_assert@29:1 routes=ord(::->S@24:28)
+29:28-29:30  type  'No' -> No@15:8 in=static_assert@29:1 routes=ord(::->No@15:8)
+29:26-29:27  concept  'S' -> S@24:28 in=static_assert@29:1 routes=ord(::->S@24:28)
+30:18-30:21  type  'Yes' -> Yes@14:8 in=static_assert@30:1 routes=ord(::->Yes@14:8)
+30:15-30:17  concept  'Tr' -> Tr@25:28 in=static_assert@30:1 routes=ord(::->Tr@25:28)
+30:30-30:32  type  'No' -> No@15:8 in=static_assert@30:1 routes=ord(::->No@15:8)
+30:27-30:29  concept  'Tr' -> Tr@25:28 in=static_assert@30:1 routes=ord(::->Tr@25:28)
+31:18-31:21  type  'Yes' -> Yes@14:8 in=static_assert@31:1 routes=ord(::->Yes@14:8)
+31:15-31:17  concept  'Rq' -> Rq@26:28 in=static_assert@31:1 routes=ord(::->Rq@26:28)
+31:30-31:32  type  'No' -> No@15:8 in=static_assert@31:1 routes=ord(::->No@15:8)
+31:27-31:29  concept  'Rq' -> Rq@26:28 in=static_assert@31:1 routes=ord(::->Rq@26:28)
+32:21-32:24  type  'Yes' -> Yes@14:8 in=static_assert@32:1 routes=ord(::->Yes@14:8)
+32:15-32:20  concept  'Plain' -> Plain@27:28 in=static_assert@32:1 routes=ord(::->Plain@27:28)
+32:36-32:38  type  'No' -> No@15:8 in=static_assert@32:1 routes=ord(::->No@15:8)
+32:30-32:35  concept  'Plain' -> Plain@27:28 in=static_assert@32:1 routes=ord(::->Plain@27:28)
 keys  key=sat:N@23:28<No> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:N@23:28<No> place=written:concept@28:26
 keys  key=sat:N@23:28<No> root[0]=noexcept(W<No>())

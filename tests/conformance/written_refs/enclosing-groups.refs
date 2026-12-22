@@ -19,7 +19,7 @@
 28:3-28:6  nns  'lib' -> lib@10:11 in=x@28:14 shared=y@28:17 routes=ord(::->lib@10:11)
 28:8-28:13  type  'Shape' -> lib::Shape@11:8 q=28:3 in=x@28:14 shared=y@28:17 routes=qual(lib@10:11->lib::Shape@11:8)
 28:21-28:22  expr  'x' -> x@28:14 in=y@28:17
-29:17-29:21  type  'Pair' -> Pair@20:8 in=(anonymous)@29:8
+29:17-29:21  type  'Pair' -> Pair@20:8 in=(anonymous)@29:8 routes=ord(::->Pair@20:8)
 30:9-30:10  expr  'a' -> a@29:9 in=local@27:5
 31:9-31:10  expr  'b' -> b@29:12 in=local@27:5
 32:10-32:11  expr  'y' -> y@28:17 in=local@27:5

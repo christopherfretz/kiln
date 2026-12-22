@@ -11,7 +11,7 @@
 23:17-23:22  using-decl  'Color' -> lib::Color@14:12 q=23:12 in=Color@23:17 routes=qual(lib@9:11->lib::Color@14:12)
 29:3-29:7  type  'Base' -> Base@25:8 in=Base::operator=@29:9 how=injected
 29:25-29:29  type  'Base' -> Base@25:8 in=(anonymous)@29:31 how=injected
-31:18-31:22  base  'Base' -> Base@25:8 in=Derived@31:8
+31:18-31:22  base  'Base' -> Base@25:8 in=Derived@31:8 routes=ord(::->Base@25:8)
 32:9-32:13  nns  'Base' -> Base@25:8 found=Base@25:8 in=Derived::Derived@32:15 how=injected
 32:15-32:19  using-decl  'Base' -> Base::Base@26:3 q=32:9 in=Derived::Derived@32:15
 33:9-33:13  nns  'Base' -> Base@25:8 found=Base@25:8 in=Derived::value@33:15 how=injected

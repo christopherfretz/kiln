@@ -3,7 +3,7 @@
 13:54-13:55  nns  'T' -> T@13:17 in=lib::SU@13:27
 13:57-13:65  type  'iterator' -> (dependent) q=13:54 in=lib::SU@13:27 dep-lookup=type-member
 13:57-13:65  type  'iterator' -> (unresolved) key=partial:lib::SU@13:27<int, void *> failed
-13:42-13:44  nns  'id' -> lib::id@10:27 in=lib::SU@13:27
+13:42-13:44  nns  'id' -> lib::id@10:27 in=lib::SU@13:27 routes=ord(lib@9:11->lib::id@10:27)
 13:68-13:72  type  'type' -> (dependent) q=13:42 in=lib::SU@13:27 dep-lookup=type-member
 13:27-13:29  spec-target  'SU' -> lib::SU@12:41 in=lib::SU@13:27
 15:30-15:31  type  'T' -> T@15:17 in=lib::SQ@15:27
@@ -17,11 +17,11 @@
 17:49-17:50  nns  'C' -> C@17:17 in=lib::WU@17:76
 17:52-17:60  type  'iterator' -> (dependent) q=17:49 in=lib::WU@17:76 dep-lookup=type-member
 17:52-17:60  type  'iterator' -> (unresolved) key=default:lib::WU@17:76<int>#1 failed
-17:37-17:39  nns  'id' -> lib::id@10:27 in=lib::WU@17:76
+17:37-17:39  nns  'id' -> lib::id@10:27 in=lib::WU@17:76 routes=ord(lib@9:11->lib::id@10:27)
 17:63-17:67  type  'type' -> (dependent) q=17:37 in=lib::WU@17:76 dep-lookup=type-member
 18:27-18:28  type  'C' -> C@18:17 in=(anonymous)@18:31
 18:36-18:37  type  'C' -> C@18:17 in=(anonymous)@18:41
-18:33-18:35  template  'WU' -> lib::WU@17:76 in=(anonymous)@18:41
+18:33-18:35  template  'WU' -> lib::WU@17:76 in=(anonymous)@18:41 routes=ord(lib@9:11->lib::WU@17:76)
 20:39-20:42  nns  'lib' -> lib@9:11 q=::20:37 in=lib::WQ@20:83 routes=qual(::->lib@9:11)
 20:56-20:57  nns  'C' -> C@20:17 in=lib::WQ@20:83
 20:59-20:67  type  'iterator' -> (dependent) q=20:56 in=lib::WQ@20:83 dep-lookup=type-member
@@ -30,7 +30,7 @@
 20:70-20:74  type  'type' -> (dependent) q=20:44 in=lib::WQ@20:83 dep-lookup=type-member
 21:27-21:28  type  'C' -> C@21:17 in=(anonymous)@21:31
 21:36-21:37  type  'C' -> C@21:17 in=(anonymous)@21:41
-21:33-21:35  template  'WQ' -> lib::WQ@20:83 in=(anonymous)@21:41
+21:33-21:35  template  'WQ' -> lib::WQ@20:83 in=(anonymous)@21:41 routes=ord(lib@9:11->lib::WQ@20:83)
 23:22-23:24  expr  'wu' -> lib::wu@19:5 in=lib::use_w@23:5 adl-ns= routes=ord(lib@9:11->lib::wu@19:5)
 23:30-23:32  expr  'wq' -> lib::wq@22:5 in=lib::use_w@23:5 adl-ns= routes=ord(lib@9:11->lib::wq@22:5)
 26:15-26:18  nns  'lib' -> lib@9:11 in=static_assert@26:1 routes=ord(::->lib@9:11)

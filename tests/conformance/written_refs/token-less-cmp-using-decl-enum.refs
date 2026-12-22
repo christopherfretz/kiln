@@ -1,5 +1,5 @@
-8:97-8:98  type  'E' -> ext::E@8:22 in=(anonymous)@8:98
-8:100-8:101  type  'E' -> ext::E@8:22 in=(anonymous)@8:101
+8:97-8:98  type  'E' -> ext::E@8:22 in=(anonymous)@8:98 routes=ord(ext@8:11->ext::E@8:22)
+8:100-8:101  type  'E' -> ext::E@8:22 in=(anonymous)@8:101 routes=ord(ext@8:11->ext::E@8:22)
 9:28-9:31  nns  'ext' -> ext@8:11 q=::9:26 in=legacy::operator==@9:38 routes=qual(::->ext@8:11)
 9:33-9:36  nns  'ops' -> ext::ops@8:65 q=9:28 in=legacy::operator==@9:38 routes=qual(ext@8:11->ext::ops@8:65)
 9:38-9:48  using-decl  'operator==' -> ext::ops::operator==@8:86 q=9:33 in=legacy::operator==@9:38 routes=qual(ext::ops@8:65->ext::ops::operator==@8:86)

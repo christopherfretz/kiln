@@ -9,9 +9,9 @@
 11:59-11:60  member  'f' -> (unresolved) key=partial:vt@11:34<int, void> failed
 11:59-11:60  member  'f' -> F::f@13:8 key=partial:vt@11:34<F, void>
 11:34-11:36  spec-target  'vt' -> vt@10:48 in=vt@11:34
-15:18-15:19  type  'F' -> F@12:8 in=static_assert@15:1
-15:15-15:17  expr  'vt' -> vt@11:34 found=vt@10:48 in=static_assert@15:1
-16:15-16:17  expr  'vt' -> vt@10:48 found=vt@10:48 in=static_assert@16:1
+15:18-15:19  type  'F' -> F@12:8 in=static_assert@15:1 routes=ord(::->F@12:8)
+15:15-15:17  expr  'vt' -> vt@11:34 found=vt@10:48 in=static_assert@15:1 routes=ord(::->vt@10:48)
+16:15-16:17  expr  'vt' -> vt@10:48 found=vt@10:48 in=static_assert@16:1 routes=ord(::->vt@10:48)
 keys  key=partial:vt@11:34<F, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:vt@11:34<F, void> place=written:expr@15:15
 keys  key=partial:vt@11:34<F, void> root[0]=F

@@ -5,7 +5,7 @@
 17:27-17:43  expr  'find_shared_base' -> (unresolved) key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> how=adl adl-ns=smart@9:11,user@37:11 adl-cls=smart::RefCount@12:29,user::WrongPolicy@39:8,smart::SharedBase@29:8 adl-bring=smart@9:11<-smart::RefCount@12:29,smart::SharedBase@29:8;user@37:11<-user::WrongPolicy@39:8 routes=adl-friend(smart::SharedBase@29:8->smart::find_shared_base@31:3) failed
 17:27-17:43  expr  'find_shared_base' -> smart::find_shared_base@31:3 key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> how=adl adl-ns=smart@9:11,user@37:11 adl-cls=smart::RefCount@12:29,user::Enabled@40:8,smart::SharedBase@29:8 adl-bring=smart@9:11<-smart::RefCount@12:29,smart::SharedBase@29:8;user@37:11<-user::Enabled@40:8 routes=adl-friend(smart::SharedBase@29:8->smart::find_shared_base@31:3)
 18:30-18:36  expr  'Policy' -> Policy@14:23 in=smart::Holder::base_t@17:9 would-be-dep
-18:21-18:29  template  'RefCount' -> smart::RefCount@12:29 in=smart::Holder::base_t@17:9
+18:21-18:29  template  'RefCount' -> smart::RefCount@12:29 in=smart::Holder::base_t@17:9 routes=ord(smart@9:11->smart::RefCount@12:29)
 18:7-18:14  expr  'declval' -> (dependent) in=smart::Holder::base_t@17:9 held def=1+adl
 18:7-18:14  expr  'declval' def=smart::declval@10:23
 18:7-18:14  expr  'declval' -> smart::declval<const smart::RefCount<0> &>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::Enabled, 0>@15:8 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
@@ -26,11 +26,11 @@
 25:19-25:20  type  'U' -> U@24:18 in=smart::Holder::has_base@25:10
 25:36-25:37  type  'U' -> U@24:18 in=smart::Holder::has_base@25:10
 25:29-25:35  template  'base_t' -> smart::Holder::base_t@17:9 in=smart::Holder::has_base@25:10
-25:22-25:28  template  'void_t' -> smart::void_t@11:26 in=smart::Holder::has_base@25:10
+25:22-25:28  template  'void_t' -> smart::void_t@11:26 in=smart::Holder::has_base@25:10 routes=ord(smart@9:11->smart::void_t@11:26)
 25:10-25:18  spec-target  'has_base' -> smart::Holder::has_base@22:10 in=smart::Holder::has_base@25:10
 30:16-30:26  type  'SharedBase' -> smart::SharedBase@29:8 in=smart::SharedBase::@31:3 how=injected
 31:35-31:41  expr  'Policy' -> Policy@28:23 in=(anonymous)@31:43
-31:26-31:34  template  'RefCount' -> smart::RefCount@12:29 in=(anonymous)@31:43
+31:26-31:34  template  'RefCount' -> smart::RefCount@12:29 in=(anonymous)@31:43 routes=ord(smart@9:11->smart::RefCount@12:29)
 31:51-31:61  type  'SharedBase' -> smart::SharedBase@29:8 in=p@31:63 how=injected
 32:12-32:13  expr  'p' -> p@31:63 in=smart::find_shared_base@31:3
 39:22-39:27  nns  'smart' -> smart@9:11 in=user::WrongPolicy@39:8 routes=ord(::->smart@9:11)

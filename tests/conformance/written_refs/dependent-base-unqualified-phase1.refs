@@ -1,0 +1,65 @@
+21:19-21:26  spec-target  'DepBase' -> legacy::DepBase@20:26 in=legacy::DepBase@21:19
+26:37-26:38  base  'T' -> T@26:16 in=legacy::DepParam@26:26
+27:3-27:6  type  'Ref' -> legacy::Ref@12:8 in=legacy::DepParam::get@27:7 routes=ord(legacy@11:11->legacy::Ref@12:8)
+27:28-27:31  type  'Ref' -> legacy::Ref@12:8 in=legacy::DepParam::get@27:7 routes=ord(legacy@11:11->legacy::Ref@12:8)
+28:33-28:37  expr  'gvar' -> legacy::gvar@13:5 in=legacy::DepParam::read_var@28:7 routes=ord(legacy@11:11->legacy::gvar@13:5)
+31:44-31:45  type  'T' -> T@31:16 in=legacy::DepSpec@31:26
+31:36-31:43  base  'DepBase' -> legacy::DepBase@20:26 in=legacy::DepSpec@31:26 routes=ord(legacy@11:11->legacy::DepBase@20:26)
+32:3-32:6  type  'Ref' -> legacy::Ref@12:8 in=legacy::DepSpec::get@32:7 routes=ord(legacy@11:11->legacy::Ref@12:8)
+32:28-32:31  type  'Ref' -> legacy::Ref@12:8 in=legacy::DepSpec::get@32:7 routes=ord(legacy@11:11->legacy::Ref@12:8)
+33:33-33:37  expr  'gvar' -> legacy::gvar@13:5 in=legacy::DepSpec::read_var@33:7 routes=ord(legacy@11:11->legacy::gvar@13:5)
+36:40-36:42  base  'Bs' -> Bs@36:19 in=legacy::DepPack@36:30
+37:3-37:6  type  'Ref' -> legacy::Ref@12:8 in=legacy::DepPack::get@37:7 routes=ord(legacy@11:11->legacy::Ref@12:8)
+37:28-37:31  type  'Ref' -> legacy::Ref@12:8 in=legacy::DepPack::get@37:7 routes=ord(legacy@11:11->legacy::Ref@12:8)
+38:33-38:37  expr  'gvar' -> legacy::gvar@13:5 in=legacy::DepPack::read_var@38:7 routes=ord(legacy@11:11->legacy::gvar@13:5)
+46:26-46:35  base  'InnerBase' -> legacy::DepOuter::InnerBase@42:10 in=legacy::DepOuter::DepCtxDerived@46:10
+47:5-47:8  type  'Ref' -> legacy::Ref@12:8 in=legacy::DepOuter::DepCtxDerived::get@47:9 routes=ord(legacy@11:11->legacy::Ref@12:8)
+47:30-47:33  type  'Ref' -> legacy::Ref@12:8 in=legacy::DepOuter::DepCtxDerived::get@47:9 routes=ord(legacy@11:11->legacy::Ref@12:8)
+48:35-48:39  expr  'gvar' -> legacy::gvar@13:5 in=legacy::DepOuter::DepCtxDerived::read_var@48:9 routes=ord(legacy@11:11->legacy::gvar@13:5)
+52:43-52:49  type  'HasRef' -> legacy::HasRef@15:8 in=static_assert@52:1 routes=ord(legacy@11:11->legacy::HasRef@15:8)
+52:34-52:42  template  'DepParam' -> legacy::DepParam@26:26 in=static_assert@52:1 routes=ord(legacy@11:11->legacy::DepParam@26:26)
+52:53-52:56  member  'get' -> legacy::DepParam<legacy::HasRef>::get@27:7 in=static_assert@52:1
+52:61-52:67  nns  'legacy' -> legacy@11:11 in=static_assert@52:1 routes=ord(::->legacy@11:11)
+52:69-52:72  type  'Ref' -> legacy::Ref@12:8 q=52:61 in=static_assert@52:1 routes=qual(legacy@11:11->legacy::Ref@12:8)
+53:34-53:41  template  'DepSpec' -> legacy::DepSpec@31:26 in=static_assert@53:1 routes=ord(legacy@11:11->legacy::DepSpec@31:26)
+53:49-53:52  member  'get' -> legacy::DepSpec<int>::get@32:7 in=static_assert@53:1
+53:57-53:63  nns  'legacy' -> legacy@11:11 in=static_assert@53:1 routes=ord(::->legacy@11:11)
+53:65-53:68  type  'Ref' -> legacy::Ref@12:8 q=53:57 in=static_assert@53:1 routes=qual(legacy@11:11->legacy::Ref@12:8)
+54:42-54:48  type  'HasRef' -> legacy::HasRef@15:8 in=static_assert@54:1 routes=ord(legacy@11:11->legacy::HasRef@15:8)
+54:34-54:41  template  'DepPack' -> legacy::DepPack@36:30 in=static_assert@54:1 routes=ord(legacy@11:11->legacy::DepPack@36:30)
+54:52-54:55  member  'get' -> legacy::DepPack<legacy::HasRef>::get@37:7 in=static_assert@54:1
+54:60-54:66  nns  'legacy' -> legacy@11:11 in=static_assert@54:1 routes=ord(::->legacy@11:11)
+54:68-54:71  type  'Ref' -> legacy::Ref@12:8 q=54:60 in=static_assert@54:1 routes=qual(legacy@11:11->legacy::Ref@12:8)
+55:34-55:42  nns  'DepOuter' -> legacy::DepOuter@41:26 in=static_assert@55:1 routes=ord(legacy@11:11->legacy::DepOuter@41:26)
+55:49-55:62  type  'DepCtxDerived' -> legacy::DepOuter<int>::DepCtxDerived@46:10 q=55:34 in=static_assert@55:1
+55:65-55:68  member  'get' -> legacy::DepOuter<int>::DepCtxDerived::get@47:9 in=static_assert@55:1
+55:73-55:79  nns  'legacy' -> legacy@11:11 in=static_assert@55:1 routes=ord(::->legacy@11:11)
+55:81-55:84  type  'Ref' -> legacy::Ref@12:8 q=55:73 in=static_assert@55:1 routes=qual(legacy@11:11->legacy::Ref@12:8)
+59:19-59:25  using-directive  'legacy' -> legacy@11:11 in=using-directive@59:3 routes=ord(::->legacy@11:11)
+60:12-60:18  type  'HasRef' -> legacy::HasRef@15:8 in=a@60:20 udir=legacy@59:3 routes=ord(::,udir=legacy@59:3->legacy::HasRef@15:8)
+60:3-60:11  template  'DepParam' -> legacy::DepParam@26:26 in=a@60:20 udir=legacy@59:3 routes=ord(::,udir=legacy@59:3->legacy::DepParam@26:26)
+61:3-61:10  template  'DepSpec' -> legacy::DepSpec@31:26 in=b@61:16 udir=legacy@59:3 routes=ord(::,udir=legacy@59:3->legacy::DepSpec@31:26)
+62:11-62:17  type  'HasRef' -> legacy::HasRef@15:8 in=c@62:19 udir=legacy@59:3 routes=ord(::,udir=legacy@59:3->legacy::HasRef@15:8)
+62:3-62:10  template  'DepPack' -> legacy::DepPack@36:30 in=c@62:19 udir=legacy@59:3 routes=ord(::,udir=legacy@59:3->legacy::DepPack@36:30)
+63:3-63:11  nns  'DepOuter' -> legacy::DepOuter@41:26 in=d@63:32 udir=legacy@59:3 routes=ord(::,udir=legacy@59:3->legacy::DepOuter@41:26)
+63:18-63:31  type  'DepCtxDerived' -> legacy::DepOuter<int>::DepCtxDerived@46:10 q=63:3 in=d@63:32
+64:7-64:8  expr  'a' -> a@60:20 in=main@58:5
+64:9-64:12  member  'get' -> legacy::DepParam<legacy::HasRef>::get@27:7 in=main@58:5
+64:15-64:16  member  'v' -> legacy::Ref::v@12:18 in=main@58:5
+64:25-64:26  expr  'a' -> a@60:20 in=main@58:5
+64:27-64:35  member  'read_var' -> legacy::DepParam<legacy::HasRef>::read_var@28:7 in=main@58:5
+65:7-65:8  expr  'b' -> b@61:16 in=main@58:5
+65:9-65:12  member  'get' -> legacy::DepSpec<int>::get@32:7 in=main@58:5
+65:15-65:16  member  'v' -> legacy::Ref::v@12:18 in=main@58:5
+65:25-65:26  expr  'b' -> b@61:16 in=main@58:5
+65:27-65:35  member  'read_var' -> legacy::DepSpec<int>::read_var@33:7 in=main@58:5
+66:7-66:8  expr  'c' -> c@62:19 in=main@58:5
+66:9-66:12  member  'get' -> legacy::DepPack<legacy::HasRef>::get@37:7 in=main@58:5
+66:15-66:16  member  'v' -> legacy::Ref::v@12:18 in=main@58:5
+66:25-66:26  expr  'c' -> c@62:19 in=main@58:5
+66:27-66:35  member  'read_var' -> legacy::DepPack<legacy::HasRef>::read_var@38:7 in=main@58:5
+67:7-67:8  expr  'd' -> d@63:32 in=main@58:5
+67:9-67:12  member  'get' -> legacy::DepOuter<int>::DepCtxDerived::get@47:9 in=main@58:5
+67:15-67:16  member  'v' -> legacy::Ref::v@12:18 in=main@58:5
+67:25-67:26  expr  'd' -> d@63:32 in=main@58:5
+67:27-67:35  member  'read_var' -> legacy::DepOuter<int>::DepCtxDerived::read_var@48:9 in=main@58:5
