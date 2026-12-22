@@ -7675,6 +7675,12 @@ module image, or AST format change:
   `NonBodyOccurrence` to exact holder entries) and propagating the enclosing
   statement's outside-evaluated flag so R1 roots at evaluated scope preserve
   `Decays` while those nested inside non-evaluated wrappers stay `Unknown`.
+  R1 initializers (`DeclStmt`, init-statements, and condition declarations) also
+  feed child-lambda discovery, so a lambda wrapped in a constructor or list
+  initializer (`Fn g = [&]{...};`, `if (Fn g = [&]{...}; c)`,
+  `if (Fn g = [&]{...})`) is discovered as a direct child lambda of the
+  enclosing function (preserving `LengthObserved` for bound observers and
+  `Unknown` for plain call arguments inside the lambda body, never `Decays`).
 - **R2 (Non-template call operator)**. A `CXXOperatorCallExpr` for `operator()`
   at argument index `i >= 1` (parameter `i - 1`) on an object whose canonical
   type is a complete, non-dependent, non-lambda, non-local, non-pattern class

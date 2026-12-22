@@ -541,6 +541,7 @@ fn statements_for_holder(
                     && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
                 {
                     roots.push(init);
+                    lambda_roots.push(init);
                 }
                 roots.extend(x.cond);
                 stack.extend(x.then);
@@ -554,6 +555,7 @@ fn statements_for_holder(
                     && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
                 {
                     roots.push(init);
+                    lambda_roots.push(init);
                 }
                 roots.push(x.cond);
                 stack.push(x.body);
@@ -568,6 +570,7 @@ fn statements_for_holder(
                     && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
                 {
                     roots.push(init);
+                    lambda_roots.push(init);
                 }
                 roots.extend(x.cond);
                 roots.extend(x.inc);
@@ -576,9 +579,10 @@ fn statements_for_holder(
             // WP-5520 R1: eligible automatic local initializers enter `roots`
             // (so only a literal inside a proven call or bound observer is
             // classified; `const char* p = #x`, `T v(#x)`, `auto& r = #x`,
-            // `char a[] = #x`, and structured bindings stay excluded). Other
-            // non-constexpr locals still feed `lambda_roots` so WP-5503 lambda
-            // discovery is preserved.
+            // `char a[] = #x`, and structured bindings stay excluded). Every
+            // non-constexpr local (including R1 locals) also feeds
+            // `lambda_roots` so a lambda wrapped in a constructor or list
+            // initializer (`Fn g = [&]{...};`) stays a discovered child lambda.
             S::DeclStmt => {
                 for d in ast.lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
                     if let Some(v) = ast.decls.var(d)
@@ -586,7 +590,8 @@ fn statements_for_holder(
                     {
                         if is_r1_local_var(ast, d) {
                             roots.push(init);
-                        } else if !v.spec.is_constexpr() {
+                        }
+                        if !v.spec.is_constexpr() {
                             lambda_roots.push(init);
                         }
                     }

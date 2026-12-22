@@ -17,8 +17,8 @@ use kiln_ast::written_refs::RefRole;
 use kiln_ast::{Ast, DeclId, ExprId};
 use kiln_driver::front_end::{FrontEnd, run_front_end};
 use kiln_driver::{
-    HoldersInexactReason, LandingReason, RequalReason, StringizedHolders, StringizedKind,
-    respell_stringized_argument_admissible, stringized_argument_certificate,
+    HoldersInexactReason, LandingReason, RequalReason, StringizedHolder, StringizedHolders,
+    StringizedKind, respell_stringized_argument_admissible, stringized_argument_certificate,
     stringized_literal_holders, stringized_literal_holders_at, stringized_literal_kind,
     stringized_literal_kind_in,
 };
@@ -1203,4 +1203,83 @@ struct F { template <unsigned long N, class T> bool operator()(const char (&)[N]
 void body(int x) { CALL(x); }
 ";
     check_ordinary("-std=c++17", src_arr_ref, lo, false, "r3_dep_array_ref");
+}
+
+#[test]
+fn r1_initializer_lambda_discovery_and_controls() {
+    let lo = StringizedKind::LengthObserved;
+    let unk = StringizedKind::Unknown;
+    let fn_header = "\
+namespace old { int get(int); }
+bool check(const char*, int);
+struct Fn {
+    template <class L> Fn(L) {}
+    explicit operator bool() const { return true; }
+};
+";
+    let cases: &[(&str, &str, StringizedKind)] = &[
+        // Three DeclStmt constructor/list-init shapes wrapping a sizeof lambda.
+        ("decl_copy_init_sizeof", "Fn g = [&]{ (void)sizeof(#v); }; (void)g;", lo),
+        ("decl_direct_init_sizeof", "Fn g([&]{ (void)sizeof(#v); }); (void)g;", lo),
+        ("decl_list_init_sizeof", "Fn g{[&]{ (void)sizeof(#v); }}; (void)g;", lo),
+        // Call-argument lambda under constructor stays exact Unknown (never Decays).
+        ("decl_copy_init_call_arg", "Fn g = [&]{ (void)check(#v, 1); }; (void)g;", unk),
+        // Controls: plain auto lambda and static local constructor-wrapped lambda.
+        ("ctrl_auto_sizeof", "auto g = [&]{ (void)sizeof(#v); }; (void)g;", lo),
+        ("ctrl_static_fn_sizeof", "static Fn g = [&]{ (void)sizeof(#v); }; (void)g;", lo),
+        // New R1 positions: if-init and condition declaration match DeclStmt (never Decays).
+        ("if_init_fn_sizeof", "if (Fn g = [&]{ (void)sizeof(#v); }; true) { (void)g; }", lo),
+        ("if_init_fn_call_arg", "if (Fn g = [&]{ (void)check(#v, 1); }; true) { (void)g; }", unk),
+        ("if_cond_var_fn_sizeof", "if (Fn g = [&]{ (void)sizeof(#v); }) { (void)g; }", lo),
+        ("if_cond_var_fn_call_arg", "if (Fn g = [&]{ (void)check(#v, 1); }) { (void)g; }", unk),
+    ];
+
+    for &(label, replacement, want_kind) in cases {
+        let src = format!(
+            "{fn_header}\n#define APPLY(v) {replacement}\n#define CALL(x) APPLY(old::get(x))\nvoid body(int x) {{ CALL(x); }}\n"
+        );
+        for compat in [19u8, 22u8] {
+            parse_std("-std=c++17", &src, compat, false, |fe, session| {
+                let lit = find_single_macro_lit(fe.ast);
+                let loc = first_macro_loc(fe.ast, lit);
+                let body_fn = find_fn_defs(fe.ast, "body")[0];
+                let lambdas = find_lambda_defs(fe.ast);
+                assert_eq!(lambdas.len(), 1, "{label} compat {compat}: expected 1 lambda");
+                let lam = lambdas[0];
+
+                // The location query excludes lambda bodies by design (`ordinary_context`),
+                // so it answers `Unknown` for every lambda-body shape.
+                assert_eq!(
+                    stringized_literal_kind(session, loc),
+                    StringizedKind::Unknown,
+                    "{label} compat {compat}: kind(loc)"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, body_fn, lit),
+                    want_kind,
+                    "{label} compat {compat}: kind_in(body)"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, lam, lit),
+                    want_kind,
+                    "{label} compat {compat}: kind_in(lambda)"
+                );
+
+                let h = stringized_literal_holders(session, lit);
+                assert_eq!(
+                    h,
+                    stringized_literal_holders_at(session, loc),
+                    "{label} compat {compat}: holders_at"
+                );
+                assert!(h.exact, "{label} compat {compat}: expected exact, got {h:?}");
+                assert_eq!(h.inexact_reason, None, "{label} compat {compat}");
+                assert_eq!(h.verdict, want_kind, "{label} compat {compat}");
+                assert_eq!(
+                    h.holders,
+                    vec![StringizedHolder { holder: lam, kind: want_kind }],
+                    "{label} compat {compat}: exact lambda holder"
+                );
+            });
+        }
+    }
 }

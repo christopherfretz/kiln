@@ -182,6 +182,9 @@ fn merge_found(acc: CallOpFound, next: CallOpFound) -> CallOpFound {
             CallOpFound::One { decl: d1, is_template: t1, virt_root: v1 },
             CallOpFound::One { decl: d2, is_template: t2, virt_root: v2 },
         ) => {
+            // Defense in depth: `v1.is_some()` only decides ill-formed
+            // non-virtual diamonds where ambiguous derived-to-base conversion
+            // is diagnosed first.
             if d1 == d2 && t1 == t2 && v1.is_some() && v1 == v2 {
                 CallOpFound::One { decl: d1, is_template: t1, virt_root: v1 }
             } else {
@@ -416,6 +419,8 @@ fn call_op_method_ok(ast: &Ast, d: DeclId, param_idx: usize, require_non_depende
         let Some(ty) = target_param else {
             return false;
         };
+        // Defense in depth: implied by the canonical `const char*` check below
+        // because no dependent pattern type canonicalizes to `const char*`.
         if require_non_dependent && ast.types.is_dependent(ty) {
             return false;
         }
