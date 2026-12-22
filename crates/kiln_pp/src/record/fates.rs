@@ -22,14 +22,15 @@
 //! argument is dropped).
 
 use std::fmt::Write as _;
+use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_lex::{Interner, Punct, Symbol};
 use kiln_source::{ExpansionKind, Loc, SourceManager, Span};
 
 use super::{
-    CondOutcome, DefSource, Dumper, EntryKind, ExpFlags, ExpIx, MadeKind, NONE, Origin, ParamUse,
-    PpRecord, RecordFlags, SpelledIn,
+    CondOutcome, DefSource, Dumper, EntryKind, ExpFlags, ExpIx, IX_MASK, MadeKind, NONE, Origin,
+    ParamUse, PpRecord, RecordFlags, SpelledIn,
 };
 use crate::macros::MacroDef;
 use crate::tok::PpTok;
@@ -146,6 +147,292 @@ pub(super) enum OpKind {
     Stringized,
 }
 
+/// Which `#`-directive occupied a recorded directive line
+/// ([`PpRecord::dir_facts`], WP-5533).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum DirLineKind {
+    /// `#` followed by end of line (null directive).
+    Null = 0,
+    /// `# <number> ...` GNU line marker.
+    LineMarker = 1,
+    /// `#if`.
+    If = 2,
+    /// `#ifdef`.
+    Ifdef = 3,
+    /// `#ifndef`.
+    Ifndef = 4,
+    /// `#elif`.
+    Elif = 5,
+    /// `#elifdef`.
+    Elifdef = 6,
+    /// `#elifndef`.
+    Elifndef = 7,
+    /// `#else`.
+    Else = 8,
+    /// `#endif`.
+    Endif = 9,
+    /// `#include`.
+    Include = 10,
+    /// `#include_next`.
+    IncludeNext = 11,
+    /// `#import`.
+    Import = 12,
+    /// `#embed`.
+    Embed = 13,
+    /// `#define`.
+    Define = 14,
+    /// `#undef`.
+    Undef = 15,
+    /// `#line`.
+    Line = 16,
+    /// `#error`.
+    Error = 17,
+    /// `#warning`.
+    Warning = 18,
+    /// `#pragma`.
+    Pragma = 19,
+    /// `#ident`.
+    Ident = 20,
+    /// `#sccs`.
+    Sccs = 21,
+    /// `#__include_macros` (`-imacros` entry in the predefines buffer).
+    IncludeMacros = 22,
+    /// Unrecognized `#<name>` directive.
+    Invalid = 23,
+}
+
+impl DirLineKind {
+    /// Decode from the low 5 bits of a `dir_info` byte.
+    pub(crate) const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Null),
+            1 => Some(Self::LineMarker),
+            2 => Some(Self::If),
+            3 => Some(Self::Ifdef),
+            4 => Some(Self::Ifndef),
+            5 => Some(Self::Elif),
+            6 => Some(Self::Elifdef),
+            7 => Some(Self::Elifndef),
+            8 => Some(Self::Else),
+            9 => Some(Self::Endif),
+            10 => Some(Self::Include),
+            11 => Some(Self::IncludeNext),
+            12 => Some(Self::Import),
+            13 => Some(Self::Embed),
+            14 => Some(Self::Define),
+            15 => Some(Self::Undef),
+            16 => Some(Self::Line),
+            17 => Some(Self::Error),
+            18 => Some(Self::Warning),
+            19 => Some(Self::Pragma),
+            20 => Some(Self::Ident),
+            21 => Some(Self::Sccs),
+            22 => Some(Self::IncludeMacros),
+            23 => Some(Self::Invalid),
+            _ => None,
+        }
+    }
+
+    /// Stable spelling used by [`PpRecord::dump_dir_facts`].
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Null => "null",
+            Self::LineMarker => "line-marker",
+            Self::If => "if",
+            Self::Ifdef => "ifdef",
+            Self::Ifndef => "ifndef",
+            Self::Elif => "elif",
+            Self::Elifdef => "elifdef",
+            Self::Elifndef => "elifndef",
+            Self::Else => "else",
+            Self::Endif => "endif",
+            Self::Include => "include",
+            Self::IncludeNext => "include_next",
+            Self::Import => "import",
+            Self::Embed => "embed",
+            Self::Define => "define",
+            Self::Undef => "undef",
+            Self::Line => "line",
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Pragma => "pragma",
+            Self::Ident => "ident",
+            Self::Sccs => "sccs",
+            Self::IncludeMacros => "include_macros",
+            Self::Invalid => "invalid",
+        }
+    }
+}
+
+/// What the preprocessor did with a `#pragma` directive or `_Pragma(...)`
+/// operator ([`PpRecord::dir_facts`], [`PpRecord::pragma_op_facts`], WP-5533).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum PragmaDisposition {
+    /// Not a pragma, or a malformed/unexecuted pragma with no disposition.
+    #[default]
+    None = 0,
+    /// Executed by the preprocessor with effect (`once`, `push_macro`,
+    /// `pop_macro`, `message`, `GCC`/`clang` `poison`, `system_header`,
+    /// `diagnostic`, `GCC` `warning`/`error`, and `clang`
+    /// `deprecated`/`final`/`restrict_expansion`).
+    Executed = 1,
+    /// Consumed and discarded by the preprocessor with no effect (`mark`,
+    /// `region`, `endregion`, `GCC`/`clang` `dependency`).
+    Discarded = 2,
+    /// Passed on to the client (`-E` or the parser) via a pragma marker
+    /// (including `omp`, `pack`, `STDC`, and unknown pragmas).
+    PassedOn = 3,
+}
+
+impl PragmaDisposition {
+    /// Decode from a 2-bit disposition field.
+    pub(crate) const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::None),
+            1 => Some(Self::Executed),
+            2 => Some(Self::Discarded),
+            3 => Some(Self::PassedOn),
+            _ => None,
+        }
+    }
+
+    /// Stable spelling used by [`PpRecord::dump_dir_facts`].
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Executed => "executed",
+            Self::Discarded => "discarded",
+            Self::PassedOn => "passed_on",
+        }
+    }
+}
+
+/// Recorded facts for one `#`-directive line ([`PpRecord::dir_facts`], WP-5533).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DirFact {
+    /// The directive's `#`.
+    pub hash: Loc,
+    /// The directive's end of line (`Eod`).
+    pub end: Loc,
+    /// Which `#`-directive occupied the line.
+    pub kind: DirLineKind,
+    /// The rest of the line held text that was parsed and not used
+    /// (discarded left-over tokens, or `#pragma clang deprecated` /
+    /// `final` / `restrict_expansion`).
+    pub unused_text: bool,
+    /// For `#if` / `#elif` / `#embed`: an operand was parsed without being
+    /// evaluated (a short-circuited `&&` / `||` / `?:` operand, the
+    /// discarded left-hand side of `,`, `__has_embed` with `prefix` /
+    /// `suffix` / `if_empty`, or `#embed` with an unused `prefix` /
+    /// `suffix` / `if_empty`).
+    pub unevaluated_operand: bool,
+    /// For `#pragma`: what the preprocessor did with the pragma
+    /// (`PragmaDisposition::None` on non-`#pragma` lines).
+    pub pragma: PragmaDisposition,
+}
+
+/// Recorded facts for one module or import directive whose tokens were not
+/// delivered in `runs` ([`PpRecord::mod_dirs`], WP-5533).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ModDirFact {
+    /// First token of the directive (`export`, `module`, or `import`).
+    pub lo: Loc,
+    /// Byte just past the directive's `;` (or end of line on error).
+    pub end: Loc,
+    /// Tokens (such as attributes) between the module or header name and `;`
+    /// were skipped unparsed.
+    pub has_skipped_attrs: bool,
+}
+
+/// Recorded facts for one `_Pragma(...)` operator
+/// ([`PpRecord::pragma_op_facts`], WP-5533).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PragmaOpFact {
+    /// The string-literal operand's location.
+    pub op: Loc,
+    /// The `_Pragma` expansion's index.
+    pub exp: ExpIx,
+    /// What the preprocessor did with the pragma.
+    pub pragma: PragmaDisposition,
+    /// The pragma text held text that was parsed and not used.
+    pub unused_text: bool,
+}
+
+/// Low 5 bits of `dir_info`: [`DirLineKind`].
+const DIR_KIND_MASK: u8 = 0x1F;
+/// Bit 5 of `dir_info`: the rest of the line holds text that was parsed and not used.
+const DIR_FLAG_UNUSED_TEXT: u8 = 1 << 5;
+/// Bit 6 of `dir_info` on `If` / `Elif` / `Embed`: an operand was parsed without evaluation.
+const DIR_FLAG_UNEVALUATED_OPERAND: u8 = 1 << 6;
+/// Bits 6..=7 of `dir_info` on `Pragma`: [`PragmaDisposition`].
+const DIR_PRAGMA_SHIFT: u8 = 6;
+
+/// Bit 28 of `pragma_ops` entry: reserved (must be 0).
+const PRAGMA_OP_RESERVED_BIT: u32 = 1 << 28;
+/// Bit 29 of `pragma_ops` entry: the pragma text holds text that was parsed and not used.
+pub(super) const PRAGMA_OP_UNUSED_TEXT: u32 = 1 << 29;
+/// Bits 30..=31 of `pragma_ops` entry: [`PragmaDisposition`].
+pub(super) const PRAGMA_OP_DISP_SHIFT: u32 = 30;
+
+/// Bit 0 of `mod_dirs` flags: tokens between the module/header name and `;` were skipped.
+pub(crate) const MOD_DIR_HAS_ATTRS: u8 = 1 << 0;
+
+/// Pack directive-line facts into the single `dir_info` byte.
+pub(crate) const fn encode_dir_info(
+    kind: DirLineKind,
+    unused_text: bool,
+    unevaluated_operand: bool,
+    pragma: PragmaDisposition,
+) -> u8 {
+    let mut b = kind as u8;
+    if unused_text {
+        b |= DIR_FLAG_UNUSED_TEXT;
+    }
+    match kind {
+        DirLineKind::Pragma => b |= (pragma as u8) << DIR_PRAGMA_SHIFT,
+        DirLineKind::If | DirLineKind::Elif | DirLineKind::Embed => {
+            if unevaluated_operand {
+                b |= DIR_FLAG_UNEVALUATED_OPERAND;
+            }
+        }
+        _ => {}
+    }
+    b
+}
+
+/// Decode and validate a `dir_info` byte (`None` if corrupt).
+pub(super) const fn decode_dir_info(b: u8) -> Option<(DirLineKind, bool, bool, PragmaDisposition)> {
+    let Some(kind) = DirLineKind::from_u8(b & DIR_KIND_MASK) else {
+        return None;
+    };
+    let unused_text = b & DIR_FLAG_UNUSED_TEXT != 0;
+    let hi = b >> 6;
+    match kind {
+        DirLineKind::Pragma => match PragmaDisposition::from_u8(hi) {
+            Some(disp) => Some((kind, unused_text, false, disp)),
+            None => None,
+        },
+        DirLineKind::If | DirLineKind::Elif | DirLineKind::Embed => {
+            if hi > 1 {
+                None
+            } else {
+                Some((kind, unused_text, hi == 1, PragmaDisposition::None))
+            }
+        }
+        _ => {
+            if hi != 0 {
+                None
+            } else {
+                Some((kind, unused_text, false, PragmaDisposition::None))
+            }
+        }
+    }
+}
+
 /// The logs kept while recording, and the index built from them and the
 /// record's tables on first use. The logs are carried by a PCH snapshot
 /// (spec/pp.md "Fates", WP-5043); the index is rebuilt by the first query.
@@ -160,16 +447,33 @@ pub(crate) struct FateLog {
     /// The `(` and `,` of every function-like invocation and the `(` and `)`
     /// of every `_Pragma`, with its expansion index.
     puncts: Vec<(Loc, u32)>,
-    /// The string-literal operand of every `_Pragma`, with its expansion index.
+    /// The string-literal operand of every `_Pragma`, with its expansion
+    /// index in bits `0..=27`, bit 28 reserved (`0`), bit 29 unused-text
+    /// flag, and bits `30..=31` [`PragmaDisposition`].
     pragma_ops: Vec<(Loc, u32)>,
     /// Each expansion that tested `__VA_OPT__`, with whether it was taken.
     va_opt: Vec<(u32, bool)>,
-    /// Each directive line: its `#` and the end of its line.
+    /// Each `#`-directive line: its `#` and the end of its line.
     dirs: Vec<(Loc, Loc)>,
+    /// Parallel to `dirs`: one byte per `#`-directive line encoding
+    /// [`DirLineKind`], unused-text bit, and either [`PragmaDisposition`] or
+    /// unevaluated-operand bit (WP-5533).
+    dir_info: Vec<u8>,
+    /// Module and import directives whose tokens were not delivered in `runs`:
+    /// `(first_token_lo, end_after_semi, flags)` (WP-5533).
+    mod_dirs: Vec<(Loc, Loc, u8)>,
+    /// Bounded file byte ranges `[lo, end)` of delivered tokens that the
+    /// consumer skipped unparsed on valid code (e.g. skipped attribute
+    /// argument clauses), kept sorted and deduplicated (WP-5533).
+    client_skipped: Vec<(Loc, Loc)>,
     /// `runs[..carried_runs]` came with a PCH snapshot: their tokens were
     /// received when the PCH was built, not in this run (set on restore).
     #[snap(skip)]
     carried_runs: usize,
+    /// `incs[..carried_incs]` came with a PCH snapshot: those inclusion rows
+    /// were read when the PCH was built, not in this run (set on restore).
+    #[snap(skip)]
+    carried_incs: usize,
     #[snap(skip)]
     index: Mutex<Option<Arc<FateIndex>>>,
 }
@@ -179,6 +483,9 @@ impl FateLog {
         use std::mem::size_of;
         self.runs.capacity() * size_of::<(Loc, Loc, u32)>()
             + self.dirs.capacity() * size_of::<(Loc, Loc)>()
+            + self.dir_info.capacity() * size_of::<u8>()
+            + self.mod_dirs.capacity() * size_of::<(Loc, Loc, u8)>()
+            + self.client_skipped.capacity() * size_of::<(Loc, Loc)>()
             + (self.puncts.capacity() + self.pragma_ops.capacity()) * size_of::<(Loc, u32)>()
             + self.va_opt.capacity() * size_of::<(u32, bool)>()
             + self
@@ -188,13 +495,34 @@ impl FateLog {
                 .as_deref()
                 .map_or(0, FateIndex::bytes)
     }
+
+    pub(super) fn dirs_raw(&self) -> &[(Loc, Loc)] {
+        &self.dirs
+    }
+
+    pub(super) fn dir_info_raw(&self) -> &[u8] {
+        &self.dir_info
+    }
+
+    pub(super) fn mod_dirs_raw(&self) -> &[(Loc, Loc, u8)] {
+        &self.mod_dirs
+    }
+
+    pub(super) fn pragma_ops_raw(&self) -> &[(Loc, u32)] {
+        &self.pragma_ops
+    }
+
+    pub(super) fn puncts_len_for_compiled(&self) -> usize {
+        self.puncts.len()
+    }
 }
 
 impl FateLog {
-    /// The logs were just restored from a PCH snapshot: every run so far
-    /// was received when the PCH was built.
-    pub(super) fn restored_from_snapshot(&mut self) {
+    /// The logs were just restored from a PCH snapshot: every run and
+    /// inclusion row so far was read when the PCH was built.
+    pub(super) fn restored_from_snapshot(&mut self, incs: usize) {
         self.carried_runs = self.runs.len();
+        self.carried_incs = incs;
     }
 
     /// No log has a row.
@@ -204,6 +532,9 @@ impl FateLog {
             && self.pragma_ops.is_empty()
             && self.va_opt.is_empty()
             && self.dirs.is_empty()
+            && self.dir_info.is_empty()
+            && self.mod_dirs.is_empty()
+            && self.client_skipped.is_empty()
             && !self.last_hi.is_valid()
     }
 
@@ -217,23 +548,39 @@ impl FateLog {
     /// The invariants the walk relies on, for logs decoded from a snapshot
     /// (`ne`: the record's expansions; `sm`: the restored source manager):
     /// every expansion index in range, every carried location (`(`, `,`,
-    /// `_Pragma` parens and operands, directive line ends, run ends, the end
-    /// of the last delivered token) allocated in `sm`, every directive line
-    /// from its `#` to its end in one buffer range, every run's ends in one
-    /// range or entry, in order.
+    /// `_Pragma` parens and operands, directive line ends, module directive
+    /// ends, run ends, the end of the last delivered token) allocated in `sm`,
+    /// every directive line from its `#` to its end in one buffer range with
+    /// one valid `dir_info` byte per `dirs` row, every module directive in
+    /// one buffer range with valid flags, every run's ends in one range or
+    /// entry, in order.
     pub(super) fn check(&self, ne: usize, sm: &SourceManager) -> Result<(), &'static str> {
         let exp = |e: u32| (e as usize) < ne;
         if !self.puncts.iter().all(|&(_, e)| exp(e))
-            || !self.pragma_ops.iter().all(|&(_, e)| exp(e))
+            || !self.pragma_ops.iter().all(|&(_, e)| exp(e & IX_MASK))
             || !self.va_opt.iter().all(|&(e, _)| exp(e))
         {
             return Err("a fate log row names an expansion out of range");
+        }
+        if !self.pragma_ops.iter().all(|&(_, e)| e & PRAGMA_OP_RESERVED_BIT == 0) {
+            return Err("a pragma operator fate row has reserved bits set");
+        }
+        if self.dir_info.len() != self.dirs.len() {
+            return Err("directive fact table length does not match directive lines");
+        }
+        if !self.dir_info.iter().all(|&b| decode_dir_info(b).is_some()) {
+            return Err("a directive fact byte has an invalid kind or flags");
+        }
+        if !self.mod_dirs.iter().all(|&(_, _, f)| f & !MOD_DIR_HAS_ATTRS == 0) {
+            return Err("a module directive row has unknown flag bits");
         }
         // A line's or run's other end is checked within its first's entry.
         let allocated = |l: Loc| sm.entry_bounds(l).is_some();
         if !self.puncts.iter().all(|&(l, _)| allocated(l))
             || !self.pragma_ops.iter().all(|&(l, _)| allocated(l))
             || !self.dirs.iter().all(|&(h, _)| allocated(h))
+            || !self.mod_dirs.iter().all(|&(lo, _, _)| allocated(lo))
+            || !self.client_skipped.iter().all(|&(lo, _)| allocated(lo))
             || !self.runs.iter().all(|&(a, _, _)| allocated(a))
             || (self.last_hi.is_valid() && !allocated(self.last_hi))
         {
@@ -243,6 +590,19 @@ impl FateLog {
         let one_entry = |lo: Loc, hi: Loc| sm.same_entry_distance(lo, hi).is_some();
         if !self.dirs.iter().all(|&(h, end)| h.is_file() && one_entry(h, end)) {
             return Err("a directive line is not in one buffer range");
+        }
+        if !self.mod_dirs.iter().all(|&(lo, end, _)| lo.is_file() && one_entry(lo, end)) {
+            return Err("a module directive is not in one buffer range");
+        }
+        if !self
+            .client_skipped
+            .iter()
+            .all(|&(lo, end)| lo.is_file() && end.is_file() && lo < end && one_entry(lo, end))
+        {
+            return Err("a client-skipped range is not a non-empty file buffer range");
+        }
+        if !self.client_skipped.windows(2).all(|w| w[0] <= w[1]) {
+            return Err("the client-skipped range table is not sorted");
         }
         if !self.runs.iter().all(|&(a, b, n)| n > 0 && one_entry(a, b)) {
             return Err("a delivered run is not in one range or entry");
@@ -270,11 +630,11 @@ pub(super) struct FateIndex {
     /// `(operand, exp)`: string-literal operand of `_Pragma`.
     pub(super) pragma_ops: Vec<(Loc, u32)>,
     /// `(name, end, exp)` of non-`_Pragma` builtin invocations with operands.
-    builtins: Vec<(Loc, Loc, u32)>,
+    pub(super) builtins: Vec<(Loc, Loc, u32)>,
     /// `(token, exp, arg)` of every collected argument token.
-    arg_of: Vec<(Loc, u32, u32)>,
+    pub(super) arg_of: Vec<(Loc, u32, u32)>,
     /// `(operand, made, kind)`.
-    ops: Vec<(Loc, Loc, OpKind)>,
+    pub(super) ops: Vec<(Loc, Loc, OpKind)>,
     /// `(exp, param token, made)` of each `#x`.
     strs: Vec<(u32, u32, Loc)>,
     /// `(param token location, spelling, base, len)` of each argument entry.
@@ -289,9 +649,16 @@ pub(super) struct FateIndex {
     /// Expansions of each definition: `exps_by_def[def_off[d]..def_off[d + 1]]`.
     def_off: Vec<u32>,
     exps_by_def: Vec<u32>,
+    /// Lazy compiled-bytes index, built on the first `compiled` / `compiled_in`
+    /// call so `fates`-only callers pay zero build time and zero heap memory.
+    compiled: Mutex<Option<Arc<super::compiled::CompiledIndex>>>,
 }
 
 impl FateIndex {
+    pub(super) fn compiled_slot(&self) -> &Mutex<Option<Arc<super::compiled::CompiledIndex>>> {
+        &self.compiled
+    }
+
     fn bytes(&self) -> usize {
         use std::mem::size_of;
         size_of::<FateIndex>()
@@ -310,6 +677,12 @@ impl FateIndex {
             + self.va_opt.capacity() * size_of::<(u32, bool)>()
             + self.defs.capacity() * size_of::<(Loc, Loc, u32)>()
             + (self.def_off.capacity() + self.exps_by_def.capacity()) * size_of::<u32>()
+            + self
+                .compiled
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_deref()
+                .map_or(0, super::compiled::CompiledIndex::bytes)
     }
 
     pub(super) fn ctx_of(&self, e: u32) -> Ctx {
@@ -392,15 +765,19 @@ impl FateIndex {
         self.runs[i..].iter().take_while(|r| r.0 < hi).map(|r| r.2).sum()
     }
 
+    /// The argument entries of the parameter token at `param` as a raw slice
+    /// `(param, spelling, base, len)` (zero allocations).
+    pub(super) fn copies_slice(&self, param: Loc) -> &[(Loc, Loc, Loc, u32)] {
+        let lo = self.copies.partition_point(|&(p, _, _, _)| p < param);
+        let hi = lo + self.copies[lo..].iter().take_while(|x| x.0 == param).count();
+        &self.copies[lo..hi]
+    }
+
     /// The argument entries of the parameter token at `param`, as
     /// `(base, len)` in allocation order.
     pub(super) fn copies_of(&self, param: Loc) -> Vec<(Loc, u32)> {
-        let i = self.copies.partition_point(|&(p, _, _, _)| p < param);
-        let mut v: Vec<(Loc, u32)> = self.copies[i..]
-            .iter()
-            .take_while(|x| x.0 == param)
-            .map(|&(_, _, b, n)| (b, n))
-            .collect();
+        let mut v: Vec<(Loc, u32)> =
+            self.copies_slice(param).iter().map(|&(_, _, b, n)| (b, n)).collect();
         v.sort_unstable();
         v
     }
@@ -449,61 +826,75 @@ impl FateIndex {
     }
 }
 
+/// Zero-allocation classification of every replacement-list token of `def`
+/// in body order, calling `visit(tok_index, class_bits)` (see [`body_classes`]).
+pub(super) fn for_each_body_class(
+    def: &MacroDef,
+    va_opt: Symbol,
+    mut visit: impl FnMut(usize, u8),
+) {
+    let body = &def.body;
+    let len = body.len();
+    let is_param =
+        |t: &PpTok| def.function_like && t.ident().is_some_and(|s| def.param_index(s).is_some());
+    let is_va_opt = |t: &PpTok| def.variadic && t.ident() == Some(va_opt);
+    let mut depth = 0u32;
+    let mut idx = 0;
+    while idx < len {
+        let tok = &body[idx];
+        if depth == 0
+            && is_va_opt(tok)
+            && body.get(idx + 1).is_some_and(|x| x.is_punct(Punct::LParen))
+        {
+            visit(idx, OPERATOR);
+            visit(idx + 1, OPERATOR);
+            depth = 1;
+            idx += 2;
+            continue;
+        }
+        let mut class = 0u8;
+        if depth > 0 {
+            class |= IN_VA_OPT;
+            if tok.is_punct(Punct::LParen) {
+                depth += 1;
+            } else if tok.is_punct(Punct::RParen) {
+                depth -= 1;
+                if depth == 0 {
+                    visit(idx, OPERATOR);
+                    idx += 1;
+                    continue;
+                }
+            }
+        }
+        let next = body.get(idx + 1);
+        let hash_op = def.function_like
+            && tok.is_punct(Punct::Hash)
+            && next.is_some_and(|x| is_param(x) || is_va_opt(x));
+        if tok.is_paste_op() || is_param(tok) || hash_op {
+            class |= OPERATOR;
+        } else if def.variadic
+            && tok.is_punct(Punct::Comma)
+            && next.is_some_and(PpTok::is_paste_op)
+            && body
+                .get(idx + 2)
+                .and_then(PpTok::ident)
+                .and_then(|s| def.param_index(s))
+                .is_some_and(|p| p + 1 == def.params.len())
+        {
+            class |= GNU_COMMA;
+        }
+        visit(idx, class);
+        idx += 1;
+    }
+}
+
 /// Per replacement-list token: [`OPERATOR`] for what is not copied into a
 /// result (a parameter, `#` before a parameter or `__VA_OPT__`, `##`,
 /// `__VA_OPT__` and its parentheses), [`IN_VA_OPT`] inside `__VA_OPT__( )`,
 /// [`GNU_COMMA`] for the `,` of `, ## __VA_ARGS__`. Mirrors `expand_args`.
 pub(super) fn body_classes(def: &MacroDef, va_opt: Symbol) -> Vec<u8> {
-    let body = &def.body;
-    let n = body.len();
-    let mut c = vec![0u8; n];
-    let is_param =
-        |t: &PpTok| def.function_like && t.ident().is_some_and(|s| def.param_index(s).is_some());
-    let is_va_opt = |t: &PpTok| def.variadic && t.ident() == Some(va_opt);
-    let mut depth = 0u32;
-    let mut i = 0;
-    while i < n {
-        let t = &body[i];
-        if depth == 0 && is_va_opt(t) && body.get(i + 1).is_some_and(|x| x.is_punct(Punct::LParen))
-        {
-            c[i] |= OPERATOR;
-            c[i + 1] |= OPERATOR;
-            depth = 1;
-            i += 2;
-            continue;
-        }
-        if depth > 0 {
-            c[i] |= IN_VA_OPT;
-            if t.is_punct(Punct::LParen) {
-                depth += 1;
-            } else if t.is_punct(Punct::RParen) {
-                depth -= 1;
-                if depth == 0 {
-                    c[i] = OPERATOR;
-                    i += 1;
-                    continue;
-                }
-            }
-        }
-        let next = body.get(i + 1);
-        let hash_op = def.function_like
-            && t.is_punct(Punct::Hash)
-            && next.is_some_and(|x| is_param(x) || is_va_opt(x));
-        if t.is_paste_op() || is_param(t) || hash_op {
-            c[i] |= OPERATOR;
-        } else if def.variadic
-            && t.is_punct(Punct::Comma)
-            && next.is_some_and(PpTok::is_paste_op)
-            && body
-                .get(i + 2)
-                .and_then(PpTok::ident)
-                .and_then(|s| def.param_index(s))
-                .is_some_and(|p| p + 1 == def.params.len())
-        {
-            c[i] |= GNU_COMMA;
-        }
-        i += 1;
-    }
+    let mut c = vec![0u8; def.body.len()];
+    for_each_body_class(def, va_opt, |i, bits| c[i] = bits);
     c
 }
 
@@ -551,7 +942,28 @@ impl PpRecord {
     /// `_Pragma` invocation `e` consumed string-literal operand `op` (WP-4972).
     pub(crate) fn fate_pragma_op(&mut self, e: u32, op: Loc) {
         if self.is_full() && (e as usize) < self.exps.len() && op.is_valid() {
-            self.fates.pragma_ops.push((op, e));
+            self.fates.pragma_ops.push((op, e & IX_MASK));
+        }
+    }
+
+    /// Sets the disposition and unused-text bit of `_Pragma` invocation `e`
+    /// after its pragma body has run (WP-5533).
+    pub(crate) fn fate_pragma_op_info(
+        &mut self,
+        e: u32,
+        disp: PragmaDisposition,
+        unused_text: bool,
+    ) {
+        if !self.is_full() || (e as usize) >= self.exps.len() {
+            return;
+        }
+        let target = e & IX_MASK;
+        if let Some((_, slot)) =
+            self.fates.pragma_ops.iter_mut().rev().find(|(_, v)| (*v & IX_MASK) == target)
+        {
+            let flags = ((disp as u32) << PRAGMA_OP_DISP_SHIFT)
+                | if unused_text { PRAGMA_OP_UNUSED_TEXT } else { 0 };
+            *slot = target | flags;
         }
     }
 
@@ -563,10 +975,33 @@ impl PpRecord {
         }
     }
 
-    /// A directive's line ran from `hash` to `end`.
-    pub(crate) fn fate_directive(&mut self, hash: Loc, end: Loc) {
+    /// A `#`-directive line ran from `hash` to `end` with packed fact byte `info`.
+    pub(crate) fn fate_directive(&mut self, hash: Loc, end: Loc, info: u8) {
         if self.is_full() && hash.is_valid() && end.is_valid() && hash <= end {
             self.fates.dirs.push((hash, end));
+            self.fates.dir_info.push(info);
+        }
+    }
+
+    /// A module or import directive whose tokens were not delivered in `runs`
+    /// ran from `lo` to `end` with `flags` (WP-5533).
+    pub(crate) fn fate_mod_directive(&mut self, lo: Loc, end: Loc, flags: u8) {
+        if self.is_full() && lo.is_valid() && end.is_valid() && lo <= end {
+            self.fates.mod_dirs.push((lo, end, flags & MOD_DIR_HAS_ATTRS));
+        }
+    }
+
+    /// A bounded file byte range `[lo, end)` of delivered tokens was skipped
+    /// unparsed by the consumer on valid code (WP-5533). Kept sorted and
+    /// deduplicated.
+    pub(crate) fn fate_client_skipped(&mut self, lo: Loc, end: Loc) {
+        if self.is_full() && lo.is_file() && end.is_file() && lo < end {
+            let v = &mut self.fates.client_skipped;
+            let pair = (lo, end);
+            let i = v.partition_point(|&x| x < pair);
+            if v.get(i) != Some(&pair) {
+                v.insert(i, pair);
+            }
         }
     }
 
@@ -612,7 +1047,7 @@ impl PpRecord {
         ix.va_opt.sort_unstable();
         ix.va_opt.dedup_by_key(|x| x.0);
         ix.puncts.clone_from(&log.puncts);
-        ix.pragma_ops.clone_from(&log.pragma_ops);
+        ix.pragma_ops.extend(log.pragma_ops.iter().map(|&(l, e)| (l, e & IX_MASK)));
         for (i, x) in self.exps.iter().enumerate() {
             let e = i as u32;
             ix.names.push((x.name, e));
@@ -725,12 +1160,38 @@ enum Sub {
     Plain,
 }
 
+/// Sink receiving fates produced by [`Walk`]; returning [`ControlFlow::Break`]
+/// stops the walk early (used by [`PpRecord::compiled`]).
+pub(super) trait WalkSink {
+    /// Called at the start of every [`Walk::walk`] step; returning `false`
+    /// stops the walk immediately (e.g. step budget exhausted).
+    fn step(&mut self) -> bool {
+        true
+    }
+
+    /// Receives one fate produced at location `at` (`pragma_exp` is `Some(e)`
+    /// iff this `Fate::Directive` came from `_Pragma` operand `e`, rather than
+    /// a directive line).
+    fn emit(&mut self, fate: Fate, at: Loc, pragma_exp: Option<ExpIx>) -> ControlFlow<()>;
+}
+
+/// Sink that collects every fate into a [`Vec<Fate>`], never stopping early.
+struct VecSink(Vec<Fate>);
+
+impl WalkSink for VecSink {
+    fn emit(&mut self, fate: Fate, _at: Loc, _pragma_exp: Option<ExpIx>) -> ControlFlow<()> {
+        self.0.push(fate);
+        ControlFlow::Continue(())
+    }
+}
+
 /// One walk's state.
-struct Walk<'a> {
+struct Walk<'a, S: WalkSink> {
     r: &'a PpRecord,
     sm: &'a SourceManager,
     ix: &'a FateIndex,
-    out: Vec<Fate>,
+    sink: S,
+    emitted: usize,
 }
 
 #[cfg(test)]
@@ -739,74 +1200,97 @@ thread_local! {
     pub(super) static FATES_WALK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-impl Walk<'_> {
+impl<S: WalkSink> Walk<'_, S> {
+    #[inline]
+    fn emit(&mut self, fate: Fate, at: Loc, pragma_exp: Option<ExpIx>) -> ControlFlow<()> {
+        self.emitted += 1;
+        self.sink.emit(fate, at, pragma_exp)
+    }
+
     /// The fates of the token at `l`, read in stream `ctx`.
-    fn walk(&mut self, l: Loc, ctx: Ctx, depth: u32) {
+    fn walk(&mut self, l: Loc, ctx: Ctx, depth: u32) -> ControlFlow<()> {
         #[cfg(test)]
         FATES_WALK_STEPS.with(|n| n.set(n.get() + 1));
+        if !self.sink.step() {
+            return ControlFlow::Break(());
+        }
         if depth > MAX_DEPTH || !l.is_valid() {
-            self.out.push(Fate::Unrecorded);
-            return;
+            return self.emit(Fate::Unrecorded, l, None);
         }
         let ix = self.ix;
         if let Some((e, a)) = ix.collector(l, ctx) {
-            self.arg(l, e, a, depth + 1);
-            return;
+            return self.arg(l, e, a, depth + 1);
         }
         match ix.operand(l) {
-            Some((made, OpKind::Pasted)) => return self.out.push(Fate::Pasted { made }),
-            Some((made, OpKind::Stringized)) => return self.out.push(Fate::Stringized { made }),
+            Some((made, OpKind::Pasted)) => return self.emit(Fate::Pasted { made }, l, None),
+            Some((made, OpKind::Stringized)) => {
+                return self.emit(Fate::Stringized { made }, l, None);
+            }
             None => {}
         }
         let here = |e: u32| ix.ctx_of(e) == ctx;
         if let Some(e) =
             FateIndex::find(&ix.names, l, here).or_else(|| FateIndex::find(&ix.puncts, l, here))
         {
-            self.out.push(Fate::Invoked { exp: ExpIx(e) });
-            return;
+            return self.emit(Fate::Invoked { exp: ExpIx(e) }, l, None);
         }
         if let Some(e) = FateIndex::find(&ix.pragma_ops, l, here) {
-            self.out.push(Fate::Directive { exp: Some(ExpIx(e)) });
-            return;
+            let exp = ExpIx(e);
+            return self.emit(Fate::Directive { exp: Some(exp) }, l, Some(exp));
         }
         if let Some(e) = ix.builtin(self.sm, l, ctx) {
-            self.out.push(Fate::Invoked { exp: ExpIx(e) });
-            return;
+            return self.emit(Fate::Invoked { exp: ExpIx(e) }, l, None);
         }
         match ctx {
             // A directive delivers some of its tokens: `#embed`'s
             // `prefix`, `suffix` and `if_empty`.
-            TOP | DIR if ix.delivered(l) => self.out.push(Fate::Delivered { at: l }),
-            TOP => self.out.push(Fate::Unrecorded),
+            TOP | DIR if ix.delivered(l) => self.emit(Fate::Delivered { at: l }, l, None),
+            TOP => self.emit(Fate::Unrecorded, l, None),
             DIR => {
                 let exp = match self.r.origin(self.sm, l) {
                     Origin::Body { exp, .. } | Origin::Arg { exp, .. } => Some(exp),
                     Origin::Made { exp, .. } => exp,
                     _ => None,
                 };
-                self.out.push(Fate::Directive { exp });
+                self.emit(Fate::Directive { exp }, l, None)
             }
             Ctx(e, a) => self.pre_out(l, e, a, depth + 1),
         }
     }
 
-    /// The parameter uses of argument `a` of `e` that are in the result,
-    /// as `(body token, use)` in body order; `None` when unknown.
-    fn uses(&self, e: u32, a: u32) -> Option<Vec<(u32, Sub)>> {
+    /// Visits every active parameter use `(tok, sub)` of argument `a` of `e`
+    /// in body order without allocating. Returns `Err(())` when `__VA_OPT__`
+    /// outcome is unknown (unrecorded); returns `Ok(ControlFlow)` otherwise.
+    fn for_each_active_use(
+        &mut self,
+        e: u32,
+        a: u32,
+        mut f: impl FnMut(&mut Self, u32, Sub) -> ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, ()> {
         let x = &self.r.exps[e as usize];
         let def = &self.r.defs[x.def.index()].def;
-        let mut v = Vec::new();
         let taken = self.ix.va_taken(e);
-        for (p, u) in crate::expand::param_uses(def, self.r.va_opt) {
-            if p != a {
-                continue;
-            }
-            if u.in_va_opt {
-                match taken {
-                    Some(true) => {}
-                    Some(false) => continue,
-                    None => return None,
+        // Check first whether any use of `a` is inside a `__VA_OPT__` whose
+        // outcome was not recorded (matches `uses` returning `None` before
+        // emitting any fate).
+        if taken.is_none() {
+            let mut unknown = false;
+            crate::expand::for_each_param_use(def, self.r.va_opt, |p, u| {
+                if p == a && u.in_va_opt {
+                    unknown = true;
                 }
+            });
+            if unknown {
+                return Err(());
+            }
+        }
+        let mut flow = ControlFlow::Continue(());
+        crate::expand::for_each_param_use(def, self.r.va_opt, |p, u| {
+            if flow.is_break() || p != a {
+                return;
+            }
+            if u.in_va_opt && taken == Some(false) {
+                return;
             }
             let hashed = u.tok > 0
                 && def.body.get(u.tok as usize - 1).is_some_and(|t| t.is_punct(Punct::Hash));
@@ -817,23 +1301,18 @@ impl Walk<'_> {
                 // substituted pre-expanded and their copies stringized.
                 _ => Sub::Plain,
             };
-            v.push((u.tok, sub));
-        }
-        Some(v)
+            flow = f(self, u.tok, sub);
+        });
+        Ok(flow)
     }
 
     /// Token `l` was collected as part of argument `a` of `e`.
-    fn arg(&mut self, l: Loc, e: u32, a: u32, depth: u32) {
+    fn arg(&mut self, l: Loc, e: u32, a: u32, depth: u32) -> ControlFlow<()> {
         let r = self.r;
         if r.flags(ExpIx(e)).contains(ExpFlags::REGROUPED) {
-            self.out.push(Fate::Unrecorded);
-            return;
+            return self.emit(Fate::Unrecorded, l, None);
         }
-        let Some(uses) = self.uses(e, a) else {
-            self.out.push(Fate::Unrecorded);
-            return;
-        };
-        let n0 = self.out.len();
+        let n0 = self.emitted;
         let ctx = self.ix.ctx_of(e);
         let pre = Ctx(e, a);
         // Consumed while the argument was pre-expanded (also when only
@@ -844,61 +1323,89 @@ impl Walk<'_> {
             || FateIndex::find(&self.ix.pragma_ops, l, |x| self.ix.ctx_of(x) == pre).is_some()
             || self.ix.builtin(self.sm, l, pre).is_some();
         let mut plain_done = false;
-        for &(tok, sub) in &uses {
-            match sub {
-                Sub::Str => match self.ix.stringized(e, tok) {
-                    Some(made) => self.out.push(Fate::Stringized { made }),
-                    None => self.out.push(Fate::Unrecorded),
-                },
-                Sub::Paste => self.follow_copy(l, e, tok, ctx, depth),
-                Sub::Plain if !plain_done => {
-                    plain_done = true;
-                    self.walk(l, pre, depth);
-                }
-                Sub::Plain => {}
+        let Ok(flow) = self.for_each_active_use(e, a, |w, tok, sub| match sub {
+            Sub::Str => match w.ix.stringized(e, tok) {
+                Some(made) => w.emit(Fate::Stringized { made }, l, None),
+                None => w.emit(Fate::Unrecorded, l, None),
+            },
+            Sub::Paste => w.follow_copy(l, e, tok, ctx, depth),
+            Sub::Plain if !plain_done => {
+                plain_done = true;
+                w.walk(l, pre, depth)
             }
-        }
+            Sub::Plain => ControlFlow::Continue(()),
+        }) else {
+            return self.emit(Fate::Unrecorded, l, None);
+        };
+        flow?;
         if consumed && !plain_done {
-            self.walk(l, pre, depth);
+            self.walk(l, pre, depth)?;
         }
-        if self.out.len() == n0 {
-            self.out.push(Fate::Dropped { exp: ExpIx(e), arg: Some(a) });
+        if self.emitted == n0 {
+            return self.emit(Fate::Dropped { exp: ExpIx(e), arg: Some(a) }, l, None);
         }
+        ControlFlow::Continue(())
     }
 
     /// The copy of `t` substituted for body token `tok` of `e` (read in
     /// `ctx`, the stream `e` was invoked in).
-    fn follow_copy(&mut self, t: Loc, e: u32, tok: u32, ctx: Ctx, depth: u32) {
+    fn follow_copy(&mut self, t: Loc, e: u32, tok: u32, ctx: Ctx, depth: u32) -> ControlFlow<()> {
         let x = &self.r.exps[e as usize];
         let def = &self.r.defs[x.def.index()].def;
         let param = match def.rel.get(tok as usize) {
             Some(&(lo, _)) if x.entry.is_valid() => x.entry.with_offset(lo),
-            _ => return self.out.push(Fate::Unrecorded),
+            _ => return self.emit(Fate::Unrecorded, t, None),
         };
         match self.ix.copy(param, t) {
             Some(c) if c != t => self.walk(c, ctx, depth),
-            _ => self.out.push(Fate::Unrecorded),
+            _ => self.emit(Fate::Unrecorded, t, None),
         }
     }
 
     /// Token `t` is in the pre-expanded argument `a` of `e` (or passes
     /// through it unexpanded): every plain use copies it.
-    fn pre_out(&mut self, t: Loc, e: u32, a: u32, depth: u32) {
-        let Some(uses) = self.uses(e, a) else {
-            self.out.push(Fate::Unrecorded);
-            return;
-        };
+    fn pre_out(&mut self, t: Loc, e: u32, a: u32, depth: u32) -> ControlFlow<()> {
         let ctx = self.ix.ctx_of(e);
         let mut any = false;
-        for &(tok, sub) in &uses {
+        let Ok(flow) = self.for_each_active_use(e, a, |w, tok, sub| {
             if sub == Sub::Plain {
                 any = true;
-                self.follow_copy(t, e, tok, ctx, depth);
+                return w.follow_copy(t, e, tok, ctx, depth);
+            }
+            ControlFlow::Continue(())
+        }) else {
+            return self.emit(Fate::Unrecorded, t, None);
+        };
+        flow?;
+        if !any {
+            return self.emit(Fate::Dropped { exp: ExpIx(e), arg: Some(a) }, t, None);
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+impl PpRecord {
+    /// Runs [`Walk`] from token `l` in stream `ctx`, forwarding fates to `sink`
+    /// until `sink` breaks or the walk finishes.
+    pub(super) fn walk_with_sink<S: WalkSink>(
+        &self,
+        sm: &SourceManager,
+        ix: &FateIndex,
+        l: Loc,
+        ctx: Ctx,
+        sink: &mut S,
+    ) {
+        struct RefSink<'s, T: WalkSink>(&'s mut T);
+        impl<T: WalkSink> WalkSink for RefSink<'_, T> {
+            fn step(&mut self) -> bool {
+                self.0.step()
+            }
+            fn emit(&mut self, fate: Fate, at: Loc, pragma_exp: Option<ExpIx>) -> ControlFlow<()> {
+                self.0.emit(fate, at, pragma_exp)
             }
         }
-        if !any {
-            self.out.push(Fate::Dropped { exp: ExpIx(e), arg: Some(a) });
-        }
+        let mut w = Walk { r: self, sm, ix, sink: RefSink(sink), emitted: 0 };
+        let _ = w.walk(l, ctx, 0);
     }
 }
 
@@ -953,9 +1460,9 @@ record_methods! {
         {
             let ix = self.fate_index(sm);
             let ctx = m.exp.map_or(DIR, |e| ix.ctx_of(e.0));
-            let mut w = Walk { r: self, sm, ix: &ix, out };
-            w.walk(made, ctx, 0);
-            out = w.out;
+            let mut w = Walk { r: self, sm, ix: &ix, sink: VecSink(out), emitted: 0 };
+            let _ = w.walk(made, ctx, 0);
+            out = w.sink.0;
             self.close(&mut out);
         }
         out.into_iter()
@@ -978,9 +1485,9 @@ record_methods! {
             && let Origin::Arg { exp, .. } | Origin::Body { exp, .. } = self.origin(sm, copy)
         {
             let ix = self.fate_index(sm);
-            let mut w = Walk { r: self, sm, ix: &ix, out };
-            w.walk(copy, ix.ctx_of(exp.0), 0);
-            out = w.out;
+            let mut w = Walk { r: self, sm, ix: &ix, sink: VecSink(out), emitted: 0 };
+            let _ = w.walk(copy, ix.ctx_of(exp.0), 0);
+            out = w.sink.0;
             self.close(&mut out);
         }
         out.into_iter()
@@ -1003,6 +1510,79 @@ record_methods! {
         let mut out = String::new();
         if self.is_full() {
             Dumper::new(self, sm, interner).write_fates(&mut out, received);
+        }
+        out
+    }
+
+    /// Recorded facts for every `#`-directive line read while recording in
+    /// [`crate::PpRecordScope::Full`] scope (WP-5533). Empty in
+    /// [`crate::PpRecordScope::Structure`] scope.
+    pub fn dir_facts(&self) -> impl ExactSizeIterator<Item = DirFact> + '_ {
+        let pairs = if self.is_full() {
+            let n = self.fates.dirs.len().min(self.fates.dir_info.len());
+            &self.fates.dirs[..n]
+        } else {
+            &[]
+        };
+        let info = &self.fates.dir_info[..pairs.len()];
+        pairs.iter().zip(info.iter()).map(|(&(hash, end), &b)| {
+            let (kind, unused_text, unevaluated_operand, pragma) =
+                decode_dir_info(b).unwrap_or((DirLineKind::Invalid, false, false, PragmaDisposition::None));
+            DirFact { hash, end, kind, unused_text, unevaluated_operand, pragma }
+        })
+    }
+
+    /// Recorded facts for every module or import directive whose tokens were
+    /// not delivered in `runs` while recording in
+    /// [`crate::PpRecordScope::Full`] scope (WP-5533). Empty in
+    /// [`crate::PpRecordScope::Structure`] scope.
+    pub fn mod_dirs(&self) -> impl ExactSizeIterator<Item = ModDirFact> + '_ {
+        let rows = if self.is_full() { self.fates.mod_dirs.as_slice() } else { &[] };
+        rows.iter().map(|&(lo, end, flags)| ModDirFact {
+            lo,
+            end,
+            has_skipped_attrs: flags & MOD_DIR_HAS_ATTRS != 0,
+        })
+    }
+
+    /// Recorded disposition and unused-text facts for every `_Pragma(...)`
+    /// operator recorded in [`crate::PpRecordScope::Full`] scope (WP-5533).
+    /// Empty in [`crate::PpRecordScope::Structure`] scope.
+    pub fn pragma_op_facts(&self) -> impl ExactSizeIterator<Item = PragmaOpFact> + '_ {
+        let rows = if self.is_full() { self.fates.pragma_ops.as_slice() } else { &[] };
+        rows.iter().map(|&(op, packed)| {
+            let exp = ExpIx(packed & IX_MASK);
+            let unused_text = packed & PRAGMA_OP_UNUSED_TEXT != 0;
+            let pragma =
+                PragmaDisposition::from_u8((packed >> PRAGMA_OP_DISP_SHIFT) as u8).unwrap_or_default();
+            PragmaOpFact { op, exp, pragma, unused_text }
+        })
+    }
+
+    /// Sorted, deduplicated file byte ranges `[lo, end)` of delivered tokens
+    /// that the consumer skipped unparsed on valid code while recording in
+    /// [`crate::PpRecordScope::Full`] scope (WP-5533). Empty in
+    /// [`crate::PpRecordScope::Structure`] scope.
+    pub fn client_skipped(&self) -> &[(Loc, Loc)] {
+        if self.is_full() { self.fates.client_skipped.as_slice() } else { &[] }
+    }
+
+    /// Count of leading inclusion rows in [`Self::incs`] that were read
+    /// when a restored PCH prefix was built rather than in this run (WP-5533).
+    /// `0` when no PCH record was restored.
+    pub fn carried_inclusions(&self) -> usize {
+        if self.is_full() { self.fates.carried_incs.min(self.incs.len()) } else { 0 }
+    }
+
+    /// The directive-facts dump (`-fkiln-dump-pp-record=dir-facts`, WP-5533):
+    /// one `dir-fact` line per `#`-directive line, one `mod-dir` line per
+    /// recorded module/import directive, one `pragma-op` line per `_Pragma`
+    /// operator, and a `dir-facts-summary` line. Empty in
+    /// [`crate::PpRecordScope::Structure`] scope.
+    pub fn dump_dir_facts(&self, sm: &SourceManager, interner: &Interner) -> String {
+        let mut out = String::new();
+        if self.is_full() {
+            Dumper::new(self, sm, interner).write_dir_facts(&mut out);
         }
         out
     }
@@ -1168,9 +1748,9 @@ impl PpRecord {
                     res.push((exp, Fate::Unrecorded));
                     continue;
                 }
-                let mut w = Walk { r: self, sm, ix: &ix, out: Vec::new() };
-                w.walk(inst, ix.ctx_of(e), 0);
-                res.extend(w.out.into_iter().map(|f| (exp, f)));
+                let mut w = Walk { r: self, sm, ix: &ix, sink: VecSink(Vec::new()), emitted: 0 };
+                let _ = w.walk(inst, ix.ctx_of(e), 0);
+                res.extend(w.sink.0.into_iter().map(|f| (exp, f)));
             }
         } else {
             // Text of a skipped group was never read as tokens.
@@ -1180,9 +1760,9 @@ impl PpRecord {
                 return res;
             }
             let ctx = if ix.in_directive(at) { DIR } else { TOP };
-            let mut w = Walk { r: self, sm, ix: &ix, out: Vec::new() };
-            w.walk(at, ctx, 0);
-            res.extend(w.out.into_iter().map(|f| (None, f)));
+            let mut w = Walk { r: self, sm, ix: &ix, sink: VecSink(Vec::new()), emitted: 0 };
+            let _ = w.walk(at, ctx, 0);
+            res.extend(w.sink.0.into_iter().map(|f| (None, f)));
         }
         drop(ix);
         let gaps = RecordFlags(
@@ -1274,6 +1854,68 @@ impl Dumper<'_, '_> {
         }
         self.write_carried_check(out, &c.carried);
     }
+
+    /// [`PpRecord::dump_dir_facts`].
+    fn write_dir_facts(&self, out: &mut String) {
+        let r = self.r;
+        let mut dirs_n = 0usize;
+        for f in r.dir_facts() {
+            dirs_n += 1;
+            let _ = write!(
+                out,
+                "dir-fact {}..{} {}",
+                self.file_loc(f.hash),
+                self.file_loc(f.end),
+                f.kind.as_str()
+            );
+            if f.kind == DirLineKind::Pragma {
+                let _ = write!(out, " pragma={}", f.pragma.as_str());
+            }
+            if f.unused_text {
+                out.push_str(" unused_text");
+            }
+            if f.unevaluated_operand {
+                out.push_str(" unevaluated");
+            }
+            out.push('\n');
+        }
+        let mut mod_dirs_n = 0usize;
+        for m in r.mod_dirs() {
+            mod_dirs_n += 1;
+            let _ = write!(out, "mod-dir {}..{}", self.file_loc(m.lo), self.file_loc(m.end));
+            if m.has_skipped_attrs {
+                out.push_str(" skipped_attrs");
+            }
+            out.push('\n');
+        }
+        let mut pragma_ops_n = 0usize;
+        for p in r.pragma_op_facts() {
+            pragma_ops_n += 1;
+            let _ = write!(
+                out,
+                "pragma-op {} exp {} pragma={}",
+                self.loc(p.op),
+                self.exp_keys[p.exp.index()],
+                p.pragma.as_str()
+            );
+            if p.unused_text {
+                out.push_str(" unused_text");
+            }
+            out.push('\n');
+        }
+        let mut client_skipped_n = 0usize;
+        for &(lo, end) in r.client_skipped() {
+            client_skipped_n += 1;
+            let _ = writeln!(out, "client-skipped {}..{}", self.file_loc(lo), self.file_loc(end));
+        }
+        let _ = writeln!(
+            out,
+            "dir-facts-summary dirs {dirs_n} mod_dirs {mod_dirs_n} pragma_ops {pragma_ops_n} client_skipped {client_skipped_n} carried_incs {} client_discarded {} text_module_dir {}",
+            r.carried_inclusions(),
+            r.client_discarded(),
+            r.has_text_module_directive()
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1294,6 +1936,7 @@ mod tests {
     /// header), never a panic. An intact copy restores, its directive lines
     /// in a virtual buffer and in a `#line`'d region included.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn damaged_fate_logs_refuse_the_record() {
         let sm = SourceManager::new();
         let interner = kiln_lex::Interner::new();
@@ -1331,18 +1974,40 @@ mod tests {
         let (far, elsewhere) = (1 << 20, sm.loc(other, 0));
         // Never allocated: a file and a macro location past every entry.
         let (no_file, no_macro) = (Loc::from_raw(0x7fff_0000), Loc::from_raw(0xffff_0000));
+        let valid_file_loc = d.fates.dirs[0].0;
+        let valid_file_end = d.fates.dirs[0].1;
+        let valid_macro_loc = d.fates.pragma_ops[0].0;
+        assert!(valid_macro_loc.is_macro());
         // (what, the refusal's reason, the damage)
-        let (range, alloc, dir, run) = (
+        let (range, alloc, dir, run, dir_len, dir_byte, pragma_res, mod_flags, mod_dir) = (
             "out of range",
             "not allocated",
             "not in one buffer range",
             "not in one range or entry",
+            "directive fact table length",
+            "invalid kind or flags",
+            "reserved bits",
+            "unknown flag bits",
+            "module directive is not in one buffer range",
         );
-        let damaged: [(&str, &str, Damage); 13] = [
+        let client_skip_range = "non-empty file buffer range";
+        let client_skip_sorted = "not sorted";
+        let flags_unknown = "unknown bits";
+        let damaged: [(&str, &str, Damage); 29] = [
             ("punct", range, Box::new(move |r| r.fates.puncts[0].1 = far)),
             ("punct file loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_file)),
             ("punct macro loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_macro)),
             ("pragma_op", range, Box::new(move |r| r.fates.pragma_ops[0].1 = far)),
+            (
+                "pragma_op with disp out of range",
+                range,
+                Box::new(move |r| r.fates.pragma_ops[0].1 = far | (1 << 30)),
+            ),
+            (
+                "pragma_op reserved bit",
+                pragma_res,
+                Box::new(|r| r.fates.pragma_ops[0].1 |= 1 << 28),
+            ),
             ("pragma_op file loc", alloc, Box::new(move |r| r.fates.pragma_ops[0].0 = no_file)),
             ("pragma_op macro loc", alloc, Box::new(move |r| r.fates.pragma_ops[0].0 = no_macro)),
             (
@@ -1351,12 +2016,88 @@ mod tests {
                 Box::new(move |r| *r.fates.dirs.last_mut().unwrap() = (no_file, no_file)),
             ),
             ("dir across files", dir, Box::new(move |r| r.fates.dirs[0].1 = elsewhere)),
+            (
+                "dir_info length mismatch",
+                dir_len,
+                Box::new(|r| {
+                    r.fates.dir_info.pop();
+                }),
+            ),
+            ("dir_info out-of-range kind 24", dir_byte, Box::new(|r| r.fates.dir_info[0] = 24)),
+            ("dir_info out-of-range kind 31", dir_byte, Box::new(|r| r.fates.dir_info[0] = 31)),
+            (
+                "dir_info high bit on define",
+                dir_byte,
+                Box::new(|r| r.fates.dir_info[0] = (super::DirLineKind::Define as u8) | (1 << 6)),
+            ),
+            (
+                "dir_info bit 7 on if",
+                dir_byte,
+                Box::new(|r| r.fates.dir_info[0] = (super::DirLineKind::If as u8) | (1 << 7)),
+            ),
+            (
+                "mod_dir unknown flags",
+                mod_flags,
+                Box::new(move |r| r.fates.mod_dirs.push((valid_file_loc, valid_file_loc, 1 << 1))),
+            ),
+            (
+                "mod_dir unallocated",
+                alloc,
+                Box::new(move |r| r.fates.mod_dirs.push((no_file, no_file, 0))),
+            ),
+            (
+                "mod_dir across files",
+                mod_dir,
+                Box::new(move |r| r.fates.mod_dirs.push((valid_file_loc, elsewhere, 0))),
+            ),
+            (
+                "mod_dir macro loc",
+                mod_dir,
+                Box::new(move |r| r.fates.mod_dirs.push((valid_macro_loc, valid_macro_loc, 0))),
+            ),
+            (
+                "client_skipped unallocated",
+                alloc,
+                Box::new(move |r| r.fates.client_skipped.push((no_file, no_file))),
+            ),
+            (
+                "client_skipped empty",
+                client_skip_range,
+                Box::new(move |r| r.fates.client_skipped.push((valid_file_loc, valid_file_loc))),
+            ),
+            (
+                "client_skipped across files",
+                client_skip_range,
+                Box::new(move |r| r.fates.client_skipped.push((valid_file_loc, elsewhere))),
+            ),
+            (
+                "client_skipped macro loc",
+                client_skip_range,
+                Box::new(move |r| {
+                    r.fates.client_skipped.push((valid_macro_loc, valid_macro_loc.with_offset(1)));
+                }),
+            ),
+            (
+                "client_skipped unsorted",
+                client_skip_sorted,
+                Box::new(move |r| {
+                    let a = (valid_file_loc, valid_file_loc.with_offset(1));
+                    let b = (valid_file_loc.with_offset(1), valid_file_end);
+                    r.fates.client_skipped.push(b);
+                    r.fates.client_skipped.push(a);
+                }),
+            ),
+            ("flags unknown bit", flags_unknown, Box::new(|r| r.flags.insert_status(1 << 9))),
             ("last_hi", alloc, Box::new(move |r| r.fates.last_hi = no_macro)),
             ("va_opt", range, Box::new(move |r| r.fates.va_opt[0].0 = far)),
             ("dir", dir, Box::new(|r| r.fates.dirs[0] = (r.fates.dirs[0].1, r.fates.dirs[0].0))),
             ("run", run, Box::new(move |r| r.fates.runs[0].1 = elsewhere)),
-            ("empty run", run, Box::new(|r| r.fates.runs[0].2 = 0)),
         ];
+        // Also check empty run explicitly.
+        let mut empty_run = decoded();
+        empty_run.fates.runs[0].2 = 0;
+        let e = format!("{}", restore(&empty_run).expect_err("empty run"));
+        assert!(e.contains("PpRecord") && e.contains(run), "empty run: {e}");
         for (what, why, damage) in damaged {
             let mut rec = decoded();
             damage(&mut rec);
@@ -1364,5 +2105,6 @@ mod tests {
             assert!(e.contains("PpRecord") && e.contains(why), "{what}: {e}");
         }
         assert!(!decoded().fates.dirs[0].0.is_macro() && decoded().fates.last_hi != Loc::INVALID);
+        assert_eq!(decoded().fates.dirs.len(), decoded().fates.dir_info.len());
     }
 }

@@ -1318,11 +1318,15 @@ impl Preprocessor<'_, '_> {
 /// `#__VA_OPT__( )`), any other parameter inside `#__VA_OPT__( )` is
 /// classified as stringized (substituted pre-expanded before stringizing),
 /// and every other parameter is substituted pre-expanded.
-pub(crate) fn param_uses(def: &MacroDef, va_opt: Symbol) -> Vec<(u32, crate::record::Use)> {
+/// Visits every parameter use of `def` in body order without allocating.
+pub(crate) fn for_each_param_use(
+    def: &MacroDef,
+    va_opt: Symbol,
+    mut f: impl FnMut(u32, crate::record::Use),
+) {
     use crate::record::{ParamUse, Use};
     let body = &def.body;
     let e = body.len();
-    let mut out = Vec::new();
     // Unmatched `(` of the open `__VA_OPT__` (0: none), and whether it is
     // stringized.
     let mut va_parens = 0u32;
@@ -1360,7 +1364,7 @@ pub(crate) fn param_uses(def: &MacroDef, va_opt: Symbol) -> Vec<(u32, crate::rec
             if let Some(p) = next.ident().and_then(|s| def.param_index(s)) {
                 let tok = u32::try_from(i + 1).unwrap_or(u32::MAX);
                 let p = u32::try_from(p).unwrap_or(u32::MAX);
-                out.push((p, Use { tok, kind: ParamUse::Stringized, in_va_opt }));
+                f(p, Use { tok, kind: ParamUse::Stringized, in_va_opt });
                 i += 2;
                 continue;
             }
@@ -1381,10 +1385,16 @@ pub(crate) fn param_uses(def: &MacroDef, va_opt: Symbol) -> Vec<(u32, crate::rec
                 ParamUse::Plain
             };
             let tok = u32::try_from(i).unwrap_or(u32::MAX);
-            out.push((u32::try_from(p).unwrap_or(u32::MAX), Use { tok, kind, in_va_opt }));
+            f(u32::try_from(p).unwrap_or(u32::MAX), Use { tok, kind, in_va_opt });
         }
         i += 1;
     }
+}
+
+/// Every parameter use of `def` in body order.
+pub(crate) fn param_uses(def: &MacroDef, va_opt: Symbol) -> Vec<(u32, crate::record::Use)> {
+    let mut out = Vec::new();
+    for_each_param_use(def, va_opt, |p, u| out.push((p, u)));
     out
 }
 

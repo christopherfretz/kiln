@@ -79,6 +79,7 @@ impl Preprocessor<'_, '_> {
     /// pragma ran; lexing continues after the `)`).
     /// `rec` is the preprocessing record's pending entry for this builtin
     /// (entered here when the pragma runs).
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn handle_pragma_op(
         &mut self,
         t: PpTok,
@@ -150,12 +151,34 @@ impl Preprocessor<'_, '_> {
         let old_pragma = std::mem::replace(&mut self.rec_pragma, exp);
         self.push_stream(toks, false);
         let depth = self.frames.len();
-        let saved = (self.in_directive, self.dir_eod.take());
+        let saved = (
+            self.in_directive,
+            self.dir_eod.take(),
+            self.dir_pragma_disp,
+            self.dir_unused_text,
+            self.dir_check_trailing,
+        );
         self.in_directive = true;
+        self.dir_pragma_disp = crate::record::PragmaDisposition::None;
+        self.dir_unused_text = false;
+        self.dir_check_trailing = false;
         self.note_directive_site(at.lo);
         self.do_pragma(PragmaIntroducer::Operator, at, at.lo);
         self.rec_pragma = old_pragma;
-        while !self.lex_unexpanded().is_eod_or_eof() {}
+        loop {
+            let rem = self.lex_unexpanded();
+            if rem.is_eod_or_eof() {
+                break;
+            }
+            if self.dir_check_trailing && rem.kind() != TokKind::Comment {
+                self.dir_unused_text = true;
+            }
+        }
+        if exp != u32::MAX
+            && let Some(r) = self.record.as_deref_mut()
+        {
+            r.fate_pragma_op_info(exp, self.dir_pragma_disp, self.dir_unused_text);
+        }
         // Everything above the (exhausted) pragma stream was popped on
         // the way to its `Eod`; drop the stream without propagating its
         // flags to the next token.
@@ -171,7 +194,13 @@ impl Preprocessor<'_, '_> {
                 self.rec_scratch_leave();
             }
         }
-        (self.in_directive, self.dir_eod) = saved;
+        (
+            self.in_directive,
+            self.dir_eod,
+            self.dir_pragma_disp,
+            self.dir_unused_text,
+            self.dir_check_trailing,
+        ) = saved;
         // clang's pragma buffer ends with a newline, so its end-of-file
         // token is at the start of a line and the next token inherits that
         // (`PropagateLineStartLeadingSpaceInfo`); it shows in `-E` output
@@ -379,6 +408,7 @@ impl<'a> Preprocessor<'a, '_> {
                         }
                         eod
                     };
+                    self.dir_pragma_disp = crate::record::PragmaDisposition::PassedOn;
                     self.pass_pragma(intro, span, start, eod, toks);
                     return;
                 }
@@ -401,6 +431,7 @@ impl<'a> Preprocessor<'a, '_> {
                         self.rest_of_pragma(&mut toks, false)
                     }
                 };
+                self.dir_pragma_disp = crate::record::PragmaDisposition::PassedOn;
                 self.pass_pragma(intro, span, start, eod, toks);
                 return;
             }
@@ -421,6 +452,7 @@ impl<'a> Preprocessor<'a, '_> {
             }
             eod
         };
+        self.dir_pragma_disp = crate::record::PragmaDisposition::PassedOn;
         self.pass_pragma(intro, span, start, eod, toks);
     }
 
@@ -440,38 +472,63 @@ impl<'a> Preprocessor<'a, '_> {
             (self.macros.len(), self.pushed.len(), self.poisoned.len(), self.diag_pushes);
         #[cfg(not(debug_assertions))]
         let _ = kind.exact_class();
+        self.dir_pragma_disp = match kind {
+            PpBuiltinPragma::MarkRegion | PpBuiltinPragma::Dependency => {
+                crate::record::PragmaDisposition::Discarded
+            }
+            _ => crate::record::PragmaDisposition::Executed,
+        };
+        let mut effective = true;
         match kind {
             PpBuiltinPragma::Once => {
                 self.pragma_eod("pragma once");
-                self.pragma_once(first, start);
+                effective = self.pragma_once(first, start);
             }
             // Consumed without effect (`mark` is not even lexed by clang).
             PpBuiltinPragma::MarkRegion | PpBuiltinPragma::Dependency => {}
-            PpBuiltinPragma::PushMacro => self.pragma_push_pop(first, true, start),
-            PpBuiltinPragma::PopMacro => self.pragma_push_pop(first, false, start),
-            PpBuiltinPragma::Message => {
-                self.pragma_message(first, None, PragmaMessageKind::Message);
+            PpBuiltinPragma::PushMacro => {
+                effective = self.pragma_push_pop(first, true, start);
+                self.dir_check_trailing = self.record.is_some();
             }
-            PpBuiltinPragma::Poison => self.pragma_poison(),
+            PpBuiltinPragma::PopMacro => {
+                effective = self.pragma_push_pop(first, false, start);
+                self.dir_check_trailing = self.record.is_some();
+            }
+            PpBuiltinPragma::Message => {
+                effective = self.pragma_message(first, None, PragmaMessageKind::Message);
+            }
+            PpBuiltinPragma::Poison => {
+                effective = self.pragma_poison();
+            }
             PpBuiltinPragma::SystemHeader => {
                 let sec = second.unwrap_or(first);
-                self.pragma_system_header(sec);
+                effective = self.pragma_system_header(sec);
                 self.pragma_eod("pragma");
             }
-            PpBuiltinPragma::MacroAnnotation(k) => self.pragma_macro_annotation(k),
+            PpBuiltinPragma::MacroAnnotation(k) => {
+                // Parsed and validated, not used by the preprocessor (WP-5533).
+                self.dir_unused_text = true;
+                effective = self.pragma_macro_annotation(k);
+            }
             PpBuiltinPragma::Diagnostic => {
+                self.dir_check_trailing = self.record.is_some();
                 if let Some(rest) = self.pragma_diagnostic(span.lo) {
                     let sec = second.unwrap_or(first);
                     let mut toks = vec![first.tok, sec.tok];
                     toks.extend(rest);
                     let eod = self.dir_eod.map_or(Loc::INVALID, |t| t.span.lo);
                     self.pass_pragma(intro, span, start, eod, toks);
+                } else {
+                    effective = false;
                 }
             }
             PpBuiltinPragma::GccMessage(mk) => {
                 let sec = second.unwrap_or(first);
-                self.pragma_message(sec, Some("GCC"), mk);
+                effective = self.pragma_message(sec, Some("GCC"), mk);
             }
+        }
+        if !effective {
+            self.dir_pragma_disp = crate::record::PragmaDisposition::None;
         }
         #[cfg(debug_assertions)]
         if class == PpPragmaExactClass::Inert {
@@ -1021,33 +1078,37 @@ impl<'a> Preprocessor<'a, '_> {
     /// and consumes the pragma (clang's `-E` does not print it). The
     /// annotations' effects on later uses of the macro are not
     /// implemented (spec/pp.md deviation 3).
-    fn pragma_macro_annotation(&mut self, kind: &str) {
+    fn pragma_macro_annotation(&mut self, kind: &str) -> bool {
         let t = self.lex();
         if !t.is_punct(Punct::LParen) {
             self.emit(Diag::new(DiagId::pp_expected, t.tok.span).arg("("));
-            return;
+            return false;
         }
         let t = self.lex_unexpanded();
         let Some(name) = t.ident() else {
             self.emit(Diag::new(DiagId::pp_expected, t.tok.span).arg("identifier"));
-            return;
+            return false;
         };
         if !self.macros.is_defined(name) {
             let n = self.interner.as_str(name).to_owned();
             self.emit(Diag::new(DiagId::pp_pragma_non_macro, t.tok.span).arg(n));
-            return;
+            return false;
         }
         let mut t = self.lex();
         if kind != "final" && t.is_punct(Punct::Comma) {
             let first = self.lex();
             let tag = format!("#pragma clang {kind}");
             let mut strs = Vec::new();
-            let Some((_, next)) = self.finish_string(first, &tag, true, &mut strs) else { return };
+            let Some((_, next)) = self.finish_string(first, &tag, true, &mut strs) else {
+                return false;
+            };
             t = next;
         }
         if !t.is_punct(Punct::RParen) {
             self.emit(Diag::new(DiagId::pp_expected, t.tok.span).arg(")"));
+            return false;
         }
+        true
     }
 
     /// clang `CheckEndOfDirective` inside a pragma (the rest of the line
@@ -1055,16 +1116,18 @@ impl<'a> Preprocessor<'a, '_> {
     fn pragma_eod(&mut self, what: &str) {
         let t = self.lex_unexpanded();
         if !t.is_eod_or_eof() {
+            self.dir_unused_text = true;
             self.emit(Diag::new(DiagId::pp_expected_eol, t.tok.span).arg(what));
         }
     }
 
     /// clang `HandlePragmaOnce`; `start` is the `#` or `_Pragma`.
-    fn pragma_once(&mut self, t: &PpTok, start: Loc) {
-        let Some(file) = self.cur_file_ref().map(|f| f.file) else { return };
+    /// Returns whether the pragma took effect.
+    fn pragma_once(&mut self, t: &PpTok, start: Loc) -> bool {
+        let Some(file) = self.cur_file_ref().map(|f| f.file) else { return false };
         if Some(file) == self.main_file && !self.opts.main_is_header {
             self.emit(Diag::new(DiagId::pp_pragma_once_in_main, t.tok.span));
-            return;
+            return false;
         }
         self.once_files.insert(file);
         self.shadow_once(file);
@@ -1078,15 +1141,16 @@ impl<'a> Preprocessor<'a, '_> {
                 r.once(start, file, base_prov, enclosing_cond, rec_inc);
             }
         }
+        true
     }
 
     /// clang `HandlePragmaSystemHeader`: the rest of the current file is
-    /// a system header.
-    fn pragma_system_header(&mut self, t: &PpTok) {
-        let Some(file) = self.cur_file_ref().map(|f| f.file) else { return };
+    /// a system header. Returns whether the pragma took effect.
+    fn pragma_system_header(&mut self, t: &PpTok) -> bool {
+        let Some(file) = self.cur_file_ref().map(|f| f.file) else { return false };
         if Some(file) == self.main_file {
             self.emit(Diag::new(DiagId::pp_pragma_system_header_in_main, t.tok.span));
-            return;
+            return false;
         }
         if let Some(f) = self.cur_file() {
             f.system = true;
@@ -1094,10 +1158,13 @@ impl<'a> Preprocessor<'a, '_> {
         }
         self.sm.set_file_kind(self.sm.expansion_loc(t.tok.span.lo), kiln_source::FileKind::System);
         self.file_change(FileChange::SystemHeader { file, at: t.tok.span.lo });
+        true
     }
 
     /// clang `HandlePragmaPoison` (`#pragma GCC poison` / `clang poison`).
-    fn pragma_poison(&mut self) {
+    /// Returns whether at least one identifier was processed.
+    fn pragma_poison(&mut self) -> bool {
+        let mut saw_ident = false;
         loop {
             // Lexed "raw" (clang `LexingRawMode`) so that poisoning an
             // already poisoned identifier is not an error.
@@ -1105,12 +1172,14 @@ impl<'a> Preprocessor<'a, '_> {
             let t = self.lex_unexpanded();
             self.quiet_lex = old;
             if t.is_eod_or_eof() {
-                return;
+                return saw_ident;
             }
             let Some(s) = t.ident() else {
+                self.dir_unused_text = true;
                 self.emit(Diag::new(DiagId::pp_pragma_poison_malformed, t.tok.span));
-                return;
+                return saw_ident;
             };
+            saw_ident = true;
             if self.poisoned.contains_key(&s) {
                 continue;
             }
@@ -1124,39 +1193,41 @@ impl<'a> Preprocessor<'a, '_> {
     /// `#pragma push_macro("name")` / `pop_macro("name")` (clang
     /// `ParsePragmaPushOrPopMacro`, `HandlePragmaPushMacro`,
     /// `HandlePragmaPopMacro`). `start` is the `#` or the `_Pragma`.
-    fn pragma_push_pop(&mut self, t: &PpTok, push: bool, start: Loc) {
+    /// Returns whether the pragma took effect.
+    fn pragma_push_pop(&mut self, t: &PpTok, push: bool, start: Loc) -> bool {
         let full = self.rec_full();
         if full {
             self.rec_scratch_enter();
         }
-        self.pragma_push_pop_inner(t, push, start);
+        let ok = self.pragma_push_pop_inner(t, push, start);
         if full {
             self.rec_scratch_leave();
         }
+        ok
     }
 
-    fn pragma_push_pop_inner(&mut self, t: &PpTok, push: bool, start: Loc) {
+    fn pragma_push_pop_inner(&mut self, t: &PpTok, push: bool, start: Loc) -> bool {
         let what = if push { "push_macro" } else { "pop_macro" };
         let malformed = DiagId::pp_pragma_push_pop_malformed;
         let lp = self.lex();
         if !lp.is_punct(Punct::LParen) {
             self.emit(Diag::new(malformed, t.tok.span).arg(what));
-            return;
+            return false;
         }
         let s = self.lex();
         if !is_plain_string(&s) {
             self.emit(Diag::new(malformed, t.tok.span).arg(what));
-            return;
+            return false;
         }
         if s.has(TokFlags::UD_SUFFIX) {
             self.emit(Diag::new(DiagId::pp_string_udl, s.tok.span));
-            return;
+            return false;
         }
         let sp = self.spelling(&s.tok);
         let rp = self.lex();
         if !rp.is_punct(Punct::RParen) {
             self.emit(Diag::new(malformed, t.tok.span).arg(what));
-            return;
+            return false;
         }
         let text = sp.get(1..sp.len().saturating_sub(1)).unwrap_or("");
         let name = self.interner.intern(text);
@@ -1181,7 +1252,7 @@ impl<'a> Preprocessor<'a, '_> {
                 }
             }
             self.pushed.entry(name).or_default().push(cur);
-            return;
+            return true;
         }
         self.note_header_macro_stack_read(name);
         let Some(stack) = self.pushed.get_mut(&name) else {
@@ -1191,7 +1262,7 @@ impl<'a> Preprocessor<'a, '_> {
             {
                 r.stack_event(start, name, StackKind::PopUnmatched, None, None, exp);
             }
-            return;
+            return false;
         };
         let def = stack.pop().flatten();
         if stack.is_empty() {
@@ -1220,12 +1291,19 @@ impl<'a> Preprocessor<'a, '_> {
                 self.macros.map.remove(&name);
             }
         }
+        true
     }
 
     /// clang `PragmaMessageHandler`: `#pragma message`, `#pragma GCC
     /// warning`, `#pragma GCC error`, with the string in parentheses or
     /// not. `t` is the `message` / `warning` / `error` token.
-    fn pragma_message(&mut self, t: &PpTok, namespace: Option<&str>, kind: PragmaMessageKind) {
+    /// Returns whether the message was emitted.
+    fn pragma_message(
+        &mut self,
+        t: &PpTok,
+        namespace: Option<&str>,
+        kind: PragmaMessageKind,
+    ) -> bool {
         let (sel, tag) = match kind {
             PragmaMessageKind::Message => (0, "pragma message"),
             PragmaMessageKind::Warning => (1, "pragma warning"),
@@ -1240,21 +1318,24 @@ impl<'a> Preprocessor<'a, '_> {
             cur = self.lex();
         } else if !is_plain_string(&cur) {
             malformed(self, t.tok.span);
-            return;
+            return false;
         }
         let mut strs = Vec::new();
-        let Some((text, next)) = self.finish_string(cur, tag, true, &mut strs) else { return };
+        let Some((text, next)) = self.finish_string(cur, tag, true, &mut strs) else {
+            return false;
+        };
         cur = next;
         if paren {
             if !cur.is_punct(Punct::RParen) {
                 malformed(self, cur.tok.span);
-                return;
+                return false;
             }
             cur = self.lex();
         }
         if !cur.is_eod_or_eof() {
+            self.dir_unused_text = true;
             malformed(self, cur.tok.span);
-            return;
+            return false;
         }
         let id = if kind == PragmaMessageKind::Error {
             DiagId::pp_pragma_gcc_error
@@ -1269,6 +1350,7 @@ impl<'a> Preprocessor<'a, '_> {
             kind,
             text,
         });
+        true
     }
 
     /// clang `FinishLexStringLiteral`: concatenates the ordinary string
@@ -1327,6 +1409,7 @@ impl<'a> Preprocessor<'a, '_> {
                 true
             };
             if !next.is_eod_or_eof() {
+                self.dir_unused_text = true;
                 self.emit(Diag::new(DiagId::pp_pragma_diagnostic_invalid_token, next.tok.span));
             }
             return ok.then_some(toks);
@@ -1338,6 +1421,7 @@ impl<'a> Preprocessor<'a, '_> {
         let opt_at = next.tok.span;
         let (opt, end) = self.finish_string(next, "pragma diagnostic", false, &mut toks)?;
         if !end.is_eod_or_eof() {
+            self.dir_unused_text = true;
             self.emit(Diag::new(DiagId::pp_pragma_diagnostic_invalid_token, end.tok.span));
             return None;
         }

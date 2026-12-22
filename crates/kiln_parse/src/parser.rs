@@ -338,6 +338,12 @@ pub struct Parser<'a, 'sm> {
     /// What a fatal error stopped, decided at the end of the unit
     /// ([`crate::ParsedTu::stop`], WP-5444).
     pub(crate) unit_stop: Option<crate::UnitStop>,
+    /// True while replaying thread-safety attribute arguments for written-ref
+    /// names alone (`replay_tsa_args`), whose token range was already recorded
+    /// in `PpRecord::client_skipped`: prevents speculative replay recovery from
+    /// flipping `client_discarded` so the record is identical whether
+    /// `records_written_refs` is on or off (WP-5533).
+    pub(crate) suppress_client_discard: bool,
     /// The parsed `decltype ( expression )` whose `::` is the current
     /// token: the first component of a nested-name-specifier (WP-119,
     /// clang's `annot_decltype`). Cleared by every [`Parser::bump`].
@@ -651,6 +657,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             classified: RefCell::new(Vec::new()),
             halt: Cell::new(None),
             unit_stop: None,
+            suppress_client_discard: false,
             decltype_scope: None,
             annotated_scopes: Vec::new(),
             promoted_wrefs: Vec::new(),
@@ -1078,6 +1085,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             classified: _,
             halt,
             unit_stop,
+            suppress_client_discard,
             decltype_scope,
             annotated_scopes,
             promoted_wrefs,
@@ -1118,6 +1126,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ("template_decl_kind", template_decl_kind.is_some()),
             ("halt", halt.get().is_some()),
             ("unit_stop", unit_stop.is_some()),
+            ("suppress_client_discard", *suppress_client_discard),
             ("in_stmt_expr", *in_stmt_expr),
             ("attr_ends", !attr_ends.is_empty()),
         ];
@@ -1724,10 +1733,129 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     // -- recovery ---------------------------------------------------------------
 
+    /// Notes in the preprocessing record that the parser discarded delivered
+    /// tokens unparsed (fail-closed whole-unit `client_discarded`, WP-5533).
+    pub(crate) fn note_client_discarded(&self) {
+        if !self.suppress_client_discard {
+            self.src.borrow().note_client_discarded();
+        }
+    }
+
+    /// Maps a skipped token's span to its file byte range `[lo, hi)`: direct
+    /// file tokens keep their own span; macro-expanded tokens map to the
+    /// outermost macro invocation's file span (WP-5533). Returns `None` if
+    /// the location cannot be placed in a non-empty file buffer range.
+    fn file_span_of_skipped_token(&self, span: Span) -> Option<(Loc, Loc)> {
+        let (lo, hi) = if span.lo.is_macro() {
+            let es = self.sm.expansion_span(span.lo);
+            (es.lo, es.hi)
+        } else if span.hi.is_macro() {
+            let es = self.sm.expansion_span(span.hi);
+            (span.lo, es.hi)
+        } else {
+            (span.lo, span.hi)
+        };
+        if !lo.is_file() || !hi.is_file() {
+            return None;
+        }
+        self.sm.same_entry_distance(lo, hi).filter(|&d| d > 0).map(|_| (lo, hi))
+    }
+
+    /// Records the file byte range(s) of delivered tokens skipped unparsed on
+    /// valid code into `PpRecord::client_skipped` (WP-5533). Empty slices
+    /// record nothing. Falls back to `note_client_discarded()` if any token
+    /// cannot be placed in a valid file buffer range.
+    pub(crate) fn record_client_skipped_tokens(&mut self, toks: &[Token]) {
+        if toks.is_empty() || self.suppress_client_discard || !self.src.borrow().has_pp_record() {
+            return;
+        }
+        let mut ranges: Vec<(Loc, Loc)> = Vec::new();
+        for t in toks {
+            let Some((lo, hi)) = self.file_span_of_skipped_token(t.span) else {
+                self.note_client_discarded();
+                return;
+            };
+            if let Some(last) = ranges.last_mut()
+                && (self.sm.same_entry_distance(last.0, lo).is_some()
+                    || self.sm.same_entry_distance(lo, last.0).is_some())
+            {
+                if lo < last.0 {
+                    last.0 = lo;
+                }
+                if hi > last.1 {
+                    last.1 = hi;
+                }
+            } else {
+                ranges.push((lo, hi));
+            }
+        }
+        let mut src = self.src.borrow_mut();
+        for (lo, hi) in ranges {
+            src.note_client_skipped(lo, hi);
+        }
+    }
+
+    /// Skips a balanced token clause on valid code through its closing `close`
+    /// delimiter without setting whole-unit `client_discarded`, recording the
+    /// skipped token range(s) in `PpRecord::client_skipped` when at least one
+    /// token was skipped (WP-5533). Falls back to `note_client_discarded()` if
+    /// the clause is unclosed before EOF or an enclosing closing bracket.
+    pub(crate) fn skip_balanced_clause_recording(&mut self, close: Punct) {
+        let recording = !self.suppress_client_discard && self.src.borrow().has_pp_record();
+        let mut skipped = Vec::new();
+        let mut stack = Vec::new();
+        let mut first = true;
+        loop {
+            let t = self.tok();
+            if t.kind == TokKind::Eof {
+                self.note_client_discarded();
+                return;
+            }
+            if stack.is_empty() && Self::punct_of(t) == Some(close) {
+                self.bump();
+                if recording && !skipped.is_empty() {
+                    self.record_client_skipped_tokens(&skipped);
+                }
+                return;
+            }
+            match Self::punct_of(t) {
+                Some(Punct::LParen) => stack.push(Punct::RParen),
+                Some(Punct::LSquare) => stack.push(Punct::RSquare),
+                Some(Punct::LBrace) => stack.push(Punct::RBrace),
+                Some(p @ (Punct::RParen | Punct::RSquare | Punct::RBrace)) => {
+                    if stack.last() == Some(&p) {
+                        stack.pop();
+                    } else if stack.is_empty() {
+                        let b = match p {
+                            Punct::RParen => Bracket::Paren,
+                            Punct::RSquare => Bracket::Square,
+                            _ => Bracket::Brace,
+                        };
+                        if self.depth[b as usize] > 0 && !first {
+                            self.note_client_discarded();
+                            return;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if recording {
+                skipped.push(t);
+            }
+            self.bump();
+            first = false;
+        }
+    }
+
     /// clang's `SkipUntil`: skips tokens until one of `stops` (consumed
     /// when `consume`), balancing brackets. Stops before `;` when
     /// `stop_at_semi`, and before a closing bracket that closes one the
     /// parser opened earlier. Returns true if a stop token was found.
+    ///
+    /// Fail-closed by construction (WP-5533): marks whole-unit
+    /// `client_discarded` in the preprocessing record whenever at least one
+    /// token is skipped. Valid-code bounded skips must call
+    /// [`Self::skip_balanced_clause_recording`] instead.
     pub(crate) fn skip_until(
         &mut self,
         stops: &[Punct],
@@ -1750,14 +1878,17 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             }
             match Self::punct_of(t) {
                 Some(Punct::LParen) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RParen], false, true);
                 }
                 Some(Punct::LSquare) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RSquare], false, true);
                 }
                 Some(Punct::LBrace) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RBrace], false, true);
                 }
@@ -1770,10 +1901,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     if self.depth[b as usize] > 0 && !first {
                         return false;
                     }
+                    self.note_client_discarded();
                     self.bump();
                 }
                 Some(Punct::Semi) if stop_at_semi => return false,
                 _ => {
+                    self.note_client_discarded();
                     self.bump();
                 }
             }

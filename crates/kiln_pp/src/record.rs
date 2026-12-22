@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use kiln_lex::{Interner, Symbol};
@@ -60,6 +60,7 @@ macro_rules! record_methods {
 
 mod carried;
 mod carry;
+mod compiled;
 mod fates;
 mod lazy;
 mod shadow;
@@ -67,7 +68,12 @@ mod stage3;
 mod written;
 pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
-pub use fates::{DeliveredBefore, Fate, FateCheck};
+pub use compiled::{Compiled, Instance, NotCompiled, NotKnown};
+pub use fates::{
+    DeliveredBefore, DirFact, DirLineKind, Fate, FateCheck, ModDirFact, PragmaDisposition,
+    PragmaOpFact,
+};
+pub(crate) use fates::{MOD_DIR_HAS_ATTRS, encode_dir_info};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub(crate) use stage3::{DirectiveRead, SavedScopes};
@@ -1494,13 +1500,31 @@ thread_local! {
 /// Status bit in `SharedFlags` (above `RecordFlags::GAPS_MASK`): the
 /// preprocessor emitted at least one error (or fatal) diagnostic while
 /// recording this translation unit (WP-5344).
-const PP_ERROR_BIT: u8 = 1 << 5;
+const PP_ERROR_BIT: u16 = 1 << 5;
 
 /// Status bit in `SharedFlags` (above `RecordFlags::GAPS_MASK`): the
 /// preprocessor's consumer stopped reading tokens before the end of the
 /// input (the parser after a fatal error), so the rest of the main file and
 /// what it would include were never preprocessed (WP-5422).
-const STOPPED_EARLY_BIT: u8 = 1 << 6;
+const STOPPED_EARLY_BIT: u16 = 1 << 6;
+
+/// Status bit in `SharedFlags` (above `RecordFlags::GAPS_MASK`): the
+/// preprocessor's consumer discarded one or more delivered tokens without
+/// compiling them (WP-5533).
+const CLIENT_DISCARDED_BIT: u16 = 1 << 7;
+
+/// Status bit in `SharedFlags` (above `RecordFlags::GAPS_MASK`):
+/// preprocessing-only text mode (`ModuleOptions::text` or no module driver)
+/// recognized a module or import directive left as text (`Marker::Module`
+/// with `directive: None`), without parsing its `;` or attributes (WP-5533).
+const TEXT_MODULE_DIR_BIT: u16 = 1 << 8;
+
+/// All defined bits of [`SharedFlags`] (validated on snapshot restore).
+const KNOWN_SHARED_FLAGS_MASK: u16 = (RecordFlags::GAPS_MASK as u16)
+    | PP_ERROR_BIT
+    | STOPPED_EARLY_BIT
+    | CLIENT_DISCARDED_BIT
+    | TEXT_MODULE_DIR_BIT;
 
 /// [`RecordFlags`] that the preprocessor may set through a shared
 /// reference ([`PpRecord::set_plain_flag`]) while queries read them from
@@ -1509,34 +1533,35 @@ const STOPPED_EARLY_BIT: u8 = 1 << 6;
 /// and a reader on another thread sees the record only after it was
 /// handed over (a happens-before edge).
 #[derive(Debug, Default, Snap)]
-struct SharedFlags(AtomicU8);
+struct SharedFlags(AtomicU16);
 
 impl SharedFlags {
     #[inline]
-    fn raw(&self) -> u8 {
+    fn raw(&self) -> u16 {
         self.0.load(Ordering::Relaxed)
     }
 
     #[inline]
     fn get(&self) -> RecordFlags {
-        RecordFlags(self.raw() & RecordFlags::GAPS_MASK)
+        RecordFlags((self.raw() as u8) & RecordFlags::GAPS_MASK)
     }
 
     #[inline]
     fn set(&mut self, f: RecordFlags) {
-        let extra = *self.0.get_mut() & !RecordFlags::GAPS_MASK;
-        *self.0.get_mut() = (f.0 & RecordFlags::GAPS_MASK) | extra;
+        let mask = u16::from(RecordFlags::GAPS_MASK);
+        let extra = *self.0.get_mut() & !mask;
+        *self.0.get_mut() = u16::from(f.0 & RecordFlags::GAPS_MASK) | extra;
     }
 
     /// Sets the gap bits of `f` too.
     fn insert(&self, f: RecordFlags) {
-        self.0.fetch_or(f.0 & RecordFlags::GAPS_MASK, Ordering::Relaxed);
+        self.0.fetch_or(u16::from(f.0 & RecordFlags::GAPS_MASK), Ordering::Relaxed);
     }
 
     /// Sets a private non-gap status bit above `RecordFlags::GAPS_MASK`.
     #[inline]
-    fn insert_status(&self, bit: u8) {
-        debug_assert!(bit & RecordFlags::GAPS_MASK == 0);
+    fn insert_status(&self, bit: u16) {
+        debug_assert!(bit & u16::from(RecordFlags::GAPS_MASK) == 0);
         self.0.fetch_or(bit, Ordering::Relaxed);
     }
 }
@@ -1564,6 +1589,27 @@ impl PpRecord {
     /// at `u64::MAX`.
     pub fn audit_reads(&self) -> u64 {
         self.read_count.load(Ordering::Relaxed)
+    }
+
+    /// Notes that the preprocessor's consumer discarded one or more delivered
+    /// tokens (WP-5533). Does not count as an audited read.
+    pub fn note_client_discarded(&self) {
+        self.flags.insert_status(CLIENT_DISCARDED_BIT);
+    }
+
+    /// Notes that text-mode preprocessing recognized a module or import
+    /// directive left as text without parsing its `;` or attributes (WP-5533).
+    /// Does not count as an audited read.
+    pub fn note_text_module_directive(&self) {
+        self.flags.insert_status(TEXT_MODULE_DIR_BIT);
+    }
+
+    /// Records a bounded file byte range `[lo, end)` of delivered tokens that
+    /// the consumer skipped unparsed on valid code (WP-5533). Kept sorted and
+    /// deduplicated in [`PpRecordScope::Full`] scope; a no-op otherwise.
+    /// Does not count as an audited read.
+    pub fn note_client_skipped(&mut self, lo: Loc, end: Loc) {
+        self.fate_client_skipped(lo, end);
     }
 
     /// `Relaxed`: a statistic, read by no query; each call counts once,
@@ -2694,6 +2740,20 @@ record_methods! {
     /// end-of-file token was left to read.
     pub fn stopped_early(&self) -> bool {
         self.flags.raw() & STOPPED_EARLY_BIT != 0
+    }
+
+    /// True if the preprocessor's consumer marked that it discarded one or
+    /// more delivered tokens ([`Self::note_client_discarded`],
+    /// [`crate::Preprocessor::note_client_discarded`], WP-5533).
+    pub fn client_discarded(&self) -> bool {
+        self.flags.raw() & CLIENT_DISCARDED_BIT != 0
+    }
+
+    /// True if preprocessing-only text mode recognized a module or import
+    /// directive left as text without parsing its `;` or attributes
+    /// ([`Self::note_text_module_directive`], WP-5533).
+    pub fn has_text_module_directive(&self) -> bool {
+        self.flags.raw() & TEXT_MODULE_DIR_BIT != 0
     }
 
     /// The bytes the record holds: its tables, and the definitions only it

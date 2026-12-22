@@ -350,6 +350,7 @@ impl Parser<'_, '_> {
     fn block_scope_template(&mut self, loc: Loc) -> Option<StmtId> {
         if self.s.clang_compat >= 22 {
             if let Some(body) = self.block_template_function_body() {
+                self.note_client_discarded();
                 while self.pos() < body && !self.at_eof() {
                     self.bump();
                 }
@@ -406,6 +407,7 @@ impl Parser<'_, '_> {
             return None;
         }
         self.error_here(DiagId::parse_namespace_nonnamespace_scope);
+        self.note_client_discarded();
         let open = self.pos();
         let end = self.skip_balanced(open).unwrap_or(open + 1);
         while self.pos() < end && !self.at_eof() {
@@ -1359,6 +1361,7 @@ impl Parser<'_, '_> {
     /// the sub-statements.
     fn skip_if_rest(&mut self) {
         while !self.at(Punct::LParen) && !self.at_eof() && !self.at(Punct::LBrace) {
+            self.note_client_discarded();
             self.bump();
         }
         if self.eat(Punct::LParen).is_some() {

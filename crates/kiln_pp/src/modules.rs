@@ -589,8 +589,12 @@ impl Preprocessor<'_, '_> {
     /// first token `t` (`export`, `module`, `import`) was just lexed and
     /// whose next token is `kw` (`module` / `import`) if `t` is `export`;
     /// queues its marker and performs the import.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn module_directive(&mut self, t: Token, export: bool, import: bool) {
         self.start_directive(t.span.lo);
+        self.dir_hash = Loc::INVALID;
+        self.dir_kind = None;
+        self.mod_dir_start = t.span.lo;
         if self.record.is_some() {
             self.rec_import_at = t.span.lo;
         }
@@ -620,6 +624,7 @@ impl Preprocessor<'_, '_> {
             self.emit(Diag::new(DiagId::pp_module_decl_in_header_unit, kw_span));
             d.kind = DirectiveKind::Invalid;
         }
+        self.mod_dir_has_attrs = d.parts.attrs.lo.is_valid();
         if matches!(d.kind, DirectiveKind::Invalid) {
             self.finish_directive();
         } else {

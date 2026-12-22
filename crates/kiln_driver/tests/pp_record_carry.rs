@@ -2838,3 +2838,1028 @@ fn invalid_paste_row_across_pch_snapshot_and_compat_modes() {
         );
     }
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5533_dir_facts_dump_pch_and_existing_dumps_unchanged() {
+    let d = tree(
+        "wp5533",
+        &[
+            ("sub.h", "#pragma once\nint sub_v = 1;\n"),
+            ("im.h", "#define FROM_IM 7\nint im_discarded = 1;\n"),
+            ("hu.h", "#define FROM_HU 3\ninline int hu_v = 2;\n"),
+            (
+                "prefix.h",
+                "#include \"sub.h\"\n#define P_ONE 1\n#if P_ONE || P_UNDEF\n#pragma mark m\n#endif extra\n",
+            ),
+            (
+                "main.cpp",
+                "\
+#if P_ONE || MISSING
+#pragma pack(push, 1)
+#pragma pack(pop)
+#pragma clang deprecated(P_ONE)
+#pragma GCC dependency \"sub.h\"
+_Pragma(\"push_macro(\\\"P_ONE\\\") extra\")
+_Pragma(\"pop_macro(\\\"P_ONE\\\")\")
+int main_v = P_ONE;
+#endif extra
+",
+            ),
+            ("im_main.cpp", "int im_v = FROM_IM;\n"),
+            (
+                "mod.cppm",
+                "\
+module;
+#define ATTR 1
+export module m [[ATTR]];
+import \"hu.h\" [[ATTR]];
+import \"hu.h\"; int after_semi = FROM_HU;
+",
+            ),
+        ],
+    );
+
+    // 1. Build a recording PCH (`prefix.h` includes `sub.h` -> 1 carried inclusion).
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "prefix.h",
+            "-o",
+            "prefix.pch",
+        ],
+    );
+    // Restore under `-fsyntax-only` (real snapshot restore: `carried_incs 2` for `prefix.h` + `sub.h`,
+    // plus `-E` which also supports `-fkiln-dump-pp-record=dir-facts`).
+    for (mode, want_carried) in [("-fsyntax-only", 2usize), ("-E", 0usize)] {
+        let r = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                mode,
+                "-v",
+                "-include-pch",
+                "prefix.pch",
+                "-fkiln-pch-snapshot=load",
+                "-fkiln-dump-pp-record=dir-facts",
+                "main.cpp",
+            ],
+        );
+        if mode == "-fsyntax-only" {
+            assert!(r.stderr.contains("snapshot matches; restoring it"), "{}", r.stderr);
+        }
+        assert!(r.stdout.contains("dir-fact "), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" if unevaluated\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" pragma pragma=discarded\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" pragma pragma=passed_on\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" pragma pragma=executed unused_text\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" endif unused_text\n"), "{mode}: {}", r.stdout);
+        assert!(
+            r.stdout.contains("pragma-op ") && r.stdout.contains(" pragma=executed unused_text\n"),
+            "{mode}: {}",
+            r.stdout
+        );
+        assert!(
+            r.stdout.contains(&format!(
+                " client_skipped 0 carried_incs {want_carried} client_discarded false text_module_dir false\n"
+            )),
+            "{mode}: {}",
+            r.stdout
+        );
+    }
+
+    // 1b. `-imacros` records `include_macros` in both `-E` and `-fsyntax-only`.
+    for mode in ["-E", "-fsyntax-only"] {
+        let im = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                mode,
+                "-imacros",
+                "im.h",
+                "-fkiln-dump-pp-record=dir-facts",
+                "im_main.cpp",
+            ],
+        );
+        assert!(im.stdout.contains(" include_macros\n"), "{mode}: {}", im.stdout);
+    }
+
+    // 2. Non-recording PCH: restore under `-fsyntax-only` gives `carried_incs 0` and `not-carried`.
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "prefix.h",
+            "-o",
+            "prefix_norec.pch",
+        ],
+    );
+    let norec = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "prefix_norec.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-dump-pp-record=dir-facts",
+            "main.cpp",
+        ],
+    );
+    assert!(norec.stderr.contains("snapshot matches; restoring it"), "{}", norec.stderr);
+    assert!(norec.stdout.contains("record incomplete: restored (not-carried"), "{}", norec.stdout);
+    assert!(
+        norec.stdout.contains(
+            " client_skipped 0 carried_incs 0 client_discarded false text_module_dir false\n"
+        ),
+        "{}",
+        norec.stdout
+    );
+
+    // 3. Module directives under `-fsyntax-only` vs `-E`:
+    let mod_parse = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mod.cppm",
+        ],
+    );
+    let mod_parse_lines: Vec<&str> =
+        mod_parse.stdout.lines().filter(|l| l.starts_with("mod-dir ")).collect();
+    assert_eq!(mod_parse_lines.len(), 4, "{mod_parse_lines:?}");
+    assert!(mod_parse_lines[1].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(mod_parse_lines[2].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(!mod_parse_lines[0].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(!mod_parse_lines[3].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(
+        mod_parse.stdout.contains(" text_module_dir false\n"),
+        "parse mode must keep text_module_dir false: {}",
+        mod_parse.stdout
+    );
+
+    let mod_pp = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-E",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mod.cppm",
+        ],
+    );
+    let mod_pp_lines: Vec<&str> =
+        mod_pp.stdout.lines().filter(|l| l.starts_with("mod-dir ")).collect();
+    assert_eq!(mod_pp_lines.len(), 2, "{mod_pp_lines:?}");
+    assert!(
+        mod_pp.stdout.contains(" text_module_dir true\n"),
+        "-E with non-header module directives must set text_module_dir true: {}",
+        mod_pp.stdout
+    );
+
+    // 4. Existing dump modes contain zero new dir-facts lines.
+    for flag in [
+        "-fkiln-dump-pp-record",
+        "-fkiln-dump-pp-record=source-order",
+        "-fkiln-dump-pp-record=fates",
+    ] {
+        let existing = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                "-E",
+                "-include-pch",
+                "prefix.pch",
+                "-fkiln-pch-snapshot=load",
+                flag,
+                "main.cpp",
+            ],
+        );
+        assert!(
+            !existing.stdout.contains("dir-fact ")
+                && !existing.stdout.contains("mod-dir ")
+                && !existing.stdout.contains("pragma-op ")
+                && !existing.stdout.contains("client-skipped ")
+                && !existing.stdout.contains("dir-facts-summary"),
+            "{flag} must remain unchanged: {}",
+            existing.stdout
+        );
+    }
+}
+
+/// Helper: extract all `client-skipped <file>:<lo>..<file>:<hi>` text slices
+/// from a `-fkiln-dump-pp-record=dir-facts` dump given the file's source text.
+fn client_skipped_slices<'a>(dump: &str, file: &str, src: &'a str) -> Vec<&'a str> {
+    let prefix = format!("client-skipped {file}:");
+    let mid = format!("..{file}:");
+    dump.lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix(&prefix)?;
+            let (lo, hi) = rest.split_once(&mid)?;
+            let lo: usize = lo.parse().ok()?;
+            let hi: usize = hi.parse().ok()?;
+            Some(&src[lo..hi])
+        })
+        .collect()
+}
+
+/// WP-5533: per-range `client_skipped` for valid-code attribute skips
+/// (direct file tokens, macro body, macro argument, mixed, nested, partial
+/// expansion, empty `()` recording nothing, both `written_refs` modes
+/// byte-identical, PCH snapshot round-trip) and fail-closed whole-unit
+/// `client_discarded` for `skip_until`, `skip_function_body`, and every
+/// error-recovery skip loop.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5533_client_skipped_ranges_and_error_recovery_discard() {
+    let valid_src = "\
+[[vendor::x(foo bar 1 2)]] int v1;
+[[vendor::x()]] int v_empty1;
+struct Mu { int k; } mu;
+void tsa_ok() __attribute__((acquire_capability(mu)));
+void tsa_empty() __attribute__((acquire_capability()));
+alignas(16) asm(\"\");
+__attribute__((unused)) asm(\"\");
+[[gnu::unused, vendor::y(a b)]] asm(\"\");
+";
+    let macro_src = "\
+#define MB [[vendor::x(1 2)]]
+#define MA(arg) __attribute__((acquire_capability(arg)))
+#define MM 1 + 2
+#define INN 3 4
+#define OUT [[vendor::x(INN)]]
+#define END_CLAUSE z)
+#define START_CLAUSE [[vendor::x(p
+struct Mu { int k; } mu;
+MB int m_body;
+void m_arg() MA(mu);
+[[vendor::x(a, MM, b)]] int m_mixed;
+OUT int m_nested;
+[[vendor::x(w, END_CLAUSE]] int m_end;
+START_CLAUSE, q)]] int m_start;
+";
+    let tsa_both_src = "\
+struct Mutex { int x; };
+struct Guarded {
+    Mutex mu;
+    int val __attribute__((guarded_by(mu)));
+    int bad __attribute__((guarded_by(1 + )));
+    void lock() __attribute__((acquire_capability(mu))) {}
+    void unlock() __attribute__((release_capability())) {}
+};
+";
+    let pch_hdr = "[[vendor::x(pch arg)]] extern int pch_v;\n";
+    let pch_main = "int use_pch = pch_v;\n";
+
+    let d = tree(
+        "f7-client-skipped",
+        &[
+            ("valid.cpp", valid_src),
+            ("macros.cpp", macro_src),
+            ("tsa.cpp", tsa_both_src),
+            ("pch_attr.h", pch_hdr),
+            ("pch_main.cpp", pch_main),
+            ("err_skip_until.cpp", "int x = (1 + ; int y;\n"),
+            ("err_skip_fn_body.cpp", "void (int) { return; }\n"),
+            ("err_prohibited_attr.cpp", "int (x) [[a]];\n"),
+            ("err_malformed_member.cpp", "struct S { 123; int y; };\n"),
+            ("err_unsupported_decl.cpp", "namespace foo bar ;\n"),
+            ("err_block_template.cpp", "void f() { template<class T> void g() { int k; } }\n"),
+            ("err_block_namespace.cpp", "void f() { namespace N { int k; } }\n"),
+            ("err_skip_if_rest.cpp", "void f() { if (;) if consteval {} }\n"),
+            ("err_finish_replay.cpp", "struct S { void f(int x = 1 2) {} };\n"),
+        ],
+    );
+
+    // 1. All 3 valid-code sites record per-range `client-skipped` with `client_discarded false`,
+    // and empty `()` clauses record nothing.
+    let r_valid = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "valid.cpp",
+        ],
+    );
+    assert!(
+        r_valid.stdout.contains(" client_discarded false "),
+        "valid attribute skips must not set client_discarded:\n{}",
+        r_valid.stdout
+    );
+    assert_eq!(
+        client_skipped_slices(&r_valid.stdout, "valid.cpp", valid_src),
+        vec!["foo bar 1 2", "mu", "16", "(unused)", "a b"],
+        "dump:\n{}",
+        r_valid.stdout
+    );
+
+    // 2. All macro expansion shapes map skipped expanded tokens to their
+    // outermost invocation's file range.
+    let r_macros = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "macros.cpp",
+        ],
+    );
+    assert!(
+        r_macros.stdout.contains(" client_discarded false "),
+        "macro attribute skips must not set client_discarded:\n{}",
+        r_macros.stdout
+    );
+    assert_eq!(
+        client_skipped_slices(&r_macros.stdout, "macros.cpp", macro_src),
+        vec!["MB", "MA(mu)", "a, MM, b", "OUT", "w, END_CLAUSE", "START_CLAUSE, q"],
+        "dump:\n{}",
+        r_macros.stdout
+    );
+
+    // 3. Thread-safety attributes produce byte-identical `dir-facts` and `fates`
+    // dumps whether `-fkiln-written-refs` is on or off (including malformed TSA args).
+    for mode in ["dir-facts", "fates"] {
+        let flag = format!("-fkiln-dump-pp-record={mode}");
+        let off = ok(
+            &d,
+            &["-std=c++26", "--target=x86_64-unknown-linux-gnu", "-fsyntax-only", &flag, "tsa.cpp"],
+        );
+        let on = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                &flag,
+                "tsa.cpp",
+            ],
+        );
+        assert_eq!(
+            off.stdout, on.stdout,
+            "{mode} dump must match with/without -fkiln-written-refs"
+        );
+        if mode == "dir-facts" {
+            assert!(off.stdout.contains(" client_discarded false "), "{}", off.stdout);
+            assert_eq!(
+                client_skipped_slices(&off.stdout, "tsa.cpp", tsa_both_src),
+                vec!["mu", "1 +", "mu"],
+                "{}",
+                off.stdout
+            );
+        }
+    }
+
+    // 4. PCH snapshot round-trip preserves `client_skipped` ranges.
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "pch_attr.h",
+            "-o",
+            "pch_attr.pch",
+        ],
+    );
+    let pch_res = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "pch_attr.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-dump-pp-record=dir-facts",
+            "pch_main.cpp",
+        ],
+    );
+    assert!(pch_res.stderr.contains("snapshot matches; restoring it"), "{}", pch_res.stderr);
+    assert!(pch_res.stdout.contains(" client_discarded false "), "{}", pch_res.stdout);
+    assert_eq!(
+        client_skipped_slices(&pch_res.stdout, "pch_attr.h", pch_hdr),
+        vec!["pch arg"],
+        "{}",
+        pch_res.stdout
+    );
+
+    // 5. Fail-closed whole-unit `client_discarded == true` on `skip_until`,
+    // `skip_function_body`, and every error-recovery bump loop.
+    for (file, extra) in [
+        ("err_skip_until.cpp", &[][..]),
+        ("err_skip_fn_body.cpp", &[][..]),
+        ("err_prohibited_attr.cpp", &[][..]),
+        ("err_malformed_member.cpp", &[][..]),
+        ("err_unsupported_decl.cpp", &[][..]),
+        ("err_block_template.cpp", &["-fclang-compat=22"][..]),
+        ("err_block_namespace.cpp", &[][..]),
+        ("err_skip_if_rest.cpp", &[][..]),
+        ("err_finish_replay.cpp", &[][..]),
+    ] {
+        let mut args = vec![
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+        ];
+        args.extend_from_slice(extra);
+        args.push(file);
+        let r = run(&d, &args);
+        assert_ne!(r.code, 0, "{file} must fail to compile");
+        assert!(
+            r.stdout.contains(" client_discarded true "),
+            "{file} must set client_discarded=true:\nstdout:\n{}\nstderr:\n{}",
+            r.stdout,
+            r.stderr
+        );
+    }
+}
+
+/// Parses `compiled <file> <lo>..<hi> <ans...>` lines into a per-file map of
+/// `(lo, hi, is_yes, rest_text)`.
+fn parse_compiled_dump(
+    stdout: &str,
+) -> std::collections::BTreeMap<String, Vec<(u32, u32, bool, String)>> {
+    let mut map: std::collections::BTreeMap<String, Vec<(u32, u32, bool, String)>> =
+        std::collections::BTreeMap::new();
+    for line in stdout.lines() {
+        let rest = line
+            .strip_prefix("compiled ")
+            .unwrap_or_else(|| panic!("unexpected non-compiled line in =compiled dump: {line:?}"));
+        let mut parts = rest.splitn(3, ' ');
+        let file = parts.next().unwrap().to_owned();
+        let range = parts.next().unwrap();
+        let ans = parts.next().unwrap().to_owned();
+        let (lo_s, hi_s) = range.split_once("..").unwrap();
+        let lo: u32 = lo_s.parse().unwrap();
+        let hi: u32 = hi_s.parse().unwrap();
+        let is_yes = ans == "yes";
+        map.entry(file).or_default().push((lo, hi, is_yes, ans));
+    }
+    map
+}
+
+/// Verifies K4: for every file present in both `-E` and `-fsyntax-only`
+/// compiled dumps, every byte that `-E` marks `yes` is also `yes` in
+/// `-fsyntax-only`.
+fn assert_k4_holds(pp_stdout: &str, parse_stdout: &str, label: &str) {
+    let pp_map = parse_compiled_dump(pp_stdout);
+    let parse_map = parse_compiled_dump(parse_stdout);
+    for (file, pp_ranges) in &pp_map {
+        let Some(parse_ranges) = parse_map.get(file) else { continue };
+        for &(lo, hi, is_yes, _) in pp_ranges {
+            if !is_yes {
+                continue;
+            }
+            for b in lo..hi {
+                let parse_yes = parse_ranges
+                    .iter()
+                    .find(|&&(plo, phi, _, _)| plo <= b && b < phi)
+                    .is_some_and(|x| x.2);
+                assert!(
+                    parse_yes,
+                    "K4 violation ({label}) in {file} at byte {b}: -E answered yes, parse did not\n-E:\n{pp_stdout}\nparse:\n{parse_stdout}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5535 (section 6 items 6, 7, 9):
+/// - K4 (`-E` vs `-fsyntax-only`) on C4, P12, and multi-header units;
+/// - K4 exception pinned for `export module m [[gnu::unused]];` and
+///   `import m [[gnu::unused]];` in both `-E` and `-fsyntax-only`;
+/// - PCH restored with and without its record (`Unknown { Prefix }`, never `NotEntered`);
+/// - Imported header unit BMI (`No { NotEntered }`) vs header unit built from source;
+/// - Named module from declaration image (`Unknown { Prefix }`);
+/// - Existing dump modes unaffected.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5535_compiled_dump_k4_modules_and_pch() {
+    let target = "--target=x86_64-unknown-linux-gnu";
+
+    // 1. C4 (`-E` vs `-fsyntax-only`): K4 + exact pragma-expansion pin.
+    let c4 = "\
+// c4.cpp
+#define N 4
+#define ALIGN 8
+#pragma omp parallel num_threads(N)
+#pragma pack(ALIGN)
+struct S { char c; long l; };
+";
+    let d_c4 = tree("wp5535-c4", &[("c4.cpp", c4)]);
+    let c4_pp =
+        ok(&d_c4, &["-std=c++26", target, "-E", "-fkiln-dump-pp-record=compiled", "c4.cpp"]);
+    let c4_parse = ok(
+        &d_c4,
+        &["-std=c++26", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "c4.cpp"],
+    );
+    assert_k4_holds(&c4_pp.stdout, &c4_parse.stdout, "C4");
+    // Under `-E`: `4` is Unknown PassedOn, `8` is No NotExpanded.
+    // Under full parse: `4` is No NotExpanded, `8` is Unknown PassedOn.
+    let four_off = c4.find("N 4").unwrap() + 2;
+    let eight_off = c4.find("ALIGN 8").unwrap() + 6;
+    assert!(
+        c4_pp.stdout.contains(&format!(
+            "compiled c4.cpp {four_off}..{} unknown PassedOn at {four_off}",
+            four_off + 1
+        )),
+        "-E C4:\n{}",
+        c4_pp.stdout
+    );
+    assert!(
+        c4_pp.stdout.contains(&format!(
+            "compiled c4.cpp {eight_off}..{} no NotExpanded at {eight_off}",
+            eight_off + 1
+        )),
+        "-E C4:\n{}",
+        c4_pp.stdout
+    );
+    assert!(
+        c4_parse.stdout.contains(&format!(
+            "compiled c4.cpp {four_off}..{} no NotExpanded at {four_off}",
+            four_off + 1
+        )),
+        "parse C4:\n{}",
+        c4_parse.stdout
+    );
+    assert!(
+        c4_parse.stdout.contains(&format!(
+            "compiled c4.cpp {eight_off}..{} unknown PassedOn at {eight_off}",
+            eight_off + 1
+        )),
+        "parse C4:\n{}",
+        c4_parse.stdout
+    );
+
+    // 2. K4 across P6/P7/P8/P10/P12/C1/C2/C5/C6/C8 combined multi-header unit.
+    let multi_h = "\
+#pragma once
+#define FIRST(a, b) a
+#define QUIET(e)
+#define PREREQ(maj, min) 0
+#if FIRST(1, junk) && !PREREQ(4, old_name) QUIET(gone)
+inline int from_h = 1;
+#endif
+#pragma unknown_tool opt
+";
+    let multi_c = "\
+#include \"multi.h\"
+#include \"multi.h\"
+#define NEVER 99
+#define SECOND(a, b) b
+#define VFWD(...) SECOND(__VA_ARGS__)
+int run(int v) {
+  QUIET(v + 1);
+  return VFWD(v, from_h);
+}
+#if 0
+int skipped;
+#endif extra_tok
+";
+    let d_multi = tree("wp5535-multi", &[("multi.h", multi_h), ("multi.cpp", multi_c)]);
+    let m_pp =
+        ok(&d_multi, &["-std=c++26", target, "-E", "-fkiln-dump-pp-record=compiled", "multi.cpp"]);
+    let m_parse = ok(
+        &d_multi,
+        &["-std=c++26", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "multi.cpp"],
+    );
+    assert_eq!(m_pp.stdout, m_parse.stdout, "-E and parse compiled dumps must match identically");
+    assert_k4_holds(&m_pp.stdout, &m_parse.stdout, "multi");
+
+    // 3. K4 exception for module/import directives with skipped attributes.
+    let mod_src = "export module m [[gnu::unused]];\nexport int mv = 1;\n";
+    let use_mod_src = "import m [[gnu::unused]];\nint uv = mv;\n";
+    let d_mod = tree("wp5535-mod-attr", &[("m.cppm", mod_src), ("use_m.cpp", use_mod_src)]);
+    ok(&d_mod, &["-std=c++20", target, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mod_e =
+        ok(&d_mod, &["-std=c++20", target, "-E", "-fkiln-dump-pp-record=compiled", "m.cppm"]);
+    let mod_p = ok(
+        &d_mod,
+        &["-std=c++20", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "m.cppm"],
+    );
+    let use_e = ok(
+        &d_mod,
+        &[
+            "-std=c++20",
+            target,
+            "-E",
+            "-fmodule-file=m=m.pcm",
+            "-fkiln-dump-pp-record=compiled",
+            "use_m.cpp",
+        ],
+    );
+    let use_p = ok(
+        &d_mod,
+        &[
+            "-std=c++20",
+            target,
+            "-fsyntax-only",
+            "-fmodule-file=m=m.pcm",
+            "-fkiln-dump-pp-record=compiled",
+            "use_m.cpp",
+        ],
+    );
+    // Under `-E`: text-mode preprocessing sets `has_text_module_directive()` ->
+    // whole-unit `unknown Record at 0`, preserving K4!
+    assert_eq!(mod_e.stdout, format!("compiled m.cppm 0..{} unknown Record at 0\n", mod_src.len()));
+    assert_eq!(
+        use_e.stdout,
+        format!("compiled use_m.cpp 0..{} unknown Record at 0\n", use_mod_src.len())
+    );
+    assert_k4_holds(&mod_e.stdout, &mod_p.stdout, "mod_attr");
+    assert_k4_holds(&use_e.stdout, &use_p.stdout, "use_mod_attr");
+    // Under `-fsyntax-only`: `mod_dirs` has `has_skipped_attrs = true` -> `unknown Operand` on `0..semi+1`.
+    let mod_semi_end = mod_src.find(';').unwrap() + 1;
+    let use_semi_end = use_mod_src.find(';').unwrap() + 1;
+    assert!(
+        mod_p.stdout.contains(&format!("compiled m.cppm 0..{mod_semi_end} unknown Operand at 0\n")),
+        "parse m.cppm:\n{}",
+        mod_p.stdout
+    );
+    assert!(
+        mod_p.stdout.contains(&format!("compiled m.cppm {mod_semi_end}..{} yes\n", mod_src.len())),
+        "parse m.cppm:\n{}",
+        mod_p.stdout
+    );
+    assert!(
+        use_p
+            .stdout
+            .contains(&format!("compiled use_m.cpp 0..{use_semi_end} unknown Operand at 0\n")),
+        "parse use_m.cpp:\n{}",
+        use_p.stdout
+    );
+    assert!(
+        use_p
+            .stdout
+            .contains(&format!("compiled use_m.cpp {use_semi_end}..{} yes\n", use_mod_src.len())),
+        "parse use_m.cpp:\n{}",
+        use_p.stdout
+    );
+
+    // 4. PCH restored WITH its record vs WITHOUT its record.
+    let pch_h = "#define PV 42\nint ph = 1;\n";
+    let pch_m = "#define UNUSED 7\nint pm = PV + ph;\n";
+    let d_pch = tree("wp5535-pch", &[("p.h", pch_h), ("m.cpp", pch_m)]);
+    // 4a. PCH built WITH `-fkiln-pp-record`
+    ok(
+        &d_pch,
+        &[
+            "-std=c++26",
+            target,
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "p.h",
+            "-o",
+            "p_rec.pch",
+        ],
+    );
+    let with_rec = ok(
+        &d_pch,
+        &[
+            "-std=c++26",
+            target,
+            "-include-pch",
+            "p_rec.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=compiled",
+            "m.cpp",
+        ],
+    );
+    assert!(
+        with_rec
+            .stdout
+            .contains(&format!("compiled ./p.h 0..{} unknown Prefix at 0\n", pch_h.len())),
+        "PCH with record:\n{}",
+        with_rec.stdout
+    );
+    let u7 = pch_m.find('7').unwrap();
+    assert!(
+        with_rec
+            .stdout
+            .contains(&format!("compiled m.cpp {u7}..{} no NotExpanded at {u7}\n", u7 + 1)),
+        "PCH with record main:\n{}",
+        with_rec.stdout
+    );
+    // 4b. PCH built WITHOUT `-fkiln-pp-record`
+    ok(
+        &d_pch,
+        &[
+            "-std=c++26",
+            target,
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "p.h",
+            "-o",
+            "p_norec.pch",
+        ],
+    );
+    let without_rec = ok(
+        &d_pch,
+        &[
+            "-std=c++26",
+            target,
+            "-include-pch",
+            "p_norec.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=compiled",
+            "m.cpp",
+        ],
+    );
+    assert!(
+        without_rec
+            .stdout
+            .contains(&format!("compiled ./p.h 0..{} unknown Prefix at 0\n", pch_h.len())),
+        "PCH without record must answer Prefix (never NotEntered):\n{}",
+        without_rec.stdout
+    );
+    assert!(!without_rec.stdout.contains("NotEntered"), "{}", without_rec.stdout);
+
+    // 5. Header unit: imported BMI (`No { NotEntered }`) vs built from source (entered -> normal).
+    let hu_src = "#ifndef HU_H\n#define HU_H\n#define HV 7\ninline int hv = HV;\n#endif\n";
+    let hu_use = "import \"hu.h\";\nint u = hv + HV;\n";
+    let d_hu = tree("wp5535-hu", &[("hu.h", hu_src), ("u.cpp", hu_use)]);
+    ok(&d_hu, &["-std=c++20", target, "-fmodule-header", "hu.h"]);
+    let hu_bmi = ok(
+        &d_hu,
+        &[
+            "-std=c++20",
+            target,
+            "-fsyntax-only",
+            "-fmodule-file=hu.pcm",
+            "-fkiln-dump-pp-record=compiled",
+            "u.cpp",
+        ],
+    );
+    assert!(
+        hu_bmi
+            .stdout
+            .contains(&format!("compiled ./hu.h 0..{} no NotEntered at 0\n", hu_src.len())),
+        "imported header unit BMI:\n{}",
+        hu_bmi.stdout
+    );
+    assert!(
+        hu_bmi.stdout.contains(&format!("compiled u.cpp 0..{} yes\n", hu_use.len())),
+        "imported header unit importer:\n{}",
+        hu_bmi.stdout
+    );
+    let hu_from_src = ok(
+        &d_hu,
+        &["-std=c++20", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "u.cpp"],
+    );
+    assert!(
+        hu_from_src.stdout.contains(&format!("compiled ./hu.h 0..{} yes\n", hu_src.len())),
+        "header unit built from source:\n{}",
+        hu_from_src.stdout
+    );
+
+    // 6. Named module imported from declaration image (`Unknown { Prefix }`).
+    let nm_src = "export module N;\nexport int nv = 4;\n";
+    let nm_use = "import N;\nint uv = nv;\n";
+    let d_nm = tree("wp5535-nm-img", &[("n.cppm", nm_src), ("u.cpp", nm_use)]);
+    ok(&d_nm, &["-std=c++20", target, "-fkiln-bmi-image", "--precompile", "n.cppm", "-o", "N.pcm"]);
+    let nm_imp = ok(
+        &d_nm,
+        &[
+            "-std=c++20",
+            target,
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fmodule-file=N=N.pcm",
+            "-fkiln-dump-pp-record=compiled",
+            "u.cpp",
+        ],
+    );
+    assert!(
+        nm_imp
+            .stdout
+            .contains(&format!("compiled n.cppm 0..{} unknown Prefix at 0\n", nm_src.len())),
+        "named module declaration image:\n{}",
+        nm_imp.stdout
+    );
+    assert!(
+        nm_imp.stdout.contains(&format!("compiled u.cpp 0..{} yes\n", nm_use.len())),
+        "named module importer:\n{}",
+        nm_imp.stdout
+    );
+
+    // 7. Existing dump modes emit zero `compiled ` lines.
+    for flag in [
+        "-fkiln-dump-pp-record",
+        "-fkiln-dump-pp-record=source-order",
+        "-fkiln-dump-pp-record=fates",
+        "-fkiln-dump-pp-record=dir-facts",
+    ] {
+        let ex = ok(&d_multi, &["-std=c++26", target, "-E", flag, "multi.cpp"]);
+        assert!(
+            !ex.stdout.lines().any(|l| l.starts_with("compiled ")),
+            "{flag} must not print compiled lines:\n{}",
+            ex.stdout
+        );
+    }
+}
+
+/// WP-5535 end-to-end driver pin for `NotKnown::ClientSkipped`,
+/// `PragmaDisposition::None` (`NotKnown::Operand`), and error-recovery
+/// `client_discarded` (`NotKnown::Record`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5535_client_skipped_and_ineffective_pragma_end_to_end() {
+    let target = "--target=x86_64-unknown-linux-gnu";
+    let src = "\
+#pragma once
+#pragma GCC diagnostic pop
+#define MB [[vendor::x(1 2)]]
+#define MA(arg) __attribute__((acquire_capability(arg)))
+#define DROP(unused) [[vendor::x(3)]]
+#define MM 4 + 5
+struct Mu { int k; } mu;
+[[vendor::x(foo bar)]] int v_direct;
+[[vendor::x()]] int v_empty;
+MB int m_body;
+void m_arg() MA(mu);
+DROP(dead_arg) int m_drop;
+[[vendor::x(MM)]] int m_dual_skip;
+int m_dual_live = MM;
+";
+    let d = tree("wp5535-cs-e2e", &[("cs.cpp", src), ("err.cpp", "int x = (1 + ; int y;\n")]);
+
+    let r = ok(
+        &d,
+        &["-std=c++26", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "cs.cpp"],
+    );
+    let ranges = parse_compiled_dump(&r.stdout).remove("cs.cpp").expect("cs.cpp in dump");
+    let ans_at = |off: u32| -> String {
+        ranges
+            .iter()
+            .find(|&&(lo, hi, _, _)| lo <= off && off < hi)
+            .unwrap_or_else(|| panic!("no range covering {off} in:\n{}", r.stdout))
+            .3
+            .clone()
+    };
+
+    // Ineffective pragmas: `#pragma` head is `yes`, rest is `unknown Operand`.
+    let once_off = src.find("once").unwrap() as u32;
+    let pop_off = src.find("GCC diagnostic pop").unwrap() as u32;
+    assert_eq!(ans_at(0), "yes");
+    assert!(ans_at(once_off).starts_with("unknown Operand"), "{}", r.stdout);
+    assert!(ans_at(pop_off).starts_with("unknown Operand"), "{}", r.stdout);
+
+    // Direct skipped attribute args -> `unknown ClientSkipped`; surrounding decl -> `yes`.
+    let foo_off = src.find("foo bar").unwrap() as u32;
+    let v_direct_off = src.find("v_direct").unwrap() as u32;
+    assert!(ans_at(foo_off).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert_eq!(ans_at(v_direct_off), "yes");
+
+    // Empty `()` records nothing -> whole line is `yes`.
+    let empty_off = src.find("[[vendor::x()]]").unwrap() as u32;
+    for b in empty_off..empty_off + "[[vendor::x()]] int v_empty;".len() as u32 {
+        assert_eq!(ans_at(b), "yes", "empty () line byte {b} must be yes:\n{}", r.stdout);
+    }
+
+    // Object-like macro `MB`: BOTH the invocation `MB` AND `#define MB`'s `1 2` are `ClientSkipped`!
+    let mb_call = src.find("MB int m_body;").unwrap() as u32;
+    let mb_body_1 = src.find("1 2").unwrap() as u32;
+    let m_body_off = src.find("m_body").unwrap() as u32;
+    assert!(ans_at(mb_call).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert!(ans_at(mb_body_1).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert_eq!(ans_at(m_body_off), "yes");
+
+    // Function-like `MA(mu)`: `MA`, `(`, `mu`, `)` are `ClientSkipped`; `arg` in `#define MA` is `ClientSkipped`.
+    let fn_macro_call = src.find("MA(mu)").unwrap() as u32;
+    let fn_macro_arg = fn_macro_call + 3;
+    let fn_macro_body =
+        src.find("acquire_capability(arg)").unwrap() as u32 + "acquire_capability(".len() as u32;
+    assert!(ans_at(fn_macro_call).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert!(ans_at(fn_macro_arg).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert!(ans_at(fn_macro_body).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+
+    // `DROP(dead_arg)`: `dead_arg` is dropped before delivery -> `no Dropped`! `3` in body -> `ClientSkipped`.
+    let dead_off = src.find("dead_arg").unwrap() as u32;
+    let drop_3 = src.find("[[vendor::x(3)]]").unwrap() as u32 + "[[vendor::x(".len() as u32;
+    assert!(ans_at(dead_off).starts_with("no Dropped"), "{}", r.stdout);
+    assert!(ans_at(drop_3).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+
+    // Dual-use `MM`: skipped site is `ClientSkipped`, live site is `yes`, `#define MM` body is `yes`!
+    let mm_skip = src.find("[[vendor::x(MM)]]").unwrap() as u32 + "[[vendor::x(".len() as u32;
+    let mm_live = src.find("m_dual_live = MM;").unwrap() as u32 + "m_dual_live = ".len() as u32;
+    let mm_body = src.find("4 + 5").unwrap() as u32;
+    assert!(ans_at(mm_skip).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert_eq!(ans_at(mm_live), "yes");
+    assert_eq!(ans_at(mm_body), "yes");
+
+    // Error-recovery `client_discarded` -> whole-unit `unknown Record at 0`.
+    let r_err = run(
+        &d,
+        &["-std=c++26", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "err.cpp"],
+    );
+    assert_ne!(r_err.code, 0);
+    assert_eq!(r_err.stdout, "compiled err.cpp 0..22 unknown Record at 0\n");
+}
+
+#[test]
+#[ignore = "parses <bits/stdc++.h> and measures first-query and per-query PpRecord::compiled timing"]
+#[allow(clippy::cast_precision_loss)]
+fn wp5535_measure_stdcxx_compiled_query_cost() {
+    use std::collections::BTreeMap;
+    use std::time::Instant;
+
+    let d = tree("wp5535-stdcxx-bench", &[("all.cpp", "#include <bits/stdc++.h>\n")]);
+    let args = vec![
+        "-std=c++26".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-fkiln-pp-record".to_owned(),
+        "-fkiln-decl-extents".to_owned(),
+        d.join("all.cpp").to_str().unwrap().to_owned(),
+    ];
+    let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+    opts.pp_record = true;
+    let rep = kiln_driver::front_end::run_front_end("kiln++", &args, opts, |fe| {
+        let rec = fe.pp.record().expect("pp record enabled");
+        let mut ranges: Vec<(kiln_source::FileId, u32, u32)> = Vec::new();
+        for idx in 1..=fe.ast.decls.len() {
+            let id = kiln_ast::DeclId::new(u32::try_from(idx).unwrap());
+            if let Some(ext) = fe.ast.decl_extent(id) {
+                let lo_loc = fe.sm.expansion_loc(ext.full.lo);
+                let hi_loc = fe.sm.expansion_loc(ext.full.hi);
+                if let (Some((f1, lo)), Some((f2, hi))) =
+                    (fe.sm.offset_of(lo_loc), fe.sm.offset_of(hi_loc))
+                    && f1 == f2
+                    && lo < hi
+                {
+                    ranges.push((f1, lo, hi));
+                }
+            }
+        }
+        ranges.sort_unstable();
+        ranges.dedup();
+        assert!(!ranges.is_empty(), "expected decl ranges in <bits/stdc++.h>");
+
+        let bytes_before = rec.bytes();
+        let t0 = Instant::now();
+        let first = rec.compiled(fe.sm, ranges[0].0, ranges[0].1..ranges[0].2);
+        let first_elapsed = t0.elapsed();
+        let bytes_after = rec.bytes();
+
+        let t1 = Instant::now();
+        let mut yes = 0usize;
+        let mut no_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut unk_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for &(f, lo, hi) in &ranges {
+            match rec.compiled(fe.sm, f, lo..hi) {
+                kiln_pp::Compiled::Yes => yes += 1,
+                kiln_pp::Compiled::No { why, .. } => {
+                    *no_counts.entry(why.as_str()).or_default() += 1;
+                }
+                kiln_pp::Compiled::Unknown { why, .. } => {
+                    *unk_counts.entry(why.as_str()).or_default() += 1;
+                }
+            }
+        }
+        let all_elapsed = t1.elapsed();
+        let us_per_query = all_elapsed.as_secs_f64() * 1e6 / (ranges.len() as f64);
+        eprintln!(
+            "WP-5535 <bits/stdc++.h> -std=c++26: decl_ranges={} first={first:?} first_query={:.3}ms all_queries={:.3}ms ({:.3}us/query) rec_bytes_before={} rec_bytes_after={} delta={} yes={} no={no_counts:?} unknown={unk_counts:?}",
+            ranges.len(),
+            first_elapsed.as_secs_f64() * 1e3,
+            all_elapsed.as_secs_f64() * 1e3,
+            us_per_query,
+            bytes_before,
+            bytes_after,
+            bytes_after.saturating_sub(bytes_before),
+            yes,
+        );
+    })
+    .expect("run_front_end must succeed");
+    assert_eq!(rep.errors, 0, "<bits/stdc++.h> errors: {:?}", rep.first_error);
+}
