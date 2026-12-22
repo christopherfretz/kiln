@@ -859,9 +859,12 @@ fn finish_tu<'a, 'sm>(
     // No instantiation follows: the discarded-only marks are decided
     // (spec/ast.md §18.14.14), before the verifier reads them.
     s.finalize_discard_marks();
-    // Selection coverage answers `UnitErrors` (spec/ast.md §18.19).
+    // Selection coverage answers `UnitErrors` (spec/ast.md §18.19); any error
+    // in the unit also marks the preprocessing record `client_discarded` as a
+    // fail-closed backstop (WP-5533).
     if s.has_errors() {
         s.ast.written_refs.note_unit_errors();
+        src.note_client_discarded();
     }
     finish_instantiation_verdict(&mut s, opts);
     if opts.verify_subst_failed {
@@ -1040,6 +1043,11 @@ pub fn parse_prefix<'a, 'sm>(
     p.s.end_prefix_keys();
     // A snapshot carries the marks, not the ledger (spec/ast.md §4.1).
     p.s.flush_subst_failed();
+    // Fail-closed backstop: any error in the prefix sets `client_discarded`
+    // before the snapshot is written (WP-5533).
+    if p.s.has_errors() {
+        p.note_client_discarded();
+    }
     drop(phase);
     let ready = match refused {
         Some(why) => Err(why.to_owned()),

@@ -71,7 +71,7 @@ impl Parser<'_, '_> {
         }
         let at = self.loc();
         let mut attrs = Vec::new();
-        self.parse_attributes(&mut attrs);
+        self.with_dropped_attr_args(|p| p.parse_attributes(&mut attrs));
         if !attrs.is_empty() {
             let d = self.s.diag(DiagId::parse_contract_attribute_ignored, at).arg(which);
             self.emit(d);
@@ -122,7 +122,7 @@ impl Parser<'_, '_> {
                 result_span = self.bump().span;
                 if self.at_cxx11_attr() {
                     let mut attrs = Vec::new();
-                    self.parse_attributes(&mut attrs);
+                    self.with_dropped_attr_args(|p| p.parse_attributes(&mut attrs));
                 }
                 if self.eat(Punct::Colon).is_some() {
                     result = Some((name, result_span.lo));

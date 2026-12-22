@@ -344,6 +344,11 @@ pub struct Parser<'a, 'sm> {
     /// flipping `client_discarded` so the record is identical whether
     /// `records_written_refs` is on or off (WP-5533).
     pub(crate) suppress_client_discard: bool,
+    /// True while parsing attributes whose resulting `Vec<AttrId>` will be
+    /// discarded without attaching to any AST node (`skip_attributes`,
+    /// contract attributes, array-new type attributes): records their argument
+    /// clauses in `PpRecord::client_skipped` without changing diagnostics (WP-5533).
+    pub(crate) dropping_attr_args: bool,
     /// The parsed `decltype ( expression )` whose `::` is the current
     /// token: the first component of a nested-name-specifier (WP-119,
     /// clang's `annot_decltype`). Cleared by every [`Parser::bump`].
@@ -658,6 +663,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             halt: Cell::new(None),
             unit_stop: None,
             suppress_client_discard: false,
+            dropping_attr_args: false,
             decltype_scope: None,
             annotated_scopes: Vec::new(),
             promoted_wrefs: Vec::new(),
@@ -1086,6 +1092,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             halt,
             unit_stop,
             suppress_client_discard,
+            dropping_attr_args,
             decltype_scope,
             annotated_scopes,
             promoted_wrefs,
@@ -1127,6 +1134,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ("halt", halt.get().is_some()),
             ("unit_stop", unit_stop.is_some()),
             ("suppress_client_discard", *suppress_client_discard),
+            ("dropping_attr_args", *dropping_attr_args),
             ("in_stmt_expr", *in_stmt_expr),
             ("attr_ends", !attr_ends.is_empty()),
         ];
@@ -1741,6 +1749,21 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
     }
 
+    /// Runs `f` with `dropping_attr_args = true`, so any attribute argument
+    /// clause parsed inside `f` is recorded in `PpRecord::client_skipped` even
+    /// when sema builds an `AttrId` that the caller subsequently drops.
+    pub(crate) fn with_dropped_attr_args<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = std::mem::replace(&mut self.dropping_attr_args, true);
+        let r = f(self);
+        self.dropping_attr_args = saved;
+        r
+    }
+
+    /// True when the parser is actively recording client-skipped token ranges.
+    pub(crate) fn is_recording_client_skips(&self) -> bool {
+        !self.suppress_client_discard && self.src.borrow().has_pp_record()
+    }
+
     /// Maps a skipped token's span to its file byte range `[lo, hi)`: direct
     /// file tokens keep their own span; macro-expanded tokens map to the
     /// outermost macro invocation's file span (WP-5533). Returns `None` if
@@ -1750,6 +1773,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let es = self.sm.expansion_span(span.lo);
             (es.lo, es.hi)
         } else if span.hi.is_macro() {
+            // Defensive guard: a token's end never lies in a macro when its
+            // start does not, so handle it conservatively if it ever appears.
             let es = self.sm.expansion_span(span.hi);
             (span.lo, es.hi)
         } else {
@@ -1766,11 +1791,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// record nothing. Falls back to `note_client_discarded()` if any token
     /// cannot be placed in a valid file buffer range.
     pub(crate) fn record_client_skipped_tokens(&mut self, toks: &[Token]) {
+        // `has_pp_record()` is a fast-path guard avoiding work when recording
+        // is off (`Preprocessor::note_client_skipped` is itself a no-op then).
         if toks.is_empty() || self.suppress_client_discard || !self.src.borrow().has_pp_record() {
             return;
         }
         let mut ranges: Vec<(Loc, Loc)> = Vec::new();
         for t in toks {
+            // Defensive fallback: if any token cannot be placed in a file
+            // buffer range, mark the whole unit discarded rather than dropping.
             let Some((lo, hi)) = self.file_span_of_skipped_token(t.span) else {
                 self.note_client_discarded();
                 return;
@@ -1779,6 +1808,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 && (self.sm.same_entry_distance(last.0, lo).is_some()
                     || self.sm.same_entry_distance(lo, last.0).is_some())
             {
+                // Defensive bounds update: file positions within a single
+                // clause do not decrease in one file, so this handles any
+                // out-of-order span conservatively.
                 if lo < last.0 {
                     last.0 = lo;
                 }
@@ -1795,54 +1827,133 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
     }
 
+    /// Begins capturing an attribute argument clause starting at `(` when the
+    /// preprocessing record is active, so that if the attribute (or its
+    /// arguments) is dropped, its inner tokens can be recorded in
+    /// `PpRecord::client_skipped` (WP-5533).
+    pub(crate) fn begin_attr_arg_capture(&mut self) -> Option<(usize, usize)> {
+        if self.suppress_client_discard
+            || !self.at(Punct::LParen)
+            || !self.src.borrow().has_pp_record()
+        {
+            return None;
+        }
+        let replay_depth = self.replay.len();
+        if replay_depth == 0 {
+            self.src.borrow_mut().pin_tokens();
+        }
+        Some((self.pos, replay_depth))
+    }
+
+    /// Finishes [`Self::begin_attr_arg_capture`]: if `!kept_args` (the
+    /// attribute or its arguments were dropped without semantic effect),
+    /// records the inner tokens of the `(`..`)` clause in `client_skipped` (or
+    /// sets `client_discarded` if the clause did not close at `)`).
+    pub(crate) fn finish_attr_arg_capture(
+        &mut self,
+        mark: Option<(usize, usize)>,
+        arg_end: usize,
+        kept_args: bool,
+    ) {
+        let Some((start, replay_depth)) = mark else { return };
+        if !kept_args && self.replay.len() == replay_depth && arg_end > start {
+            if arg_end >= start + 2
+                && Self::punct_of(self.tok_at(arg_end - 1)) == Some(Punct::RParen)
+            {
+                if arg_end > start + 2 {
+                    let toks: Vec<Token> =
+                        (start + 1..arg_end - 1).map(|i| self.tok_at(i)).collect();
+                    self.record_client_skipped_tokens(&toks);
+                }
+            } else {
+                self.note_client_discarded();
+            }
+        }
+        if replay_depth == 0 {
+            let pos = self.pos;
+            self.src.borrow_mut().unpin_tokens(pos);
+        }
+    }
+
     /// Skips a balanced token clause on valid code through its closing `close`
-    /// delimiter without setting whole-unit `client_discarded`, recording the
-    /// skipped token range(s) in `PpRecord::client_skipped` when at least one
-    /// token was skipped (WP-5533). Falls back to `note_client_discarded()` if
-    /// the clause is unclosed before EOF or an enclosing closing bracket.
+    /// delimiter using the exact same stopping rule as [`Self::skip_until`],
+    /// recording the skipped token range(s) in `PpRecord::client_skipped` when
+    /// at least one token was skipped (WP-5533). Falls back to whole-unit
+    /// `note_client_discarded()` if the clause is unclosed before EOF or an
+    /// enclosing closing bracket.
     pub(crate) fn skip_balanced_clause_recording(&mut self, close: Punct) {
         let recording = !self.suppress_client_discard && self.src.borrow().has_pp_record();
         let mut skipped = Vec::new();
-        let mut stack = Vec::new();
+        let closed = self.skip_until_collecting(close, false, recording.then_some(&mut skipped));
+        if !closed {
+            self.note_client_discarded();
+        } else if recording && !skipped.is_empty() {
+            self.record_client_skipped_tokens(&skipped);
+        }
+    }
+
+    fn skip_until_collecting(
+        &mut self,
+        close: Punct,
+        push_close: bool,
+        mut out: Option<&mut Vec<Token>>,
+    ) -> bool {
         let mut first = true;
         loop {
             let t = self.tok();
             if t.kind == TokKind::Eof {
-                self.note_client_discarded();
-                return;
+                return false;
             }
-            if stack.is_empty() && Self::punct_of(t) == Some(close) {
-                self.bump();
-                if recording && !skipped.is_empty() {
-                    self.record_client_skipped_tokens(&skipped);
+            if Self::punct_of(t) == Some(close) {
+                if push_close && let Some(ref mut v) = out {
+                    v.push(t);
                 }
-                return;
+                self.bump();
+                return true;
             }
             match Self::punct_of(t) {
-                Some(Punct::LParen) => stack.push(Punct::RParen),
-                Some(Punct::LSquare) => stack.push(Punct::RSquare),
-                Some(Punct::LBrace) => stack.push(Punct::RBrace),
-                Some(p @ (Punct::RParen | Punct::RSquare | Punct::RBrace)) => {
-                    if stack.last() == Some(&p) {
-                        stack.pop();
-                    } else if stack.is_empty() {
-                        let b = match p {
-                            Punct::RParen => Bracket::Paren,
-                            Punct::RSquare => Bracket::Square,
-                            _ => Bracket::Brace,
-                        };
-                        if self.depth[b as usize] > 0 && !first {
-                            self.note_client_discarded();
-                            return;
-                        }
+                Some(Punct::LParen) => {
+                    if let Some(ref mut v) = out {
+                        v.push(t);
                     }
+                    self.bump();
+                    self.skip_until_collecting(Punct::RParen, true, out.as_deref_mut());
                 }
-                _ => {}
+                Some(Punct::LSquare) => {
+                    if let Some(ref mut v) = out {
+                        v.push(t);
+                    }
+                    self.bump();
+                    self.skip_until_collecting(Punct::RSquare, true, out.as_deref_mut());
+                }
+                Some(Punct::LBrace) => {
+                    if let Some(ref mut v) = out {
+                        v.push(t);
+                    }
+                    self.bump();
+                    self.skip_until_collecting(Punct::RBrace, true, out.as_deref_mut());
+                }
+                Some(p @ (Punct::RParen | Punct::RSquare | Punct::RBrace)) => {
+                    let b = match p {
+                        Punct::RParen => Bracket::Paren,
+                        Punct::RSquare => Bracket::Square,
+                        _ => Bracket::Brace,
+                    };
+                    if self.depth[b as usize] > 0 && !first {
+                        return false;
+                    }
+                    if let Some(ref mut v) = out {
+                        v.push(t);
+                    }
+                    self.bump();
+                }
+                _ => {
+                    if let Some(ref mut v) = out {
+                        v.push(t);
+                    }
+                    self.bump();
+                }
             }
-            if recording {
-                skipped.push(t);
-            }
-            self.bump();
             first = false;
         }
     }
@@ -1854,7 +1965,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     ///
     /// Fail-closed by construction (WP-5533): marks whole-unit
     /// `client_discarded` in the preprocessing record whenever at least one
-    /// token is skipped. Valid-code bounded skips must call
+    /// token is skipped. The end-of-parse error backstop also sets the bit on
+    /// any unit with an error, so per-arm calls on error-only paths are
+    /// belt-and-suspenders guards while warning-only paths rely on them
+    /// directly. Valid-code bounded skips must call
     /// [`Self::skip_balanced_clause_recording`] instead.
     pub(crate) fn skip_until(
         &mut self,
@@ -1876,6 +1990,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 }
                 return true;
             }
+            // Every reachable call to `skip_until` occurs on an error path, so
+            // the end-of-parse error backstop also sets `client_discarded`; the
+            // per-arm calls below remain belt-and-suspenders guards by
+            // construction (a single-arm removal is equivalent on error-only
+            // paths).
             match Self::punct_of(t) {
                 Some(Punct::LParen) => {
                     self.note_client_discarded();
@@ -3540,6 +3659,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             return;
         }
         if let Some(end) = self.skip_qualified_rest(cc) {
+            if self.pos < end {
+                self.note_client_discarded();
+            }
             while self.pos < end {
                 self.bump();
             }
@@ -3595,6 +3717,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         if !self.at(Punct::ColonColon) {
             return;
         }
+        self.note_client_discarded();
         self.bump();
         loop {
             if self.kw_of(self.tok()) == Some(Kw::Template) {
@@ -3963,6 +4086,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             if Self::punct_of(self.tok_at(j)) != Some(Punct::ColonColon) {
                 return;
             }
+            self.note_client_discarded();
             while self.pos <= j {
                 self.bump();
             }

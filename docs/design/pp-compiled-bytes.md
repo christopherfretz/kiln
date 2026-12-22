@@ -77,13 +77,20 @@ Guarantees:
   about the bytes it writes, in the text after the edit; a side with no
   bytes asks nothing. Both answers must be `Yes`.
 - **K4 (`-E`).** For the same input and options, a run that only
-  preprocesses gives `Yes` only where the full front end gives `Yes`.
-  Text-mode preprocessing (`-E`, `ModuleOptions::text` or no module driver)
-  recognizes the start of a module or import directive left as text without
-  parsing its `;` or attributes and sets `has_text_module_directive()`; a
-  record with that bit answers whole-unit `Unknown { Record }` so `-E` never
-  answers `Yes` where the full front end records skipped module-directive
-  attributes.
+  preprocesses gives `Yes` only where the full front end gives `Yes`, with two
+  stated exceptions:
+  1. **Module / import directives:** text-mode preprocessing (`-E`,
+     `ModuleOptions::text` or no module driver) recognizes the start of a
+     module or import directive left as text without parsing its `;` or
+     attributes and sets `has_text_module_directive()`; a record with that bit
+     answers whole-unit `Unknown { Record }` so `-E` never answers `Yes` where
+     the full front end records skipped module-directive attributes.
+  2. **Client facts (`client_skipped`, `client_discarded`):** these are facts
+     of the client (parser) that ran. Under `-E` no parser runs and neither
+     table nor bit is written, so `-E` may answer `Yes` where the full parse
+     answers `Unknown { ClientSkipped }` (e.g. a skipped attribute argument
+     clause or a cross-unit deduplicated declaration) or whole-unit
+     `Unknown { Record }` via `client_discarded`.
 
 ### 2.2 Reasons
 
@@ -173,13 +180,16 @@ The first rule that applies gives the byte's answer:
    file through its `)` (for an invocation whose name came from a result and
    whose arguments are in the file: from its `(`): the tokens by 2.6, the
    other bytes by 2.9.
-4. **Top level.** Every other byte: `Yes`.
+4. **Client-skipped range.** A byte inside a file byte range recorded in
+   `PpRecord::client_skipped()`: `Unknown { ClientSkipped }`.
+5. **Top level.** Every other byte: `Yes`.
 
-Step 4 rests on **invariant T**: in a record that passes 2.3, in an instance
+Step 5 rests on **invariant T**: in a record that passes 2.3, in an instance
 that is not discarded and not a prefix's, every token outside directive
-lines, skipped groups and invocations is delivered to the client. A
-conforming implementation has no consumer of file tokens that leaves no
-row; the tests of section 6 check this against an independent lexer.
+lines, skipped groups, invocations, and client-skipped ranges is delivered to
+and consumed by the client. A conforming implementation has no consumer of
+file tokens that leaves no row; the tests of section 6 check this against an
+independent lexer.
 
 ### 2.6 Tokens of an invocation
 
@@ -190,7 +200,7 @@ token). A fate **counts**, **does not count**, or is **open**:
 
 | Fate | Result |
 |---|---|
-| `Delivered` | counts |
+| `Delivered` | counts, unless the delivered token's outermost invocation's file range intersects a `client_skipped` range, in which case the fate is open with `ClientSkipped` |
 | `Stringized { made }`, `Pasted { made }` | as the fates of the made token |
 | a copy (in an argument, in a result) | as the copy's own fates |
 | `Invoked { exp }` | counts when `exp` is live; otherwise as given below |
@@ -264,7 +274,11 @@ to the line terminator is `No { NotExpanded }`. A test of the name
 (`#ifdef`, `defined`) and the comparison made by a later redefinition are
 not expansions.
 
-Otherwise each list token answers by its kind. "Counts" is 2.6; `e` ranges
+Otherwise each list token answers by its kind. "Counts" is 2.6 (so a copy
+whose outermost invocation's file range intersects a `client_skipped` range is
+not a delivered `Yes`, and instead contributes `Unknown { ClientSkipped }` to
+the per-byte union; a body byte answers `Yes` only if another expansion
+delivers it outside any `client_skipped` range); `e` ranges
 over the expansions of this definition (each `#define` line is its own
 definition, an identical redefinition included).
 
@@ -682,7 +696,7 @@ row for what became of a pragma.
 | F4. A directive parsed an operand it did not use: a condition with a short-circuited `&&` / `\|\|` / `?:` operand, a `,` operator, or `__has_embed` with `prefix` / `suffix` / `if_empty` or an unknown parameter (with or without argument); an `#embed` with an unused `prefix`, `suffix`, or `if_empty`, an unknown parameter, or a short-circuited `limit`/`offset` | the condition evaluator (`live` flag and `,`), `eval_has_embed`, `lex_embed_params`, `do_embed` | bit 6 of `dir_info` on `If`, `Elif`, and `Embed` lines | none | as F1 |
 | F5. This inclusion's running text is discarded | the `-imacros` include | `DirLineKind::IncludeMacros` on the predefines line (F1); the query marks the instance and those included from it | none | as F1 |
 | F6. Which inclusion rows were read when a restored prefix was built | snapshot restore (`snap_restore_record`) | `FateLog::carried_incs: usize` beside `FateLog::carried_runs` | 8 bytes | none (not encoded) |
-| F7. The client discarded delivered tokens (whole-unit error recovery vs bounded valid-code skips) | the parser (`skip_until`/`skip_to_semi`/`skip_function_body`/error-recovery bump loops set `client_discarded`; bounded valid-code attribute skips record ranges in `client_skipped`) | `CLIENT_DISCARDED_BIT` (`1 << 7`) in `SharedFlags` (`AtomicU16`), plus sorted `FateLog::client_skipped: Vec<(Loc, Loc)>` (`Preprocessor::note_client_skipped` / `PpRecord::client_skipped`) | 8 bytes per skipped valid-code clause | as F1 |
+| F7. The client discarded delivered tokens (whole-unit error backstop + recovery vs bounded valid-code skips) | the parser (any unit in which the front end reported an error sets `client_discarded` at end of parse; `skip_until`/`skip_to_semi`/`skip_function_body`/`skip_malformed_decl` and all other recovery skip loops and dropped captured bodies set it themselves, also on warning-only paths; bounded valid-code skips record ranges in `client_skipped`) | `CLIENT_DISCARDED_BIT` (`1 << 7`) in `SharedFlags` (`AtomicU16`), plus strictly sorted `FateLog::client_skipped: Vec<(Loc, Loc)>` (`Preprocessor::note_client_skipped` / `PpRecord::client_skipped`) | 8 bytes per skipped valid-code clause | as F1 |
 | F8. Text-mode module directive (K4 guard) | `maybe_module_directive` when `Marker::Module { directive: None }` is queued | `TEXT_MODULE_DIR_BIT` (`1 << 8`) in `SharedFlags` (`PpRecord::has_text_module_directive`) | none | as F1 |
 
 ### Record facts the query relies on
@@ -697,7 +711,7 @@ row for what became of a pragma.
   - **PassedOn:** every other pragma (including `omp`, `pack`, `STDC`, and unknown pragmas).
 - Header units built from source in the same run are entered instances of the same `PpRecord`.
 - `FateLog::dirs` holds `#`-directive lines only (dead directives inside skipped groups produce no row; active closing `#elif*` / `#else` / `#endif` lines carry their own `#`, and `#else` with trailing tokens reached while skipping after an earlier arm was taken sets bit 5 without adding a diagnostic). Module and import directives whose tokens are not delivered in `runs` live in `FateLog::mod_dirs` and end at the byte past `;`, leaving anything after `;` on the same line as top-level text. When text-mode preprocessing (`-E`) leaves a non-header module/import directive as text (`Marker::Module { directive: None }`), no `mod_dirs` row is written and `has_text_module_directive()` is set so the query answers whole-unit `Unknown { Record }` (preserving K4).
-- Parser token discards are fail-closed by construction: `Parser::skip_until`, `skip_to_semi`, `skip_function_body`, and all error-recovery skip loops set whole-unit `client_discarded()`. Bounded valid-code skips (unknown C++11 attribute arguments, known-and-ignored attribute arguments including the 26 thread-safety attributes regardless of whether `records_written_refs` is enabled, and ignored attribute arguments on `asm`-declarations) record their file byte range(s) in `FateLog::client_skipped` (mapping any macro-expanded skipped token to its outermost invocation's file span, and falling back to `client_discarded()` if unclosed or unmappable). Bytes in `client_skipped` answer `Unknown { ClientSkipped }`; the rest of the unit keeps its answer.
+- Parser token discards are fail-closed by construction: any unit in which the front end reported an error has `client_discarded()` set at the end of the parse (before any snapshot or dump is written), and `Parser::skip_until`, `skip_to_semi`, `skip_function_body`, `skip_malformed_decl`, every other error-recovery skip loop, and dropped captured bodies set `client_discarded()` themselves (also on warning-only paths). Bounded valid-code skips — every attribute whose node or arguments the parser drops (unknown or known-and-ignored across `[[ ]]`, `__attribute__(( ))`, and `alignas(...)` in every position, including the 26 thread-safety attributes in both `written_refs` modes and ignored attributes on `asm`-declarations) and cross-unit deduplicated declarations skipped because an imported named module or header unit already parsed them (`module_before_decl`) — record their file byte range(s) in `FateLog::client_skipped` (mapping any macro-expanded skipped token to its outermost invocation's file span, and falling back to `client_discarded()` if unclosed or unmappable). By 2.5, 2.6, and 2.8, bytes inside a `client_skipped` range answer `Unknown { ClientSkipped }`, and macro-body copies whose outermost invocation's file range intersects a `client_skipped` range contribute `Unknown { ClientSkipped }` instead of a delivered `Yes` (a body byte answers `Yes` only if another expansion delivers it outside any `client_skipped` range). Under `-E`, no parser runs so neither `client_skipped` nor `client_discarded` is written (K4 exception 2).
 - The lexer ends a file only at its last byte; there is no early end-of-file sentinel character.
 
 Must not change with these facts: any token, diagnostic, `Loc` or `Symbol`;
@@ -972,7 +986,10 @@ template <class T> int t(T v) { return v.member; }
    example. Every `NotCompiled` and every `NotKnown` variant at least once.
 6. **`-E` against the full front end (K4).** For every pinned program and
    the large units: wherever the preprocess-only run answers `Yes`, the
-   full run answers `Yes`. C4 pinned in both. This needs a driver dump of
+   full run answers `Yes`, except for client facts (2.1 K4 exception 2: bytes
+   covered by `client_skipped` or macro copies whose outermost invocation
+   intersects `client_skipped`, and units with `client_discarded`, where no
+   parser ran under `-E`). C4 pinned in both. This needs a driver dump of
    the answers (a `compiled` mode of `-fkiln-dump-pp-record`, printing
    maximal ranges per file with answer and reason).
 7. **Carried and restored.** A prefix restored with its record (prefix

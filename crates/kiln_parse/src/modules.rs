@@ -251,8 +251,17 @@ impl Parser<'_, '_> {
             })
         });
         if let Some(r) = hit {
+            let recording = self.is_recording_client_skips();
+            let mut skipped =
+                if recording { Vec::with_capacity(r.ntoks as usize) } else { Vec::new() };
             for _ in 0..r.ntoks {
-                self.bump();
+                let tok = self.bump();
+                if recording {
+                    skipped.push(tok);
+                }
+            }
+            if recording && !skipped.is_empty() {
+                self.record_client_skipped_tokens(&skipped);
             }
             // Every parse of the same text (a header re-entered under
             // `__need_*` macros redeclares the same typedef) becomes

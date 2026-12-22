@@ -793,7 +793,7 @@ int d;
     assert_eq!(by_line[&19].kind, DirLineKind::Else);
     assert!(!by_line[&19].unused_text, "comment after skipped #else is not unused_text");
 
-    // Nested skipped group (lines 22..24) must emit NO dir_facts rows (kills N1);
+    // Nested skipped group (lines 22..24) must emit NO dir_facts rows;
     // parent `#endif OUTER_JUNK` (line 25) sets unused_text.
     for dead_line in [22u32, 23, 24] {
         assert!(!by_line.contains_key(&dead_line), "dead nested line {dead_line} must have no row");
@@ -820,12 +820,13 @@ int d;
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn ineffective_and_malformed_pragmas_record_none_and_mutant_pins() {
     // Every builtin pragma handler that reports no effect records
     // `PragmaDisposition::None` (both `#pragma` and `_Pragma`); GCC/clang
-    // namespace passed-on pragmas record `PassedOn` (kills G1); `_Pragma`
-    // restores enclosing line facts (kills S1); malformed poison and trailing
-    // text on message/GCC warning set `unused_text` (kills Q1/Q2).
+    // namespace passed-on pragmas record `PassedOn`; `_Pragma`
+    // restores enclosing line facts; malformed poison and trailing
+    // text on message/GCC warning set `unused_text`.
     let src = "\
 #define M 1
 #pragma GCC diagnostic bogus \"x\"
@@ -847,6 +848,9 @@ fn ineffective_and_malformed_pragmas_record_none_and_mutant_pins() {
 #pragma GCC poison POIS_OK 456
 #pragma clang deprecated(NOT_A_MACRO)
 #pragma clang deprecated
+#pragma push_macro(\"M\"_u)
+#pragma clang deprecated(M
+#pragma clang deprecated(M, L\"a\")
 #pragma GCC unroll 4
 #pragma GCC visibility push(default)
 #pragma GCC visibility pop
@@ -860,6 +864,9 @@ _Pragma(\"once\")
 _Pragma(\"GCC system_header\")
 _Pragma(\"pop_macro(\\\"NEVER_PUSHED\\\")\")
 _Pragma(\"GCC unroll 4\")
+_Pragma(\"push_macro(\\\"M\\\"_u)\")
+_Pragma(\"clang deprecated(M\")
+_Pragma(\"clang deprecated(M, L\\\"a\\\")\")
 ";
     let headers = [("h.h", "#pragma once\n#pragma GCC system_header\nint h;\n")];
     let out = run_with(src, &headers, |_| {});
@@ -877,13 +884,13 @@ _Pragma(\"GCC unroll 4\")
     for line in [10u32, 11, 12] {
         assert_eq!(by_line[&line].pragma, PragmaDisposition::None, "line {line}");
     }
-    // Malformed message (13), trailing message (14, Q2), trailing GCC warning (15, Q2): None;
+    // Malformed message (13), trailing message (14), trailing GCC warning (15): None;
     // lines 14 and 15 also set unused_text.
     assert_eq!(by_line[&13].pragma, PragmaDisposition::None);
     assert_eq!((by_line[&14].pragma, by_line[&14].unused_text), (PragmaDisposition::None, true));
     assert_eq!((by_line[&15].pragma, by_line[&15].unused_text), (PragmaDisposition::None, true));
-    // Empty poison (16): None; poison of non-ident (17, Q1): None + unused_text;
-    // poison of ident then non-ident (18, Q1): Executed + unused_text.
+    // Empty poison (16): None; poison of non-ident (17): None + unused_text;
+    // poison of ident then non-ident (18): Executed + unused_text.
     assert_eq!((by_line[&16].pragma, by_line[&16].unused_text), (PragmaDisposition::None, false));
     assert_eq!((by_line[&17].pragma, by_line[&17].unused_text), (PragmaDisposition::None, true));
     assert_eq!(
@@ -893,18 +900,27 @@ _Pragma(\"GCC unroll 4\")
     // `clang deprecated` of non-macro (19) and malformed (20): None + unused_text.
     assert_eq!((by_line[&19].pragma, by_line[&19].unused_text), (PragmaDisposition::None, true));
     assert_eq!((by_line[&20].pragma, by_line[&20].unused_text), (PragmaDisposition::None, true));
-    // Passed-on GCC/clang/STDC pragmas (21..=25, kills G1): PassedOn.
-    for line in 21..=25u32 {
+    // `push_macro("M"_u)` (21), `clang deprecated(M` (22), `clang deprecated(M, L"a")` (23):
+    // None + unused_text.
+    for line in [21u32, 22, 23] {
+        assert_eq!(
+            (by_line[&line].pragma, by_line[&line].unused_text),
+            (PragmaDisposition::None, true),
+            "line {line}"
+        );
+    }
+    // Passed-on GCC/clang/STDC pragmas (24..=28): PassedOn.
+    for line in 24..=28u32 {
         assert_eq!(by_line[&line].pragma, PragmaDisposition::PassedOn, "line {line}");
     }
-    // Enclosing lines with nested `_Pragma` (26, 27, kills S1):
+    // Enclosing lines with nested `_Pragma` (29, 30):
     assert_eq!(
-        (by_line[&26].pragma, by_line[&26].unused_text),
+        (by_line[&29].pragma, by_line[&29].unused_text),
         (PragmaDisposition::Executed, false),
         "outer GCC warning must keep Executed, not Discarded from inner _Pragma(\"mark x\")"
     );
     assert_eq!(
-        (by_line[&27].kind, by_line[&27].unused_text),
+        (by_line[&30].kind, by_line[&30].unused_text),
         (DirLineKind::Include, false),
         "outer #include must stay clean, not unused_text from inner _Pragma(\"once junk\")"
     );
@@ -919,7 +935,7 @@ _Pragma(\"GCC unroll 4\")
     assert_eq!(hdr_rows[0].1.pragma, PragmaDisposition::Executed);
     assert_eq!(hdr_rows[1].1.pragma, PragmaDisposition::Executed);
 
-    // `_Pragma` operator facts (2 nested + 6 top-level = 8 total):
+    // `_Pragma` operator facts (2 nested + 9 top-level = 11 total):
     let ops: Vec<(PragmaDisposition, bool)> =
         out.rec.pragma_op_facts().map(|p| (p.pragma, p.unused_text)).collect();
     assert_eq!(
@@ -933,6 +949,9 @@ _Pragma(\"GCC unroll 4\")
             (PragmaDisposition::None, false),      // GCC system_header in main
             (PragmaDisposition::None, false),      // pop_macro unmatched
             (PragmaDisposition::PassedOn, false),  // GCC unroll 4
+            (PragmaDisposition::None, true),       // push_macro("M"_u)
+            (PragmaDisposition::None, true),       // clang deprecated(M
+            (PragmaDisposition::None, true),       // clang deprecated(M, L"a")
         ]
     );
 }
@@ -983,7 +1002,7 @@ fn assembler_passthrough_lines_emit_no_dir_facts_and_delivered_fates() {
     let out = run_with(src, &[], |opts| opts.asm = true);
     let rows = main_dir_facts(&out);
     // Only `#define ID(x) x` (line 1) is a directive; passthrough `# comment`
-    // and ` # 7` emit NO dir_facts rows (kills A1).
+    // and ` # 7` emit NO dir_facts rows.
     assert_eq!(rows.len(), 1, "unexpected dir_facts for asm passthrough: {rows:?}");
     assert_eq!(rows[0].0, 1);
     assert_eq!(rows[0].1.kind, DirLineKind::Define);

@@ -2224,10 +2224,16 @@ and import directives whose tokens were not delivered in `runs` (all of
 them under the parse; header-unit imports under `-E`), and a sorted,
 deduplicated table `FateLog::client_skipped: Vec<(Loc, Loc)>` of bounded
 file byte ranges where the parser skipped delivered tokens unparsed on
-valid code (unknown C++11 attribute arguments, known-and-ignored attribute
-arguments including the 26 thread-safety attributes in both `written_refs`
-modes, and ignored attribute arguments on `asm`-declarations; macro-expanded
-skipped tokens map to the outermost invocation's file span). Dead directives
+valid code (every dropped or argument-dropping unknown or known-and-ignored
+attribute across `[[ ]]`, `__attribute__(( ))`, and `alignas(...)`, including
+the 26 thread-safety attributes in both `written_refs` modes and ignored
+attribute arguments on `asm`-declarations, plus cross-unit deduplicated
+declarations skipped by `module_before_decl` for named modules and header
+units; macro-expanded skipped tokens map to the outermost invocation's file
+span, and macro copies whose outermost invocation intersects a `client_skipped`
+range contribute `Unknown { ClientSkipped }` rather than a delivered `Yes`;
+under `-E` no parser runs and neither `client_skipped` nor `client_discarded`
+is written). Dead directives
 inside skipped groups and `-x assembler-with-cpp` passthrough `#` lines
 record no row in `dirs` / `dir_info` (so macro arguments on assembler
 passthrough lines carry `Delivered` fates rather than `Directive` fates,
@@ -2252,7 +2258,8 @@ restored source manager: every `ExpIx` in range (masking the top 4 bits
 of `pragma_ops` and rejecting bit 28); `dir_info.len() == dirs.len()`
 with every kind in range and high bits valid for the kind; every
 `mod_dirs` row in one file buffer range with no unknown flag bits; every
-`client_skipped` row a non-empty file buffer range in sorted order; no
+`client_skipped` row a non-empty file buffer range in strictly sorted
+(deduplicated) order; no
 unknown bits in `SharedFlags`; every carried location
 (each `(`, `,`, `_Pragma` paren and operand, both ends of each directive
 line, module directive, client-skipped range, and run, the end of the last
@@ -2551,14 +2558,18 @@ with the record in the same flag word): `has_preprocessing_error()`
 reading tokens before the end of the input, `client_discarded()`
 (WP-5533, set by `Preprocessor::note_client_discarded` or
 `PpRecord::note_client_discarded`) when the consumer discarded one or
-more delivered tokens without a bounded range (the parser sets it in
-`skip_until`, `skip_to_semi`, `skip_function_body`, and every
-error-recovery skip loop, and as fallback for an unclosed or unmappable
-valid-code skip), and `has_text_module_directive()` (WP-5533, set when
-preprocessing-only text mode recognizes a module or import directive left
-as text without parsing its `;` or attributes). Bounded valid-code skips
-(skipped attribute argument clauses) are recorded in `client_skipped()`
-instead of setting `client_discarded()`. The parser sets `stopped_early()`
+more delivered tokens without a bounded range (any unit in which the front end
+reported an error sets `client_discarded` at end of parse as a fail-closed
+backstop; `skip_until`, `skip_to_semi`, `skip_function_body`,
+`skip_malformed_decl`, every other recovery skip loop, and dropped captured
+bodies set it themselves, also on warning-only paths, and unclosed or
+unmappable valid-code skips fall back to it), and `has_text_module_directive()`
+(WP-5533, set when preprocessing-only text mode recognizes a module or import
+directive left as text without parsing its `;` or attributes). Bounded
+valid-code skips (dropped attribute argument clauses and cross-unit
+deduplicated declarations) are recorded in `client_skipped()` instead of
+setting `client_discarded()`; under `-E` no parser runs so neither is written.
+The parser sets `stopped_early()`
 at a fatal error (the error limit, `-Wfatal-errors`, any fatal diagnostic)
 via `Preprocessor::note_stopped_early`; the input is not drained,
 so the rest of the main file, and every file it would include, is not

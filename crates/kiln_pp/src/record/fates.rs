@@ -580,8 +580,8 @@ impl FateLog {
         {
             return Err("a client-skipped range is not a non-empty file buffer range");
         }
-        if !self.client_skipped.windows(2).all(|w| w[0] <= w[1]) {
-            return Err("the client-skipped range table is not sorted");
+        if !self.client_skipped.windows(2).all(|w| w[0] < w[1]) {
+            return Err("the client-skipped range table is not strictly sorted");
         }
         if !self.runs.iter().all(|&(a, b, n)| n > 0 && one_entry(a, b)) {
             return Err("a delivered run is not in one range or entry");
@@ -1867,9 +1867,9 @@ mod tests {
             "module directive is not in one buffer range",
         );
         let client_skip_range = "non-empty file buffer range";
-        let client_skip_sorted = "not sorted";
+        let client_skip_sorted = "not strictly sorted";
         let flags_unknown = "unknown bits";
-        let damaged: [(&str, &str, Damage); 29] = [
+        let damaged: [(&str, &str, Damage); 30] = [
             ("punct", range, Box::new(move |r| r.fates.puncts[0].1 = far)),
             ("punct file loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_file)),
             ("punct macro loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_macro)),
@@ -1960,6 +1960,15 @@ mod tests {
                     let a = (valid_file_loc, valid_file_loc.with_offset(1));
                     let b = (valid_file_loc.with_offset(1), valid_file_end);
                     r.fates.client_skipped.push(b);
+                    r.fates.client_skipped.push(a);
+                }),
+            ),
+            (
+                "client_skipped duplicate",
+                client_skip_sorted,
+                Box::new(move |r| {
+                    let a = (valid_file_loc, valid_file_loc.with_offset(1));
+                    r.fates.client_skipped.push(a);
                     r.fates.client_skipped.push(a);
                 }),
             ),

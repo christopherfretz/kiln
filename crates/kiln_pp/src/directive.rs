@@ -1857,6 +1857,9 @@ impl Preprocessor<'_, '_> {
             self.quiet_lex = false;
             self.check_eod("else", false);
         } else {
+            // `!c.was_skipping` is a defensive guard: a dead `#else` has no
+            // `dir_kind`, so `finish_directive` clears the flag and writes no
+            // row regardless.
             if !c.was_skipping
                 && self.record.is_some()
                 && self.dir_eod.is_none()

@@ -1897,6 +1897,8 @@ impl Parser<'_, '_> {
             && self.s.ast.decls.get(field).kind() == DeclKind::Field
         {
             self.push_late(LateItem::Nsdmi { field, toks: buf.finish(end) });
+        } else if !buf.toks.is_empty() {
+            self.note_client_discarded();
         }
     }
 
@@ -2410,6 +2412,8 @@ impl Parser<'_, '_> {
                 }
                 if let Some(f) = target.or(parts.friend_decl) {
                     self.push_late(LateItem::Method { f, parts });
+                } else {
+                    self.note_client_discarded();
                 }
             }
             if let Some(level) = self.member_depr.take() {
@@ -2543,10 +2547,12 @@ impl Parser<'_, '_> {
                 None
             }
         };
-        if !parts.is_empty()
-            && let Some(f) = target
-        {
-            self.push_late(LateItem::Method { f, parts });
+        if !parts.is_empty() {
+            if let Some(f) = target {
+                self.push_late(LateItem::Method { f, parts });
+            } else {
+                self.note_client_discarded();
+            }
         }
         if self.at(Punct::Equal) {
             // clang `ParseCXXInlineMethodDef`: an in-class `= default` /
@@ -2607,6 +2613,8 @@ impl Parser<'_, '_> {
             if let Some(toks) = late_contracts {
                 self.push_late(LateItem::Contracts { f, toks });
             }
+        } else if !buf.toks.is_empty() || late_contracts.is_some() {
+            self.note_client_discarded();
         }
         // One `;` may follow a member function definition; before C++11
         // clang's `ConsumeExtraSemi(AfterMemberFunctionDefinition)` reports

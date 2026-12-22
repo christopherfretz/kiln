@@ -454,9 +454,6 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// Skips horizontal whitespace, comments, line splices, and Unicode
-    /// whitespace on the current directive line without mutating lexer state.
-    /// Returns `None` if the logical directive line ends before any token.
     /// True if the rest of the current directive line holds at least one
     /// non-comment preprocessing token, without mutating lexer state,
     /// interning symbols, or recording diagnostics (WP-5533).
@@ -465,6 +462,9 @@ impl<'a> Lexer<'a> {
         self.skip_dir_ws_readonly(self.pos).is_some()
     }
 
+    /// Skips horizontal whitespace, comments, line splices, and Unicode
+    /// whitespace on the current directive line without mutating lexer state.
+    /// Returns `None` if the logical directive line ends before any token.
     fn skip_dir_ws_readonly(&self, mut p: usize) -> Option<usize> {
         loop {
             let b = self.src.byte(p)?;

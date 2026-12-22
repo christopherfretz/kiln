@@ -443,7 +443,7 @@ impl Parser<'_, '_> {
             // ([dcl.attr.annotation]/1; GCC 16.1 only warns that it ignores
             // one on the outermost array).
             let mut attrs = Vec::new();
-            self.parse_attributes(&mut attrs);
+            self.with_dropped_attr_args(|p| p.parse_attributes(&mut attrs));
             self.s.reject_annotations_in(&attrs, None);
             d.chunks.push(Chunk::Array { size, loc: open });
             d.end = if d.chunks.len() == 1 { elem_end } else { self.prev_lo() };
