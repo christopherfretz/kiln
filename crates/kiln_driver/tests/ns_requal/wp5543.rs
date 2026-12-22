@@ -859,3 +859,404 @@ int run() { return M(ref_attr_redecl); }
         StringizedKind::Unknown,
     );
 }
+
+#[test]
+fn refusal_enable_if_non_template_sibling() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct Short {};
+struct Long {};
+struct H {
+  static Short check(const char* s, int v);
+  static Long check(const char* s, long v)
+      __attribute__((enable_if(__builtin_strlen(s) > 5, "long")));
+};
+#define M(x) H::check(#x, 1L)
+void run() { M(abc); }
+"#,
+        "abc",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_enable_if_template_sibling() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct Short {};
+struct Long {};
+struct H {
+  template<class T> static Short check(const char*, const T&);
+  template<class T> static Long check(const char* s, T*)
+      __attribute__((enable_if(__builtin_strlen(s) > 5, "long")));
+};
+#define M(x) H::check(#x, (int*)0)
+void run() { M(abc); }
+"#,
+        "abc",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_enable_if_non_static_sibling() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct Short {};
+struct Long {};
+struct H {
+  static Short check(const char* s, int v);
+  Long check(const char* s, long v)
+      __attribute__((enable_if(__builtin_strlen(s) > 5, "long")));
+};
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+"#,
+        "abc",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_enable_if_deleted_sibling() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct Short {};
+struct Long {};
+struct H {
+  static Short check(const char* s, int v);
+  static Long check(const char* s, long v)
+      __attribute__((enable_if(__builtin_strlen(s) > 5, "long"))) = delete;
+};
+#define M(x) H::check(#x, 1L)
+void run() { M(abc); }
+"#,
+        "abc",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_enable_if_ambiguity_pair() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct H {
+  static int check(const char*, int, long);
+  static int check(const char* s, long, int)
+      __attribute__((enable_if(__builtin_strlen(s) > 5, "long")));
+};
+#define M(x) H::check(#x, 1, 1)
+int run() { return M(abc); }
+"#,
+        "abc",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_enable_if_eq_helper_shape() {
+    let src = r#"
+struct Eq {
+  template<class A, class B>
+  static int Compare(const char*, const char*, const A&, const B&) { return 1; }
+  static int Compare(const char* a, const char*, long long, long long)
+      __attribute__((enable_if(__builtin_strlen(a) > 5, "long"))) { return 2; }
+};
+#define EQ(a, b) Eq::Compare(#a, #b, a, b)
+template<class T>
+struct Test {
+  int TestBody() {
+    T abc = 1;
+    T x = 1;
+    return EQ(abc, x);
+  }
+};
+int run() { return Test<long long>().TestBody(); }
+"#;
+    for compat in [19u8, 22u8] {
+        parse_std("c++20", compat, src, |fe, session| {
+            let (lit, _) =
+                stringized_lits(fe.ast).into_iter().find(|(_, s)| s == "abc").expect("literal abc");
+            let report = stringized_literal_holders(session, lit);
+            assert!(report.exact, "compat {compat}: {report:?}");
+            assert_eq!(report.verdict, StringizedKind::Unknown, "compat {compat}: {report:?}");
+            let inst_holders: Vec<_> =
+                report.holders.iter().filter(|h| !is_pattern_fn(fe.ast, h.holder)).collect();
+            assert_eq!(inst_holders.len(), 1, "compat {compat}: {report:?}");
+            assert_eq!(
+                inst_holders[0].kind,
+                StringizedKind::Unknown,
+                "compat {compat}: {report:?}"
+            );
+        });
+    }
+}
+
+#[test]
+fn refusal_enable_if_content_condition() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct Short {};
+struct Long {};
+struct H {
+  static Short check(const char* s, int v);
+  static Long check(const char* s, long v)
+      __attribute__((enable_if(s[0] == 'a', "starts-a")));
+};
+#define M(x) H::check(#x, 1L)
+void run() { M(xbc); }
+"#,
+        "xbc",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_selected_explicit_specialization() {
+    // 1. `diagnose_if` on a redeclaration after the specialization's definition.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct L { template<class T> static int check(const char* s, T); };
+template<> int L::check<int>(const char* s, int) { return 0; }
+template<> int L::check<int>(const char* s, int)
+    __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+#define M(x) L::check(#x, 1)
+void run() { M(abc); }
+"#,
+        "abc",
+        StringizedKind::Unknown,
+    );
+
+    // 2. Harmless unknown attribute on explicit specialization.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct L { template<class T> static int check(const char*, T); };
+template<> [[foo::bar]] int L::check<int>(const char*, int);
+#define M(x) L::check(#x, 1)
+int run() { return M(exp_unknown_attr); }
+",
+        "exp_unknown_attr",
+        StringizedKind::Unknown,
+    );
+
+    // 3. Harmless unknown parameter attribute on explicit specialization.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct L { template<class T> static int check(const char*, T); };
+template<> int L::check<short>([[foo::bar]] const char*, short);
+#define M(x) L::check(#x, (short)1)
+int run() { return M(exp_param_unknown_attr); }
+",
+        "exp_param_unknown_attr",
+        StringizedKind::Unknown,
+    );
+
+    // 4. `noinline` redeclared after explicit specialization's definition.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct F { template<class T> static int check(const char*, T); };
+template<> int F::check<int>(const char*, int) { return 0; }
+template<> __attribute__((noinline)) int F::check<int>(const char*, int);
+#define M(x) F::check(#x, 1)
+int run() { return M(exp_noinline_after_def); }
+",
+        "exp_noinline_after_def",
+        StringizedKind::Unknown,
+    );
+
+    // 5. Plain explicit specialization with no attributes still refuses.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct P { template<class T> static int check(const char*, T); };
+template<> int P::check<int>(const char*, int) { return 0; }
+#define M(x) P::check(#x, 1)
+int run() { return M(exp_plain); }
+",
+        "exp_plain",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn accept_non_selected_explicit_specialization() {
+    // A non-selected explicit specialization takes no part in overload
+    // resolution (which reads the primary template's pattern): selecting
+    // `check<double>` or the non-template `check(const char*, int)` still
+    // answers `Decays` even when `check<int>` is explicitly specialized with
+    // `diagnose_if`.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct S {
+  template<class T> static int check(const char* s, T) { return 1; }
+  static int check(const char* s, int) { return 2; }
+};
+template<> int S::check<int>(const char* s, int) { return 3; }
+template<> int S::check<int>(const char* s, int)
+    __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+#define M(x) S::check(#x, 1.0)
+int run() { return M(non_sel_tmpl); }
+"#,
+        "non_sel_tmpl",
+        StringizedKind::Decays,
+    );
+
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct S {
+  template<class T> static int check(const char* s, T) { return 1; }
+  static int check(const char* s, int) { return 2; }
+};
+template<> int S::check<int>(const char* s, int) { return 3; }
+template<> int S::check<int>(const char* s, int)
+    __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+#define M(x) S::check(#x, 1)
+int run() { return M(non_sel_nontmpl); }
+"#,
+        "non_sel_nontmpl",
+        StringizedKind::Decays,
+    );
+}
+
+#[test]
+fn refusal_friend_declaration_of_same_name() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char*, int);
+  friend char check(const char (&)[4], int);
+  template<unsigned long N> friend char check(const char (&)[N], int);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_friend_decl); }
+",
+        "ref_friend_decl",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_static_operator_call_cxx23() {
+    assert_single_macro_lit_verdict(
+        "c++23",
+        r"
+struct K {
+  static int operator()(const char*, int);
+};
+#define M(x) K::operator()(#x, 1)
+int run() { return M(ref_static_op_call); }
+",
+        "ref_static_op_call",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_dropped_written_attr() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct G {
+  [[foo::bar]] static int check(const char*, int);
+};
+#define M(x) G::check(#x, 1)
+int run() { return M(ref_dropped_attr); }
+",
+        "ref_dropped_attr",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_redecl_empty_written_attr() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct P {
+  static int check(const char*, int);
+};
+[[]] int P::check(const char*, int) { return 0; }
+#define M(x) P::check(#x, 1)
+int run() { return M(ref_redecl_empty_attr); }
+",
+        "ref_redecl_empty_attr",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_param_has_attrs_non_explicit_spec() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct L {
+  static int check([[maybe_unused]] const char*, int);
+};
+#define M(x) L::check(#x, 1)
+int run() { return M(ref_param_maybe_unused); }
+",
+        "ref_param_maybe_unused",
+        StringizedKind::Unknown,
+    );
+
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct LT {
+  template<class T> static int check([[maybe_unused]] const char*, T);
+};
+#define M(x) LT::check(#x, 1)
+int run() { return M(ref_tmpl_param_maybe_unused); }
+",
+        "ref_tmpl_param_maybe_unused",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_explicit_inst_visibility_chain() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct ET {
+  template<class T> static int check(const char*, T) { return 0; }
+};
+extern template int ET::check<int>(const char*, int);
+template __attribute__((visibility("hidden"))) int ET::check<int>(const char*, int);
+#define M(x) ET::check(#x, 1)
+int run() { return M(ref_explicit_inst_vis); }
+"#,
+        "ref_explicit_inst_vis",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusal_out_of_line_redecl_visibility_after_call() {
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct G {
+  static int check(const char*, int);
+};
+#define M(x) G::check(#x, 1)
+int run() { return M(ref_out_of_line_redecl_vis); }
+__attribute__((visibility("default"))) int G::check(const char*, int) { return 0; }
+"#,
+        "ref_out_of_line_redecl_vis",
+        StringizedKind::Unknown,
+    );
+}

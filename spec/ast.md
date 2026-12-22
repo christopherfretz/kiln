@@ -7559,13 +7559,15 @@ inputs as `Unknown`.
   instantiation of a function template, class template member, nested class
   member, or member function template; still excluding `constexpr`, `consteval`,
   immediate-escalating, and local-class bodies), `stringized_literal_kind_in`
-  runs the existing D1–D3 proof (keeping D1/D3 callee `ordinary_context` rules
-  unchanged so template callees and template-class constructors still read
-  `Unknown`) and also records `LengthObserved` for a non-decayed literal
+  runs the D1–D3, R1–R3, and WP-5543 qualified-static-member proofs (keeping
+  D1/D3 callee `ordinary_context` rules unchanged so namespace-scope template
+  callees, template-class constructors, and members of class templates still
+  read `Unknown`) and also records `LengthObserved` for a non-decayed literal
   argument of a `CXXMemberCallExpr`. A concrete body's `Unknown` is not a
-  refutation of decay—it means only that the D1–D3 rules did not prove runtime
-  pointer decay for that call shape (for instance, member calls, template
-  callees, overloaded or attributed callees, or converting constructors).
+  refutation of decay—it means only that those proof rules did not prove runtime
+  pointer decay for that call shape (for instance, non-static member calls,
+  namespace-scope template callees, attributed callees, or converting
+  constructors).
 - **Lambdas**. A lambda call operator's implicit `constexpr` ([expr.prim.lambda.closure]/5)
   does not block `Deferred` in a pattern because `Deferred` makes no claim
   about constant evaluation; the `constexpr` and immediate-function gate stays
@@ -7788,12 +7790,16 @@ module image, or AST format change):
     with a unique delivered token location in this unit, not from an imported
     unit, with no disallowed holder and no non-body occurrence, and that every
     path from `fn`'s direct body to `literal` is covered by a single proven
-    decaying runtime argument use under D1/D2/D3 or R1/R2/R3 (a non-`constexpr`,
-    non-overloaded, non-format-position callee taking `const char*`, or
-    `const void*`/variadic for free calls). Changing `literal`'s array length
-    cannot alter overload resolution, template deduction, a type, a
-    `sizeof`/array-reference binding, or constant-expression evaluation anywhere
-    in this translation unit.
+    decaying runtime argument use under D1/D2/D3, R1/R2/R3, or WP-5543 (a
+    non-`constexpr`, non-overloaded, non-format-position callee taking
+    `const char*` or `const void*`/variadic for free calls, or a qualified call
+    with no explicit template arguments to a non-`constexpr` static member
+    function or non-explicitly-specialized static member function template of a
+    non-template class whose uniform overload set takes exact non-dependent
+    `const char*` at that position with no disallowed attributes across the
+    set). Changing `literal`'s array length cannot alter overload resolution,
+    template deduction, a type, a `sizeof`/array-reference binding, or
+    constant-expression evaluation anywhere in this translation unit.
   - *Templates*: `exact == true` with `verdict == Decays` holds only when every
     listed holder (including any pattern) answers `Decays` (never when any
     holder is `Deferred`). When `exact == true` and `verdict == Deferred`,
@@ -7827,24 +7833,31 @@ the literal's argument position `i`:
      a complete, non-template, non-lambda class in an `ordinary_context`
      namespace/class chain.
   2. *Uniform overload set*: every member of `C` with the callee's identifier
-     name (functions and function templates, every redeclaration, static or
-     non-static) has a fixed parameter at position `i` whose declared type is
-     exact non-dependent `const char*` (canonical `const char*`, unadjusted,
-     no top-level cv-qualifiers such as `const char* const`), with no
-     parameter pack at or before `i` and no explicit object parameter. Any
-     using-declaration, using-shadow, unresolved using-declaration, or
-     non-function member of that name in `C` refuses. Because every candidate
-     in `C`'s overload set takes the same non-dependent `const char*` at
-     position `i`, position `i` does not participate in template argument
-     deduction and undergoes the same array-to-pointer conversion for every
-     candidate and every string literal length, so changing the literal's
-     bound cannot alter overload selection or deduction.
-  3. The selected function (and, when specialized from a function template,
-     its primary `FunctionTemplate` and pattern, across all redeclarations)
-     passes the same non-`constexpr`, non-`consteval`, non-immediate,
-     non-deleted, non-`INVALID`, attribute (`visibility` only on a single
-     declaration; no `format` attribute and no parameter attributes) checks as
-     D1/D3.
+     name (functions and function templates, every redeclaration and template
+     pattern, static or non-static, deleted or not) has a fixed parameter at
+     position `i` whose declared type is exact non-dependent `const char*`
+     (canonical `const char*`, unadjusted, no top-level cv-qualifiers such as
+     `const char* const`), with no parameter pack at or before `i` and no
+     explicit object parameter, and passes the attribute checks (`visibility`
+     only on a single declaration; no `format` attribute, no other or dropped
+     written attributes such as `enable_if` or `diagnose_if`, no `INVALID`
+     redeclaration, and no parameter attributes). Any friend declaration of
+     that name in `C`, using-declaration, using-shadow, unresolved
+     using-declaration, or non-function member of that name in `C` refuses.
+     Because every candidate in `C`'s overload set takes the same non-dependent
+     `const char*` at position `i` and carries no viability-altering attribute
+     such as `enable_if`, position `i` does not participate in template
+     argument deduction and undergoes the same array-to-pointer conversion for
+     every candidate and every string literal, so changing the literal's bound
+     or content cannot alter overload viability, selection, or deduction.
+  3. The selected function is not an explicit specialization
+     (`SpecKind::ExplicitSpecialization` refuses; a non-selected explicit
+     specialization of a member template takes no part in overload resolution,
+     which reads the primary template's pattern), and the selected function
+     (and, when instantiated from a function template, its primary
+     `FunctionTemplate` and pattern, across all redeclarations) passes the
+     non-`constexpr`, non-`consteval`, non-immediate, non-deleted, and
+     attribute checks above.
   4. Out of scope (answered `Unknown`): namespace-scope function templates,
      member templates of class templates, non-static member calls with a
      written object, unqualified calls inside `C` or a derived class, calls
