@@ -23375,40 +23375,40 @@ special-member, type-trait, and partial-specialization match attempts:
     `subst_delegations(k)` gains a `DelegationRole::Attempt` delegation edge
     whenever a closing recording key scope `k` (`KeyMode::Record`, including
     keys whose own `unaccounted == 0`, across `close_attempt_key` and
-    `Failed`/`Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
+    `Failed` `Deduction` closes) holds a newly placed non-`BaseClause`
     child key `c` — from (i) a key-homed non-attempt key routed back into `k`
     instead of `UnsweptHook` when a site sheds non-attempt keys, (ii) a
     replayed `Produced` signature/explicit-specifier key of a reused memoized
-    function template specialization, or (iii) a `VarInit` or `ConstexprBody`
-    entity-part key placed at a use inside `k` — that is not already reachable
-    from `k`'s existing delegations (within the 256-node BFS bound) and whose
-    delegation closure is charged (`subst_closures_charged`: reaches a key with
+    function template specialization, or (iii) a `VarInit` entity-part key
+    placed at a use inside `k` — that is not already reachable from `k`'s
+    existing delegations (within the 256-node BFS bound) and whose delegation
+    closure is charged (`subst_closures_charged`: reaches a key with
     `unaccounted() != Some(0)`, a `Failed` deduction, a `Rejected` default-arg
     deduction, or exceeds the closure limit). Such promoted edges appear in
     `subst_delegations(k)` and `subst_attempt_delegations(k)` (never in
     `subst_produced_delegations(k)` unless `k` already carried a `Produced`
     edge to that target), while each place link recorded for the child under
     `k` — at `SelectionPlace::Subst(k)` (for `attempt_keys`, and additionally
-    for `sfinae_attempt_keys` when `k` closes `Failed`/`Rejected` or the child
-    has no other place) or at a fresh `SelectionPlace::Spec` or
-    `SelectionPlace::TokenLess` row that `k` recorded (never
-    `SelectionPlace::Written` or `SelectionPlace::SpecEntry`) — retains the
-    child's stamped role (`Produced` or `Attempt`). When an `unaccounted == 0`
-    receiving key gains such a placement/edge to an uncertified child,
-    `subst_certified(k)` flips fail-closed from `true` to `false`.
-    `-fkiln-dump-written-refs` adds no role token and keeps every row,
+    for `sfinae_attempt_keys` when `k` closes `Failed`) or at a fresh
+    `SelectionPlace::Spec` or `SelectionPlace::TokenLess` row that `k` recorded
+    (never `SelectionPlace::Written` or `SelectionPlace::SpecEntry`) — retains
+    the child's stamped role (`Produced` or `Attempt`). When an
+    `unaccounted == 0` receiving key gains such a placement/edge to an
+    uncertified child, `subst_certified(k)` flips fail-closed from `true` to
+    `false`. `-fkiln-dump-written-refs` adds no role token and keeps every row,
     `unaccounted=`, `root`, and `fail=` line unchanged; on each key's summary
     line (`key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`),
     every token before `cert=` stays unchanged while `cert=` can flip `1 -> 0`
-    (never `0 -> 1`) when an `unaccounted == 0` receiving key gains a placement
-    or promoted `Attempt` edge to an uncertified child (0 `cert=` moves across
-    the 100 moved `written_refs` conformance goldens), while
-    entity-part use-site placement, key-homed non-attempt shedding, and
-    function-specialization signature-key replay move `place=` lines (across
-    100 `written_refs` conformance goldens: 589 `place=unplaced` lines removed,
-    1,120 `place=` lines added) and add promoted `delegation=` lines (3 across
-    those goldens). Carried in PCH snapshots
-    (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
+    when an `unaccounted == 0` receiving key gains a placement or promoted
+    `Attempt` edge to an uncertified child (because a promotion only adds an
+    edge and `subst_certified` is a conjunction over delegations, `cert=` never
+    flips `0 -> 1`; 0 `cert=` moves across the 100 moved `written_refs`
+    conformance goldens), while entity-part use-site placement, key-homed
+    non-attempt shedding, and function-specialization signature-key replay move
+    `place=` lines (across 100 `written_refs` conformance goldens: 589
+    `place=unplaced` lines removed, 1,120 `place=` lines added) and add
+    promoted `delegation=` lines (3 across those goldens). Carried in PCH
+    snapshots (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
     `subst_delegation_roles` and `subst_place_attempt_roles`) and native module
     declaration images (`IMAGE_VERSION = 225`: `DELEG_ATTEMPT = 0x40` packed
     into the existing delegation tag byte and `PLACE_PRODUCED = 0x80` packed

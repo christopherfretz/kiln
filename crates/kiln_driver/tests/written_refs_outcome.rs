@@ -4675,6 +4675,19 @@ using r = UseWarm<Missing>;
 #[test]
 #[allow(clippy::too_many_lines, reason = "pins certified flip and control unit")]
 fn outcome_promoted_charged_child_flips_subst_certified_false() {
+    fn clean_caller_block(dump: &str) -> Vec<String> {
+        let out: Vec<String> = dump
+            .lines()
+            .filter(|line| line.starts_with("keys  key=alias:CleanCaller"))
+            .map(str::to_owned)
+            .collect();
+        assert!(!out.is_empty(), "missing CleanCaller block in dump:\n{dump}");
+        out
+    }
+    fn non_edge_lines(blk: &[String]) -> Vec<&str> {
+        blk[1..].iter().map(String::as_str).filter(|l| !l.contains(" delegation=")).collect()
+    }
+
     let src_cert_flip = "\
 template <class T, T> struct SameType;
 template <class T> struct fp;
@@ -4695,7 +4708,7 @@ using warm_g = decltype(g(M{}));
 template <class T> using CleanCaller = decltype(g(T{}));
 using r = CleanCaller<M>;
 ";
-    parse_with_keys("promoted_cert_flip_uncertified_child", src_cert_flip, |fe| {
+    let flip_block = parse_with_keys("promoted_cert_flip_uncertified_child", src_cert_flip, |fe| {
         let wr = &fe.ast.written_refs;
         let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
         let cert = wr.subst_certified(fe.ast);
@@ -4763,6 +4776,7 @@ using r = CleanCaller<M>;
             }),
             "dump summary line for CleanCaller<M> must show unaccounted=0 cert=0\n{dump}"
         );
+        clean_caller_block(&dump)
     });
 
     // Control: removing `v<T>` from `g`'s signature removes the placement and
@@ -4782,12 +4796,12 @@ template <class T> constexpr bool v = has_fp<T>::value;
 static_assert(!v<M>);
 template <> struct fp<M> { static void format(const M &); };
 using late_div = decltype(has_fp<M>::template test<fp<M>>(0));
-template <class T> bool *g(T);
+template <class T> bool           *g(T);
 using warm_g = decltype(g(M{}));
 template <class T> using CleanCaller = decltype(g(T{}));
 using r = CleanCaller<M>;
 ";
-    parse_with_keys("promoted_cert_flip_control", src_cert_control, |fe| {
+    let control_block = parse_with_keys("promoted_cert_flip_control", src_cert_control, |fe| {
         let wr = &fe.ast.written_refs;
         let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
         let cert = wr.subst_certified(fe.ast);
@@ -4819,6 +4833,310 @@ using r = CleanCaller<M>;
                 l.contains("key=alias:CleanCaller") && l.contains("rows=1 unaccounted=0 cert=1")
             }),
             "control dump summary line for CleanCaller<M> must show unaccounted=0 cert=1\n{dump}"
+        );
+        clean_caller_block(&dump)
+    });
+
+    // Compare the CleanCaller<M> dump blocks between promoted-edge and control:
+    // no role token is printed, the summary line prefix before `cert=` is
+    // identical (only `cert=0` vs `cert=1` flips), and every non-`place=` /
+    // non-`delegation=` line (rows, `unaccounted=`, `root`, `fail=`) stays
+    // identical.
+    for (label, blk) in [("flip", &flip_block), ("control", &control_block)] {
+        for line in blk {
+            assert!(
+                !line.contains("role=") && !line.contains("Attempt") && !line.contains("Produced"),
+                "{label} CleanCaller block must not print any role token: {line}"
+            );
+        }
+    }
+    let flip_prefix = flip_block[0]
+        .strip_suffix("cert=0")
+        .unwrap_or_else(|| panic!("expected cert=0 summary: {}", flip_block[0]));
+    let ctrl_prefix = control_block[0]
+        .strip_suffix("cert=1")
+        .unwrap_or_else(|| panic!("expected cert=1 summary: {}", control_block[0]));
+    assert_eq!(
+        flip_prefix, ctrl_prefix,
+        "every summary token before cert= must be identical between promoted and control"
+    );
+    assert_eq!(
+        non_edge_lines(&flip_block),
+        non_edge_lines(&control_block),
+        "every non-place/non-delegation line inside CleanCaller must stay identical"
+    );
+}
+
+/// Pins the remaining §18.14.12 promoted-edge clauses (WP-5519):
+/// 1. `Failed` `Deduction` close (`close_deduction_key_inner`): a failing
+///    function-template deduction that reuses a memoized specialization whose
+///    signature key `TA<int>` is charged gains a promoted
+///    `DelegationRole::Attempt` edge to `TA<int>` AND records a
+///    `SelectionPlace::Subst(ded_k)` place link (with `DelegationRole::Produced`)
+///    for the `sfinae_attempt_keys` child because the owner closes `Failed`.
+/// 2. `SelectionPlace::TokenLess` link: reusing a memoized converting
+///    constructor template whose signature key `TA<int>` is charged links
+///    `TA<int>` at a fresh `SelectionPlace::TokenLess` row (retaining
+///    `DelegationRole::Produced`) and promotes `TA<int>` with
+///    `DelegationRole::Attempt` into the receiving `unaccounted == 0` key.
+/// 3. Already-reachable exclusion: when `TA<int>` is already transitively
+///    reachable (2 hops via `Mid<int>`) from the receiving key's existing
+///    delegations, replaying `sigf(T{})` adds no direct `Attempt` edge to
+///    `TA<int>`.
+/// 4. Non-`BaseClause` exclusion: a placed `BaseClause` child key whose
+///    closure is charged is never promoted into a `DelegationRole::Attempt`
+///    edge on a non-reading caller.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins Deduction-close, TokenLess, 2-hop BFS dedup, and BaseClause exclusion"
+)]
+fn outcome_promoted_edge_deduction_tokenless_dedup_and_base_clause() {
+    // 1. Failed Deduction close + sfinae_attempt_keys Subst(k) link.
+    let src_ded_failed = "\
+template <class U> void probe(U, typename U::missing *);
+int probe(...);
+template <class T> using TA = decltype(probe(T{}, nullptr));
+template <class T> TA<T> sigf(T);
+using warm = decltype(sigf(0));
+template <class T> int try_ded(T, decltype(sigf(T{})) * = nullptr, typename T::nonexistent * = nullptr);
+int try_ded(...);
+using r = decltype(try_ded(0));
+";
+    parse_with_keys("promoted_failed_deduction_close", src_ded_failed, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let ta_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "TA")
+            })
+            .unwrap_or_else(|| panic!("missing TA key\n{dump}"))
+            .0;
+        let ded_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && k.outcome == SubstOutcome::Failed
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "try_ded")
+            })
+            .unwrap_or_else(|| panic!("missing Failed Deduction key for try_ded\n{dump}"))
+            .0;
+        let role_in_deleg = wr
+            .subst_delegations_with_roles(ded_k)
+            .find(|&(d, _)| wr.subst_delegation_key(d) == Some(ta_k))
+            .map(|(_, role)| role);
+        assert_eq!(
+            role_in_deleg,
+            Some(DelegationRole::Attempt),
+            "Failed Deduction key try_ded<int> must gain promoted Attempt edge to TA<int>\n{dump}"
+        );
+        assert!(
+            !wr.subst_produced_delegations(ded_k).any(|d| wr.subst_delegation_key(d) == Some(ta_k)),
+            "promoted Attempt edge on Failed Deduction must not appear in subst_produced_delegations\n{dump}"
+        );
+        assert!(
+            wr.subst_attempt_places_with_roles(ta_k).any(|(p, r)| {
+                p == SelectionPlace::Subst(ded_k) && r == DelegationRole::Produced
+            }),
+            "sfinae_attempt_keys child TA<int> must gain Subst(ded_k) link with Produced role when ded_k closes Failed\n{dump}"
+        );
+    });
+
+    // 2. SelectionPlace::TokenLess promoted child (reused converting constructor template).
+    let src_tokenless = "\
+template <class U> void probe(U, typename U::missing *);
+int probe(...);
+template <class T> using TA = decltype(probe(T{}, nullptr));
+struct Dst {
+  template <class T, class = TA<T>> Dst(T);
+};
+void take_dst(Dst);
+using warm = decltype(take_dst(0));
+template <class T> using CleanConv = decltype(take_dst(T{}));
+using r = CleanConv<int>;
+";
+    parse_with_keys("promoted_tokenless_converting_ctor", src_tokenless, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let ta_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "TA")
+            })
+            .unwrap_or_else(|| panic!("missing TA key\n{dump}"))
+            .0;
+        let conv_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "CleanConv")
+            })
+            .unwrap_or_else(|| panic!("missing CleanConv key\n{dump}"))
+            .0;
+        assert_eq!(wr.subst_key(conv_k).unaccounted(), Some(0), "CleanConv unaccounted\n{dump}");
+        let role_in_deleg = wr
+            .subst_delegations_with_roles(conv_k)
+            .find(|&(d, _)| wr.subst_delegation_key(d) == Some(ta_k))
+            .map(|(_, role)| role);
+        assert_eq!(
+            role_in_deleg,
+            Some(DelegationRole::Attempt),
+            "CleanConv<int> must gain promoted Attempt edge to TA<int>\n{dump}"
+        );
+        assert!(
+            wr.subst_attempt_places_with_roles(ta_k).any(|(p, r)| {
+                matches!(p, SelectionPlace::TokenLess(_)) && r == DelegationRole::Produced
+            }),
+            "TA<int> must be linked at a fresh SelectionPlace::TokenLess row with Produced role\n{dump}"
+        );
+    });
+
+    // 3. Already-reachable exclusion (BFS): when `TA<int>` is already reachable
+    // transitively (2 hops via `Mid<int>`) from the receiving key's existing
+    // delegations, replaying `sigf(T{})` adds no direct `Attempt` edge to
+    // `TA<int>`.
+    let src_already_reached = "\
+template <class U> void probe(U, typename U::missing *);
+int probe(...);
+template <class T> using TA = decltype(probe(T{}, nullptr));
+template <class T> using Mid = TA<T>;
+template <class T> TA<T> sigf(T);
+using warm = decltype(sigf(0));
+template <class T> using AlreadyHas = decltype((void)sizeof(Mid<T>), sigf(T{}));
+using r = AlreadyHas<int>;
+";
+    parse_with_keys("promoted_already_reachable_no_dup", src_already_reached, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let ta_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "TA")
+            })
+            .unwrap_or_else(|| panic!("missing TA key\n{dump}"))
+            .0;
+        let mid_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "Mid")
+            })
+            .unwrap_or_else(|| panic!("missing Mid key\n{dump}"))
+            .0;
+        let has_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "AlreadyHas")
+            })
+            .unwrap_or_else(|| panic!("missing AlreadyHas key\n{dump}"))
+            .0;
+        assert!(
+            wr.subst_delegations(has_k).iter().any(|&d| wr.subst_delegation_key(d) == Some(mid_k)),
+            "AlreadyHas<int> must delegate directly to Mid<int>\n{dump}"
+        );
+        assert!(
+            wr.subst_delegations(mid_k).iter().any(|&d| wr.subst_delegation_key(d) == Some(ta_k)),
+            "Mid<int> must delegate directly to TA<int>\n{dump}"
+        );
+        let direct_to_ta: Vec<DelegationRole> = wr
+            .subst_delegations_with_roles(has_k)
+            .filter(|&(d, _)| wr.subst_delegation_key(d) == Some(ta_k))
+            .map(|(_, role)| role)
+            .collect();
+        assert!(
+            direct_to_ta.is_empty(),
+            "transitively reachable TA<int> (via Mid<int>) must gain no direct promoted edge on AlreadyHas<int>, got {direct_to_ta:?}\n{dump}"
+        );
+    });
+
+    // 4. Non-BaseClause exclusion: a placed charged BaseClause child key is
+    // never promoted into an Attempt delegation edge when the caller does not
+    // read its bases.
+    let src_base_clause = "\
+template <class U> void probe(U, typename U::missing *);
+int probe(...);
+template <class T> struct Tag { using type = decltype(probe(T{}, nullptr)); };
+template <class T> struct EmptyBase {};
+template <class T> struct Derived : EmptyBase<typename Tag<T>::type> { int x; };
+template <class T> using ReadSize = decltype(sizeof(Derived<T>));
+using r = ReadSize<long>;
+";
+    parse_with_keys("promoted_base_clause_not_promoted", src_base_clause, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let read_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "ReadSize")
+            })
+            .unwrap_or_else(|| panic!("missing ReadSize key\n{dump}"))
+            .0;
+        let bc_k = wr
+            .subst_keys()
+            .find(|(_, k)| k.kind == SubstKind::BaseClause)
+            .unwrap_or_else(|| panic!("missing BaseClause key\n{dump}"))
+            .0;
+        assert!(
+            wr.subst_attempt_places(bc_k).contains(&SelectionPlace::Subst(read_k)),
+            "BaseClause key must be placed at Subst(ReadSize)\n{dump}"
+        );
+        assert!(
+            !wr.subst_delegations(read_k).iter().any(|&d| wr.subst_delegation_key(d) == Some(bc_k)),
+            "placed BaseClause key must not be promoted into subst_delegations(ReadSize)\n{dump}"
         );
     });
 }
