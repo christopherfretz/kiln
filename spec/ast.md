@@ -7705,12 +7705,19 @@ module image, or AST format change:
   `NonBodyOccurrence` to exact holder entries) and propagating the enclosing
   statement's outside-evaluated flag so R1 roots at evaluated scope preserve
   `Decays` while those nested inside non-evaluated wrappers stay `Unknown`.
-  R1 initializers (`DeclStmt`, init-statements, and condition declarations) also
-  feed child-lambda discovery, so a lambda wrapped in a constructor or list
-  initializer (`Fn g = [&]{...};`, `if (Fn g = [&]{...}; c)`,
-  `if (Fn g = [&]{...})`) is discovered as a direct child lambda of the
-  enclosing function (preserving `LengthObserved` for bound observers and
-  `Unknown` for plain call arguments inside the lambda body, never `Decays`).
+  R1 initializers (`DeclStmt`, init-statements, and condition declarations),
+  every non-constexpr condition variable (including C++26 structured-binding
+  condition declarations), and C++20 range-for init-statements also feed
+  child-lambda discovery (while R1 roots remain R1-only and exclude range-for),
+  so a lambda wrapped in a constructor or list initializer (`Fn g = [&]{...};`,
+  `if (Fn g = [&]{...}; c)`, `if (Fn g = [&]{...})`,
+  `switch (FnI g = [&]{...})`, `while (Fn g = [&]{...})`,
+  `for (; Fn g = [&]{...};)`,
+  `if (auto [a, b] = P{[&]{...}, 1})`,
+  `for (Fn g = [&]{...}; int e : arr)`) is discovered as a direct child lambda
+  of the enclosing function (preserving `LengthObserved` for bound observers
+  and `Unknown` for plain call arguments inside the lambda body, never
+  `Decays`).
 - **R2 (Non-template call operator)**. A `CXXOperatorCallExpr` for `operator()`
   at argument index `i >= 1` (parameter `i - 1`) on an object whose canonical
   type is a complete, non-dependent, non-lambda, non-local, non-pattern class
@@ -7752,6 +7759,56 @@ module image, or AST format change:
   `G<const char*>`), the pattern is read from the specialization's member
   template, where class-template parameters are already substituted while
   member-template parameters remain dependent.
+
+WP-5527 replaces `stringized_literal_holders`'s separate expression allowlist
+with one per-holder total path-coverage rule shared across
+`stringized_literal_kind_in`, `stringized_literal_holders` (and
+`stringized_literal_holders_at`), and `stringized_literal_kind` /
+`stringized_argument_certificate` (no public API change and no PCH snapshot,
+module image, or AST format change):
+
+- **Total path coverage (WP-5527)**. A holder's own-use judgement is `Decays`
+  or `Deferred` only when every path in the holder's direct body to `literal`
+  is covered by a recorded classifying node `(N, literal)` reached through
+  evaluated statements (the same evaluated statement and R1 initializer
+  positions walked by `HolderWalker` / `inspect`) and only the wrappers
+  stripped by `literal()` / `decayed_literal()` (`ParenExpr` and
+  `ImplicitCastExpr` with `ArrayToPointerDecay`, `NoOp`, or `BitCast`), with
+  all covered paths agreeing; any uncovered path (including a second path
+  through a shared `ExprId` under a different cover or outside-evaluated state)
+  downgrades the holder to `Unknown` unless `LengthObserved` already holds.
+  Both `stringized_literal_kind_in` and `stringized_literal_holders` read from
+  this single per-holder index, so `stringized_literal_holders` agrees with
+  `stringized_literal_kind_in(session, h.holder, literal)` for every listed
+  holder `h` (when `h.holder` contains no nested lambda folding into `literal`).
+- **Proof statement (WP-5527)**. When `stringized_literal_holders(session, literal)`
+  answers `exact == true` and `verdict == Decays`:
+  - *Ordinary (non-template) function* (`holders = [(fn, Decays)]`): proves
+    that `literal` is a reachable, macro-delivered ordinary `StringLiteral`
+    with a unique delivered token location in this unit, not from an imported
+    unit, with no disallowed holder and no non-body occurrence, and that every
+    path from `fn`'s direct body to `literal` is covered by a single proven
+    decaying runtime argument use under D1/D2/D3 or R1/R2/R3 (a non-`constexpr`,
+    non-overloaded, non-format-position callee taking `const char*`, or
+    `const void*`/variadic for free calls). Changing `literal`'s array length
+    cannot alter overload resolution, template deduction, a type, a
+    `sizeof`/array-reference binding, or constant-expression evaluation anywhere
+    in this translation unit.
+  - *Templates*: `exact == true` with `verdict == Decays` holds only when every
+    listed holder (including any pattern) answers `Decays` (never when any
+    holder is `Deferred`). When `exact == true` and `verdict == Deferred`,
+    every instantiation present in this unit decays and the pattern holds no
+    direct observer, but unseen instantiations in other translation units are
+    not checked.
+  - *Not proved*: (1) runtime inspection of the literal's characters/content
+    through the decayed `const char*` pointer; (2) other macro landings of the
+    same source edit — for example, a macro expanding `#x` twice yields two
+    distinct `StringLiteral` nodes where the first may answer `exact == true,
+    Decays` while the second binds `const char (&)[N]`, or another landing
+    pastes/evaluates `x` outside `literal` (to certify an edit across every
+    landing of a macro argument, use `stringized_argument_certificate` /
+    `respell_stringized_argument_admissible`, or check every delivered fate in
+    `fates_of_made`); (3) uses in other translation units.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
