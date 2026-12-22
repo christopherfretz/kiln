@@ -4669,10 +4669,13 @@ impl Sema<'_, '_> {
             return dep_nns.is_some();
         }
         self.declare_implicit_named(ctx, dname);
-        // Keep using-shadows visible here: an uninstantiated templated friend
-        // naming a base using-declaration (`friend void D::f(U);`) is deferred
-        // until instantiation (matching clang 19 / 22), unlike out-of-line
-        // member definitions in `prev_candidates_dn`.
+        // Keep `.decls` (unwrapping non-dependent base `UsingShadow`s) here,
+        // unlike `prev_candidates_dn`: deferral holds when every entry in
+        // `found` is a function or `FunctionTemplate` (so e.g. `friend void
+        // FnDer::f(U);` or a dependent qualifier with only a non-dependent
+        // base `using A::f;` defers). An `UnresolvedUsingValue` in `found`
+        // makes `functions` false and falls through to definition-time
+        // matching/rejection (known gap tracked as WP-5528).
         let def = self.ast.definition(ctx).unwrap_or(ctx);
         let found = self.lookup_in_dn(def, dname, LookupKind::Ordinary).decls;
         let functions = found.iter().all(|&x| {
