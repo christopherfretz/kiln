@@ -504,7 +504,7 @@ int use_std() {{ return f_shl_std(os_g); }}
                 );
             }
 
-            // f_functor: 2 insts (Unknown + LengthObserved)
+            // f_functor: 2 insts (Decays via WP-5520 R2 for FunDec + LengthObserved for FunArr)
             {
                 let lit = find_literal_containing(fe.ast, "r1_functor");
                 let (pat, insts) = split_pattern_and_insts(fe.ast, "f_functor");
@@ -513,7 +513,7 @@ int use_std() {{ return f_shl_std(os_g); }}
                     .iter()
                     .map(|&d| (d, stringized_literal_kind_in(session, d, lit)))
                     .collect();
-                assert_eq!(kinds.iter().filter(|x| x.1 == StringizedKind::Unknown).count(), 1);
+                assert_eq!(kinds.iter().filter(|x| x.1 == StringizedKind::Decays).count(), 1);
                 let bound = kinds.iter().find(|x| x.1 == StringizedKind::LengthObserved).unwrap().0;
                 assert_no_decay_of_literal_in_body(
                     fe.ast,

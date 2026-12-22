@@ -278,10 +278,19 @@ fn d1_rejects_indirect_calls_and_nonpointer_parameters() {
         "int sel(const volatile char*);",
         "int sel(const char* const&);",
         "struct Text { Text(const char*); }; int sel(Text);",
-        "struct F { int operator()(const char*) const; }; F sel;",
+        "struct F { int operator()(const char*) const; int operator()(int) const; }; F sel;",
     ] {
         refuses(decls, "((expr) + sel(#expr))");
     }
+    // WP-5520 R2 certifies a sole non-template `operator()(const char*) const`.
+    check(
+        &program(
+            "struct F { int operator()(const char*) const { return 0; } }; F sel;",
+            "((expr) + sel(#expr))",
+            RUN,
+        ),
+        Want::Decays(1),
+    );
 }
 
 #[test]
