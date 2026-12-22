@@ -1,8 +1,8 @@
 13:27-13:28  type  'T' -> T@13:17 in=(anonymous)@13:28
-14:11-14:12  type  'S' -> a::S@11:8 in=(anonymous)@14:12
+14:11-14:12  type  'S' -> a::S@11:8 in=(anonymous)@14:12 routes=ord(a@10:11->a::S@11:8)
 21:17-21:18  using-directive  'b' -> b@16:11 in=using-directive@21:1 routes=ord(::->b@16:11)
 29:17-29:18  using-directive  'd' -> d@25:11 in=using-directive@29:1 routes=ord(::->d@25:11)
-33:15-33:16  type  'R' -> q::R@32:8 in=(anonymous)@33:16
+33:15-33:16  type  'R' -> q::R@32:8 in=(anonymous)@33:16 routes=ord(q@31:11->q::R@32:8)
 36:17-36:18  using-directive  'a' -> a@10:11 in=using-directive@36:1 routes=ord(::->a@10:11)
 38:29-38:30  type  'T' -> T@38:17 in=t@38:31
 39:3-39:4  expr  'f' -> (dependent) in=run@38:25 def=1+adl

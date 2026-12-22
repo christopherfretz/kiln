@@ -15,7 +15,7 @@
 33:15-33:16  type  'S' -> a::S@14:8 q=33:12 in=p@33:18 routes=qual(a@12:11->a::S@14:8)
 33:21-33:22  nns  'a' -> a@12:11 in=q@33:32 routes=ord(::->a@12:11)
 33:24-33:25  template  'A' -> a::A@19:27 q=33:21 in=q@33:32 routes=qual(a@12:11->a::A@19:27)
-33:35-33:36  type  'I' -> I@27:13 in=i@33:38
+33:35-33:36  type  'I' -> I@27:13 in=i@33:38 routes=ord(::->I@27:13)
 34:3-34:4  expr  'p' -> p@33:18 in=dtors@33:6
 34:8-34:9  nns  'a' -> a@12:11 q=::34:6 in=dtors@33:6 routes=qual(::->a@12:11)
 34:11-34:12  nns  'S' -> a::S@14:8 q=34:8 in=dtors@33:6 routes=qual(a@12:11->a::S@14:8)

@@ -2,16 +2,16 @@
 17:36-17:51  type  'strong_ordering' -> std::strong_ordering@14:8 in=(anonymous)@17:51 how=injected
 18:36-18:51  type  'strong_ordering' -> std::strong_ordering@14:8 in=(anonymous)@18:51 how=injected
 19:35-19:50  type  'strong_ordering' -> std::strong_ordering@14:8 in=(anonymous)@19:50 how=injected
-27:23-27:24  type  'V' -> ext::V@24:8 in=(anonymous)@27:26
-27:34-27:35  type  'V' -> ext::V@24:8 in=(anonymous)@27:37
+27:23-27:24  type  'V' -> ext::V@24:8 in=(anonymous)@27:26 routes=ord(ext@23:11->ext::V@24:8)
+27:34-27:35  type  'V' -> ext::V@24:8 in=(anonymous)@27:37 routes=ord(ext@23:11->ext::V@24:8)
 28:1-28:4  nns  'std' -> std@13:11 in=ext::operator<=>@28:22 routes=ord(::->std@13:11)
 28:6-28:21  type  'strong_ordering' -> std::strong_ordering@14:8 q=28:1 in=ext::operator<=>@28:22 routes=qual(std@13:11->std::strong_ordering@14:8)
-28:40-28:41  type  'V' -> ext::V@24:8 in=(anonymous)@28:43
-28:51-28:52  type  'V' -> ext::V@24:8 in=(anonymous)@28:54
+28:40-28:41  type  'V' -> ext::V@24:8 in=(anonymous)@28:43 routes=ord(ext@23:11->ext::V@24:8)
+28:51-28:52  type  'V' -> ext::V@24:8 in=(anonymous)@28:54 routes=ord(ext@23:11->ext::V@24:8)
 32:1-32:4  nns  'std' -> std@13:11 in=ext::operator<=>@32:22 routes=ord(::->std@13:11)
 32:6-32:21  type  'strong_ordering' -> std::strong_ordering@14:8 q=32:1 in=ext::operator<=>@32:22 routes=qual(std@13:11->std::strong_ordering@14:8)
-32:40-32:41  type  'W' -> ext::W@29:8 in=(anonymous)@32:43
-32:51-32:52  type  'W' -> ext::W@29:8 in=(anonymous)@32:54
+32:40-32:41  type  'W' -> ext::W@29:8 in=(anonymous)@32:43 routes=ord(ext@23:11->ext::W@29:8)
+32:51-32:52  type  'W' -> ext::W@29:8 in=(anonymous)@32:54 routes=ord(ext@23:11->ext::W@29:8)
 40:7-40:10  nns  'ext' -> ext@23:11 in=legacy::operator==@40:12 routes=ord(::->ext@23:11)
 40:12-40:22  using-decl  'operator==' -> ext::operator==@27:6 q=40:7 in=legacy::operator==@40:12 routes=qual(ext@23:11->ext::operator==@27:6)
 41:7-41:10  nns  'ext' -> ext@23:11 in=legacy::operator<=>@41:12 routes=ord(::->ext@23:11)

@@ -1,8 +1,8 @@
 12:25-12:26  type  'A' -> A@10:8 in=(anonymous)@12:28 how=injected
-16:12-16:14  type  'FP' -> FP@14:7 in=Callable::operator int (*)(int)@16:3
-19:10-19:11  type  'A' -> A@10:8 in=a@19:12
-19:15-19:16  type  'A' -> A@10:8 in=b@19:17
-19:20-19:28  type  'Callable' -> Callable@15:8 in=c@19:29
+16:12-16:14  type  'FP' -> FP@14:7 in=Callable::operator int (*)(int)@16:3 routes=ord(::->FP@14:7)
+19:10-19:11  type  'A' -> A@10:8 in=a@19:12 routes=ord(::->A@10:8)
+19:15-19:16  type  'A' -> A@10:8 in=b@19:17 routes=ord(::->A@10:8)
+19:20-19:28  type  'Callable' -> Callable@15:8 in=c@19:29 routes=ord(::->Callable@15:8)
 20:3-20:4  expr  'a' -> a@19:12 in=use@19:6
 20:7-20:8  expr  'b' -> b@19:17 in=use@19:6
 20:5-20:6  operator  '=' -> A::operator=@10:8 in=use@19:6 how=member routes=none search=operator=:member

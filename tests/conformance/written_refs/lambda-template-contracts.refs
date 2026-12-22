@@ -22,9 +22,9 @@
 16:76-16:77  expr  't' -> t@15:34 in=generic@15:24
 16:75-16:76  operator  '(' -> (dependent) close=16:77 in=generic@15:24 search=operator():per-instantiation(member,conversions)
 16:75-16:76  operator  '(' -> generic(Value)::(lambda)::operator()<Value>@16:10 found=generic(Value)::(lambda)::operator()@16:10 spec=generic<Value>@15:24 how=member routes=none search=operator():member+conversions
-18:1-18:6  type  'Value' -> Value@8:8 in=a@18:7
+18:1-18:6  type  'Value' -> Value@8:8 in=a@18:7 routes=ord(::->Value@8:8)
 18:11-18:16  expr  'typed' -> typed<Value>@12:24 found=typed@12:24 in=a@18:7 how=both adl-ns=:: adl-cls=Value@8:8 adl-bring=::<-Value@8:8 routes=ord(::->typed@12:24),adl-ns(::->typed@12:24)
-18:17-18:22  type  'Value' -> Value@8:8 in=a@18:7
-19:1-19:6  type  'Value' -> Value@8:8 in=b@19:7
+18:17-18:22  type  'Value' -> Value@8:8 in=a@18:7 routes=ord(::->Value@8:8)
+19:1-19:6  type  'Value' -> Value@8:8 in=b@19:7 routes=ord(::->Value@8:8)
 19:11-19:18  expr  'generic' -> generic<Value>@15:24 found=generic@15:24 in=b@19:7 how=both adl-ns=:: adl-cls=Value@8:8 adl-bring=::<-Value@8:8 routes=ord(::->generic@15:24),adl-ns(::->generic@15:24)
-19:19-19:24  type  'Value' -> Value@8:8 in=b@19:7
+19:19-19:24  type  'Value' -> Value@8:8 in=b@19:7 routes=ord(::->Value@8:8)

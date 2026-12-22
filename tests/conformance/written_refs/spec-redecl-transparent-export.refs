@@ -34,7 +34,7 @@ spec-redecl-transparent-export.cppm:17:102-17:107  member  'value' -> Arg::value
 spec-redecl-transparent-export.cppm:17:36-17:45  redecl  'singleton' -> n::singleton@spec-redecl-transparent-export.cppm:7:43 in=n::singleton@spec-redecl-transparent-export.cppm:17:36
 8:15-8:16  nns  'n' -> n@spec-redecl-transparent-export.cppm:3:11 in=static_assert@8:1 routes=ord(::->n@spec-redecl-transparent-export.cppm:15:11)
 8:18-8:23  expr  'block' -> n::block<Arg>@spec-redecl-transparent-export.cppm:16:36 found=n::block@spec-redecl-transparent-export.cppm:16:36 q=8:15 in=static_assert@8:1 routes=qual(n@spec-redecl-transparent-export.cppm:3:11->n::block@spec-redecl-transparent-export.cppm:16:36)
-8:24-8:27  type  'Arg' -> Arg@spec-redecl-transparent-export.cppm:2:15 in=static_assert@8:1
+8:24-8:27  type  'Arg' -> Arg@spec-redecl-transparent-export.cppm:2:15 in=static_assert@8:1 routes=ord(::->Arg@spec-redecl-transparent-export.cppm:2:15)
 8:39-8:40  nns  'n' -> n@spec-redecl-transparent-export.cppm:3:11 in=static_assert@8:1 routes=ord(::->n@spec-redecl-transparent-export.cppm:15:11)
 8:42-8:51  expr  'singleton' -> n::singleton<Arg>@spec-redecl-transparent-export.cppm:17:36 found=n::singleton@spec-redecl-transparent-export.cppm:17:36 q=8:39 in=static_assert@8:1 routes=qual(n@spec-redecl-transparent-export.cppm:3:11->n::singleton@spec-redecl-transparent-export.cppm:17:36)
-8:52-8:55  type  'Arg' -> Arg@spec-redecl-transparent-export.cppm:2:15 in=static_assert@8:1
+8:52-8:55  type  'Arg' -> Arg@spec-redecl-transparent-export.cppm:2:15 in=static_assert@8:1 routes=ord(::->Arg@spec-redecl-transparent-export.cppm:2:15)

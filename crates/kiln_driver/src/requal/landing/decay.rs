@@ -76,6 +76,9 @@ pub fn stringized_literal_kind_in(
     literal: ExprId,
 ) -> StringizedKind {
     let ast = session.ast;
+    // The expression arena is append-only, so every recorded use (decay cast,
+    // deferred call, `sizeof`, or resolved call) is a parent pushed after its
+    // literal child; a literal with a use is never the last expression.
     if u32::try_from(ast.decls.len()).is_ok_and(|n| holder.index() > n)
         || u32::try_from(ast.exprs.len()).is_ok_and(|n| literal.index() > n)
     {

@@ -1,10 +1,10 @@
 24:32-24:33  type  'T' -> T@24:17 in=n::A@24:26
-24:30-24:31  template  'K' -> n::K@23:27 in=n::A@24:26
+24:30-24:31  template  'K' -> n::K@23:27 in=n::A@24:26 routes=ord(n@21:11->n::K@23:27)
 26:26-26:27  type  'T' -> T@26:17 in=(anonymous)@26:27
 27:26-27:27  type  'T' -> T@27:17 in=(anonymous)@27:27
 28:28-28:29  type  'T' -> T@28:17 in=(anonymous)@28:29
 29:39-29:40  type  'T' -> T@29:17 in=n::u@29:24
-29:37-29:38  expr  'v' -> n::v@22:34 in=n::u@29:24
+29:37-29:38  expr  'v' -> n::v@22:34 in=n::u@29:24 routes=ord(n@21:11->n::v@22:34)
 32:17-32:18  using-directive  'n' -> n@21:11 in=using-directive@32:1 routes=ord(::->n@21:11)
 35:37-35:38  nns  'n' -> n@21:11 in=g@35:24 routes=ord(::->n@21:11)
 35:40-35:41  expr  'v' -> n::v@22:34 found=n::v@22:34 q=35:37 in=g@35:24 routes=qual(n@21:11->n::v@22:34)
@@ -76,7 +76,7 @@
 51:36-51:41  expr  'types' -> types<int>@37:24 found=types@37:24 in=z@51:5 adl-ns= routes=ord(::->types@37:24)
 51:51-51:59  expr  'contexts' -> contexts<int, 0>@43:41 found=contexts@43:41 in=z@51:5 adl-ns= routes=ord(::->contexts@43:41)
 51:69-51:74  expr  'calls' -> calls<int>@46:24 found=calls@46:24 in=z@51:5 adl-ns= routes=ord(::->calls@46:24)
-52:17-52:18  type  'X' -> X@48:8 in=z@51:5
+52:17-52:18  type  'X' -> X@48:8 in=z@51:5 routes=ord(::->X@48:8)
 52:9-52:16  expr  'keyword' -> keyword<X>@47:24 found=keyword@47:24 in=z@51:5 adl-ns= routes=ord(::->keyword@47:24)
 52:24-52:25  nns  'n' -> n@21:11 in=z@51:5 routes=ord(::->n@21:11)
 52:27-52:28  expr  'u' -> n::u<int>@29:24 found=n::u@29:24 q=52:24 in=z@51:5 routes=qual(n@21:11->n::u@29:24)

@@ -41,23 +41,23 @@
 38:22-38:24  operator  '==' -> (builtin) in=static_assert@38:3 how=builtin adl-ns=legacy::nearer@22:11 adl-enum=legacy::nearer::Flag@22:25 adl-bring=legacy::nearer@22:11<-legacy::nearer::Flag@22:25 routes=none search=operator==:unqualified+adl()
 39:10-39:14  expr  'Near' -> legacy::nearer::Near@22:32 in=legacy::duplicate@36:13 udir=legacy::nearer@23:1 routes=ord(legacy@5:11,udir=legacy::nearer@23:1->legacy::nearer::Near@22:32)
 36:13-36:22  redecl  'duplicate' -> legacy::duplicate@24:5 q=36:5 in=legacy::duplicate@36:13 routes=qual(legacy@5:11->legacy::duplicate@24:5)
-43:5-43:6  nns  'W' -> legacy::W@7:8 in=legacy::W::nested@43:8
+43:5-43:6  nns  'W' -> legacy::W@7:8 in=legacy::W::nested@43:8 routes=ord(legacy@5:11->legacy::W@7:8)
 44:19-44:21  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@44:3 routes=ord(legacy@5:11->legacy::fs@6:11)
 45:17-45:21  expr  'None' -> legacy::fs::None@6:28 in=static_assert@45:3 udir=legacy::fs@44:3 routes=ord(legacy@5:11,udir=legacy::fs@44:3->legacy::fs::None@6:28)
 45:22-45:24  operator  '==' -> (builtin) in=static_assert@45:3 how=builtin adl-ns=legacy::fs@6:11 adl-enum=legacy::fs::Flag@6:21 adl-bring=legacy::fs@6:11<-legacy::fs::Flag@6:21 routes=none search=operator==:unqualified+adl()
 46:10-46:14  expr  'None' -> legacy::fs::None@6:28 in=legacy::W::nested@43:8 udir=legacy::fs@44:3 routes=ord(legacy@5:11,udir=legacy::fs@44:3->legacy::fs::None@6:28)
 43:8-43:14  redecl  'nested' -> legacy::W::nested@12:14 q=43:5 in=legacy::W::nested@43:8
-48:5-48:6  nns  'W' -> legacy::W@7:8 in=legacy::W::external@48:8
+48:5-48:6  nns  'W' -> legacy::W@7:8 in=legacy::W::external@48:8 routes=ord(legacy@5:11->legacy::W@7:8)
 48:39-48:46  using-directive  'outside' -> outside@4:11 q=::48:37 in=using-directive@48:21 routes=qual(::->outside@4:11)
 48:55-48:63  expr  'External' -> outside::External@4:33 in=legacy::W::external@48:8 udir=outside@48:21 routes=ord(::,udir=outside@48:21->outside::External@4:33)
 48:8-48:16  redecl  'external' -> legacy::W::external@11:14 q=48:5 in=legacy::W::external@48:8
-49:5-49:6  nns  'I' -> legacy::I@18:8 in=legacy::I::local@49:8
+49:5-49:6  nns  'I' -> legacy::I@18:8 in=legacy::I::local@49:8 routes=ord(legacy@5:11,steps=inline:legacy::v1@16:18->legacy::I@18:8)
 50:19-50:24  using-directive  'files' -> legacy::files@17:11 in=using-directive@50:3 routes=ord(legacy::v1@16:18->legacy::files@17:11)
 51:17-51:24  expr  'Version' -> legacy::files::Version@17:31 in=static_assert@51:3 udir=legacy::files@50:3 routes=ord(legacy@5:11,udir=legacy::files@50:3->legacy::files::Version@17:31)
 51:25-51:27  operator  '==' -> (builtin) in=static_assert@51:3 how=builtin adl-ns=legacy::files@17:11 adl-enum=legacy::files::Flag@17:24 adl-bring=legacy::files@17:11<-legacy::files::Flag@17:24 routes=none search=operator==:unqualified+adl()
 52:10-52:17  expr  'Version' -> legacy::files::Version@17:31 in=legacy::I::local@49:8 udir=legacy::files@50:3 routes=ord(legacy@5:11,udir=legacy::files@50:3->legacy::files::Version@17:31)
 49:8-49:13  redecl  'local' -> legacy::I::local@18:39 q=49:5 in=legacy::I::local@49:8
-55:5-55:6  nns  'I' -> legacy::I@18:8 in=legacy::I::home@55:8
+55:5-55:6  nns  'I' -> legacy::I@18:8 in=legacy::I::home@55:8 routes=ord(legacy::v1@16:18->legacy::I@18:8)
 56:19-56:24  using-directive  'files' -> legacy::files@17:11 in=using-directive@56:3 routes=ord(legacy::v1@16:18->legacy::files@17:11)
 57:17-57:24  expr  'Version' -> legacy::files::Version@17:31 in=static_assert@57:3 udir=legacy::files@56:3 routes=ord(legacy::v1@16:18,udir=legacy::files@56:3->legacy::files::Version@17:31)
 57:25-57:27  operator  '==' -> (builtin) in=static_assert@57:3 how=builtin adl-ns=legacy::files@17:11 adl-enum=legacy::files::Flag@17:24 adl-bring=legacy::files@17:11<-legacy::files::Flag@17:24 routes=none search=operator==:unqualified+adl()

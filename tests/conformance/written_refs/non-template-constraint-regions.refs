@@ -10,7 +10,7 @@
 7:37-7:38  type  'Q' -> (unresolved) key=sat:S<Missing>::S@7:3<Missing> unsatisfied
 7:37-7:38  type  'Q' -> Has::Q@11:20 key=sat:S<Has>::S@7:3<Has>
 7:37-7:38  type  'Q' -> Lacks::Q@12:22 key=sat:S<Lacks>::S@7:3<Lacks> unsatisfied
-7:16-7:24  concept  'HasValue' -> HasValue@5:27 in=S::S<T>@7:3
+7:16-7:24  concept  'HasValue' -> HasValue@5:27 in=S::S<T>@7:3 routes=ord(::->HasValue@5:27)
 8:48-8:49  nns  'T' -> T@6:16 in=S::begin@8:7
 8:51-8:52  type  'Q' -> (dependent) q=8:48 in=S::begin@8:7 dep-lookup=type-member
 8:51-8:52  type  'Q' -> Has::Q@11:20 spec=S<Has>::begin@8:7
@@ -18,7 +18,7 @@
 8:51-8:52  type  'Q' -> (unresolved) key=sat:S<Missing>::begin@8:7<Missing> unsatisfied
 8:51-8:52  type  'Q' -> Has::Q@11:20 key=sat:S<Has>::begin@8:7<Has>
 8:51-8:52  type  'Q' -> Lacks::Q@12:22 key=sat:S<Lacks>::begin@8:7<Lacks> unsatisfied
-8:30-8:38  concept  'HasValue' -> HasValue@5:27 in=S::begin@8:7
+8:30-8:38  concept  'HasValue' -> HasValue@5:27 in=S::begin@8:7 routes=ord(::->HasValue@5:27)
 9:26-9:27  type  'S' -> S@6:26 in=(anonymous)@9:27 how=injected
 9:29-9:30  type  'S' -> S@6:26 in=(anonymous)@9:30 how=injected
 9:59-9:60  nns  'T' -> T@6:16 in=S::@9:15
@@ -28,7 +28,7 @@
 9:62-9:63  type  'Q' -> (unresolved) key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> unsatisfied
 9:62-9:63  type  'Q' -> Has::Q@11:20 key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has>
 9:62-9:63  type  'Q' -> Lacks::Q@12:22 key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> unsatisfied
-9:41-9:49  concept  'HasValue' -> HasValue@5:27 in=S::@9:15
+9:41-9:49  concept  'HasValue' -> HasValue@5:27 in=S::@9:15 routes=ord(::->HasValue@5:27)
 11:24-11:27  type  'Has' -> Has@11:8 in=Has::Q@11:20 how=injected
 12:26-12:31  type  'Lacks' -> Lacks@12:8 in=Lacks::Q@12:22 how=injected
 14:50-14:51  type  'T' -> T@14:16 in=Defaulted@14:27
@@ -47,33 +47,33 @@
 16:56-16:58  operator  '==' -> (unresolved) key=sat:Compares@16:27<S<Lacks>> adl-ns=:: adl-cls=S@6:26,Lacks@12:8 adl-bring=::<-S@6:26,Lacks@12:8 routes=adl-friend(S@6:26->operator==@9:15) unsatisfied
 16:56-16:58  operator  '==' -> (unresolved) key=sat:Compares@16:27<S<Missing>> adl-ns=:: adl-cls=S@6:26,Missing@13:8 adl-bring=::<-S@6:26,Missing@13:8 routes=adl-friend(S@6:26->operator==@9:15) unsatisfied
 16:56-16:58  operator  '==' -> operator==@9:15 key=sat:Compares@16:27<S<Has>> how=adl adl-ns=:: adl-cls=S@6:26,Has@11:8 adl-bring=::<-S@6:26,Has@11:8 routes=adl-friend(S@6:26->operator==@9:15)
-17:27-17:30  type  'Has' -> Has@11:8 in=static_assert@17:1
-17:25-17:26  template  'S' -> S@6:26 in=static_assert@17:1
-17:15-17:24  concept  'Defaulted' -> Defaulted@14:27 in=static_assert@17:1
-17:45-17:48  type  'Has' -> Has@11:8 in=static_assert@17:1
-17:43-17:44  template  'S' -> S@6:26 in=static_assert@17:1
-17:36-17:42  concept  'Begins' -> Begins@15:27 in=static_assert@17:1
-17:65-17:68  type  'Has' -> Has@11:8 in=static_assert@17:1
-17:63-17:64  template  'S' -> S@6:26 in=static_assert@17:1
-17:54-17:62  concept  'Compares' -> Compares@16:27 in=static_assert@17:1
-18:28-18:33  type  'Lacks' -> Lacks@12:8 in=static_assert@18:1
-18:26-18:27  template  'S' -> S@6:26 in=static_assert@18:1
-18:16-18:25  concept  'Defaulted' -> Defaulted@14:27 in=static_assert@18:1
-18:49-18:54  type  'Lacks' -> Lacks@12:8 in=static_assert@18:1
-18:47-18:48  template  'S' -> S@6:26 in=static_assert@18:1
-18:40-18:46  concept  'Begins' -> Begins@15:27 in=static_assert@18:1
-18:72-18:77  type  'Lacks' -> Lacks@12:8 in=static_assert@18:1
-18:70-18:71  template  'S' -> S@6:26 in=static_assert@18:1
-18:61-18:69  concept  'Compares' -> Compares@16:27 in=static_assert@18:1
-19:28-19:35  type  'Missing' -> Missing@13:8 in=static_assert@19:1
-19:26-19:27  template  'S' -> S@6:26 in=static_assert@19:1
-19:16-19:25  concept  'Defaulted' -> Defaulted@14:27 in=static_assert@19:1
-19:51-19:58  type  'Missing' -> Missing@13:8 in=static_assert@19:1
-19:49-19:50  template  'S' -> S@6:26 in=static_assert@19:1
-19:42-19:48  concept  'Begins' -> Begins@15:27 in=static_assert@19:1
-19:76-19:83  type  'Missing' -> Missing@13:8 in=static_assert@19:1
-19:74-19:75  template  'S' -> S@6:26 in=static_assert@19:1
-19:65-19:73  concept  'Compares' -> Compares@16:27 in=static_assert@19:1
+17:27-17:30  type  'Has' -> Has@11:8 in=static_assert@17:1 routes=ord(::->Has@11:8)
+17:25-17:26  template  'S' -> S@6:26 in=static_assert@17:1 routes=ord(::->S@6:26)
+17:15-17:24  concept  'Defaulted' -> Defaulted@14:27 in=static_assert@17:1 routes=ord(::->Defaulted@14:27)
+17:45-17:48  type  'Has' -> Has@11:8 in=static_assert@17:1 routes=ord(::->Has@11:8)
+17:43-17:44  template  'S' -> S@6:26 in=static_assert@17:1 routes=ord(::->S@6:26)
+17:36-17:42  concept  'Begins' -> Begins@15:27 in=static_assert@17:1 routes=ord(::->Begins@15:27)
+17:65-17:68  type  'Has' -> Has@11:8 in=static_assert@17:1 routes=ord(::->Has@11:8)
+17:63-17:64  template  'S' -> S@6:26 in=static_assert@17:1 routes=ord(::->S@6:26)
+17:54-17:62  concept  'Compares' -> Compares@16:27 in=static_assert@17:1 routes=ord(::->Compares@16:27)
+18:28-18:33  type  'Lacks' -> Lacks@12:8 in=static_assert@18:1 routes=ord(::->Lacks@12:8)
+18:26-18:27  template  'S' -> S@6:26 in=static_assert@18:1 routes=ord(::->S@6:26)
+18:16-18:25  concept  'Defaulted' -> Defaulted@14:27 in=static_assert@18:1 routes=ord(::->Defaulted@14:27)
+18:49-18:54  type  'Lacks' -> Lacks@12:8 in=static_assert@18:1 routes=ord(::->Lacks@12:8)
+18:47-18:48  template  'S' -> S@6:26 in=static_assert@18:1 routes=ord(::->S@6:26)
+18:40-18:46  concept  'Begins' -> Begins@15:27 in=static_assert@18:1 routes=ord(::->Begins@15:27)
+18:72-18:77  type  'Lacks' -> Lacks@12:8 in=static_assert@18:1 routes=ord(::->Lacks@12:8)
+18:70-18:71  template  'S' -> S@6:26 in=static_assert@18:1 routes=ord(::->S@6:26)
+18:61-18:69  concept  'Compares' -> Compares@16:27 in=static_assert@18:1 routes=ord(::->Compares@16:27)
+19:28-19:35  type  'Missing' -> Missing@13:8 in=static_assert@19:1 routes=ord(::->Missing@13:8)
+19:26-19:27  template  'S' -> S@6:26 in=static_assert@19:1 routes=ord(::->S@6:26)
+19:16-19:25  concept  'Defaulted' -> Defaulted@14:27 in=static_assert@19:1 routes=ord(::->Defaulted@14:27)
+19:51-19:58  type  'Missing' -> Missing@13:8 in=static_assert@19:1 routes=ord(::->Missing@13:8)
+19:49-19:50  template  'S' -> S@6:26 in=static_assert@19:1 routes=ord(::->S@6:26)
+19:42-19:48  concept  'Begins' -> Begins@15:27 in=static_assert@19:1 routes=ord(::->Begins@15:27)
+19:76-19:83  type  'Missing' -> Missing@13:8 in=static_assert@19:1 routes=ord(::->Missing@13:8)
+19:74-19:75  template  'S' -> S@6:26 in=static_assert@19:1 routes=ord(::->S@6:26)
+19:65-19:73  concept  'Compares' -> Compares@16:27 in=static_assert@19:1 routes=ord(::->Compares@16:27)
 keys  key=sat:Begins@15:27<S<Has>> rows=1 unaccounted=0 cert=1
 keys  key=sat:Begins@15:27<S<Has>> delegation=sat:S<Has>::begin@8:7<Has>
 keys  key=sat:Begins@15:27<S<Has>> place=written:concept@17:36
