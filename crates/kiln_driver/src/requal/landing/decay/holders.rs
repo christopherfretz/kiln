@@ -45,7 +45,13 @@ pub enum HoldersInexactReason {
     /// unmatched delivered location (for [`stringized_literal_holders_at`]).
     InvalidOrNonStringLiteral,
     /// The literal or any declaration holding it belongs to an imported unit
-    /// (named module or header unit) whose BMI image may omit non-inline bodies.
+    /// (named module or header unit) whose BMI image may omit non-inline
+    /// bodies: either owned by an imported unit or a function-template
+    /// specialization whose primary template is owned by an imported unit
+    /// (members of explicit class specializations, member-template
+    /// specializations created in the importing unit, and partial
+    /// specializations defined in the importing unit are judged by their own
+    /// owning unit).
     ImportedUnit,
     /// More than one reachable `StringLiteral` expression carries the same
     /// delivered macro token location as the queried literal.
@@ -67,10 +73,14 @@ pub enum HoldersInexactReason {
 /// (WP-5518).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StringizedHolders {
-    /// Direct function-like definitions (in declaration order) accepted by
-    /// `classify_holder` whose own body holds the literal, each with its
-    /// own-use [`StringizedKind`]. When [`Self::exact`] is `false`, this list
-    /// is a lower bound (classified holders that are present are still listed).
+    /// Direct function-like definitions accepted by `classify_holder` whose own
+    /// body holds the literal, each with its own-use [`StringizedKind`], in
+    /// `DeclId` order (the order in which kiln created the declarations):
+    /// deterministic for a unit and its options; a specialization created by a
+    /// use before the pattern's definition precedes the pattern; a caller must
+    /// not read meaning into the position. When [`Self::exact`] is `false`,
+    /// this list is a lower bound (classified holders that are present are
+    /// still listed).
     pub holders: Vec<StringizedHolder>,
     /// `true` only when [`Self::holders`] covers every place in this
     /// translation unit where the literal is evaluated or observed.
@@ -168,8 +178,8 @@ pub fn stringized_literal_holders_at(
             .map_or_else(StringizedHolders::invalid, LiteralEntry::to_result),
         many => {
             // Multiple reachable `StringLiteral` nodes share delivered `Loc`
-            // `at`: union classified holders in deterministic declaration order
-            // so `LengthObserved` still wins if any holder observes the bound.
+            // `at`: union classified holders in `DeclId` creation order so
+            // `LengthObserved` still wins if any holder observes the bound.
             let mut merged: HashMap<DeclId, StringizedKind> = HashMap::new();
             let mut imported = false;
             for lit in many {
@@ -293,9 +303,9 @@ impl LiteralHoldersIndex {
             }
         }
 
-        // Phase 1: walk every function-like definition in declaration order and
-        // attribute direct body occurrences to that definition (never folding
-        // nested lambdas into their enclosing function).
+        // Phase 1: walk every function-like definition in `DeclId` creation
+        // order and attribute direct body occurrences to that definition (never
+        // folding nested lambdas into their enclosing function).
         let mut body_owned_local_vars: HashSet<DeclId> = HashSet::new();
         let mut body_non_body_roots: Vec<(bool, ExprId)> = Vec::new();
         let mut body_lits: HashMap<ExprId, bool> = HashMap::new();
@@ -303,6 +313,7 @@ impl LiteralHoldersIndex {
             if !is_function_holder_kind(ast.decls.get(d).kind()) {
                 continue;
             }
+            // Member templates of class template specializations are redeclared without a body; skip bodyless declarations.
             let Some(body) = ast.decls.function(d).and_then(|f| f.body) else {
                 continue;
             };
