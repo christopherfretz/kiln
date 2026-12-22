@@ -413,6 +413,35 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Whether class `c` (or a base reachable through non-dependent bases or
+    /// bases that are members of the current instantiation) has a dependent
+    /// base that is not itself a member of the current instantiation (WP-5523).
+    pub(crate) fn has_dependent_bases_through_current(&self, c: DeclId) -> bool {
+        self.has_dependent_bases_through_current_in(c, 0)
+    }
+
+    fn has_dependent_bases_through_current_in(&self, c: DeclId, depth: u32) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let Some(def) = self.ast.definition(c) else { return false };
+        if !self.ast.decls.get(def).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        self.ast.decls.bases(def, &self.ast.lists).any(|b| {
+            if let Some(r) = self.current_instantiation_record(b.ty) {
+                self.has_dependent_bases_through_current_in(r, depth + 1)
+            } else {
+                self.is_dependent_type(b.ty)
+                    || self
+                        .ast
+                        .types
+                        .as_record(b.ty)
+                        .is_some_and(|r| self.has_dependent_bases_through_current_in(r, depth + 1))
+            }
+        })
+    }
+
     /// The class containing the `j`th base-specifier of `p`, a path from
     /// `naming`.
     fn deriving_class(naming: DeclId, p: &BasePath, j: usize) -> DeclId {

@@ -1642,7 +1642,9 @@ template<class T> void call_dtor_qual(T* p) { p->Base::~Base(); }\n\
 template<class T> int call_rooted(T* p) { return p->::legacy::Base::m(); }\n\
 namespace In { struct IBase { int m() { return 4; } }; }\n\
 template<class T> int call_nsq(T* p) { return p->In::IBase::m(); }\n\
+template<class T> int call_tb_nsarg(T* p) { return p->TB<In::IBase>::k(); }\n\
 template<class T> struct DB : T { int g() { return this->Base::m(); } };\n\
+template<class T> struct NDB : In::IBase { int zj() { return this->In::IBase::m(); } };\n\
 inline int call_concrete(Der* p) { return p->legacy::Base::m(); }\n\
 }\n";
 
@@ -1706,6 +1708,8 @@ fn dependent_member_access_qualifier_refuses_with_named_reason() {
                 row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->In::IBase::m();", 3, RefRole::Nns);
             let nsq_ibase =
                 row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->In::IBase::m();", 7, RefRole::Nns);
+            let tb_nsarg_tb =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->TB<In::IBase>::k();", 3, RefRole::Nns);
             let this_base =
                 row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->Base::m();", 6, RefRole::Nns);
 
@@ -1718,6 +1722,7 @@ fn dependent_member_access_qualifier_refuses_with_named_reason() {
                 ("p->Base::~Base()", dtor_qual_first),
                 ("p->In::IBase::m() [In]", nsq_in),
                 ("p->In::IBase::m() [IBase]", nsq_ibase),
+                ("p->TB<In::IBase>::k() [TB]", tb_nsarg_tb),
                 ("this->Base::m()", this_base),
             ] {
                 assert_eq!(
@@ -1798,4 +1803,39 @@ fn check_dep_member_qual_controls(
         Ok(acme.to_vec()),
         "{compat}, concrete object qualifier unrooted must still certify"
     );
+
+    // Template-argument names inside `p->TB<In::IBase>::k()` keep Complete routes
+    // and certify in requalification (only `TB` is member-qualified; WP-5523).
+    let targ_in =
+        row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->TB<In::IBase>::k();", 6, RefRole::Nns);
+    let targ_ibase =
+        row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->TB<In::IBase>::k();", 10, RefRole::Type);
+    for (label, id) in [("TB<In::IBase> In", targ_in), ("TB<In::IBase> IBase", targ_ibase)] {
+        assert_eq!(
+            fe.ast.written_refs.route_state(id),
+            kiln_ast::written_refs::RouteState::Complete,
+            "{compat}, {label} must keep Complete route"
+        );
+        assert!(
+            session.projected_ref_owner(id).is_ok(),
+            "{compat}, {label} projected_ref_owner must stay Ok"
+        );
+    }
+
+    // Current-instantiation `this->In::IBase::m()` without dependent bases (`NDB`)
+    // keeps Complete routes and certifies in requalification (WP-5523).
+    let ndb_in = row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->In::IBase::m();", 6, RefRole::Nns);
+    let ndb_ibase =
+        row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->In::IBase::m();", 10, RefRole::Nns);
+    for (label, id) in [("NDB this->In", ndb_in), ("NDB this->IBase", ndb_ibase)] {
+        assert_eq!(
+            fe.ast.written_refs.route_state(id),
+            kiln_ast::written_refs::RouteState::Complete,
+            "{compat}, {label} must keep Complete route"
+        );
+        assert!(
+            session.projected_ref_owner(id).is_ok(),
+            "{compat}, {label} projected_ref_owner must stay Ok"
+        );
+    }
 }

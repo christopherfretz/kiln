@@ -24218,8 +24218,11 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - an unqualified namespace or namespace-alias name at the head of a
   nested-name-specifier (excluding an unrooted member-access qualifier after
   `.`/`->` on a type-dependent object, including `this->`/`(*this).` in a class
-  template; WP-5523) or as the target of a using-directive or namespace-alias
-  definition (WP-4163);
+  template with dependent bases, looking through bases that are members of the
+  current instantiation; a current-instantiation object without dependent bases
+  keeps its routes, and names inside a member-access qualifier's
+  template-argument list keep their routes; WP-5523) or as the target of a
+  using-directive or namespace-alias definition (WP-4163);
 - a resolved, unqualified non-function written name found through a
   using-directive or with a recorded using-shadow, when the lookup is
   resolved outside class scope. This includes functional-cast types,
@@ -24349,9 +24352,12 @@ using-shadows, and every component of an unrooted member-access qualifier or
 destructor name after `.`/`->` resolved in the object's class or on a
 type-dependent object — including a namespace or namespace-alias first
 component and all components rooted at it, and `this->` / `(*this).` in a class
-template with dependent bases, which stays `NotInScope` for one rule with
-requalification although compilers bind it at definition; a `::`-rooted
-qualifier after `.`/`->` keeps its routes; WP-5523),
+template with dependent bases, looking through bases that are members of the
+current instantiation, which stays `NotInScope` for one rule with
+requalification although compilers bind it at definition; a current-instantiation
+object without dependent bases, names inside a member-access qualifier's
+template-argument list, and a `::`-rooted qualifier after `.`/`->` all keep
+their routes; WP-5523),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
 (including `using enum` of a scoped enumeration) stay `NotInScope`.

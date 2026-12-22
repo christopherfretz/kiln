@@ -35,6 +35,16 @@ pub enum TemplateIdRef {
     Overload(ExprId),
 }
 
+/// Saved member-access qualifier state returned by
+/// [`Sema::suspend_member_qualifier`] and passed back to
+/// [`Sema::restore_member_qualifier`] (WP-5523).
+#[derive(Clone, Copy, Debug)]
+pub struct SavedMemberQualifier {
+    scope: Option<MemberScope>,
+    chain: Option<NnsId>,
+    dependent: bool,
+}
+
 impl Sema<'_, '_> {
     // -- dependent qualifiers --------------------------------------------------
 
@@ -329,9 +339,7 @@ impl Sema<'_, '_> {
             && (scope_dep
                 || match scope {
                     Some(MemberScope::Dependent) => true,
-                    Some(MemberScope::Class(c)) => {
-                        self.is_dependent_type(self.tag_type(c)) || self.has_dependent_bases(c)
-                    }
+                    Some(MemberScope::Class(c)) => self.has_dependent_bases_through_current(c),
                     None => false,
                 });
         if prefix.is_none()
@@ -454,8 +462,6 @@ impl Sema<'_, '_> {
             Some(bt)
         };
         self.templ.member_dependent_chain = None;
-        self.written_walk_prov.member_scope_dependent =
-            obj.is_some_and(|o| self.ast.types.is_dependent(o));
         self.templ.member_scope = obj.and_then(|o| {
             if let Some(r) = self.current_instantiation_record(o) {
                 Some(MemberScope::Class(self.ast.definition(r).unwrap_or(r)))
@@ -465,6 +471,32 @@ impl Sema<'_, '_> {
                 None
             }
         });
+        // WP-5523: a current-instantiation object (e.g. `this->` / `(*this).`)
+        // without dependent bases resolves member qualifiers definitively at
+        // definition; only non-current-instantiation dependent objects (and
+        // current-instantiation objects with dependent bases, checked via
+        // `MemberScope::Class(c)`) stay excluded.
+        self.written_walk_prov.member_scope_dependent =
+            matches!(self.templ.member_scope, Some(MemberScope::Dependent));
+    }
+
+    /// Saves and clears the active member-access qualifier state while parsing
+    /// nested constructs such as a template-argument list or `decltype(...)` so
+    /// inner nested-name-specifiers do not consume or inherit it (WP-5523).
+    pub fn suspend_member_qualifier(&mut self) -> SavedMemberQualifier {
+        SavedMemberQualifier {
+            scope: self.templ.member_scope.take(),
+            chain: self.templ.member_dependent_chain.take(),
+            dependent: std::mem::take(&mut self.written_walk_prov.member_scope_dependent),
+        }
+    }
+
+    /// Restores the member-access qualifier state saved by
+    /// [`Sema::suspend_member_qualifier`].
+    pub fn restore_member_qualifier(&mut self, saved: SavedMemberQualifier) {
+        self.templ.member_scope = saved.scope;
+        self.templ.member_dependent_chain = saved.chain;
+        self.written_walk_prov.member_scope_dependent = saved.dependent;
     }
 
     /// The object's class while the first component of a member access's
