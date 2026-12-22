@@ -1089,12 +1089,10 @@ int run() { return M(exp_plain); }
 }
 
 #[test]
-fn accept_non_selected_explicit_specialization() {
-    // A non-selected explicit specialization takes no part in overload
-    // resolution (which reads the primary template's pattern): selecting
-    // `check<double>` or the non-template `check(const char*, int)` still
-    // answers `Decays` even when `check<int>` is explicitly specialized with
-    // `diagnose_if`.
+fn refusal_any_explicit_specialization() {
+    // Any explicit specialization of a member template of the name in `C`
+    // refuses the whole name (selected or not, attributes or not).
+    // 1. Non-selected template call and non-template sibling call.
     assert_single_macro_lit_verdict(
         "c++20",
         r#"
@@ -1109,7 +1107,7 @@ template<> int S::check<int>(const char* s, int)
 int run() { return M(non_sel_tmpl); }
 "#,
         "non_sel_tmpl",
-        StringizedKind::Decays,
+        StringizedKind::Unknown,
     );
 
     assert_single_macro_lit_verdict(
@@ -1126,26 +1124,535 @@ template<> int S::check<int>(const char* s, int)
 int run() { return M(non_sel_nontmpl); }
 "#,
         "non_sel_nontmpl",
-        StringizedKind::Decays,
+        StringizedKind::Unknown,
     );
+
+    // 2. Explicit specialization carrying `enable_if` (both short and long literals Unknown).
+    let enable_if_src = r#"
+struct Short {};
+struct Long {};
+struct S {
+  template<class T> static Long check(const char*, T);
+  static Short check(const char*, long);
+};
+template<> Long S::check<int>(const char* s, int)
+    __attribute__((enable_if(__builtin_strlen(s) > 5, "")));
+#define M(x) S::check(#x, 1)
+void run() { M(abc); M(abcdefgh); }
+"#;
+    for compat in [19u8, 22u8] {
+        parse_std("c++20", compat, enable_if_src, |fe, session| {
+            let lits = stringized_lits(fe.ast);
+            assert_eq!(lits.len(), 2, "compat {compat}");
+            for (lit, text) in lits {
+                let report = stringized_literal_holders(session, lit);
+                assert!(report.exact, "compat {compat} {text}: {report:?}");
+                assert_eq!(
+                    report.verdict,
+                    StringizedKind::Unknown,
+                    "compat {compat} {text}: {report:?}"
+                );
+            }
+        });
+    }
+
+    // 3. Deleted, default-argument, and differing-return-type non-selected explicit specs.
+    for (label, src, lit_text) in [
+        (
+            "deleted_spec",
+            r"
+struct S { template<class T> static int check(const char*, T); };
+template<> int S::check<int>(const char*, int) = delete;
+#define M(x) S::check(#x, 1.0)
+int run() { return M(spec_del); }
+",
+            "spec_del",
+        ),
+        (
+            "default_arg_spec",
+            r"
+struct S { template<class T> static int check(const char*, T, int = 0); };
+template<> int S::check<int>(const char*, int, int);
+#define M(x) S::check(#x, 1.0)
+int run() { return M(spec_def); }
+",
+            "spec_def",
+        ),
+        (
+            "return_type_spec",
+            r"
+struct S { template<class T> static T check(const char*, T); };
+template<> int S::check<int>(const char*, int) { return 0; }
+#define M(x) S::check(#x, 1.0)
+double run() { return M(spec_ret); }
+",
+            "spec_ret",
+        ),
+    ] {
+        assert_single_macro_lit_verdict("c++20", src, lit_text, StringizedKind::Unknown);
+        let _ = label;
+    }
 }
 
 #[test]
 fn refusal_friend_declaration_of_same_name() {
+    // Non-template namespace-scope friend alone (no friend template) must refuse.
     assert_single_macro_lit_verdict(
         "c++20",
         r"
 struct H {
   static int check(const char*, int);
-  friend char check(const char (&)[4], int);
+  friend char check(const char*, int);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_friend_nontmpl_only); }
+",
+        "ref_friend_nontmpl_only",
+        StringizedKind::Unknown,
+    );
+
+    // Friend template declaring a namespace-scope template of the same name refuses.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char*, int);
   template<unsigned long N> friend char check(const char (&)[N], int);
 };
 #define M(x) H::check(#x, 1)
-int run() { return M(ref_friend_decl); }
+int run() { return M(ref_friend_tmpl_only); }
 ",
-        "ref_friend_decl",
+        "ref_friend_tmpl_only",
         StringizedKind::Unknown,
     );
+}
+
+#[test]
+fn accept_non_candidate_friend_declarations() {
+    // Friend declarations naming another class's member, a namespace-scope
+    // template specialization, another class's member template, or `H`'s own
+    // member do not add a member to `H` and keep `Decays`.
+    for (src, lit_text) in [
+        (
+            r"
+struct O { static int check(const char*, int); };
+struct H { static int check(const char*, int); friend int O::check(const char*, int); };
+#define M(x) H::check(#x, 1)
+void run() { M(fr_other_cls); }
+",
+            "fr_other_cls",
+        ),
+        (
+            r"
+template<class T> int check(const char*, T);
+struct H { static int check(const char*, int); friend int ::check<int>(const char*, int); };
+#define M(x) H::check(#x, 1)
+void run() { M(fr_ns_spec); }
+",
+            "fr_ns_spec",
+        ),
+        (
+            r"
+struct O { template<class T> static int check(const char*, T); };
+struct H { static int check(const char*, int); template<class T> friend int O::check(const char*, T); };
+#define M(x) H::check(#x, 1)
+void run() { M(fr_other_tmpl); }
+",
+            "fr_other_tmpl",
+        ),
+        (
+            r"
+struct H { static int check(const char*, int); friend int H::check(const char*, int); };
+#define M(x) H::check(#x, 1)
+void run() { M(fr_self); }
+",
+            "fr_self",
+        ),
+    ] {
+        assert_single_macro_lit_verdict("c++20", src, lit_text, StringizedKind::Decays);
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn refusal_befriended_member_template_specialization() {
+    // Every friend declaration naming a specialization of a member template
+    // marks that specialization (`other_written_attrs`) unconditionally so
+    // selecting it refuses (`Unknown`) — with or without attributes.
+    for src in [
+        // 1. Explicit template-id `S::check<int>` with `diagnose_if`.
+        r#"
+struct S { template<class T> static int check(const char* s, T); };
+struct X {
+  friend int S::check<int>(const char* s, int)
+      __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+};
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // 2. Deduced spelling `S::check(const char*, int)` with `diagnose_if`.
+        r#"
+struct S { template<class T> static int check(const char* s, T); };
+struct X {
+  friend int S::check(const char* s, int)
+      __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+};
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // 3. Empty template-id `S::check<>` with `diagnose_if`.
+        r#"
+struct S { template<class T> static int check(const char* s, T); };
+struct X {
+  friend int S::check<>(const char* s, int)
+      __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+};
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // 4. Friend after the specialization was already implicitly instantiated.
+        r#"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+struct X {
+  friend int S::check<int>(const char* s, int)
+      __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+};
+"#,
+        // 5. Friend after an explicit instantiation of the specialization.
+        r#"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+template int S::check<int>(const char*, int);
+struct X {
+  friend int S::check<int>(const char* s, int)
+      __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+};
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // 6. Content condition `s[0] == 'x'`.
+        r#"
+struct S { template<class T> static int check(const char* s, T); };
+struct X {
+  friend int S::check<int>(const char* s, int)
+      __attribute__((diagnose_if(s[0] == 'x', "bad", "error")));
+};
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // 7. Friend inside a class template instantiated for `int`.
+        r#"
+struct S { template<class T> static int check(const char* s, T); };
+template<class U> struct X {
+  friend int S::check<U>(const char* s, U)
+      __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+};
+X<int> xi;
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // 8. Unconditional rule: friend naming the specialization with NO attributes.
+        r"
+struct S { template<class T> static int check(const char* s, T); };
+struct X { friend int S::check<int>(const char* s, int); };
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+",
+        // 9. Non-template static member befriended with `diagnose_if`.
+        r#"
+struct H { static int check(const char* s, int); };
+struct X {
+  friend int H::check(const char* s, int)
+      __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+};
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+"#,
+    ] {
+        assert_single_macro_lit_verdict("c++20", src, "abc", StringizedKind::Unknown);
+    }
+
+    // 10. Package `EXPECT_EQ` / `Test<T>` shape: holders `[Deferred, Unknown]`.
+    let pkg_src = r#"
+struct R { operator bool() const; };
+struct EqHelper {
+  template<class A, class B>
+  static R Compare(const char*, const char*, const A&, const B&);
+};
+struct X {
+  friend R EqHelper::Compare<int, int>(const char* a, const char*, const int&, const int&)
+      __attribute__((diagnose_if(__builtin_strlen(a) > 5, "too long", "error")));
+};
+#define EXPECT_EQ(a, b) if (const R ar = EqHelper::Compare(#a, #b, a, b)) {} else {}
+template<class T> struct Test {
+  void TestBody(T abc, T x) { EXPECT_EQ(abc, x); }
+};
+void run() { Test<int>().TestBody(1, 2); }
+"#;
+    for compat in [19u8, 22u8] {
+        parse_std("c++17", compat, pkg_src, |fe, session| {
+            let (lit, _) =
+                stringized_lits(fe.ast).into_iter().find(|(_, s)| s == "abc").expect("literal abc");
+            let report = stringized_literal_holders(session, lit);
+            assert!(report.exact, "compat {compat}: {report:?}");
+            assert_eq!(report.verdict, StringizedKind::Unknown, "compat {compat}: {report:?}");
+            let inst_holders: Vec<_> =
+                report.holders.iter().filter(|h| !is_pattern_fn(fe.ast, h.holder)).collect();
+            assert_eq!(inst_holders.len(), 1, "compat {compat}: {report:?}");
+            assert_eq!(
+                inst_holders[0].kind,
+                StringizedKind::Unknown,
+                "compat {compat}: {report:?}"
+            );
+        });
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn refusal_befriended_spec_survives_pch_and_module_image() {
+    use std::sync::Arc;
+
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_driver::{Io, SharedWriter};
+    use kiln_lex::Std;
+    use kiln_parse::{ConstexprLimits, ParseOptions};
+    use kiln_pp::{PpOptions, Preprocessor};
+    use kiln_sema::target::Target;
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    let hdr = r"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+struct X { friend int S::check<int>(const char* s, int); };
+";
+    let pch_consumer = r"
+namespace wp5543_dummy {}
+#define M(x) S::check(#x, 1)
+int run() { return M(abc); }
+";
+    let mod_src = r"
+export module wp5543_friend_mod;
+export struct S { template<class T> static int check(const char* s, T) { return 0; } };
+export struct X { friend int S::check<int>(const char* s, int); };
+";
+    let mod_consumer = r"
+import wp5543_friend_mod;
+namespace wp5543_dummy {}
+#define M(x) S::check(#x, 1)
+int run() { return M(abc); }
+";
+    for compat in [19u8, 22u8] {
+        // 1. PCH snapshot write + restore
+        let scratch = Scratch::new();
+        let hdr_path = scratch.write("wp5543_fr.h", hdr);
+        let pch_path = scratch.0.join("wp5543_fr.pch");
+        let main_path = scratch.write("use_pch.cpp", pch_consumer);
+        let build_args = vec![
+            "-std=c++20".to_owned(),
+            TARGET.to_owned(),
+            format!("-fclang-compat={compat}"),
+            "-fkiln-written-refs".to_owned(),
+            "-fkiln-decl-extents".to_owned(),
+            "-fkiln-pp-record".to_owned(),
+            "-fkiln-pch-snapshot".to_owned(),
+            "-x".to_owned(),
+            "c++-header".to_owned(),
+            hdr_path.to_str().unwrap().to_owned(),
+            "-o".to_owned(),
+            pch_path.to_str().unwrap().to_owned(),
+        ];
+        let code = kiln_driver::run(
+            &build_args,
+            Io {
+                stdout: Box::new(std::io::sink()),
+                stderr: SharedWriter::new(std::io::sink()),
+                stdin: Box::new(std::io::empty()),
+            },
+        );
+        assert_eq!(code, 0, "compat {compat}: PCH build failed");
+
+        let pch_bytes = std::fs::read(&pch_path).unwrap();
+        let lay = kiln_driver::pch_fuzz::layout(&pch_bytes).expect("pch layout");
+        let section = &pch_bytes[lay.snapshot().expect("snapshot section")];
+        let roots_start =
+            kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
+        let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
+        let sm: SourceManager = reader.get().expect("SourceManager");
+        let interner: Arc<Interner> = reader.get().expect("Interner");
+        let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        engine.snap_restore(&mut reader).expect("DiagEngine");
+        let mut pp_opts = PpOptions::new(Std::Cxx20);
+        pp_opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+        pp.snap_restore(&mut reader).expect("Preprocessor");
+        let mut popts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs: true,
+            decl_extents: true,
+            ..ParseOptions::default()
+        };
+        popts.clang_compat = u32::from(compat);
+        let target = Target::from_triple("x86_64-unknown-linux-gnu").expect("x86_64 target");
+        let mut sema = kiln_parse::new_sema(
+            Arc::clone(&interner),
+            &engine,
+            target.clone(),
+            &popts,
+            ConstexprLimits::default(),
+        );
+        sema.snap_restore(&mut reader).expect("Sema");
+        sema.ast.written_refs.begin_ns_layout();
+        let main_id =
+            sm.add_virtual(&main_path.to_string_lossy(), pch_consumer.to_owned()).expect("main");
+        pp.enter_next_main_file(main_id).expect("enter main file");
+        pp.record_directive_sites();
+        let (tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+        assert_eq!(engine.error_count(), 0, "pch compat {compat}: unexpected errors");
+        let opening = ns(&tu.ast, &["wp5543_dummy"]);
+        let session = RequalSession::with_retained_openings(
+            &tu.ast,
+            &sm,
+            pp.record().expect("pp record"),
+            &[opening],
+            tu.ast.symbols().intern("acme"),
+            &[],
+        )
+        .expect("pch session");
+        let (lit, _) =
+            stringized_lits(&tu.ast).into_iter().find(|(_, s)| s == "abc").expect("literal abc");
+        let h = stringized_literal_holders(&session, lit);
+        assert!(h.exact, "pch compat {compat}: {h:?}");
+        assert_eq!(h.verdict, StringizedKind::Unknown, "pch compat {compat}: {h:?}");
+
+        // 2. C++20 module image precompile + import
+        let cppm = scratch.write("wp5543_friend_mod.cppm", mod_src);
+        let pcm = scratch.0.join("wp5543_friend_mod.pcm");
+        let use_mod = scratch.write("use_mod.cpp", mod_consumer);
+        let mod_build_args = vec![
+            "-std=c++20".to_owned(),
+            TARGET.to_owned(),
+            format!("-fclang-compat={compat}"),
+            "-fkiln-bmi-image".to_owned(),
+            "--precompile".to_owned(),
+            "-x".to_owned(),
+            "c++-module".to_owned(),
+            cppm.to_str().unwrap().to_owned(),
+            "-o".to_owned(),
+            pcm.to_str().unwrap().to_owned(),
+        ];
+        let code = kiln_driver::run(
+            &mod_build_args,
+            Io {
+                stdout: Box::new(std::io::sink()),
+                stderr: SharedWriter::new(std::io::sink()),
+                stdin: Box::new(std::io::empty()),
+            },
+        );
+        assert_eq!(code, 0, "compat {compat}: PCM build failed");
+
+        let use_mod_args = [
+            "-std=c++20".to_owned(),
+            TARGET.to_owned(),
+            format!("-fclang-compat={compat}"),
+            "-fkiln-bmi-image".to_owned(),
+            format!("-fmodule-file=wp5543_friend_mod={}", pcm.display()),
+            "-fkiln-pp-record".to_owned(),
+            "-fsyntax-only".to_owned(),
+            use_mod.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &use_mod_args, options(), |fe| {
+            let opening = ns(fe.ast, &["wp5543_dummy"]);
+            let session = RequalSession::with_retained_openings(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().expect("pp record"),
+                &[opening],
+                fe.ast.symbols().intern("acme"),
+                &[],
+            )
+            .expect("session");
+            let (lit, _) =
+                stringized_lits(fe.ast).into_iter().find(|(_, s)| s == "abc").expect("literal abc");
+            let h = stringized_literal_holders(&session, lit);
+            assert!(h.exact, "bmi compat {compat}: {h:?}");
+            assert_eq!(h.verdict, StringizedKind::Unknown, "bmi compat {compat}: {h:?}");
+        })
+        .expect("bmi front end");
+        assert_eq!(
+            report.errors, 0,
+            "bmi compat {compat}: unexpected errors: {:?}",
+            report.first_error
+        );
+    }
+}
+
+#[test]
+fn refusal_parameter_attributes_all_routes() {
+    // Parameter attributes not counted by `other_attr_serial` must still refuse
+    // via `p.has(DeclFlags::HAS_ATTRS)`:
+    for src in [
+        // Route 1a: C++11 visibility on literal parameter.
+        r#"
+struct H { static int check([[gnu::visibility("default")]] const char* p, int); };
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // Route 1b: GNU visibility on the non-literal parameter.
+        r#"
+struct H { static int check(const char* p, __attribute__((visibility("default"))) int); };
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // Route 1c: visibility on a member template pattern parameter.
+        r#"
+struct H { template<class T> static int check([[gnu::visibility("default")]] const char* p, T); };
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // Route 2a: format attribute on a parameter.
+        r"
+struct H { static int check(const char* p __attribute__((format(printf, 1, 2))), ...); };
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+",
+        // Route 2b: format attribute on a sibling overload's parameter.
+        r"
+struct H {
+  static int check(const char*, int);
+  static int check(const char* p __attribute__((format(printf, 1, 2))), double, ...);
+};
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+",
+        // Route 3a: `#pragma clang attribute push` (`annotate`) on non-template parameter.
+        r#"
+#pragma clang attribute push(__attribute__((annotate("x"))), apply_to=variable(is_parameter))
+struct H { static int check(const char* s, int); };
+#pragma clang attribute pop
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // Route 3b: `#pragma clang attribute push` (`annotate`) on member template parameter.
+        r#"
+#pragma clang attribute push(__attribute__((annotate("x"))), apply_to=variable(is_parameter))
+struct H { template<class T> static int check(const char* s, T); };
+#pragma clang attribute pop
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+"#,
+        // Route 3c: `#pragma clang attribute push` (`noescape`) on parameter.
+        r"
+#pragma clang attribute push(__attribute__((noescape)), apply_to=variable(is_parameter))
+struct H { static int check(const char* s, int); };
+#pragma clang attribute pop
+#define M(x) H::check(#x, 1)
+void run() { M(abc); }
+",
+    ] {
+        assert_single_macro_lit_verdict("c++20", src, "abc", StringizedKind::Unknown);
+    }
 }
 
 #[test]

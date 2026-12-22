@@ -1665,9 +1665,16 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
     // function template whose declarations all have exact non-dependent
     // `const char*` at position `i`, no pack at or before `i`, no explicit
     // object parameter, and pass the attribute checks (so no non-selected
-    // overload can carry `enable_if` or another disallowed/dropped attribute).
-    // Any friend declaration, using-declaration/shadow, or non-function member
-    // of this name refuses.
+    // overload can carry `enable_if` or another disallowed/dropped attribute),
+    // and no member template of this name may have any explicit specialization.
+    // A friend declaration in `C` that declares a namespace-scope function or
+    // function template of this name (or any using-declaration/shadow or
+    // non-function member of this name in `C`) refuses; friend declarations
+    // naming another class's member, `C`'s own member, or a specialization of
+    // a namespace-scope template are not members of `C` and do not refuse,
+    // while a friend declaration anywhere naming a specialization of a member
+    // template of this name marks that specialization (`other_written_attrs`)
+    // so it refuses when selected.
     let mut saw_member = false;
     for m in ast.members(def) {
         let m_node = ast.decls.get(m);
@@ -1683,6 +1690,13 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
             }
             D::FunctionTemplate => {
                 if !template_decl_attrs_ok(ast, m) {
+                    return false;
+                }
+                if ast.templates.specs_of(ast.first(m)).iter().any(|&s| {
+                    ast.spec_info(s).is_none_or(|(_, info)| {
+                        info.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+                    })
+                }) {
                     return false;
                 }
                 let ok = ast.redecls_of(m).all(|tr| {
@@ -1710,9 +1724,14 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
         return false;
     }
     if let Some(prim) = primary {
+        // Defence, cannot change an answer: `prim` is already checked as a
+        // member of `C` in the loop above.
         if !template_decl_attrs_ok(ast, prim) {
             return false;
         }
+        // Defence, cannot change an answer: pattern attributes are already
+        // checked in the loop above and specializations inherit constexpr /
+        // consteval / deleted bits from the pattern.
         let ok = ast.redecls_of(prim).all(|tr| {
             let Some(pat) = ast.template_info(tr).and_then(|info| info.pattern) else {
                 return false;
@@ -1791,6 +1810,10 @@ fn static_member_attrs_ok(ast: &Ast, d: DeclId) -> bool {
                 .lists
                 .iter::<AttrId>(ast.attrs.of_decl(r))
                 .any(|id| !single || ast.attrs.get(id).kind != AttrKind::VISIBILITY)
+            || ast
+                .lists
+                .iter::<DeclId>(f.params)
+                .any(|p| ast.decls.get(p).has(DeclFlags::HAS_ATTRS))
         {
             return false;
         }
@@ -1800,6 +1823,8 @@ fn static_member_attrs_ok(ast: &Ast, d: DeclId) -> bool {
 
 fn static_member_eval_and_attrs_ok(ast: &Ast, d: DeclId) -> bool {
     static_member_attrs_ok(ast, d)
+        // Defence, cannot change an answer: redeclarations cannot change
+        // constexpr kind and `= delete` is only valid on the first declaration.
         && ast.redecls_of(d).all(|r| {
             let Some(f) = ast.decls.function(r) else {
                 return false;

@@ -7757,10 +7757,12 @@ module image, or AST format change:
   `i - 1` is a fixed, non-dependent `const char*` (so the literal takes no part
   in template argument deduction; a fixed `const char*` before a trailing
   parameter pack qualifies, while a literal in a pack or dependent parameter
-  position refuses). For a class template specialization (such as
-  `G<const char*>`), the pattern is read from the specialization's member
-  template, where class-template parameters are already substituted while
-  member-template parameters remain dependent.
+  position refuses). A friend declaration anywhere that names a specialization
+  of the member-template `operator()` unconditionally marks that specialization
+  with `other_written_attrs`, which refuses when selected (WP-5543). For a
+  class template specialization (such as `G<const char*>`), the pattern is read
+  from the specialization's member template, where class-template parameters
+  are already substituted while member-template parameters remain dependent.
 
 WP-5527 replaces `stringized_literal_holders`'s separate expression allowlist
 with one per-holder total path-coverage rule shared across
@@ -7794,10 +7796,11 @@ module image, or AST format change):
     non-`constexpr`, non-overloaded, non-format-position callee taking
     `const char*` or `const void*`/variadic for free calls, or a qualified call
     with no explicit template arguments to a non-`constexpr` static member
-    function or non-explicitly-specialized static member function template of a
-    non-template class whose uniform overload set takes exact non-dependent
-    `const char*` at that position with no disallowed attributes across the
-    set). Changing `literal`'s array length cannot alter overload resolution,
+    function or static member function template of a non-template class whose
+    uniform overload set takes exact non-dependent `const char*` at that
+    position with no explicit specialization of any member template of that
+    name, no disallowed or parameter attributes across the set, and no friend
+    declaration naming the selected specialization). Changing `literal`'s array length cannot alter overload resolution,
     template deduction, a type, a `sizeof`/array-reference binding, or
     constant-expression evaluation anywhere in this translation unit.
   - *Templates*: `exact == true` with `verdict == Decays` holds only when every
@@ -7841,23 +7844,30 @@ the literal's argument position `i`:
      explicit object parameter, and passes the attribute checks (`visibility`
      only on a single declaration; no `format` attribute, no other or dropped
      written attributes such as `enable_if` or `diagnose_if`, no `INVALID`
-     redeclaration, and no parameter attributes). Any friend declaration of
-     that name in `C`, using-declaration, using-shadow, unresolved
-     using-declaration, or non-function member of that name in `C` refuses.
-     Because every candidate in `C`'s overload set takes the same non-dependent
-     `const char*` at position `i` and carries no viability-altering attribute
-     such as `enable_if`, position `i` does not participate in template
+     redeclaration, and no parameter attributes), and no member template of
+     that name in `C` has any explicit specialization (`SpecKind::ExplicitSpecialization`
+     on any specialization of a member template of that name refuses the whole
+     name, selected or not). A friend declaration in `C` that declares a
+     namespace-scope function or function template of that name (as well as any
+     using-declaration, using-shadow, unresolved using-declaration, or
+     non-function member of that name in `C`) refuses; friend declarations
+     naming a member of another class, `C`'s own member, or a specialization of
+     a namespace-scope template are not candidates of `C::name` and do not
+     refuse; and a friend declaration anywhere that names a specialization of a
+     member template of the name unconditionally marks that specialization with
+     `other_written_attrs`, which refuses when selected. Because every
+     candidate in `C`'s overload set takes the same non-dependent `const char*`
+     at position `i`, carries no viability-altering attribute such as
+     `enable_if`, has no explicit specialization, and no befriended
+     specialization is selected, position `i` does not participate in template
      argument deduction and undergoes the same array-to-pointer conversion for
      every candidate and every string literal, so changing the literal's bound
      or content cannot alter overload viability, selection, or deduction.
-  3. The selected function is not an explicit specialization
-     (`SpecKind::ExplicitSpecialization` refuses; a non-selected explicit
-     specialization of a member template takes no part in overload resolution,
-     which reads the primary template's pattern), and the selected function
-     (and, when instantiated from a function template, its primary
-     `FunctionTemplate` and pattern, across all redeclarations) passes the
-     non-`constexpr`, non-`consteval`, non-immediate, non-deleted, and
-     attribute checks above.
+  3. The selected function (and, when instantiated from a function template,
+     its primary `FunctionTemplate` and pattern, across all redeclarations)
+     passes the non-`constexpr`, non-`consteval`, non-immediate, non-deleted,
+     and attribute checks above (including refusing any befriended
+     specialization and any explicit specialization).
   4. Out of scope (answered `Unknown`): namespace-scope function templates,
      member templates of class templates, non-static member calls with a
      written object, unqualified calls inside `C` or a derived class, calls
