@@ -50,6 +50,11 @@ fn parse_pinned<T: Send>(
             &[],
         )
         .unwrap();
+        super::assert_all_holders_agree_with_kind_in(
+            fe.ast,
+            &session,
+            &format!("wp5503 parse_pinned compat {compat}"),
+        );
         check(fe, &session)
     })
     .unwrap();
@@ -1368,6 +1373,7 @@ int use_lambdas() {
 fn check_restored_unit(ast: &Ast, sm: &SourceManager, pp: &kiln_pp::PpRecord, label: &str) {
     let cf = kiln_ast::ns_lookup::NsCounterfactual::default();
     let session = RequalSession::new(ast, sm, pp, &cf);
+    super::assert_all_holders_agree_with_kind_in(ast, &session, &format!("wp5503 {label}"));
 
     // dependent
     let lit_dep = find_literal_containing(ast, "hw<T>");

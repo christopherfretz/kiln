@@ -56,6 +56,11 @@ fn parse_std<T: Send>(
             &[],
         )
         .unwrap();
+        super::assert_all_holders_agree_with_kind_in(
+            fe.ast,
+            &session,
+            &format!("wp5520 parse_std {std_flag} compat {compat}"),
+        );
         check(fe, &session)
     })
     .unwrap();
@@ -457,6 +462,11 @@ void body(int x) {{ APPLY(detail::get(x)); }}
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(
+                    fe.ast,
+                    &session,
+                    &format!("wp5520 cert {label} compat {compat}"),
+                );
                 let offset = src.find("APPLY(detail::").unwrap() + "APPLY(detail::".len();
                 let at = Some((fe.main_file.unwrap(), u32::try_from(offset).unwrap()));
                 let row = fe

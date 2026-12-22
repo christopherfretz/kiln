@@ -112,6 +112,11 @@ fn parse_pinned<T: Send>(
             &[],
         )
         .unwrap();
+        super::assert_all_holders_agree_with_kind_in(
+            fe.ast,
+            &session,
+            &format!("wp5527 parse_pinned compat {compat} keys {keys}"),
+        );
         check(fe, &session)
     })
     .unwrap();
@@ -194,39 +199,89 @@ fn assert_all_queries_pack(
     assert_eq!(holders_snap(fe.ast, &by_id), *expected_holders, "{ctx}: holders");
 }
 
+fn assert_macro_expr_cert_refused(
+    fe: &FrontEnd<'_, '_>,
+    session: &RequalSession<'_, '_>,
+    var_name: &str,
+    expected_kind: StringizedKind,
+    expected_reason: LandingReason,
+    ctx: &str,
+) {
+    let sym = fe.ast.symbols().intern(var_name);
+    let row = fe
+        .ast
+        .written_refs
+        .iter()
+        .find_map(|(id, r)| {
+            (r.role == RefRole::Expr
+                && !r.range.lo.is_file()
+                && r.entity.is_some_and(|e| fe.ast.decls.get(e).name().as_ident() == Some(sym)))
+            .then_some(id)
+        })
+        .unwrap_or_else(|| panic!("{ctx}: missing macro written ref for {var_name}"));
+    let target = session.projected_ref_owner(row).expect("projected_ref_owner");
+    let cert = stringized_argument_certificate(session, row, 1, target, false)
+        .unwrap_or_else(|e| panic!("{ctx}: missing certificate for {var_name}: {e:?}"));
+    assert_eq!(
+        cert.admissible(),
+        Err(RequalReason::Landing(expected_reason)),
+        "{ctx}: certificate admissible for {var_name}"
+    );
+    assert_eq!(cert.landings.len(), 2, "{ctx}: expected 2 landings for {var_name}");
+    let str_landing =
+        cert.landings.iter().find(|l| l.stringized_kind.is_some()).expect("stringized landing");
+    assert_eq!(
+        str_landing.stringized_kind,
+        Some(expected_kind),
+        "{ctx}: stringized landing kind for {var_name}"
+    );
+    assert_eq!(
+        str_landing.verdict,
+        Err(RequalReason::Landing(expected_reason)),
+        "{ctx}: stringized landing verdict for {var_name}"
+    );
+    let eval_landing =
+        cert.landings.iter().find(|l| l.row == Some(row)).expect("evaluated landing");
+    assert_eq!(eval_landing.verdict, Ok(()), "{ctx}: evaluated landing verdict for {var_name}");
+}
+
 /// Pins the four observed multi-occurrence pack-expansion programs, both orders
 /// of `pack_paren` (shared non-dependent `ParenExpr`), and `pack_shared_call`
 /// (shared non-dependent `CallExpr` whose only literal edge is `rep`'s argument
-/// -> `Decays` in both `_kind_in` and `holders`).
+/// -> `Decays` in both `_kind_in` and `holders`), including
+/// `stringized_argument_certificate` on every row.
 #[allow(
     clippy::too_many_lines,
-    reason = "pins six core pack-expansion shapes and certificate across compat 19 & 22"
+    reason = "pins eight core pack-expansion shapes and certificates across compat 19 & 22"
 )]
 #[test]
 fn four_observed_pack_programs_paren_and_shared_call() {
     let src = r"
 namespace detail { int vq = 1; }
+namespace d { int v = 1, a = 1, f = 1, b = 1, p = 1, q = 1, c = 1; }
 int rep(const char *p, int x) { return p[0] + x; }
 struct OkCtor { OkCtor(const char *p) { (void)p; } };
 struct OkCtorQ { OkCtorQ(const char *p, int x) { (void)p; (void)x; } };
-struct BadAggr { const char (&r)[2]; };
+struct BadAggr { const char (&r)[5]; };
 struct BadAggrQ { const char (&r)[11]; int x; };
 struct BadAggrInt { int x; };
-struct InnerArr { InnerArr(const char (&)[2]) {} };
+struct InnerArr { InnerArr(const char (&)[5]) {} };
 struct OuterBare { OuterBare(InnerArr) {} };
-using ArrRef = const char (&)[2];
+using ArrRef = const char (&)[5];
 using Ptr = const char *;
-#define S(x) #x
 #define SQ(x) #x, x
+#define EXPAND_TS(x) (((void)Ts(#x), ...), (void)(x))
+#define EXPAND_PAREN(x) (((void)Ts((#x)), ...), (void)(x))
+#define EXPAND_SHARED(x) (((void)Ts(rep(#x, 1)), ...), (void)(x))
 
-template <class... Ts> void pack_aggr() { ((void)Ts(S(v)), ...); }
+template <class... Ts> void pack_aggr() { EXPAND_TS(d::v); }
 template <class... Ts> void pack_aggr_q() { ((void)Ts(SQ(detail::vq)), ...); }
-template <class... Ts> void pack_arr_ref() { ((void)Ts(S(a)), ...); }
-template <class... Ts> void pack_bare_ctor() { ((void)Ts(S(f)), ...); }
-template <class... Ts> void pack_ptr() { ((void)Ts(S(b)), ...); }
-template <class... Ts> void pack_paren_ab() { ((void)Ts((S(p))), ...); }
-template <class... Ts> void pack_paren_ba() { ((void)Ts((S(q))), ...); }
-template <class... Ts> void pack_shared_call() { ((void)Ts(rep(S(c), 1)), ...); }
+template <class... Ts> void pack_arr_ref() { EXPAND_TS(d::a); }
+template <class... Ts> void pack_bare_ctor() { EXPAND_TS(d::f); }
+template <class... Ts> void pack_ptr() { EXPAND_TS(d::b); }
+template <class... Ts> void pack_paren_ab() { EXPAND_PAREN(d::p); }
+template <class... Ts> void pack_paren_ba() { EXPAND_PAREN(d::q); }
+template <class... Ts> void pack_shared_call() { EXPAND_SHARED(d::c); }
 
 void run_core() {
     pack_aggr<OkCtor, BadAggr>();
@@ -260,7 +315,7 @@ void run_core() {
     let exp_arr_ref = snap(
         &[
             ("pack_arr_ref() [pattern]", StringizedKind::Unknown),
-            ("pack_arr_ref<OkCtor, const char (&)[2]>()", StringizedKind::Unknown),
+            ("pack_arr_ref<OkCtor, const char (&)[5]>()", StringizedKind::Unknown),
         ],
         true,
         None,
@@ -287,7 +342,7 @@ void run_core() {
     let exp_paren_ab = snap(
         &[
             ("pack_paren_ab() [pattern]", StringizedKind::Unknown),
-            ("pack_paren_ab<OkCtor, const char (&)[2]>()", StringizedKind::Unknown),
+            ("pack_paren_ab<OkCtor, const char (&)[5]>()", StringizedKind::Unknown),
         ],
         true,
         None,
@@ -296,7 +351,7 @@ void run_core() {
     let exp_paren_ba = snap(
         &[
             ("pack_paren_ba() [pattern]", StringizedKind::Unknown),
-            ("pack_paren_ba<const char (&)[2], OkCtor>()", StringizedKind::Unknown),
+            ("pack_paren_ba<const char (&)[5], OkCtor>()", StringizedKind::Unknown),
         ],
         true,
         None,
@@ -319,7 +374,7 @@ void run_core() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "v",
+                    "d::v",
                     "pack_aggr",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -339,7 +394,7 @@ void run_core() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "a",
+                    "d::a",
                     "pack_arr_ref",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -349,7 +404,7 @@ void run_core() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "f",
+                    "d::f",
                     "pack_bare_ctor",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -359,7 +414,7 @@ void run_core() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "b",
+                    "d::b",
                     "pack_ptr",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -369,7 +424,7 @@ void run_core() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "p",
+                    "d::p",
                     "pack_paren_ab",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -379,7 +434,7 @@ void run_core() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "q",
+                    "d::q",
                     "pack_paren_ba",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -389,7 +444,7 @@ void run_core() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "c",
+                    "d::c",
                     "pack_shared_call",
                     StringizedKind::Unknown,
                     StringizedKind::Decays,
@@ -397,35 +452,30 @@ void run_core() {
                     &format!("{ctx} pack_shared_call"),
                 );
 
-                // Verify `stringized_argument_certificate` on `SQ(detail::vq)` refuses.
-                let row = fe
-                    .ast
-                    .written_refs
-                    .iter()
-                    .find_map(|(id, r)| {
-                        (r.role == RefRole::Expr && !r.range.lo.is_file()).then_some(id)
-                    })
-                    .expect("detail::vq written ref");
-                let target = session.projected_ref_owner(row).expect("detail::vq owner");
-                let cert = stringized_argument_certificate(session, row, 1, target, false).unwrap();
-                assert_eq!(
-                    cert.admissible(),
-                    Err(RequalReason::Landing(LandingReason::StringizedUnknown)),
-                    "{ctx}: certificate must refuse pack_aggr_q"
-                );
+                for var_name in ["v", "vq", "a", "f", "b", "p", "q", "c"] {
+                    assert_macro_expr_cert_refused(
+                        fe,
+                        session,
+                        var_name,
+                        StringizedKind::Unknown,
+                        LandingReason::StringizedUnknown,
+                        &format!("{ctx} pack cert {var_name}"),
+                    );
+                }
             });
         }
     }
 }
 
 /// Pins every additional stop site from the audit: pair-vs-node classifier
-/// discrimination (`BadVol(const char*, const volatile char (&)[2])`), lambda /
+/// discrimination (`BadVol(const char*, const volatile char (&)[5])`), lambda /
 /// function pointer / surrogate callees, decayed member calls, list and
 /// `std::initializer_list` constructors, C-style and `static_cast` casts, fold
-/// expressions over `,` and `+`, and `new Ts(S(x))`.
+/// expressions over `,` and `+`, and `new Ts(S(x))`, including
+/// `stringized_argument_certificate` on every row.
 #[allow(
     clippy::too_many_lines,
-    reason = "pins all additional stop-site shapes across compat 19 & 22"
+    reason = "pins all additional stop-site shapes and certificates across compat 19 & 22"
 )]
 #[test]
 fn reachable_stops_and_pair_mutant_pins() {
@@ -438,46 +488,55 @@ public:
     constexpr initializer_list() : b(nullptr), n(0) {}
 };
 }
+namespace d { int g = 1, h = 1, i = 1, r = 1, j = 1, l = 1, m = 1, n = 1, o = 1; }
 struct OkTwo { OkTwo(const char *p, const char *q) { (void)p; (void)q; } };
-struct BadVol { BadVol(const char *p, const volatile char (&r)[2]) { (void)p; (void)r; } };
+struct BadVol { BadVol(const char *p, const volatile char (&r)[5]) { (void)p; (void)r; } };
 struct OkAdd { int v; OkAdd(const char *p) : v(p[0]) {} };
-struct BadAdd { const char (&r)[2]; int v; };
+struct BadAdd { const char (&r)[5]; int v; };
 struct OkFunctor { int operator()(const char *p) const { return p[0]; } };
-void fn_ptr_obs(const char (&r)[2]) { (void)r; }
+void fn_ptr_obs(const char (&r)[5]) { (void)r; }
 struct SurrogateObs {
-    using F = void (*)(const char (&)[2]);
+    using F = void (*)(const char (&)[5]);
     operator F() const { return fn_ptr_obs; }
 };
 struct MemDec { int m(const char *p) const { return p[0]; } };
-struct ListCtor { ListCtor(const char (&r)[2]) { (void)r; } };
+struct ListCtor { ListCtor(const char (&r)[5]) { (void)r; } };
 struct InitListCtor { InitListCtor(std::initializer_list<const char *> xs) { (void)xs; } };
 struct OkCtor { OkCtor(const char *p) { (void)p; } };
-using ArrRef = const char (&)[2];
+using ArrRef = const char (&)[5];
 using Ptr = const char *;
 #define S(x) #x
+#define EXPAND_PAIR(x) (((void)Ts(S(k), #x), ...), (void)(x))
+#define EXPAND_PLUS(x) ((void)(x), (0 + ... + Ts(#x).v))
+#define EXPAND_FS(x) (((void)fs(#x), ...), (void)(x))
+#define EXPAND_MEM(x) (((void)ms.m(#x), ...), (void)(x))
+#define EXPAND_LIST(x) (((void)Ts{#x}, ...), (void)(x))
+#define EXPAND_CSTYLE(x) (((void)(Ts)#x, ...), (void)(x))
+#define EXPAND_SCAST(x) (((void)static_cast<Ts>(#x), ...), (void)(x))
+#define EXPAND_NEW(x) (((void)new Ts(#x), ...), (void)(x))
 
 // Classifier pair (N, lit) vs node-only: BadVol classifies S(k) (arg 0) but
-// NOT S(g) (arg 1 binds const volatile char (&)[2] via NoOp cast).
-template <class... Ts> void pack_pair() { ((void)Ts(S(k), S(g)), ...); }
+// NOT #x (arg 1 binds const volatile char (&)[5] via NoOp cast).
+template <class... Ts> void pack_pair() { EXPAND_PAIR(d::g); }
 // Fold over `+` (arithmetic fold, not comma fold).
-template <class... Ts> int pack_plus_fold() { return (0 + ... + Ts(S(h)).v); }
+template <class... Ts> int pack_plus_fold() { return EXPAND_PLUS(d::h); }
 // Lambda / function pointer / surrogate callees.
-template <class... Fs> void pack_callees(Fs... fs) { ((void)fs(S(i)), ...); }
-template <class... Fs> void pack_fnptr_surrogate(Fs... fs) { ((void)fs(S(r)), ...); }
+template <class... Fs> void pack_callees(Fs... fs) { EXPAND_FS(d::i); }
+template <class... Fs> void pack_fnptr_surrogate(Fs... fs) { EXPAND_FS(d::r); }
 // Member call with decayed literal.
-template <class... Ms> void pack_member_dec(Ms... ms) { ((void)ms.m(S(j)), ...); }
+template <class... Ms> void pack_member_dec(Ms... ms) { EXPAND_MEM(d::j); }
 // List and std::initializer_list constructors.
-template <class... Ts> void pack_list_ctors() { ((void)Ts{S(l)}, ...); }
+template <class... Ts> void pack_list_ctors() { EXPAND_LIST(d::l); }
 // C-style cast and static_cast.
-template <class... Ts> void pack_cstyle() { ((void)(Ts)S(m), ...); }
-template <class... Ts> void pack_static_cast() { ((void)static_cast<Ts>(S(n)), ...); }
-// `new Ts(S(o))`.
-template <class... Ts> void pack_new() { ((void)new Ts(S(o)), ...); }
+template <class... Ts> void pack_cstyle() { EXPAND_CSTYLE(d::m); }
+template <class... Ts> void pack_static_cast() { EXPAND_SCAST(d::n); }
+// `new Ts(#x)`.
+template <class... Ts> void pack_new() { EXPAND_NEW(d::o); }
 
 void run_stops() {
     pack_pair<OkTwo, BadVol>();
     (void)pack_plus_fold<OkAdd, BadAdd>();
-    auto lam = [](const char (&r)[2]) { (void)r; };
+    auto lam = [](const char (&r)[5]) { (void)r; };
     pack_callees(OkFunctor{}, fn_ptr_obs, lam, SurrogateObs{});
     pack_fnptr_surrogate(OkFunctor{}, fn_ptr_obs, SurrogateObs{});
     pack_member_dec(MemDec{}, MemDec{});
@@ -494,7 +553,7 @@ void run_stops() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "g",
+                    "d::g",
                     "pack_pair",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -512,7 +571,7 @@ void run_stops() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "h",
+                    "d::h",
                     "pack_plus_fold",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -527,11 +586,11 @@ void run_stops() {
                     ),
                     &format!("{ctx} pack_plus_fold"),
                 );
-                // `lam` binds `const char (&)[2]` via `CXXOperatorCallExpr` -> `Bound` (`LengthObserved` wins).
+                // `lam` binds `const char (&)[5]` via `CXXOperatorCallExpr` -> `Bound` (`LengthObserved` wins).
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "i",
+                    "d::i",
                     "pack_callees",
                     StringizedKind::Unknown,
                     StringizedKind::LengthObserved,
@@ -542,7 +601,7 @@ void run_stops() {
                                 StringizedKind::Unknown,
                             ),
                             (
-                                "pack_callees<OkFunctor, void (*)(const char (&)[2]), run_stops()::(lambda), SurrogateObs>(OkFunctor, void (*)(const char (&)[2]), run_stops()::(lambda), SurrogateObs)",
+                                "pack_callees<OkFunctor, void (*)(const char (&)[5]), run_stops()::(lambda), SurrogateObs>(OkFunctor, void (*)(const char (&)[5]), run_stops()::(lambda), SurrogateObs)",
                                 StringizedKind::LengthObserved,
                             ),
                         ],
@@ -555,7 +614,7 @@ void run_stops() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "r",
+                    "d::r",
                     "pack_fnptr_surrogate",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -566,7 +625,7 @@ void run_stops() {
                                 StringizedKind::Unknown,
                             ),
                             (
-                                "pack_fnptr_surrogate<OkFunctor, void (*)(const char (&)[2]), SurrogateObs>(OkFunctor, void (*)(const char (&)[2]), SurrogateObs)",
+                                "pack_fnptr_surrogate<OkFunctor, void (*)(const char (&)[5]), SurrogateObs>(OkFunctor, void (*)(const char (&)[5]), SurrogateObs)",
                                 StringizedKind::Unknown,
                             ),
                         ],
@@ -579,7 +638,7 @@ void run_stops() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "j",
+                    "d::j",
                     "pack_member_dec",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -603,7 +662,7 @@ void run_stops() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "l",
+                    "d::l",
                     "pack_list_ctors",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -621,14 +680,14 @@ void run_stops() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "m",
+                    "d::m",
                     "pack_cstyle",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
                     &snap(
                         &[
                             ("pack_cstyle() [pattern]", StringizedKind::Unknown),
-                            ("pack_cstyle<OkCtor, const char (&)[2]>()", StringizedKind::Unknown),
+                            ("pack_cstyle<OkCtor, const char (&)[5]>()", StringizedKind::Unknown),
                         ],
                         true,
                         None,
@@ -639,7 +698,7 @@ void run_stops() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "n",
+                    "d::n",
                     "pack_static_cast",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -647,7 +706,7 @@ void run_stops() {
                         &[
                             ("pack_static_cast() [pattern]", StringizedKind::Unknown),
                             (
-                                "pack_static_cast<OkCtor, const char (&)[2]>()",
+                                "pack_static_cast<OkCtor, const char (&)[5]>()",
                                 StringizedKind::Unknown,
                             ),
                         ],
@@ -660,7 +719,7 @@ void run_stops() {
                 assert_all_queries_pack(
                     fe,
                     session,
-                    "o",
+                    "d::o",
                     "pack_new",
                     StringizedKind::Unknown,
                     StringizedKind::Unknown,
@@ -675,6 +734,17 @@ void run_stops() {
                     ),
                     &format!("{ctx} pack_new"),
                 );
+
+                for var_name in ["g", "h", "i", "r", "j", "l", "m", "n", "o"] {
+                    assert_macro_expr_cert_refused(
+                        fe,
+                        session,
+                        var_name,
+                        StringizedKind::Unknown,
+                        LandingReason::StringizedUnknown,
+                        &format!("{ctx} stop cert {var_name}"),
+                    );
+                }
             });
         }
     }
@@ -973,141 +1043,317 @@ int run_controls() {
     }
 }
 
-/// Agreement invariant: on every reachable macro `StringLiteral` across
-/// representative WP-5518, WP-5520-style, and WP-5527 programs, every holder
-/// `h` listed by `stringized_literal_holders` agrees identically with
-/// `stringized_literal_kind_in(session, h.holder, lit)`.
+/// Pins the fail-closed coverage pass on a holder whose only recorded own uses
+/// are `Deferred`: a generic lambda inside an instantiated template where one
+/// pack element is a dependent `CXXUnresolvedConstructExpr` (`Deferred`) and a
+/// second pack element reaches the same literal through an array-reference
+/// aggregate (`CXXParenListInitExpr`, uncovered) in both element orders
+/// (`<Id, Fix>` and `<Fix, Id>`).
+#[test]
+fn deferred_only_pack_coverage_in_both_orders() {
+    let src = r"
+struct Agg { const char (&r)[3]; };
+struct Id { template <class T> using R = T; };
+struct Fix { template <class T> using R = Agg; };
+#define S(x) #x
+template <class... Ts> void m2_if() {
+    auto l = [](auto a) { ((void)(typename Ts::template R<decltype(a)>(S(d1))), ...); };
+    (void)l;
+}
+template <class... Ts> void m2_fi() {
+    auto l = [](auto a) { ((void)(typename Ts::template R<decltype(a)>(S(d2))), ...); };
+    (void)l;
+}
+template void m2_if<Id, Fix>();
+template void m2_fi<Fix, Id>();
+";
+    let exp_if = snap(
+        &[
+            (
+                "m2_if()::(lambda)::operator()(type-parameter-1-0) const [pattern]",
+                StringizedKind::Unknown,
+            ),
+            (
+                "m2_if<Id, Fix>()::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                StringizedKind::Unknown,
+            ),
+        ],
+        true,
+        None,
+        StringizedKind::Unknown,
+    );
+    let exp_fi = snap(
+        &[
+            (
+                "m2_fi()::(lambda)::operator()(type-parameter-1-0) const [pattern]",
+                StringizedKind::Unknown,
+            ),
+            (
+                "m2_fi<Fix, Id>()::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                StringizedKind::Unknown,
+            ),
+        ],
+        true,
+        None,
+        StringizedKind::Unknown,
+    );
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            parse_pinned(src, compat, keys, |fe, session| {
+                let ctx = format!("compat {compat} keys {keys}");
+                for (lit_text, exp) in [("d1", &exp_if), ("d2", &exp_fi)] {
+                    let lit = find_macro_literal_eq(fe.ast, lit_text);
+                    let loc = first_macro_loc(fe.ast, lit);
+                    assert_eq!(
+                        stringized_literal_kind(session, loc),
+                        StringizedKind::Unknown,
+                        "{ctx} {lit_text}: kind(loc)"
+                    );
+                    let by_id = stringized_literal_holders(session, lit);
+                    let by_loc = stringized_literal_holders_at(session, loc);
+                    assert_eq!(by_id, by_loc, "{ctx} {lit_text}: holders_at");
+                    assert_eq!(holders_snap(fe.ast, &by_id), *exp, "{ctx} {lit_text}: holders");
+                    for h in &by_id.holders {
+                        assert_eq!(
+                            stringized_literal_kind_in(session, h.holder, lit),
+                            StringizedKind::Unknown,
+                            "{ctx} {lit_text}: kind_in({:?})",
+                            h.holder
+                        );
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// Pins `Index::new`'s `!matches!(*u, Use::Bound)` guard in its coverage
+/// callback: when an ordinary function has both a proven call argument (`pt`,
+/// triggering `check_body_coverage`) and a `sizeof` bound observer (`sz`,
+/// visited under `outside_eval`), `stringized_literal_kind` preserves
+/// `LengthObserved` for `sz` and `Decays` for `pt`.
+#[test]
+fn ordinary_index_preserves_bound_when_coverage_runs() {
+    let src = r"
+#define S(x) #x
+int rep(const char *p, int x) { return p[0] + x; }
+int ord_bound() { rep(S(pt), 1); return int(sizeof(S(sz))); }
+";
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            parse_pinned(src, compat, keys, |fe, session| {
+                let ctx = format!("compat {compat} keys {keys}");
+                let lit_pt = find_macro_literal_eq(fe.ast, "pt");
+                let lit_sz = find_macro_literal_eq(fe.ast, "sz");
+                let ord_fn = find_fn_decls(fe.ast, "ord_bound")[0];
+
+                assert_eq!(
+                    stringized_literal_kind(session, first_macro_loc(fe.ast, lit_pt)),
+                    StringizedKind::Decays,
+                    "{ctx}: pt kind(loc)"
+                );
+                assert_eq!(
+                    stringized_literal_kind(session, first_macro_loc(fe.ast, lit_sz)),
+                    StringizedKind::LengthObserved,
+                    "{ctx}: sz kind(loc)"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, ord_fn, lit_pt),
+                    StringizedKind::Decays,
+                    "{ctx}: pt kind_in"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, ord_fn, lit_sz),
+                    StringizedKind::LengthObserved,
+                    "{ctx}: sz kind_in"
+                );
+                assert_eq!(
+                    holders_snap(fe.ast, &stringized_literal_holders(session, lit_sz)),
+                    snap(
+                        &[("ord_bound()", StringizedKind::LengthObserved)],
+                        true,
+                        None,
+                        StringizedKind::LengthObserved,
+                    ),
+                    "{ctx}: sz holders"
+                );
+            });
+        }
+    }
+}
+
+/// Pins the two corrected proof-statement clauses (WP-5534):
+/// (1) D2 overloaded standard narrow stream inserter (`std::cout << S(out)`
+/// answers exact `Decays`, while a user-defined `operator<<` anywhere in the TU
+/// downgrades it to `Unknown`);
+/// (2) `exact == true && verdict == Deferred` when every listed holder is
+/// `Deferred` with no holder decaying (an uncalled generic lambda inside an
+/// instantiated template), plus a control where calling that generic lambda
+/// with an array-reference observer turns the verdict to `LengthObserved`.
 #[allow(
     clippy::too_many_lines,
-    reason = "checks agreement across all wp5518, wp5520-style, and wp5527 shapes"
+    reason = "pins D2 positive/negative controls and Deferred-only generic lambda clauses"
 )]
 #[test]
-fn holders_kind_agrees_with_kind_in_across_all_programs() {
-    let programs: &[(&str, &str)] = &[
-        (
-            "wp5518_ordinary_and_templates",
-            r#"
-namespace lib { struct S { const char *p; S(const char *q) : p(q) {} }; }
-int rep(const char *, int x) { return x; }
-int rep_ovl(const char *, int x) { return x; }
-template <unsigned long N> int rep_ovl(const char (&)[N], long x) { return int(N) + int(x); }
-template <unsigned long N> int rep_arr(const char (&)[N], int x) { return int(N) + x; }
-#define ONE(x) rep(#x, x)
-#define OVL(x) rep_ovl(#x, x)
-#define ARR(x) rep_arr(#x, x)
-template <class HE> int hw(lib::S s) { return s.p[0]; }
-template <class T> struct P { int run() { return ONE(hw<T>(lib::S("123"))); } };
-template <class T> struct PTwin { int run_twin() { return ARR(hw<T>(lib::S("456"))); } };
-int ord_fn(int v) { return ONE(v); }
-template <class T> int uninst_fn(T v) { return ONE(v); }
-template <class T> int two_obs(T v) { return OVL(v); }
-template <class T> struct Box {
-    int mem(T v) { return ONE(v); }
-    template <class U> int mfn(T a, U b) { return ONE(a + b); }
-};
-int ord_with_glam() {
-    auto g = [](auto x) { return ONE(x); };
-    auto g2 = [](auto y) { return ARR(y); };
-    return g(1) + g2(1);
-}
-template <class T> int tmpl_with_glam(T a) {
-    auto g = [a](auto x) { return ONE(a + x); };
-    return g(1);
-}
-int f_cap() { auto l = [p = ONE(1)] { return p; }; return l(); }
-int driver() {
-    Box<int> bi; Box<long> bl;
-    return P<int>().run() + PTwin<int>().run_twin() + ord_fn(1)
-        + two_obs(1) + two_obs(1L) + bi.mem(1) + bl.mem(2L)
-        + bi.mfn(1, 2) + bi.mfn(1, 2L) + ord_with_glam() + tmpl_with_glam(1) + f_cap();
-}
-"#,
-        ),
-        (
-            "wp5520_local_and_functor_shapes",
-            r"
-int rep(const char *, int x) { return x; }
-struct Fun { bool operator()(const char *p, int x) const { return p[0] == x; } };
-struct TFun { template <class T> bool operator()(const char *p, const T &x) const { return p[0] == int(x); } };
-#define ONE(x) rep(#x, x)
-#define CALL_F(f, x) f(#x, x)
-int r1_locals(int v) {
-    const int a = ONE(v);
-    if (const bool ok = CALL_F(Fun{}, v)) { return a + int(ok); }
-    if (const bool ok2 = CALL_F(TFun{}, v); ok2) { return a; }
-    return a;
-}
-",
-        ),
-        (
-            "wp5527_pack_and_stops",
-            r"
-int rep(const char *p, int x) { return p[0] + x; }
-struct OkCtor { OkCtor(const char *p) { (void)p; } };
-struct BadAggr { const char (&r)[2]; };
-struct BadAggrInt { int x; };
-struct InnerArr { InnerArr(const char (&)[2]) {} };
-struct OuterBare { OuterBare(InnerArr) {} };
-struct OkTwo { OkTwo(const char *p, const char *q) { (void)p; (void)q; } };
-struct BadVol { BadVol(const char *p, const volatile char (&r)[2]) { (void)p; (void)r; } };
-using ArrRef = const char (&)[2];
-using Ptr = const char *;
+fn proof_statement_d2_stream_and_deferred_only_generic_lambda() {
+    let d2_pos_src = r"
+#include <iostream>
+namespace detail { int out_v = 1; }
 #define S(x) #x
-template <class... Ts> void p1() { ((void)Ts(S(v)), ...); }
-template <class... Ts> void p2() { ((void)Ts(S(a)), ...); }
-template <class... Ts> void p3() { ((void)Ts(S(f)), ...); }
-template <class... Ts> void p4() { ((void)Ts(S(b)), ...); }
-template <class... Ts> void p5() { ((void)Ts((S(p))), ...); }
-template <class... Ts> void p6() { ((void)Ts(rep(S(c), 1)), ...); }
-template <class... Ts> void p7() { ((void)Ts(S(k), S(g)), ...); }
-void run_all() {
-    p1<OkCtor, BadAggr>();
-    p2<OkCtor, ArrRef>();
-    p3<OkCtor, OuterBare>();
-    p4<OkCtor, Ptr>();
-    p5<OkCtor, ArrRef>();
-    p6<int, BadAggrInt>();
-    p7<OkTwo, BadVol>();
+#define PRINT_USE(x) (std::cout << #x, (void)(x))
+void o1() { std::cout << S(out); }
+void o1_cert() { PRINT_USE(detail::out_v); }
+";
+    let d2_neg_src = r"
+#include <iostream>
+struct UserTag {};
+int operator<<(UserTag, const char (&)[4]) { return 0; }
+#define S(x) #x
+void o1_neg() { std::cout << S(neg); }
+";
+    let def_only_src = r"
+int rep2(int, const char *p) { return p[0]; }
+template <unsigned long N> int rep2(long, const char (&)[N]) { return int(N); }
+#define S(x) #x
+template <class T> void g() {
+    auto l = [](auto a) { return rep2(a, S(gl)); };
+    (void)l;
 }
-",
-        ),
-    ];
+template void g<int>();
+template <class T> void g_obs() {
+    auto l = [](auto a) { return rep2(a, S(gl_obs)); };
+    (void)l(1L);
+}
+template void g_obs<int>();
+";
 
     for compat in [19u8, 22u8] {
         for keys in [false, true] {
-            for &(label, src) in programs {
-                parse_pinned(src, compat, keys, |fe, session| {
-                    let names = AstNames::new(fe.ast);
-                    let reachable = fe.ast.reachable_exprs();
-                    let mut checked = 0usize;
-                    for (idx, &is_reach) in
-                        reachable.iter().enumerate().take(fe.ast.exprs.len() + 1).skip(1)
-                    {
-                        if !is_reach {
-                            continue;
-                        }
-                        let lit = ExprId::new(u32::try_from(idx).unwrap());
-                        if fe.ast.exprs.get(lit).kind() != ExprKind::StringLiteral
-                            || !fe.ast.string_token_locs(lit).any(|l| !l.is_file())
-                        {
-                            continue;
-                        }
-                        let res = stringized_literal_holders(session, lit);
-                        for h in &res.holders {
-                            let kind_in = stringized_literal_kind_in(session, h.holder, lit);
-                            assert_eq!(
-                                h.kind,
-                                kind_in,
-                                "{label} compat {compat} keys {keys}: holder {} ({:?}) disagrees on {lit:?}",
-                                names.decl_key(h.holder),
-                                h.holder,
-                            );
-                            checked += 1;
-                        }
-                    }
-                    assert!(checked > 0, "{label}: expected at least one checked holder");
-                });
-            }
+            let ctx = format!("compat {compat} keys {keys}");
+            parse_pinned(d2_pos_src, compat, keys, |fe, session| {
+                let lit = find_macro_literal_eq(fe.ast, "out");
+                let loc = first_macro_loc(fe.ast, lit);
+                let o1_fn = find_fn_decls(fe.ast, "o1")[0];
+                assert_eq!(
+                    stringized_literal_kind(session, loc),
+                    StringizedKind::Decays,
+                    "{ctx} D2 pos: kind(loc)"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, o1_fn, lit),
+                    StringizedKind::Decays,
+                    "{ctx} D2 pos: kind_in"
+                );
+                let by_id = stringized_literal_holders(session, lit);
+                let by_loc = stringized_literal_holders_at(session, loc);
+                assert_eq!(by_id, by_loc, "{ctx} D2 pos: holders_at");
+                assert_eq!(
+                    holders_snap(fe.ast, &by_id),
+                    snap(&[("o1()", StringizedKind::Decays)], true, None, StringizedKind::Decays),
+                    "{ctx} D2 pos: holders"
+                );
+
+                let out_v_sym = fe.ast.symbols().intern("out_v");
+                let row = fe
+                    .ast
+                    .written_refs
+                    .iter()
+                    .find_map(|(id, r)| {
+                        (r.role == RefRole::Expr
+                            && !r.range.lo.is_file()
+                            && r.entity.is_some_and(|e| {
+                                fe.ast.decls.get(e).name().as_ident() == Some(out_v_sym)
+                            }))
+                        .then_some(id)
+                    })
+                    .expect("detail::out_v written ref");
+                let target = session.projected_ref_owner(row).unwrap();
+                let cert = stringized_argument_certificate(session, row, 1, target, false).unwrap();
+                assert_eq!(cert.admissible(), Ok(()), "{ctx} D2 pos: cert admissible");
+            });
+
+            parse_pinned(d2_neg_src, compat, keys, |fe, session| {
+                let lit = find_macro_literal_eq(fe.ast, "neg");
+                let loc = first_macro_loc(fe.ast, lit);
+                let o1_fn = find_fn_decls(fe.ast, "o1_neg")[0];
+                assert_eq!(
+                    stringized_literal_kind(session, loc),
+                    StringizedKind::Unknown,
+                    "{ctx} D2 neg: kind(loc)"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, o1_fn, lit),
+                    StringizedKind::Unknown,
+                    "{ctx} D2 neg: kind_in"
+                );
+                assert_eq!(
+                    holders_snap(fe.ast, &stringized_literal_holders(session, lit)),
+                    snap(
+                        &[("o1_neg()", StringizedKind::Unknown)],
+                        true,
+                        None,
+                        StringizedKind::Unknown,
+                    ),
+                    "{ctx} D2 neg: holders"
+                );
+            });
+
+            parse_pinned(def_only_src, compat, keys, |fe, session| {
+                let lit_gl = find_macro_literal_eq(fe.ast, "gl");
+                let loc_gl = first_macro_loc(fe.ast, lit_gl);
+                assert_eq!(
+                    stringized_literal_kind(session, loc_gl),
+                    StringizedKind::Unknown,
+                    "{ctx} Deferred-only: kind(loc)"
+                );
+                let by_id = stringized_literal_holders(session, lit_gl);
+                let by_loc = stringized_literal_holders_at(session, loc_gl);
+                assert_eq!(by_id, by_loc, "{ctx} Deferred-only: holders_at");
+                assert_eq!(
+                    holders_snap(fe.ast, &by_id),
+                    snap(
+                        &[
+                            (
+                                "g()::(lambda)::operator()(type-parameter-1-0) const [pattern]",
+                                StringizedKind::Deferred,
+                            ),
+                            (
+                                "g<int>()::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                                StringizedKind::Deferred,
+                            ),
+                        ],
+                        true,
+                        None,
+                        StringizedKind::Deferred,
+                    ),
+                    "{ctx} Deferred-only: holders (both Deferred, nothing decays)"
+                );
+
+                let lit_obs = find_macro_literal_eq(fe.ast, "gl_obs");
+                assert_eq!(
+                    holders_snap(fe.ast, &stringized_literal_holders(session, lit_obs)),
+                    snap(
+                        &[
+                            (
+                                "g_obs()::(lambda)::operator()(type-parameter-1-0) const [pattern]",
+                                StringizedKind::Deferred,
+                            ),
+                            (
+                                "g_obs<int>()::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                                StringizedKind::Deferred,
+                            ),
+                            (
+                                "g_obs<int>()::(lambda)::operator()<long>(long) const",
+                                StringizedKind::LengthObserved,
+                            ),
+                        ],
+                        true,
+                        None,
+                        StringizedKind::LengthObserved,
+                    ),
+                    "{ctx} Deferred-only negative control: called lambda observes length"
+                );
+            });
         }
     }
 }
@@ -1225,6 +1471,7 @@ void plain() { Expected<int> x(0); EXPECT_THAT_EXPECTED(x, Succeeded()); }
                         &[],
                     )
                     .unwrap();
+                    super::assert_all_holders_agree_with_kind_in(fe.ast, &session, &ctx);
                     let lit = find_macro_literal_eq(fe.ast, lit_text);
                     let loc = first_macro_loc(fe.ast, lit);
                     let holder = find_fn_decls(fe.ast, fn_name)[0];
@@ -1304,13 +1551,16 @@ void plain() { Expected<int> x(0); EXPECT_THAT_EXPECTED(x, Succeeded()); }
 }
 
 /// Pins child-lambda discovery for `switch`/`while`/`for` condition
-/// declarations, C++26 structured-binding condition declarations (matching
-/// their `DeclStmt` twins), and C++20 range-for init-statements (child-lambda
-/// discovery only, with no R1 `Decays` root added for range-for) at both
-/// `-fclang-compat=19` and `22` across all stringized-literal queries.
+/// declarations, C++26 structured-binding condition declarations (`if`,
+/// `switch`, `while`, `for`, matching their `DeclStmt` twins), C++20 range-for
+/// init-statements (declaration and expression init-statements, child-lambda
+/// discovery only, with no R1 `Decays` root added for range-for), and
+/// `constexpr` condition-variable / range-for-init refusals (`DisallowedHolder`)
+/// at both `-fclang-compat=19` and `22` across all stringized-literal queries
+/// including `stringized_argument_certificate`.
 #[allow(
     clippy::too_many_lines,
-    reason = "pins switch/while/for cond-vars, C++26 structured-binding cond-var, and range-for init"
+    reason = "pins all condition-declaration, range-for init, constexpr refusal, and certificate rows"
 )]
 #[test]
 fn condition_declaration_and_range_for_lambda_discovery() {
@@ -1320,14 +1570,19 @@ bool check(const char*, int);
 struct Fn { template <class L> Fn(L) {} explicit operator bool() const { return true; } };
 struct FnI { template <class L> FnI(L) {} operator int() const { return 0; } };
 struct P { Fn a; int b; explicit operator bool() const { return true; } };
+struct PI { Fn a; int b; operator int() const { return 1; } };
+struct CFn { template <class L> constexpr CFn(L) {} constexpr explicit operator bool() const { return true; } };
+struct CFnI { template <class L> constexpr CFnI(L) {} constexpr operator int() const { return 0; } };
 ";
-    let cases: &[(&str, &str, &str, StringizedKind, bool)] = &[
+    // (label, std_flag, replacement, want_kind, has_lambda, disallowed_constexpr)
+    let cases: &[(&str, &str, &str, StringizedKind, bool, bool)] = &[
         (
             "switch_cond_var_sizeof",
             "-std=c++17",
             "switch (FnI g = [&]{ (void)sizeof(#v); }) { default: break; }",
             StringizedKind::LengthObserved,
             true,
+            false,
         ),
         (
             "switch_cond_var_call",
@@ -1335,6 +1590,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "switch (FnI g = [&]{ (void)check(#v, 1); }) { default: break; }",
             StringizedKind::Unknown,
             true,
+            false,
         ),
         (
             "while_cond_var_sizeof",
@@ -1342,6 +1598,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "while (Fn g = [&]{ (void)sizeof(#v); }) { (void)g; break; }",
             StringizedKind::LengthObserved,
             true,
+            false,
         ),
         (
             "while_cond_var_call",
@@ -1349,6 +1606,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "while (Fn g = [&]{ (void)check(#v, 1); }) { (void)g; break; }",
             StringizedKind::Unknown,
             true,
+            false,
         ),
         (
             "for_cond_var_sizeof",
@@ -1356,6 +1614,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "for (; Fn g = [&]{ (void)sizeof(#v); };) { (void)g; break; }",
             StringizedKind::LengthObserved,
             true,
+            false,
         ),
         (
             "for_cond_var_call",
@@ -1363,6 +1622,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "for (; Fn g = [&]{ (void)check(#v, 1); };) { (void)g; break; }",
             StringizedKind::Unknown,
             true,
+            false,
         ),
         (
             "cxx26_struct_bind_cond_sizeof",
@@ -1370,6 +1630,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "if (auto [a, b] = P{[&]{ (void)sizeof(#v); }, 1}) { (void)a; (void)b; }",
             StringizedKind::LengthObserved,
             true,
+            false,
         ),
         (
             "cxx26_struct_bind_decl_twin_sizeof",
@@ -1377,6 +1638,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "auto [a, b] = P{[&]{ (void)sizeof(#v); }, 1}; (void)a; (void)b;",
             StringizedKind::LengthObserved,
             true,
+            false,
         ),
         (
             "cxx26_struct_bind_cond_call",
@@ -1384,6 +1646,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "if (auto [a, b] = P{[&]{ (void)check(#v, 1); }, 1}) { (void)a; (void)b; }",
             StringizedKind::Unknown,
             true,
+            false,
         ),
         (
             "cxx26_struct_bind_decl_twin_call",
@@ -1391,6 +1654,31 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "auto [a, b] = P{[&]{ (void)check(#v, 1); }, 1}; (void)a; (void)b;",
             StringizedKind::Unknown,
             true,
+            false,
+        ),
+        (
+            "switch_cxx26_struct_bind_sizeof",
+            "-std=c++26",
+            "switch (auto [a, b] = PI{[&]{ (void)sizeof(#v); }, 1}) { default: (void)a; (void)b; break; }",
+            StringizedKind::LengthObserved,
+            true,
+            false,
+        ),
+        (
+            "while_cxx26_struct_bind_sizeof",
+            "-std=c++26",
+            "while (auto [a, b] = P{[&]{ (void)sizeof(#v); }, 1}) { (void)a; (void)b; break; }",
+            StringizedKind::LengthObserved,
+            true,
+            false,
+        ),
+        (
+            "for_cxx26_struct_bind_sizeof",
+            "-std=c++26",
+            "for (; auto [a, b] = P{[&]{ (void)sizeof(#v); }, 1};) { (void)a; (void)b; break; }",
+            StringizedKind::LengthObserved,
+            true,
+            false,
         ),
         (
             "range_for_init_lambda_sizeof",
@@ -1398,6 +1686,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "int arr[1]{}; for (Fn g = [&]{ (void)sizeof(#v); }; int e : arr) { (void)g; (void)e; }",
             StringizedKind::LengthObserved,
             true,
+            false,
         ),
         (
             "range_for_init_lambda_call",
@@ -1405,6 +1694,15 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "int arr[1]{}; for (Fn g = [&]{ (void)check(#v, 1); }; int e : arr) { (void)g; (void)e; }",
             StringizedKind::Unknown,
             true,
+            false,
+        ),
+        (
+            "range_for_expr_init_sizeof",
+            "-std=c++26",
+            "int r[1]{}; for (Fn([&]{ (void)sizeof(#v); }); int e : r) { (void)e; }",
+            StringizedKind::LengthObserved,
+            true,
+            false,
         ),
         (
             "range_for_init_non_lambda_call_stays_unknown",
@@ -1412,11 +1710,44 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
             "int arr[1]{}; for (const bool ok = check(#v, 1); int e : arr) { (void)ok; (void)e; }",
             StringizedKind::Unknown,
             false,
+            false,
+        ),
+        (
+            "if_constexpr_cond_var_refused",
+            "-std=c++26",
+            "if (constexpr CFn g = []{ (void)sizeof(#v); }) { (void)g; }",
+            StringizedKind::Unknown,
+            true,
+            true,
+        ),
+        (
+            "switch_constexpr_cond_var_refused",
+            "-std=c++26",
+            "switch (constexpr CFnI g = []{ (void)sizeof(#v); }) { default: (void)g; break; }",
+            StringizedKind::Unknown,
+            true,
+            true,
+        ),
+        (
+            "while_constexpr_cond_var_refused",
+            "-std=c++26",
+            "while (constexpr CFn g = []{ (void)sizeof(#v); }) { (void)g; break; }",
+            StringizedKind::Unknown,
+            true,
+            true,
+        ),
+        (
+            "range_for_constexpr_init_refused",
+            "-std=c++26",
+            "int r[1]{}; for (constexpr CFn g = []{ (void)sizeof(#v); }; int e : r) { (void)g; (void)e; }",
+            StringizedKind::Unknown,
+            true,
+            true,
         ),
     ];
 
     for compat in [19u8, 22u8] {
-        for &(label, std_flag, repl, want_kind, has_lambda) in cases {
+        for &(label, std_flag, repl, want_kind, has_lambda, disallowed_constexpr) in cases {
             let src = format!(
                 "namespace wp5527_dummy {{}}\n{header}\n#define APPLY(v) {repl} (void)(v)\nvoid body(int x) {{ APPLY(detail::get(x)); }}\n"
             );
@@ -1441,6 +1772,7 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(fe.ast, &session, &ctx);
                 let lit = find_macro_literal_eq(fe.ast, "detail::get(x)");
                 let loc = first_macro_loc(fe.ast, lit);
                 let body_fn = find_fn_decls(fe.ast, "body")[0];
@@ -1454,7 +1786,6 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
                     })
                     .collect();
                 assert_eq!(lams.len(), usize::from(has_lambda), "{ctx}: expected lambda count");
-                let expected_holder = if has_lambda { lams[0] } else { body_fn };
 
                 assert_eq!(
                     stringized_literal_kind(&session, loc),
@@ -1476,8 +1807,15 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
                 let got = stringized_literal_holders(&session, lit);
                 let got_at = stringized_literal_holders_at(&session, loc);
                 assert_eq!(got, got_at, "{ctx}: holders vs holders_at");
-                assert_eq!(
-                    got,
+                let expected_holders = if disallowed_constexpr {
+                    StringizedHolders {
+                        holders: Vec::new(),
+                        exact: false,
+                        inexact_reason: Some(HoldersInexactReason::DisallowedHolder),
+                        verdict: StringizedKind::Unknown,
+                    }
+                } else {
+                    let expected_holder = if has_lambda { lams[0] } else { body_fn };
                     StringizedHolders {
                         holders: vec![StringizedHolder {
                             holder: expected_holder,
@@ -1486,8 +1824,18 @@ struct P { Fn a; int b; explicit operator bool() const { return true; } };
                         exact: true,
                         inexact_reason: None,
                         verdict: want_kind,
-                    },
-                    "{ctx}: whole StringizedHolders equality"
+                    }
+                };
+                assert_eq!(got, expected_holders, "{ctx}: whole StringizedHolders equality");
+
+                // Pin `stringized_argument_certificate` on every row.
+                assert_macro_expr_cert_refused(
+                    fe,
+                    &session,
+                    "get",
+                    StringizedKind::Unknown,
+                    LandingReason::StringizedUnknown,
+                    &format!("{ctx}: certificate"),
                 );
             })
             .unwrap();

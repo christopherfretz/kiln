@@ -7597,11 +7597,19 @@ call either query pay nothing):
   reaches `literal` only through a lexically nested lambda is not listed; the
   lambda's call operator (pattern and each specialization) is. A literal used
   as a plain call argument inside a lambda body answers `Unknown` today
-  (unchanged from WP-5503). An occurrence in a body outside the evaluated
-  call/bound walker (such as a structured binding initializer, range-for
-  statement, `if constexpr`, capture initializer, parenthesized aggregate
-  initialization, or `try`/`asm`/coroutine statement) attributes `Unknown` to
-  that holder unless the holder also observes the array bound.
+  (unchanged from WP-5503). Under the WP-5527 total path-coverage rule below,
+  an occurrence reached in a body through a construct outside the evaluated
+  call/bound walker without a proven call covering the path (such as a direct
+  occurrence in a structured binding initializer, range-for statement,
+  `if constexpr`, capture initializer, parenthesized aggregate initialization,
+  or `try`/`asm`/coroutine statement) attributes `Unknown` to that holder
+  unless the holder also observes the array bound; by contrast, a literal whose
+  only path inside a parenthesized aggregate initializer is covered by a proven
+  call (such as `Agg(rep(#x, 1))`) answers `Decays`, and a child lambda inside
+  a C++20 range-for init-statement (declaration or expression) or a
+  non-`constexpr` C++26 structured-binding condition declaration is discovered
+  as a direct child lambda of the enclosing function (preserving
+  `LengthObserved` / exact `Unknown`, never `Decays`).
 - **Exactness and `HoldersInexactReason`**. `exact` is `true` only when
   `holders` is guaranteed to cover every place in this translation unit where
   `literal` is evaluated or observed; unreachable tentative-parse orphan
@@ -7757,24 +7765,52 @@ module image, or AST format change):
   this single per-holder index, so `stringized_literal_holders` agrees with
   `stringized_literal_kind_in(session, h.holder, literal)` for every listed
   holder `h` (when `h.holder` contains no nested lambda folding into `literal`).
-- **Proof statement (WP-5527)**. When `stringized_literal_holders(session, literal)`
-  answers `exact == true` and `verdict == Decays`:
+- **Proof statement (WP-5527 / WP-5534)**. When
+  `stringized_literal_holders(session, literal)` answers `exact == true` and
+  `verdict == Decays`:
   - *Ordinary (non-template) function* (`holders = [(fn, Decays)]`): proves
     that `literal` is a reachable, macro-delivered ordinary `StringLiteral`
     with a unique delivered token location in this unit, not from an imported
     unit, with no disallowed holder and no non-body occurrence, and that every
     path from `fn`'s direct body to `literal` is covered by a single proven
-    decaying runtime argument use under D1/D2/D3 or R1/R2/R3 (a non-`constexpr`,
-    non-overloaded, non-format-position callee taking `const char*`, or
-    `const void*`/variadic for free calls). Changing `literal`'s array length
-    cannot alter overload resolution, template deduction, a type, a
-    `sizeof`/array-reference binding, or constant-expression evaluation anywhere
-    in this translation unit.
-  - *Templates*: `exact == true` with `verdict == Decays` holds only when every
-    listed holder (including any pattern) answers `Decays` (never when any
-    holder is `Deferred`). When `exact == true` and `verdict == Deferred`,
-    every instantiation present in this unit decays and the pattern holds no
-    direct observer, but unseen instantiations in other translation units are
+    decaying runtime argument use under one of:
+    - *D1 / D3 / R2 / R3 (non-overloaded callees)*: a non-`constexpr`,
+      non-format-position, non-overloaded callee — specifically a sole free
+      function of that name in the unit taking `const char*` / `const void*` or
+      a variadic `...` position (D1, requiring plain arguments when
+      unqualified), a sole user-declared constructor on a direct temporary
+      taking `const char*` (D3), or a sole canonical `operator()` across a
+      complete non-dependent non-lambda class hierarchy with no surrogate
+      conversion functions or conversion templates (R2 non-template taking
+      `const char*`, or R3 unconstrained member template taking a fixed
+      non-dependent `const char*` parameter with no explicit template
+      arguments). Because no competing overload or literal-deduced template
+      parameter exists, changing `literal`'s array length cannot alter overload
+      resolution, template deduction, a type, a `sizeof`/array-reference
+      binding, or constant-expression evaluation anywhere in this translation
+      unit.
+    - *D2 (standard narrow stream inserter, overloaded `operator<<`)*: an infix
+      `<<` on a `std::basic_ostream<char, std::char_traits<char>>` lvalue (with
+      at most one `DerivedToBase` implicit cast) whose right operand decays
+      directly (`ArrayToPointerDecay` on `StringLiteral`) to `const char*` for
+      a non-`constexpr` implicit specialization of a system-header
+      `::std::operator<<` function template, AND every `operator<<` declaration
+      anywhere in the translation unit resides in `::std` in a system header
+      (excluding all user-defined `operator<<` overloads, templates, and hidden
+      friends). Because `[ostream.inserters.character]` character-array
+      inserters take `const char*` (never `const char (&)[N]`), changing
+      `literal`'s array length cannot alter overload resolution, template
+      deduction, a type, a `sizeof`/array-reference binding, or
+      constant-expression evaluation anywhere in this translation unit.
+  - *Templates*: `exact == true` with `verdict == Decays` holds only when
+    `holders` is non-empty and every listed holder (including any pattern)
+    answers `Decays` (never when any holder is `Deferred`). When
+    `exact == true` and `verdict == Deferred`, `holders` is non-empty and every
+    listed holder answers `Decays` or `Deferred` with at least one `Deferred`
+    (for example, a template pattern or an uncalled generic lambda inside an
+    instantiated template — even when no holder decays in this unit), and no
+    holder observes the array bound or answers `Unknown`; unseen instantiations
+    in other translation units and uncalled generic-lambda specializations are
     not checked.
   - *Not proved*: (1) runtime inspection of the literal's characters/content
     through the decayed `const char*` pointer; (2) other macro landings of the
