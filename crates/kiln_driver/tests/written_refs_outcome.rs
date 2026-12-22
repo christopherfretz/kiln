@@ -4886,10 +4886,19 @@ using r = CleanCaller<M>;
 /// 4. Non-`BaseClause` exclusion: a placed `BaseClause` child key whose
 ///    closure is charged is never promoted into a `DelegationRole::Attempt`
 ///    edge on a non-reading caller.
+/// 5. `Rejected` `Deduction` close + `sfinae_attempt_keys` `Subst(k)` link:
+///    when a function template's default template argument replays a memoized
+///    specialization with a charged signature key and a subsequent parameter
+///    cannot be deduced, closing the `Deduction` key `Rejected` promotes a
+///    `DelegationRole::Attempt` edge to the charged child and links it at
+///    `SelectionPlace::Subst(ded_k)` with role `Produced` (while the cold
+///    control without the warming specialization forms `TA<int>` directly
+///    inside the rejected deduction as `EvidenceOnly` with no prior `Written`
+///    place, so its `Attempt` edge does not depend on promotion).
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "pins Deduction-close, TokenLess, 2-hop BFS dedup, and BaseClause exclusion"
+    reason = "pins Failed/Rejected Deduction-close, TokenLess, 2-hop BFS dedup, and BaseClause exclusion"
 )]
 fn outcome_promoted_edge_deduction_tokenless_dedup_and_base_clause() {
     // 1. Failed Deduction close + sfinae_attempt_keys Subst(k) link.
@@ -5139,4 +5148,149 @@ using r = ReadSize<long>;
             "placed BaseClause key must not be promoted into subst_delegations(ReadSize)\n{dump}"
         );
     });
+
+    // 5. Rejected Deduction close + sfinae_attempt_keys Subst(k) link + cold control.
+    let src_ded_rejected = "\
+template <class U> void probe(U, typename U::missing *);
+int probe(...);
+template <class T> using TA = decltype(probe(T{}, nullptr));
+template <class T> TA<T> sigf(T);
+using warm = decltype(sigf(0));
+template <class T, class D = decltype(sigf(T{})), class N> int try_rej(T);
+int try_rej(...);
+using r = decltype(try_rej(0));
+";
+    parse_with_keys("promoted_rejected_deduction_close", src_ded_rejected, |fe| {
+        let wr = &fe.ast.written_refs;
+        let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+        let ta_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Alias
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "TA")
+            })
+            .unwrap_or_else(|| panic!("missing TA key\n{dump}"))
+            .0;
+        let ded_k = wr
+            .subst_keys()
+            .find(|(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && k.outcome == SubstOutcome::Rejected
+                    && fe
+                        .ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| s.as_str(fe.ast.symbols()) == "try_rej")
+            })
+            .unwrap_or_else(|| panic!("missing Rejected Deduction key for try_rej\n{dump}"))
+            .0;
+        let role_in_deleg = wr
+            .subst_delegations_with_roles(ded_k)
+            .find(|&(d, _)| wr.subst_delegation_key(d) == Some(ta_k))
+            .map(|(_, role)| role);
+        assert_eq!(
+            role_in_deleg,
+            Some(DelegationRole::Attempt),
+            "Rejected Deduction key try_rej<int> must gain promoted Attempt edge to TA<int>\n{dump}"
+        );
+        assert!(
+            !wr.subst_produced_delegations(ded_k).any(|d| wr.subst_delegation_key(d) == Some(ta_k)),
+            "promoted Attempt edge on Rejected Deduction must not appear in subst_produced_delegations\n{dump}"
+        );
+        assert!(
+            wr.subst_attempt_places_with_roles(ta_k).any(|(p, r)| {
+                p == SelectionPlace::Subst(ded_k) && r == DelegationRole::Produced
+            }),
+            "sfinae_attempt_keys child TA<int> must gain Subst(ded_k) link with Produced role when ded_k closes Rejected\n{dump}"
+        );
+        let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+        assert_eq!(
+            ctx.key_membership(ta_k),
+            KeyOutcomeMembership::InOutcome,
+            "warm TA<int> stays InOutcome\n{dump}"
+        );
+    });
+
+    // Cold control (without `warm`): TA<int> is formed directly inside the
+    // Rejected deduction (never replayed from a prior memoized specialization),
+    // so `TA<int>` has only the `Subst(ded_k)` place (no prior `Written` place),
+    // is `EvidenceOnly`, and `ded_k` records its direct `Attempt` edge without
+    // needing promotion.
+    let src_ded_rejected_cold = "\
+template <class U> void probe(U, typename U::missing *);
+int probe(...);
+template <class T> using TA = decltype(probe(T{}, nullptr));
+template <class T> TA<T> sigf(T);
+template <class T, class D = decltype(sigf(T{})), class N> int try_rej(T);
+int try_rej(...);
+using r = decltype(try_rej(0));
+";
+    parse_with_keys(
+        "promoted_rejected_deduction_close_cold_control",
+        src_ded_rejected_cold,
+        |fe| {
+            let wr = &fe.ast.written_refs;
+            let dump = wr.dump(fe.ast, fe.sm, fe.main_file);
+            let ta_k = wr
+                .subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::Alias
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == "TA")
+                })
+                .unwrap_or_else(|| panic!("missing TA key in cold control\n{dump}"))
+                .0;
+            let ded_k = wr
+                .subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::Deduction
+                        && k.outcome == SubstOutcome::Rejected
+                        && fe
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| s.as_str(fe.ast.symbols()) == "try_rej")
+                })
+                .unwrap_or_else(|| {
+                    panic!("missing Rejected Deduction key for try_rej in cold control\n{dump}")
+                })
+                .0;
+            let role_in_deleg = wr
+                .subst_delegations_with_roles(ded_k)
+                .find(|&(d, _)| wr.subst_delegation_key(d) == Some(ta_k))
+                .map(|(_, role)| role);
+            assert_eq!(
+                role_in_deleg,
+                Some(DelegationRole::Attempt),
+                "cold control without warm still records direct Attempt edge to TA<int>\n{dump}"
+            );
+            let cold_places: Vec<_> = wr.subst_attempt_places_with_roles(ta_k).collect();
+            assert_eq!(
+                cold_places,
+                vec![(SelectionPlace::Subst(ded_k), DelegationRole::Produced)],
+                "cold control TA<int> must be placed solely at Subst(ded_k) with no prior Written place\n{dump}"
+            );
+            let ctx = wr.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+            assert_eq!(
+                ctx.key_membership(ta_k),
+                KeyOutcomeMembership::EvidenceOnly,
+                "cold control TA<int> must be EvidenceOnly\n{dump}"
+            );
+        },
+    );
 }

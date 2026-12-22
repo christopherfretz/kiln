@@ -23375,7 +23375,7 @@ special-member, type-trait, and partial-specialization match attempts:
     `subst_delegations(k)` gains a `DelegationRole::Attempt` delegation edge
     whenever a closing recording key scope `k` (`KeyMode::Record`, including
     keys whose own `unaccounted == 0`, across `close_attempt_key` and
-    `Failed` `Deduction` closes) holds a newly placed non-`BaseClause`
+    `Failed` or `Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
     child key `c` — from (i) a key-homed non-attempt key routed back into `k`
     instead of `UnsweptHook` when a site sheds non-attempt keys, (ii) a
     replayed `Produced` signature/explicit-specifier key of a reused memoized
@@ -23389,14 +23389,14 @@ special-member, type-trait, and partial-specialization match attempts:
     `subst_produced_delegations(k)` unless `k` already carried a `Produced`
     edge to that target), while each place link recorded for the child under
     `k` — at `SelectionPlace::Subst(k)` (for `attempt_keys`, and additionally
-    for `sfinae_attempt_keys` when `k` closes `Failed`) or at a fresh
+    for `sfinae_attempt_keys` when `k` closes `Failed` or `Rejected`) or at a fresh
     `SelectionPlace::Spec` or `SelectionPlace::TokenLess` row that `k` recorded
     (never `SelectionPlace::Written` or `SelectionPlace::SpecEntry`) — retains
     the child's stamped role (`Produced` or `Attempt`). The same step also runs
-    on a `Rejected` `Deduction` close, for a `ConstexprBody` entity-part key
-    placed at a use inside `k`, and for a `sfinae_attempt_keys` child with no
-    other place; no program is known that reaches any of these three with a
-    charged, newly placed child, so their effect is not pinned by a test. When
+    for a `ConstexprBody` entity-part key placed at a use inside `k` and for a
+    `sfinae_attempt_keys` child with no other place; no program is known that
+    reaches either of these two with a charged, newly placed child, so their
+    effect is not pinned by a test. When
     an `unaccounted == 0` receiving key gains such a placement/edge to an
     uncertified child, `subst_certified(k)` flips fail-closed from `true` to
     `false`. `-fkiln-dump-written-refs` adds no role token and keeps every row,
