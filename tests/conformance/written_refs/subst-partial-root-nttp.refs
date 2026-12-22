@@ -6,14 +6,14 @@
 11:47-11:48  type  'T' -> T@11:16 in=PP@11:44
 11:51-11:52  expr  'P' -> P@11:34 in=PP@11:44
 11:44-11:46  spec-target  'PP' -> PP@10:30 in=PP@11:44
-12:18-12:19  type  'A' -> A@7:8 in=static_assert@12:1
-12:15-12:17  nns  'PP' -> PP@10:30 in=static_assert@12:1
+12:18-12:19  type  'A' -> A@7:8 in=static_assert@12:1 routes=ord(::->A@7:8)
+12:15-12:17  nns  'PP' -> PP@10:30 in=static_assert@12:1 routes=ord(::->PP@10:30)
 12:26-12:29  expr  'hit' -> PP<A *, 1>::hit@11:78 q=12:15 in=static_assert@12:1
-13:18-13:19  type  'B' -> B@8:8 in=static_assert@13:1
-13:15-13:17  nns  'PP' -> PP@10:30 in=static_assert@13:1
+13:18-13:19  type  'B' -> B@8:8 in=static_assert@13:1 routes=ord(::->B@8:8)
+13:15-13:17  nns  'PP' -> PP@10:30 in=static_assert@13:1 routes=ord(::->PP@10:30)
 13:33-13:36  expr  'hit' -> PP<B *, (short)2>::hit@11:78 q=13:15 in=static_assert@13:1
-14:19-14:22  type  'NoK' -> NoK@9:8 in=static_assert@14:1
-14:16-14:18  nns  'PP' -> PP@10:30 in=static_assert@14:1
+14:19-14:22  type  'NoK' -> NoK@9:8 in=static_assert@14:1 routes=ord(::->NoK@9:8)
+14:16-14:18  nns  'PP' -> PP@10:30 in=static_assert@14:1 routes=ord(::->PP@10:30)
 14:29-14:32  expr  'hit' -> PP<NoK *, 1>::hit@10:57 q=14:16 in=static_assert@14:1
 17:35-17:36  nns  'T' -> T@17:16 in=mixed@18:16
 17:38-17:39  expr  'k' -> (dependent) q=17:35 in=mixed@18:16 dep-lookup=type-member
@@ -23,24 +23,24 @@
 18:29-18:30  expr  'P' -> P@17:41 in=mixed@18:16
 18:32-18:33  expr  'Q' -> Q@17:49 in=mixed@18:16
 18:16-18:21  spec-target  'mixed' -> mixed@16:50 in=mixed@18:16
-19:21-19:22  type  'A' -> A@7:8 in=static_assert@19:1
-19:15-19:20  expr  'mixed' -> mixed@18:16 found=mixed@16:50 in=static_assert@19:1
+19:21-19:22  type  'A' -> A@7:8 in=static_assert@19:1 routes=ord(::->A@7:8)
+19:15-19:20  expr  'mixed' -> mixed@18:16 found=mixed@16:50 in=static_assert@19:1 routes=ord(::->mixed@16:50)
 23:32-23:34  nns  'Ts' -> Ts@23:19 in=Pack@24:8
 23:36-23:37  expr  'k' -> (dependent) q=23:32 in=Pack@24:8 dep-lookup=type-member
 23:36-23:37  expr  'k' -> A::k@7:33 key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...>
 23:36-23:37  expr  'k' -> B::k@8:35 key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...>
 24:19-24:21  type  'Ts' -> Ts@23:19 in=Pack@24:8
-24:13-24:18  template  'Types' -> Types@21:27 in=Pack@24:8
+24:13-24:18  template  'Types' -> Types@21:27 in=Pack@24:8 routes=ord(::->Types@21:27)
 24:27-24:29  expr  'Ps' -> Ps@23:42 in=Pack@24:8
 24:8-24:12  spec-target  'Pack' -> Pack@22:33 in=Pack@24:8
 24:74-24:76  expr  'Ps' -> Ps@23:42 in=Pack::size@24:57
-25:26-25:27  type  'A' -> A@7:8 in=static_assert@25:1
-25:29-25:30  type  'B' -> B@8:8 in=static_assert@25:1
-25:20-25:25  template  'Types' -> Types@21:27 in=static_assert@25:1
-25:15-25:19  nns  'Pack' -> Pack@22:33 in=static_assert@25:1
+25:26-25:27  type  'A' -> A@7:8 in=static_assert@25:1 routes=ord(::->A@7:8)
+25:29-25:30  type  'B' -> B@8:8 in=static_assert@25:1 routes=ord(::->B@8:8)
+25:20-25:25  template  'Types' -> Types@21:27 in=static_assert@25:1 routes=ord(::->Types@21:27)
+25:15-25:19  nns  'Pack' -> Pack@22:33 in=static_assert@25:1 routes=ord(::->Pack@22:33)
 25:47-25:51  expr  'size' -> Pack<Types<A, B>, 1, (short)2>::size@24:57 q=25:15 in=static_assert@25:1
-26:20-26:25  template  'Types' -> Types@21:27 in=static_assert@26:1
-26:15-26:19  nns  'Pack' -> Pack@22:33 in=static_assert@26:1
+26:20-26:25  template  'Types' -> Types@21:27 in=static_assert@26:1 routes=ord(::->Types@21:27)
+26:15-26:19  nns  'Pack' -> Pack@22:33 in=static_assert@26:1 routes=ord(::->Pack@22:33)
 26:30-26:34  expr  'size' -> Pack<Types<>>::size@24:57 q=26:15 in=static_assert@26:1
 keys  key=partial:PP@11:44<A *, 1> rows=1 unaccounted=0 cert=1
 keys  key=partial:PP@11:44<A *, 1> place=written:nns@12:15

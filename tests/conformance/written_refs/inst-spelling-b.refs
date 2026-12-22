@@ -21,13 +21,13 @@
 27:35-27:39  type  'Item' -> lib::Item@10:8 q=27:30 in=c@27:7 routes=qual(lib@9:11->lib::Item@10:8)
 28:18-28:21  nns  'lib' -> lib@9:11 in=d@28:7 routes=ord(::->lib@9:11)
 28:23-28:27  type  'Item' -> lib::Item@10:8 q=28:18 in=d@28:7 routes=qual(lib@9:11->lib::Item@10:8)
-28:11-28:17  template  'Holder' -> Holder@21:27 in=d@28:7
+28:11-28:17  template  'Holder' -> Holder@21:27 in=d@28:7 routes=ord(::->Holder@21:27)
 28:31-28:34  member  'get' -> Holder<lib::Item>::get@23:7 in=d@28:7
-29:19-29:24  type  'Alias' -> Alias@15:7 in=a@29:7
+29:19-29:24  type  'Alias' -> Alias@15:7 in=a@29:7 routes=ord(::->Alias@15:7)
 29:11-29:18  expr  'measure' -> measure<lib::Item>@17:24 found=measure@17:24 in=a@29:7 adl-ns=lib@9:11 adl-cls=lib::Item@10:8 adl-bring=lib@9:11<-lib::Item@10:8 routes=ord(::->measure@17:24)
-29:26-29:31  type  'Alias' -> Alias@15:7 in=a@29:7
-30:18-30:23  type  'Alias' -> Alias@15:7 in=b@30:7
-30:11-30:17  template  'Holder' -> Holder@21:27 in=b@30:7
+29:26-29:31  type  'Alias' -> Alias@15:7 in=a@29:7 routes=ord(::->Alias@15:7)
+30:18-30:23  type  'Alias' -> Alias@15:7 in=b@30:7 routes=ord(::->Alias@15:7)
+30:11-30:17  template  'Holder' -> Holder@21:27 in=b@30:7 routes=ord(::->Holder@21:27)
 30:27-30:30  member  'get' -> Holder<lib::Item>::get@23:7 in=b@30:7
 31:10-31:11  expr  'a' -> a@29:7 in=run@26:5
 31:14-31:15  expr  'b' -> b@30:7 in=run@26:5

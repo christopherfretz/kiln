@@ -1,7 +1,7 @@
-17:19-17:22  type  'Big' -> d::Big@16:8 in=d::operator^@17:23
-17:39-17:42  type  'Big' -> d::Big@16:8 in=(anonymous)@17:44
+17:19-17:22  type  'Big' -> d::Big@16:8 in=d::operator^@17:23 routes=ord(d@15:11->d::Big@16:8)
+17:39-17:42  type  'Big' -> d::Big@16:8 in=(anonymous)@17:44 routes=ord(d@15:11->d::Big@16:8)
 17:46-17:47  type  'T' -> T@17:16 in=(anonymous)@17:47
-18:19-18:22  type  'Big' -> d::Big@16:8 in=d::operator""_t@18:23
+18:19-18:22  type  'Big' -> d::Big@16:8 in=d::operator""_t@18:23 routes=ord(d@15:11->d::Big@16:8)
 20:36-20:37  type  'T' -> T@20:18 in=(anonymous)@20:37
 21:30-21:31  type  'T' -> T@21:18 in=(anonymous)@21:31
 22:35-22:36  type  'T' -> T@22:18 in=(anonymous)@22:36
@@ -177,14 +177,14 @@
 67:25-67:26  nns  'd' -> d@15:11 in=U3_long@67:17 routes=ord(::->d@15:11)
 67:28-67:29  type  'B' -> d::B@24:8 q=67:25 in=U3_long@67:17 routes=qual(d@15:11->d::B@24:8)
 67:17-67:24  spec-target  'U3_long' -> U3_long@52:26 in=U3_long@67:17
-68:11-68:12  type  'P' -> P@65:8 in=p@68:14
+68:11-68:12  type  'P' -> P@65:8 in=p@68:14 routes=ord(::->P@65:8)
 68:25-68:28  expr  'e17' -> e17<P, int P::*>@59:33 found=e17@59:33 in=inst@68:6 how=both adl-ns=:: adl-cls=P@65:8 adl-bring=::<-P@65:8 routes=ord(::->e17@59:33),adl-ns(::->e17@59:33)
 68:29-68:30  expr  'p' -> p@68:14 in=inst@68:6
-68:33-68:34  nns  'P' -> P@65:8 in=inst@68:6
+68:33-68:34  nns  'P' -> P@65:8 in=inst@68:6 routes=ord(::->P@65:8)
 68:36-68:37  expr  'k' -> P::k@65:16 q=68:33 in=inst@68:6
 68:46-68:54  expr  'e17_long' -> e17_long<P, int P::*>@60:33 found=e17_long@60:33 in=inst@68:6 how=both adl-ns=:: adl-cls=P@65:8 adl-bring=::<-P@65:8 routes=ord(::->e17_long@60:33),adl-ns(::->e17_long@60:33)
 68:55-68:56  expr  'p' -> p@68:14 in=inst@68:6
-68:59-68:60  nns  'P' -> P@65:8 in=inst@68:6
+68:59-68:60  nns  'P' -> P@65:8 in=inst@68:6 routes=ord(::->P@65:8)
 68:62-68:63  expr  'k' -> P::k@65:16 q=68:59 in=inst@68:6
 69:16-69:17  nns  'd' -> d@15:11 in=s@69:21 routes=ord(::->d@15:11)
 69:19-69:20  type  'S' -> d::S@19:8 q=69:16 in=s@69:21 routes=qual(d@15:11->d::S@19:8)

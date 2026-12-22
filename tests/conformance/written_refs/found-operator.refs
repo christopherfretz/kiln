@@ -1,6 +1,6 @@
-10:1-10:2  type  'X' -> lib::X@9:8 in=lib::operator+@10:3
-10:13-10:14  type  'X' -> lib::X@9:8 in=(anonymous)@10:14
-10:16-10:17  type  'X' -> lib::X@9:8 in=(anonymous)@10:17
+10:1-10:2  type  'X' -> lib::X@9:8 in=lib::operator+@10:3 routes=ord(lib@8:11->lib::X@9:8)
+10:13-10:14  type  'X' -> lib::X@9:8 in=(anonymous)@10:14 routes=ord(lib@8:11->lib::X@9:8)
+10:16-10:17  type  'X' -> lib::X@9:8 in=(anonymous)@10:17 routes=ord(lib@8:11->lib::X@9:8)
 12:1-12:4  nns  'lib' -> lib@8:11 in=operator-@12:8 routes=ord(::->lib@8:11)
 12:6-12:7  type  'X' -> lib::X@9:8 q=12:1 in=operator-@12:8 routes=qual(lib@8:11->lib::X@9:8)
 12:18-12:21  nns  'lib' -> lib@8:11 in=(anonymous)@12:24 routes=ord(::->lib@8:11)

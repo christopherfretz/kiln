@@ -87,9 +87,11 @@ pub use kept_qualified::{
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use landing::{
-    Before, Landing, LandingReason, MacroDefinitionWitness, PlacementCertificate, RenamedHeader,
-    StringizedKind, placement_certificate, respell_stringized_argument_admissible,
-    stringized_argument_certificate, stringized_literal_kind, stringized_literal_kind_in,
+    Before, HoldersInexactReason, Landing, LandingReason, MacroDefinitionWitness,
+    PlacementCertificate, RenamedHeader, StringizedHolder, StringizedHolders, StringizedKind,
+    placement_certificate, respell_stringized_argument_admissible, stringized_argument_certificate,
+    stringized_literal_holders, stringized_literal_holders_at, stringized_literal_kind,
+    stringized_literal_kind_in,
 };
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
@@ -263,6 +265,7 @@ pub struct RequalSession<'a, 'c> {
     boundary_cache: OnceCell<Box<BoundaryCache>>,
     cast_operand_boundaries: OnceCell<Box<[(Loc, Loc)]>>,
     direct_call_callee_locs: OnceCell<Box<[Loc]>>,
+    dependent_member_access_locs: OnceCell<Box<[Loc]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
     dependent_site: OnceCell<Box<dependent_site::DependentSiteState>>,
@@ -317,6 +320,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             boundary_cache: OnceCell::new(),
             cast_operand_boundaries: OnceCell::new(),
             direct_call_callee_locs: OnceCell::new(),
+            dependent_member_access_locs: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
             dependent_site: OnceCell::new(),
@@ -1511,6 +1515,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         if row.index() >= refs.len() {
             return Err(R::NoNameToken);
         }
+        if self.is_dependent_member_qualifier(row) {
+            return Err(R::DependentMemberQualifier);
+        }
         let entry = refs.get(row);
         if closed_qualified_call(self.ast, row, entry) {
             // WP-5132: every element of the closed found set must project
@@ -2012,6 +2019,85 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         id
     }
 
+    /// Sorted terminal-name locations of explicit member accesses and
+    /// pseudo-destructors whose object expression is type-dependent
+    /// (`[basic.lookup.qual.general]/2`, `/4`; WP-5497).
+    fn dependent_member_access_locs(&self) -> &[Loc] {
+        self.dependent_member_access_locs
+            .get_or_init(|| {
+                let ast = self.ast;
+                let mut locs = Vec::new();
+                for i in 1..=u32::try_from(ast.exprs.len()).unwrap_or(0) {
+                    let e = ExprId::new(i);
+                    let n = ast.exprs.get(e);
+                    let base = match n.kind() {
+                        ExprKind::CXXDependentScopeMemberExpr => ExprId::try_new(n.a()),
+                        ExprKind::CXXPseudoDestructorExpr => Some(ast.exprs.pseudo_destructor(e).0),
+                        _ => None,
+                    };
+                    if let Some(base) = base
+                        && ast.types.is_dependent(ast.exprs.get(base).ty())
+                    {
+                        locs.push(n.loc());
+                    }
+                }
+                locs.sort_unstable();
+                locs.dedup();
+                locs.into_boxed_slice()
+            })
+            .as_ref()
+    }
+
+    /// True when `id` is an unrooted member-access qualifier (`Nns`) or
+    /// destructor type-name after `.` / `->` whose object is type-dependent:
+    /// object-class lookup is deferred to instantiation, so definition-time
+    /// namespace lookup cannot certify a respelling (WP-5497).
+    fn is_dependent_member_qualifier(&self, id: WrittenRefId) -> bool {
+        let refs = &self.ast.written_refs;
+        let row = refs.get(id);
+        let is_nns_or_dtor = row.role == RefRole::Nns || refs.tilde(id).is_some();
+        let is_pseudo_dtor_first = row.role == RefRole::Type && refs.tilde(id).is_none();
+        if !is_nns_or_dtor && !is_pseudo_dtor_first {
+            return false;
+        }
+        let mut root = id;
+        loop {
+            match refs.get(root).qualifier.link() {
+                QualLink::None => break,
+                QualLink::Entry(q) if q.index() < root.index() => root = q,
+                QualLink::Global | QualLink::Specifier | QualLink::Entry(_) => return false,
+            }
+        }
+        let dep_locs = self.dependent_member_access_locs();
+        if dep_locs.is_empty() {
+            return false;
+        }
+        if is_nns_or_dtor {
+            let terminal = self.written_terminal(id);
+            let term_loc = refs.get(terminal).range.lo;
+            return dep_locs.binary_search(&term_loc).is_ok();
+        }
+        // `p->F::~Q()` (or `p->F<args>::~Q()`) on a type-dependent object: `F`
+        // is recorded as `RefRole::Type` immediately preceding `::~Q` where
+        // `~Q` is a `CXXPseudoDestructorExpr` on a type-dependent base.
+        for (next_id, next) in refs.iter().skip(id.index() + 1) {
+            if next.enclosing != row.enclosing {
+                break;
+            }
+            if let Some(tilde) = refs.tilde(next_id) {
+                if dep_locs.binary_search(&next.range.lo).is_ok()
+                    && let Some(between) = self.sm.span_text(Span::new(row.range.hi, tilde))
+                    && between.trim_end().ends_with("::")
+                    && !between.contains([';', ',', '(', ')', '{', '}'])
+                {
+                    return true;
+                }
+                break;
+            }
+        }
+        false
+    }
+
     /// Walks forward from a namespace `RefRole::Nns` prefix row to the first
     /// non-namespace member component in the same qualified name (or the
     /// terminal row). Under an in-place opening split (`opening_split`), a
@@ -2135,6 +2221,10 @@ pub enum RequalReason {
     /// Lookup depends on substitution or the edit can change the
     /// mangling of a signature expression.
     DependentName,
+    /// A member-access qualifier or destructor name after `.` or `->` on a
+    /// type-dependent object is looked up in the object's class at
+    /// instantiation (`[basic.lookup.qual.general]/2`, `/4`).
+    DependentMemberQualifier,
     /// The name denotes an injected class name.
     InjectedClassName,
     /// Namespace lookup cannot find the written entity.
@@ -2547,6 +2637,9 @@ fn check_spelling(
     let refs = &session.ast.written_refs;
     if id.index() >= refs.len() {
         return Err(RequalReason::NoNameToken);
+    }
+    if session.is_dependent_member_qualifier(id) {
+        return Err(RequalReason::DependentMemberQualifier);
     }
     if matches!(refs.get(id).role, RefRole::Operator | RefRole::UdSuffix) {
         return operator::check_operator_or_ud_suffix(

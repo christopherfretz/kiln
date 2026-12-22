@@ -1,5 +1,5 @@
 16:19-16:20  type  'T' -> T@16:16 in=mk@16:21
-17:87-17:88  type  'X' -> n::X@17:22 in=(anonymous)@17:88
+17:87-17:88  type  'X' -> n::X@17:22 in=(anonymous)@17:88 routes=ord(n@17:11->n::X@17:22)
 20:28-20:29  expr  'g' -> (dependent) in=S@20:50 held def=0+adl
 20:28-20:29  expr  'g' -> n::g@17:85 spec=S@20:50 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
 20:28-20:29  expr  'g' -> n::g@17:85 key=nttp-type:S@20:50<n::X>#1 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
@@ -11,7 +11,7 @@
 20:79-20:80  expr  'N' -> N@20:40 in=S::v@20:75
 21:17-21:18  nns  'n' -> n@17:11 in=static_assert@21:1 routes=ord(::->n@17:11)
 21:20-21:21  type  'X' -> n::X@17:22 q=21:17 in=static_assert@21:1 routes=qual(n@17:11->n::X@17:22)
-21:15-21:16  nns  'S' -> S@20:50 in=static_assert@21:1
+21:15-21:16  nns  'S' -> S@20:50 in=static_assert@21:1 routes=ord(::->S@20:50)
 21:27-21:28  expr  'v' -> S<n::X, '\x03'>::v@20:75 q=21:15 in=static_assert@21:1
 22:28-22:29  expr  'g' -> (dependent) in=fn@22:57 held def=0+adl
 22:28-22:29  expr  'g' -> n::g@17:85 spec=fn<n::X, '\x05'>@22:57 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
@@ -63,7 +63,7 @@
 34:15-34:17  expr  'tt' -> tt<B3, X>@33:58 found=tt@33:58 in=static_assert@34:1 how=both adl-ns=::,n@17:11 adl-cls=B3@32:58,n::X@17:22 adl-bring=::<-B3@32:58;n@17:11<-n::X@17:22 routes=ord(::->tt@33:58),adl-ns(::->tt@33:58)
 34:21-34:22  nns  'n' -> n@17:11 in=static_assert@34:1 routes=ord(::->n@17:11)
 34:24-34:25  type  'X' -> n::X@17:22 q=34:21 in=static_assert@34:1 routes=qual(n@17:11->n::X@17:22)
-34:18-34:20  template  'B3' -> B3@32:58 in=static_assert@34:1
+34:18-34:20  template  'B3' -> B3@32:58 in=static_assert@34:1 routes=ord(::->B3@32:58)
 35:34-35:35  type  'T' -> T@35:16 in=(anonymous)@35:35
 36:36-36:37  expr  'g' -> (dependent) in=GA@36:55 held def=0+adl
 36:36-36:37  expr  'g' -> n::g@17:85 spec=<deduction guide for GA><n::X>@36:49 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
@@ -74,8 +74,8 @@
 36:38-36:40  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=<deduction guide for GA><n::X>@36:49 adl-ns= routes=ord(::->mk@16:21)
 36:38-36:40  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=default:GA@36:55<n::X>#1 adl-ns= routes=ord(::->mk@16:21)
 36:63-36:64  type  'T' -> T@36:16 in=GA@36:55
-36:60-36:62  template  'G3' -> G3@35:26 in=GA@36:55
-37:1-37:3  template  'GA' -> GA@36:55 in=ga@37:4
+36:60-36:62  template  'G3' -> G3@35:26 in=GA@36:55 routes=ord(::->G3@35:26)
+37:1-37:3  template  'GA' -> GA@36:55 in=ga@37:4 routes=ord(::->GA@36:55)
 37:7-37:8  nns  'n' -> n@17:11 in=ga@37:4 routes=ord(::->n@17:11)
 37:10-37:11  type  'X' -> n::X@17:22 q=37:7 in=ga@37:4 routes=qual(n@17:11->n::X@17:22)
 39:57-39:58  nns  'T' -> T@39:16 in=HasType@39:27
@@ -83,7 +83,7 @@
 39:60-39:64  type  'type' -> n::X::type@17:32 spec=HasType@39:27
 39:60-39:64  type  'type' -> n::X::type@17:32 key=sat:HasType@39:27<n::X>
 40:36-40:37  type  'T' -> T@40:16 in=k@40:56
-40:28-40:35  concept  'HasType' -> HasType@39:27 in=k@40:56
+40:28-40:35  concept  'HasType' -> HasType@39:27 in=k@40:56 routes=ord(::->HasType@39:27)
 40:48-40:49  nns  'T' -> T@40:16 in=k@40:56
 40:51-40:55  type  'type' -> (dependent) q=40:48 in=k@40:56 dep-lookup=type-member
 40:51-40:55  type  'type' -> n::X::type@17:32 spec=k<n::X>@40:56
@@ -92,14 +92,14 @@
 41:22-41:23  nns  'n' -> n@17:11 in=K@41:7 routes=ord(::->n@17:11)
 41:25-41:26  type  'X' -> n::X@17:22 q=41:22 in=K@41:7 routes=qual(n@17:11->n::X@17:22)
 43:36-43:37  type  'T' -> T@43:16 in=P@43:46
-43:28-43:35  concept  'HasType' -> HasType@39:27 in=P@43:46
+43:28-43:35  concept  'HasType' -> HasType@39:27 in=P@43:46 routes=ord(::->HasType@39:27)
 43:48-43:49  type  'T' -> T@43:16 in=P@43:46
 43:46-43:47  spec-target  'P' -> P@42:26 in=P@43:46
 44:17-44:18  nns  'n' -> n@17:11 in=static_assert@44:1 routes=ord(::->n@17:11)
 44:20-44:21  type  'X' -> n::X@17:22 q=44:17 in=static_assert@44:1 routes=qual(n@17:11->n::X@17:22)
-44:15-44:16  nns  'P' -> P@42:26 in=static_assert@44:1
+44:15-44:16  nns  'P' -> P@42:26 in=static_assert@44:1 routes=ord(::->P@42:26)
 44:26-44:27  expr  'v' -> P<n::X *>::v@43:76 q=44:15 in=static_assert@44:1
-45:18-45:25  concept  'HasType' -> HasType@39:27 in=(anonymous)@45:30
+45:18-45:25  concept  'HasType' -> HasType@39:27 in=(anonymous)@45:30 routes=ord(::->HasType@39:27)
 46:15-46:17  expr  'tc' -> tc<n::X>@45:15 found=tc@45:15 in=static_assert@46:1 adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=ord(::->tc@45:15)
 46:18-46:19  nns  'n' -> n@17:11 in=static_assert@46:1 routes=ord(::->n@17:11)
 46:21-46:22  type  'X' -> n::X@17:22 q=46:18 in=static_assert@46:1 routes=qual(n@17:11->n::X@17:22)
@@ -109,7 +109,7 @@
 47:62-47:64  expr  'ok' -> n::X::ok@17:66 key=sat:M<n::X>::mf@47:44<n::X>
 48:17-48:18  nns  'n' -> n@17:11 in=static_assert@48:1 routes=ord(::->n@17:11)
 48:20-48:21  type  'X' -> n::X@17:22 q=48:17 in=static_assert@48:1 routes=qual(n@17:11->n::X@17:22)
-48:15-48:16  template  'M' -> M@47:26 in=static_assert@48:1
+48:15-48:16  template  'M' -> M@47:26 in=static_assert@48:1 routes=ord(::->M@47:26)
 48:25-48:27  member  'mf' -> M<n::X>::mf@47:44 in=static_assert@48:1
 50:49-50:50  expr  'g' -> (dependent) in=CP2@50:36 held def=0+adl
 50:49-50:50  expr  'g' -> n::g@17:85 spec=CP2@50:36 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
@@ -124,10 +124,10 @@
 51:52-51:53  nns  'T' -> T@51:16 in=Mapped@51:27
 51:55-51:62  type  'missing' -> (dependent) q=51:52 in=Mapped@51:27 dep-lookup=type-member
 51:55-51:62  type  'missing' -> (unresolved) key=sat:Mapped@51:27<n::X>
-51:36-51:39  concept  'CP2' -> CP2@50:36 in=Mapped@51:27
+51:36-51:39  concept  'CP2' -> CP2@50:36 in=Mapped@51:27 routes=ord(::->CP2@50:36)
 52:22-52:23  nns  'n' -> n@17:11 in=static_assert@52:1 routes=ord(::->n@17:11)
 52:25-52:26  type  'X' -> n::X@17:22 q=52:22 in=static_assert@52:1 routes=qual(n@17:11->n::X@17:22)
-52:15-52:21  concept  'Mapped' -> Mapped@51:27 in=static_assert@52:1
+52:15-52:21  concept  'Mapped' -> Mapped@51:27 in=static_assert@52:1 routes=ord(::->Mapped@51:27)
 53:37-53:38  expr  'g' -> (dependent) in=CN@54:9 held def=0+adl
 53:37-53:38  expr  'g' -> n::g@17:85 spec=CN@54:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
 53:37-53:38  expr  'g' -> n::g@17:85 key=nttp-type:CN@54:9<n::X, (no value)>#2 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
@@ -153,10 +153,10 @@
 55:52-55:53  nns  'T' -> T@55:16 in=MappedN@55:27
 55:55-55:62  type  'missing' -> (dependent) q=55:52 in=MappedN@55:27 dep-lookup=type-member
 55:55-55:62  type  'missing' -> (unresolved) key=sat:MappedN@55:27<n::X>
-55:37-55:39  concept  'CN' -> CN@54:9 in=MappedN@55:27
+55:37-55:39  concept  'CN' -> CN@54:9 in=MappedN@55:27 routes=ord(::->CN@54:9)
 56:23-56:24  nns  'n' -> n@17:11 in=static_assert@56:1 routes=ord(::->n@17:11)
 56:26-56:27  type  'X' -> n::X@17:22 q=56:23 in=static_assert@56:1 routes=qual(n@17:11->n::X@17:22)
-56:15-56:22  concept  'MappedN' -> MappedN@55:27 in=static_assert@56:1
+56:15-56:22  concept  'MappedN' -> MappedN@55:27 in=static_assert@56:1 routes=ord(::->MappedN@55:27)
 57:28-57:29  expr  'g' -> (dependent) in=CD@58:9 held def=0+adl
 57:28-57:29  expr  'g' -> n::g@17:85 spec=CD@58:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
 57:28-57:29  expr  'g' -> n::g@17:85 key=nttp-type:CD@58:9<n::X>#1 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
@@ -182,10 +182,10 @@
 58:33-58:35  operator  '==' -> (builtin) key=sat:CD@58:9<n::X, '\x01', (no value)> how=builtin routes=none
 58:48-58:49  type  'U' -> U@57:53 in=CD@58:9
 59:40-59:41  type  'T' -> T@59:16 in=MappedD@59:27
-59:37-59:39  concept  'CD' -> CD@58:9 in=MappedD@59:27
+59:37-59:39  concept  'CD' -> CD@58:9 in=MappedD@59:27 routes=ord(::->CD@58:9)
 60:23-60:24  nns  'n' -> n@17:11 in=static_assert@60:1 routes=ord(::->n@17:11)
 60:26-60:27  type  'X' -> n::X@17:22 q=60:23 in=static_assert@60:1 routes=qual(n@17:11->n::X@17:22)
-60:15-60:22  concept  'MappedD' -> MappedD@59:27 in=static_assert@60:1
+60:15-60:22  concept  'MappedD' -> MappedD@59:27 in=static_assert@60:1 routes=ord(::->MappedD@59:27)
 62:19-62:20  type  'T' -> T@62:16 in=IC@62:31
 62:53-62:54  type  'T' -> T@62:16 in=IC::value@62:55
 62:63-62:64  expr  'V' -> V@62:21 in=IC::value@62:55
@@ -198,21 +198,21 @@
 68:56-68:62  expr  'format' -> Fmt<int>::format@65:42 spec=HasFmt<int>::test<Fmt<int>>@68:33
 68:52-68:53  operator  '&' -> (dependent) in=(anonymous)@68:65 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 68:52-68:53  operator  '&' -> (builtin) spec=HasFmt<int>::test<Fmt<int>>@68:33 how=builtin routes=none
-68:38-68:46  template  'SameType' -> SameType@63:29 in=(anonymous)@68:65
+68:38-68:46  template  'SameType' -> SameType@63:29 in=(anonymous)@68:65 routes=ord(::->SameType@63:29)
 70:45-70:46  type  'T' -> T@66:16 in=HasFmt::value@70:21
-70:41-70:44  template  'Fmt' -> Fmt@64:26 in=HasFmt::value@70:21
+70:41-70:44  template  'Fmt' -> Fmt@64:26 in=HasFmt::value@70:21 routes=ord(::->Fmt@64:26)
 70:36-70:40  expr  'test' -> (dependent) in=HasFmt::value@70:21 held def=2
 70:36-70:40  expr  'test' def=HasFmt::test@68:33
 70:36-70:40  expr  'test' def=HasFmt::test@69:35
 70:36-70:40  expr  'test' -> HasFmt<int>::test<Fmt<int>>@68:33 found=HasFmt<int>::test@68:33 spec=HasFmt<int>@66:26 routes=none
 70:36-70:40  expr  'test' -> HasFmt<int>::test<Fmt<int>>@68:33 found=HasFmt<int>::test@68:33 key=var-init:HasFmt::value@70:21<int> routes=none
 72:52-72:53  type  'T' -> T@72:16 in=UsesFmt@72:26
-72:45-72:51  nns  'HasFmt' -> HasFmt@66:26 in=UsesFmt@72:26
+72:45-72:51  nns  'HasFmt' -> HasFmt@66:26 in=UsesFmt@72:26 routes=ord(::->HasFmt@66:26)
 72:56-72:61  expr  'value' -> (dependent) q=72:45 in=UsesFmt@72:26 dep-lookup=type-member
 72:56-72:61  expr  'value' -> HasFmt<int>::value@70:21 spec=UsesFmt<int>@72:26
 72:56-72:61  expr  'value' -> HasFmt<int>::value@70:21 key=base-clause:UsesFmt@72:26<int>
-72:36-72:38  base  'IC' -> IC@62:31 in=UsesFmt@72:26
-73:15-73:22  nns  'UsesFmt' -> UsesFmt@72:26 in=static_assert@73:1
+72:36-72:38  base  'IC' -> IC@62:31 in=UsesFmt@72:26 routes=ord(::->IC@62:31)
+73:15-73:22  nns  'UsesFmt' -> UsesFmt@72:26 in=static_assert@73:1 routes=ord(::->UsesFmt@72:26)
 73:29-73:34  expr  'value' -> IC<bool, true>::value@62:55 q=73:15 in=static_assert@73:1
 keys  key=alias:GA@36:55<n::X, char> rows=0 unaccounted=0 cert=1
 keys  key=alias:GA@36:55<n::X, char> place=written:template@37:1

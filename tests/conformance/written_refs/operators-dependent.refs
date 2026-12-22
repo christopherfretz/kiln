@@ -1,17 +1,17 @@
 21:3-21:4  type  'S' -> lib::S@19:8 in=lib::S::operator+=@21:6 how=injected
 22:3-22:4  type  'S' -> lib::S@19:8 in=lib::S::operator++@22:6 how=injected
 23:3-23:4  type  'S' -> lib::S@19:8 in=lib::S::operator++@23:5 how=injected
-25:1-25:2  type  'S' -> lib::S@19:8 in=lib::operator+@25:3
-25:13-25:14  type  'S' -> lib::S@19:8 in=(anonymous)@25:14
-25:16-25:17  type  'S' -> lib::S@19:8 in=(anonymous)@25:17
-26:1-26:2  type  'S' -> lib::S@19:8 in=lib::operator-@26:3
-26:13-26:14  type  'S' -> lib::S@19:8 in=(anonymous)@26:14
-27:17-27:18  type  'S' -> lib::S@19:8 in=(anonymous)@27:18
-27:20-27:21  type  'S' -> lib::S@19:8 in=(anonymous)@27:21
+25:1-25:2  type  'S' -> lib::S@19:8 in=lib::operator+@25:3 routes=ord(lib@18:11->lib::S@19:8)
+25:13-25:14  type  'S' -> lib::S@19:8 in=(anonymous)@25:14 routes=ord(lib@18:11->lib::S@19:8)
+25:16-25:17  type  'S' -> lib::S@19:8 in=(anonymous)@25:17 routes=ord(lib@18:11->lib::S@19:8)
+26:1-26:2  type  'S' -> lib::S@19:8 in=lib::operator-@26:3 routes=ord(lib@18:11->lib::S@19:8)
+26:13-26:14  type  'S' -> lib::S@19:8 in=(anonymous)@26:14 routes=ord(lib@18:11->lib::S@19:8)
+27:17-27:18  type  'S' -> lib::S@19:8 in=(anonymous)@27:18 routes=ord(lib@18:11->lib::S@19:8)
+27:20-27:21  type  'S' -> lib::S@19:8 in=(anonymous)@27:21 routes=ord(lib@18:11->lib::S@19:8)
 30:25-30:26  type  'R' -> lib::R@29:8 in=(anonymous)@30:26 how=injected
-33:3-33:4  type  'R' -> lib::R@29:8 in=lib::A::operator<=>@33:5
+33:3-33:4  type  'R' -> lib::R@29:8 in=lib::A::operator<=>@33:5 routes=ord(lib@18:11->lib::R@29:8)
 33:23-33:24  type  'A' -> lib::A@32:8 in=(anonymous)@33:26 how=injected
-38:17-38:18  type  'B' -> lib::B@35:8 in=(anonymous)@38:18
+38:17-38:18  type  'B' -> lib::B@35:8 in=(anonymous)@38:18 routes=ord(lib@18:11->lib::B@35:8)
 42:1-42:4  nns  'lib' -> lib@18:11 in=ops::operator*@42:8 routes=ord(::->lib@18:11)
 42:6-42:7  type  'B' -> lib::B@35:8 q=42:1 in=ops::operator*@42:8 routes=qual(lib@18:11->lib::B@35:8)
 42:18-42:21  nns  'lib' -> lib@18:11 in=(anonymous)@42:24 routes=ord(::->lib@18:11)

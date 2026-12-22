@@ -13,11 +13,11 @@
 18:48-18:53  expr  'touch' -> touch<P>@11:25 found=touch@11:25 key=partial:W@18:27<P, int *, void> how=both adl-ns=:: adl-cls=P@10:8 adl-bring=::<-P@10:8 routes=ord(::->touch@11:25),adl-ns(::->touch@11:25)
 18:54-18:55  type  'T' -> T@18:17 in=W@18:27
 18:27-18:28  spec-target  'W' -> W@12:50 in=W@18:27
-21:17-21:18  type  'P' -> P@10:8 in=static_assert@21:1
-21:15-21:16  nns  'W' -> W@12:50 in=static_assert@21:1
+21:17-21:18  type  'P' -> P@10:8 in=static_assert@21:1 routes=ord(::->P@10:8)
+21:15-21:16  nns  'W' -> W@12:50 in=static_assert@21:1 routes=ord(::->W@12:50)
 21:28-21:29  expr  'v' -> W<P, int *>::v@19:20 q=21:15 in=static_assert@21:1
-22:17-22:18  type  'P' -> P@10:8 in=static_assert@22:1
-22:15-22:16  nns  'W' -> W@12:50 in=static_assert@22:1
+22:17-22:18  type  'P' -> P@10:8 in=static_assert@22:1 routes=ord(::->P@10:8)
+22:15-22:16  nns  'W' -> W@12:50 in=static_assert@22:1 routes=ord(::->W@12:50)
 22:29-22:30  expr  'v' -> W<P, long *>::v@16:20 q=22:15 in=static_assert@22:1
 keys  key=partial:W@15:36<P, int *, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:W@15:36<P, int *, void> place=written:nns@21:15

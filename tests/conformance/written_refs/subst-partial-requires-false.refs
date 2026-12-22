@@ -31,22 +31,22 @@
 59:17-59:19  operator  '==' -> (dependent) in=PN@57:8 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
 59:17-59:19  operator  '==' -> (builtin) key=partial:PN@57:8<S, false> how=builtin routes=none
 57:8-57:10  spec-target  'PN' -> PN@53:35 in=PN@57:8
-64:18-64:19  type  'S' -> S@11:8 in=static_assert@64:1
-64:15-64:17  nns  'PP' -> PP@26:35 in=static_assert@64:1
+64:18-64:19  type  'S' -> S@11:8 in=static_assert@64:1 routes=ord(::->S@11:8)
+64:15-64:17  nns  'PP' -> PP@26:35 in=static_assert@64:1 routes=ord(::->PP@26:35)
 64:29-64:30  expr  'v' -> PP<S, false>::v@35:24 q=64:15 in=static_assert@64:1
-65:15-65:17  nns  'PP' -> PP@26:35 in=static_assert@65:1
+65:15-65:17  nns  'PP' -> PP@26:35 in=static_assert@65:1 routes=ord(::->PP@26:35)
 65:31-65:32  expr  'v' -> PP<int, false>::v@35:24 q=65:15 in=static_assert@65:1
-66:18-66:24  type  'HasAll' -> HasAll@18:8 in=static_assert@66:1
-66:15-66:17  nns  'PP' -> PP@26:35 in=static_assert@66:1
+66:18-66:24  type  'HasAll' -> HasAll@18:8 in=static_assert@66:1 routes=ord(::->HasAll@18:8)
+66:15-66:17  nns  'PP' -> PP@26:35 in=static_assert@66:1 routes=ord(::->PP@26:35)
 66:33-66:34  expr  'v' -> PP<HasAll, true>::v@35:24 q=66:15 in=static_assert@66:1
-67:18-67:19  type  'S' -> S@11:8 in=static_assert@67:1
-67:15-67:17  nns  'PE' -> PE@40:35 in=static_assert@67:1
+67:18-67:19  type  'S' -> S@11:8 in=static_assert@67:1 routes=ord(::->S@11:8)
+67:15-67:17  nns  'PE' -> PE@40:35 in=static_assert@67:1 routes=ord(::->PE@40:35)
 67:29-67:30  expr  'v' -> PE<S, false>::v@49:24 q=67:15 in=static_assert@67:1
-68:18-68:19  type  'S' -> S@11:8 in=static_assert@68:1
-68:15-68:17  nns  'PN' -> PN@53:35 in=static_assert@68:1
+68:18-68:19  type  'S' -> S@11:8 in=static_assert@68:1 routes=ord(::->S@11:8)
+68:15-68:17  nns  'PN' -> PN@53:35 in=static_assert@68:1 routes=ord(::->PN@53:35)
 68:29-68:30  expr  'v' -> PN<S, false>::v@61:24 q=68:15 in=static_assert@68:1
 81:16-81:18  type  'Ts' -> Ts@80:20 in=PFold@81:8
-81:14-81:15  template  'L' -> L@72:28 in=PFold@81:8
+81:14-81:15  template  'L' -> L@72:28 in=PFold@81:8 routes=ord(::->L@72:28)
 81:36-81:38  nns  'Ts' -> Ts@80:20 in=PFold@81:8
 81:40-81:41  expr  'k' -> (dependent) q=81:36 in=PFold@81:8 dep-lookup=type-member
 81:40-81:41  expr  'k' -> HasAll::k@21:24 key=partial:PFold@81:8<L<pack<S, HasAll>...>, true>
@@ -57,7 +57,7 @@
 81:42-81:43  operator  '+' -> (builtin) key=partial:PFold@81:8<L<pack<S>...>, true> how=builtin
 81:8-81:13  spec-target  'PFold' -> PFold@77:35 in=PFold@81:8
 89:16-89:18  type  'Ts' -> Ts@88:20 in=PCall@89:8
-89:14-89:15  template  'L' -> L@72:28 in=PCall@89:8
+89:14-89:15  template  'L' -> L@72:28 in=PCall@89:8 routes=ord(::->L@72:28)
 89:35-89:37  expr  'vf' -> (dependent) in=PCall@89:8 held def=2+adl
 89:35-89:37  expr  'vf' def=vf@74:6
 89:35-89:37  expr  'vf' def=vf@75:6
@@ -70,14 +70,14 @@
 89:42-89:43  expr  'k' -> S::k@15:24 key=partial:PCall@89:8<L<pack<S>...>, true>
 89:8-89:13  spec-target  'PCall' -> PCall@85:35 in=PCall@89:8
 97:16-97:18  type  'Ts' -> Ts@96:20 in=PInit@97:8
-97:14-97:15  template  'L' -> L@72:28 in=PInit@97:8
+97:14-97:15  template  'L' -> L@72:28 in=PInit@97:8 routes=ord(::->L@72:28)
 97:38-97:40  nns  'Ts' -> Ts@96:20 in=PInit@97:8
 97:42-97:43  expr  'k' -> (dependent) q=97:38 in=PInit@97:8 dep-lookup=type-member
 97:42-97:43  expr  'k' -> S::k@15:24 key=partial:PInit@97:8<L<pack<S>...>, true>
-97:35-97:37  template  'IL' -> IL@73:26 in=PInit@97:8
+97:35-97:37  template  'IL' -> IL@73:26 in=PInit@97:8 routes=ord(::->IL@73:26)
 97:8-97:13  spec-target  'PInit' -> PInit@93:35 in=PInit@97:8
 105:22-105:24  type  'Ts' -> Ts@104:20 in=PNestedPack@105:8
-105:20-105:21  template  'L' -> L@72:28 in=PNestedPack@105:8
+105:20-105:21  template  'L' -> L@72:28 in=PNestedPack@105:8 routes=ord(::->L@72:28)
 105:52-105:54  nns  'Ts' -> Ts@104:20 in=PNestedPack@105:8
 105:56-105:57  expr  'k' -> (dependent) q=105:52 in=PNestedPack@105:8 dep-lookup=type-member
 105:56-105:57  expr  'k' -> S::k@15:24 key=partial:PNestedPack@105:8<L<pack<S>...>, true>
@@ -86,31 +86,31 @@
 105:65-105:66  operator  '>' -> (dependent) in=PNestedPack@105:8 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 105:65-105:66  operator  '>' -> (builtin) key=partial:PNestedPack@105:8<L<pack<S>...>, true> how=builtin names=operator>,operator<=> routes=none
 105:8-105:19  spec-target  'PNestedPack' -> PNestedPack@101:35 in=PNestedPack@105:8
-109:23-109:24  type  'S' -> S@11:8 in=static_assert@109:1
-109:21-109:22  template  'L' -> L@72:28 in=static_assert@109:1
-109:15-109:20  nns  'PFold' -> PFold@77:35 in=static_assert@109:1
+109:23-109:24  type  'S' -> S@11:8 in=static_assert@109:1 routes=ord(::->S@11:8)
+109:21-109:22  template  'L' -> L@72:28 in=static_assert@109:1 routes=ord(::->L@72:28)
+109:15-109:20  nns  'PFold' -> PFold@77:35 in=static_assert@109:1 routes=ord(::->PFold@77:35)
 109:34-109:35  expr  'v' -> PFold<L<S>, true>::v@82:24 q=109:15 in=static_assert@109:1
-110:23-110:24  type  'S' -> S@11:8 in=static_assert@110:1
-110:26-110:32  type  'HasAll' -> HasAll@18:8 in=static_assert@110:1
-110:21-110:22  template  'L' -> L@72:28 in=static_assert@110:1
-110:15-110:20  nns  'PFold' -> PFold@77:35 in=static_assert@110:1
+110:23-110:24  type  'S' -> S@11:8 in=static_assert@110:1 routes=ord(::->S@11:8)
+110:26-110:32  type  'HasAll' -> HasAll@18:8 in=static_assert@110:1 routes=ord(::->HasAll@18:8)
+110:21-110:22  template  'L' -> L@72:28 in=static_assert@110:1 routes=ord(::->L@72:28)
+110:15-110:20  nns  'PFold' -> PFold@77:35 in=static_assert@110:1 routes=ord(::->PFold@77:35)
 110:42-110:43  expr  'v' -> PFold<L<S, HasAll>, true>::v@82:24 q=110:15 in=static_assert@110:1
-111:23-111:24  type  'S' -> S@11:8 in=static_assert@111:1
-111:21-111:22  template  'L' -> L@72:28 in=static_assert@111:1
-111:15-111:20  nns  'PCall' -> PCall@85:35 in=static_assert@111:1
+111:23-111:24  type  'S' -> S@11:8 in=static_assert@111:1 routes=ord(::->S@11:8)
+111:21-111:22  template  'L' -> L@72:28 in=static_assert@111:1 routes=ord(::->L@72:28)
+111:15-111:20  nns  'PCall' -> PCall@85:35 in=static_assert@111:1 routes=ord(::->PCall@85:35)
 111:34-111:35  expr  'v' -> PCall<L<S>, true>::v@90:24 q=111:15 in=static_assert@111:1
-112:23-112:24  type  'S' -> S@11:8 in=static_assert@112:1
-112:26-112:32  type  'HasAll' -> HasAll@18:8 in=static_assert@112:1
-112:21-112:22  template  'L' -> L@72:28 in=static_assert@112:1
-112:15-112:20  nns  'PCall' -> PCall@85:35 in=static_assert@112:1
+112:23-112:24  type  'S' -> S@11:8 in=static_assert@112:1 routes=ord(::->S@11:8)
+112:26-112:32  type  'HasAll' -> HasAll@18:8 in=static_assert@112:1 routes=ord(::->HasAll@18:8)
+112:21-112:22  template  'L' -> L@72:28 in=static_assert@112:1 routes=ord(::->L@72:28)
+112:15-112:20  nns  'PCall' -> PCall@85:35 in=static_assert@112:1 routes=ord(::->PCall@85:35)
 112:42-112:43  expr  'v' -> PCall<L<S, HasAll>, true>::v@90:24 q=112:15 in=static_assert@112:1
-113:23-113:24  type  'S' -> S@11:8 in=static_assert@113:1
-113:21-113:22  template  'L' -> L@72:28 in=static_assert@113:1
-113:15-113:20  nns  'PInit' -> PInit@93:35 in=static_assert@113:1
+113:23-113:24  type  'S' -> S@11:8 in=static_assert@113:1 routes=ord(::->S@11:8)
+113:21-113:22  template  'L' -> L@72:28 in=static_assert@113:1 routes=ord(::->L@72:28)
+113:15-113:20  nns  'PInit' -> PInit@93:35 in=static_assert@113:1 routes=ord(::->PInit@93:35)
 113:34-113:35  expr  'v' -> PInit<L<S>, true>::v@98:24 q=113:15 in=static_assert@113:1
-114:29-114:30  type  'S' -> S@11:8 in=static_assert@114:1
-114:27-114:28  template  'L' -> L@72:28 in=static_assert@114:1
-114:15-114:26  nns  'PNestedPack' -> PNestedPack@101:35 in=static_assert@114:1
+114:29-114:30  type  'S' -> S@11:8 in=static_assert@114:1 routes=ord(::->S@11:8)
+114:27-114:28  template  'L' -> L@72:28 in=static_assert@114:1 routes=ord(::->L@72:28)
+114:15-114:26  nns  'PNestedPack' -> PNestedPack@101:35 in=static_assert@114:1 routes=ord(::->PNestedPack@101:35)
 114:40-114:41  expr  'v' -> PNestedPack<L<S>, true>::v@106:24 q=114:15 in=static_assert@114:1
 123:17-123:18  type  'T' -> T@122:17 in=PMidType@123:8
 123:40-123:41  nns  'T' -> T@122:17 in=PMidType@123:8
@@ -148,28 +148,28 @@
 155:48-155:52  nns  'Nope' -> (unresolved) key=partial:PMidPrefix@155:8<S, false>
 155:54-155:60  type  'Deeper' -> (dependent) q=155:48 in=PMidPrefix@155:8 dep-lookup=type-member
 155:8-155:18  spec-target  'PMidPrefix' -> PMidPrefix@151:35 in=PMidPrefix@155:8
-159:24-159:25  type  'S' -> S@11:8 in=static_assert@159:1
-159:15-159:23  nns  'PMidType' -> PMidType@119:35 in=static_assert@159:1
+159:24-159:25  type  'S' -> S@11:8 in=static_assert@159:1 routes=ord(::->S@11:8)
+159:15-159:23  nns  'PMidType' -> PMidType@119:35 in=static_assert@159:1 routes=ord(::->PMidType@119:35)
 159:35-159:36  expr  'v' -> PMidType<S, false>::v@124:24 q=159:15 in=static_assert@159:1
-160:15-160:23  nns  'PMidType' -> PMidType@119:35 in=static_assert@160:1
+160:15-160:23  nns  'PMidType' -> PMidType@119:35 in=static_assert@160:1 routes=ord(::->PMidType@119:35)
 160:37-160:38  expr  'v' -> PMidType<int, false>::v@124:24 q=160:15 in=static_assert@160:1
-161:28-161:29  type  'S' -> S@11:8 in=static_assert@161:1
-161:15-161:27  nns  'PMidTmplType' -> PMidTmplType@127:35 in=static_assert@161:1
+161:28-161:29  type  'S' -> S@11:8 in=static_assert@161:1 routes=ord(::->S@11:8)
+161:15-161:27  nns  'PMidTmplType' -> PMidTmplType@127:35 in=static_assert@161:1 routes=ord(::->PMidTmplType@127:35)
 161:39-161:40  expr  'v' -> PMidTmplType<S, false>::v@132:24 q=161:15 in=static_assert@161:1
-162:15-162:27  nns  'PMidTmplType' -> PMidTmplType@127:35 in=static_assert@162:1
+162:15-162:27  nns  'PMidTmplType' -> PMidTmplType@127:35 in=static_assert@162:1 routes=ord(::->PMidTmplType@127:35)
 162:41-162:42  expr  'v' -> PMidTmplType<int, false>::v@132:24 q=162:15 in=static_assert@162:1
-163:24-163:25  type  'S' -> S@11:8 in=static_assert@163:1
-163:15-163:23  nns  'PMidExpr' -> PMidExpr@135:35 in=static_assert@163:1
+163:24-163:25  type  'S' -> S@11:8 in=static_assert@163:1 routes=ord(::->S@11:8)
+163:15-163:23  nns  'PMidExpr' -> PMidExpr@135:35 in=static_assert@163:1 routes=ord(::->PMidExpr@135:35)
 163:35-163:36  expr  'v' -> PMidExpr<S, false>::v@140:24 q=163:15 in=static_assert@163:1
-164:15-164:23  nns  'PMidExpr' -> PMidExpr@135:35 in=static_assert@164:1
+164:15-164:23  nns  'PMidExpr' -> PMidExpr@135:35 in=static_assert@164:1 routes=ord(::->PMidExpr@135:35)
 164:37-164:38  expr  'v' -> PMidExpr<int, false>::v@140:24 q=164:15 in=static_assert@164:1
-165:28-165:29  type  'S' -> S@11:8 in=static_assert@165:1
-165:15-165:27  nns  'PMidTmplExpr' -> PMidTmplExpr@143:35 in=static_assert@165:1
+165:28-165:29  type  'S' -> S@11:8 in=static_assert@165:1 routes=ord(::->S@11:8)
+165:15-165:27  nns  'PMidTmplExpr' -> PMidTmplExpr@143:35 in=static_assert@165:1 routes=ord(::->PMidTmplExpr@143:35)
 165:39-165:40  expr  'v' -> PMidTmplExpr<S, false>::v@148:24 q=165:15 in=static_assert@165:1
-166:15-166:27  nns  'PMidTmplExpr' -> PMidTmplExpr@143:35 in=static_assert@166:1
+166:15-166:27  nns  'PMidTmplExpr' -> PMidTmplExpr@143:35 in=static_assert@166:1 routes=ord(::->PMidTmplExpr@143:35)
 166:41-166:42  expr  'v' -> PMidTmplExpr<int, false>::v@148:24 q=166:15 in=static_assert@166:1
-167:26-167:27  type  'S' -> S@11:8 in=static_assert@167:1
-167:15-167:25  nns  'PMidPrefix' -> PMidPrefix@151:35 in=static_assert@167:1
+167:26-167:27  type  'S' -> S@11:8 in=static_assert@167:1 routes=ord(::->S@11:8)
+167:15-167:25  nns  'PMidPrefix' -> PMidPrefix@151:35 in=static_assert@167:1 routes=ord(::->PMidPrefix@151:35)
 167:37-167:38  expr  'v' -> PMidPrefix<S, false>::v@156:24 q=167:15 in=static_assert@167:1
 187:18-187:19  type  'T' -> T@186:17 in=PQualLast@187:8
 187:32-187:33  nns  'T' -> T@186:17 in=PQualLast@187:8
@@ -212,23 +212,23 @@
 219:69-219:70  expr  'v' -> (dependent) q=219:51 in=PQualTmplNnsLast@219:8 dep-lookup=type-member
 219:69-219:70  expr  'v' -> (unresolved) key=partial:PQualTmplNnsLast@219:8<TAnoc, false>
 219:8-219:24  spec-target  'PQualTmplNnsLast' -> PQualTmplNnsLast@215:35 in=PQualTmplNnsLast@219:8
-223:25-223:27  type  'D4' -> D4@172:8 in=static_assert@223:1
-223:15-223:24  nns  'PQualLast' -> PQualLast@183:35 in=static_assert@223:1
+223:25-223:27  type  'D4' -> D4@172:8 in=static_assert@223:1 routes=ord(::->D4@172:8)
+223:15-223:24  nns  'PQualLast' -> PQualLast@183:35 in=static_assert@223:1 routes=ord(::->PQualLast@183:35)
 223:37-223:38  expr  'v' -> PQualLast<D4, false>::v@188:24 q=223:15 in=static_assert@223:1
-224:29-224:31  type  'D4' -> D4@172:8 in=static_assert@224:1
-224:15-224:28  nns  'PQualCallLast' -> PQualCallLast@191:35 in=static_assert@224:1
+224:29-224:31  type  'D4' -> D4@172:8 in=static_assert@224:1 routes=ord(::->D4@172:8)
+224:15-224:28  nns  'PQualCallLast' -> PQualCallLast@191:35 in=static_assert@224:1 routes=ord(::->PQualCallLast@191:35)
 224:41-224:42  expr  'v' -> PQualCallLast<D4, false>::v@196:24 q=224:15 in=static_assert@224:1
-225:29-225:31  type  'D4' -> D4@172:8 in=static_assert@225:1
-225:15-225:28  nns  'PQualAddrLast' -> PQualAddrLast@199:35 in=static_assert@225:1
+225:29-225:31  type  'D4' -> D4@172:8 in=static_assert@225:1 routes=ord(::->D4@172:8)
+225:15-225:28  nns  'PQualAddrLast' -> PQualAddrLast@199:35 in=static_assert@225:1 routes=ord(::->PQualAddrLast@199:35)
 225:41-225:42  expr  'v' -> PQualAddrLast<D4, false>::v@204:24 q=225:15 in=static_assert@225:1
-226:31-226:33  type  'D4' -> D4@172:8 in=static_assert@226:1
-226:15-226:30  nns  'PQualTypeAsExpr' -> PQualTypeAsExpr@207:35 in=static_assert@226:1
+226:31-226:33  type  'D4' -> D4@172:8 in=static_assert@226:1 routes=ord(::->D4@172:8)
+226:15-226:30  nns  'PQualTypeAsExpr' -> PQualTypeAsExpr@207:35 in=static_assert@226:1 routes=ord(::->PQualTypeAsExpr@207:35)
 226:43-226:44  expr  'v' -> PQualTypeAsExpr<D4, false>::v@212:24 q=226:15 in=static_assert@226:1
-227:32-227:37  type  'TAnoc' -> TAnoc@178:8 in=static_assert@227:1
-227:15-227:31  nns  'PQualTmplNnsLast' -> PQualTmplNnsLast@215:35 in=static_assert@227:1
+227:32-227:37  type  'TAnoc' -> TAnoc@178:8 in=static_assert@227:1 routes=ord(::->TAnoc@178:8)
+227:15-227:31  nns  'PQualTmplNnsLast' -> PQualTmplNnsLast@215:35 in=static_assert@227:1 routes=ord(::->PQualTmplNnsLast@215:35)
 227:47-227:48  expr  'v' -> PQualTmplNnsLast<TAnoc, false>::v@220:24 q=227:15 in=static_assert@227:1
 237:17-237:18  type  'X' -> X@236:21 in=H4::A::M::x@237:13
-248:16-248:18  nns  'H4' -> H4@234:8 in=H4Obj@248:8
+248:16-248:18  nns  'H4' -> H4@234:8 in=H4Obj@248:8 routes=ord(::->H4@234:8)
 248:20-248:21  base  'A' -> H4::A@235:10 q=248:16 in=H4Obj@248:8
 257:18-257:19  type  'T' -> T@256:17 in=PMArgExpr@257:8
 257:21-257:22  type  'U' -> U@256:26 in=PMArgExpr@257:8
@@ -286,7 +286,7 @@
 289:8-289:23  spec-target  'PTidArgDecltype' -> PTidArgDecltype@285:44 in=PTidArgDecltype@289:8
 297:19-297:20  type  'T' -> T@296:17 in=PMemTidArg@297:8
 297:22-297:23  type  'U' -> U@296:26 in=PMemTidArg@297:8
-297:34-297:39  type  'H4Obj' -> H4Obj@248:8 in=PMemTidArg@297:8
+297:34-297:39  type  'H4Obj' -> H4Obj@248:8 in=PMemTidArg@297:8 routes=ord(::->H4Obj@248:8)
 297:45-297:46  expr  't' -> t@297:40 in=PMemTidArg@297:8
 297:47-297:48  nns  'T' -> T@296:17 in=PMemTidArg@297:8
 297:50-297:51  nns  'A' -> (dependent) q=297:47 in=PMemTidArg@297:8 dep-lookup=type-member
@@ -319,58 +319,58 @@
 321:75-321:76  type  'x' -> (dependent) q=321:62 in=PMBadArityInNns@321:8 dep-lookup=type-member
 321:8-321:23  spec-target  'PMBadArityInNns' -> PMBadArityInNns@317:35 in=PMBadArityInNns@321:8
 329:25-329:26  type  'T' -> T@328:17 in=PMemNonScopeQual@329:8
-329:37-329:42  type  'H4Obj' -> H4Obj@248:8 in=PMemNonScopeQual@329:8
+329:37-329:42  type  'H4Obj' -> H4Obj@248:8 in=PMemNonScopeQual@329:8 routes=ord(::->H4Obj@248:8)
 329:48-329:49  expr  't' -> t@329:43 in=PMemNonScopeQual@329:8
 329:50-329:51  nns  'T' -> T@328:17 in=PMemNonScopeQual@329:8
 329:53-329:54  nns  'A' -> (dependent) q=329:50 in=PMemNonScopeQual@329:8 dep-lookup=type-member
 329:53-329:54  nns  'A' -> (unresolved) key=partial:PMemNonScopeQual@329:8<H4::AInt, false>
 329:56-329:57  member  'x' -> (dependent) q=329:53 in=PMemNonScopeQual@329:8 dep-lookup=type-member
 329:8-329:24  spec-target  'PMemNonScopeQual' -> PMemNonScopeQual@325:35 in=PMemNonScopeQual@329:8
-333:25-333:27  type  'H4' -> H4@234:8 in=static_assert@333:1
-333:29-333:32  type  'H4U' -> H4U@249:8 in=static_assert@333:1
-333:15-333:24  nns  'PMArgExpr' -> PMArgExpr@253:44 in=static_assert@333:1
+333:25-333:27  type  'H4' -> H4@234:8 in=static_assert@333:1 routes=ord(::->H4@234:8)
+333:29-333:32  type  'H4U' -> H4U@249:8 in=static_assert@333:1 routes=ord(::->H4U@249:8)
+333:15-333:24  nns  'PMArgExpr' -> PMArgExpr@253:44 in=static_assert@333:1 routes=ord(::->PMArgExpr@253:44)
 333:42-333:43  expr  'v' -> PMArgExpr<H4, H4U, false>::v@258:24 q=333:15 in=static_assert@333:1
-334:25-334:27  type  'H4' -> H4@234:8 in=static_assert@334:1
-334:29-334:32  type  'H4U' -> H4U@249:8 in=static_assert@334:1
-334:15-334:24  nns  'PMArgType' -> PMArgType@261:44 in=static_assert@334:1
+334:25-334:27  type  'H4' -> H4@234:8 in=static_assert@334:1 routes=ord(::->H4@234:8)
+334:29-334:32  type  'H4U' -> H4U@249:8 in=static_assert@334:1 routes=ord(::->H4U@249:8)
+334:15-334:24  nns  'PMArgType' -> PMArgType@261:44 in=static_assert@334:1 routes=ord(::->PMArgType@261:44)
 334:42-334:43  expr  'v' -> PMArgType<H4, H4U, false>::v@266:24 q=334:15 in=static_assert@334:1
-335:31-335:33  type  'H4' -> H4@234:8 in=static_assert@335:1
-335:35-335:38  type  'H4U' -> H4U@249:8 in=static_assert@335:1
-335:15-335:30  nns  'PMArgDirectType' -> PMArgDirectType@269:44 in=static_assert@335:1
+335:31-335:33  type  'H4' -> H4@234:8 in=static_assert@335:1 routes=ord(::->H4@234:8)
+335:35-335:38  type  'H4U' -> H4U@249:8 in=static_assert@335:1 routes=ord(::->H4U@249:8)
+335:15-335:30  nns  'PMArgDirectType' -> PMArgDirectType@269:44 in=static_assert@335:1 routes=ord(::->PMArgDirectType@269:44)
 335:48-335:49  expr  'v' -> PMArgDirectType<H4, H4U, false>::v@274:24 q=335:15 in=static_assert@335:1
-336:26-336:28  type  'H4' -> H4@234:8 in=static_assert@336:1
-336:30-336:33  type  'H4U' -> H4U@249:8 in=static_assert@336:1
-336:15-336:25  nns  'PTidArgVar' -> PTidArgVar@277:44 in=static_assert@336:1
+336:26-336:28  type  'H4' -> H4@234:8 in=static_assert@336:1 routes=ord(::->H4@234:8)
+336:30-336:33  type  'H4U' -> H4U@249:8 in=static_assert@336:1 routes=ord(::->H4U@249:8)
+336:15-336:25  nns  'PTidArgVar' -> PTidArgVar@277:44 in=static_assert@336:1 routes=ord(::->PTidArgVar@277:44)
 336:43-336:44  expr  'v' -> PTidArgVar<H4, H4U, false>::v@282:24 q=336:15 in=static_assert@336:1
-337:31-337:33  type  'H4' -> H4@234:8 in=static_assert@337:1
-337:35-337:38  type  'H4U' -> H4U@249:8 in=static_assert@337:1
-337:15-337:30  nns  'PTidArgDecltype' -> PTidArgDecltype@285:44 in=static_assert@337:1
+337:31-337:33  type  'H4' -> H4@234:8 in=static_assert@337:1 routes=ord(::->H4@234:8)
+337:35-337:38  type  'H4U' -> H4U@249:8 in=static_assert@337:1 routes=ord(::->H4U@249:8)
+337:15-337:30  nns  'PTidArgDecltype' -> PTidArgDecltype@285:44 in=static_assert@337:1 routes=ord(::->PTidArgDecltype@285:44)
 337:48-337:49  expr  'v' -> PTidArgDecltype<H4, H4U, false>::v@290:24 q=337:15 in=static_assert@337:1
-338:26-338:28  type  'H4' -> H4@234:8 in=static_assert@338:1
-338:30-338:33  type  'H4U' -> H4U@249:8 in=static_assert@338:1
-338:15-338:25  nns  'PMemTidArg' -> PMemTidArg@293:44 in=static_assert@338:1
+338:26-338:28  type  'H4' -> H4@234:8 in=static_assert@338:1 routes=ord(::->H4@234:8)
+338:30-338:33  type  'H4U' -> H4U@249:8 in=static_assert@338:1 routes=ord(::->H4U@249:8)
+338:15-338:25  nns  'PMemTidArg' -> PMemTidArg@293:44 in=static_assert@338:1 routes=ord(::->PMemTidArg@293:44)
 338:43-338:44  expr  'v' -> PMemTidArg<H4, H4U, false>::v@298:24 q=338:15 in=static_assert@338:1
-339:34-339:36  type  'H4' -> H4@234:8 in=static_assert@339:1
-339:15-339:33  nns  'PNonTypeAsTypename' -> PNonTypeAsTypename@301:35 in=static_assert@339:1
+339:34-339:36  type  'H4' -> H4@234:8 in=static_assert@339:1 routes=ord(::->H4@234:8)
+339:15-339:33  nns  'PNonTypeAsTypename' -> PNonTypeAsTypename@301:35 in=static_assert@339:1 routes=ord(::->PNonTypeAsTypename@301:35)
 339:46-339:47  expr  'v' -> PNonTypeAsTypename<H4, false>::v@306:24 q=339:15 in=static_assert@339:1
-340:37-340:39  type  'H4' -> H4@234:8 in=static_assert@340:1
-340:15-340:36  nns  'PTmplNoArgsAsTypename' -> PTmplNoArgsAsTypename@309:35 in=static_assert@340:1
+340:37-340:39  type  'H4' -> H4@234:8 in=static_assert@340:1 routes=ord(::->H4@234:8)
+340:15-340:36  nns  'PTmplNoArgsAsTypename' -> PTmplNoArgsAsTypename@309:35 in=static_assert@340:1 routes=ord(::->PTmplNoArgsAsTypename@309:35)
 340:49-340:50  expr  'v' -> PTmplNoArgsAsTypename<H4, false>::v@314:24 q=340:15 in=static_assert@340:1
-341:31-341:33  type  'H4' -> H4@234:8 in=static_assert@341:1
-341:15-341:30  nns  'PMBadArityInNns' -> PMBadArityInNns@317:35 in=static_assert@341:1
+341:31-341:33  type  'H4' -> H4@234:8 in=static_assert@341:1 routes=ord(::->H4@234:8)
+341:15-341:30  nns  'PMBadArityInNns' -> PMBadArityInNns@317:35 in=static_assert@341:1 routes=ord(::->PMBadArityInNns@317:35)
 341:43-341:44  expr  'v' -> PMBadArityInNns<H4, false>::v@322:24 q=341:15 in=static_assert@341:1
-342:32-342:34  nns  'H4' -> H4@234:8 in=static_assert@342:1
+342:32-342:34  nns  'H4' -> H4@234:8 in=static_assert@342:1 routes=ord(::->H4@234:8)
 342:36-342:40  type  'AInt' -> H4::AInt@244:10 q=342:32 in=static_assert@342:1
-342:15-342:31  nns  'PMemNonScopeQual' -> PMemNonScopeQual@325:35 in=static_assert@342:1
+342:15-342:31  nns  'PMemNonScopeQual' -> PMemNonScopeQual@325:35 in=static_assert@342:1 routes=ord(::->PMemNonScopeQual@325:35)
 342:50-342:51  expr  'v' -> PMemNonScopeQual<H4::AInt, false>::v@330:24 q=342:15 in=static_assert@342:1
 351:11-351:12  type  'T' -> T@350:17 in=PW@351:8
 351:36-351:37  nns  'T' -> T@350:17 in=PW@351:8
 351:39-351:40  nns  'A' -> (dependent) q=351:36 in=PW@351:8 dep-lookup=type-member
 351:51-351:55  template  'Nope' -> (dependent) q=351:39 in=PW@351:8 dep-lookup=type-member
-351:34-351:35  template  'W' -> W@345:42 in=PW@351:8
+351:34-351:35  template  'W' -> W@345:42 in=PW@351:8 routes=ord(::->W@345:42)
 351:8-351:10  spec-target  'PW' -> PW@347:35 in=PW@351:8
 359:20-359:21  type  'T' -> T@358:17 in=PPseudoDtor@359:8
-359:32-359:37  type  'H4Obj' -> H4Obj@248:8 in=PPseudoDtor@359:8
+359:32-359:37  type  'H4Obj' -> H4Obj@248:8 in=PPseudoDtor@359:8 routes=ord(::->H4Obj@248:8)
 359:43-359:44  expr  't' -> t@359:38 in=PPseudoDtor@359:8
 359:45-359:46  nns  'T' -> T@358:17 in=PPseudoDtor@359:8
 359:48-359:49  nns  'A' -> (dependent) q=359:45 in=PPseudoDtor@359:8 dep-lookup=type-member
@@ -378,7 +378,7 @@
 359:8-359:19  spec-target  'PPseudoDtor' -> PPseudoDtor@355:35 in=PPseudoDtor@359:8
 367:17-367:18  type  'T' -> T@366:17 in=PMemConv@367:8
 367:20-367:21  type  'U' -> U@366:26 in=PMemConv@367:8
-367:32-367:37  type  'H4Obj' -> H4Obj@248:8 in=PMemConv@367:8
+367:32-367:37  type  'H4Obj' -> H4Obj@248:8 in=PMemConv@367:8 routes=ord(::->H4Obj@248:8)
 367:43-367:44  expr  't' -> t@367:38 in=PMemConv@367:8
 367:45-367:46  nns  'T' -> T@366:17 in=PMemConv@367:8
 367:48-367:49  nns  'A' -> (dependent) q=367:45 in=PMemConv@367:8 dep-lookup=type-member
@@ -431,7 +431,7 @@
 426:8-426:27  spec-target  'PNestedReqInTmplArg' -> PNestedReqInTmplArg@422:44 in=PNestedReqInTmplArg@426:8
 439:5-439:6  type  'T' -> T@437:17 in=PNestedReqInnerThenSilentOuter@438:8
 439:8-439:9  type  'U' -> U@437:26 in=PNestedReqInnerThenSilentOuter@438:8
-440:14-440:19  type  'H4Obj' -> H4Obj@248:8 in=PNestedReqInnerThenSilentOuter@438:8
+440:14-440:19  type  'H4Obj' -> H4Obj@248:8 in=PNestedReqInnerThenSilentOuter@438:8 routes=ord(::->H4Obj@248:8)
 441:28-441:29  nns  'U' -> U@437:26 in=PNestedReqInnerThenSilentOuter@438:8
 441:31-441:35  type  'Nope' -> (dependent) q=441:28 in=PNestedReqInnerThenSilentOuter@438:8 dep-lookup=type-member
 441:40-441:41  expr  't' -> t@440:20 in=PNestedReqInnerThenSilentOuter@438:8
@@ -440,34 +440,34 @@
 441:49-441:53  type  'nope' -> (dependent) q=441:45 tilde=441:48 in=PNestedReqInnerThenSilentOuter@438:8 dep-lookup=type-member held
 441:38-441:39  operator  ',' -> (dependent) in=PNestedReqInnerThenSilentOuter@438:8 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 438:8-438:38  spec-target  'PNestedReqInnerThenSilentOuter' -> PNestedReqInnerThenSilentOuter@434:44 in=PNestedReqInnerThenSilentOuter@438:8
-446:18-446:20  type  'H4' -> H4@234:8 in=static_assert@446:1
-446:15-446:17  nns  'PW' -> PW@347:35 in=static_assert@446:1
+446:18-446:20  type  'H4' -> H4@234:8 in=static_assert@446:1 routes=ord(::->H4@234:8)
+446:15-446:17  nns  'PW' -> PW@347:35 in=static_assert@446:1 routes=ord(::->PW@347:35)
 446:30-446:31  expr  'v' -> PW<H4, false>::v@352:24 q=446:15 in=static_assert@446:1
-447:27-447:29  type  'H4' -> H4@234:8 in=static_assert@447:1
-447:15-447:26  nns  'PPseudoDtor' -> PPseudoDtor@355:35 in=static_assert@447:1
+447:27-447:29  type  'H4' -> H4@234:8 in=static_assert@447:1 routes=ord(::->H4@234:8)
+447:15-447:26  nns  'PPseudoDtor' -> PPseudoDtor@355:35 in=static_assert@447:1 routes=ord(::->PPseudoDtor@355:35)
 447:39-447:40  expr  'v' -> PPseudoDtor<H4, false>::v@360:24 q=447:15 in=static_assert@447:1
-448:24-448:26  type  'H4' -> H4@234:8 in=static_assert@448:1
-448:28-448:31  type  'H4U' -> H4U@249:8 in=static_assert@448:1
-448:15-448:23  nns  'PMemConv' -> PMemConv@363:44 in=static_assert@448:1
+448:24-448:26  type  'H4' -> H4@234:8 in=static_assert@448:1 routes=ord(::->H4@234:8)
+448:28-448:31  type  'H4U' -> H4U@249:8 in=static_assert@448:1 routes=ord(::->H4U@249:8)
+448:15-448:23  nns  'PMemConv' -> PMemConv@363:44 in=static_assert@448:1 routes=ord(::->PMemConv@363:44)
 448:41-448:42  expr  'v' -> PMemConv<H4, H4U, false>::v@368:24 q=448:15 in=static_assert@448:1
-449:27-449:36  type  'RelookObj' -> RelookObj@374:8 in=static_assert@449:1
-449:15-449:26  nns  'PRelookFail' -> PRelookFail@381:35 in=static_assert@449:1
+449:27-449:36  type  'RelookObj' -> RelookObj@374:8 in=static_assert@449:1 routes=ord(::->RelookObj@374:8)
+449:15-449:26  nns  'PRelookFail' -> PRelookFail@381:35 in=static_assert@449:1 routes=ord(::->PRelookFail@381:35)
 449:46-449:47  expr  'v' -> PRelookFail<RelookObj, false>::v@386:24 q=449:15 in=static_assert@449:1
-450:26-450:31  type  'H5Obj' -> H5Obj@389:8 in=static_assert@450:1
-450:33-450:36  type  'H4U' -> H4U@249:8 in=static_assert@450:1
-450:15-450:25  nns  'PH5MemRoot' -> PH5MemRoot@396:44 in=static_assert@450:1
+450:26-450:31  type  'H5Obj' -> H5Obj@389:8 in=static_assert@450:1 routes=ord(::->H5Obj@389:8)
+450:33-450:36  type  'H4U' -> H4U@249:8 in=static_assert@450:1 routes=ord(::->H4U@249:8)
+450:15-450:25  nns  'PH5MemRoot' -> PH5MemRoot@396:44 in=static_assert@450:1 routes=ord(::->PH5MemRoot@396:44)
 450:46-450:47  expr  'v' -> PH5MemRoot<H5Obj, H4U, false>::v@401:24 q=450:15 in=static_assert@450:1
-451:40-451:42  type  'H4' -> H4@234:8 in=static_assert@451:1
-451:44-451:47  type  'H4U' -> H4U@249:8 in=static_assert@451:1
-451:15-451:39  nns  'PNestedReqInnerThenOuter' -> PNestedReqInnerThenOuter@409:44 in=static_assert@451:1
+451:40-451:42  type  'H4' -> H4@234:8 in=static_assert@451:1 routes=ord(::->H4@234:8)
+451:44-451:47  type  'H4U' -> H4U@249:8 in=static_assert@451:1 routes=ord(::->H4U@249:8)
+451:15-451:39  nns  'PNestedReqInnerThenOuter' -> PNestedReqInnerThenOuter@409:44 in=static_assert@451:1 routes=ord(::->PNestedReqInnerThenOuter@409:44)
 451:57-451:58  expr  'v' -> PNestedReqInnerThenOuter<H4, H4U, false>::v@419:24 q=451:15 in=static_assert@451:1
-452:35-452:41  type  'H4Bool' -> H4Bool@404:8 in=static_assert@452:1
-452:43-452:46  type  'H4U' -> H4U@249:8 in=static_assert@452:1
-452:15-452:34  nns  'PNestedReqInTmplArg' -> PNestedReqInTmplArg@422:44 in=static_assert@452:1
+452:35-452:41  type  'H4Bool' -> H4Bool@404:8 in=static_assert@452:1 routes=ord(::->H4Bool@404:8)
+452:43-452:46  type  'H4U' -> H4U@249:8 in=static_assert@452:1 routes=ord(::->H4U@249:8)
+452:15-452:34  nns  'PNestedReqInTmplArg' -> PNestedReqInTmplArg@422:44 in=static_assert@452:1 routes=ord(::->PNestedReqInTmplArg@422:44)
 452:56-452:57  expr  'v' -> PNestedReqInTmplArg<H4Bool, H4U, false>::v@431:24 q=452:15 in=static_assert@452:1
-453:46-453:48  type  'H4' -> H4@234:8 in=static_assert@453:1
-453:50-453:53  type  'H4U' -> H4U@249:8 in=static_assert@453:1
-453:15-453:45  nns  'PNestedReqInnerThenSilentOuter' -> PNestedReqInnerThenSilentOuter@434:44 in=static_assert@453:1
+453:46-453:48  type  'H4' -> H4@234:8 in=static_assert@453:1 routes=ord(::->H4@234:8)
+453:50-453:53  type  'H4U' -> H4U@249:8 in=static_assert@453:1 routes=ord(::->H4U@249:8)
+453:15-453:45  nns  'PNestedReqInnerThenSilentOuter' -> PNestedReqInnerThenSilentOuter@434:44 in=static_assert@453:1 routes=ord(::->PNestedReqInnerThenSilentOuter@434:44)
 453:63-453:64  expr  'v' -> PNestedReqInnerThenSilentOuter<H4, H4U, false>::v@443:24 q=453:15 in=static_assert@453:1
 470:18-470:26  type  'H6NoCopy' -> H6NoCopy@468:8 in=(anonymous)@470:27 how=injected
 477:25-477:26  type  'T' -> T@476:17 in=PWrongArityExtra@477:8
@@ -508,14 +508,14 @@
 525:43-525:44  nns  'T' -> T@524:17 in=PWNnsFail@525:8
 525:46-525:50  nns  'Nope' -> (dependent) q=525:43 in=PWNnsFail@525:8 dep-lookup=type-member
 525:61-525:62  template  'M' -> (dependent) q=525:46 in=PWNnsFail@525:8 dep-lookup=type-member
-525:41-525:42  template  'W' -> W@345:42 in=PWNnsFail@525:8
+525:41-525:42  template  'W' -> W@345:42 in=PWNnsFail@525:8 routes=ord(::->W@345:42)
 525:8-525:17  spec-target  'PWNnsFail' -> PWNnsFail@521:35 in=PWNnsFail@525:8
 534:22-534:23  type  'T' -> T@533:17 in=PRetTypeFalse@534:8
 534:34-534:35  type  'T' -> T@533:17 in=PRetTypeFalse@534:8
 534:43-534:44  expr  't' -> t@534:36 in=PRetTypeFalse@534:8
 534:45-534:46  member  'g' -> (dependent) in=PRetTypeFalse@534:8 held
 534:45-534:46  member  'g' -> H6Obj::g@460:7 key=partial:PRetTypeFalse@534:8<H6Obj, false>
-534:54-534:60  concept  'H6Same' -> H6Same@529:37 in=PRetTypeFalse@534:8
+534:54-534:60  concept  'H6Same' -> H6Same@529:37 in=PRetTypeFalse@534:8 routes=ord(::->H6Same@529:37)
 534:8-534:21  spec-target  'PRetTypeFalse' -> PRetTypeFalse@530:35 in=PRetTypeFalse@534:8
 547:5-547:6  type  'T' -> T@545:17 in=PRetTypeArgFail@546:8
 548:14-548:15  type  'T' -> T@545:17 in=PRetTypeArgFail@546:8
@@ -524,63 +524,63 @@
 548:63-548:64  nns  'T' -> T@545:17 in=PRetTypeArgFail@546:8
 548:66-548:67  nns  'A' -> (dependent) q=548:63 in=PRetTypeArgFail@546:8 dep-lookup=type-member
 548:78-548:82  template  'Nope' -> (dependent) q=548:66 in=PRetTypeArgFail@546:8 dep-lookup=type-member
-548:61-548:62  template  'W' -> W@345:42 in=PRetTypeArgFail@546:8
-548:54-548:60  concept  'H6Same' -> H6Same@529:37 in=PRetTypeArgFail@546:8
+548:61-548:62  template  'W' -> W@345:42 in=PRetTypeArgFail@546:8 routes=ord(::->W@345:42)
+548:54-548:60  concept  'H6Same' -> H6Same@529:37 in=PRetTypeArgFail@546:8 routes=ord(::->H6Same@529:37)
 546:8-546:23  spec-target  'PRetTypeArgFail' -> PRetTypeArgFail@542:35 in=PRetTypeArgFail@546:8
 556:23-556:25  type  'Ts' -> Ts@555:20 in=PPackReqTrue@556:8
-556:21-556:22  template  'L' -> L@72:28 in=PPackReqTrue@556:8
+556:21-556:22  template  'L' -> L@72:28 in=PPackReqTrue@556:8 routes=ord(::->L@72:28)
 556:72-556:74  nns  'Ts' -> Ts@555:20 in=PPackReqTrue@556:8
 556:76-556:77  type  'X' -> (dependent) q=556:72 in=PPackReqTrue@556:8 dep-lookup=type-member
 556:76-556:77  type  'X' -> HasAll::X@20:10 key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true>
 556:76-556:77  type  'X' -> S::X@12:10 key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true>
 556:8-556:20  spec-target  'PPackReqTrue' -> PPackReqTrue@552:35 in=PPackReqTrue@556:8
 564:24-564:26  type  'Ts' -> Ts@563:20 in=PPackReqFalse@564:8
-564:22-564:23  template  'L' -> L@72:28 in=PPackReqFalse@564:8
+564:22-564:23  template  'L' -> L@72:28 in=PPackReqFalse@564:8 routes=ord(::->L@72:28)
 564:73-564:75  nns  'Ts' -> Ts@563:20 in=PPackReqFalse@564:8
 564:77-564:81  type  'Nope' -> (dependent) q=564:73 in=PPackReqFalse@564:8 dep-lookup=type-member
 564:77-564:81  type  'Nope' -> (unresolved) key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false>
 564:77-564:81  type  'Nope' -> HasAll::Nope@19:10 key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false>
 564:8-564:21  spec-target  'PPackReqFalse' -> PPackReqFalse@560:35 in=PPackReqFalse@564:8
-568:32-568:37  type  'H6Obj' -> H6Obj@458:8 in=static_assert@568:1
-568:15-568:31  nns  'PWrongArityExtra' -> PWrongArityExtra@473:35 in=static_assert@568:1
+568:32-568:37  type  'H6Obj' -> H6Obj@458:8 in=static_assert@568:1 routes=ord(::->H6Obj@458:8)
+568:15-568:31  nns  'PWrongArityExtra' -> PWrongArityExtra@473:35 in=static_assert@568:1 routes=ord(::->PWrongArityExtra@473:35)
 568:47-568:48  expr  'v' -> PWrongArityExtra<H6Obj, false>::v@478:24 q=568:15 in=static_assert@568:1
-569:30-569:35  type  'H6Obj' -> H6Obj@458:8 in=static_assert@569:1
-569:15-569:29  nns  'PWrongArityFew' -> PWrongArityFew@481:35 in=static_assert@569:1
+569:30-569:35  type  'H6Obj' -> H6Obj@458:8 in=static_assert@569:1 routes=ord(::->H6Obj@458:8)
+569:15-569:29  nns  'PWrongArityFew' -> PWrongArityFew@481:35 in=static_assert@569:1 routes=ord(::->PWrongArityFew@481:35)
 569:45-569:46  expr  'v' -> PWrongArityFew<H6Obj, false>::v@486:24 q=569:15 in=static_assert@569:1
-570:31-570:36  type  'H6Obj' -> H6Obj@458:8 in=static_assert@570:1
-570:15-570:30  nns  'PCallDataMember' -> PCallDataMember@489:35 in=static_assert@570:1
+570:31-570:36  type  'H6Obj' -> H6Obj@458:8 in=static_assert@570:1 routes=ord(::->H6Obj@458:8)
+570:15-570:30  nns  'PCallDataMember' -> PCallDataMember@489:35 in=static_assert@570:1 routes=ord(::->PCallDataMember@489:35)
 570:46-570:47  expr  'v' -> PCallDataMember<H6Obj, false>::v@494:24 q=570:15 in=static_assert@570:1
-571:30-571:36  type  'H6Priv' -> H6Priv@464:8 in=static_assert@571:1
-571:15-571:29  nns  'PPrivateMember' -> PPrivateMember@497:35 in=static_assert@571:1
+571:30-571:36  type  'H6Priv' -> H6Priv@464:8 in=static_assert@571:1 routes=ord(::->H6Priv@464:8)
+571:15-571:29  nns  'PPrivateMember' -> PPrivateMember@497:35 in=static_assert@571:1 routes=ord(::->PPrivateMember@497:35)
 571:46-571:47  expr  'v' -> PPrivateMember<H6Priv, false>::v@502:24 q=571:15 in=static_assert@571:1
-572:28-572:36  type  'H6NoCopy' -> H6NoCopy@468:8 in=static_assert@572:1
-572:15-572:27  nns  'PDeletedCopy' -> PDeletedCopy@505:35 in=static_assert@572:1
+572:28-572:36  type  'H6NoCopy' -> H6NoCopy@468:8 in=static_assert@572:1 routes=ord(::->H6NoCopy@468:8)
+572:15-572:27  nns  'PDeletedCopy' -> PDeletedCopy@505:35 in=static_assert@572:1 routes=ord(::->PDeletedCopy@505:35)
 572:46-572:47  expr  'v' -> PDeletedCopy<H6NoCopy, false>::v@510:24 q=572:15 in=static_assert@572:1
-573:25-573:30  type  'H6Obj' -> H6Obj@458:8 in=static_assert@573:1
-573:15-573:24  nns  'PSizeofFn' -> PSizeofFn@513:35 in=static_assert@573:1
+573:25-573:30  type  'H6Obj' -> H6Obj@458:8 in=static_assert@573:1 routes=ord(::->H6Obj@458:8)
+573:15-573:24  nns  'PSizeofFn' -> PSizeofFn@513:35 in=static_assert@573:1 routes=ord(::->PSizeofFn@513:35)
 573:40-573:41  expr  'v' -> PSizeofFn<H6Obj, false>::v@518:24 q=573:15 in=static_assert@573:1
-574:25-574:27  type  'H4' -> H4@234:8 in=static_assert@574:1
-574:15-574:24  nns  'PWNnsFail' -> PWNnsFail@521:35 in=static_assert@574:1
+574:25-574:27  type  'H4' -> H4@234:8 in=static_assert@574:1 routes=ord(::->H4@234:8)
+574:15-574:24  nns  'PWNnsFail' -> PWNnsFail@521:35 in=static_assert@574:1 routes=ord(::->PWNnsFail@521:35)
 574:37-574:38  expr  'v' -> PWNnsFail<H4, false>::v@526:24 q=574:15 in=static_assert@574:1
-575:29-575:34  type  'H6Obj' -> H6Obj@458:8 in=static_assert@575:1
-575:15-575:28  nns  'PRetTypeFalse' -> PRetTypeFalse@530:35 in=static_assert@575:1
+575:29-575:34  type  'H6Obj' -> H6Obj@458:8 in=static_assert@575:1 routes=ord(::->H6Obj@458:8)
+575:15-575:28  nns  'PRetTypeFalse' -> PRetTypeFalse@530:35 in=static_assert@575:1 routes=ord(::->PRetTypeFalse@530:35)
 575:44-575:45  expr  'v' -> PRetTypeFalse<H6Obj, false>::v@535:24 q=575:15 in=static_assert@575:1
-576:31-576:43  type  'H6RetFailObj' -> H6RetFailObj@538:8 in=static_assert@576:1
-576:15-576:30  nns  'PRetTypeArgFail' -> PRetTypeArgFail@542:35 in=static_assert@576:1
+576:31-576:43  type  'H6RetFailObj' -> H6RetFailObj@538:8 in=static_assert@576:1 routes=ord(::->H6RetFailObj@538:8)
+576:15-576:30  nns  'PRetTypeArgFail' -> PRetTypeArgFail@542:35 in=static_assert@576:1 routes=ord(::->PRetTypeArgFail@542:35)
 576:53-576:54  expr  'v' -> PRetTypeArgFail<H6RetFailObj, false>::v@549:24 q=576:15 in=static_assert@576:1
-577:30-577:31  type  'S' -> S@11:8 in=static_assert@577:1
-577:33-577:39  type  'HasAll' -> HasAll@18:8 in=static_assert@577:1
-577:28-577:29  template  'L' -> L@72:28 in=static_assert@577:1
-577:15-577:27  nns  'PPackReqTrue' -> PPackReqTrue@552:35 in=static_assert@577:1
+577:30-577:31  type  'S' -> S@11:8 in=static_assert@577:1 routes=ord(::->S@11:8)
+577:33-577:39  type  'HasAll' -> HasAll@18:8 in=static_assert@577:1 routes=ord(::->HasAll@18:8)
+577:28-577:29  template  'L' -> L@72:28 in=static_assert@577:1 routes=ord(::->L@72:28)
+577:15-577:27  nns  'PPackReqTrue' -> PPackReqTrue@552:35 in=static_assert@577:1 routes=ord(::->PPackReqTrue@552:35)
 577:49-577:50  expr  'v' -> PPackReqTrue<L<S, HasAll>, true>::v@557:24 q=577:15 in=static_assert@577:1
-578:31-578:37  type  'HasAll' -> HasAll@18:8 in=static_assert@578:1
-578:39-578:40  type  'S' -> S@11:8 in=static_assert@578:1
-578:29-578:30  template  'L' -> L@72:28 in=static_assert@578:1
-578:15-578:28  nns  'PPackReqFalse' -> PPackReqFalse@560:35 in=static_assert@578:1
+578:31-578:37  type  'HasAll' -> HasAll@18:8 in=static_assert@578:1 routes=ord(::->HasAll@18:8)
+578:39-578:40  type  'S' -> S@11:8 in=static_assert@578:1 routes=ord(::->S@11:8)
+578:29-578:30  template  'L' -> L@72:28 in=static_assert@578:1 routes=ord(::->L@72:28)
+578:15-578:28  nns  'PPackReqFalse' -> PPackReqFalse@560:35 in=static_assert@578:1 routes=ord(::->PPackReqFalse@560:35)
 578:51-578:52  expr  'v' -> PPackReqFalse<L<HasAll, S>, false>::v@565:24 q=578:15 in=static_assert@578:1
 590:5-590:6  type  'T' -> T@588:17 in=IE@589:8
 590:10-590:12  type  'Ts' -> Ts@588:29 in=IE@589:8
-590:8-590:9  template  'L' -> L@72:28 in=IE@589:8
+590:8-590:9  template  'L' -> L@72:28 in=IE@589:8 routes=ord(::->L@72:28)
 591:47-591:49  nns  'Ts' -> Ts@588:29 in=IE@589:8
 591:51-591:52  type  'X' -> (dependent) q=591:47 in=IE@589:8 dep-lookup=type-member
 591:51-591:52  type  'X' -> (unresolved) key=partial:IE@589:8<S, L<pack<int, S>...>, false>
@@ -605,11 +605,11 @@
 610:31-610:32  member  'g' -> (dependent) in=R8@605:8 held
 610:31-610:32  member  'g' -> NXX::g@597:7 key=partial:R8@605:8<NXX, void, false>
 610:45-610:46  type  'U' -> U@604:26 in=R8@605:8
-610:40-610:44  concept  'Any2' -> Any2@595:37 in=R8@605:8
+610:40-610:44  concept  'Any2' -> Any2@595:37 in=R8@605:8 routes=ord(::->Any2@595:37)
 605:8-605:10  spec-target  'R8' -> R8@601:44 in=R8@605:8
 619:11-619:12  type  'T' -> T@618:17 in=R2@619:8
 619:59-619:60  type  'T' -> T@618:17 in=R2@619:8
-619:54-619:58  concept  'Any2' -> Any2@595:37 in=R2@619:8
+619:54-619:58  concept  'Any2' -> Any2@595:37 in=R2@619:8 routes=ord(::->Any2@595:37)
 619:8-619:10  spec-target  'R2' -> R2@615:35 in=R2@619:8
 628:5-628:6  type  'T' -> T@626:17 in=R9@627:8
 628:8-628:9  type  'U' -> U@626:26 in=R9@627:8
@@ -618,7 +618,7 @@
 629:45-629:46  member  'g' -> (dependent) in=R9@627:8 held
 629:45-629:46  member  'g' -> NXX::g@597:7 key=partial:R9@627:8<NXX, int &, false>
 629:59-629:60  type  'U' -> U@626:26 in=R9@627:8
-629:54-629:58  concept  'Any2' -> Any2@595:37 in=R9@627:8
+629:54-629:58  concept  'Any2' -> Any2@595:37 in=R9@627:8 routes=ord(::->Any2@595:37)
 627:8-627:10  spec-target  'R9' -> R9@623:44 in=R9@627:8
 638:5-638:6  type  'T' -> T@636:17 in=R8Top@637:8
 638:8-638:9  type  'U' -> U@636:26 in=R8Top@637:8
@@ -633,7 +633,7 @@
 642:11-642:12  member  'g' -> (dependent) in=R8Top@637:8 held
 642:11-642:12  member  'g' -> NXX::g@597:7 key=partial:R8Top@637:8<NXX, void, false>
 642:25-642:26  type  'U' -> U@636:26 in=R8Top@637:8
-642:20-642:24  concept  'Any2' -> Any2@595:37 in=R8Top@637:8
+642:20-642:24  concept  'Any2' -> Any2@595:37 in=R8Top@637:8 routes=ord(::->Any2@595:37)
 637:8-637:13  spec-target  'R8Top' -> R8Top@633:44 in=R8Top@637:8
 652:5-652:6  type  'T' -> T@650:17 in=PRetTypeNameFail@651:8
 652:8-652:9  type  'U' -> U@650:26 in=PRetTypeNameFail@651:8
@@ -644,37 +644,37 @@
 653:48-653:49  nns  'U' -> U@650:26 in=PRetTypeNameFail@651:8
 653:51-653:55  type  'Nope' -> (dependent) q=653:48 in=PRetTypeNameFail@651:8 dep-lookup=type-member
 653:51-653:55  type  'Nope' -> (unresolved) key=partial:PRetTypeNameFail@651:8<NXX, H4, false>
-653:34-653:38  concept  'Any2' -> Any2@595:37 in=PRetTypeNameFail@651:8
+653:34-653:38  concept  'Any2' -> Any2@595:37 in=PRetTypeNameFail@651:8 routes=ord(::->Any2@595:37)
 651:8-651:24  spec-target  'PRetTypeNameFail' -> PRetTypeNameFail@647:44 in=PRetTypeNameFail@651:8
-657:18-657:19  type  'S' -> S@11:8 in=static_assert@657:1
-657:21-657:22  template  'L' -> L@72:28 in=static_assert@657:1
-657:15-657:17  nns  'IE' -> IE@585:44 in=static_assert@657:1
+657:18-657:19  type  'S' -> S@11:8 in=static_assert@657:1 routes=ord(::->S@11:8)
+657:21-657:22  template  'L' -> L@72:28 in=static_assert@657:1 routes=ord(::->L@72:28)
+657:15-657:17  nns  'IE' -> IE@585:44 in=static_assert@657:1 routes=ord(::->IE@585:44)
 657:33-657:34  expr  'v' -> IE<S, L<>, true>::v@592:24 q=657:15 in=static_assert@657:1
-658:18-658:19  type  'S' -> S@11:8 in=static_assert@658:1
-658:23-658:24  type  'S' -> S@11:8 in=static_assert@658:1
-658:26-658:32  type  'HasAll' -> HasAll@18:8 in=static_assert@658:1
-658:21-658:22  template  'L' -> L@72:28 in=static_assert@658:1
-658:15-658:17  nns  'IE' -> IE@585:44 in=static_assert@658:1
+658:18-658:19  type  'S' -> S@11:8 in=static_assert@658:1 routes=ord(::->S@11:8)
+658:23-658:24  type  'S' -> S@11:8 in=static_assert@658:1 routes=ord(::->S@11:8)
+658:26-658:32  type  'HasAll' -> HasAll@18:8 in=static_assert@658:1 routes=ord(::->HasAll@18:8)
+658:21-658:22  template  'L' -> L@72:28 in=static_assert@658:1 routes=ord(::->L@72:28)
+658:15-658:17  nns  'IE' -> IE@585:44 in=static_assert@658:1 routes=ord(::->IE@585:44)
 658:42-658:43  expr  'v' -> IE<S, L<S, HasAll>, true>::v@592:24 q=658:15 in=static_assert@658:1
-659:18-659:19  type  'S' -> S@11:8 in=static_assert@659:1
-659:28-659:29  type  'S' -> S@11:8 in=static_assert@659:1
-659:21-659:22  template  'L' -> L@72:28 in=static_assert@659:1
-659:15-659:17  nns  'IE' -> IE@585:44 in=static_assert@659:1
+659:18-659:19  type  'S' -> S@11:8 in=static_assert@659:1 routes=ord(::->S@11:8)
+659:28-659:29  type  'S' -> S@11:8 in=static_assert@659:1 routes=ord(::->S@11:8)
+659:21-659:22  template  'L' -> L@72:28 in=static_assert@659:1 routes=ord(::->L@72:28)
+659:15-659:17  nns  'IE' -> IE@585:44 in=static_assert@659:1 routes=ord(::->IE@585:44)
 659:40-659:41  expr  'v' -> IE<S, L<int, S>, false>::v@592:24 q=659:15 in=static_assert@659:1
-660:18-660:21  type  'NXX' -> NXX@596:8 in=static_assert@660:1
-660:15-660:17  nns  'R8' -> R8@601:44 in=static_assert@660:1
+660:18-660:21  type  'NXX' -> NXX@596:8 in=static_assert@660:1 routes=ord(::->NXX@596:8)
+660:15-660:17  nns  'R8' -> R8@601:44 in=static_assert@660:1 routes=ord(::->R8@601:44)
 660:37-660:38  expr  'v' -> R8<NXX, void, false>::v@612:24 q=660:15 in=static_assert@660:1
-661:15-661:17  nns  'R2' -> R2@615:35 in=static_assert@661:1
+661:15-661:17  nns  'R2' -> R2@615:35 in=static_assert@661:1 routes=ord(::->R2@615:35)
 661:32-661:33  expr  'v' -> R2<void, false>::v@620:24 q=661:15 in=static_assert@661:1
-662:18-662:21  type  'NXX' -> NXX@596:8 in=static_assert@662:1
-662:15-662:17  nns  'R9' -> R9@623:44 in=static_assert@662:1
+662:18-662:21  type  'NXX' -> NXX@596:8 in=static_assert@662:1 routes=ord(::->NXX@596:8)
+662:15-662:17  nns  'R9' -> R9@623:44 in=static_assert@662:1 routes=ord(::->R9@623:44)
 662:37-662:38  expr  'v' -> R9<NXX, int &, false>::v@630:24 q=662:15 in=static_assert@662:1
-663:21-663:24  type  'NXX' -> NXX@596:8 in=static_assert@663:1
-663:15-663:20  nns  'R8Top' -> R8Top@633:44 in=static_assert@663:1
+663:21-663:24  type  'NXX' -> NXX@596:8 in=static_assert@663:1 routes=ord(::->NXX@596:8)
+663:15-663:20  nns  'R8Top' -> R8Top@633:44 in=static_assert@663:1 routes=ord(::->R8Top@633:44)
 663:40-663:41  expr  'v' -> R8Top<NXX, void, false>::v@644:24 q=663:15 in=static_assert@663:1
-664:32-664:35  type  'NXX' -> NXX@596:8 in=static_assert@664:1
-664:37-664:39  type  'H4' -> H4@234:8 in=static_assert@664:1
-664:15-664:31  nns  'PRetTypeNameFail' -> PRetTypeNameFail@647:44 in=static_assert@664:1
+664:32-664:35  type  'NXX' -> NXX@596:8 in=static_assert@664:1 routes=ord(::->NXX@596:8)
+664:37-664:39  type  'H4' -> H4@234:8 in=static_assert@664:1 routes=ord(::->H4@234:8)
+664:15-664:31  nns  'PRetTypeNameFail' -> PRetTypeNameFail@647:44 in=static_assert@664:1 routes=ord(::->PRetTypeNameFail@647:44)
 664:49-664:50  expr  'v' -> PRetTypeNameFail<NXX, H4, false>::v@654:24 q=664:15 in=static_assert@664:1
 keys  key=partial:IE@589:8<S, L<pack<>...>, true> rows=0 unaccounted=1 cert=0
 keys  key=partial:IE@589:8<S, L<pack<>...>, true> place=written:nns@657:15

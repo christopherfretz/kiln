@@ -1,6 +1,6 @@
 spec-miss  21:49 spec=twice@21:25 frame=discarded-no-key
-16:11-16:12  type  'S' -> n::S@14:8 in=(anonymous)@16:14
-16:16-16:17  type  'S' -> n::S@14:8 in=(anonymous)@16:19
+16:11-16:12  type  'S' -> n::S@14:8 in=(anonymous)@16:14 routes=ord(n@13:11->n::S@14:8)
+16:16-16:17  type  'S' -> n::S@14:8 in=(anonymous)@16:19 routes=ord(n@13:11->n::S@14:8)
 19:42-19:43  type  'T' -> T@19:17 in=Sw@19:28
 19:50-19:54  expr  'swap' -> (dependent) in=Sw@19:28 held def=0+adl
 19:50-19:54  expr  'swap' -> n::swap@16:6 spec=Sw@19:28 how=adl adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=adl-ns(n@13:11->n::swap@16:6)
@@ -20,10 +20,10 @@ spec-miss  21:49 spec=twice@21:25 frame=discarded-no-key
 24:46-24:47  expr  'a' -> a@24:33 in=body@24:25
 26:18-26:19  nns  'n' -> n@13:11 in=static_assert@26:1 routes=ord(::->n@13:11)
 26:21-26:22  type  'S' -> n::S@14:8 q=26:18 in=static_assert@26:1 routes=qual(n@13:11->n::S@14:8)
-26:15-26:17  concept  'Sw' -> Sw@19:28 in=static_assert@26:1
+26:15-26:17  concept  'Sw' -> Sw@19:28 in=static_assert@26:1 routes=ord(::->Sw@19:28)
 27:19-27:20  nns  'n' -> n@13:11 in=static_assert@27:1 routes=ord(::->n@13:11)
 27:22-27:23  type  'U' -> n::U@15:8 q=27:19 in=static_assert@27:1 routes=qual(n@13:11->n::U@15:8)
-27:16-27:18  concept  'Sw' -> Sw@19:28 in=static_assert@27:1
+27:16-27:18  concept  'Sw' -> Sw@19:28 in=static_assert@27:1 routes=ord(::->Sw@19:28)
 29:9-29:10  nns  'n' -> n@13:11 in=s@29:15 routes=ord(::->n@13:11)
 29:12-29:13  type  'S' -> n::S@14:8 q=29:9 in=s@29:15 routes=qual(n@13:11->n::S@14:8)
 29:18-29:19  nns  'n' -> n@13:11 in=u@29:24 routes=ord(::->n@13:11)

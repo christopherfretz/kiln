@@ -17,7 +17,7 @@
 21:22-21:23  expr  'g' -> g<ns::Tag>@20:25 found=g@20:25 in=static_assert@21:1 adl-ns=ns@17:11 adl-cls=ns::Tag@17:23 adl-bring=ns@17:11<-ns::Tag@17:23 routes=ord(::->g@20:25)
 21:24-21:26  nns  'ns' -> ns@17:11 in=static_assert@21:1 routes=ord(::->ns@17:11)
 21:28-21:31  type  'Tag' -> ns::Tag@17:23 q=21:24 in=static_assert@21:1 routes=qual(ns@17:11->ns::Tag@17:23)
-22:29-22:32  type  'Tag' -> ns::Tag@17:23 in=(anonymous)@22:32
+22:29-22:32  type  'Tag' -> ns::Tag@17:23 in=(anonymous)@22:32 routes=ord(ns@17:11->ns::Tag@17:23)
 23:13-23:18  expr  'probe' -> probe<ns::Tag>@18:25 found=probe@18:25 in=after@23:5 adl-ns=ns@17:11 adl-cls=ns::Tag@17:23 adl-bring=ns@17:11<-ns::Tag@17:23 routes=ord(::->probe@18:25)
 23:19-23:21  nns  'ns' -> ns@17:11 in=after@23:5 routes=ord(::->ns@22:11)
 23:23-23:26  type  'Tag' -> ns::Tag@17:23 q=23:19 in=after@23:5 routes=qual(ns@17:11->ns::Tag@17:23)
@@ -26,10 +26,10 @@
 24:54-24:55  expr  'g' -> g<ns::Tag>@20:25 found=g@20:25 spec=A@24:26 adl-ns=ns@17:11 adl-cls=ns::Tag@17:23 adl-bring=ns@17:11<-ns::Tag@17:23 routes=ord(::->g@20:25)
 24:54-24:55  expr  'g' -> g<ns::Tag>@20:25 found=g@20:25 key=alias:A@24:26<ns::Tag> adl-ns=ns@17:11 adl-cls=ns::Tag@17:23 adl-bring=ns@17:11<-ns::Tag@17:23 routes=ord(::->g@20:25)
 24:56-24:57  type  'T' -> T@24:17 in=A@24:26
-24:30-24:32  template  'IC' -> IC@15:32 in=A@24:26
+24:30-24:32  template  'IC' -> IC@15:32 in=A@24:26 routes=ord(::->IC@15:32)
 25:17-25:19  nns  'ns' -> ns@17:11 in=static_assert@25:1 routes=ord(::->ns@22:11)
 25:21-25:24  type  'Tag' -> ns::Tag@17:23 q=25:17 in=static_assert@25:1 routes=qual(ns@17:11->ns::Tag@17:23)
-25:15-25:16  nns  'A' -> A@24:26 in=static_assert@25:1
+25:15-25:16  nns  'A' -> A@24:26 in=static_assert@25:1 routes=ord(::->A@24:26)
 25:27-25:32  expr  'value' -> IC<int, 8>::value@15:56 q=25:15 in=static_assert@25:1
 28:33-28:34  type  'T' -> T@28:17 in=t@28:35
 28:50-28:57  expr  'first_o' -> (dependent) in=probe_o@28:25 held def=0+adl
@@ -52,12 +52,12 @@
 32:56-32:59  expr  'g_o' -> g_o<o::Tag>@30:25 found=g_o@30:25 spec=A_o@32:26 adl-ns=o@27:11 adl-cls=o::Tag@27:22 adl-bring=o@27:11<-o::Tag@27:22 routes=ord(::->g_o@30:25)
 32:56-32:59  expr  'g_o' -> g_o<o::Tag>@30:25 found=g_o@30:25 key=alias:A_o@32:26<o::Tag> adl-ns=o@27:11 adl-cls=o::Tag@27:22 adl-bring=o@27:11<-o::Tag@27:22 routes=ord(::->g_o@30:25)
 32:60-32:61  type  'T' -> T@32:17 in=A_o@32:26
-32:32-32:34  template  'IC' -> IC@15:32 in=A_o@32:26
+32:32-32:34  template  'IC' -> IC@15:32 in=A_o@32:26 routes=ord(::->IC@15:32)
 33:19-33:20  nns  'o' -> o@27:11 in=static_assert@33:1 routes=ord(::->o@27:11)
 33:22-33:25  type  'Tag' -> o::Tag@27:22 q=33:19 in=static_assert@33:1 routes=qual(o@27:11->o::Tag@27:22)
-33:15-33:18  nns  'A_o' -> A_o@32:26 in=static_assert@33:1
+33:15-33:18  nns  'A_o' -> A_o@32:26 in=static_assert@33:1 routes=ord(::->A_o@32:26)
 33:28-33:33  expr  'value' -> IC<int, 8>::value@15:56 q=33:15 in=static_assert@33:1
-34:27-34:30  type  'Tag' -> o::Tag@27:22 in=(anonymous)@34:30
+34:27-34:30  type  'Tag' -> o::Tag@27:22 in=(anonymous)@34:30 routes=ord(o@27:11->o::Tag@27:22)
 35:15-35:22  expr  'probe_o' -> probe_o<o::Tag>@28:25 found=probe_o@28:25 in=after_o@35:5 adl-ns=o@27:11 adl-cls=o::Tag@27:22 adl-bring=o@27:11<-o::Tag@27:22 routes=ord(::->probe_o@28:25)
 35:23-35:24  nns  'o' -> o@27:11 in=after_o@35:5 routes=ord(::->o@34:11)
 35:26-35:29  type  'Tag' -> o::Tag@27:22 q=35:23 in=after_o@35:5 routes=qual(o@27:11->o::Tag@27:22)
@@ -83,10 +83,10 @@
 43:56-43:59  expr  'g_c' -> g_c<c::Tag>@40:25 found=g_c@40:25 spec=A_c@43:26 adl-ns=c@37:11 adl-cls=c::Tag@37:22 adl-bring=c@37:11<-c::Tag@37:22 routes=ord(::->g_c@40:25)
 43:56-43:59  expr  'g_c' -> g_c<c::Tag>@40:25 found=g_c@40:25 key=alias:A_c@43:26<c::Tag> adl-ns=c@37:11 adl-cls=c::Tag@37:22 adl-bring=c@37:11<-c::Tag@37:22 routes=ord(::->g_c@40:25)
 43:60-43:61  type  'T' -> T@43:17 in=A_c@43:26
-43:32-43:34  template  'IC' -> IC@15:32 in=A_c@43:26
+43:32-43:34  template  'IC' -> IC@15:32 in=A_c@43:26 routes=ord(::->IC@15:32)
 44:19-44:20  nns  'c' -> c@37:11 in=static_assert@44:1 routes=ord(::->c@37:11)
 44:22-44:25  type  'Tag' -> c::Tag@37:22 q=44:19 in=static_assert@44:1 routes=qual(c@37:11->c::Tag@37:22)
-44:15-44:18  nns  'A_c' -> A_c@43:26 in=static_assert@44:1
+44:15-44:18  nns  'A_c' -> A_c@43:26 in=static_assert@44:1 routes=ord(::->A_c@43:26)
 44:28-44:33  expr  'value' -> IC<int, 8>::value@15:56 q=44:15 in=static_assert@44:1
 49:33-49:34  type  'T' -> T@49:17 in=t@49:35
 49:50-49:57  expr  'first_m' -> (dependent) in=probe_m@49:25 held def=0+adl
@@ -103,24 +103,24 @@
 51:72-51:73  expr  't' -> t@51:49 in=S_m::f@51:45
 52:26-52:27  nns  'm' -> m@48:11 in=static_assert@52:1 routes=ord(::->m@48:11)
 52:29-52:32  type  'Tag' -> m::Tag@48:22 q=52:26 in=static_assert@52:1 routes=qual(m@48:11->m::Tag@48:22)
-52:22-52:25  nns  'S_m' -> S_m@51:27 in=static_assert@52:1
+52:22-52:25  nns  'S_m' -> S_m@51:27 in=static_assert@52:1 routes=ord(::->S_m@51:27)
 52:35-52:36  expr  'f' -> S_m<m::Tag>::f@51:45 q=52:22 in=static_assert@52:1
 52:37-52:38  nns  'm' -> m@48:11 in=static_assert@52:1 routes=ord(::->m@48:11)
 52:40-52:43  type  'Tag' -> m::Tag@48:22 q=52:37 in=static_assert@52:1 routes=qual(m@48:11->m::Tag@48:22)
-53:27-53:30  type  'Tag' -> m::Tag@48:22 in=(anonymous)@53:30
+53:27-53:30  type  'Tag' -> m::Tag@48:22 in=(anonymous)@53:30 routes=ord(m@48:11->m::Tag@48:22)
 54:15-54:22  expr  'probe_m' -> probe_m<m::Tag>@49:25 found=probe_m@49:25 in=after_m@54:5 adl-ns=m@48:11 adl-cls=m::Tag@48:22 adl-bring=m@48:11<-m::Tag@48:22 routes=ord(::->probe_m@49:25)
 54:23-54:24  nns  'm' -> m@48:11 in=after_m@54:5 routes=ord(::->m@53:11)
 54:26-54:29  type  'Tag' -> m::Tag@48:22 q=54:23 in=after_m@54:5 routes=qual(m@48:11->m::Tag@48:22)
 55:51-55:52  type  'T' -> T@55:17 in=A_m@55:26
-55:47-55:50  nns  'S_m' -> S_m@51:27 in=A_m@55:26
+55:47-55:50  nns  'S_m' -> S_m@51:27 in=A_m@55:26 routes=ord(::->S_m@51:27)
 55:55-55:56  expr  'f' -> (dependent) q=55:47 in=A_m@55:26 dep-lookup=type-member held
 55:55-55:56  expr  'f' -> S_m<m::Tag>::f@51:45 spec=A_m@55:26
 55:55-55:56  expr  'f' -> S_m<m::Tag>::f@51:45 key=alias:A_m@55:26<m::Tag>
 55:57-55:58  type  'T' -> T@55:17 in=A_m@55:26
-55:32-55:34  template  'IC' -> IC@15:32 in=A_m@55:26
+55:32-55:34  template  'IC' -> IC@15:32 in=A_m@55:26 routes=ord(::->IC@15:32)
 56:19-56:20  nns  'm' -> m@48:11 in=static_assert@56:1 routes=ord(::->m@53:11)
 56:22-56:25  type  'Tag' -> m::Tag@48:22 q=56:19 in=static_assert@56:1 routes=qual(m@48:11->m::Tag@48:22)
-56:15-56:18  nns  'A_m' -> A_m@55:26 in=static_assert@56:1
+56:15-56:18  nns  'A_m' -> A_m@55:26 in=static_assert@56:1 routes=ord(::->A_m@55:26)
 56:28-56:33  expr  'value' -> IC<int, 8>::value@15:56 q=56:15 in=static_assert@56:1
 59:34-59:35  type  'T' -> T@59:17 in=t@59:36
 59:51-59:59  expr  'first_mo' -> (dependent) in=probe_mo@59:25 held def=0+adl
@@ -137,22 +137,22 @@
 61:74-61:75  expr  't' -> t@61:50 in=S_mo::f@61:46
 62:27-62:29  nns  'mo' -> mo@58:11 in=static_assert@62:1 routes=ord(::->mo@58:11)
 62:31-62:34  type  'Tag' -> mo::Tag@58:23 q=62:27 in=static_assert@62:1 routes=qual(mo@58:11->mo::Tag@58:23)
-62:22-62:26  nns  'S_mo' -> S_mo@61:27 in=static_assert@62:1
+62:22-62:26  nns  'S_mo' -> S_mo@61:27 in=static_assert@62:1 routes=ord(::->S_mo@61:27)
 62:37-62:38  expr  'f' -> S_mo<mo::Tag>::f@61:46 q=62:22 in=static_assert@62:1
 62:39-62:41  nns  'mo' -> mo@58:11 in=static_assert@62:1 routes=ord(::->mo@58:11)
 62:43-62:46  type  'Tag' -> mo::Tag@58:23 q=62:39 in=static_assert@62:1 routes=qual(mo@58:11->mo::Tag@58:23)
 63:53-63:54  type  'T' -> T@63:17 in=A_mo@63:26
-63:48-63:52  nns  'S_mo' -> S_mo@61:27 in=A_mo@63:26
+63:48-63:52  nns  'S_mo' -> S_mo@61:27 in=A_mo@63:26 routes=ord(::->S_mo@61:27)
 63:57-63:58  expr  'f' -> (dependent) q=63:48 in=A_mo@63:26 dep-lookup=type-member held
 63:57-63:58  expr  'f' -> S_mo<mo::Tag>::f@61:46 spec=A_mo@63:26
 63:57-63:58  expr  'f' -> S_mo<mo::Tag>::f@61:46 key=alias:A_mo@63:26<mo::Tag>
 63:59-63:60  type  'T' -> T@63:17 in=A_mo@63:26
-63:33-63:35  template  'IC' -> IC@15:32 in=A_mo@63:26
+63:33-63:35  template  'IC' -> IC@15:32 in=A_mo@63:26 routes=ord(::->IC@15:32)
 64:20-64:22  nns  'mo' -> mo@58:11 in=static_assert@64:1 routes=ord(::->mo@58:11)
 64:24-64:27  type  'Tag' -> mo::Tag@58:23 q=64:20 in=static_assert@64:1 routes=qual(mo@58:11->mo::Tag@58:23)
-64:15-64:19  nns  'A_mo' -> A_mo@63:26 in=static_assert@64:1
+64:15-64:19  nns  'A_mo' -> A_mo@63:26 in=static_assert@64:1 routes=ord(::->A_mo@63:26)
 64:30-64:35  expr  'value' -> IC<int, 8>::value@15:56 q=64:15 in=static_assert@64:1
-65:29-65:32  type  'Tag' -> mo::Tag@58:23 in=(anonymous)@65:32
+65:29-65:32  type  'Tag' -> mo::Tag@58:23 in=(anonymous)@65:32 routes=ord(mo@58:11->mo::Tag@58:23)
 66:16-66:24  expr  'probe_mo' -> probe_mo<mo::Tag>@59:25 found=probe_mo@59:25 in=after_mo@66:5 adl-ns=mo@58:11 adl-cls=mo::Tag@58:23 adl-bring=mo@58:11<-mo::Tag@58:23 routes=ord(::->probe_mo@59:25)
 66:25-66:27  nns  'mo' -> mo@58:11 in=after_mo@66:5 routes=ord(::->mo@65:11)
 66:29-66:32  type  'Tag' -> mo::Tag@58:23 q=66:25 in=after_mo@66:5 routes=qual(mo@58:11->mo::Tag@58:23)
@@ -169,7 +169,7 @@
 71:74-71:75  expr  't' -> t@71:50 in=S_mc::f@71:46
 72:27-72:29  nns  'mc' -> mc@68:11 in=static_assert@72:1 routes=ord(::->mc@68:11)
 72:31-72:34  type  'Tag' -> mc::Tag@68:23 q=72:27 in=static_assert@72:1 routes=qual(mc@68:11->mc::Tag@68:23)
-72:22-72:26  nns  'S_mc' -> S_mc@71:27 in=static_assert@72:1
+72:22-72:26  nns  'S_mc' -> S_mc@71:27 in=static_assert@72:1 routes=ord(::->S_mc@71:27)
 72:37-72:38  expr  'f' -> S_mc<mc::Tag>::f@71:46 q=72:22 in=static_assert@72:1
 72:39-72:41  nns  'mc' -> mc@68:11 in=static_assert@72:1 routes=ord(::->mc@68:11)
 72:43-72:46  type  'Tag' -> mc::Tag@68:23 q=72:39 in=static_assert@72:1 routes=qual(mc@68:11->mc::Tag@68:23)
@@ -177,15 +177,15 @@
 73:26-73:28  nns  'mc' -> mc@68:11 in=after_mc@73:6 routes=ord(::->mc@68:11)
 73:30-73:33  type  'Tag' -> mc::Tag@68:23 q=73:26 in=after_mc@73:6 routes=qual(mc@68:11->mc::Tag@68:23)
 74:53-74:54  type  'T' -> T@74:17 in=A_mc@74:26
-74:48-74:52  nns  'S_mc' -> S_mc@71:27 in=A_mc@74:26
+74:48-74:52  nns  'S_mc' -> S_mc@71:27 in=A_mc@74:26 routes=ord(::->S_mc@71:27)
 74:57-74:58  expr  'f' -> (dependent) q=74:48 in=A_mc@74:26 dep-lookup=type-member held
 74:57-74:58  expr  'f' -> S_mc<mc::Tag>::f@71:46 spec=A_mc@74:26
 74:57-74:58  expr  'f' -> S_mc<mc::Tag>::f@71:46 key=alias:A_mc@74:26<mc::Tag>
 74:59-74:60  type  'T' -> T@74:17 in=A_mc@74:26
-74:33-74:35  template  'IC' -> IC@15:32 in=A_mc@74:26
+74:33-74:35  template  'IC' -> IC@15:32 in=A_mc@74:26 routes=ord(::->IC@15:32)
 75:20-75:22  nns  'mc' -> mc@68:11 in=static_assert@75:1 routes=ord(::->mc@68:11)
 75:24-75:27  type  'Tag' -> mc::Tag@68:23 q=75:20 in=static_assert@75:1 routes=qual(mc@68:11->mc::Tag@68:23)
-75:15-75:19  nns  'A_mc' -> A_mc@74:26 in=static_assert@75:1
+75:15-75:19  nns  'A_mc' -> A_mc@74:26 in=static_assert@75:1 routes=ord(::->A_mc@74:26)
 75:30-75:35  expr  'value' -> IC<int, 8>::value@15:56 q=75:15 in=static_assert@75:1
 keys  key=alias:A@24:26<ns::Tag> rows=1 unaccounted=1 cert=0
 keys  key=alias:A@24:26<ns::Tag> place=written:nns@25:15

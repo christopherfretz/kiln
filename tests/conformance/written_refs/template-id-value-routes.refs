@@ -3,9 +3,9 @@
 11:24-11:25  expr  'f' -> f<int>@9:28 found=f@9:28 in=addr_p@11:8 routes=ord(::->f@9:28)
 12:25-12:26  expr  'f' -> f<int>@9:28 found=f@9:28 in=ref_bind@12:8 routes=ord(::->f@9:28)
 14:8-14:9  expr  'f' -> f<int>@9:28 found=f@9:28 in=nttp_decay@14:16 routes=ord(::->f@9:28)
-14:1-14:7  template  'Holder' -> Holder@13:35 in=nttp_decay@14:16
+14:1-14:7  template  'Holder' -> Holder@13:35 in=nttp_decay@14:16 routes=ord(::->Holder@13:35)
 15:9-15:10  expr  'f' -> f<int>@9:28 found=f@9:28 in=nttp_addr@15:17 routes=ord(::->f@9:28)
-15:1-15:7  template  'Holder' -> Holder@13:35 in=nttp_addr@15:17
+15:1-15:7  template  'Holder' -> Holder@13:35 in=nttp_addr@15:17 routes=ord(::->Holder@13:35)
 16:26-16:27  expr  'f' -> f<int>@9:28 found=f@9:28 in=paren_p1@16:8 routes=ord(::->f@9:28)
 17:27-17:28  expr  'f' -> f<int>@9:28 found=f@9:28 in=paren_p2@17:8 routes=ord(::->f@9:28)
 18:27-18:28  expr  'f' -> f<int>@9:28 found=f@9:28 in=paren_p3@18:8 routes=ord(::->f@9:28)
@@ -45,7 +45,7 @@
 70:40-70:43  expr  'ov1' -> ov1<int, double>@66:40 found=ov1@66:40 in=ov_retarget_ref@70:8 routes=ord(::->ov1@66:40)
 71:60-71:63  expr  'ov1' -> ov1<int, double>@66:40 found=ov1@66:40 in=ov_retarget_cast@71:6 routes=ord(::->ov1@66:40)
 73:9-73:12  expr  'ov1' -> ov1<int, double>@66:40 found=ov1@66:40 in=ov_retarget_nttp@73:19 routes=ord(::->ov1@66:40)
-73:1-73:8  template  'Holder2' -> Holder2@72:43 in=ov_retarget_nttp@73:19
+73:1-73:8  template  'Holder2' -> Holder2@72:43 in=ov_retarget_nttp@73:19 routes=ord(::->Holder2@72:43)
 78:32-78:33  type  'T' -> T@78:20 in=(anonymous)@78:33
 81:44-81:45  type  'T' -> T@81:20 in=(anonymous)@81:45
 81:47-81:48  type  'U' -> U@81:32 in=(anonymous)@81:48
@@ -76,9 +76,9 @@
 113:19-113:26  expr  'ov_auto' -> ov_auto<double>@112:28 found=ov_auto@112:28 in=auto_cold@113:6 routes=ord(::->ov_auto@112:28)
 114:27-114:34  expr  'ov_auto' -> ov_auto<int>@112:28 found=ov_auto@112:28 in=auto_target@114:7 routes=ord(::->ov_auto@112:28)
 115:19-115:26  expr  'ov_auto' -> ov_auto<int>@112:28 found=ov_auto@112:28 in=auto_warm@115:6 routes=ord(::->ov_auto@112:28)
-119:37-119:42  type  'OpTag' -> OpTag@118:8 in=(anonymous)@119:42
+119:37-119:42  type  'OpTag' -> OpTag@118:8 in=(anonymous)@119:42 routes=ord(::->OpTag@118:8)
 119:44-119:45  type  'T' -> T@119:20 in=(anonymous)@119:45
-120:15-120:20  type  'OpTag' -> OpTag@118:8 in=(anonymous)@120:20
+120:15-120:20  type  'OpTag' -> OpTag@118:8 in=(anonymous)@120:20 routes=ord(::->OpTag@118:8)
 120:30-120:39  expr  'operator+' -> operator+<int>@119:27 found=operator+@119:27 in=op_val@120:7 routes=ord(::->operator+@119:27)
 124:36-124:37  type  'T' -> T@124:20 in=x@124:39
 124:51-124:52  expr  'x' -> x@124:39 in=algo::cleanup@124:28
@@ -88,11 +88,11 @@
 125:60-125:61  type  'F' -> F@125:32 in=(anonymous)@125:61
 129:3-129:11  expr  'for_each' -> algo::for_each<int, void (*)(Item *)>@125:40 found=algo::for_each@125:40 in=algo::run_unqual@127:6 how=both adl-ns=algo@123:11 adl-cls=algo::Item@126:8 adl-bring=algo@123:11<-algo::Item@126:8 routes=ord(algo@123:11->algo::for_each@125:40),adl-ns(algo@123:11->algo::for_each@125:40)
 129:12-129:13  expr  'c' -> algo::c@128:7 in=algo::run_unqual@127:6
-129:23-129:27  type  'Item' -> algo::Item@126:8 in=algo::run_unqual@127:6
+129:23-129:27  type  'Item' -> algo::Item@126:8 in=algo::run_unqual@127:6 routes=ord(algo@123:11->algo::Item@126:8)
 129:15-129:22  expr  'cleanup' -> algo::cleanup<Item>@124:28 found=algo::cleanup@124:28 in=algo::run_unqual@127:6 routes=ord(algo@123:11->algo::cleanup@124:28)
 130:3-130:11  expr  'for_each' -> algo::for_each<int, void (*)(Item *)>@125:40 found=algo::for_each@125:40 in=algo::run_unqual@127:6 how=both adl-ns=algo@123:11 adl-cls=algo::Item@126:8 adl-bring=algo@123:11<-algo::Item@126:8 routes=ord(algo@123:11->algo::for_each@125:40),adl-ns(algo@123:11->algo::for_each@125:40)
 130:12-130:13  expr  'c' -> algo::c@128:7 in=algo::run_unqual@127:6
-130:24-130:28  type  'Item' -> algo::Item@126:8 in=algo::run_unqual@127:6
+130:24-130:28  type  'Item' -> algo::Item@126:8 in=algo::run_unqual@127:6 routes=ord(algo@123:11->algo::Item@126:8)
 130:16-130:23  expr  'cleanup' -> algo::cleanup<Item>@124:28 found=algo::cleanup@124:28 in=algo::run_unqual@127:6 routes=ord(algo@123:11->algo::cleanup@124:28)
 135:3-135:7  nns  'algo' -> algo@123:11 in=run_qual@133:6 routes=ord(::->algo@123:11)
 135:9-135:17  expr  'for_each' -> algo::for_each<int, void (*)(Item *)>@125:40 found=algo::for_each@125:40 q=135:3 in=run_qual@133:6 routes=qual(algo@123:11->algo::for_each@125:40)
@@ -105,25 +105,25 @@
 142:33-142:34  type  'T' -> T@142:22 in=(anonymous)@142:34
 144:24-144:26  expr  'sf' -> S::sf<int>@141:37 found=S::sf@141:37 in=S::mi1@144:12 routes=none
 145:25-145:27  expr  'sf' -> S::sf<int>@141:37 found=S::sf@141:37 in=S::mi2@145:12 routes=none
-148:33-148:34  nns  'S' -> S@140:8 in=mem_static_decay@148:8
+148:33-148:34  nns  'S' -> S@140:8 in=mem_static_decay@148:8 routes=ord(::->S@140:8)
 148:36-148:38  expr  'sf' -> S::sf<int>@141:37 found=S::sf@141:37 q=148:33 in=mem_static_decay@148:8
-149:33-149:34  nns  'S' -> S@140:8 in=mem_static_addr@149:8
+149:33-149:34  nns  'S' -> S@140:8 in=mem_static_addr@149:8 routes=ord(::->S@140:8)
 149:36-149:38  expr  'sf' -> S::sf<int>@141:37 found=S::sf@141:37 q=149:33 in=mem_static_addr@149:8
-150:7-150:8  nns  'S' -> S@140:8 in=mem_pmf@150:11
-150:28-150:29  nns  'S' -> S@140:8 in=mem_pmf@150:11
+150:7-150:8  nns  'S' -> S@140:8 in=mem_pmf@150:11 routes=ord(::->S@140:8)
+150:28-150:29  nns  'S' -> S@140:8 in=mem_pmf@150:11 routes=ord(::->S@140:8)
 150:31-150:33  expr  'mf' -> S::mf<int>@142:30 found=S::mf@142:30 q=150:28 in=mem_pmf@150:11
-151:1-151:2  type  'S' -> S@140:8 in=s_obj@151:3
-152:30-152:35  expr  's_obj' -> s_obj@151:3 in=mem_obj_decay@152:8
+151:1-151:2  type  'S' -> S@140:8 in=s_obj@151:3 routes=ord(::->S@140:8)
+152:30-152:35  expr  's_obj' -> s_obj@151:3 in=mem_obj_decay@152:8 routes=ord(::->s_obj@151:3)
 152:36-152:38  member  'sf' -> S::sf<int>@141:37 found=S::sf@141:37 in=mem_obj_decay@152:8
-153:30-153:35  expr  's_obj' -> s_obj@151:3 in=mem_obj_addr@153:8
+153:30-153:35  expr  's_obj' -> s_obj@151:3 in=mem_obj_addr@153:8 routes=ord(::->s_obj@151:3)
 153:36-153:38  member  'sf' -> S::sf<int>@141:37 found=S::sf@141:37 in=mem_obj_addr@153:8
-154:41-154:46  expr  's_obj' -> s_obj@151:3 in=mem_spec_static@154:8
+154:41-154:46  expr  's_obj' -> s_obj@151:3 in=mem_spec_static@154:8 routes=ord(::->s_obj@151:3)
 154:49-154:51  expr  'sf' -> S::sf<int>@141:37 found=S::sf@141:37 q=specifier:154:32 in=mem_spec_static@154:8 routes=member(S@140:8->S::sf@141:37)
-155:7-155:8  nns  'S' -> S@140:8 in=mem_spec_pmf@155:11
-155:42-155:47  expr  's_obj' -> s_obj@151:3 in=mem_spec_pmf@155:11
+155:7-155:8  nns  'S' -> S@140:8 in=mem_spec_pmf@155:11 routes=ord(::->S@140:8)
+155:42-155:47  expr  's_obj' -> s_obj@151:3 in=mem_spec_pmf@155:11 routes=ord(::->s_obj@151:3)
 155:50-155:52  expr  'mf' -> S::mf<int>@142:30 found=S::mf@142:30 q=specifier:155:33 in=mem_spec_pmf@155:11 routes=member(S@140:8->S::mf@142:30)
 158:41-158:42  type  'T' -> T@158:22 in=(anonymous)@158:42
-161:45-161:52  base  'BaseMem' -> BaseMem@157:8 in=DepBaseMixed@161:30
+161:45-161:52  base  'BaseMem' -> BaseMem@157:8 in=DepBaseMixed@161:30 routes=ord(::->BaseMem@157:8)
 161:54-161:55  base  'B' -> B@161:20 in=DepBaseMixed@161:30
 165:22-165:25  expr  'bsf' -> BaseMem::bsf<int>@158:37 found=BaseMem::bsf@158:37 in=DepBaseMixed::p@165:12 would-be-dep routes=incomplete
 172:20-172:21  expr  'f' -> f<int>@9:28 found=f@9:28 in=p@172:10 routes=ord(::->f@9:28)
@@ -131,7 +131,7 @@
 174:22-174:25  expr  'ov1' -> ov1<int>@65:28 found=ov1@65:28 in=q2@174:10 routes=ord(::->ov1@65:28)
 175:21-175:24  expr  'ov1' -> ov1<int>@65:28 found=ov1@65:28 in=q3@175:10 routes=ord(::->ov1@65:28)
 176:10-176:13  expr  'ov1' -> ov1<int>@65:28 found=ov1@65:28 in=q4@176:20 routes=ord(::->ov1@65:28)
-176:3-176:9  template  'Holder' -> Holder@13:35 in=q4@176:20
+176:3-176:9  template  'Holder' -> Holder@13:35 in=q4@176:20 routes=ord(::->Holder@13:35)
 177:13-177:16  expr  'ov1' -> ov1<int>@65:28 found=ov1@65:28 in=q5@177:8 routes=ord(::->ov1@65:28)
 178:14-178:17  expr  'ov1' -> ov1<int>@65:28 found=ov1@65:28 in=q6@178:8 routes=ord(::->ov1@65:28)
 179:40-179:43  expr  'ov1' -> ov1<int>@65:28 found=ov1@65:28 in=q7@179:8 routes=ord(::->ov1@65:28)
@@ -161,7 +161,7 @@
 194:10-194:11  expr  'f' -> (dependent) in=h@194:16 def=1
 194:10-194:11  expr  'f' def=f@9:28
 194:10-194:11  expr  'f' -> f<int>@9:28 found=f@9:28 spec=tmpl_dep<int>@190:28 routes=ord(::->f@9:28)
-194:3-194:9  template  'Holder' -> Holder@13:35 in=h@194:16
+194:3-194:9  template  'Holder' -> Holder@13:35 in=h@194:16 routes=ord(::->Holder@13:35)
 195:15-195:16  type  'T' -> T@190:20 in=(anonymous)@195:16
 195:32-195:33  type  'T' -> T@190:20 in=ovp@195:10
 195:28-195:31  expr  'ov1' -> (dependent) in=ovp@195:10 def=2
@@ -241,19 +241,19 @@
 222:68-222:71  expr  'ov1' -> ov1<int, double>@66:40 found=ov1@66:40 spec=HasRetarget@222:9 routes=ord(::->ov1@66:40)
 222:67-222:68  operator  '&' -> (dependent) in=HasRetarget@222:9 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 222:67-222:68  operator  '&' -> (builtin) spec=HasRetarget@222:9 how=builtin routes=none
-223:15-223:26  concept  'HasRetarget' -> HasRetarget@222:9 in=static_assert@223:1
+223:15-223:26  concept  'HasRetarget' -> HasRetarget@222:9 in=static_assert@223:1 routes=ord(::->HasRetarget@222:9)
 226:3-226:14  expr  'tmpl_nondep' -> tmpl_nondep<int>@171:28 found=tmpl_nondep@171:28 in=instantiate_all@225:6 adl-ns= routes=ord(::->tmpl_nondep@171:28)
 227:3-227:18  expr  'tmpl_dep_target' -> tmpl_dep_target<void (*)(int)>@184:28 found=tmpl_dep_target@184:28 in=instantiate_all@225:6 adl-ns= routes=ord(::->tmpl_dep_target@184:28)
 228:3-228:18  expr  'tmpl_dep_target' -> tmpl_dep_target<void (*)(int, double)>@184:28 found=tmpl_dep_target@184:28 in=instantiate_all@225:6 adl-ns= routes=ord(::->tmpl_dep_target@184:28)
 229:3-229:11  expr  'tmpl_dep' -> tmpl_dep<int>@190:28 found=tmpl_dep@190:28 in=instantiate_all@225:6 adl-ns= routes=ord(::->tmpl_dep@190:28)
 230:3-230:10  nns  'ov_udir' -> ov_udir@89:11 in=instantiate_all@225:6 routes=ord(::->ov_udir@203:11)
 230:12-230:24  expr  'tmpl_dep_ovm' -> ov_udir::tmpl_dep_ovm<int>@204:28 found=ov_udir::tmpl_dep_ovm@204:28 q=230:3 in=instantiate_all@225:6 routes=qual(ov_udir@89:11->ov_udir::tmpl_dep_ovm@204:28)
-231:3-231:4  type  'M' -> M@209:8 in=m_obj@231:5
-232:16-232:17  type  'M' -> M@209:8 in=instantiate_all@225:6
+231:3-231:4  type  'M' -> M@209:8 in=m_obj@231:5 routes=ord(::->M@209:8)
+232:16-232:17  type  'M' -> M@209:8 in=instantiate_all@225:6 routes=ord(::->M@209:8)
 232:3-232:15  expr  'tmpl_dep_mem' -> tmpl_dep_mem<M, int>@215:40 found=tmpl_dep_mem@215:40 in=instantiate_all@225:6 how=both adl-ns=:: adl-cls=M@209:8 adl-bring=::<-M@209:8 routes=ord(::->tmpl_dep_mem@215:40),adl-ns(::->tmpl_dep_mem@215:40)
 232:24-232:29  expr  'm_obj' -> m_obj@231:5 in=instantiate_all@225:6
-233:16-233:25  type  'EmptyBase' -> EmptyBase@160:8 in=dm@233:27
-233:3-233:15  template  'DepBaseMixed' -> DepBaseMixed@161:30 in=dm@233:27
+233:16-233:25  type  'EmptyBase' -> EmptyBase@160:8 in=dm@233:27 routes=ord(::->EmptyBase@160:8)
+233:3-233:15  template  'DepBaseMixed' -> DepBaseMixed@161:30 in=dm@233:27 routes=ord(::->DepBaseMixed@161:30)
 234:3-234:5  expr  'dm' -> dm@233:27 in=instantiate_all@225:6
 234:6-234:10  member  'test' -> DepBaseMixed<EmptyBase>::test@162:8 in=instantiate_all@225:6
 242:39-242:40  type  'T' -> T@242:22 in=(anonymous)@242:40
@@ -264,11 +264,11 @@
 250:40-250:41  type  'U' -> U@250:22 in=(anonymous)@250:41
 251:52-251:53  type  'U' -> U@251:22 in=(anonymous)@251:53
 251:55-251:56  type  'V' -> V@251:34 in=(anonymous)@251:56
-253:35-253:40  base  'Base2' -> Base2@249:8 in=DM@253:30
+253:35-253:40  base  'Base2' -> Base2@249:8 in=DM@253:30 routes=ord(::->Base2@249:8)
 253:42-253:43  base  'B' -> B@253:20 in=DM@253:30
 255:30-255:32  expr  'bm' -> Base2::bm<int, double>@251:49 found=Base2::bm@251:49 in=DM::p@255:12 would-be-dep routes=incomplete
-259:6-259:15  type  'EmptyBase' -> EmptyBase@160:8 in=dm2@259:17
-259:3-259:5  template  'DM' -> DM@253:30 in=dm2@259:17
+259:6-259:15  type  'EmptyBase' -> EmptyBase@160:8 in=dm2@259:17 routes=ord(::->EmptyBase@160:8)
+259:3-259:5  template  'DM' -> DM@253:30 in=dm2@259:17 routes=ord(::->DM@253:30)
 260:3-260:6  expr  'dm2' -> dm2@259:17 in=instantiate_member_retarget@258:6
 260:7-260:8  member  'g' -> DM<EmptyBase>::g@254:8 in=instantiate_member_retarget@258:6
 token-less  124:44  operator-delete -> operator delete@? in=algo::cleanup@124:28 spec=algo::cleanup<algo::Item>@124:28 how=qualified

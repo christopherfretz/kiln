@@ -1,8 +1,8 @@
 10:3-10:4  type  'V' -> V@8:8 in=V::operator+@10:5 how=injected
 10:15-10:16  type  'V' -> V@8:8 in=(anonymous)@10:16 how=injected
 12:53-12:54  expr  'v' -> v@12:37 in=operator""_n@12:5
-20:9-20:10  type  'V' -> V@8:8 in=v@20:11
-20:14-20:15  type  'V' -> V@8:8 in=u@20:16
+20:9-20:10  type  'V' -> V@8:8 in=v@20:11 routes=ord(::->V@8:8)
+20:14-20:15  type  'V' -> V@8:8 in=u@20:16 routes=ord(::->V@8:8)
 21:7-21:8  expr  'v' -> v@20:11 in=use@20:5 exp=21:3
 21:10-21:11  expr  'u' -> u@20:16 in=use@20:5 exp=21:3
 13:21-13:22  operator  '+' -> V::operator+@10:5 in=use@20:5 exp=21:3 how=member adl-ns=:: adl-cls=V@8:8 adl-bring=::<-V@8:8 routes=none search=operator+:member+unqualified+adl()

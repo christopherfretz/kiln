@@ -10,7 +10,7 @@ spec-miss  12:60 spec=probe@12:24 frame=committed-repeat
 15:20-15:25  expr  'probe' -> probe@13:6 in=before_decl@15:6 adl-ns=ns@8:11 adl-cls=ns::Tag@9:8 adl-bring=ns@8:11<-ns::Tag@9:8 routes=ord(::->probe@13:6)
 15:26-15:28  nns  'ns' -> ns@8:11 in=before_decl@15:6 routes=ord(::->ns@8:11)
 15:30-15:33  type  'Tag' -> ns::Tag@9:8 q=15:26 in=before_decl@15:6 routes=qual(ns@8:11->ns::Tag@9:8)
-18:14-18:17  type  'Tag' -> ns::Tag@9:8 in=(anonymous)@18:17
+18:14-18:17  type  'Tag' -> ns::Tag@9:8 in=(anonymous)@18:17 routes=ord(ns@8:11->ns::Tag@9:8)
 21:19-21:24  expr  'probe' -> probe@13:6 in=after_decl@21:6 adl-ns=ns@8:11 adl-cls=ns::Tag@9:8 adl-bring=ns@8:11<-ns::Tag@9:8 routes=ord(::->probe@13:6)
 21:25-21:27  nns  'ns' -> ns@8:11 in=after_decl@21:6 routes=ord(::->ns@17:11)
 21:29-21:32  type  'Tag' -> ns::Tag@9:8 q=21:25 in=after_decl@21:6 routes=qual(ns@8:11->ns::Tag@9:8)
