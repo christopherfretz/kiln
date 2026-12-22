@@ -4314,10 +4314,21 @@ impl Sema<'_, '_> {
         match qualifier {
             // [class.mfct]/3, [class.static.data]/3: an out-of-line
             // definition redeclares a member of that class itself, never
-            // one inherited from a base.
+            // one inherited from a base or introduced only by a class-scope
+            // using-declaration (WP-5521).
             Some(q) if self.kind_of(q) == DeclKind::CXXRecord => {
                 let def = self.ast.definition(q).unwrap_or(q);
-                self.lookup_in_dn(def, name, LookupKind::Ordinary).decls
+                let mut v = self.lookup_in_dn(def, name, LookupKind::Ordinary).found;
+                v.retain(|&d| {
+                    !matches!(
+                        self.kind_of(d),
+                        DeclKind::UsingShadow
+                            | DeclKind::ConstructorUsingShadow
+                            | DeclKind::UnresolvedUsingValue
+                            | DeclKind::UnresolvedUsingTypename
+                    )
+                });
+                v
             }
             // [dcl.meaning]/1, [namespace.memdef]: redeclaration lookup in a
             // nominated namespace searches only that namespace and its inline
@@ -4653,7 +4664,12 @@ impl Sema<'_, '_> {
             return dep_nns.is_some();
         }
         self.declare_implicit_named(ctx, dname);
-        let found = self.prev_candidates_dn(dname, d.qualifier);
+        // Keep using-shadows visible here: an uninstantiated templated friend
+        // naming a base using-declaration (`friend void D::f(U);`) is deferred
+        // until instantiation (matching clang 19 / 22), unlike out-of-line
+        // member definitions in `prev_candidates_dn`.
+        let def = self.ast.definition(ctx).unwrap_or(ctx);
+        let found = self.lookup_in_dn(def, dname, LookupKind::Ordinary).decls;
         let functions = found.iter().all(|&x| {
             let k = self.kind_of(self.ast.strip_shadow(x));
             k.payload() == kiln_ast::decl::PayloadClass::Function || k == DeclKind::FunctionTemplate
@@ -4706,9 +4722,11 @@ impl Sema<'_, '_> {
             Some(q) if self.kind_of(q) == DeclKind::CXXRecord => {
                 let def = self.ast.definition(q).unwrap_or(q);
                 // `.found` leaves `UsingShadow` / `ConstructorUsingShadow` unstripped
-                // (`PayloadClass::None`), so neither `pick_prev_function` nor
-                // `non_function_member` treats a base using-declaration as the
-                // class's own member.
+                // (`PayloadClass::None`): `pick_prev_function` never matches one as a
+                // function (its `other` fallback may still return a shadow when no
+                // function matches, kept inert by `matches_member`, `differs_in_return`,
+                // and `non_function_member`), and `non_function_member` skips
+                // `UsingShadow`, `UnresolvedUsingValue`, and `UnresolvedUsingTypename`.
                 self.lookup_in_dn(def, dname, LookupKind::Ordinary).found
             }
             _ => self.prev_candidates_dn(dname, qualifier),

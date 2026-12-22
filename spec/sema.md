@@ -1091,6 +1091,18 @@ translation unit that fails costs about what it costs clang:
     base or dependent-base using-declaration reports
     `sema_member_def_no_match` / `sema_member_decl_no_match` (with
     `note: ... defined here` at compat >= 22), matching clang 19 and 22.
+  - under `[dcl.meaning.general]/3` and `[class.static.data]/3` (WP-5521),
+    `prev_candidates_dn` for a `CXXRecord` qualifier inspects
+    `lookup_in_dn(...).found` and drops `UsingShadow`,
+    `ConstructorUsingShadow`, `UnresolvedUsingValue`, and
+    `UnresolvedUsingTypename`, so out-of-line static data member and member
+    variable-template definitions (and explicit specializations of a class
+    template's static data member) through a base or dependent-base
+    using-declaration never bind to or define the base member and report
+    `sema_no_member` with no notes, matching clang 19 and 22;
+    `defers_method_friend` keeps its own `.decls` lookup so an uninstantiated
+    templated friend naming a base using-declaration stays deferred until
+    instantiation.
   In addition (WP-3819):
   - under `[temp.inst]/4` and `[basic.def.odr]/1`, instantiating a class
     template (or partial specialization / nested class of one) that defines a

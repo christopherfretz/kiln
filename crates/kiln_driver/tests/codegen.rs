@@ -3772,3 +3772,79 @@ fn libstdcxx_map_insert_hint_pair_ctor_ir() {
         }
     }
 }
+
+#[test]
+fn out_of_line_static_member_through_using_emits_no_ir_and_valid_twin_emits_own_symbol() {
+    let d = scratch("wp5521-static-member-using-ir");
+    let invalid_src = "\
+struct B { static int s; };
+struct D : B { using B::s; };
+int D::s = 7;
+int main() { return B::s; }
+";
+    let valid_src = "\
+struct B { static int s; };
+struct D : B { static int t; };
+int D::t = 7;
+int main() { return D::t; }
+";
+    std::fs::write(d.join("invalid.cpp"), invalid_src).unwrap();
+    std::fs::write(d.join("valid.cpp"), valid_src).unwrap();
+
+    for compat in ["19", "22"] {
+        let bad = kiln_in(
+            &d,
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                &format!("-fclang-compat={compat}"),
+                "-S",
+                "-emit-llvm",
+                "-o",
+                "-",
+                "invalid.cpp",
+            ],
+        );
+        assert_ne!(
+            bad.status.code(),
+            Some(0),
+            "compat {compat}: out-of-line def through base using must fail"
+        );
+        let bad_ir = text(&bad.stdout);
+        assert!(bad_ir.is_empty(), "compat {compat}: failed unit must emit 0 IR, got:\n{bad_ir}");
+        let bad_err = text(&bad.stderr);
+        assert!(
+            bad_err.contains("error: no member named 's' in 'D'"),
+            "compat {compat}: unexpected stderr:\n{bad_err}"
+        );
+
+        let ok = kiln_in(
+            &d,
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                &format!("-fclang-compat={compat}"),
+                "-S",
+                "-emit-llvm",
+                "-o",
+                "-",
+                "valid.cpp",
+            ],
+        );
+        assert_eq!(
+            ok.status.code(),
+            Some(0),
+            "compat {compat}: valid twin failed:\n{}",
+            text(&ok.stderr)
+        );
+        let ok_ir = text(&ok.stdout);
+        assert!(
+            ok_ir.contains("@_ZN1D1tE = dso_local global i32 7"),
+            "compat {compat}: expected D::t symbol in IR:\n{ok_ir}"
+        );
+        assert!(
+            !ok_ir.contains("@_ZN1B1sE"),
+            "compat {compat}: unexpected B::s symbol in IR:\n{ok_ir}"
+        );
+    }
+}
