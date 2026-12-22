@@ -7591,6 +7591,66 @@ inputs as `Unknown`.
   returns identical answers after PCH snapshot and C++20 module declaration
   image restore.
 
+WP-5518 adds the unit-wide aggregate query
+`stringized_literal_holders(session, literal)` and its by-location twin
+`stringized_literal_holders_at(session, at)`, returning `StringizedHolders`
+(`holders: Vec<StringizedHolder>`, `exact: bool`,
+`inexact_reason: Option<HoldersInexactReason>`, `verdict: StringizedKind`)
+from a lazy per-session index built once on first call (sessions that never
+call either query pay nothing):
+
+- **Direct holders**. `holders` lists, in deterministic declaration order,
+  every accepted function-like definition (ordinary function, template pattern,
+  implicit or explicit specialization with a body here, class-template or
+  specialization member, lambda call-operator pattern and each of its
+  specializations) whose own body directly holds `literal`, paired with that
+  holder's own-use `StringizedKind` judgement. Direct means a function that
+  reaches `literal` only through a lexically nested lambda is not listed; the
+  lambda's call operator (pattern and each specialization) is. A literal used
+  as a plain call argument inside a lambda body answers `Unknown` today
+  (unchanged from WP-5503). An occurrence in a body outside the evaluated
+  call/bound walker (such as a non-static local variable initializer,
+  `if constexpr`, capture initializer, or `try`/`asm`/coroutine statement)
+  attributes `Unknown` to that holder unless the holder also observes the
+  array bound.
+- **Exactness and `HoldersInexactReason`**. `exact` is `true` only when
+  `holders` is guaranteed to cover every place in this translation unit where
+  `literal` is evaluated or observed; unreachable tentative-parse orphan
+  expressions are excluded by `Ast::reachable_exprs()` and do not cause
+  inexactness. Otherwise `exact` is `false` and `inexact_reason` reports the
+  first applicable cause in fixed priority order:
+  1. `InvalidOrNonStringLiteral`: out-of-range `ExprId`, unreachable orphan,
+     non-`StringLiteral`, plain file-spelled literal (no macro-delivered token
+     location), or unmatched delivered `Loc` (for `stringized_literal_holders_at`);
+     `holders` is empty.
+  2. `ImportedUnit`: `literal` or any declaration holding it belongs to an
+     imported unit (named module or header unit) whose BMI image may omit
+     non-inline bodies; a literal originating in the importing unit's own code
+     is unaffected. PCH snapshot restore preserves the full AST and returns
+     identical answers to a direct parse.
+  3. `DuplicateDeliveredLoc`: more than one reachable `StringLiteral` carries
+     the same macro-delivered token location.
+  4. `DisallowedHolder`: `literal` occurs directly inside a function-like
+     definition refused by `classify_holder` (`constexpr`/`consteval`/immediate,
+     `INVALID`, local class member, lambda in a `requires`-expression, or
+     lambda with a disallowed owner).
+  5. `NonBodyOccurrence`: `literal` occurs outside any function-like
+     definition's direct body (variable or static-member initializer, `static`/
+     `constexpr` local variable initializer, default argument, default member
+     initializer, constructor mem-initializer, `noexcept`/`explicit`/`requires`
+     expression or clause, template argument, `static_assert`, attribute,
+     annotation, array bound, or other non-body AST root).
+  When `inexact_reason` is `ImportedUnit`, `DuplicateDeliveredLoc`,
+  `DisallowedHolder`, or `NonBodyOccurrence`, all classified holders present
+  in the unit are still listed in `holders` as a lower bound.
+- **Verdict**. `verdict` is `LengthObserved` if any listed holder answers
+  `LengthObserved` (even when `!exact`); else `Unknown` if `!exact`,
+  `holders` is empty, or any listed holder answers `Unknown`; else `Deferred`
+  if at least one holder answers `Deferred` and all others answer `Decays`;
+  else `Decays`. Existing `stringized_literal_kind` and
+  `stringized_literal_kind_in` keep their signatures and answers unchanged, and
+  no PCH snapshot, module image, or AST format change is required.
+
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
 is `placement_admissible` ("Namespace paste positions"), which admits a
@@ -12681,8 +12741,9 @@ These refine or replace the text above where they differ; each says why.
       or when the candidate loses, leaving `(Some, set)` in a zero-error unit;
       `(None, set)` on an `enable_if` candidate's parameter remains when the
       argument was explicitly supplied, when an earlier argument conversion
-      failed before reaching that parameter, when the candidate was dropped
-      before the check — arity mismatch, unsatisfied `requires`-clause,
+      failed before reaching that parameter (or a non-defaulted parameter is
+      missing on the strict explicit-object path), when the candidate was
+      dropped before the check — arity mismatch, unsatisfied `requires`-clause,
       deduction failure, or a non-viable conversion — or when the candidate is
       C-variadic so no default is pushed);
       or the parameter belongs to an instantiated

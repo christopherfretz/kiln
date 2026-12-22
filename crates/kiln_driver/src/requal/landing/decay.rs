@@ -12,7 +12,13 @@ use kiln_ast::{Ast, DeclId, ExprId, StmtId};
 use kiln_source::Loc;
 
 use super::RequalSession;
+mod holders;
 mod stream;
+pub(super) use holders::LiteralHoldersIndex;
+pub use holders::{
+    HoldersInexactReason, StringizedHolder, StringizedHolders, stringized_literal_holders,
+    stringized_literal_holders_at,
+};
 
 /// What the receiving expression proves about a stringized token.
 #[non_exhaustive]
@@ -59,15 +65,18 @@ pub fn stringized_literal_kind(session: &RequalSession<'_, '_>, at: Loc) -> Stri
 /// non-pattern holder that reaches `literal` only through a generic lambda's
 /// call-operator pattern answers [`StringizedKind::Unknown`].
 /// [`StringizedKind::Unknown`] covers both a literal absent from `holder` and
-/// one present with no proof; this query does not enumerate holders, so a
-/// caller must judge the pattern and every instantiation or lambda
-/// specialization it finds on its own.
+/// one present with no proof. To enumerate every direct holder of a literal in
+/// the unit together with exactness and the aggregate verdict, use
+/// [`stringized_literal_holders`] (or [`stringized_literal_holders_at`]).
 pub fn stringized_literal_kind_in(
     session: &RequalSession<'_, '_>,
     holder: DeclId,
     literal: ExprId,
 ) -> StringizedKind {
     let ast = session.ast;
+    // The expression arena is append-only, so every recorded use (decay cast,
+    // deferred call, `sizeof`, or resolved call) is a parent pushed after its
+    // literal child; a literal with a use is never the last expression.
     if u32::try_from(ast.decls.len()).is_ok_and(|n| holder.index() > n)
         || u32::try_from(ast.exprs.len()).is_ok_and(|n| literal.index() > n)
     {

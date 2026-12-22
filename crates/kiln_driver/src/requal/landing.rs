@@ -31,7 +31,11 @@ use super::{
 use crate::placement::precedes_line_splice;
 
 mod decay;
-pub use decay::{StringizedKind, stringized_literal_kind, stringized_literal_kind_in};
+pub use decay::{
+    HoldersInexactReason, StringizedHolder, StringizedHolders, StringizedKind,
+    stringized_literal_holders, stringized_literal_holders_at, stringized_literal_kind,
+    stringized_literal_kind_in,
+};
 mod header;
 pub(super) use header::HeaderPlan;
 pub use header::RenamedHeader;
@@ -289,6 +293,7 @@ pub(super) type CertKey =
 pub(super) struct LandingState {
     literals: OnceCell<decay::Index>,
     per_holder: std::cell::RefCell<HashMap<DeclId, decay::HolderIndex>>,
+    holders: OnceCell<Box<decay::LiteralHoldersIndex>>,
     /// Nesting depth of certified queries: inside one, a row written in a
     /// macro is read from its rows, not refused.
     depth: Cell<u32>,
