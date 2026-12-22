@@ -2444,20 +2444,24 @@ Guarantees:
   terminators are attributed by the rules below; their answer says nothing
   about a token that might be written there.
 - **K4 (`-E`).** For the same input and options, a preprocess-only run gives
-  `Yes` only where the full front end gives `Yes`, except for tokens of a
-  module or import directive that `-E` delivers as running text (such as
-  `export module m [[ATTR]];` or `import m [[ATTR]];`).
+  `Yes` only where the full front end gives `Yes` (for preprocessing-level
+  decisions; when text-mode preprocessing recognizes a non-header module or
+  import directive left as text, `has_text_module_directive()` makes the
+  record answer whole-unit `Unknown { Record }`). Parser-side
+  `client_skipped()` / `client_discarded()` facts exist only when a parser
+  consumes the token stream.
 
 Both reason enums are closed (exhaustive matching):
 - `NotCompiled`: `NotEntered`, `Skipped`, `NotEvaluated`, `NotExpanded`,
   `Dropped`, `Ignored`.
 - `NotKnown`: `Record`, `Buffer`, `Prefix`, `Discarded`, `Unrecorded`,
-  `PassedOn`, `Operand`, `NoToken`.
+  `PassedOn`, `Operand`, `ClientSkipped`, `NoToken`.
 
 Check order (runs before checking whether `range` is empty):
 1. Record check (`Unknown { Record }`): scope is not `Full`, or `gaps()`
    contains `TRUNCATED` or `LOC_SPACE_EXHAUSTED`, or
-   `has_preprocessing_error()`, `stopped_early()`, or `client_discarded()`.
+   `has_preprocessing_error()`, `stopped_early()`, `client_discarded()`, or
+   `has_text_module_directive()`.
 2. Buffer check (`Unknown { Buffer }`): `file` is not a source file buffer
    (`FileOrigin::Identified`, or synthetic virtual buffers `<built-in>`,
    `<command line>`, `<scratch space>`), `sm.load_report(file)` is not
@@ -2501,9 +2505,9 @@ Check order (runs before checking whether `range` is empty):
       `#warning`/null/line-marker (`Yes`, or `Unknown { Operand }` on
       `unused_text`); `#embed` (`Yes`, or `Unknown { Operand }` on
       `unevaluated_operand || unused_text`); `#pragma` (`Executed` without
-      `unused_text` -> `Yes`; `Executed` with `unused_text` ->
+      `unused_text` -> `Yes`; `Executed` with `unused_text` or `None` ->
       `Unknown { Operand }`; `Discarded` -> `No { Ignored }`; `PassedOn` ->
-      `Unknown { PassedOn }`; `None` -> `Unknown { Unrecorded }`);
+      `Unknown { PassedOn }`);
       `#ident`/`#sccs` (`Unknown { PassedOn }`); unrecognized/reserved ->
       `Unknown { Unrecorded }`. Where a directive line's part answers `Yes`,
       invocations written on that line answer by the invocation rules below
@@ -2532,7 +2536,10 @@ Check order (runs before checking whether `range` is empty):
       argument pre-expansion when at least one token of its result counts
       (empty result: `Unknown { NoToken }`; discarded text:
       `Unknown { Discarded }`).
-   4. **Top level:** every other byte answers `Yes` (invariant T).
+   4. **Top level:** bytes lying in a bounded `client_skipped()` range (or
+      macro tokens whose delivered expansion site lies in a `client_skipped()`
+      range) answer `Unknown { ClientSkipped }`; every other byte answers
+      `Yes` (invariant T).
 
 Bytes of no token follow attribution rules A1–A18 of
 `docs/design/pp-compiled-bytes.md` §2.9 (leading trivia before `#` goes to

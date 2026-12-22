@@ -11,8 +11,9 @@
 //! - **K3 (bytes of no token).** White space, comments, line splices, and line
 //!   terminators follow the attribution table in `spec/pp.md`.
 //! - **K4 (`-E`).** A preprocess-only run answers `Yes` only where the full
-//!   front end answers `Yes` (except for tokens of a module or import
-//!   directive that `-E` delivers as running text).
+//!   front end answers `Yes`; when text-mode preprocessing leaves a non-header
+//!   module or import directive as text, `has_text_module_directive()` makes
+//!   the record answer whole-unit `Unknown { Record }`.
 
 use std::fmt::Write as _;
 use std::ops::{ControlFlow, Range};
@@ -122,8 +123,9 @@ impl NotCompiled {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NotKnown {
     /// The record cannot answer for any range (`Structure` scope, `TRUNCATED`,
-    /// `LOC_SPACE_EXHAUSTED`, preprocessing error, early stop, or client
-    /// discarded delivered tokens).
+    /// `LOC_SPACE_EXHAUSTED`, preprocessing error, early stop, client
+    /// discarded delivered tokens without a bounded range, or text-mode
+    /// preprocessing recognized a module/import directive left as text).
     Record,
     /// The range cannot be asked (not a source file buffer, unclean load
     /// report, out-of-bounds range, or unentered instance).
@@ -137,8 +139,13 @@ pub enum NotKnown {
     Unrecorded,
     /// Operand of a pragma (or `#ident`/`#sccs`) passed on to the client.
     PassedOn,
-    /// Directive operand that was parsed and may not have been used.
+    /// Directive operand that was parsed and may not have been used, or a
+    /// builtin pragma handler that reported no effect.
     Operand,
+    /// Byte lies in a bounded file byte range recorded in
+    /// [`PpRecord::client_skipped`] where the parser skipped delivered tokens
+    /// unparsed on valid code (e.g. unknown or ignored attribute arguments).
+    ClientSkipped,
     /// No recorded token can answer for the position (empty argument expansion
     /// result, empty argument of a used parameter, or a replacement-list
     /// parameter position whose first substituted token does not count).
@@ -157,6 +164,7 @@ impl NotKnown {
             Self::Unrecorded => "Unrecorded",
             Self::PassedOn => "PassedOn",
             Self::Operand => "Operand",
+            Self::ClientSkipped => "ClientSkipped",
             Self::NoToken => "NoToken",
         }
     }
@@ -231,7 +239,7 @@ struct InvSpan {
 /// query so `fates`-only callers pay zero time and zero memory.
 #[derive(Debug, Default)]
 pub(super) struct CompiledIndex {
-    key: [usize; 14],
+    key: [usize; 15],
     /// Entered instances sorted by `(FileId, rank)` where `Main` precedes every
     /// `Inclusion(i)` in inclusion order.
     file_instances: Vec<(FileId, Instance)>,
@@ -241,6 +249,8 @@ pub(super) struct CompiledIndex {
     dir_facts: Vec<(Loc, Loc, u8)>,
     /// Sorted `(lo, end, flags)` for module/import directives not in `runs`.
     mod_dirs: Vec<(Loc, Loc, u8)>,
+    /// Sorted, merged, non-overlapping `(lo, end)` bounded valid-code parser skips.
+    client_skipped: Vec<(Loc, Loc)>,
     /// Sorted `(exp, packed_u32)` for `_Pragma` dispositions and unused-text bits.
     pragma_op_info: Vec<(u32, u32)>,
     /// CSR of non-`InvalidPaste` made entry bases per expansion:
@@ -272,6 +282,7 @@ impl CompiledIndex {
             + self.inc_kind.capacity() * size_of::<InstKind>()
             + self.dir_facts.capacity() * size_of::<(Loc, Loc, u8)>()
             + self.mod_dirs.capacity() * size_of::<(Loc, Loc, u8)>()
+            + self.client_skipped.capacity() * size_of::<(Loc, Loc)>()
             + self.pragma_op_info.capacity() * size_of::<(u32, u32)>()
             + self.exp_made_off.capacity() * size_of::<u32>()
             + self.exp_mades.capacity() * size_of::<Loc>()
@@ -309,6 +320,38 @@ impl CompiledIndex {
         let i = self.mod_dirs.partition_point(|&(lo, _, _)| lo <= l);
         let &(lo, end, flags) = self.mod_dirs.get(i.checked_sub(1)?)?;
         (l < end).then_some((lo, end, flags))
+    }
+
+    /// If file location `l` falls inside a merged `client_skipped` range,
+    /// returns that range's exclusive end location.
+    fn client_skipped_end(&self, sm: &SourceManager, l: Loc) -> Option<Loc> {
+        if self.client_skipped.is_empty() || !l.is_file() {
+            return None;
+        }
+        let i = self.client_skipped.partition_point(|&(lo, _)| lo <= l);
+        let &(lo, hi) = self.client_skipped.get(i.checked_sub(1)?)?;
+        (l < hi && sm.same_entry_distance(lo, l).is_some()).then_some(hi)
+    }
+
+    fn is_client_skipped(&self, sm: &SourceManager, l: Loc) -> bool {
+        self.client_skipped_end(sm, l).is_some()
+    }
+
+    /// Next `client_skipped` start in the same entry strictly after `loc` and
+    /// before `limit_loc`, if any.
+    fn next_client_skipped_lo(
+        &self,
+        sm: &SourceManager,
+        base: Loc,
+        loc: Loc,
+        limit_loc: Loc,
+    ) -> Option<Loc> {
+        if self.client_skipped.is_empty() {
+            return None;
+        }
+        let i = self.client_skipped.partition_point(|&(lo, _)| lo <= loc);
+        let &(lo, _) = self.client_skipped.get(i)?;
+        (lo < limit_loc && sm.same_entry_distance(base, lo).is_some()).then_some(lo)
     }
 
     fn cond_by_hash(&self, hash: Loc) -> Option<CondIx> {
@@ -461,10 +504,11 @@ fn is_source_file_buffer(sm: &SourceManager, file: FileId) -> bool {
 fn pragma_rest_ans(disp: PragmaDisposition, unused_text: bool) -> ByteAns {
     match disp {
         PragmaDisposition::Executed if !unused_text => ByteAns::Yes,
-        PragmaDisposition::Executed => ByteAns::Unknown(NotKnown::Operand),
+        PragmaDisposition::Executed | PragmaDisposition::None => {
+            ByteAns::Unknown(NotKnown::Operand)
+        }
         PragmaDisposition::Discarded => ByteAns::No(NotCompiled::Ignored),
         PragmaDisposition::PassedOn => ByteAns::Unknown(NotKnown::PassedOn),
-        PragmaDisposition::None => ByteAns::Unknown(NotKnown::Unrecorded),
     }
 }
 
@@ -487,6 +531,7 @@ impl PpRecord {
             log.pragma_ops_raw().len(),
             log.puncts_len_for_compiled(),
             self.carried_inclusions(),
+            self.client_skipped().len(),
             sm.expansion_count() as usize,
         ];
         let mut slot = ix.compiled_slot().lock().unwrap_or_else(PoisonError::into_inner);
@@ -501,7 +546,7 @@ impl PpRecord {
         &self,
         sm: &SourceManager,
         ix: &FateIndex,
-        key: [usize; 14],
+        key: [usize; 15],
     ) -> CompiledIndex {
         let log = &self.fates;
         let mut cix = CompiledIndex { key, ..CompiledIndex::default() };
@@ -519,6 +564,25 @@ impl PpRecord {
         // 2. Module directives sorted by lo.
         cix.mod_dirs.extend_from_slice(log.mod_dirs_raw());
         cix.mod_dirs.sort_unstable_by_key(|x| x.0);
+
+        // 2b. Merged non-overlapping `client_skipped` ranges.
+        let mut raw_cs = self.client_skipped().to_vec();
+        raw_cs.sort_unstable();
+        for (lo, hi) in raw_cs {
+            if !lo.is_file() || !hi.is_file() || lo >= hi {
+                continue;
+            }
+            if let Some(last) = cix.client_skipped.last_mut()
+                && sm.same_entry_distance(last.0, lo).is_some()
+                && lo <= last.1
+            {
+                if hi > last.1 {
+                    last.1 = hi;
+                }
+            } else {
+                cix.client_skipped.push((lo, hi));
+            }
+        }
 
         // 3. `_Pragma` packed info by ExpIx.
         cix.pragma_op_info.reserve_exact(log.pragma_ops_raw().len());
@@ -794,6 +858,7 @@ impl PpRecord {
             || self.has_preprocessing_error()
             || self.stopped_early()
             || self.client_discarded()
+            || self.has_text_module_directive()
     }
 
     /// Evaluates whether the record and `file`/`range` pass section 2.3.
@@ -950,7 +1015,17 @@ impl PpRecord {
             next_boundary = next_boundary.min(inv.lo.to_raw() - base.to_raw());
         }
 
-        // Step 4: Top level (invariant T) — jump to the next boundary in O(1).
+        // Step 4: Top level (invariant T) — check bounded `client_skipped`
+        // ranges before jumping to the next boundary in O(1).
+        if let Some(cs_hi) = cix.client_skipped_end(sm, loc) {
+            let end = (cs_hi.to_raw() - base.to_raw()).min(next_boundary);
+            return (ByteAns::Unknown(NotKnown::ClientSkipped), end);
+        }
+        if let Some(cs_lo) =
+            cix.next_client_skipped_lo(sm, base, loc, base.with_offset(next_boundary))
+        {
+            next_boundary = next_boundary.min(cs_lo.to_raw() - base.to_raw());
+        }
         (ByteAns::Yes, next_boundary)
     }
 
@@ -1466,12 +1541,16 @@ impl PpRecord {
     ) -> FateOutcome {
         match carried {
             Carried::Delivered { first, .. } => {
-                // Delivered in a non-prefix, non-discarded run counts.
+                // Delivered in a non-prefix, non-discarded, non-client-skipped run counts.
                 let site = sm.expansion_loc(first);
-                match self.inst_kind_of_loc(sm, cix, site) {
-                    InstKind::Normal => FateOutcome::Counts,
-                    InstKind::Prefix => FateOutcome::Open(NotKnown::Prefix),
-                    InstKind::Discarded => FateOutcome::Open(NotKnown::Discarded),
+                if cix.is_client_skipped(sm, site) {
+                    FateOutcome::Open(NotKnown::ClientSkipped)
+                } else {
+                    match self.inst_kind_of_loc(sm, cix, site) {
+                        InstKind::Normal => FateOutcome::Counts,
+                        InstKind::Prefix => FateOutcome::Open(NotKnown::Prefix),
+                        InstKind::Discarded => FateOutcome::Open(NotKnown::Discarded),
+                    }
                 }
             }
             Carried::Stringized { made } | Carried::Pasted { made } => {
@@ -1516,6 +1595,25 @@ impl PpRecord {
         let inv_hi = inv.hi.to_raw() - base.to_raw();
         let puncts = cix.inv_puncts_of(inv);
 
+        // Helper: a `Yes` span at `TOP` yields `Unknown { ClientSkipped }`
+        // wherever it overlaps a bounded parser-skip range.
+        let top_yes = |end: u32| -> (ByteAns, u32) {
+            if ctx != TOP {
+                return (ByteAns::Yes, end);
+            }
+            let cur = base.with_offset(pos);
+            if let Some(cs_hi) = cix.client_skipped_end(sm, cur) {
+                return (
+                    ByteAns::Unknown(NotKnown::ClientSkipped),
+                    (cs_hi.to_raw() - base.to_raw()).min(end),
+                );
+            }
+            if let Some(cs_lo) = cix.next_client_skipped_lo(sm, base, cur, base.with_offset(end)) {
+                return (ByteAns::Yes, (cs_lo.to_raw() - base.to_raw()).min(end));
+            }
+            (ByteAns::Yes, end)
+        };
+
         // `_Pragma(...)` at TOP or on a `Yes`-part DIR line.
         if def.builtin == Some(Builtin::Pragma) {
             let lparen = puncts.first().map(|l| l.to_raw() - base.to_raw());
@@ -1526,7 +1624,7 @@ impl PpRecord {
             if let Some(lp) = lparen
                 && pos <= lp
             {
-                return (ByteAns::Yes, (lp + 1).min(inv_hi));
+                return top_yes((lp + 1).min(inv_hi));
             }
             if let Some(rp) = rparen {
                 if pos < rp {
@@ -1534,27 +1632,28 @@ impl PpRecord {
                     return (ans, rp.min(inv_hi));
                 }
                 if pos == rp {
-                    return (ByteAns::Yes, (rp + 1).min(inv_hi));
+                    return top_yes((rp + 1).min(inv_hi));
                 }
             }
             return (Self::pragma_op_ans(cix, e), inv_hi);
         }
 
         // Function-like macro invocation:
-        // `inv.lo..lparen + 1` (name + A13 + `(`) answers `Yes` (live TOP/DIR invocation).
+        // `inv.lo..lparen + 1` (name + A13 + `(`) answers `Yes` (live TOP/DIR invocation),
+        // unless `TOP` and inside `client_skipped`.
         let has_file_lparen =
             puncts.first().is_some_and(|&p| p != x.end && (!x.name.is_file() || p > x.name));
         if has_file_lparen {
             let lp = puncts[0].to_raw() - base.to_raw();
             if pos <= lp {
-                return (ByteAns::Yes, (lp + 1).min(inv_hi));
+                return top_yes((lp + 1).min(inv_hi));
             }
         }
 
-        // Punctuation `,` or `)` (always 1 byte) answers `Yes`.
+        // Punctuation `,` or `)` (always 1 byte) answers `Yes` (unless `TOP` client-skipped).
         let loc = base.with_offset(pos);
         if puncts.binary_search(&loc).is_ok() {
-            return (ByteAns::Yes, (pos + 1).min(inv_hi));
+            return top_yes((pos + 1).min(inv_hi));
         }
 
         // Inside an argument between two file puncts (or `inv.lo`..first punct / last punct..`inv_hi`).
@@ -1570,13 +1669,13 @@ impl PpRecord {
             inv_hi
         };
         if seg_lo >= seg_hi {
-            return (ByteAns::Yes, inv_hi);
+            return top_yes(inv_hi);
         }
 
         // 0-parameter function-like macro (`#define F() 1` called `F( /* c */ )`):
         // no argument exists; whitespace between two compiled tokens `(` and `)` is `Yes`.
         if def.params.is_empty() {
-            return (ByteAns::Yes, seg_hi);
+            return top_yes(seg_hi);
         }
 
         // Locate which argument index `arg_idx` corresponds to `[seg_lo, seg_hi)`.
@@ -1805,10 +1904,14 @@ impl PpRecord {
                 let out = match fate {
                     Fate::Delivered { at: del } => {
                         let site = self.sm.expansion_loc(del);
-                        match self.r.inst_kind_of_loc(self.sm, self.cix, site) {
-                            InstKind::Normal => FateOutcome::Counts,
-                            InstKind::Prefix => FateOutcome::Open(NotKnown::Prefix),
-                            InstKind::Discarded => FateOutcome::Open(NotKnown::Discarded),
+                        if self.cix.is_client_skipped(self.sm, site) {
+                            FateOutcome::Open(NotKnown::ClientSkipped)
+                        } else {
+                            match self.r.inst_kind_of_loc(self.sm, self.cix, site) {
+                                InstKind::Normal => FateOutcome::Counts,
+                                InstKind::Prefix => FateOutcome::Open(NotKnown::Prefix),
+                                InstKind::Discarded => FateOutcome::Open(NotKnown::Discarded),
+                            }
                         }
                     }
                     Fate::Stringized { made } | Fate::Pasted { made } => {
@@ -1885,6 +1988,9 @@ impl PpRecord {
         match ctx {
             TOP => {
                 let site = sm.expansion_loc(x.name);
+                if cix.is_client_skipped(sm, site) {
+                    return FateOutcome::Open(NotKnown::ClientSkipped);
+                }
                 match self.inclusion_of(sm, site) {
                     IncContext::Main => FateOutcome::Counts,
                     IncContext::Inclusion(i) => match cix.inst_kind(Instance::Inclusion(i)) {
@@ -2104,6 +2210,9 @@ impl PpRecord {
         match ctx {
             TOP => {
                 let site = sm.expansion_loc(base);
+                if cix.is_client_skipped(sm, site) {
+                    return FateOutcome::Open(NotKnown::ClientSkipped);
+                }
                 match self.inst_kind_of_loc(sm, cix, site) {
                     InstKind::Prefix => return FateOutcome::Open(NotKnown::Prefix),
                     InstKind::Discarded => return FateOutcome::Open(NotKnown::Discarded),

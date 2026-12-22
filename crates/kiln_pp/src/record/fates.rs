@@ -1273,14 +1273,16 @@ impl<S: WalkSink> Walk<'_, S> {
         // Check first whether any use of `a` is inside a `__VA_OPT__` whose
         // outcome was not recorded (matches `uses` returning `None` before
         // emitting any fate).
-        let mut unknown = false;
-        crate::expand::for_each_param_use(def, self.r.va_opt, |p, u| {
-            if p == a && u.in_va_opt && taken.is_none() {
-                unknown = true;
+        if taken.is_none() {
+            let mut unknown = false;
+            crate::expand::for_each_param_use(def, self.r.va_opt, |p, u| {
+                if p == a && u.in_va_opt {
+                    unknown = true;
+                }
+            });
+            if unknown {
+                return Err(());
             }
-        });
-        if unknown {
-            return Err(());
         }
         let mut flow = ControlFlow::Continue(());
         crate::expand::for_each_param_use(def, self.r.va_opt, |p, u| {

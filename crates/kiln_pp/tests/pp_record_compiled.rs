@@ -2051,6 +2051,7 @@ fn all_not_compiled_and_not_known_variants_pinned() {
         NotKnown::Unrecorded,
         NotKnown::PassedOn,
         NotKnown::Operand,
+        NotKnown::ClientSkipped,
         NotKnown::NoToken,
     ];
     for nk in not_known_variants {
@@ -2062,6 +2063,7 @@ fn all_not_compiled_and_not_known_variants_pinned() {
             NotKnown::Unrecorded => "Unrecorded",
             NotKnown::PassedOn => "PassedOn",
             NotKnown::Operand => "Operand",
+            NotKnown::ClientSkipped => "ClientSkipped",
             NotKnown::NoToken => "NoToken",
         };
         assert_eq!(nk.as_str(), s);
@@ -2163,4 +2165,98 @@ int main_end = __LINE__ + __has_cpp_attribute(maybe_unused);
     assert!(fc.carried.mismatches.is_empty(), "carried mismatches: {:?}", fc.carried.mismatches);
     assert_eq!(fc.carried.forward_dangling, 0);
     assert_eq!(fc.carried.forward_cycles, 0);
+}
+
+/// WP-5535 + WP-5533 r2 pins:
+/// - `NotKnown::ClientSkipped` for bounded `client_skipped()` ranges (direct
+///   file bytes and macro-body tokens whose only delivery site lies inside a
+///   `client_skipped` range), while bytes outside the range stay `Yes` and
+///   macros also used outside still answer `Yes`;
+/// - `has_text_module_directive()` -> whole-unit `Unknown { Record }`;
+/// - `PragmaDisposition::None` (ineffective / malformed builtin pragmas, incl.
+///   `#pragma once` in a main file and unmatched `#pragma GCC diagnostic pop`)
+///   -> head `Yes`, rest `Unknown { Operand }`.
+#[test]
+fn client_skipped_text_module_dir_and_ineffective_pragma_none() {
+    // 1. Bounded `client_skipped` ranges: direct file bytes, macro body used
+    // only inside skipped range, and dual-use macro.
+    let src = "\
+#define ONLY_SKIP 11
+#define DUAL_USE 22
+int a = ONLY_SKIP;
+int b = DUAL_USE;
+int c = DUAL_USE;
+";
+    let mut r = run_unit("cs.cpp", src, &[], &[], |_| {});
+    let base = r.sm.loc(r.main, 0);
+    // Mark `ONLY_SKIP` on line 3 and first `DUAL_USE` on line 4 as client-skipped.
+    let s1_lo = src.find("int a = ONLY_SKIP").unwrap() as u32 + 8;
+    let s1_hi = s1_lo + "ONLY_SKIP".len() as u32;
+    let s2_lo = src.find("int b = DUAL_USE").unwrap() as u32 + 8;
+    let s2_hi = s2_lo + "DUAL_USE".len() as u32;
+    r.rec.note_client_skipped(base.with_offset(s1_lo), base.with_offset(s1_hi));
+    r.rec.note_client_skipped(base.with_offset(s2_lo), base.with_offset(s2_hi));
+
+    assert_tiling(&r);
+    assert_eq!(
+        r.rec.compiled(&r.sm, r.main, s1_lo..s1_hi),
+        Compiled::Unknown { at: s1_lo, why: NotKnown::ClientSkipped }
+    );
+    assert_eq!(
+        r.rec.compiled(&r.sm, r.main, s2_lo..s2_hi),
+        Compiled::Unknown { at: s2_lo, why: NotKnown::ClientSkipped }
+    );
+    // `11` on `#define ONLY_SKIP 11` has its only delivered site inside `client_skipped`
+    // -> must NOT answer `Yes`!
+    let only_body = src.find("11").unwrap() as u32;
+    assert_eq!(
+        r.rec.compiled(&r.sm, r.main, only_body..only_body + 2),
+        Compiled::Unknown { at: only_body, why: NotKnown::ClientSkipped }
+    );
+    // `22` on `#define DUAL_USE 22` is also delivered on line 5 (not skipped) -> `Yes`!
+    let dual_body = src.find("22").unwrap() as u32;
+    assert_eq!(r.rec.compiled(&r.sm, r.main, dual_body..dual_body + 2), Compiled::Yes);
+    // Line 5 (`int c = DUAL_USE;`) is completely outside `client_skipped` -> `Yes`.
+    let line5 = src.find("int c = DUAL_USE;").unwrap() as u32;
+    assert_eq!(r.rec.compiled(&r.sm, r.main, line5..src.len() as u32), Compiled::Yes);
+
+    // 2. `has_text_module_directive()` -> whole-unit `Unknown { Record }`.
+    let r_mod = run_unit("tm.cpp", "int x = 1;\n", &[], &[], |_| {});
+    assert_eq!(r_mod.rec.compiled(&r_mod.sm, r_mod.main, 0..10), Compiled::Yes);
+    r_mod.rec.note_text_module_directive();
+    assert_eq!(
+        r_mod.rec.compiled(&r_mod.sm, r_mod.main, 0..10),
+        Compiled::Unknown { at: 0, why: NotKnown::Record }
+    );
+    assert_eq!(
+        r_mod.rec.compiled(&r_mod.sm, r_mod.main, 3..3),
+        Compiled::Unknown { at: 3, why: NotKnown::Record }
+    );
+
+    // 3. `PragmaDisposition::None` -> head `Yes`, rest `Unknown { Operand }`.
+    let p_src = "\
+#pragma once
+#pragma GCC diagnostic pop
+#pragma GCC diagnostic ignored \"-Wnonexistent-kiln-flag\"
+int ok = 1;
+";
+    let rp = run_unit("pnone.cpp", p_src, &[], &[], |_| {});
+    assert_tiling(&rp);
+    for (line_prefix, rest_tok) in [
+        ("#pragma once", "once"),
+        ("#pragma GCC diagnostic pop", "GCC"),
+        ("#pragma GCC diagnostic ignored", "GCC"),
+    ] {
+        let l_start = p_src.find(line_prefix).unwrap() as u32;
+        let head_end = l_start + "#pragma".len() as u32;
+        let r_off = l_start + line_prefix.find(rest_tok).unwrap() as u32;
+        assert_eq!(rp.rec.compiled(&rp.sm, rp.main, l_start..head_end), Compiled::Yes);
+        assert_eq!(
+            rp.rec.compiled(&rp.sm, rp.main, r_off..r_off + rest_tok.len() as u32),
+            Compiled::Unknown { at: r_off, why: NotKnown::Operand },
+            "line `{line_prefix}` rest must be Unknown Operand"
+        );
+    }
+    let ok_off = p_src.find("int ok = 1;").unwrap() as u32;
+    assert_eq!(rp.rec.compiled(&rp.sm, rp.main, ok_off..p_src.len() as u32), Compiled::Yes);
 }

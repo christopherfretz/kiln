@@ -3485,9 +3485,15 @@ int skipped;
             "use_m.cpp",
         ],
     );
-    // Under `-E`: module/import directives are delivered as running text -> `yes`.
-    assert_eq!(mod_e.stdout, format!("compiled m.cppm 0..{} yes\n", mod_src.len()));
-    assert_eq!(use_e.stdout, format!("compiled use_m.cpp 0..{} yes\n", use_mod_src.len()));
+    // Under `-E`: text-mode preprocessing sets `has_text_module_directive()` ->
+    // whole-unit `unknown Record at 0`, preserving K4!
+    assert_eq!(mod_e.stdout, format!("compiled m.cppm 0..{} unknown Record at 0\n", mod_src.len()));
+    assert_eq!(
+        use_e.stdout,
+        format!("compiled use_m.cpp 0..{} unknown Record at 0\n", use_mod_src.len())
+    );
+    assert_k4_holds(&mod_e.stdout, &mod_p.stdout, "mod_attr");
+    assert_k4_holds(&use_e.stdout, &use_p.stdout, "use_mod_attr");
     // Under `-fsyntax-only`: `mod_dirs` has `has_skipped_attrs = true` -> `unknown Operand` on `0..semi+1`.
     let mod_semi_end = mod_src.find(';').unwrap() + 1;
     let use_semi_end = use_mod_src.find(';').unwrap() + 1;
@@ -3681,4 +3687,179 @@ int skipped;
             ex.stdout
         );
     }
+}
+
+/// WP-5535 end-to-end driver pin for `NotKnown::ClientSkipped`,
+/// `PragmaDisposition::None` (`NotKnown::Operand`), and error-recovery
+/// `client_discarded` (`NotKnown::Record`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5535_client_skipped_and_ineffective_pragma_end_to_end() {
+    let target = "--target=x86_64-unknown-linux-gnu";
+    let src = "\
+#pragma once
+#pragma GCC diagnostic pop
+#define MB [[vendor::x(1 2)]]
+#define MA(arg) __attribute__((acquire_capability(arg)))
+#define DROP(unused) [[vendor::x(3)]]
+#define MM 4 + 5
+struct Mu { int k; } mu;
+[[vendor::x(foo bar)]] int v_direct;
+[[vendor::x()]] int v_empty;
+MB int m_body;
+void m_arg() MA(mu);
+DROP(dead_arg) int m_drop;
+[[vendor::x(MM)]] int m_dual_skip;
+int m_dual_live = MM;
+";
+    let d = tree("wp5535-cs-e2e", &[("cs.cpp", src), ("err.cpp", "int x = (1 + ; int y;\n")]);
+
+    let r = ok(
+        &d,
+        &["-std=c++26", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "cs.cpp"],
+    );
+    let ranges = parse_compiled_dump(&r.stdout).remove("cs.cpp").expect("cs.cpp in dump");
+    let ans_at = |off: u32| -> String {
+        ranges
+            .iter()
+            .find(|&&(lo, hi, _, _)| lo <= off && off < hi)
+            .unwrap_or_else(|| panic!("no range covering {off} in:\n{}", r.stdout))
+            .3
+            .clone()
+    };
+
+    // Ineffective pragmas: `#pragma` head is `yes`, rest is `unknown Operand`.
+    let once_off = src.find("once").unwrap() as u32;
+    let pop_off = src.find("GCC diagnostic pop").unwrap() as u32;
+    assert_eq!(ans_at(0), "yes");
+    assert!(ans_at(once_off).starts_with("unknown Operand"), "{}", r.stdout);
+    assert!(ans_at(pop_off).starts_with("unknown Operand"), "{}", r.stdout);
+
+    // Direct skipped attribute args -> `unknown ClientSkipped`; surrounding decl -> `yes`.
+    let foo_off = src.find("foo bar").unwrap() as u32;
+    let v_direct_off = src.find("v_direct").unwrap() as u32;
+    assert!(ans_at(foo_off).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert_eq!(ans_at(v_direct_off), "yes");
+
+    // Empty `()` records nothing -> whole line is `yes`.
+    let empty_off = src.find("[[vendor::x()]]").unwrap() as u32;
+    for b in empty_off..empty_off + "[[vendor::x()]] int v_empty;".len() as u32 {
+        assert_eq!(ans_at(b), "yes", "empty () line byte {b} must be yes:\n{}", r.stdout);
+    }
+
+    // Object-like macro `MB`: BOTH the invocation `MB` AND `#define MB`'s `1 2` are `ClientSkipped`!
+    let mb_call = src.find("MB int m_body;").unwrap() as u32;
+    let mb_body_1 = src.find("1 2").unwrap() as u32;
+    let m_body_off = src.find("m_body").unwrap() as u32;
+    assert!(ans_at(mb_call).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert!(ans_at(mb_body_1).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert_eq!(ans_at(m_body_off), "yes");
+
+    // Function-like `MA(mu)`: `MA`, `(`, `mu`, `)` are `ClientSkipped`; `arg` in `#define MA` is `ClientSkipped`.
+    let fn_macro_call = src.find("MA(mu)").unwrap() as u32;
+    let fn_macro_arg = fn_macro_call + 3;
+    let fn_macro_body =
+        src.find("acquire_capability(arg)").unwrap() as u32 + "acquire_capability(".len() as u32;
+    assert!(ans_at(fn_macro_call).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert!(ans_at(fn_macro_arg).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert!(ans_at(fn_macro_body).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+
+    // `DROP(dead_arg)`: `dead_arg` is dropped before delivery -> `no Dropped`! `3` in body -> `ClientSkipped`.
+    let dead_off = src.find("dead_arg").unwrap() as u32;
+    let drop_3 = src.find("[[vendor::x(3)]]").unwrap() as u32 + "[[vendor::x(".len() as u32;
+    assert!(ans_at(dead_off).starts_with("no Dropped"), "{}", r.stdout);
+    assert!(ans_at(drop_3).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+
+    // Dual-use `MM`: skipped site is `ClientSkipped`, live site is `yes`, `#define MM` body is `yes`!
+    let mm_skip = src.find("[[vendor::x(MM)]]").unwrap() as u32 + "[[vendor::x(".len() as u32;
+    let mm_live = src.find("m_dual_live = MM;").unwrap() as u32 + "m_dual_live = ".len() as u32;
+    let mm_body = src.find("4 + 5").unwrap() as u32;
+    assert!(ans_at(mm_skip).starts_with("unknown ClientSkipped"), "{}", r.stdout);
+    assert_eq!(ans_at(mm_live), "yes");
+    assert_eq!(ans_at(mm_body), "yes");
+
+    // Error-recovery `client_discarded` -> whole-unit `unknown Record at 0`.
+    let r_err = run(
+        &d,
+        &["-std=c++26", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "err.cpp"],
+    );
+    assert_ne!(r_err.code, 0);
+    assert_eq!(r_err.stdout, "compiled err.cpp 0..22 unknown Record at 0\n");
+}
+
+#[test]
+#[ignore = "parses <bits/stdc++.h> and measures first-query and per-query PpRecord::compiled timing"]
+#[allow(clippy::cast_precision_loss)]
+fn wp5535_measure_stdcxx_compiled_query_cost() {
+    use std::collections::BTreeMap;
+    use std::time::Instant;
+
+    let d = tree("wp5535-stdcxx-bench", &[("all.cpp", "#include <bits/stdc++.h>\n")]);
+    let args = vec![
+        "-std=c++26".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-fkiln-pp-record".to_owned(),
+        "-fkiln-decl-extents".to_owned(),
+        d.join("all.cpp").to_str().unwrap().to_owned(),
+    ];
+    let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+    opts.pp_record = true;
+    let rep = kiln_driver::front_end::run_front_end("kiln++", &args, opts, |fe| {
+        let rec = fe.pp.record().expect("pp record enabled");
+        let mut ranges: Vec<(kiln_source::FileId, u32, u32)> = Vec::new();
+        for idx in 1..=fe.ast.decls.len() {
+            let id = kiln_ast::DeclId::new(u32::try_from(idx).unwrap());
+            if let Some(ext) = fe.ast.decl_extent(id) {
+                let lo_loc = fe.sm.expansion_loc(ext.full.lo);
+                let hi_loc = fe.sm.expansion_loc(ext.full.hi);
+                if let (Some((f1, lo)), Some((f2, hi))) =
+                    (fe.sm.offset_of(lo_loc), fe.sm.offset_of(hi_loc))
+                    && f1 == f2
+                    && lo < hi
+                {
+                    ranges.push((f1, lo, hi));
+                }
+            }
+        }
+        ranges.sort_unstable();
+        ranges.dedup();
+        assert!(!ranges.is_empty(), "expected decl ranges in <bits/stdc++.h>");
+
+        let bytes_before = rec.bytes();
+        let t0 = Instant::now();
+        let first = rec.compiled(fe.sm, ranges[0].0, ranges[0].1..ranges[0].2);
+        let first_elapsed = t0.elapsed();
+        let bytes_after = rec.bytes();
+
+        let t1 = Instant::now();
+        let mut yes = 0usize;
+        let mut no_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut unk_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for &(f, lo, hi) in &ranges {
+            match rec.compiled(fe.sm, f, lo..hi) {
+                kiln_pp::Compiled::Yes => yes += 1,
+                kiln_pp::Compiled::No { why, .. } => {
+                    *no_counts.entry(why.as_str()).or_default() += 1;
+                }
+                kiln_pp::Compiled::Unknown { why, .. } => {
+                    *unk_counts.entry(why.as_str()).or_default() += 1;
+                }
+            }
+        }
+        let all_elapsed = t1.elapsed();
+        let us_per_query = all_elapsed.as_secs_f64() * 1e6 / (ranges.len() as f64);
+        eprintln!(
+            "WP-5535 <bits/stdc++.h> -std=c++26: decl_ranges={} first={first:?} first_query={:.3}ms all_queries={:.3}ms ({:.3}us/query) rec_bytes_before={} rec_bytes_after={} delta={} yes={} no={no_counts:?} unknown={unk_counts:?}",
+            ranges.len(),
+            first_elapsed.as_secs_f64() * 1e3,
+            all_elapsed.as_secs_f64() * 1e3,
+            us_per_query,
+            bytes_before,
+            bytes_after,
+            bytes_after.saturating_sub(bytes_before),
+            yes,
+        );
+    })
+    .expect("run_front_end must succeed");
+    assert_eq!(rep.errors, 0, "<bits/stdc++.h> errors: {:?}", rep.first_error);
 }
