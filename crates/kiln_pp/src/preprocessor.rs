@@ -769,6 +769,28 @@ pub struct Preprocessor<'a, 'd> {
     /// The `#` of the directive being handled: where a group skipped
     /// by it starts ([`crate::PpCallbacks::source_range_skipped`]).
     pub(crate) dir_hash: Loc,
+    /// While recording (`Full`): kind of the active `#`-directive line (`None`
+    /// for skipped-group directives, asm passthroughs, and module directives).
+    pub(crate) dir_kind: Option<crate::record::DirLineKind>,
+    /// While recording (`Full`): the directive line held text that was parsed
+    /// and not used (discarded left-over tokens, or `#pragma clang
+    /// deprecated`/`final`/`restrict_expansion`).
+    pub(crate) dir_unused_text: bool,
+    /// While recording (`Full`): `#if` / `#elif` / `#embed` parsed an operand
+    /// without evaluating or using it.
+    pub(crate) dir_unevaluated: bool,
+    /// While recording (`Full`): disposition of the current `#pragma` or
+    /// `_Pragma(...)`.
+    pub(crate) dir_pragma_disp: crate::record::PragmaDisposition,
+    /// While recording (`Full`): treat any non-comment token left unread before
+    /// `Eod` as unused text (`push_macro`, `pop_macro`, `diagnostic`, ...).
+    pub(crate) dir_check_trailing: bool,
+    /// While recording (`Full`): first token of the module/import directive
+    /// being read when its tokens are not delivered in `runs` (`INVALID`: none).
+    pub(crate) mod_dir_start: Loc,
+    /// While recording (`Full`): tokens between the module/header name and `;`
+    /// were skipped unparsed.
+    pub(crate) mod_dir_has_attrs: bool,
     /// Depth of `#pragma GCC/clang diagnostic push` (for "cannot pop").
     pub(crate) diag_pushes: u32,
     /// Scratch buffers holding `#embed` byte spellings.
@@ -930,6 +952,13 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             dir_eod: None,
             quiet_lex: false,
             dir_hash: Loc::default(),
+            dir_kind: None,
+            dir_unused_text: false,
+            dir_unevaluated: false,
+            dir_pragma_disp: crate::record::PragmaDisposition::None,
+            dir_check_trailing: false,
+            mod_dir_start: Loc::INVALID,
+            mod_dir_has_attrs: false,
             diag_pushes: 0,
             embed_bufs: FxHashSet::default(),
             attr_macros: Vec::new(),
@@ -1139,6 +1168,15 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     pub fn note_stopped_early(&self) {
         if let Some(r) = self.record.as_deref() {
             r.mark_stopped_early();
+        }
+    }
+
+    /// Notes in the record that the consumer discarded one or more delivered
+    /// tokens ([`PpRecord::client_discarded`](crate::record::PpRecord::client_discarded),
+    /// WP-5533). Nothing without a record.
+    pub fn note_client_discarded(&self) {
+        if let Some(r) = self.record.as_deref() {
+            r.note_client_discarded();
         }
     }
 
@@ -1812,6 +1850,12 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         self.in_directive = true;
         self.dir_eod = None;
+        self.dir_unused_text = false;
+        self.dir_unevaluated = false;
+        self.dir_pragma_disp = crate::record::PragmaDisposition::None;
+        self.dir_check_trailing = false;
+        self.mod_dir_start = Loc::INVALID;
+        self.mod_dir_has_attrs = false;
         self.shadow_directive();
     }
 
@@ -1825,6 +1869,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         // In a skipped group (no diagnostics), a plain rest of the line is
         // discarded without forming its tokens.
         if self.quiet_lex
+            && !self.dir_check_trailing
             && self.dir_eod.is_none()
             && let Some(Frame::File(f)) = self.frames.last_mut()
             && f.back.is_empty()
@@ -1843,6 +1888,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             if t.tok.kind == TokKind::Eof {
                 break Token { kind: TokKind::Eod, span: t.tok.span, flags: TokFlags::empty() };
             }
+            if self.dir_check_trailing && t.tok.kind != TokKind::Comment {
+                self.dir_unused_text = true;
+            }
         };
         // Macro frames pushed while reading the directive have ended.
         while matches!(self.frames.last(), Some(Frame::Macro(_))) {
@@ -1851,10 +1899,30 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.in_directive = false;
         self.dir_eod = None;
         self.dir_end = eod.span.lo;
-        if let Some(r) = self.record.as_deref_mut()
-            && self.sm.same_entry_distance(self.dir_hash, eod.span.lo).is_some()
-        {
-            r.fate_directive(self.dir_hash, eod.span.lo);
+        let dir_kind = self.dir_kind.take();
+        let dir_unused_text = std::mem::take(&mut self.dir_unused_text);
+        let dir_unevaluated = std::mem::take(&mut self.dir_unevaluated);
+        let dir_pragma_disp = std::mem::take(&mut self.dir_pragma_disp);
+        self.dir_check_trailing = false;
+        let mod_start = std::mem::replace(&mut self.mod_dir_start, Loc::INVALID);
+        let mod_attrs = std::mem::take(&mut self.mod_dir_has_attrs);
+        if let Some(r) = self.record.as_deref_mut() {
+            if let Some(kind) = dir_kind
+                && self.sm.same_entry_distance(self.dir_hash, eod.span.lo).is_some()
+            {
+                let info = crate::record::encode_dir_info(
+                    kind,
+                    dir_unused_text,
+                    dir_unevaluated,
+                    dir_pragma_disp,
+                );
+                r.fate_directive(self.dir_hash, eod.span.lo, info);
+            } else if mod_start.is_valid()
+                && self.sm.same_entry_distance(mod_start, eod.span.lo).is_some()
+            {
+                let flags = if mod_attrs { crate::record::MOD_DIR_HAS_ATTRS } else { 0 };
+                r.fate_mod_directive(mod_start, eod.span.lo, flags);
+            }
         }
         self.rec_directive_end(eod.span.lo, true);
         let digest_override = self.pending_dir_digest_override.take();
@@ -1892,6 +1960,20 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             f.lx.set_mode(kiln_lex::LexMode::Normal);
             f.lx.set_keep_comments(keep);
             end = f.base.with_offset(f.lx.offset());
+        }
+        self.dir_kind = None;
+        self.dir_unused_text = false;
+        self.dir_unevaluated = false;
+        self.dir_pragma_disp = crate::record::PragmaDisposition::None;
+        self.dir_check_trailing = false;
+        let mod_start = std::mem::replace(&mut self.mod_dir_start, Loc::INVALID);
+        let mod_attrs = std::mem::take(&mut self.mod_dir_has_attrs);
+        if let Some(r) = self.record.as_deref_mut()
+            && mod_start.is_valid()
+            && self.sm.same_entry_distance(mod_start, end).is_some()
+        {
+            let flags = if mod_attrs { crate::record::MOD_DIR_HAS_ATTRS } else { 0 };
+            r.fate_mod_directive(mod_start, end, flags);
         }
         self.rec_directive_end(end, false);
     }

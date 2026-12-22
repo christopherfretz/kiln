@@ -270,6 +270,7 @@ impl<'c> Ev<'c> {
         let v = self.value(true)?;
         let v = if self.at_end() { v } else { self.sub_expr(v, PREC_QUESTION, true)? };
         if !self.at_end() {
+            self.cx.note_unused_text();
             let span = self.tok.span;
             self.cx.emit(Diag::new(DiagId::pp_expected_eol_in_expr, span));
         } else if v.must_true != 0 || v.must_false != 0 {
@@ -280,6 +281,9 @@ impl<'c> Ev<'c> {
 
     /// `EvaluateValue`: a unary expression or primary.
     fn value(&mut self, live: bool) -> R<Val> {
+        if !live {
+            self.cx.note_unevaluated_operand();
+        }
         let tok = self.tok;
         let punct = match tok.kind {
             TokKind::Identifier(s) if self.is_defined_keyword(s) => return self.defined(),
@@ -734,6 +738,7 @@ impl<'c> Ev<'c> {
                 ..Val::signed(u64::from(l != 0 || r != 0))
             },
             Punct::Comma => {
+                self.cx.note_unevaluated_operand();
                 // Always diagnosed in C++ (clang: `!C99 || ValueLive`).
                 self.cx.emit(
                     Diag::new(DiagId::pp_comma_expr, op_span).range(lhs.span).range(rhs.span),

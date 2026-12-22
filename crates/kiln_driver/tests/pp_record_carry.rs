@@ -2838,3 +2838,209 @@ fn invalid_paste_row_across_pch_snapshot_and_compat_modes() {
         );
     }
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5533_dir_facts_dump_pch_and_existing_dumps_unchanged() {
+    let d = tree(
+        "wp5533",
+        &[
+            ("sub.h", "#pragma once\nint sub_v = 1;\n"),
+            ("im.h", "#define FROM_IM 7\nint im_discarded = 1;\n"),
+            ("hu.h", "#define FROM_HU 3\ninline int hu_v = 2;\n"),
+            (
+                "prefix.h",
+                "#include \"sub.h\"\n#define P_ONE 1\n#if P_ONE || P_UNDEF\n#pragma mark m\n#endif extra\n",
+            ),
+            (
+                "main.cpp",
+                "\
+#if P_ONE || MISSING
+#pragma pack(push, 1)
+#pragma pack(pop)
+#pragma clang deprecated(P_ONE)
+#pragma GCC dependency \"sub.h\"
+_Pragma(\"push_macro(\\\"P_ONE\\\") extra\")
+_Pragma(\"pop_macro(\\\"P_ONE\\\")\")
+int main_v = P_ONE;
+#endif extra
+",
+            ),
+            ("im_main.cpp", "int im_v = FROM_IM;\n"),
+            (
+                "mod.cppm",
+                "\
+module;
+#define ATTR 1
+export module m [[ATTR]];
+import \"hu.h\" [[ATTR]];
+import \"hu.h\"; int after_semi = FROM_HU;
+",
+            ),
+        ],
+    );
+
+    // 1. Build a recording PCH (`prefix.h` includes `sub.h` -> 1 carried inclusion).
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "prefix.h",
+            "-o",
+            "prefix.pch",
+        ],
+    );
+    // Restore under `-fsyntax-only` (real snapshot restore: `carried_incs 2` for `prefix.h` + `sub.h`,
+    // plus `-E` which also supports `-fkiln-dump-pp-record=dir-facts`).
+    for (mode, want_carried) in [("-fsyntax-only", 2usize), ("-E", 0usize)] {
+        let r = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                mode,
+                "-v",
+                "-include-pch",
+                "prefix.pch",
+                "-fkiln-pch-snapshot=load",
+                "-fkiln-dump-pp-record=dir-facts",
+                "main.cpp",
+            ],
+        );
+        if mode == "-fsyntax-only" {
+            assert!(r.stderr.contains("snapshot matches; restoring it"), "{}", r.stderr);
+        }
+        assert!(r.stdout.contains("dir-fact "), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" if unevaluated\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" pragma pragma=discarded\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" pragma pragma=passed_on\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" pragma pragma=executed unused_text\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" endif unused_text\n"), "{mode}: {}", r.stdout);
+        assert!(
+            r.stdout.contains("pragma-op ") && r.stdout.contains(" pragma=executed unused_text\n"),
+            "{mode}: {}",
+            r.stdout
+        );
+        assert!(
+            r.stdout.contains(&format!(" carried_incs {want_carried} client_discarded false\n")),
+            "{mode}: {}",
+            r.stdout
+        );
+    }
+
+    // 1b. `-imacros` records `include_macros` in both `-E` and `-fsyntax-only`.
+    for mode in ["-E", "-fsyntax-only"] {
+        let im = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                mode,
+                "-imacros",
+                "im.h",
+                "-fkiln-dump-pp-record=dir-facts",
+                "im_main.cpp",
+            ],
+        );
+        assert!(im.stdout.contains(" include_macros\n"), "{mode}: {}", im.stdout);
+    }
+
+    // 2. Non-recording PCH: restore under `-fsyntax-only` gives `carried_incs 0` and `not-carried`.
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "prefix.h",
+            "-o",
+            "prefix_norec.pch",
+        ],
+    );
+    let norec = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "prefix_norec.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-dump-pp-record=dir-facts",
+            "main.cpp",
+        ],
+    );
+    assert!(norec.stderr.contains("snapshot matches; restoring it"), "{}", norec.stderr);
+    assert!(norec.stdout.contains("record incomplete: restored (not-carried"), "{}", norec.stdout);
+    assert!(norec.stdout.contains(" carried_incs 0 client_discarded false\n"), "{}", norec.stdout);
+
+    // 3. Module directives under `-fsyntax-only` vs `-E`:
+    let mod_parse = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mod.cppm",
+        ],
+    );
+    let mod_parse_lines: Vec<&str> =
+        mod_parse.stdout.lines().filter(|l| l.starts_with("mod-dir ")).collect();
+    assert_eq!(mod_parse_lines.len(), 4, "{mod_parse_lines:?}");
+    assert!(mod_parse_lines[1].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(mod_parse_lines[2].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(!mod_parse_lines[0].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(!mod_parse_lines[3].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+
+    let mod_pp = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-E",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mod.cppm",
+        ],
+    );
+    let mod_pp_lines: Vec<&str> =
+        mod_pp.stdout.lines().filter(|l| l.starts_with("mod-dir ")).collect();
+    assert_eq!(mod_pp_lines.len(), 2, "{mod_pp_lines:?}");
+
+    // 4. Existing dump modes contain zero new dir-facts lines.
+    for flag in [
+        "-fkiln-dump-pp-record",
+        "-fkiln-dump-pp-record=source-order",
+        "-fkiln-dump-pp-record=fates",
+    ] {
+        let existing = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                "-E",
+                "-include-pch",
+                "prefix.pch",
+                "-fkiln-pch-snapshot=load",
+                flag,
+                "main.cpp",
+            ],
+        );
+        assert!(
+            !existing.stdout.contains("dir-fact ")
+                && !existing.stdout.contains("mod-dir ")
+                && !existing.stdout.contains("pragma-op ")
+                && !existing.stdout.contains("dir-facts-summary"),
+            "{flag} must remain unchanged: {}",
+            existing.stdout
+        );
+    }
+}

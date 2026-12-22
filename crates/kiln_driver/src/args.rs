@@ -1007,6 +1007,10 @@ pub struct Args {
     /// closed-world check of the tokens received
     /// ([`kiln_pp::PpRecord::dump_fates`]).
     pub dump_pp_record_fates: bool,
+    /// `-fkiln-dump-pp-record=dir-facts`: the dump followed by the recorded
+    /// directive, module-directive, and `_Pragma` facts
+    /// ([`kiln_pp::PpRecord::dump_dir_facts`]).
+    pub dump_pp_record_dir_facts: bool,
     /// `-fkiln-pp-shadow-volatile=<prefix>` (repeatable): shadow
     /// preprocessing (`PpOptions::shadow`, spec/pp.md "Shadow
     /// preprocessing"), a file being volatile when its name, without a
@@ -2685,6 +2689,10 @@ impl Args {
             "-fkiln-dump-pp-record=fates" => {
                 self.dump_pp_record = true;
                 self.dump_pp_record_fates = true;
+            }
+            "-fkiln-dump-pp-record=dir-facts" => {
+                self.dump_pp_record = true;
+                self.dump_pp_record_dir_facts = true;
             }
             "-fkiln-cfg-stats" => self.cfg_stats = true,
             "-fkiln-memory-report" => self.memory_report = true,

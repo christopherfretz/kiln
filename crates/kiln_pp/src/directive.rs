@@ -115,6 +115,39 @@ fn cond_kind(d: Dir) -> CondKind {
 }
 
 impl<'a> Preprocessor<'a, '_> {
+    /// Maps a parsed `#`-directive's name token to its [`DirLineKind`].
+    fn dir_line_kind(name: &PpTok, dir: Option<Dir>, imacros: bool) -> crate::record::DirLineKind {
+        use crate::record::DirLineKind;
+        match name.kind() {
+            TokKind::Eod => DirLineKind::Null,
+            TokKind::PpNumber => DirLineKind::LineMarker,
+            _ => match dir {
+                Some(Dir::If) => DirLineKind::If,
+                Some(Dir::Ifdef) => DirLineKind::Ifdef,
+                Some(Dir::Ifndef) => DirLineKind::Ifndef,
+                Some(Dir::Elif) => DirLineKind::Elif,
+                Some(Dir::Elifdef) => DirLineKind::Elifdef,
+                Some(Dir::Elifndef) => DirLineKind::Elifndef,
+                Some(Dir::Else) => DirLineKind::Else,
+                Some(Dir::Endif) => DirLineKind::Endif,
+                Some(Dir::Include) => DirLineKind::Include,
+                Some(Dir::IncludeNext) => DirLineKind::IncludeNext,
+                Some(Dir::Import) => DirLineKind::Import,
+                Some(Dir::Embed) => DirLineKind::Embed,
+                Some(Dir::Define) => DirLineKind::Define,
+                Some(Dir::Undef) => DirLineKind::Undef,
+                Some(Dir::Line) => DirLineKind::Line,
+                Some(Dir::Error) => DirLineKind::Error,
+                Some(Dir::Warning) => DirLineKind::Warning,
+                Some(Dir::Pragma) => DirLineKind::Pragma,
+                Some(Dir::Ident) => DirLineKind::Ident,
+                Some(Dir::Sccs) => DirLineKind::Sccs,
+                None if imacros => DirLineKind::IncludeMacros,
+                None => DirLineKind::Invalid,
+            },
+        }
+    }
+
     /// The directive name of identifier token `t`, if it is one.
     pub(crate) fn dir_of(&self, t: &PpTok) -> Option<Dir> {
         t.ident().and_then(|s| self.dirs.get(s, self.interner))
@@ -138,6 +171,7 @@ impl<'a> Preprocessor<'a, '_> {
         // directive table, which every unit interns.
         let imacros = dir.is_none()
             && name.ident().is_some_and(|s| self.interner.as_str(s) == "__include_macros");
+        self.dir_kind = Some(Self::dir_line_kind(&name, dir, imacros));
         if self.opts.record_directives {
             let kind = ObservedDirectiveKind::from_dir_token(&name, dir, imacros);
             self.pending_dir_obs = Some((hash.span.lo, kind, true));
@@ -183,6 +217,8 @@ impl<'a> Preprocessor<'a, '_> {
         }
         if self.opts.asm && !imacros && self.asm_passthrough(&name, dir) {
             // Text, not a directive: its tokens are output.
+            self.dir_hash = Loc::INVALID;
+            self.dir_kind = None;
             self.rec_dir_start = Loc::INVALID;
             self.pending_dir_obs = None;
             self.asm_reinject(hash, name);
@@ -443,6 +479,7 @@ impl<'a> Preprocessor<'a, '_> {
             t = self.lex_unexpanded();
         }
         if !t.is_eod_or_eof() {
+            self.dir_unused_text = true;
             self.emit(Diag::new(DiagId::pp_expected_eol, t.tok.span).arg(dir));
         }
         self.finish_directive();
@@ -1276,6 +1313,14 @@ impl IfContext for IfCx<'_, '_, '_> {
         self.guard_true = must_true;
         self.guard_false = must_false;
     }
+
+    fn note_unevaluated_operand(&mut self) {
+        self.pp.dir_unevaluated = true;
+    }
+
+    fn note_unused_text(&mut self) {
+        self.pp.dir_unused_text = true;
+    }
 }
 
 /// Folds a previous branch's `current_false` guards into its `prior_false` list
@@ -1800,6 +1845,10 @@ impl Preprocessor<'_, '_> {
                 }
             }
         }
+        if !c.was_skipping {
+            self.dir_hash = hash;
+            self.dir_kind = Some(crate::record::DirLineKind::Else);
+        }
         if enter {
             self.quiet_lex = false;
             self.check_eod("else", false);
@@ -1878,6 +1927,8 @@ impl Preprocessor<'_, '_> {
                     continue;
                 }
             }
+            self.dir_hash = Loc::INVALID;
+            self.dir_kind = None;
             self.start_directive(t.span.lo);
             let name = PpTok::new(self.lex_raw_from(top));
             let dir = self.dir_of(&name);
@@ -1930,6 +1981,8 @@ impl Preprocessor<'_, '_> {
                         if let Some((_, _, active)) = &mut self.pending_dir_obs {
                             *active = true;
                         }
+                        self.dir_hash = hash;
+                        self.dir_kind = Some(crate::record::DirLineKind::Endif);
                         self.quiet_lex = false;
                         self.check_eod("endif", false);
                         self.rec_cond(
@@ -2169,6 +2222,14 @@ impl Preprocessor<'_, '_> {
             && let Some(top) = f.conds.last_mut()
         {
             top.scope = 0;
+        }
+        if !c.was_skipping {
+            self.dir_hash = hash;
+            self.dir_kind = Some(match d {
+                Dir::Elif => crate::record::DirLineKind::Elif,
+                Dir::Elifdef => crate::record::DirLineKind::Elifdef,
+                _ => crate::record::DirLineKind::Elifndef,
+            });
         }
         let enter = self.skipped_elif_eval(name, d, c);
         let eval_guards = self.if_guard_result.take();
@@ -3108,6 +3169,9 @@ impl Preprocessor<'_, '_> {
         let (lparen, h, _) = self.has_open(t, false)?;
         let (params, cur) = self.lex_embed_params(true);
         let Some(params) = params else { return Err(cur) };
+        if params.prefix.is_some() || params.suffix.is_some() || params.if_empty.is_some() {
+            self.dir_unevaluated = true;
+        }
         if params.unknown > 0 {
             // clang turns the closing token into the value even when it is
             // the `Eod`; kiln's `Eod` is sticky, so it is still seen.
@@ -3200,6 +3264,13 @@ impl Preprocessor<'_, '_> {
         self.rec_inc_outcome(ri, IncOutcome::Embedded, data.file, data.lookup, false);
         if let (Some(r), Some(p)) = (self.record.as_deref_mut(), data.path.as_deref()) {
             r.set_resource(ri, p);
+        }
+        if if data.bytes.is_empty() {
+            params.prefix.is_some() || params.suffix.is_some()
+        } else {
+            params.if_empty.is_some()
+        } {
+            self.dir_unevaluated = true;
         }
         self.finish_directive();
         let mut toks = self.take_buf();

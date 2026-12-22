@@ -391,9 +391,10 @@ impl Preprocessor<'_, '_> {
             (PpRecordScope::Full, PpRecordScope::Full)
             | (PpRecordScope::Structure, PpRecordScope::Structure) => {}
         }
-        // The prefix's fate logs came with it (WP-5043): its runs were
-        // received when the PCH was built.
-        rec.fates.restored_from_snapshot();
+        // The prefix's fate logs came with it (WP-5043): its runs and
+        // inclusion rows were read when the PCH was built.
+        let incs = rec.incs.len();
+        rec.fates.restored_from_snapshot(incs);
         rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         rec.set_skipped_include_lookup(self.resolver.skipped_include_lookup());

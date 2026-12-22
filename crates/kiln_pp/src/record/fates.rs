@@ -28,8 +28,8 @@ use kiln_lex::{Interner, Punct, Symbol};
 use kiln_source::{ExpansionKind, Loc, SourceManager, Span};
 
 use super::{
-    CondOutcome, DefSource, Dumper, EntryKind, ExpFlags, ExpIx, MadeKind, NONE, Origin, ParamUse,
-    PpRecord, RecordFlags, SpelledIn,
+    CondOutcome, DefSource, Dumper, EntryKind, ExpFlags, ExpIx, IX_MASK, MadeKind, NONE, Origin,
+    ParamUse, PpRecord, RecordFlags, SpelledIn,
 };
 use crate::macros::MacroDef;
 use crate::tok::PpTok;
@@ -146,6 +146,292 @@ pub(super) enum OpKind {
     Stringized,
 }
 
+/// Which `#`-directive occupied a recorded directive line
+/// ([`PpRecord::dir_facts`], WP-5533).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum DirLineKind {
+    /// `#` followed by end of line (null directive).
+    Null = 0,
+    /// `# <number> ...` GNU line marker.
+    LineMarker = 1,
+    /// `#if`.
+    If = 2,
+    /// `#ifdef`.
+    Ifdef = 3,
+    /// `#ifndef`.
+    Ifndef = 4,
+    /// `#elif`.
+    Elif = 5,
+    /// `#elifdef`.
+    Elifdef = 6,
+    /// `#elifndef`.
+    Elifndef = 7,
+    /// `#else`.
+    Else = 8,
+    /// `#endif`.
+    Endif = 9,
+    /// `#include`.
+    Include = 10,
+    /// `#include_next`.
+    IncludeNext = 11,
+    /// `#import`.
+    Import = 12,
+    /// `#embed`.
+    Embed = 13,
+    /// `#define`.
+    Define = 14,
+    /// `#undef`.
+    Undef = 15,
+    /// `#line`.
+    Line = 16,
+    /// `#error`.
+    Error = 17,
+    /// `#warning`.
+    Warning = 18,
+    /// `#pragma`.
+    Pragma = 19,
+    /// `#ident`.
+    Ident = 20,
+    /// `#sccs`.
+    Sccs = 21,
+    /// `#__include_macros` (`-imacros` entry in the predefines buffer).
+    IncludeMacros = 22,
+    /// Unrecognized `#<name>` directive.
+    Invalid = 23,
+}
+
+impl DirLineKind {
+    /// Decode from the low 5 bits of a `dir_info` byte.
+    pub(crate) const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Null),
+            1 => Some(Self::LineMarker),
+            2 => Some(Self::If),
+            3 => Some(Self::Ifdef),
+            4 => Some(Self::Ifndef),
+            5 => Some(Self::Elif),
+            6 => Some(Self::Elifdef),
+            7 => Some(Self::Elifndef),
+            8 => Some(Self::Else),
+            9 => Some(Self::Endif),
+            10 => Some(Self::Include),
+            11 => Some(Self::IncludeNext),
+            12 => Some(Self::Import),
+            13 => Some(Self::Embed),
+            14 => Some(Self::Define),
+            15 => Some(Self::Undef),
+            16 => Some(Self::Line),
+            17 => Some(Self::Error),
+            18 => Some(Self::Warning),
+            19 => Some(Self::Pragma),
+            20 => Some(Self::Ident),
+            21 => Some(Self::Sccs),
+            22 => Some(Self::IncludeMacros),
+            23 => Some(Self::Invalid),
+            _ => None,
+        }
+    }
+
+    /// Stable spelling used by [`PpRecord::dump_dir_facts`].
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Null => "null",
+            Self::LineMarker => "line-marker",
+            Self::If => "if",
+            Self::Ifdef => "ifdef",
+            Self::Ifndef => "ifndef",
+            Self::Elif => "elif",
+            Self::Elifdef => "elifdef",
+            Self::Elifndef => "elifndef",
+            Self::Else => "else",
+            Self::Endif => "endif",
+            Self::Include => "include",
+            Self::IncludeNext => "include_next",
+            Self::Import => "import",
+            Self::Embed => "embed",
+            Self::Define => "define",
+            Self::Undef => "undef",
+            Self::Line => "line",
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Pragma => "pragma",
+            Self::Ident => "ident",
+            Self::Sccs => "sccs",
+            Self::IncludeMacros => "include_macros",
+            Self::Invalid => "invalid",
+        }
+    }
+}
+
+/// What the preprocessor did with a `#pragma` directive or `_Pragma(...)`
+/// operator ([`PpRecord::dir_facts`], [`PpRecord::pragma_op_facts`], WP-5533).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum PragmaDisposition {
+    /// Not a pragma, or a malformed/unexecuted pragma with no disposition.
+    #[default]
+    None = 0,
+    /// Executed by the preprocessor with effect (`once`, `push_macro`,
+    /// `pop_macro`, `message`, `GCC`/`clang` `poison`, `system_header`,
+    /// `diagnostic`, `GCC` `warning`/`error`, and `clang`
+    /// `deprecated`/`final`/`restrict_expansion`).
+    Executed = 1,
+    /// Consumed and discarded by the preprocessor with no effect (`mark`,
+    /// `region`, `endregion`, `GCC`/`clang` `dependency`).
+    Discarded = 2,
+    /// Passed on to the client (`-E` or the parser) via a pragma marker
+    /// (including `omp`, `pack`, `STDC`, and unknown pragmas).
+    PassedOn = 3,
+}
+
+impl PragmaDisposition {
+    /// Decode from a 2-bit disposition field.
+    pub(crate) const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::None),
+            1 => Some(Self::Executed),
+            2 => Some(Self::Discarded),
+            3 => Some(Self::PassedOn),
+            _ => None,
+        }
+    }
+
+    /// Stable spelling used by [`PpRecord::dump_dir_facts`].
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Executed => "executed",
+            Self::Discarded => "discarded",
+            Self::PassedOn => "passed_on",
+        }
+    }
+}
+
+/// Recorded facts for one `#`-directive line ([`PpRecord::dir_facts`], WP-5533).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DirFact {
+    /// The directive's `#`.
+    pub hash: Loc,
+    /// The directive's end of line (`Eod`).
+    pub end: Loc,
+    /// Which `#`-directive occupied the line.
+    pub kind: DirLineKind,
+    /// The rest of the line held text that was parsed and not used
+    /// (discarded left-over tokens, or `#pragma clang deprecated` /
+    /// `final` / `restrict_expansion`).
+    pub unused_text: bool,
+    /// For `#if` / `#elif` / `#embed`: an operand was parsed without being
+    /// evaluated (a short-circuited `&&` / `||` / `?:` operand, the
+    /// discarded left-hand side of `,`, `__has_embed` with `prefix` /
+    /// `suffix` / `if_empty`, or `#embed` with an unused `prefix` /
+    /// `suffix` / `if_empty`).
+    pub unevaluated_operand: bool,
+    /// For `#pragma`: what the preprocessor did with the pragma
+    /// (`PragmaDisposition::None` on non-`#pragma` lines).
+    pub pragma: PragmaDisposition,
+}
+
+/// Recorded facts for one module or import directive whose tokens were not
+/// delivered in `runs` ([`PpRecord::mod_dirs`], WP-5533).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ModDirFact {
+    /// First token of the directive (`export`, `module`, or `import`).
+    pub lo: Loc,
+    /// Byte just past the directive's `;` (or end of line on error).
+    pub end: Loc,
+    /// Tokens (such as attributes) between the module or header name and `;`
+    /// were skipped unparsed.
+    pub has_skipped_attrs: bool,
+}
+
+/// Recorded facts for one `_Pragma(...)` operator
+/// ([`PpRecord::pragma_op_facts`], WP-5533).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PragmaOpFact {
+    /// The string-literal operand's location.
+    pub op: Loc,
+    /// The `_Pragma` expansion's index.
+    pub exp: ExpIx,
+    /// What the preprocessor did with the pragma.
+    pub pragma: PragmaDisposition,
+    /// The pragma text held text that was parsed and not used.
+    pub unused_text: bool,
+}
+
+/// Low 5 bits of `dir_info`: [`DirLineKind`].
+const DIR_KIND_MASK: u8 = 0x1F;
+/// Bit 5 of `dir_info`: the rest of the line holds text that was parsed and not used.
+const DIR_FLAG_UNUSED_TEXT: u8 = 1 << 5;
+/// Bit 6 of `dir_info` on `If` / `Elif` / `Embed`: an operand was parsed without evaluation.
+const DIR_FLAG_UNEVALUATED_OPERAND: u8 = 1 << 6;
+/// Bits 6..=7 of `dir_info` on `Pragma`: [`PragmaDisposition`].
+const DIR_PRAGMA_SHIFT: u8 = 6;
+
+/// Bit 28 of `pragma_ops` entry: reserved (must be 0).
+const PRAGMA_OP_RESERVED_BIT: u32 = 1 << 28;
+/// Bit 29 of `pragma_ops` entry: the pragma text holds text that was parsed and not used.
+const PRAGMA_OP_UNUSED_TEXT: u32 = 1 << 29;
+/// Bits 30..=31 of `pragma_ops` entry: [`PragmaDisposition`].
+const PRAGMA_OP_DISP_SHIFT: u32 = 30;
+
+/// Bit 0 of `mod_dirs` flags: tokens between the module/header name and `;` were skipped.
+pub(crate) const MOD_DIR_HAS_ATTRS: u8 = 1 << 0;
+
+/// Pack directive-line facts into the single `dir_info` byte.
+pub(crate) const fn encode_dir_info(
+    kind: DirLineKind,
+    unused_text: bool,
+    unevaluated_operand: bool,
+    pragma: PragmaDisposition,
+) -> u8 {
+    let mut b = kind as u8;
+    if unused_text {
+        b |= DIR_FLAG_UNUSED_TEXT;
+    }
+    match kind {
+        DirLineKind::Pragma => b |= (pragma as u8) << DIR_PRAGMA_SHIFT,
+        DirLineKind::If | DirLineKind::Elif | DirLineKind::Embed => {
+            if unevaluated_operand {
+                b |= DIR_FLAG_UNEVALUATED_OPERAND;
+            }
+        }
+        _ => {}
+    }
+    b
+}
+
+/// Decode and validate a `dir_info` byte (`None` if corrupt).
+pub(super) const fn decode_dir_info(b: u8) -> Option<(DirLineKind, bool, bool, PragmaDisposition)> {
+    let Some(kind) = DirLineKind::from_u8(b & DIR_KIND_MASK) else {
+        return None;
+    };
+    let unused_text = b & DIR_FLAG_UNUSED_TEXT != 0;
+    let hi = b >> 6;
+    match kind {
+        DirLineKind::Pragma => match PragmaDisposition::from_u8(hi) {
+            Some(disp) => Some((kind, unused_text, false, disp)),
+            None => None,
+        },
+        DirLineKind::If | DirLineKind::Elif | DirLineKind::Embed => {
+            if hi > 1 {
+                None
+            } else {
+                Some((kind, unused_text, hi == 1, PragmaDisposition::None))
+            }
+        }
+        _ => {
+            if hi != 0 {
+                None
+            } else {
+                Some((kind, unused_text, false, PragmaDisposition::None))
+            }
+        }
+    }
+}
+
 /// The logs kept while recording, and the index built from them and the
 /// record's tables on first use. The logs are carried by a PCH snapshot
 /// (spec/pp.md "Fates", WP-5043); the index is rebuilt by the first query.
@@ -160,16 +446,29 @@ pub(crate) struct FateLog {
     /// The `(` and `,` of every function-like invocation and the `(` and `)`
     /// of every `_Pragma`, with its expansion index.
     puncts: Vec<(Loc, u32)>,
-    /// The string-literal operand of every `_Pragma`, with its expansion index.
+    /// The string-literal operand of every `_Pragma`, with its expansion
+    /// index in bits `0..=27`, bit 28 reserved (`0`), bit 29 unused-text
+    /// flag, and bits `30..=31` [`PragmaDisposition`].
     pragma_ops: Vec<(Loc, u32)>,
     /// Each expansion that tested `__VA_OPT__`, with whether it was taken.
     va_opt: Vec<(u32, bool)>,
-    /// Each directive line: its `#` and the end of its line.
+    /// Each `#`-directive line: its `#` and the end of its line.
     dirs: Vec<(Loc, Loc)>,
+    /// Parallel to `dirs`: one byte per `#`-directive line encoding
+    /// [`DirLineKind`], unused-text bit, and either [`PragmaDisposition`] or
+    /// unevaluated-operand bit (WP-5533).
+    dir_info: Vec<u8>,
+    /// Module and import directives whose tokens were not delivered in `runs`:
+    /// `(first_token_lo, end_after_semi, flags)` (WP-5533).
+    mod_dirs: Vec<(Loc, Loc, u8)>,
     /// `runs[..carried_runs]` came with a PCH snapshot: their tokens were
     /// received when the PCH was built, not in this run (set on restore).
     #[snap(skip)]
     carried_runs: usize,
+    /// `incs[..carried_incs]` came with a PCH snapshot: those inclusion rows
+    /// were read when the PCH was built, not in this run (set on restore).
+    #[snap(skip)]
+    carried_incs: usize,
     #[snap(skip)]
     index: Mutex<Option<Arc<FateIndex>>>,
 }
@@ -179,6 +478,8 @@ impl FateLog {
         use std::mem::size_of;
         self.runs.capacity() * size_of::<(Loc, Loc, u32)>()
             + self.dirs.capacity() * size_of::<(Loc, Loc)>()
+            + self.dir_info.capacity() * size_of::<u8>()
+            + self.mod_dirs.capacity() * size_of::<(Loc, Loc, u8)>()
             + (self.puncts.capacity() + self.pragma_ops.capacity()) * size_of::<(Loc, u32)>()
             + self.va_opt.capacity() * size_of::<(u32, bool)>()
             + self
@@ -191,10 +492,11 @@ impl FateLog {
 }
 
 impl FateLog {
-    /// The logs were just restored from a PCH snapshot: every run so far
-    /// was received when the PCH was built.
-    pub(super) fn restored_from_snapshot(&mut self) {
+    /// The logs were just restored from a PCH snapshot: every run and
+    /// inclusion row so far was read when the PCH was built.
+    pub(super) fn restored_from_snapshot(&mut self, incs: usize) {
         self.carried_runs = self.runs.len();
+        self.carried_incs = incs;
     }
 
     /// No log has a row.
@@ -204,6 +506,8 @@ impl FateLog {
             && self.pragma_ops.is_empty()
             && self.va_opt.is_empty()
             && self.dirs.is_empty()
+            && self.dir_info.is_empty()
+            && self.mod_dirs.is_empty()
             && !self.last_hi.is_valid()
     }
 
@@ -217,23 +521,38 @@ impl FateLog {
     /// The invariants the walk relies on, for logs decoded from a snapshot
     /// (`ne`: the record's expansions; `sm`: the restored source manager):
     /// every expansion index in range, every carried location (`(`, `,`,
-    /// `_Pragma` parens and operands, directive line ends, run ends, the end
-    /// of the last delivered token) allocated in `sm`, every directive line
-    /// from its `#` to its end in one buffer range, every run's ends in one
-    /// range or entry, in order.
+    /// `_Pragma` parens and operands, directive line ends, module directive
+    /// ends, run ends, the end of the last delivered token) allocated in `sm`,
+    /// every directive line from its `#` to its end in one buffer range with
+    /// one valid `dir_info` byte per `dirs` row, every module directive in
+    /// one buffer range with valid flags, every run's ends in one range or
+    /// entry, in order.
     pub(super) fn check(&self, ne: usize, sm: &SourceManager) -> Result<(), &'static str> {
         let exp = |e: u32| (e as usize) < ne;
         if !self.puncts.iter().all(|&(_, e)| exp(e))
-            || !self.pragma_ops.iter().all(|&(_, e)| exp(e))
+            || !self.pragma_ops.iter().all(|&(_, e)| exp(e & IX_MASK))
             || !self.va_opt.iter().all(|&(e, _)| exp(e))
         {
             return Err("a fate log row names an expansion out of range");
+        }
+        if !self.pragma_ops.iter().all(|&(_, e)| e & PRAGMA_OP_RESERVED_BIT == 0) {
+            return Err("a pragma operator fate row has reserved bits set");
+        }
+        if self.dir_info.len() != self.dirs.len() {
+            return Err("directive fact table length does not match directive lines");
+        }
+        if !self.dir_info.iter().all(|&b| decode_dir_info(b).is_some()) {
+            return Err("a directive fact byte has an invalid kind or flags");
+        }
+        if !self.mod_dirs.iter().all(|&(_, _, f)| f & !MOD_DIR_HAS_ATTRS == 0) {
+            return Err("a module directive row has unknown flag bits");
         }
         // A line's or run's other end is checked within its first's entry.
         let allocated = |l: Loc| sm.entry_bounds(l).is_some();
         if !self.puncts.iter().all(|&(l, _)| allocated(l))
             || !self.pragma_ops.iter().all(|&(l, _)| allocated(l))
             || !self.dirs.iter().all(|&(h, _)| allocated(h))
+            || !self.mod_dirs.iter().all(|&(lo, _, _)| allocated(lo))
             || !self.runs.iter().all(|&(a, _, _)| allocated(a))
             || (self.last_hi.is_valid() && !allocated(self.last_hi))
         {
@@ -243,6 +562,9 @@ impl FateLog {
         let one_entry = |lo: Loc, hi: Loc| sm.same_entry_distance(lo, hi).is_some();
         if !self.dirs.iter().all(|&(h, end)| h.is_file() && one_entry(h, end)) {
             return Err("a directive line is not in one buffer range");
+        }
+        if !self.mod_dirs.iter().all(|&(lo, end, _)| lo.is_file() && one_entry(lo, end)) {
+            return Err("a module directive is not in one buffer range");
         }
         if !self.runs.iter().all(|&(a, b, n)| n > 0 && one_entry(a, b)) {
             return Err("a delivered run is not in one range or entry");
@@ -551,7 +873,28 @@ impl PpRecord {
     /// `_Pragma` invocation `e` consumed string-literal operand `op` (WP-4972).
     pub(crate) fn fate_pragma_op(&mut self, e: u32, op: Loc) {
         if self.is_full() && (e as usize) < self.exps.len() && op.is_valid() {
-            self.fates.pragma_ops.push((op, e));
+            self.fates.pragma_ops.push((op, e & IX_MASK));
+        }
+    }
+
+    /// Sets the disposition and unused-text bit of `_Pragma` invocation `e`
+    /// after its pragma body has run (WP-5533).
+    pub(crate) fn fate_pragma_op_info(
+        &mut self,
+        e: u32,
+        disp: PragmaDisposition,
+        unused_text: bool,
+    ) {
+        if !self.is_full() || (e as usize) >= self.exps.len() {
+            return;
+        }
+        let target = e & IX_MASK;
+        if let Some((_, slot)) =
+            self.fates.pragma_ops.iter_mut().rev().find(|(_, v)| (*v & IX_MASK) == target)
+        {
+            let flags = ((disp as u32) << PRAGMA_OP_DISP_SHIFT)
+                | if unused_text { PRAGMA_OP_UNUSED_TEXT } else { 0 };
+            *slot = target | flags;
         }
     }
 
@@ -563,10 +906,19 @@ impl PpRecord {
         }
     }
 
-    /// A directive's line ran from `hash` to `end`.
-    pub(crate) fn fate_directive(&mut self, hash: Loc, end: Loc) {
+    /// A `#`-directive line ran from `hash` to `end` with packed fact byte `info`.
+    pub(crate) fn fate_directive(&mut self, hash: Loc, end: Loc, info: u8) {
         if self.is_full() && hash.is_valid() && end.is_valid() && hash <= end {
             self.fates.dirs.push((hash, end));
+            self.fates.dir_info.push(info);
+        }
+    }
+
+    /// A module or import directive whose tokens were not delivered in `runs`
+    /// ran from `lo` to `end` with `flags` (WP-5533).
+    pub(crate) fn fate_mod_directive(&mut self, lo: Loc, end: Loc, flags: u8) {
+        if self.is_full() && lo.is_valid() && end.is_valid() && lo <= end {
+            self.fates.mod_dirs.push((lo, end, flags & MOD_DIR_HAS_ATTRS));
         }
     }
 
@@ -612,7 +964,7 @@ impl PpRecord {
         ix.va_opt.sort_unstable();
         ix.va_opt.dedup_by_key(|x| x.0);
         ix.puncts.clone_from(&log.puncts);
-        ix.pragma_ops.clone_from(&log.pragma_ops);
+        ix.pragma_ops.extend(log.pragma_ops.iter().map(|&(l, e)| (l, e & IX_MASK)));
         for (i, x) in self.exps.iter().enumerate() {
             let e = i as u32;
             ix.names.push((x.name, e));
@@ -1007,6 +1359,71 @@ record_methods! {
         out
     }
 
+    /// Recorded facts for every `#`-directive line read while recording in
+    /// [`crate::PpRecordScope::Full`] scope (WP-5533). Empty in
+    /// [`crate::PpRecordScope::Structure`] scope.
+    pub fn dir_facts(&self) -> impl ExactSizeIterator<Item = DirFact> + '_ {
+        let pairs = if self.is_full() {
+            let n = self.fates.dirs.len().min(self.fates.dir_info.len());
+            &self.fates.dirs[..n]
+        } else {
+            &[]
+        };
+        let info = &self.fates.dir_info[..pairs.len()];
+        pairs.iter().zip(info.iter()).map(|(&(hash, end), &b)| {
+            let (kind, unused_text, unevaluated_operand, pragma) =
+                decode_dir_info(b).unwrap_or((DirLineKind::Invalid, false, false, PragmaDisposition::None));
+            DirFact { hash, end, kind, unused_text, unevaluated_operand, pragma }
+        })
+    }
+
+    /// Recorded facts for every module or import directive whose tokens were
+    /// not delivered in `runs` while recording in
+    /// [`crate::PpRecordScope::Full`] scope (WP-5533). Empty in
+    /// [`crate::PpRecordScope::Structure`] scope.
+    pub fn mod_dirs(&self) -> impl ExactSizeIterator<Item = ModDirFact> + '_ {
+        let rows = if self.is_full() { self.fates.mod_dirs.as_slice() } else { &[] };
+        rows.iter().map(|&(lo, end, flags)| ModDirFact {
+            lo,
+            end,
+            has_skipped_attrs: flags & MOD_DIR_HAS_ATTRS != 0,
+        })
+    }
+
+    /// Recorded disposition and unused-text facts for every `_Pragma(...)`
+    /// operator recorded in [`crate::PpRecordScope::Full`] scope (WP-5533).
+    /// Empty in [`crate::PpRecordScope::Structure`] scope.
+    pub fn pragma_op_facts(&self) -> impl ExactSizeIterator<Item = PragmaOpFact> + '_ {
+        let rows = if self.is_full() { self.fates.pragma_ops.as_slice() } else { &[] };
+        rows.iter().map(|&(op, packed)| {
+            let exp = ExpIx(packed & IX_MASK);
+            let unused_text = packed & PRAGMA_OP_UNUSED_TEXT != 0;
+            let pragma =
+                PragmaDisposition::from_u8((packed >> PRAGMA_OP_DISP_SHIFT) as u8).unwrap_or_default();
+            PragmaOpFact { op, exp, pragma, unused_text }
+        })
+    }
+
+    /// Count of leading inclusion rows in [`Self::incs`] that were read
+    /// when a restored PCH prefix was built rather than in this run (WP-5533).
+    /// `0` when no PCH record was restored.
+    pub fn carried_inclusions(&self) -> usize {
+        if self.is_full() { self.fates.carried_incs.min(self.incs.len()) } else { 0 }
+    }
+
+    /// The directive-facts dump (`-fkiln-dump-pp-record=dir-facts`, WP-5533):
+    /// one `dir-fact` line per `#`-directive line, one `mod-dir` line per
+    /// recorded module/import directive, one `pragma-op` line per `_Pragma`
+    /// operator, and a `dir-facts-summary` line. Empty in
+    /// [`crate::PpRecordScope::Structure`] scope.
+    pub fn dump_dir_facts(&self, sm: &SourceManager, interner: &Interner) -> String {
+        let mut out = String::new();
+        if self.is_full() {
+            Dumper::new(self, sm, interner).write_dir_facts(&mut out);
+        }
+        out
+    }
+
     /// Checks F1 against `received`, the locations a client received (in
     /// any order): every one whose written place is a token of a file, of
     /// argument text or of a replacement list must be exactly one
@@ -1274,6 +1691,62 @@ impl Dumper<'_, '_> {
         }
         self.write_carried_check(out, &c.carried);
     }
+
+    /// [`PpRecord::dump_dir_facts`].
+    fn write_dir_facts(&self, out: &mut String) {
+        let r = self.r;
+        let mut dirs_n = 0usize;
+        for f in r.dir_facts() {
+            dirs_n += 1;
+            let _ = write!(
+                out,
+                "dir-fact {}..{} {}",
+                self.file_loc(f.hash),
+                self.file_loc(f.end),
+                f.kind.as_str()
+            );
+            if f.kind == DirLineKind::Pragma {
+                let _ = write!(out, " pragma={}", f.pragma.as_str());
+            }
+            if f.unused_text {
+                out.push_str(" unused_text");
+            }
+            if f.unevaluated_operand {
+                out.push_str(" unevaluated");
+            }
+            out.push('\n');
+        }
+        let mut mod_dirs_n = 0usize;
+        for m in r.mod_dirs() {
+            mod_dirs_n += 1;
+            let _ = write!(out, "mod-dir {}..{}", self.file_loc(m.lo), self.file_loc(m.end));
+            if m.has_skipped_attrs {
+                out.push_str(" skipped_attrs");
+            }
+            out.push('\n');
+        }
+        let mut pragma_ops_n = 0usize;
+        for p in r.pragma_op_facts() {
+            pragma_ops_n += 1;
+            let _ = write!(
+                out,
+                "pragma-op {} exp {} pragma={}",
+                self.loc(p.op),
+                self.exp_keys[p.exp.index()],
+                p.pragma.as_str()
+            );
+            if p.unused_text {
+                out.push_str(" unused_text");
+            }
+            out.push('\n');
+        }
+        let _ = writeln!(
+            out,
+            "dir-facts-summary dirs {dirs_n} mod_dirs {mod_dirs_n} pragma_ops {pragma_ops_n} carried_incs {} client_discarded {}",
+            r.carried_inclusions(),
+            r.client_discarded()
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1294,6 +1767,7 @@ mod tests {
     /// header), never a panic. An intact copy restores, its directive lines
     /// in a virtual buffer and in a `#line`'d region included.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn damaged_fate_logs_refuse_the_record() {
         let sm = SourceManager::new();
         let interner = kiln_lex::Interner::new();
@@ -1331,18 +1805,36 @@ mod tests {
         let (far, elsewhere) = (1 << 20, sm.loc(other, 0));
         // Never allocated: a file and a macro location past every entry.
         let (no_file, no_macro) = (Loc::from_raw(0x7fff_0000), Loc::from_raw(0xffff_0000));
+        let valid_file_loc = d.fates.dirs[0].0;
+        let valid_macro_loc = d.fates.pragma_ops[0].0;
+        assert!(valid_macro_loc.is_macro());
         // (what, the refusal's reason, the damage)
-        let (range, alloc, dir, run) = (
+        let (range, alloc, dir, run, dir_len, dir_byte, pragma_res, mod_flags, mod_dir) = (
             "out of range",
             "not allocated",
             "not in one buffer range",
             "not in one range or entry",
+            "directive fact table length",
+            "invalid kind or flags",
+            "reserved bits",
+            "unknown flag bits",
+            "module directive is not in one buffer range",
         );
-        let damaged: [(&str, &str, Damage); 13] = [
+        let damaged: [(&str, &str, Damage); 23] = [
             ("punct", range, Box::new(move |r| r.fates.puncts[0].1 = far)),
             ("punct file loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_file)),
             ("punct macro loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_macro)),
             ("pragma_op", range, Box::new(move |r| r.fates.pragma_ops[0].1 = far)),
+            (
+                "pragma_op with disp out of range",
+                range,
+                Box::new(move |r| r.fates.pragma_ops[0].1 = far | (1 << 30)),
+            ),
+            (
+                "pragma_op reserved bit",
+                pragma_res,
+                Box::new(|r| r.fates.pragma_ops[0].1 |= 1 << 28),
+            ),
             ("pragma_op file loc", alloc, Box::new(move |r| r.fates.pragma_ops[0].0 = no_file)),
             ("pragma_op macro loc", alloc, Box::new(move |r| r.fates.pragma_ops[0].0 = no_macro)),
             (
@@ -1351,12 +1843,55 @@ mod tests {
                 Box::new(move |r| *r.fates.dirs.last_mut().unwrap() = (no_file, no_file)),
             ),
             ("dir across files", dir, Box::new(move |r| r.fates.dirs[0].1 = elsewhere)),
+            (
+                "dir_info length mismatch",
+                dir_len,
+                Box::new(|r| {
+                    r.fates.dir_info.pop();
+                }),
+            ),
+            ("dir_info out-of-range kind 24", dir_byte, Box::new(|r| r.fates.dir_info[0] = 24)),
+            ("dir_info out-of-range kind 31", dir_byte, Box::new(|r| r.fates.dir_info[0] = 31)),
+            (
+                "dir_info high bit on define",
+                dir_byte,
+                Box::new(|r| r.fates.dir_info[0] = (super::DirLineKind::Define as u8) | (1 << 6)),
+            ),
+            (
+                "dir_info bit 7 on if",
+                dir_byte,
+                Box::new(|r| r.fates.dir_info[0] = (super::DirLineKind::If as u8) | (1 << 7)),
+            ),
+            (
+                "mod_dir unknown flags",
+                mod_flags,
+                Box::new(move |r| r.fates.mod_dirs.push((valid_file_loc, valid_file_loc, 1 << 1))),
+            ),
+            (
+                "mod_dir unallocated",
+                alloc,
+                Box::new(move |r| r.fates.mod_dirs.push((no_file, no_file, 0))),
+            ),
+            (
+                "mod_dir across files",
+                mod_dir,
+                Box::new(move |r| r.fates.mod_dirs.push((valid_file_loc, elsewhere, 0))),
+            ),
+            (
+                "mod_dir macro loc",
+                mod_dir,
+                Box::new(move |r| r.fates.mod_dirs.push((valid_macro_loc, valid_macro_loc, 0))),
+            ),
             ("last_hi", alloc, Box::new(move |r| r.fates.last_hi = no_macro)),
             ("va_opt", range, Box::new(move |r| r.fates.va_opt[0].0 = far)),
             ("dir", dir, Box::new(|r| r.fates.dirs[0] = (r.fates.dirs[0].1, r.fates.dirs[0].0))),
             ("run", run, Box::new(move |r| r.fates.runs[0].1 = elsewhere)),
-            ("empty run", run, Box::new(|r| r.fates.runs[0].2 = 0)),
         ];
+        // Also check empty run explicitly.
+        let mut empty_run = decoded();
+        empty_run.fates.runs[0].2 = 0;
+        let e = format!("{}", restore(&empty_run).expect_err("empty run"));
+        assert!(e.contains("PpRecord") && e.contains(run), "empty run: {e}");
         for (what, why, damage) in damaged {
             let mut rec = decoded();
             damage(&mut rec);
@@ -1364,5 +1899,6 @@ mod tests {
             assert!(e.contains("PpRecord") && e.contains(why), "{what}: {e}");
         }
         assert!(!decoded().fates.dirs[0].0.is_macro() && decoded().fates.last_hi != Loc::INVALID);
+        assert_eq!(decoded().fates.dirs.len(), decoded().fates.dir_info.len());
     }
 }

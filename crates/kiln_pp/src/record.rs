@@ -67,7 +67,11 @@ mod stage3;
 mod written;
 pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
-pub use fates::{DeliveredBefore, Fate, FateCheck};
+pub use fates::{
+    DeliveredBefore, DirFact, DirLineKind, Fate, FateCheck, ModDirFact, PragmaDisposition,
+    PragmaOpFact,
+};
+pub(crate) use fates::{MOD_DIR_HAS_ATTRS, encode_dir_info};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub(crate) use stage3::{DirectiveRead, SavedScopes};
@@ -1502,6 +1506,11 @@ const PP_ERROR_BIT: u8 = 1 << 5;
 /// what it would include were never preprocessed (WP-5422).
 const STOPPED_EARLY_BIT: u8 = 1 << 6;
 
+/// Status bit in `SharedFlags` (above `RecordFlags::GAPS_MASK`): the
+/// preprocessor's consumer discarded one or more delivered tokens without
+/// compiling them (WP-5533).
+const CLIENT_DISCARDED_BIT: u8 = 1 << 7;
+
 /// [`RecordFlags`] that the preprocessor may set through a shared
 /// reference ([`PpRecord::set_plain_flag`]) while queries read them from
 /// any thread, plus private record-level validity bits above `GAPS_MASK`.
@@ -1564,6 +1573,12 @@ impl PpRecord {
     /// at `u64::MAX`.
     pub fn audit_reads(&self) -> u64 {
         self.read_count.load(Ordering::Relaxed)
+    }
+
+    /// Notes that the preprocessor's consumer discarded one or more delivered
+    /// tokens (WP-5533). Does not count as an audited read.
+    pub fn note_client_discarded(&self) {
+        self.flags.insert_status(CLIENT_DISCARDED_BIT);
     }
 
     /// `Relaxed`: a statistic, read by no query; each call counts once,
@@ -2694,6 +2709,13 @@ record_methods! {
     /// end-of-file token was left to read.
     pub fn stopped_early(&self) -> bool {
         self.flags.raw() & STOPPED_EARLY_BIT != 0
+    }
+
+    /// True if the preprocessor's consumer marked that it discarded one or
+    /// more delivered tokens ([`Self::note_client_discarded`],
+    /// [`crate::Preprocessor::note_client_discarded`], WP-5533).
+    pub fn client_discarded(&self) -> bool {
+        self.flags.raw() & CLIENT_DISCARDED_BIT != 0
     }
 
     /// The bytes the record holds: its tables, and the definitions only it
