@@ -8,7 +8,7 @@
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, LexOptions, Lexer, Std, TokKind};
 use kiln_pp::{
-    MadeKind, MemoryResolver, Origin, PpOptions, PpRecord, PpRecordScope, Preprocessor,
+    Fate, MadeKind, MemoryResolver, Origin, PpOptions, PpRecord, PpRecordScope, Preprocessor,
     RecordCarry, RecordFlags,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
@@ -666,5 +666,513 @@ const char *m2 = VO(3,4);
     assert_eq!(rec3.scope(), PpRecordScope::Structure);
     for (loc, _) in &toks1[..5] {
         assert!(rec3.stringized_tokens(&sm3, *loc).is_none());
+    }
+}
+
+const OUTER_INNER_HDR: &str = "\
+namespace old::detail { template <class T> int take(T &) { return 1; } }
+int check(const char*,int,int);
+#define INNER(v, m) check(#v, v, m)
+#define OUTER(e, m) INNER(old::detail::take(e), m)
+";
+
+/// Preprocesses `main_src` with header `"t.h"` (`hdr_src`) under `PpRecordScope::Full`,
+/// invoking `f` with `(sm, interner, lex_opts, record, received_locs, stringized_literals)`.
+fn with_header<R>(
+    hdr_src: &str,
+    main_name: &str,
+    main_src: &str,
+    f: impl FnOnce(&SourceManager, &Interner, LexOptions, &PpRecord, &[Loc], &[(Loc, String)]) -> R,
+) -> R {
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual(main_name, main_src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx20);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("t.h", hdr_src)));
+    pp.enter_main_file(main);
+    let lex_opts = *pp.lex_options();
+    let mut received = Vec::new();
+    let mut strings = Vec::new();
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        received.push(t.span.lo);
+        if matches!(t.kind, TokKind::StringLit(_)) && sm.is_macro_loc(t.span.lo) {
+            let sp = kiln_lex::spelling(&sm, &t, &lex_opts).into_owned();
+            strings.push((t.span.lo, sp));
+        }
+    }
+    let rec = pp.record().expect("recording is on");
+    assert!(rec.is_complete(), "gaps: {:?}", rec.gaps());
+    f(&sm, &interner, lex_opts, rec, &received, &strings)
+}
+
+/// Reduced from real code (WP-5512): a call spelled in `OUTER`'s replacement list
+/// (`old::detail::take(e)`) and forwarded to `INNER` where `#v` stringizes it,
+/// both in an ordinary function (`m.cpp`) and in a function template (`b.cpp`).
+///
+/// Pins:
+/// - `PpRecord::stringized_tokens`: all 8 tokens `old :: detail :: take ( x )`
+///   with `space_before == false`, spelling locations in `t.h` line 4 (body) or
+///   the call site (arg `x`), and exact `Origin::Body` / `Origin::Arg` into `OUTER`.
+/// - `PpRecord::fates` (at the entered inclusion-range location) and
+///   `PpRecord::fates_of_copy`: BOTH `Stringized { made }` and `Delivered { at }`
+///   for every `OUTER` body token and for the argument token `x`.
+/// - Both sides of the `fates` location contract: inclusion-range
+///   `sm.spelling_loc(tloc)` (== `sm.unique_file_loc`) yields both fates;
+///   buffer-range `sm.loc(hdr_file, off)` yields `[(None, Fate::Unrecorded)]`;
+///   macro location `tloc` yields empty `[]` from `fates` while `fates_of_copy`
+///   yields `[Stringized, Delivered]`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins all 8 stringized tokens, origins, fates, and location contract"
+)]
+fn outer_body_stringized_by_inner_origins_and_fates() {
+    let cases = [
+        ("m.cpp", "#include \"t.h\"\nint run(int x){ return OUTER(x, 1); }\n", 2u32, 24u32, 30u32),
+        (
+            "b.cpp",
+            "#include \"t.h\"\ntemplate<class T> int use(T x){ return OUTER(x, 1); }\ntemplate int use<int>(int);\n",
+            2u32,
+            40u32,
+            46u32,
+        ),
+    ];
+
+    for (main_name, main_src, call_line, call_col, arg_col) in cases {
+        with_header(
+            OUTER_INNER_HDR,
+            main_name,
+            main_src,
+            |sm, interner, lex_opts, rec, received, strings| {
+                assert_eq!(strings.len(), 1, "{main_name}: expected 1 stringized literal");
+                let (made_loc, ref lit) = strings[0];
+                assert_eq!(lit, "\"old::detail::take(x)\"", "{main_name}");
+
+                let toks: Vec<(Loc, bool)> = rec
+                    .stringized_tokens(sm, made_loc)
+                    .expect("stringized_tokens present")
+                    .collect();
+                let (rebuilt_items, rebuilt_lit) = reconstruct(sm, interner, lex_opts, &toks);
+                assert_eq!(rebuilt_lit, "\"old::detail::take(x)\"", "{main_name}");
+                let expected_texts = ["old", "::", "detail", "::", "take", "(", "x", ")"];
+                assert_eq!(toks.len(), expected_texts.len(), "{main_name}");
+                for (i, (&exp_text, (got_text, sp_before))) in
+                    expected_texts.iter().zip(&rebuilt_items).enumerate()
+                {
+                    assert_eq!(got_text, exp_text, "{main_name}[{i}]");
+                    assert!(!sp_before, "{main_name}[{i}] expected space_before=false");
+                }
+
+                // First token gives OUTER's ExpIx and t.h's FileId.
+                let Origin::Body { exp: outer_exp, tok: first_tok } = rec.origin(sm, toks[0].0)
+                else {
+                    panic!("{main_name}: expected Origin::Body for `old`");
+                };
+                assert_eq!(first_tok, 2, "{main_name}: `old` is tok 2 in OUTER's replacement list");
+                // Verify outer_exp's definition is OUTER (at t.h line 4, not INNER at line 3)
+                // and its outermost expansion site is main_name:call_line:call_col.
+                let outer_def_lc = sm.line_col(rec.def(rec.exp(outer_exp).def).hash).unwrap();
+                assert!(
+                    sm.file_name(outer_def_lc.file).ends_with("t.h") && outer_def_lc.line == 4,
+                    "{main_name}: expected outer_exp def to be OUTER at t.h:4, got {}:{}:{}",
+                    sm.file_name(outer_def_lc.file),
+                    outer_def_lc.line,
+                    outer_def_lc.col
+                );
+                let exp_lc = sm.line_col(sm.expansion_loc(toks[0].0)).unwrap();
+                assert_eq!((exp_lc.line, exp_lc.col), (call_line, call_col), "{main_name}");
+
+                // Expected spelling columns in t.h line 4 for body tokens, and call_line:arg_col for `x`.
+                let expected_cols: &[(bool, u32, u32)] = &[
+                    (true, 4, 27),               // old (tok 2)
+                    (true, 4, 30),               // ::  (tok 3)
+                    (true, 4, 32),               // detail (tok 4)
+                    (true, 4, 38),               // ::  (tok 5)
+                    (true, 4, 40),               // take (tok 6)
+                    (true, 4, 44),               // (   (tok 7)
+                    (false, call_line, arg_col), // x (arg 0, use_tok 8)
+                    (true, 4, 46),               // )   (tok 9)
+                ];
+
+                for (i, (&(tloc, _), &(is_body, want_line, want_col))) in
+                    toks.iter().zip(expected_cols).enumerate()
+                {
+                    let sp = sm.spelling_loc(tloc);
+                    let lc = sm.line_col(sp).unwrap();
+                    assert_eq!(
+                        (lc.line, lc.col),
+                        (want_line, want_col),
+                        "{main_name}[{i}] spelling"
+                    );
+                    let file_name = sm.file_name(lc.file);
+                    if is_body {
+                        assert!(
+                            file_name.ends_with("t.h"),
+                            "{main_name}[{i}] expected t.h, got {file_name}"
+                        );
+                        let want_tok = if i < 6 { (i + 2) as u32 } else { 9 };
+                        assert_eq!(
+                            rec.origin(sm, tloc),
+                            Origin::Body { exp: outer_exp, tok: want_tok },
+                            "{main_name}[{i}] origin"
+                        );
+                    } else {
+                        assert!(
+                            file_name.ends_with(main_name),
+                            "{main_name}[{i}] expected {main_name}, got {file_name}"
+                        );
+                        assert_eq!(
+                            rec.origin(sm, tloc),
+                            Origin::Arg {
+                                exp: outer_exp,
+                                arg: 0,
+                                use_tok: 8,
+                                from: sp,
+                                index: Some(0),
+                            },
+                            "{main_name}[{i}] origin"
+                        );
+                    }
+
+                    // Right Loc for `fates`: inclusion-range spelling Loc (equals `unique_file_loc`).
+                    let (fid, off) = sm.offset_of(sp).unwrap();
+                    assert_eq!(
+                        sm.unique_file_loc(fid, off),
+                        Some(sp),
+                        "{main_name}[{i}] unique_file_loc"
+                    );
+                    let fs: Vec<_> = rec.fates(sm, sp).collect();
+                    let want_exp = if is_body { Some(outer_exp) } else { None };
+                    assert_eq!(fs.len(), 2, "{main_name}[{i}] expected 2 fates, got {fs:?}");
+                    assert_eq!(
+                        fs[0],
+                        (want_exp, Fate::Stringized { made: made_loc }),
+                        "{main_name}[{i}]"
+                    );
+                    match fs[1] {
+                        (e, Fate::Delivered { at }) => {
+                            assert_eq!(e, want_exp, "{main_name}[{i}] delivered exp");
+                            assert_eq!(
+                                sm.spelling_loc(at),
+                                sp,
+                                "{main_name}[{i}] delivered spelling"
+                            );
+                        }
+                        other => panic!("{main_name}[{i}] expected Delivered, got {other:?}"),
+                    }
+
+                    // `fates_of_copy` on the macro Loc answers the exact same [Stringized, Delivered] pair.
+                    let fc: Vec<_> = rec.fates_of_copy(sm, tloc).collect();
+                    assert_eq!(fc.len(), 2, "{main_name}[{i}] fates_of_copy: {fc:?}");
+                    assert_eq!(fc[0], Fate::Stringized { made: made_loc }, "{main_name}[{i}]");
+                    assert_eq!(fc[1], fs[1].1, "{main_name}[{i}] fates_of_copy delivered");
+
+                    // Wrong Loc #1: macro Loc passed to `fates` returns empty `[]`.
+                    assert!(
+                        rec.fates(sm, tloc).next().is_none(),
+                        "{main_name}[{i}] macro Loc to fates must be empty"
+                    );
+
+                    // Wrong Loc #2 (for included header tokens): buffer-range `sm.loc(fid, off)`
+                    // differs from the entered inclusion-range `sp` and returns `[(None, Unrecorded)]`.
+                    if is_body {
+                        let buf_loc = sm.loc(fid, off);
+                        assert_ne!(
+                            buf_loc, sp,
+                            "{main_name}[{i}] buffer range must differ from inclusion range"
+                        );
+                        let wrong_fs: Vec<_> = rec.fates(sm, buf_loc).collect();
+                        assert_eq!(
+                            wrong_fs,
+                            vec![(None, Fate::Unrecorded)],
+                            "{main_name}[{i}] buffer-range Loc to fates"
+                        );
+                    }
+                }
+
+                // Closed-world check (F1): zero mismatches, zero unrecorded tokens.
+                let check = rec.check_fates(sm, received);
+                assert!(
+                    check.mismatches.is_empty(),
+                    "{main_name}: mismatches={:?}",
+                    check.mismatches
+                );
+                assert_eq!(check.unrecorded, 0, "{main_name}: unrecorded={}", check.unrecorded);
+            },
+        );
+    }
+}
+
+/// Variants of the `OUTER` -> `INNER` stringized-body-call shape (WP-5512):
+/// 1. `OUTER` called twice with different arguments (`x`, `y`): two expansions,
+///    each body token's `fates` yields 4 entries (two `Stringized` + `Delivered`
+///    pairs) and `fates_of_copy` isolates each expansion's single pair.
+/// 2. `OUTER`'s argument is itself a macro call (`#define ARG(z) z`): the
+///    pre-expanded argument token carries `Origin::Arg` into `OUTER` and retains
+///    its spelling at the call site, with both `Stringized` and `Delivered` fates.
+/// 3. Three levels of forwarding (`WRAP` -> `OUTER` -> `INNER`): `OUTER`'s body
+///    tokens still carry `Origin::Body` into `OUTER`, `x` carries `Origin::Arg`
+///    into `OUTER` with `from` in `WRAP`'s expansion (origin `Arg` into `WRAP`),
+///    and both `Stringized` and `Delivered` fates hold for body and argument tokens.
+/// 4. PCH snapshot carrying `t.h` (`#define INNER` and `#define OUTER` restored
+///    from snapshot): `stringized_tokens` and `origin` match the non-PCH compile.
+#[test]
+#[allow(clippy::too_many_lines, reason = "pins all four preprocessor-record variants together")]
+fn outer_body_stringized_by_inner_variants() {
+    // Variant 1: OUTER called twice with different arguments.
+    {
+        let main_src =
+            "#include \"t.h\"\nint run(int x, int y){ return OUTER(x, 1) + OUTER(y, 2); }\n";
+        with_header(
+            OUTER_INNER_HDR,
+            "twice.cpp",
+            main_src,
+            |sm, interner, lex_opts, rec, received, strings| {
+                assert_eq!(strings.len(), 2);
+                assert_eq!(strings[0].1, "\"old::detail::take(x)\"");
+                assert_eq!(strings[1].1, "\"old::detail::take(y)\"");
+                let toks0: Vec<_> = rec.stringized_tokens(sm, strings[0].0).unwrap().collect();
+                let toks1: Vec<_> = rec.stringized_tokens(sm, strings[1].0).unwrap().collect();
+                let Origin::Body { exp: exp0, tok: 2 } = rec.origin(sm, toks0[0].0) else {
+                    panic!("expected Body tok 2 for call 0");
+                };
+                let Origin::Body { exp: exp1, tok: 2 } = rec.origin(sm, toks1[0].0) else {
+                    panic!("expected Body tok 2 for call 1");
+                };
+                assert_ne!(exp0, exp1);
+                // Every OUTER body token has 4 fates: Stringized+Delivered for exp0, then exp1.
+                for i in [0usize, 1, 2, 3, 4, 5, 7] {
+                    let sp = sm.spelling_loc(toks0[i].0);
+                    assert_eq!(sp, sm.spelling_loc(toks1[i].0));
+                    let fs: Vec<_> = rec.fates(sm, sp).collect();
+                    assert_eq!(fs.len(), 4, "twice body[{i}]: {fs:?}");
+                    assert_eq!(fs[0], (Some(exp0), Fate::Stringized { made: strings[0].0 }));
+                    assert!(matches!(fs[1], (Some(e), Fate::Delivered { .. }) if e == exp0));
+                    assert_eq!(fs[2], (Some(exp1), Fate::Stringized { made: strings[1].0 }));
+                    assert!(matches!(fs[3], (Some(e), Fate::Delivered { .. }) if e == exp1));
+                    // `fates_of_copy` isolates each expansion's copy to its own 2 fates.
+                    let fc0: Vec<_> = rec.fates_of_copy(sm, toks0[i].0).collect();
+                    let fc1: Vec<_> = rec.fates_of_copy(sm, toks1[i].0).collect();
+                    assert_eq!(fc0.len(), 2);
+                    assert_eq!(fc0[0], Fate::Stringized { made: strings[0].0 });
+                    assert!(matches!(fc0[1], Fate::Delivered { .. }));
+                    assert_eq!(fc1.len(), 2);
+                    assert_eq!(fc1[0], Fate::Stringized { made: strings[1].0 });
+                    assert!(matches!(fc1[1], Fate::Delivered { .. }));
+                }
+                // Argument tokens `x` and `y` each have their own Origin::Arg and 2 fates.
+                for (toks, exp, made, want_name) in
+                    [(&toks0, exp0, strings[0].0, "x"), (&toks1, exp1, strings[1].0, "y")]
+                {
+                    let arg_loc = toks[6].0;
+                    assert_eq!(lex_token_at(sm, interner, arg_loc, lex_opts).1, want_name);
+                    let sp = sm.spelling_loc(arg_loc);
+                    assert_eq!(
+                        rec.origin(sm, arg_loc),
+                        Origin::Arg { exp, arg: 0, use_tok: 8, from: sp, index: Some(0) }
+                    );
+                    let fs: Vec<_> = rec.fates(sm, sp).collect();
+                    assert_eq!(fs.len(), 2);
+                    assert_eq!(fs[0], (None, Fate::Stringized { made }));
+                    assert!(matches!(fs[1], (None, Fate::Delivered { .. })));
+                }
+                let check = rec.check_fates(sm, received);
+                assert!(check.mismatches.is_empty());
+                assert_eq!(check.unrecorded, 0);
+            },
+        );
+    }
+
+    // Variant 2: OUTER's argument is itself a macro call (`ARG(x)` -> `x`).
+    {
+        let main_src = "\
+#include \"t.h\"
+#define ARG(z) z
+int run(int x){ return OUTER(ARG(x), 1); }
+";
+        with_header(
+            OUTER_INNER_HDR,
+            "arg_macro.cpp",
+            main_src,
+            |sm, interner, lex_opts, rec, received, strings| {
+                assert_eq!(strings.len(), 1);
+                assert_eq!(strings[0].1, "\"old::detail::take(x)\"");
+                let made = strings[0].0;
+                let toks: Vec<_> = rec.stringized_tokens(sm, made).unwrap().collect();
+                let (items, rebuilt) = reconstruct(sm, interner, lex_opts, &toks);
+                assert_eq!(rebuilt, "\"old::detail::take(x)\"");
+                assert_eq!(items.len(), 8);
+                let Origin::Body { exp: outer_exp, tok: 2 } = rec.origin(sm, toks[0].0) else {
+                    panic!("expected Body tok 2 for `old`");
+                };
+                let Origin::Arg { exp, arg: 0, use_tok: 8, from, index: None } =
+                    rec.origin(sm, toks[6].0)
+                else {
+                    panic!(
+                        "expected Origin::Arg into OUTER for `x`, got {:?}",
+                        rec.origin(sm, toks[6].0)
+                    );
+                };
+                assert_eq!(exp, outer_exp);
+                let Origin::Arg { exp: arg_exp, arg: 0, use_tok: 0, from: call_x, index: Some(0) } =
+                    rec.origin(sm, from)
+                else {
+                    panic!(
+                        "expected Origin::Arg into ARG for `from`, got {:?}",
+                        rec.origin(sm, from)
+                    );
+                };
+                assert_ne!(arg_exp, outer_exp);
+                assert_eq!(sm.spelling_loc(toks[6].0), call_x);
+                let fs_x: Vec<_> = rec.fates(sm, call_x).collect();
+                assert_eq!(fs_x.len(), 2, "arg_macro x fates: {fs_x:?}");
+                assert_eq!(fs_x[0], (None, Fate::Stringized { made }));
+                assert!(matches!(fs_x[1], (None, Fate::Delivered { .. })));
+                let fs_take: Vec<_> = rec.fates(sm, sm.spelling_loc(toks[4].0)).collect();
+                assert_eq!(fs_take.len(), 2);
+                assert_eq!(fs_take[0], (Some(outer_exp), Fate::Stringized { made }));
+                assert!(matches!(fs_take[1], (Some(e), Fate::Delivered { .. }) if e == outer_exp));
+                let check = rec.check_fates(sm, received);
+                assert!(check.mismatches.is_empty());
+                assert_eq!(check.unrecorded, 0);
+            },
+        );
+    }
+
+    // Variant 3: Three levels of forwarding (`WRAP` -> `OUTER` -> `INNER`).
+    {
+        let hdr = format!("{OUTER_INNER_HDR}#define WRAP(e, m) OUTER(e, m)\n");
+        let main_src = "#include \"t.h\"\nint run(int x){ return WRAP(x, 1); }\n";
+        with_header(
+            &hdr,
+            "three_level.cpp",
+            main_src,
+            |sm, interner, lex_opts, rec, received, strings| {
+                assert_eq!(strings.len(), 1);
+                assert_eq!(strings[0].1, "\"old::detail::take(x)\"");
+                let made = strings[0].0;
+                let toks: Vec<_> = rec.stringized_tokens(sm, made).unwrap().collect();
+                let (_, rebuilt) = reconstruct(sm, interner, lex_opts, &toks);
+                assert_eq!(rebuilt, "\"old::detail::take(x)\"");
+                let Origin::Body { exp: outer_exp, tok: 2 } = rec.origin(sm, toks[0].0) else {
+                    panic!("expected Body tok 2 for `old`");
+                };
+                let Origin::Arg { exp, arg: 0, use_tok: 8, from: wrap_copy, index: Some(0) } =
+                    rec.origin(sm, toks[6].0)
+                else {
+                    panic!("expected Origin::Arg into OUTER, got {:?}", rec.origin(sm, toks[6].0));
+                };
+                assert_eq!(exp, outer_exp);
+                let Origin::Arg { exp: wrap_exp, arg: 0, from: written_x, index: Some(0), .. } =
+                    rec.origin(sm, wrap_copy)
+                else {
+                    panic!("expected Origin::Arg into WRAP, got {:?}", rec.origin(sm, wrap_copy));
+                };
+                assert_ne!(wrap_exp, outer_exp);
+                assert_eq!(sm.spelling_loc(toks[6].0), written_x);
+                for i in [0usize, 1, 2, 3, 4, 5, 7] {
+                    let sp = sm.spelling_loc(toks[i].0);
+                    let fs: Vec<_> = rec.fates(sm, sp).collect();
+                    assert_eq!(fs.len(), 2, "three_level body[{i}]: {fs:?}");
+                    assert_eq!(fs[0], (Some(outer_exp), Fate::Stringized { made }));
+                    assert!(matches!(fs[1], (Some(e), Fate::Delivered { .. }) if e == outer_exp));
+                }
+                let fs_x: Vec<_> = rec.fates(sm, written_x).collect();
+                assert_eq!(fs_x.len(), 2, "three_level x: {fs_x:?}");
+                assert_eq!(fs_x[0], (None, Fate::Stringized { made }));
+                assert!(matches!(fs_x[1], (None, Fate::Delivered { .. })));
+                let check = rec.check_fates(sm, received);
+                assert!(check.mismatches.is_empty());
+                assert_eq!(check.unrecorded, 0);
+            },
+        );
+    }
+
+    // Variant 4: PCH snapshot carrying `t.h` macros (`INNER`, `OUTER`).
+    {
+        let main =
+            "template<class T> int use(T x){ return OUTER(x, 1); }\ntemplate int use<int>(int);\n";
+        let interner1 = Interner::new();
+        let sm1 = SourceManager::new();
+        let pf1 = sm1.add_virtual("t.h", OUTER_INNER_HDR.to_owned()).unwrap();
+        let engine1 = DiagEngine::new(&sm1, &DiagOptions::default(), MemorySink::new());
+        let mut opts1 = PpOptions::new(Std::Cxx20);
+        opts1.pp_record = true;
+        let mut pp1 = Preprocessor::new(&sm1, &engine1, &interner1, opts1);
+        pp1.enter_main_file(pf1);
+        while pp1.next().kind != TokKind::Eof {}
+        pp1.end_main_file().unwrap();
+
+        let mut w = Writer::new();
+        pp1.snap_put(&mut w).unwrap();
+        pp1.snap_put_record(&mut w);
+        let snap_pp = w.into_bytes();
+        let snap_interner = to_bytes(&interner1);
+        let snap_sm = to_bytes(&sm1);
+
+        let interner2: Interner = from_bytes(&snap_interner).unwrap();
+        let sm2: SourceManager = from_bytes(&snap_sm).unwrap();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        let mut opts2 = PpOptions::new(Std::Cxx20);
+        opts2.pp_record = true;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+        let mut r = Reader::new(&snap_pp);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        r.finish().unwrap();
+        let mf2 = sm2.add_virtual("b.cpp", main.to_owned()).unwrap();
+        pp2.enter_next_main_file(mf2).unwrap();
+        let lex_opts2 = *pp2.lex_options();
+        let mut strings2 = Vec::new();
+        loop {
+            let t = pp2.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            if matches!(t.kind, TokKind::StringLit(_)) && sm2.is_macro_loc(t.span.lo) {
+                let sp = kiln_lex::spelling(&sm2, &t, &lex_opts2).into_owned();
+                strings2.push((t.span.lo, sp));
+            }
+        }
+        let rec2 = pp2.record().unwrap();
+        assert_eq!(strings2.len(), 1);
+        assert_eq!(strings2[0].1, "\"old::detail::take(x)\"");
+        let made = strings2[0].0;
+        let toks: Vec<_> = rec2.stringized_tokens(&sm2, made).unwrap().collect();
+        let (_, rebuilt) = reconstruct(&sm2, &interner2, lex_opts2, &toks);
+        assert_eq!(rebuilt, "\"old::detail::take(x)\"");
+        let Origin::Body { exp: outer_exp, tok: 2 } = rec2.origin(&sm2, toks[0].0) else {
+            panic!("PCH: expected Origin::Body tok 2 for `old`");
+        };
+        for (i, &(tloc, _)) in toks.iter().enumerate().take(6) {
+            assert_eq!(
+                rec2.origin(&sm2, tloc),
+                Origin::Body { exp: outer_exp, tok: (i + 2) as u32 },
+                "PCH body[{i}]"
+            );
+        }
+        let sp_x = sm2.spelling_loc(toks[6].0);
+        assert_eq!(
+            rec2.origin(&sm2, toks[6].0),
+            Origin::Arg { exp: outer_exp, arg: 0, use_tok: 8, from: sp_x, index: Some(0) },
+            "PCH arg x"
+        );
+        assert_eq!(
+            rec2.origin(&sm2, toks[7].0),
+            Origin::Body { exp: outer_exp, tok: 9 },
+            "PCH body[7]"
+        );
+        // Written `x` in main file still reports BOTH Stringized and Delivered fates after PCH restore.
+        let fs_x: Vec<_> = rec2.fates(&sm2, sp_x).collect();
+        assert_eq!(fs_x.len(), 2, "PCH x fates: {fs_x:?}");
+        assert_eq!(fs_x[0], (None, Fate::Stringized { made }));
+        assert!(matches!(fs_x[1], (None, Fate::Delivered { .. })));
     }
 }

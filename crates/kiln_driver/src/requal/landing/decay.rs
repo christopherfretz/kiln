@@ -3,16 +3,27 @@
 //! a different overload, or a constant-expression observer.
 use std::collections::{HashMap, HashSet};
 
-use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as D, TemplLinkKind};
-use kiln_ast::expr::{BinaryOp, CastKind, ExprKind as E, StringKind, TraitKind};
-use kiln_ast::ids::{LambdaId, ListId};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as D, TemplLinkKind, TlsKind, VarStorage};
+use kiln_ast::expr::{
+    BinaryOp, CastKind, ExprKind as E, OffsetofComponent, OffsetofStep, StringKind, TraitKind,
+};
+use kiln_ast::ids::{AttrId, LambdaId, ListId};
 use kiln_ast::stmt::{IfKind, StmtKind as S};
+use kiln_ast::templates::Requirement;
 use kiln_ast::types::{BuiltinType, TypeView};
-use kiln_ast::{Ast, DeclId, ExprId, StmtId};
+use kiln_ast::{Ast, DeclId, ExprId, RawId, StmtId};
 use kiln_source::Loc;
 
 use super::RequalSession;
+mod call_op;
+mod holders;
 mod stream;
+pub(super) use call_op::CallOpFound;
+pub(super) use holders::LiteralHoldersIndex;
+pub use holders::{
+    HoldersInexactReason, StringizedHolder, StringizedHolders, stringized_literal_holders,
+    stringized_literal_holders_at,
+};
 
 /// What the receiving expression proves about a stringized token.
 #[non_exhaustive]
@@ -43,7 +54,8 @@ pub fn stringized_literal_kind(session: &RequalSession<'_, '_>, at: Loc) -> Stri
     let Some(Some(site)) = index.sites.get(&at) else { return StringizedKind::Unknown };
     match *site {
         Use::Bound => StringizedKind::LengthObserved,
-        Use::Argument(call, i) => classify_argument(ast, session.sm, call, i),
+        Use::Argument(call, i) => classify_argument(session, call, i),
+        Use::Ambiguous => StringizedKind::Unknown,
     }
 }
 
@@ -59,15 +71,18 @@ pub fn stringized_literal_kind(session: &RequalSession<'_, '_>, at: Loc) -> Stri
 /// non-pattern holder that reaches `literal` only through a generic lambda's
 /// call-operator pattern answers [`StringizedKind::Unknown`].
 /// [`StringizedKind::Unknown`] covers both a literal absent from `holder` and
-/// one present with no proof; this query does not enumerate holders, so a
-/// caller must judge the pattern and every instantiation or lambda
-/// specialization it finds on its own.
+/// one present with no proof. To enumerate every direct holder of a literal in
+/// the unit together with exactness and the aggregate verdict, use
+/// [`stringized_literal_holders`] (or [`stringized_literal_holders_at`]).
 pub fn stringized_literal_kind_in(
     session: &RequalSession<'_, '_>,
     holder: DeclId,
     literal: ExprId,
 ) -> StringizedKind {
     let ast = session.ast;
+    // The expression arena is append-only, so every recorded use (decay cast,
+    // deferred call, `sizeof`, or resolved call) is a parent pushed after its
+    // literal child; a literal with a use is never the last expression.
     if u32::try_from(ast.decls.len()).is_ok_and(|n| holder.index() > n)
         || u32::try_from(ast.exprs.len()).is_ok_and(|n| literal.index() > n)
     {
@@ -97,14 +112,13 @@ pub fn stringized_literal_kind_in(
     }
 }
 
-fn classify_argument(
-    ast: &Ast,
-    sm: &kiln_source::SourceManager,
-    call: ExprId,
-    i: usize,
-) -> StringizedKind {
+fn classify_argument(session: &RequalSession<'_, '_>, call: ExprId, i: usize) -> StringizedKind {
+    let ast = session.ast;
+    let sm = session.sm;
     let ok = match ast.exprs.get(call).kind() {
-        E::CXXOperatorCallExpr => i == 1 && stream::accepts(ast, sm, call),
+        E::CXXOperatorCallExpr => {
+            (i == 1 && stream::accepts(ast, sm, call)) || call_op::accepts(session, call, i)
+        }
         E::CallExpr => free_call(ast, call).is_some_and(|d| parameter(ast, d, i, true)),
         E::CXXTemporaryObjectExpr | E::CXXConstructExpr => {
             constructor(ast, call).is_some_and(|d| parameter(ast, d, i, false))
@@ -114,10 +128,31 @@ fn classify_argument(
     if ok { StringizedKind::Decays } else { StringizedKind::Unknown }
 }
 
+/// WP-5520 R1: eligible block-scope automatic local variable whose initializer
+/// becomes an evaluated expression root (excludes `constexpr`, `constinit`,
+/// `static`, `extern`, `thread_local`, structured bindings, and `INVALID`).
+pub(super) fn is_r1_local_var(ast: &Ast, d: DeclId) -> bool {
+    let node = ast.decls.get(d);
+    if node.kind() != D::Var
+        || node.has(DeclFlags::INVALID)
+        || ast.decls.decomp_bindings(d).is_some()
+    {
+        return false;
+    }
+    let Some(v) = ast.decls.var(d) else {
+        return false;
+    };
+    !v.spec.is_constexpr()
+        && !v.spec.is_constinit()
+        && matches!(v.spec.storage(), VarStorage::None | VarStorage::Register)
+        && v.spec.tls() == TlsKind::None
+}
+
 #[derive(Clone, Copy)]
 enum Use {
     Bound,
     Argument(ExprId, usize),
+    Ambiguous,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -283,6 +318,31 @@ fn ensure_holder_index(session: &RequalSession<'_, '_>, def: DeclId) -> Option<H
     Some(mode)
 }
 
+fn evaluate_holder_use(
+    session: &RequalSession<'_, '_>,
+    mode: HolderMode,
+    own: Option<HolderUse>,
+) -> StringizedKind {
+    match own {
+        Some(HolderUse::Bound) => StringizedKind::LengthObserved,
+        Some(HolderUse::Deferred) => {
+            if matches!(mode, HolderMode::PatternRuntime | HolderMode::PatternLambda) {
+                StringizedKind::Deferred
+            } else {
+                StringizedKind::Unknown
+            }
+        }
+        Some(HolderUse::Argument(call, i)) => {
+            if matches!(mode, HolderMode::ConcreteLambda | HolderMode::PatternLambda) {
+                StringizedKind::Unknown
+            } else {
+                classify_argument(session, call, i)
+            }
+        }
+        Some(HolderUse::Ambiguous) | None => StringizedKind::Unknown,
+    }
+}
+
 fn collect_holder_hits(
     session: &RequalSession<'_, '_>,
     def: DeclId,
@@ -301,26 +361,8 @@ fn collect_holder_hits(
         let idx = &map[&def];
         (idx.own_uses.get(&literal).copied(), idx.child_lambdas.clone())
     };
-    if let Some(u) = own {
-        let kind = match u {
-            HolderUse::Bound => StringizedKind::LengthObserved,
-            HolderUse::Deferred => {
-                if matches!(mode, HolderMode::PatternRuntime | HolderMode::PatternLambda) {
-                    StringizedKind::Deferred
-                } else {
-                    StringizedKind::Unknown
-                }
-            }
-            HolderUse::Argument(call, i) => {
-                if matches!(mode, HolderMode::ConcreteLambda | HolderMode::PatternLambda) {
-                    StringizedKind::Unknown
-                } else {
-                    classify_argument(session.ast, session.sm, call, i)
-                }
-            }
-            HolderUse::Ambiguous => StringizedKind::Unknown,
-        };
-        hits.push(kind);
+    if own.is_some() {
+        hits.push(evaluate_holder_use(session, mode, own));
     }
     for child in children {
         if let Some(child_def) = normalize_function_holder(session.ast, child) {
@@ -333,6 +375,8 @@ struct HolderWalker<'a> {
     ast: &'a Ast,
     in_pattern: bool,
     own_uses: HashMap<ExprId, HolderUse>,
+    classified_pairs: HashSet<(ExprId, ExprId)>,
+    classified_nodes: HashSet<ExprId>,
     work: Vec<ExprId>,
     lambda_roots: Vec<ExprId>,
     child_lambdas: Vec<DeclId>,
@@ -345,6 +389,8 @@ impl<'a> HolderWalker<'a> {
             ast,
             in_pattern,
             own_uses: HashMap::new(),
+            classified_pairs: HashSet::new(),
+            classified_nodes: HashSet::new(),
             work: Vec::new(),
             lambda_roots: Vec::new(),
             child_lambdas: Vec::new(),
@@ -356,16 +402,20 @@ impl<'a> HolderWalker<'a> {
         for (i, a) in self.ast.lists.iter::<ExprId>(args).enumerate() {
             if let Some(lit) = decayed_literal(self.ast, a) {
                 record_holder_use(&mut self.own_uses, lit, HolderUse::Argument(call, i));
+                self.classified_pairs.insert((call, lit));
+                self.classified_nodes.insert(call);
             } else if let Some(lit) = literal(self.ast, a) {
                 record_holder_use(&mut self.own_uses, lit, HolderUse::Bound);
             }
         }
     }
 
-    fn record_deferred_args(&mut self, args: ListId) {
+    fn record_deferred_args(&mut self, call: ExprId, args: ListId) {
         for a in self.ast.lists.iter::<ExprId>(args) {
             if let Some(lit) = ordinary_literal(self.ast, a) {
                 record_holder_use(&mut self.own_uses, lit, HolderUse::Deferred);
+                self.classified_pairs.insert((call, lit));
+                self.classified_nodes.insert(call);
             }
         }
     }
@@ -390,7 +440,7 @@ impl<'a> HolderWalker<'a> {
                 return;
             }
             E::CallExpr if self.in_pattern && is_deferred_call(ast, e) => {
-                self.record_deferred_args(x.call_args(e));
+                self.record_deferred_args(e, x.call_args(e));
             }
             E::CallExpr if direct_function(ast, e).is_some() => {
                 self.record_resolved_args(e, x.call_args(e));
@@ -416,7 +466,7 @@ impl<'a> HolderWalker<'a> {
                 self.record_resolved_args(e, x.construct_args(e));
             }
             E::CXXUnresolvedConstructExpr if self.in_pattern && x.get(e).aux() == 0 => {
-                self.record_deferred_args(ListId::new(x.get(e).a()));
+                self.record_deferred_args(e, ListId::new(x.get(e).a()));
             }
             E::BinaryOperator if self.in_pattern && x.binary_op(e) == BinaryOp::Shl => {
                 let [lhs, rhs] = x.operands(e);
@@ -425,6 +475,8 @@ impl<'a> HolderWalker<'a> {
                     && x.string_kind(rhs) == StringKind::Ordinary
                 {
                     record_holder_use(&mut self.own_uses, rhs, HolderUse::Deferred);
+                    self.classified_pairs.insert((e, rhs));
+                    self.classified_nodes.insert(e);
                 }
             }
             E::UnaryExprOrTypeTraitExpr if x.trait_kind(e) == TraitKind::SizeOf => {
@@ -454,6 +506,382 @@ impl<'a> HolderWalker<'a> {
     }
 }
 
+fn is_stripped_literal_wrapper(ast: &Ast, e: ExprId) -> bool {
+    match ast.exprs.get(e).kind() {
+        E::ParenExpr => true,
+        E::ImplicitCastExpr => matches!(
+            ast.exprs.cast_kind(e),
+            CastKind::ArrayToPointerDecay | CastKind::NoOp | CastKind::BitCast
+        ),
+        _ => false,
+    }
+}
+
+/// Exhaustive path-coverage check over a function-like body (WP-5527).
+///
+/// Carries `(outside_eval, cover)` along every path in the direct body (never
+/// entering nested `LambdaExpr` bodies or `CXXDefaultArgExpr` /
+/// `CXXDefaultInitExpr` defaults):
+/// - `outside_eval` is sticky (`true` at every statement position skipped by
+///   `statements_for_holder`, unevaluated operands, lambda capture
+///   initializers, `StmtExpr`, and non-body roots attached to expressions).
+/// - `cover` is `Some(N)` for the last classifying node `N` on the path,
+///   preserved only through [`is_stripped_literal_wrapper`] (the forms
+///   `literal()` and `decayed_literal()` strip) and reset to `None` everywhere
+///   else.
+///
+/// The visited set is keyed by the full state `(node, outside_eval, cover)`, so
+/// shared AST nodes (such as a non-dependent `ParenExpr` or `CallExpr` shared
+/// across pack elements) are visited once per distinct state with neither path
+/// explosion nor undercounting. Calls `on_uncovered(lit)` for every path
+/// reaching a `StringLiteral` without `!outside_eval && cover == Some(N)` with
+/// `(N, lit) in classified_pairs`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "exhaustive path-coverage walk over StmtKind and ExprKind"
+)]
+fn check_body_coverage(
+    ast: &Ast,
+    body: StmtId,
+    classified_pairs: &HashSet<(ExprId, ExprId)>,
+    classified_nodes: &HashSet<ExprId>,
+    mut on_uncovered: impl FnMut(ExprId),
+) {
+    let mut stmt_stack: Vec<(StmtId, bool)> = vec![(body, false)];
+    let mut expr_stack: Vec<(ExprId, bool, Option<ExprId>)> = Vec::new();
+    let mut seen_stmts: HashSet<(StmtId, bool)> = HashSet::new();
+    let mut seen_exprs: HashSet<(ExprId, bool, Option<ExprId>)> = HashSet::new();
+    let mut kids: Vec<ExprId> = Vec::new();
+    let mut written: Vec<ExprId> = Vec::new();
+
+    let stmts = &ast.stmts;
+    let lists = &ast.lists;
+
+    while !stmt_stack.is_empty() || !expr_stack.is_empty() {
+        while let Some((s, outside_eval)) = stmt_stack.pop() {
+            if !seen_stmts.insert((s, outside_eval)) {
+                continue;
+            }
+            match stmts.get(s).kind() {
+                S::CompoundStmt => {
+                    for c in lists.iter::<StmtId>(stmts.compound_body(s)) {
+                        stmt_stack.push((c, outside_eval));
+                    }
+                }
+                S::ExprStmt => expr_stack.push((stmts.expr_stmt_expr(s), outside_eval, None)),
+                S::ReturnStmt => {
+                    if let Some(e) = stmts.return_value(s) {
+                        expr_stack.push((e, outside_eval, None));
+                    }
+                }
+                S::IfStmt => {
+                    let i = *stmts.if_data(s);
+                    let branch_outside = outside_eval || stmts.if_kind(s) != IfKind::Ordinary;
+                    if let Some(st) = i.init {
+                        stmt_stack.push((st, branch_outside));
+                    }
+                    if let Some(cv) = i.cond_var
+                        && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                    {
+                        expr_stack.push((init, branch_outside || !is_r1_local_var(ast, cv), None));
+                    }
+                    if let Some(e) = i.cond {
+                        expr_stack.push((e, branch_outside, None));
+                    }
+                    if let Some(st) = i.then {
+                        stmt_stack.push((st, branch_outside));
+                    }
+                    if let Some(st) = i.els {
+                        stmt_stack.push((st, branch_outside));
+                    }
+                }
+                S::SwitchStmt => {
+                    let w = *stmts.switch_data(s);
+                    if let Some(st) = w.init {
+                        stmt_stack.push((st, outside_eval));
+                    }
+                    if let Some(cv) = w.cond_var
+                        && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                    {
+                        expr_stack.push((init, outside_eval || !is_r1_local_var(ast, cv), None));
+                    }
+                    expr_stack.push((w.cond, outside_eval, None));
+                    stmt_stack.push((w.body, outside_eval));
+                }
+                S::CaseStmt => {
+                    let c = *stmts.case_data(s);
+                    expr_stack.push((c.lhs, true, None));
+                    if let Some(e) = c.rhs {
+                        expr_stack.push((e, true, None));
+                    }
+                    stmt_stack.push((c.sub, outside_eval));
+                }
+                S::DefaultStmt => stmt_stack.push((stmts.default_sub(s), outside_eval)),
+                S::LabelStmt => stmt_stack.push((stmts.sub_stmt(s), true)),
+                S::AttributedStmt => {
+                    written.clear();
+                    for a in lists.iter::<AttrId>(stmts.stmt_attrs(s)) {
+                        ast.attr_written_exprs(a, &mut written);
+                    }
+                    for &e in &written {
+                        expr_stack.push((e, true, None));
+                    }
+                    stmt_stack.push((stmts.sub_stmt(s), true));
+                }
+                S::WhileStmt | S::ForStmt | S::DoStmt => {
+                    let l = *stmts.loop_data(s);
+                    if let Some(st) = l.init {
+                        stmt_stack.push((st, outside_eval));
+                    }
+                    if let Some(cv) = l.cond_var
+                        && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                    {
+                        expr_stack.push((init, outside_eval || !is_r1_local_var(ast, cv), None));
+                    }
+                    if let Some(e) = l.cond {
+                        expr_stack.push((e, outside_eval, None));
+                    }
+                    if let Some(e) = l.inc {
+                        expr_stack.push((e, outside_eval, None));
+                    }
+                    if let Some(st) = l.body {
+                        stmt_stack.push((st, outside_eval));
+                    }
+                }
+                S::DeclStmt => {
+                    for decl in lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
+                        if let Some(init) = ast.decls.var(decl).and_then(|v| v.init) {
+                            expr_stack.push((
+                                init,
+                                outside_eval || !is_r1_local_var(ast, decl),
+                                None,
+                            ));
+                        }
+                    }
+                }
+                S::CXXForRangeStmt => {
+                    let r = *stmts.range_for_data(s);
+                    if let Some(st) = r.init {
+                        stmt_stack.push((st, true));
+                    }
+                    if let Some(e) = r.cond {
+                        expr_stack.push((e, true, None));
+                    }
+                    if let Some(e) = r.inc {
+                        expr_stack.push((e, true, None));
+                    }
+                    stmt_stack.push((r.body, true));
+                }
+                S::CXXExpansionStmt => {
+                    let x = *stmts.expansion_data(s);
+                    if let Some(st) = x.init {
+                        stmt_stack.push((st, true));
+                    }
+                    for e in lists.iter::<ExprId>(x.exprs) {
+                        expr_stack.push((e, true, None));
+                    }
+                    if let Some(e) = x.range_init {
+                        expr_stack.push((e, true, None));
+                    }
+                    stmt_stack.push((x.body, true));
+                    for st in lists.iter::<StmtId>(x.prelude) {
+                        stmt_stack.push((st, true));
+                    }
+                    for st in lists.iter::<StmtId>(x.expansions) {
+                        stmt_stack.push((st, true));
+                    }
+                }
+                S::IndirectGotoStmt => {
+                    expr_stack.push((stmts.indirect_goto_target(s), true, None));
+                }
+                S::ContractAssertStmt => expr_stack.push((stmts.contract_cond(s), true, None)),
+                S::CoreturnStmt => {
+                    if let Some(e) = stmts.coreturn_operand(s) {
+                        expr_stack.push((e, true, None));
+                    }
+                    if let Some(e) = stmts.coreturn_promise_call(s) {
+                        expr_stack.push((e, true, None));
+                    }
+                }
+                S::CoroutineBodyStmt => {
+                    let c = *stmts.coroutine_body(s);
+                    stmt_stack.push((c.body, true));
+                    stmt_stack.push((c.promise_stmt, true));
+                    expr_stack.push((c.init_suspend, true, None));
+                    expr_stack.push((c.final_suspend, true, None));
+                    if let Some(st) = c.on_exception {
+                        stmt_stack.push((st, true));
+                    }
+                    if let Some(st) = c.on_fallthrough {
+                        stmt_stack.push((st, true));
+                    }
+                    expr_stack.push((c.allocate, true, None));
+                    expr_stack.push((c.deallocate, true, None));
+                    expr_stack.push((c.return_value, true, None));
+                    if let Some(st) = c.return_stmt {
+                        stmt_stack.push((st, true));
+                    }
+                    if let Some(st) = c.return_on_alloc_failure {
+                        stmt_stack.push((st, true));
+                    }
+                    for m in lists.iter::<StmtId>(c.param_moves) {
+                        stmt_stack.push((m, true));
+                    }
+                }
+                S::GCCAsmStmt => {
+                    for op in stmts.asm_operands(s) {
+                        expr_stack.push((op.expr, true, None));
+                    }
+                }
+                S::CXXTryStmt => {
+                    stmt_stack.push((stmts.try_block(s), true));
+                    for h in lists.iter::<StmtId>(stmts.try_handlers(s)) {
+                        stmt_stack.push((h, true));
+                    }
+                }
+                S::CXXCatchStmt => stmt_stack.push((stmts.catch_block(s), true)),
+                S::NullStmt | S::BreakStmt | S::ContinueStmt | S::GotoStmt => {}
+            }
+        }
+
+        while let Some((e, outside_eval, cover)) = expr_stack.pop() {
+            if !seen_exprs.insert((e, outside_eval, cover)) {
+                continue;
+            }
+            let n = *ast.exprs.get(e);
+            if n.kind() == E::StringLiteral {
+                let covered = !outside_eval
+                    && cover.is_some_and(|node| classified_pairs.contains(&(node, e)));
+                if !covered {
+                    on_uncovered(e);
+                }
+                continue;
+            }
+            written.clear();
+            holders::push_expr_type_non_body_roots(ast, e, &mut written);
+            for &we in &written {
+                expr_stack.push((we, true, None));
+            }
+            match n.kind() {
+                E::CXXDefaultArgExpr | E::CXXDefaultInitExpr => continue,
+                E::LambdaExpr
+                | E::CXXNoexceptExpr
+                | E::CXXTypeidExpr
+                | E::UnaryExprOrTypeTraitExpr => {
+                    kids.clear();
+                    ast.exprs.children_into(e, lists, &mut kids);
+                    for &k in &kids {
+                        expr_stack.push((k, true, None));
+                    }
+                    continue;
+                }
+                E::RequiresExpr => {
+                    if let Some(rd) = ast.requires_of(e) {
+                        for &req in ast.templates.requirements(rd) {
+                            match req {
+                                Requirement::Simple(x) | Requirement::Nested(x) => {
+                                    expr_stack.push((x, true, None));
+                                }
+                                Requirement::Type(t, _) => {
+                                    written.clear();
+                                    ast.types.written_exprs(t, &mut written);
+                                    for &we in &written {
+                                        expr_stack.push((we, true, None));
+                                    }
+                                }
+                                Requirement::Compound { expr, constraint, .. } => {
+                                    expr_stack.push((expr, true, None));
+                                    if let Some(c) = constraint {
+                                        expr_stack.push((c, true, None));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                E::StmtExpr => {
+                    stmt_stack.push((ast.exprs.stmt_expr_body(e), true));
+                }
+                E::PackIndexingExpr => {
+                    if let Some(a) = ExprId::from_raw(n.a()) {
+                        expr_stack.push((a, true, None));
+                    }
+                    if let Some(b) = ExprId::from_raw(n.b()) {
+                        expr_stack.push((b, true, None));
+                    }
+                }
+                E::OpaqueValueExpr => {
+                    if let Some(src) = ast.exprs.opaque_source(e) {
+                        expr_stack.push((src, outside_eval, None));
+                    }
+                }
+                E::CXXRewrittenBinaryOperator => {
+                    let (_, w) = ast.exprs.rewritten_written(e);
+                    for item in lists.iter::<ExprId>(w) {
+                        expr_stack.push((item, outside_eval, None));
+                    }
+                }
+                E::CoawaitExpr | E::CoyieldExpr => {
+                    for item in lists.iter::<ExprId>(ListId::new(n.a())) {
+                        expr_stack.push((item, true, None));
+                    }
+                }
+                E::InitListExpr => {
+                    if let Some(syn) = ast.exprs.syntactic_list(e) {
+                        expr_stack.push((syn, outside_eval, None));
+                    }
+                }
+                E::ArrayTypeTraitExpr => {
+                    if let Some(extra) = ast.exprs.cold.array_trait.get(e)
+                        && let Some(dim) = extra.dim
+                    {
+                        expr_stack.push((dim, true, None));
+                    }
+                }
+                E::GenericSelectionExpr => {
+                    for assoc in ast.exprs.generic_assocs(e, lists) {
+                        expr_stack.push((assoc.expr, true, None));
+                    }
+                }
+                _ => {}
+            }
+            if let Some((_, comps)) = ast.exprs.offsetof_pattern(e) {
+                for comp in comps {
+                    if let OffsetofComponent::Index { index, .. } = *comp {
+                        expr_stack.push((index, true, None));
+                    }
+                }
+            }
+            if let Some(steps) = ast.exprs.offsetof_layout(e) {
+                for step in steps {
+                    if let OffsetofStep::Index { index, .. } = *step {
+                        expr_stack.push((index, true, None));
+                    }
+                }
+            }
+            if let Some(&orig) = ast.templates.pack_index_origin.get(e) {
+                expr_stack.push((orig, true, None));
+            }
+            if let Some(&w) = ast.templates.pack_index_written.get(e) {
+                expr_stack.push((w, true, None));
+            }
+            let child_cover = if classified_nodes.contains(&e) {
+                Some(e)
+            } else if is_stripped_literal_wrapper(ast, e) {
+                cover
+            } else {
+                None
+            };
+            kids.clear();
+            ast.exprs.children_into(e, lists, &mut kids);
+            for &k in &kids {
+                expr_stack.push((k, outside_eval, child_cover));
+            }
+        }
+    }
+}
+
 fn build_holder_index(ast: &Ast, def: DeclId, mode: HolderMode) -> HolderIndex {
     let body = ast.decls.function(def).and_then(|f| f.body).expect("holder has body");
     let in_pattern = matches!(mode, HolderMode::PatternRuntime | HolderMode::PatternLambda);
@@ -465,6 +893,15 @@ fn build_holder_index(ast: &Ast, def: DeclId, mode: HolderMode) -> HolderIndex {
         if visited.insert(e) {
             w.inspect(e);
         }
+    }
+    if w.own_uses.values().any(|u| matches!(u, HolderUse::Argument(..) | HolderUse::Deferred)) {
+        check_body_coverage(ast, body, &w.classified_pairs, &w.classified_nodes, |lit| {
+            if let Some(u) = w.own_uses.get_mut(&lit)
+                && !matches!(*u, HolderUse::Bound)
+            {
+                *u = HolderUse::Ambiguous;
+            }
+        });
     }
     let mut seen_lam_exprs = HashSet::new();
     while let Some(e) = w.lambda_roots.pop() {
@@ -508,29 +945,99 @@ fn statements_for_holder(
             S::ReturnStmt => roots.extend(stmts.return_value(s)),
             S::IfStmt if stmts.if_kind(s) == IfKind::Ordinary => {
                 let x = stmts.if_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && let Some(v) = ast.decls.var(cv)
+                    && let Some(init) = v.init
+                {
+                    if is_r1_local_var(ast, cv) {
+                        roots.push(init);
+                    }
+                    if !v.spec.is_constexpr() {
+                        lambda_roots.push(init);
+                    }
+                }
                 roots.extend(x.cond);
                 stack.extend(x.then);
                 stack.extend(x.els);
             }
-            S::SwitchStmt => stack.push(stmts.switch_data(s).body),
+            S::SwitchStmt => {
+                let x = stmts.switch_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && let Some(v) = ast.decls.var(cv)
+                    && let Some(init) = v.init
+                {
+                    if is_r1_local_var(ast, cv) {
+                        roots.push(init);
+                    }
+                    if !v.spec.is_constexpr() {
+                        lambda_roots.push(init);
+                    }
+                }
+                roots.push(x.cond);
+                stack.push(x.body);
+            }
             S::CaseStmt => stack.push(stmts.case_data(s).sub),
             S::DefaultStmt => stack.push(stmts.default_sub(s)),
             S::WhileStmt | S::ForStmt | S::DoStmt => {
                 let x = stmts.loop_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && let Some(v) = ast.decls.var(cv)
+                    && let Some(init) = v.init
+                {
+                    if is_r1_local_var(ast, cv) {
+                        roots.push(init);
+                    }
+                    if !v.spec.is_constexpr() {
+                        lambda_roots.push(init);
+                    }
+                }
                 roots.extend(x.cond);
                 roots.extend(x.inc);
                 stack.extend(x.body);
             }
-            // Do not walk DeclStmt as an expression root (T v(#x), auto& r = #x,
-            // char a[] = #x stay excluded), but discover runtime non-constexpr
-            // local lambdas such as `auto g = [](auto x) { ... };`.
+            // Range-for statements never supply R1 `roots`, but a C++20
+            // range-for init-statement's non-constexpr locals (and expression
+            // init-statement) feed `lambda_roots` so constructor-wrapped
+            // lambdas there match their `DeclStmt` twins.
+            S::CXXForRangeStmt => {
+                if let Some(init_stmt) = stmts.range_for_data(s).init {
+                    match stmts.get(init_stmt).kind() {
+                        S::DeclStmt => {
+                            for d in ast.lists.iter::<DeclId>(stmts.decl_stmt_decls(init_stmt)) {
+                                if let Some(v) = ast.decls.var(d)
+                                    && !v.spec.is_constexpr()
+                                    && let Some(init) = v.init
+                                {
+                                    lambda_roots.push(init);
+                                }
+                            }
+                        }
+                        S::ExprStmt => lambda_roots.push(stmts.expr_stmt_expr(init_stmt)),
+                        _ => {}
+                    }
+                }
+            }
+            // WP-5520 R1: eligible automatic local initializers enter `roots`
+            // (so only a literal inside a proven call or bound observer is
+            // classified; `const char* p = #x`, `T v(#x)`, `auto& r = #x`,
+            // `char a[] = #x`, and structured bindings stay excluded). Every
+            // non-constexpr local (including R1 locals) also feeds
+            // `lambda_roots` so a lambda wrapped in a constructor or list
+            // initializer (`Fn g = [&]{...};`) stays a discovered child lambda.
             S::DeclStmt => {
                 for d in ast.lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
                     if let Some(v) = ast.decls.var(d)
-                        && !v.spec.is_constexpr()
                         && let Some(init) = v.init
                     {
-                        lambda_roots.push(init);
+                        if is_r1_local_var(ast, d) {
+                            roots.push(init);
+                        }
+                        if !v.spec.is_constexpr() {
+                            lambda_roots.push(init);
+                        }
                     }
                 }
             }
@@ -664,6 +1171,10 @@ impl Index {
     fn new(ast: &Ast) -> Self {
         let mut uses = HashMap::new();
         let mut work = Vec::new();
+        let mut body_uses = HashMap::new();
+        let mut classified_pairs = HashSet::new();
+        let mut classified_nodes = HashSet::new();
+        let mut visited = HashSet::new();
         // constexpr_kind also excludes consteval. Escalating templates
         // and lambdas are outside the ordinary-function walk.
         for d in ast.decls.ids() {
@@ -673,13 +1184,36 @@ impl Index {
                 && f.templ.is_none()
                 && ordinary_context(ast, d)
             {
+                work.clear();
+                body_uses.clear();
+                classified_pairs.clear();
+                classified_nodes.clear();
+                visited.clear();
                 statements(ast, body, &mut work);
-            }
-        }
-        let mut visited = HashSet::new();
-        while let Some(e) = work.pop() {
-            if visited.insert(e) {
-                inspect(ast, e, &mut uses, &mut work);
+                while let Some(e) = work.pop() {
+                    if visited.insert(e) {
+                        inspect(
+                            ast,
+                            e,
+                            &mut body_uses,
+                            &mut classified_pairs,
+                            &mut classified_nodes,
+                            &mut work,
+                        );
+                    }
+                }
+                if body_uses.values().any(|u| matches!(u, Use::Argument(..))) {
+                    check_body_coverage(ast, body, &classified_pairs, &classified_nodes, |lit| {
+                        if let Some(u) = body_uses.get_mut(&lit)
+                            && !matches!(*u, Use::Bound)
+                        {
+                            *u = Use::Ambiguous;
+                        }
+                    });
+                }
+                for (lit, u) in body_uses.drain() {
+                    record_ordinary_use(&mut uses, lit, u);
+                }
             }
         }
 
@@ -701,6 +1235,18 @@ impl Index {
     fn record(&mut self, loc: Loc, site: Option<Use>) {
         self.sites.entry(loc).and_modify(|v| *v = None).or_insert(site);
     }
+}
+
+fn record_ordinary_use(uses: &mut HashMap<ExprId, Use>, lit: ExprId, u: Use) {
+    uses.entry(lit)
+        .and_modify(|prev| {
+            *prev = if matches!(*prev, Use::Bound) || matches!(u, Use::Bound) {
+                Use::Bound
+            } else {
+                Use::Ambiguous
+            };
+        })
+        .or_insert(u);
 }
 
 // Exclude lambda bodies, local classes, and template contexts, including
@@ -731,25 +1277,66 @@ fn statements(ast: &Ast, body: StmtId, roots: &mut Vec<ExprId>) {
             S::ReturnStmt => roots.extend(stmts.return_value(s)),
             S::IfStmt if stmts.if_kind(s) == IfKind::Ordinary => {
                 let x = stmts.if_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && is_r1_local_var(ast, cv)
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    roots.push(init);
+                }
                 roots.extend(x.cond);
                 stack.extend(x.then);
                 stack.extend(x.els);
             }
-            S::SwitchStmt => stack.push(stmts.switch_data(s).body),
+            S::SwitchStmt => {
+                let x = stmts.switch_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && is_r1_local_var(ast, cv)
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    roots.push(init);
+                }
+                roots.push(x.cond);
+                stack.push(x.body);
+            }
             S::CaseStmt => stack.push(stmts.case_data(s).sub),
             S::DefaultStmt => stack.push(stmts.default_sub(s)),
             S::WhileStmt | S::ForStmt | S::DoStmt => {
                 let x = stmts.loop_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && is_r1_local_var(ast, cv)
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    roots.push(init);
+                }
                 roots.extend(x.cond);
                 roots.extend(x.inc);
                 stack.extend(x.body);
+            }
+            S::DeclStmt => {
+                for d in ast.lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
+                    if is_r1_local_var(ast, d)
+                        && let Some(init) = ast.decls.var(d).and_then(|v| v.init)
+                    {
+                        roots.push(init);
+                    }
+                }
             }
             _ => {}
         }
     }
 }
 
-fn inspect(ast: &Ast, e: ExprId, uses: &mut HashMap<ExprId, Use>, work: &mut Vec<ExprId>) {
+fn inspect(
+    ast: &Ast,
+    e: ExprId,
+    uses: &mut HashMap<ExprId, Use>,
+    classified_pairs: &mut HashSet<(ExprId, ExprId)>,
+    classified_nodes: &mut HashSet<ExprId>,
+    work: &mut Vec<ExprId>,
+) {
     let x = &ast.exprs;
     // A written temporary can have a functional cast around its
     // constructor. Do not traverse implicit converting constructors.
@@ -775,7 +1362,7 @@ fn inspect(ast: &Ast, e: ExprId, uses: &mut HashMap<ExprId, Use>, work: &mut Vec
             if let Some(child) = x.first_child(e, &ast.lists)
                 && let Some(lit) = literal(ast, child)
             {
-                uses.insert(lit, Use::Bound);
+                record_ordinary_use(uses, lit, Use::Bound);
             }
             return;
         }
@@ -800,10 +1387,12 @@ fn inspect(ast: &Ast, e: ExprId, uses: &mut HashMap<ExprId, Use>, work: &mut Vec
     if let Some(args) = args {
         for (i, a) in ast.lists.iter::<ExprId>(args).enumerate() {
             if let Some(lit) = decayed_literal(ast, a) {
-                uses.insert(lit, Use::Argument(e, i));
+                record_ordinary_use(uses, lit, Use::Argument(e, i));
+                classified_pairs.insert((e, lit));
+                classified_nodes.insert(e);
             } else if let Some(lit) = literal(ast, a) {
                 // Direct binding of the array without [conv.array].
-                uses.insert(lit, Use::Bound);
+                record_ordinary_use(uses, lit, Use::Bound);
             }
         }
     }
@@ -1021,4 +1610,179 @@ fn duplicate_holder_use_preserves_bound_and_otherwise_ambiguates() {
     record_holder_use(&mut dup_arg, lit, HolderUse::Argument(ExprId::new(1), 0));
     record_holder_use(&mut dup_arg, lit, HolderUse::Argument(ExprId::new(2), 0));
     assert!(matches!(dup_arg[&lit], HolderUse::Ambiguous));
+}
+
+#[test]
+fn coverage_cover_reset_catches_non_stripped_child_under_classifier() {
+    use std::sync::Arc;
+
+    use kiln_ast::QualType;
+    use kiln_ast::builder::AstBuilder;
+    use kiln_ast::expr::{ExprFlags, ValueCategory};
+    use kiln_ast::strings::StringEncoding;
+    use kiln_ast::types::TypeContext;
+    use kiln_source::symbol::Interner;
+
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    let s = ast.strings.intern(StringEncoding::Ordinary, b"x");
+    let mut b = AstBuilder::new(&mut ast);
+    let lit = b.string_literal(QualType::INT, StringKind::Ordinary, s, Loc::INVALID);
+    let decayed =
+        b.implicit_cast(CastKind::ArrayToPointerDecay, lit, QualType::INT, ValueCategory::PRValue);
+    let cast = b.cast(
+        E::CStyleCastExpr,
+        CastKind::NoOp,
+        lit,
+        QualType::INT,
+        ValueCategory::PRValue,
+        None,
+        Loc::INVALID,
+        ExprFlags::NONE,
+    );
+    let callee = b.bool_literal(QualType::BOOL, true, Loc::INVALID);
+    let call = b.call(
+        callee,
+        &[decayed, cast],
+        QualType::INT,
+        ValueCategory::PRValue,
+        Loc::INVALID,
+        Loc::INVALID,
+        ExprFlags::NONE,
+    );
+    let stmt = b.expr_stmt(call);
+    let body = b.compound(&[stmt], Loc::INVALID, Loc::INVALID);
+
+    let mut pairs = HashSet::new();
+    pairs.insert((call, lit));
+    let mut nodes = HashSet::new();
+    nodes.insert(call);
+    let mut uncovered = Vec::new();
+    check_body_coverage(&ast, body, &pairs, &nodes, |l| uncovered.push(l));
+    assert_eq!(uncovered, vec![lit], "CStyleCastExpr under classifier must reset cover");
+}
+
+#[test]
+fn coverage_sticky_outside_eval_catches_shared_call_in_if_constexpr() {
+    use std::sync::Arc;
+
+    use kiln_ast::QualType;
+    use kiln_ast::builder::AstBuilder;
+    use kiln_ast::expr::{ExprFlags, ValueCategory};
+    use kiln_ast::stmt::IfData;
+    use kiln_ast::strings::StringEncoding;
+    use kiln_ast::types::TypeContext;
+    use kiln_source::symbol::Interner;
+
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    let s = ast.strings.intern(StringEncoding::Ordinary, b"x");
+    let mut b = AstBuilder::new(&mut ast);
+    let lit = b.string_literal(QualType::INT, StringKind::Ordinary, s, Loc::INVALID);
+    let decayed =
+        b.implicit_cast(CastKind::ArrayToPointerDecay, lit, QualType::INT, ValueCategory::PRValue);
+    let callee = b.bool_literal(QualType::BOOL, true, Loc::INVALID);
+    let call = b.call(
+        callee,
+        &[decayed],
+        QualType::INT,
+        ValueCategory::PRValue,
+        Loc::INVALID,
+        Loc::INVALID,
+        ExprFlags::NONE,
+    );
+    let eval_stmt = b.expr_stmt(call);
+    let ce_then = b.expr_stmt(call);
+    let inner_if = b.if_stmt(
+        IfKind::Ordinary,
+        IfData { init: None, cond_var: None, cond: None, then: Some(ce_then), els: None },
+        Loc::INVALID,
+    );
+    let if_ce = b.if_stmt(
+        IfKind::Constexpr,
+        IfData { init: None, cond_var: None, cond: None, then: Some(inner_if), els: None },
+        Loc::INVALID,
+    );
+    let body = b.compound(&[eval_stmt, if_ce], Loc::INVALID, Loc::INVALID);
+
+    let mut pairs = HashSet::new();
+    pairs.insert((call, lit));
+    let mut nodes = HashSet::new();
+    nodes.insert(call);
+    let mut uncovered = Vec::new();
+    check_body_coverage(&ast, body, &pairs, &nodes, |l| uncovered.push(l));
+    assert_eq!(
+        uncovered,
+        vec![lit],
+        "sticky outside_eval must flag shared call inside if constexpr"
+    );
+}
+
+#[test]
+fn ordinary_index_merges_bound_and_ambiguates_duplicate_uses() {
+    use std::sync::Arc;
+
+    use kiln_ast::QualType;
+    use kiln_ast::builder::{AstBuilder, DeclHead};
+    use kiln_ast::decl::FnSpec;
+    use kiln_ast::expr::{ExprFlags, NonOdrUse, ValueCategory};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::strings::StringEncoding;
+    use kiln_ast::types::TypeContext;
+    use kiln_source::symbol::Interner;
+
+    let lit = ExprId::new(11);
+    let mut uses = HashMap::new();
+    record_ordinary_use(&mut uses, lit, Use::Bound);
+    record_ordinary_use(&mut uses, lit, Use::Argument(ExprId::new(2), 0));
+    assert!(matches!(uses[&lit], Use::Bound), "Bound must not be overwritten by Argument");
+
+    let mut dup = HashMap::new();
+    record_ordinary_use(&mut dup, lit, Use::Argument(ExprId::new(2), 0));
+    record_ordinary_use(&mut dup, lit, Use::Argument(ExprId::new(3), 0));
+    assert!(matches!(dup[&lit], Use::Ambiguous), "two Arguments must ambiguate");
+
+    // End-to-end through `inspect`: sizeof(lit) followed by direct call(lit) preserves Bound.
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    let sym = ast.symbols().intern("rep_unit");
+    let s = ast.strings.intern(StringEncoding::Ordinary, b"z");
+    let tu = ast.tu;
+    let mut b = AstBuilder::new(&mut ast);
+    let rep_fn = b.function(
+        DeclHead::new(tu, DeclName::ident(sym), Loc::INVALID),
+        D::Function,
+        QualType::INT,
+        FnSpec::default(),
+        None,
+    );
+    let lit_e = b.string_literal(QualType::INT, StringKind::Ordinary, s, Loc::INVALID);
+    let sz = b.trait_of_expr(TraitKind::SizeOf, lit_e, QualType::INT, Loc::INVALID);
+    let dref =
+        b.decl_ref(rep_fn, QualType::INT, Loc::INVALID, None, NonOdrUse::None, ExprFlags::NONE);
+    let fn_ptr = b.implicit_cast(
+        CastKind::FunctionToPointerDecay,
+        dref,
+        QualType::INT,
+        ValueCategory::PRValue,
+    );
+    let decayed = b.implicit_cast(
+        CastKind::ArrayToPointerDecay,
+        lit_e,
+        QualType::INT,
+        ValueCategory::PRValue,
+    );
+    let call = b.call(
+        fn_ptr,
+        &[decayed],
+        QualType::INT,
+        ValueCategory::PRValue,
+        Loc::INVALID,
+        Loc::INVALID,
+        ExprFlags::NONE,
+    );
+    let mut u = HashMap::new();
+    let mut pairs = HashSet::new();
+    let mut nodes = HashSet::new();
+    let mut work = Vec::new();
+    inspect(&ast, sz, &mut u, &mut pairs, &mut nodes, &mut work);
+    inspect(&ast, call, &mut u, &mut pairs, &mut nodes, &mut work);
+    assert!(matches!(u[&lit_e], Use::Bound), "inspect must preserve Bound over later Argument");
 }
