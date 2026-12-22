@@ -4,7 +4,7 @@
 17:53-17:54  nns  'C' -> C@17:17 in=(anonymous)@17:74
 17:56-17:64  type  'iterator' -> (dependent) q=17:53 in=(anonymous)@17:74 dep-lookup=type-member
 17:56-17:64  type  'iterator' -> (unresolved) key=deduce:lib::u(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
-17:41-17:43  nns  'id' -> lib::id@15:27 in=(anonymous)@17:74
+17:41-17:43  nns  'id' -> lib::id@15:27 in=(anonymous)@17:74 routes=ord(lib@14:11->lib::id@15:27)
 17:67-17:71  type  'type' -> (dependent) q=17:41 in=(anonymous)@17:74 dep-lookup=type-member
 19:22-19:23  expr  'u' -> lib::u@18:5 in=lib::use_u@19:5 adl-ns= routes=ord(lib@14:11->lib::u@18:5)
 21:26-21:27  type  'C' -> C@21:17 in=(anonymous)@21:30

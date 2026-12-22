@@ -9,8 +9,8 @@
 20:28-20:29  type  'T' -> T@20:17 in=(anonymous)@20:29
 20:39-20:40  type  'T' -> T@20:17 in=lib::<deduction guide for Pair>@20:20
 20:42-20:43  type  'T' -> T@20:17 in=lib::<deduction guide for Pair>@20:20
-20:34-20:38  template  'Pair' -> lib::Pair@16:36 in=lib::<deduction guide for Pair>@20:20
-20:20-20:24  template  'Pair' -> lib::Pair@16:36 in=lib::<deduction guide for Pair>@20:20
+20:34-20:38  template  'Pair' -> lib::Pair@16:36 in=lib::<deduction guide for Pair>@20:20 routes=ord(lib@10:11->lib::Pair@16:36)
+20:20-20:24  template  'Pair' -> lib::Pair@16:36 in=lib::<deduction guide for Pair>@20:20 routes=ord(lib@10:11->lib::Pair@16:36)
 21:32-21:33  type  'T' -> T@21:17 in=lib::Ptr@21:26
 24:7-24:10  nns  'lib' -> lib@10:11 in=Pair@24:12 routes=ord(::->lib@10:11)
 24:12-24:16  using-decl  'Pair' -> lib::Pair@16:36 q=24:7 in=Pair@24:12 routes=qual(lib@10:11->lib::Pair@16:36)
@@ -26,8 +26,8 @@
 33:6-33:9  template  'Ptr' -> lib::Ptr@21:26 q=33:1 in=app::ptr@33:26 routes=qual(lib@10:11->lib::Ptr@21:26)
 34:8-34:11  nns  'lib' -> lib@10:11 in=app::held@34:18 routes=ord(::->lib@10:11)
 34:13-34:16  template  'Vec' -> lib::Vec@11:27 q=34:8 in=app::held@34:18 routes=qual(lib@10:11->lib::Vec@11:27)
-34:1-34:7  template  'Holder' -> Holder@26:55 in=app::held@34:18
-35:1-35:7  template  'Holder' -> Holder@26:55 in=app::defaulted@35:10
+34:1-34:7  template  'Holder' -> Holder@26:55 in=app::held@34:18 routes=ord(::->Holder@26:55)
+35:1-35:7  template  'Holder' -> Holder@26:55 in=app::defaulted@35:10 routes=ord(::->Holder@26:55)
 38:3-38:6  nns  'lib' -> lib@10:11 in=app::p@38:13 routes=ord(::->lib@10:11)
 38:8-38:12  template  'Pair' -> lib::Pair@16:36 q=38:3 in=app::p@38:13 routes=qual(lib@10:11->lib::Pair@16:36)
 39:3-39:7  template  'Pair' -> lib::Pair@16:36 found=Pair@24:12 in=app::q@39:8 routes=ord(::->Pair@24:12)
@@ -35,7 +35,7 @@
 40:17-40:20  nns  'Vec' -> lib::Vec@11:27 q=40:12 in=app::r@40:55 routes=qual(lib@10:11->lib::Vec@11:27)
 40:36-40:42  nns  'Rebind' -> lib::Vec<int>::Rebind@14:29 q=40:17 in=app::r@40:55
 40:50-40:54  type  'type' -> lib::Vec<int>::Rebind<long>::type@14:44 q=40:36 in=app::r@40:55
-41:10-41:17  expr  'numbers' -> app::numbers@31:15 in=app::use@37:5
+41:10-41:17  expr  'numbers' -> app::numbers@31:15 in=app::use@37:5 routes=ord(app@30:11->app::numbers@31:15)
 41:27-41:29  template  'as' -> lib::Vec<int>::as<int>@13:24 found=lib::Vec<int>::as@13:24 in=app::use@37:5
 41:39-41:40  expr  'p' -> app::p@38:13 in=app::use@37:5
 41:41-41:42  member  'a' -> lib::Pair<int, int>::a@17:5 in=app::use@37:5

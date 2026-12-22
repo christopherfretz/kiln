@@ -315,21 +315,35 @@ kinds 1–3, their abandoned parameters, closure classes, call operators,
 captures, and nested local classes/members created inside a failed signature
 or default argument, and returns `false` for the template pattern, successful
 sibling specializations, kind 4/6 declarations themselves, and unmarked
-descendants hanging solely under kind 4 or 6. PCH snapshots carry
-`subst_failed` and `closure_owner` so `in_failed_substitution` answers
-identically after restore. When an interface-internal failed trial builds
-declarations, the C++20 BMI module image imports them with their
-`subst_failed` marks and `closure_owner`, and `Ast::in_failed_substitution`
-answers in the consumer identically to the interface: a module consumer
-receives carried `subst_failed` declarations for closures of failed
-signatures (together with the failed `FunctionSignature` specialization and
-`LocalOfFailedSignature` closure marks) and for kind 6 (`OtherTrapped`) trap
-declarations from interface-internal failed `requires`-expression
-statement-expression trials (structured bindings and their hidden `Var`,
-range-for loop variables, `if` init-statement variables with failing
-initializers, and dependent CTAD variables), whereas an interface-internal
-failed function-template signature with no closure and no trap declaration
-carries none.
+descendants hanging solely under kind 4 or 6. PCH snapshots restore the full
+AST arena—including `subst_failed` and `closure_owner`—so all six failed-trial
+kinds (1–6) survive a PCH snapshot restore and `in_failed_substitution` answers
+identically after restore (including kinds 2 `ExplicitSpecifier`, 3
+`VariablePartialAmbiguity`, and 4 `ClassPartialAmbiguity`). In contrast, a C++20 BMI module image carries declarations from failed trials
+only where the image emits them, importing each carried declaration with its
+`subst_failed` mark and `closure_owner` so `Ast::in_failed_substitution` and
+rules (i)/(ii) answer identically in the consumer:
+- kinds 1 (`FunctionSignature`) and 5 (`LocalOfFailedSignature`) with a
+  closure: carried when the failed signature builds a closure (together with
+  the failed `FunctionSignature` specialization, `LocalOfFailedSignature`
+  marks, and `closure_owner`);
+- kind 6 (`OtherTrapped`): trap declarations from interface-internal failed
+  `requires`-expression statement-expression trials (structured bindings and
+  their hidden `Var`, range-for loop variables, `if` init-statement variables
+  with failing initializers, and dependent CTAD variables) are carried into
+  the BMI image with their `OtherTrapped` marks;
+- kind 1 (`FunctionSignature`) without a closure, kind 2
+  (`ExplicitSpecifier`), kind 3 (`VariablePartialAmbiguity`), and kind 4
+  (`ClassPartialAmbiguity`): for a consumer of a BMI image, whether a
+  failed-trial declaration of the interface (interface-internal or exported)
+  is present is **unspecified**—it depends on what the image has to emit, and
+  a client must not rely on its presence or absence. What is guaranteed (and
+  pinned): if such a declaration is present in the consumer, it is marked
+  (`subst_failed` with its kind, listed by `DeclArena::subst_failed_decls()`),
+  has `DeclFlags::INVALID` set, answers the same `Ast::in_failed_substitution`
+  as in the interface's own unit, and is never received as an unmarked copy;
+  rules (i) and (ii) hold in the consumer (`assert_contract_clean`), with
+  keys off and on.
 
 **Rule A.** A declaration created while a marked kind 1 or 2
 specialization S was formed belongs to something; none sits unmarked and
@@ -9472,8 +9486,15 @@ and C++20 module visibility:
   `DeclFlags::INVALID`), or whose base search encounters a dependent base
   (template parameter, dependent template-id, dependent member, pack expansion,
   or a base declared in a `DEPENDENT_CTX`), a non-record base, an incomplete or
-  invalid base, or a depth/leaf-limit truncation, fails closed with
-  `NsViewError::Unanswerable` (reported by requalification as `NoEvidence`).
+  invalid base, or a depth/leaf-limit truncation, fails closed in the simulated
+  class-scope walk (`NamespaceLookupAt`) with `NsViewError::Unanswerable`
+  (reported by requalification as `NoEvidence`). When a written reference row
+  carries a `RouteState::Complete` route set recorded by the compiler's own
+  definition-time lookup (WP-5497), requalification uses that recorded route
+  for the original side rather than simulating the pre-edit walk; an unrooted
+  post-edit spelling still runs `NamespaceLookupAt` and fails closed under a
+  dependent base, while a rooted spelling (`::...`) needs no post-edit
+  class-scope lookup and certifies.
   Concrete non-dependent complete bases — including concrete class-template
   specializations and non-dependent bases of class templates — are searched
   normally. When the queried location lies strictly before the class's opening
@@ -12822,8 +12843,9 @@ These refine or replace the text above where they differ; each says why.
       or when the candidate loses, leaving `(Some, set)` in a zero-error unit;
       `(None, set)` on an `enable_if` candidate's parameter remains when the
       argument was explicitly supplied, when an earlier argument conversion
-      failed before reaching that parameter, when the candidate was dropped
-      before the check — arity mismatch, unsatisfied `requires`-clause,
+      failed before reaching that parameter (or a non-defaulted parameter is
+      missing on the strict explicit-object path), when the candidate was
+      dropped before the check — arity mismatch, unsatisfied `requires`-clause,
       deduction failure, or a non-viable conversion — or when the candidate is
       C-variadic so no default is pushed);
       or the parameter belongs to an instantiated
@@ -23537,30 +23559,44 @@ special-member, type-trait, and partial-specialization match attempts:
     `subst_delegations(k)` gains a `DelegationRole::Attempt` delegation edge
     whenever a closing recording key scope `k` (`KeyMode::Record`, including
     keys whose own `unaccounted == 0`, across `close_attempt_key` and
-    `Failed`/`Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
+    `Failed` or `Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
     child key `c` — from (i) a key-homed non-attempt key routed back into `k`
     instead of `UnsweptHook` when a site sheds non-attempt keys, (ii) a
     replayed `Produced` signature/explicit-specifier key of a reused memoized
-    function template specialization, or (iii) a `VarInit` or `ConstexprBody`
-    entity-part key placed at a use inside `k` — that is not already reachable
-    from `k`'s existing delegations (within the 256-node BFS bound) and whose
-    delegation closure is charged (`subst_closures_charged`: reaches a key with
+    function template specialization, or (iii) a `VarInit` entity-part key
+    placed at a use inside `k` — that is not already reachable from `k`'s
+    existing delegations (within the 256-node BFS bound) and whose delegation
+    closure is charged (`subst_closures_charged`: reaches a key with
     `unaccounted() != Some(0)`, a `Failed` deduction, a `Rejected` default-arg
     deduction, or exceeds the closure limit). Such promoted edges appear in
     `subst_delegations(k)` and `subst_attempt_delegations(k)` (never in
     `subst_produced_delegations(k)` unless `k` already carried a `Produced`
-    edge to that target), while the `SelectionPlace::Subst(k)` place link
-    retains the child's stamped role (`Produced` or `Attempt`). When an
-    `unaccounted == 0` receiving key gains such a placement/edge to an
+    edge to that target), while each place link recorded for the child under
+    `k` — at `SelectionPlace::Subst(k)` (for `attempt_keys`, and additionally
+    for `sfinae_attempt_keys` when `k` closes `Failed` or `Rejected`) or at a fresh
+    `SelectionPlace::Spec` or `SelectionPlace::TokenLess` row that `k` recorded
+    (never `SelectionPlace::Written` or `SelectionPlace::SpecEntry`) — retains
+    the child's stamped role (`Produced` or `Attempt`). The same step also runs
+    for a `ConstexprBody` entity-part key placed at a use inside `k` and for a
+    `sfinae_attempt_keys` child with no other place; no program is known that
+    reaches either of these two with a charged, newly placed child, so their
+    effect is not pinned by a test. When
+    an `unaccounted == 0` receiving key gains such a placement/edge to an
     uncertified child, `subst_certified(k)` flips fail-closed from `true` to
     `false`. `-fkiln-dump-written-refs` adds no role token and keeps every row,
-    summary, `unaccounted=`, `root`, and `fail=` line unchanged, while
-    entity-part use-site placement, key-homed non-attempt shedding, and
-    function-specialization signature-key replay move `place=` lines (across
-    100 `written_refs` conformance goldens: 589 `place=unplaced` lines removed,
-    1,120 `place=` lines added) and add promoted `delegation=` lines (3 across
-    those goldens). Carried in PCH snapshots
-    (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
+    `unaccounted=`, `root`, and `fail=` line unchanged; on each key's summary
+    line (`key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`),
+    every token before `cert=` stays unchanged while `cert=` can flip `1 -> 0`
+    when an `unaccounted == 0` receiving key gains a placement or promoted
+    `Attempt` edge to an uncertified child (because a promotion only adds an
+    edge and `subst_certified` is a conjunction over delegations, `cert=` never
+    flips `0 -> 1`; 0 `cert=` moves across the 100 moved `written_refs`
+    conformance goldens), while entity-part use-site placement, key-homed
+    non-attempt shedding, and function-specialization signature-key replay move
+    `place=` lines (across 100 `written_refs` conformance goldens: 589
+    `place=unplaced` lines removed, 1,120 `place=` lines added) and add
+    promoted `delegation=` lines (3 across those goldens). Carried in PCH
+    snapshots (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
     `subst_delegation_roles` and `subst_place_attempt_roles`) and native module
     declaration images (`IMAGE_VERSION = 225`: `DELEG_ATTEMPT = 0x40` packed
     into the existing delegation tag byte and `PLACE_PRODUCED = 0x80` packed
@@ -24362,8 +24398,24 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - a resolved, unqualified non-function written name found through a
   using-directive or with a recorded using-shadow, when the lookup is
   resolved outside class scope. This includes functional-cast types,
-  type-valued qualifier components, and unscoped enumerators
-  (WP-4536, WP-5214);
+  type-valued qualifier components (identifier, template-id, and
+  scanned/failed nested-name-specifier entries all retain the recorded
+  `UsingShadow` in `found`), concept names (concept-ids and type-constraints
+  retain the recorded `UsingShadow` in `found`), and unscoped enumerators
+  (WP-4536, WP-5214, WP-5497);
+- a resolved, unqualified, non-member, non-built-in written name in role
+  `Type`, `Nns` (type or template component), `Template`, `Base`, `Concept`,
+  `MemInit`, or `Expr` naming a namespace-scope variable (`Var`), namespace-scope
+  structured binding (`Binding`), variable template (`VarTemplate` /
+  `VarTemplateSpecialization` / `VarTemplatePartialSpecialization`), or
+  unscoped enumerator (`EnumConstant`), found by the plain scope walk at
+  namespace or translation-unit scope (excluding class, block, prototype,
+  template-parameter, and scoped-enum finds, declarator-ids `Elaborated` /
+  `SpecTarget` / `Redecl`, elaborated-type-specifiers referring to an existing
+  tag such as `struct S *p;` in role `Type`, and member-access qualifiers or
+  destructor names after `.`/`->` resolved in the object's class or on a
+  type-dependent object where object-class lookup is deferred to instantiation;
+  WP-5497);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
@@ -24434,7 +24486,7 @@ template named as a value in a class template with a dependent base beside
 the base declaring it stays `Incomplete` on each specialization's row
 (WP-5109).
 
-**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789, WP-4795).** Every namespace-qualified
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789, WP-4795, WP-5497).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
 component in an overload set or an ambiguous lookup. Every unqualified
 namespace or namespace-alias lookup in scope has a route set. Every
@@ -24443,6 +24495,34 @@ unqualified expression reference to a namespace-scope anonymous-union member
 A resolved unqualified non-function written name reached through a directive
 or with a recorded using-shadow gets its route set from the verified scope walk
 when the lookup is resolved outside class scope.
+A resolved unqualified non-member, non-built-in written name in a covered role
+(`Type`, `Nns` type/template, `Template`, `Base`, `Concept`, `MemInit`, or
+`Expr` naming a namespace-scope `Var`, `Binding`, `VarTemplate*`, or unscoped
+`EnumConstant`) found by the plain scope walk at namespace or translation-unit
+scope likewise gets its `Ordinary` route set from the verified scope walk using
+the row's own lookup filter (`LookupKind::Nested` for `Nns`, `LookupKind::Type`
+for `Type` and `Base`, `LookupKind::Ordinary` for `Template`, `Concept`,
+`MemInit`, and `Expr`). Transparent contexts (`extern "C"` / `extern "C++"`
+linkage specifications, `export` blocks, and unscoped enumerations) report the
+enclosing namespace (or translation unit) as the route's supplying `scope`, and
+inline-namespace (`QualStep::Inline`) and anonymous-namespace implicit
+using-directive hops are recorded rather than elided (failing closed to
+`Incomplete` if a hop cannot be proved). For a redeclared entity, `Route::found`
+names the raw declaration visible in that scope's lookup table at the point of
+use (the same declaration `found` / the lookup itself selects). Implicit or
+predeclared entities present in lookup (such as `__builtin_va_list`, or
+`std::align_val_t` / `std::type_info` once declared) receive their verified
+route; entities hidden from lookup receive no guessed route (`NotInScope`).
+Declarator-ids (`Elaborated`, `SpecTarget`, `Redecl`), elaborated-type-specifiers
+referring to an existing tag (`struct S *p;`, role `Type`), class-scope finds
+(including injected-class-names of primary classes, bases, and explicit/partial
+specializations, class-member types/templates/static data members, class-scope
+using-shadows, and member-access qualifiers or destructor names after `.`/`->`
+resolved in the object's class or on a type-dependent object where object-class
+lookup is deferred to instantiation),
+block-scope finds without a using-shadow (including local types/variables and
+block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
+(including `using enum` of a scoped enumeration) stay `NotInScope`.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -24489,7 +24569,13 @@ derived purely from the row itself so PCH snapshots, BMI declaration
 images, and error TUs are checked uniformly (WP-4789, WP-4795; `Complete`
 with empty `routes` when member lookup is final at the definition, and
 `Incomplete` when a dependent base or unresolved `using`-declaration could
-affect member lookup) — and every recorded failure row (`REF_UNRESOLVED`)
+affect member lookup) — and every resolved, unqualified, non-member, non-built-in `WrittenRef` entry
+of a covered non-function role (`Type` excluding elaborated-tag references,
+`Nns` type/template excluding member-access class qualifiers, `Template`,
+`Base`, `Concept`, `MemInit`, and `Expr` naming a namespace-scope `Var`,
+`Binding`, `VarTemplate*`, or unscoped `EnumConstant`) whose target and entity
+are at namespace scope (outside injected-class-names of enclosing class
+template specializations) — and every recorded failure row (`REF_UNRESOLVED`)
 of an unqualified/ADL call, operator, literal operator, or
 namespace-qualified lookup, as well as every in-scope token-less lookup
 row — has a route set.

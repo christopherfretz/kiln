@@ -293,6 +293,24 @@ pub(crate) struct WrittenWalkScratch {
         kiln_ast::ExprId,
         (kiln_ast::written_refs::WrittenRefId, crate::written_specs::WrittenPush, Option<DeclId>),
     >,
+    /// Using-shadow found by the most recent identifier nested-name-specifier
+    /// component lookup (`act_on_nested_name_written` / `member_qualifier_first`),
+    /// consumed by `note_written_nns` (WP-5497).
+    pub nns_found_shadow: Option<DeclId>,
+    /// True when the most recent identifier NNS component was resolved by
+    /// `member_qualifier_first` in the object's class rather than in the
+    /// enclosing namespace scope (WP-5497).
+    pub nns_member_class_found: bool,
+    /// True while `note_written_type_found` is recording an elaborated-type-specifier
+    /// referring to an existing tag (`struct S *p;`, role `Type`), which stays
+    /// outside plain scope-walk route recording (WP-5497).
+    pub in_elaborated_tag_ref: bool,
+    /// Unqualified namespace-scope non-function rows whose parse-time scope
+    /// walk did not resolve at namespace scope (for example, class-scope
+    /// injected-class-name lookups inside an errored qualified declarator or
+    /// typo-corrected template names), which stay `NotInScope` and must not
+    /// trigger invariant P (WP-5497).
+    pub non_plain_walk_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

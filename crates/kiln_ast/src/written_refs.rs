@@ -1760,6 +1760,11 @@ pub struct WrittenRefs {
     route_sets: Vec<RouteSetRec>,
     route_names: Vec<DeclName>,
     route_items: Vec<Route>,
+    /// Fast-path intern tables for the common single-name route sets (1 route
+    /// or 0 routes), avoiding `Box<[_]>` key allocations on lookup and insert
+    /// (transient, rebuilt on restore).
+    single_route_index: FxHashMap<(u8, DeclName, Route), RouteSetId>,
+    empty_route_index: FxHashMap<(u8, DeclName), RouteSetId>,
     route_index: HashMap<RouteSetKey, RouteSetId>,
     /// Selection keys that differ from their raw declaration. Rebuilt from
     /// the declaration arena when the translation unit is finished.
@@ -1771,7 +1776,7 @@ pub struct WrittenRefs {
     udir_chain_index: HashMap<Box<[DeclId]>, UdirChainId>,
     /// Interned namespace paths, in route order (WP-4142).
     qual_paths: Vec<Box<[QualStep]>>,
-    qual_path_index: HashMap<Box<[QualStep]>, QualPath>,
+    qual_path_index: FxHashMap<Box<[QualStep]>, QualPath>,
     /// Definition-time ordinary lookup routes of dependent pattern entries,
     /// keyed by `(entry, candidate_first_decl)` (§18.16, WP-3885).
     spec_ord_routes: HashMap<(WrittenRefId, DeclId), RouteSetId>,
@@ -5330,10 +5335,34 @@ impl WrittenRefs {
     /// Interns `(names, routes, flags)` (spec/ast.md §18.16, WP-3885): one
     /// copy per distinct lookup-route record.
     pub fn intern_routes(&mut self, names: &[DeclName], routes: &[Route], flags: u8) -> RouteSetId {
+        if let ([name], [route]) = (names, routes) {
+            let key = (flags, *name, *route);
+            if let Some(&id) = self.single_route_index.get(&key) {
+                return id;
+            }
+            let id = self.push_route_set(names, routes, flags);
+            self.single_route_index.insert(key, id);
+            return id;
+        }
+        if let ([name], []) = (names, routes) {
+            let key = (flags, *name);
+            if let Some(&id) = self.empty_route_index.get(&key) {
+                return id;
+            }
+            let id = self.push_route_set(names, routes, flags);
+            self.empty_route_index.insert(key, id);
+            return id;
+        }
         let key: RouteSetKey = (flags, names.into(), routes.into());
         if let Some(&id) = self.route_index.get(&key) {
             return id;
         }
+        let id = self.push_route_set(names, routes, flags);
+        self.route_index.insert(key, id);
+        id
+    }
+
+    fn push_route_set(&mut self, names: &[DeclName], routes: &[Route], flags: u8) -> RouteSetId {
         let id = RouteSetId::from_index(self.route_sets.len());
         let names_start = u32::try_from(self.route_names.len()).expect("route names exhausted");
         self.route_names.extend_from_slice(names);
@@ -5346,7 +5375,6 @@ impl WrittenRefs {
             routes_len: routes.len() as u32,
             flags,
         });
-        self.route_index.insert(key, id);
         id
     }
 
@@ -7750,12 +7778,16 @@ impl WrittenRefs {
         let cands = (self.udir_candidates.len() + self.token_less_udir_candidates.len()) as u64;
         let cands_cap =
             (self.udir_candidates.capacity() + self.token_less_udir_candidates.capacity()) as u64;
+        let single_rkey = (size_of::<((u8, DeclName, Route), RouteSetId)>() as u64) * 2;
+        let empty_rkey = (size_of::<((u8, DeclName), RouteSetId)>() as u64) * 2;
         let live = cands * cand
             + self.extra.len() as u64 * ext
             + self.udir_cache.len() as u64 * cache
             + self.adl_sets.len() as u64 * (set + key)
             + lists
             + self.route_sets.len() as u64 * rset
+            + self.single_route_index.len() as u64 * single_rkey
+            + self.empty_route_index.len() as u64 * empty_rkey
             + self.route_index.len() as u64 * rkey
             + self.route_selection_keys.len() as u64 * selection
             + self.udir_chains.len() as u64 * rchain
@@ -7773,6 +7805,8 @@ impl WrittenRefs {
             + self.route_sets.capacity() as u64 * rset
             + self.route_names.capacity() as u64 * rname
             + self.route_items.capacity() as u64 * ritem
+            + self.single_route_index.capacity() as u64 * single_rkey
+            + self.empty_route_index.capacity() as u64 * empty_rkey
             + self.route_index.capacity() as u64 * rkey
             + self.route_selection_keys.capacity() as u64 * selection
             + self.udir_chains.capacity() as u64 * rchain

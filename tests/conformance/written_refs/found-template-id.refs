@@ -1,7 +1,7 @@
 9:29-9:30  type  'T' -> T@9:17 in=(anonymous)@9:30
 10:38-10:39  type  'T' -> T@10:17 in=(anonymous)@10:39
 10:41-10:42  type  'U' -> U@10:26 in=(anonymous)@10:42
-13:27-13:28  type  'A' -> lib::A@12:8 in=(anonymous)@13:28
+13:27-13:28  type  'A' -> lib::A@12:8 in=(anonymous)@13:28 routes=ord(lib@11:11->lib::A@12:8)
 15:33-15:34  type  'T' -> T@15:17 in=t@15:35
 16:7-16:8  type  'T' -> T@15:17 in=use_tid@15:25
 16:3-16:6  expr  'tid' -> (dependent) in=use_tid@15:25 def=2+adl

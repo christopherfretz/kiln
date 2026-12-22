@@ -1,5 +1,5 @@
-12:11-12:12  type  'S' -> n::S@11:8 in=(anonymous)@12:14
-12:16-12:17  type  'S' -> n::S@11:8 in=(anonymous)@12:19
+12:11-12:12  type  'S' -> n::S@11:8 in=(anonymous)@12:14 routes=ord(n@10:11->n::S@11:8)
+12:16-12:17  type  'S' -> n::S@11:8 in=(anonymous)@12:19 routes=ord(n@10:11->n::S@11:8)
 14:20-14:21  type  'T' -> T@14:17 in=ref@14:23
 18:36-18:37  type  'T' -> T@18:17 in=can_swap@18:27
 18:48-18:52  expr  'swap' -> (dependent) in=can_swap@18:27 held def=0+adl
@@ -16,7 +16,7 @@
 21:30-21:31  type  'T' -> T@21:17 in=(anonymous)@21:31
 21:51-21:52  nns  'n' -> n@10:11 in=body@21:25 routes=ord(::->n@10:11)
 21:54-21:55  type  'S' -> n::S@11:8 q=21:51 in=body@21:25 routes=qual(n@10:11->n::S@11:8)
-21:42-21:50  nns  'can_swap' -> can_swap@15:41 in=body@21:25
+21:42-21:50  nns  'can_swap' -> can_swap@15:41 in=body@21:25 routes=ord(::->can_swap@15:41)
 21:58-21:63  expr  'value' -> can_swap<n::S>::value@19:21 q=21:42 in=body@21:25
 keys  key=partial:can_swap@18:27<n::S, void> rows=3 unaccounted=0 cert=1
 keys  key=partial:can_swap@18:27<n::S, void> place=written:nns@21:42

@@ -1,5 +1,5 @@
 9:28-9:29  expr  'b' -> Base::b@8:7 in=Base::get@9:7
-11:14-11:18  base  'Base' -> Base@7:8 in=Num@11:8
+11:14-11:18  base  'Base' -> Base@7:8 in=Num@11:8 routes=ord(::->Base@7:8)
 12:9-12:13  nns  'Base' -> Base@7:8 found=Base@7:8 in=Num::get@12:15 how=injected
 12:15-12:18  using-decl  'get' -> Base::get@9:7 q=12:9 in=Num::get@12:15
 14:3-14:6  type  'Num' -> Num@11:8 in=Num::operator+@14:7 how=injected
@@ -11,8 +11,8 @@
 14:54-14:55  member  'v' -> Num::v@13:7 in=Num::operator+@14:7
 15:44-15:45  type  'T' -> T@15:19 in=Num::as@15:24
 15:46-15:47  expr  'v' -> Num::v@13:7 in=Num::as@15:24
-19:13-19:16  type  'Num' -> Num@11:8 in=n@19:17
-19:20-19:23  type  'Num' -> Num@11:8 in=p@19:25
+19:13-19:16  type  'Num' -> Num@11:8 in=n@19:17 routes=ord(::->Num@11:8)
+19:20-19:23  type  'Num' -> Num@11:8 in=p@19:25 routes=ord(::->Num@11:8)
 20:11-20:12  expr  'n' -> n@19:17 in=s@20:7
 20:13-20:14  member  'v' -> Num::v@13:7 in=s@20:7
 20:17-20:18  expr  'p' -> p@19:25 in=s@20:7
@@ -22,7 +22,7 @@
 20:32-20:33  member  'b' -> Base::b@8:7 q=20:26 in=s@20:7
 20:36-20:37  expr  'p' -> p@19:25 in=s@20:7
 20:39-20:42  member  'get' -> Base::get@9:7 found=Num::get@12:15 in=s@20:7 routes=member(Num@11:8->Num::get@12:15)
-21:3-21:6  type  'Num' -> Num@11:8 in=m@21:7
+21:3-21:6  type  'Num' -> Num@11:8 in=m@21:7 routes=ord(::->Num@11:8)
 21:11-21:12  expr  'n' -> n@19:17 in=m@21:7
 21:13-21:22  member  'operator+' -> Num::operator+@14:7 in=m@21:7
 21:24-21:25  expr  'p' -> p@19:25 in=m@21:7

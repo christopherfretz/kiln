@@ -8,7 +8,7 @@ wp4142-own.h:2:36-2:37  using-directive  'x' -> x@wp4142-own.h:1:11 in=using-dir
 10:39-10:40  expr  'f' -> x::f@wp4142-own.h:1:19 q=10:31 in=narrow_address@10:7 udir=x@wp4142-own.h:2:20 routes=qual(legacy@wp4142-dep.h:2:11,steps=udir:y@wp4142-dep.h:2:20->y::f@wp4142-dep.h:1:19),qual(legacy@wp4142-dep.h:2:11,steps=udir:x@wp4142-own.h:2:20->x::f@wp4142-own.h:1:19)
 11:29-11:35  nns  'legacy' -> legacy@wp4142-dep.h:2:11 in=wide_address@11:7 routes=ord(::->legacy@wp4142-own.h:2:11)
 11:37-11:38  expr  'f' -> y::f@wp4142-dep.h:1:19 q=11:29 in=wide_address@11:7 udir=y@wp4142-dep.h:2:20 routes=qual(legacy@wp4142-dep.h:2:11,steps=udir:y@wp4142-dep.h:2:20->y::f@wp4142-dep.h:1:19),qual(legacy@wp4142-dep.h:2:11,steps=udir:x@wp4142-own.h:2:20->x::f@wp4142-own.h:1:19)
-16:30-16:33  nns  'Tag' -> origin::detail::Tag@15:8 in=origin::detail::get@16:15
+16:30-16:33  nns  'Tag' -> origin::detail::Tag@15:8 in=origin::detail::get@16:15 routes=ord(origin::detail@14:11->origin::detail::Tag@15:8)
 16:35-16:41  expr  'member' -> origin::detail::Tag::member@15:35 q=16:30 in=origin::detail::get@16:15
 19:39-19:45  using-directive  'origin' -> origin@13:11 q=::19:37 in=using-directive@19:21 routes=qual(::->origin@13:11)
 21:19-21:26  using-directive  'through' -> through@19:11 q=::21:17 in=using-directive@21:1 routes=qual(::->through@19:11)

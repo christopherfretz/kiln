@@ -12,9 +12,9 @@
 19:19-19:20  operator  '+' -> (builtin) spec=measure<Alpha>@17:24 how=builtin routes=none
 19:19-19:20  operator  '+' -> (builtin) spec=measure<Beta>@17:24 how=builtin routes=none
 23:11-23:18  expr  'measure' -> measure<Alpha>@17:24 found=measure@17:24 in=a@23:7 how=both adl-ns=:: adl-cls=Alpha@8:8 adl-bring=::<-Alpha@8:8 routes=ord(::->measure@17:24),adl-ns(::->measure@17:24)
-23:19-23:24  type  'Alpha' -> Alpha@8:8 in=a@23:7
+23:19-23:24  type  'Alpha' -> Alpha@8:8 in=a@23:7 routes=ord(::->Alpha@8:8)
 24:11-24:18  expr  'measure' -> measure<Beta>@17:24 found=measure@17:24 in=b@24:7 how=both adl-ns=:: adl-cls=Beta@12:8 adl-bring=::<-Beta@12:8 routes=ord(::->measure@17:24),adl-ns(::->measure@17:24)
-24:19-24:23  type  'Beta' -> Beta@12:8 in=b@24:7
+24:19-24:23  type  'Beta' -> Beta@12:8 in=b@24:7 routes=ord(::->Beta@12:8)
 25:10-25:11  expr  'a' -> a@23:7 in=run@22:5
 25:14-25:15  expr  'b' -> b@24:7 in=run@22:5
 token-less  18:24  builtin-conversion -> (builtin) in=k@18:20 spec=measure<Beta>@17:24 how=builtin

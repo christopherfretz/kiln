@@ -1,9 +1,9 @@
-19:1-19:2  type  'S' -> lib::S@16:8 in=lib::operator+@19:3
-19:13-19:14  type  'S' -> lib::S@16:8 in=(anonymous)@19:14
-19:16-19:17  type  'S' -> lib::S@16:8 in=(anonymous)@19:17
-20:1-20:2  type  'S' -> lib::S@16:8 in=lib::operator+@20:3
-20:13-20:14  type  'S' -> lib::S@16:8 in=(anonymous)@20:14
-21:17-21:18  type  'S' -> lib::S@16:8 in=(anonymous)@21:18
+19:1-19:2  type  'S' -> lib::S@16:8 in=lib::operator+@19:3 routes=ord(lib@15:11->lib::S@16:8)
+19:13-19:14  type  'S' -> lib::S@16:8 in=(anonymous)@19:14 routes=ord(lib@15:11->lib::S@16:8)
+19:16-19:17  type  'S' -> lib::S@16:8 in=(anonymous)@19:17 routes=ord(lib@15:11->lib::S@16:8)
+20:1-20:2  type  'S' -> lib::S@16:8 in=lib::operator+@20:3 routes=ord(lib@15:11->lib::S@16:8)
+20:13-20:14  type  'S' -> lib::S@16:8 in=(anonymous)@20:14 routes=ord(lib@15:11->lib::S@16:8)
+21:17-21:18  type  'S' -> lib::S@16:8 in=(anonymous)@21:18 routes=ord(lib@15:11->lib::S@16:8)
 24:32-24:33  type  'T' -> T@24:20 in=t@24:37
 24:50-24:51  expr  't' -> t@24:37 in=sum@24:28
 24:52-24:53  operator  '+' -> (dependent) in=sum@24:28 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
