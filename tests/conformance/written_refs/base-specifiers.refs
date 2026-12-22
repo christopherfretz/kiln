@@ -1,5 +1,5 @@
 11:34-11:35  type  'T' -> T@11:17 in=lib::Wrap::w@11:36
-12:9-12:14  type  'Mixin' -> lib::Mixin@10:8 in=lib::MixinAlias@12:15
+12:9-12:14  type  'Mixin' -> lib::Mixin@10:8 in=lib::MixinAlias@12:15 routes=ord(lib@8:11->lib::Mixin@10:8)
 15:7-15:10  nns  'lib' -> lib@8:11 in=Root@15:12 routes=ord(::->lib@8:11)
 15:12-15:16  using-decl  'Root' -> lib::Root@9:8 q=15:7 in=Root@15:12 routes=qual(lib@8:11->lib::Root@9:8)
 16:7-16:10  nns  'lib' -> lib@8:11 in=Wrap@16:12 routes=ord(::->lib@8:11)
@@ -24,9 +24,9 @@
 25:62-25:66  base  'Wrap' -> lib::Wrap@11:27 q=25:57 in=FromDependent@25:27 routes=qual(lib@8:11->lib::Wrap@11:27)
 26:42-26:44  base  'Ts' -> Ts@26:20 in=FromPack@26:31
 28:11-28:15  type  'Root' -> lib::Root@9:8 found=Root@15:12 in=fp@28:17 routes=ord(::->Root@15:12)
-28:1-28:10  template  'FromParam' -> FromParam@24:27 in=fp@28:17
+28:1-28:10  template  'FromParam' -> FromParam@24:27 in=fp@28:17 routes=ord(::->FromParam@24:27)
 29:10-29:13  nns  'lib' -> lib@8:11 in=pk@29:33 routes=ord(::->lib@8:11)
 29:15-29:19  type  'Root' -> lib::Root@9:8 q=29:10 in=pk@29:33 routes=qual(lib@8:11->lib::Root@9:8)
 29:21-29:24  nns  'lib' -> lib@8:11 in=pk@29:33 routes=ord(::->lib@8:11)
 29:26-29:31  type  'Mixin' -> lib::Mixin@10:8 q=29:21 in=pk@29:33 routes=qual(lib@8:11->lib::Mixin@10:8)
-29:1-29:9  template  'FromPack' -> FromPack@26:31 in=pk@29:33
+29:1-29:9  template  'FromPack' -> FromPack@26:31 in=pk@29:33 routes=ord(::->FromPack@26:31)

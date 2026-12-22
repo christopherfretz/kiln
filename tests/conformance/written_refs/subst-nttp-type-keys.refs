@@ -1,9 +1,9 @@
 10:20-10:21  type  'T' -> T@10:17 in=mk@10:22
-14:12-14:17  base  'Base0' -> Base0@9:8 in=n1::A@14:8
-16:12-16:17  base  'Base0' -> Base0@9:8 in=n1::D@16:8
-17:8-17:13  type  'Base0' -> Base0@9:8 in=(anonymous)@17:13
-24:12-24:17  base  'Base0' -> Base0@9:8 in=n2::C@24:8
-25:13-25:18  type  'Base0' -> Base0@9:8 in=(anonymous)@25:18
+14:12-14:17  base  'Base0' -> Base0@9:8 in=n1::A@14:8 routes=ord(::->Base0@9:8)
+16:12-16:17  base  'Base0' -> Base0@9:8 in=n1::D@16:8 routes=ord(::->Base0@9:8)
+17:8-17:13  type  'Base0' -> Base0@9:8 in=(anonymous)@17:13 routes=ord(::->Base0@9:8)
+24:12-24:17  base  'Base0' -> Base0@9:8 in=n2::C@24:8 routes=ord(::->Base0@9:8)
+25:13-25:18  type  'Base0' -> Base0@9:8 in=(anonymous)@25:18 routes=ord(::->Base0@9:8)
 31:16-31:18  nns  'n1' -> n1@12:11 in=ProbeA@31:7 routes=ord(::->n1@12:11)
 31:20-31:21  type  'A' -> n1::A@14:8 q=31:16 in=ProbeA@31:7 routes=qual(n1@12:11->n1::A@14:8)
 34:29-34:30  expr  'f' -> (dependent) in=NT@35:8 held def=0+adl
@@ -23,24 +23,24 @@
 34:31-34:33  expr  'mk' -> mk<n1::D>@10:22 found=mk@10:22 key=nttp-type:NT@35:8<n1::D>#1 adl-ns= routes=ord(::->mk@10:22)
 34:31-34:33  expr  'mk' -> mk<n2::C>@10:22 found=mk@10:22 key=nttp-type:NT@35:8<n2::C>#1 adl-ns= routes=ord(::->mk@10:22)
 36:42-36:43  expr  'N' -> N@34:41 in=NT::n@36:31
-39:4-39:10  type  'ProbeA' -> ProbeA@31:7 in=a@39:15
-39:1-39:3  template  'NT' -> NT@35:8 in=a@39:15
+39:4-39:10  type  'ProbeA' -> ProbeA@31:7 in=a@39:15 routes=ord(::->ProbeA@31:7)
+39:1-39:3  template  'NT' -> NT@35:8 in=a@39:15 routes=ord(::->NT@35:8)
 40:4-40:6  nns  'n1' -> n1@12:11 in=d@40:14 routes=ord(::->n1@12:11)
 40:8-40:9  type  'D' -> n1::D@16:8 q=40:4 in=d@40:14 routes=qual(n1@12:11->n1::D@16:8)
-40:1-40:3  template  'NT' -> NT@35:8 in=d@40:14
+40:1-40:3  template  'NT' -> NT@35:8 in=d@40:14 routes=ord(::->NT@35:8)
 41:4-41:6  nns  'n2' -> n2@20:11 in=c@41:14 routes=ord(::->n2@20:11)
 41:8-41:9  type  'C' -> n2::C@24:8 q=41:4 in=c@41:14 routes=qual(n2@20:11->n2::C@24:8)
-41:1-41:3  template  'NT' -> NT@35:8 in=c@41:14
-46:18-46:24  type  'ProbeA' -> ProbeA@31:7 in=static_assert@46:1
-46:15-46:17  nns  'NT' -> NT@35:8 in=static_assert@46:1
+41:1-41:3  template  'NT' -> NT@35:8 in=c@41:14 routes=ord(::->NT@35:8)
+46:18-46:24  type  'ProbeA' -> ProbeA@31:7 in=static_assert@46:1 routes=ord(::->ProbeA@31:7)
+46:15-46:17  nns  'NT' -> NT@35:8 in=static_assert@46:1 routes=ord(::->NT@35:8)
 46:30-46:31  expr  'n' -> NT<n1::A, '\x00'>::n@36:31 q=46:15 in=static_assert@46:1
 48:18-48:20  nns  'n1' -> n1@12:11 in=static_assert@48:1 routes=ord(::->n1@12:11)
 48:22-48:23  type  'D' -> n1::D@16:8 q=48:18 in=static_assert@48:1 routes=qual(n1@12:11->n1::D@16:8)
-48:15-48:17  nns  'NT' -> NT@35:8 in=static_assert@48:1
+48:15-48:17  nns  'NT' -> NT@35:8 in=static_assert@48:1 routes=ord(::->NT@35:8)
 48:29-48:30  expr  'n' -> NT<n1::D, '\x00'>::n@36:31 q=48:15 in=static_assert@48:1
 49:18-49:20  nns  'n2' -> n2@20:11 in=static_assert@49:1 routes=ord(::->n2@20:11)
 49:22-49:23  type  'C' -> n2::C@24:8 q=49:18 in=static_assert@49:1 routes=qual(n2@20:11->n2::C@24:8)
-49:15-49:17  nns  'NT' -> NT@35:8 in=static_assert@49:1
+49:15-49:17  nns  'NT' -> NT@35:8 in=static_assert@49:1 routes=ord(::->NT@35:8)
 49:29-49:30  expr  'n' -> NT<n2::C, 0>::n@36:31 q=49:15 in=static_assert@49:1
 51:29-51:30  expr  'f' -> (dependent) in=nt_v@52:20 held def=0+adl
 51:29-51:30  expr  'f' -> n1::f@17:6 spec=nt_v@52:20 how=adl adl-ns=n1@12:11,:: adl-cls=n1::D@16:8,Base0@9:8 adl-bring=n1@12:11<-n1::D@16:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@17:6)
@@ -57,10 +57,10 @@
 52:34-52:35  expr  'N' -> N@51:41 in=nt_v@52:20
 53:20-53:22  nns  'n1' -> n1@12:11 in=static_assert@53:1 routes=ord(::->n1@12:11)
 53:24-53:25  type  'D' -> n1::D@16:8 q=53:20 in=static_assert@53:1 routes=qual(n1@12:11->n1::D@16:8)
-53:15-53:19  expr  'nt_v' -> nt_v@52:20 found=nt_v@52:20 in=static_assert@53:1
+53:15-53:19  expr  'nt_v' -> nt_v@52:20 found=nt_v@52:20 in=static_assert@53:1 routes=ord(::->nt_v@52:20)
 54:20-54:22  nns  'n2' -> n2@20:11 in=static_assert@54:1 routes=ord(::->n2@20:11)
 54:24-54:25  type  'C' -> n2::C@24:8 q=54:20 in=static_assert@54:1 routes=qual(n2@20:11->n2::C@24:8)
-54:15-54:19  expr  'nt_v' -> nt_v@52:20 found=nt_v@52:20 in=static_assert@54:1
+54:15-54:19  expr  'nt_v' -> nt_v@52:20 found=nt_v@52:20 in=static_assert@54:1 routes=ord(::->nt_v@52:20)
 56:29-56:30  expr  'f' -> (dependent) in=NT_t@57:7 held def=0+adl
 56:29-56:30  expr  'f' -> n1::f@17:6 spec=NT_t@57:7 how=adl adl-ns=n1@12:11,:: adl-cls=n1::D@16:8,Base0@9:8 adl-bring=n1@12:11<-n1::D@16:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@17:6)
 56:29-56:30  expr  'f' -> n2::f@25:11 spec=NT_t@57:7 how=adl adl-ns=n2@20:11,:: adl-cls=n2::C@24:8,Base0@9:8 adl-bring=n2@20:11<-n2::C@24:8;::<-Base0@9:8 routes=adl-ns(n2@20:11->n2::f@25:11)
@@ -76,10 +76,10 @@
 57:23-57:24  expr  'N' -> N@56:41 in=NT_t@57:7
 58:27-58:29  nns  'n1' -> n1@12:11 in=static_assert@58:1 routes=ord(::->n1@12:11)
 58:31-58:32  type  'D' -> n1::D@16:8 q=58:27 in=static_assert@58:1 routes=qual(n1@12:11->n1::D@16:8)
-58:22-58:26  template  'NT_t' -> NT_t@57:7 in=static_assert@58:1
+58:22-58:26  template  'NT_t' -> NT_t@57:7 in=static_assert@58:1 routes=ord(::->NT_t@57:7)
 59:27-59:29  nns  'n2' -> n2@20:11 in=static_assert@59:1 routes=ord(::->n2@20:11)
 59:31-59:32  type  'C' -> n2::C@24:8 q=59:27 in=static_assert@59:1 routes=qual(n2@20:11->n2::C@24:8)
-59:22-59:26  template  'NT_t' -> NT_t@57:7 in=static_assert@59:1
+59:22-59:26  template  'NT_t' -> NT_t@57:7 in=static_assert@59:1 routes=ord(::->NT_t@57:7)
 61:29-61:30  expr  'f' -> (dependent) in=nt_fn@62:20 held def=0+adl
 61:29-61:30  expr  'f' -> n1::f@17:6 spec=nt_fn<n1::D, '\x00'>@62:20 how=adl adl-ns=n1@12:11,:: adl-cls=n1::D@16:8,Base0@9:8 adl-bring=n1@12:11<-n1::D@16:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@17:6)
 61:29-61:30  expr  'f' -> n2::f@25:11 spec=nt_fn<n2::C, 0LL>@62:20 how=adl adl-ns=n2@20:11,:: adl-cls=n2::C@24:8,Base0@9:8 adl-bring=n2@20:11<-n2::C@24:8;::<-Base0@9:8 routes=adl-ns(n2@20:11->n2::f@25:11)
@@ -108,7 +108,7 @@
 70:35-70:37  expr  'mk' -> mk<n1::D>@10:22 found=mk@10:22 spec=Box<int>::Mem@71:12 adl-ns= routes=ord(::->mk@10:22)
 70:35-70:37  expr  'mk' -> mk<n1::D>@10:22 found=mk@10:22 key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 adl-ns= routes=ord(::->mk@10:22)
 72:46-72:47  expr  'N' -> N@70:45 in=Box::Mem::n@72:35
-75:15-75:18  nns  'Box' -> Box@69:8 in=static_assert@75:1
+75:15-75:18  nns  'Box' -> Box@69:8 in=static_assert@75:1 routes=ord(::->Box@69:8)
 75:29-75:31  nns  'n1' -> n1@12:11 in=static_assert@75:1 routes=ord(::->n1@12:11)
 75:33-75:34  type  'D' -> n1::D@16:8 q=75:29 in=static_assert@75:1 routes=qual(n1@12:11->n1::D@16:8)
 75:25-75:28  nns  'Mem' -> Box<int>::Mem@71:12 q=75:15 in=static_assert@75:1
@@ -129,7 +129,7 @@
 81:42-81:43  expr  'N' -> N@79:41 in=Redec::n@81:31
 83:21-83:23  nns  'n1' -> n1@12:11 in=static_assert@83:1 routes=ord(::->n1@12:11)
 83:25-83:26  type  'D' -> n1::D@16:8 q=83:21 in=static_assert@83:1 routes=qual(n1@12:11->n1::D@16:8)
-83:15-83:20  nns  'Redec' -> Redec@80:8 in=static_assert@83:1
+83:15-83:20  nns  'Redec' -> Redec@80:8 in=static_assert@83:1 routes=ord(::->Redec@80:8)
 83:32-83:33  expr  'n' -> Redec<n1::D, '\x00'>::n@81:31 q=83:15 in=static_assert@83:1
 keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 place=written:nns@75:25

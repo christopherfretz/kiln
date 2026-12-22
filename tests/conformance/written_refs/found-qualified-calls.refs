@@ -133,7 +133,7 @@
 79:6-79:7  expr  'f' -> Arg::f@103:15 spec=calls<Arg>@59:25
 79:8-79:9  expr  't' -> t@59:33 in=calls@59:25
 80:5-80:6  type  'T' -> T@59:17 in=calls@59:25
-80:3-80:4  nns  'B' -> B@54:27 in=calls@59:25
+80:3-80:4  nns  'B' -> B@54:27 in=calls@59:25 routes=ord(::->B@54:27)
 80:9-80:10  expr  'f' -> (dependent) q=80:3 in=calls@59:25 dep-lookup=type-member
 80:9-80:10  expr  'f' -> B<Arg>::f@55:15 spec=calls<Arg>@59:25
 80:11-80:12  expr  't' -> t@59:33 in=calls@59:25
@@ -188,10 +188,10 @@
 89:6-89:10  expr  'u_ho' -> M::u_ho<int>@21:25 found=N::u_ho@41:10 spec=calls<Arg>@59:25 routes=qual(N@26:11->N::u_ho@41:10),qual(N@26:11->N::u_ho@41:10)
 89:16-89:17  expr  't' -> t@59:33 in=calls@59:25
 92:33-92:34  type  'T' -> T@92:17 in=D@92:27
-92:31-92:32  base  'B' -> B@54:27 in=D@92:27
+92:31-92:32  base  'B' -> B@54:27 in=D@92:27 routes=ord(::->B@54:27)
 93:10-93:11  type  'T' -> T@92:17 in=t@93:12
 94:7-94:8  type  'T' -> T@92:17 in=D::m@93:8
-94:5-94:6  nns  'B' -> B@54:27 in=D::m@93:8
+94:5-94:6  nns  'B' -> B@54:27 in=D::m@93:8 routes=ord(::->B@54:27)
 94:11-94:12  expr  'f' -> (dependent) q=94:5 in=D::m@93:8 dep-lookup=type-member
 94:11-94:12  expr  'f' -> B<Arg>::f@55:15 spec=D<Arg>::m@93:8
 94:13-94:14  expr  't' -> t@93:12 in=D::m@93:8
@@ -200,17 +200,17 @@
 95:8-95:9  expr  'f' -> Arg::f@103:15 spec=D<Arg>::m@93:8
 95:10-95:11  expr  't' -> t@93:12 in=D::m@93:8
 96:13-96:14  type  'T' -> T@92:17 in=D::m@93:8
-96:11-96:12  nns  'B' -> B@54:27 in=D::m@93:8
+96:11-96:12  nns  'B' -> B@54:27 in=D::m@93:8 routes=ord(::->B@54:27)
 96:17-96:19  member  'mf' -> (dependent) q=96:11 in=D::m@93:8 dep-lookup=type-member
 96:17-96:19  member  'mf' -> B<Arg>::mf@56:8 spec=D<Arg>::m@93:8
 96:20-96:21  expr  't' -> t@93:12 in=D::m@93:8
 103:17-103:20  type  'Arg' -> Arg@100:8 in=(anonymous)@103:20 how=injected
 107:3-107:8  expr  'calls' -> calls<Arg>@59:25 found=calls@59:25 in=use@106:6 how=both adl-ns=:: adl-cls=Arg@100:8 adl-bring=::<-Arg@100:8 routes=ord(::->calls@59:25),adl-ns(::->calls@59:25)
-107:9-107:12  type  'Arg' -> Arg@100:8 in=use@106:6
-108:5-108:8  type  'Arg' -> Arg@100:8 in=use@106:6
-108:3-108:4  template  'D' -> D@92:27 in=use@106:6
+107:9-107:12  type  'Arg' -> Arg@100:8 in=use@106:6 routes=ord(::->Arg@100:8)
+108:5-108:8  type  'Arg' -> Arg@100:8 in=use@106:6 routes=ord(::->Arg@100:8)
+108:3-108:4  template  'D' -> D@92:27 in=use@106:6 routes=ord(::->D@92:27)
 108:12-108:13  member  'm' -> D<Arg>::m@93:8 in=use@106:6
-108:14-108:17  type  'Arg' -> Arg@100:8 in=use@106:6
+108:14-108:17  type  'Arg' -> Arg@100:8 in=use@106:6 routes=ord(::->Arg@100:8)
 token-less  60:8  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
 token-less  61:8  conversion-function -> Arg::operator int@102:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member
 token-less  64:11  converting-ctor -> Arg::Arg@101:3 in=calls@59:25 spec=calls<Arg>@59:25 how=member

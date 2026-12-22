@@ -1,21 +1,21 @@
 === limit.cpp rc=1
 --- stdout
 3:31-3:32  type  'T' -> T@3:17 in=A::t@3:33
-6:15-6:20  base  'Other' -> Other@4:8 in=Late@6:8
+6:15-6:20  base  'Other' -> Other@4:8 in=Late@6:8 routes=ord(::->Other@4:8)
 19:3-19:10  type  'gone_t1' -> (unresolved) in=Late::bad1@19:11
 20:3-20:10  type  'gone_t2' -> (unresolved) in=Late::bad2@20:11
-16:26-16:29  expr  'g_v' -> g_v@1:5 in=p@16:22
-17:40-17:43  expr  'g_v' -> g_v@1:5 in=Late::noexcept_fn@17:8
+16:26-16:29  expr  'g_v' -> g_v@1:5 in=p@16:22 routes=ord(::->g_v@1:5)
+17:40-17:43  expr  'g_v' -> g_v@1:5 in=Late::noexcept_fn@17:8 routes=ord(::->g_v@1:5)
 7:24-7:29  type  'Other' -> Other@4:8 found=Other@4:8 in=Late::nsdmi_m@7:7 how=injected
-7:33-7:36  expr  'g_v' -> g_v@1:5 in=Late::nsdmi_m@7:7
-9:9-9:12  expr  'g_v' -> g_v@1:5 in=Late::body_fn@8:8
-10:7-10:8  template  'A' -> A@3:27 in=Late::split_x@10:15
-10:5-10:6  template  'A' -> A@3:27 in=Late::split_x@10:15
-11:25-11:35  expr  'odr_body_v' -> odr_body_v@2:5 in=Late::local_in_body@11:9
+7:33-7:36  expr  'g_v' -> g_v@1:5 in=Late::nsdmi_m@7:7 routes=ord(::->g_v@1:5)
+9:9-9:12  expr  'g_v' -> g_v@1:5 in=Late::body_fn@8:8 routes=ord(::->g_v@1:5)
+10:7-10:8  template  'A' -> A@3:27 in=Late::split_x@10:15 routes=ord(::->A@3:27)
+10:5-10:6  template  'A' -> A@3:27 in=Late::split_x@10:15 routes=ord(::->A@3:27)
+11:25-11:35  expr  'odr_body_v' -> odr_body_v@2:5 in=Late::local_in_body@11:9 routes=ord(::->odr_body_v@2:5)
 14:26-14:31  type  'Other' -> Other@4:8 found=Other@4:8 in=static_assert@14:5 how=injected
 18:12-18:17  mem-init  'Other' -> Other@4:8 found=Other@4:8 in=Late::Late@18:3 how=injected
 18:21-18:28  mem-init  'nsdmi_m' -> Late::nsdmi_m@7:7 in=Late::Late@18:3
-18:29-18:32  expr  'g_v' -> g_v@1:5 in=Late::Late@18:3
+18:29-18:32  expr  'g_v' -> g_v@1:5 in=Late::Late@18:3 routes=ord(::->g_v@1:5)
 token-less  7:31  builtin-conversion -> (builtin) in=Late::nsdmi_m@7:7 how=builtin
 token-less  7:33  builtin-conversion -> (builtin) in=Late::nsdmi_m@7:7 how=builtin
 token-less  9:9  builtin-conversion -> (builtin) in=Late::body_fn@8:8 how=builtin
@@ -53,19 +53,19 @@ fatal error: too many errors emitted, stopping now [-ferror-limit=]
 === fatal.cpp rc=1
 --- stdout
 3:31-3:32  type  'T' -> T@3:17 in=A::t@3:33
-6:15-6:20  base  'Other' -> Other@4:8 in=Late@6:8
-16:26-16:29  expr  'g_v' -> g_v@1:5 in=p@16:22
-17:40-17:43  expr  'g_v' -> g_v@1:5 in=Late::noexcept_fn@17:8
+6:15-6:20  base  'Other' -> Other@4:8 in=Late@6:8 routes=ord(::->Other@4:8)
+16:26-16:29  expr  'g_v' -> g_v@1:5 in=p@16:22 routes=ord(::->g_v@1:5)
+17:40-17:43  expr  'g_v' -> g_v@1:5 in=Late::noexcept_fn@17:8 routes=ord(::->g_v@1:5)
 7:24-7:29  type  'Other' -> Other@4:8 found=Other@4:8 in=Late::nsdmi_m@7:7 how=injected
-7:33-7:36  expr  'g_v' -> g_v@1:5 in=Late::nsdmi_m@7:7
-9:9-9:12  expr  'g_v' -> g_v@1:5 in=Late::body_fn@8:8
-10:7-10:8  template  'A' -> A@3:27 in=Late::split_x@10:15
-10:5-10:6  template  'A' -> A@3:27 in=Late::split_x@10:15
-11:25-11:35  expr  'odr_body_v' -> odr_body_v@2:5 in=Late::local_in_body@11:9
+7:33-7:36  expr  'g_v' -> g_v@1:5 in=Late::nsdmi_m@7:7 routes=ord(::->g_v@1:5)
+9:9-9:12  expr  'g_v' -> g_v@1:5 in=Late::body_fn@8:8 routes=ord(::->g_v@1:5)
+10:7-10:8  template  'A' -> A@3:27 in=Late::split_x@10:15 routes=ord(::->A@3:27)
+10:5-10:6  template  'A' -> A@3:27 in=Late::split_x@10:15 routes=ord(::->A@3:27)
+11:25-11:35  expr  'odr_body_v' -> odr_body_v@2:5 in=Late::local_in_body@11:9 routes=ord(::->odr_body_v@2:5)
 14:26-14:31  type  'Other' -> Other@4:8 found=Other@4:8 in=static_assert@14:5 how=injected
 18:12-18:17  mem-init  'Other' -> Other@4:8 found=Other@4:8 in=Late::Late@18:3 how=injected
 18:21-18:28  mem-init  'nsdmi_m' -> Late::nsdmi_m@7:7 in=Late::Late@18:3
-18:29-18:32  expr  'g_v' -> g_v@1:5 in=Late::Late@18:3
+18:29-18:32  expr  'g_v' -> g_v@1:5 in=Late::Late@18:3 routes=ord(::->g_v@1:5)
 token-less  7:31  builtin-conversion -> (builtin) in=Late::nsdmi_m@7:7 how=builtin
 token-less  7:33  builtin-conversion -> (builtin) in=Late::nsdmi_m@7:7 how=builtin
 token-less  9:9  builtin-conversion -> (builtin) in=Late::body_fn@8:8 how=builtin

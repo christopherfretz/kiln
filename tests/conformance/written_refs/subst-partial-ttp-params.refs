@@ -35,7 +35,7 @@
 42:63-42:67  type  'type' -> (dependent) q=42:55 in=PNested@44:8 dep-lookup=type-member
 42:63-42:67  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PNested@44:8<S, OuterHolder<IntHolder>>
 44:16-44:17  type  'T' -> T@41:17 in=PNested@44:8
-44:22-44:31  template  'IntHolder' -> IntHolder@18:25 in=PNested@44:8
+44:22-44:31  template  'IntHolder' -> IntHolder@18:25 in=PNested@44:8 routes=ord(::->IntHolder@18:25)
 44:19-44:21  template  'TT' -> TT@43:17 in=PNested@44:8
 44:8-44:15  spec-target  'PNested' -> PNested@38:36 in=PNested@44:8
 53:30-53:31  nns  'T' -> T@52:17 in=PPair@56:8
@@ -64,8 +64,8 @@
 62:62-62:66  type  'type' -> S::X::Z<int>::type@12:13 spec=Foo@63:8
 67:36-67:37  type  'T' -> T@67:17 in=PForeign@67:27
 67:43-67:44  type  'T' -> T@67:17 in=PForeign@67:27
-67:46-67:55  template  'IntHolder' -> IntHolder@18:25 in=PForeign@67:27
-67:39-67:42  template  'Foo' -> Foo@63:8 in=PForeign@67:27
+67:46-67:55  template  'IntHolder' -> IntHolder@18:25 in=PForeign@67:27 routes=ord(::->IntHolder@18:25)
+67:39-67:42  template  'Foo' -> Foo@63:8 in=PForeign@67:27 routes=ord(::->Foo@63:8)
 67:27-67:35  spec-target  'PForeign' -> PForeign@64:36 in=PForeign@67:27
 76:41-76:42  nns  'T' -> T@76:19 in=Enclosing::MP@77:10
 76:44-76:45  nns  'X' -> (dependent) q=76:41 in=Enclosing::MP@77:10 dep-lookup=type-member
@@ -77,45 +77,45 @@
 77:13-77:14  type  'T' -> T@76:19 in=Enclosing::MP@77:10
 77:16-77:18  template  'TT' -> TT@76:78 in=Enclosing::MP@77:10
 77:10-77:12  spec-target  'MP' -> Enclosing::MP@73:38 in=Enclosing::MP@77:10
-82:18-82:19  type  'S' -> S@9:8 in=static_assert@82:1
-82:21-82:30  template  'IntHolder' -> IntHolder@18:25 in=static_assert@82:1
-82:15-82:17  nns  'PP' -> PP@24:36 in=static_assert@82:1
+82:18-82:19  type  'S' -> S@9:8 in=static_assert@82:1 routes=ord(::->S@9:8)
+82:21-82:30  template  'IntHolder' -> IntHolder@18:25 in=static_assert@82:1 routes=ord(::->IntHolder@18:25)
+82:15-82:17  nns  'PP' -> PP@24:36 in=static_assert@82:1 routes=ord(::->PP@24:36)
 82:42-82:43  expr  'v' -> PP<S, IntHolder<nullptr>>::v@29:24 q=82:15 in=static_assert@82:1
-83:18-83:19  type  'S' -> S@9:8 in=static_assert@83:1
-83:21-83:31  template  'LongHolder' -> LongHolder@19:26 in=static_assert@83:1
-83:15-83:17  nns  'PP' -> PP@24:36 in=static_assert@83:1
+83:18-83:19  type  'S' -> S@9:8 in=static_assert@83:1 routes=ord(::->S@9:8)
+83:21-83:31  template  'LongHolder' -> LongHolder@19:26 in=static_assert@83:1 routes=ord(::->LongHolder@19:26)
+83:15-83:17  nns  'PP' -> PP@24:36 in=static_assert@83:1 routes=ord(::->PP@24:36)
 83:43-83:44  expr  'v' -> PP<S, LongHolder<nullptr>>::v@25:24 q=83:15 in=static_assert@83:1
-84:18-84:22  type  'SBad' -> SBad@16:8 in=static_assert@84:1
-84:24-84:33  template  'IntHolder' -> IntHolder@18:25 in=static_assert@84:1
-84:15-84:17  nns  'PP' -> PP@24:36 in=static_assert@84:1
+84:18-84:22  type  'SBad' -> SBad@16:8 in=static_assert@84:1 routes=ord(::->SBad@16:8)
+84:24-84:33  template  'IntHolder' -> IntHolder@18:25 in=static_assert@84:1 routes=ord(::->IntHolder@18:25)
+84:15-84:17  nns  'PP' -> PP@24:36 in=static_assert@84:1 routes=ord(::->PP@24:36)
 84:45-84:46  expr  'v' -> PP<SBad, IntHolder<nullptr>>::v@25:24 q=84:15 in=static_assert@84:1
-86:22-86:23  type  'S' -> S@9:8 in=static_assert@86:1
-86:25-86:34  template  'IntHolder' -> IntHolder@18:25 in=static_assert@86:1
-86:15-86:21  expr  'var_pp' -> var_pp@35:15 found=var_pp@33:43 in=static_assert@86:1
-87:22-87:23  type  'S' -> S@9:8 in=static_assert@87:1
-87:25-87:35  template  'LongHolder' -> LongHolder@19:26 in=static_assert@87:1
-87:15-87:21  expr  'var_pp' -> var_pp@33:43 found=var_pp@33:43 in=static_assert@87:1
-88:22-88:26  type  'SBad' -> SBad@16:8 in=static_assert@88:1
-88:28-88:37  template  'IntHolder' -> IntHolder@18:25 in=static_assert@88:1
-88:15-88:21  expr  'var_pp' -> var_pp@33:43 found=var_pp@33:43 in=static_assert@88:1
-90:23-90:24  type  'S' -> S@9:8 in=static_assert@90:1
-90:38-90:47  template  'IntHolder' -> IntHolder@18:25 in=static_assert@90:1
-90:26-90:37  template  'OuterHolder' -> OuterHolder@21:44 in=static_assert@90:1
-90:15-90:22  nns  'PNested' -> PNested@38:36 in=static_assert@90:1
+86:22-86:23  type  'S' -> S@9:8 in=static_assert@86:1 routes=ord(::->S@9:8)
+86:25-86:34  template  'IntHolder' -> IntHolder@18:25 in=static_assert@86:1 routes=ord(::->IntHolder@18:25)
+86:15-86:21  expr  'var_pp' -> var_pp@35:15 found=var_pp@33:43 in=static_assert@86:1 routes=ord(::->var_pp@33:43)
+87:22-87:23  type  'S' -> S@9:8 in=static_assert@87:1 routes=ord(::->S@9:8)
+87:25-87:35  template  'LongHolder' -> LongHolder@19:26 in=static_assert@87:1 routes=ord(::->LongHolder@19:26)
+87:15-87:21  expr  'var_pp' -> var_pp@33:43 found=var_pp@33:43 in=static_assert@87:1 routes=ord(::->var_pp@33:43)
+88:22-88:26  type  'SBad' -> SBad@16:8 in=static_assert@88:1 routes=ord(::->SBad@16:8)
+88:28-88:37  template  'IntHolder' -> IntHolder@18:25 in=static_assert@88:1 routes=ord(::->IntHolder@18:25)
+88:15-88:21  expr  'var_pp' -> var_pp@33:43 found=var_pp@33:43 in=static_assert@88:1 routes=ord(::->var_pp@33:43)
+90:23-90:24  type  'S' -> S@9:8 in=static_assert@90:1 routes=ord(::->S@9:8)
+90:38-90:47  template  'IntHolder' -> IntHolder@18:25 in=static_assert@90:1 routes=ord(::->IntHolder@18:25)
+90:26-90:37  template  'OuterHolder' -> OuterHolder@21:44 in=static_assert@90:1 routes=ord(::->OuterHolder@21:44)
+90:15-90:22  nns  'PNested' -> PNested@38:36 in=static_assert@90:1 routes=ord(::->PNested@38:36)
 90:51-90:52  expr  'v' -> PNested<S, OuterHolder<IntHolder>>::v@45:24 q=90:15 in=static_assert@90:1
-91:21-91:22  type  'S' -> S@9:8 in=static_assert@91:1
-91:24-91:34  template  'PairHolder' -> PairHolder@20:32 in=static_assert@91:1
-91:15-91:20  nns  'PPair' -> PPair@49:36 in=static_assert@91:1
+91:21-91:22  type  'S' -> S@9:8 in=static_assert@91:1 routes=ord(::->S@9:8)
+91:24-91:34  template  'PairHolder' -> PairHolder@20:32 in=static_assert@91:1 routes=ord(::->PairHolder@20:32)
+91:15-91:20  nns  'PPair' -> PPair@49:36 in=static_assert@91:1 routes=ord(::->PPair@49:36)
 91:55-91:56  expr  'v' -> PPair<S, PairHolder<nullptr, nullptr>>::v@57:24 q=91:15 in=static_assert@91:1
-92:24-92:25  type  'S' -> S@9:8 in=static_assert@92:1
-92:31-92:32  type  'S' -> S@9:8 in=static_assert@92:1
-92:34-92:43  template  'IntHolder' -> IntHolder@18:25 in=static_assert@92:1
-92:27-92:30  template  'Foo' -> Foo@63:8 in=static_assert@92:1
-92:15-92:23  nns  'PForeign' -> PForeign@64:36 in=static_assert@92:1
+92:24-92:25  type  'S' -> S@9:8 in=static_assert@92:1 routes=ord(::->S@9:8)
+92:31-92:32  type  'S' -> S@9:8 in=static_assert@92:1 routes=ord(::->S@9:8)
+92:34-92:43  template  'IntHolder' -> IntHolder@18:25 in=static_assert@92:1 routes=ord(::->IntHolder@18:25)
+92:27-92:30  template  'Foo' -> Foo@63:8 in=static_assert@92:1 routes=ord(::->Foo@63:8)
+92:15-92:23  nns  'PForeign' -> PForeign@64:36 in=static_assert@92:1 routes=ord(::->PForeign@64:36)
 92:47-92:48  expr  'v' -> PForeign<S, Foo<S, IntHolder>>::v@68:24 q=92:15 in=static_assert@92:1
-93:15-93:24  nns  'Enclosing' -> Enclosing@72:27 in=static_assert@93:1
-93:34-93:35  type  'S' -> S@9:8 in=static_assert@93:1
-93:37-93:46  template  'IntHolder' -> IntHolder@18:25 in=static_assert@93:1
+93:15-93:24  nns  'Enclosing' -> Enclosing@72:27 in=static_assert@93:1 routes=ord(::->Enclosing@72:27)
+93:34-93:35  type  'S' -> S@9:8 in=static_assert@93:1 routes=ord(::->S@9:8)
+93:37-93:46  template  'IntHolder' -> IntHolder@18:25 in=static_assert@93:1 routes=ord(::->IntHolder@18:25)
 93:31-93:33  nns  'MP' -> Enclosing<int>::MP@73:38 q=93:15 in=static_assert@93:1
 93:58-93:59  expr  'v' -> Enclosing<int>::MP<S, IntHolder<nullptr>>::v@78:26 q=93:31 in=static_assert@93:1
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0 cert=1

@@ -9324,8 +9324,15 @@ and C++20 module visibility:
   `DeclFlags::INVALID`), or whose base search encounters a dependent base
   (template parameter, dependent template-id, dependent member, pack expansion,
   or a base declared in a `DEPENDENT_CTX`), a non-record base, an incomplete or
-  invalid base, or a depth/leaf-limit truncation, fails closed with
-  `NsViewError::Unanswerable` (reported by requalification as `NoEvidence`).
+  invalid base, or a depth/leaf-limit truncation, fails closed in the simulated
+  class-scope walk (`NamespaceLookupAt`) with `NsViewError::Unanswerable`
+  (reported by requalification as `NoEvidence`). When a written reference row
+  carries a `RouteState::Complete` route set recorded by the compiler's own
+  definition-time lookup (WP-5497), requalification uses that recorded route
+  for the original side rather than simulating the pre-edit walk; an unrooted
+  post-edit spelling still runs `NamespaceLookupAt` and fails closed under a
+  dependent base, while a rooted spelling (`::...`) needs no post-edit
+  class-scope lookup and certifies.
   Concrete non-dependent complete bases — including concrete class-template
   specializations and non-dependent bases of class templates — are searched
   normally. When the queried location lies strictly before the class's opening
@@ -24214,8 +24221,24 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - a resolved, unqualified non-function written name found through a
   using-directive or with a recorded using-shadow, when the lookup is
   resolved outside class scope. This includes functional-cast types,
-  type-valued qualifier components, and unscoped enumerators
-  (WP-4536, WP-5214);
+  type-valued qualifier components (identifier, template-id, and
+  scanned/failed nested-name-specifier entries all retain the recorded
+  `UsingShadow` in `found`), concept names (concept-ids and type-constraints
+  retain the recorded `UsingShadow` in `found`), and unscoped enumerators
+  (WP-4536, WP-5214, WP-5497);
+- a resolved, unqualified, non-member, non-built-in written name in role
+  `Type`, `Nns` (type or template component), `Template`, `Base`, `Concept`,
+  `MemInit`, or `Expr` naming a namespace-scope variable (`Var`), namespace-scope
+  structured binding (`Binding`), variable template (`VarTemplate` /
+  `VarTemplateSpecialization` / `VarTemplatePartialSpecialization`), or
+  unscoped enumerator (`EnumConstant`), found by the plain scope walk at
+  namespace or translation-unit scope (excluding class, block, prototype,
+  template-parameter, and scoped-enum finds, declarator-ids `Elaborated` /
+  `SpecTarget` / `Redecl`, elaborated-type-specifiers referring to an existing
+  tag such as `struct S *p;` in role `Type`, and member-access qualifiers or
+  destructor names after `.`/`->` resolved in the object's class or on a
+  type-dependent object where object-class lookup is deferred to instantiation;
+  WP-5497);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
@@ -24286,7 +24309,7 @@ template named as a value in a class template with a dependent base beside
 the base declaring it stays `Incomplete` on each specialization's row
 (WP-5109).
 
-**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789, WP-4795).** Every namespace-qualified
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789, WP-4795, WP-5497).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
 component in an overload set or an ambiguous lookup. Every unqualified
 namespace or namespace-alias lookup in scope has a route set. Every
@@ -24295,6 +24318,34 @@ unqualified expression reference to a namespace-scope anonymous-union member
 A resolved unqualified non-function written name reached through a directive
 or with a recorded using-shadow gets its route set from the verified scope walk
 when the lookup is resolved outside class scope.
+A resolved unqualified non-member, non-built-in written name in a covered role
+(`Type`, `Nns` type/template, `Template`, `Base`, `Concept`, `MemInit`, or
+`Expr` naming a namespace-scope `Var`, `Binding`, `VarTemplate*`, or unscoped
+`EnumConstant`) found by the plain scope walk at namespace or translation-unit
+scope likewise gets its `Ordinary` route set from the verified scope walk using
+the row's own lookup filter (`LookupKind::Nested` for `Nns`, `LookupKind::Type`
+for `Type` and `Base`, `LookupKind::Ordinary` for `Template`, `Concept`,
+`MemInit`, and `Expr`). Transparent contexts (`extern "C"` / `extern "C++"`
+linkage specifications, `export` blocks, and unscoped enumerations) report the
+enclosing namespace (or translation unit) as the route's supplying `scope`, and
+inline-namespace (`QualStep::Inline`) and anonymous-namespace implicit
+using-directive hops are recorded rather than elided (failing closed to
+`Incomplete` if a hop cannot be proved). For a redeclared entity, `Route::found`
+names the raw declaration visible in that scope's lookup table at the point of
+use (the same declaration `found` / the lookup itself selects). Implicit or
+predeclared entities present in lookup (such as `__builtin_va_list`, or
+`std::align_val_t` / `std::type_info` once declared) receive their verified
+route; entities hidden from lookup receive no guessed route (`NotInScope`).
+Declarator-ids (`Elaborated`, `SpecTarget`, `Redecl`), elaborated-type-specifiers
+referring to an existing tag (`struct S *p;`, role `Type`), class-scope finds
+(including injected-class-names of primary classes, bases, and explicit/partial
+specializations, class-member types/templates/static data members, class-scope
+using-shadows, and member-access qualifiers or destructor names after `.`/`->`
+resolved in the object's class or on a type-dependent object where object-class
+lookup is deferred to instantiation),
+block-scope finds without a using-shadow (including local types/variables and
+block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
+(including `using enum` of a scoped enumeration) stay `NotInScope`.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -24341,7 +24392,13 @@ derived purely from the row itself so PCH snapshots, BMI declaration
 images, and error TUs are checked uniformly (WP-4789, WP-4795; `Complete`
 with empty `routes` when member lookup is final at the definition, and
 `Incomplete` when a dependent base or unresolved `using`-declaration could
-affect member lookup) — and every recorded failure row (`REF_UNRESOLVED`)
+affect member lookup) — and every resolved, unqualified, non-member, non-built-in `WrittenRef` entry
+of a covered non-function role (`Type` excluding elaborated-tag references,
+`Nns` type/template excluding member-access class qualifiers, `Template`,
+`Base`, `Concept`, `MemInit`, and `Expr` naming a namespace-scope `Var`,
+`Binding`, `VarTemplate*`, or unscoped `EnumConstant`) whose target and entity
+are at namespace scope (outside injected-class-names of enclosing class
+template specializations) — and every recorded failure row (`REF_UNRESOLVED`)
 of an unqualified/ADL call, operator, literal operator, or
 namespace-qualified lookup, as well as every in-scope token-less lookup
 row — has a route set.

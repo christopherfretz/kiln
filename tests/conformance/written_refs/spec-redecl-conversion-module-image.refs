@@ -3,7 +3,7 @@ conv_sugar_mod.cppm:5:25-5:26  type  'Y' -> (dependent) q=conv_sugar_mod.cppm:5:
 conv_sugar_mod.cppm:5:25-5:26  type  'Y' -> cn::A::Y@conv_sugar_mod.cppm:3:19 spec=cn::C<cn::A>@conv_sugar_mod.cppm:4:27
 conv_sugar_mod.cppm:6:12-6:13  type  'X' -> cn::C::X@conv_sugar_mod.cppm:5:9 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:6:3
 conv_sugar_mod.cppm:8:22-8:23  type  'T' -> T@conv_sugar_mod.cppm:8:17 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26
-conv_sugar_mod.cppm:8:20-8:21  nns  'C' -> cn::C@conv_sugar_mod.cppm:4:27 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26
+conv_sugar_mod.cppm:8:20-8:21  nns  'C' -> cn::C@conv_sugar_mod.cppm:4:27 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26 routes=ord(cn@conv_sugar_mod.cppm:2:18->cn::C@conv_sugar_mod.cppm:4:27)
 conv_sugar_mod.cppm:8:44-8:45  nns  'T' -> T@conv_sugar_mod.cppm:8:17 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26
 conv_sugar_mod.cppm:8:47-8:48  type  'Y' -> (dependent) q=conv_sugar_mod.cppm:8:44 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26 dep-lookup=type-member
 conv_sugar_mod.cppm:8:47-8:48  type  'Y' -> cn::A::Y@conv_sugar_mod.cppm:3:19 spec=cn::C<cn::A>::operator Y@conv_sugar_mod.cppm:8:26

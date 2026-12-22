@@ -13,11 +13,11 @@
 21:3-21:7  template  'Tmpl' -> Tmpl@20:27 in=Tmpl::next@21:12 how=injected
 22:3-22:7  type  'Tmpl' -> Tmpl@20:27 in=Tmpl::plain@22:9 how=injected
 23:3-23:4  type  'T' -> T@20:17 in=Tmpl::t@23:5
-26:3-26:10  type  'Derived' -> Derived@13:8 in=Arrow::operator->@26:12
-29:3-29:8  type  'Arrow' -> Arrow@25:8 in=Chain::operator->@29:9
-34:9-34:16  type  'Derived' -> Derived@13:8 in=d@34:17
-34:20-34:27  type  'Derived' -> Derived@13:8 in=p@34:29
-34:32-34:37  type  'Chain' -> Chain@28:8 in=c@34:38
+26:3-26:10  type  'Derived' -> Derived@13:8 in=Arrow::operator->@26:12 routes=ord(::->Derived@13:8)
+29:3-29:8  type  'Arrow' -> Arrow@25:8 in=Chain::operator->@29:9 routes=ord(::->Arrow@25:8)
+34:9-34:16  type  'Derived' -> Derived@13:8 in=d@34:17 routes=ord(::->Derived@13:8)
+34:20-34:27  type  'Derived' -> Derived@13:8 in=p@34:29 routes=ord(::->Derived@13:8)
+34:32-34:37  type  'Chain' -> Chain@28:8 in=c@34:38 routes=ord(::->Chain@28:8)
 35:11-35:12  expr  'd' -> d@34:17 in=r@35:7
 35:13-35:16  member  'own' -> Derived::own@16:7 in=r@35:7
 35:19-35:20  expr  'p' -> p@34:29 in=r@35:7
@@ -35,7 +35,7 @@
 35:63-35:65  nns  'ns' -> ns@7:11 q=::35:61 in=r@35:7 routes=qual(::->ns@7:11)
 35:67-35:71  type  'Base' -> ns::Base@8:8 q=35:63 in=r@35:7 routes=qual(ns@7:11->ns::Base@8:8)
 35:75-35:77  member  'bm' -> ns::Base::bm@10:7 in=r@35:7
-36:3-36:6  type  'Gen' -> Gen@31:8 in=gen@36:7
+36:3-36:6  type  'Gen' -> Gen@31:8 in=gen@36:7 routes=ord(::->Gen@31:8)
 37:10-37:11  expr  'r' -> r@35:7 in=use@34:5
 37:14-37:27  expr  '__builtin_abs' -> __builtin_abs@37:14 in=use@34:5 how=builtin routes=none
 37:28-37:29  expr  'r' -> r@35:7 in=use@34:5

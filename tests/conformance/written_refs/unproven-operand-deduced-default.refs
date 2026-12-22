@@ -14,20 +14,20 @@
 15:58-15:65  expr  'declval' -> declval<int>@11:24 found=declval@11:24 spec=Inner<int>::Inner<int>@15:26 adl-ns= routes=ord(::->declval@11:24)
 15:58-15:65  expr  'declval' -> declval<long>@11:24 found=declval@11:24 spec=Inner<long>::Inner<long>@15:26 adl-ns= routes=ord(::->declval@11:24)
 17:37-17:38  type  'T' -> T@17:17 in=W::m@17:40
-17:31-17:36  template  'Inner' -> Inner@14:27 in=W::m@17:40
+17:31-17:36  template  'Inner' -> Inner@14:27 in=W::m@17:40 routes=ord(::->Inner@14:27)
 18:69-18:70  type  'B' -> B@18:17 in=base_of_v@18:44
 18:72-18:73  type  'D' -> D@18:26 in=base_of_v@18:44
-20:14-20:18  base  'Base' -> Base@19:8 in=Yes@20:8
+20:14-20:18  base  'Base' -> Base@19:8 in=Yes@20:8 routes=ord(::->Base@19:8)
 22:40-22:41  type  'T' -> T@22:17 in=f@22:59
-22:38-22:39  template  'W' -> W@17:27 in=f@22:59
+22:38-22:39  template  'W' -> W@17:27 in=f@22:59 routes=ord(::->W@17:27)
 22:56-22:57  expr  'B' -> B@22:25 in=f@22:59
-22:47-22:49  template  'IC' -> IC@10:32 in=f@22:59
+22:47-22:49  template  'IC' -> IC@10:32 in=f@22:59 routes=ord(::->IC@10:32)
 22:61-22:62  type  'T' -> T@22:17 in=(anonymous)@22:62
-23:39-23:43  type  'Base' -> Base@19:8 in=g@23:61
+23:39-23:43  type  'Base' -> Base@19:8 in=g@23:61 routes=ord(::->Base@19:8)
 23:45-23:46  type  'T' -> T@23:17 in=g@23:61
-23:29-23:38  expr  'base_of_v' -> base_of_v@18:44 in=g@23:61
+23:29-23:38  expr  'base_of_v' -> base_of_v@18:44 in=g@23:61 routes=ord(::->base_of_v@18:44)
 23:58-23:59  expr  'B' -> B@23:25 in=g@23:61
-23:49-23:51  template  'IC' -> IC@10:32 in=g@23:61
+23:49-23:51  template  'IC' -> IC@10:32 in=g@23:61 routes=ord(::->IC@10:32)
 23:63-23:64  type  'T' -> T@23:17 in=(anonymous)@23:64
 24:38-24:39  expr  'f' -> (dependent) in=F@24:61 held def=1+adl
 24:38-24:39  expr  'f' def=f@22:59
@@ -42,7 +42,7 @@
 24:47-24:52  expr  'value' -> IC<bool, false>::value@10:56 key=default:F@24:61<long>#1 routes=member(IC<bool, false>@10:32->IC<bool, false>::value@10:56)
 24:47-24:52  expr  'value' -> IC<bool, true>::value@10:56 key=default:F@24:61<int>#1 routes=member(IC<bool, true>@10:32->IC<bool, true>::value@10:56)
 24:74-24:75  expr  'V' -> V@24:25 in=F@24:61
-24:65-24:67  base  'IC' -> IC@10:32 in=F@24:61
+24:65-24:67  base  'IC' -> IC@10:32 in=F@24:61 routes=ord(::->IC@10:32)
 25:38-25:39  expr  'g' -> (dependent) in=G@25:61 held def=1+adl
 25:38-25:39  expr  'g' def=g@23:61
 25:38-25:39  expr  'g' -> g<No, false>@23:61 found=g@23:61 spec=G@25:61 how=both adl-ns=:: adl-cls=No@21:8 adl-bring=::<-No@21:8 routes=ord(::->g@23:61),adl-ns(::->g@23:61)
@@ -56,16 +56,16 @@
 25:47-25:52  expr  'value' -> IC<bool, false>::value@10:56 key=default:G@25:61<No>#1 routes=member(IC<bool, false>@10:32->IC<bool, false>::value@10:56)
 25:47-25:52  expr  'value' -> IC<bool, true>::value@10:56 key=default:G@25:61<Yes>#1 routes=member(IC<bool, true>@10:32->IC<bool, true>::value@10:56)
 25:74-25:75  expr  'V' -> V@25:25 in=G@25:61
-25:65-25:67  base  'IC' -> IC@10:32 in=G@25:61
-26:15-26:16  nns  'F' -> F@24:61 in=static_assert@26:1
+25:65-25:67  base  'IC' -> IC@10:32 in=G@25:61 routes=ord(::->IC@10:32)
+26:15-26:16  nns  'F' -> F@24:61 in=static_assert@26:1 routes=ord(::->F@24:61)
 26:23-26:28  expr  'value' -> IC<bool, true>::value@10:56 q=26:15 in=static_assert@26:1
-26:33-26:34  nns  'F' -> F@24:61 in=static_assert@26:1
+26:33-26:34  nns  'F' -> F@24:61 in=static_assert@26:1 routes=ord(::->F@24:61)
 26:42-26:47  expr  'value' -> IC<bool, false>::value@10:56 q=26:33 in=static_assert@26:1
-27:17-27:20  type  'Yes' -> Yes@20:8 in=static_assert@27:1
-27:15-27:16  nns  'G' -> G@25:61 in=static_assert@27:1
+27:17-27:20  type  'Yes' -> Yes@20:8 in=static_assert@27:1 routes=ord(::->Yes@20:8)
+27:15-27:16  nns  'G' -> G@25:61 in=static_assert@27:1 routes=ord(::->G@25:61)
 27:23-27:28  expr  'value' -> IC<bool, true>::value@10:56 q=27:15 in=static_assert@27:1
-27:35-27:37  type  'No' -> No@21:8 in=static_assert@27:1
-27:33-27:34  nns  'G' -> G@25:61 in=static_assert@27:1
+27:35-27:37  type  'No' -> No@21:8 in=static_assert@27:1 routes=ord(::->No@21:8)
+27:33-27:34  nns  'G' -> G@25:61 in=static_assert@27:1 routes=ord(::->G@25:61)
 27:40-27:45  expr  'value' -> IC<bool, false>::value@10:56 q=27:33 in=static_assert@27:1
 keys  key=default:F@24:61<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:F@24:61<int>#1 place=written:nns@26:15

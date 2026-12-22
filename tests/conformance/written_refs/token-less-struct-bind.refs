@@ -1,4 +1,4 @@
-10:11-10:17  type  'size_t' -> std::size_t@8:7 in=std::tuple_element@10:37
+10:11-10:17  type  'size_t' -> std::size_t@8:7 in=std::tuple_element@10:37 routes=ord(std@7:11->std::size_t@8:7)
 17:13-17:16  nns  'std' -> std@7:11 in=n::PMem::get@17:33 routes=ord(::->std@7:11)
 17:18-17:24  type  'size_t' -> std::size_t@8:7 q=17:13 in=n::PMem::get@17:33 routes=qual(std@7:11->std::size_t@8:7)
 18:19-18:20  expr  'I' -> I@17:25 in=n::PMem::get@17:33
@@ -6,7 +6,7 @@
 19:17-19:18  expr  'b' -> n::PMem::b@16:10 in=n::PMem::get@17:33
 26:11-26:14  nns  'std' -> std@7:11 in=n::get@26:31 routes=ord(::->std@7:11)
 26:16-26:22  type  'size_t' -> std::size_t@8:7 q=26:11 in=n::get@26:31 routes=qual(std@7:11->std::size_t@8:7)
-26:41-26:45  type  'PAdl' -> n::PAdl@22:8 in=p@26:47
+26:41-26:45  type  'PAdl' -> n::PAdl@22:8 in=p@26:47 routes=ord(n@13:11->n::PAdl@22:8)
 27:17-27:18  expr  'I' -> I@26:23 in=n::get@26:31
 27:32-27:33  expr  'p' -> p@26:47 in=n::get@26:31
 27:34-27:35  member  'a' -> n::PAdl::a@23:7 in=n::get@26:31
@@ -15,7 +15,7 @@
 37:31-37:32  nns  'n' -> n@13:11 in=std::tuple_size@37:20 routes=ord(::->n@13:11)
 37:34-37:38  type  'PMem' -> n::PMem@14:8 q=37:31 in=std::tuple_size@37:20 routes=qual(n@13:11->n::PMem@14:8)
 37:20-37:30  spec-target  'tuple_size' -> std::tuple_size@9:27 in=std::tuple_size@37:20
-37:59-37:65  type  'size_t' -> std::size_t@8:7 in=std::tuple_size<n::PMem>::value@37:66
+37:59-37:65  type  'size_t' -> std::size_t@8:7 in=std::tuple_size<n::PMem>::value@37:66 routes=ord(std@7:11->std::size_t@8:7)
 38:37-38:38  nns  'n' -> n@13:11 in=std::tuple_element@38:20 routes=ord(::->n@13:11)
 38:40-38:44  type  'PMem' -> n::PMem@14:8 q=38:37 in=std::tuple_element@38:20 routes=qual(n@13:11->n::PMem@14:8)
 38:20-38:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@38:20
@@ -25,7 +25,7 @@
 40:31-40:32  nns  'n' -> n@13:11 in=std::tuple_size@40:20 routes=ord(::->n@13:11)
 40:34-40:38  type  'PAdl' -> n::PAdl@22:8 q=40:31 in=std::tuple_size@40:20 routes=qual(n@13:11->n::PAdl@22:8)
 40:20-40:30  spec-target  'tuple_size' -> std::tuple_size@9:27 in=std::tuple_size@40:20
-40:59-40:65  type  'size_t' -> std::size_t@8:7 in=std::tuple_size<n::PAdl>::value@40:66
+40:59-40:65  type  'size_t' -> std::size_t@8:7 in=std::tuple_size<n::PAdl>::value@40:66 routes=ord(std@7:11->std::size_t@8:7)
 41:37-41:38  nns  'n' -> n@13:11 in=std::tuple_element@41:20 routes=ord(::->n@13:11)
 41:40-41:44  type  'PAdl' -> n::PAdl@22:8 q=41:37 in=std::tuple_element@41:20 routes=qual(n@13:11->n::PAdl@22:8)
 41:20-41:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@41:20

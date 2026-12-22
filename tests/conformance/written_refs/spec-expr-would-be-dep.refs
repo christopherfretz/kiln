@@ -1,4 +1,4 @@
-30:16-30:20  base  'Base' -> Base@25:8 in=Plain@30:8
+30:16-30:20  base  'Base' -> Base@25:8 in=Plain@30:8 routes=ord(::->Base@25:8)
 36:10-36:11  type  'U' -> U@35:19 in=u@36:12
 33:13-33:17  mem-init  'Base' -> Base@25:8 found=Base@25:8 in=Plain::Plain@33:3 how=injected
 33:21-33:22  mem-init  'm' -> Plain::m@31:7 in=Plain::Plain@33:3
@@ -16,7 +16,7 @@
 36:56-36:57  expr  'u' -> u@36:12 in=Plain::mt@36:7
 36:54-36:55  operator  '+' -> (dependent) in=Plain::mt@36:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 36:54-36:55  operator  '+' -> (builtin) spec=Plain::mt<int>@36:7 how=builtin routes=none
-46:18-46:22  base  'Base' -> Base@25:8 in=Derived@46:8
+46:18-46:22  base  'Base' -> Base@25:8 in=Derived@46:8 routes=ord(::->Base@25:8)
 50:21-50:27  expr  'ds_own' -> Derived::ds_own@48:24 in=Derived::dt@51:7 would-be-dep
 49:15-49:19  mem-init  'Base' -> Base@25:8 found=Base@25:8 in=Derived::Derived<T>@49:3 how=injected
 49:23-49:29  mem-init  'dm_own' -> Derived::dm_own@47:7 in=Derived::Derived<T>@49:3 would-be-dep
@@ -53,13 +53,13 @@
 64:10-64:11  operator  '+' -> (dependent) in=Derived::f@61:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 64:10-64:11  operator  '+' -> (builtin) spec=Derived<int>::f@61:7 how=builtin routes=none
 69:22-69:23  type  'T' -> T@68:17 in=Box@69:8
-69:14-69:21  base  'DepBase' -> DepBase@40:8 in=Box@69:8
+69:14-69:21  base  'DepBase' -> DepBase@40:8 in=Box@69:8 routes=ord(::->DepBase@40:8)
 72:9-72:10  type  'T' -> T@68:17 in=t@72:11
 72:18-72:19  type  'T' -> T@68:17 in=other@72:21
 72:14-72:17  template  'Box' -> Box@69:8 in=other@72:21 how=injected
 81:10-81:11  type  'U' -> U@80:19 in=u@81:12
 85:10-85:11  type  'T' -> T@68:17 in=t@85:12
-73:5-73:13  type  'Concrete' -> Concrete@20:8 in=Box::c@73:14
+73:5-73:13  type  'Concrete' -> Concrete@20:8 in=Box::c@73:14 routes=ord(::->Concrete@20:8)
 74:5-74:8  template  'Box' -> Box@69:8 in=Box::concrete_box@74:14 how=injected
 75:18-75:19  member  'm' -> Box::m@70:7 in=Box::f@72:7 would-be-dep
 75:22-75:23  expr  'm' -> Box::m@70:7 in=Box::f@72:7 would-be-dep
@@ -89,11 +89,11 @@
 76:33-76:34  expr  's' -> Box::s@71:24 in=Box::f@72:7 would-be-dep
 76:31-76:32  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 76:31-76:32  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
-77:12-77:16  nns  'Base' -> Base@25:8 in=Box::f@72:7
+77:12-77:16  nns  'Base' -> Base@25:8 in=Box::f@72:7 routes=ord(::->Base@25:8)
 77:18-77:20  expr  'bs' -> Base::bs@27:24 q=77:12 in=Box::f@72:7
 77:10-77:11  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 77:10-77:11  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
-77:23-77:31  nns  'Concrete' -> Concrete@20:8 in=Box::f@72:7
+77:23-77:31  nns  'Concrete' -> Concrete@20:8 in=Box::f@72:7 routes=ord(::->Concrete@20:8)
 77:33-77:34  expr  's' -> Concrete::s@22:24 q=77:23 in=Box::f@72:7
 77:21-77:22  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 77:21-77:22  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
@@ -117,7 +117,7 @@
 78:10-78:11  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 78:10-78:11  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
 78:31-78:32  type  'T' -> T@68:17 in=Box::f@72:7
-78:23-78:30  nns  'DepBase' -> DepBase@40:8 in=Box::f@72:7
+78:23-78:30  nns  'DepBase' -> DepBase@40:8 in=Box::f@72:7 routes=ord(::->DepBase@40:8)
 78:35-78:37  expr  'ds' -> (dependent) q=78:23 in=Box::f@72:7 dep-lookup=type-member
 78:35-78:37  expr  'ds' -> DepBase<Item>::ds@42:24 spec=Box<Item>::f@72:7
 78:21-78:22  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
@@ -132,7 +132,7 @@
 78:51-78:52  expr  'k' -> Item::k@105:24 spec=Box<Item>::f@72:7
 78:46-78:47  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 78:46-78:47  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
-82:5-82:13  type  'Concrete' -> Concrete@20:8 in=Box::c@82:14
+82:5-82:13  type  'Concrete' -> Concrete@20:8 in=Box::c@82:14 routes=ord(::->Concrete@20:8)
 83:18-83:19  member  'm' -> Box::m@70:7 in=Box::mt@81:7 would-be-dep
 83:22-83:25  nns  'Box' -> Box@69:8 in=Box::mt@81:7 how=injected
 83:27-83:28  expr  'm' -> Box::m@70:7 q=83:22 in=Box::mt@81:7 would-be-dep
@@ -173,7 +173,7 @@
 88:67-88:68  expr  'g' -> g@18:5 q=::88:65 in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12 routes=qual(::->g@18:5)
 88:63-88:64  operator  '+' -> (dependent) in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 88:63-88:64  operator  '+' -> (builtin) spec=Box<Item>::gl@85:7 how=builtin routes=none
-88:73-88:81  nns  'Concrete' -> Concrete@20:8 in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12
+88:73-88:81  nns  'Concrete' -> Concrete@20:8 in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12 routes=ord(::->Concrete@20:8)
 88:83-88:84  expr  's' -> Concrete::s@22:24 q=88:73 in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12
 88:71-88:72  operator  '+' -> (dependent) in=Box::gl(type-parameter-0-0)::(lambda)::operator()@87:12 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 88:71-88:72  operator  '+' -> (builtin) spec=Box<Item>::gl@85:7 how=builtin routes=none
@@ -195,16 +195,16 @@
 100:41-100:42  expr  'g' -> g@18:5 q=::100:39 in=plain_gl(int)::(lambda)::operator()@100:10 routes=qual(::->g@18:5)
 100:37-100:38  operator  '+' -> (dependent) in=plain_gl(int)::(lambda)::operator()@100:10 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 100:37-100:38  operator  '+' -> (builtin) spec=plain_gl(int)::(lambda)::operator()<int>@100:10 how=builtin routes=none
-100:47-100:55  nns  'Concrete' -> Concrete@20:8 in=plain_gl(int)::(lambda)::operator()@100:10
+100:47-100:55  nns  'Concrete' -> Concrete@20:8 in=plain_gl(int)::(lambda)::operator()@100:10 routes=ord(::->Concrete@20:8)
 100:57-100:58  expr  's' -> Concrete::s@22:24 q=100:47 in=plain_gl(int)::(lambda)::operator()@100:10
 100:45-100:46  operator  '+' -> (dependent) in=plain_gl(int)::(lambda)::operator()@100:10 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 100:45-100:46  operator  '+' -> (builtin) spec=plain_gl(int)::(lambda)::operator()<int>@100:10 how=builtin routes=none
 100:61-100:62  operator  '(' -> plain_gl(int)::(lambda)::operator()<int>@100:10 found=plain_gl(int)::(lambda)::operator()@100:10 close=100:63 in=plain_gl@99:5 how=member routes=none search=operator():member+conversions
-109:3-109:8  type  'Plain' -> Plain@30:8 in=pl@109:9
-110:3-110:10  template  'Derived' -> Derived@46:8 in=d@110:16
-111:7-111:11  type  'Item' -> Item@103:8 in=b@111:13
-111:3-111:6  template  'Box' -> Box@69:8 in=b@111:13
-112:3-112:12  template  'NttpOuter' -> NttpOuter@94:8 in=no@112:16
+109:3-109:8  type  'Plain' -> Plain@30:8 in=pl@109:9 routes=ord(::->Plain@30:8)
+110:3-110:10  template  'Derived' -> Derived@46:8 in=d@110:16 routes=ord(::->Derived@46:8)
+111:7-111:11  type  'Item' -> Item@103:8 in=b@111:13 routes=ord(::->Item@103:8)
+111:3-111:6  template  'Box' -> Box@69:8 in=b@111:13 routes=ord(::->Box@69:8)
+112:3-112:12  template  'NttpOuter' -> NttpOuter@94:8 in=no@112:16 routes=ord(::->NttpOuter@94:8)
 113:10-113:12  expr  'pl' -> pl@109:9 in=run@108:5
 113:13-113:14  member  'f' -> Plain::f@34:7 in=run@108:5
 113:19-113:21  expr  'pl' -> pl@109:9 in=run@108:5
@@ -217,13 +217,13 @@
 113:49-113:59  member  'local_user' -> Derived<int>::local_user@52:7 in=run@108:5
 114:10-114:11  expr  'b' -> b@111:13 in=run@108:5
 114:12-114:13  member  'f' -> Box<Item>::f@72:7 in=run@108:5
-114:14-114:18  type  'Item' -> Item@103:8 in=run@108:5
+114:14-114:18  type  'Item' -> Item@103:8 in=run@108:5 routes=ord(::->Item@103:8)
 114:22-114:23  expr  'b' -> b@111:13 in=run@108:5
 114:27-114:28  expr  'b' -> b@111:13 in=run@108:5
 114:29-114:31  member  'mt' -> Box<Item>::mt<int>@81:7 found=Box<Item>::mt@81:7 in=run@108:5
 114:37-114:38  expr  'b' -> b@111:13 in=run@108:5
 114:39-114:41  member  'gl' -> Box<Item>::gl@85:7 in=run@108:5
-114:42-114:46  type  'Item' -> Item@103:8 in=run@108:5
+114:42-114:46  type  'Item' -> Item@103:8 in=run@108:5 routes=ord(::->Item@103:8)
 115:10-115:12  expr  'no' -> no@112:16 in=run@108:5
 115:13-115:15  member  'mt' -> NttpOuter<5>::mt<int>@96:7 found=NttpOuter<5>::mt@96:7 in=run@108:5
 115:21-115:29  expr  'plain_gl' -> plain_gl@99:5 in=run@108:5 adl-ns= routes=ord(::->plain_gl@99:5)

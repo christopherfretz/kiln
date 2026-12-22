@@ -3,9 +3,9 @@ constraint-dependent-initializer.h:2:52-2:55  expr  'bar' -> (dependent) in=HasB
 constraint-dependent-initializer.h:2:52-2:55  expr  'bar' -> (unresolved) key=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X> adl-ns=N@constraint-dependent-initializer.h:1:11 adl-cls=N::X@constraint-dependent-initializer.h:1:22 adl-bring=N@constraint-dependent-initializer.h:1:11<-N::X@constraint-dependent-initializer.h:1:22 routes=none unsatisfied
 constraint-dependent-initializer.h:2:56-2:57  expr  't' -> t@constraint-dependent-initializer.h:2:47 in=HasBar@constraint-dependent-initializer.h:2:27
 constraint-dependent-initializer.h:3:68-3:69  type  'T' -> T@constraint-dependent-initializer.h:3:16 in=Tr::value@constraint-dependent-initializer.h:3:53
-constraint-dependent-initializer.h:3:61-3:67  concept  'HasBar' -> HasBar@constraint-dependent-initializer.h:2:27 in=Tr::value@constraint-dependent-initializer.h:3:53
+constraint-dependent-initializer.h:3:61-3:67  concept  'HasBar' -> HasBar@constraint-dependent-initializer.h:2:27 in=Tr::value@constraint-dependent-initializer.h:3:53 routes=ord(::->HasBar@constraint-dependent-initializer.h:2:27)
 constraint-dependent-initializer.h:5:48-5:49  type  'T' -> T@constraint-dependent-initializer.h:4:16 in=S::In::v@constraint-dependent-initializer.h:5:37
-constraint-dependent-initializer.h:5:41-5:47  concept  'HasBar' -> HasBar@constraint-dependent-initializer.h:2:27 in=S::In::v@constraint-dependent-initializer.h:5:37
+constraint-dependent-initializer.h:5:41-5:47  concept  'HasBar' -> HasBar@constraint-dependent-initializer.h:2:27 in=S::In::v@constraint-dependent-initializer.h:5:37 routes=ord(::->HasBar@constraint-dependent-initializer.h:2:27)
 constraint-dependent-initializer.h:6:27-6:29  nns  'In' -> S::In@constraint-dependent-initializer.h:5:10 in=S::d@constraint-dependent-initializer.h:6:7
 constraint-dependent-initializer.h:6:31-6:32  expr  'v' -> (dependent) q=constraint-dependent-initializer.h:6:27 in=S::d@constraint-dependent-initializer.h:6:7 dep-lookup=type-member
 constraint-dependent-initializer.h:6:31-6:32  expr  'v' -> S<N::X>::In::v@constraint-dependent-initializer.h:5:37 spec=S<N::X>::d@constraint-dependent-initializer.h:6:7
@@ -15,12 +15,12 @@ constraint-dependent-initializer.h:7:56-7:57  expr  'v' -> (dependent) q=constra
 constraint-dependent-initializer.h:7:56-7:57  expr  'v' -> S<N::X>::In::v@constraint-dependent-initializer.h:5:37 spec=S<N::X>::dt@constraint-dependent-initializer.h:7:31
 constraint-dependent-initializer.h:7:56-7:57  expr  'v' -> S<N::X>::In::v@constraint-dependent-initializer.h:5:37 key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> unsatisfied
 constraint-dependent-initializer.h:8:30-8:31  type  'T' -> T@constraint-dependent-initializer.h:4:16 in=S::t@constraint-dependent-initializer.h:8:7
-constraint-dependent-initializer.h:8:27-8:29  nns  'Tr' -> Tr@constraint-dependent-initializer.h:3:26 in=S::t@constraint-dependent-initializer.h:8:7
+constraint-dependent-initializer.h:8:27-8:29  nns  'Tr' -> Tr@constraint-dependent-initializer.h:3:26 in=S::t@constraint-dependent-initializer.h:8:7 routes=ord(::->Tr@constraint-dependent-initializer.h:3:26)
 constraint-dependent-initializer.h:8:34-8:39  expr  'value' -> (dependent) q=constraint-dependent-initializer.h:8:27 in=S::t@constraint-dependent-initializer.h:8:7 dep-lookup=type-member
 constraint-dependent-initializer.h:8:34-8:39  expr  'value' -> Tr<N::X>::value@constraint-dependent-initializer.h:3:53 spec=S<N::X>::t@constraint-dependent-initializer.h:8:7
 constraint-dependent-initializer.h:8:34-8:39  expr  'value' -> Tr<N::X>::value@constraint-dependent-initializer.h:3:53 key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> unsatisfied
 constraint-dependent-initializer.h:10:32-10:33  type  'T' -> T@constraint-dependent-initializer.h:10:16 in=ft@constraint-dependent-initializer.h:10:47
-constraint-dependent-initializer.h:10:29-10:31  nns  'Tr' -> Tr@constraint-dependent-initializer.h:3:26 in=ft@constraint-dependent-initializer.h:10:47
+constraint-dependent-initializer.h:10:29-10:31  nns  'Tr' -> Tr@constraint-dependent-initializer.h:3:26 in=ft@constraint-dependent-initializer.h:10:47 routes=ord(::->Tr@constraint-dependent-initializer.h:3:26)
 constraint-dependent-initializer.h:10:36-10:41  expr  'value' -> (dependent) q=constraint-dependent-initializer.h:10:29 in=ft@constraint-dependent-initializer.h:10:47 dep-lookup=type-member
 constraint-dependent-initializer.h:10:36-10:41  expr  'value' -> Tr<N::X>::value@constraint-dependent-initializer.h:3:53 spec=ft@constraint-dependent-initializer.h:10:47
 constraint-dependent-initializer.h:10:36-10:41  expr  'value' -> Tr<N::X>::value@constraint-dependent-initializer.h:3:53 key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> unsatisfied
@@ -44,27 +44,27 @@ constraint-dependent-initializer.h:17:48-17:50  expr  'ft' -> (unresolved) key=s
 constraint-dependent-initializer.h:17:51-17:52  expr  'u' -> u@constraint-dependent-initializer.h:17:43 in=FT@constraint-dependent-initializer.h:17:27
 constraint-dependent-initializer.h:21:20-21:21  nns  'N' -> N@constraint-dependent-initializer.h:1:11 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->N@constraint-dependent-initializer.h:1:11)
 constraint-dependent-initializer.h:21:23-21:24  type  'X' -> N::X@constraint-dependent-initializer.h:1:22 q=constraint-dependent-initializer.h:21:20 in=static_assert@constraint-dependent-initializer.h:21:1 routes=qual(N@constraint-dependent-initializer.h:1:11->N::X@constraint-dependent-initializer.h:1:22)
-constraint-dependent-initializer.h:21:18-21:19  template  'S' -> S@constraint-dependent-initializer.h:4:26 in=static_assert@constraint-dependent-initializer.h:21:1
-constraint-dependent-initializer.h:21:16-21:17  concept  'D' -> D@constraint-dependent-initializer.h:14:27 in=static_assert@constraint-dependent-initializer.h:21:1
+constraint-dependent-initializer.h:21:18-21:19  template  'S' -> S@constraint-dependent-initializer.h:4:26 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->S@constraint-dependent-initializer.h:4:26)
+constraint-dependent-initializer.h:21:16-21:17  concept  'D' -> D@constraint-dependent-initializer.h:14:27 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->D@constraint-dependent-initializer.h:14:27)
 constraint-dependent-initializer.h:21:36-21:37  nns  'N' -> N@constraint-dependent-initializer.h:1:11 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->N@constraint-dependent-initializer.h:1:11)
 constraint-dependent-initializer.h:21:39-21:40  type  'X' -> N::X@constraint-dependent-initializer.h:1:22 q=constraint-dependent-initializer.h:21:36 in=static_assert@constraint-dependent-initializer.h:21:1 routes=qual(N@constraint-dependent-initializer.h:1:11->N::X@constraint-dependent-initializer.h:1:22)
-constraint-dependent-initializer.h:21:34-21:35  template  'S' -> S@constraint-dependent-initializer.h:4:26 in=static_assert@constraint-dependent-initializer.h:21:1
-constraint-dependent-initializer.h:21:31-21:33  concept  'DT' -> DT@constraint-dependent-initializer.h:15:27 in=static_assert@constraint-dependent-initializer.h:21:1
+constraint-dependent-initializer.h:21:34-21:35  template  'S' -> S@constraint-dependent-initializer.h:4:26 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->S@constraint-dependent-initializer.h:4:26)
+constraint-dependent-initializer.h:21:31-21:33  concept  'DT' -> DT@constraint-dependent-initializer.h:15:27 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->DT@constraint-dependent-initializer.h:15:27)
 constraint-dependent-initializer.h:21:52-21:53  nns  'N' -> N@constraint-dependent-initializer.h:1:11 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->N@constraint-dependent-initializer.h:1:11)
 constraint-dependent-initializer.h:21:55-21:56  type  'X' -> N::X@constraint-dependent-initializer.h:1:22 q=constraint-dependent-initializer.h:21:52 in=static_assert@constraint-dependent-initializer.h:21:1 routes=qual(N@constraint-dependent-initializer.h:1:11->N::X@constraint-dependent-initializer.h:1:22)
-constraint-dependent-initializer.h:21:50-21:51  template  'S' -> S@constraint-dependent-initializer.h:4:26 in=static_assert@constraint-dependent-initializer.h:21:1
-constraint-dependent-initializer.h:21:47-21:49  concept  'T1' -> T1@constraint-dependent-initializer.h:16:27 in=static_assert@constraint-dependent-initializer.h:21:1
+constraint-dependent-initializer.h:21:50-21:51  template  'S' -> S@constraint-dependent-initializer.h:4:26 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->S@constraint-dependent-initializer.h:4:26)
+constraint-dependent-initializer.h:21:47-21:49  concept  'T1' -> T1@constraint-dependent-initializer.h:16:27 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->T1@constraint-dependent-initializer.h:16:27)
 constraint-dependent-initializer.h:21:66-21:67  nns  'N' -> N@constraint-dependent-initializer.h:1:11 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->N@constraint-dependent-initializer.h:1:11)
 constraint-dependent-initializer.h:21:69-21:70  type  'X' -> N::X@constraint-dependent-initializer.h:1:22 q=constraint-dependent-initializer.h:21:66 in=static_assert@constraint-dependent-initializer.h:21:1 routes=qual(N@constraint-dependent-initializer.h:1:11->N::X@constraint-dependent-initializer.h:1:22)
-constraint-dependent-initializer.h:21:63-21:65  concept  'FT' -> FT@constraint-dependent-initializer.h:17:27 in=static_assert@constraint-dependent-initializer.h:21:1
+constraint-dependent-initializer.h:21:63-21:65  concept  'FT' -> FT@constraint-dependent-initializer.h:17:27 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->FT@constraint-dependent-initializer.h:17:27)
 constraint-dependent-initializer.h:25:45-25:46  type  'T' -> T@constraint-dependent-initializer.h:25:16 in=Stable@constraint-dependent-initializer.h:25:27
-constraint-dependent-initializer.h:25:36-25:44  nns  'Constant' -> Constant@constraint-dependent-initializer.h:24:26 in=Stable@constraint-dependent-initializer.h:25:27
+constraint-dependent-initializer.h:25:36-25:44  nns  'Constant' -> Constant@constraint-dependent-initializer.h:24:26 in=Stable@constraint-dependent-initializer.h:25:27 routes=ord(::->Constant@constraint-dependent-initializer.h:24:26)
 constraint-dependent-initializer.h:25:49-25:54  expr  'value' -> (dependent) q=constraint-dependent-initializer.h:25:36 in=Stable@constraint-dependent-initializer.h:25:27 dep-lookup=type-member
 constraint-dependent-initializer.h:25:49-25:54  expr  'value' -> Constant<N::X>::value@constraint-dependent-initializer.h:24:59 spec=Stable@constraint-dependent-initializer.h:25:27
 constraint-dependent-initializer.h:25:49-25:54  expr  'value' -> Constant<N::X>::value@constraint-dependent-initializer.h:24:59 key=sat:Stable@constraint-dependent-initializer.h:25:27<N::X>
 constraint-dependent-initializer.h:26:22-26:23  nns  'N' -> N@constraint-dependent-initializer.h:1:11 in=static_assert@constraint-dependent-initializer.h:26:1 routes=ord(::->N@constraint-dependent-initializer.h:1:11)
 constraint-dependent-initializer.h:26:25-26:26  type  'X' -> N::X@constraint-dependent-initializer.h:1:22 q=constraint-dependent-initializer.h:26:22 in=static_assert@constraint-dependent-initializer.h:26:1 routes=qual(N@constraint-dependent-initializer.h:1:11->N::X@constraint-dependent-initializer.h:1:22)
-constraint-dependent-initializer.h:26:15-26:21  concept  'Stable' -> Stable@constraint-dependent-initializer.h:25:27 in=static_assert@constraint-dependent-initializer.h:26:1
+constraint-dependent-initializer.h:26:15-26:21  concept  'Stable' -> Stable@constraint-dependent-initializer.h:25:27 in=static_assert@constraint-dependent-initializer.h:26:1 routes=ord(::->Stable@constraint-dependent-initializer.h:25:27)
 keys  key=sat:D@constraint-dependent-initializer.h:14:27<S<N::X>> rows=1 unaccounted=0 unsatisfied cert=0
 keys  key=sat:D@constraint-dependent-initializer.h:14:27<S<N::X>> delegation=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X>
 keys  key=sat:D@constraint-dependent-initializer.h:14:27<S<N::X>> place=written:concept@constraint-dependent-initializer.h:21:16

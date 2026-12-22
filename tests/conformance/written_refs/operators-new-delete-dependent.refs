@@ -1,13 +1,13 @@
-17:20-17:26  type  'size_t' -> size_t@16:7 in=(anonymous)@17:26
-20:29-20:35  type  'size_t' -> size_t@16:7 in=(anonymous)@20:35
-21:31-21:37  type  'size_t' -> size_t@16:7 in=(anonymous)@21:37
+17:20-17:26  type  'size_t' -> size_t@16:7 in=(anonymous)@17:26 routes=ord(::->size_t@16:7)
+20:29-20:35  type  'size_t' -> size_t@16:7 in=(anonymous)@20:35 routes=ord(::->size_t@16:7)
+21:31-21:37  type  'size_t' -> size_t@16:7 in=(anonymous)@21:37 routes=ord(::->size_t@16:7)
 29:20-29:21  type  'T' -> T@29:17 in=make@29:23
 29:43-29:44  type  'T' -> T@29:17 in=make@29:23
 29:39-29:42  operator  'new' -> (dependent) in=make@29:23
 29:39-29:42  operator  'new' -> C::operator new@20:16 spec=make<C>@29:23 how=qualified
 29:39-29:42  operator  'new' -> operator new@? spec=make<int>@29:23 how=qualified
 30:20-30:21  type  'T' -> T@30:17 in=make_n@30:23
-30:30-30:36  type  'size_t' -> size_t@16:7 in=n@30:37
+30:30-30:36  type  'size_t' -> size_t@16:7 in=n@30:37 routes=ord(::->size_t@16:7)
 30:53-30:54  type  'T' -> T@30:17 in=make_n@30:23
 30:55-30:56  expr  'n' -> n@30:37 in=make_n@30:23
 30:49-30:52  operator  'new' -> (dependent) in=make_n@30:23
@@ -60,39 +60,39 @@
 45:12-45:18  operator  'delete' -> C::operator delete@22:15 spec=Box<C>::~Box@45:3 how=qualified
 45:12-45:18  operator  'delete' -> operator delete@? spec=Box<int>::~Box@45:3 how=qualified
 49:3-49:7  expr  'kill' -> kill<C>@32:25 found=kill@32:25 in=use@48:6 how=both adl-ns=:: adl-cls=C@19:8 adl-bring=::<-C@19:8 routes=ord(::->kill@32:25),adl-ns(::->kill@32:25)
-49:13-49:14  type  'C' -> C@19:8 in=use@48:6
+49:13-49:14  type  'C' -> C@19:8 in=use@48:6 routes=ord(::->C@19:8)
 49:8-49:12  expr  'make' -> make<C>@29:23 found=make@29:23 in=use@48:6 adl-ns= routes=ord(::->make@29:23)
 50:3-50:7  expr  'kill' -> kill<int>@32:25 found=kill@32:25 in=use@48:6 adl-ns= routes=ord(::->kill@32:25)
 50:8-50:12  expr  'make' -> make<int>@29:23 found=make@29:23 in=use@48:6 adl-ns= routes=ord(::->make@29:23)
 51:3-51:9  expr  'kill_n' -> kill_n<C>@33:25 found=kill_n@33:25 in=use@48:6 how=both adl-ns=:: adl-cls=C@19:8 adl-bring=::<-C@19:8 routes=ord(::->kill_n@33:25),adl-ns(::->kill_n@33:25)
-51:17-51:18  type  'C' -> C@19:8 in=use@48:6
+51:17-51:18  type  'C' -> C@19:8 in=use@48:6 routes=ord(::->C@19:8)
 51:10-51:16  expr  'make_n' -> make_n<C>@30:23 found=make_n@30:23 in=use@48:6 adl-ns= routes=ord(::->make_n@30:23)
 52:3-52:9  expr  'kill_n' -> kill_n<int>@33:25 found=kill_n@33:25 in=use@48:6 adl-ns= routes=ord(::->kill_n@33:25)
 52:10-52:16  expr  'make_n' -> make_n<int>@30:23 found=make_n@30:23 in=use@48:6 adl-ns= routes=ord(::->make_n@30:23)
 53:3-53:8  expr  'gkill' -> gkill<C>@34:25 found=gkill@34:25 in=use@48:6 how=both adl-ns=:: adl-cls=C@19:8 adl-bring=::<-C@19:8 routes=ord(::->gkill@34:25),adl-ns(::->gkill@34:25)
-53:15-53:16  type  'C' -> C@19:8 in=use@48:6
+53:15-53:16  type  'C' -> C@19:8 in=use@48:6 routes=ord(::->C@19:8)
 53:9-53:14  expr  'gmake' -> gmake<C>@31:23 found=gmake@31:23 in=use@48:6 adl-ns= routes=ord(::->gmake@31:23)
 54:3-54:8  expr  'place' -> place<int>@35:23 found=place@35:23 in=use@48:6 adl-ns= routes=ord(::->place@35:23)
 54:9-54:12  expr  'buf' -> buf@48:16 in=use@48:6
 55:3-55:8  expr  'place' -> place<Plain>@35:23 found=place@35:23 in=use@48:6 how=both adl-ns=:: adl-cls=Plain@25:8 adl-bring=::<-Plain@25:8 routes=ord(::->place@35:23),adl-ns(::->place@35:23)
 55:9-55:12  expr  'buf' -> buf@48:16 in=use@48:6
-55:14-55:19  type  'Plain' -> Plain@25:8 in=use@48:6
+55:14-55:19  type  'Plain' -> Plain@25:8 in=use@48:6 routes=ord(::->Plain@25:8)
 56:12-56:17  expr  'bound' -> bound<3>@36:23 found=bound@36:23 in=use@48:6 adl-ns= routes=ord(::->bound@36:23)
 56:3-56:11  operator  'delete[]' -> operator delete[]@? in=use@48:6 how=qualified
 57:3-57:10  expr  'discard' -> discard<int>@38:25 found=discard@38:25 in=use@48:6 adl-ns= routes=ord(::->discard@38:25)
-58:7-58:8  type  'C' -> C@19:8 in=bc@58:10
-58:3-58:6  template  'Box' -> Box@42:27 in=bc@58:10
-59:3-59:6  template  'Box' -> Box@42:27 in=bi@59:12
-70:29-70:35  type  'size_t' -> size_t@16:7 in=(anonymous)@70:35
-72:20-72:21  type  'X' -> X@66:8 in=a@72:23
+58:7-58:8  type  'C' -> C@19:8 in=bc@58:10 routes=ord(::->C@19:8)
+58:3-58:6  template  'Box' -> Box@42:27 in=bc@58:10 routes=ord(::->Box@42:27)
+59:3-59:6  template  'Box' -> Box@42:27 in=bi@59:12 routes=ord(::->Box@42:27)
+70:29-70:35  type  'size_t' -> size_t@16:7 in=(anonymous)@70:35 routes=ord(::->size_t@16:7)
+72:20-72:21  type  'X' -> X@66:8 in=a@72:23 routes=ord(::->X@66:8)
 72:34-72:35  type  'T' -> T@72:17 in=t@72:36
 72:53-72:54  expr  'b' -> b@72:31 in=a@72:23
-72:56-72:57  type  'X' -> X@66:8 in=a@72:23
+72:56-72:57  type  'X' -> X@66:8 in=a@72:23 routes=ord(::->X@66:8)
 72:58-72:59  expr  't' -> t@72:36 in=a@72:23
 72:48-72:51  operator  'new' -> operator new@17:7 in=a@72:23 how=qualified
-73:18-73:24  type  'Placed' -> Placed@69:8 in=v@73:26
+73:18-73:24  type  'Placed' -> Placed@69:8 in=v@73:26 routes=ord(::->Placed@69:8)
 73:44-73:45  expr  'N' -> N@73:15 in=v@73:26
-73:47-73:53  type  'Placed' -> Placed@69:8 in=v@73:26
+73:47-73:53  type  'Placed' -> Placed@69:8 in=v@73:26 routes=ord(::->Placed@69:8)
 73:39-73:42  operator  'new' -> Placed::operator new@70:16 in=v@73:26 how=qualified
 75:3-75:4  expr  'a' -> a<int>@72:23 found=a@72:23 in=use_resolved_at_def@74:6 adl-ns= routes=ord(::->a@72:23)
 76:3-76:4  expr  'v' -> v<1>@73:26 found=v@73:26 in=use_resolved_at_def@74:6 adl-ns= routes=ord(::->v@73:26)

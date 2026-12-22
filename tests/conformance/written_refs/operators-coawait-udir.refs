@@ -10,22 +10,22 @@
 19:10-19:26  type  'coroutine_handle' -> std::coroutine_handle@18:27 in=std::coroutine_handle::from_address@19:27 how=injected
 25:22-25:25  nns  'std' -> std@9:11 in=(anonymous)@25:45 routes=ord(::->std@9:11)
 25:27-25:43  template  'coroutine_handle' -> std::coroutine_handle@13:34 q=25:22 in=(anonymous)@25:45 routes=qual(std@9:11->std::coroutine_handle@18:27)
-35:1-35:6  type  'Ready' -> Ready@23:8 in=u_before::operator co_await@35:7
+35:1-35:6  type  'Ready' -> Ready@23:8 in=u_before::operator co_await@35:7 routes=ord(::->Ready@23:8)
 35:25-35:26  nns  'm' -> m@29:11 in=(anonymous)@35:30 routes=ord(::->m@29:11)
 35:28-35:30  type  'Aw' -> m::Aw@30:8 q=35:25 in=(anonymous)@35:30 routes=qual(m@29:11->m::Aw@30:8)
-36:1-36:6  type  'Ready' -> Ready@23:8 in=u_before::operator co_await@36:7
-36:25-36:28  type  'UAw' -> u_before::UAw@34:8 in=(anonymous)@36:28
-41:1-41:6  type  'Ready' -> Ready@23:8 in=u_after::operator co_await@41:7
-41:25-41:30  type  'AdlAw' -> u_after::AdlAw@40:8 in=(anonymous)@41:30
+36:1-36:6  type  'Ready' -> Ready@23:8 in=u_before::operator co_await@36:7 routes=ord(::->Ready@23:8)
+36:25-36:28  type  'UAw' -> u_before::UAw@34:8 in=(anonymous)@36:28 routes=ord(u_before@33:11->u_before::UAw@34:8)
+41:1-41:6  type  'Ready' -> Ready@23:8 in=u_after::operator co_await@41:7 routes=ord(::->Ready@23:8)
+41:25-41:30  type  'AdlAw' -> u_after::AdlAw@40:8 in=(anonymous)@41:30 routes=ord(u_after@39:11->u_after::AdlAw@40:8)
 46:5-46:9  type  'Task' -> Task@44:27 in=Task::promise_type::get_return_object@46:10 how=injected
-47:5-47:10  type  'Ready' -> Ready@23:8 in=Task::promise_type::initial_suspend@47:11
-48:5-48:10  type  'Ready' -> Ready@23:8 in=Task::promise_type::final_suspend@48:11
+47:5-47:10  type  'Ready' -> Ready@23:8 in=Task::promise_type::initial_suspend@47:11 routes=ord(::->Ready@23:8)
+48:5-48:10  type  'Ready' -> Ready@23:8 in=Task::promise_type::final_suspend@48:11 routes=ord(::->Ready@23:8)
 51:5-51:6  type  'A' -> A@44:17 in=Task::promise_type::await_transform@51:7
 52:5-52:6  type  'A' -> A@44:17 in=Task::promise_type::await_transform@52:7
 53:5-53:6  type  'A' -> A@44:17 in=Task::promise_type::yield_value@53:7
 57:17-57:25  using-directive  'u_before' -> u_before@33:11 in=using-directive@57:1 routes=ord(::->u_before@33:11)
 59:34-59:35  type  'A' -> A@59:17 in=dep_coro@59:37
-59:29-59:33  template  'Task' -> Task@44:27 in=dep_coro@59:37
+59:29-59:33  template  'Task' -> Task@44:27 in=dep_coro@59:37 routes=ord(::->Task@44:27)
 59:46-59:47  type  'T' -> T@59:26 in=p@59:49
 60:3-60:11  operator  'co_await' -> (dependent) in=dep_coro@59:37 search=operator co_await:unqualified+per-instantiation(member,adl) def=2+adl
 60:3-60:11  operator  'co_await' def=u_before::operator co_await@35:7 udir=u_before@57:1
