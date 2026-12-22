@@ -14,7 +14,7 @@
 26:26-26:33  spec-target  'measure' -> outer::lib::measure@12:24 q=26:21 in=outer::lib::measure<long>@12:24 routes=qual(outer::lib@11:11->outer::lib::measure@12:24)
 27:14-27:19  nns  'outer' -> outer@10:11 in=outer::lib::width@27:26 routes=ord(::->outer@10:11)
 27:21-27:24  nns  'lib' -> outer::lib@11:11 q=27:14 in=outer::lib::width@27:26 routes=qual(outer@10:11->outer::lib@11:11)
-27:32-27:33  type  'P' -> P@20:8 in=outer::lib::width@27:26
+27:32-27:33  type  'P' -> P@20:8 in=outer::lib::width@27:26 routes=ord(::->P@20:8)
 27:26-27:31  spec-target  'width' -> outer::lib::width@13:24 q=27:21 in=outer::lib::width@27:26 routes=qual(outer::lib@11:11->outer::lib::width@13:24)
 30:27-30:32  nns  'outer' -> outer@10:11 in=outer::lib::measure<short>@12:24 routes=ord(::->outer@10:11)
 30:34-30:37  nns  'lib' -> outer::lib@11:11 q=30:27 in=outer::lib::measure<short>@12:24 routes=qual(outer@10:11->outer::lib@11:11)

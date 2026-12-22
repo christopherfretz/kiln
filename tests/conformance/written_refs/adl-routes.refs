@@ -27,8 +27,8 @@ wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operato
 14:42-14:48  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r1@14:5 routes=ord(::->legacy@wp3885-legacy.h:5:11)
 14:50-14:52  expr  'fy' -> legacy::fy@wp3885-legacy.h:16:29 q=14:42 in=test_r1@14:5 routes=qual(legacy@wp3885-legacy.h:5:11->legacy::fy@wp3885-legacy.h:16:29)
 14:40-14:41  operator  '|' -> legacy::detail::operator|<F>@wp3885-legacy.h:7:32 found=legacy::operator|@wp3885-legacy.h:14:15 in=test_r1@14:5 how=adl adl-ns=legacy@wp3885-legacy.h:5:11 adl-enum=legacy::F@wp3885-legacy.h:16:6 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::F@wp3885-legacy.h:16:6 routes=adl-ns(legacy@wp3885-legacy.h:5:11->legacy::operator|@wp3885-legacy.h:14:15) search=operator|:unqualified+adl(legacy::detail::operator|@wp3885-legacy.h:7:32~legacy::operator|@wp3885-legacy.h:14:15)
-22:9-22:10  type  'A' -> r2_legacy::A@21:8 in=(anonymous)@22:10
-24:8-24:9  type  'A' -> r2_legacy::A@21:8 in=(anonymous)@24:9
+22:9-22:10  type  'A' -> r2_legacy::A@21:8 in=(anonymous)@22:10 routes=ord(r2_legacy::v1@20:18->r2_legacy::A@21:8)
+24:8-24:9  type  'A' -> r2_legacy::A@21:8 in=(anonymous)@24:9 routes=ord(r2_legacy@19:11,steps=inline:r2_legacy::v1@20:18->r2_legacy::A@21:8)
 26:24-26:26  expr  'rf' -> r2_legacy::rf@24:5 in=test_r2@26:5 how=adl adl-ns=r2_legacy::v1@20:18,r2_legacy@19:11 adl-cls=r2_legacy::A@21:8 adl-bring=r2_legacy::v1@20:18<-r2_legacy::A@21:8;r2_legacy@19:11<-r2_legacy::A@21:8 routes=adl-ns(r2_legacy@19:11->r2_legacy::rf@24:5)
 26:27-26:36  nns  'r2_legacy' -> r2_legacy@19:11 in=test_r2@26:5 routes=ord(::->r2_legacy@19:11)
 26:38-26:39  type  'A' -> r2_legacy::A@21:8 q=26:27 in=test_r2@26:5 routes=qual(r2_legacy@19:11,steps=inline:r2_legacy::v1@20:18->r2_legacy::A@21:8)
@@ -43,7 +43,7 @@ wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operato
 36:34-36:38  nns  'r3_n' -> r3_n@32:11 in=test_r3@36:5 routes=ord(::->r3_n@32:11)
 36:40-36:42  template  'TT' -> r3_n::TT@33:25 q=36:34 in=test_r3@36:5 routes=qual(r3_n@32:11->r3_n::TT@33:25)
 36:32-36:33  template  'W' -> r3_m::W@30:44 q=36:26 in=test_r3@36:5 routes=qual(r3_m@29:11->r3_m::W@30:44)
-41:7-41:8  type  'T' -> r4_d::T@40:8 in=(anonymous)@41:8
+41:7-41:8  type  'T' -> r4_d::T@40:8 in=(anonymous)@41:8 routes=ord(r4_d@39:11->r4_d::T@40:8)
 44:7-44:11  nns  'r4_d' -> r4_d@39:11 in=r4_e::f@44:13 routes=ord(::->r4_d@39:11)
 44:13-44:14  using-decl  'f' -> r4_d::f@41:5 q=44:7 in=r4_e::f@44:13 routes=qual(r4_d@39:11->r4_d::f@41:5)
 47:17-47:21  using-directive  'r4_d' -> r4_d@39:11 in=using-directive@47:1 routes=ord(::->r4_d@39:11)
@@ -55,7 +55,7 @@ wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operato
 50:13-50:17  nns  'r4_d' -> r4_d@39:11 in=r@50:7 routes=ord(::->r4_d@39:11)
 50:19-50:20  type  'T' -> r4_d::T@40:8 q=50:13 in=r@50:7 routes=qual(r4_d@39:11->r4_d::T@40:8)
 51:11-51:12  expr  'f' -> r4_d::f@41:5 in=s@51:7 how=both udir=r4_d@47:1 adl-ns=::,r4_e@43:11,r4_d@39:11 adl-cls=R4V@48:8,r4_e::U@45:8,r4_d::T@40:8 adl-bring=::<-R4V@48:8;r4_e@43:11<-r4_e::U@45:8;r4_d@39:11<-r4_d::T@40:8 routes=ord(::,udir=r4_d@47:1->r4_d::f@41:5),adl-ns(r4_e@43:11->r4_e::f@44:13),adl-ns(r4_d@39:11->r4_d::f@41:5)
-51:13-51:16  type  'R4V' -> R4V@48:8 in=s@51:7
+51:13-51:16  type  'R4V' -> R4V@48:8 in=s@51:7 routes=ord(::->R4V@48:8)
 52:10-52:11  expr  'r' -> r@50:7 in=test_r4@49:5
 52:14-52:15  expr  's' -> s@51:7 in=test_r4@49:5
 58:24-58:25  type  'Q' -> r5_n::Q@57:8 in=(anonymous)@58:25 how=injected
@@ -116,16 +116,16 @@ wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operato
 104:3-104:7  type  'Iter' -> rng::detail::Iter@101:8 in=rng::detail::Iter::operator++@104:9 how=injected
 103:34-103:35  expr  'p' -> rng::detail::Iter::p@102:7 in=rng::detail::Iter::operator*@103:7
 105:7-105:8  expr  'p' -> rng::detail::Iter::p@102:7 in=rng::detail::Iter::operator++@104:9
-109:17-109:21  type  'Iter' -> rng::detail::Iter@101:8 in=a@109:22
-109:25-109:29  type  'Iter' -> rng::detail::Iter@101:8 in=b@109:30
+109:17-109:21  type  'Iter' -> rng::detail::Iter@101:8 in=a@109:22 routes=ord(rng::detail@100:11->rng::detail::Iter@101:8)
+109:25-109:29  type  'Iter' -> rng::detail::Iter@101:8 in=b@109:30 routes=ord(rng::detail@100:11->rng::detail::Iter@101:8)
 109:42-109:43  expr  'a' -> a@109:22 in=rng::detail::operator==@109:6
 109:44-109:45  member  'p' -> rng::detail::Iter::p@102:7 in=rng::detail::operator==@109:6
 109:49-109:50  expr  'b' -> b@109:30 in=rng::detail::operator==@109:6
 109:51-109:52  member  'p' -> rng::detail::Iter::p@102:7 in=rng::detail::operator==@109:6
-111:1-111:5  type  'Iter' -> rng::detail::Iter@101:8 in=rng::detail::begin@111:6
-111:12-111:15  type  'Seq' -> rng::detail::Seq@110:8 in=(anonymous)@111:15
-112:1-112:5  type  'Iter' -> rng::detail::Iter@101:8 in=rng::detail::end@112:6
-112:10-112:13  type  'Seq' -> rng::detail::Seq@110:8 in=(anonymous)@112:13
+111:1-111:5  type  'Iter' -> rng::detail::Iter@101:8 in=rng::detail::begin@111:6 routes=ord(rng::detail@100:11->rng::detail::Iter@101:8)
+111:12-111:15  type  'Seq' -> rng::detail::Seq@110:8 in=(anonymous)@111:15 routes=ord(rng::detail@100:11->rng::detail::Seq@110:8)
+112:1-112:5  type  'Iter' -> rng::detail::Iter@101:8 in=rng::detail::end@112:6 routes=ord(rng::detail@100:11->rng::detail::Iter@101:8)
+112:10-112:13  type  'Seq' -> rng::detail::Seq@110:8 in=(anonymous)@112:13 routes=ord(rng::detail@100:11->rng::detail::Seq@110:8)
 114:7-114:13  nns  'detail' -> rng::detail@100:11 in=rng::begin@114:15 routes=ord(rng@99:11->rng::detail@100:11)
 114:15-114:20  using-decl  'begin' -> rng::detail::begin@111:6 q=114:7 in=rng::begin@114:15 routes=qual(rng::detail@100:11->rng::detail::begin@111:6)
 115:7-115:13  nns  'detail' -> rng::detail@100:11 in=rng::end@115:15 routes=ord(rng@99:11->rng::detail@100:11)
@@ -175,7 +175,7 @@ wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operato
 172:23-172:31  expr  'blk_tmpl' -> blk_tmpl<int>@168:25 found=blk_tmpl@168:25 in=use_blk_tmpl@172:6 adl-ns= routes=ord(::->blk_tmpl@168:25)
 180:24-180:30  nns  'extc_a' -> extc_a@176:11 in=(anonymous)@180:33 routes=ord(::->extc_a@176:11)
 180:32-180:33  type  'T' -> extc_a::T@177:8 q=180:24 in=(anonymous)@180:33 routes=qual(extc_a@176:11->extc_a::T@177:8)
-183:24-183:25  type  'T' -> extc_a::T@177:8 in=(anonymous)@183:25
+183:24-183:25  type  'T' -> extc_a::T@177:8 in=(anonymous)@183:25 routes=ord(extc_a@176:11->extc_a::T@177:8)
 183:16-183:23  redecl  'extc_cf' -> extc_b::extc_cf@180:16 in=extc_a::extc_cf@183:16
 185:33-185:40  expr  'extc_cf' -> extc_a::extc_cf@183:16 in=test_extc_redecl@185:5 how=adl adl-ns=extc_a@176:11 adl-cls=extc_a::T@177:8 adl-bring=extc_a@176:11<-extc_a::T@177:8 routes=adl-ns(extc_a@176:11->extc_a::extc_cf@183:16)
 185:41-185:47  nns  'extc_a' -> extc_a@176:11 in=test_extc_redecl@185:5 routes=ord(::->extc_a@182:11)

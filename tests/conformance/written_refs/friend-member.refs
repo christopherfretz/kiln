@@ -29,4 +29,4 @@
 40:18-40:19  elaborated  'f' -> (dependent) q=40:15 in=Y::@40:18 dep-lookup=type-member
 42:3-42:4  nns  'n' -> n@13:11 in=y@42:14 routes=ord(::->n@13:11)
 42:6-42:7  template  'S' -> n::S@14:27 q=42:3 in=y@42:14 routes=qual(n@13:11->n::S@14:27)
-42:1-42:2  template  'Y' -> Y@38:26 in=y@42:14
+42:1-42:2  template  'Y' -> Y@38:26 in=y@42:14 routes=ord(::->Y@38:26)

@@ -1,37 +1,37 @@
-10:13-10:14  base  'B' -> B@6:8 in=n1::D1@10:8
-12:17-12:18  type  'B' -> B@6:8 in=(anonymous)@12:18
-12:20-12:21  type  'B' -> B@6:8 in=(anonymous)@12:21
-13:15-13:16  type  'B' -> B@6:8 in=(anonymous)@13:16
-13:18-13:19  type  'B' -> B@6:8 in=(anonymous)@13:19
-14:15-14:16  type  'B' -> B@6:8 in=(anonymous)@14:16
-15:16-15:17  type  'B' -> B@6:8 in=(anonymous)@15:17
-16:16-16:17  type  'B' -> B@6:8 in=(anonymous)@16:17
-17:16-17:17  type  'B' -> B@6:8 in=(anonymous)@17:17
-18:1-18:2  type  'B' -> B@6:8 in=operator+=@18:4
-18:15-18:16  type  'B' -> B@6:8 in=a@18:18
-18:21-18:22  type  'B' -> B@6:8 in=(anonymous)@18:22
+10:13-10:14  base  'B' -> B@6:8 in=n1::D1@10:8 routes=ord(::->B@6:8)
+12:17-12:18  type  'B' -> B@6:8 in=(anonymous)@12:18 routes=ord(::->B@6:8)
+12:20-12:21  type  'B' -> B@6:8 in=(anonymous)@12:21 routes=ord(::->B@6:8)
+13:15-13:16  type  'B' -> B@6:8 in=(anonymous)@13:16 routes=ord(::->B@6:8)
+13:18-13:19  type  'B' -> B@6:8 in=(anonymous)@13:19 routes=ord(::->B@6:8)
+14:15-14:16  type  'B' -> B@6:8 in=(anonymous)@14:16 routes=ord(::->B@6:8)
+15:16-15:17  type  'B' -> B@6:8 in=(anonymous)@15:17 routes=ord(::->B@6:8)
+16:16-16:17  type  'B' -> B@6:8 in=(anonymous)@16:17 routes=ord(::->B@6:8)
+17:16-17:17  type  'B' -> B@6:8 in=(anonymous)@17:17 routes=ord(::->B@6:8)
+18:1-18:2  type  'B' -> B@6:8 in=operator+=@18:4 routes=ord(::->B@6:8)
+18:15-18:16  type  'B' -> B@6:8 in=a@18:18 routes=ord(::->B@6:8)
+18:21-18:22  type  'B' -> B@6:8 in=(anonymous)@18:22 routes=ord(::->B@6:8)
 18:33-18:34  expr  'a' -> a@18:18 in=operator+=@18:4
-19:16-19:17  type  'B' -> B@6:8 in=(anonymous)@19:17
-19:19-19:20  type  'B' -> B@6:8 in=(anonymous)@19:20
+19:16-19:17  type  'B' -> B@6:8 in=(anonymous)@19:17 routes=ord(::->B@6:8)
+19:19-19:20  type  'B' -> B@6:8 in=(anonymous)@19:20 routes=ord(::->B@6:8)
 25:5-25:7  nns  'n2' -> n2@21:11 in=(anonymous)@25:10 routes=ord(::->n2@21:11)
 25:9-25:10  type  'X' -> n2::X@22:8 q=25:5 in=(anonymous)@25:10 routes=qual(n2@21:11->n2::X@22:8)
-27:17-27:18  type  'W' -> W@24:8 in=(anonymous)@27:18
-27:20-27:21  type  'W' -> W@24:8 in=(anonymous)@27:21
-33:3-33:4  type  'B' -> B@6:8 in=n3::Sub::operator->@33:6
-34:3-34:4  type  'B' -> B@6:8 in=n3::Sub::b@34:5
+27:17-27:18  type  'W' -> W@24:8 in=(anonymous)@27:18 routes=ord(::->W@24:8)
+27:20-27:21  type  'W' -> W@24:8 in=(anonymous)@27:21 routes=ord(::->W@24:8)
+33:3-33:4  type  'B' -> B@6:8 in=n3::Sub::operator->@33:6 routes=ord(::->B@6:8)
+34:3-34:4  type  'B' -> B@6:8 in=n3::Sub::b@34:5 routes=ord(::->B@6:8)
 33:29-33:30  expr  'b' -> n3::Sub::b@34:5 in=n3::Sub::operator->@33:6
 33:28-33:29  operator  '&' -> (builtin) in=n3::Sub::operator->@33:6 how=builtin adl-ns=:: adl-cls=B@6:8 adl-bring=::<-B@6:8 routes=none search=operator&:member+unqualified+adl()
-39:16-39:23  type  'BaseOrd' -> BaseOrd@38:8 in=(anonymous)@39:23
-41:21-41:28  base  'BaseOrd' -> BaseOrd@38:8 in=n4::DerivedOrd@41:8
-42:12-42:13  base  'B' -> B@6:8 in=n4::C@42:8
-43:1-43:11  type  'DerivedOrd' -> n4::DerivedOrd@41:8 in=n4::operator<=>@43:12
-43:24-43:25  type  'B' -> B@6:8 in=(anonymous)@43:25
-43:27-43:28  type  'B' -> B@6:8 in=(anonymous)@43:28
-44:17-44:18  type  'B' -> B@6:8 in=(anonymous)@44:18
-51:16-51:22  base  'BiBase' -> BiBase@47:8 in=n5::BiDer@51:8
-55:13-55:14  base  'B' -> B@6:8 in=n6::D6@55:8
-56:15-56:16  type  'B' -> B@6:8 in=(anonymous)@56:16
-56:18-56:19  type  'B' -> B@6:8 in=(anonymous)@56:19
+39:16-39:23  type  'BaseOrd' -> BaseOrd@38:8 in=(anonymous)@39:23 routes=ord(::->BaseOrd@38:8)
+41:21-41:28  base  'BaseOrd' -> BaseOrd@38:8 in=n4::DerivedOrd@41:8 routes=ord(::->BaseOrd@38:8)
+42:12-42:13  base  'B' -> B@6:8 in=n4::C@42:8 routes=ord(::->B@6:8)
+43:1-43:11  type  'DerivedOrd' -> n4::DerivedOrd@41:8 in=n4::operator<=>@43:12 routes=ord(n4@40:11->n4::DerivedOrd@41:8)
+43:24-43:25  type  'B' -> B@6:8 in=(anonymous)@43:25 routes=ord(::->B@6:8)
+43:27-43:28  type  'B' -> B@6:8 in=(anonymous)@43:28 routes=ord(::->B@6:8)
+44:17-44:18  type  'B' -> B@6:8 in=(anonymous)@44:18 routes=ord(::->B@6:8)
+51:16-51:22  base  'BiBase' -> BiBase@47:8 in=n5::BiDer@51:8 routes=ord(::->BiBase@47:8)
+55:13-55:14  base  'B' -> B@6:8 in=n6::D6@55:8 routes=ord(::->B@6:8)
+56:15-56:16  type  'B' -> B@6:8 in=(anonymous)@56:16 routes=ord(::->B@6:8)
+56:18-56:19  type  'B' -> B@6:8 in=(anonymous)@56:19 routes=ord(::->B@6:8)
 59:28-59:29  type  'T' -> T@59:17 in=x@59:30
 59:42-59:43  expr  'x' -> x@59:30 in=pe@59:25
 59:47-59:48  expr  'x' -> x@59:30 in=pe@59:25
@@ -74,7 +74,7 @@
 65:52-65:54  operator  '++' def=operator++@16:5
 65:52-65:54  operator  '++' def=operator++@17:5
 65:52-65:54  operator  '++' -> operator++@17:5 spec=dep_postinc<n1::D1>@65:25 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8 adl-bring=n1@9:11<-n1::D1@10:8;::<-B@6:8 routes=ord(::->operator++@17:5),adl-ns(::->operator++@17:5) search=operator++:member+unqualified+adl(operator++@16:5,operator++@17:5)
-66:39-66:40  type  'B' -> B@6:8 in=a@66:42
+66:39-66:40  type  'B' -> B@6:8 in=a@66:42 routes=ord(::->B@6:8)
 66:45-66:46  type  'T' -> T@66:17 in=y@66:47
 66:52-66:53  expr  'a' -> a@66:42 in=dep_addassign@66:25
 66:57-66:58  expr  'y' -> y@66:47 in=dep_addassign@66:25
@@ -149,10 +149,10 @@
 79:18-79:20  type  'D1' -> n1::D1@10:8 q=79:14 in=r1@79:6 routes=qual(n1@9:11->n1::D1@10:8)
 80:1-80:3  nns  'n1' -> n1@9:11 in=d_global@80:8 routes=ord(::->n1@9:11)
 80:5-80:7  type  'D1' -> n1::D1@10:8 q=80:1 in=d_global@80:8 routes=qual(n1@9:11->n1::D1@10:8)
-81:11-81:19  expr  'd_global' -> d_global@80:8 in=r2@81:6
-81:23-81:31  expr  'd_global' -> d_global@80:8 in=r2@81:6
+81:11-81:19  expr  'd_global' -> d_global@80:8 in=r2@81:6 routes=ord(::->d_global@80:8)
+81:23-81:31  expr  'd_global' -> d_global@80:8 in=r2@81:6 routes=ord(::->d_global@80:8)
 81:20-81:22  operator  '==' -> operator==@12:6 in=r2@81:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8 adl-bring=n1@9:11<-n1::D1@10:8;::<-B@6:8 routes=ord(::->operator==@12:6),adl-ns(::->operator==@12:6) search=operator==:member+member-rev+unqualified+adl(operator==@12:6,operator==@27:6) ne-search=:::()
-83:14-83:15  type  'B' -> B@6:8 in=b@83:16
+83:14-83:15  type  'B' -> B@6:8 in=b@83:16 routes=ord(::->B@6:8)
 83:19-83:21  nns  'n1' -> n1@9:11 in=d@83:26 routes=ord(::->n1@9:11)
 83:23-83:25  type  'D1' -> n1::D1@10:8 q=83:19 in=d@83:26 routes=qual(n1@9:11->n1::D1@10:8)
 83:29-83:31  nns  'n2' -> n2@21:11 in=x@83:35 routes=ord(::->n2@21:11)
@@ -236,12 +236,12 @@
 113:16-113:18  expr  'bd' -> bd@83:68 in=use_all@83:6
 114:10-114:12  expr  'bd' -> bd@83:68 in=use_all@83:6
 114:13-114:14  operator  '+' -> (builtin) in=use_all@83:6 how=builtin adl-ns=n5@50:11,:: adl-cls=n5::BiDer@51:8,BiBase@47:8 adl-bring=n5@50:11<-n5::BiDer@51:8;::<-BiBase@47:8 routes=none search=operator+:member+unqualified+adl(operator+@13:5)
-115:18-115:19  type  'B' -> B@6:8 in=use_all@83:6
+115:18-115:19  type  'B' -> B@6:8 in=use_all@83:6 routes=ord(::->B@6:8)
 115:9-115:17  expr  'dep_cast' -> dep_cast<B, n1::D1>@76:34 found=dep_cast@76:34 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8 adl-bring=n1@9:11<-n1::D1@10:8;::<-B@6:8 routes=ord(::->dep_cast@76:34),adl-ns(::->dep_cast@76:34)
 115:21-115:22  expr  'd' -> d@83:26 in=use_all@83:6
-116:10-116:11  type  'B' -> B@6:8 in=use_all@83:6
+116:10-116:11  type  'B' -> B@6:8 in=use_all@83:6 routes=ord(::->B@6:8)
 116:12-116:13  expr  'd' -> d@83:26 in=use_all@83:6
-116:18-116:19  type  'B' -> B@6:8 in=use_all@83:6
+116:18-116:19  type  'B' -> B@6:8 in=use_all@83:6 routes=ord(::->B@6:8)
 116:20-116:21  expr  'd' -> d@83:26 in=use_all@83:6
 116:15-116:17  operator  '==' -> operator==@12:6 in=use_all@83:6 how=both adl-ns=:: adl-cls=B@6:8 adl-bring=::<-B@6:8 routes=ord(::->operator==@12:6),adl-ns(::->operator==@12:6) search=operator==:member+member-rev+unqualified+adl(operator==@12:6,operator==@27:6) ne-search=:::()
 117:9-117:16  expr  'dep_mul' -> dep_mul<n6::D6>@77:25 found=dep_mul@77:25 in=use_all@83:6 how=both adl-ns=n6@54:11,:: adl-cls=n6::D6@55:8,B@6:8 adl-bring=n6@54:11<-n6::D6@55:8;::<-B@6:8 routes=ord(::->dep_mul@77:25),adl-ns(::->dep_mul@77:25)

@@ -311,6 +311,8 @@ impl Sema<'_, '_> {
         loc: Loc,
         require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
+        self.written_walk_prov.nns_found_shadow = None;
+        self.written_walk_prov.nns_member_class_found = false;
         if let Some((p, pn)) = prefix
             && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
@@ -321,6 +323,12 @@ impl Sema<'_, '_> {
         }
         let scope = self.templ.member_scope.take();
         let chain = self.templ.member_dependent_chain.take();
+        let dep_member_qual = prefix.is_none()
+            && match scope {
+                Some(MemberScope::Dependent) => true,
+                Some(MemberScope::Class(c)) => self.is_dependent_type(self.tag_type(c)),
+                None => false,
+            };
         if prefix.is_none()
             && let Some(scope) = scope
             && let Some(r) = self.member_qualifier_first(scope, name, loc)
@@ -375,6 +383,9 @@ impl Sema<'_, '_> {
         }
         if in_chain {
             self.templ.member_dependent_chain = Some(n);
+        }
+        if dep_member_qual {
+            self.written_walk_prov.nns_member_class_found = true;
         }
         Some((ctx, n))
     }
@@ -483,6 +494,14 @@ impl Sema<'_, '_> {
                 if !found.decls.is_empty() {
                     let r = self.nested_name_from_member_found(name, &found, loc).map(
                         |(ctx, spelled)| {
+                            self.written_walk_prov.nns_member_class_found = true;
+                            self.written_walk_prov.nns_found_shadow =
+                                found.decls.iter().zip(&found.found).find_map(|(&x, &f)| {
+                                    (self.ast.first(x) == self.ast.first(spelled)
+                                        && f != x
+                                        && self.kind_of(f) == DeclKind::UsingShadow)
+                                        .then_some(f)
+                                });
                             let n = self.nns_component(None, ctx, spelled);
                             (ctx, n)
                         },

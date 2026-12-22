@@ -1,17 +1,17 @@
-11:9-11:12  type  'Tag' -> lib::Tag@10:8 in=(anonymous)@11:12
-12:9-12:12  type  'Tag' -> lib::Tag@10:8 in=(anonymous)@12:12
-13:1-13:4  type  'Tag' -> lib::Tag@10:8 in=lib::operator+@13:5
-13:15-13:18  type  'Tag' -> lib::Tag@10:8 in=(anonymous)@13:18
-13:20-13:23  type  'Tag' -> lib::Tag@10:8 in=(anonymous)@13:23
+11:9-11:12  type  'Tag' -> lib::Tag@10:8 in=(anonymous)@11:12 routes=ord(lib@9:11->lib::Tag@10:8)
+12:9-12:12  type  'Tag' -> lib::Tag@10:8 in=(anonymous)@12:12 routes=ord(lib@9:11->lib::Tag@10:8)
+13:1-13:4  type  'Tag' -> lib::Tag@10:8 in=lib::operator+@13:5 routes=ord(lib@9:11->lib::Tag@10:8)
+13:15-13:18  type  'Tag' -> lib::Tag@10:8 in=(anonymous)@13:18 routes=ord(lib@9:11->lib::Tag@10:8)
+13:20-13:23  type  'Tag' -> lib::Tag@10:8 in=(anonymous)@13:23 routes=ord(lib@9:11->lib::Tag@10:8)
 18:26-18:27  type  'T' -> T@18:17 in=(anonymous)@18:28
 25:28-25:29  type  'T' -> T@25:19 in=(anonymous)@25:29
-28:11-28:14  type  'Obj' -> Obj@20:8 in=o@28:15
-28:18-28:21  type  'Obj' -> Obj@20:8 in=p@28:23
+28:11-28:14  type  'Obj' -> Obj@20:8 in=o@28:15 routes=ord(::->Obj@20:8)
+28:18-28:21  type  'Obj' -> Obj@20:8 in=p@28:23 routes=ord(::->Obj@20:8)
 28:26-28:29  nns  'lib' -> lib@9:11 in=g@28:35 routes=ord(::->lib@9:11)
 28:31-28:34  type  'Tag' -> lib::Tag@10:8 q=28:26 in=g@28:35 routes=qual(lib@9:11->lib::Tag@10:8)
 29:24-29:25  expr  'f' -> f@17:5 in=fp@29:9 routes=ord(::->f@17:5)
-30:8-30:11  nns  'Obj' -> Obj@20:8 in=mp@30:14
-30:27-30:30  nns  'Obj' -> Obj@20:8 in=mp@30:14
+30:8-30:11  nns  'Obj' -> Obj@20:8 in=mp@30:14 routes=ord(::->Obj@20:8)
+30:27-30:30  nns  'Obj' -> Obj@20:8 in=mp@30:14 routes=ord(::->Obj@20:8)
 30:32-30:33  expr  'm' -> Obj::m@22:7 q=30:27 in=mp@30:14
 31:11-31:12  expr  'f' -> f@16:5 in=r@31:7 adl-ns= routes=ord(::->f@16:5)
 31:18-31:19  expr  'f' -> f@17:5 in=r@31:7 adl-ns= routes=ord(::->f@17:5)
@@ -25,7 +25,7 @@
 32:20-32:21  member  'm' -> Obj::m@22:7 in=calls@28:5
 32:29-32:30  expr  'o' -> o@28:15 in=calls@28:5
 32:31-32:32  member  's' -> Obj::s@24:14 in=calls@28:5
-32:39-32:42  nns  'Obj' -> Obj@20:8 in=calls@28:5
+32:39-32:42  nns  'Obj' -> Obj@20:8 in=calls@28:5 routes=ord(::->Obj@20:8)
 32:44-32:45  expr  's' -> Obj::s@23:14 q=32:39 in=calls@28:5
 32:51-32:52  expr  'o' -> o@28:15 in=calls@28:5
 32:53-32:54  member  't' -> Obj::t<double>@25:26 found=Obj::t@25:26 in=calls@28:5

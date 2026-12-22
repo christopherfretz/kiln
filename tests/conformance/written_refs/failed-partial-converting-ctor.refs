@@ -25,35 +25,35 @@
 20:8-20:9  spec-target  'F' -> F@18:58 in=F@20:8
 21:16-21:17  type  'P' -> P@19:26 in=F::type@21:9
 24:61-24:62  type  'T' -> T@24:29 in=(anonymous)@24:64
-26:36-26:38  type  'SV' -> SV@25:8 in=(anonymous)@26:38
-28:13-28:14  type  'X' -> X@27:12 in=R@28:7
-28:22-28:24  type  'P1' -> P1@26:8 in=R@28:7
-28:26-28:28  type  'P2' -> P2@24:8 in=R@28:7
-28:11-28:12  nns  'F' -> F@18:58 in=R@28:7
+26:36-26:38  type  'SV' -> SV@25:8 in=(anonymous)@26:38 routes=ord(::->SV@25:8)
+28:13-28:14  type  'X' -> X@27:12 in=R@28:7 routes=ord(::->X@27:12)
+28:22-28:24  type  'P1' -> P1@26:8 in=R@28:7 routes=ord(::->P1@26:8)
+28:26-28:28  type  'P2' -> P2@24:8 in=R@28:7 routes=ord(::->P2@24:8)
+28:11-28:12  nns  'F' -> F@18:58 in=R@28:7 routes=ord(::->F@18:58)
 28:31-28:35  type  'type' -> F<X, void, P2>::type@21:9 q=28:11 in=R@28:7
-29:20-29:21  type  'R' -> R@28:7 in=static_assert@29:1
-29:23-29:25  type  'P2' -> P2@24:8 in=static_assert@29:1
-29:15-29:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@29:1
-31:16-31:17  type  'X' -> X@27:12 in=(anonymous)@31:17
-32:36-32:38  type  'DV' -> DV@31:8 in=(anonymous)@32:38
-33:13-33:14  type  'X' -> X@27:12 in=D@33:7
-33:22-33:24  type  'P3' -> P3@32:8 in=D@33:7
-33:26-33:28  type  'P2' -> P2@24:8 in=D@33:7
-33:11-33:12  nns  'F' -> F@18:58 in=D@33:7
+29:20-29:21  type  'R' -> R@28:7 in=static_assert@29:1 routes=ord(::->R@28:7)
+29:23-29:25  type  'P2' -> P2@24:8 in=static_assert@29:1 routes=ord(::->P2@24:8)
+29:15-29:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@29:1 routes=ord(::->same@15:44)
+31:16-31:17  type  'X' -> X@27:12 in=(anonymous)@31:17 routes=ord(::->X@27:12)
+32:36-32:38  type  'DV' -> DV@31:8 in=(anonymous)@32:38 routes=ord(::->DV@31:8)
+33:13-33:14  type  'X' -> X@27:12 in=D@33:7 routes=ord(::->X@27:12)
+33:22-33:24  type  'P3' -> P3@32:8 in=D@33:7 routes=ord(::->P3@32:8)
+33:26-33:28  type  'P2' -> P2@24:8 in=D@33:7 routes=ord(::->P2@24:8)
+33:11-33:12  nns  'F' -> F@18:58 in=D@33:7 routes=ord(::->F@18:58)
 33:31-33:35  type  'type' -> F<X, void, P2>::type@21:9 q=33:11 in=D@33:7
-34:20-34:21  type  'D' -> D@33:7 in=static_assert@34:1
-34:23-34:25  type  'P2' -> P2@24:8 in=static_assert@34:1
-34:15-34:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@34:1
-36:15-36:16  type  'X' -> X@27:12 in=(anonymous)@36:16
-37:36-37:38  type  'PV' -> PV@36:7 in=(anonymous)@37:38
-38:13-38:14  type  'X' -> X@27:12 in=A@38:7
-38:22-38:24  type  'P4' -> P4@37:8 in=A@38:7
-38:26-38:28  type  'P2' -> P2@24:8 in=A@38:7
-38:11-38:12  nns  'F' -> F@18:58 in=A@38:7
+34:20-34:21  type  'D' -> D@33:7 in=static_assert@34:1 routes=ord(::->D@33:7)
+34:23-34:25  type  'P2' -> P2@24:8 in=static_assert@34:1 routes=ord(::->P2@24:8)
+34:15-34:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@34:1 routes=ord(::->same@15:44)
+36:15-36:16  type  'X' -> X@27:12 in=(anonymous)@36:16 routes=ord(::->X@27:12)
+37:36-37:38  type  'PV' -> PV@36:7 in=(anonymous)@37:38 routes=ord(::->PV@36:7)
+38:13-38:14  type  'X' -> X@27:12 in=A@38:7 routes=ord(::->X@27:12)
+38:22-38:24  type  'P4' -> P4@37:8 in=A@38:7 routes=ord(::->P4@37:8)
+38:26-38:28  type  'P2' -> P2@24:8 in=A@38:7 routes=ord(::->P2@24:8)
+38:11-38:12  nns  'F' -> F@18:58 in=A@38:7 routes=ord(::->F@18:58)
 38:31-38:35  type  'type' -> F<X, void, P2>::type@21:9 q=38:11 in=A@38:7
-39:20-39:21  type  'A' -> A@38:7 in=static_assert@39:1
-39:23-39:25  type  'P2' -> P2@24:8 in=static_assert@39:1
-39:15-39:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@39:1
+39:20-39:21  type  'A' -> A@38:7 in=static_assert@39:1 routes=ord(::->A@38:7)
+39:23-39:25  type  'P2' -> P2@24:8 in=static_assert@39:1 routes=ord(::->P2@24:8)
+39:15-39:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@39:1 routes=ord(::->same@15:44)
 keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> place=written:nns@28:11
 keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> root[0]=F<X, void, P2>
