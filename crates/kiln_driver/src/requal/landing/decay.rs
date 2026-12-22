@@ -3,7 +3,7 @@
 //! a different overload, or a constant-expression observer.
 use std::collections::{HashMap, HashSet};
 
-use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as D, TemplLinkKind};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as D, TemplLinkKind, TlsKind, VarStorage};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind as E, StringKind, TraitKind};
 use kiln_ast::ids::{LambdaId, ListId};
 use kiln_ast::stmt::{IfKind, StmtKind as S};
@@ -12,8 +12,10 @@ use kiln_ast::{Ast, DeclId, ExprId, StmtId};
 use kiln_source::Loc;
 
 use super::RequalSession;
+mod call_op;
 mod holders;
 mod stream;
+pub(super) use call_op::CallOpFound;
 pub(super) use holders::LiteralHoldersIndex;
 pub use holders::{
     HoldersInexactReason, StringizedHolder, StringizedHolders, stringized_literal_holders,
@@ -49,7 +51,7 @@ pub fn stringized_literal_kind(session: &RequalSession<'_, '_>, at: Loc) -> Stri
     let Some(Some(site)) = index.sites.get(&at) else { return StringizedKind::Unknown };
     match *site {
         Use::Bound => StringizedKind::LengthObserved,
-        Use::Argument(call, i) => classify_argument(ast, session.sm, call, i),
+        Use::Argument(call, i) => classify_argument(session, call, i),
     }
 }
 
@@ -106,14 +108,13 @@ pub fn stringized_literal_kind_in(
     }
 }
 
-fn classify_argument(
-    ast: &Ast,
-    sm: &kiln_source::SourceManager,
-    call: ExprId,
-    i: usize,
-) -> StringizedKind {
+fn classify_argument(session: &RequalSession<'_, '_>, call: ExprId, i: usize) -> StringizedKind {
+    let ast = session.ast;
+    let sm = session.sm;
     let ok = match ast.exprs.get(call).kind() {
-        E::CXXOperatorCallExpr => i == 1 && stream::accepts(ast, sm, call),
+        E::CXXOperatorCallExpr => {
+            (i == 1 && stream::accepts(ast, sm, call)) || call_op::accepts(session, call, i)
+        }
         E::CallExpr => free_call(ast, call).is_some_and(|d| parameter(ast, d, i, true)),
         E::CXXTemporaryObjectExpr | E::CXXConstructExpr => {
             constructor(ast, call).is_some_and(|d| parameter(ast, d, i, false))
@@ -121,6 +122,26 @@ fn classify_argument(
         _ => false,
     };
     if ok { StringizedKind::Decays } else { StringizedKind::Unknown }
+}
+
+/// WP-5520 R1: eligible block-scope automatic local variable whose initializer
+/// becomes an evaluated expression root (excludes `constexpr`, `constinit`,
+/// `static`, `extern`, `thread_local`, structured bindings, and `INVALID`).
+pub(super) fn is_r1_local_var(ast: &Ast, d: DeclId) -> bool {
+    let node = ast.decls.get(d);
+    if node.kind() != D::Var
+        || node.has(DeclFlags::INVALID)
+        || ast.decls.decomp_bindings(d).is_some()
+    {
+        return false;
+    }
+    let Some(v) = ast.decls.var(d) else {
+        return false;
+    };
+    !v.spec.is_constexpr()
+        && !v.spec.is_constinit()
+        && matches!(v.spec.storage(), VarStorage::None | VarStorage::Register)
+        && v.spec.tls() == TlsKind::None
 }
 
 #[derive(Clone, Copy)]
@@ -324,7 +345,7 @@ fn collect_holder_hits(
                 if matches!(mode, HolderMode::ConcreteLambda | HolderMode::PatternLambda) {
                     StringizedKind::Unknown
                 } else {
-                    classify_argument(session.ast, session.sm, call, i)
+                    classify_argument(session, call, i)
                 }
             }
             HolderUse::Ambiguous => StringizedKind::Unknown,
@@ -517,29 +538,65 @@ fn statements_for_holder(
             S::ReturnStmt => roots.extend(stmts.return_value(s)),
             S::IfStmt if stmts.if_kind(s) == IfKind::Ordinary => {
                 let x = stmts.if_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && is_r1_local_var(ast, cv)
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    roots.push(init);
+                    lambda_roots.push(init);
+                }
                 roots.extend(x.cond);
                 stack.extend(x.then);
                 stack.extend(x.els);
             }
-            S::SwitchStmt => stack.push(stmts.switch_data(s).body),
+            S::SwitchStmt => {
+                let x = stmts.switch_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && is_r1_local_var(ast, cv)
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    roots.push(init);
+                    lambda_roots.push(init);
+                }
+                roots.push(x.cond);
+                stack.push(x.body);
+            }
             S::CaseStmt => stack.push(stmts.case_data(s).sub),
             S::DefaultStmt => stack.push(stmts.default_sub(s)),
             S::WhileStmt | S::ForStmt | S::DoStmt => {
                 let x = stmts.loop_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && is_r1_local_var(ast, cv)
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    roots.push(init);
+                    lambda_roots.push(init);
+                }
                 roots.extend(x.cond);
                 roots.extend(x.inc);
                 stack.extend(x.body);
             }
-            // Do not walk DeclStmt as an expression root (T v(#x), auto& r = #x,
-            // char a[] = #x stay excluded), but discover runtime non-constexpr
-            // local lambdas such as `auto g = [](auto x) { ... };`.
+            // WP-5520 R1: eligible automatic local initializers enter `roots`
+            // (so only a literal inside a proven call or bound observer is
+            // classified; `const char* p = #x`, `T v(#x)`, `auto& r = #x`,
+            // `char a[] = #x`, and structured bindings stay excluded). Every
+            // non-constexpr local (including R1 locals) also feeds
+            // `lambda_roots` so a lambda wrapped in a constructor or list
+            // initializer (`Fn g = [&]{...};`) stays a discovered child lambda.
             S::DeclStmt => {
                 for d in ast.lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
                     if let Some(v) = ast.decls.var(d)
-                        && !v.spec.is_constexpr()
                         && let Some(init) = v.init
                     {
-                        lambda_roots.push(init);
+                        if is_r1_local_var(ast, d) {
+                            roots.push(init);
+                        }
+                        if !v.spec.is_constexpr() {
+                            lambda_roots.push(init);
+                        }
                     }
                 }
             }
@@ -740,18 +797,52 @@ fn statements(ast: &Ast, body: StmtId, roots: &mut Vec<ExprId>) {
             S::ReturnStmt => roots.extend(stmts.return_value(s)),
             S::IfStmt if stmts.if_kind(s) == IfKind::Ordinary => {
                 let x = stmts.if_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && is_r1_local_var(ast, cv)
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    roots.push(init);
+                }
                 roots.extend(x.cond);
                 stack.extend(x.then);
                 stack.extend(x.els);
             }
-            S::SwitchStmt => stack.push(stmts.switch_data(s).body),
+            S::SwitchStmt => {
+                let x = stmts.switch_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && is_r1_local_var(ast, cv)
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    roots.push(init);
+                }
+                roots.push(x.cond);
+                stack.push(x.body);
+            }
             S::CaseStmt => stack.push(stmts.case_data(s).sub),
             S::DefaultStmt => stack.push(stmts.default_sub(s)),
             S::WhileStmt | S::ForStmt | S::DoStmt => {
                 let x = stmts.loop_data(s);
+                stack.extend(x.init);
+                if let Some(cv) = x.cond_var
+                    && is_r1_local_var(ast, cv)
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    roots.push(init);
+                }
                 roots.extend(x.cond);
                 roots.extend(x.inc);
                 stack.extend(x.body);
+            }
+            S::DeclStmt => {
+                for d in ast.lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
+                    if is_r1_local_var(ast, d)
+                        && let Some(init) = ast.decls.var(d).and_then(|v| v.init)
+                    {
+                        roots.push(init);
+                    }
+                }
             }
             _ => {}
         }

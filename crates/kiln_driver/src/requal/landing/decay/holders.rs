@@ -12,7 +12,7 @@ use kiln_source::Loc;
 
 use super::{
     HolderMode, HolderUse, RequalSession, StringizedKind, classify_argument, classify_holder,
-    ensure_holder_index, is_function_holder_kind,
+    ensure_holder_index, is_function_holder_kind, is_r1_local_var,
 };
 
 /// One direct function-like definition holding a string literal and its
@@ -351,7 +351,7 @@ impl LiteralHoldersIndex {
                             ) {
                                 StringizedKind::Unknown
                             } else {
-                                classify_argument(ast, session.sm, call, i)
+                                classify_argument(session, call, i)
                             }
                         }
                         Some(HolderUse::Ambiguous) | None => StringizedKind::Unknown,
@@ -412,6 +412,7 @@ fn is_body_owned_local_var(ast: &Ast, d: DeclId) -> bool {
         return false;
     };
     !v.spec.is_constexpr()
+        && !v.spec.is_constinit()
         && matches!(v.spec.storage(), VarStorage::None | VarStorage::Register)
         && v.spec.tls() == TlsKind::None
 }
@@ -464,7 +465,15 @@ fn collect_direct_body_lits(
                     let i = *stmts.if_data(s);
                     let branch_outside = outside_eval || stmts.if_kind(s) != IfKind::Ordinary;
                     if let Some(st) = i.init {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push((st, branch_outside));
+                    }
+                    if let Some(cv) = i.cond_var
+                        && is_body_owned_local_var(ast, cv)
+                    {
+                        body_owned_local_vars.insert(cv);
+                        if let Some(init) = ast.decls.var(cv).and_then(|v| v.init) {
+                            expr_stack.push((init, branch_outside || !is_r1_local_var(ast, cv)));
+                        }
                     }
                     if let Some(e) = i.cond {
                         expr_stack.push((e, branch_outside));
@@ -479,9 +488,17 @@ fn collect_direct_body_lits(
                 S::SwitchStmt => {
                     let w = *stmts.switch_data(s);
                     if let Some(st) = w.init {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push((st, outside_eval));
                     }
-                    expr_stack.push((w.cond, true));
+                    if let Some(cv) = w.cond_var
+                        && is_body_owned_local_var(ast, cv)
+                    {
+                        body_owned_local_vars.insert(cv);
+                        if let Some(init) = ast.decls.var(cv).and_then(|v| v.init) {
+                            expr_stack.push((init, outside_eval || !is_r1_local_var(ast, cv)));
+                        }
+                    }
+                    expr_stack.push((w.cond, outside_eval));
                     stmt_stack.push((w.body, outside_eval));
                 }
                 S::CaseStmt => {
@@ -507,7 +524,15 @@ fn collect_direct_body_lits(
                 S::WhileStmt | S::ForStmt | S::DoStmt => {
                     let l = *stmts.loop_data(s);
                     if let Some(st) = l.init {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push((st, outside_eval));
+                    }
+                    if let Some(cv) = l.cond_var
+                        && is_body_owned_local_var(ast, cv)
+                    {
+                        body_owned_local_vars.insert(cv);
+                        if let Some(init) = ast.decls.var(cv).and_then(|v| v.init) {
+                            expr_stack.push((init, outside_eval || !is_r1_local_var(ast, cv)));
+                        }
                     }
                     if let Some(e) = l.cond {
                         expr_stack.push((e, outside_eval));
@@ -524,7 +549,8 @@ fn collect_direct_body_lits(
                         if is_body_owned_local_var(ast, decl) {
                             body_owned_local_vars.insert(decl);
                             if let Some(init) = ast.decls.var(decl).and_then(|v| v.init) {
-                                expr_stack.push((init, true));
+                                expr_stack
+                                    .push((init, outside_eval || !is_r1_local_var(ast, decl)));
                             }
                         }
                     }

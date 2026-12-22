@@ -7609,10 +7609,10 @@ call either query pay nothing):
   lambda's call operator (pattern and each specialization) is. A literal used
   as a plain call argument inside a lambda body answers `Unknown` today
   (unchanged from WP-5503). An occurrence in a body outside the evaluated
-  call/bound walker (such as a non-static local variable initializer,
-  `if constexpr`, capture initializer, or `try`/`asm`/coroutine statement)
-  attributes `Unknown` to that holder unless the holder also observes the
-  array bound.
+  call/bound walker (such as a structured binding initializer, range-for
+  statement, `if constexpr`, capture initializer, or `try`/`asm`/coroutine
+  statement) attributes `Unknown` to that holder unless the holder also observes
+  the array bound.
 - **Exactness and `HoldersInexactReason`**. `exact` is `true` only when
   `holders` is guaranteed to cover every place in this translation unit where
   `literal` is evaluated or observed; unreachable tentative-parse orphan
@@ -7650,6 +7650,92 @@ call either query pay nothing):
   else `Decays`. Existing `stringized_literal_kind` and
   `stringized_literal_kind_in` keep their signatures and answers unchanged, and
   no PCH snapshot, module image, or AST format change is required.
+
+WP-5520 adds three proof rules to the `Decays` positive list of
+`stringized_literal_kind`, `stringized_literal_kind_in`,
+`stringized_argument_certificate`, and `stringized_literal_holders` (and
+`stringized_literal_holders_at`), with no public API change and no PCH snapshot,
+module image, or AST format change:
+
+- **R1 (Block-scope variable initializer and control-statement roots)**. The
+  initializer of a block-scope variable that is `DeclKind::Var`, not a
+  structured binding (`DecompositionDecl`), not `INVALID`, not `constexpr` or
+  `constinit`, automatic (`VarStorage::None` or `Register`, refusing `static`
+  and `extern`), and non-`thread_local` becomes an expression root of the same
+  evaluated walk (`inspect` / `HolderWalker`) when written in a `DeclStmt`, an
+  init-statement (declaration or expression statement), or a condition
+  declaration of an ordinary `if`, `switch`, `while`, `for`, or `do` statement
+  (together with the `switch` condition expression). Only a literal passed as an
+  argument of a proven call (or observed by a direct `sizeof` / array-reference
+  binding) inside that initializer is classified. A block-scope `const` integral
+  variable needs no separate refusal because every accepted callee is
+  non-`constexpr` (and no mode makes an ordinary function, user constructor, or
+  `operator()` implicitly `constexpr`), so a proven call is never evaluated as a
+  core constant expression ([expr.const]/5.2) and its return type does not
+  depend on the literal's bound. The following remain excluded: a literal that
+  is itself the initializer or bound by it (`const char* p = #x`, `auto p = #x`,
+  `auto& r = #x`, `char a[] = #x`), direct/list/copy variable construction
+  (`T v(#x)`, `T v{#x}`, `T v = #x`) and converting-constructor initializers
+  wrapping a call through a bare `CXXConstructExpr` (including C++14 elidable
+  copy-construction), structured bindings, `static`/`thread_local`/`constexpr`/
+  `constinit` locals (which stay `NonBodyOccurrence` in
+  `stringized_literal_holders`), range-for statements including C++20 range-for
+  init-statements, `if constexpr` (including its init-statement and discarded
+  branches) and `if consteval`, default member initializers, default arguments,
+  namespace-scope initializers, constructor mem-initializers, statement
+  expressions inside `sizeof`, nested lambda bodies, and local class members.
+  `stringized_literal_holders` aligns with R1 by visiting condition-variable
+  initializers as direct body-owned local variables (moving them from
+  `NonBodyOccurrence` to exact holder entries) and propagating the enclosing
+  statement's outside-evaluated flag so R1 roots at evaluated scope preserve
+  `Decays` while those nested inside non-evaluated wrappers stay `Unknown`.
+  R1 initializers (`DeclStmt`, init-statements, and condition declarations) also
+  feed child-lambda discovery, so a lambda wrapped in a constructor or list
+  initializer (`Fn g = [&]{...};`, `if (Fn g = [&]{...}; c)`,
+  `if (Fn g = [&]{...})`) is discovered as a direct child lambda of the
+  enclosing function (preserving `LengthObserved` for bound observers and
+  `Unknown` for plain call arguments inside the lambda body, never `Decays`).
+- **R2 (Non-template call operator)**. A `CXXOperatorCallExpr` for `operator()`
+  at argument index `i >= 1` (parameter `i - 1`) on an object whose canonical
+  type is a complete, non-dependent, non-lambda, non-local, non-pattern class
+  `C` (including a concrete class template specialization) proves `Decays` when
+  a memoized transitive scan of `C` and all its bases finds: every base is
+  complete and non-dependent; across `C` and all bases (including through
+  `using Base::operator();` or a single virtual-base subobject) there is
+  **exactly one** canonical `operator()` declaration, a non-template member
+  function (refusing any second `operator()` in `C` or a base, derived hiding a
+  base's `operator()`, ambiguous lookup across bases, duplicate non-virtual base
+  subobjects, any `operator()` template alongside it, or an unresolved using);
+  and neither `C` nor any base declares a conversion function to a pointer or
+  reference to function (or reference to pointer to function) or any conversion
+  function template ([over.call.object]/2 surrogates; non-function conversions
+  such as `operator bool()` do not refuse). Every redeclaration of the selected
+  `operator()` must have no explicit object parameter, not be `static`,
+  `deleted`, `constexpr`, `consteval`, immediate, immediate-escalating,
+  `INVALID`, or constrained, must pass the D1/D3 attribute and `format`
+  refusals, and must have a fixed parameter `i - 1` (not `...`) of canonical
+  type `const char*` (not `const void*`). When `C` is a class template
+  specialization whose parameter substituted to `const char*` (e.g.,
+  `H<const char*>`), the specialization's concrete parameter qualifies; an
+  array-reference substitution (`H<const char (&)[N]>`) observes the bound, and a
+  dependent object in a template pattern remains `Deferred`.
+- **R3 (Member-template call operator)**. Under the same object, hierarchy,
+  surrogate, and method restrictions as R2, a `CXXOperatorCallExpr` for
+  `operator()` also proves `Decays` when the sole `operator()` declaration
+  across `C` and all bases is a single `FunctionTemplate` (refusing more than
+  one `operator()` template or any non-template `operator()` overload), the
+  callee is an implicit specialization (not an explicit specialization) called
+  with no explicit template arguments, neither the template, its parameters, nor
+  the pattern or specialization carries any constraint (`requires`-clause,
+  type-constraint, or constrained `auto`), and in the member template's own
+  pattern declaration on `C` no parameter pack precedes `i - 1` and parameter
+  `i - 1` is a fixed, non-dependent `const char*` (so the literal takes no part
+  in template argument deduction; a fixed `const char*` before a trailing
+  parameter pack qualifies, while a literal in a pack or dependent parameter
+  position refuses). For a class template specialization (such as
+  `G<const char*>`), the pattern is read from the specialization's member
+  template, where class-template parameters are already substituted while
+  member-template parameters remain dependent.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members

@@ -294,6 +294,7 @@ pub(super) struct LandingState {
     literals: OnceCell<decay::Index>,
     per_holder: std::cell::RefCell<HashMap<DeclId, decay::HolderIndex>>,
     holders: OnceCell<Box<decay::LiteralHoldersIndex>>,
+    call_op_classes: std::cell::RefCell<HashMap<DeclId, decay::CallOpFound>>,
     /// Nesting depth of certified queries: inside one, a row written in a
     /// macro is read from its rows, not refused.
     depth: Cell<u32>,
