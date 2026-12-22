@@ -7617,13 +7617,17 @@ call either query pay nothing):
   occurrence in a structured binding initializer, range-for statement,
   `if constexpr`, capture initializer, parenthesized aggregate initialization,
   or `try`/`asm`/coroutine statement) attributes `Unknown` to that holder
-  unless the holder also observes the array bound; by contrast, a literal whose
-  only path inside a parenthesized aggregate initializer is covered by a proven
-  call (such as `Agg(rep(#x, 1))`) answers `Decays`, and a child lambda inside
-  a C++20 range-for init-statement (declaration or expression) or a
-  non-`constexpr` C++26 structured-binding condition declaration is discovered
-  as a direct child lambda of the enclosing function (preserving
-  `LengthObserved` / exact `Unknown`, never `Decays`).
+  unless the holder also observes the array bound; a literal inside a
+  parenthesized aggregate initializer answers `Decays` only when the same call
+  node is also reached by the evaluated walk on another path (such as a shared
+  pack-expansion call where another element is reached by the evaluated walk),
+  while lone forms (`Agg(rep(#x, 1))`, `Agg v(rep(#x, 1))`, or a pack whose
+  elements are all aggregates) answer exact `Unknown`; and a child lambda
+  inside a non-`constexpr` C++20 range-for init-statement declaration, a C++20
+  range-for expression init-statement, or a non-`constexpr` C++26
+  structured-binding condition declaration is discovered as a direct child
+  lambda of the enclosing function (preserving `LengthObserved`, exact
+  `Unknown`, or exact `Deferred` for a generic lambda, never `Decays`).
 - **Exactness and `HoldersInexactReason`**. `exact` is `true` only when
   `holders` is guaranteed to cover every place in this translation unit where
   `literal` is evaluated or observed; unreachable tentative-parse orphan
@@ -7656,8 +7660,10 @@ call either query pay nothing):
      the same macro-delivered token location.
   4. `DisallowedHolder`: `literal` occurs directly inside a function-like
      definition refused by `classify_holder` (`constexpr`/`consteval`/immediate,
-     `INVALID`, local class member, lambda in a `requires`-expression, or
-     lambda with a disallowed owner).
+     `INVALID`, local class member, lambda in a `requires`-expression, lambda
+     with a disallowed owner, or a lambda in a position not walked for
+     child-lambda discovery such as a `constexpr` condition or range-for init
+     variable or a range-for body).
   5. `NonBodyOccurrence`: `literal` occurs outside any function-like
      definition's direct body (variable or static-member initializer, `static`/
      `constexpr` local variable initializer, default argument, default member
@@ -7714,18 +7720,19 @@ module image, or AST format change:
   statement's outside-evaluated flag so R1 roots at evaluated scope preserve
   `Decays` while those nested inside non-evaluated wrappers stay `Unknown`.
   R1 initializers (`DeclStmt`, init-statements, and condition declarations),
-  every non-constexpr condition variable (including C++26 structured-binding
-  condition declarations), and C++20 range-for init-statements also feed
-  child-lambda discovery (while R1 roots remain R1-only and exclude range-for),
-  so a lambda wrapped in a constructor or list initializer (`Fn g = [&]{...};`,
+  every non-`constexpr` condition variable (including C++26 structured-binding
+  condition declarations), and C++20 range-for init-statements (non-`constexpr`
+  declarations and expression init-statements) also feed child-lambda discovery
+  (while R1 roots remain R1-only and exclude range-for), so a lambda wrapped in
+  a constructor or list initializer (`Fn g = [&]{...};`,
   `if (Fn g = [&]{...}; c)`, `if (Fn g = [&]{...})`,
   `switch (FnI g = [&]{...})`, `while (Fn g = [&]{...})`,
   `for (; Fn g = [&]{...};)`,
   `if (auto [a, b] = P{[&]{...}, 1})`,
   `for (Fn g = [&]{...}; int e : arr)`) is discovered as a direct child lambda
-  of the enclosing function (preserving `LengthObserved` for bound observers
-  and `Unknown` for plain call arguments inside the lambda body, never
-  `Decays`).
+  of the enclosing function (preserving `LengthObserved` for bound observers,
+  exact `Unknown` for plain call arguments, or exact `Deferred` for a generic
+  lambda, never `Decays`).
 - **R2 (Non-template call operator)**. A `CXXOperatorCallExpr` for `operator()`
   at argument index `i >= 1` (parameter `i - 1`) on an object whose canonical
   type is a complete, non-dependent, non-lambda, non-local, non-pattern class
@@ -7817,15 +7824,26 @@ module image, or AST format change):
       `<<` on a `std::basic_ostream<char, std::char_traits<char>>` lvalue (with
       at most one `DerivedToBase` implicit cast) whose right operand decays
       directly (`ArrayToPointerDecay` on `StringLiteral`) to `const char*` for
-      a non-`constexpr` implicit specialization of a system-header
-      `::std::operator<<` function template, AND every `operator<<` declaration
-      anywhere in the translation unit resides in `::std` in a system header
-      (excluding all user-defined `operator<<` overloads, templates, and hidden
-      friends). Because `[ostream.inserters.character]` character-array
-      inserters take `const char*` (never `const char (&)[N]`), changing
-      `literal`'s array length cannot alter overload resolution, template
-      deduction, a type, a `sizeof`/array-reference binding, or
-      constant-expression evaluation anywhere in this translation unit.
+      a non-`constexpr` specialization of a system-header `::std::operator<<`
+      function template that is not an explicit specialization
+      (`SpecKind != ExplicitSpecialization`, allowing implicit instantiations
+      and explicit instantiation declarations such as `extern template
+      operator<<`), taking `basic_ostream<char, char_traits<char>>&` and
+      `const char*`, AND every `operator<<` declaration anywhere in the
+      translation unit resides in `::std` in a system header (excluding all
+      user-defined `operator<<` overloads, templates, and hidden friends).
+      Although the rvalue stream inserter (`[ostream.rvalue]`,
+      `template<class Ostream, class T> Ostream&& operator<<(Ostream&&, const
+      T&)`) passes the all-in-`::std` screen and deduces `T = char[N]`, D2
+      checks that the left operand is an lvalue (`ValueCategory::LValue`), for
+      which `Ostream` deduces to an lvalue reference and fails its rvalue-stream
+      constraint regardless of `N`, so `[ostream.rvalue]` is never viable for an
+      lvalue stream whatever the literal's bound is, while
+      `[ostream.inserters.character]` character-array inserters take
+      `const char*`. Therefore changing `literal`'s array length cannot alter
+      overload resolution, template deduction, a type, a
+      `sizeof`/array-reference binding, or constant-expression evaluation
+      anywhere in this translation unit.
   - *Templates*: `exact == true` with `verdict == Decays` holds only when
     `holders` is non-empty and every listed holder (including any pattern)
     answers `Decays` (never when any holder is `Deferred`). When

@@ -8,15 +8,21 @@
 
 use kiln_ast::decl::{DeclKind, TemplLinkKind};
 use kiln_ast::dump::AstNames;
-use kiln_ast::expr::ExprKind;
+use kiln_ast::expr::{CastKind, ExprKind};
+use kiln_ast::names::OverloadedOperator;
+use kiln_ast::templates::SpecKind;
+use kiln_ast::written_refs::{QualLink, WrittenRefId};
 use kiln_ast::{Ast, DeclId, ExprId};
 use kiln_driver::front_end::{FrontEnd, run_front_end};
 use kiln_driver::{
-    HoldersInexactReason, LandingReason, RequalReason, StringizedHolder, StringizedHolders,
-    StringizedKind, stringized_argument_certificate, stringized_literal_holders,
-    stringized_literal_holders_at, stringized_literal_kind, stringized_literal_kind_in,
+    Before, HoldersInexactReason, Landing, LandingReason, PlacementCertificate, RequalReason,
+    StringizedHolder, StringizedHolders, StringizedKind, stringized_argument_certificate,
+    stringized_literal_holders, stringized_literal_holders_at, stringized_literal_kind,
+    stringized_literal_kind_in,
 };
-use kiln_source::Loc;
+use kiln_lex::{Punct, TokKind};
+use kiln_pp::{DeliveredBefore, Place};
+use kiln_source::{Loc, Span};
 
 use super::{RefRole, RequalSession, Scratch, ns, options};
 
@@ -220,10 +226,95 @@ fn assert_all_queries_pack(
     assert_eq!(holders_snap(fe.ast, &by_id), *expected_holders, "{ctx}: holders");
 }
 
+#[allow(clippy::too_many_arguments, reason = "whole-certificate assertion helper")]
+fn assert_macro_arg_cert_exact(
+    fe: &FrontEnd<'_, '_>,
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    expected_site_text: &str,
+    expected_before_kind: TokKind,
+    lits_and_outcomes: &[(ExprId, StringizedKind, Result<(), RequalReason>)],
+    str_first: bool,
+    ctx: &str,
+) {
+    let pp = fe.pp.record().expect("pp record");
+    let refs = &fe.ast.written_refs;
+    let lo = match replaced {
+        0 => refs.get(row).range.lo,
+        1 => match refs.get(row).qualifier.link() {
+            QualLink::Entry(q) => refs.get(q).range.lo,
+            other => panic!("{ctx}: expected 1 qualifier component, got {other:?}"),
+        },
+        other => panic!("{ctx}: unsupported replaced={other}"),
+    };
+    let hi = refs.get(row).range.hi;
+    let expected_site = pp
+        .written_range(fe.sm, Span::new(lo, hi))
+        .unwrap_or_else(|e| panic!("{ctx}: written_range failed: {e:?}"));
+    assert!(
+        matches!(expected_site.place, Place::Arg { .. }),
+        "{ctx}: expected Place::Arg, got {:?}",
+        expected_site.place
+    );
+    let file_text = fe.sm.text(expected_site.file);
+    let actual_site_text = &file_text[expected_site.lo as usize..expected_site.hi as usize];
+    assert_eq!(actual_site_text, expected_site_text, "{ctx}: written site text");
+
+    let expected_before = match pp.delivered_before(fe.sm, lo) {
+        Some(DeliveredBefore::Token(prev)) => {
+            Some(Before::Token { at: prev, kind: expected_before_kind })
+        }
+        other => panic!("{ctx}: expected DeliveredBefore::Token, got {other:?}"),
+    };
+
+    let eval_landing = Landing {
+        at: lo,
+        exp: None,
+        row: Some(row),
+        before: expected_before,
+        stringized_at: None,
+        stringized_kind: None,
+        verdict: Ok(()),
+    };
+    let str_landings: Vec<Landing> = lits_and_outcomes
+        .iter()
+        .map(|&(lit, kind, verdict)| Landing {
+            at: Loc::INVALID,
+            exp: None,
+            row: None,
+            before: None,
+            stringized_at: Some(first_macro_loc(fe.ast, lit)),
+            stringized_kind: Some(kind),
+            verdict,
+        })
+        .collect();
+    let mut landings = Vec::with_capacity(str_landings.len() + 1);
+    if str_first {
+        landings.extend(str_landings);
+        landings.push(eval_landing);
+    } else {
+        landings.push(eval_landing);
+        landings.extend(str_landings);
+    }
+    let expected = PlacementCertificate { site: expected_site, definition: None, landings };
+    let target = session.projected_ref_owner(row).expect("projected_ref_owner");
+    let cert = stringized_argument_certificate(session, row, replaced, target, false)
+        .unwrap_or_else(|e| panic!("{ctx}: missing certificate: {e:?}"));
+    assert_eq!(cert, expected, "{ctx}: whole PlacementCertificate equality");
+    let expected_admissible = lits_and_outcomes.iter().try_for_each(|&(_, _, v)| v);
+    assert_eq!(cert.admissible(), expected_admissible, "{ctx}: certificate admissible");
+}
+
+#[allow(clippy::too_many_arguments, reason = "test assertion helper over whole certificate")]
 fn assert_macro_expr_cert_refused(
     fe: &FrontEnd<'_, '_>,
     session: &RequalSession<'_, '_>,
     var_name: &str,
+    lit_text: &str,
+    expected_site_text: &str,
+    expected_before_kind: TokKind,
+    str_first: bool,
     expected_kind: StringizedKind,
     expected_reason: LandingReason,
     ctx: &str,
@@ -240,30 +331,18 @@ fn assert_macro_expr_cert_refused(
             .then_some(id)
         })
         .unwrap_or_else(|| panic!("{ctx}: missing macro written ref for {var_name}"));
-    let target = session.projected_ref_owner(row).expect("projected_ref_owner");
-    let cert = stringized_argument_certificate(session, row, 1, target, false)
-        .unwrap_or_else(|e| panic!("{ctx}: missing certificate for {var_name}: {e:?}"));
-    assert_eq!(
-        cert.admissible(),
-        Err(RequalReason::Landing(expected_reason)),
-        "{ctx}: certificate admissible for {var_name}"
+    let lit = find_macro_literal_eq(fe.ast, lit_text);
+    assert_macro_arg_cert_exact(
+        fe,
+        session,
+        row,
+        1,
+        expected_site_text,
+        expected_before_kind,
+        &[(lit, expected_kind, Err(RequalReason::Landing(expected_reason)))],
+        str_first,
+        &format!("{ctx} ({var_name})"),
     );
-    assert_eq!(cert.landings.len(), 2, "{ctx}: expected 2 landings for {var_name}");
-    let str_landing =
-        cert.landings.iter().find(|l| l.stringized_kind.is_some()).expect("stringized landing");
-    assert_eq!(
-        str_landing.stringized_kind,
-        Some(expected_kind),
-        "{ctx}: stringized landing kind for {var_name}"
-    );
-    assert_eq!(
-        str_landing.verdict,
-        Err(RequalReason::Landing(expected_reason)),
-        "{ctx}: stringized landing verdict for {var_name}"
-    );
-    let eval_landing =
-        cert.landings.iter().find(|l| l.row == Some(row)).expect("evaluated landing");
-    assert_eq!(eval_landing.verdict, Ok(()), "{ctx}: evaluated landing verdict for {var_name}");
 }
 
 /// Pins the four observed multi-occurrence pack-expansion programs, both orders
@@ -473,11 +552,24 @@ void run_core() {
                     &format!("{ctx} pack_shared_call"),
                 );
 
-                for var_name in ["v", "vq", "a", "f", "b", "p", "q", "c"] {
+                for (var_name, lit_text, before_kind) in [
+                    ("v", "d::v", TokKind::Punct(Punct::LParen)),
+                    ("vq", "detail::vq", TokKind::Punct(Punct::Comma)),
+                    ("a", "d::a", TokKind::Punct(Punct::LParen)),
+                    ("f", "d::f", TokKind::Punct(Punct::LParen)),
+                    ("b", "d::b", TokKind::Punct(Punct::LParen)),
+                    ("p", "d::p", TokKind::Punct(Punct::LParen)),
+                    ("q", "d::q", TokKind::Punct(Punct::LParen)),
+                    ("c", "d::c", TokKind::Punct(Punct::LParen)),
+                ] {
                     assert_macro_expr_cert_refused(
                         fe,
                         session,
                         var_name,
+                        lit_text,
+                        lit_text,
+                        before_kind,
+                        true,
                         StringizedKind::Unknown,
                         LandingReason::StringizedUnknown,
                         &format!("{ctx} pack cert {var_name}"),
@@ -756,11 +848,25 @@ void run_stops() {
                     &format!("{ctx} pack_new"),
                 );
 
-                for var_name in ["g", "h", "i", "r", "j", "l", "m", "n", "o"] {
+                for (var_name, lit_text, str_first) in [
+                    ("g", "d::g", true),
+                    ("h", "d::h", false),
+                    ("i", "d::i", true),
+                    ("r", "d::r", true),
+                    ("j", "d::j", true),
+                    ("l", "d::l", true),
+                    ("m", "d::m", true),
+                    ("n", "d::n", true),
+                    ("o", "d::o", true),
+                ] {
                     assert_macro_expr_cert_refused(
                         fe,
                         session,
                         var_name,
+                        lit_text,
+                        lit_text,
+                        TokKind::Punct(Punct::LParen),
+                        str_first,
                         StringizedKind::Unknown,
                         LandingReason::StringizedUnknown,
                         &format!("{ctx} stop cert {var_name}"),
@@ -1024,14 +1130,16 @@ int run_controls() {
                         .then_some(id)
                     })
                     .expect("ord_decays detail::x_ord ref");
-                let ord_target = session.projected_ref_owner(ord_ref).unwrap();
-                let ord_cert =
-                    stringized_argument_certificate(session, ord_ref, 1, ord_target, false)
-                        .unwrap();
-                assert_eq!(
-                    ord_cert.admissible(),
-                    Ok(()),
-                    "{ctx}: ord_decays certificate must accept"
+                assert_macro_arg_cert_exact(
+                    fe,
+                    session,
+                    ord_ref,
+                    1,
+                    "detail::x_ord",
+                    TokKind::Punct(Punct::Comma),
+                    &[(lit_ord, StringizedKind::Decays, Ok(()))],
+                    true,
+                    &format!("{ctx}: ord_decays certificate"),
                 );
 
                 let x_twice_sym = fe.ast.symbols().intern("x_twice");
@@ -1050,14 +1158,23 @@ int run_controls() {
                         .then_some(id)
                     })
                     .expect("ord_twice_macro detail::x_twice ref");
-                let twice_target = session.projected_ref_owner(twice_ref).unwrap();
-                let twice_cert =
-                    stringized_argument_certificate(session, twice_ref, 1, twice_target, false)
-                        .unwrap();
-                assert_eq!(
-                    twice_cert.admissible(),
-                    Err(RequalReason::Landing(LandingReason::StringizedUnknown)),
-                    "{ctx}: TWICE_STR certificate must refuse across all landings"
+                assert_macro_arg_cert_exact(
+                    fe,
+                    session,
+                    twice_ref,
+                    1,
+                    "detail::x_twice",
+                    TokKind::Punct(Punct::LParen),
+                    &[
+                        (twice_lits[0], StringizedKind::Decays, Ok(())),
+                        (
+                            twice_lits[1],
+                            StringizedKind::Unknown,
+                            Err(RequalReason::Landing(LandingReason::StringizedUnknown)),
+                        ),
+                    ],
+                    true,
+                    &format!("{ctx}: TWICE_STR certificate"),
                 );
             });
         }
@@ -1205,15 +1322,17 @@ int ord_bound() { rep(S(pt), 1); return int(sizeof(S(sz))); }
 
 /// Pins the two corrected proof-statement clauses (WP-5534):
 /// (1) D2 overloaded standard narrow stream inserter (`std::cout << S(out)`
-/// answers exact `Decays`, while a user-defined `operator<<` anywhere in the TU
-/// downgrades it to `Unknown`);
+/// answers exact `Decays` with `SpecKind != ExplicitSpecialization`, while
+/// `std::ostringstream() << S(rval)` hits `[ostream.rvalue]` and answers
+/// `LengthObserved`, and a user-defined `operator<<` anywhere in the TU
+/// downgrades `std::cout << S(neg)` to `Unknown`);
 /// (2) `exact == true && verdict == Deferred` when every listed holder is
 /// `Deferred` with no holder decaying (an uncalled generic lambda inside an
 /// instantiated template), plus a control where calling that generic lambda
 /// with an array-reference observer turns the verdict to `LengthObserved`.
 #[allow(
     clippy::too_many_lines,
-    reason = "pins D2 positive/negative controls and Deferred-only generic lambda clauses"
+    reason = "pins D2 positive/rvalue/negative controls and Deferred-only generic lambda clauses"
 )]
 #[test]
 fn proof_statement_d2_stream_and_deferred_only_generic_lambda() {
@@ -1224,6 +1343,11 @@ namespace detail { int out_v = 1; }
 #define PRINT_USE(x) (std::cout << #x, (void)(x))
 void o1() { std::cout << S(out); }
 void o1_cert() { PRINT_USE(detail::out_v); }
+";
+    let d2_rval_src = r"
+#include <sstream>
+#define S(x) #x
+void o3() { std::ostringstream() << S(rval); }
 ";
     let d2_neg_src = r"
 #include <iostream>
@@ -1255,6 +1379,49 @@ template void g_obs<int>();
                 let lit = find_macro_literal_eq(fe.ast, "out");
                 let loc = first_macro_loc(fe.ast, lit);
                 let o1_fn = find_fn_decls(fe.ast, "o1")[0];
+                // Verify the selected `operator<<` specialization is accepted via
+                // `SpecKind != ExplicitSpecialization` (on libstdc++, `extern template`
+                // makes it `ExplicitInstantiationDeclaration`).
+                let op_callees: Vec<DeclId> = (1..=fe.ast.exprs.len())
+                    .map(|i| ExprId::new(u32::try_from(i).unwrap()))
+                    .filter_map(|e| {
+                        if fe.ast.exprs.get(e).kind() != ExprKind::CXXOperatorCallExpr
+                            || fe.ast.exprs.operator_call_op(e) != OverloadedOperator::LessLess
+                        {
+                            return None;
+                        }
+                        let mut args = fe.ast.lists.iter::<ExprId>(fe.ast.exprs.call_args(e));
+                        let (_, Some(rhs), None) = (args.next(), args.next(), args.next()) else {
+                            return None;
+                        };
+                        if fe.ast.exprs.get(rhs).kind() != ExprKind::ImplicitCastExpr
+                            || fe.ast.exprs.cast_kind(rhs) != CastKind::ArrayToPointerDecay
+                            || fe.ast.exprs.operand(rhs) != lit
+                        {
+                            return None;
+                        }
+                        let callee = fe.ast.exprs.callee(e);
+                        let target = fe.ast.exprs.operand(callee);
+                        Some(fe.ast.exprs.decl(target))
+                    })
+                    .collect();
+                assert_eq!(op_callees.len(), 1, "{ctx} D2 pos: operator<< call for S(out)");
+                let (_, spec) = fe.ast.spec_info(op_callees[0]).expect("operator<< spec_info");
+                assert_ne!(
+                    spec.kind,
+                    SpecKind::ExplicitSpecialization,
+                    "{ctx} D2 pos: operator<< specialization must not be ExplicitSpecialization"
+                );
+                assert!(
+                    matches!(
+                        spec.kind,
+                        SpecKind::ExplicitInstantiationDeclaration
+                            | SpecKind::ImplicitInstantiation
+                    ),
+                    "{ctx} D2 pos: unexpected operator<< SpecKind {:?}",
+                    spec.kind
+                );
+
                 assert_eq!(
                     stringized_literal_kind(session, loc),
                     StringizedKind::Decays,
@@ -1288,9 +1455,47 @@ template void g_obs<int>();
                         .then_some(id)
                     })
                     .expect("detail::out_v written ref");
-                let target = session.projected_ref_owner(row).unwrap();
-                let cert = stringized_argument_certificate(session, row, 1, target, false).unwrap();
-                assert_eq!(cert.admissible(), Ok(()), "{ctx} D2 pos: cert admissible");
+                let lit_cert = find_macro_literal_eq(fe.ast, "detail::out_v");
+                assert_macro_arg_cert_exact(
+                    fe,
+                    session,
+                    row,
+                    1,
+                    "detail::out_v",
+                    TokKind::Punct(Punct::LParen),
+                    &[(lit_cert, StringizedKind::Decays, Ok(()))],
+                    true,
+                    &format!("{ctx} D2 pos: cert"),
+                );
+            });
+
+            parse_host(d2_rval_src, compat, keys, |fe, session| {
+                let lit = find_macro_literal_eq(fe.ast, "rval");
+                let loc = first_macro_loc(fe.ast, lit);
+                let o3_fn = find_fn_decls(fe.ast, "o3")[0];
+                assert_eq!(
+                    stringized_literal_kind(session, loc),
+                    StringizedKind::LengthObserved,
+                    "{ctx} D2 rval: kind(loc)"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, o3_fn, lit),
+                    StringizedKind::LengthObserved,
+                    "{ctx} D2 rval: kind_in"
+                );
+                let by_id = stringized_literal_holders(session, lit);
+                let by_loc = stringized_literal_holders_at(session, loc);
+                assert_eq!(by_id, by_loc, "{ctx} D2 rval: holders_at");
+                assert_eq!(
+                    holders_snap(fe.ast, &by_id),
+                    snap(
+                        &[("o3()", StringizedKind::LengthObserved)],
+                        true,
+                        None,
+                        StringizedKind::LengthObserved,
+                    ),
+                    "{ctx} D2 rval: holders"
+                );
             });
 
             parse_host(d2_neg_src, compat, keys, |fe, session| {
@@ -1549,19 +1754,17 @@ void plain() { Expected<int> x(0); EXPECT_THAT_EXPECTED(x, Succeeded()); }
                                 .then_some(id)
                             })
                             .expect("macro-arg Expected written ref");
-                        let target = session.projected_ref_owner(row).unwrap();
-                        let cert = stringized_argument_certificate(&session, row, 0, target, false)
-                            .unwrap();
-                        assert_eq!(cert.admissible(), Ok(()), "{ctx}: certificate admissible");
-                        assert_eq!(cert.landings.len(), 2, "{ctx}: 2 landings");
-                        assert_eq!(
-                            cert.landings[0].stringized_kind,
-                            Some(StringizedKind::Decays),
-                            "{ctx}: stringized landing kind"
+                        assert_macro_arg_cert_exact(
+                            fe,
+                            &session,
+                            row,
+                            0,
+                            "Expected",
+                            TokKind::Punct(Punct::LParen),
+                            &[(lit, StringizedKind::Decays, Ok(()))],
+                            true,
+                            &format!("{ctx}: Expected certificate"),
                         );
-                        assert_eq!(cert.landings[0].verdict, Ok(()), "{ctx}: landing 0 verdict");
-                        assert_eq!(cert.landings[1].row, Some(row), "{ctx}: landing 1 row");
-                        assert_eq!(cert.landings[1].verdict, Ok(()), "{ctx}: landing 1 verdict");
                     }
                 })
                 .unwrap();
@@ -1726,6 +1929,30 @@ struct CFnI { template <class L> constexpr CFnI(L) {} constexpr operator int() c
             false,
         ),
         (
+            "range_for_static_init_sizeof",
+            "-std=c++26",
+            "int r[1]{}; for (static Fn g = []{ (void)sizeof(#v); }; int e : r) { (void)g; (void)e; }",
+            StringizedKind::LengthObserved,
+            true,
+            false,
+        ),
+        (
+            "range_for_struct_bind_init_sizeof",
+            "-std=c++26",
+            "int r[1]{}; for (auto [a, b] = P{[]{ (void)sizeof(#v); }, 1}; int e : r) { (void)a; (void)b; (void)e; }",
+            StringizedKind::LengthObserved,
+            true,
+            false,
+        ),
+        (
+            "range_for_body_lambda_refused",
+            "-std=c++26",
+            "int r[1]{}; for (int e : r) { Fn g = []{ (void)sizeof(#v); }; (void)g; (void)e; }",
+            StringizedKind::Unknown,
+            true,
+            true,
+        ),
+        (
             "range_for_init_non_lambda_call_stays_unknown",
             "-std=c++20",
             "int arr[1]{}; for (const bool ok = check(#v, 1); int e : arr) { (void)ok; (void)e; }",
@@ -1849,15 +2076,257 @@ struct CFnI { template <class L> constexpr CFnI(L) {} constexpr operator int() c
                 };
                 assert_eq!(got, expected_holders, "{ctx}: whole StringizedHolders equality");
 
-                // Pin `stringized_argument_certificate` on every row.
+                // Pin whole `stringized_argument_certificate` on every row.
                 assert_macro_expr_cert_refused(
                     fe,
                     &session,
                     "get",
+                    "detail::get(x)",
+                    "detail::get",
+                    TokKind::Punct(Punct::LParen),
+                    true,
                     StringizedKind::Unknown,
                     LandingReason::StringizedUnknown,
                     &format!("{ctx}: certificate"),
                 );
+            })
+            .unwrap();
+            assert_eq!(report.errors, 0, "{ctx}: {:?}", report.first_error);
+        }
+    }
+}
+
+/// Pins the exact conditions for:
+/// (1) literals inside parenthesized aggregate initialization: lone forms
+/// (`Agg(rep(S(x), 1))`, `Agg v(rep(S(x), 1))`, `tone<Agg>()`, `tdep<int>()`)
+/// answer exact `Unknown` because the evaluated walkers do not enter
+/// `CXXParenListInitExpr`, while a shared pack-expansion call node also reached
+/// on another evaluated path (`tboth<int, Agg>()`) answers `Decays`;
+/// (2) C++26 child-lambda discovery in `constexpr` range-for init declarations
+/// (`DisallowedHolder`) and generic lambdas in non-`constexpr` range-for init
+/// declarations and structured-binding condition declarations (exact `Deferred`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins lone vs shared parenthesized aggregate forms and generic-lambda Deferred forms"
+)]
+#[test]
+fn paren_aggr_lone_vs_shared_and_range_for_generic_lambda_deferred() {
+    let paren_src = r"
+#define S(x) #x
+int rep(const char *p, int x) { return p[0] + x; }
+struct Agg { int x; };
+void f1() { (void)Agg(rep(S(lone), 1)); }
+void f2() { Agg v(rep(S(var), 1)); (void)v; }
+template <class... Ts> void tone() { ((void)Ts(rep(S(tone), 1)), ...); }
+template <class... Ts> void tboth() { ((void)Ts(rep(S(tboth), 1)), ...); }
+template <class T> void tdep() { (void)Agg(rep(S(tdep), 1)); }
+void run() { tone<Agg>(); tboth<int, Agg>(); tdep<int>(); }
+";
+    let gen_src = r"
+namespace wp5527_dummy {}
+#define S(x) #x
+int rep2(int, const char *p) { return p[0]; }
+struct Fn { template <class L> Fn(L) {} explicit operator bool() const { return true; } };
+struct CFn { template <class L> constexpr CFn(L) {} constexpr explicit operator bool() const { return true; } };
+struct P { Fn a; int b; explicit operator bool() const { return true; } };
+int r[1]{};
+void rf_ce() { for (constexpr CFn g = []{ (void)sizeof(S(x_ce)); }; int e : r) { (void)g; (void)e; } }
+void rf_gen() { for (Fn g = [](auto a){ (void)rep2(a, S(x_rf_gen)); }; int e : r) { (void)g; (void)e; } }
+void wh_sb_gen() { while (auto [a, b] = P{[](auto z){ (void)rep2(z, S(x_wh_gen)); }, 1}) { (void)a; (void)b; break; } }
+";
+
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            let ctx = format!("compat {compat} keys {keys}");
+            parse_pinned(paren_src, compat, keys, |fe, session| {
+                for (needle, fn_name, expected_holders) in [
+                    (
+                        "lone",
+                        "f1",
+                        snap(
+                            &[("f1()", StringizedKind::Unknown)],
+                            true,
+                            None,
+                            StringizedKind::Unknown,
+                        ),
+                    ),
+                    (
+                        "var",
+                        "f2",
+                        snap(
+                            &[("f2()", StringizedKind::Unknown)],
+                            true,
+                            None,
+                            StringizedKind::Unknown,
+                        ),
+                    ),
+                ] {
+                    let lit = find_macro_literal_eq(fe.ast, needle);
+                    let loc = first_macro_loc(fe.ast, lit);
+                    let f = find_fn_decls(fe.ast, fn_name)[0];
+                    assert_eq!(
+                        stringized_literal_kind(session, loc),
+                        StringizedKind::Unknown,
+                        "{ctx} {needle}: kind(loc)"
+                    );
+                    assert_eq!(
+                        stringized_literal_kind_in(session, f, lit),
+                        StringizedKind::Unknown,
+                        "{ctx} {needle}: kind_in"
+                    );
+                    let by_id = stringized_literal_holders(session, lit);
+                    let by_loc = stringized_literal_holders_at(session, loc);
+                    assert_eq!(by_id, by_loc, "{ctx} {needle}: holders_at");
+                    assert_eq!(
+                        holders_snap(fe.ast, &by_id),
+                        expected_holders,
+                        "{ctx} {needle}: holders"
+                    );
+                }
+
+                assert_all_queries_pack(
+                    fe,
+                    session,
+                    "tone",
+                    "tone",
+                    StringizedKind::Unknown,
+                    StringizedKind::Unknown,
+                    &snap(
+                        &[
+                            ("tone() [pattern]", StringizedKind::Unknown),
+                            ("tone<Agg>()", StringizedKind::Unknown),
+                        ],
+                        true,
+                        None,
+                        StringizedKind::Unknown,
+                    ),
+                    &format!("{ctx} tone"),
+                );
+                assert_all_queries_pack(
+                    fe,
+                    session,
+                    "tdep",
+                    "tdep",
+                    StringizedKind::Unknown,
+                    StringizedKind::Unknown,
+                    &snap(
+                        &[
+                            ("tdep() [pattern]", StringizedKind::Unknown),
+                            ("tdep<int>()", StringizedKind::Unknown),
+                        ],
+                        true,
+                        None,
+                        StringizedKind::Unknown,
+                    ),
+                    &format!("{ctx} tdep"),
+                );
+                assert_all_queries_pack(
+                    fe,
+                    session,
+                    "tboth",
+                    "tboth",
+                    StringizedKind::Unknown,
+                    StringizedKind::Decays,
+                    &snap(
+                        &[
+                            ("tboth() [pattern]", StringizedKind::Unknown),
+                            ("tboth<int, Agg>()", StringizedKind::Decays),
+                        ],
+                        true,
+                        None,
+                        StringizedKind::Unknown,
+                    ),
+                    &format!("{ctx} tboth"),
+                );
+            });
+
+            let scratch = Scratch::new();
+            let path = scratch.write("gen.cpp", gen_src);
+            let args = [
+                "-std=c++26".to_owned(),
+                "-fsyntax-only".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                path.to_str().unwrap().to_owned(),
+            ];
+            let mut opts = options();
+            opts.written_ref_keys = keys;
+            let report = run_front_end("kiln++", &args, opts, |fe| {
+                let opening = ns(fe.ast, &["wp5527_dummy"]);
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opening],
+                    fe.ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                super::assert_all_holders_agree_with_kind_in(fe.ast, &session, &ctx);
+
+                let lit_ce = find_macro_literal_eq(fe.ast, "x_ce");
+                let loc_ce = first_macro_loc(fe.ast, lit_ce);
+                assert_eq!(
+                    stringized_literal_kind(&session, loc_ce),
+                    StringizedKind::Unknown,
+                    "{ctx} x_ce: kind(loc)"
+                );
+                let by_id_ce = stringized_literal_holders(&session, lit_ce);
+                assert_eq!(
+                    by_id_ce,
+                    stringized_literal_holders_at(&session, loc_ce),
+                    "{ctx} x_ce: holders_at"
+                );
+                assert_eq!(
+                    holders_snap(fe.ast, &by_id_ce),
+                    snap(
+                        &[],
+                        false,
+                        Some(HoldersInexactReason::DisallowedHolder),
+                        StringizedKind::Unknown,
+                    ),
+                    "{ctx} x_ce: holders"
+                );
+
+                for (needle, holder_key) in [
+                    (
+                        "x_rf_gen",
+                        "rf_gen()::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                    ),
+                    (
+                        "x_wh_gen",
+                        "wh_sb_gen()::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                    ),
+                ] {
+                    let lit = find_macro_literal_eq(fe.ast, needle);
+                    let loc = first_macro_loc(fe.ast, lit);
+                    assert_eq!(
+                        stringized_literal_kind(&session, loc),
+                        StringizedKind::Unknown,
+                        "{ctx} {needle}: kind(loc)"
+                    );
+                    let by_id = stringized_literal_holders(&session, lit);
+                    assert_eq!(
+                        by_id,
+                        stringized_literal_holders_at(&session, loc),
+                        "{ctx} {needle}: holders_at"
+                    );
+                    assert_eq!(
+                        holders_snap(fe.ast, &by_id),
+                        snap(
+                            &[(holder_key, StringizedKind::Deferred)],
+                            true,
+                            None,
+                            StringizedKind::Deferred,
+                        ),
+                        "{ctx} {needle}: holders"
+                    );
+                    assert_eq!(
+                        stringized_literal_kind_in(&session, by_id.holders[0].holder, lit),
+                        StringizedKind::Deferred,
+                        "{ctx} {needle}: kind_in"
+                    );
+                }
             })
             .unwrap();
             assert_eq!(report.errors, 0, "{ctx}: {:?}", report.first_error);

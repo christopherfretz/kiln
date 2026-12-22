@@ -1949,6 +1949,7 @@ int run() {
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(fe.ast, &session, &ctx);
                 let lit_me = find_macro_literal_eq(fe.ast, "me_arg");
                 assert_holders_eq(
                     fe.ast,
@@ -2051,6 +2052,7 @@ int use_g2() { return g2(1) + g2(2L); }
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(fe.ast, &session, &ctx);
                 let lit = find_macro_literal_eq(fe.ast, "pg2_v");
                 assert_holders_eq(fe.ast, &session, lit, &expected_lam, &ctx);
             })

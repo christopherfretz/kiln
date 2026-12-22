@@ -581,8 +581,9 @@ fn check_body_coverage(
                         stmt_stack.push((st, branch_outside));
                     }
                     // Defence in depth: walkers never enter non-R1 initializers, and
-                    // `is_r1_local_var` is fixed per VarDecl, so no C++ program reaches this
-                    // outside-eval mark today; pinned by hand-built AST unit test.
+                    // `is_r1_local_var` is fixed per VarDecl, so no program's answer
+                    // depends on this outside-eval mark today; one representative mark
+                    // per group is pinned by hand-built AST unit test.
                     if let Some(cv) = i.cond_var
                         && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
                     {
@@ -613,8 +614,9 @@ fn check_body_coverage(
                 }
                 // Defence in depth: `statements_for_holder` and `statements` never enter
                 // case labels, labels, attributed/range-for/expansion/try/asm/coroutine
-                // statements, and each position is fixed by syntax, so no C++ program
-                // reaches these outside-eval marks today; pinned by hand-built AST unit test.
+                // statements, and each position is fixed by syntax, so no program's answer
+                // depends on these outside-eval marks today; one representative mark per
+                // group is pinned by hand-built AST unit test.
                 S::CaseStmt => {
                     let c = *stmts.case_data(s);
                     expr_stack.push((c.lhs, true, None));
@@ -773,8 +775,9 @@ fn check_body_coverage(
                 E::CXXDefaultArgExpr | E::CXXDefaultInitExpr => continue,
                 // Defence in depth: `inspect` and `HolderWalker::inspect` never enter
                 // lambda bodies or unevaluated expression operands, and each position is
-                // fixed by syntax, so no C++ program reaches these outside-eval marks
-                // today; pinned by hand-built AST unit test.
+                // fixed by syntax, so no program's answer depends on these outside-eval
+                // marks today; one representative mark per group is pinned by hand-built
+                // AST unit test.
                 E::LambdaExpr
                 | E::CXXNoexceptExpr
                 | E::CXXTypeidExpr

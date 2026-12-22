@@ -58,8 +58,10 @@ pub enum HoldersInexactReason {
     DuplicateDeliveredLoc,
     /// The literal occurs directly inside a function-like definition refused by
     /// `classify_holder` (`constexpr`/`consteval`/immediate, `INVALID`, local
-    /// class member, lambda in a `requires`-expression, or lambda with a
-    /// disallowed owner).
+    /// class member, lambda in a `requires`-expression, lambda with a
+    /// disallowed owner, or a lambda in a position not walked for child-lambda
+    /// discovery such as a `constexpr` condition or range-for init variable or
+    /// a range-for body).
     DisallowedHolder,
     /// The literal occurs outside any function-like definition's direct body
     /// (variable or static-member initializer, default argument, default member
@@ -99,15 +101,24 @@ pub enum HoldersInexactReason {
 ///     `<<` on a `std::basic_ostream<char, std::char_traits<char>>` lvalue (with
 ///     at most one `DerivedToBase` implicit cast) whose right operand decays
 ///     directly (`ArrayToPointerDecay` on `StringLiteral`) to `const char*` for
-///     a non-`constexpr` implicit specialization of a system-header
-///     `::std::operator<<` function template, AND every `operator<<` declaration
-///     anywhere in the translation unit resides in `::std` in a system header
-///     (excluding all user-defined `operator<<` overloads, templates, and hidden
-///     friends). Because `[ostream.inserters.character]` character-array
-///     inserters take `const char*` (never `const char (&)[N]`), changing
-///     `literal`'s array length cannot alter overload resolution, template
-///     deduction, a type, a `sizeof`/array-reference binding, or
-///     constant-expression evaluation anywhere in this translation unit.
+///     a non-`constexpr` specialization of a system-header `::std::operator<<`
+///     function template that is not an explicit specialization
+///     (`SpecKind != ExplicitSpecialization`, allowing implicit instantiations
+///     and explicit instantiation declarations), taking
+///     `basic_ostream<char, char_traits<char>>&` and `const char*`, AND every
+///     `operator<<` declaration anywhere in the translation unit resides in
+///     `::std` in a system header (excluding all user-defined `operator<<`
+///     overloads, templates, and hidden friends). Although `[ostream.rvalue]`
+///     (`operator<<(Ostream&&, const T&)`) passes the all-in-`::std` screen and
+///     deduces `T = char[N]`, D2 checks that the stream operand is an lvalue
+///     (`ValueCategory::LValue`), for which `Ostream` deduces to an lvalue
+///     reference and fails its rvalue-stream constraint regardless of `N`, so
+///     `[ostream.rvalue]` is never viable for an lvalue stream whatever the
+///     literal's bound is, while `[ostream.inserters.character]` inserters take
+///     `const char*`. Therefore changing `literal`'s array length cannot alter
+///     overload resolution, template deduction, a type, a
+///     `sizeof`/array-reference binding, or constant-expression evaluation
+///     anywhere in this translation unit.
 /// - **Templates**: `verdict == Decays` with `exact == true` occurs only when
 ///   `holders` is non-empty and every listed holder (including any pattern)
 ///   answers `Decays` (never when any holder is `Deferred`). When
