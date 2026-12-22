@@ -24216,8 +24216,10 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - an unqualified non-call expression selecting a function (non-member or
   class member, such as `&f`, `&s`, or a function-to-pointer conversion);
 - an unqualified namespace or namespace-alias name at the head of a
-  nested-name-specifier or as the target of a using-directive or
-  namespace-alias definition (WP-4163);
+  nested-name-specifier (excluding an unrooted member-access qualifier after
+  `.`/`->` on a type-dependent object, including `this->`/`(*this).` in a class
+  template; WP-5523) or as the target of a using-directive or namespace-alias
+  definition (WP-4163);
 - a resolved, unqualified non-function written name found through a
   using-directive or with a recorded using-shadow, when the lookup is
   resolved outside class scope. This includes functional-cast types,
@@ -24241,7 +24243,10 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   WP-5497);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
-  ([namespace.qual]/2, WP-4142);
+  ([namespace.qual]/2, WP-4142), excluding components rooted at an unrooted
+  member-access qualifier after `.`/`->` on a type-dependent object (a
+  `::`-rooted qualifier such as `p->::A::In::Base::m()` is looked up only from
+  global scope and keeps its routes; WP-5523);
 - a class member name qualified by a type-valued specifier such as
   `decltype(e)::`, a type splice, or a pack-index-specifier (WP-4537);
 - a class-qualified expression, explicit member access, or specialized
@@ -24340,9 +24345,13 @@ Declarator-ids (`Elaborated`, `SpecTarget`, `Redecl`), elaborated-type-specifier
 referring to an existing tag (`struct S *p;`, role `Type`), class-scope finds
 (including injected-class-names of primary classes, bases, and explicit/partial
 specializations, class-member types/templates/static data members, class-scope
-using-shadows, and member-access qualifiers or destructor names after `.`/`->`
-resolved in the object's class or on a type-dependent object where object-class
-lookup is deferred to instantiation),
+using-shadows, and every component of an unrooted member-access qualifier or
+destructor name after `.`/`->` resolved in the object's class or on a
+type-dependent object — including a namespace or namespace-alias first
+component and all components rooted at it, and `this->` / `(*this).` in a class
+template with dependent bases, which stays `NotInScope` for one rule with
+requalification although compilers bind it at definition; a `::`-rooted
+qualifier after `.`/`->` keeps its routes; WP-5523),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
 (including `using enum` of a scoped enumeration) stay `NotInScope`.

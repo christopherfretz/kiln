@@ -2463,8 +2463,42 @@ fn verify_routes_and_bringers_with(
                 sm.span_text(r.range)
                     .is_some_and(|text| text.starts_with("new") || text.starts_with("delete"))
             };
+        let preceded_by_member_access = |loc: Loc| {
+            let sp = sm.spelling_loc(loc);
+            let Some((fid, off)) = sm.offset_of(sp) else { return false };
+            let Some(prefix) = sm.text(fid).get(..off as usize) else { return false };
+            let mut trimmed = prefix.trim_end();
+            if let Some(before) = trimmed.strip_suffix("template")
+                && !before
+                    .as_bytes()
+                    .last()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                trimmed = before.trim_end();
+            }
+            trimmed.ends_with('.') || trimmed.ends_with("->")
+        };
+        // WP-5523: unrooted member-access qualifiers after `.` / `->` on a
+        // type-dependent object (including namespace first components and
+        // subsequent components rooted at them) stay `NotInScope`; `::`-rooted
+        // qualifiers return `false` here and keep invariant P.
+        let rooted_at_member_access = |start: kiln_ast::written_refs::WrittenRefId| {
+            let mut cur = start;
+            loop {
+                let row = refs.get(cur);
+                match row.qualifier.link() {
+                    QualLink::None => {
+                        return matches!(row.role, RefRole::Nns | RefRole::Type)
+                            && preceded_by_member_access(row.range.lo);
+                    }
+                    QualLink::Entry(q) if q.index() < cur.index() => cur = q,
+                    QualLink::Global | QualLink::Specifier | QualLink::Entry(_) => return false,
+                }
+            }
+        };
         let qualified = !class_lookup
             && !allocation_syntax
+            && !rooted_at_member_access(w)
             && r.flags & REF_MEMBER == 0
             && match r.qualifier.link() {
                 QualLink::Global => true,
@@ -2475,6 +2509,7 @@ fn verify_routes_and_bringers_with(
                 QualLink::None => false,
             };
         let ordinary_namespace = !class_lookup
+            && !rooted_at_member_access(w)
             && r.flags & REF_MEMBER == 0
             && r.qualifier.link() == QualLink::None
             && is_namespace_name(entity);
@@ -2631,22 +2666,8 @@ fn verify_routes_and_bringers_with(
                 if r.role == RefRole::Type && refs.tilde(w).is_some() {
                     return false;
                 }
-                let sp = sm.spelling_loc(r.range.lo);
-                if let Some((fid, off)) = sm.offset_of(sp)
-                    && let Some(prefix) = sm.text(fid).get(..off as usize)
-                {
-                    let mut trimmed = prefix.trim_end();
-                    if let Some(before) = trimmed.strip_suffix("template")
-                        && !before
-                            .as_bytes()
-                            .last()
-                            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                    {
-                        trimmed = before.trim_end();
-                    }
-                    if trimmed.ends_with('.') || trimmed.ends_with("->") {
-                        return false;
-                    }
+                if preceded_by_member_access(r.range.lo) {
+                    return false;
                 }
             }
             true

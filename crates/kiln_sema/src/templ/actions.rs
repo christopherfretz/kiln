@@ -313,6 +313,7 @@ impl Sema<'_, '_> {
     ) -> Option<(DeclId, NnsId)> {
         self.written_walk_prov.nns_found_shadow = None;
         self.written_walk_prov.nns_member_class_found = false;
+        self.written_walk_prov.nns_dep_member_first = false;
         if let Some((p, pn)) = prefix
             && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
@@ -322,17 +323,24 @@ impl Sema<'_, '_> {
             return Some((ctx, n));
         }
         let scope = self.templ.member_scope.take();
+        let scope_dep = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
         let chain = self.templ.member_dependent_chain.take();
         let dep_member_qual = prefix.is_none()
-            && match scope {
-                Some(MemberScope::Dependent) => true,
-                Some(MemberScope::Class(c)) => self.is_dependent_type(self.tag_type(c)),
-                None => false,
-            };
+            && (scope_dep
+                || match scope {
+                    Some(MemberScope::Dependent) => true,
+                    Some(MemberScope::Class(c)) => {
+                        self.is_dependent_type(self.tag_type(c)) || self.has_dependent_bases(c)
+                    }
+                    None => false,
+                });
         if prefix.is_none()
             && let Some(scope) = scope
             && let Some(r) = self.member_qualifier_first(scope, name, loc)
         {
+            if dep_member_qual {
+                self.written_walk_prov.nns_dep_member_first = true;
+            }
             return r.ok();
         }
         // `t.acme::Only::` on a dependent object whose `acme` the
@@ -386,6 +394,7 @@ impl Sema<'_, '_> {
         }
         if dep_member_qual {
             self.written_walk_prov.nns_member_class_found = true;
+            self.written_walk_prov.nns_dep_member_first = true;
         }
         Some((ctx, n))
     }
@@ -445,6 +454,8 @@ impl Sema<'_, '_> {
             Some(bt)
         };
         self.templ.member_dependent_chain = None;
+        self.written_walk_prov.member_scope_dependent =
+            obj.is_some_and(|o| self.ast.types.is_dependent(o));
         self.templ.member_scope = obj.and_then(|o| {
             if let Some(r) = self.current_instantiation_record(o) {
                 Some(MemberScope::Class(self.ast.definition(r).unwrap_or(r)))
@@ -474,6 +485,7 @@ impl Sema<'_, '_> {
     pub fn end_member_qualifier(&mut self) {
         self.templ.member_scope = None;
         self.templ.member_dependent_chain = None;
+        self.written_walk_prov.member_scope_dependent = false;
     }
 
     /// The first component `name::` of a member access's qualifier in

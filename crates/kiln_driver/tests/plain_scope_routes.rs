@@ -2220,18 +2220,27 @@ int main() {
 
     // 2. Keyword-less friend type declarations (`friend X;`, `friend T<int>;`)
     //    re-roled to `RefRole::Elaborated` stay `RouteState::NotInScope`, while
-    //    a friend type reached through a `using namespace` keeps its udir route.
+    //    a friend type reached through a `using namespace`, a `using`-shadow,
+    //    or a written qualifier keeps its route (WP-5497, WP-5523).
     let friend_src = "\
 namespace A {
   struct X {};
   template<class> struct T {};
+  namespace Q { struct Y {}; }
   struct C {
     friend X;
     friend T<int>;
+    friend Q::Y;
   };
 }
 namespace B {
   using namespace A;
+  struct D {
+    friend X;
+  };
+}
+namespace UD {
+  using A::X;
   struct D {
     friend X;
   };
@@ -2242,22 +2251,298 @@ namespace B {
             let (ast, sm) = (fe.ast, fe.sm);
             let refs = &ast.written_refs;
 
-            let fx = find_row(ast, sm, 5, RefRole::Elaborated, "X");
+            let fx = find_row(ast, sm, 6, RefRole::Elaborated, "X");
             assert_eq!(
                 refs.route_state(fx),
                 RouteState::NotInScope,
                 "plain friend X; must stay NotInScope (keys={keys})"
             );
-            let ft = find_row(ast, sm, 6, RefRole::Elaborated, "T");
+            let ft = find_row(ast, sm, 7, RefRole::Elaborated, "T");
             assert_eq!(
                 refs.route_state(ft),
                 RouteState::NotInScope,
                 "plain friend T<int>; must stay NotInScope (keys={keys})"
             );
+            // Control: qualified friend Q::Y keeps its qualified route `qual(A::Q->A::Q::Y)`.
+            let fqy = find_row(ast, sm, 8, RefRole::Elaborated, "Y");
+            assert_eq!(
+                refs.route_state(fqy),
+                RouteState::Complete,
+                "qualified friend Q::Y must keep Complete route (keys={keys})"
+            );
+            let [fqy_rt] = refs.routes(fqy) else {
+                panic!("expected 1 route for friend Q::Y, got {:?}", refs.routes(fqy));
+            };
+            let RouteKind::Qualified { ns: fqy_scope, .. } = fqy_rt.kind else {
+                panic!("expected Qualified route for friend Q::Y, got {:?}", fqy_rt.kind);
+            };
+            assert_eq!(scope_name(ast, fqy_scope), "A::Q");
+            assert_eq!(decl_name(ast, fqy_rt.found), "A::Q::Y");
+
             // Control: friend X; reached through `using namespace A;` keeps its udir route
             // (nearest common enclosing namespace of `B` and `A` is `::`).
-            let udir_fx = find_row(ast, sm, 12, RefRole::Elaborated, "X");
+            let udir_fx = find_row(ast, sm, 14, RefRole::Elaborated, "X");
             assert_single_ord_route(ast, udir_fx, "::", "A::X", true, &["udir:A"]);
+
+            // Control: friend X; reached through `using A::X;` keeps its shadow & ordinary route.
+            let shadow_fx = find_row(ast, sm, 20, RefRole::Elaborated, "X");
+            assert_eq!(
+                refs.get(shadow_fx).found.map(|d| decl_name(ast, d)),
+                Some("UD::X".to_owned()),
+                "using-shadow friend X must keep found=UD::X (keys={keys})"
+            );
+            assert_single_ord_route(ast, shadow_fx, "UD", "UD::X", false, &[]);
+        });
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins namespace-headed dependent member qualifiers, this-> in dependent-base templates, and rooted controls"
+)]
+fn wp5523_dependent_member_namespace_and_this_qualifiers_stay_not_in_scope() {
+    // 1. Namespace / alias / inline-namespace / udir-namespace first component
+    //    after `.` / `->` on a type-dependent object (and every component rooted
+    //    at it, including destructors) stays `RouteState::NotInScope`, while
+    //    `::`-rooted qualifiers and concrete non-dependent objects keep routes.
+    let ns_src = "\
+namespace OuterUdir {
+  namespace UdirNs { struct Base { int m() { return 4; } }; }
+}
+namespace A {
+  namespace In { struct Base { int m() { return 1; } }; }
+  namespace Alias = In;
+  inline namespace InlNs { struct InlBase { int m() { return 5; } }; }
+  using namespace OuterUdir;
+
+  template<class T> int nsq(T* p) { return p->In::Base::m(); }
+  template<class T> int nsq_enclosing(T* p) { return p->A::In::Base::m(); }
+  template<class T> void nsq_dtor(T* p) { p->In::Base::~Base(); }
+  template<class T> int nsq_alias(T* p) { return p->Alias::Base::m(); }
+  template<class T> int nsq_inline(T* p) { return p->InlNs::InlBase::m(); }
+  template<class T> int nsq_udir(T* p) { return p->UdirNs::Base::m(); }
+  template<class T> int nsq_rooted(T* p) { return p->::A::In::Base::m(); }
+  template<class T> void nsq_rooted_dtor(T* p) { p->::A::In::Base::~Base(); }
+
+  int concrete_nsq(In::Base* p) { return p->In::Base::m(); }
+}
+struct OB { int m() { return 2; } };
+struct Other : A::In::Base, OB {
+  struct In { typedef OB Base; };
+};
+int main() {
+  Other o;
+  A::In::Base b;
+  A::InlNs::InlBase ib;
+  OuterUdir::UdirNs::Base ub;
+  A::nsq_dtor(&b);
+  A::nsq_rooted_dtor(&b);
+  return A::nsq(&o) + A::nsq_enclosing(&b) + A::nsq_alias(&b)
+       + A::nsq_inline(&ib) + A::nsq_udir(&ub) + A::nsq_rooted(&o)
+       + A::concrete_nsq(&b);
+}
+";
+    for keys in [false, true] {
+        parse_unit("wp5523_dep_member_ns_qual", ns_src, "-std=c++20", keys, &[], |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            let refs = &ast.written_refs;
+
+            // Line 10: p->In::Base::m() -> both In and Base stay NotInScope
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 10, RefRole::Nns, "In")),
+                RouteState::NotInScope,
+                "p->In::Base::m() `In` must stay NotInScope (keys={keys})"
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 10, RefRole::Nns, "Base")),
+                RouteState::NotInScope,
+                "p->In::Base::m() `Base` must stay NotInScope (keys={keys})"
+            );
+            // Line 11: p->A::In::Base::m() -> A, In, Base all stay NotInScope
+            for name in ["A", "In", "Base"] {
+                assert_eq!(
+                    refs.route_state(find_row(ast, sm, 11, RefRole::Nns, name)),
+                    RouteState::NotInScope,
+                    "p->A::In::Base::m() `{name}` must stay NotInScope (keys={keys})"
+                );
+            }
+            // Line 12: p->In::Base::~Base() -> In (Nns), Base (Type), ~Base (Type) all NotInScope
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 12, RefRole::Nns, "In")),
+                RouteState::NotInScope,
+                "p->In::Base::~Base() `In` must stay NotInScope (keys={keys})"
+            );
+            let line12_bases = find_rows(ast, sm, 12, RefRole::Type, "Base");
+            assert_eq!(line12_bases.len(), 2);
+            for rid in line12_bases {
+                assert_eq!(
+                    refs.route_state(rid),
+                    RouteState::NotInScope,
+                    "p->In::Base::~Base() `Base` row must stay NotInScope (keys={keys})"
+                );
+            }
+            // Line 13: p->Alias::Base::m()
+            for name in ["Alias", "Base"] {
+                assert_eq!(
+                    refs.route_state(find_row(ast, sm, 13, RefRole::Nns, name)),
+                    RouteState::NotInScope,
+                    "p->Alias::Base::m() `{name}` must stay NotInScope (keys={keys})"
+                );
+            }
+            // Line 14: p->InlNs::InlBase::m()
+            for name in ["InlNs", "InlBase"] {
+                assert_eq!(
+                    refs.route_state(find_row(ast, sm, 14, RefRole::Nns, name)),
+                    RouteState::NotInScope,
+                    "p->InlNs::InlBase::m() `{name}` must stay NotInScope (keys={keys})"
+                );
+            }
+            // Line 15: p->UdirNs::Base::m()
+            for name in ["UdirNs", "Base"] {
+                assert_eq!(
+                    refs.route_state(find_row(ast, sm, 15, RefRole::Nns, name)),
+                    RouteState::NotInScope,
+                    "p->UdirNs::Base::m() `{name}` must stay NotInScope (keys={keys})"
+                );
+            }
+            // Line 16: p->::A::In::Base::m() (`::`-rooted) keeps Complete qual routes on all components
+            for name in ["A", "In", "Base"] {
+                assert_eq!(
+                    refs.route_state(find_row(ast, sm, 16, RefRole::Nns, name)),
+                    RouteState::Complete,
+                    "p->::A::In::Base::m() `{name}` must keep Complete route (keys={keys})"
+                );
+            }
+            // Line 17: p->::A::In::Base::~Base() (`::`-rooted) keeps Complete routes on A, In, and first Base
+            for name in ["A", "In"] {
+                assert_eq!(
+                    refs.route_state(find_row(ast, sm, 17, RefRole::Nns, name)),
+                    RouteState::Complete,
+                    "p->::A::In::Base::~Base() `{name}` must keep Complete route (keys={keys})"
+                );
+            }
+            let line17_bases = find_rows(ast, sm, 17, RefRole::Type, "Base");
+            assert_eq!(line17_bases.len(), 2);
+            assert_eq!(
+                refs.route_state(line17_bases[0]),
+                RouteState::Complete,
+                "p->::A::In::Base::~Base() first `Base` must keep Complete route (keys={keys})"
+            );
+            // Line 19: concrete non-dependent `p->In::Base::m()` keeps Complete routes
+            let line19_in = find_rows(ast, sm, 19, RefRole::Nns, "In");
+            assert_eq!(line19_in.len(), 2);
+            assert_single_ord_route(ast, line19_in[1], "A", "A::In", false, &[]);
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 19, RefRole::Nns, "Base")),
+                RouteState::Complete,
+                "concrete p->In::Base::m() `Base` must keep Complete route (keys={keys})"
+            );
+        });
+    }
+
+    // 2. `this->Base::m()`, `this->Base::~Base()`, `this->~Base()`,
+    //    `(*this).Base::m()`, and `[this]() { return this->Base::m(); }` in a
+    //    class template with a dependent base all stay `RouteState::NotInScope`.
+    //    Controls: non-dependent base class template (class lookup finds `Base` ->
+    //    NotInScope), non-template class (`this->Base::m()` class lookup NotInScope,
+    //    `this->In::Base::m()` Complete), and `this->::A::Base::m()` (Complete).
+    let this_src = "\
+namespace A {
+  struct Base { int m() { return 1; } };
+  namespace In { struct IBase { int m() { return 2; } }; }
+
+  template<class T> struct DB : T {
+    int g_arrow() { return this->Base::m(); }
+    int g_dot() { return (*this).Base::m(); }
+    int g_lam() { return [this]() { return this->Base::m(); }(); }
+    void g_dtor_qual() { this->Base::~Base(); }
+    void g_dtor_unqual() { this->~Base(); }
+    int g_rooted() { return this->::A::Base::m(); }
+  };
+
+  template<class T> struct NDB : Base {
+    int g() { return this->Base::m(); }
+  };
+
+  struct NonTmpl : Base, In::IBase {
+    int g_base() { return this->Base::m(); }
+    int g_ns() { return this->In::IBase::m(); }
+  };
+}
+int main() {
+  A::DB<A::Base> db;
+  A::NDB<int> ndb;
+  A::NonTmpl nt;
+  db.g_dtor_qual();
+  return db.g_arrow() + db.g_dot() + db.g_lam() + db.g_rooted()
+       + ndb.g() + nt.g_base() + nt.g_ns();
+}
+";
+    for keys in [false, true] {
+        parse_unit("wp5523_this_dep_base", this_src, "-std=c++20", keys, &[], |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            let refs = &ast.written_refs;
+
+            for (label, line) in [
+                ("this->Base::m()", 6),
+                ("(*this).Base::m()", 7),
+                ("[this]() { this->Base::m(); }", 8),
+            ] {
+                assert_eq!(
+                    refs.route_state(find_row(ast, sm, line, RefRole::Nns, "Base")),
+                    RouteState::NotInScope,
+                    "{label} must stay NotInScope (keys={keys})"
+                );
+            }
+            let line9_bases = find_rows(ast, sm, 9, RefRole::Type, "Base");
+            assert_eq!(line9_bases.len(), 2);
+            for rid in line9_bases {
+                assert_eq!(
+                    refs.route_state(rid),
+                    RouteState::NotInScope,
+                    "this->Base::~Base() must stay NotInScope (keys={keys})"
+                );
+            }
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 10, RefRole::Type, "Base")),
+                RouteState::NotInScope,
+                "this->~Base() must stay NotInScope (keys={keys})"
+            );
+            // Line 11: `this->::A::Base::m()` (`::`-rooted) keeps Complete routes
+            for name in ["A", "Base"] {
+                assert_eq!(
+                    refs.route_state(find_row(ast, sm, 11, RefRole::Nns, name)),
+                    RouteState::Complete,
+                    "this->::A::Base::m() `{name}` must keep Complete route (keys={keys})"
+                );
+            }
+            // Line 15: non-dependent base class template (`NDB : Base`): class lookup finds Base -> NotInScope
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 15, RefRole::Nns, "Base")),
+                RouteState::NotInScope,
+                "NDB this->Base::m() found in class stays NotInScope (keys={keys})"
+            );
+            // Line 19: non-template class `this->Base::m()` found in class stays NotInScope
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 19, RefRole::Nns, "Base")),
+                RouteState::NotInScope,
+                "NonTmpl this->Base::m() stays NotInScope (keys={keys})"
+            );
+            // Line 20: non-template class `this->In::IBase::m()` keeps Complete routes
+            assert_single_ord_route(
+                ast,
+                find_row(ast, sm, 20, RefRole::Nns, "In"),
+                "A",
+                "A::In",
+                false,
+                &[],
+            );
+            assert_eq!(
+                refs.route_state(find_row(ast, sm, 20, RefRole::Nns, "IBase")),
+                RouteState::Complete,
+                "NonTmpl this->In::IBase::m() `IBase` keeps Complete route (keys={keys})"
+            );
         });
     }
 }

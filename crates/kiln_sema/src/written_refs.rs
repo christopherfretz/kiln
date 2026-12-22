@@ -1335,15 +1335,18 @@ impl Sema<'_, '_> {
         }
         let nns_shadow = self.written_walk_prov.nns_found_shadow.take();
         let dep_member_scope = q.link() == QualLink::None
-            && match self.templ.member_scope {
-                Some(crate::templ::MemberScope::Dependent) => true,
-                Some(crate::templ::MemberScope::Class(c)) => {
-                    self.is_dependent_type(self.tag_type(c))
-                }
-                None => false,
-            };
+            && (std::mem::take(&mut self.written_walk_prov.member_scope_dependent)
+                || match self.templ.member_scope {
+                    Some(crate::templ::MemberScope::Dependent) => true,
+                    Some(crate::templ::MemberScope::Class(c)) => {
+                        self.is_dependent_type(self.tag_type(c)) || self.has_dependent_bases(c)
+                    }
+                    None => false,
+                });
+        let nns_dep_member =
+            std::mem::take(&mut self.written_walk_prov.nns_dep_member_first) || dep_member_scope;
         let nns_member_class =
-            std::mem::take(&mut self.written_walk_prov.nns_member_class_found) || dep_member_scope;
+            std::mem::take(&mut self.written_walk_prov.nns_member_class_found) || nns_dep_member;
         let component = self.ast.types.nns_view(n);
         let (entity, found, flags) = match component {
             Nns::Namespace { ns, .. } => (Some(ns), None, 0),
@@ -1378,6 +1381,9 @@ impl Sema<'_, '_> {
         };
         if nns_member_class {
             self.written_walk_prov.non_plain_walk_entries.insert(id);
+        }
+        if nns_dep_member {
+            self.written_walk_prov.dep_member_nns_entries.insert(id);
         }
         let link = RefQualifier::entry(id);
         let dependent_type = match component {
@@ -5451,6 +5457,7 @@ impl Sema<'_, '_> {
         }
         self.set_written_udir(id, udir);
         if self.written_namespace_qualifier(id, &r).is_some()
+            && !self.is_dep_member_rooted_qualifier(r.qualifier)
             && self.ast.written_refs.route_set_id(id).is_none()
         {
             let name = r
@@ -6161,9 +6168,35 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_routes(id, set);
     }
 
+    /// True when `q` is chained from an unrooted first NNS component after
+    /// `.`/`->` on a type-dependent object (WP-5523).
+    fn is_dep_member_rooted_qualifier(&self, mut q: RefQualifier) -> bool {
+        if self.written_walk_prov.dep_member_nns_entries.is_empty() {
+            return false;
+        }
+        loop {
+            match q.link() {
+                QualLink::Entry(id) => {
+                    if self.written_walk_prov.dep_member_nns_entries.contains(&id) {
+                        return true;
+                    }
+                    let next = self.ast.written_refs.get(id).qualifier;
+                    if matches!(next.link(), QualLink::Entry(n) if n.index() >= id.index()) {
+                        return false;
+                    }
+                    q = next;
+                }
+                _ => return false,
+            }
+        }
+    }
+
     /// The qualified walk keeps every final raw candidate, even when
     /// overload resolution chooses one or the name is ambiguous.
     fn record_qualified_routes(&mut self, id: WrittenRefId, ns: DeclId, p: &WalkProvenance) {
+        if self.is_dep_member_rooted_qualifier(self.ast.written_refs.get(id).qualifier) {
+            return;
+        }
         let Some(qualified) = &p.qualified else { return };
         if p.scope.is_none_or(|s| self.ast.first(s) != ns) {
             return;
@@ -6753,7 +6786,10 @@ impl Sema<'_, '_> {
                 .and_then(|c| c.routes)
                 .unwrap_or_else(|| self.pattern_function_name_routes(id, key, name));
             self.ast.written_refs.set_routes(id, set);
-        } else if self.written_namespace_qualifier(id, &r).is_some() && !same_key {
+        } else if self.written_namespace_qualifier(id, &r).is_some()
+            && !self.is_dep_member_rooted_qualifier(r.qualifier)
+            && !same_key
+        {
             let udir =
                 ule.and_then(|u| self.qualified_written_udir(&r, u, true)).unwrap_or_default();
             self.set_written_udir(id, udir);
@@ -7003,6 +7039,7 @@ impl Sema<'_, '_> {
         let captured = self.written_walk_prov.declarators.remove(&range.lo);
         if let Some(walk) = self.written_walk_prov.namespace_names.remove(&range.lo)
             && qualifier.link() == QualLink::None
+            && !self.written_walk_prov.nns_member_class_found
             && matches!(role, RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias)
         {
             self.record_unqualified_namespace_routes(id, walk);
