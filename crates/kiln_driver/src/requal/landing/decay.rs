@@ -1622,21 +1622,9 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
         }
         _ => return false,
     };
-    if let Some(found) = extra.found_decl {
-        let ok = match primary {
-            Some(p) => ast.decls.get(found).kind() == D::FunctionTemplate && ast.first(found) == ast.first(p),
-            None => ast.decls.get(found).kind() == D::CXXMethod && ast.first(found) == ast.first(d),
-        };
-        if !ok {
-            return false;
-        }
-    }
     let Some(class_decl) = decl.ctx() else {
         return false;
     };
-    if ast.decls.get(class_decl).kind() != D::CXXRecord {
-        return false;
-    }
     let Some(def) = ast.definition(class_decl) else {
         return false;
     };
@@ -1649,24 +1637,17 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
     if ast.first(qual_rec) != ast.first(def) {
         return false;
     }
-    if let Some(p) = primary
-        && !ast.decls.get(p).ctx().is_some_and(|c| ast.first(c) == ast.first(def))
-    {
-        return false;
-    }
 
     // Condition 2: every member of `C` with this name must be a function or
     // function template whose declarations all have exact non-dependent
     // `const char*` at position `i`, no pack at or before `i`, and no explicit
     // object parameter. Any using-declaration/shadow or non-function member of
     // this name refuses.
-    let mut saw_member = false;
     for m in ast.members(def) {
         let m_node = ast.decls.get(m);
         if m_node.name() != name {
             continue;
         }
-        saw_member = true;
         match m_node.kind() {
             D::CXXMethod => {
                 if !uniform_exact_const_char_ptr(ast, m, i) {
@@ -1678,8 +1659,7 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
                     let Some(pat) = ast.template_info(tr).and_then(|info| info.pattern) else {
                         return false;
                     };
-                    ast.decls.get(pat).kind() == D::CXXMethod
-                        && uniform_exact_const_char_ptr(ast, pat, i)
+                    uniform_exact_const_char_ptr(ast, pat, i)
                 });
                 if !ok {
                     return false;
@@ -1688,9 +1668,6 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
             _ => return false,
         }
     }
-    if !saw_member {
-        return false;
-    }
 
     // Condition 3: selected function (and its template pattern, if specialized)
     // must pass the `parameter()` attribute and constant-evaluation checks.
@@ -1698,15 +1675,7 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
         return false;
     }
     if let Some(p) = primary {
-        let single_p = ast.first(p) == ast.latest(p);
         let ok = ast.redecls_of(p).all(|tr| {
-            if ast.decls.get(tr).has(DeclFlags::INVALID)
-                || ast.lists.iter::<AttrId>(ast.attrs.of_decl(tr)).any(|id| {
-                    !single_p || ast.attrs.get(id).kind != kiln_ast::attr::AttrKind::VISIBILITY
-                })
-            {
-                return false;
-            }
             let Some(pat) = ast.template_info(tr).and_then(|info| info.pattern) else {
                 return false;
             };
@@ -1732,9 +1701,7 @@ fn uniform_exact_const_char_ptr(ast: &Ast, method: DeclId, i: usize) -> bool {
             let Some(ty) = ast.decls.get(p).ty() else {
                 return false;
             };
-            let is_pack = ast.decls.param(p).is_some_and(|pd| pd.flags & ParamData::PACK != 0)
-                || matches!(ast.types.canonical_view(ty), TypeView::PackExpansion { .. });
-            if idx <= i && is_pack {
+            if idx <= i && ast.decls.param(p).is_some_and(|pd| pd.flags & ParamData::PACK != 0) {
                 return false;
             }
             if idx == i {
@@ -1769,7 +1736,6 @@ fn static_member_eval_and_attrs_ok(ast: &Ast, d: DeclId) -> bool {
         if f.spec.constexpr_kind() != ConstexprKind::None
             || f.spec.is_immediate()
             || f.spec.immediate_escalating()
-            || f.spec.is_deleted()
             || ast.decls.get(r).has(DeclFlags::INVALID)
             || f.spec.has_other_written_attrs()
             || (!single && f.spec.has_written_attrs())

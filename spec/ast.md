@@ -7810,6 +7810,48 @@ module image, or AST format change):
     `respell_stringized_argument_admissible`, or check every delivered fate in
     `fates_of_made`); (3) uses in other translation units.
 
+WP-5543 extends the `CallExpr` decay rule (shared across
+`stringized_literal_kind`, `stringized_literal_kind_in`, and
+`stringized_literal_holders`, with no public API or format change) to a
+qualified call to a static member function or static member function template
+specialization of a non-template class `C` whose overload set is uniform at
+the literal's argument position `i`:
+
+- **Qualified static member calls with a uniform `const char*` parameter
+  (WP-5543)**. Direct argument `i` of a `CallExpr` proves `Decays` when all of
+  the following hold:
+  1. The callee is a direct function-to-pointer decay over a `DeclRefExpr`
+     written with a qualifier naming `C` and with no explicit template
+     arguments, denoting a non-builtin static member function or a
+     specialization of a static member function template of `C`, where `C` is
+     a complete, non-template, non-lambda class in an `ordinary_context`
+     namespace/class chain.
+  2. *Uniform overload set*: every member of `C` with the callee's identifier
+     name (functions and function templates, every redeclaration, static or
+     non-static) has a fixed parameter at position `i` whose declared type is
+     exact non-dependent `const char*` (canonical `const char*`, unadjusted,
+     no top-level cv-qualifiers such as `const char* const`), with no
+     parameter pack at or before `i` and no explicit object parameter. Any
+     using-declaration, using-shadow, unresolved using-declaration, or
+     non-function member of that name in `C` refuses. Because every candidate
+     in `C`'s overload set takes the same non-dependent `const char*` at
+     position `i`, position `i` does not participate in template argument
+     deduction and undergoes the same array-to-pointer conversion for every
+     candidate and every string literal length, so changing the literal's
+     bound cannot alter overload selection or deduction.
+  3. The selected function (and, when specialized from a function template,
+     its primary `FunctionTemplate` and pattern, across all redeclarations)
+     passes the same non-`constexpr`, non-`consteval`, non-immediate,
+     non-deleted, non-`INVALID`, attribute (`visibility` only on a single
+     declaration; no `format` attribute and no parameter attributes) checks as
+     D1/D3.
+  4. Out of scope (answered `Unknown`): namespace-scope function templates,
+     member templates of class templates, non-static member calls with a
+     written object, unqualified calls inside `C` or a derived class, calls
+     with explicit template arguments, and calls through a base class's
+     using-declaration or a derived-class qualifier naming a base member.
+  Tests: `crates/kiln_driver/tests/ns_requal/wp5543.rs`.
+
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
 is `placement_admissible` ("Namespace paste positions"), which admits a

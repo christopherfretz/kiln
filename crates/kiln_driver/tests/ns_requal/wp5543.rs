@@ -27,7 +27,7 @@ template<int HE> struct Test {void TestBody(){ EXPECT_EQ(hashWithBuilder<HE>(std
 void run() {Test<0>().TestBody(); Test<1>().TestBody(); Test<2>().TestBody(); Test<3>().TestBody(); Test<4>().TestBody(); Test<5>().TestBody();}
 "#;
 
-const REAL_OVERLOAD_SET: &str = r#"
+const REAL_OVERLOAD_SET: &str = r"
 namespace std {
 template<bool B, class T = void> struct enable_if {};
 template<class T> struct enable_if<true, T> { using type = T; };
@@ -70,7 +70,7 @@ void run_all(int* p, Box b) {
   TypedTest<BiggestInt>().TestBody(1LL, 2LL, p);
   TypedTest<Box>().TestBody(b, b, p);
 }
-"#;
+";
 
 #[derive(Debug, PartialEq, Eq)]
 struct HoldersSnap {
@@ -119,7 +119,9 @@ fn holders_snap(ast: &Ast, r: &StringizedHolders) -> HoldersSnap {
     HoldersSnap { holders, exact: r.exact, inexact_reason: r.inexact_reason, verdict: r.verdict }
 }
 
-fn parse_cpp17<T: Send>(
+fn parse_std<T: Send>(
+    std_flag: &str,
+    compat: u8,
     src: &str,
     check: impl FnOnce(&FrontEnd<'_, '_>, &RequalSession<'_, '_>) -> T + Send,
 ) -> T {
@@ -127,10 +129,10 @@ fn parse_cpp17<T: Send>(
     let scratch = Scratch::new();
     let path = scratch.write("probe.cpp", &full);
     let args = [
-        "-std=c++17".to_owned(),
+        format!("-std={std_flag}"),
         "-fsyntax-only".to_owned(),
         TARGET.to_owned(),
-        "-fclang-compat=19".to_owned(),
+        format!("-fclang-compat={compat}"),
         path.to_str().unwrap().to_owned(),
     ];
     let report = run_front_end("kiln++", &args, options(), |fe| {
@@ -147,7 +149,7 @@ fn parse_cpp17<T: Send>(
         check(fe, &session)
     })
     .unwrap();
-    assert_eq!(report.errors, 0, "{:?}\n{full}", report.first_error);
+    assert_eq!(report.errors, 0, "{std_flag} compat {compat}: {:?}\n{full}", report.first_error);
     report.value.expect("no translation unit")
 }
 
@@ -167,69 +169,693 @@ fn stringized_lits(ast: &Ast) -> Vec<(ExprId, String)> {
     out
 }
 
+fn assert_single_macro_lit_verdict(std_flag: &str, src: &str, needle: &str, want: StringizedKind) {
+    for compat in [19u8, 22u8] {
+        parse_std(std_flag, compat, src, |fe, session| {
+            let lits = stringized_lits(fe.ast);
+            let (lit, _) = lits
+                .into_iter()
+                .find(|(_, s)| s == needle)
+                .unwrap_or_else(|| panic!("literal {needle:?} not found in:\n{src}"));
+            let h = stringized_literal_holders(session, lit);
+            assert!(h.exact, "expected exact holders for {needle:?} (compat {compat}): {h:?}");
+            assert_eq!(
+                h.verdict, want,
+                "wrong verdict for {needle:?} (compat {compat}): {h:?}\n{src}"
+            );
+            if h.holders.len() == 1 && !is_pattern_fn(fe.ast, h.holders[0].holder) {
+                let loc = fe.ast.string_token_locs(lit).next().unwrap();
+                assert_eq!(
+                    stringized_literal_kind(session, loc),
+                    want,
+                    "location query mismatch for {needle:?} (compat {compat})"
+                );
+            }
+        });
+    }
+}
+
 #[test]
 fn typed_test_expect_eq_reduction_decays_all_instantiations() {
-    parse_cpp17(CLIENT_REDUCTION, |fe, session| {
-        let lits = stringized_lits(fe.ast);
-        let expect_lits: Vec<_> =
-            lits.into_iter().filter(|(_, s)| s.starts_with("hashWithBuilder")).collect();
-        assert_eq!(expect_lits.len(), 2, "expected both #a and #b stringized literals");
-        for (lit, text) in expect_lits {
-            let got = holders_snap(fe.ast, &stringized_literal_holders(session, lit));
-            assert_eq!(
-                got,
-                HoldersSnap {
-                    holders: vec![
-                        ("Test::TestBody() [pattern]".to_owned(), StringizedKind::Deferred),
-                        ("Test<0>::TestBody()".to_owned(), StringizedKind::Decays),
-                        ("Test<1>::TestBody()".to_owned(), StringizedKind::Decays),
-                        ("Test<2>::TestBody()".to_owned(), StringizedKind::Decays),
-                        ("Test<3>::TestBody()".to_owned(), StringizedKind::Decays),
-                        ("Test<4>::TestBody()".to_owned(), StringizedKind::Decays),
-                        ("Test<5>::TestBody()".to_owned(), StringizedKind::Decays),
-                    ],
-                    exact: true,
-                    inexact_reason: None,
-                    verdict: StringizedKind::Deferred,
-                },
-                "literal {text:?}"
-            );
-        }
-    });
+    for compat in [19u8, 22u8] {
+        parse_std("c++17", compat, CLIENT_REDUCTION, |fe, session| {
+            let lits = stringized_lits(fe.ast);
+            let expect_lits: Vec<_> =
+                lits.into_iter().filter(|(_, s)| s.starts_with("hashWithBuilder")).collect();
+            assert_eq!(expect_lits.len(), 2, "expected both #a and #b stringized literals");
+            for (lit, text) in expect_lits {
+                let got = holders_snap(fe.ast, &stringized_literal_holders(session, lit));
+                assert_eq!(
+                    got,
+                    HoldersSnap {
+                        holders: vec![
+                            ("Test::TestBody() [pattern]".to_owned(), StringizedKind::Deferred),
+                            ("Test<0>::TestBody()".to_owned(), StringizedKind::Decays),
+                            ("Test<1>::TestBody()".to_owned(), StringizedKind::Decays),
+                            ("Test<2>::TestBody()".to_owned(), StringizedKind::Decays),
+                            ("Test<3>::TestBody()".to_owned(), StringizedKind::Decays),
+                            ("Test<4>::TestBody()".to_owned(), StringizedKind::Decays),
+                            ("Test<5>::TestBody()".to_owned(), StringizedKind::Decays),
+                        ],
+                        exact: true,
+                        inexact_reason: None,
+                        verdict: StringizedKind::Deferred,
+                    },
+                    "compat {compat} literal {text:?}"
+                );
+            }
+        });
+    }
 }
 
 #[test]
 fn real_three_overload_set_plain_fn_template_and_typed_test() {
-    parse_cpp17(REAL_OVERLOAD_SET, |fe, session| {
-        let lits = stringized_lits(fe.ast);
-        assert_eq!(lits.len(), 12, "6 EXPECT_EQ sites * 2 stringized args");
-        for (lit, text) in lits {
-            let h = stringized_literal_holders(session, lit);
-            assert!(h.exact, "literal {text:?} should be exact");
-            assert!(!h.holders.is_empty(), "literal {text:?} should have holders");
-            let mut saw_concrete_decays = false;
-            for hh in &h.holders {
-                if is_pattern_fn(fe.ast, hh.holder) {
-                    assert!(
-                        matches!(hh.kind, StringizedKind::Deferred | StringizedKind::Decays),
-                        "pattern holder for {text:?}: {:?}",
-                        hh.kind
-                    );
-                } else {
-                    assert_eq!(
-                        hh.kind,
-                        StringizedKind::Decays,
-                        "concrete holder for {text:?} should decay"
-                    );
-                    saw_concrete_decays = true;
+    for compat in [19u8, 22u8] {
+        parse_std("c++17", compat, REAL_OVERLOAD_SET, |fe, session| {
+            let lits = stringized_lits(fe.ast);
+            assert_eq!(lits.len(), 12, "6 EXPECT_EQ sites * 2 stringized args");
+            for (lit, text) in lits {
+                let h = stringized_literal_holders(session, lit);
+                assert!(h.exact, "compat {compat} literal {text:?} should be exact");
+                assert!(
+                    !h.holders.is_empty(),
+                    "compat {compat} literal {text:?} should have holders"
+                );
+                let mut saw_concrete_decays = false;
+                for hh in &h.holders {
+                    if is_pattern_fn(fe.ast, hh.holder) {
+                        assert!(
+                            matches!(hh.kind, StringizedKind::Deferred | StringizedKind::Decays),
+                            "compat {compat} pattern holder for {text:?}: {:?}",
+                            hh.kind
+                        );
+                    } else {
+                        assert_eq!(
+                            hh.kind,
+                            StringizedKind::Decays,
+                            "compat {compat} concrete holder for {text:?} should decay"
+                        );
+                        saw_concrete_decays = true;
+                    }
+                }
+                assert!(
+                    saw_concrete_decays,
+                    "expected at least one concrete Decays holder for {text:?}"
+                );
+                if h.holders.len() == 1 {
+                    let loc = fe.ast.string_token_locs(lit).next().unwrap();
+                    assert_eq!(stringized_literal_kind(session, loc), StringizedKind::Decays);
                 }
             }
-            assert!(saw_concrete_decays, "expected at least one concrete Decays holder for {text:?}");
-            // Non-template plain function calls also decay through `stringized_literal_kind`.
-            if h.holders.len() == 1 {
-                let loc = fe.ast.string_token_locs(lit).next().unwrap();
-                assert_eq!(stringized_literal_kind(session, loc), StringizedKind::Decays);
-            }
-        }
-    });
+        });
+    }
+}
+
+#[test]
+fn positives_alias_qualifier_inline_ns_nonstatic_uniform_and_visibility() {
+    // Typedef alias for `C`, inline namespace enclosing `C`, a non-static sibling
+    // overload that also takes exact `const char*` at `i`, and a sole declaration
+    // carrying `visibility("default")` all qualify.
+    let src = r#"
+inline namespace inl {
+struct H {
+  __attribute__((visibility("default")))
+  static int check(const char* s, int v);
+  template<class T>
+  static int check(const char* s, const T& v);
+  int check(const char* s, double v);
+};
+}
+using HAlias = H;
+#define CALL(e) HAlias::check(#e, 1)
+#define CALL_T(e) inl::H::check(#e, "ok")
+int run() {
+  int a = CALL(pos_non_tmpl);
+  int b = CALL_T(pos_tmpl);
+  return a + b;
+}
+"#;
+    assert_single_macro_lit_verdict("c++20", src, "pos_non_tmpl", StringizedKind::Decays);
+    assert_single_macro_lit_verdict("c++20", src, "pos_tmpl", StringizedKind::Decays);
+}
+
+#[allow(clippy::too_many_lines)]
+#[test]
+fn refusals_non_uniform_overload_parameter_types() {
+    // 1. Sibling overload with `const T&` at position i.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char*, int);
+  template<class T> static int check(const T&, double);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_const_t); }
+",
+        "ref_const_t",
+        StringizedKind::Unknown,
+    );
+
+    // 2. Sibling overload with `T` at position i.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char*, int);
+  template<class T> static int check(T, double);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_val_t); }
+",
+        "ref_val_t",
+        StringizedKind::Unknown,
+    );
+
+    // 3a. Sibling overload with `const char (&)[N]` at position i (not selected -> Unknown).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char*, int);
+  template<unsigned long N> static int check(const char (&)[N], double);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_arr_sibling); }
+",
+        "ref_arr_sibling",
+        StringizedKind::Unknown,
+    );
+
+    // 3b. Selected overload with `const char (&)[N]` at position i -> LengthObserved.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<unsigned long N> static int check(const char (&)[N], int);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_arr_selected); }
+",
+        "ref_arr_selected",
+        StringizedKind::LengthObserved,
+    );
+
+    // 4. Overload taking a class / string_view-like type at position i.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct SV { SV(const char*); };
+struct H {
+  static int check(const char*, int);
+  static int check(SV, double);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_sv); }
+",
+        "ref_sv",
+        StringizedKind::Unknown,
+    );
+
+    // 5. Top-level `const char* const` at position i: our reading of "exact
+    //    `const char*`" requires empty top-level qualifiers on the pointer
+    //    parameter, so `const char* const` refuses as Unknown.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T> static int check(const char* const, T);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_const_ptr); }
+",
+        "ref_const_ptr",
+        StringizedKind::Unknown,
+    );
+
+    // 6. Sibling overload taking `char*` at position i.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char*, int);
+  static int check(char*, double);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_mut_char_ptr); }
+",
+        "ref_mut_char_ptr",
+        StringizedKind::Unknown,
+    );
+
+    // 7. `const void*` at position i (unlike D1 free calls, static member rule
+    //    requires exact `const char*`).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const void*, int);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_const_void_ptr); }
+",
+        "ref_const_void_ptr",
+        StringizedKind::Unknown,
+    );
+
+    // 8. Array parameter `const char s[10]` adjusted to `const char*` (non-null
+    //    `original_ty`) refuses as not exact `const char*`.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char s[10], int);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_adj_array_param); }
+",
+        "ref_adj_array_param",
+        StringizedKind::Unknown,
+    );
+
+    // 9a. Out-of-line template redeclaration changing the parameter spelling to
+    //     `const char* const` refuses because every template redeclaration is checked.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T> static int check(const char*, T);
+};
+template<class T> int H::check(const char* const, T) { return 0; }
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_redecl_const_ptr); }
+",
+        "ref_redecl_const_ptr",
+        StringizedKind::Unknown,
+    );
+
+    // 9b. Out-of-line non-template redeclaration changing the parameter spelling
+    //     to `const char* const` refuses because every method redeclaration is checked.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char*, int);
+};
+int H::check(const char* const, int) { return 0; }
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_nontmpl_redecl_const_ptr); }
+",
+        "ref_nontmpl_redecl_const_ptr",
+        StringizedKind::Unknown,
+    );
+
+    // 10. Non-static sibling overload with a non-`const char*` parameter at i.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char*, int);
+  int check(int, int);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_nonstatic_bad_param); }
+",
+        "ref_nonstatic_bad_param",
+        StringizedKind::Unknown,
+    );
+
+    // 11. Variadic static member where literal lands in `...`.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(int, ...);
+};
+#define M(x) H::check(1, #x)
+int run() { return M(ref_variadic); }
+",
+        "ref_variadic",
+        StringizedKind::Unknown,
+    );
+}
+
+#[allow(clippy::too_many_lines)]
+#[test]
+fn refusals_packs_explicit_targs_class_templates_using_and_call_shapes() {
+    // 1. Parameter pack before i (even when parameter i itself is `const char*`).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(int, const char*);
+  template<class... Ts> static int check(Ts..., const char*);
+};
+#define M(x) H::check(1, #x)
+int run() { return M(ref_pack_before_i); }
+",
+        "ref_pack_before_i",
+        StringizedKind::Unknown,
+    );
+
+    // 2. Parameter pack at i.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(int, const char*);
+  template<class... Ts> static int check(int, Ts...);
+};
+#define M(x) H::check(1, #x)
+int run() { return M(ref_pack_at_i); }
+",
+        "ref_pack_at_i",
+        StringizedKind::Unknown,
+    );
+
+    // 3. Explicit template arguments at call site.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T> static int check(const char*, T);
+};
+#define M(x) H::check<int>(#x, 1)
+int run() { return M(ref_explicit_targs); }
+",
+        "ref_explicit_targs",
+        StringizedKind::Unknown,
+    );
+
+    // 4. `C` is a class template.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+template<class U> struct H {
+  template<class T> static int check(const char*, T);
+};
+#define M(x) H<int>::check(#x, 1)
+int run() { return M(ref_class_template); }
+",
+        "ref_class_template",
+        StringizedKind::Unknown,
+    );
+
+    // 5. `C` is a local class.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+#define M(x) H::check(#x, 1)
+int run() {
+  struct H { static int check(const char*, int) { return 0; } };
+  return M(ref_local_class);
+}
+",
+        "ref_local_class",
+        StringizedKind::Unknown,
+    );
+
+    // 6. Using-declaration of a base's overload in `C` (both selecting the
+    //    base's overload and selecting `C`'s own overload).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct Base {
+  static int check(const char*, double);
+};
+struct Der : Base {
+  using Base::check;
+  template<class T> static int check(const char*, T);
+};
+#define M_OWN(x) Der::check(#x, 1)
+#define M_BASE(x) Der::check(#x, 1.0)
+int run() { return M_OWN(ref_using_own) + M_BASE(ref_using_base); }
+",
+        "ref_using_own",
+        StringizedKind::Unknown,
+    );
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct Base {
+  static int check(const char*, double);
+};
+struct Der : Base {
+  using Base::check;
+  template<class T> static int check(const char*, T);
+};
+#define M_OWN(x) Der::check(#x, 1)
+#define M_BASE(x) Der::check(#x, 1.0)
+int run() { return M_OWN(ref_using_own) + M_BASE(ref_using_base); }
+",
+        "ref_using_base",
+        StringizedKind::Unknown,
+    );
+
+    // 7. Derived qualifier `Sub::check(...)` reaching inherited `Base::check`
+    //    without declaring `check` in `Sub` (qualifier class != owning class).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct Base {
+  static int check(const char*, int);
+};
+struct Sub : Base {};
+#define M(x) Sub::check(#x, 1)
+int run() { return M(ref_derived_qual); }
+",
+        "ref_derived_qual",
+        StringizedKind::Unknown,
+    );
+
+    // 8. Unqualified call from a member of `C`.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+#define M(x) check(#x, 1)
+struct H {
+  template<class T> static int check(const char*, T);
+  int run() { return M(ref_unqual_in_c); }
+};
+",
+        "ref_unqual_in_c",
+        StringizedKind::Unknown,
+    );
+
+    // 9. Unqualified call from a member of a class derived from `C`.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+#define M(x) check(#x, 1)
+struct Base {
+  template<class T> static int check(const char*, T);
+};
+struct Der : Base {
+  int run() { return M(ref_unqual_in_der); }
+};
+",
+        "ref_unqual_in_der",
+        StringizedKind::Unknown,
+    );
+
+    // 10. Non-static member template called on an object.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T> int check(const char*, T);
+};
+#define M(x) h.check(#x, 1)
+int run(H h) { return M(ref_nonstatic_obj); }
+",
+        "ref_nonstatic_obj",
+        StringizedKind::Unknown,
+    );
+
+    // 11. Callee through a function pointer.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T> static int check(const char*, T);
+};
+#define M(x) fp(#x, 1)
+int run() {
+  int (*fp)(const char*, int) = &H::check<int>;
+  return M(ref_fn_ptr);
+}
+",
+        "ref_fn_ptr",
+        StringizedKind::Unknown,
+    );
+
+    // 12. Explicit object parameter (C++23 deducing this) on a sibling overload
+    //     whose own parameter at index i is `const char*`.
+    assert_single_macro_lit_verdict(
+        "c++23",
+        r"
+struct H {
+  static int check(int, const char*);
+  int check(this H&, const char*);
+};
+#define M(x) H::check(1, #x)
+int run() { return M(ref_explicit_obj); }
+",
+        "ref_explicit_obj",
+        StringizedKind::Unknown,
+    );
+
+    // 13. Non-function member (tag) of the same name in `C`.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  struct check {};
+  static int check(const char*, int);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_tag_member); }
+",
+        "ref_tag_member",
+        StringizedKind::Unknown,
+    );
+
+    // 14. Namespace-scope function template (out of scope).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+namespace ns_helper {
+  template<class T> int check(const char*, T);
+}
+#define M(x) ns_helper::check(#x, 1)
+int run() { return M(ref_ns_fn_tmpl); }
+",
+        "ref_ns_fn_tmpl",
+        StringizedKind::Unknown,
+    );
+
+    // 15. Parenthesized callee `(H::check)(...)`.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  static int check(const char*, int);
+};
+#define M(x) (H::check)(#x, 1)
+int run() { return M(ref_paren_callee); }
+",
+        "ref_paren_callee",
+        StringizedKind::Unknown,
+    );
+}
+
+#[test]
+fn refusals_constexpr_consteval_and_attributes() {
+    // 1. `constexpr` static member function template.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T> static constexpr int check(const char*, T) { return 0; }
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_constexpr_tmpl); }
+",
+        "ref_constexpr_tmpl",
+        StringizedKind::Unknown,
+    );
+
+    // 2. `consteval` static member function template.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T> static consteval int check(const char*, T) { return 0; }
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_consteval_tmpl); }
+",
+        "ref_consteval_tmpl",
+        StringizedKind::Unknown,
+    );
+
+    // 3. Explicit specialization marked `constexpr` while primary pattern is not.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T> static int check(const char*, T) { return 0; }
+};
+template<> constexpr int H::check<int>(const char*, int) { return 0; }
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_explicit_spec_constexpr); }
+",
+        "ref_explicit_spec_constexpr",
+        StringizedKind::Unknown,
+    );
+
+    // 4. Disallowed attribute on the pattern.
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T>
+  __attribute__((noinline))
+  static int check(const char*, T);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_attr_pattern); }
+",
+        "ref_attr_pattern",
+        StringizedKind::Unknown,
+    );
+
+    // 5. `format` attribute on a static member (never allowed at a fixed
+    //    `const char*` position).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  __attribute__((format(printf, 1, 2)))
+  static int check(const char*, ...);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_attr_format); }
+",
+        "ref_attr_format",
+        StringizedKind::Unknown,
+    );
+
+    // 6. Parameter attribute on the pattern (`HAS_ATTRS` on the `ParmVar`).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
+struct H {
+  template<class T>
+  static int check(const char* p __attribute__((unused)), T);
+};
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_param_attr); }
+",
+        "ref_param_attr",
+        StringizedKind::Unknown,
+    );
+
+    // 7. Attribute on a redeclaration chain (even `visibility` refuses when
+    //    `!single`).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r#"
+struct H {
+  template<class T>
+  __attribute__((visibility("default")))
+  static int check(const char*, T);
+};
+template<class T> int H::check(const char*, T) { return 0; }
+#define M(x) H::check(#x, 1)
+int run() { return M(ref_attr_redecl); }
+"#,
+        "ref_attr_redecl",
+        StringizedKind::Unknown,
+    );
 }
