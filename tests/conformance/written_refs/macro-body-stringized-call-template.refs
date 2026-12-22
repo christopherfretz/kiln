@@ -1,0 +1,12 @@
+macro_body_stringized_call.h:1:53-1:54  type  'T' -> T@macro_body_stringized_call.h:1:41 in=(anonymous)@macro_body_stringized_call.h:1:56
+9:27-9:28  type  'T' -> T@9:16 in=x@9:29
+macro_body_stringized_call.h:3:21-3:26  expr  'check' -> (dependent) in=use@9:23 exp=9:41 def=1+adl
+macro_body_stringized_call.h:3:21-3:26  expr  'check' def=check@macro_body_stringized_call.h:2:5
+macro_body_stringized_call.h:3:21-3:26  expr  'check' -> check@macro_body_stringized_call.h:2:5 spec=use<int>@9:23 adl-ns= routes=ord(::->check@macro_body_stringized_call.h:2:5)
+macro_body_stringized_call.h:4:27-4:30  nns  'old' -> old@macro_body_stringized_call.h:1:11 in=use@9:23 exp=9:41 routes=ord(::->old@macro_body_stringized_call.h:1:11)
+macro_body_stringized_call.h:4:32-4:38  nns  'detail' -> old::detail@macro_body_stringized_call.h:1:16 q=macro_body_stringized_call.h:4:27 in=use@9:23 exp=9:41 routes=qual(old@macro_body_stringized_call.h:1:11->old::detail@macro_body_stringized_call.h:1:16)
+macro_body_stringized_call.h:4:40-4:44  expr  'take' -> (dependent) q=macro_body_stringized_call.h:4:32 in=use@9:23 exp=9:41 routes=qual(old::detail@macro_body_stringized_call.h:1:16->old::detail::take@macro_body_stringized_call.h:1:48) def=1
+macro_body_stringized_call.h:4:40-4:44  expr  'take' def=old::detail::take@macro_body_stringized_call.h:1:48
+macro_body_stringized_call.h:4:40-4:44  expr  'take' -> old::detail::take<int>@macro_body_stringized_call.h:1:48 found=old::detail::take@macro_body_stringized_call.h:1:48 spec=use<int>@9:23 routes=qual(old::detail@macro_body_stringized_call.h:1:16->old::detail::take@macro_body_stringized_call.h:1:48)
+9:47-9:48  expr  'x' -> x@9:29 in=use@9:23 exp=9:41
+10:14-10:17  spec-target  'use' -> use@9:23 in=use<int>@9:23

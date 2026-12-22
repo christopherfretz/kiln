@@ -48510,3 +48510,449 @@ static_assert(__is_same(First, Second));
         assert_eq!(account("alias:After<"), Some(Some(1)), "compat {compat}:\n{dump}");
     }
 }
+
+/// Pins written-reference entries, found sets, routes, and specialization rows
+/// for a call spelled in an outer macro's replacement list and stringized by an
+/// inner macro (`OUTER` -> `INNER`), reduced from real code (WP-5512):
+/// - Base ordinary function (`m.cpp`) and function template (`b.cpp`)
+/// - Variants: repeated calls with different arguments, macro-call argument,
+///   three levels of forwarding, implicit instantiation, two instantiations
+///   (`use<int>`, `use<long>`), nested template, lambda inside a template, and
+///   dependent callee name — all at `-fclang-compat=19` and `22` with target
+///   pinned to `Arch::Aarch64`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins base cases and all variants across compat 19 and 22"
+)]
+fn wp5512_outer_body_stringized_by_inner_written_refs_and_variants() {
+    use kiln_ast::written_refs::{RefRole, RouteKind};
+    use kiln_pp::{MemoryResolver, PpOptions, Preprocessor};
+
+    const HDR: &str = "\
+namespace old::detail { template <class T> int take(T &) { return 1; } }
+int check(const char*,int,int);
+#define INNER(v, m) check(#v, v, m)
+#define OUTER(e, m) INNER(old::detail::take(e), m)
+";
+
+    fn take_or_check_rows(dump: &str) -> Vec<&str> {
+        dump.lines()
+            .filter(|l| matches!(l.split_whitespace().nth(2), Some("'take'" | "'check'")))
+            .collect()
+    }
+
+    let parse_with_hdr = |hdr: &str, main_name: &str, main_src: &str, clang_compat: u32| {
+        let sm = SourceManager::new();
+        let main = sm.add_virtual(main_name, main_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat,
+            written_refs: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let mut pp_opts = PpOptions::new(opts.std);
+        pp_opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+        pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("t.h", hdr)));
+        pp.enter_main_file(main);
+        let (tu, pp_out) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::AArch64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        let diags = sink.take();
+        assert!(diags.is_empty(), "{main_name} compat={clang_compat}: {diags:?}");
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(main));
+        drop(pp_out);
+        drop(engine);
+        (tu, sm, dump)
+    };
+
+    let decl_ident = |ast: &kiln_ast::Ast, d: kiln_ast::ids::DeclId| -> String {
+        ast.decls
+            .get(d)
+            .name()
+            .as_ident()
+            .map(|s| s.as_str(ast.symbols()).to_owned())
+            .unwrap_or_default()
+    };
+
+    let spell_ref = |sm: &SourceManager, loc: kiln_source::Loc| -> String {
+        let sp = sm.spelling_loc(loc);
+        let (fid, off) = sm.offset_of(sp).expect("valid spelling loc");
+        let tail = &sm.text(fid)[off as usize..];
+        tail.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect()
+    };
+
+    for compat in [19u32, 22u32] {
+        // Base 1: ordinary function (`m.cpp`) — direct resolved entries, no found_set, no specs.
+        {
+            let src = "#include \"t.h\"\nint run(int x){ return OUTER(x, 1); }\n";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "m.cpp", src, compat);
+            let wr = &tu.ast.written_refs;
+            assert_eq!(
+                take_or_check_rows(&dump),
+                vec![
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 in=run@2:5 exp=2:24 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 q=t.h:4:32 in=run@2:5 exp=2:24 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+                "m.cpp compat={compat}:\n{dump}"
+            );
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            let checks: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "check")
+                .collect();
+            let [(tid, tr)] = takes.as_slice() else {
+                panic!("m.cpp compat={compat} expected 1 take row:\n{dump}");
+            };
+            let [(cid, cr)] = checks.as_slice() else {
+                panic!("m.cpp compat={compat} expected 1 check row:\n{dump}");
+            };
+            assert_eq!(tr.entity.map(|d| decl_ident(&tu.ast, d)).as_deref(), Some("take"));
+            assert_eq!(tr.found.map(|d| decl_ident(&tu.ast, d)).as_deref(), Some("take"));
+            assert_ne!(tr.entity, tr.found);
+            assert_eq!(wr.found_set_id(*tid), None);
+            assert!(wr.specs_of(*tid).next().is_none());
+            assert!(
+                matches!(wr.routes(*tid), [r] if matches!(r.kind, RouteKind::Qualified { .. }))
+            );
+
+            assert_eq!(cr.entity.map(|d| decl_ident(&tu.ast, d)).as_deref(), Some("check"));
+            assert_eq!(cr.found, None);
+            assert_eq!(wr.found_set_id(*cid), None);
+            assert!(wr.specs_of(*cid).next().is_none());
+            assert!(matches!(wr.routes(*cid), [r] if matches!(r.kind, RouteKind::Ordinary { .. })));
+        }
+
+        // Base 2: function template + explicit instantiation (`b.cpp`), plus
+        // implicit instantiation, two instantiations (`use<int>`, `use<long>`),
+        // macro-call argument (`ARG(x)`), and three levels of forwarding (`WRAP`).
+        let template_cases: &[(&str, &str, &str, &[&str])] = &[
+            (
+                "b_explicit.cpp",
+                HDR,
+                "#include \"t.h\"\ntemplate<class T> int use(T x){ return OUTER(x, 1); }\ntemplate int use<int>(int);\n",
+                &[
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@2:23 exp=2:40 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=use@2:23 exp=2:40 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                    "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+            ),
+            (
+                "b_implicit.cpp",
+                HDR,
+                "#include \"t.h\"\ntemplate<class T> int use(T x){ return OUTER(x, 1); }\nint call_it(int v){ return use(v); }\n",
+                &[
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@2:23 exp=2:40 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=use@2:23 exp=2:40 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                    "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+            ),
+            (
+                "b_two_insts.cpp",
+                HDR,
+                "#include \"t.h\"\ntemplate<class T> int use(T x){ return OUTER(x, 1); }\ntemplate int use<int>(int);\ntemplate int use<long>(long);\n",
+                &[
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@2:23 exp=2:40 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<long>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=use@2:23 exp=2:40 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                    "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<long>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<long>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+            ),
+            (
+                "b_arg_macro.cpp",
+                HDR,
+                "#include \"t.h\"\n#define ARG(z) z\ntemplate<class T> int use(T x){ return OUTER(ARG(x), 1); }\ntemplate int use<int>(int);\n",
+                &[
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@3:23 exp=3:40 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@3:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=use@3:23 exp=3:40 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                    "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@3:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+            ),
+            (
+                "b_three_level.cpp",
+                "namespace old::detail { template <class T> int take(T &) { return 1; } }\n\
+                 int check(const char*,int,int);\n\
+                 #define INNER(v, m) check(#v, v, m)\n\
+                 #define OUTER(e, m) INNER(old::detail::take(e), m)\n\
+                 #define WRAP(e, m) OUTER(e, m)\n",
+                "#include \"t.h\"\ntemplate<class T> int use(T x){ return WRAP(x, 1); }\ntemplate int use<int>(int);\n",
+                &[
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@2:23 exp=2:40 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=use@2:23 exp=2:40 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                    "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+            ),
+        ];
+
+        for &(name, hdr, src, want_rows) in template_cases {
+            let (tu, sm, dump) = parse_with_hdr(hdr, name, src, compat);
+            assert_eq!(take_or_check_rows(&dump), want_rows, "{name} compat={compat}:\n{dump}");
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            let checks: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "check")
+                .collect();
+            let [(tid, tr)] = takes.as_slice() else {
+                panic!("{name} compat={compat} expected 1 take row:\n{dump}");
+            };
+            let [(cid, cr)] = checks.as_slice() else {
+                panic!("{name} compat={compat} expected 1 check row:\n{dump}");
+            };
+
+            assert_eq!(tr.entity, None);
+            assert_eq!(tr.found, None);
+            let t_fsid = wr
+                .found_set_id(*tid)
+                .unwrap_or_else(|| panic!("{name} pattern take missing found_set_id:\n{dump}"));
+            let t_fs_names: Vec<String> =
+                wr.found_set(t_fsid).decls.iter().map(|e| decl_ident(&tu.ast, e.decl)).collect();
+            assert_eq!(t_fs_names, vec!["take"]);
+            assert!(
+                matches!(wr.routes(*tid), [r] if matches!(r.kind, RouteKind::Qualified { .. }))
+            );
+            for (_, sr) in wr.specs_of(*tid) {
+                assert_eq!(decl_ident(&tu.ast, sr.spec), "use");
+                assert_eq!(sr.entity.map(|d| decl_ident(&tu.ast, d)).as_deref(), Some("take"));
+                assert_eq!(sr.found.map(|d| decl_ident(&tu.ast, d)).as_deref(), Some("take"));
+                assert_ne!(sr.entity, sr.found);
+                assert!(
+                    matches!(wr.spec_routes(sr), [r] if matches!(r.kind, RouteKind::Qualified { .. }))
+                );
+            }
+
+            assert_eq!(cr.entity, None);
+            assert_eq!(cr.found, None);
+            let c_fsid = wr
+                .found_set_id(*cid)
+                .unwrap_or_else(|| panic!("{name} pattern check missing found_set_id:\n{dump}"));
+            let c_fs_names: Vec<String> =
+                wr.found_set(c_fsid).decls.iter().map(|e| decl_ident(&tu.ast, e.decl)).collect();
+            assert_eq!(c_fs_names, vec!["check"]);
+            assert!(wr.routes(*cid).is_empty());
+            for (_, sr) in wr.specs_of(*cid) {
+                assert_eq!(decl_ident(&tu.ast, sr.spec), "use");
+                assert_eq!(sr.entity.map(|d| decl_ident(&tu.ast, d)).as_deref(), Some("check"));
+                assert_eq!(sr.found, None);
+                assert!(
+                    matches!(wr.spec_routes(sr), [r] if matches!(r.kind, RouteKind::Ordinary { .. }))
+                );
+            }
+        }
+
+        // Variant: OUTER called twice with different arguments (ordinary function and template).
+        {
+            let fn_src =
+                "#include \"t.h\"\nint run(int x, int y){ return OUTER(x, 1) + OUTER(y, 2); }\n";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "twice_fn.cpp", fn_src, compat);
+            assert_eq!(
+                take_or_check_rows(&dump),
+                vec![
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 in=run@2:5 exp=2:31 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 q=t.h:4:32 in=run@2:5 exp=2:31 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 in=run@2:5 exp=2:45 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 q=t.h:4:32 in=run@2:5 exp=2:45 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+                "twice_fn compat={compat}:\n{dump}"
+            );
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            let [(t0, _), (t1, _)] = takes.as_slice() else {
+                panic!("twice_fn compat={compat} expected 2 take rows:\n{dump}");
+            };
+            assert_ne!(
+                sm.expansion_loc(wr.get(*t0).range.lo),
+                sm.expansion_loc(wr.get(*t1).range.lo)
+            );
+            assert_eq!(wr.found_set_id(*t0), None);
+            assert_eq!(wr.found_set_id(*t1), None);
+
+            let tmpl_src = "\
+#include \"t.h\"
+template<class T> int use(T x, T y){ return OUTER(x, 1) + OUTER(y, 2); }
+template int use<int>(int, int);
+";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "twice_tmpl.cpp", tmpl_src, compat);
+            assert_eq!(
+                take_or_check_rows(&dump),
+                vec![
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@2:23 exp=2:45 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=use@2:23 exp=2:45 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                    "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=use@2:23 exp=2:59 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=use<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=use@2:23 exp=2:59 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                    "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=use<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+                "twice_tmpl compat={compat}:\n{dump}"
+            );
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            for (tid, tr) in takes {
+                assert_eq!(tr.entity, None);
+                assert_eq!(tr.found, None);
+                let fsid = wr.found_set_id(tid).expect("twice_tmpl take found_set_id");
+                let names: Vec<String> =
+                    wr.found_set(fsid).decls.iter().map(|e| decl_ident(&tu.ast, e.decl)).collect();
+                assert_eq!(names, vec!["take"]);
+            }
+        }
+
+        // Variant: OUTER in a nested template, in a lambda inside a template, and with a dependent callee.
+        {
+            let nested_src = "\
+#include \"t.h\"
+template<class A> struct Box {
+  template<class B> int m(B x) { return OUTER(x, 1); }
+};
+int u(Box<int> &b, long v) { return b.m(v); }
+";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "nested_tmpl.cpp", nested_src, compat);
+            assert_eq!(
+                take_or_check_rows(&dump),
+                vec![
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=Box::m@3:25 exp=3:41 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=Box<int>::m<long>@3:25 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=Box::m@3:25 exp=3:41 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                    "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<long>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=Box<int>::m<long>@3:25 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+                "nested_tmpl compat={compat}:\n{dump}"
+            );
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            let [(tid, tr)] = takes.as_slice() else {
+                panic!("nested_tmpl compat={compat} expected 1 take row:\n{dump}");
+            };
+            assert_eq!(tr.entity, None);
+            assert_eq!(tr.found, None);
+            let t_fsid = wr.found_set_id(*tid).expect("nested_tmpl take found_set_id");
+            let names: Vec<String> =
+                wr.found_set(t_fsid).decls.iter().map(|e| decl_ident(&tu.ast, e.decl)).collect();
+            assert_eq!(names, vec!["take"]);
+
+            let lambda_src = "\
+#include \"t.h\"
+template<class T> int lam(T x) { return [&]() { return OUTER(x, 1); }(); }
+template int lam<int>(int);
+";
+            let (tu, sm, dump) = parse_with_hdr(HDR, "lambda_tmpl.cpp", lambda_src, compat);
+            assert_eq!(
+                take_or_check_rows(&dump),
+                vec![
+                    "t.h:3:21-3:26  expr  'check' -> (dependent) in=lam(type-parameter-0-0)::(lambda)::operator()@2:41 exp=2:56 def=1+adl",
+                    "t.h:3:21-3:26  expr  'check' def=check@t.h:2:5",
+                    "t.h:3:21-3:26  expr  'check' -> check@t.h:2:5 spec=lam<int>@2:23 adl-ns= routes=ord(::->check@t.h:2:5)",
+                    "t.h:4:40-4:44  expr  'take' -> (dependent) q=t.h:4:32 in=lam(type-parameter-0-0)::(lambda)::operator()@2:41 exp=2:56 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48) def=1",
+                    "t.h:4:40-4:44  expr  'take' def=old::detail::take@t.h:1:48",
+                    "t.h:4:40-4:44  expr  'take' -> old::detail::take<int>@t.h:1:48 found=old::detail::take@t.h:1:48 spec=lam<int>@2:23 routes=qual(old::detail@t.h:1:16->old::detail::take@t.h:1:48)",
+                ],
+                "lambda_tmpl compat={compat}:\n{dump}"
+            );
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            let [(tid, tr)] = takes.as_slice() else {
+                panic!("lambda_tmpl compat={compat} expected 1 take row:\n{dump}");
+            };
+            assert_eq!(tr.entity, None);
+            assert_eq!(tr.found, None);
+            let t_fsid = wr.found_set_id(*tid).expect("lambda_tmpl take found_set_id");
+            let names: Vec<String> =
+                wr.found_set(t_fsid).decls.iter().map(|e| decl_ident(&tu.ast, e.decl)).collect();
+            assert_eq!(names, vec!["take"]);
+
+            let dep_hdr = "\
+int check(const char*,int,int);
+#define INNER(v, m) check(#v, v, m)
+#define OUTER_DEP(e, m) INNER(T::take(e), m)
+";
+            let dep_src = "\
+#include \"t.h\"
+struct S { static int take(int &) { return 1; } };
+template<class T> int use_dep(int x) { return OUTER_DEP(x, 1); }
+template int use_dep<S>(int);
+";
+            let (tu, sm, dump) = parse_with_hdr(dep_hdr, "dep_callee.cpp", dep_src, compat);
+            assert_eq!(
+                take_or_check_rows(&dump),
+                vec![
+                    "t.h:2:21-2:26  expr  'check' -> (dependent) in=use_dep@3:23 exp=3:47 def=1+adl",
+                    "t.h:2:21-2:26  expr  'check' def=check@t.h:1:5",
+                    "t.h:2:21-2:26  expr  'check' -> check@t.h:1:5 spec=use_dep<S>@3:23 adl-ns= routes=ord(::->check@t.h:1:5)",
+                    "t.h:3:34-3:38  expr  'take' -> (dependent) q=t.h:3:31 in=use_dep@3:23 dep-lookup=type-member exp=3:47",
+                    "t.h:3:34-3:38  expr  'take' -> S::take@2:23 spec=use_dep<S>@3:23",
+                ],
+                "dep_callee compat={compat}:\n{dump}"
+            );
+            let wr = &tu.ast.written_refs;
+            let takes: Vec<_> = wr
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Expr && spell_ref(&sm, r.range.lo) == "take")
+                .collect();
+            let [(tid, tr)] = takes.as_slice() else {
+                panic!("dep_callee compat={compat} expected 1 take row:\n{dump}");
+            };
+            assert_eq!(tr.entity, None);
+            assert_eq!(tr.found, None);
+            // Dependent qualified member `T::take` has no definition-time found_set,
+            // and resolves in `specs_of(tid)` to `S::take`.
+            assert_eq!(wr.found_set_id(*tid), None);
+            let specs: Vec<_> = wr.specs_of(*tid).collect();
+            let [(_, sr)] = specs.as_slice() else {
+                panic!("dep_callee compat={compat} expected 1 take spec row:\n{dump}");
+            };
+            assert_eq!(sr.found, None);
+        }
+    }
+}
