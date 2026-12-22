@@ -83,22 +83,22 @@ fn holders_snap(ast: &Ast, r: &StringizedHolders) -> HoldersSnap {
     HoldersSnap { holders, exact: r.exact, inexact_reason: r.inexact_reason, verdict: r.verdict }
 }
 
-fn parse_pinned<T: Send>(
+fn parse_with_target<T: Send>(
     src: &str,
     compat: u8,
     keys: bool,
+    target: Option<&str>,
     check: impl FnOnce(&FrontEnd<'_, '_>, &RequalSession<'_, '_>) -> T + Send,
 ) -> T {
     let full = format!("namespace wp5527_dummy {{}}\n{src}");
     let scratch = Scratch::new();
     let path = scratch.write("probe.cpp", &full);
-    let args = [
-        "-std=c++20".to_owned(),
-        "-fsyntax-only".to_owned(),
-        TARGET.to_owned(),
-        format!("-fclang-compat={compat}"),
-        path.to_str().unwrap().to_owned(),
-    ];
+    let mut args = vec!["-std=c++20".to_owned(), "-fsyntax-only".to_owned()];
+    if let Some(t) = target {
+        args.push(t.to_owned());
+    }
+    args.push(format!("-fclang-compat={compat}"));
+    args.push(path.to_str().unwrap().to_owned());
     let mut opts = options();
     opts.written_ref_keys = keys;
     let report = run_front_end("kiln++", &args, opts, |fe| {
@@ -115,13 +115,34 @@ fn parse_pinned<T: Send>(
         super::assert_all_holders_agree_with_kind_in(
             fe.ast,
             &session,
-            &format!("wp5527 parse_pinned compat {compat} keys {keys}"),
+            &format!("wp5527 parse_with_target compat {compat} keys {keys}"),
         );
         check(fe, &session)
     })
     .unwrap();
     assert_eq!(report.errors, 0, "compat {compat} keys {keys}: {:?}\n{full}", report.first_error);
     report.value.expect("no translation unit")
+}
+
+fn parse_pinned<T: Send>(
+    src: &str,
+    compat: u8,
+    keys: bool,
+    check: impl FnOnce(&FrontEnd<'_, '_>, &RequalSession<'_, '_>) -> T + Send,
+) -> T {
+    parse_with_target(src, compat, keys, Some(TARGET), check)
+}
+
+/// Runs a program that includes host system headers (`<iostream>`) without
+/// pinning a foreign `--target=` triple; callers assert only target-independent
+/// query results (no target-specific debug text).
+fn parse_host<T: Send>(
+    src: &str,
+    compat: u8,
+    keys: bool,
+    check: impl FnOnce(&FrontEnd<'_, '_>, &RequalSession<'_, '_>) -> T + Send,
+) -> T {
+    parse_with_target(src, compat, keys, None, check)
 }
 
 fn find_macro_literal_eq(ast: &Ast, exact_text: &str) -> ExprId {
@@ -1230,7 +1251,7 @@ template void g_obs<int>();
     for compat in [19u8, 22u8] {
         for keys in [false, true] {
             let ctx = format!("compat {compat} keys {keys}");
-            parse_pinned(d2_pos_src, compat, keys, |fe, session| {
+            parse_host(d2_pos_src, compat, keys, |fe, session| {
                 let lit = find_macro_literal_eq(fe.ast, "out");
                 let loc = first_macro_loc(fe.ast, lit);
                 let o1_fn = find_fn_decls(fe.ast, "o1")[0];
@@ -1272,7 +1293,7 @@ template void g_obs<int>();
                 assert_eq!(cert.admissible(), Ok(()), "{ctx} D2 pos: cert admissible");
             });
 
-            parse_pinned(d2_neg_src, compat, keys, |fe, session| {
+            parse_host(d2_neg_src, compat, keys, |fe, session| {
                 let lit = find_macro_literal_eq(fe.ast, "neg");
                 let loc = first_macro_loc(fe.ast, lit);
                 let o1_fn = find_fn_decls(fe.ast, "o1_neg")[0];
