@@ -23392,8 +23392,12 @@ special-member, type-trait, and partial-specialization match attempts:
     for `sfinae_attempt_keys` when `k` closes `Failed`) or at a fresh
     `SelectionPlace::Spec` or `SelectionPlace::TokenLess` row that `k` recorded
     (never `SelectionPlace::Written` or `SelectionPlace::SpecEntry`) — retains
-    the child's stamped role (`Produced` or `Attempt`). When an
-    `unaccounted == 0` receiving key gains such a placement/edge to an
+    the child's stamped role (`Produced` or `Attempt`). The same step also runs
+    on a `Rejected` `Deduction` close, for a `ConstexprBody` entity-part key
+    placed at a use inside `k`, and for a `sfinae_attempt_keys` child with no
+    other place; no program is known that reaches any of these three with a
+    charged, newly placed child, so their effect is not pinned by a test. When
+    an `unaccounted == 0` receiving key gains such a placement/edge to an
     uncertified child, `subst_certified(k)` flips fail-closed from `true` to
     `false`. `-fkiln-dump-written-refs` adds no role token and keeps every row,
     `unaccounted=`, `root`, and `fail=` line unchanged; on each key's summary
