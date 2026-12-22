@@ -4323,6 +4323,11 @@ impl Sema<'_, '_> {
                     !matches!(
                         self.kind_of(d),
                         DeclKind::UsingShadow
+                            // Defensive: current constructor callers use their own
+                            // `.found` / friend / specialization paths, so
+                            // `ConstructorUsingShadow` is unreachable here today; kept
+                            // so any future `prev_candidates_dn` caller cannot chain
+                            // through an inherited-constructor using-declaration.
                             | DeclKind::ConstructorUsingShadow
                             | DeclKind::UnresolvedUsingValue
                             | DeclKind::UnresolvedUsingTypename

@@ -1101,8 +1101,11 @@ translation unit that fails costs about what it costs clang:
     using-declaration never bind to or define the base member and report
     `sema_no_member` with no notes, matching clang 19 and 22;
     `defers_method_friend` keeps its own `.decls` lookup so an uninstantiated
-    templated friend naming a base using-declaration stays deferred until
-    instantiation.
+    templated friend naming a non-dependent base using-declaration stays
+    deferred until instantiation, matching clang 19 and 22 (the dependent-base
+    form `friend void DD<U>::f();` through `using DB<T>::f;` is a known
+    pre-existing gap rejected at template definition while clang 19 and 22
+    accept, tracked as WP-5528).
   In addition (WP-3819):
   - under `[temp.inst]/4` and `[basic.def.odr]/1`, instantiating a class
     template (or partial specialization / nested class of one) that defines a
