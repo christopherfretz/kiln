@@ -2858,22 +2858,39 @@ impl Sema<'_, '_> {
         };
         let rec = self.ast.types.as_record(obj_ty)?;
         let def = self.ast.definition(rec)?;
-        let is_tmpl = |d: DeclId| {
+        let is_class_tmpl = |d: DeclId| {
             let u = self.ast.strip_shadow(d);
             self.is_member_template_decl(u)
                 || (self.kind_of(u) == DeclKind::CXXRecord
                     && (self.ast.described_template(self.ast.first(u)).is_some()
                         || self.ast.spec_info(u).is_some()))
         };
+        // In clang's `isTemplateName` lexical-scope fallback after `.`/`->`,
+        // only non-function templates (class, alias, variable, concept, and
+        // template template parameters) count as templates; a namespace-scope
+        // function template is diagnosed as a non-template.
+        let is_lex_tmpl = |d: DeclId| {
+            let u = self.ast.strip_shadow(d);
+            matches!(
+                self.kind_of(u),
+                DeclKind::ClassTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::Concept
+                    | DeclKind::TemplateTemplateParm
+            ) || (self.kind_of(u) == DeclKind::CXXRecord
+                && (self.ast.described_template(self.ast.first(u)).is_some()
+                    || self.ast.spec_info(u).is_some()))
+        };
         let class_found = self.lookup_in_class_dn(def, name, crate::lookup::LookupKind::Ordinary);
         let decl = if !class_found.decls.is_empty() {
-            if class_found.decls.iter().any(|&d| is_tmpl(d)) {
+            if class_found.decls.iter().any(|&d| is_class_tmpl(d)) {
                 return None;
             }
             class_found.decls[0]
         } else if self.inst.stack.is_empty() {
             let lex_found = self.lookup_name_unrecorded(sym, crate::lookup::LookupKind::Ordinary);
-            if lex_found.decls.is_empty() || lex_found.decls.iter().any(|&d| is_tmpl(d)) {
+            if lex_found.decls.is_empty() || lex_found.decls.iter().any(|&d| is_lex_tmpl(d)) {
                 return None;
             }
             lex_found.decls[0]
