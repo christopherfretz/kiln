@@ -2782,20 +2782,17 @@ impl Sema<'_, '_> {
             }
             return e;
         }
-        let (base, arrow) = if template_kw && qual.is_none() && pre_found.is_none() {
-            let (base, arrow) = match self.member_arrow_base(base, loc, op_loc, arrow) {
-                Ok(x) => x,
-                Err(e) => return e,
-            };
-            if let Some(r) = self.diagnose_concrete_template_kw_non_template(base, name, loc, arrow)
-            {
-                return r;
-            }
-            (base, arrow)
-        } else {
-            (base, arrow)
-        };
-        let e = self.act_on_member_in(base, qual, bound_base, pre_found, name, loc, op_loc, arrow);
+        let e = self.act_on_member_in_kw(
+            base,
+            qual,
+            bound_base,
+            pre_found,
+            name,
+            template_kw,
+            loc,
+            op_loc,
+            arrow,
+        );
         if self.is_err_expr(e) {
             return e;
         }
@@ -2836,38 +2833,28 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// For `e.template name` / `p->template name` on a concrete class object
-    /// (`qual == None`, after `member_arrow_base`), checks whether `name`
-    /// resolves in the object's class (or, if not found there outside
-    /// template instantiation, in the enclosing lexical scope, matching
-    /// clang's `isTemplateName` lookup) unambiguously and exclusively to
-    /// non-template declarations (such as a nested non-template class or a
-    /// namespace in `s->template old::X<int>::k()`), diagnosing
+    /// For `e.template name` / `p->template name` on a completed concrete class
+    /// object (`qual == None`, after `member_object`), checks whether `name`
+    /// resolves in the searched class (`bound_base.unwrap_or(def)`) — or, if
+    /// not found there outside template instantiation, in the enclosing lexical
+    /// scope, matching clang's `isTemplateName` lookup — unambiguously and
+    /// exclusively to non-template declarations (such as a nested non-template
+    /// class or a namespace in `s->template old::X<int>::k()`), diagnosing
     /// `sema_template_kw_refers_to_non_template` with
-    /// `note_declared_non_template` before `act_on_member_in` would report a
+    /// `note_declared_non_template` before `member_access_in` would report a
     /// missing member or type-member error (WP-5530).
-    fn diagnose_concrete_template_kw_non_template(
+    pub(crate) fn diagnose_template_kw_non_template(
         &mut self,
         base: ExprId,
+        def: DeclId,
+        bound_base: Option<DeclId>,
         name: DeclName,
         loc: Loc,
-        arrow: bool,
     ) -> Option<ExprId> {
         let sym = name.as_ident()?;
-        let bt = self.ety(base);
-        let obj_ty = if arrow {
-            if self.ast.types.is_pointer(bt) {
-                self.pointee_sugared(bt)?
-            } else if self.ast.types.is_array(bt) {
-                self.ast.types.element(bt)?
-            } else {
-                return None;
-            }
-        } else {
-            bt
-        };
-        let rec = self.ast.types.as_record(obj_ty)?;
-        let def = self.ast.definition(rec)?;
+        // The class `member_access_in` searches and the naming class it records
+        // for an unqualified name.
+        let search_def = bound_base.unwrap_or(def);
         let is_class_tmpl = |d: DeclId| {
             self.is_member_template_decl(d)
                 || (self.kind_of(d) == DeclKind::CXXRecord && self.ast.spec_info(d).is_some())
@@ -2888,7 +2875,8 @@ impl Sema<'_, '_> {
                 && (self.ast.described_template(self.ast.first(d)).is_some()
                     || self.ast.spec_info(d).is_some()))
         };
-        let class_found = self.lookup_in_class_dn(def, name, crate::lookup::LookupKind::Ordinary);
+        let class_found =
+            self.lookup_in_class_dn(search_def, name, crate::lookup::LookupKind::Ordinary);
         let (decl, via, naming) = if !class_found.decls.is_empty() {
             if class_found.ambiguity.is_some()
                 || class_found.decls.iter().any(|&d| is_class_tmpl(d))
@@ -2898,7 +2886,8 @@ impl Sema<'_, '_> {
             let d = class_found.decls[0];
             let via = class_found.found.first().copied().unwrap_or(d);
             let via = self.ast.indirect_field_leaf(via).unwrap_or(via);
-            (d, via, Some(class_found.naming.unwrap_or(def)))
+            let naming = if bound_base.is_some() { def } else { class_found.naming.unwrap_or(def) };
+            (d, via, Some(naming))
         } else if self.inst.stack.is_empty() {
             let lex_found = self.lookup_name_unrecorded(sym, crate::lookup::LookupKind::Ordinary);
             if lex_found.decls.is_empty()

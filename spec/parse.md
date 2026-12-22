@@ -2137,8 +2137,8 @@ the first lex in a skipped group and at a split `>>`).
     unqualified-id`, a non-template-id qualifier `N::` falls through to the
     member-template path (diagnosing missing template-argument list on a
     dependent object, or `'N' following the 'template' keyword does not refer
-    to a template` with `note: declared as a non-template here` on an
-    already-defined concrete class object reached directly or through a
+    to a template` with `note: declared as a non-template here` on a concrete
+    class object, after its class is completed, reached directly or through a
     pointer, array, or overloaded `operator->` — both at parse time and at
     template instantiation when unambiguous class lookup finds only
     non-templates, and at parse time when class lookup finds nothing and
