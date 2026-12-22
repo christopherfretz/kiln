@@ -57,39 +57,39 @@
 87:9-87:10  expr  'd' -> d@84:5 in=mk_default@83:25
 92:12-92:13  type  'T' -> T@90:17 in=e@92:14
 93:11-93:12  expr  'e' -> e@92:14 in=ct@90:25
-98:3-98:11  type  'TmplCtor' -> TmplCtor@44:8 in=DirectMem::tc@98:12
-99:13-99:16  type  'Tag' -> Tag@20:8 in=t@99:17
+98:3-98:11  type  'TmplCtor' -> TmplCtor@44:8 in=DirectMem::tc@98:12 routes=ord(::->TmplCtor@44:8)
+99:13-99:16  type  'Tag' -> Tag@20:8 in=t@99:17 routes=ord(::->Tag@20:8)
 99:22-99:24  mem-init  'tc' -> DirectMem::tc@98:12 in=DirectMem::DirectMem@99:3
 99:25-99:26  expr  't' -> t@99:17 in=DirectMem::DirectMem@99:3
-102:35-102:36  type  'M' -> M@23:8 in=static_assert@102:1
-102:38-102:45  type  'NoMatch' -> NoMatch@21:8 in=static_assert@102:1
-104:10-104:13  type  'Tag' -> Tag@20:8 in=t@104:14
-104:17-104:18  type  'M' -> M@23:8 in=m_ref@104:20
-105:7-105:8  type  'M' -> M@23:8 in=bm@105:10
-105:3-105:6  template  'Box' -> Box@60:27 in=bm@105:10
-106:7-106:8  type  'N' -> N@31:8 in=bn@106:10
-106:3-106:6  template  'Box' -> Box@60:27 in=bn@106:10
-107:10-107:11  type  'M' -> M@23:8 in=hm@107:13
-107:3-107:9  template  'Holder' -> Holder@65:27 in=hm@107:13
+102:35-102:36  type  'M' -> M@23:8 in=static_assert@102:1 routes=ord(::->M@23:8)
+102:38-102:45  type  'NoMatch' -> NoMatch@21:8 in=static_assert@102:1 routes=ord(::->NoMatch@21:8)
+104:10-104:13  type  'Tag' -> Tag@20:8 in=t@104:14 routes=ord(::->Tag@20:8)
+104:17-104:18  type  'M' -> M@23:8 in=m_ref@104:20 routes=ord(::->M@23:8)
+105:7-105:8  type  'M' -> M@23:8 in=bm@105:10 routes=ord(::->M@23:8)
+105:3-105:6  template  'Box' -> Box@60:27 in=bm@105:10 routes=ord(::->Box@60:27)
+106:7-106:8  type  'N' -> N@31:8 in=bn@106:10 routes=ord(::->N@31:8)
+106:3-106:6  template  'Box' -> Box@60:27 in=bn@106:10 routes=ord(::->Box@60:27)
+107:10-107:11  type  'M' -> M@23:8 in=hm@107:13 routes=ord(::->M@23:8)
+107:3-107:9  template  'Holder' -> Holder@65:27 in=hm@107:13 routes=ord(::->Holder@65:27)
 107:16-107:21  expr  'm_ref' -> m_ref@104:20 in=hm@107:13
-108:9-108:10  type  'M' -> M@23:8 in=multi@108:15
-108:12-108:13  type  'N' -> N@31:8 in=multi@108:15
-108:3-108:8  template  'Multi' -> Multi@70:31 in=multi@108:15
-109:6-109:7  type  'M' -> M@23:8 in=use@104:6
+108:9-108:10  type  'M' -> M@23:8 in=multi@108:15 routes=ord(::->M@23:8)
+108:12-108:13  type  'N' -> N@31:8 in=multi@108:15 routes=ord(::->N@31:8)
+108:3-108:8  template  'Multi' -> Multi@70:31 in=multi@108:15 routes=ord(::->Multi@70:31)
+109:6-109:7  type  'M' -> M@23:8 in=use@104:6 routes=ord(::->M@23:8)
 109:3-109:5  expr  'mk' -> mk<M>@74:25 found=mk@74:25 in=use@104:6 adl-ns= routes=ord(::->mk@74:25)
-110:6-110:7  type  'N' -> N@31:8 in=use@104:6
+110:6-110:7  type  'N' -> N@31:8 in=use@104:6 routes=ord(::->N@31:8)
 110:3-110:5  expr  'mk' -> mk<N>@74:25 found=mk@74:25 in=use@104:6 adl-ns= routes=ord(::->mk@74:25)
-111:14-111:17  type  'Def' -> Def@39:8 in=use@104:6
+111:14-111:17  type  'Def' -> Def@39:8 in=use@104:6 routes=ord(::->Def@39:8)
 111:3-111:13  expr  'mk_default' -> mk_default<Def>@83:25 found=mk_default@83:25 in=use@104:6 adl-ns= routes=ord(::->mk_default@83:25)
-112:6-112:7  type  'M' -> M@23:8 in=use@104:6
+112:6-112:7  type  'M' -> M@23:8 in=use@104:6 routes=ord(::->M@23:8)
 112:3-112:5  expr  'ct' -> ct<M>@90:25 found=ct@90:25 in=use@104:6 adl-ns= routes=ord(::->ct@90:25)
-113:3-113:6  type  'Imm' -> Imm@55:8 in=imm@113:7
-114:9-114:12  type  'Imm' -> Imm@55:8 in=use@104:6
-115:3-115:11  type  'TmplCtor' -> TmplCtor@44:8 in=direct_tc@115:12
+113:3-113:6  type  'Imm' -> Imm@55:8 in=imm@113:7 routes=ord(::->Imm@55:8)
+114:9-114:12  type  'Imm' -> Imm@55:8 in=use@104:6 routes=ord(::->Imm@55:8)
+115:3-115:11  type  'TmplCtor' -> TmplCtor@44:8 in=direct_tc@115:12 routes=ord(::->TmplCtor@44:8)
 115:22-115:23  expr  't' -> t@104:14 in=direct_tc@115:12
-116:3-116:12  type  'DirectMem' -> DirectMem@97:8 in=dm@116:13
+116:3-116:12  type  'DirectMem' -> DirectMem@97:8 in=dm@116:13 routes=ord(::->DirectMem@97:8)
 116:16-116:17  expr  't' -> t@104:14 in=dm@116:13
-117:3-117:8  type  'Plain' -> Plain@51:8 in=p@117:9
+117:3-117:8  type  'Plain' -> Plain@51:8 in=p@117:9 routes=ord(::->Plain@51:8)
 118:9-118:11  expr  'bm' -> bm@105:10 in=use@104:6
 119:9-119:11  expr  'bn' -> bn@106:10 in=use@104:6
 120:9-120:11  expr  'hm' -> hm@107:13 in=use@104:6
@@ -99,7 +99,7 @@
 124:9-124:11  expr  'dm' -> dm@116:13 in=use@104:6
 125:9-125:10  expr  'p' -> p@117:9 in=use@104:6
 keys  key=base-clause:Multi@70:31<pack<M, N>...> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:Multi@70:31<pack<M, N>...> place=unplaced reason=class-definition
+keys  key=base-clause:Multi@70:31<pack<M, N>...> place=written:template@108:3
 keys  key=base-clause:Multi@70:31<pack<M, N>...> root[0]=M
 keys  key=base-clause:Multi@70:31<pack<M, N>...> root[1]=N
 keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed cert=1

@@ -8,12 +8,12 @@
 9:46-9:49  expr  'arg' -> arg<legacy::S>@8:22 found=arg@8:22 key=alias:R@9:25<legacy::S> adl-ns= routes=ord(::->arg@8:22) failed
 12:28-12:29  type  'T' -> T@12:16 in=H@12:26
 12:35-12:36  type  'T' -> T@12:16 in=H@12:26
-12:33-12:34  template  'R' -> R@9:25 in=H@12:26
-12:31-12:32  template  'V' -> V@10:26 in=H@12:26
+12:33-12:34  template  'R' -> R@9:25 in=H@12:26 routes=ord(::->R@9:25)
+12:31-12:32  template  'V' -> V@10:26 in=H@12:26 routes=ord(::->V@10:26)
 12:26-12:27  spec-target  'H' -> H@11:40 in=H@12:26
 13:18-13:24  nns  'legacy' -> legacy@7:11 in=static_assert@13:1 routes=ord(::->legacy@7:11)
 13:26-13:27  type  'S' -> legacy::S@7:27 q=13:18 in=static_assert@13:1 routes=qual(legacy@7:11->legacy::S@7:27)
-13:16-13:17  nns  'H' -> H@11:40 in=static_assert@13:1
+13:16-13:17  nns  'H' -> H@11:40 in=static_assert@13:1 routes=ord(::->H@11:40)
 13:30-13:35  expr  'value' -> H<legacy::S>::value@11:66 q=13:16 in=static_assert@13:1
 keys  key=alias:R@9:25<legacy::S> rows=2 unaccounted=0 failed cert=1
 keys  key=alias:R@9:25<legacy::S> fail=sema_undeclared_var_use at=9:38

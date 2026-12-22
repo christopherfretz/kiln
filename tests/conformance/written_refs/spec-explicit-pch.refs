@@ -38,12 +38,12 @@ spec_explicit_pch.h:7:65-7:66  member  'v' -> sx::S::X::v@spec_explicit_pch.h:3:
 spec_explicit_pch.h:7:61-7:62  operator  '+' -> (dependent) in=sx::m2@spec_explicit_pch.h:7:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 spec_explicit_pch.h:7:61-7:62  operator  '+' -> (builtin) spec=sx::m2<sx::R>@spec_explicit_pch.h:7:24 how=builtin routes=none
 spec_explicit_pch.h:7:61-7:62  operator  '+' -> (builtin) spec=sx::m2<sx::S>@spec_explicit_pch.h:7:24 how=builtin routes=none
-spec_explicit_pch.h:8:29-8:30  type  'R' -> sx::R@spec_explicit_pch.h:2:8 in=sx::in_prefix@spec_explicit_pch.h:8:12
+spec_explicit_pch.h:8:29-8:30  type  'R' -> sx::R@spec_explicit_pch.h:2:8 in=sx::in_prefix@spec_explicit_pch.h:8:12 routes=ord(sx@spec_explicit_pch.h:1:11->sx::R@spec_explicit_pch.h:2:8)
 spec_explicit_pch.h:8:26-8:28  expr  'f3' -> sx::f3<R>@spec_explicit_pch.h:5:25 found=sx::f3@spec_explicit_pch.h:5:25 in=sx::in_prefix@spec_explicit_pch.h:8:12 adl-ns= routes=ord(sx@spec_explicit_pch.h:1:11->sx::f3@spec_explicit_pch.h:5:25)
-spec_explicit_pch.h:8:48-8:49  type  'R' -> sx::R@spec_explicit_pch.h:2:8 in=sx::in_prefix@spec_explicit_pch.h:8:12
+spec_explicit_pch.h:8:48-8:49  type  'R' -> sx::R@spec_explicit_pch.h:2:8 in=sx::in_prefix@spec_explicit_pch.h:8:12 routes=ord(sx@spec_explicit_pch.h:1:11->sx::R@spec_explicit_pch.h:2:8)
 spec_explicit_pch.h:8:45-8:47  expr  'e2' -> sx::e2<R>@spec_explicit_pch.h:6:25 found=sx::e2@spec_explicit_pch.h:6:25 in=sx::in_prefix@spec_explicit_pch.h:8:12 adl-ns= routes=ord(sx@spec_explicit_pch.h:1:11->sx::e2@spec_explicit_pch.h:6:25)
 spec_explicit_pch.h:8:67-8:69  expr  'm2' -> sx::m2<R>@spec_explicit_pch.h:7:24 found=sx::m2@spec_explicit_pch.h:7:24 in=sx::in_prefix@spec_explicit_pch.h:8:12 how=both adl-ns=sx@spec_explicit_pch.h:1:11 adl-cls=sx::R@spec_explicit_pch.h:2:8 adl-bring=sx@spec_explicit_pch.h:1:11<-sx::R@spec_explicit_pch.h:2:8 routes=ord(sx@spec_explicit_pch.h:1:11->sx::m2@spec_explicit_pch.h:7:24),adl-ns(sx@spec_explicit_pch.h:1:11->sx::m2@spec_explicit_pch.h:7:24)
-spec_explicit_pch.h:8:70-8:71  type  'R' -> sx::R@spec_explicit_pch.h:2:8 in=sx::in_prefix@spec_explicit_pch.h:8:12
+spec_explicit_pch.h:8:70-8:71  type  'R' -> sx::R@spec_explicit_pch.h:2:8 in=sx::in_prefix@spec_explicit_pch.h:8:12 routes=ord(sx@spec_explicit_pch.h:1:11->sx::R@spec_explicit_pch.h:2:8)
 13:13-13:15  nns  'sx' -> sx@spec_explicit_pch.h:1:11 in=run@13:5 routes=ord(::->sx@spec_explicit_pch.h:1:11)
 13:20-13:22  nns  'sx' -> sx@spec_explicit_pch.h:1:11 in=run@13:5 routes=ord(::->sx@spec_explicit_pch.h:1:11)
 13:24-13:25  type  'S' -> sx::S@spec_explicit_pch.h:3:8 q=13:20 in=run@13:5 routes=qual(sx@spec_explicit_pch.h:1:11->sx::S@spec_explicit_pch.h:3:8)

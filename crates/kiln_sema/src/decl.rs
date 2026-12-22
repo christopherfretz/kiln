@@ -4348,7 +4348,12 @@ impl Sema<'_, '_> {
         found.iter().copied().find(|&d| {
             !is_tag_kind(self.kind_of(d))
                 && !self.ast.decls.get(d).has(DeclFlags::INVALID)
-                && self.kind_of(d) != DeclKind::UsingShadow
+                && !matches!(
+                    self.kind_of(d),
+                    DeclKind::UsingShadow
+                        | DeclKind::UnresolvedUsingValue
+                        | DeclKind::UnresolvedUsingTypename
+                )
         })
     }
 
@@ -4416,10 +4421,18 @@ impl Sema<'_, '_> {
         dname: DeclName,
         qualifier: Option<DeclId>,
         new: NewFn,
-    ) -> Option<DeclId> {
+        loc: Loc,
+    ) -> Result<Option<DeclId>, ()> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("find_prev_function");
-        let mut found = self.prev_candidates_dn(dname, qualifier);
+        let (mut found, raw) = if let Some(q) = qualifier
+            && matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            let lookup = self.lookup_in_dn(q, dname, LookupKind::Ordinary);
+            (lookup.decls, lookup.found)
+        } else {
+            (self.prev_candidates_dn(dname, qualifier), Vec::new())
+        };
         let visible = if qualifier.is_some() { found.clone() } else { Vec::new() };
         // A friend of a templated class is not visible to redeclaration
         // lookup until instantiated: a later namespace-scope declaration
@@ -4450,7 +4463,12 @@ impl Sema<'_, '_> {
             self.pick_prev_function(&found, new)
         };
         if let Some(p) = prev {
-            return Some(p);
+            if let Some(q) = qualifier
+                && self.diagnose_qualified_fn_using_conflict(q, p, &raw, loc)
+            {
+                return Err(());
+            }
+            return Ok(Some(p));
         }
         if let Some(q) = qualifier {
             // A function first declared by a friend declaration is a member
@@ -4460,20 +4478,22 @@ impl Sema<'_, '_> {
             // redeclaration lookup sees hidden friends, inline namespaces
             // included for qualified lookup).
             if !matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
-                return None;
+                return Ok(None);
             }
             // Only the hidden ones: a declaration qualified lookup found
             // was already considered (and filtered) above.
             let mut hidden: Vec<DeclId> = self
                 .redecl_candidates(q, dname, &new)
                 .into_iter()
-                .filter(|&(d, _)| !self.is_dependent_friend_fn(d))
+                .filter(|&(d, _)| {
+                    self.kind_of(d) != DeclKind::UsingShadow && !self.is_dependent_friend_fn(d)
+                })
                 .map(|(d, _)| d)
                 .collect();
             hidden.retain(|x| !visible.contains(x));
-            return self.pick_prev_function_first(&hidden, new);
+            return Ok(self.pick_prev_function_first(&hidden, new));
         }
-        let ns = self.enclosing_namespace()?;
+        let Some(ns) = self.enclosing_namespace() else { return Ok(None) };
         let mut cands: Vec<DeclId> = Vec::new();
         if self.in_local_scope() {
             // A dependent block-scope function declaration in a template
@@ -4481,7 +4501,7 @@ impl Sema<'_, '_> {
             // against a namespace-scope declaration in the pattern (clang
             // `CheckFunctionDeclaration`; WP-3927).
             if self.in_template() && self.ast.types.is_dependent(new.ty) {
-                return None;
+                return Ok(None);
             }
             // [basic.link]/6, [dcl.meaning.general]/3.5: a block-scope
             // function declaration's target scope is the innermost enclosing
@@ -4518,7 +4538,78 @@ impl Sema<'_, '_> {
         );
         cands.sort_unstable();
         cands.dedup();
-        self.pick_prev_function(&cands, new)
+        Ok(self.pick_prev_function(&cands, new))
+    }
+
+    /// Whether `decl` (or any declaration on its redeclaration chain, such as
+    /// an `extern "C"` redeclaration in the namespace alongside a `using`)
+    /// belongs to `qualifier` or its inline namespace set
+    /// ([dcl.meaning.general]/3, [basic.scope.scope]/7, [temp.expl.spec]/3).
+    pub(crate) fn decl_in_namespace_or_inline_set(&self, qualifier: DeclId, decl: DeclId) -> bool {
+        let qualifier = self.ast.primary_context(self.ast.redecl_context(qualifier));
+        let mut cur = Some(self.ast.latest(decl));
+        while let Some(d) = cur {
+            let mut owner = self
+                .ast
+                .decls
+                .get(d)
+                .ctx()
+                .map(|c| self.ast.primary_context(self.ast.redecl_context(c)));
+            while let Some(ns) = owner {
+                if ns == qualifier {
+                    return true;
+                }
+                if !self
+                    .ast
+                    .decls
+                    .namespace(ns)
+                    .is_some_and(kiln_ast::decl::NamespaceData::is_inline)
+                {
+                    break;
+                }
+                owner = self
+                    .ast
+                    .decls
+                    .get(ns)
+                    .ctx()
+                    .map(|p| self.ast.primary_context(self.ast.redecl_context(p)));
+            }
+            cur = self.ast.prev(d);
+        }
+        false
+    }
+
+    /// [dcl.meaning.general]/3 and [basic.scope.scope]/7: a qualified function
+    /// or function-template declarator-id must nominate a declaration of the
+    /// qualifier namespace or its inline namespace set, not a target brought
+    /// in only by a using-declaration (WP-4597).
+    fn diagnose_qualified_fn_using_conflict(
+        &self,
+        qualifier: DeclId,
+        prev: DeclId,
+        raw: &[DeclId],
+        loc: Loc,
+    ) -> bool {
+        let first = self.ast.first(prev);
+        let shadow = raw.iter().copied().find(|&candidate| {
+            if self.kind_of(candidate) != DeclKind::UsingShadow {
+                return false;
+            }
+            let target = self.ast.strip_shadow(candidate);
+            let target = self.pattern_of(target).unwrap_or(target);
+            self.ast.first(target) == first
+        });
+        let Some(shadow) = shadow else { return false };
+        if self.decl_in_namespace_or_inline_set(qualifier, prev) {
+            return false;
+        }
+        let target = self.ast.strip_shadow(shadow);
+        let msg = self
+            .diag(DiagId::sema_using_decl_conflict_reverse, loc)
+            .with_note(self.diag(DiagId::note_using_decl_target, self.decl_loc(target)))
+            .with_note(self.diag(DiagId::note_using_decl, self.decl_loc(shadow)));
+        self.emit(msg);
+        true
     }
 
     /// Whether the friend `d` naming a member function of class `ctx`
@@ -4611,7 +4702,17 @@ impl Sema<'_, '_> {
         if let Some(q) = qualifier {
             self.declare_implicit_named(q, dname);
         }
-        let found = self.prev_candidates_dn(dname, qualifier);
+        let found = match qualifier {
+            Some(q) if self.kind_of(q) == DeclKind::CXXRecord => {
+                let def = self.ast.definition(q).unwrap_or(q);
+                // `.found` leaves `UsingShadow` / `ConstructorUsingShadow` unstripped
+                // (`PayloadClass::None`), so neither `pick_prev_function` nor
+                // `non_function_member` treats a base using-declaration as the
+                // class's own member.
+                self.lookup_in_dn(def, dname, LookupKind::Ordinary).found
+            }
+            _ => self.prev_candidates_dn(dname, qualifier),
+        };
         let p = self.pick_prev_function(&found, new).map(|p| self.skip_friend_redecls(p));
         let other = if other_kind { self.non_function_member(&found) } else { None };
         (p, other)
@@ -7034,6 +7135,7 @@ impl Sema<'_, '_> {
         let bad_local_friend = local_friend == LocalFriend::Invalid;
         invalid_redecl |= bad_local_friend;
         let mut friend_diag_emitted = false;
+        let mut using_conflict = false;
         // An invalid declaration (an illegal storage class, an invalid
         // parameter) redeclares nothing either: clang checks it against no
         // previous declaration (`ActOnFunctionDeclarator`).
@@ -7196,7 +7298,10 @@ impl Sema<'_, '_> {
             other_kind_member = other;
             p
         } else {
-            self.find_prev_function(dname, d.qualifier, new_fn)
+            let prev = self.find_prev_function(dname, d.qualifier, new_fn, d.name_loc());
+            using_conflict = prev.is_err();
+            invalid_redecl |= using_conflict;
+            prev.ok().flatten()
         };
         // [dcl.link]/6: a C-linkage function of another scope (namespace-scope,
         // unqualified friend in `extern "C"`, or block-scope function
@@ -7438,7 +7543,7 @@ impl Sema<'_, '_> {
                     }
                 }
             }
-        } else if invalid_decl {
+        } else if invalid_decl || using_conflict {
             // Already diagnosed and invalid; matched against nothing.
         } else if prev.is_some_and(|p| {
             self.ast.decls.get(p).has(DeclFlags::INVALID)
@@ -19159,15 +19264,18 @@ impl Sema<'_, '_> {
         };
         let resolved =
             self.nested_name_from_found_written(prefix, name, &found, loc, require_complete);
-        // A typedef found through a using-declaration (`found` holds the
+        // A typedef or type found through a using-declaration (`found` holds the
         // shadow beside the target, clang's `FoundDecl`).
-        self.nns_shadowed_typedef = resolved.map(|(_, d)| d).filter(|&d| {
-            found
-                .decls
-                .iter()
-                .zip(&found.found)
-                .any(|(&x, &f)| x == d && f != d && self.kind_of(f) == DeclKind::UsingShadow)
+        let found_shadow = resolved.and_then(|(_, d)| {
+            found.decls.iter().zip(&found.found).find_map(|(&x, &f)| {
+                (self.ast.first(x) == self.ast.first(d)
+                    && f != x
+                    && self.kind_of(f) == DeclKind::UsingShadow)
+                    .then_some(f)
+            })
         });
+        self.nns_shadowed_typedef = resolved.map(|(_, d)| d).filter(|_| found_shadow.is_some());
+        self.written_walk_prov.nns_found_shadow = found_shadow;
         if prefix.is_none()
             && let Some((_, d)) = resolved
             && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)

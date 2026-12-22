@@ -6,17 +6,17 @@
 9:55-9:56  type  'T' -> T@9:16 in=Gate::type@9:48
 12:38-12:39  type  'F' -> F@12:18 in=Function::Decay@13:9
 12:41-12:49  type  'Function' -> Function@11:26 in=Function::Decay@13:9 how=injected
-12:33-12:37  nns  'Same' -> Same@6:31 in=Function::Decay@13:9
+12:33-12:37  nns  'Same' -> Same@6:31 in=Function::Decay@13:9 routes=ord(::->Same@6:31)
 12:52-12:57  expr  'value' -> (dependent) q=12:33 in=Function::Decay@13:9 dep-lookup=type-member
 13:32-13:36  expr  'Self' -> Self@12:26 in=Function::Decay@13:9
 13:38-13:39  type  'F' -> F@12:18 in=Function::Decay@13:9
-13:26-13:30  nns  'Gate' -> Gate@8:30 in=Function::Decay@13:9
+13:26-13:30  nns  'Gate' -> Gate@8:30 in=Function::Decay@13:9 routes=ord(::->Gate@8:30)
 13:42-13:46  type  'type' -> (dependent) q=13:26 in=Function::Decay@13:9 dep-lookup=type-member
 14:37-14:38  type  'F' -> F@14:18 in=Function::Callable@15:10
 14:31-14:36  template  'Decay' -> Function::Decay@13:9 in=Function::Callable@15:10
 14:58-14:59  type  'D' -> D@14:27 in=Function::Callable@15:10
 14:62-14:63  type  'R' -> R@11:16 in=Function::Callable@15:10
-14:51-14:57  template  'Invoke' -> Invoke@10:31 in=Function::Callable@15:10
+14:51-14:57  template  'Invoke' -> Invoke@10:31 in=Function::Callable@15:10 routes=ord(::->Invoke@10:31)
 16:38-16:39  type  'F' -> F@16:18 in=Function::Function<R>@16:42
 16:29-16:37  template  'Callable' -> Function::Callable@15:10 in=Function::Function<R>@16:42
 16:51-16:52  type  'F' -> F@16:18 in=(anonymous)@16:52
@@ -25,23 +25,23 @@
 21:55-21:59  type  'type' -> Fixed::type@19:22 spec=Mixed@22:7
 21:70-21:71  nns  'T' -> T@21:16 in=Mixed@22:7
 21:73-21:77  type  'type' -> (dependent) q=21:70 in=Mixed@22:7 dep-lookup=type-member
-21:38-21:42  template  'Pair' -> Pair@20:31 in=Mixed@22:7
+21:38-21:42  template  'Pair' -> Pair@20:31 in=Mixed@22:7 routes=ord(::->Pair@20:31)
 22:15-22:16  type  'V' -> V@21:34 in=Mixed@22:7
 23:35-23:36  type  'T' -> T@23:16 in=MixedParent@23:53
-23:38-23:43  type  'Fixed' -> Fixed@19:8 in=MixedParent@23:53
-23:29-23:34  template  'Mixed' -> Mixed@22:7 in=MixedParent@23:53
+23:38-23:43  type  'Fixed' -> Fixed@19:8 in=MixedParent@23:53 routes=ord(::->Fixed@19:8)
+23:29-23:34  template  'Mixed' -> Mixed@22:7 in=MixedParent@23:53 routes=ord(::->Mixed@22:7)
 25:47-25:48  nns  'R' -> R@25:25 in=Settled@25:62
 25:50-25:54  type  'type' -> (dependent) q=25:47 in=Settled@25:62 dep-lookup=type-member
 25:50-25:54  type  'type' -> Fixed::type@19:22 spec=Settled@25:62
 25:50-25:54  type  'type' -> Fixed::type@19:22 key=default:Settled@25:62<type-parameter-0-0, Fixed>#2
 25:72-25:73  type  'V' -> V@25:34 in=Settled@25:62
 26:37-26:38  type  'T' -> T@26:16 in=SettledParent@26:55
-26:40-26:45  type  'Fixed' -> Fixed@19:8 in=SettledParent@26:55
-26:29-26:36  template  'Settled' -> Settled@25:62 in=SettledParent@26:55
+26:40-26:45  type  'Fixed' -> Fixed@19:8 in=SettledParent@26:55 routes=ord(::->Fixed@19:8)
+26:29-26:36  template  'Settled' -> Settled@25:62 in=SettledParent@26:55 routes=ord(::->Settled@25:62)
 28:15-28:16  type  'T' -> T@27:16 in=Use::mixed@28:18
-28:3-28:14  template  'MixedParent' -> MixedParent@23:53 in=Use::mixed@28:18
+28:3-28:14  template  'MixedParent' -> MixedParent@23:53 in=Use::mixed@28:18 routes=ord(::->MixedParent@23:53)
 29:17-29:18  type  'T' -> T@27:16 in=Use::settled@29:20
-29:3-29:16  template  'SettledParent' -> SettledParent@26:55 in=Use::settled@29:20
+29:3-29:16  template  'SettledParent' -> SettledParent@26:55 in=Use::settled@29:20 routes=ord(::->SettledParent@26:55)
 keys  key=default:Function::Callable@15:10<type-parameter-1-0, typename Gate<(<dependent type>)!Same<type-parameter-1-0, Function<type-parameter-0-0>>::value, type-parameter-1-0>::type>#2 rows=0 unaccounted=0 cert=1
 keys  key=default:Function::Callable@15:10<type-parameter-1-0, typename Gate<(<dependent type>)!Same<type-parameter-1-0, Function<type-parameter-0-0>>::value, type-parameter-1-0>::type>#2 place=written:template@16:29
 keys  key=default:Function::Callable@15:10<type-parameter-1-0, typename Gate<(<dependent type>)!Same<type-parameter-1-0, Function<type-parameter-0-0>>::value, type-parameter-1-0>::type>#2 root[0]=Invoke<Function::Decay<F> &, R>
