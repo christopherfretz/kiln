@@ -41,10 +41,14 @@ pub enum Carried {
     /// omitted variadic one, an argument that pre-expanded to nothing):
     /// an inserted token would precede whatever follows.
     Empty,
-    /// The position is not in the result of `exp`, or its tokens went into
+    /// The position is not in the result of `exp`, or its first token went into
     /// an argument of `exp` that no use substitutes (a `__VA_OPT__` not
     /// taken, the GNU `, ## __VA_ARGS__` comma removed with an omitted
-    /// variadic argument, an unused parameter): an inserted token vanishes.
+    /// variadic argument, an unused parameter): an inserted token before the
+    /// position's first token vanishes. This describes the position's first
+    /// token only: a position that puts several comma-separated tokens into
+    /// the stream (such as `__VA_ARGS__`) can still have later tokens
+    /// delivered through another parameter.
     Dropped {
         /// The expansion that dropped it.
         exp: ExpIx,
@@ -226,6 +230,54 @@ impl PpRecord {
             .then_some(Carried::Dropped { exp: e })
     }
 
+    /// Zero-allocation single-expansion carried query for a parameter token
+    /// `tok` (`a`, `kind`, `class`) of `def` at expansion `e`, used by
+    /// [`PpRecord::compiled`] (omits the `count` walk on `Delivered`).
+    #[allow(clippy::too_many_arguments, clippy::many_single_char_names)]
+    pub(super) fn param_carried_no_alloc(
+        &self,
+        sm: &SourceManager,
+        ix: &FateIndex,
+        e: ExpIx,
+        def: &MacroDef,
+        tok: u32,
+        a: u32,
+        kind: ParamUse,
+        class: u8,
+    ) -> Carried {
+        let x = &self.exps[e.index()];
+        if self.gaps().0 & NO_COPIES != 0
+            || !x.entry.is_valid()
+            || self.flags(e).contains(ExpFlags::REGROUPED)
+            || !matches!(self.row(x.entry), Some((EntryKind::Body, _)))
+        {
+            return Carried::Unrecorded;
+        }
+        if let Some(c) = self.dropped(ix, e, class) {
+            return c;
+        }
+        let hashed = tok > 0 && def.body[tok as usize - 1].is_punct(Punct::Hash);
+        if kind == ParamUse::Stringized && hashed {
+            return ix
+                .stringized(e.0, tok)
+                .map_or(Carried::Unrecorded, |made| Carried::Stringized { made });
+        }
+        let p = x.entry.with_offset(def.rel[tok as usize].0);
+        let copies = ix.copies_slice(p);
+        let Some(first) = copies.iter().map(|c| c.2).min() else {
+            let elided =
+                self.flags(e).contains(ExpFlags::VA_ELIDED) && a as usize + 1 == def.params.len();
+            let raw_empty =
+                elided || self.args(e).nth(a as usize).is_some_and(|r| r.toks.is_empty());
+            return if raw_empty || kind != ParamUse::PasteOperand {
+                Carried::Empty
+            } else {
+                Carried::Unrecorded
+            };
+        };
+        self.step(sm, ix, e, first, None)
+    }
+
     /// A parameter use: `#x`, or the first copy of its substitution.
     #[allow(clippy::too_many_arguments, clippy::many_single_char_names)]
     fn param_carried(
@@ -327,16 +379,16 @@ impl PpRecord {
         }
         let def = &self.defs[self.exps[x as usize].def.index()].def;
         let mut any = false;
-        for (p, u) in crate::expand::param_uses(def, self.va_opt) {
-            if p != a || (pre && u.kind == ParamUse::PasteOperand) {
-                continue;
+        crate::expand::for_each_param_use(def, self.va_opt, |p, u| {
+            if any || p != a || (pre && u.kind == ParamUse::PasteOperand) {
+                return;
             }
             let hashed = u.tok > 0 && def.body[u.tok as usize - 1].is_punct(Punct::Hash);
             if pre && hashed {
-                continue;
+                return;
             }
             any = true;
-        }
+        });
         if any {
             Carried::Forwarded { exp, arg: a, first: Some(first) }
         } else {

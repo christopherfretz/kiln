@@ -595,12 +595,23 @@ impl CodegenJob<'_> {
         // WP-1557: read from the macro table at the end of the TU.
         let mason_meta = crate::mason_meta::options(a, &job.std, &pp);
         let pp_record = if a.dump_pp_record {
+            let only_compiled = a.dump_pp_record_compiled
+                && !a.dump_pp_record_fates
+                && !a.dump_pp_record_dir_facts
+                && !a.dump_pp_record_source_order;
             pp.record().map(|r| {
-                let mut s = r.dump_with(sm, pp.interner(), &[], a.pp_record_dump_options());
-                if a.dump_pp_record_dir_facts {
-                    s.push_str(&r.dump_dir_facts(sm, pp.interner()));
+                if only_compiled {
+                    r.dump_compiled(sm)
+                } else {
+                    let mut s = r.dump_with(sm, pp.interner(), &[], a.pp_record_dump_options());
+                    if a.dump_pp_record_dir_facts {
+                        s.push_str(&r.dump_dir_facts(sm, pp.interner()));
+                    }
+                    if a.dump_pp_record_compiled {
+                        s.push_str(&r.dump_compiled(sm));
+                    }
+                    s
                 }
-                s
             })
         } else {
             None

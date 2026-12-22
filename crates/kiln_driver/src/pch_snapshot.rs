@@ -595,6 +595,7 @@ fn excluded(args: &Args) -> Args {
         dump_pp_record_source_order: d.dump_pp_record_source_order,
         dump_pp_record_fates: d.dump_pp_record_fates,
         dump_pp_record_dir_facts: d.dump_pp_record_dir_facts,
+        dump_pp_record_compiled: d.dump_pp_record_compiled,
         // Shadow preprocessing is the consumer's own: a restored prefix
         // is `SHADOW_INCOMPLETE` (spec/pp.md "Shadow preprocessing").
         pp_shadow_volatile: d.pp_shadow_volatile,

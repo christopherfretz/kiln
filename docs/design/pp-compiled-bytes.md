@@ -106,7 +106,7 @@ is a change of this contract.
 | `Buffer` | The range cannot be asked: `file` is not a source file's buffer, its load report is not clean (bytes were replaced when it was decoded), the range is not inside its text, or (`compiled_in`) the instance was not entered. |
 | `Prefix` | The text was read when a restored prefix (a precompiled header) or an imported module was built, not in this run: an instance of a restored prefix, a file of a module's declaration image, or a file with no row in a record flagged `RESTORED` or `IMPORTED`. |
 | `Discarded` | Running text of a file read for its macros only (`-imacros`), or of a file included from one. |
-| `Unrecorded` | A fate list of the token is open (`Fate::Unrecorded`), or following its copies passed the step budget. |
+| `Unrecorded` | A fate list of the token is open (`Fate::Unrecorded`), following its copies passed the step budget, a directive line has a non-`Yes` rest whose head cannot be verified as `#` + spaces/tabs + its ASCII directive name (digraph, trigraph, comment or splice in the head, line marker, or null directive) and the rest would otherwise be `No`, or an unexpected combination is met. |
 | `PassedOn` | The text is the operand of a pragma, or of `#ident`/`#sccs`, that the preprocessor gave to its client; the record does not hold what the client did with it. |
 | `Operand` | The text is in a directive operand that was parsed and may not have been used: a condition in which an operand of `&&`, `||` or `?:` was not evaluated, a directive line that had tokens left over, an `#embed` with a parameter that was not used, or a pragma handler that reported no effect. |
 | `ClientSkipped` | The byte lies in a bounded file byte range recorded in `PpRecord::client_skipped()` where the parser skipped delivered tokens unparsed on valid code (for example, the argument clause of an unknown or ignored attribute, or ignored attributes on an `asm`-declaration). |
@@ -167,12 +167,17 @@ The first rule that applies gives the byte's answer:
    `#` of the directive that ends it; directive lines nested in it are part
    of it.
 2. **Directive line.** A byte from the `#` of a directive through the line
-   terminator that ends the directive: 2.7, and for the replacement list of
-   a `#define`, 2.8.
+   terminator that ends the directive (or from the first token of a
+   recorded module/import directive through its `;`): 2.7, and for the
+   replacement list of a `#define`, 2.8. Where a directive line's part
+   answers `Yes`, an invocation written on that line still answers by 2.6
+   with A13 to A17 inside the invocation.
 3. **Invocation.** A byte from the name of a macro invocation written in the
    file through its `)` (for an invocation whose name came from a result and
-   whose arguments are in the file: from its `(`): the tokens by 2.6, the
-   other bytes by 2.9.
+   whose arguments are in the file: from its `(`, or its first file token
+   when `(` also came from a result): the tokens by 2.6, the other bytes by
+   2.9. Step order is per byte: a directive line or skipped group inside an
+   invocation's arguments still takes steps 1 and 2.
 4. **Top level.** Every other byte: `Yes`.
 
 Step 4 rests on **invariant T**: in a record that passes 2.3, in an instance
@@ -228,11 +233,32 @@ the directive, after line splices and after a block comment that spans
 lines. Its parts:
 
 - **head**: from the `#` through the end of the directive name (through the
-  `#` for a null directive);
+  `#` for a null directive). For conditionals the end of the head is the
+  recorded condition start (`Conditional::cond`, `#else` and `#endif`
+  included). For `#define` everything up to the first replacement-list
+  token is `Yes` (when the list is empty, the whole line is `Yes`). For
+  every other `#`-directive kind, only when the rest does not answer `Yes`,
+  the query verifies (without lexing) that the bytes at `#` are `#`, zero
+  or more ASCII spaces or tabs, and the exact ASCII directive name (`pragma`,
+  `include`, `include_next`, `import`, `embed`, `undef`, `line`, `error`,
+  `warning`, `ident`, `sccs`) not followed by an identifier byte; then the
+  head ends immediately after that name. For anything else (a digraph `%:`,
+  trigraph, comment or line splice before or inside the name, a line
+  marker, or a null directive), the head is the single byte at `#`, and
+  `[hash + 1, end)` answers the rest's `Unknown` or `Unknown { Unrecorded }`
+  when the rest would be `No` (never `No` on a directive name, K2);
 - **rest**: from the end of the head up to the line terminator;
 - **terminator**: the line terminator (absent at the end of the file).
 
-Outside a skipped group the head and the terminator are `Yes`. The rest:
+Outside a skipped group the head and the terminator are `Yes`. On any
+directive line whose part answers `Yes`, the name, punctuation and argument
+tokens of a macro invocation written on that line answer by 2.6 (with
+liveness by its second bullet) and A13 to A17 inside the invocation; every
+other byte of the part keeps `Yes`. Where the part is `Unknown` or `No`,
+that answer stands for every byte of the part without walking invocations.
+Any combination not named in the table below (such as a `#pragma` with no
+recorded disposition, an unrecognized directive, or an unknown flag bit)
+fails closed with `Unknown { Unrecorded }`. The rest:
 
 | Directive | Rest |
 |---|---|
@@ -266,17 +292,20 @@ not expansions.
 
 Otherwise each list token answers by its kind. "Counts" is 2.6; `e` ranges
 over the expansions of this definition (each `#define` line is its own
-definition, an identical redefinition included).
+definition, an identical redefinition included). An expansion `e` is
+**active** for a list token when the token is outside `__VA_OPT__( )` or
+`e` took that `__VA_OPT__` (and, for the `,` of `, ## __VA_ARGS__`, when
+`e` did not elide that comma).
 
 | List token | `Yes` when, for some `e` | `No { Dropped }` when | Otherwise |
 |---|---|---|---|
 | plain token | a fate of its copy in `e` counts | every fate list is closed and none counts | `Unknown` (the open fate's reason) |
 | plain token that is an operand of `##` | the made token's fates count | the same | `Unknown` |
-| parameter (plain use, the `x` of `#x`, an operand of `##`) | `carried_at(def, tok, e)` counts: `Delivered`; `Stringized`/`Pasted` by the made token; `Forwarded` by the fates of its `first` copy; `Invoked` when live; `Directive` by its line | in every `e` the position is inside a `__VA_OPT__` that was not taken | `Unknown { NoToken }` (`Empty`; a first token that does not count); `Unknown { Unrecorded }` for `Unrecorded` |
-| `#` | the string it made in `e` counts | every string it made has closed fates and none counts | `Unknown { NoToken }` |
-| `##` | a token it made in `e` counts. The `##` of `, ## __VA_ARGS__` has the answer of that `,`. | every token it made has closed fates and none counts | `Unknown { NoToken }` (it joined nothing) |
+| parameter (plain use, the `x` of `#x`, an operand of `##`) | `carried_at(def, tok, e)` counts: `Delivered`; `Stringized`/`Pasted` by the made token; `Forwarded` by the fates of its `first` copy; `Invoked` when live; `Directive` by its line | in every `e` the position is inside a `__VA_OPT__` that was not taken | `Unknown { NoToken }` (`Empty`, `Dropped`, or a first token that does not count); `Unknown { Unrecorded }` for `Unrecorded` |
+| `#` | the string it made in `e` counts | every active `e` made a string with closed fates and none counts (or no `e` is active) | `Unknown { NoToken }` (or the open fate's reason) |
+| `##` | a token it made in `e` counts. The `##` of `, ## __VA_ARGS__` has the answer of that `,`. | every active `e` made at least one token with closed fates and none counts (or no `e` is active) | `Unknown { NoToken }` (some active `e` joined nothing) or the open fate's reason |
 | `__VA_OPT__`, its `(` and `)` | `e` tested it (taken or not) and `e` is live | never | `Unknown { NoToken }` |
-| a token inside `__VA_OPT__( )` | as its kind, among the `e` that took it | no `e` took it | |
+| a token inside `__VA_OPT__( )` | as its kind, among the active `e` | no `e` took it, or as its kind above | |
 
 A parameter position is `Unknown`, not `No`, when its first substituted
 token does not count: the record answers for the first token only, and a
@@ -688,7 +717,7 @@ row for what became of a pragma.
 ### Record facts the query relies on
 
 - `PpRecord::group` starts at the line-terminator byte of the opening directive (1 byte for LF or CR, 2 bytes for CRLF) and ends at the `#` of the closing directive, so the query steps past that terminator (A9) and attributes indentation before the closing `#` per A6.
-- `PpRecord::carried_at` answers `Dropped` for a forwarded parameter position whatever becomes of the forwarded tokens, so only an untaken `__VA_OPT__` gives `No { Dropped }` for a parameter position.
+- `PpRecord::carried_at` speaks only of a position's first token: a position that puts several comma-separated tokens into the stream (such as `__VA_ARGS__` forwarded to a multi-parameter macro whose first parameter is unused and whose second parameter is delivered) can answer `Carried::Dropped` even though a later token is delivered. Therefore `compiled` / `compiled_in` never derives `No` for a parameter position from `carried_at` (only an untaken `__VA_OPT__` in every expansion gives `No { Dropped }`).
 - `FateLog::va_opt` records both taken and untaken `__VA_OPT__` tests per expansion.
 - Pragma dispositions are identical under `-E` and the full parse:
   - **Executed:** `once` (in a header / with `main_is_header`), `push_macro` (valid), `pop_macro` (valid and matched), `message` (valid), `GCC` / `clang` `poison` (at least one identifier), `system_header` (in an included file), `diagnostic` (valid, even when it also forwards tokens for `-E`), `GCC` `warning` / `error` (valid), and `clang` `deprecated` / `final` / `restrict_expansion` (valid syntax and defined macro, with bit 5 set unconditionally).
@@ -945,6 +974,28 @@ template <class T> int t(T v) { return v.member; }
 
 - Whole file: `Yes`.
 
+**P12: dropped arguments of invocations on an evaluated `#if` line.**
+
+```cpp
+// p12.cpp
+#define FIRST(a, b) a
+#define QUIET(e)
+#define PREREQ(maj, min) 0
+#if FIRST(1, junk) && !PREREQ(4, old_name) QUIET(gone)
+int x;
+#endif
+```
+
+- L5 `#if FIRST(1,` and `) && !PREREQ(` and `,` and `) QUIET(` and `)` and
+  terminator: `Yes`.
+- L5 ` junk` (leading space by A14 + `junk`): `No { at: the space, why:
+  Dropped }`.
+- L5 `4`: `No { at: the 4, why: Dropped }`.
+- L5 ` old_name` (leading space by A14 + `old_name`): `No { at: the space,
+  why: Dropped }`.
+- L5 `gone`: `No { at: the g, why: Dropped }`.
+- L2 `a`: `Yes`; L4 `0`: `Yes`. L1, L2, L3, L4, L6, L7: `Yes`.
+
 ## 6. Required tests
 
 1. **Closed world for `Yes`.** Run the unit and keep every location the
@@ -952,7 +1003,8 @@ template <class T> int t(T v) { return v.member; }
    with `kiln_lex` (an independent reader; test code only). For every token
    whose bytes answer `Yes`, one of these must hold: it is in a delivered
    run; a received token is spelled from it or made from it; it lies on a
-   directive line whose row shows the directive executed; it is the name or
+   directive line whose row shows the directive executed and is not an
+   argument token whose fates are all dropped; it is the name or
    punctuation of an expansion that is live by the same check applied to
    its result. A `Yes` with none of these fails.
 2. **Invariant T.** With the same lexer: every token outside directive
@@ -972,8 +1024,10 @@ template <class T> int t(T v) { return v.member; }
    example. Every `NotCompiled` and every `NotKnown` variant at least once.
 6. **`-E` against the full front end (K4).** For every pinned program and
    the large units: wherever the preprocess-only run answers `Yes`, the
-   full run answers `Yes`. C4 pinned in both. This needs a driver dump of
-   the answers (a `compiled` mode of `-fkiln-dump-pp-record`, printing
+   full run answers `Yes` (with the K4 exception for module/import
+   directive tokens delivered as running text under `-E`, which are pinned
+   explicitly in both modes). C4 pinned in both. This needs a driver dump
+   of the answers (a `compiled` mode of `-fkiln-dump-pp-record`, printing
    maximal ranges per file with answer and reason).
 7. **Carried and restored.** A prefix restored with its record (prefix
    instances `Unknown { Prefix }`; the main file as without the prefix); a

@@ -60,6 +60,7 @@ macro_rules! record_methods {
 
 mod carried;
 mod carry;
+mod compiled;
 mod fates;
 mod lazy;
 mod shadow;
@@ -67,6 +68,7 @@ mod stage3;
 mod written;
 pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
+pub use compiled::{Compiled, Instance, NotCompiled, NotKnown};
 pub use fates::{
     DeliveredBefore, DirFact, DirLineKind, Fate, FateCheck, ModDirFact, PragmaDisposition,
     PragmaOpFact,

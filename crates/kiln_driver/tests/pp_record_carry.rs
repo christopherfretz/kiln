@@ -3299,3 +3299,386 @@ struct Guarded {
         );
     }
 }
+
+/// Parses `compiled <file> <lo>..<hi> <ans...>` lines into a per-file map of
+/// `(lo, hi, is_yes, rest_text)`.
+fn parse_compiled_dump(
+    stdout: &str,
+) -> std::collections::BTreeMap<String, Vec<(u32, u32, bool, String)>> {
+    let mut map: std::collections::BTreeMap<String, Vec<(u32, u32, bool, String)>> =
+        std::collections::BTreeMap::new();
+    for line in stdout.lines() {
+        let rest = line
+            .strip_prefix("compiled ")
+            .unwrap_or_else(|| panic!("unexpected non-compiled line in =compiled dump: {line:?}"));
+        let mut parts = rest.splitn(3, ' ');
+        let file = parts.next().unwrap().to_owned();
+        let range = parts.next().unwrap();
+        let ans = parts.next().unwrap().to_owned();
+        let (lo_s, hi_s) = range.split_once("..").unwrap();
+        let lo: u32 = lo_s.parse().unwrap();
+        let hi: u32 = hi_s.parse().unwrap();
+        let is_yes = ans == "yes";
+        map.entry(file).or_default().push((lo, hi, is_yes, ans));
+    }
+    map
+}
+
+/// Verifies K4: for every file present in both `-E` and `-fsyntax-only`
+/// compiled dumps, every byte that `-E` marks `yes` is also `yes` in
+/// `-fsyntax-only`.
+fn assert_k4_holds(pp_stdout: &str, parse_stdout: &str, label: &str) {
+    let pp_map = parse_compiled_dump(pp_stdout);
+    let parse_map = parse_compiled_dump(parse_stdout);
+    for (file, pp_ranges) in &pp_map {
+        let Some(parse_ranges) = parse_map.get(file) else { continue };
+        for &(lo, hi, is_yes, _) in pp_ranges {
+            if !is_yes {
+                continue;
+            }
+            for b in lo..hi {
+                let parse_yes = parse_ranges
+                    .iter()
+                    .find(|&&(plo, phi, _, _)| plo <= b && b < phi)
+                    .is_some_and(|x| x.2);
+                assert!(
+                    parse_yes,
+                    "K4 violation ({label}) in {file} at byte {b}: -E answered yes, parse did not\n-E:\n{pp_stdout}\nparse:\n{parse_stdout}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5535 (section 6 items 6, 7, 9):
+/// - K4 (`-E` vs `-fsyntax-only`) on C4, P12, and multi-header units;
+/// - K4 exception pinned for `export module m [[gnu::unused]];` and
+///   `import m [[gnu::unused]];` in both `-E` and `-fsyntax-only`;
+/// - PCH restored with and without its record (`Unknown { Prefix }`, never `NotEntered`);
+/// - Imported header unit BMI (`No { NotEntered }`) vs header unit built from source;
+/// - Named module from declaration image (`Unknown { Prefix }`);
+/// - Existing dump modes unaffected.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5535_compiled_dump_k4_modules_and_pch() {
+    let target = "--target=x86_64-unknown-linux-gnu";
+
+    // 1. C4 (`-E` vs `-fsyntax-only`): K4 + exact pragma-expansion pin.
+    let c4 = "\
+// c4.cpp
+#define N 4
+#define ALIGN 8
+#pragma omp parallel num_threads(N)
+#pragma pack(ALIGN)
+struct S { char c; long l; };
+";
+    let d_c4 = tree("wp5535-c4", &[("c4.cpp", c4)]);
+    let c4_pp =
+        ok(&d_c4, &["-std=c++26", target, "-E", "-fkiln-dump-pp-record=compiled", "c4.cpp"]);
+    let c4_parse = ok(
+        &d_c4,
+        &["-std=c++26", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "c4.cpp"],
+    );
+    assert_k4_holds(&c4_pp.stdout, &c4_parse.stdout, "C4");
+    // Under `-E`: `4` is Unknown PassedOn, `8` is No NotExpanded.
+    // Under full parse: `4` is No NotExpanded, `8` is Unknown PassedOn.
+    let four_off = c4.find("N 4").unwrap() + 2;
+    let eight_off = c4.find("ALIGN 8").unwrap() + 6;
+    assert!(
+        c4_pp.stdout.contains(&format!(
+            "compiled c4.cpp {four_off}..{} unknown PassedOn at {four_off}",
+            four_off + 1
+        )),
+        "-E C4:\n{}",
+        c4_pp.stdout
+    );
+    assert!(
+        c4_pp.stdout.contains(&format!(
+            "compiled c4.cpp {eight_off}..{} no NotExpanded at {eight_off}",
+            eight_off + 1
+        )),
+        "-E C4:\n{}",
+        c4_pp.stdout
+    );
+    assert!(
+        c4_parse.stdout.contains(&format!(
+            "compiled c4.cpp {four_off}..{} no NotExpanded at {four_off}",
+            four_off + 1
+        )),
+        "parse C4:\n{}",
+        c4_parse.stdout
+    );
+    assert!(
+        c4_parse.stdout.contains(&format!(
+            "compiled c4.cpp {eight_off}..{} unknown PassedOn at {eight_off}",
+            eight_off + 1
+        )),
+        "parse C4:\n{}",
+        c4_parse.stdout
+    );
+
+    // 2. K4 across P6/P7/P8/P10/P12/C1/C2/C5/C6/C8 combined multi-header unit.
+    let multi_h = "\
+#pragma once
+#define FIRST(a, b) a
+#define QUIET(e)
+#define PREREQ(maj, min) 0
+#if FIRST(1, junk) && !PREREQ(4, old_name) QUIET(gone)
+inline int from_h = 1;
+#endif
+#pragma unknown_tool opt
+";
+    let multi_c = "\
+#include \"multi.h\"
+#include \"multi.h\"
+#define NEVER 99
+#define SECOND(a, b) b
+#define VFWD(...) SECOND(__VA_ARGS__)
+int run(int v) {
+  QUIET(v + 1);
+  return VFWD(v, from_h);
+}
+#if 0
+int skipped;
+#endif extra_tok
+";
+    let d_multi = tree("wp5535-multi", &[("multi.h", multi_h), ("multi.cpp", multi_c)]);
+    let m_pp =
+        ok(&d_multi, &["-std=c++26", target, "-E", "-fkiln-dump-pp-record=compiled", "multi.cpp"]);
+    let m_parse = ok(
+        &d_multi,
+        &["-std=c++26", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "multi.cpp"],
+    );
+    assert_eq!(m_pp.stdout, m_parse.stdout, "-E and parse compiled dumps must match identically");
+    assert_k4_holds(&m_pp.stdout, &m_parse.stdout, "multi");
+
+    // 3. K4 exception for module/import directives with skipped attributes.
+    let mod_src = "export module m [[gnu::unused]];\nexport int mv = 1;\n";
+    let use_mod_src = "import m [[gnu::unused]];\nint uv = mv;\n";
+    let d_mod = tree("wp5535-mod-attr", &[("m.cppm", mod_src), ("use_m.cpp", use_mod_src)]);
+    ok(&d_mod, &["-std=c++20", target, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mod_e =
+        ok(&d_mod, &["-std=c++20", target, "-E", "-fkiln-dump-pp-record=compiled", "m.cppm"]);
+    let mod_p = ok(
+        &d_mod,
+        &["-std=c++20", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "m.cppm"],
+    );
+    let use_e = ok(
+        &d_mod,
+        &[
+            "-std=c++20",
+            target,
+            "-E",
+            "-fmodule-file=m=m.pcm",
+            "-fkiln-dump-pp-record=compiled",
+            "use_m.cpp",
+        ],
+    );
+    let use_p = ok(
+        &d_mod,
+        &[
+            "-std=c++20",
+            target,
+            "-fsyntax-only",
+            "-fmodule-file=m=m.pcm",
+            "-fkiln-dump-pp-record=compiled",
+            "use_m.cpp",
+        ],
+    );
+    // Under `-E`: module/import directives are delivered as running text -> `yes`.
+    assert_eq!(mod_e.stdout, format!("compiled m.cppm 0..{} yes\n", mod_src.len()));
+    assert_eq!(use_e.stdout, format!("compiled use_m.cpp 0..{} yes\n", use_mod_src.len()));
+    // Under `-fsyntax-only`: `mod_dirs` has `has_skipped_attrs = true` -> `unknown Operand` on `0..semi+1`.
+    let mod_semi_end = mod_src.find(';').unwrap() + 1;
+    let use_semi_end = use_mod_src.find(';').unwrap() + 1;
+    assert!(
+        mod_p.stdout.contains(&format!("compiled m.cppm 0..{mod_semi_end} unknown Operand at 0\n")),
+        "parse m.cppm:\n{}",
+        mod_p.stdout
+    );
+    assert!(
+        mod_p.stdout.contains(&format!("compiled m.cppm {mod_semi_end}..{} yes\n", mod_src.len())),
+        "parse m.cppm:\n{}",
+        mod_p.stdout
+    );
+    assert!(
+        use_p
+            .stdout
+            .contains(&format!("compiled use_m.cpp 0..{use_semi_end} unknown Operand at 0\n")),
+        "parse use_m.cpp:\n{}",
+        use_p.stdout
+    );
+    assert!(
+        use_p
+            .stdout
+            .contains(&format!("compiled use_m.cpp {use_semi_end}..{} yes\n", use_mod_src.len())),
+        "parse use_m.cpp:\n{}",
+        use_p.stdout
+    );
+
+    // 4. PCH restored WITH its record vs WITHOUT its record.
+    let pch_h = "#define PV 42\nint ph = 1;\n";
+    let pch_m = "#define UNUSED 7\nint pm = PV + ph;\n";
+    let d_pch = tree("wp5535-pch", &[("p.h", pch_h), ("m.cpp", pch_m)]);
+    // 4a. PCH built WITH `-fkiln-pp-record`
+    ok(
+        &d_pch,
+        &[
+            "-std=c++26",
+            target,
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "p.h",
+            "-o",
+            "p_rec.pch",
+        ],
+    );
+    let with_rec = ok(
+        &d_pch,
+        &[
+            "-std=c++26",
+            target,
+            "-include-pch",
+            "p_rec.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=compiled",
+            "m.cpp",
+        ],
+    );
+    assert!(
+        with_rec
+            .stdout
+            .contains(&format!("compiled ./p.h 0..{} unknown Prefix at 0\n", pch_h.len())),
+        "PCH with record:\n{}",
+        with_rec.stdout
+    );
+    let u7 = pch_m.find('7').unwrap();
+    assert!(
+        with_rec
+            .stdout
+            .contains(&format!("compiled m.cpp {u7}..{} no NotExpanded at {u7}\n", u7 + 1)),
+        "PCH with record main:\n{}",
+        with_rec.stdout
+    );
+    // 4b. PCH built WITHOUT `-fkiln-pp-record`
+    ok(
+        &d_pch,
+        &[
+            "-std=c++26",
+            target,
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "p.h",
+            "-o",
+            "p_norec.pch",
+        ],
+    );
+    let without_rec = ok(
+        &d_pch,
+        &[
+            "-std=c++26",
+            target,
+            "-include-pch",
+            "p_norec.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=compiled",
+            "m.cpp",
+        ],
+    );
+    assert!(
+        without_rec
+            .stdout
+            .contains(&format!("compiled ./p.h 0..{} unknown Prefix at 0\n", pch_h.len())),
+        "PCH without record must answer Prefix (never NotEntered):\n{}",
+        without_rec.stdout
+    );
+    assert!(!without_rec.stdout.contains("NotEntered"), "{}", without_rec.stdout);
+
+    // 5. Header unit: imported BMI (`No { NotEntered }`) vs built from source (entered -> normal).
+    let hu_src = "#ifndef HU_H\n#define HU_H\n#define HV 7\ninline int hv = HV;\n#endif\n";
+    let hu_use = "import \"hu.h\";\nint u = hv + HV;\n";
+    let d_hu = tree("wp5535-hu", &[("hu.h", hu_src), ("u.cpp", hu_use)]);
+    ok(&d_hu, &["-std=c++20", target, "-fmodule-header", "hu.h"]);
+    let hu_bmi = ok(
+        &d_hu,
+        &[
+            "-std=c++20",
+            target,
+            "-fsyntax-only",
+            "-fmodule-file=hu.pcm",
+            "-fkiln-dump-pp-record=compiled",
+            "u.cpp",
+        ],
+    );
+    assert!(
+        hu_bmi
+            .stdout
+            .contains(&format!("compiled ./hu.h 0..{} no NotEntered at 0\n", hu_src.len())),
+        "imported header unit BMI:\n{}",
+        hu_bmi.stdout
+    );
+    assert!(
+        hu_bmi.stdout.contains(&format!("compiled u.cpp 0..{} yes\n", hu_use.len())),
+        "imported header unit importer:\n{}",
+        hu_bmi.stdout
+    );
+    let hu_from_src = ok(
+        &d_hu,
+        &["-std=c++20", target, "-fsyntax-only", "-fkiln-dump-pp-record=compiled", "u.cpp"],
+    );
+    assert!(
+        hu_from_src.stdout.contains(&format!("compiled ./hu.h 0..{} yes\n", hu_src.len())),
+        "header unit built from source:\n{}",
+        hu_from_src.stdout
+    );
+
+    // 6. Named module imported from declaration image (`Unknown { Prefix }`).
+    let nm_src = "export module N;\nexport int nv = 4;\n";
+    let nm_use = "import N;\nint uv = nv;\n";
+    let d_nm = tree("wp5535-nm-img", &[("n.cppm", nm_src), ("u.cpp", nm_use)]);
+    ok(&d_nm, &["-std=c++20", target, "-fkiln-bmi-image", "--precompile", "n.cppm", "-o", "N.pcm"]);
+    let nm_imp = ok(
+        &d_nm,
+        &[
+            "-std=c++20",
+            target,
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fmodule-file=N=N.pcm",
+            "-fkiln-dump-pp-record=compiled",
+            "u.cpp",
+        ],
+    );
+    assert!(
+        nm_imp
+            .stdout
+            .contains(&format!("compiled n.cppm 0..{} unknown Prefix at 0\n", nm_src.len())),
+        "named module declaration image:\n{}",
+        nm_imp.stdout
+    );
+    assert!(
+        nm_imp.stdout.contains(&format!("compiled u.cpp 0..{} yes\n", nm_use.len())),
+        "named module importer:\n{}",
+        nm_imp.stdout
+    );
+
+    // 7. Existing dump modes emit zero `compiled ` lines.
+    for flag in [
+        "-fkiln-dump-pp-record",
+        "-fkiln-dump-pp-record=source-order",
+        "-fkiln-dump-pp-record=fates",
+        "-fkiln-dump-pp-record=dir-facts",
+    ] {
+        let ex = ok(&d_multi, &["-std=c++26", target, "-E", flag, "multi.cpp"]);
+        assert!(
+            !ex.stdout.lines().any(|l| l.starts_with("compiled ")),
+            "{flag} must not print compiled lines:\n{}",
+            ex.stdout
+        );
+    }
+}

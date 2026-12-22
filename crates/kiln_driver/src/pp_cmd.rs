@@ -1266,20 +1266,31 @@ impl Job<'_> {
             // The origins of the output's macro-expanded tokens (full scope
             // only), then the record (spec/pp.md "Preprocessing record").
             let collect_toks = a.pp_record_scope.is_full();
+            let only_compiled = a.dump_pp_record_compiled
+                && !a.dump_pp_record_fates
+                && !a.dump_pp_record_dir_facts
+                && !a.dump_pp_record_source_order;
             let (_, toks, received) =
-                drain_to_eof(sm, &mut pp, collect_toks, a.dump_pp_record_fates);
+                drain_to_eof(sm, &mut pp, collect_toks && !only_compiled, a.dump_pp_record_fates);
             if let Some(r) = pp.record() {
-                result.output.push_str(&r.dump_with(
-                    sm,
-                    interner,
-                    &toks,
-                    a.pp_record_dump_options(),
-                ));
-                if a.dump_pp_record_fates {
-                    result.output.push_str(&r.dump_fates(sm, interner, &received));
-                }
-                if a.dump_pp_record_dir_facts {
-                    result.output.push_str(&r.dump_dir_facts(sm, interner));
+                if only_compiled {
+                    result.output.push_str(&r.dump_compiled(sm));
+                } else {
+                    result.output.push_str(&r.dump_with(
+                        sm,
+                        interner,
+                        &toks,
+                        a.pp_record_dump_options(),
+                    ));
+                    if a.dump_pp_record_fates {
+                        result.output.push_str(&r.dump_fates(sm, interner, &received));
+                    }
+                    if a.dump_pp_record_dir_facts {
+                        result.output.push_str(&r.dump_dir_facts(sm, interner));
+                    }
+                    if a.dump_pp_record_compiled {
+                        result.output.push_str(&r.dump_compiled(sm));
+                    }
                 }
             }
         } else {

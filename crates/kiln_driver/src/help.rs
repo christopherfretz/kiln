@@ -379,6 +379,9 @@ KILN DEVELOPMENT:
   -fkiln-dump-pp-record=dir-facts
                           [kiln] The same, then the recorded directive, module
                           directive, and _Pragma facts
+  -fkiln-dump-pp-record=compiled
+                          [kiln] Dump maximal compiled-bytes ranges per source
+                          file (answer, at, why)
   -fkiln-pp-record[=<full|structure>]
                           [kiln] Keep the preprocessing record (full by
                           default, or inclusions and conditionals only)

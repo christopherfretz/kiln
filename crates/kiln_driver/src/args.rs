@@ -1011,6 +1011,11 @@ pub struct Args {
     /// directive, module-directive, and `_Pragma` facts
     /// ([`kiln_pp::PpRecord::dump_dir_facts`]).
     pub dump_pp_record_dir_facts: bool,
+    /// `-fkiln-dump-pp-record=compiled`: maximal contiguous compiled-bytes
+    /// ranges per source file with answer, `at`, and `why`
+    /// ([`kiln_pp::PpRecord::dump_compiled`]), identical under `-E` and the
+    /// full parse.
+    pub dump_pp_record_compiled: bool,
     /// `-fkiln-pp-shadow-volatile=<prefix>` (repeatable): shadow
     /// preprocessing (`PpOptions::shadow`, spec/pp.md "Shadow
     /// preprocessing"), a file being volatile when its name, without a
@@ -2693,6 +2698,10 @@ impl Args {
             "-fkiln-dump-pp-record=dir-facts" => {
                 self.dump_pp_record = true;
                 self.dump_pp_record_dir_facts = true;
+            }
+            "-fkiln-dump-pp-record=compiled" => {
+                self.dump_pp_record = true;
+                self.dump_pp_record_compiled = true;
             }
             "-fkiln-cfg-stats" => self.cfg_stats = true,
             "-fkiln-memory-report" => self.memory_report = true,

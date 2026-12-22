@@ -529,3 +529,49 @@ struct Q { int NAME; };\nOPEN(d) int f; }\nOPEN(llvm) int g; }\n";
         });
     }
 }
+
+/// WP-5535: `Carried::Dropped` speaks of the position's FIRST token only.
+/// When `__VA_ARGS__` forwards `v, 1` to `SECOND(a, b) b`, its first token `v`
+/// goes into unused parameter `a` (so `carried_at` answers `Dropped { exp }`),
+/// while its later tokens `,` (separator) and `1` (delivered) still count.
+#[test]
+fn vfwd_dropped_first_token_with_delivered_later_token() {
+    let src = "\
+#define SECOND(a, b) b
+#define VFWD(...) SECOND(__VA_ARGS__)
+int m(int v) { return VFWD(v, 1); }
+";
+    with(src, |r| {
+        r.check("vfwd");
+        let vfwd_def = r.def("VFWD");
+        let second_def = r.def("SECOND");
+        assert_eq!(r.rec.carried_positions(vfwd_def), [2]);
+        assert_eq!(r.rec.carried_positions(second_def), [0]);
+        let vfwd_carried = r.carried("VFWD", 2);
+        assert_eq!(vfwd_carried.len(), 1);
+        assert!(
+            matches!(vfwd_carried[0].1, Carried::Dropped { .. }),
+            "VFWD __VA_ARGS__ first token goes into unused param `a`: {:?}",
+            vfwd_carried[0].1
+        );
+        let second_carried = r.carried("SECOND", 0);
+        assert_eq!(second_carried.len(), 1);
+        assert!(
+            matches!(second_carried[0].1, Carried::Delivered { count: 1, .. }),
+            "SECOND param `b` delivers `1`: {:?}",
+            second_carried[0].1
+        );
+        // Per-token `fates` on the written argument tokens `v`, `,`, `1`:
+        let call = src.find("VFWD(v, 1)").unwrap();
+        let main = r.rec.main_file().unwrap();
+        let v_loc = r.sm.loc(main, (call + 5) as u32);
+        let comma_loc = r.sm.loc(main, (call + 6) as u32);
+        let one_loc = r.sm.loc(main, (call + 8) as u32);
+        let v_fates: Vec<_> = r.rec.fates(r.sm, v_loc).map(|(_, f)| f).collect();
+        let comma_fates: Vec<_> = r.rec.fates(r.sm, comma_loc).map(|(_, f)| f).collect();
+        let one_fates: Vec<_> = r.rec.fates(r.sm, one_loc).map(|(_, f)| f).collect();
+        assert!(matches!(v_fates.as_slice(), [Fate::Dropped { arg: Some(0), .. }]), "{v_fates:?}");
+        assert!(matches!(comma_fates.as_slice(), [Fate::Invoked { .. }]), "{comma_fates:?}");
+        assert!(matches!(one_fates.as_slice(), [Fate::Delivered { .. }]), "{one_fates:?}");
+    });
+}

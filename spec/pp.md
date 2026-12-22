@@ -2325,10 +2325,15 @@ has no entry for `exp`). `Carried` is:
 - `Empty`: the position put nothing in: an empty argument, one that
   pre-expands to nothing for a plain use, an omitted variadic argument, a
   parameter in a taken `__VA_OPT__` whose argument is empty.
-- `Dropped { exp }`: the tokens vanish: an untaken `__VA_OPT__` (`exp` is
-  the expansion), the GNU comma removed with an omitted `__VA_ARGS__`, or
-  tokens forwarded as an argument of `exp` whose parameter no use
-  substitutes (for a pre-expanded argument: no plain use).
+- `Dropped { exp }`: the position is not in `exp`'s result, or its first
+  token vanishes: an untaken `__VA_OPT__` (`exp` is the expansion), the GNU
+  comma removed with an omitted `__VA_ARGS__`, or the position's first token
+  forwarded into an argument of `exp` whose parameter no use substitutes (for
+  a pre-expanded argument: no plain use). This speaks of the position's
+  first token only: a position that puts several comma-separated tokens into
+  the stream (such as `__VA_ARGS__` in `#define VFWD(...) SECOND(__VA_ARGS__)`
+  where `SECOND` drops its first parameter and delivers its second) can
+  still have later tokens delivered.
 - `Stringized { made }` / `Pasted { made }`: the made string literal of
   `#x` (also for an empty argument), or the token a `##` (or `#__VA_OPT__`)
   made from it.
@@ -2411,6 +2416,142 @@ file-source definition that was expanded, where `<carried>` is
 entries <n> unrecorded <n> mismatches <n> forward-dangling <n>
 forward-cycles <n>` with a `carried-mismatch <def-key> t<tok> exp <exp-key>`
 line per mismatch.
+
+**Compiled bytes (WP-5535).** `PpRecord::compiled(sm, file, range) -> Compiled`
+and `PpRecord::compiled_in(sm, instance, range) -> Compiled` answer whether
+this translation unit compiled every byte of `range` (`Range<u32>` of byte
+offsets in `sm.text(file)`):
+
+- `Compiled::Yes`: every byte of `range` is compiled.
+- `Compiled::No { at, why }` / `Compiled::Unknown { at, why }`: `at` is the
+  first byte of `range` whose answer is not `Yes`, and `why` is that byte's
+  reason. An empty range answers `Yes` after the record and buffer checks.
+- `Instance::Main` is the main file; `Instance::Inclusion(i)` is an
+  inclusion whose outcome is `IncOutcome::Entered` (any other inclusion
+  answers `Unknown { Buffer }`).
+
+A token is compiled when the unit's client received it (as written or made
+from it via `#` or `##`), an executed directive consumed it, or it is the
+name or punctuation (`(`, separating `,`, `)`) of a live macro invocation.
+Guarantees:
+- **K1 (no wrong `Yes`).** Every token with a byte in a `Yes` range is
+  compiled in some entered instance of `file` by positive recorded evidence
+  (a delivered run, an executed directive row, or a live expansion row),
+  never by the absence of a row alone.
+- **K2 (`No` is closed).** `No` is given only where the record shows every
+  copy and every consumer of the token and none counts.
+- **K3 (bytes of no token).** White space, comments, line splices and line
+  terminators are attributed by the rules below; their answer says nothing
+  about a token that might be written there.
+- **K4 (`-E`).** For the same input and options, a preprocess-only run gives
+  `Yes` only where the full front end gives `Yes`, except for tokens of a
+  module or import directive that `-E` delivers as running text (such as
+  `export module m [[ATTR]];` or `import m [[ATTR]];`).
+
+Both reason enums are closed (exhaustive matching):
+- `NotCompiled`: `NotEntered`, `Skipped`, `NotEvaluated`, `NotExpanded`,
+  `Dropped`, `Ignored`.
+- `NotKnown`: `Record`, `Buffer`, `Prefix`, `Discarded`, `Unrecorded`,
+  `PassedOn`, `Operand`, `NoToken`.
+
+Check order (runs before checking whether `range` is empty):
+1. Record check (`Unknown { Record }`): scope is not `Full`, or `gaps()`
+   contains `TRUNCATED` or `LOC_SPACE_EXHAUSTED`, or
+   `has_preprocessing_error()`, `stopped_early()`, or `client_discarded()`.
+2. Buffer check (`Unknown { Buffer }`): `file` is not a source file buffer
+   (`FileOrigin::Identified`, or synthetic virtual buffers `<built-in>`,
+   `<command line>`, `<scratch space>`), `sm.load_report(file)` is not
+   clean, `range` is not inside `sm.text(file)`, or (`compiled_in`) the
+   instance was not entered.
+3. Instances: `compiled` combines entered instances of `file` (main file
+   first, then inclusion order) per byte: `Yes` if some instance answers
+   `Yes`; else first `Unknown`; else first `No`. A file with no entered
+   instance answers `Unknown { Prefix }` when `gaps()` contains `RESTORED`
+   or `IMPORTED`, the file belongs to a module's declaration image, or it is
+   in `prefix_main_files()`; else `No { NotEntered }`. An instance read
+   while building a restored prefix (`i < carried_inclusions()`) answers
+   `Unknown { Prefix }` for every byte. An instance entered by `-imacros`
+   (`DirLineKind::IncludeMacros`) or transitively included from one answers
+   `Unknown { Discarded }` for its running text while its directive lines
+   still follow steps 1 and 2 below.
+4. Within an instance (per byte, first rule that applies):
+   1. **Skipped group:** bytes after the opening directive's line terminator
+      up to the `#` of the closing directive of a non-`Taken` group answer
+      `No { Skipped }`.
+   2. **Directive line:** `#`-directive lines run from `#` through their
+      line terminator (`head`, `rest`, `terminator`); module/import
+      directives recorded in `mod_dirs` run from their first token (incl.
+      `export`) through `;` (`Yes` when `!has_skipped_attrs`, else
+      `Unknown { Operand }`; bytes after `;` on the same line are top
+      level). Outside a skipped group, `head` and `terminator` are `Yes`.
+      For conditionals, `head` ends at `Conditional::cond`; for `#define`,
+      everything before `def_start` is `Yes` (whole line when empty). For
+      every other `#`-directive kind, when `rest` is not `Yes`, the query
+      verifies (without lexing) that the bytes at `#` are `#`, ASCII spaces
+      or tabs only, and the exact ASCII directive name not followed by an
+      identifier byte; otherwise `head` is the single byte at `#` and
+      `[hash + 1, end)` answers `rest`'s `Unknown` or `Unknown { Unrecorded }`
+      when `rest` would be `No` (never `No` on a directive name). Rest rules:
+      `#if`/`#elif` `Taken`/`NotTaken` (`Yes`, or `Unknown { Operand }` on
+      `unevaluated_operand || unused_text`); `#ifdef`/`#ifndef`/`#elifdef`/
+      `#elifndef` `Taken`/`NotTaken` (`Yes`, or `Unknown { Operand }` on
+      `unused_text`); `#elif*` `NotEvaluated` (`No { NotEvaluated }`);
+      `#else`/`#endif` (`Yes`, or `No { Ignored }` on `unused_text`);
+      `#undef`/`#include`/`#include_next`/`#import`/`#line`/`#error`/
+      `#warning`/null/line-marker (`Yes`, or `Unknown { Operand }` on
+      `unused_text`); `#embed` (`Yes`, or `Unknown { Operand }` on
+      `unevaluated_operand || unused_text`); `#pragma` (`Executed` without
+      `unused_text` -> `Yes`; `Executed` with `unused_text` ->
+      `Unknown { Operand }`; `Discarded` -> `No { Ignored }`; `PassedOn` ->
+      `Unknown { PassedOn }`; `None` -> `Unknown { Unrecorded }`);
+      `#ident`/`#sccs` (`Unknown { PassedOn }`); unrecognized/reserved ->
+      `Unknown { Unrecorded }`. Where a directive line's part answers `Yes`,
+      invocations written on that line answer by the invocation rules below
+      (with A13–A17 inside); where the part is `Unknown` or `No`, that
+      answer stands for every byte without walking invocations.
+      Replacement lists of `#define`: `No { NotExpanded }` when never
+      expanded; otherwise per list token across expansions `e` (active when
+      outside `__VA_OPT__` or `e` took it, and for `, ## __VA_ARGS__` when
+      not elided): plain tokens and plain paste operands via their copies'
+      fates; parameter tokens via `carried_at` (`No { Dropped }` only when
+      inside an untaken `__VA_OPT__` in every `e`, never derived from
+      `Carried::Dropped` or `Empty`, which give `Unknown { NoToken }`); `#`
+      via the string it made (`No { Dropped }` when every active `e` made a
+      string with closed non-counting fates or no `e` is active, else
+      `Unknown`); `##` via the tokens it made (`No { Dropped }` only when
+      every active `e` made at least one token with closed non-counting
+      fates or no `e` is active; `, ## __VA_ARGS__` takes the `,`'s answer);
+      `__VA_OPT__` and its parentheses (`Yes` when some live `e` tested it,
+      never `No`, else `Unknown { NoToken }`).
+   3. **Invocation:** from the invocation's name (or `(`, or first file
+      token when name/`(` came from a result) through `)` (step order is
+      per byte, so directives/skipped groups inside arguments still take
+      steps 1 and 2). Token fates are followed under a 4096-step budget
+      (past it: `Unknown { Unrecorded }`); an invocation is live in
+      non-discarded running text, on a `Yes`-answering directive part, or in
+      argument pre-expansion when at least one token of its result counts
+      (empty result: `Unknown { NoToken }`; discarded text:
+      `Unknown { Discarded }`).
+   4. **Top level:** every other byte answers `Yes` (invariant T).
+
+Bytes of no token follow attribution rules A1–A18 of
+`docs/design/pp-compiled-bytes.md` §2.9 (leading trivia before `#` goes to
+what precedes it; line terminator of a directive goes to its head; in a
+replacement list or argument, bytes after a token go to the token before
+them, except before the first token of an argument — A14 — and inside an
+empty argument — A16: `No { Dropped }` when the parameter has no active use,
+else `Unknown { NoToken }`).
+
+Cost: the compiled-bytes index is built lazily on the first `compiled` /
+`compiled_in` / `dump_compiled` call (clients that only call `fates` pay
+nothing), counted in `PpRecord::bytes()` once built; queries do not lex and
+perform zero heap allocation per call once indexed.
+
+Dump: `PpRecord::dump_compiled(sm)` (`-fkiln-dump-pp-record=compiled`, same
+output format under `-E` and the full front end) prints maximal contiguous
+ranges per source file: `compiled <file> <lo>..<hi> yes`,
+`compiled <file> <lo>..<hi> no <why> at <at>`, or
+`compiled <file> <lo>..<hi> unknown <why> at <at>`.
 
 **Keys and stability.** The record stores translation-unit-local `Loc`s
 and indices; it does not compute keys. These are stable: the same input

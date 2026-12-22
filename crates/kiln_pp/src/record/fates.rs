@@ -22,6 +22,7 @@
 //! argument is dropped).
 
 use std::fmt::Write as _;
+use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_lex::{Interner, Punct, Symbol};
@@ -373,9 +374,9 @@ const DIR_PRAGMA_SHIFT: u8 = 6;
 /// Bit 28 of `pragma_ops` entry: reserved (must be 0).
 const PRAGMA_OP_RESERVED_BIT: u32 = 1 << 28;
 /// Bit 29 of `pragma_ops` entry: the pragma text holds text that was parsed and not used.
-const PRAGMA_OP_UNUSED_TEXT: u32 = 1 << 29;
+pub(super) const PRAGMA_OP_UNUSED_TEXT: u32 = 1 << 29;
 /// Bits 30..=31 of `pragma_ops` entry: [`PragmaDisposition`].
-const PRAGMA_OP_DISP_SHIFT: u32 = 30;
+pub(super) const PRAGMA_OP_DISP_SHIFT: u32 = 30;
 
 /// Bit 0 of `mod_dirs` flags: tokens between the module/header name and `;` were skipped.
 pub(crate) const MOD_DIR_HAS_ATTRS: u8 = 1 << 0;
@@ -494,6 +495,26 @@ impl FateLog {
                 .as_deref()
                 .map_or(0, FateIndex::bytes)
     }
+
+    pub(super) fn dirs_raw(&self) -> &[(Loc, Loc)] {
+        &self.dirs
+    }
+
+    pub(super) fn dir_info_raw(&self) -> &[u8] {
+        &self.dir_info
+    }
+
+    pub(super) fn mod_dirs_raw(&self) -> &[(Loc, Loc, u8)] {
+        &self.mod_dirs
+    }
+
+    pub(super) fn pragma_ops_raw(&self) -> &[(Loc, u32)] {
+        &self.pragma_ops
+    }
+
+    pub(super) fn puncts_len_for_compiled(&self) -> usize {
+        self.puncts.len()
+    }
 }
 
 impl FateLog {
@@ -609,11 +630,11 @@ pub(super) struct FateIndex {
     /// `(operand, exp)`: string-literal operand of `_Pragma`.
     pub(super) pragma_ops: Vec<(Loc, u32)>,
     /// `(name, end, exp)` of non-`_Pragma` builtin invocations with operands.
-    builtins: Vec<(Loc, Loc, u32)>,
+    pub(super) builtins: Vec<(Loc, Loc, u32)>,
     /// `(token, exp, arg)` of every collected argument token.
-    arg_of: Vec<(Loc, u32, u32)>,
+    pub(super) arg_of: Vec<(Loc, u32, u32)>,
     /// `(operand, made, kind)`.
-    ops: Vec<(Loc, Loc, OpKind)>,
+    pub(super) ops: Vec<(Loc, Loc, OpKind)>,
     /// `(exp, param token, made)` of each `#x`.
     strs: Vec<(u32, u32, Loc)>,
     /// `(param token location, spelling, base, len)` of each argument entry.
@@ -628,9 +649,16 @@ pub(super) struct FateIndex {
     /// Expansions of each definition: `exps_by_def[def_off[d]..def_off[d + 1]]`.
     def_off: Vec<u32>,
     exps_by_def: Vec<u32>,
+    /// Lazy compiled-bytes index, built on the first `compiled` / `compiled_in`
+    /// call so `fates`-only callers pay zero build time and zero heap memory.
+    compiled: Mutex<Option<Arc<super::compiled::CompiledIndex>>>,
 }
 
 impl FateIndex {
+    pub(super) fn compiled_slot(&self) -> &Mutex<Option<Arc<super::compiled::CompiledIndex>>> {
+        &self.compiled
+    }
+
     fn bytes(&self) -> usize {
         use std::mem::size_of;
         size_of::<FateIndex>()
@@ -649,6 +677,12 @@ impl FateIndex {
             + self.va_opt.capacity() * size_of::<(u32, bool)>()
             + self.defs.capacity() * size_of::<(Loc, Loc, u32)>()
             + (self.def_off.capacity() + self.exps_by_def.capacity()) * size_of::<u32>()
+            + self
+                .compiled
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_deref()
+                .map_or(0, super::compiled::CompiledIndex::bytes)
     }
 
     pub(super) fn ctx_of(&self, e: u32) -> Ctx {
@@ -731,15 +765,19 @@ impl FateIndex {
         self.runs[i..].iter().take_while(|r| r.0 < hi).map(|r| r.2).sum()
     }
 
+    /// The argument entries of the parameter token at `param` as a raw slice
+    /// `(param, spelling, base, len)` (zero allocations).
+    pub(super) fn copies_slice(&self, param: Loc) -> &[(Loc, Loc, Loc, u32)] {
+        let lo = self.copies.partition_point(|&(p, _, _, _)| p < param);
+        let hi = lo + self.copies[lo..].iter().take_while(|x| x.0 == param).count();
+        &self.copies[lo..hi]
+    }
+
     /// The argument entries of the parameter token at `param`, as
     /// `(base, len)` in allocation order.
     pub(super) fn copies_of(&self, param: Loc) -> Vec<(Loc, u32)> {
-        let i = self.copies.partition_point(|&(p, _, _, _)| p < param);
-        let mut v: Vec<(Loc, u32)> = self.copies[i..]
-            .iter()
-            .take_while(|x| x.0 == param)
-            .map(|&(_, _, b, n)| (b, n))
-            .collect();
+        let mut v: Vec<(Loc, u32)> =
+            self.copies_slice(param).iter().map(|&(_, _, b, n)| (b, n)).collect();
         v.sort_unstable();
         v
     }
@@ -788,61 +826,75 @@ impl FateIndex {
     }
 }
 
+/// Zero-allocation classification of every replacement-list token of `def`
+/// in body order, calling `visit(tok_index, class_bits)` (see [`body_classes`]).
+pub(super) fn for_each_body_class(
+    def: &MacroDef,
+    va_opt: Symbol,
+    mut visit: impl FnMut(usize, u8),
+) {
+    let body = &def.body;
+    let len = body.len();
+    let is_param =
+        |t: &PpTok| def.function_like && t.ident().is_some_and(|s| def.param_index(s).is_some());
+    let is_va_opt = |t: &PpTok| def.variadic && t.ident() == Some(va_opt);
+    let mut depth = 0u32;
+    let mut idx = 0;
+    while idx < len {
+        let tok = &body[idx];
+        if depth == 0
+            && is_va_opt(tok)
+            && body.get(idx + 1).is_some_and(|x| x.is_punct(Punct::LParen))
+        {
+            visit(idx, OPERATOR);
+            visit(idx + 1, OPERATOR);
+            depth = 1;
+            idx += 2;
+            continue;
+        }
+        let mut class = 0u8;
+        if depth > 0 {
+            class |= IN_VA_OPT;
+            if tok.is_punct(Punct::LParen) {
+                depth += 1;
+            } else if tok.is_punct(Punct::RParen) {
+                depth -= 1;
+                if depth == 0 {
+                    visit(idx, OPERATOR);
+                    idx += 1;
+                    continue;
+                }
+            }
+        }
+        let next = body.get(idx + 1);
+        let hash_op = def.function_like
+            && tok.is_punct(Punct::Hash)
+            && next.is_some_and(|x| is_param(x) || is_va_opt(x));
+        if tok.is_paste_op() || is_param(tok) || hash_op {
+            class |= OPERATOR;
+        } else if def.variadic
+            && tok.is_punct(Punct::Comma)
+            && next.is_some_and(PpTok::is_paste_op)
+            && body
+                .get(idx + 2)
+                .and_then(PpTok::ident)
+                .and_then(|s| def.param_index(s))
+                .is_some_and(|p| p + 1 == def.params.len())
+        {
+            class |= GNU_COMMA;
+        }
+        visit(idx, class);
+        idx += 1;
+    }
+}
+
 /// Per replacement-list token: [`OPERATOR`] for what is not copied into a
 /// result (a parameter, `#` before a parameter or `__VA_OPT__`, `##`,
 /// `__VA_OPT__` and its parentheses), [`IN_VA_OPT`] inside `__VA_OPT__( )`,
 /// [`GNU_COMMA`] for the `,` of `, ## __VA_ARGS__`. Mirrors `expand_args`.
 pub(super) fn body_classes(def: &MacroDef, va_opt: Symbol) -> Vec<u8> {
-    let body = &def.body;
-    let n = body.len();
-    let mut c = vec![0u8; n];
-    let is_param =
-        |t: &PpTok| def.function_like && t.ident().is_some_and(|s| def.param_index(s).is_some());
-    let is_va_opt = |t: &PpTok| def.variadic && t.ident() == Some(va_opt);
-    let mut depth = 0u32;
-    let mut i = 0;
-    while i < n {
-        let t = &body[i];
-        if depth == 0 && is_va_opt(t) && body.get(i + 1).is_some_and(|x| x.is_punct(Punct::LParen))
-        {
-            c[i] |= OPERATOR;
-            c[i + 1] |= OPERATOR;
-            depth = 1;
-            i += 2;
-            continue;
-        }
-        if depth > 0 {
-            c[i] |= IN_VA_OPT;
-            if t.is_punct(Punct::LParen) {
-                depth += 1;
-            } else if t.is_punct(Punct::RParen) {
-                depth -= 1;
-                if depth == 0 {
-                    c[i] = OPERATOR;
-                    i += 1;
-                    continue;
-                }
-            }
-        }
-        let next = body.get(i + 1);
-        let hash_op = def.function_like
-            && t.is_punct(Punct::Hash)
-            && next.is_some_and(|x| is_param(x) || is_va_opt(x));
-        if t.is_paste_op() || is_param(t) || hash_op {
-            c[i] |= OPERATOR;
-        } else if def.variadic
-            && t.is_punct(Punct::Comma)
-            && next.is_some_and(PpTok::is_paste_op)
-            && body
-                .get(i + 2)
-                .and_then(PpTok::ident)
-                .and_then(|s| def.param_index(s))
-                .is_some_and(|p| p + 1 == def.params.len())
-        {
-            c[i] |= GNU_COMMA;
-        }
-        i += 1;
-    }
+    let mut c = vec![0u8; def.body.len()];
+    for_each_body_class(def, va_opt, |i, bits| c[i] = bits);
     c
 }
 
@@ -1108,12 +1160,38 @@ enum Sub {
     Plain,
 }
 
+/// Sink receiving fates produced by [`Walk`]; returning [`ControlFlow::Break`]
+/// stops the walk early (used by [`PpRecord::compiled`]).
+pub(super) trait WalkSink {
+    /// Called at the start of every [`Walk::walk`] step; returning `false`
+    /// stops the walk immediately (e.g. step budget exhausted).
+    fn step(&mut self) -> bool {
+        true
+    }
+
+    /// Receives one fate produced at location `at` (`pragma_exp` is `Some(e)`
+    /// iff this `Fate::Directive` came from `_Pragma` operand `e`, rather than
+    /// a directive line).
+    fn emit(&mut self, fate: Fate, at: Loc, pragma_exp: Option<ExpIx>) -> ControlFlow<()>;
+}
+
+/// Sink that collects every fate into a [`Vec<Fate>`], never stopping early.
+struct VecSink(Vec<Fate>);
+
+impl WalkSink for VecSink {
+    fn emit(&mut self, fate: Fate, _at: Loc, _pragma_exp: Option<ExpIx>) -> ControlFlow<()> {
+        self.0.push(fate);
+        ControlFlow::Continue(())
+    }
+}
+
 /// One walk's state.
-struct Walk<'a> {
+struct Walk<'a, S: WalkSink> {
     r: &'a PpRecord,
     sm: &'a SourceManager,
     ix: &'a FateIndex,
-    out: Vec<Fate>,
+    sink: S,
+    emitted: usize,
 }
 
 #[cfg(test)]
@@ -1122,74 +1200,95 @@ thread_local! {
     pub(super) static FATES_WALK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-impl Walk<'_> {
+impl<S: WalkSink> Walk<'_, S> {
+    #[inline]
+    fn emit(&mut self, fate: Fate, at: Loc, pragma_exp: Option<ExpIx>) -> ControlFlow<()> {
+        self.emitted += 1;
+        self.sink.emit(fate, at, pragma_exp)
+    }
+
     /// The fates of the token at `l`, read in stream `ctx`.
-    fn walk(&mut self, l: Loc, ctx: Ctx, depth: u32) {
+    fn walk(&mut self, l: Loc, ctx: Ctx, depth: u32) -> ControlFlow<()> {
         #[cfg(test)]
         FATES_WALK_STEPS.with(|n| n.set(n.get() + 1));
+        if !self.sink.step() {
+            return ControlFlow::Break(());
+        }
         if depth > MAX_DEPTH || !l.is_valid() {
-            self.out.push(Fate::Unrecorded);
-            return;
+            return self.emit(Fate::Unrecorded, l, None);
         }
         let ix = self.ix;
         if let Some((e, a)) = ix.collector(l, ctx) {
-            self.arg(l, e, a, depth + 1);
-            return;
+            return self.arg(l, e, a, depth + 1);
         }
         match ix.operand(l) {
-            Some((made, OpKind::Pasted)) => return self.out.push(Fate::Pasted { made }),
-            Some((made, OpKind::Stringized)) => return self.out.push(Fate::Stringized { made }),
+            Some((made, OpKind::Pasted)) => return self.emit(Fate::Pasted { made }, l, None),
+            Some((made, OpKind::Stringized)) => {
+                return self.emit(Fate::Stringized { made }, l, None);
+            }
             None => {}
         }
         let here = |e: u32| ix.ctx_of(e) == ctx;
         if let Some(e) =
             FateIndex::find(&ix.names, l, here).or_else(|| FateIndex::find(&ix.puncts, l, here))
         {
-            self.out.push(Fate::Invoked { exp: ExpIx(e) });
-            return;
+            return self.emit(Fate::Invoked { exp: ExpIx(e) }, l, None);
         }
         if let Some(e) = FateIndex::find(&ix.pragma_ops, l, here) {
-            self.out.push(Fate::Directive { exp: Some(ExpIx(e)) });
-            return;
+            let exp = ExpIx(e);
+            return self.emit(Fate::Directive { exp: Some(exp) }, l, Some(exp));
         }
         if let Some(e) = ix.builtin(self.sm, l, ctx) {
-            self.out.push(Fate::Invoked { exp: ExpIx(e) });
-            return;
+            return self.emit(Fate::Invoked { exp: ExpIx(e) }, l, None);
         }
         match ctx {
             // A directive delivers some of its tokens: `#embed`'s
             // `prefix`, `suffix` and `if_empty`.
-            TOP | DIR if ix.delivered(l) => self.out.push(Fate::Delivered { at: l }),
-            TOP => self.out.push(Fate::Unrecorded),
+            TOP | DIR if ix.delivered(l) => self.emit(Fate::Delivered { at: l }, l, None),
+            TOP => self.emit(Fate::Unrecorded, l, None),
             DIR => {
                 let exp = match self.r.origin(self.sm, l) {
                     Origin::Body { exp, .. } | Origin::Arg { exp, .. } => Some(exp),
                     Origin::Made { exp, .. } => exp,
                     _ => None,
                 };
-                self.out.push(Fate::Directive { exp });
+                self.emit(Fate::Directive { exp }, l, None)
             }
             Ctx(e, a) => self.pre_out(l, e, a, depth + 1),
         }
     }
 
-    /// The parameter uses of argument `a` of `e` that are in the result,
-    /// as `(body token, use)` in body order; `None` when unknown.
-    fn uses(&self, e: u32, a: u32) -> Option<Vec<(u32, Sub)>> {
+    /// Visits every active parameter use `(tok, sub)` of argument `a` of `e`
+    /// in body order without allocating. Returns `Err(())` when `__VA_OPT__`
+    /// outcome is unknown (unrecorded); returns `Ok(ControlFlow)` otherwise.
+    fn for_each_active_use(
+        &mut self,
+        e: u32,
+        a: u32,
+        mut f: impl FnMut(&mut Self, u32, Sub) -> ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, ()> {
         let x = &self.r.exps[e as usize];
         let def = &self.r.defs[x.def.index()].def;
-        let mut v = Vec::new();
         let taken = self.ix.va_taken(e);
-        for (p, u) in crate::expand::param_uses(def, self.r.va_opt) {
-            if p != a {
-                continue;
+        // Check first whether any use of `a` is inside a `__VA_OPT__` whose
+        // outcome was not recorded (matches `uses` returning `None` before
+        // emitting any fate).
+        let mut unknown = false;
+        crate::expand::for_each_param_use(def, self.r.va_opt, |p, u| {
+            if p == a && u.in_va_opt && taken.is_none() {
+                unknown = true;
             }
-            if u.in_va_opt {
-                match taken {
-                    Some(true) => {}
-                    Some(false) => continue,
-                    None => return None,
-                }
+        });
+        if unknown {
+            return Err(());
+        }
+        let mut flow = ControlFlow::Continue(());
+        crate::expand::for_each_param_use(def, self.r.va_opt, |p, u| {
+            if flow.is_break() || p != a {
+                return;
+            }
+            if u.in_va_opt && taken == Some(false) {
+                return;
             }
             let hashed = u.tok > 0
                 && def.body.get(u.tok as usize - 1).is_some_and(|t| t.is_punct(Punct::Hash));
@@ -1200,23 +1299,18 @@ impl Walk<'_> {
                 // substituted pre-expanded and their copies stringized.
                 _ => Sub::Plain,
             };
-            v.push((u.tok, sub));
-        }
-        Some(v)
+            flow = f(self, u.tok, sub);
+        });
+        Ok(flow)
     }
 
     /// Token `l` was collected as part of argument `a` of `e`.
-    fn arg(&mut self, l: Loc, e: u32, a: u32, depth: u32) {
+    fn arg(&mut self, l: Loc, e: u32, a: u32, depth: u32) -> ControlFlow<()> {
         let r = self.r;
         if r.flags(ExpIx(e)).contains(ExpFlags::REGROUPED) {
-            self.out.push(Fate::Unrecorded);
-            return;
+            return self.emit(Fate::Unrecorded, l, None);
         }
-        let Some(uses) = self.uses(e, a) else {
-            self.out.push(Fate::Unrecorded);
-            return;
-        };
-        let n0 = self.out.len();
+        let n0 = self.emitted;
         let ctx = self.ix.ctx_of(e);
         let pre = Ctx(e, a);
         // Consumed while the argument was pre-expanded (also when only
@@ -1227,61 +1321,89 @@ impl Walk<'_> {
             || FateIndex::find(&self.ix.pragma_ops, l, |x| self.ix.ctx_of(x) == pre).is_some()
             || self.ix.builtin(self.sm, l, pre).is_some();
         let mut plain_done = false;
-        for &(tok, sub) in &uses {
-            match sub {
-                Sub::Str => match self.ix.stringized(e, tok) {
-                    Some(made) => self.out.push(Fate::Stringized { made }),
-                    None => self.out.push(Fate::Unrecorded),
-                },
-                Sub::Paste => self.follow_copy(l, e, tok, ctx, depth),
-                Sub::Plain if !plain_done => {
-                    plain_done = true;
-                    self.walk(l, pre, depth);
-                }
-                Sub::Plain => {}
+        let Ok(flow) = self.for_each_active_use(e, a, |w, tok, sub| match sub {
+            Sub::Str => match w.ix.stringized(e, tok) {
+                Some(made) => w.emit(Fate::Stringized { made }, l, None),
+                None => w.emit(Fate::Unrecorded, l, None),
+            },
+            Sub::Paste => w.follow_copy(l, e, tok, ctx, depth),
+            Sub::Plain if !plain_done => {
+                plain_done = true;
+                w.walk(l, pre, depth)
             }
-        }
+            Sub::Plain => ControlFlow::Continue(()),
+        }) else {
+            return self.emit(Fate::Unrecorded, l, None);
+        };
+        flow?;
         if consumed && !plain_done {
-            self.walk(l, pre, depth);
+            self.walk(l, pre, depth)?;
         }
-        if self.out.len() == n0 {
-            self.out.push(Fate::Dropped { exp: ExpIx(e), arg: Some(a) });
+        if self.emitted == n0 {
+            return self.emit(Fate::Dropped { exp: ExpIx(e), arg: Some(a) }, l, None);
         }
+        ControlFlow::Continue(())
     }
 
     /// The copy of `t` substituted for body token `tok` of `e` (read in
     /// `ctx`, the stream `e` was invoked in).
-    fn follow_copy(&mut self, t: Loc, e: u32, tok: u32, ctx: Ctx, depth: u32) {
+    fn follow_copy(&mut self, t: Loc, e: u32, tok: u32, ctx: Ctx, depth: u32) -> ControlFlow<()> {
         let x = &self.r.exps[e as usize];
         let def = &self.r.defs[x.def.index()].def;
         let param = match def.rel.get(tok as usize) {
             Some(&(lo, _)) if x.entry.is_valid() => x.entry.with_offset(lo),
-            _ => return self.out.push(Fate::Unrecorded),
+            _ => return self.emit(Fate::Unrecorded, t, None),
         };
         match self.ix.copy(param, t) {
             Some(c) if c != t => self.walk(c, ctx, depth),
-            _ => self.out.push(Fate::Unrecorded),
+            _ => self.emit(Fate::Unrecorded, t, None),
         }
     }
 
     /// Token `t` is in the pre-expanded argument `a` of `e` (or passes
     /// through it unexpanded): every plain use copies it.
-    fn pre_out(&mut self, t: Loc, e: u32, a: u32, depth: u32) {
-        let Some(uses) = self.uses(e, a) else {
-            self.out.push(Fate::Unrecorded);
-            return;
-        };
+    fn pre_out(&mut self, t: Loc, e: u32, a: u32, depth: u32) -> ControlFlow<()> {
         let ctx = self.ix.ctx_of(e);
         let mut any = false;
-        for &(tok, sub) in &uses {
+        let Ok(flow) = self.for_each_active_use(e, a, |w, tok, sub| {
             if sub == Sub::Plain {
                 any = true;
-                self.follow_copy(t, e, tok, ctx, depth);
+                return w.follow_copy(t, e, tok, ctx, depth);
+            }
+            ControlFlow::Continue(())
+        }) else {
+            return self.emit(Fate::Unrecorded, t, None);
+        };
+        flow?;
+        if !any {
+            return self.emit(Fate::Dropped { exp: ExpIx(e), arg: Some(a) }, t, None);
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+impl PpRecord {
+    /// Runs [`Walk`] from token `l` in stream `ctx`, forwarding fates to `sink`
+    /// until `sink` breaks or the walk finishes.
+    pub(super) fn walk_with_sink<S: WalkSink>(
+        &self,
+        sm: &SourceManager,
+        ix: &FateIndex,
+        l: Loc,
+        ctx: Ctx,
+        sink: &mut S,
+    ) {
+        struct RefSink<'s, T: WalkSink>(&'s mut T);
+        impl<T: WalkSink> WalkSink for RefSink<'_, T> {
+            fn step(&mut self) -> bool {
+                self.0.step()
+            }
+            fn emit(&mut self, fate: Fate, at: Loc, pragma_exp: Option<ExpIx>) -> ControlFlow<()> {
+                self.0.emit(fate, at, pragma_exp)
             }
         }
-        if !any {
-            self.out.push(Fate::Dropped { exp: ExpIx(e), arg: Some(a) });
-        }
+        let mut w = Walk { r: self, sm, ix, sink: RefSink(sink), emitted: 0 };
+        let _ = w.walk(l, ctx, 0);
     }
 }
 
@@ -1336,9 +1458,9 @@ record_methods! {
         {
             let ix = self.fate_index(sm);
             let ctx = m.exp.map_or(DIR, |e| ix.ctx_of(e.0));
-            let mut w = Walk { r: self, sm, ix: &ix, out };
-            w.walk(made, ctx, 0);
-            out = w.out;
+            let mut w = Walk { r: self, sm, ix: &ix, sink: VecSink(out), emitted: 0 };
+            let _ = w.walk(made, ctx, 0);
+            out = w.sink.0;
             self.close(&mut out);
         }
         out.into_iter()
@@ -1361,9 +1483,9 @@ record_methods! {
             && let Origin::Arg { exp, .. } | Origin::Body { exp, .. } = self.origin(sm, copy)
         {
             let ix = self.fate_index(sm);
-            let mut w = Walk { r: self, sm, ix: &ix, out };
-            w.walk(copy, ix.ctx_of(exp.0), 0);
-            out = w.out;
+            let mut w = Walk { r: self, sm, ix: &ix, sink: VecSink(out), emitted: 0 };
+            let _ = w.walk(copy, ix.ctx_of(exp.0), 0);
+            out = w.sink.0;
             self.close(&mut out);
         }
         out.into_iter()
@@ -1624,9 +1746,9 @@ impl PpRecord {
                     res.push((exp, Fate::Unrecorded));
                     continue;
                 }
-                let mut w = Walk { r: self, sm, ix: &ix, out: Vec::new() };
-                w.walk(inst, ix.ctx_of(e), 0);
-                res.extend(w.out.into_iter().map(|f| (exp, f)));
+                let mut w = Walk { r: self, sm, ix: &ix, sink: VecSink(Vec::new()), emitted: 0 };
+                let _ = w.walk(inst, ix.ctx_of(e), 0);
+                res.extend(w.sink.0.into_iter().map(|f| (exp, f)));
             }
         } else {
             // Text of a skipped group was never read as tokens.
@@ -1636,9 +1758,9 @@ impl PpRecord {
                 return res;
             }
             let ctx = if ix.in_directive(at) { DIR } else { TOP };
-            let mut w = Walk { r: self, sm, ix: &ix, out: Vec::new() };
-            w.walk(at, ctx, 0);
-            res.extend(w.out.into_iter().map(|f| (None, f)));
+            let mut w = Walk { r: self, sm, ix: &ix, sink: VecSink(Vec::new()), emitted: 0 };
+            let _ = w.walk(at, ctx, 0);
+            res.extend(w.sink.0.into_iter().map(|f| (None, f)));
         }
         drop(ix);
         let gaps = RecordFlags(
