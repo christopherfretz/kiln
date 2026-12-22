@@ -2782,6 +2782,13 @@ impl Sema<'_, '_> {
             }
             return e;
         }
+        if template_kw
+            && qual.is_none()
+            && pre_found.is_none()
+            && let Some(r) = self.diagnose_concrete_template_kw_non_template(base, name, loc, arrow)
+        {
+            return r;
+        }
         let e = self.act_on_member_in(base, qual, bound_base, pre_found, name, loc, op_loc, arrow);
         if self.is_err_expr(e) {
             return e;
@@ -2821,6 +2828,82 @@ impl Sema<'_, '_> {
             Some(l) => self.act_on_member_template_args(e, l),
             None => self.act_on_member_without_template_args(e),
         }
+    }
+
+    /// For `e.template name` / `p->template name` on a concrete class object
+    /// (`qual == None`), checks whether `name` resolves in the object's class
+    /// (or, if not found there, in the enclosing lexical scope, matching
+    /// clang's `isTemplateName` lookup) exclusively to non-template
+    /// declarations (such as a nested non-template class or a namespace in
+    /// `s->template old::X<int>::k()`), diagnosing
+    /// `sema_template_kw_refers_to_non_template` with
+    /// `note_declared_non_template` before `act_on_member_in` would report a
+    /// missing member or type-member error (WP-5530).
+    fn diagnose_concrete_template_kw_non_template(
+        &mut self,
+        base: ExprId,
+        name: DeclName,
+        loc: Loc,
+        arrow: bool,
+    ) -> Option<ExprId> {
+        if self.is_err_expr(base) {
+            return None;
+        }
+        let sym = name.as_ident()?;
+        let bt = self.ety(base);
+        let obj_ty = if arrow {
+            if self.ast.types.is_pointer(bt) { self.pointee_sugared(bt)? } else { return None }
+        } else {
+            bt
+        };
+        let rec = self.ast.types.as_record(obj_ty)?;
+        let def = self.ast.definition(rec)?;
+        let is_class_tmpl = |d: DeclId| {
+            let u = self.ast.strip_shadow(d);
+            self.is_member_template_decl(u)
+                || (self.kind_of(u) == DeclKind::CXXRecord
+                    && (self.ast.described_template(self.ast.first(u)).is_some()
+                        || self.ast.spec_info(u).is_some()))
+        };
+        // In clang's `isTemplateName` lexical-scope fallback after `.`/`->`,
+        // only non-function templates (class, alias, variable, concept, and
+        // template template parameters) count as templates; a namespace-scope
+        // function template is diagnosed as a non-template.
+        let is_lex_tmpl = |d: DeclId| {
+            let u = self.ast.strip_shadow(d);
+            matches!(
+                self.kind_of(u),
+                DeclKind::ClassTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::Concept
+                    | DeclKind::TemplateTemplateParm
+            ) || (self.kind_of(u) == DeclKind::CXXRecord
+                && (self.ast.described_template(self.ast.first(u)).is_some()
+                    || self.ast.spec_info(u).is_some()))
+        };
+        let class_found = self.lookup_in_class_dn(def, name, crate::lookup::LookupKind::Ordinary);
+        let decl = if !class_found.decls.is_empty() {
+            if class_found.decls.iter().any(|&d| is_class_tmpl(d)) {
+                return None;
+            }
+            class_found.decls[0]
+        } else if self.inst.stack.is_empty() {
+            let lex_found = self.lookup_name_unrecorded(sym, crate::lookup::LookupKind::Ordinary);
+            if lex_found.decls.is_empty() || lex_found.decls.iter().any(|&d| is_lex_tmpl(d)) {
+                return None;
+            }
+            lex_found.decls[0]
+        } else {
+            return None;
+        };
+        let at = self.ast.decls.get(self.ast.strip_shadow(decl)).loc();
+        let d = self
+            .diag(DiagId::sema_template_kw_refers_to_non_template, loc)
+            .arg(self.decl_name_str(name))
+            .with_note(self.diag(DiagId::note_declared_non_template, at));
+        self.emit(d);
+        Some(self.recover_unusable_decl(&[base], loc, decl))
     }
 
     /// clang's `missing_template_arg_list_after_template_kw` at the name

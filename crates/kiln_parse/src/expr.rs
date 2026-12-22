@@ -2118,7 +2118,7 @@ impl Parser<'_, '_> {
         // qualified-id; [basic.lookup.qual.general]/2 looks the first
         // component up in the object's class, then here).
         let mut link = RefQualifier::NONE;
-        let qual = if self.at_member_qualifier() {
+        let qual = if self.at_member_qualifier(template_kw) {
             self.s.begin_member_qualifier(e, arrow);
             let q = self.parse_nested_name_nns();
             self.s.end_member_qualifier();
@@ -2140,6 +2140,10 @@ impl Parser<'_, '_> {
         if let Some(q) = qual
             && self.at(Punct::Tilde)
         {
+            if let Some(tloc) = template_loc {
+                self.s.error(DiagId::parse_template_kw_in_destructor, tloc);
+                return None;
+            }
             // `x.N::~T()`, `p->B::~B()` on a class object
             // ([expr.prim.id.dtor], [basic.lookup.qual.general]/4).
             let tl = self.bump().span.lo;
@@ -2219,6 +2223,10 @@ impl Parser<'_, '_> {
             }));
         }
         if self.at(Punct::Tilde) {
+            if let Some(tloc) = template_loc {
+                self.s.error(DiagId::parse_template_kw_in_destructor, tloc);
+                return None;
+            }
             return self.parse_member_destructor_name(e, loc, arrow);
         }
         let nl = self.loc();
@@ -2632,15 +2640,19 @@ impl Parser<'_, '_> {
     }
 
     /// True at a nested-name-specifier after `.`/`->`: `::`, `N::`,
-    /// `X<args>::` or `decltype(e)::`.
-    fn at_member_qualifier(&mut self) -> bool {
-        if self.at(Punct::ColonColon) || self.decltype_scope_end(self.pos()).is_some() {
+    /// `X<args>::` or `decltype(e)::`. When `after_template` is true, a
+    /// leading `template` keyword precedes the qualifier, so only
+    /// `X<args>::` is permitted ([temp.names]/5, CWG1835).
+    fn at_member_qualifier(&mut self, after_template: bool) -> bool {
+        if !after_template
+            && (self.at(Punct::ColonColon) || self.decltype_scope_end(self.pos()).is_some())
+        {
             return true;
         }
         if self.ident().is_none() {
             return false;
         }
-        if self.peek_is(1, Punct::ColonColon) {
+        if !after_template && self.peek_is(1, Punct::ColonColon) {
             return true;
         }
         self.peek_is(1, Punct::Less)

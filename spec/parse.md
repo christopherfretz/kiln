@@ -2130,6 +2130,22 @@ the first lex in a skipped group and at a split `>>`).
     (WP-130; tests
     `tests/conformance/expr.prim.id.qual/qualified-operator-{function-id,member-access,ast}.cpp`,
     WP-456).
+    After `.`/`->`, a leading `template` keyword ([temp.names]/5, CWG1835)
+    permits a nested-name-specifier only when its first component is a
+    simple-template-id `X<args>::` (`at_member_qualifier(true)`): `::` or
+    `decltype(...)::` after `template` is rejected with `expected
+    unqualified-id`, a non-template-id qualifier `N::` falls through to the
+    member-template path (diagnosing missing template-argument list on a
+    dependent object, or `'N' following the 'template' keyword does not refer
+    to a template` with `note: declared as a non-template here` at parse time
+    when a concrete class finds only non-templates or enclosing lexical scope
+    finds a non-template or namespace-scope function template while class,
+    alias, variable, concept, and template template parameter names fall
+    through to `no member named`), and
+    `template` before a destructor `~` (unqualified or after a qualifier) is
+    rejected at `template` with `'template' keyword not permitted in destructor
+    name` and fails the member-access expression with no cascading errors
+    (WP-5530; tests `tests/conformance/temp.names/member-template-kw-*.cpp`).
   - Then primary expressions:
     - literals and `this`-less id-expressions
     - qualified names `N::x`
