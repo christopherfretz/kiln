@@ -2897,6 +2897,7 @@ impl Sema<'_, '_> {
             }
             let d = class_found.decls[0];
             let via = class_found.found.first().copied().unwrap_or(d);
+            let via = self.ast.indirect_field_leaf(via).unwrap_or(via);
             (d, via, Some(class_found.naming.unwrap_or(def)))
         } else if self.inst.stack.is_empty() {
             let lex_found = self.lookup_name_unrecorded(sym, crate::lookup::LookupKind::Ordinary);
