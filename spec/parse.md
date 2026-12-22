@@ -2141,11 +2141,12 @@ the first lex in a skipped group and at a split `>>`).
     class object, after its class is completed, reached directly or through a
     pointer, array, or overloaded `operator->` — both at parse time and at
     template instantiation when unambiguous class lookup finds only
-    non-templates, and at parse time when class lookup finds nothing and
-    unambiguous enclosing lexical lookup finds a non-template or
-    namespace-scope function template while class, alias, variable, concept,
-    and template template parameter names and ambiguous lookups fall through
-    to member lookup), and
+    non-templates (excluding placeholder `_` ambiguity), and at parse time when
+    class lookup finds nothing and unambiguous enclosing lexical lookup finds a
+    non-template or namespace-scope function template while class, alias,
+    variable, concept, and template template parameter names and ambiguous
+    lookups (including placeholder `_` ambiguity) fall through to member
+    lookup), and
     `template` before a destructor `~` (unqualified or after a qualifier) is
     rejected at `template` with `'template' keyword not permitted in destructor
     name` and fails the member-access expression with no cascading errors

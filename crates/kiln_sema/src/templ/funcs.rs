@@ -2879,6 +2879,7 @@ impl Sema<'_, '_> {
             self.lookup_in_class_dn(search_def, name, crate::lookup::LookupKind::Ordinary);
         let (decl, via, naming) = if !class_found.decls.is_empty() {
             if class_found.ambiguity.is_some()
+                || self.placeholder_ambiguity(&class_found.decls)
                 || class_found.decls.iter().any(|&d| is_class_tmpl(d))
             {
                 return None;
