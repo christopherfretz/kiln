@@ -1,4 +1,4 @@
-10:11-10:14  type  'Hit' -> adl::Hit@9:8 in=(anonymous)@10:14
+10:11-10:14  type  'Hit' -> adl::Hit@9:8 in=(anonymous)@10:14 routes=ord(adl@7:11->adl::Hit@9:8)
 13:31-13:32  type  'T' -> T@13:16 in=t@13:33
 13:48-13:53  expr  'probe' -> (dependent) in=select@13:24 held def=0+adl
 13:48-13:53  expr  'probe' -> adl::probe@10:5 spec=select<adl::Hit>@13:24 how=adl adl-ns=adl@7:11 adl-cls=adl::Hit@9:8 adl-bring=adl@7:11<-adl::Hit@9:8 routes=adl-ns(adl@7:11->adl::probe@10:5)

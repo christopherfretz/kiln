@@ -7490,11 +7490,15 @@ immediate context: errors are hard.
   instantiated expression while `DEFAULT_ARG_PENDING` remains set; on
   instantiation failure `reset_failed_default_arg` restores
   `(None, DEFAULT_ARG_PENDING)` and re-inserts the `lazy_defaults` entry so a
-  later use reports it again. Checking an `__attribute__((enable_if(...)))`
-  candidate (`Sema::check_enable_if`, WP-5494) likewise instantiates deferred
-  defaults for omitted parameters at the call or initialization point of
-  instantiation (disabling the candidate by its first `enable_if` attribute if
-  instantiation fails), while stopping before any deferred default and
+  later use reports it again. Checking a non-C-variadic
+  `__attribute__((enable_if(...)))` candidate (`Sema::check_enable_if`,
+  WP-5494) likewise instantiates deferred defaults for omitted parameters at
+  the call or initialization point of instantiation (disabling the candidate by
+  its first `enable_if` attribute if instantiation fails), while pushing no
+  default arguments for a C-variadic `enable_if` candidate (leaving omitted
+  deferred defaults unmaterialized as `(None, DEFAULT_ARG_PENDING)`, matching
+  clang's `convertArgsForAvailabilityChecks` `!Function->isVariadic()` gate)
+  and stopping before any deferred default and
   disabling the candidate by its first `enable_if` attribute if an earlier
   argument conversion fails (or a non-defaulted parameter is missing on the
   strict explicit-object path); local SFINAE trial probes

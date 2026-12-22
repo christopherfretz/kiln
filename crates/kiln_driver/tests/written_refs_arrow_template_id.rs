@@ -156,12 +156,12 @@ int helper() { return 0; }
 int use(Expected<int> e) { return helper() + e.errorIsA<Pause>(); }
 ";
     let r2_rows = &[
-        "4:3-4:6  template  'Ptr' -> Ptr@1:27 in=Expected::storage@4:14",
+        "4:3-4:6  template  'Ptr' -> Ptr@1:27 in=Expected::storage@4:14 routes=ord(::->Ptr@1:27)",
         "5:74-5:77  template  'isA' -> (dependent) in=Expected::errorIsA@5:27 def=1",
         "5:74-5:77  template  'isA' def=Base::isA@2:39",
         "5:74-5:77  template  'isA' -> Base::isA<Pause>@2:39 found=Base::isA@2:39 spec=Expected<int>::errorIsA<Pause>@5:27",
         "5:63-5:65  operator  '->' -> Ptr<Base>::operator->@1:42 in=Expected::errorIsA@5:27 how=member routes=none search=operator->:member",
-        "9:9-9:17  template  'Expected' -> Expected@3:27 in=e@9:23",
+        "9:9-9:17  template  'Expected' -> Expected@3:27 in=e@9:23 routes=ord(::->Expected@3:27)",
         "9:48-9:56  member  'errorIsA' -> Expected<int>::errorIsA<Pause>@5:27 found=Expected<int>::errorIsA@5:27 in=use@9:5",
     ];
     let (nk, wk) = dump_both_modes("wp5475-r2", "-std=c++17", r2);
@@ -181,7 +181,7 @@ int helper() { return 0; }
 int use(Session &s) { return helper() + s.call<void(int)>(1, 2); }
 ";
     let r3_rows = &[
-        "4:3-4:6  template  'Ptr' -> Ptr@1:27 in=Session::epc@4:16",
+        "4:3-4:6  template  'Ptr' -> Ptr@1:27 in=Session::epc@4:16 routes=ord(::->Ptr@1:27)",
         "5:67-5:71  member  'call' -> (dependent) in=Session::call@5:40 def=1",
         "5:67-5:71  member  'call' def=Control::call@2:55",
         "5:67-5:71  member  'call' -> Control::call<void (int), int, int>@2:55 found=Control::call@2:55 spec=Session::call<void (int), int, int>@5:40",
@@ -443,7 +443,7 @@ const VARIANTS_EXACT_ROWS: &[&str] = &[
     "82:29-82:31  member  'vp' -> State::vp@9:48 in=W::by_addr@82:7",
     "82:27-82:29  operator  '->' -> Ref::operator->@14:31 in=W::by_addr@82:7 how=member routes=none search=operator->:member",
     // Call sites in use()
-    "93:3-93:4  template  'W' -> W@77:27 in=w@93:10",
+    "93:3-93:4  template  'W' -> W@77:27 in=w@93:10 routes=ord(::->W@77:27)",
     "111:12-111:15  member  'has' -> W<int>::has@80:7 in=use@85:5",
     "112:12-112:20  member  'via_this' -> W<int>::via_this@81:7 in=use@85:5",
     "113:12-113:19  member  'by_addr' -> W<int>::by_addr@82:7 in=use@85:5",
@@ -551,14 +551,14 @@ int use(State *p, Ref s, Holder<int> h) {
         "12:58-12:60  operator  '->' -> (dependent) in=c_dep_obj@12:33 search=operator->:per-instantiation(member)",
         "12:58-12:60  operator  '->' -> Ref::operator->@5:31 spec=c_dep_obj<int, Ref>@12:33 how=member routes=none search=operator->:member",
         // Dependent-type member Ptr<Inner<T>> control: -> stays per-instantiation
-        "14:7-14:12  template  'Inner' -> Inner@7:27 in=Holder::m@14:17",
-        "14:3-14:6  template  'Ptr' -> Ptr@6:27 in=Holder::m@14:17",
+        "14:7-14:12  template  'Inner' -> Inner@7:27 in=Holder::m@14:17 routes=ord(::->Inner@7:27)",
+        "14:3-14:6  template  'Ptr' -> Ptr@6:27 in=Holder::m@14:17 routes=ord(::->Ptr@6:27)",
         "15:62-15:65  template  'get' -> (dependent) in=Holder::c_dep_member@15:26",
         "15:62-15:65  template  'get' -> Inner<int>::get<int>@7:58 found=Inner<int>::get@7:58 spec=Holder<int>::c_dep_member<int>@15:26",
         "15:51-15:53  operator  '->' -> (dependent) in=Holder::c_dep_member@15:26 search=operator->:per-instantiation(member)",
         "15:51-15:53  operator  '->' -> Ptr<Inner<int>>::operator->@6:42 spec=Holder<int>::c_dep_member<int>@15:26 how=member routes=none search=operator->:member",
         // Call site in use()
-        "18:26-18:32  template  'Holder' -> Holder@13:27 in=h@18:38",
+        "18:26-18:32  template  'Holder' -> Holder@13:27 in=h@18:38 routes=ord(::->Holder@13:27)",
         "20:32-20:44  member  'c_dep_member' -> Holder<int>::c_dep_member<int>@15:26 found=Holder<int>::c_dep_member@15:26 in=use@18:5",
     ];
     let (nk, wk) = dump_both_modes("wp5475-controls", "-std=c++17", src);
@@ -665,12 +665,12 @@ const MODULE_EXACT_ROWS: &[&str] = &[
     "arrow_tid.cppm:10:54-10:56  operator  '->' -> Ref::operator->@arrow_tid.cppm:7:38 in=has2@arrow_tid.cppm:10:31 how=member routes=none search=operator->:member",
     "arrow_tid.cppm:11:58-11:59  member  'v' -> State::v@arrow_tid.cppm:5:43 in=has_var@arrow_tid.cppm:11:31",
     "arrow_tid.cppm:11:56-11:58  operator  '->' -> Ref::operator->@arrow_tid.cppm:7:38 in=has_var@arrow_tid.cppm:11:31 how=member routes=none search=operator->:member",
-    "arrow_tid.cppm:13:3-13:6  template  'Ptr' -> Ptr@arrow_tid.cppm:2:34 in=Expected::storage@arrow_tid.cppm:13:15",
+    "arrow_tid.cppm:13:3-13:6  template  'Ptr' -> Ptr@arrow_tid.cppm:2:34 in=Expected::storage@arrow_tid.cppm:13:15 routes=ord(::->Ptr@arrow_tid.cppm:2:34)",
     "arrow_tid.cppm:14:73-14:76  template  'get' -> (dependent) in=Expected::errorGet@arrow_tid.cppm:14:26 def=1",
     "arrow_tid.cppm:14:73-14:76  template  'get' def=State::get@arrow_tid.cppm:4:26",
     "arrow_tid.cppm:14:73-14:76  template  'get' -> State::get<long>@arrow_tid.cppm:4:26 found=State::get@arrow_tid.cppm:4:26 spec=Expected<int>::errorGet<long>@arrow_tid.cppm:14:26",
     "arrow_tid.cppm:14:62-14:64  operator  '->' -> Ptr<State>::operator->@arrow_tid.cppm:2:49 in=Expected::errorGet@arrow_tid.cppm:14:26 how=member routes=none search=operator->:member",
-    "2:25-2:33  template  'Expected' -> Expected@arrow_tid.cppm:12:34 in=e@2:39",
+    "2:25-2:33  template  'Expected' -> Expected@arrow_tid.cppm:12:34 in=e@2:39 routes=ord(::->Expected@arrow_tid.cppm:12:34)",
     "3:60-3:68  member  'errorGet' -> Expected<int>::errorGet<long>@arrow_tid.cppm:14:26 found=Expected<int>::errorGet@arrow_tid.cppm:14:26 in=use@2:5",
 ];
 

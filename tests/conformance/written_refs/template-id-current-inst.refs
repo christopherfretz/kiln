@@ -1,8 +1,8 @@
-24:31-24:32  base  'P' -> P@18:8 in=S@24:27
+24:31-24:32  base  'P' -> P@18:8 in=S@24:27 routes=ord(::->P@18:8)
 27:9-27:10  nns  'P' -> P@18:8 found=P@18:8 in=S::pw@27:12 how=injected
 27:12-27:14  using-decl  'pw' -> P::pw@19:43 q=27:9 in=S::pw@27:12
 29:11-29:12  type  'T' -> T@24:17 in=t@29:14
-29:9-29:10  template  'D' -> D@21:27 in=t@29:14
+29:9-29:10  template  'D' -> D@21:27 in=t@29:14 routes=ord(::->D@21:27)
 28:23-28:24  type  'T' -> T@24:17 in=S::a@28:7
 28:20-28:22  expr  'mw' -> S::mw@25:43 in=S::a@28:7 would-be-dep
 28:28-28:29  nns  'S' -> S@24:27 in=S::a@28:7 how=injected
@@ -33,7 +33,7 @@
 30:49-30:50  operator  '+' -> (dependent) in=S::b@29:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 30:49-30:50  operator  '+' -> (builtin) spec=S<int>::b@29:7 how=builtin routes=none
 30:71-30:72  type  'T' -> T@24:17 in=S::b@29:7
-30:69-30:70  nns  'D' -> D@21:27 in=S::b@29:7
+30:69-30:70  nns  'D' -> D@21:27 in=S::b@29:7 routes=ord(::->D@21:27)
 30:86-30:87  type  'T' -> T@24:17 in=S::b@29:7
 30:84-30:85  expr  'w' -> (dependent) q=30:69 in=S::b@29:7 dep-lookup=type-member
 30:84-30:85  expr  'w' -> D<int>::w@22:43 found=D<int>::w@22:43 spec=S<int>::b@29:7
@@ -44,7 +44,7 @@
 35:38-35:39  type  'T' -> T@33:17 in=S::a@35:7
 35:35-35:37  template  'mw' -> S::mw@34:43 in=S::a@35:7 would-be-dep
 37:33-37:34  type  'T' -> T@37:17 in=R@37:27
-37:31-37:32  base  'D' -> D@21:27 in=R@37:27
+37:31-37:32  base  'D' -> D@21:27 in=R@37:27 routes=ord(::->D@21:27)
 39:38-39:39  type  'T' -> T@37:17 in=R::a@39:7
 39:35-39:37  template  'mw' -> R::mw@38:43 in=R::a@39:7 would-be-dep
 39:43-39:44  nns  'R' -> R@37:27 in=R::a@39:7 how=injected
@@ -56,12 +56,12 @@
 39:63-39:65  expr  'mw' -> R::mw@38:43 in=R::a@39:7 would-be-dep
 39:61-39:62  operator  '+' -> (dependent) in=R::a@39:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 39:61-39:62  operator  '+' -> (builtin) spec=R<int>::a@39:7 how=builtin routes=none
-41:9-41:10  template  'S' -> S@24:27 in=z@41:5
+41:9-41:10  template  'S' -> S@24:27 in=z@41:5 routes=ord(::->S@24:27)
 41:18-41:19  member  'a' -> S<int>::a@28:7 in=z@41:5
-41:24-41:25  template  'S' -> S@24:27 in=z@41:5
+41:24-41:25  template  'S' -> S@24:27 in=z@41:5 routes=ord(::->S@24:27)
 41:33-41:34  member  'b' -> S<int>::b@29:7 in=z@41:5
-41:35-41:36  template  'D' -> D@21:27 in=z@41:5
-41:47-41:48  template  'S' -> S@24:27 in=z@41:5
+41:35-41:36  template  'D' -> D@21:27 in=z@41:5 routes=ord(::->D@21:27)
+41:47-41:48  template  'S' -> S@24:27 in=z@41:5 routes=ord(::->S@24:27)
 41:58-41:59  member  'a' -> S<int *>::a@35:7 in=z@41:5
-41:64-41:65  template  'R' -> R@37:27 in=z@41:5
+41:64-41:65  template  'R' -> R@37:27 in=z@41:5 routes=ord(::->R@37:27)
 41:73-41:74  member  'a' -> R<int>::a@39:7 in=z@41:5

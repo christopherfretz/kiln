@@ -29,27 +29,27 @@
 39:51-39:54  expr  'fb1' -> fb1@33:16 in=ft1@39:35 adl-ns= routes=ord(::->fb1@33:16)
 40:40-40:43  expr  'fb1' -> fb1@33:16 in=A1@40:26 adl-ns= routes=ord(::->fb1@33:16)
 40:59-40:60  type  'T' -> T@40:17 in=A1@40:26
-40:31-40:33  template  'IC' -> IC@27:32 in=A1@40:26
-41:40-41:43  expr  'vb1' -> vb1@35:16 in=B1@41:26
+40:31-40:33  template  'IC' -> IC@27:32 in=A1@40:26 routes=ord(::->IC@27:32)
+41:40-41:43  expr  'vb1' -> vb1@35:16 in=B1@41:26 routes=ord(::->vb1@35:16)
 41:57-41:58  type  'T' -> T@41:17 in=B1@41:26
-41:31-41:33  template  'IC' -> IC@27:32 in=B1@41:26
+41:31-41:33  template  'IC' -> IC@27:32 in=B1@41:26 routes=ord(::->IC@27:32)
 42:40-42:43  expr  'fc1' -> fc1@34:16 in=C1@42:26 adl-ns= routes=ord(::->fc1@34:16)
 42:59-42:60  type  'T' -> T@42:17 in=C1@42:26
-42:31-42:33  template  'IC' -> IC@27:32 in=C1@42:26
+42:31-42:33  template  'IC' -> IC@27:32 in=C1@42:26 routes=ord(::->IC@27:32)
 43:40-43:43  expr  'fl1' -> fl1@36:16 in=L1@43:26 adl-ns= routes=ord(::->fl1@36:16)
 43:59-43:60  type  'T' -> T@43:17 in=L1@43:26
-43:31-43:33  template  'IC' -> IC@27:32 in=L1@43:26
-44:40-44:42  nns  'S1' -> S1@37:8 in=M1@44:26
+43:31-43:33  template  'IC' -> IC@27:32 in=L1@43:26 routes=ord(::->IC@27:32)
+44:40-44:42  nns  'S1' -> S1@37:8 in=M1@44:26 routes=ord(::->S1@37:8)
 44:44-44:45  expr  'm' -> S1::m@37:35 q=44:40 in=M1@44:26
 44:61-44:62  type  'T' -> T@44:17 in=M1@44:26
-44:31-44:33  template  'IC' -> IC@27:32 in=M1@44:26
-45:40-45:42  type  'S1' -> S1@37:8 in=K1@45:26
+44:31-44:33  template  'IC' -> IC@27:32 in=M1@44:26 routes=ord(::->IC@27:32)
+45:40-45:42  type  'S1' -> S1@37:8 in=K1@45:26 routes=ord(::->S1@37:8)
 45:45-45:46  member  'k' -> S1::k@37:80 in=K1@45:26
 45:62-45:63  type  'T' -> T@45:17 in=K1@45:26
-45:31-45:33  template  'IC' -> IC@27:32 in=K1@45:26
+45:31-45:33  template  'IC' -> IC@27:32 in=K1@45:26 routes=ord(::->IC@27:32)
 46:43-46:44  type  'T' -> T@46:17 in=D1@46:26
-46:40-46:42  concept  'Q1' -> Q1@38:28 in=D1@46:26
-46:31-46:33  template  'IC' -> IC@27:32 in=D1@46:26
+46:40-46:42  concept  'Q1' -> Q1@38:28 in=D1@46:26 routes=ord(::->Q1@38:28)
+46:31-46:33  template  'IC' -> IC@27:32 in=D1@46:26 routes=ord(::->IC@27:32)
 47:40-47:43  expr  'ft1' -> (dependent) in=F1@47:26 held def=1+adl
 47:40-47:43  expr  'ft1' def=ft1@39:35
 47:40-47:43  expr  'ft1' -> ft1<char>@39:35 found=ft1@39:35 spec=F1@47:26 adl-ns= routes=ord(::->ft1@39:35)
@@ -57,20 +57,20 @@
 47:40-47:43  expr  'ft1' -> ft1<char>@39:35 found=ft1@39:35 key=alias:F1@47:26<char> adl-ns= routes=ord(::->ft1@39:35)
 47:40-47:43  expr  'ft1' -> ft1<int>@39:35 found=ft1@39:35 key=alias:F1@47:26<int> adl-ns= routes=ord(::->ft1@39:35)
 47:44-47:45  type  'T' -> T@47:17 in=F1@47:26
-47:31-47:33  template  'IC' -> IC@27:32 in=F1@47:26
-48:12-48:14  template  'A1' -> A1@40:26 in=a1@48:7
-49:12-49:14  template  'B1' -> B1@41:26 in=b1@49:7
-50:12-50:14  template  'C1' -> C1@42:26 in=c1@50:7
-51:12-51:14  template  'L1' -> L1@43:26 in=l1@51:7
-52:12-52:14  template  'M1' -> M1@44:26 in=m1@52:7
-53:12-53:14  template  'K1' -> K1@45:26 in=k1@53:7
-54:15-54:17  concept  'Q1' -> Q1@38:28 in=static_assert@54:1
-55:12-55:14  template  'D1' -> D1@46:26 in=d1@55:7
-56:13-56:15  template  'F1' -> F1@47:26 in=f1x@56:7
-57:13-57:15  template  'A1' -> A1@40:26 in=a1i@57:7
-58:13-58:15  template  'D1' -> D1@46:26 in=d1i@58:7
-59:13-59:15  template  'F1' -> F1@47:26 in=f1i@59:7
-60:23-60:26  type  'Tag' -> n1::Tag@30:23 in=(anonymous)@60:26
+47:31-47:33  template  'IC' -> IC@27:32 in=F1@47:26 routes=ord(::->IC@27:32)
+48:12-48:14  template  'A1' -> A1@40:26 in=a1@48:7 routes=ord(::->A1@40:26)
+49:12-49:14  template  'B1' -> B1@41:26 in=b1@49:7 routes=ord(::->B1@41:26)
+50:12-50:14  template  'C1' -> C1@42:26 in=c1@50:7 routes=ord(::->C1@42:26)
+51:12-51:14  template  'L1' -> L1@43:26 in=l1@51:7 routes=ord(::->L1@43:26)
+52:12-52:14  template  'M1' -> M1@44:26 in=m1@52:7 routes=ord(::->M1@44:26)
+53:12-53:14  template  'K1' -> K1@45:26 in=k1@53:7 routes=ord(::->K1@45:26)
+54:15-54:17  concept  'Q1' -> Q1@38:28 in=static_assert@54:1 routes=ord(::->Q1@38:28)
+55:12-55:14  template  'D1' -> D1@46:26 in=d1@55:7 routes=ord(::->D1@46:26)
+56:13-56:15  template  'F1' -> F1@47:26 in=f1x@56:7 routes=ord(::->F1@47:26)
+57:13-57:15  template  'A1' -> A1@40:26 in=a1i@57:7 routes=ord(::->A1@40:26)
+58:13-58:15  template  'D1' -> D1@46:26 in=d1i@58:7 routes=ord(::->D1@46:26)
+59:13-59:15  template  'F1' -> F1@47:26 in=f1i@59:7 routes=ord(::->F1@47:26)
+60:23-60:26  type  'Tag' -> n1::Tag@30:23 in=(anonymous)@60:26 routes=ord(n1@30:11->n1::Tag@30:23)
 61:11-61:13  expr  'p1' -> p1<n1::Tag>@31:35 found=p1@31:35 in=x1@61:6 adl-ns=n1@30:11 adl-cls=n1::Tag@30:23 adl-bring=n1@30:11<-n1::Tag@30:23 routes=ord(::->p1@31:35)
 61:14-61:16  nns  'n1' -> n1@30:11 in=x1@61:6 routes=ord(::->n1@60:11)
 61:18-61:21  type  'Tag' -> n1::Tag@30:23 q=61:14 in=x1@61:6 routes=qual(n1@30:11->n1::Tag@30:23)
@@ -100,33 +100,33 @@
 72:52-72:53  type  'T' -> T@72:17 in=Q2@72:28
 73:39-73:40  type  'T' -> T@73:17 in=(anonymous)@73:40
 73:51-73:54  expr  'fb2' -> fb2@67:16 in=ft2@73:35 adl-ns= routes=ord(::->fb2@67:16)
-74:23-74:26  type  'Tag' -> n2::Tag@64:23 in=(anonymous)@74:26
+74:23-74:26  type  'Tag' -> n2::Tag@64:23 in=(anonymous)@74:26 routes=ord(n2@64:11->n2::Tag@64:23)
 75:11-75:13  expr  'p2' -> p2<n2::Tag>@65:35 found=p2@65:35 in=x2@75:6 adl-ns=n2@64:11 adl-cls=n2::Tag@64:23 adl-bring=n2@64:11<-n2::Tag@64:23 routes=ord(::->p2@65:35)
 75:14-75:16  nns  'n2' -> n2@64:11 in=x2@75:6 routes=ord(::->n2@74:11)
 75:18-75:21  type  'Tag' -> n2::Tag@64:23 q=75:14 in=x2@75:6 routes=qual(n2@64:11->n2::Tag@64:23)
 76:40-76:43  expr  'fb2' -> fb2@67:16 in=A2@76:26 adl-ns= routes=ord(::->fb2@67:16)
 76:59-76:60  type  'T' -> T@76:17 in=A2@76:26
-76:31-76:33  template  'IC' -> IC@27:32 in=A2@76:26
-77:40-77:43  expr  'vb2' -> vb2@69:16 in=B2@77:26
+76:31-76:33  template  'IC' -> IC@27:32 in=A2@76:26 routes=ord(::->IC@27:32)
+77:40-77:43  expr  'vb2' -> vb2@69:16 in=B2@77:26 routes=ord(::->vb2@69:16)
 77:57-77:58  type  'T' -> T@77:17 in=B2@77:26
-77:31-77:33  template  'IC' -> IC@27:32 in=B2@77:26
+77:31-77:33  template  'IC' -> IC@27:32 in=B2@77:26 routes=ord(::->IC@27:32)
 78:40-78:43  expr  'fc2' -> fc2@68:16 in=C2@78:26 adl-ns= routes=ord(::->fc2@68:16)
 78:59-78:60  type  'T' -> T@78:17 in=C2@78:26
-78:31-78:33  template  'IC' -> IC@27:32 in=C2@78:26
+78:31-78:33  template  'IC' -> IC@27:32 in=C2@78:26 routes=ord(::->IC@27:32)
 79:40-79:43  expr  'fl2' -> fl2@70:16 in=L2@79:26 adl-ns= routes=ord(::->fl2@70:16)
 79:59-79:60  type  'T' -> T@79:17 in=L2@79:26
-79:31-79:33  template  'IC' -> IC@27:32 in=L2@79:26
-80:40-80:42  nns  'S2' -> S2@71:8 in=M2@80:26
+79:31-79:33  template  'IC' -> IC@27:32 in=L2@79:26 routes=ord(::->IC@27:32)
+80:40-80:42  nns  'S2' -> S2@71:8 in=M2@80:26 routes=ord(::->S2@71:8)
 80:44-80:45  expr  'm' -> S2::m@71:35 q=80:40 in=M2@80:26
 80:61-80:62  type  'T' -> T@80:17 in=M2@80:26
-80:31-80:33  template  'IC' -> IC@27:32 in=M2@80:26
-81:40-81:42  type  'S2' -> S2@71:8 in=K2@81:26
+80:31-80:33  template  'IC' -> IC@27:32 in=M2@80:26 routes=ord(::->IC@27:32)
+81:40-81:42  type  'S2' -> S2@71:8 in=K2@81:26 routes=ord(::->S2@71:8)
 81:45-81:46  member  'k' -> S2::k@71:80 in=K2@81:26
 81:62-81:63  type  'T' -> T@81:17 in=K2@81:26
-81:31-81:33  template  'IC' -> IC@27:32 in=K2@81:26
+81:31-81:33  template  'IC' -> IC@27:32 in=K2@81:26 routes=ord(::->IC@27:32)
 82:43-82:44  type  'T' -> T@82:17 in=D2@82:26
-82:40-82:42  concept  'Q2' -> Q2@72:28 in=D2@82:26
-82:31-82:33  template  'IC' -> IC@27:32 in=D2@82:26
+82:40-82:42  concept  'Q2' -> Q2@72:28 in=D2@82:26 routes=ord(::->Q2@72:28)
+82:31-82:33  template  'IC' -> IC@27:32 in=D2@82:26 routes=ord(::->IC@27:32)
 83:40-83:43  expr  'ft2' -> (dependent) in=F2@83:26 held def=1+adl
 83:40-83:43  expr  'ft2' def=ft2@73:35
 83:40-83:43  expr  'ft2' -> ft2<char>@73:35 found=ft2@73:35 spec=F2@83:26 adl-ns= routes=ord(::->ft2@73:35)
@@ -134,19 +134,19 @@
 83:40-83:43  expr  'ft2' -> ft2<char>@73:35 found=ft2@73:35 key=alias:F2@83:26<char> adl-ns= routes=ord(::->ft2@73:35)
 83:40-83:43  expr  'ft2' -> ft2<int>@73:35 found=ft2@73:35 key=alias:F2@83:26<int> adl-ns= routes=ord(::->ft2@73:35)
 83:44-83:45  type  'T' -> T@83:17 in=F2@83:26
-83:31-83:33  template  'IC' -> IC@27:32 in=F2@83:26
-84:12-84:14  template  'A2' -> A2@76:26 in=a2@84:7
-85:12-85:14  template  'B2' -> B2@77:26 in=b2@85:7
-86:12-86:14  template  'C2' -> C2@78:26 in=c2@86:7
-87:12-87:14  template  'L2' -> L2@79:26 in=l2@87:7
-88:12-88:14  template  'M2' -> M2@80:26 in=m2@88:7
-89:12-89:14  template  'K2' -> K2@81:26 in=k2@89:7
-90:15-90:17  concept  'Q2' -> Q2@72:28 in=static_assert@90:1
-91:12-91:14  template  'D2' -> D2@82:26 in=d2@91:7
-92:13-92:15  template  'F2' -> F2@83:26 in=f2x@92:7
-93:13-93:15  template  'A2' -> A2@76:26 in=a2i@93:7
-94:13-94:15  template  'D2' -> D2@82:26 in=d2i@94:7
-95:13-95:15  template  'F2' -> F2@83:26 in=f2i@95:7
+83:31-83:33  template  'IC' -> IC@27:32 in=F2@83:26 routes=ord(::->IC@27:32)
+84:12-84:14  template  'A2' -> A2@76:26 in=a2@84:7 routes=ord(::->A2@76:26)
+85:12-85:14  template  'B2' -> B2@77:26 in=b2@85:7 routes=ord(::->B2@77:26)
+86:12-86:14  template  'C2' -> C2@78:26 in=c2@86:7 routes=ord(::->C2@78:26)
+87:12-87:14  template  'L2' -> L2@79:26 in=l2@87:7 routes=ord(::->L2@79:26)
+88:12-88:14  template  'M2' -> M2@80:26 in=m2@88:7 routes=ord(::->M2@80:26)
+89:12-89:14  template  'K2' -> K2@81:26 in=k2@89:7 routes=ord(::->K2@81:26)
+90:15-90:17  concept  'Q2' -> Q2@72:28 in=static_assert@90:1 routes=ord(::->Q2@72:28)
+91:12-91:14  template  'D2' -> D2@82:26 in=d2@91:7 routes=ord(::->D2@82:26)
+92:13-92:15  template  'F2' -> F2@83:26 in=f2x@92:7 routes=ord(::->F2@83:26)
+93:13-93:15  template  'A2' -> A2@76:26 in=a2i@93:7 routes=ord(::->A2@76:26)
+94:13-94:15  template  'D2' -> D2@82:26 in=d2i@94:7 routes=ord(::->D2@82:26)
+95:13-95:15  template  'F2' -> F2@83:26 in=f2i@95:7 routes=ord(::->F2@83:26)
 99:38-99:39  type  'T' -> T@99:17 in=t@99:40
 99:55-99:57  expr  'f3' -> (dependent) in=p3@99:35 held def=0+adl
 99:55-99:57  expr  'f3' -> (unresolved) key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><n3::Tag>#signature/e0 how=adl adl-ns=n3@98:11 adl-cls=n3::Tag@98:23 adl-bring=n3@98:11<-n3::Tag@98:23 routes=none failed
@@ -173,27 +173,27 @@
 107:51-107:54  expr  'fb3' -> fb3@101:16 in=ft3@107:35 adl-ns= routes=ord(::->fb3@101:16)
 108:40-108:43  expr  'fb3' -> fb3@101:16 in=A3@108:26 adl-ns= routes=ord(::->fb3@101:16)
 108:59-108:60  type  'T' -> T@108:17 in=A3@108:26
-108:31-108:33  template  'IC' -> IC@27:32 in=A3@108:26
-109:40-109:43  expr  'vb3' -> vb3@103:16 in=B3@109:26
+108:31-108:33  template  'IC' -> IC@27:32 in=A3@108:26 routes=ord(::->IC@27:32)
+109:40-109:43  expr  'vb3' -> vb3@103:16 in=B3@109:26 routes=ord(::->vb3@103:16)
 109:57-109:58  type  'T' -> T@109:17 in=B3@109:26
-109:31-109:33  template  'IC' -> IC@27:32 in=B3@109:26
+109:31-109:33  template  'IC' -> IC@27:32 in=B3@109:26 routes=ord(::->IC@27:32)
 110:40-110:43  expr  'fc3' -> fc3@102:16 in=C3@110:26 adl-ns= routes=ord(::->fc3@102:16)
 110:59-110:60  type  'T' -> T@110:17 in=C3@110:26
-110:31-110:33  template  'IC' -> IC@27:32 in=C3@110:26
+110:31-110:33  template  'IC' -> IC@27:32 in=C3@110:26 routes=ord(::->IC@27:32)
 111:40-111:43  expr  'fl3' -> fl3@104:16 in=L3@111:26 adl-ns= routes=ord(::->fl3@104:16)
 111:59-111:60  type  'T' -> T@111:17 in=L3@111:26
-111:31-111:33  template  'IC' -> IC@27:32 in=L3@111:26
-112:40-112:42  nns  'S3' -> S3@105:8 in=M3@112:26
+111:31-111:33  template  'IC' -> IC@27:32 in=L3@111:26 routes=ord(::->IC@27:32)
+112:40-112:42  nns  'S3' -> S3@105:8 in=M3@112:26 routes=ord(::->S3@105:8)
 112:44-112:45  expr  'm' -> S3::m@105:35 q=112:40 in=M3@112:26
 112:61-112:62  type  'T' -> T@112:17 in=M3@112:26
-112:31-112:33  template  'IC' -> IC@27:32 in=M3@112:26
-113:40-113:42  type  'S3' -> S3@105:8 in=K3@113:26
+112:31-112:33  template  'IC' -> IC@27:32 in=M3@112:26 routes=ord(::->IC@27:32)
+113:40-113:42  type  'S3' -> S3@105:8 in=K3@113:26 routes=ord(::->S3@105:8)
 113:45-113:46  member  'k' -> S3::k@105:80 in=K3@113:26
 113:62-113:63  type  'T' -> T@113:17 in=K3@113:26
-113:31-113:33  template  'IC' -> IC@27:32 in=K3@113:26
+113:31-113:33  template  'IC' -> IC@27:32 in=K3@113:26 routes=ord(::->IC@27:32)
 114:43-114:44  type  'T' -> T@114:17 in=D3@114:26
-114:40-114:42  concept  'Q3' -> Q3@106:28 in=D3@114:26
-114:31-114:33  template  'IC' -> IC@27:32 in=D3@114:26
+114:40-114:42  concept  'Q3' -> Q3@106:28 in=D3@114:26 routes=ord(::->Q3@106:28)
+114:31-114:33  template  'IC' -> IC@27:32 in=D3@114:26 routes=ord(::->IC@27:32)
 115:40-115:43  expr  'ft3' -> (dependent) in=F3@115:26 held def=1+adl
 115:40-115:43  expr  'ft3' def=ft3@107:35
 115:40-115:43  expr  'ft3' -> ft3<char>@107:35 found=ft3@107:35 spec=F3@115:26 adl-ns= routes=ord(::->ft3@107:35)
@@ -201,19 +201,19 @@
 115:40-115:43  expr  'ft3' -> ft3<char>@107:35 found=ft3@107:35 key=alias:F3@115:26<char> adl-ns= routes=ord(::->ft3@107:35)
 115:40-115:43  expr  'ft3' -> ft3<int>@107:35 found=ft3@107:35 key=alias:F3@115:26<int> adl-ns= routes=ord(::->ft3@107:35)
 115:44-115:45  type  'T' -> T@115:17 in=F3@115:26
-115:31-115:33  template  'IC' -> IC@27:32 in=F3@115:26
-116:12-116:14  template  'A3' -> A3@108:26 in=a3@116:7
-117:12-117:14  template  'B3' -> B3@109:26 in=b3@117:7
-118:12-118:14  template  'C3' -> C3@110:26 in=c3@118:7
-119:12-119:14  template  'L3' -> L3@111:26 in=l3@119:7
-120:12-120:14  template  'M3' -> M3@112:26 in=m3@120:7
-121:12-121:14  template  'K3' -> K3@113:26 in=k3@121:7
-122:15-122:17  concept  'Q3' -> Q3@106:28 in=static_assert@122:1
-123:12-123:14  template  'D3' -> D3@114:26 in=d3@123:7
-124:13-124:15  template  'F3' -> F3@115:26 in=f3x@124:7
-125:13-125:15  template  'A3' -> A3@108:26 in=a3i@125:7
-126:13-126:15  template  'D3' -> D3@114:26 in=d3i@126:7
-127:13-127:15  template  'F3' -> F3@115:26 in=f3i@127:7
+115:31-115:33  template  'IC' -> IC@27:32 in=F3@115:26 routes=ord(::->IC@27:32)
+116:12-116:14  template  'A3' -> A3@108:26 in=a3@116:7 routes=ord(::->A3@108:26)
+117:12-117:14  template  'B3' -> B3@109:26 in=b3@117:7 routes=ord(::->B3@109:26)
+118:12-118:14  template  'C3' -> C3@110:26 in=c3@118:7 routes=ord(::->C3@110:26)
+119:12-119:14  template  'L3' -> L3@111:26 in=l3@119:7 routes=ord(::->L3@111:26)
+120:12-120:14  template  'M3' -> M3@112:26 in=m3@120:7 routes=ord(::->M3@112:26)
+121:12-121:14  template  'K3' -> K3@113:26 in=k3@121:7 routes=ord(::->K3@113:26)
+122:15-122:17  concept  'Q3' -> Q3@106:28 in=static_assert@122:1 routes=ord(::->Q3@106:28)
+123:12-123:14  template  'D3' -> D3@114:26 in=d3@123:7 routes=ord(::->D3@114:26)
+124:13-124:15  template  'F3' -> F3@115:26 in=f3x@124:7 routes=ord(::->F3@115:26)
+125:13-125:15  template  'A3' -> A3@108:26 in=a3i@125:7 routes=ord(::->A3@108:26)
+126:13-126:15  template  'D3' -> D3@114:26 in=d3i@126:7 routes=ord(::->D3@114:26)
+127:13-127:15  template  'F3' -> F3@115:26 in=f3i@127:7 routes=ord(::->F3@115:26)
 128:11-128:13  expr  'p3' -> p3@100:16 in=x3@128:6 adl-ns=n3@98:11 adl-cls=n3::Tag@98:23 adl-bring=n3@98:11<-n3::Tag@98:23 routes=ord(::->p3@100:16)
 128:14-128:16  nns  'n3' -> n3@98:11 in=x3@128:6 routes=ord(::->n3@98:11)
 128:18-128:21  type  'Tag' -> n3::Tag@98:23 q=128:14 in=x3@128:6 routes=qual(n3@98:11->n3::Tag@98:23)
@@ -246,27 +246,27 @@
 141:18-141:21  type  'Tag' -> n4::Tag@131:23 q=141:14 in=x4@141:6 routes=qual(n4@131:11->n4::Tag@131:23)
 142:40-142:43  expr  'fb4' -> fb4@134:16 in=A4@142:26 adl-ns= routes=ord(::->fb4@134:16)
 142:59-142:60  type  'T' -> T@142:17 in=A4@142:26
-142:31-142:33  template  'IC' -> IC@27:32 in=A4@142:26
-143:40-143:43  expr  'vb4' -> vb4@136:16 in=B4@143:26
+142:31-142:33  template  'IC' -> IC@27:32 in=A4@142:26 routes=ord(::->IC@27:32)
+143:40-143:43  expr  'vb4' -> vb4@136:16 in=B4@143:26 routes=ord(::->vb4@136:16)
 143:57-143:58  type  'T' -> T@143:17 in=B4@143:26
-143:31-143:33  template  'IC' -> IC@27:32 in=B4@143:26
+143:31-143:33  template  'IC' -> IC@27:32 in=B4@143:26 routes=ord(::->IC@27:32)
 144:40-144:43  expr  'fc4' -> fc4@135:16 in=C4@144:26 adl-ns= routes=ord(::->fc4@135:16)
 144:59-144:60  type  'T' -> T@144:17 in=C4@144:26
-144:31-144:33  template  'IC' -> IC@27:32 in=C4@144:26
+144:31-144:33  template  'IC' -> IC@27:32 in=C4@144:26 routes=ord(::->IC@27:32)
 145:40-145:43  expr  'fl4' -> fl4@137:16 in=L4@145:26 adl-ns= routes=ord(::->fl4@137:16)
 145:59-145:60  type  'T' -> T@145:17 in=L4@145:26
-145:31-145:33  template  'IC' -> IC@27:32 in=L4@145:26
-146:40-146:42  nns  'S4' -> S4@138:8 in=M4@146:26
+145:31-145:33  template  'IC' -> IC@27:32 in=L4@145:26 routes=ord(::->IC@27:32)
+146:40-146:42  nns  'S4' -> S4@138:8 in=M4@146:26 routes=ord(::->S4@138:8)
 146:44-146:45  expr  'm' -> S4::m@138:35 q=146:40 in=M4@146:26
 146:61-146:62  type  'T' -> T@146:17 in=M4@146:26
-146:31-146:33  template  'IC' -> IC@27:32 in=M4@146:26
-147:40-147:42  type  'S4' -> S4@138:8 in=K4@147:26
+146:31-146:33  template  'IC' -> IC@27:32 in=M4@146:26 routes=ord(::->IC@27:32)
+147:40-147:42  type  'S4' -> S4@138:8 in=K4@147:26 routes=ord(::->S4@138:8)
 147:45-147:46  member  'k' -> S4::k@138:80 in=K4@147:26
 147:62-147:63  type  'T' -> T@147:17 in=K4@147:26
-147:31-147:33  template  'IC' -> IC@27:32 in=K4@147:26
+147:31-147:33  template  'IC' -> IC@27:32 in=K4@147:26 routes=ord(::->IC@27:32)
 148:43-148:44  type  'T' -> T@148:17 in=D4@148:26
-148:40-148:42  concept  'Q4' -> Q4@139:28 in=D4@148:26
-148:31-148:33  template  'IC' -> IC@27:32 in=D4@148:26
+148:40-148:42  concept  'Q4' -> Q4@139:28 in=D4@148:26 routes=ord(::->Q4@139:28)
+148:31-148:33  template  'IC' -> IC@27:32 in=D4@148:26 routes=ord(::->IC@27:32)
 149:40-149:43  expr  'ft4' -> (dependent) in=F4@149:26 held def=1+adl
 149:40-149:43  expr  'ft4' def=ft4@140:35
 149:40-149:43  expr  'ft4' -> ft4<char>@140:35 found=ft4@140:35 spec=F4@149:26 adl-ns= routes=ord(::->ft4@140:35)
@@ -274,20 +274,20 @@
 149:40-149:43  expr  'ft4' -> ft4<char>@140:35 found=ft4@140:35 key=alias:F4@149:26<char> adl-ns= routes=ord(::->ft4@140:35)
 149:40-149:43  expr  'ft4' -> ft4<int>@140:35 found=ft4@140:35 key=alias:F4@149:26<int> adl-ns= routes=ord(::->ft4@140:35)
 149:44-149:45  type  'T' -> T@149:17 in=F4@149:26
-149:31-149:33  template  'IC' -> IC@27:32 in=F4@149:26
-150:12-150:14  template  'A4' -> A4@142:26 in=a4@150:7
-151:12-151:14  template  'B4' -> B4@143:26 in=b4@151:7
-152:12-152:14  template  'C4' -> C4@144:26 in=c4@152:7
-153:12-153:14  template  'L4' -> L4@145:26 in=l4@153:7
-154:12-154:14  template  'M4' -> M4@146:26 in=m4@154:7
-155:12-155:14  template  'K4' -> K4@147:26 in=k4@155:7
-156:15-156:17  concept  'Q4' -> Q4@139:28 in=static_assert@156:1
-157:12-157:14  template  'D4' -> D4@148:26 in=d4@157:7
-158:13-158:15  template  'F4' -> F4@149:26 in=f4x@158:7
-159:13-159:15  template  'A4' -> A4@142:26 in=a4i@159:7
-160:13-160:15  template  'D4' -> D4@148:26 in=d4i@160:7
-161:13-161:15  template  'F4' -> F4@149:26 in=f4i@161:7
-164:38-164:41  type  'Tag' -> n5::Tag@164:23 in=(anonymous)@164:41
+149:31-149:33  template  'IC' -> IC@27:32 in=F4@149:26 routes=ord(::->IC@27:32)
+150:12-150:14  template  'A4' -> A4@142:26 in=a4@150:7 routes=ord(::->A4@142:26)
+151:12-151:14  template  'B4' -> B4@143:26 in=b4@151:7 routes=ord(::->B4@143:26)
+152:12-152:14  template  'C4' -> C4@144:26 in=c4@152:7 routes=ord(::->C4@144:26)
+153:12-153:14  template  'L4' -> L4@145:26 in=l4@153:7 routes=ord(::->L4@145:26)
+154:12-154:14  template  'M4' -> M4@146:26 in=m4@154:7 routes=ord(::->M4@146:26)
+155:12-155:14  template  'K4' -> K4@147:26 in=k4@155:7 routes=ord(::->K4@147:26)
+156:15-156:17  concept  'Q4' -> Q4@139:28 in=static_assert@156:1 routes=ord(::->Q4@139:28)
+157:12-157:14  template  'D4' -> D4@148:26 in=d4@157:7 routes=ord(::->D4@148:26)
+158:13-158:15  template  'F4' -> F4@149:26 in=f4x@158:7 routes=ord(::->F4@149:26)
+159:13-159:15  template  'A4' -> A4@142:26 in=a4i@159:7 routes=ord(::->A4@142:26)
+160:13-160:15  template  'D4' -> D4@148:26 in=d4i@160:7 routes=ord(::->D4@148:26)
+161:13-161:15  template  'F4' -> F4@149:26 in=f4i@161:7 routes=ord(::->F4@149:26)
+164:38-164:41  type  'Tag' -> n5::Tag@164:23 in=(anonymous)@164:41 routes=ord(n5@164:11->n5::Tag@164:23)
 165:37-165:39  expr  'f5' -> (dependent) in=p5@165:65 held def=0+adl
 165:37-165:39  expr  'f5' -> n5::f5@164:35 spec=p5<n5::Tag, int>@165:65 how=adl adl-ns=n5@164:11 adl-cls=n5::Tag@164:23 adl-bring=n5@164:11<-n5::Tag@164:23 routes=adl-ns(n5@164:11->n5::f5@164:35)
 165:37-165:39  expr  'f5' -> (unresolved) key=deduce:p5(int) -> long template<type-parameter-0-0, type-parameter-0-1><n5::Tag>#default1/e1 how=adl adl-ns=n5@164:11 adl-cls=n5::Tag@164:23 adl-bring=n5@164:11<-n5::Tag@164:23 routes=adl-ns(n5@164:11->n5::f5@164:35),adl-ns(n5@164:11->n5::f5@168:20) failed
@@ -295,7 +295,7 @@
 167:14-167:16  nns  'n5' -> n5@164:11 in=x5@167:6 routes=ord(::->n5@164:11)
 167:18-167:21  type  'Tag' -> n5::Tag@164:23 q=167:14 in=x5@167:6 routes=qual(n5@164:11->n5::Tag@164:23)
 167:11-167:13  expr  'p5' -> p5<n5::Tag, decltype(f5(n5::Tag{}, 0))>@165:65 found=p5@165:65 in=x5@167:6 adl-ns= routes=ord(::->p5@165:65)
-168:23-168:26  type  'Tag' -> n5::Tag@164:23 in=(anonymous)@168:26
+168:23-168:26  type  'Tag' -> n5::Tag@164:23 in=(anonymous)@168:26 routes=ord(n5@164:11->n5::Tag@164:23)
 169:34-169:36  nns  'n5' -> n5@164:11 in=fb5@169:16 routes=ord(::->n5@168:11)
 169:38-169:41  type  'Tag' -> n5::Tag@164:23 q=169:34 in=fb5@169:16 routes=qual(n5@164:11->n5::Tag@164:23)
 169:31-169:33  expr  'p5' -> p5<n5::Tag>@166:35 found=p5@166:35 in=fb5@169:16 adl-ns= routes=ord(::->p5@166:35)
@@ -303,16 +303,16 @@
 171:22-171:25  expr  'fb5' -> fb5@169:16 in=vb5@171:16 adl-ns= routes=ord(::->fb5@169:16)
 172:40-172:43  expr  'fb5' -> fb5@169:16 in=A5@172:26 adl-ns= routes=ord(::->fb5@169:16)
 172:59-172:60  type  'T' -> T@172:17 in=A5@172:26
-172:31-172:33  template  'IC' -> IC@27:32 in=A5@172:26
-173:40-173:43  expr  'vb5' -> vb5@171:16 in=B5@173:26
+172:31-172:33  template  'IC' -> IC@27:32 in=A5@172:26 routes=ord(::->IC@27:32)
+173:40-173:43  expr  'vb5' -> vb5@171:16 in=B5@173:26 routes=ord(::->vb5@171:16)
 173:57-173:58  type  'T' -> T@173:17 in=B5@173:26
-173:31-173:33  template  'IC' -> IC@27:32 in=B5@173:26
+173:31-173:33  template  'IC' -> IC@27:32 in=B5@173:26 routes=ord(::->IC@27:32)
 174:40-174:43  expr  'fc5' -> fc5@170:16 in=C5@174:26 adl-ns= routes=ord(::->fc5@170:16)
 174:59-174:60  type  'T' -> T@174:17 in=C5@174:26
-174:31-174:33  template  'IC' -> IC@27:32 in=C5@174:26
-175:12-175:14  template  'A5' -> A5@172:26 in=a5@175:7
-176:12-176:14  template  'B5' -> B5@173:26 in=b5@176:7
-177:12-177:14  template  'C5' -> C5@174:26 in=c5@177:7
+174:31-174:33  template  'IC' -> IC@27:32 in=C5@174:26 routes=ord(::->IC@27:32)
+175:12-175:14  template  'A5' -> A5@172:26 in=a5@175:7 routes=ord(::->A5@172:26)
+176:12-176:14  template  'B5' -> B5@173:26 in=b5@176:7 routes=ord(::->B5@173:26)
+177:12-177:14  template  'C5' -> C5@174:26 in=c5@177:7 routes=ord(::->C5@174:26)
 181:38-181:39  type  'T' -> T@181:17 in=t@181:40
 181:55-181:57  expr  'f6' -> (dependent) in=p6@181:35 held def=0+adl
 181:55-181:57  expr  'f6' -> n6::f6@184:20 spec=p6<n6::Tag>@181:35 how=adl adl-ns=n6@180:11 adl-cls=n6::Tag@180:23 adl-bring=n6@180:11<-n6::Tag@180:23 routes=adl-ns(n6@180:11->n6::f6@184:20)
@@ -323,7 +323,7 @@
 183:21-183:23  expr  'p6' -> p6@182:16 in=v6@183:16 adl-ns=n6@180:11 adl-cls=n6::Tag@180:23 adl-bring=n6@180:11<-n6::Tag@180:23 routes=ord(::->p6@182:16)
 183:24-183:26  nns  'n6' -> n6@180:11 in=v6@183:16 routes=ord(::->n6@180:11)
 183:28-183:31  type  'Tag' -> n6::Tag@180:23 q=183:24 in=v6@183:16 routes=qual(n6@180:11->n6::Tag@180:23)
-184:23-184:26  type  'Tag' -> n6::Tag@180:23 in=(anonymous)@184:26
+184:23-184:26  type  'Tag' -> n6::Tag@180:23 in=(anonymous)@184:26 routes=ord(n6@180:11->n6::Tag@180:23)
 185:11-185:13  expr  'p6' -> p6<n6::Tag>@181:35 found=p6@181:35 in=x6@185:6 adl-ns=n6@180:11 adl-cls=n6::Tag@180:23 adl-bring=n6@180:11<-n6::Tag@180:23 routes=ord(::->p6@181:35)
 185:14-185:16  nns  'n6' -> n6@180:11 in=x6@185:6 routes=ord(::->n6@184:11)
 185:18-185:21  type  'Tag' -> n6::Tag@180:23 q=185:14 in=x6@185:6 routes=qual(n6@180:11->n6::Tag@180:23)
@@ -336,29 +336,29 @@
 188:28-188:31  type  'Tag' -> n6::Tag@180:23 q=188:24 in=w6@188:16 routes=qual(n6@180:11->n6::Tag@180:23)
 189:40-189:43  expr  'fb6' -> fb6@186:16 in=A6@189:26 adl-ns= routes=ord(::->fb6@186:16)
 189:59-189:60  type  'T' -> T@189:17 in=A6@189:26
-189:31-189:33  template  'IC' -> IC@27:32 in=A6@189:26
-190:40-190:43  expr  'vb6' -> vb6@187:16 in=B6@190:26
+189:31-189:33  template  'IC' -> IC@27:32 in=A6@189:26 routes=ord(::->IC@27:32)
+190:40-190:43  expr  'vb6' -> vb6@187:16 in=B6@190:26 routes=ord(::->vb6@187:16)
 190:57-190:58  type  'T' -> T@190:17 in=B6@190:26
-190:31-190:33  template  'IC' -> IC@27:32 in=B6@190:26
-191:40-191:42  expr  'w6' -> w6@188:16 in=W6@191:26
+190:31-190:33  template  'IC' -> IC@27:32 in=B6@190:26 routes=ord(::->IC@27:32)
+191:40-191:42  expr  'w6' -> w6@188:16 in=W6@191:26 routes=ord(::->w6@188:16)
 191:56-191:57  type  'T' -> T@191:17 in=W6@191:26
-191:31-191:33  template  'IC' -> IC@27:32 in=W6@191:26
-192:12-192:14  template  'A6' -> A6@189:26 in=a6@192:7
-193:12-193:14  template  'B6' -> B6@190:26 in=b6@193:7
-194:13-194:15  template  'W6' -> W6@191:26 in=w6x@194:7
-196:15-196:17  nns  'a1' -> a1@48:7 in=static_assert@196:1
+191:31-191:33  template  'IC' -> IC@27:32 in=W6@191:26 routes=ord(::->IC@27:32)
+192:12-192:14  template  'A6' -> A6@189:26 in=a6@192:7 routes=ord(::->A6@189:26)
+193:12-193:14  template  'B6' -> B6@190:26 in=b6@193:7 routes=ord(::->B6@190:26)
+194:13-194:15  template  'W6' -> W6@191:26 in=w6x@194:7 routes=ord(::->W6@191:26)
+196:15-196:17  nns  'a1' -> a1@48:7 in=static_assert@196:1 routes=ord(::->a1@48:7)
 196:19-196:24  expr  'value' -> IC<long, 1>::value@27:56 q=196:15 in=static_assert@196:1
-196:33-196:35  nns  'a2' -> a2@84:7 in=static_assert@196:1
+196:33-196:35  nns  'a2' -> a2@84:7 in=static_assert@196:1 routes=ord(::->a2@84:7)
 196:37-196:42  expr  'value' -> IC<long, 1>::value@27:56 q=196:33 in=static_assert@196:1
-196:51-196:53  nns  'a3' -> a3@116:7 in=static_assert@196:1
+196:51-196:53  nns  'a3' -> a3@116:7 in=static_assert@196:1 routes=ord(::->a3@116:7)
 196:55-196:60  expr  'value' -> IC<long, 1>::value@27:56 q=196:51 in=static_assert@196:1
-196:69-196:71  nns  'a4' -> a4@150:7 in=static_assert@196:1
+196:69-196:71  nns  'a4' -> a4@150:7 in=static_assert@196:1 routes=ord(::->a4@150:7)
 196:73-196:78  expr  'value' -> IC<long, 1>::value@27:56 q=196:69 in=static_assert@196:1
-197:15-197:17  nns  'a5' -> a5@175:7 in=static_assert@197:1
+197:15-197:17  nns  'a5' -> a5@175:7 in=static_assert@197:1 routes=ord(::->a5@175:7)
 197:19-197:24  expr  'value' -> IC<long, 1>::value@27:56 q=197:15 in=static_assert@197:1
-197:33-197:35  nns  'a6' -> a6@192:7 in=static_assert@197:1
+197:33-197:35  nns  'a6' -> a6@192:7 in=static_assert@197:1 routes=ord(::->a6@192:7)
 197:37-197:42  expr  'value' -> IC<long, 0>::value@27:56 q=197:33 in=static_assert@197:1
-197:51-197:54  nns  'w6x' -> w6x@194:7 in=static_assert@197:1
+197:51-197:54  nns  'w6x' -> w6x@194:7 in=static_assert@197:1 routes=ord(::->w6x@194:7)
 197:56-197:61  expr  'value' -> IC<long, 0>::value@27:56 q=197:51 in=static_assert@197:1
 keys  key=alias:A1@40:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:A1@40:26<char> place=written:template@48:12

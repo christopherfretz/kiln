@@ -1,11 +1,11 @@
 14:49-14:50  type  'T' -> T@14:21 in=lib::O::Nested::In::type@14:42
 16:47-16:48  type  'T' -> T@16:19 in=lib::O::In::type@16:40
 18:32-18:33  type  'T' -> T@17:19 in=lib::O::Mid::Deep::type@18:25
-21:22-21:23  type  'O' -> lib::O@12:8 in=lib::AliasO@21:7
-22:1-22:2  type  'O' -> lib::O@12:8 in=lib::mk@22:3
-23:1-23:7  type  'AliasO' -> lib::AliasO@21:7 in=lib::mk_alias@23:8
+21:22-21:23  type  'O' -> lib::O@12:8 in=lib::AliasO@21:7 routes=ord(lib@11:11->lib::O@12:8)
+22:1-22:2  type  'O' -> lib::O@12:8 in=lib::mk@22:3 routes=ord(lib@11:11->lib::O@12:8)
+23:1-23:7  type  'AliasO' -> lib::AliasO@21:7 in=lib::mk_alias@23:8 routes=ord(lib@11:11->lib::AliasO@21:7)
 27:26-27:27  type  'C' -> C@27:17 in=(anonymous)@27:30
-27:41-27:42  nns  'O' -> lib::O@12:8 in=(anonymous)@27:86
+27:41-27:42  nns  'O' -> lib::O@12:8 in=(anonymous)@27:86 routes=ord(lib@11:11->lib::O@12:8)
 27:65-27:66  nns  'C' -> C@27:17 in=(anonymous)@27:86
 27:68-27:76  type  'iterator' -> (dependent) q=27:65 in=(anonymous)@27:86 dep-lookup=type-member
 27:68-27:76  type  'iterator' -> (unresolved) key=deduce:lib::u(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
@@ -54,7 +54,7 @@
 47:95-47:99  type  'type' -> (dependent) q=47:69 in=lib::iter_d@47:26 dep-lookup=type-member
 48:27-48:28  type  'C' -> C@48:17 in=(anonymous)@48:31
 48:40-48:41  type  'C' -> C@48:17 in=(anonymous)@48:45
-48:33-48:39  template  'iter_d' -> lib::iter_d@47:26 in=(anonymous)@48:45
+48:33-48:39  template  'iter_d' -> lib::iter_d@47:26 in=(anonymous)@48:45 routes=ord(lib@11:11->lib::iter_d@47:26)
 50:23-50:25  expr  'ad' -> lib::ad@49:5 in=lib::use_ad@50:5 adl-ns= routes=ord(lib@11:11->lib::ad@49:5)
 52:46-52:48  expr  'mk' -> lib::mk@22:3 in=lib::WD@52:101 adl-ns= routes=ord(lib@11:11->lib::mk@22:3)
 52:74-52:75  nns  'C' -> C@52:17 in=lib::WD@52:101
@@ -64,7 +64,7 @@
 52:88-52:92  type  'type' -> (dependent) q=52:62 in=lib::WD@52:101 dep-lookup=type-member
 53:27-53:28  type  'C' -> C@53:17 in=(anonymous)@53:31
 53:36-53:37  type  'C' -> C@53:17 in=(anonymous)@53:41
-53:33-53:35  template  'WD' -> lib::WD@52:101 in=(anonymous)@53:41
+53:33-53:35  template  'WD' -> lib::WD@52:101 in=(anonymous)@53:41 routes=ord(lib@11:11->lib::WD@52:101)
 55:23-55:25  expr  'wd' -> lib::wd@54:5 in=lib::use_wd@55:5 adl-ns= routes=ord(lib@11:11->lib::wd@54:5)
 57:30-57:31  type  'C' -> C@57:17 in=c@57:34
 57:55-57:56  expr  'c' -> c@57:34 in=(anonymous)@57:101
@@ -74,7 +74,7 @@
 57:68-57:70  nns  'In' -> (dependent) q=specifier:57:46 in=(anonymous)@57:101 dep-lookup=type-member
 57:94-57:98  type  'type' -> (dependent) q=57:68 in=(anonymous)@57:101 dep-lookup=type-member
 59:26-59:31  expr  'dep_d' -> lib::dep_d@58:5 in=lib::use_dep_d@59:5 how=both adl-ns=lib@11:11 adl-cls=lib::O@12:8 adl-bring=lib@11:11<-lib::O@12:8 routes=ord(lib@11:11->lib::dep_d@58:5),adl-ns(lib@11:11->lib::dep_d@58:5)
-59:32-59:33  type  'O' -> lib::O@12:8 in=lib::use_dep_d@59:5
+59:32-59:33  type  'O' -> lib::O@12:8 in=lib::use_dep_d@59:5 routes=ord(lib@11:11->lib::O@12:8)
 keys  key=alias:lib::iter_d@47:26<int> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:lib::iter_d@47:26<int> fail=sema_nested_name_spec_non_tag at=47:84
 keys  key=alias:lib::iter_d@47:26<int> not-reached=after-failure at=47:95

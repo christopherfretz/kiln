@@ -14,4 +14,4 @@
 26:15-26:21  nns  'legacy' -> legacy@10:11 in=Deferred::@26:23 routes=ord(::->legacy@10:11)
 26:30-26:31  type  'T' -> T@25:16 in=(anonymous)@26:31
 26:23-26:29  elaborated  'target' -> (dependent) q=26:15 in=Deferred::@26:23 routes=incomplete
-28:1-28:9  template  'Deferred' -> Deferred@25:26 in=instance@28:15
+28:1-28:9  template  'Deferred' -> Deferred@25:26 in=instance@28:15 routes=ord(::->Deferred@25:26)

@@ -19264,15 +19264,18 @@ impl Sema<'_, '_> {
         };
         let resolved =
             self.nested_name_from_found_written(prefix, name, &found, loc, require_complete);
-        // A typedef found through a using-declaration (`found` holds the
+        // A typedef or type found through a using-declaration (`found` holds the
         // shadow beside the target, clang's `FoundDecl`).
-        self.nns_shadowed_typedef = resolved.map(|(_, d)| d).filter(|&d| {
-            found
-                .decls
-                .iter()
-                .zip(&found.found)
-                .any(|(&x, &f)| x == d && f != d && self.kind_of(f) == DeclKind::UsingShadow)
+        let found_shadow = resolved.and_then(|(_, d)| {
+            found.decls.iter().zip(&found.found).find_map(|(&x, &f)| {
+                (self.ast.first(x) == self.ast.first(d)
+                    && f != x
+                    && self.kind_of(f) == DeclKind::UsingShadow)
+                    .then_some(f)
+            })
         });
+        self.nns_shadowed_typedef = resolved.map(|(_, d)| d).filter(|_| found_shadow.is_some());
+        self.written_walk_prov.nns_found_shadow = found_shadow;
         if prefix.is_none()
             && let Some((_, d)) = resolved
             && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)

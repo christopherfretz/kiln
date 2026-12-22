@@ -1,11 +1,11 @@
 11:43-11:44  type  'T' -> T@11:17 in=n::small@11:28
 12:35-12:36  type  'T' -> T@12:17 in=n::pick@12:52
-12:29-12:34  concept  'small' -> n::small@11:28 in=n::pick@12:52
+12:29-12:34  concept  'small' -> n::small@11:28 in=n::pick@12:52 routes=ord(n@10:11->n::small@11:28)
 12:57-12:58  type  'T' -> T@12:17 in=(anonymous)@12:58
 13:39-13:40  type  'T' -> T@13:17 in=(anonymous)@13:40
 14:45-14:46  type  'T' -> T@14:17 in=n::id::type@14:38
 15:45-15:46  type  'T' -> T@15:17 in=n::id_t@15:26
-15:42-15:44  nns  'id' -> n::id@14:27 in=n::id_t@15:26
+15:42-15:44  nns  'id' -> n::id@14:27 in=n::id_t@15:26 routes=ord(n@10:11->n::id@14:27)
 15:49-15:53  type  'type' -> (dependent) q=15:42 in=n::id_t@15:26 dep-lookup=type-member
 15:49-15:53  type  'type' -> n::id<char>::type@14:38 spec=n::id_t@15:26
 15:49-15:53  type  'type' -> n::id<long>::type@14:38 spec=n::id_t@15:26
@@ -14,7 +14,7 @@
 15:49-15:53  type  'type' -> n::id<long>::type@14:38 key=alias:n::id_t@15:26<long>
 15:49-15:53  type  'type' -> n::id<short>::type@14:38 key=alias:n::id_t@15:26<short>
 16:42-16:43  type  'T' -> T@16:17 in=n::box@16:59
-16:39-16:41  nns  'id' -> n::id@14:27 in=n::box@16:59
+16:39-16:41  nns  'id' -> n::id@14:27 in=n::box@16:59 routes=ord(n@10:11->n::id@14:27)
 16:46-16:50  type  'type' -> (dependent) q=16:39 in=n::box@16:59 dep-lookup=type-member
 16:46-16:50  type  'type' -> n::id<char>::type@14:38 spec=n::box@16:59
 16:46-16:50  type  'type' -> n::id<int>::type@14:38 spec=n::box@16:59
@@ -24,7 +24,7 @@
 16:46-16:50  type  'type' -> n::id<short>::type@14:38 key=default:n::box@16:59<short>#1
 16:65-16:66  type  'U' -> U@16:26 in=n::box::p@16:67
 17:32-17:33  type  'T' -> T@17:17 in=n::typed@17:51
-17:29-17:31  nns  'id' -> n::id@14:27 in=n::typed@17:51
+17:29-17:31  nns  'id' -> n::id@14:27 in=n::typed@17:51 routes=ord(n@10:11->n::id@14:27)
 17:36-17:40  type  'type' -> (dependent) q=17:29 in=n::typed@17:51 dep-lookup=type-member
 17:36-17:40  type  'type' -> n::id<char>::type@14:38 spec=n::typed@17:51
 17:36-17:40  type  'type' -> n::id<int>::type@14:38 spec=n::typed@17:51
@@ -93,9 +93,9 @@
 34:51-34:52  expr  'v' -> n::typed<short, 2>::v@17:78 spec=body<short>@31:24
 34:33-34:34  operator  '+' -> (dependent) in=body@31:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 34:33-34:34  operator  '+' -> (builtin) spec=body<short>@31:24 how=builtin routes=none
-36:1-36:6  template  'outer' -> outer@25:27 in=o@36:13
+36:1-36:6  template  'outer' -> outer@25:27 in=o@36:13 routes=ord(::->outer@25:27)
 37:9-37:13  expr  'body' -> body<short>@31:24 found=body@31:24 in=z@37:5 adl-ns= routes=ord(::->body@31:24)
-37:25-37:30  nns  'outer' -> outer@25:27 in=z@37:5
+37:25-37:30  nns  'outer' -> outer@25:27 in=z@37:5 routes=ord(::->outer@25:27)
 37:38-37:39  expr  'r' -> outer<char>::r@29:24 q=37:25 in=z@37:5
 keys  key=alias:n::id_t@15:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:n::id_t@15:26<char> made=spec:15:49-15:53 type 'type' -> n::id<char>::type@14:38 spec=n::id_t@15:26

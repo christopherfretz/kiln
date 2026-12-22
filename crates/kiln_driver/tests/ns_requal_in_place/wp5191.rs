@@ -673,7 +673,7 @@ int main() {
 ";
 
 #[test]
-fn dependent_bases_refuse_while_concrete_template_bases_certify() {
+fn dependent_bases_refuse_simulated_lookup_while_recorded_route_certifies_rooted() {
     let sources = Sources::new(DEPENDENT_BASE_HEADER, EMPTY_MAIN);
     for compat in ["19", "22"] {
         sources.check(compat, |fe| {
@@ -697,12 +697,12 @@ fn dependent_bases_refuse_while_concrete_template_bases_certify() {
                 assert_eq!(
                     respell_admissible_projected(&session, id, 0, false),
                     Err(R::NoEvidence),
-                    "{compat}, {label}: dependent base must refuse unrooted"
+                    "{compat}, {label}: dependent base must refuse unrooted simulated lookup"
                 );
                 assert_eq!(
                     respell_admissible_projected(&session, id, 0, true),
-                    Err(R::NoEvidence),
-                    "{compat}, {label}: dependent base must refuse original unqualified lookup"
+                    Ok(acme.clone()),
+                    "{compat}, {label}: recorded Complete route certifies rooted spelling"
                 );
             }
 
@@ -1613,5 +1613,131 @@ fn out_of_line_own_class_name_before_declarator_id_refuses() {
         });
         clang(&sources, compat, OOL_OWN_NAME_MAIN, None);
         clang(&sources, compat, OOL_OWN_NAME_BAD, Some("unknown type name"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WP-5497: member-access qualifier / destructor name on a type-dependent object
+// ---------------------------------------------------------------------------
+
+// Clang 19 & 22 observed execution on the silent-miscompile variant
+// (`struct Other : legacy::Base, OB { typedef OB Base; };`):
+// - original (`p->Base::m()`): compiles and exits 12 (`Other::Base` = `OB`, 1*10 + 2).
+// - rooted (`p->::acme::Base::m()`): compiles and exits 11 (calls `acme::Base::m`, 1*10 + 1).
+// On the error variant (`struct Other : OB { typedef OB Base; };`), original
+// exits 12 while `p->::acme::Base::m()` fails to compile ("'acme::Base::m' is
+// not a member of class 'Other'").
+const DEP_MEMBER_QUAL_HEADER: &str = "#pragma once\n\
+namespace legacy {\n\
+struct Base { int m() { return 1; } };\n\
+using Alias = Base;\n\
+template<class U> struct TB { int k() { return 3; } };\n\
+struct Der : Base, TB<int> {};\n\
+template<class T> int call(T* p) { return p->Base::m(); }\n\
+template<class T> int call_alias(T* p) { return p->Alias::m(); }\n\
+template<class T> int call_tb(T& r) { return r.TB<int>::k(); }\n\
+template<class T> int call_tb_kw(T* p) { return p->template TB<int>::k(); }\n\
+template<class T> void call_dtor_unqual(T* p) { p->~Base(); }\n\
+template<class T> void call_dtor_qual(T* p) { p->Base::~Base(); }\n\
+inline int call_concrete(Der* p) { return p->legacy::Base::m(); }\n\
+}\n";
+
+const DEP_MEMBER_QUAL_MAIN: &str = "#include \"lookup.h\"\n\
+struct OB { int m() { return 2; } };\n\
+struct OtherSilent : legacy::Base, OB {\n\
+  typedef OB Base;\n\
+  typedef OB Alias;\n\
+};\n\
+struct OtherErr : OB {\n\
+  typedef OB Base;\n\
+};\n\
+int main() {\n\
+  OtherSilent os;\n\
+  OtherErr oe;\n\
+  legacy::Der d;\n\
+  legacy::Base b;\n\
+  legacy::call_dtor_unqual(&b);\n\
+  legacy::call_dtor_qual(&d);\n\
+  return (legacy::call(&d) * 10 + legacy::call(&os) == 12\n\
+       && legacy::call(&d) * 10 + legacy::call(&oe) == 12\n\
+       && legacy::call_alias(&os) == 2\n\
+       && legacy::call_tb(d) == 3\n\
+       && legacy::call_tb_kw(&d) == 3\n\
+       && legacy::call_concrete(&d) == 1) ? 0 : 1;\n\
+}\n";
+
+#[test]
+fn dependent_member_access_qualifier_refuses_with_named_reason() {
+    let sources = Sources::new(DEP_MEMBER_QUAL_HEADER, DEP_MEMBER_QUAL_MAIN);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let hdr = header_base(fe, "lookup.h", "legacy");
+            let session = split_at(
+                fe,
+                hdr,
+                DEP_MEMBER_QUAL_HEADER,
+                "lookup.h",
+                "template<class T> int call(",
+            );
+            let acme = syms(fe, &["acme"]);
+
+            let base_nns = row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "Base::m(); }", 0, RefRole::Nns);
+            let alias_nns =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "Alias::m(); }", 0, RefRole::Nns);
+            let tb_nns =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "TB<int>::k(); }", 0, RefRole::Nns);
+            let tb_kw_nns = row_in(
+                fe,
+                hdr,
+                DEP_MEMBER_QUAL_HEADER,
+                "template TB<int>::k(); }",
+                9,
+                RefRole::Nns,
+            );
+            let dtor_unqual =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->~Base();", 4, RefRole::Type);
+            let dtor_qual_first =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->Base::~Base();", 3, RefRole::Type);
+
+            for (label, id) in [
+                ("p->Base::m()", base_nns),
+                ("p->Alias::m()", alias_nns),
+                ("r.TB<int>::k()", tb_nns),
+                ("p->template TB<int>::k()", tb_kw_nns),
+                ("p->~Base()", dtor_unqual),
+                ("p->Base::~Base()", dtor_qual_first),
+            ] {
+                assert_eq!(
+                    fe.ast.written_refs.route_state(id),
+                    kiln_ast::written_refs::RouteState::NotInScope,
+                    "{compat}, {label}: must stay NotInScope"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, id, 0, true),
+                    Err(R::DependentMemberQualifier),
+                    "{compat}, {label} rooted must refuse with DependentMemberQualifier"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, id, 0, false),
+                    Err(R::DependentMemberQualifier),
+                    "{compat}, {label} unrooted must refuse with DependentMemberQualifier"
+                );
+            }
+
+            // Control: non-dependent object qualifier (`p->legacy::Base::m()` on concrete `Der*`)
+            // is unaffected and still certifies.
+            let concrete_ns =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->legacy::Base::m();", 3, RefRole::Nns);
+            assert_eq!(
+                respell_admissible_projected(&session, concrete_ns, 1, true),
+                Ok(acme.clone()),
+                "{compat}, concrete object qualifier rooted must still certify"
+            );
+            assert_eq!(
+                respell_admissible_projected(&session, concrete_ns, 1, false),
+                Ok(acme),
+                "{compat}, concrete object qualifier unrooted must still certify"
+            );
+        });
     }
 }

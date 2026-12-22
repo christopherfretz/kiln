@@ -1,13 +1,13 @@
 12:25-12:28  type  'Ord' -> Ord@11:8 in=(anonymous)@12:30 how=injected
 13:25-13:28  type  'Ord' -> Ord@11:8 in=(anonymous)@13:30 how=injected
-20:1-20:2  type  'R' -> R@16:8 in=operator<=>@20:3
-20:21-20:22  type  'Q' -> Q@17:8 in=(anonymous)@20:24
-21:16-21:17  type  'R' -> R@16:8 in=(anonymous)@21:17
-22:21-22:22  type  'R' -> R@16:8 in=(anonymous)@22:22
-23:23-23:24  type  'Q' -> Q@17:8 in=(anonymous)@23:26
-25:10-25:13  type  'Ord' -> Ord@11:8 in=a@25:14
-25:17-25:20  type  'Ord' -> Ord@11:8 in=b@25:21
-25:24-25:25  type  'Q' -> Q@17:8 in=q@25:26
+20:1-20:2  type  'R' -> R@16:8 in=operator<=>@20:3 routes=ord(::->R@16:8)
+20:21-20:22  type  'Q' -> Q@17:8 in=(anonymous)@20:24 routes=ord(::->Q@17:8)
+21:16-21:17  type  'R' -> R@16:8 in=(anonymous)@21:17 routes=ord(::->R@16:8)
+22:21-22:22  type  'R' -> R@16:8 in=(anonymous)@22:22 routes=ord(::->R@16:8)
+23:23-23:24  type  'Q' -> Q@17:8 in=(anonymous)@23:26 routes=ord(::->Q@17:8)
+25:10-25:13  type  'Ord' -> Ord@11:8 in=a@25:14 routes=ord(::->Ord@11:8)
+25:17-25:20  type  'Ord' -> Ord@11:8 in=b@25:21 routes=ord(::->Ord@11:8)
+25:24-25:25  type  'Q' -> Q@17:8 in=q@25:26 routes=ord(::->Q@17:8)
 26:3-26:4  expr  'a' -> a@25:14 in=use@25:6
 26:7-26:8  expr  'b' -> b@25:21 in=use@25:6
 26:5-26:6  operator  '<' -> Ord::operator<=>@12:7 in=use@25:6 rewritten how=member adl-ns=:: adl-cls=Ord@11:8 adl-bring=::<-Ord@11:8 names=operator<,operator<=> routes=none search=operator<:member+unqualified+adl(operator<@21:6,operator<@22:6) search=operator<=>:member+member-rev+unqualified+adl(operator<=>@20:3)

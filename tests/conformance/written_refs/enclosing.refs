@@ -1,8 +1,8 @@
-12:27-12:31  expr  'base' -> defaults::base@11:5 in=by@12:22
+12:27-12:31  expr  'base' -> defaults::base@11:5 in=by@12:22 routes=ord(defaults@10:11->defaults::base@11:5)
 12:42-12:43  expr  'v' -> v@12:15 in=defaults::scale@12:5
 12:46-12:48  expr  'by' -> by@12:22 in=defaults::scale@12:5
 16:23-16:28  expr  'limit' -> defaults::Widget::limit@17:14 in=to@16:18 routes=none
-14:15-14:19  expr  'base' -> defaults::base@11:5 in=defaults::Widget::width@14:7
+14:15-14:19  expr  'base' -> defaults::base@11:5 in=defaults::Widget::width@14:7 routes=ord(defaults@10:11->defaults::base@11:5)
 14:22-14:27  expr  'extra' -> defaults::Widget::extra@18:24 in=defaults::Widget::width@14:7
 15:16-15:21  expr  'scale' -> defaults::scale@12:5 in=defaults::Widget::height@15:7 adl-ns= routes=ord(defaults@10:11->defaults::scale@12:5)
 15:22-15:27  expr  'width' -> defaults::Widget::width@14:7 in=defaults::Widget::height@15:7
