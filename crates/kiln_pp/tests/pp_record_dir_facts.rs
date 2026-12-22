@@ -123,36 +123,47 @@ const char eb[] = {
         opts.predefines = "# 1 \"<command line>\" 1\n#__include_macros \"im.h\"\n##\n".to_owned();
     });
     let all = all_dir_facts_by_file(&out);
+    // Assert exact per-line DirLineKind for every directive in main, inc.h, and <built-in>
+    // (kills all pairwise kind-swap mutants).
+    let main_kinds: Vec<(u32, DirLineKind)> =
+        main_dir_facts(&out).into_iter().map(|(l, f)| (l, f.kind)).collect();
+    assert_eq!(
+        main_kinds,
+        vec![
+            (1, DirLineKind::Null),
+            (2, DirLineKind::LineMarker),
+            (3, DirLineKind::Define),
+            (4, DirLineKind::Ifdef),
+            (5, DirLineKind::Elifdef),
+            (6, DirLineKind::Elifndef),
+            (7, DirLineKind::Else),
+            (8, DirLineKind::Endif),
+            (9, DirLineKind::Ifndef),
+            (10, DirLineKind::Elif),
+            (11, DirLineKind::Endif),
+            (12, DirLineKind::If),
+            (13, DirLineKind::Elif),
+            (14, DirLineKind::Endif),
+            (15, DirLineKind::Undef),
+            (16, DirLineKind::Include),
+            (17, DirLineKind::Import),
+            (19, DirLineKind::Embed),
+            (21, DirLineKind::Line),
+            (22, DirLineKind::Warning),
+            (23, DirLineKind::Error),
+            (24, DirLineKind::Pragma),
+            (25, DirLineKind::Ident),
+            (26, DirLineKind::Sccs),
+            (27, DirLineKind::Invalid),
+        ]
+    );
+    let inc_kinds: Vec<(u32, DirLineKind)> =
+        all.iter().filter(|(f, _, _)| f == "inc.h").map(|(_, l, df)| (*l, df.kind)).collect();
+    assert_eq!(inc_kinds, vec![(1, DirLineKind::IncludeNext)]);
+    let im_kinds: Vec<DirLineKind> =
+        all.iter().filter(|(f, _, _)| f == "<built-in>").map(|(_, _, df)| df.kind).collect();
+    assert_eq!(im_kinds, vec![DirLineKind::LineMarker, DirLineKind::IncludeMacros]);
     let kinds: BTreeSet<DirLineKind> = all.iter().map(|(_, _, f)| f.kind).collect();
-    let expected = [
-        DirLineKind::Null,
-        DirLineKind::LineMarker,
-        DirLineKind::If,
-        DirLineKind::Ifdef,
-        DirLineKind::Ifndef,
-        DirLineKind::Elif,
-        DirLineKind::Elifdef,
-        DirLineKind::Elifndef,
-        DirLineKind::Else,
-        DirLineKind::Endif,
-        DirLineKind::Include,
-        DirLineKind::IncludeNext,
-        DirLineKind::Import,
-        DirLineKind::Embed,
-        DirLineKind::Define,
-        DirLineKind::Undef,
-        DirLineKind::Line,
-        DirLineKind::Error,
-        DirLineKind::Warning,
-        DirLineKind::Pragma,
-        DirLineKind::Ident,
-        DirLineKind::Sccs,
-        DirLineKind::IncludeMacros,
-        DirLineKind::Invalid,
-    ];
-    for k in expected {
-        assert!(kinds.contains(&k), "missing directive kind {k:?}; got {kinds:?}");
-    }
     assert_eq!(kinds.len(), 24);
     assert!(out.rec.dir_facts().all(|f| f.hash.is_file() && f.hash <= f.end));
     assert!(out.rec.dump_dir_facts(&out.sm, &out.interner).contains("include_macros"));
@@ -267,9 +278,11 @@ _Pragma(\"clang deprecated(Z)\")
             by_line[&line]
         );
     }
-    // Macro annotations must also be Executed:
+    // Macro annotations on undefined `Z` record `None` + `unused_text`
+    // (defined-macro `Executed` + `unused_text` is pinned in
+    // `pragma_dispositions_hash_and_operator_both_modes`).
     for line in [30, 31, 32] {
-        assert_eq!(by_line[&line].pragma, PragmaDisposition::Executed, "line {line}");
+        assert_eq!(by_line[&line].pragma, PragmaDisposition::None, "line {line}");
     }
     // Clean twins must have unused_text == false:
     for line in [1, 5, 8, 10, 11, 13, 14, 16, 23, 24, 26, 28, 29, 34] {
@@ -297,7 +310,7 @@ _Pragma(\"clang deprecated(Z)\")
     assert_eq!(ops.len(), 3);
     assert_eq!((ops[0].pragma, ops[0].unused_text), (PragmaDisposition::Executed, true));
     assert_eq!((ops[1].pragma, ops[1].unused_text), (PragmaDisposition::Executed, false));
-    assert_eq!((ops[2].pragma, ops[2].unused_text), (PragmaDisposition::Executed, true));
+    assert_eq!((ops[2].pragma, ops[2].unused_text), (PragmaDisposition::None, true));
 }
 
 #[test]
@@ -347,7 +360,7 @@ PR(\"some_unknown_tool arg\")
         assert_eq!(
             pragmas,
             vec![
-                (3, PragmaDisposition::Executed, false),
+                (3, PragmaDisposition::None, false),
                 (4, PragmaDisposition::Executed, false),
                 (5, PragmaDisposition::Executed, false),
                 (6, PragmaDisposition::Executed, false),
@@ -548,6 +561,11 @@ import \"h.h\"; int after_semi;
         pp_mods,
         vec![(4, "import \"h.h\" [[ATTR]];", true), (5, "import \"h.h\";", false),]
     );
+    assert!(!parse_out.rec.has_text_module_directive(), "parse mode uses mod_dirs, not text bit");
+    assert!(
+        pp_out.rec.has_text_module_directive(),
+        "text mode sets text_module_dir when non-header module directives stay text"
+    );
 
     // Module directive at EOF with no trailing newline still fits in one entry.
     let eof_out = run_with("module;", &[], |opts| {
@@ -715,4 +733,267 @@ int x = A;
     assert_eq!(rec3.carried_inclusions(), 0);
     assert!(rec3.gaps().contains(RecordFlags::RESTORED));
     assert!(!rec3.client_discarded());
+}
+
+#[test]
+fn skipped_else_trailing_junk_and_other_closing_lines() {
+    // `#else JUNK` reached while skipping after an earlier taken arm sets
+    // `unused_text` with zero diagnostics; `#else /* comment */` stays clean;
+    // `#elif*` after a taken arm is `NotEvaluated` (unused_text false);
+    // nested skipped `#if` / `#elif` / `#endif` emit no rows, while the parent
+    // `#endif JUNK` sets `unused_text`.
+    let src = "\
+#define M 1
+#if 1
+int a;
+#elif 0
+int b;
+#else JUNK1
+int c;
+#endif JUNK2
+#if 0
+#elif 1
+int d;
+#elif 0 JUNK_ELIF
+#elifdef M JUNK_ELIFDEF
+#elifndef M JUNK_ELIFNDEF
+#else JUNK3
+#endif
+#if 1
+#elif 0
+#else /* clean comment */
+#endif
+#if 0
+#if 1
+#elif 1||0
+#endif NESTED_JUNK
+#endif OUTER_JUNK
+";
+    let out = run_with(src, &[], |_| {});
+    assert_eq!(out.diag_count, 0, "no errors expected");
+    let rows = main_dir_facts(&out);
+    let by_line: std::collections::BTreeMap<u32, DirFact> = rows.iter().copied().collect();
+
+    // Reviewer's shape + `#if 0 / #elif 1 / #elif 0 / #else JUNK3`:
+    assert_eq!(by_line[&6].kind, DirLineKind::Else);
+    assert!(by_line[&6].unused_text, "#else JUNK1 must set unused_text");
+    assert_eq!(by_line[&8].kind, DirLineKind::Endif);
+    assert!(by_line[&8].unused_text, "#endif JUNK2 must set unused_text");
+
+    assert_eq!(by_line[&12].kind, DirLineKind::Elif);
+    assert!(!by_line[&12].unused_text, "NotEvaluated #elif stays clean");
+    assert_eq!(by_line[&13].kind, DirLineKind::Elifdef);
+    assert!(!by_line[&13].unused_text, "NotEvaluated #elifdef stays clean");
+    assert_eq!(by_line[&14].kind, DirLineKind::Elifndef);
+    assert!(!by_line[&14].unused_text, "NotEvaluated #elifndef stays clean");
+    assert_eq!(by_line[&15].kind, DirLineKind::Else);
+    assert!(by_line[&15].unused_text, "#else JUNK3 must set unused_text");
+
+    // `#else /* clean comment */` after taken arm must stay clean:
+    assert_eq!(by_line[&19].kind, DirLineKind::Else);
+    assert!(!by_line[&19].unused_text, "comment after skipped #else is not unused_text");
+
+    // Nested skipped group (lines 22..24) must emit NO dir_facts rows (kills N1);
+    // parent `#endif OUTER_JUNK` (line 25) sets unused_text.
+    for dead_line in [22u32, 23, 24] {
+        assert!(!by_line.contains_key(&dead_line), "dead nested line {dead_line} must have no row");
+    }
+    assert_eq!(by_line[&25].kind, DirLineKind::Endif);
+    assert!(by_line[&25].unused_text, "parent #endif OUTER_JUNK must set unused_text");
+
+    // Also verify zero diagnostics were emitted on `#else JUNK1` / `#else JUNK3` alone.
+    let sm = SourceManager::new();
+    let interner = Interner::new();
+    let main =
+        sm.add_virtual("only_else.cpp", "#if 1\n#elif 0\n#else JUNK1\n#endif\n".into()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    while !pp.next().is_eof() {}
+    assert_eq!(engine.error_count(), 0);
+    assert_eq!(engine.warning_count(), 0, "skipped #else JUNK must not add a diagnostic");
+    let rec = pp.record().unwrap();
+    let else_row = rec.dir_facts().find(|f| f.kind == DirLineKind::Else).unwrap();
+    assert!(else_row.unused_text);
+}
+
+#[test]
+fn ineffective_and_malformed_pragmas_record_none_and_mutant_pins() {
+    // Every builtin pragma handler that reports no effect records
+    // `PragmaDisposition::None` (both `#pragma` and `_Pragma`); GCC/clang
+    // namespace passed-on pragmas record `PassedOn` (kills G1); `_Pragma`
+    // restores enclosing line facts (kills S1); malformed poison and trailing
+    // text on message/GCC warning set `unused_text` (kills Q1/Q2).
+    let src = "\
+#define M 1
+#pragma GCC diagnostic bogus \"x\"
+#pragma GCC diagnostic \"-Wundef\"
+#pragma GCC diagnostic ignored \"junk\"
+#pragma GCC diagnostic ignored \"-Wnot-a-real-warning\"
+#pragma GCC diagnostic pop
+#pragma GCC diagnostic
+#pragma once
+#pragma GCC system_header
+#pragma push_macro
+#pragma pop_macro(\"NEVER_PUSHED\")
+#pragma pop_macro
+#pragma message(123)
+#pragma message(\"hi\") trailing
+#pragma GCC warning \"w\" trailing
+#pragma GCC poison
+#pragma GCC poison 123
+#pragma GCC poison POIS_OK 456
+#pragma clang deprecated(NOT_A_MACRO)
+#pragma clang deprecated
+#pragma GCC unroll 4
+#pragma GCC visibility push(default)
+#pragma GCC visibility pop
+#pragma clang loop unroll(enable)
+#pragma STDC BOGUS
+#pragma GCC warning _Pragma(\"mark x\") \"w\"
+#include _Pragma(\"once junk\") \"h.h\"
+_Pragma(\"GCC diagnostic bogus\")
+_Pragma(\"GCC diagnostic pop\")
+_Pragma(\"once\")
+_Pragma(\"GCC system_header\")
+_Pragma(\"pop_macro(\\\"NEVER_PUSHED\\\")\")
+_Pragma(\"GCC unroll 4\")
+";
+    let headers = [("h.h", "#pragma once\n#pragma GCC system_header\nint h;\n")];
+    let out = run_with(src, &headers, |_| {});
+    let by_line: std::collections::BTreeMap<u32, DirFact> =
+        main_dir_facts(&out).into_iter().collect();
+
+    // Ineffective / malformed diagnostic pragmas (lines 2..=7): None.
+    for line in 2..=7u32 {
+        assert_eq!(by_line[&line].pragma, PragmaDisposition::None, "line {line}");
+    }
+    // Main-file `#pragma once` (8) and `#pragma GCC system_header` (9): None.
+    assert_eq!(by_line[&8].pragma, PragmaDisposition::None, "main-file once");
+    assert_eq!(by_line[&9].pragma, PragmaDisposition::None, "main-file system_header");
+    // Malformed push_macro (10), unmatched pop_macro (11), malformed pop_macro (12): None.
+    for line in [10u32, 11, 12] {
+        assert_eq!(by_line[&line].pragma, PragmaDisposition::None, "line {line}");
+    }
+    // Malformed message (13), trailing message (14, Q2), trailing GCC warning (15, Q2): None;
+    // lines 14 and 15 also set unused_text.
+    assert_eq!(by_line[&13].pragma, PragmaDisposition::None);
+    assert_eq!((by_line[&14].pragma, by_line[&14].unused_text), (PragmaDisposition::None, true));
+    assert_eq!((by_line[&15].pragma, by_line[&15].unused_text), (PragmaDisposition::None, true));
+    // Empty poison (16): None; poison of non-ident (17, Q1): None + unused_text;
+    // poison of ident then non-ident (18, Q1): Executed + unused_text.
+    assert_eq!((by_line[&16].pragma, by_line[&16].unused_text), (PragmaDisposition::None, false));
+    assert_eq!((by_line[&17].pragma, by_line[&17].unused_text), (PragmaDisposition::None, true));
+    assert_eq!(
+        (by_line[&18].pragma, by_line[&18].unused_text),
+        (PragmaDisposition::Executed, true)
+    );
+    // `clang deprecated` of non-macro (19) and malformed (20): None + unused_text.
+    assert_eq!((by_line[&19].pragma, by_line[&19].unused_text), (PragmaDisposition::None, true));
+    assert_eq!((by_line[&20].pragma, by_line[&20].unused_text), (PragmaDisposition::None, true));
+    // Passed-on GCC/clang/STDC pragmas (21..=25, kills G1): PassedOn.
+    for line in 21..=25u32 {
+        assert_eq!(by_line[&line].pragma, PragmaDisposition::PassedOn, "line {line}");
+    }
+    // Enclosing lines with nested `_Pragma` (26, 27, kills S1):
+    assert_eq!(
+        (by_line[&26].pragma, by_line[&26].unused_text),
+        (PragmaDisposition::Executed, false),
+        "outer GCC warning must keep Executed, not Discarded from inner _Pragma(\"mark x\")"
+    );
+    assert_eq!(
+        (by_line[&27].kind, by_line[&27].unused_text),
+        (DirLineKind::Include, false),
+        "outer #include must stay clean, not unused_text from inner _Pragma(\"once junk\")"
+    );
+
+    // Header's `#pragma once` and `#pragma GCC system_header` remain Executed:
+    let hdr_rows: Vec<(u32, DirFact)> = all_dir_facts_by_file(&out)
+        .into_iter()
+        .filter(|(f, _, _)| f == "h.h")
+        .map(|(_, l, df)| (l, df))
+        .collect();
+    assert_eq!(hdr_rows.len(), 2);
+    assert_eq!(hdr_rows[0].1.pragma, PragmaDisposition::Executed);
+    assert_eq!(hdr_rows[1].1.pragma, PragmaDisposition::Executed);
+
+    // `_Pragma` operator facts (2 nested + 6 top-level = 8 total):
+    let ops: Vec<(PragmaDisposition, bool)> =
+        out.rec.pragma_op_facts().map(|p| (p.pragma, p.unused_text)).collect();
+    assert_eq!(
+        ops,
+        vec![
+            (PragmaDisposition::Discarded, false), // mark x
+            (PragmaDisposition::None, true),       // once junk in main
+            (PragmaDisposition::None, false),      // GCC diagnostic bogus
+            (PragmaDisposition::None, false),      // GCC diagnostic pop
+            (PragmaDisposition::None, false),      // once in main
+            (PragmaDisposition::None, false),      // GCC system_header in main
+            (PragmaDisposition::None, false),      // pop_macro unmatched
+            (PragmaDisposition::PassedOn, false),  // GCC unroll 4
+        ]
+    );
+}
+
+#[test]
+fn has_embed_and_embed_unknown_params_set_unevaluated() {
+    let src = "\
+#if __has_embed(\"data.bin\" vendor::p(anything at all))
+#endif
+#if __has_embed(\"data.bin\" vendor::p)
+#endif
+#if __has_embed(\"data.bin\")
+#endif
+const char e1[] = {
+#embed \"data.bin\" vendor::p(1, 2)
+};
+const char e2[] = {
+#embed \"data.bin\" vendor::p
+};
+";
+    let headers = [("data.bin", "XY")];
+    let out = run_with(src, &headers, |_| {});
+    let by_line: std::collections::BTreeMap<u32, DirFact> =
+        main_dir_facts(&out).into_iter().collect();
+    assert!(by_line[&1].unevaluated_operand, "__has_embed unknown param with arg");
+    assert!(by_line[&3].unevaluated_operand, "__has_embed unknown param without arg");
+    assert!(!by_line[&5].unevaluated_operand, "clean __has_embed");
+    assert!(by_line[&8].unevaluated_operand, "#embed unknown param with arg");
+    assert!(by_line[&11].unevaluated_operand, "#embed unknown param without arg");
+
+    // Verify zero diagnostics for the valid `__has_embed` vendor probes alone.
+    let clean = run_with(
+        "#if __has_embed(\"data.bin\" vendor::p(anything))\n#endif\n#if __has_embed(\"data.bin\" vendor::p)\n#endif\n",
+        &headers,
+        |_| {},
+    );
+    assert_eq!(clean.diag_count, 0);
+    assert!(!clean.rec.has_preprocessing_error());
+}
+
+#[test]
+fn assembler_passthrough_lines_emit_no_dir_facts_and_delivered_fates() {
+    let src = "\
+#define ID(x) x
+# comment ID(1)
+ # 7 ID(3)
+";
+    let out = run_with(src, &[], |opts| opts.asm = true);
+    let rows = main_dir_facts(&out);
+    // Only `#define ID(x) x` (line 1) is a directive; passthrough `# comment`
+    // and ` # 7` emit NO dir_facts rows (kills A1).
+    assert_eq!(rows.len(), 1, "unexpected dir_facts for asm passthrough: {rows:?}");
+    assert_eq!(rows[0].0, 1);
+    assert_eq!(rows[0].1.kind, DirLineKind::Define);
+
+    // Macro arguments on passthrough lines have Delivered fates and 0 check_fates mismatches.
+    let received: Vec<Loc> = out.tokens.iter().map(|&(_, l)| l).collect();
+    let check = out.rec.check_fates(&out.sm, &received);
+    assert_eq!(check.mismatches.len(), 0, "mismatches: {:?}", check.mismatches);
+    let fates_dump = out.rec.dump_fates(&out.sm, &out.interner, &received);
+    assert!(fates_dump.contains(" 1 delivered"), "{fates_dump}");
+    assert!(fates_dump.contains(" 3 delivered"), "{fates_dump}");
+    assert!(fates_dump.contains("mismatches 0"), "{fates_dump}");
 }

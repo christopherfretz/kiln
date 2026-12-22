@@ -580,6 +580,23 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         self.pp
     }
 
+    /// Whether the preprocessor is currently capturing a `PpRecord`.
+    pub(crate) fn has_pp_record(&self) -> bool {
+        self.pp.record().is_some()
+    }
+
+    /// Notes in the `PpRecord` that the parser discarded delivered tokens
+    /// unparsed without a bounded valid-code range (WP-5533).
+    pub(crate) fn note_client_discarded(&self) {
+        self.pp.note_client_discarded();
+    }
+
+    /// Records a bounded file byte range `[lo, end)` of delivered tokens that
+    /// the parser skipped unparsed on valid code (WP-5533).
+    pub(crate) fn note_client_skipped(&mut self, lo: Loc, end: Loc) {
+        self.pp.note_client_skipped(lo, end);
+    }
+
     /// The token at absolute index `i` (`Eof` past the end). An index
     /// already released reads as the oldest token kept.
     #[inline]

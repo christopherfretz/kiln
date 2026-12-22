@@ -1091,6 +1091,7 @@ impl Parser<'_, '_> {
     /// each specifier is reported at its `[[` and skipped unparsed.
     pub(crate) fn discard_prohibited_cxx11_attrs(&mut self) {
         while self.at_cxx11_attr() {
+            self.note_client_discarded();
             let at = self.bump().span.lo;
             let mut depth = 1usize;
             while depth > 0 {
@@ -1162,7 +1163,7 @@ impl Parser<'_, '_> {
             } else if self.at_kw(Kw::Alignas) {
                 let at = self.bump().span.lo;
                 if self.eat(Punct::LParen).is_some() {
-                    self.skip_until(&[Punct::RParen], false, true);
+                    self.skip_balanced_clause_recording(Punct::RParen);
                 }
                 let d = self.s.diag(DiagId::parse_attribute_ignored, at).arg("alignas");
                 self.emit(d);
@@ -1170,7 +1171,7 @@ impl Parser<'_, '_> {
                 let at = self.bump().span.lo;
                 gnu_at.get_or_insert(at);
                 if self.eat(Punct::LParen).is_some() {
-                    self.skip_until(&[Punct::RParen], false, true);
+                    self.skip_balanced_clause_recording(Punct::RParen);
                 }
             } else {
                 break;
@@ -1188,7 +1189,7 @@ impl Parser<'_, '_> {
     /// and `...` are skipped.
     fn ignore_asm_attribute(&mut self, scope: Option<Symbol>, name: Symbol, loc: Loc) {
         if self.eat(Punct::LParen).is_some() {
-            self.skip_until(&[Punct::RParen], false, true);
+            self.skip_balanced_clause_recording(Punct::RParen);
         }
         self.eat(Punct::Ellipsis);
         let syms = self.s.ast.symbols();
@@ -1489,7 +1490,7 @@ impl Parser<'_, '_> {
                 // tokens, skipped unparsed; only `unknown attribute 'x'
                 // ignored` follows ([dcl.attr.grammar]/6).
                 self.bump();
-                self.skip_until(&[Punct::RParen], false, true);
+                self.skip_balanced_clause_recording(Punct::RParen);
                 Some(Vec::new())
             } else if let Some(rule) = self.table_rule(AttrSyntax::Cxx11, scope, name) {
                 self.parse_table_attr_args(AttrSyntax::Cxx11, scope, name, rule, loc, check_count)
@@ -1774,6 +1775,16 @@ impl Parser<'_, '_> {
             p.take_into(out);
             p.capture_until(&[Punct::RParen], out, false, true);
         });
+        // Record the same skipped-argument range as when `records_written_refs`
+        // is off (WP-5533): `replay_tsa_args` drops all diagnostics, so the
+        // preprocessing record must match in both modes.
+        if buf.toks.len() >= 2
+            && Self::punct_of(buf.toks[buf.toks.len() - 1]) == Some(Punct::RParen)
+        {
+            self.record_client_skipped_tokens(&buf.toks[1..buf.toks.len() - 1]);
+        } else {
+            self.note_client_discarded();
+        }
         let end = buf.toks.last().map_or(self.loc(), |t| t.span.hi);
         let toks = buf.finish(end);
         if let Some(c) = self.late.last_mut()
@@ -1792,6 +1803,7 @@ impl Parser<'_, '_> {
     /// is remembered (nothing instantiates them), and the attribute keeps
     /// no argument.
     pub(crate) fn replay_tsa_args(&mut self, toks: crate::class::LateToks) {
+        let saved_suppress = std::mem::replace(&mut self.suppress_client_discard, true);
         self.begin_replay_late(toks);
         self.s.diags.hold();
         let from = self.s.diags.held_len();
@@ -1815,6 +1827,7 @@ impl Parser<'_, '_> {
         }
         self.s.diags.release();
         self.finish_replay();
+        self.suppress_client_discard = saved_suppress;
     }
 
     /// Whether attribute name `name` is `enable_if` or `diagnose_if` (or
@@ -1857,7 +1870,7 @@ impl Parser<'_, '_> {
             return self.parse_availability_args(open);
         }
         if !takes_expr_args(&text) {
-            self.skip_until(&[Punct::RParen], false, true);
+            self.skip_balanced_clause_recording(Punct::RParen);
             return Some(Vec::new());
         }
         if takes_type_arg(&text) {

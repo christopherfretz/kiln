@@ -508,17 +508,6 @@ same-class copy-initialization places (spec/ast.md §18.14.12, §18.15.2).
 Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
 diagnostic id, which changes only the schema hash.
 
-Version 354 (WP-5533) adds `FateLog::dir_info: Vec<u8>` (parallel to
-`FateLog::dirs`, one byte per `#`-directive line encoding its 24-variant
-`DirLineKind`, unused-text bit, and either `PragmaDisposition` or
-unevaluated-operand bit) and `FateLog::mod_dirs: Vec<(Loc, Loc, u8)>`
-(module and import directives whose tokens are not in `runs`), packs
-`PragmaDisposition` and unused-text bits into the top 3 bits of
-`FateLog::pragma_ops`, sets transient `FateLog::carried_incs` on restore,
-and uses bit 7 of `SharedFlags` for `PpRecord::client_discarded`
-(spec/pp.md "Fates", "Coverage"). All new fields are validated on restore.
-Module declaration images do not carry `PpRecord` and are unchanged.
-
 Version 329 (WP-5197) widens `TypeContext::alias_converted` values from
 `ArgListId` to `AliasConvertedArgs { args, written }` and records full
 canonical converted argument tuples for dependent alias template
@@ -577,6 +566,20 @@ Version 351 (WP-5450) adds the formed-type record of class and alias
 template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
+
+Version 354 (WP-5533) adds `FateLog::dir_info: Vec<u8>` (parallel to
+`FateLog::dirs`, one byte per `#`-directive line encoding its 24-variant
+`DirLineKind`, unused-text bit, and either `PragmaDisposition` or
+unevaluated-operand bit), `FateLog::mod_dirs: Vec<(Loc, Loc, u8)>`
+(module and import directives whose tokens are not in `runs`), and sorted
+`FateLog::client_skipped: Vec<(Loc, Loc)>` (bounded file byte ranges of
+delivered tokens skipped unparsed on valid code), packs
+`PragmaDisposition` and unused-text bits into the top 3 bits of
+`FateLog::pragma_ops`, widens `SharedFlags` to `AtomicU16` (bit 7
+`PpRecord::client_discarded`, bit 8 `PpRecord::has_text_module_directive`),
+and sets transient `FateLog::carried_incs` on restore (spec/pp.md "Fates",
+"Coverage"). All new fields and flags are validated on restore. Module
+declaration images do not carry `PpRecord` and are unchanged.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

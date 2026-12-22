@@ -461,6 +461,10 @@ pub(crate) struct FateLog {
     /// Module and import directives whose tokens were not delivered in `runs`:
     /// `(first_token_lo, end_after_semi, flags)` (WP-5533).
     mod_dirs: Vec<(Loc, Loc, u8)>,
+    /// Bounded file byte ranges `[lo, end)` of delivered tokens that the
+    /// consumer skipped unparsed on valid code (e.g. skipped attribute
+    /// argument clauses), kept sorted and deduplicated (WP-5533).
+    client_skipped: Vec<(Loc, Loc)>,
     /// `runs[..carried_runs]` came with a PCH snapshot: their tokens were
     /// received when the PCH was built, not in this run (set on restore).
     #[snap(skip)]
@@ -480,6 +484,7 @@ impl FateLog {
             + self.dirs.capacity() * size_of::<(Loc, Loc)>()
             + self.dir_info.capacity() * size_of::<u8>()
             + self.mod_dirs.capacity() * size_of::<(Loc, Loc, u8)>()
+            + self.client_skipped.capacity() * size_of::<(Loc, Loc)>()
             + (self.puncts.capacity() + self.pragma_ops.capacity()) * size_of::<(Loc, u32)>()
             + self.va_opt.capacity() * size_of::<(u32, bool)>()
             + self
@@ -508,6 +513,7 @@ impl FateLog {
             && self.dirs.is_empty()
             && self.dir_info.is_empty()
             && self.mod_dirs.is_empty()
+            && self.client_skipped.is_empty()
             && !self.last_hi.is_valid()
     }
 
@@ -553,6 +559,7 @@ impl FateLog {
             || !self.pragma_ops.iter().all(|&(l, _)| allocated(l))
             || !self.dirs.iter().all(|&(h, _)| allocated(h))
             || !self.mod_dirs.iter().all(|&(lo, _, _)| allocated(lo))
+            || !self.client_skipped.iter().all(|&(lo, _)| allocated(lo))
             || !self.runs.iter().all(|&(a, _, _)| allocated(a))
             || (self.last_hi.is_valid() && !allocated(self.last_hi))
         {
@@ -565,6 +572,16 @@ impl FateLog {
         }
         if !self.mod_dirs.iter().all(|&(lo, end, _)| lo.is_file() && one_entry(lo, end)) {
             return Err("a module directive is not in one buffer range");
+        }
+        if !self
+            .client_skipped
+            .iter()
+            .all(|&(lo, end)| lo.is_file() && end.is_file() && lo < end && one_entry(lo, end))
+        {
+            return Err("a client-skipped range is not a non-empty file buffer range");
+        }
+        if !self.client_skipped.windows(2).all(|w| w[0] <= w[1]) {
+            return Err("the client-skipped range table is not sorted");
         }
         if !self.runs.iter().all(|&(a, b, n)| n > 0 && one_entry(a, b)) {
             return Err("a delivered run is not in one range or entry");
@@ -919,6 +936,20 @@ impl PpRecord {
     pub(crate) fn fate_mod_directive(&mut self, lo: Loc, end: Loc, flags: u8) {
         if self.is_full() && lo.is_valid() && end.is_valid() && lo <= end {
             self.fates.mod_dirs.push((lo, end, flags & MOD_DIR_HAS_ATTRS));
+        }
+    }
+
+    /// A bounded file byte range `[lo, end)` of delivered tokens was skipped
+    /// unparsed by the consumer on valid code (WP-5533). Kept sorted and
+    /// deduplicated.
+    pub(crate) fn fate_client_skipped(&mut self, lo: Loc, end: Loc) {
+        if self.is_full() && lo.is_file() && end.is_file() && lo < end {
+            let v = &mut self.fates.client_skipped;
+            let pair = (lo, end);
+            let i = v.partition_point(|&x| x < pair);
+            if v.get(i) != Some(&pair) {
+                v.insert(i, pair);
+            }
         }
     }
 
@@ -1404,6 +1435,14 @@ record_methods! {
         })
     }
 
+    /// Sorted, deduplicated file byte ranges `[lo, end)` of delivered tokens
+    /// that the consumer skipped unparsed on valid code while recording in
+    /// [`crate::PpRecordScope::Full`] scope (WP-5533). Empty in
+    /// [`crate::PpRecordScope::Structure`] scope.
+    pub fn client_skipped(&self) -> &[(Loc, Loc)] {
+        if self.is_full() { self.fates.client_skipped.as_slice() } else { &[] }
+    }
+
     /// Count of leading inclusion rows in [`Self::incs`] that were read
     /// when a restored PCH prefix was built rather than in this run (WP-5533).
     /// `0` when no PCH record was restored.
@@ -1740,11 +1779,17 @@ impl Dumper<'_, '_> {
             }
             out.push('\n');
         }
+        let mut client_skipped_n = 0usize;
+        for &(lo, end) in r.client_skipped() {
+            client_skipped_n += 1;
+            let _ = writeln!(out, "client-skipped {}..{}", self.file_loc(lo), self.file_loc(end));
+        }
         let _ = writeln!(
             out,
-            "dir-facts-summary dirs {dirs_n} mod_dirs {mod_dirs_n} pragma_ops {pragma_ops_n} carried_incs {} client_discarded {}",
+            "dir-facts-summary dirs {dirs_n} mod_dirs {mod_dirs_n} pragma_ops {pragma_ops_n} client_skipped {client_skipped_n} carried_incs {} client_discarded {} text_module_dir {}",
             r.carried_inclusions(),
-            r.client_discarded()
+            r.client_discarded(),
+            r.has_text_module_directive()
         );
     }
 }
@@ -1806,6 +1851,7 @@ mod tests {
         // Never allocated: a file and a macro location past every entry.
         let (no_file, no_macro) = (Loc::from_raw(0x7fff_0000), Loc::from_raw(0xffff_0000));
         let valid_file_loc = d.fates.dirs[0].0;
+        let valid_file_end = d.fates.dirs[0].1;
         let valid_macro_loc = d.fates.pragma_ops[0].0;
         assert!(valid_macro_loc.is_macro());
         // (what, the refusal's reason, the damage)
@@ -1820,7 +1866,10 @@ mod tests {
             "unknown flag bits",
             "module directive is not in one buffer range",
         );
-        let damaged: [(&str, &str, Damage); 23] = [
+        let client_skip_range = "non-empty file buffer range";
+        let client_skip_sorted = "not sorted";
+        let flags_unknown = "unknown bits";
+        let damaged: [(&str, &str, Damage); 29] = [
             ("punct", range, Box::new(move |r| r.fates.puncts[0].1 = far)),
             ("punct file loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_file)),
             ("punct macro loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_macro)),
@@ -1882,6 +1931,39 @@ mod tests {
                 mod_dir,
                 Box::new(move |r| r.fates.mod_dirs.push((valid_macro_loc, valid_macro_loc, 0))),
             ),
+            (
+                "client_skipped unallocated",
+                alloc,
+                Box::new(move |r| r.fates.client_skipped.push((no_file, no_file))),
+            ),
+            (
+                "client_skipped empty",
+                client_skip_range,
+                Box::new(move |r| r.fates.client_skipped.push((valid_file_loc, valid_file_loc))),
+            ),
+            (
+                "client_skipped across files",
+                client_skip_range,
+                Box::new(move |r| r.fates.client_skipped.push((valid_file_loc, elsewhere))),
+            ),
+            (
+                "client_skipped macro loc",
+                client_skip_range,
+                Box::new(move |r| {
+                    r.fates.client_skipped.push((valid_macro_loc, valid_macro_loc.with_offset(1)));
+                }),
+            ),
+            (
+                "client_skipped unsorted",
+                client_skip_sorted,
+                Box::new(move |r| {
+                    let a = (valid_file_loc, valid_file_loc.with_offset(1));
+                    let b = (valid_file_loc.with_offset(1), valid_file_end);
+                    r.fates.client_skipped.push(b);
+                    r.fates.client_skipped.push(a);
+                }),
+            ),
+            ("flags unknown bit", flags_unknown, Box::new(|r| r.flags.insert_status(1 << 9))),
             ("last_hi", alloc, Box::new(move |r| r.fates.last_hi = no_macro)),
             ("va_opt", range, Box::new(move |r| r.fates.va_opt[0].0 = far)),
             ("dir", dir, Box::new(|r| r.fates.dirs[0] = (r.fates.dirs[0].1, r.fates.dirs[0].0))),

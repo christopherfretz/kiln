@@ -522,6 +522,7 @@ impl Parser<'_, '_> {
                     return;
                 }
                 Some(Punct::LBrace) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RBrace], false, true);
                     self.eat(Punct::Semi);
@@ -529,14 +530,17 @@ impl Parser<'_, '_> {
                 }
                 Some(Punct::RBrace) => return,
                 Some(Punct::LParen) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RParen], false, true);
                 }
                 Some(Punct::LSquare) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RSquare], false, true);
                 }
                 _ => {
+                    self.note_client_discarded();
                     self.bump();
                 }
             }

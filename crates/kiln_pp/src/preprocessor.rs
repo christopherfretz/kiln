@@ -1180,6 +1180,16 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
     }
 
+    /// Records a bounded file byte range `[lo, end)` of delivered tokens that
+    /// the consumer skipped unparsed on valid code
+    /// ([`PpRecord::client_skipped`](crate::record::PpRecord::client_skipped),
+    /// WP-5533). Nothing without a full record.
+    pub fn note_client_skipped(&mut self, lo: Loc, end: Loc) {
+        if let Some(r) = self.record.as_deref_mut() {
+            r.note_client_skipped(lo, end);
+        }
+    }
+
     /// Takes the preprocessing record out of the preprocessor, for a
     /// client that keeps it after the preprocessor is gone (to answer
     /// `written_range` and the other queries). Recording stops: from then
@@ -1850,12 +1860,13 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         self.in_directive = true;
         self.dir_eod = None;
-        self.dir_unused_text = false;
-        self.dir_unevaluated = false;
-        self.dir_pragma_disp = crate::record::PragmaDisposition::None;
-        self.dir_check_trailing = false;
-        self.mod_dir_start = Loc::INVALID;
-        self.mod_dir_has_attrs = false;
+        if self.record.is_some() {
+            self.dir_unused_text = false;
+            self.dir_pragma_disp = crate::record::PragmaDisposition::None;
+            self.dir_check_trailing = false;
+            self.mod_dir_start = Loc::INVALID;
+            self.mod_dir_has_attrs = false;
+        }
         self.shadow_directive();
     }
 
@@ -1899,14 +1910,14 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.in_directive = false;
         self.dir_eod = None;
         self.dir_end = eod.span.lo;
-        let dir_kind = self.dir_kind.take();
-        let dir_unused_text = std::mem::take(&mut self.dir_unused_text);
-        let dir_unevaluated = std::mem::take(&mut self.dir_unevaluated);
-        let dir_pragma_disp = std::mem::take(&mut self.dir_pragma_disp);
-        self.dir_check_trailing = false;
-        let mod_start = std::mem::replace(&mut self.mod_dir_start, Loc::INVALID);
-        let mod_attrs = std::mem::take(&mut self.mod_dir_has_attrs);
         if let Some(r) = self.record.as_deref_mut() {
+            let dir_kind = self.dir_kind.take();
+            let dir_unused_text = std::mem::take(&mut self.dir_unused_text);
+            let dir_unevaluated = std::mem::take(&mut self.dir_unevaluated);
+            let dir_pragma_disp = std::mem::take(&mut self.dir_pragma_disp);
+            self.dir_check_trailing = false;
+            let mod_start = std::mem::replace(&mut self.mod_dir_start, Loc::INVALID);
+            let mod_attrs = std::mem::take(&mut self.mod_dir_has_attrs);
             if let Some(kind) = dir_kind
                 && self.sm.same_entry_distance(self.dir_hash, eod.span.lo).is_some()
             {
@@ -1961,19 +1972,18 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             f.lx.set_keep_comments(keep);
             end = f.base.with_offset(f.lx.offset());
         }
-        self.dir_kind = None;
-        self.dir_unused_text = false;
-        self.dir_unevaluated = false;
-        self.dir_pragma_disp = crate::record::PragmaDisposition::None;
-        self.dir_check_trailing = false;
-        let mod_start = std::mem::replace(&mut self.mod_dir_start, Loc::INVALID);
-        let mod_attrs = std::mem::take(&mut self.mod_dir_has_attrs);
-        if let Some(r) = self.record.as_deref_mut()
-            && mod_start.is_valid()
-            && self.sm.same_entry_distance(mod_start, end).is_some()
-        {
-            let flags = if mod_attrs { crate::record::MOD_DIR_HAS_ATTRS } else { 0 };
-            r.fate_mod_directive(mod_start, end, flags);
+        if let Some(r) = self.record.as_deref_mut() {
+            self.dir_kind = None;
+            self.dir_unused_text = false;
+            self.dir_unevaluated = false;
+            self.dir_pragma_disp = crate::record::PragmaDisposition::None;
+            self.dir_check_trailing = false;
+            let mod_start = std::mem::replace(&mut self.mod_dir_start, Loc::INVALID);
+            let mod_attrs = std::mem::take(&mut self.mod_dir_has_attrs);
+            if mod_start.is_valid() && self.sm.same_entry_distance(mod_start, end).is_some() {
+                let flags = if mod_attrs { crate::record::MOD_DIR_HAS_ATTRS } else { 0 };
+                r.fate_mod_directive(mod_start, end, flags);
+            }
         }
         self.rec_directive_end(end, false);
     }

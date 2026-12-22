@@ -171,7 +171,9 @@ impl<'a> Preprocessor<'a, '_> {
         // directive table, which every unit interns.
         let imacros = dir.is_none()
             && name.ident().is_some_and(|s| self.interner.as_str(s) == "__include_macros");
-        self.dir_kind = Some(Self::dir_line_kind(&name, dir, imacros));
+        if self.record.is_some() {
+            self.dir_kind = Some(Self::dir_line_kind(&name, dir, imacros));
+        }
         if self.opts.record_directives {
             let kind = ObservedDirectiveKind::from_dir_token(&name, dir, imacros);
             self.pending_dir_obs = Some((hash.span.lo, kind, true));
@@ -1847,12 +1849,23 @@ impl Preprocessor<'_, '_> {
         }
         if !c.was_skipping {
             self.dir_hash = hash;
-            self.dir_kind = Some(crate::record::DirLineKind::Else);
+            if self.record.is_some() {
+                self.dir_kind = Some(crate::record::DirLineKind::Else);
+            }
         }
         if enter {
             self.quiet_lex = false;
             self.check_eod("else", false);
         } else {
+            if !c.was_skipping
+                && self.record.is_some()
+                && self.dir_eod.is_none()
+                && let Some(Frame::File(f)) = self.frames.last()
+                && f.back.is_empty()
+                && f.lx.has_dir_trailing_tokens_readonly()
+            {
+                self.dir_unused_text = true;
+            }
             self.finish_directive();
         }
         if self.record.is_some() {
@@ -1982,7 +1995,9 @@ impl Preprocessor<'_, '_> {
                             *active = true;
                         }
                         self.dir_hash = hash;
-                        self.dir_kind = Some(crate::record::DirLineKind::Endif);
+                        if self.record.is_some() {
+                            self.dir_kind = Some(crate::record::DirLineKind::Endif);
+                        }
                         self.quiet_lex = false;
                         self.check_eod("endif", false);
                         self.rec_cond(
@@ -2225,11 +2240,13 @@ impl Preprocessor<'_, '_> {
         }
         if !c.was_skipping {
             self.dir_hash = hash;
-            self.dir_kind = Some(match d {
-                Dir::Elif => crate::record::DirLineKind::Elif,
-                Dir::Elifdef => crate::record::DirLineKind::Elifdef,
-                _ => crate::record::DirLineKind::Elifndef,
-            });
+            if self.record.is_some() {
+                self.dir_kind = Some(match d {
+                    Dir::Elif => crate::record::DirLineKind::Elif,
+                    Dir::Elifdef => crate::record::DirLineKind::Elifdef,
+                    _ => crate::record::DirLineKind::Elifndef,
+                });
+            }
         }
         let enter = self.skipped_elif_eval(name, d, c);
         let eval_guards = self.if_guard_result.take();
@@ -3153,6 +3170,7 @@ impl Preprocessor<'_, '_> {
                         return (None, cur);
                     }
                     if !for_has {
+                        self.dir_unevaluated = true;
                         self.emit(Diag::new(DiagId::pp_embed_unknown_param, cur.tok.span).arg(p));
                         cur = self.discard_line(cur);
                         return (None, cur);
@@ -3169,7 +3187,11 @@ impl Preprocessor<'_, '_> {
         let (lparen, h, _) = self.has_open(t, false)?;
         let (params, cur) = self.lex_embed_params(true);
         let Some(params) = params else { return Err(cur) };
-        if params.prefix.is_some() || params.suffix.is_some() || params.if_empty.is_some() {
+        if params.prefix.is_some()
+            || params.suffix.is_some()
+            || params.if_empty.is_some()
+            || params.unknown > 0
+        {
             self.dir_unevaluated = true;
         }
         if params.unknown > 0 {
@@ -3610,6 +3632,9 @@ impl Preprocessor<'_, '_> {
         {
             let sp = self.interner.as_str(n).to_string();
             self.emit(Diag::new(DiagId::pp_module_name_is_macro, next.span).arg(sp));
+        }
+        if let Some(r) = self.record.as_deref() {
+            r.note_text_module_directive();
         }
         self.queue(Marker::Module { span: t.span, export, import, directive: None });
         false

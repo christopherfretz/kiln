@@ -124,6 +124,9 @@ record_methods! {
     /// The named causes match `RESTORED` (WP-5043), and the carried fate
     /// logs hold against the restored source manager (`FateLog::check`).
     fn check_restored_and_fates(&self, sm: &SourceManager) -> Result<(), &'static str> {
+        if self.flags.raw() & !super::KNOWN_SHARED_FLAGS_MASK != 0 {
+            return Err("the record flags contain unknown bits");
+        }
         let why = self.why();
         if !why.known() || why.is_empty() == self.flags.get().contains(RecordFlags::RESTORED) {
             return Err("the restored causes mismatch the RESTORED flag");

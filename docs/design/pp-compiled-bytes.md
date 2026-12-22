@@ -78,6 +78,12 @@ Guarantees:
   bytes asks nothing. Both answers must be `Yes`.
 - **K4 (`-E`).** For the same input and options, a run that only
   preprocesses gives `Yes` only where the full front end gives `Yes`.
+  Text-mode preprocessing (`-E`, `ModuleOptions::text` or no module driver)
+  recognizes the start of a module or import directive left as text without
+  parsing its `;` or attributes and sets `has_text_module_directive()`; a
+  record with that bit answers whole-unit `Unknown { Record }` so `-E` never
+  answers `Yes` where the full front end records skipped module-directive
+  attributes.
 
 ### 2.2 Reasons
 
@@ -96,13 +102,14 @@ is a change of this contract.
 
 | `NotKnown` | Meaning |
 |---|---|
-| `Record` | The record cannot answer for any range: its scope is not `Full`, it is `TRUNCATED` or `LOC_SPACE_EXHAUSTED`, the unit had a preprocessing error, the client stopped reading early, or the client discarded delivered tokens. |
+| `Record` | The record cannot answer for any range: its scope is not `Full`, it is `TRUNCATED` or `LOC_SPACE_EXHAUSTED`, the unit had a preprocessing error, the client stopped reading early, the client discarded delivered tokens without a bounded range, or preprocessing-only text mode recognized a module/import directive left as text (`has_text_module_directive()`). |
 | `Buffer` | The range cannot be asked: `file` is not a source file's buffer, its load report is not clean (bytes were replaced when it was decoded), the range is not inside its text, or (`compiled_in`) the instance was not entered. |
 | `Prefix` | The text was read when a restored prefix (a precompiled header) or an imported module was built, not in this run: an instance of a restored prefix, a file of a module's declaration image, or a file with no row in a record flagged `RESTORED` or `IMPORTED`. |
 | `Discarded` | Running text of a file read for its macros only (`-imacros`), or of a file included from one. |
 | `Unrecorded` | A fate list of the token is open (`Fate::Unrecorded`), or following its copies passed the step budget. |
 | `PassedOn` | The text is the operand of a pragma, or of `#ident`/`#sccs`, that the preprocessor gave to its client; the record does not hold what the client did with it. |
-| `Operand` | The text is in a directive operand that was parsed and may not have been used: a condition in which an operand of `&&`, `||` or `?:` was not evaluated, a directive line that had tokens left over, an `#embed` with a parameter that was not used. |
+| `Operand` | The text is in a directive operand that was parsed and may not have been used: a condition in which an operand of `&&`, `||` or `?:` was not evaluated, a directive line that had tokens left over, an `#embed` with a parameter that was not used, or a pragma handler that reported no effect. |
+| `ClientSkipped` | The byte lies in a bounded file byte range recorded in `PpRecord::client_skipped()` where the parser skipped delivered tokens unparsed on valid code (for example, the argument clause of an unknown or ignored attribute, or ignored attributes on an `asm`-declaration). |
 | `NoToken` | Nothing recorded can answer for the position: an invocation inside a macro argument whose result holds no token, an argument with no token whose parameter is used, a parameter position in a replacement list whose first substituted token does not count. |
 
 ### 2.3 Record and buffer
@@ -111,8 +118,8 @@ Checked first, in this order, for every range including an empty one:
 
 1. `Unknown { at: range.start, why: Record }` when the record's scope is not
    `Full`, or it is `TRUNCATED` or `LOC_SPACE_EXHAUSTED`, or
-   `has_preprocessing_error()`, or `stopped_early()`, or the client noted
-   that it discarded delivered tokens.
+   `has_preprocessing_error()`, or `stopped_early()`, or
+   `client_discarded()`, or `has_text_module_directive()`.
 2. `Unknown { at: range.start, why: Buffer }` when `file` is not the buffer
    of a source file, `sm.load_report(file)` is not clean, or the range is
    not inside `sm.text(file)`.
@@ -229,16 +236,16 @@ Outside a skipped group the head and the terminator are `Yes`. The rest:
 
 | Directive | Rest |
 |---|---|
-| `#if`, `#elif` with outcome `Taken` or `NotTaken` | `Yes`. `Unknown { Operand }` when the condition parsed an operand of `&&`, `\|\|` or `?:` without evaluating it, used the `,` operator, invoked `__has_embed(...)` with `prefix` / `suffix` / `if_empty`, or had tokens left over. |
+| `#if`, `#elif` with outcome `Taken` or `NotTaken` | `Yes`. `Unknown { Operand }` when the condition parsed an operand of `&&`, `\|\|` or `?:` without evaluating it, used the `,` operator, invoked `__has_embed(...)` with `prefix` / `suffix` / `if_empty` or an unknown parameter (with or without an argument clause), or had tokens left over. |
 | `#ifdef`, `#ifndef`, `#elifdef`, `#elifndef` with outcome `Taken` or `NotTaken` | `Yes`. `Unknown { Operand }` when the line had tokens left over. |
 | `#elif`, `#elifdef`, `#elifndef` with outcome `NotEvaluated` | `No { NotEvaluated }` |
 | `#else`, `#endif` | `Yes`. `No { Ignored }` when the line had tokens left over. |
 | `#define` | From the end of the head up to the first replacement-list token (name, parameter list, white space): `Yes`. From the first list token on: 2.8. |
 | `#undef`, `#include`, `#include_next`, `#import`, `#line`, `#error`, `#warning`, the null directive | `Yes`. `Unknown { Operand }` when the line had tokens left over. |
-| module or import directive (runs from its first token, including `export`, through its `;`; bytes after `;` on the same line are top level) | `Yes`. `Unknown { Operand }` when tokens between the module or header name and `;` (such as attributes) were skipped unparsed. |
-| `#embed` | `Yes`. `Unknown { Operand }` when a `prefix`, `suffix` or `if_empty` parameter was given and not used (or a `limit` / `offset` expression parsed an unevaluated operand). |
-| `#pragma` that the preprocessor executed with an effect (`once`, `push_macro`, `pop_macro`, `poison`, `system_header`, `diagnostic`, `message`, `GCC warning`, `GCC error`) with no unused text on the rest of the line | `Yes` |
-| `#pragma` executed by the preprocessor with unused text on the rest of the line (`once`, `system_header`, `diagnostic`, `push_macro`, `pop_macro` with left-over tokens, and `clang deprecated`, `final`, `restrict_expansion` unconditionally) | `Unknown { Operand }` |
+| module or import directive (runs from its first token, including `export`, through its `;`; bytes after `;` on the same line are top level) | Under full compilation (and for header-unit imports under `-E`): `Yes`, or `Unknown { Operand }` when tokens between the module or header name and `;` (such as attributes) were skipped unparsed. For non-header module/import directives left as text under `-E`, `has_text_module_directive()` is set and the record answers whole-unit `Unknown { Record }` (K4). |
+| `#embed` | `Yes`. `Unknown { Operand }` when a `prefix`, `suffix` or `if_empty` parameter was given and not used, an unknown/vendor parameter was present, or a `limit` / `offset` expression parsed an unevaluated operand. |
+| `#pragma` that the preprocessor executed with an effect (`once` in a header, `push_macro`, matched `pop_macro`, `poison` with at least one identifier, `system_header` in an included file, valid `diagnostic`, valid `message`, `GCC warning`, `GCC error`) with no unused text on the rest of the line | `Yes` |
+| `#pragma` executed by the preprocessor with unused text on the rest of the line (`once`, `system_header`, `diagnostic`, `push_macro`, `pop_macro` with left-over tokens, and `clang deprecated`, `final`, `restrict_expansion` unconditionally) or whose handler reported no effect (`PragmaDisposition::None`: malformed or unknown-option `diagnostic`, unmatched `diagnostic pop` or `pop_macro`, `once` or `system_header` in a main file, malformed `push_macro`/`pop_macro`/`message`/`GCC warning`/`GCC error`/`clang deprecated`, empty or malformed `poison`) | `Unknown { Operand }` |
 | `#pragma` that the preprocessor recognises and discards (`mark`, `region`, `endregion`, `GCC` / `clang` `dependency`) | `No { Ignored }` |
 | `#pragma` given to the client (every other pragma, including `omp`, `pack`, `STDC`, and unknown pragmas), `#ident`, `#sccs` | `Unknown { PassedOn }` |
 
@@ -404,7 +411,9 @@ int x;
 The whole line is lexed and `LEVEL` is expanded, but the value of
 `LEVEL > 2` is not used; changing `2` to `5` cannot change the unit. The
 same applies to the discarded left-hand side of `,` in `#if` and to
-`__has_embed(...)` with `prefix`, `suffix`, or `if_empty` parameters. The
+`__has_embed(...)` with `prefix`, `suffix`, `if_empty`, or an unknown
+parameter (which short-circuits without resolving the resource and skips
+any argument clause). The
 record does not hold which operand was not evaluated, so the directive gets
 one recorded bit (F4) and its whole rest answers `Unknown`.
 
@@ -669,11 +678,12 @@ row for what became of a pragma.
 |---|---|---|---|---|
 | F1. Kind of each `#`-directive line read (24 kinds: `Null`, `LineMarker`, `If`, `Ifdef`, `Ifndef`, `Elif`, `Elifdef`, `Elifndef`, `Else`, `Endif`, `Include`, `IncludeNext`, `Import`, `Embed`, `Define`, `Undef`, `Line`, `Error`, `Warning`, `Pragma`, `Ident`, `Sccs`, `IncludeMacros`, `Invalid`); and module/import directives whose tokens are not in `runs` (all of them under the parse; header-unit imports under `-E`) | `handle_directive`, `skip_excluded` (active boundaries only), `module_directive` | one byte per row of `FateLog::dirs` in a parallel `dir_info: Vec<u8>` (bits 0 to 4); separate `FateLog::mod_dirs: Vec<(Loc, Loc, u8)>` (`lo` = first token incl. `export`, `end` = byte past `;`, bit 0 = skipped attributes/tokens before `;`) | 1 byte per `#`-directive line; 9 bytes per non-`runs` module directive | part of the record carried by a PCH snapshot: snapshot `FORMAT_VERSION` 354 |
 | F2. The rest of the line holds text that was parsed and not used (left-over tokens from `check_eod`, `pragma_eod`, `pragma_diagnostic`, `finish_directive` / `_Pragma` trailing-token discard, and `ifeval` trailing tokens; and unconditionally on `#pragma clang deprecated`, `final`, `restrict_expansion`) | directive and pragma end checks | bit 5 of `dir_info`; bit 29 of `FateLog::pragma_ops` for `_Pragma` | none | as F1 |
-| F3. A pragma's disposition: executed with an effect, discarded by the preprocessor (`mark`, `region`, `endregion`, `GCC` / `clang` `dependency`), or passed on to the client | pragma dispatch | bits 6 and 7 of `dir_info` on a `#pragma` line; bits 30 and 31 of `FateLog::pragma_ops` for `_Pragma` | none | as F1 |
-| F4. A directive parsed an operand it did not use: a condition with a short-circuited `&&` / `\|\|` / `?:` operand, a `,` operator, or `__has_embed` with `prefix` / `suffix` / `if_empty`; an `#embed` with an unused `prefix`, `suffix`, or `if_empty` (or short-circuited `limit`/`offset`) | the condition evaluator (`live` flag and `,`), `eval_has_embed`, `do_embed` | bit 6 of `dir_info` on `If`, `Elif`, and `Embed` lines | none | as F1 |
+| F3. A pragma's disposition: executed with an effect, discarded by the preprocessor (`mark`, `region`, `endregion`, `GCC` / `clang` `dependency`), passed on to the client, or `None` when a builtin handler reported no effect | pragma dispatch | bits 6 and 7 of `dir_info` on a `#pragma` line; bits 30 and 31 of `FateLog::pragma_ops` for `_Pragma` | none | as F1 |
+| F4. A directive parsed an operand it did not use: a condition with a short-circuited `&&` / `\|\|` / `?:` operand, a `,` operator, or `__has_embed` with `prefix` / `suffix` / `if_empty` or an unknown parameter (with or without argument); an `#embed` with an unused `prefix`, `suffix`, or `if_empty`, an unknown parameter, or a short-circuited `limit`/`offset` | the condition evaluator (`live` flag and `,`), `eval_has_embed`, `lex_embed_params`, `do_embed` | bit 6 of `dir_info` on `If`, `Elif`, and `Embed` lines | none | as F1 |
 | F5. This inclusion's running text is discarded | the `-imacros` include | `DirLineKind::IncludeMacros` on the predefines line (F1); the query marks the instance and those included from it | none | as F1 |
 | F6. Which inclusion rows were read when a restored prefix was built | snapshot restore (`snap_restore_record`) | `FateLog::carried_incs: usize` beside `FateLog::carried_runs` | 8 bytes | none (not encoded) |
-| F7. The client discarded delivered tokens | the client | `CLIENT_DISCARDED_BIT` (`1 << 7`) in `SharedFlags` beside `STOPPED_EARLY_BIT`, set by `Preprocessor::note_client_discarded` / `PpRecord::note_client_discarded` | none | none |
+| F7. The client discarded delivered tokens (whole-unit error recovery vs bounded valid-code skips) | the parser (`skip_until`/`skip_to_semi`/`skip_function_body`/error-recovery bump loops set `client_discarded`; bounded valid-code attribute skips record ranges in `client_skipped`) | `CLIENT_DISCARDED_BIT` (`1 << 7`) in `SharedFlags` (`AtomicU16`), plus sorted `FateLog::client_skipped: Vec<(Loc, Loc)>` (`Preprocessor::note_client_skipped` / `PpRecord::client_skipped`) | 8 bytes per skipped valid-code clause | as F1 |
+| F8. Text-mode module directive (K4 guard) | `maybe_module_directive` when `Marker::Module { directive: None }` is queued | `TEXT_MODULE_DIR_BIT` (`1 << 8`) in `SharedFlags` (`PpRecord::has_text_module_directive`) | none | as F1 |
 
 ### Record facts the query relies on
 
@@ -681,11 +691,13 @@ row for what became of a pragma.
 - `PpRecord::carried_at` answers `Dropped` for a forwarded parameter position whatever becomes of the forwarded tokens, so only an untaken `__VA_OPT__` gives `No { Dropped }` for a parameter position.
 - `FateLog::va_opt` records both taken and untaken `__VA_OPT__` tests per expansion.
 - Pragma dispositions are identical under `-E` and the full parse:
-  - **Executed:** `once`, `push_macro`, `pop_macro`, `message`, `GCC` / `clang` `poison`, `system_header`, `diagnostic` (even when valid `diagnostic` also forwards tokens for `-E`), `GCC` `warning` / `error`, and `clang` `deprecated` / `final` / `restrict_expansion` (with bit 5 set unconditionally).
+  - **Executed:** `once` (in a header / with `main_is_header`), `push_macro` (valid), `pop_macro` (valid and matched), `message` (valid), `GCC` / `clang` `poison` (at least one identifier), `system_header` (in an included file), `diagnostic` (valid, even when it also forwards tokens for `-E`), `GCC` `warning` / `error` (valid), and `clang` `deprecated` / `final` / `restrict_expansion` (valid syntax and defined macro, with bit 5 set unconditionally).
+  - **None:** any builtin pragma handler above when it reports no effect (malformed or unknown-option `diagnostic`, unmatched `diagnostic pop` or `pop_macro`, `once` or `system_header` in a main file, malformed `push_macro`/`pop_macro`/`message`/`GCC warning`/`GCC error`/`clang deprecated`, or empty/non-identifier `poison`).
   - **Discarded:** `mark`, `region`, `endregion`, and `GCC` / `clang` `dependency`.
   - **PassedOn:** every other pragma (including `omp`, `pack`, `STDC`, and unknown pragmas).
 - Header units built from source in the same run are entered instances of the same `PpRecord`.
-- `FateLog::dirs` holds `#`-directive lines only (dead directives inside skipped groups produce no row; active closing `#elif*` / `#else` / `#endif` lines carry their own `#`). Module and import directives whose tokens are not delivered in `runs` live in `FateLog::mod_dirs` and end at the byte past `;`, leaving anything after `;` on the same line as top-level text.
+- `FateLog::dirs` holds `#`-directive lines only (dead directives inside skipped groups produce no row; active closing `#elif*` / `#else` / `#endif` lines carry their own `#`, and `#else` with trailing tokens reached while skipping after an earlier arm was taken sets bit 5 without adding a diagnostic). Module and import directives whose tokens are not delivered in `runs` live in `FateLog::mod_dirs` and end at the byte past `;`, leaving anything after `;` on the same line as top-level text. When text-mode preprocessing (`-E`) leaves a non-header module/import directive as text (`Marker::Module { directive: None }`), no `mod_dirs` row is written and `has_text_module_directive()` is set so the query answers whole-unit `Unknown { Record }` (preserving K4).
+- Parser token discards are fail-closed by construction: `Parser::skip_until`, `skip_to_semi`, `skip_function_body`, and all error-recovery skip loops set whole-unit `client_discarded()`. Bounded valid-code skips (unknown C++11 attribute arguments, known-and-ignored attribute arguments including the 26 thread-safety attributes regardless of whether `records_written_refs` is enabled, and ignored attribute arguments on `asm`-declarations) record their file byte range(s) in `FateLog::client_skipped` (mapping any macro-expanded skipped token to its outermost invocation's file span, and falling back to `client_discarded()` if unclosed or unmappable). Bytes in `client_skipped` answer `Unknown { ClientSkipped }`; the rest of the unit keeps its answer.
 - The lexer ends a file only at its last byte; there is no early end-of-file sentinel character.
 
 Must not change with these facts: any token, diagnostic, `Loc` or `Symbol`;
