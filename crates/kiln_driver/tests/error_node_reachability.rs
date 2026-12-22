@@ -2181,11 +2181,11 @@ int use_def() { return with_def_lam(1); }
     }
 
     // C++20 module image (interface-internal failed function-template signature
-    // with no closure and no trap declaration): carries no failed-substitution
-    // declarations; a consumer that imports the module without triggering a new
-    // failure sees zero `subst_failed` declarations, while a consumer that
-    // triggers its own SFINAE failure marks only the consumer's new
-    // specialization.
+    // with no closure and no trap declaration): presence in a BMI consumer is
+    // unspecified (spec/ast.md §4.1); without an exported partial specialization,
+    // the image currently carries 0 failed-substitution declarations (checked as
+    // an observed change detector), while a consumer that triggers its own
+    // SFINAE failure marks its new specialization.
     {
         let mdir = scratch("in_failed_subst_mod");
         let mod_src = "\
@@ -2225,9 +2225,10 @@ int internal_sfinae_trigger() { return mod_probe(0); }
         assert_eq!(code, 0, "module precompile failed:\n{err}");
         let mod_file = format!("-fmodule-file=failed_subst_mod={pcm_str}");
 
-        // Consumer that only succeeds: interface-internal failed signature with
-        // no closure and no trap declaration carried no failed-substitution
-        // declarations.
+        // Observed, not specified by spec 4.1: without an exported partial
+        // specialization, this module currently carries 0 failed-substitution
+        // declarations into a consumer that triggers no new failure (change
+        // detector; update with image).
         let cl_clean: Vec<String> = [
             "-fsyntax-only",
             "-std=c++20",
@@ -2242,7 +2243,7 @@ int internal_sfinae_trigger() { return mod_probe(0); }
         let rc = run_front_end("kiln++", &cl_clean, FrontEndOptions::default(), |fe| {
             assert!(
                 fe.ast.decls.subst_failed_decls().is_empty(),
-                "BMI image for a failed signature with no closure or trap declaration must carry no interface-internal subst_failed decls: {:?}",
+                "observed change detector (not specified by spec 4.1): expected 0 carried subst_failed decls here, got {:?}",
                 fe.ast.decls.subst_failed_decls()
             );
             for d in fe.ast.decls.ids() {
@@ -2365,60 +2366,80 @@ int internal_sfinae_trigger() { return mod_probe(0); }
             );
         };
 
-        // Module image producer + consumer (keys OFF and ON).
-        let mdir = scratch("in_failed_subst_mod_lam");
-        let mod_src = "\
-export module m_failed_lam;
-template<class T> auto lam(T x) -> decltype([](T y) -> decltype(y.nope()) { return 0; }(x));
-int lam(...);
-export int internal_trigger() { int a = 0; return lam(a); }
-";
-        let use_src = "\
-import m_failed_lam;
-int u() { return internal_trigger(); }
-";
-        std::fs::write(mdir.join("m.cppm"), mod_src).unwrap();
-        std::fs::write(mdir.join("use.cpp"), use_src).unwrap();
-        let pcm = mdir.join("m_failed_lam.pcm");
-        let pcm_str = pcm.to_str().unwrap();
-        let (code, _, err) = kiln(
-            &mdir,
-            &[
-                "-std=c++20",
-                "--target=aarch64-unknown-linux-gnu",
-                "-fkiln-bmi-image",
-                "--precompile",
-                "-x",
-                "c++-module",
-                "m.cppm",
-                "-o",
-                pcm_str,
-            ],
-        );
-        assert_eq!(code, 0, "m_failed_lam precompile failed:\n{err}");
-        let mod_file = format!("-fmodule-file=m_failed_lam={pcm_str}");
-        for keys in [false, true] {
-            let cl: Vec<String> = [
-                "-fsyntax-only",
-                "-std=c++20",
-                "--target=aarch64-unknown-linux-gnu",
-                "-fkiln-bmi-image",
-                &mod_file,
-                mdir.join("use.cpp").to_str().unwrap(),
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-            let mut opts = FrontEndOptions::default();
-            opts.written_refs = true;
-            opts.written_ref_keys = keys;
-            opts.odr_uses = true;
-            let r = run_front_end("kiln++", &cl, opts, |fe| {
-                check_failed_lam_ast(fe.ast, fe.sm, &format!("module_failed_lam[keys={keys}]"));
-            })
-            .unwrap();
-            assert_eq!(r.errors, 0, "module_failed_lam[keys={keys}]: {:?}", r.first_error);
-            assert_eq!(r.unit_end, UnitEnd::Complete);
+        // Module image producer + consumer (keys OFF and ON), both without
+        // and with an unrelated exported partial specialization (spec 4.1
+        // presence guarantee for kinds 1/5 closures under both image conditions).
+        for (cond_tag, extra_partial) in [
+            ("no_z", ""),
+            (
+                "plus_z",
+                "export template<class T, class U> struct Z {};\nexport template<class T> struct Z<T, int> {};\n",
+            ),
+        ] {
+            let mod_name = format!("m_failed_lam_{cond_tag}");
+            let mdir = scratch(&format!("in_failed_subst_mod_lam_{cond_tag}"));
+            let mod_src = format!(
+                "export module {mod_name};\n\
+                 {extra_partial}\
+                 template<class T> auto lam(T x) -> decltype([](T y) -> decltype(y.nope()) {{ return 0; }}(x));\n\
+                 int lam(...);\n\
+                 export int internal_trigger() {{ int a = 0; return lam(a); }}\n"
+            );
+            let use_src = format!(
+                "import {mod_name};\n\
+                 int u() {{ return internal_trigger(); }}\n"
+            );
+            std::fs::write(mdir.join("m.cppm"), &mod_src).unwrap();
+            std::fs::write(mdir.join("use.cpp"), &use_src).unwrap();
+            let pcm = mdir.join(format!("{mod_name}.pcm"));
+            let pcm_str = pcm.to_str().unwrap();
+            let (code, _, err) = kiln(
+                &mdir,
+                &[
+                    "-std=c++20",
+                    "--target=aarch64-unknown-linux-gnu",
+                    "-fkiln-bmi-image",
+                    "--precompile",
+                    "-x",
+                    "c++-module",
+                    "m.cppm",
+                    "-o",
+                    pcm_str,
+                ],
+            );
+            assert_eq!(code, 0, "{mod_name} precompile failed:\n{err}");
+            let mod_file = format!("-fmodule-file={mod_name}={pcm_str}");
+            for keys in [false, true] {
+                let cl: Vec<String> = [
+                    "-fsyntax-only",
+                    "-std=c++20",
+                    "--target=aarch64-unknown-linux-gnu",
+                    "-fkiln-bmi-image",
+                    &mod_file,
+                    mdir.join("use.cpp").to_str().unwrap(),
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+                let mut opts = FrontEndOptions::default();
+                opts.written_refs = true;
+                opts.written_ref_keys = keys;
+                opts.odr_uses = true;
+                let r = run_front_end("kiln++", &cl, opts, |fe| {
+                    check_failed_lam_ast(
+                        fe.ast,
+                        fe.sm,
+                        &format!("module_failed_lam_{cond_tag}[keys={keys}]"),
+                    );
+                })
+                .unwrap();
+                assert_eq!(
+                    r.errors, 0,
+                    "module_failed_lam_{cond_tag}[keys={keys}]: {:?}",
+                    r.first_error
+                );
+                assert_eq!(r.unit_end, UnitEnd::Complete);
+            }
         }
 
         // PCH snapshot round-trip of the same shape (keys OFF and ON).
@@ -2537,75 +2558,96 @@ inline int internal_trigger() { int a = 0; return lam(a); }
         };
 
         // Module image producer + consumer (keys OFF and ON).
-        let mdir = scratch("in_failed_subst_mod_trap_carry");
-        let mod_src = "\
-export module trap_carry_mod;
-template<class T> struct TrapBox { TrapBox(T*); };
-template<class T> constexpr bool p_sbind() {
-  return requires(T x) { ({ auto [a, b] = x; a; }); };
-}
-template<class T> constexpr bool p_rfor() {
-  return requires(T x) { ({ for (auto e : x) {} 0; }); };
-}
-template<class T> constexpr bool p_if_init() {
-  return requires(T x) { ({ if (auto v = x.nope; v) {} 0; }); };
-}
-template<class T> constexpr bool p_ctad() {
-  return requires(T x) { ({ TrapBox b(x); b; }); };
-}
-export int trig() {
-  return (p_sbind<int>() ? 1 : 0)
-      + (p_rfor<int>() ? 2 : 0)
-      + (p_if_init<int>() ? 4 : 0)
-      + (p_ctad<int>() ? 8 : 0);
-}
-";
-        let use_src = "\
-import trap_carry_mod;
-int u() { return trig(); }
-";
-        std::fs::write(mdir.join("m.cppm"), mod_src).unwrap();
-        std::fs::write(mdir.join("use.cpp"), use_src).unwrap();
-        let pcm = mdir.join("trap_carry_mod.pcm");
-        let pcm_str = pcm.to_str().unwrap();
-        let (code, _, err) = kiln(
-            &mdir,
-            &[
-                "-std=c++20",
-                "--target=aarch64-unknown-linux-gnu",
-                "-fkiln-bmi-image",
-                "--precompile",
-                "-x",
-                "c++-module",
-                "m.cppm",
-                "-o",
-                pcm_str,
-            ],
-        );
-        assert_eq!(code, 0, "trap_carry_mod precompile failed:\n{err}");
-        let mod_file = format!("-fmodule-file=trap_carry_mod={pcm_str}");
-        for keys in [false, true] {
-            let cl: Vec<String> = [
-                "-fsyntax-only",
-                "-std=c++20",
-                "--target=aarch64-unknown-linux-gnu",
-                "-fkiln-bmi-image",
-                &mod_file,
-                mdir.join("use.cpp").to_str().unwrap(),
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-            let mut opts = FrontEndOptions::default();
-            opts.written_refs = true;
-            opts.written_ref_keys = keys;
-            opts.odr_uses = true;
-            let r = run_front_end("kiln++", &cl, opts, |fe| {
-                check_trapped_carry_ast(fe.ast, fe.sm, &format!("module_trap_carry[keys={keys}]"));
-            })
-            .unwrap();
-            assert_eq!(r.errors, 0, "module_trap_carry[keys={keys}]: {:?}", r.first_error);
-            assert_eq!(r.unit_end, UnitEnd::Complete);
+        // Module image producer + consumer (keys OFF and ON), both without
+        // and with an unrelated exported partial specialization (spec 4.1
+        // presence guarantee for kind 6 trap decls under both image conditions).
+        for (cond_tag, extra_partial) in [
+            ("no_z", ""),
+            (
+                "plus_z",
+                "export template<class T, class U> struct Z {};\nexport template<class T> struct Z<T, int> {};\n",
+            ),
+        ] {
+            let mod_name = format!("trap_carry_mod_{cond_tag}");
+            let mdir = scratch(&format!("in_failed_subst_mod_trap_carry_{cond_tag}"));
+            let mod_src = format!(
+                "export module {mod_name};\n\
+                 {extra_partial}\
+                 template<class T> struct TrapBox {{ TrapBox(T*); }};\n\
+                 template<class T> constexpr bool p_sbind() {{\n\
+                   return requires(T x) {{ ({{ auto [a, b] = x; a; }}); }};\n\
+                 }}\n\
+                 template<class T> constexpr bool p_rfor() {{\n\
+                   return requires(T x) {{ ({{ for (auto e : x) {{}} 0; }}); }};\n\
+                 }}\n\
+                 template<class T> constexpr bool p_if_init() {{\n\
+                   return requires(T x) {{ ({{ if (auto v = x.nope; v) {{}} 0; }}); }};\n\
+                 }}\n\
+                 template<class T> constexpr bool p_ctad() {{\n\
+                   return requires(T x) {{ ({{ TrapBox b(x); b; }}); }};\n\
+                 }}\n\
+                 export int trig() {{\n\
+                   return (p_sbind<int>() ? 1 : 0)\n\
+                       + (p_rfor<int>() ? 2 : 0)\n\
+                       + (p_if_init<int>() ? 4 : 0)\n\
+                       + (p_ctad<int>() ? 8 : 0);\n\
+                 }}\n"
+            );
+            let use_src = format!(
+                "import {mod_name};\n\
+                 int u() {{ return trig(); }}\n"
+            );
+            std::fs::write(mdir.join("m.cppm"), &mod_src).unwrap();
+            std::fs::write(mdir.join("use.cpp"), &use_src).unwrap();
+            let pcm = mdir.join(format!("{mod_name}.pcm"));
+            let pcm_str = pcm.to_str().unwrap();
+            let (code, _, err) = kiln(
+                &mdir,
+                &[
+                    "-std=c++20",
+                    "--target=aarch64-unknown-linux-gnu",
+                    "-fkiln-bmi-image",
+                    "--precompile",
+                    "-x",
+                    "c++-module",
+                    "m.cppm",
+                    "-o",
+                    pcm_str,
+                ],
+            );
+            assert_eq!(code, 0, "{mod_name} precompile failed:\n{err}");
+            let mod_file = format!("-fmodule-file={mod_name}={pcm_str}");
+            for keys in [false, true] {
+                let cl: Vec<String> = [
+                    "-fsyntax-only",
+                    "-std=c++20",
+                    "--target=aarch64-unknown-linux-gnu",
+                    "-fkiln-bmi-image",
+                    &mod_file,
+                    mdir.join("use.cpp").to_str().unwrap(),
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+                let mut opts = FrontEndOptions::default();
+                opts.written_refs = true;
+                opts.written_ref_keys = keys;
+                opts.odr_uses = true;
+                let r = run_front_end("kiln++", &cl, opts, |fe| {
+                    check_trapped_carry_ast(
+                        fe.ast,
+                        fe.sm,
+                        &format!("module_trap_carry_{cond_tag}[keys={keys}]"),
+                    );
+                })
+                .unwrap();
+                assert_eq!(
+                    r.errors, 0,
+                    "module_trap_carry_{cond_tag}[keys={keys}]: {:?}",
+                    r.first_error
+                );
+                assert_eq!(r.unit_end, UnitEnd::Complete);
+            }
         }
 
         // PCH snapshot round-trip of the same shapes (keys OFF and ON).
@@ -2659,6 +2701,789 @@ inline int trig() {
             .unwrap();
             assert_eq!(r.errors, 0, "pch_trap_carry[keys={keys}]: {:?}", r.first_error);
             assert_eq!(r.unit_end, UnitEnd::Complete);
+        }
+    }
+}
+
+/// WP-5507: pins C++20 BMI vs. PCH snapshot carry for failed partial
+/// specialization choices (kinds 3 `VariablePartialAmbiguity` and 4
+/// `ClassPartialAmbiguity`) and kind 2 (`ExplicitSpecifier`):
+/// - Textual interface unit holds the marked `INVALID` specializations.
+/// - BMI consumer calling only the exported trigger receives NONE of them
+///   (`subst_failed_decls()` empty, no `INVALID` decls, rules (i)/(ii) clean).
+/// - BMI consumer that re-instantiates the exported templates runs the failed
+///   choices locally and gets its own marked specializations with clean audit.
+/// - PCH snapshot restore preserves all three marked `INVALID` specializations
+///   and identical `in_failed_substitution` answers.
+#[test]
+#[allow(clippy::too_many_lines, reason = "pins kinds 2, 3, 4 across textual, BMI, and PCH")]
+fn bmi_and_pch_carry_for_partial_ambiguity_and_explicit_specifier() {
+    use kiln_ast::decl::{DeclFlags, DeclKind, SubstFailedKind};
+
+    let check_has_marked_all_three = |ast: &Ast, sm: &SourceManager, tag: &str| {
+        let rep = audit_ast(ast, sm);
+        assert_contract_clean(tag, &rep);
+
+        let mut saw_k2 = false;
+        let mut saw_k3 = false;
+        let mut saw_k4 = false;
+        for (d, kind) in ast.decls.subst_failed_decls() {
+            assert!(ast.decls.get(d).has(DeclFlags::INVALID), "{tag}: marked {d:?} not INVALID");
+            match kind {
+                SubstFailedKind::ExplicitSpecifier => {
+                    assert_eq!(ast.decls.get(d).kind(), DeclKind::CXXConstructor, "{tag}");
+                    assert!(ast.in_failed_substitution(d), "{tag}: kind 2 must read true");
+                    saw_k2 = true;
+                }
+                SubstFailedKind::VariablePartialAmbiguity => {
+                    assert_eq!(ast.decls.get(d).kind(), DeclKind::Var, "{tag}");
+                    assert!(ast.in_failed_substitution(d), "{tag}: kind 3 must read true");
+                    saw_k3 = true;
+                }
+                SubstFailedKind::ClassPartialAmbiguity => {
+                    assert_eq!(ast.decls.get(d).kind(), DeclKind::CXXRecord, "{tag}");
+                    assert!(!ast.in_failed_substitution(d), "{tag}: kind 4 must read false");
+                    saw_k4 = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_k2, "{tag}: expected ExplicitSpecifier (kind 2) marked decl");
+        assert!(saw_k3, "{tag}: expected VariablePartialAmbiguity (kind 3) marked decl");
+        assert!(saw_k4, "{tag}: expected ClassPartialAmbiguity (kind 4) marked decl");
+    };
+
+    let check_bmi_trigger_carries_none = |ast: &Ast, sm: &SourceManager, tag: &str| {
+        let rep = audit_ast(ast, sm);
+        assert_contract_clean(tag, &rep);
+        let marked = ast.decls.subst_failed_decls();
+        assert!(
+            marked.is_empty(),
+            "{tag}: expected empty subst_failed_decls() in BMI trigger-only consumer, got {marked:?}"
+        );
+        for d in ast.decls.ids() {
+            assert!(
+                !ast.decls.get(d).has(DeclFlags::INVALID),
+                "{tag}: unexpected INVALID decl {d:?} ({:?}) in BMI trigger-only consumer",
+                ast.decls.get(d).kind()
+            );
+        }
+    };
+
+    let shared_decls = "\
+template<class T, class U> constexpr int vt = 0;
+template<class T> constexpr int vt<T, int> = 1;
+template<class U> constexpr int vt<int, U> = 2;
+template<class T> concept HasVt = requires { vt<T, int>; };
+
+template<class T, class U> struct AmbCls {};
+template<class T> struct AmbCls<T, int> { static constexpr int v = 1; };
+template<class U> struct AmbCls<int, U> { static constexpr int v = 2; };
+template<class T> concept HasAmb = requires { AmbCls<T, int>::v; };
+
+struct ExplS {
+  template<class T> explicit(T::value) ExplS(T);
+  ExplS(...) {}
+};
+";
+
+    // 1. Textual unit: holds all three marked INVALID specializations (kinds 2, 3, 4).
+    let tdir = scratch("wp5507_textual");
+    let textual_src = format!(
+        "{shared_decls}\
+         int trig() {{\n\
+           ExplS s(0);\n\
+           (void)s;\n\
+           return (HasVt<int> ? 1 : 0) + (HasAmb<int> ? 2 : 0);\n\
+         }}\n"
+    );
+    std::fs::write(tdir.join("t.cpp"), &textual_src).unwrap();
+    for keys in [false, true] {
+        let cl: Vec<String> = [
+            "-fsyntax-only",
+            "-std=c++20",
+            "--target=aarch64-unknown-linux-gnu",
+            tdir.join("t.cpp").to_str().unwrap(),
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.written_ref_keys = keys;
+        opts.odr_uses = true;
+        let r = run_front_end("kiln++", &cl, opts, |fe| {
+            check_has_marked_all_three(fe.ast, fe.sm, &format!("textual[keys={keys}]"));
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "textual[keys={keys}]: {:?}", r.first_error);
+        assert_eq!(r.unit_end, UnitEnd::Complete);
+    }
+
+    // 2. C++20 BMI module interfaces:
+    // 2a. Interface-internal (non-exported) kinds 3, 4, and 2 in isolated modules:
+    //     Observed, not specified by spec 4.1: a change here is a change detector,
+    //     update with the image. A consumer instantiating an exported wrapper template
+    //     runs the failed choice locally and gets its own marked INVALID specialization
+    //     with a clean audit.
+    for (mod_name, body_src, reinst_call, want_kind, want_decl_kind, want_in_failed) in [
+        (
+            "wp5507_k3",
+            "export module wp5507_k3;\n\
+             template<class T, class U> constexpr int vt = 0;\n\
+             template<class T> constexpr int vt<T, int> = 1;\n\
+             template<class U> constexpr int vt<int, U> = 2;\n\
+             template<class T> concept HasVt = requires { vt<T, int>; };\n\
+             export int trig() { return HasVt<int> ? 1 : 0; }\n\
+             export template<class X> int run_wrap() { return HasVt<X> ? 1 : 0; }\n",
+            "run_wrap<int>()",
+            SubstFailedKind::VariablePartialAmbiguity,
+            DeclKind::Var,
+            true,
+        ),
+        (
+            "wp5507_k4",
+            "export module wp5507_k4;\n\
+             template<class T, class U> struct AmbCls {};\n\
+             template<class T> struct AmbCls<T, int> { static constexpr int v = 1; };\n\
+             template<class U> struct AmbCls<int, U> { static constexpr int v = 2; };\n\
+             template<class T> concept HasAmb = requires { AmbCls<T, int>::v; };\n\
+             export int trig() { return HasAmb<int> ? 1 : 0; }\n\
+             export template<class X> int run_wrap() { return HasAmb<X> ? 1 : 0; }\n",
+            "run_wrap<int>()",
+            SubstFailedKind::ClassPartialAmbiguity,
+            DeclKind::CXXRecord,
+            false,
+        ),
+        (
+            "wp5507_k2",
+            "export module wp5507_k2;\n\
+             struct ExplS {\n\
+               template<class T> explicit(T::value) ExplS(T);\n\
+               ExplS(...) {}\n\
+             };\n\
+             export int trig() { ExplS s(0); (void)s; return 0; }\n\
+             export template<class X> int run_wrap(X x) { ExplS s(x); (void)s; return 0; }\n",
+            "run_wrap(0)",
+            SubstFailedKind::ExplicitSpecifier,
+            DeclKind::CXXConstructor,
+            true,
+        ),
+    ] {
+        let idir = scratch(mod_name);
+        let use_src = format!("import {mod_name};\nint u() {{ return trig(); }}\n");
+        let reinst_src = format!("import {mod_name};\nint u() {{ return {reinst_call}; }}\n");
+        std::fs::write(idir.join("m.cppm"), body_src).unwrap();
+        std::fs::write(idir.join("use.cpp"), &use_src).unwrap();
+        std::fs::write(idir.join("reinst.cpp"), &reinst_src).unwrap();
+        let pcm = idir.join(format!("{mod_name}.pcm"));
+        let pcm_str = pcm.to_str().unwrap();
+        let (code, _, err) = kiln(
+            &idir,
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "m.cppm",
+                "-o",
+                pcm_str,
+            ],
+        );
+        assert_eq!(code, 0, "{mod_name} precompile failed:\n{err}");
+        let mod_file = format!("-fmodule-file={mod_name}={pcm_str}");
+        for keys in [false, true] {
+            let cl: Vec<String> = [
+                "-fsyntax-only",
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                &mod_file,
+                idir.join("use.cpp").to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            opts.odr_uses = true;
+            let r = run_front_end("kiln++", &cl, opts, |fe| {
+                check_bmi_trigger_carries_none(
+                    fe.ast,
+                    fe.sm,
+                    &format!("{mod_name}_trig[keys={keys}]"),
+                );
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "{mod_name}[keys={keys}]: {:?}", r.first_error);
+            assert_eq!(r.unit_end, UnitEnd::Complete);
+
+            let cl_re: Vec<String> = [
+                "-fsyntax-only",
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                &mod_file,
+                idir.join("reinst.cpp").to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut opts_re = FrontEndOptions::default();
+            opts_re.written_refs = true;
+            opts_re.written_ref_keys = keys;
+            opts_re.odr_uses = true;
+            let r_re = run_front_end("kiln++", &cl_re, opts_re, |fe| {
+                let tag = format!("{mod_name}_reinst[keys={keys}]");
+                let rep = audit_ast(fe.ast, fe.sm);
+                assert_contract_clean(&tag, &rep);
+                let hits: Vec<_> = fe
+                    .ast
+                    .decls
+                    .subst_failed_decls()
+                    .into_iter()
+                    .filter(|&(_, k)| k == want_kind)
+                    .collect();
+                assert!(!hits.is_empty(), "{tag}: expected local {want_kind:?} decl");
+                for (d, _) in hits {
+                    assert!(fe.ast.decls.get(d).has(DeclFlags::INVALID), "{tag}");
+                    assert_eq!(fe.ast.decls.get(d).kind(), want_decl_kind, "{tag}");
+                    assert_eq!(fe.ast.in_failed_substitution(d), want_in_failed, "{tag}");
+                }
+            })
+            .unwrap();
+            assert_eq!(r_re.errors, 0, "{mod_name}_reinst[keys={keys}]: {:?}", r_re.first_error);
+            assert_eq!(r_re.unit_end, UnitEnd::Complete);
+        }
+    }
+
+    // 2b. Exported templates and partials in one module interface:
+    //     Observed, not specified by spec 4.1: a change here is a change detector,
+    //     update with the image. Both trigger-only and re-instantiating consumers
+    //     audit clean and every carried failed specialization keeps its subst_failed mark.
+    let mdir = scratch("wp5507_bmi_exported");
+    let mod_src = "\
+export module wp5507_mod;
+export template<class T, class U> constexpr int vt = 0;
+export template<class T> constexpr int vt<T, int> = 1;
+export template<class U> constexpr int vt<int, U> = 2;
+export template<class T> concept HasVt = requires { vt<T, int>; };
+export template<class T, class U> struct AmbCls {};
+export template<class T> struct AmbCls<T, int> { static constexpr int v = 1; };
+export template<class U> struct AmbCls<int, U> { static constexpr int v = 2; };
+export template<class T> concept HasAmb = requires { AmbCls<T, int>::v; };
+export struct ExplS {
+  template<class T> explicit(T::value) ExplS(T);
+  ExplS(...) {}
+};
+export int trig() {
+  ExplS s(0);
+  (void)s;
+  return (HasVt<int> ? 1 : 0) + (HasAmb<int> ? 2 : 0);
+}
+";
+    let use_trig = "import wp5507_mod;\nint u() { return trig(); }\n";
+    let use_reinst = "\
+import wp5507_mod;
+int u_reinst() {
+  ExplS s(0);
+  (void)s;
+  return (HasVt<int> ? 1 : 0) + (HasAmb<int> ? 2 : 0);
+}
+";
+    std::fs::write(mdir.join("m.cppm"), mod_src).unwrap();
+    std::fs::write(mdir.join("use_trig.cpp"), use_trig).unwrap();
+    std::fs::write(mdir.join("use_reinst.cpp"), use_reinst).unwrap();
+    let pcm = mdir.join("wp5507_mod.pcm");
+    let pcm_str = pcm.to_str().unwrap();
+    let (code, _, err) = kiln(
+        &mdir,
+        &[
+            "-std=c++20",
+            "--target=aarch64-unknown-linux-gnu",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m.cppm",
+            "-o",
+            pcm_str,
+        ],
+    );
+    assert_eq!(code, 0, "wp5507_mod precompile failed:\n{err}");
+    let mod_file = format!("-fmodule-file=wp5507_mod={pcm_str}");
+    for keys in [false, true] {
+        for (tag, file) in [("bmi_exp_trig", "use_trig.cpp"), ("bmi_exp_reinst", "use_reinst.cpp")]
+        {
+            let cl: Vec<String> = [
+                "-fsyntax-only",
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                &mod_file,
+                mdir.join(file).to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            opts.odr_uses = true;
+            let r = run_front_end("kiln++", &cl, opts, |fe| {
+                check_has_marked_all_three(fe.ast, fe.sm, &format!("{tag}[keys={keys}]"));
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "{tag}[keys={keys}]: {:?}", r.first_error);
+            assert_eq!(r.unit_end, UnitEnd::Complete);
+        }
+    }
+
+    // 3. PCH snapshot round-trip: restores full arena, preserving kinds 2, 3, and 4 identically.
+    //    Verified both through real .pch snapshot restore (continue_preprocessed) and in-memory
+    //    kiln_snap decode, keys OFF and ON.
+    let pdir = scratch("wp5507_pch");
+    let hdr_src = format!(
+        "#pragma once\n{shared_decls}\
+         inline int trig() {{\n\
+           ExplS s(0);\n\
+           (void)s;\n\
+           return (HasVt<int> ? 1 : 0) + (HasAmb<int> ? 2 : 0);\n\
+         }}\n"
+    );
+    let main_src = "int u() { return trig(); }\n";
+    std::fs::write(pdir.join("h.h"), &hdr_src).unwrap();
+    std::fs::write(pdir.join("use.cpp"), main_src).unwrap();
+    for keys in [false, true] {
+        // 3a. Real .pch build + native snapshot restore via continue_preprocessed.
+        let pch = pdir.join(if keys { "h_keys.pch" } else { "h.pch" });
+        let pch_path_str = pch.to_str().unwrap();
+        let mut build_args = vec![
+            "-std=c++20",
+            "--target=aarch64-unknown-linux-gnu",
+            "-fkiln-written-refs",
+            "-fkiln-pch-snapshot",
+            "-x",
+            "c++-header",
+            "h.h",
+            "-o",
+            pch_path_str,
+        ];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        let (code, _, err) = kiln(&pdir, &build_args);
+        assert_eq!(code, 0, "wp5507 PCH build [keys={keys}] failed:\n{err}");
+
+        let pch_bytes = std::fs::read(&pch).unwrap();
+        let lay = kiln_driver::pch_fuzz::layout(&pch_bytes).expect("pch layout");
+        let section = &pch_bytes[lay.snapshot().expect("snapshot section")];
+        let roots_start =
+            kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
+        let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
+        let sm: SourceManager = reader.get().expect("SourceManager");
+        let interner: std::sync::Arc<kiln_source::symbol::Interner> =
+            reader.get().expect("Interner");
+        let mut engine = kiln_diag::DiagEngine::new(
+            &sm,
+            &kiln_diag::DiagOptions::default(),
+            kiln_diag::MemorySink::new(),
+        );
+        engine.snap_restore(&mut reader).expect("DiagEngine");
+        let mut pp = kiln_pp::Preprocessor::new(
+            &sm,
+            &engine,
+            &interner,
+            kiln_pp::PpOptions::new(kiln_lex::Std::Cxx20),
+        );
+        pp.snap_restore(&mut reader).expect("Preprocessor");
+        let popts = kiln_parse::ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            odr_uses: true,
+            ..kiln_parse::ParseOptions::default()
+        };
+        let target = kiln_sema::target::Target::from_triple("aarch64-unknown-linux-gnu")
+            .expect("aarch64 target");
+        let mut sema = kiln_parse::new_sema(
+            std::sync::Arc::clone(&interner),
+            &engine,
+            target.clone(),
+            &popts,
+            kiln_parse::ConstexprLimits::default(),
+        );
+        sema.snap_restore(&mut reader).expect("Sema");
+        let main_id = sm
+            .add_virtual(pdir.join("use.cpp").to_str().unwrap(), main_src.to_owned())
+            .expect("main file");
+        pp.enter_next_main_file(main_id).expect("enter main file");
+        let (tu, _) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+        assert_eq!(engine.error_count(), 0, "pch_real[keys={keys}]: consumer errors");
+        check_has_marked_all_three(&tu.ast, &sm, &format!("pch_real[keys={keys}]"));
+
+        // 3b. In-memory Ast snapshot decode.
+        let bytes = kiln_snap::to_bytes(&tu.ast);
+        let restored: Ast = kiln_snap::from_bytes(&bytes).expect("Ast snapshot decode");
+        check_has_marked_all_three(&restored, &sm, &format!("pch_snap[keys={keys}]"));
+    }
+}
+
+/// Pins spec/ast.md §4.1's BMI carry property across export, partial-specialization,
+/// exported-reference, and consumer re-instantiation shapes for kinds 2, 3, and 4:
+/// presence in a BMI consumer is unspecified, while any present failed-trial
+/// declaration MUST carry its `subst_failed` mark, `DeclFlags::INVALID`, and
+/// matching `in_failed_substitution` answer with zero unmarked failed specializations
+/// and a clean rules (i)/(ii) audit (WP-5507).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins BMI carry property across all seven export/reference shapes plus consumer re-instantiation"
+)]
+fn wp5507_bmi_carry_property_across_export_and_reference_shapes() {
+    let check_property =
+        |ast: &Ast, sm: &SourceManager, tag: &str, observed_total: Option<usize>| {
+            let rep = audit_ast(ast, sm);
+            assert_contract_clean(tag, &rep);
+
+            let marked_map: HashMap<DeclId, SubstFailedKind> =
+                ast.decls.subst_failed_decls().into_iter().collect();
+
+            // Expected kind & in_failed_substitution per failing entity name / decl kind.
+            let expected_for = |d: DeclId| -> Option<(SubstFailedKind, bool)> {
+                let n = ast.decls.get(d);
+                let sym_name =
+                    |dn: kiln_ast::names::DeclName| dn.as_ident().map(|s| ast.symbols().as_str(s));
+                match n.kind() {
+                    DeclKind::Function if sym_name(n.name()) == Some("mod_probe") => {
+                        Some((SubstFailedKind::FunctionSignature, true))
+                    }
+                    DeclKind::Var if sym_name(n.name()) == Some("vt") => {
+                        Some((SubstFailedKind::VariablePartialAmbiguity, true))
+                    }
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+                        if sym_name(n.name()) == Some("AmbCls") =>
+                    {
+                        Some((SubstFailedKind::ClassPartialAmbiguity, false))
+                    }
+                    DeclKind::CXXConstructor => {
+                        let cls = n.ctx()?;
+                        if sym_name(ast.decls.get(cls).name()) == Some("ExplS") {
+                            Some((SubstFailedKind::ExplicitSpecifier, true))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+            };
+
+            // Property 1: every marked declaration has INVALID set and matching kind / ifs.
+            for (&d, &kind) in &marked_map {
+                assert!(
+                    ast.decls.get(d).has(DeclFlags::INVALID),
+                    "{tag}: marked decl {d:?} ({kind:?}) missing INVALID"
+                );
+                let (want_kind, want_ifs) = expected_for(d)
+                    .unwrap_or_else(|| panic!("{tag}: unexpected marked decl {d:?} ({kind:?})"));
+                assert_eq!(kind, want_kind, "{tag}: wrong SubstFailedKind on {d:?}");
+                assert_eq!(
+                    ast.in_failed_substitution(d),
+                    want_ifs,
+                    "{tag}: wrong in_failed_substitution on {d:?}"
+                );
+            }
+
+            // Property 2: every INVALID declaration of a failing name is in subst_failed_decls()
+            // with the expected kind, and no specialization of a failing template/ctor exists
+            // without the mark.
+            for d in ast.decls.ids() {
+                let Some((want_kind, want_ifs)) = expected_for(d) else { continue };
+                let n = ast.decls.get(d);
+                if n.has(DeclFlags::INVALID) {
+                    let got = marked_map.get(&d).copied();
+                    assert_eq!(
+                        got,
+                        Some(want_kind),
+                        "{tag}: INVALID failing-name decl {d:?} missing subst_failed mark"
+                    );
+                    assert_eq!(ast.in_failed_substitution(d), want_ifs, "{tag}");
+                } else {
+                    // Only non-specialization patterns / non-template functions (like `ExplS(...)`,
+                    // `mod_probe(...)`, `mod_probe<Good>`, `vt` primary pattern, `AmbCls` primary/partial
+                    // patterns) may be unmarked; any failed specialization of `vt`, `AmbCls`, `ExplS`'s
+                    // template ctor, or `mod_probe<int>` must be marked.
+                    let is_failed_spec = (matches!(
+                        n.kind(),
+                        DeclKind::Var
+                            | DeclKind::CXXRecord
+                            | DeclKind::ClassTemplateSpecialization
+                            | DeclKind::CXXConstructor
+                    ) && ast.spec_info(d).is_some())
+                        || (n.kind() == DeclKind::Function
+                            && ast.spec_info(d).is_some()
+                            && ast.decls.function(d).is_some_and(|f| {
+                                ast.lists.iter::<DeclId>(f.params).any(|p| {
+                                    ast.decls.get(p).ty().is_some_and(|t| {
+                                        ast.types.builtin(t) == Some(BuiltinType::Int)
+                                    })
+                                })
+                            }));
+                    assert!(
+                        !is_failed_spec,
+                        "{tag}: unmarked failed specialization {d:?} ({:?}) leaked into consumer",
+                        n.kind()
+                    );
+                }
+            }
+
+            // Observed, not specified by spec 4.1: a change here is a change detector,
+            // update with the image.
+            if let Some(want) = observed_total {
+                assert_eq!(
+                    marked_map.len(),
+                    want,
+                    "{tag}: observed subst_failed_decls count changed (update with image)"
+                );
+            }
+        };
+
+    let shapes: &[(&str, &str, &str, usize)] = &[
+        (
+            "wp5507_exp_cls",
+            "export module wp5507_exp_cls;\n\
+             export struct ExplS {\n\
+               template<class T> explicit(T::value) ExplS(T);\n\
+               ExplS(...) {}\n\
+             };\n\
+             export int trig() { ExplS s(0); (void)s; return 0; }\n",
+            "import wp5507_exp_cls;\nint u() { return trig(); }\n",
+            0,
+        ),
+        (
+            "wp5507_exp_prim_vt",
+            "export module wp5507_exp_prim_vt;\n\
+             export template<class T, class U> constexpr int vt = 0;\n\
+             template<class T> constexpr int vt<T, int> = 1;\n\
+             template<class U> constexpr int vt<int, U> = 2;\n\
+             template<class T> concept HasVt = requires { vt<T, int>; };\n\
+             export int trig() { return HasVt<int> ? 1 : 0; }\n",
+            "import wp5507_exp_prim_vt;\nint u() { return trig(); }\n",
+            0,
+        ),
+        (
+            "wp5507_exp_prim_amb",
+            "export module wp5507_exp_prim_amb;\n\
+             export template<class T, class U> struct AmbCls {};\n\
+             template<class T> struct AmbCls<T, int> { static constexpr int v = 1; };\n\
+             template<class U> struct AmbCls<int, U> { static constexpr int v = 2; };\n\
+             template<class T> concept HasAmb = requires { AmbCls<T, int>::v; };\n\
+             export int trig() { return HasAmb<int> ? 1 : 0; }\n",
+            "import wp5507_exp_prim_amb;\nint u() { return trig(); }\n",
+            0,
+        ),
+        (
+            "wp5507_exp_cls_plus_z",
+            "export module wp5507_exp_cls_plus_z;\n\
+             export template<class T, class U> struct Z {};\n\
+             export template<class T> struct Z<T, int> {};\n\
+             export struct ExplS {\n\
+               template<class T> explicit(T::value) ExplS(T);\n\
+               ExplS(...) {}\n\
+             };\n\
+             export int trig() { ExplS s(0); (void)s; return 0; }\n",
+            "import wp5507_exp_cls_plus_z;\nint u() { return trig(); }\n",
+            2,
+        ),
+        (
+            "wp5507_exp_partials_vt",
+            "export module wp5507_exp_partials_vt;\n\
+             export template<class T, class U> constexpr int vt = 0;\n\
+             export template<class T> constexpr int vt<T, int> = 1;\n\
+             export template<class U> constexpr int vt<int, U> = 2;\n\
+             export template<class T> concept HasVt = requires { vt<T, int>; };\n\
+             export int trig() { return HasVt<int> ? 1 : 0; }\n",
+            "import wp5507_exp_partials_vt;\nint u() { return trig(); }\n",
+            1,
+        ),
+        (
+            "wp5507_internal_plus_z",
+            "export module wp5507_internal_plus_z;\n\
+             export template<class T, class U> struct Z {};\n\
+             export template<class T> struct Z<T, int> {};\n\
+             template<class T, class U> constexpr int vt = 0;\n\
+             template<class T> constexpr int vt<T, int> = 1;\n\
+             template<class U> constexpr int vt<int, U> = 2;\n\
+             template<class T> concept HasVt = requires { vt<T, int>; };\n\
+             template<class T, class U> struct AmbCls {};\n\
+             template<class T> struct AmbCls<T, int> { static constexpr int v = 1; };\n\
+             template<class U> struct AmbCls<int, U> { static constexpr int v = 2; };\n\
+             template<class T> concept HasAmb = requires { AmbCls<T, int>::v; };\n\
+             struct ExplS {\n\
+               template<class T> explicit(T::value) ExplS(T);\n\
+               ExplS(...) {}\n\
+             };\n\
+             export int trig() {\n\
+               ExplS s(0);\n\
+               (void)s;\n\
+               return (HasVt<int> ? 1 : 0) + (HasAmb<int> ? 2 : 0);\n\
+             }\n",
+            "import wp5507_internal_plus_z;\nint u() { return trig(); }\n",
+            4,
+        ),
+        (
+            "wp5507_internal_named_ptr",
+            "export module wp5507_internal_named_ptr;\n\
+             template<class T, class U> struct AmbCls {};\n\
+             template<class T> struct AmbCls<T, int> { static constexpr int v = 1; };\n\
+             template<class U> struct AmbCls<int, U> { static constexpr int v = 2; };\n\
+             export AmbCls<int, int> *p = nullptr;\n\
+             template<class T> concept HasAmb = requires { AmbCls<T, int>::v; };\n\
+             export int trig() { return HasAmb<int> ? 1 : 0; }\n",
+            "import wp5507_internal_named_ptr;\nint u() { return trig() + (p == nullptr ? 1 : 0); }\n",
+            1,
+        ),
+        (
+            "wp5507_k1_internal_no_z",
+            "export module wp5507_k1_internal_no_z;\n\
+             template<class T> auto mod_probe(T x) -> decltype(x.nope());\n\
+             int mod_probe(...) { return -1; }\n\
+             export int trig() { return mod_probe(0); }\n",
+            "import wp5507_k1_internal_no_z;\nint ok() { return trig(); }\n",
+            0,
+        ),
+        (
+            "wp5507_k1_internal_plus_z",
+            "export module wp5507_k1_internal_plus_z;\n\
+             export template<class T, class U> struct Z {};\n\
+             export template<class T> struct Z<T, int> {};\n\
+             template<class T> auto mod_probe(T x) -> decltype(x.nope());\n\
+             int mod_probe(...) { return -1; }\n\
+             export int trig() { return mod_probe(0); }\n",
+            "import wp5507_k1_internal_plus_z;\nint ok() { return trig(); }\n",
+            1,
+        ),
+        (
+            "wp5507_k1_exported_no_z",
+            "export module wp5507_k1_exported_no_z;\n\
+             export struct Good { int nope() const { return 1; } };\n\
+             export template<class T> auto mod_probe(T x) -> decltype(x.nope()) { return x.nope(); }\n\
+             export int mod_probe(...) { return -1; }\n\
+             export int trig() { return mod_probe(0); }\n",
+            "import wp5507_k1_exported_no_z;\nint ok() { return trig() + mod_probe(Good{}); }\n",
+            0,
+        ),
+        (
+            "wp5507_k1_exported_plus_z",
+            "export module wp5507_k1_exported_plus_z;\n\
+             export template<class T, class U> struct Z {};\n\
+             export template<class T> struct Z<T, int> {};\n\
+             export struct Good { int nope() const { return 1; } };\n\
+             export template<class T> auto mod_probe(T x) -> decltype(x.nope()) { return x.nope(); }\n\
+             export int mod_probe(...) { return -1; }\n\
+             export int trig() { return mod_probe(0); }\n",
+            "import wp5507_k1_exported_plus_z;\nint ok() { return trig() + mod_probe(Good{}); }\n",
+            1,
+        ),
+    ];
+
+    for &(mod_name, mod_src, use_src, observed_count) in shapes {
+        let dir = scratch(mod_name);
+        std::fs::write(dir.join("m.cppm"), mod_src).unwrap();
+        std::fs::write(dir.join("use.cpp"), use_src).unwrap();
+        let pcm = dir.join(format!("{mod_name}.pcm"));
+        let pcm_str = pcm.to_str().unwrap();
+        let (code, _, err) = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "m.cppm",
+                "-o",
+                pcm_str,
+            ],
+        );
+        assert_eq!(code, 0, "{mod_name} precompile failed:\n{err}");
+        let mod_file = format!("-fmodule-file={mod_name}={pcm_str}");
+        for keys in [false, true] {
+            let cl: Vec<String> = [
+                "-fsyntax-only",
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                "-fkiln-bmi-image",
+                &mod_file,
+                dir.join("use.cpp").to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut opts = FrontEndOptions::default();
+            opts.written_refs = true;
+            opts.written_ref_keys = keys;
+            opts.odr_uses = true;
+            let r = run_front_end("kiln++", &cl, opts, |fe| {
+                check_property(
+                    fe.ast,
+                    fe.sm,
+                    &format!("{mod_name}[keys={keys}]"),
+                    Some(observed_count),
+                );
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "{mod_name}[keys={keys}]: {:?}", r.first_error);
+            assert_eq!(r.unit_end, UnitEnd::Complete);
+        }
+
+        // Consumer re-instantiating the exported template/class directly:
+        // verifies local re-instantiation produces marked INVALID specializations with clean audit.
+        let reinst_src = match mod_name {
+            "wp5507_exp_cls" => {
+                Some("import wp5507_exp_cls;\nint r() { ExplS s(0); (void)s; return 0; }\n")
+            }
+            "wp5507_exp_partials_vt" => Some(
+                "import wp5507_exp_partials_vt;\n\
+                 template<class T> concept LocalHasVt = requires { vt<T, int>; };\n\
+                 int r() { return LocalHasVt<int> ? 1 : 0; }\n",
+            ),
+            _ => None,
+        };
+        if let Some(reinst_src) = reinst_src {
+            std::fs::write(dir.join("reinst.cpp"), reinst_src).unwrap();
+            for keys in [false, true] {
+                let cl: Vec<String> = [
+                    "-fsyntax-only",
+                    "-std=c++20",
+                    "--target=aarch64-unknown-linux-gnu",
+                    "-fkiln-bmi-image",
+                    &mod_file,
+                    dir.join("reinst.cpp").to_str().unwrap(),
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+                let mut opts = FrontEndOptions::default();
+                opts.written_refs = true;
+                opts.written_ref_keys = keys;
+                opts.odr_uses = true;
+                let r = run_front_end("kiln++", &cl, opts, |fe| {
+                    let tag = format!("{mod_name}_reinst[keys={keys}]");
+                    check_property(fe.ast, fe.sm, &tag, None);
+                    assert!(
+                        !fe.ast.decls.subst_failed_decls().is_empty(),
+                        "{tag}: expected consumer re-instantiation to hold marked failed decl"
+                    );
+                })
+                .unwrap();
+                assert_eq!(r.errors, 0, "{mod_name}_reinst[keys={keys}]: {:?}", r.first_error);
+                assert_eq!(r.unit_end, UnitEnd::Complete);
+            }
         }
     }
 }
