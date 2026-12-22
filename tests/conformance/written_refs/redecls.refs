@@ -43,11 +43,11 @@
 38:12-38:13  type  'T' -> T@37:17 in=(anonymous)@38:13
 39:10-39:11  type  'T' -> T@37:17 in=Box::empty@39:12
 41:29-41:30  type  'T' -> T@41:17 in=Box::put@41:33
-41:25-41:28  nns  'Box' -> Box@37:27 in=Box::put@41:33
+41:25-41:28  nns  'Box' -> Box@37:27 in=Box::put@41:33 routes=ord(::->Box@37:27)
 41:37-41:38  type  'T' -> T@41:17 in=(anonymous)@41:38
 41:33-41:36  redecl  'put' -> Box::put@38:8 q=41:25 in=Box::put@41:33
 42:20-42:21  type  'T' -> T@42:17 in=Box::empty@42:30
 42:26-42:27  type  'T' -> T@42:17 in=Box::empty@42:30
-42:22-42:25  nns  'Box' -> Box@37:27 in=Box::empty@42:30
+42:22-42:25  nns  'Box' -> Box@37:27 in=Box::empty@42:30 routes=ord(::->Box@37:27)
 42:30-42:35  redecl  'empty' -> Box::empty@39:12 q=42:22 in=Box::empty@42:30
 42:38-42:39  type  'T' -> T@42:17 in=Box::empty@42:30

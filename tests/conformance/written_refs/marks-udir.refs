@@ -11,12 +11,12 @@
 23:19-23:20  using-directive  'm' -> m@10:11 in=using-directive@23:3 routes=ord(::->m@10:11) mark=@22:22
 24:10-24:11  expr  'v' -> m::v@10:19 in=t@22:22 udir=m@23:3 routes=ord(::,udir=m@23:3->m::v@10:19) mark=@23:3 block-udir
 26:9-26:10  expr  't' -> t<int>@22:22 found=t@22:22 in=y@26:5 adl-ns= routes=ord(::->t@22:22) mark=@26:5
-34:18-34:19  nns  'X' -> X@30:27 in=X<int>::f@34:26 mark=@32:10
+34:18-34:19  nns  'X' -> X@30:27 in=X<int>::f@34:26 routes=ord(::->X@30:27) mark=@32:10
 35:19-35:20  using-directive  'm' -> m@10:11 in=using-directive@35:3 routes=ord(::->m@10:11) mark=@34:26
 36:13-36:14  expr  'v' -> m::v@10:19 in=X<int>::loc@36:7 udir=m@35:3 routes=ord(::,udir=m@35:3->m::v@10:19) mark=@36:7 block-udir
 37:9-37:12  expr  'loc' -> X<int>::loc@36:7 in=X<int>::f@34:26 mark=@36:7 block-udir
 34:26-34:27  redecl  'f' -> X<int>::f@31:8 q=34:18 in=X<int>::f@34:26 mark=@32:10
-39:20-39:21  nns  'X' -> X@30:27 in=X<int>::Y@39:28 mark=@36:7
+39:20-39:21  nns  'X' -> X@30:27 in=X<int>::Y@39:28 routes=ord(::->X@30:27) mark=@36:7
 39:28-39:29  redecl  'Y' -> X<int>::Y@32:10 q=39:20 in=X<int>::Y@39:28 mark=@36:7
 41:11-41:12  expr  'q' -> X<int>::Y::q@40:7 in=X<int>::Y::r@41:7 mark=@42:8
 43:21-43:22  using-directive  'k' -> k@11:11 in=using-directive@43:5 routes=ord(::->k@11:11) mark=@42:8

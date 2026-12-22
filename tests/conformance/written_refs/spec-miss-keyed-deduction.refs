@@ -13,5 +13,5 @@ spec-miss  9:67 spec=k@9:23 frame=instantiation
 11:10-11:11  expr  'o' -> o@10:17 in=k@9:23
 11:12-11:13  member  'm' -> (dependent) in=k@9:23
 11:12-11:13  member  'm' -> S::X::m@8:27 spec=k<S>@9:23
-13:11-13:12  type  'S' -> S@8:8 in=r@13:5
+13:11-13:12  type  'S' -> S@8:8 in=r@13:5 routes=ord(::->S@8:8)
 13:9-13:10  expr  'k' -> k<S>@9:23 found=k@9:23 in=r@13:5 adl-ns= routes=ord(::->k@9:23)

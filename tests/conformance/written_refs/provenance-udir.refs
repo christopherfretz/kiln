@@ -25,4 +25,4 @@
 58:18-58:19  expr  'y' -> a::y@17:5 found=e::y@53:10 in=g::h@58:5 udir=e@57:1 routes=ord(::,udir=e@57:1->e::y@53:10)
 66:17-66:19  using-directive  'dd' -> dd@61:11 in=using-directive@66:1 routes=ord(::->dd@61:11)
 68:18-68:20  expr  'dk' -> dd::dk@62:5 in=k::m@68:5 udir=dd@66:1 routes=ord(::,udir=dd@66:1,steps=inline:k::v2@65:18>udir:dd@66:1->dd::dk@62:5)
-73:18-73:20  expr  'dv' -> own::dv@72:5 in=own::n@73:5
+73:18-73:20  expr  'dv' -> own::dv@72:5 in=own::n@73:5 routes=ord(own@71:11->own::dv@72:5)

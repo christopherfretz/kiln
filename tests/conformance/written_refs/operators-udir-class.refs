@@ -1,4 +1,4 @@
-18:17-18:18  type  'S' -> n::S@17:8 in=(anonymous)@18:18
+18:17-18:18  type  'S' -> n::S@17:8 in=(anonymous)@18:18 routes=ord(n@16:11->n::S@17:8)
 19:17-19:18  nns  'a' -> a@12:11 in=(anonymous)@19:21 routes=ord(::->a@12:11)
 19:20-19:21  type  'U' -> a::U@13:8 q=19:17 in=(anonymous)@19:21 routes=qual(a@12:11->a::U@13:8)
 22:17-22:18  using-directive  'n' -> n@16:11 in=using-directive@22:1 routes=ord(::->n@16:11)
@@ -24,7 +24,7 @@
 44:45-44:47  operator  '==' def=n::operator==@18:6 udir=n@22:1
 44:45-44:47  operator  '==' def=n::operator==@19:6 udir=n@22:1
 44:45-44:47  operator  '==' -> n::operator==@18:6 key=partial:C::has_eq@44:10<n::S, void> how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6)
-44:20-44:26  template  'void_t' -> void_t@24:27 in=C::has_eq@44:10
+44:20-44:26  template  'void_t' -> void_t@24:27 in=C::has_eq@44:10 routes=ord(::->void_t@24:27)
 44:10-44:16  spec-target  'has_eq' -> C::has_eq@40:43 in=C::has_eq@44:10
 29:27-29:28  expr  's' -> s@29:15 in=C::g@29:8
 29:29-29:31  operator  '==' -> n::operator==@18:6 in=C::g@29:8 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
@@ -66,17 +66,17 @@
 57:47-57:49  operator  '==' def=n::operator==@18:6 udir=n@22:1
 57:47-57:49  operator  '==' def=n::operator==@19:6 udir=n@22:1
 57:47-57:49  operator  '==' -> n::operator==@18:6 spec=Control::dep<n::S>@57:27 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
-60:12-60:13  type  'C' -> C@27:8 in=c@60:14
-60:17-60:18  nns  'C' -> C@27:8 in=cn@60:27
+60:12-60:13  type  'C' -> C@27:8 in=c@60:14 routes=ord(::->C@27:8)
+60:17-60:18  nns  'C' -> C@27:8 in=cn@60:27 routes=ord(::->C@27:8)
 60:20-60:26  type  'Nested' -> C::Nested@33:10 q=60:17 in=cn@60:27
 60:34-60:35  nns  'n' -> n@16:11 in=cts@60:40 routes=ord(::->n@16:11)
 60:37-60:38  type  'S' -> n::S@17:8 q=60:34 in=cts@60:40 routes=qual(n@16:11->n::S@17:8)
-60:31-60:33  template  'CT' -> CT@49:27 in=cts@60:40
+60:31-60:33  template  'CT' -> CT@49:27 in=cts@60:40 routes=ord(::->CT@49:27)
 60:48-60:49  nns  'a' -> a@12:11 in=ctu@60:54 routes=ord(::->a@12:11)
 60:51-60:52  type  'U' -> a::U@13:8 q=60:48 in=ctu@60:54 routes=qual(a@12:11->a::U@13:8)
-60:45-60:47  template  'CT' -> CT@49:27 in=ctu@60:54
-60:59-60:61  template  'CT' -> CT@49:27 in=cti@60:67
-60:72-60:79  type  'Control' -> Control@55:8 in=ctrl@60:80
+60:45-60:47  template  'CT' -> CT@49:27 in=ctu@60:54 routes=ord(::->CT@49:27)
+60:59-60:61  template  'CT' -> CT@49:27 in=cti@60:67 routes=ord(::->CT@49:27)
+60:72-60:79  type  'Control' -> Control@55:8 in=ctrl@60:80 routes=ord(::->Control@55:8)
 60:86-60:87  nns  'n' -> n@16:11 in=s@60:91 routes=ord(::->n@16:11)
 60:89-60:90  type  'S' -> n::S@17:8 q=60:86 in=s@60:91 routes=qual(n@16:11->n::S@17:8)
 61:12-61:13  nns  'a' -> a@12:11 in=u@61:17 routes=ord(::->a@12:11)
@@ -104,7 +104,7 @@
 69:9-69:10  expr  'c' -> c@60:14 in=drive@60:6
 69:11-69:19  member  'm_nondep' -> C::m_nondep<int>@38:27 found=C::m_nondep@38:27 in=drive@60:6
 69:20-69:21  expr  's' -> s@60:91 in=drive@60:6
-70:9-70:10  nns  'C' -> C@27:8 in=drive@60:6
+70:9-70:10  nns  'C' -> C@27:8 in=drive@60:6 routes=ord(::->C@27:8)
 70:19-70:20  nns  'n' -> n@16:11 in=drive@60:6 routes=ord(::->n@16:11)
 70:22-70:23  type  'S' -> n::S@17:8 q=70:19 in=drive@60:6 routes=qual(n@16:11->n::S@17:8)
 70:12-70:18  nns  'has_eq' -> C::has_eq@40:43 q=70:9 in=drive@60:6

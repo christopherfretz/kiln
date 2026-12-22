@@ -32,7 +32,7 @@
 29:20-29:21  type  'X' -> (dependent) q=29:17 in=Body::p1@29:23 dep-lookup=type-member exp=29:3
 29:20-29:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
 29:20-29:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
-19:17-19:21  template  'Pair' -> Pair@11:35 in=Body::p1@29:23 exp=29:3
+19:17-19:21  template  'Pair' -> Pair@11:35 in=Body::p1@29:23 exp=29:3 routes=ord(::->Pair@11:35)
 30:17-30:18  nns  'T' -> T@22:16 in=Body::p2@30:23 exp=30:3
 30:20-30:21  type  'X' -> (dependent) q=30:17 in=Body::p2@30:23 dep-lookup=type-member exp=30:3
 30:20-30:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
@@ -41,7 +41,7 @@
 30:20-30:21  type  'X' -> (dependent) q=30:17 in=Body::p2@30:23 dep-lookup=type-member exp=30:3
 30:20-30:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
 30:20-30:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
-19:17-19:21  template  'Pair' -> Pair@11:35 in=Body::p2@30:23 exp=30:3
+19:17-19:21  template  'Pair' -> Pair@11:35 in=Body::p2@30:23 exp=30:3 routes=ord(::->Pair@11:35)
 31:28-31:29  nns  'T' -> T@22:16 in=Body::U1@31:9 exp=31:14
 31:31-31:32  type  'X' -> (dependent) q=31:28 in=Body::U1@31:9 dep-lookup=type-member exp=31:14
 31:31-31:32  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
@@ -95,7 +95,7 @@
 40:54-40:55  type  'X' -> (dependent) q=40:51 in=Partial@40:26 dep-lookup=type-member
 40:54-40:55  type  'X' -> n::S1::X@13:20 key=partial:Partial@40:26<n::S1, void>
 40:54-40:55  type  'X' -> n::S2::X@14:20 key=partial:Partial@40:26<n::S2, void>
-40:37-40:41  template  'Void' -> Void@10:26 in=Partial@40:26
+40:37-40:41  template  'Void' -> Void@10:26 in=Partial@40:26 routes=ord(::->Void@10:26)
 40:26-40:33  spec-target  'Partial' -> Partial@39:40 in=Partial@40:26
 41:17-41:18  nns  'T' -> T@40:16 in=Partial::m1@41:23 exp=41:3
 41:20-41:21  type  'X' -> (dependent) q=41:17 in=Partial::m1@41:23 dep-lookup=type-member exp=41:3
@@ -110,7 +110,7 @@
 46:64-46:65  type  'X' -> (dependent) q=46:61 in=PartialMacro@46:26 dep-lookup=type-member exp=46:47
 46:64-46:65  type  'X' -> n::S1::X@13:20 key=partial:PartialMacro@46:26<n::S1, void>
 46:64-46:65  type  'X' -> n::S2::X@14:20 key=partial:PartialMacro@46:26<n::S2, void>
-46:42-46:46  template  'Void' -> Void@10:26 in=PartialMacro@46:26
+46:42-46:46  template  'Void' -> Void@10:26 in=PartialMacro@46:26 routes=ord(::->Void@10:26)
 46:26-46:38  spec-target  'PartialMacro' -> PartialMacro@45:40 in=PartialMacro@46:26
 47:17-47:18  nns  'T' -> T@46:16 in=PartialMacro::m1@47:23 exp=47:3
 47:20-47:21  type  'X' -> (dependent) q=47:17 in=PartialMacro::m1@47:23 dep-lookup=type-member exp=47:3
@@ -122,22 +122,22 @@
 48:20-48:21  type  'X' -> n::S2::X@14:20 spec=PartialMacro<n::S2>@46:26
 51:6-51:7  nns  'n' -> n@12:11 in=b1@51:13 routes=ord(::->n@12:11)
 51:9-51:11  type  'S1' -> n::S1@13:8 q=51:6 in=b1@51:13 routes=qual(n@12:11->n::S1@13:8)
-51:1-51:5  template  'Body' -> Body@22:26 in=b1@51:13
+51:1-51:5  template  'Body' -> Body@22:26 in=b1@51:13 routes=ord(::->Body@22:26)
 52:6-52:7  nns  'n' -> n@12:11 in=b2@52:13 routes=ord(::->n@12:11)
 52:9-52:11  type  'S2' -> n::S2@14:8 q=52:6 in=b2@52:13 routes=qual(n@12:11->n::S2@14:8)
-52:1-52:5  template  'Body' -> Body@22:26 in=b2@52:13
+52:1-52:5  template  'Body' -> Body@22:26 in=b2@52:13 routes=ord(::->Body@22:26)
 53:9-53:10  nns  'n' -> n@12:11 in=p1@53:16 routes=ord(::->n@12:11)
 53:12-53:14  type  'S1' -> n::S1@13:8 q=53:9 in=p1@53:16 routes=qual(n@12:11->n::S1@13:8)
-53:1-53:8  template  'Partial' -> Partial@39:40 in=p1@53:16
+53:1-53:8  template  'Partial' -> Partial@39:40 in=p1@53:16 routes=ord(::->Partial@39:40)
 54:9-54:10  nns  'n' -> n@12:11 in=p2@54:16 routes=ord(::->n@12:11)
 54:12-54:14  type  'S2' -> n::S2@14:8 q=54:9 in=p2@54:16 routes=qual(n@12:11->n::S2@14:8)
-54:1-54:8  template  'Partial' -> Partial@39:40 in=p2@54:16
+54:1-54:8  template  'Partial' -> Partial@39:40 in=p2@54:16 routes=ord(::->Partial@39:40)
 55:14-55:15  nns  'n' -> n@12:11 in=pm1@55:21 routes=ord(::->n@12:11)
 55:17-55:19  type  'S1' -> n::S1@13:8 q=55:14 in=pm1@55:21 routes=qual(n@12:11->n::S1@13:8)
-55:1-55:13  template  'PartialMacro' -> PartialMacro@45:40 in=pm1@55:21
+55:1-55:13  template  'PartialMacro' -> PartialMacro@45:40 in=pm1@55:21 routes=ord(::->PartialMacro@45:40)
 56:14-56:15  nns  'n' -> n@12:11 in=pm2@56:21 routes=ord(::->n@12:11)
 56:17-56:19  type  'S2' -> n::S2@14:8 q=56:14 in=pm2@56:21 routes=qual(n@12:11->n::S2@14:8)
-56:1-56:13  template  'PartialMacro' -> PartialMacro@45:40 in=pm2@56:21
+56:1-56:13  template  'PartialMacro' -> PartialMacro@45:40 in=pm2@56:21 routes=ord(::->PartialMacro@45:40)
 keys  key=partial:Partial@40:26<n::S1, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:Partial@40:26<n::S1, void> place=written:template@53:1
 keys  key=partial:Partial@40:26<n::S1, void> place=unplaced reason=unrecorded-selection

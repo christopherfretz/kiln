@@ -504,7 +504,7 @@ int use_std() {{ return f_shl_std(os_g); }}
                 );
             }
 
-            // f_functor: 2 insts (Unknown + LengthObserved)
+            // f_functor: 2 insts (Decays via WP-5520 R2 for FunDec + LengthObserved for FunArr)
             {
                 let lit = find_literal_containing(fe.ast, "r1_functor");
                 let (pat, insts) = split_pattern_and_insts(fe.ast, "f_functor");
@@ -513,7 +513,7 @@ int use_std() {{ return f_shl_std(os_g); }}
                     .iter()
                     .map(|&d| (d, stringized_literal_kind_in(session, d, lit)))
                     .collect();
-                assert_eq!(kinds.iter().filter(|x| x.1 == StringizedKind::Unknown).count(), 1);
+                assert_eq!(kinds.iter().filter(|x| x.1 == StringizedKind::Decays).count(), 1);
                 let bound = kinds.iter().find(|x| x.1 == StringizedKind::LengthObserved).unwrap().0;
                 assert_no_decay_of_literal_in_body(
                     fe.ast,
@@ -1714,7 +1714,9 @@ fn non_pattern_holders_never_answer_deferred_and_bounds_and_exclusions() {
 int rep(const char *, int x) { return x; }
 int last() { return rep(S(zz_last), 1); }
 ";
-    // 2. Last expression in the unit is a valid StringLiteral (1-based id == exprs.len()).
+    // 2. Last expression in the unit is a valid StringLiteral (1-based id == exprs.len()):
+    //    no-panic boundary check (the append-only arena pushes every parent use after its
+    //    literal child, so the final expression has no use and always answers Unknown).
     let last_expr_src = r"
 #define S(x) #x
 void last_expr_fn() { S(zz_last_expr); }
@@ -1882,6 +1884,205 @@ int use_excl() {
                         StringizedKind::Unknown
                     );
                 }
+            }
+        });
+    }
+}
+
+/// Pins that a concrete lambda call-operator specialization (or non-generic
+/// lambda call operator instantiated inside a function template specialization)
+/// holding a nested generic lambda never answers `Deferred` (must answer
+/// `Unknown` at both compat 19 and 22), while the template pattern holders of
+/// the same literals answer `Deferred` and the instantiated inner generic
+/// lambda specializations answer `LengthObserved` (WP-5517).
+#[allow(clippy::too_many_lines)]
+#[test]
+fn lambda_call_op_specializations_holding_nested_generic_lambda_answer_unknown() {
+    let src = r"
+#define S(x) #x
+template<unsigned long N> int rep_arr(const char (&)[N], int x) { return int(N) + x; }
+int a7() { auto o = [](auto a) { auto i = [](auto b) { return rep_arr(S(a7_lit), b); }; return i(a); }; return o(1); }
+template<class T> int a7t(T t) { auto o = [](auto a) { auto i = [](auto b) { return rep_arr(S(a7t_lit), b); }; return i(a); }; return o(t); }
+template<class T> int a12(T t) { auto n = [t]() { auto g = [](auto v) { return rep_arr(S(a12_lit), v); }; return g(t); }; return n(); }
+int use() { return a7() + a7t(1) + a12(1); }
+";
+
+    for compat in [19u8, 22u8] {
+        parse_pinned(src, compat, |fe, session| {
+            let ast = fe.ast;
+            assert_no_non_pattern_holder_deferred(
+                ast,
+                session,
+                &format!("nested_gen_lambda_spec compat={compat}"),
+            );
+
+            // 1. a7(): ordinary function holding generic lambda `o`, whose
+            //    instantiation `o::operator()<int>` holds nested generic lambda `i`.
+            {
+                let lit = find_literal_containing(ast, "a7_lit");
+                let a7_fns = find_fn_decls(ast, "a7");
+                assert_eq!(a7_fns.len(), 1);
+                let a7_fn = a7_fns[0];
+                let o_ops = call_ops_under(ast, a7_fn);
+                let o_pat = *o_ops.iter().find(|&&d| is_pattern_fn(ast, d)).expect("o pattern");
+                let o_spec =
+                    *o_ops.iter().find(|&&d| !is_pattern_fn(ast, d)).expect("o::operator()<int>");
+                let i_in_o_pat = call_ops_under(ast, o_pat);
+                assert_eq!(i_in_o_pat.len(), 1);
+                let i_in_o_spec = call_ops_under(ast, o_spec);
+                let i_spec_pat =
+                    *i_in_o_spec.iter().find(|&&d| is_pattern_fn(ast, d)).expect("i pattern");
+                let i_spec_inst = *i_in_o_spec
+                    .iter()
+                    .find(|&&d| !is_pattern_fn(ast, d))
+                    .expect("i::operator()<int>");
+
+                // Non-pattern holders (`a7` and `o::operator()<int>`) must answer Unknown.
+                assert_eq!(
+                    stringized_literal_kind_in(session, a7_fn, lit),
+                    StringizedKind::Unknown,
+                    "compat={compat}: ordinary a7() must answer Unknown"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, o_spec, lit),
+                    StringizedKind::Unknown,
+                    "compat={compat}: o::operator()<int> in a7 must answer Unknown"
+                );
+                // Pattern holders (`o` pattern and `i` patterns) answer Deferred because
+                // `rep_arr(S(a7_lit), b)` is a deferred call in the pattern with no observer.
+                for pat_h in [o_pat, i_in_o_pat[0], i_spec_pat] {
+                    assert_eq!(
+                        stringized_literal_kind_in(session, pat_h, lit),
+                        StringizedKind::Deferred,
+                        "compat={compat}: pattern holder in a7 must answer Deferred"
+                    );
+                }
+                // Instantiated inner specialization binds `const char (&)[N]` -> LengthObserved.
+                assert_eq!(
+                    stringized_literal_kind_in(session, i_spec_inst, lit),
+                    StringizedKind::LengthObserved,
+                    "compat={compat}: i::operator()<int> in a7 observes array length"
+                );
+                assert_no_decay_of_literal_in_body(
+                    ast,
+                    ast.decls.function(i_spec_inst).unwrap().body.unwrap(),
+                    lit,
+                    "a7 i::operator()<int>",
+                );
+            }
+
+            // 2. a7t<T>(): function template holding generic lambda `o`, whose
+            //    instantiation `o::operator()<int>` inside `a7t<int>` holds generic lambda `i`.
+            {
+                let lit = find_literal_containing(ast, "a7t_lit");
+                let (a7t_pat, a7t_insts) = split_pattern_and_insts(ast, "a7t");
+                assert_eq!(a7t_insts.len(), 1);
+                let a7t_inst = a7t_insts[0];
+                let o_in_inst = call_ops_under(ast, a7t_inst);
+                let o_inst_pat = *o_in_inst
+                    .iter()
+                    .find(|&&d| is_pattern_fn(ast, d))
+                    .expect("o pattern in a7t<int>");
+                let o_inst_spec = *o_in_inst
+                    .iter()
+                    .find(|&&d| !is_pattern_fn(ast, d))
+                    .expect("o::operator()<int> in a7t<int>");
+                let i_in_o_spec = call_ops_under(ast, o_inst_spec);
+                let i_spec_pat = *i_in_o_spec
+                    .iter()
+                    .find(|&&d| is_pattern_fn(ast, d))
+                    .expect("i pattern in a7t<int>");
+                let i_spec_inst = *i_in_o_spec
+                    .iter()
+                    .find(|&&d| !is_pattern_fn(ast, d))
+                    .expect("i::operator()<int> in a7t<int>");
+
+                // Non-pattern holders (`a7t<int>` and `o::operator()<int>`) must answer Unknown.
+                assert_eq!(
+                    stringized_literal_kind_in(session, a7t_inst, lit),
+                    StringizedKind::Unknown,
+                    "compat={compat}: a7t<int> must answer Unknown"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, o_inst_spec, lit),
+                    StringizedKind::Unknown,
+                    "compat={compat}: o::operator()<int> in a7t<int> must answer Unknown"
+                );
+                // Pattern holders (`a7t` pattern, `o` pattern in `a7t<int>`, and `i` pattern)
+                // answer Deferred because the inner `rep_arr(S(a7t_lit), b)` call is deferred.
+                for pat_h in [a7t_pat, o_inst_pat, i_spec_pat] {
+                    assert_eq!(
+                        stringized_literal_kind_in(session, pat_h, lit),
+                        StringizedKind::Deferred,
+                        "compat={compat}: pattern holder in a7t must answer Deferred"
+                    );
+                }
+                assert_eq!(
+                    stringized_literal_kind_in(session, i_spec_inst, lit),
+                    StringizedKind::LengthObserved,
+                    "compat={compat}: i::operator()<int> in a7t<int> observes array length"
+                );
+                assert_no_decay_of_literal_in_body(
+                    ast,
+                    ast.decls.function(i_spec_inst).unwrap().body.unwrap(),
+                    lit,
+                    "a7t<int> i::operator()<int>",
+                );
+            }
+
+            // 3. a12<T>(): function template holding non-generic lambda `n`, whose
+            //    concrete `operator()` inside `a12<int>` holds generic lambda `g`.
+            {
+                let lit = find_literal_containing(ast, "a12_lit");
+                let (a12_pat, a12_insts) = split_pattern_and_insts(ast, "a12");
+                assert_eq!(a12_insts.len(), 1);
+                let a12_inst = a12_insts[0];
+                let n_in_pat = call_ops_under(ast, a12_pat);
+                assert_eq!(n_in_pat.len(), 1);
+                let n_in_inst = call_ops_under(ast, a12_inst);
+                assert_eq!(n_in_inst.len(), 1);
+                let n_inst_op = n_in_inst[0];
+                let g_in_n_inst = call_ops_under(ast, n_inst_op);
+                let g_inst_pat = *g_in_n_inst
+                    .iter()
+                    .find(|&&d| is_pattern_fn(ast, d))
+                    .expect("g pattern in a12<int>");
+                let g_inst_spec = *g_in_n_inst
+                    .iter()
+                    .find(|&&d| !is_pattern_fn(ast, d))
+                    .expect("g::operator()<int> in a12<int>");
+
+                // Non-pattern holders (`a12<int>` and `n::operator()` in `a12<int>`) answer Unknown.
+                assert_eq!(
+                    stringized_literal_kind_in(session, a12_inst, lit),
+                    StringizedKind::Unknown,
+                    "compat={compat}: a12<int> must answer Unknown"
+                );
+                assert_eq!(
+                    stringized_literal_kind_in(session, n_inst_op, lit),
+                    StringizedKind::Unknown,
+                    "compat={compat}: n::operator() in a12<int> must answer Unknown"
+                );
+                // Pattern holders (`a12` pattern, `n` pattern, and `g` pattern) answer Deferred
+                // because `rep_arr(S(a12_lit), v)` is deferred with no observer in the pattern.
+                for pat_h in [a12_pat, n_in_pat[0], g_inst_pat] {
+                    assert_eq!(
+                        stringized_literal_kind_in(session, pat_h, lit),
+                        StringizedKind::Deferred,
+                        "compat={compat}: pattern holder in a12 must answer Deferred"
+                    );
+                }
+                assert_eq!(
+                    stringized_literal_kind_in(session, g_inst_spec, lit),
+                    StringizedKind::LengthObserved,
+                    "compat={compat}: g::operator()<int> in a12<int> observes array length"
+                );
+                assert_no_decay_of_literal_in_body(
+                    ast,
+                    ast.decls.function(g_inst_spec).unwrap().body.unwrap(),
+                    lit,
+                    "a12<int> g::operator()<int>",
+                );
             }
         });
     }
