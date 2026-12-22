@@ -7585,8 +7585,11 @@ WP-5518 adds the unit-wide aggregate query
 from a lazy per-session index built once on first call (sessions that never
 call either query pay nothing):
 
-- **Direct holders**. `holders` lists, in deterministic declaration order,
-  every accepted function-like definition (ordinary function, template pattern,
+- **Direct holders**. `holders` lists, in `DeclId` order (the order in which
+  kiln created the declarations): deterministic for a unit and its options; a
+  specialization created by a use before the pattern's definition precedes the
+  pattern; a client must not read meaning into the position. It includes every
+  accepted function-like definition (ordinary function, template pattern,
   implicit or explicit specialization with a body here, class-template or
   specialization member, lambda call-operator pattern and each of its
   specializations) whose own body directly holds `literal`, paired with that
@@ -7596,9 +7599,9 @@ call either query pay nothing):
   as a plain call argument inside a lambda body answers `Unknown` today
   (unchanged from WP-5503). An occurrence in a body outside the evaluated
   call/bound walker (such as a structured binding initializer, range-for
-  statement, `if constexpr`, capture initializer, or `try`/`asm`/coroutine
-  statement) attributes `Unknown` to that holder unless the holder also observes
-  the array bound.
+  statement, `if constexpr`, capture initializer, parenthesized aggregate
+  initialization, or `try`/`asm`/coroutine statement) attributes `Unknown` to
+  that holder unless the holder also observes the array bound.
 - **Exactness and `HoldersInexactReason`**. `exact` is `true` only when
   `holders` is guaranteed to cover every place in this translation unit where
   `literal` is evaluated or observed; unreachable tentative-parse orphan
@@ -7611,9 +7614,12 @@ call either query pay nothing):
      `holders` is empty.
   2. `ImportedUnit`: `literal` or any declaration holding it belongs to an
      imported unit (named module or header unit) whose BMI image may omit
-     non-inline bodies; a literal originating in the importing unit's own code
-     is unaffected. PCH snapshot restore preserves the full AST and returns
-     identical answers to a direct parse.
+     non-inline bodies; a specialization of an imported template is
+     conservatively treated as belonging to the imported unit even when defined
+     in the importing unit, while a literal originating in the importing unit's
+     own non-imported declarations is unaffected. PCH snapshot restore preserves
+     the full AST and returns identical answers (in the same `DeclId` order) to
+     a direct parse.
   3. `DuplicateDeliveredLoc`: more than one reachable `StringLiteral` carries
      the same macro-delivered token location.
   4. `DisallowedHolder`: `literal` occurs directly inside a function-like
