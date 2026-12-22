@@ -1,19 +1,20 @@
-//! WP-5518. Unit-wide aggregate stringized-literal holder enumeration
+//! WP-5518 / WP-5524. Unit-wide aggregate stringized-literal holder enumeration
 //! (`stringized_literal_holders`, `stringized_literal_holders_at`), exactness
-//! causes (`HoldersInexactReason`), and whole-literal verdict
-//! ([cpp.stringize], [temp.dep.expr], [conv.array], [over.match]).
+//! causes (`HoldersInexactReason`), `DeclId` holder order, and whole-literal
+//! verdict ([cpp.stringize], [temp.dep.expr], [conv.array], [over.match]).
 //!
 //! Reduced from real code.
 
 use std::sync::Arc;
 
 use kiln_ast::decl::{DeclKind, TemplLinkKind};
+use kiln_ast::dump::AstNames;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::{Ast, DeclId, ExprId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_driver::front_end::{FrontEnd, run_front_end};
 use kiln_driver::{
-    HoldersInexactReason, Io, SharedWriter, StringizedHolder, StringizedKind,
+    HoldersInexactReason, Io, SharedWriter, StringizedHolders, StringizedKind,
     stringized_literal_holders, stringized_literal_holders_at, stringized_literal_kind,
     stringized_literal_kind_in,
 };
@@ -27,6 +28,41 @@ use kiln_source::{Loc, SourceManager};
 use super::{RequalSession, Scratch, ns, options};
 
 const TARGET: &str = "--target=aarch64-unknown-linux-gnu";
+
+#[derive(Debug, PartialEq, Eq)]
+struct HoldersSnap {
+    holders: Vec<(String, StringizedKind)>,
+    exact: bool,
+    inexact_reason: Option<HoldersInexactReason>,
+    verdict: StringizedKind,
+}
+
+fn snap(
+    holders: &[(&str, StringizedKind)],
+    exact: bool,
+    inexact_reason: Option<HoldersInexactReason>,
+    verdict: StringizedKind,
+) -> HoldersSnap {
+    HoldersSnap {
+        holders: holders.iter().map(|&(name, kind)| (name.to_owned(), kind)).collect(),
+        exact,
+        inexact_reason,
+        verdict,
+    }
+}
+
+fn holders_snap(ast: &Ast, r: &StringizedHolders) -> HoldersSnap {
+    let names = AstNames::new(ast);
+    let holders = r
+        .holders
+        .iter()
+        .map(|h| {
+            let suffix = if is_pattern_fn(ast, h.holder) { " [pattern]" } else { "" };
+            (format!("{}{suffix}", names.decl_key(h.holder)), h.kind)
+        })
+        .collect();
+    HoldersSnap { holders, exact: r.exact, inexact_reason: r.inexact_reason, verdict: r.verdict }
+}
 
 fn parse_pinned<T: Send>(
     src: &str,
@@ -97,6 +133,32 @@ fn find_macro_literal_containing(ast: &Ast, needle: &str) -> ExprId {
     found[0]
 }
 
+fn find_macro_literal_eq(ast: &Ast, exact_text: &str) -> ExprId {
+    let reachable = ast.reachable_exprs();
+    let mut found = Vec::new();
+    for (idx, &is_reach) in reachable.iter().enumerate().take(ast.exprs.len() + 1).skip(1) {
+        if !is_reach {
+            continue;
+        }
+        let lit = ExprId::new(u32::try_from(idx).unwrap());
+        if ast.exprs.get(lit).kind() == ExprKind::StringLiteral
+            && ast.string_token_locs(lit).any(|l| !l.is_file())
+        {
+            let (_, bytes) = ast.strings.get(ast.exprs.string_lit(lit));
+            let text = String::from_utf8_lossy(bytes);
+            if text == exact_text {
+                found.push(lit);
+            }
+        }
+    }
+    assert_eq!(
+        found.len(),
+        1,
+        "expected 1 reachable macro StringLiteral equal to {exact_text:?}, got {found:?}"
+    );
+    found[0]
+}
+
 fn first_macro_loc(ast: &Ast, lit: ExprId) -> Loc {
     ast.string_token_locs(lit).find(|l| !l.is_file()).expect("macro token loc")
 }
@@ -114,17 +176,14 @@ fn find_fn_decls(ast: &Ast, name: &str) -> Vec<DeclId> {
 }
 
 fn is_pattern_fn(ast: &Ast, d: DeclId) -> bool {
-    if ast.decls.function(d).is_some_and(|f| {
-        matches!(
-            f.templ.get(),
-            Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
-        )
-    }) {
-        return true;
-    }
-    let mut ctx = ast.decls.get(d).ctx();
-    while let Some(c) = ctx {
-        if ast.decls.get(c).kind() == DeclKind::ClassTemplatePartialSpecialization
+    let mut cur = Some(d);
+    while let Some(c) = cur {
+        if ast.decls.function(c).is_some_and(|f| {
+            matches!(
+                f.templ.get(),
+                Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
+            )
+        }) || ast.decls.get(c).kind() == DeclKind::ClassTemplatePartialSpecialization
             || ast.decls.record(c).is_some_and(|r| {
                 matches!(
                     r.templ.get(),
@@ -134,16 +193,178 @@ fn is_pattern_fn(ast: &Ast, d: DeclId) -> bool {
         {
             return true;
         }
-        ctx = ast.decls.get(c).ctx();
+        cur = ast.decls.get(c).ctx();
     }
     false
 }
 
-fn assert_by_loc_matches(fe: &FrontEnd<'_, '_>, session: &RequalSession<'_, '_>, lit: ExprId) {
+fn assert_holders_eq(
+    ast: &Ast,
+    session: &RequalSession<'_, '_>,
+    lit: ExprId,
+    expected: &HoldersSnap,
+    ctx: &str,
+) {
     let by_id = stringized_literal_holders(session, lit);
-    let at = first_macro_loc(fe.ast, lit);
-    let by_loc = stringized_literal_holders_at(session, at);
-    assert_eq!(by_id, by_loc, "holders_at must match holders for unique delivered loc");
+    let by_loc = stringized_literal_holders_at(session, first_macro_loc(ast, lit));
+    assert_eq!(by_id, by_loc, "{ctx}: holders_at must match holders for unique delivered loc");
+    assert_eq!(holders_snap(ast, &by_id), *expected, "{ctx}");
+}
+
+/// Builds a PCH snapshot from `header_body`, restores it, parses `consumer`,
+/// and returns the [`HoldersSnap`] for each exact-match literal needle.
+#[allow(clippy::too_many_lines, reason = "full PCH build and snapshot restore pipeline")]
+fn pch_restore_snaps(
+    header_body: &str,
+    consumer: &str,
+    compat: u8,
+    keys: bool,
+    needles: &[&str],
+) -> Vec<HoldersSnap> {
+    let scratch = Scratch::new();
+    let hdr_path = scratch.write("wp5518.h", header_body);
+    let pch_path = scratch.0.join("wp5518.pch");
+    let main_path = scratch.write("use.cpp", consumer);
+    let mut pch_args = vec![
+        "-std=c++20".to_owned(),
+        TARGET.to_owned(),
+        format!("-fclang-compat={compat}"),
+        "-fkiln-written-refs".to_owned(),
+        "-fkiln-decl-extents".to_owned(),
+        "-fkiln-pch-snapshot".to_owned(),
+    ];
+    if keys {
+        pch_args.push("-fkiln-written-ref-keys".to_owned());
+    }
+    pch_args.extend([
+        "-x".to_owned(),
+        "c++-header".to_owned(),
+        hdr_path.to_str().unwrap().to_owned(),
+        "-o".to_owned(),
+        pch_path.to_str().unwrap().to_owned(),
+    ]);
+    let code = kiln_driver::run(
+        &pch_args,
+        Io {
+            stdout: Box::new(std::io::sink()),
+            stderr: SharedWriter::new(std::io::sink()),
+            stdin: Box::new(std::io::empty()),
+        },
+    );
+    assert_eq!(code, 0, "compat {compat} keys {keys} PCH build failed");
+
+    let pch_bytes = std::fs::read(&pch_path).unwrap();
+    let lay = kiln_driver::pch_fuzz::layout(&pch_bytes).expect("pch layout");
+    let section = &pch_bytes[lay.snapshot().expect("snapshot section")];
+    let roots_start =
+        kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
+    let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
+    let sm: SourceManager = reader.get().expect("SourceManager");
+    let interner: Arc<Interner> = reader.get().expect("Interner");
+    let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    engine.snap_restore(&mut reader).expect("DiagEngine");
+    let mut pp_opts = PpOptions::new(Std::Cxx20);
+    pp_opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.snap_restore(&mut reader).expect("Preprocessor");
+    let mut popts = ParseOptions {
+        std: Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: keys,
+        decl_extents: true,
+        ..ParseOptions::default()
+    };
+    popts.clang_compat = u32::from(compat);
+    let target = Target::from_triple("aarch64-unknown-linux-gnu").expect("aarch64 target");
+    let mut sema = kiln_parse::new_sema(
+        Arc::clone(&interner),
+        &engine,
+        target.clone(),
+        &popts,
+        ConstexprLimits::default(),
+    );
+    sema.snap_restore(&mut reader).expect("Sema");
+    sema.ast.written_refs.begin_ns_layout();
+    let main_id =
+        sm.add_virtual(&main_path.to_string_lossy(), consumer.to_owned()).expect("main file");
+    pp.enter_next_main_file(main_id).expect("enter main file");
+    pp.record_directive_sites();
+    let (tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+    assert_eq!(engine.error_count(), 0, "compat {compat} keys {keys}: PCH consumer errors");
+
+    let opening = ns(&tu.ast, &["wp5518_consumer_ns"]);
+    let session = RequalSession::with_retained_openings(
+        &tu.ast,
+        &sm,
+        pp.record().expect("pp record"),
+        &[opening],
+        tu.ast.symbols().intern("acme"),
+        &[],
+    )
+    .unwrap();
+    needles
+        .iter()
+        .map(|&needle| {
+            let lit = find_macro_literal_containing(&tu.ast, needle);
+            let r = stringized_literal_holders(&session, lit);
+            let r_loc = stringized_literal_holders_at(&session, first_macro_loc(&tu.ast, lit));
+            assert_eq!(r, r_loc, "pch compat {compat} keys {keys} {needle}: holders_at mismatch");
+            holders_snap(&tu.ast, &r)
+        })
+        .collect()
+}
+
+/// Direct-parse twin of [`pch_restore_snaps`] using `-include` of the same
+/// header and consumer source.
+fn direct_include_snaps(
+    header_body: &str,
+    consumer: &str,
+    compat: u8,
+    keys: bool,
+    needles: &[&str],
+) -> Vec<HoldersSnap> {
+    let scratch = Scratch::new();
+    let hdr_path = scratch.write("wp5518.h", header_body);
+    let main_path = scratch.write("use.cpp", consumer);
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        TARGET.to_owned(),
+        format!("-fclang-compat={compat}"),
+        "-include".to_owned(),
+        hdr_path.to_str().unwrap().to_owned(),
+        main_path.to_str().unwrap().to_owned(),
+    ];
+    let mut opts = options();
+    opts.written_ref_keys = keys;
+    let rep = run_front_end("kiln++", &args, opts, |fe| {
+        let opening = ns(fe.ast, &["wp5518_consumer_ns"]);
+        let session = RequalSession::with_retained_openings(
+            fe.ast,
+            fe.sm,
+            fe.pp.record().unwrap(),
+            &[opening],
+            fe.ast.symbols().intern("acme"),
+            &[],
+        )
+        .unwrap();
+        needles
+            .iter()
+            .map(|&needle| {
+                let lit = find_macro_literal_containing(fe.ast, needle);
+                let r = stringized_literal_holders(&session, lit);
+                let r_loc = stringized_literal_holders_at(&session, first_macro_loc(fe.ast, lit));
+                assert_eq!(
+                    r, r_loc,
+                    "direct compat {compat} keys {keys} {needle}: holders_at mismatch"
+                );
+                holders_snap(fe.ast, &r)
+            })
+            .collect::<Vec<_>>()
+    })
+    .unwrap();
+    assert_eq!(rep.errors, 0, "direct compat {compat} keys {keys}: {:?}", rep.first_error);
+    rep.value.unwrap()
 }
 
 #[test]
@@ -159,30 +380,35 @@ template <class T> struct P { int run() { return ONE(hw<T>(lib::S("123"))); } };
 template <class T> struct PTwin { int run_twin() { return TWIN(hw<T>(lib::S("456"))); } };
 int use() { return P<int>().run() + PTwin<int>().run_twin(); }
 "#;
+    let exp_repro = snap(
+        &[
+            ("P::run() [pattern]", StringizedKind::Deferred),
+            ("P<int>::run()", StringizedKind::Decays),
+        ],
+        true,
+        None,
+        StringizedKind::Deferred,
+    );
+    let exp_twin = snap(
+        &[
+            ("PTwin::run_twin() [pattern]", StringizedKind::Deferred),
+            ("PTwin<int>::run_twin()", StringizedKind::LengthObserved),
+        ],
+        true,
+        None,
+        StringizedKind::LengthObserved,
+    );
     for compat in [19u8, 22u8] {
         for keys in [false, true] {
             parse_pinned(src, compat, keys, false, |fe, session| {
-                // Repro: P<T>::run (Deferred) + P<int>::run (Decays) -> exact, Deferred.
+                let ctx = format!("compat {compat} keys {keys}");
                 let lit = find_macro_literal_containing(fe.ast, "hw<T>(lib::S(\"123\"))");
-                let runs = find_fn_decls(fe.ast, "run");
-                assert_eq!(runs.len(), 2, "compat {compat} keys {keys}");
-                let pat = *runs.iter().find(|&&d| is_pattern_fn(fe.ast, d)).unwrap();
-                let inst = *runs.iter().find(|&&d| !is_pattern_fn(fe.ast, d)).unwrap();
-
-                let res = stringized_literal_holders(session, lit);
-                assert!(res.exact, "compat {compat} keys {keys}: {res:?}");
-                assert_eq!(res.inexact_reason, None);
-                assert_eq!(res.verdict, StringizedKind::Deferred);
-                assert_eq!(
-                    res.holders,
-                    vec![
-                        StringizedHolder { holder: pat, kind: StringizedKind::Deferred },
-                        StringizedHolder { holder: inst, kind: StringizedKind::Decays },
-                    ]
-                );
-                assert_by_loc_matches(fe, session, lit);
+                assert_holders_eq(fe.ast, session, lit, &exp_repro, &format!("{ctx} repro"));
 
                 // Existing queries unchanged.
+                let runs = find_fn_decls(fe.ast, "run");
+                let pat = *runs.iter().find(|&&d| is_pattern_fn(fe.ast, d)).unwrap();
+                let inst = *runs.iter().find(|&&d| !is_pattern_fn(fe.ast, d)).unwrap();
                 assert_eq!(
                     stringized_literal_kind(session, first_macro_loc(fe.ast, lit)),
                     StringizedKind::Unknown
@@ -190,32 +416,17 @@ int use() { return P<int>().run() + PTwin<int>().run_twin(); }
                 assert_eq!(stringized_literal_kind_in(session, pat, lit), StringizedKind::Deferred);
                 assert_eq!(stringized_literal_kind_in(session, inst, lit), StringizedKind::Decays);
 
-                // Twin: PTwin<T>::run_twin (Deferred) + PTwin<int>::run_twin (LengthObserved)
-                // -> exact, LengthObserved.
                 let lit_twin = find_macro_literal_containing(fe.ast, "hw<T>(lib::S(\"456\"))");
-                let twin_runs = find_fn_decls(fe.ast, "run_twin");
-                assert_eq!(twin_runs.len(), 2);
-                let tpat = *twin_runs.iter().find(|&&d| is_pattern_fn(fe.ast, d)).unwrap();
-                let tinst = *twin_runs.iter().find(|&&d| !is_pattern_fn(fe.ast, d)).unwrap();
-
-                let tres = stringized_literal_holders(session, lit_twin);
-                assert!(tres.exact);
-                assert_eq!(tres.inexact_reason, None);
-                assert_eq!(tres.verdict, StringizedKind::LengthObserved);
-                assert_eq!(
-                    tres.holders,
-                    vec![
-                        StringizedHolder { holder: tpat, kind: StringizedKind::Deferred },
-                        StringizedHolder { holder: tinst, kind: StringizedKind::LengthObserved },
-                    ]
-                );
-                assert_by_loc_matches(fe, session, lit_twin);
+                assert_holders_eq(fe.ast, session, lit_twin, &exp_twin, &format!("{ctx} twin"));
             });
         }
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins exact holder lists for all ordinary and template shapes"
+)]
 #[test]
 fn ordinary_uninstantiated_explicit_spec_and_multi_instantiations() {
     let src = r"
@@ -234,10 +445,10 @@ int ord_fn(int ord_v) { return ONE(ord_v); }
 // Uninstantiated pattern: [pattern Deferred], exact, Deferred.
 template <class T> int uninst_fn(T uninst_v) { return ONE(uninst_v); }
 
-// Two instantiations with different answers: Decays + LengthObserved -> LengthObserved.
+// Two instantiations with different answers: overloaded rep_ovl gives Unknown + LengthObserved -> LengthObserved.
 template <class T> int two_obs(T obs_v) { return OVL(obs_v); }
 
-// Two instantiations with Decays + Unknown -> Unknown.
+// Two instantiations with Unknown (overloaded rep_mix) -> Unknown.
 template <class T> int two_unk(T unk_v) { return MIX(unk_v); }
 
 // Explicit specialization has its own literal (not primary's).
@@ -261,98 +472,125 @@ int driver() {
         + bi.mfn(1, 2) + bi.mfn(1, 2L);
 }
 ";
+    let cases = [
+        (
+            "ord_v",
+            snap(&[("ord_fn(int)", StringizedKind::Decays)], true, None, StringizedKind::Decays),
+        ),
+        (
+            "uninst_v",
+            snap(
+                &[("uninst_fn(type-parameter-0-0) [pattern]", StringizedKind::Deferred)],
+                true,
+                None,
+                StringizedKind::Deferred,
+            ),
+        ),
+        (
+            "obs_v",
+            snap(
+                &[
+                    ("two_obs(type-parameter-0-0) [pattern]", StringizedKind::Deferred),
+                    ("two_obs<int>(int)", StringizedKind::Unknown),
+                    ("two_obs<long>(long)", StringizedKind::LengthObserved),
+                ],
+                true,
+                None,
+                StringizedKind::LengthObserved,
+            ),
+        ),
+        (
+            "unk_v",
+            snap(
+                &[
+                    ("two_unk(type-parameter-0-0) [pattern]", StringizedKind::Deferred),
+                    ("two_unk<int>(int)", StringizedKind::Unknown),
+                    ("two_unk<double>(double)", StringizedKind::Unknown),
+                ],
+                true,
+                None,
+                StringizedKind::Unknown,
+            ),
+        ),
+        (
+            "expl_prim_v",
+            snap(
+                &[
+                    ("with_expl(type-parameter-0-0) [pattern]", StringizedKind::Deferred),
+                    ("with_expl<int>(int)", StringizedKind::Decays),
+                ],
+                true,
+                None,
+                StringizedKind::Deferred,
+            ),
+        ),
+        (
+            "expl_spec_v",
+            snap(
+                &[("with_expl<double>(double)", StringizedKind::Decays)],
+                true,
+                None,
+                StringizedKind::Decays,
+            ),
+        ),
+        (
+            "box_mem_v",
+            snap(
+                &[
+                    ("Box::mem(type-parameter-0-0) [pattern]", StringizedKind::Deferred),
+                    ("Box<int>::mem(int)", StringizedKind::Decays),
+                    ("Box<long>::mem(long)", StringizedKind::Decays),
+                ],
+                true,
+                None,
+                StringizedKind::Deferred,
+            ),
+        ),
+        // Member function template inside a class template has 3 holders with bodies:
+        // Box::mfn (pattern), Box<int>::mfn<int>, and Box<int>::mfn<long>
+        // (Box<int>::mfn is a bodyless member-template redeclaration).
+        (
+            "box_mfn_a",
+            snap(
+                &[
+                    (
+                        "Box::mfn(type-parameter-0-0, type-parameter-1-0) [pattern]",
+                        StringizedKind::Deferred,
+                    ),
+                    ("Box<int>::mfn<int>(int, int)", StringizedKind::Decays),
+                    ("Box<int>::mfn<long>(int, long)", StringizedKind::Decays),
+                ],
+                true,
+                None,
+                StringizedKind::Deferred,
+            ),
+        ),
+    ];
     for compat in [19u8, 22u8] {
-        parse_pinned(src, compat, false, false, |fe, session| {
-            // Ordinary function.
-            let lit_ord = find_macro_literal_containing(fe.ast, "ord_v");
-            let ord = find_fn_decls(fe.ast, "ord_fn");
-            assert_eq!(ord.len(), 1);
-            let res = stringized_literal_holders(session, lit_ord);
-            assert!(res.exact);
-            assert_eq!(res.verdict, StringizedKind::Decays);
-            assert_eq!(
-                res.holders,
-                vec![StringizedHolder { holder: ord[0], kind: StringizedKind::Decays }]
-            );
-            assert_by_loc_matches(fe, session, lit_ord);
-
-            // Uninstantiated pattern.
-            let lit_uninst = find_macro_literal_containing(fe.ast, "uninst_v");
-            let uninst = find_fn_decls(fe.ast, "uninst_fn");
-            assert_eq!(uninst.len(), 1);
-            let res = stringized_literal_holders(session, lit_uninst);
-            assert!(res.exact);
-            assert_eq!(res.verdict, StringizedKind::Deferred);
-            assert_eq!(
-                res.holders,
-                vec![StringizedHolder { holder: uninst[0], kind: StringizedKind::Deferred }]
-            );
-
-            // Two instantiations: Decays + LengthObserved -> LengthObserved.
-            let lit_obs = find_macro_literal_containing(fe.ast, "obs_v");
-            let res = stringized_literal_holders(session, lit_obs);
-            assert!(res.exact);
-            assert_eq!(res.holders.len(), 3, "pattern + int + long: {res:?}");
-            assert_eq!(res.verdict, StringizedKind::LengthObserved);
-            assert!(res.holders.iter().any(|h| h.kind == StringizedKind::Deferred));
-            assert!(res.holders.iter().any(|h| h.kind == StringizedKind::LengthObserved));
-
-            // Two instantiations: Deferred + Unknown + Unknown (overloaded rep_mix) -> Unknown.
-            let lit_unk = find_macro_literal_containing(fe.ast, "unk_v");
-            let res = stringized_literal_holders(session, lit_unk);
-            assert!(res.exact);
-            assert_eq!(res.holders.len(), 3, "pattern + int + double: {res:?}");
-            assert_eq!(res.verdict, StringizedKind::Unknown);
-            assert!(res.holders.iter().any(|h| h.kind == StringizedKind::Unknown));
-
-            // Explicit specialization has its own literal, disjoint from primary.
-            let lit_prim = find_macro_literal_containing(fe.ast, "expl_prim_v");
-            let lit_spec = find_macro_literal_containing(fe.ast, "expl_spec_v");
-            assert_ne!(lit_prim, lit_spec);
-            let res_prim = stringized_literal_holders(session, lit_prim);
-            assert!(res_prim.exact);
-            assert_eq!(res_prim.holders.len(), 2, "primary pattern + with_expl<int>");
-            assert_eq!(res_prim.verdict, StringizedKind::Deferred);
-            let res_spec = stringized_literal_holders(session, lit_spec);
-            assert!(res_spec.exact);
-            assert_eq!(res_spec.holders.len(), 1, "explicit specialization only");
-            assert_eq!(res_spec.verdict, StringizedKind::Decays);
-            assert!(
-                !res_prim.holders.iter().any(|h| h.holder == res_spec.holders[0].holder),
-                "explicit spec must not be listed for primary's literal"
-            );
-
-            // Class template member instantiated for two args.
-            let lit_mem = find_macro_literal_containing(fe.ast, "box_mem_v");
-            let res_mem = stringized_literal_holders(session, lit_mem);
-            assert!(res_mem.exact);
-            assert_eq!(res_mem.holders.len(), 3, "Box<T>::mem + Box<int>::mem + Box<long>::mem");
-            assert_eq!(res_mem.verdict, StringizedKind::Deferred);
-            assert_eq!(
-                res_mem.holders.iter().filter(|h| h.kind == StringizedKind::Deferred).count(),
-                1
-            );
-            assert_eq!(
-                res_mem.holders.iter().filter(|h| h.kind == StringizedKind::Decays).count(),
-                2
-            );
-
-            // Member function template inside a class template.
-            let lit_mfn = find_macro_literal_containing(fe.ast, "box_mfn_a");
-            let res_mfn = stringized_literal_holders(session, lit_mfn);
-            assert!(res_mfn.exact);
-            // Box<T>::mfn (pattern), Box<int>::mfn (pattern), Box<int>::mfn<int> (Decays),
-            // Box<int>::mfn<long> (Decays) -> 4 holders total.
-            assert!(res_mfn.holders.len() >= 3, "mfn holders: {res_mfn:?}");
-            assert_eq!(res_mfn.verdict, StringizedKind::Deferred);
-            assert_eq!(
-                res_mfn.holders.iter().filter(|h| h.kind == StringizedKind::Decays).count(),
-                2
-            );
-        });
+        for keys in [false, true] {
+            parse_pinned(src, compat, keys, false, |fe, session| {
+                let lit_prim = find_macro_literal_containing(fe.ast, "expl_prim_v");
+                let lit_spec = find_macro_literal_containing(fe.ast, "expl_spec_v");
+                assert_ne!(lit_prim, lit_spec);
+                for (needle, expected) in &cases {
+                    let lit = find_macro_literal_containing(fe.ast, needle);
+                    assert_holders_eq(
+                        fe.ast,
+                        session,
+                        lit,
+                        expected,
+                        &format!("compat {compat} keys {keys} {needle}"),
+                    );
+                }
+            });
+        }
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins exact holder lists for generic, template, and nested lambdas across compat x keys"
+)]
 #[test]
 fn generic_and_nested_lambdas_list_only_direct_call_operators() {
     let src = r"
@@ -387,59 +625,110 @@ int run_lambdas() {
     return ord_with_glam() + tmpl_with_glam(1) + nested_glam();
 }
 ";
+    let cases = [
+        (
+            "glam_ord_x",
+            snap(
+                &[
+                    (
+                        "ord_with_glam()::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                        StringizedKind::Deferred,
+                    ),
+                    (
+                        "ord_with_glam()::(lambda)::operator()<int>(int) const",
+                        StringizedKind::Unknown,
+                    ),
+                ],
+                true,
+                None,
+                StringizedKind::Unknown,
+            ),
+        ),
+        (
+            "glam_arr_x",
+            snap(
+                &[
+                    (
+                        "ord_with_glam()::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                        StringizedKind::Deferred,
+                    ),
+                    (
+                        "ord_with_glam()::(lambda)::operator()<int>(int) const",
+                        StringizedKind::LengthObserved,
+                    ),
+                ],
+                true,
+                None,
+                StringizedKind::LengthObserved,
+            ),
+        ),
+        (
+            "glam_tmpl_x",
+            snap(
+                &[
+                    (
+                        "tmpl_with_glam(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0) const [pattern]",
+                        StringizedKind::Deferred,
+                    ),
+                    (
+                        "tmpl_with_glam<int>(int)::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                        StringizedKind::Deferred,
+                    ),
+                    (
+                        "tmpl_with_glam<int>(int)::(lambda)::operator()<int>(int) const",
+                        StringizedKind::Unknown,
+                    ),
+                ],
+                true,
+                None,
+                StringizedKind::Unknown,
+            ),
+        ),
+        (
+            "nested_inner_y",
+            snap(
+                &[
+                    (
+                        "nested_glam()::(lambda)::operator()(type-parameter-0-0) const::(lambda)::operator()(type-parameter-1-0) const [pattern]",
+                        StringizedKind::Deferred,
+                    ),
+                    (
+                        "nested_glam()::(lambda)::operator()<int>(int) const::(lambda)::operator()(type-parameter-0-0) const [pattern]",
+                        StringizedKind::Deferred,
+                    ),
+                    (
+                        "nested_glam()::(lambda)::operator()<int>(int) const::(lambda)::operator()<int>(int) const",
+                        StringizedKind::LengthObserved,
+                    ),
+                ],
+                true,
+                None,
+                StringizedKind::LengthObserved,
+            ),
+        ),
+    ];
     for compat in [19u8, 22u8] {
-        parse_pinned(src, compat, false, false, |fe, session| {
-            let ord_fn = find_fn_decls(fe.ast, "ord_with_glam")[0];
-            let tmpl_fns = find_fn_decls(fe.ast, "tmpl_with_glam");
-            let nested_fn = find_fn_decls(fe.ast, "nested_glam")[0];
-
-            // Generic lambda in ordinary function with plain call arg:
-            // call-op pattern (Deferred) + call-op<int> (Unknown); enclosing fn NOT listed.
-            let lit_ord = find_macro_literal_containing(fe.ast, "glam_ord_x");
-            let res_ord = stringized_literal_holders(session, lit_ord);
-            assert!(res_ord.exact, "{res_ord:?}");
-            assert_eq!(res_ord.holders.len(), 2, "{res_ord:?}");
-            assert!(!res_ord.holders.iter().any(|h| h.holder == ord_fn));
-            assert!(res_ord.holders.iter().all(|h| fe.ast.call_op_lambda(h.holder).is_some()));
-            assert_eq!(res_ord.holders[0].kind, StringizedKind::Deferred);
-            assert_eq!(res_ord.holders[1].kind, StringizedKind::Unknown);
-            assert_eq!(res_ord.verdict, StringizedKind::Unknown);
-
-            // Generic lambda in ordinary function with array-ref observer -> LengthObserved.
-            let lit_arr = find_macro_literal_containing(fe.ast, "glam_arr_x");
-            let res_arr = stringized_literal_holders(session, lit_arr);
-            assert!(res_arr.exact, "{res_arr:?}");
-            assert_eq!(res_arr.holders.len(), 2, "{res_arr:?}");
-            assert!(!res_arr.holders.iter().any(|h| h.holder == ord_fn));
-            assert_eq!(res_arr.holders[0].kind, StringizedKind::Deferred);
-            assert_eq!(res_arr.holders[1].kind, StringizedKind::LengthObserved);
-            assert_eq!(res_arr.verdict, StringizedKind::LengthObserved);
-
-            // Generic lambda in a template: neither tmpl_with_glam pattern nor inst is listed.
-            let lit_tmpl = find_macro_literal_containing(fe.ast, "glam_tmpl_x");
-            let res_tmpl = stringized_literal_holders(session, lit_tmpl);
-            assert!(res_tmpl.exact, "{res_tmpl:?}");
-            assert!(res_tmpl.holders.len() >= 2, "{res_tmpl:?}");
-            for &tf in &tmpl_fns {
-                assert!(!res_tmpl.holders.iter().any(|h| h.holder == tf));
-            }
-            assert!(res_tmpl.holders.iter().all(|h| fe.ast.call_op_lambda(h.holder).is_some()));
-            assert_eq!(res_tmpl.verdict, StringizedKind::Unknown);
-
-            // Nested generic lambda: neither nested_glam nor outer lambda is listed;
-            // only innermost call-op pattern + specialization(s) are listed.
-            let lit_nested = find_macro_literal_containing(fe.ast, "nested_inner_y");
-            let res_nested = stringized_literal_holders(session, lit_nested);
-            assert!(res_nested.exact, "{res_nested:?}");
-            assert!(!res_nested.holders.iter().any(|h| h.holder == nested_fn));
-            assert!(res_nested.holders.len() >= 2, "{res_nested:?}");
-            assert!(res_nested.holders.iter().all(|h| fe.ast.call_op_lambda(h.holder).is_some()));
-            assert_eq!(res_nested.verdict, StringizedKind::LengthObserved);
-        });
+        for keys in [false, true] {
+            parse_pinned(src, compat, keys, false, |fe, session| {
+                for (needle, expected) in &cases {
+                    let lit = find_macro_literal_containing(fe.ast, needle);
+                    assert_holders_eq(
+                        fe.ast,
+                        session,
+                        lit,
+                        expected,
+                        &format!("compat {compat} keys {keys} {needle}"),
+                    );
+                }
+            });
+        }
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers all inexact causes and invalid inputs across compat x keys"
+)]
 #[test]
 fn inexact_causes_non_body_disallowed_and_invalid_inputs() {
     let src = r#"
@@ -489,127 +778,167 @@ struct StaticLamHolder {
 template <class T> concept ReqLam = requires { [](int dh_req_lam) { return ONE(dh_req_lam); }; };
 static_assert(ReqLam<int>);
 
-// 4. Lower-bound preservation:
-// - `lb_mixed_fn` is a template instantiated in an admitted function AND its
-//   literal is also referenced inside a `noexcept(...)` expression inside a
-//   template, or in a `constexpr` overload.
-template <class T> int lb_fn(T lb_arg) { return ONE(lb_arg); }
-template <class T> int lb_obs_fn(T lb_obs_arg) { return ARR(lb_obs_arg); }
-template <class T> void lb_both(T lb_both_x) {
-    (void)ONE(lb_both_x);
-}
-int use_lb() { return lb_fn(1) + lb_obs_fn(1); }
+// 4. Lower-bound preservation with mixed admitted + disallowed (immediate-escalated) holders:
+struct OkTag { int v; static int call(int x) { return x; } };
+struct CeTag { int v; static consteval int call(int x) { return x; } };
+auto esc_unk_lam = [](auto esc_unk_x) {
+    if (false) return decltype(esc_unk_x)::call(esc_unk_x.v);
+    return ONE(esc_unk_x.v);
+};
+auto esc_obs_lam = [](auto esc_obs_x) {
+    if (false) return decltype(esc_obs_x)::call(esc_obs_x.v);
+    return ARR(esc_obs_x.v);
+};
+int call_esc_ok(OkTag o) { return esc_unk_lam(o) + esc_obs_lam(o); }
+consteval int call_esc_ce(CeTag c) { return esc_unk_lam(c) + esc_obs_lam(c); }
 "#;
+    let exp_invalid = snap(
+        &[],
+        false,
+        Some(HoldersInexactReason::InvalidOrNonStringLiteral),
+        StringizedKind::Unknown,
+    );
+    let exp_non_body =
+        snap(&[], false, Some(HoldersInexactReason::NonBodyOccurrence), StringizedKind::Unknown);
+    let exp_disallowed =
+        snap(&[], false, Some(HoldersInexactReason::DisallowedHolder), StringizedKind::Unknown);
+    let exp_esc_unk = snap(
+        &[
+            ("(lambda)::operator()(type-parameter-0-0) const [pattern]", StringizedKind::Deferred),
+            ("(lambda)::operator()<OkTag>(OkTag) const", StringizedKind::Unknown),
+        ],
+        false,
+        Some(HoldersInexactReason::DisallowedHolder),
+        StringizedKind::Unknown,
+    );
+    let exp_esc_obs = snap(
+        &[
+            ("(lambda)::operator()(type-parameter-0-0) const [pattern]", StringizedKind::Deferred),
+            ("(lambda)::operator()<OkTag>(OkTag) const", StringizedKind::LengthObserved),
+        ],
+        false,
+        Some(HoldersInexactReason::DisallowedHolder),
+        StringizedKind::LengthObserved,
+    );
+
     for compat in [19u8, 22u8] {
-        parse_pinned(src, compat, false, false, |fe, session| {
-            // Out-of-range ExprId and non-StringLiteral ExprId -> InvalidOrNonStringLiteral.
-            let oob = ExprId::new(u32::try_from(fe.ast.exprs.len() + 100).unwrap());
-            let r_oob = stringized_literal_holders(session, oob);
-            assert!(!r_oob.exact);
-            assert_eq!(r_oob.inexact_reason, Some(HoldersInexactReason::InvalidOrNonStringLiteral));
-            assert_eq!(r_oob.verdict, StringizedKind::Unknown);
-            assert!(r_oob.holders.is_empty());
+        for keys in [false, true] {
+            parse_pinned(src, compat, keys, false, |fe, session| {
+                let ctx = format!("compat {compat} keys {keys}");
+                let oob = ExprId::new(u32::try_from(fe.ast.exprs.len() + 100).unwrap());
+                assert_eq!(
+                    holders_snap(fe.ast, &stringized_literal_holders(session, oob)),
+                    exp_invalid,
+                    "{ctx} oob"
+                );
 
-            let non_str = (1..=fe.ast.exprs.len())
-                .map(|i| ExprId::new(u32::try_from(i).unwrap()))
-                .find(|&e| fe.ast.exprs.get(e).kind() != ExprKind::StringLiteral)
-                .unwrap();
-            let r_nonstr = stringized_literal_holders(session, non_str);
-            assert!(!r_nonstr.exact);
-            assert_eq!(
-                r_nonstr.inexact_reason,
-                Some(HoldersInexactReason::InvalidOrNonStringLiteral)
-            );
-            assert_eq!(r_nonstr.verdict, StringizedKind::Unknown);
-            assert!(r_nonstr.holders.is_empty());
+                let non_str = (1..=fe.ast.exprs.len())
+                    .map(|i| ExprId::new(u32::try_from(i).unwrap()))
+                    .find(|&e| fe.ast.exprs.get(e).kind() != ExprKind::StringLiteral)
+                    .unwrap();
+                assert_eq!(
+                    holders_snap(fe.ast, &stringized_literal_holders(session, non_str)),
+                    exp_invalid,
+                    "{ctx} non_str"
+                );
 
-            // Plain file-spelled StringLiteral -> InvalidOrNonStringLiteral.
-            let plain_lit = (1..=fe.ast.exprs.len())
-                .map(|i| ExprId::new(u32::try_from(i).unwrap()))
-                .find(|&e| {
-                    fe.ast.exprs.get(e).kind() == ExprKind::StringLiteral
-                        && String::from_utf8_lossy(fe.ast.strings.get(fe.ast.exprs.string_lit(e)).1)
+                let plain_lit = (1..=fe.ast.exprs.len())
+                    .map(|i| ExprId::new(u32::try_from(i).unwrap()))
+                    .find(|&e| {
+                        fe.ast.exprs.get(e).kind() == ExprKind::StringLiteral
+                            && String::from_utf8_lossy(
+                                fe.ast.strings.get(fe.ast.exprs.string_lit(e)).1,
+                            )
                             .contains("plain_file_literal")
-                })
-                .unwrap();
-            let r_plain = stringized_literal_holders(session, plain_lit);
-            assert!(!r_plain.exact);
-            assert_eq!(
-                r_plain.inexact_reason,
-                Some(HoldersInexactReason::InvalidOrNonStringLiteral)
-            );
-            assert_eq!(r_plain.verdict, StringizedKind::Unknown);
-            assert!(r_plain.holders.is_empty());
-
-            // Invalid / file Loc for holders_at -> InvalidOrNonStringLiteral.
-            assert_eq!(
-                stringized_literal_holders_at(session, Loc::INVALID).inexact_reason,
-                Some(HoldersInexactReason::InvalidOrNonStringLiteral)
-            );
-            assert_eq!(
-                stringized_literal_holders_at(session, fe.ast.exprs.get(plain_lit).loc())
-                    .inexact_reason,
-                Some(HoldersInexactReason::InvalidOrNonStringLiteral)
-            );
-
-            // All NonBodyOccurrence shapes.
-            for needle in [
-                "nb_ns_var",
-                "nb_static_mem",
-                "nb_nsdmi",
-                "nb_ctor_init",
-                "nb_def_arg",
-                "nb_noexcept",
-                "nb_explicit",
-                "nb_req_clause",
-                "nb_targ",
-                "nb_static_assert",
-                "nb_attr",
-                "nb_arr_bound",
-                "nb_body_noex",
-                "nb_body_req",
-                "nb_static_local",
-            ] {
-                let lit = find_macro_literal_containing(fe.ast, needle);
-                let r = stringized_literal_holders(session, lit);
-                assert!(!r.exact, "compat {compat}: {needle} must be inexact, got {r:?}");
+                    })
+                    .unwrap();
                 assert_eq!(
-                    r.inexact_reason,
-                    Some(HoldersInexactReason::NonBodyOccurrence),
-                    "compat {compat}: {needle}"
+                    holders_snap(fe.ast, &stringized_literal_holders(session, plain_lit)),
+                    exp_invalid,
+                    "{ctx} plain_lit"
                 );
-                assert_eq!(r.verdict, StringizedKind::Unknown, "compat {compat}: {needle}");
-                assert!(r.holders.is_empty(), "compat {compat}: {needle} holders={:?}", r.holders);
-                assert_by_loc_matches(fe, session, lit);
-            }
-
-            // All DisallowedHolder shapes.
-            for needle in [
-                "dh_constexpr",
-                "dh_consteval",
-                "dh_local_cls",
-                "dh_ce_lam",
-                "dh_static_lam",
-                "dh_req_lam",
-            ] {
-                let lit = find_macro_literal_containing(fe.ast, needle);
-                let r = stringized_literal_holders(session, lit);
-                assert!(!r.exact, "compat {compat}: {needle} must be inexact, got {r:?}");
                 assert_eq!(
-                    r.inexact_reason,
-                    Some(HoldersInexactReason::DisallowedHolder),
-                    "compat {compat}: {needle}"
+                    holders_snap(fe.ast, &stringized_literal_holders_at(session, Loc::INVALID)),
+                    exp_invalid,
+                    "{ctx} Loc::INVALID"
                 );
-                assert_eq!(r.verdict, StringizedKind::Unknown, "compat {compat}: {needle}");
-                assert_by_loc_matches(fe, session, lit);
-            }
-        });
+                assert_eq!(
+                    holders_snap(
+                        fe.ast,
+                        &stringized_literal_holders_at(session, fe.ast.exprs.get(plain_lit).loc()),
+                    ),
+                    exp_invalid,
+                    "{ctx} file loc"
+                );
+
+                for needle in [
+                    "nb_ns_var",
+                    "nb_static_mem",
+                    "nb_nsdmi",
+                    "nb_ctor_init",
+                    "nb_def_arg",
+                    "nb_noexcept",
+                    "nb_explicit",
+                    "nb_req_clause",
+                    "nb_targ",
+                    "nb_static_assert",
+                    "nb_attr",
+                    "nb_arr_bound",
+                    "nb_body_noex",
+                    "nb_body_req",
+                    "nb_static_local",
+                ] {
+                    let lit = find_macro_literal_containing(fe.ast, needle);
+                    assert_holders_eq(
+                        fe.ast,
+                        session,
+                        lit,
+                        &exp_non_body,
+                        &format!("{ctx} {needle}"),
+                    );
+                }
+
+                for needle in [
+                    "dh_constexpr",
+                    "dh_consteval",
+                    "dh_local_cls",
+                    "dh_ce_lam",
+                    "dh_static_lam",
+                    "dh_req_lam",
+                ] {
+                    let lit = find_macro_literal_containing(fe.ast, needle);
+                    assert_holders_eq(
+                        fe.ast,
+                        session,
+                        lit,
+                        &exp_disallowed,
+                        &format!("{ctx} {needle}"),
+                    );
+                }
+
+                let lit_esc_unk = find_macro_literal_containing(fe.ast, "esc_unk_x");
+                assert_holders_eq(
+                    fe.ast,
+                    session,
+                    lit_esc_unk,
+                    &exp_esc_unk,
+                    &format!("{ctx} esc_unk"),
+                );
+                let lit_esc_obs = find_macro_literal_containing(fe.ast, "esc_obs_x");
+                assert_holders_eq(
+                    fe.ast,
+                    session,
+                    lit_esc_obs,
+                    &exp_esc_obs,
+                    &format!("{ctx} esc_obs"),
+                );
+            });
+        }
     }
 
-    // Invalid function holder -> DisallowedHolder (error-recovery unit), plus
-    // mixed lower-bound preservation: when one specialization is valid and
-    // another fails instantiation (INVALID -> DisallowedHolder), the valid
-    // classified holders stay listed and `LengthObserved` still wins the verdict.
+    // Invalid function holder -> DisallowedHolder (error-recovery unit); a
+    // body-only type error inside a template specialization does not mark the
+    // specialization declaration INVALID, so all three holders stay listed.
     let bad_src = r"
 int rep(const char *, int x) { return x; }
 template <unsigned long N> int rep_arr(const char (&)[N], int x) { return int(N) + x; }
@@ -621,34 +950,51 @@ template <class T> int mix_ok_and_bad(T mix_v) { int mix_k1 = mix_v; return ONE(
 template <class T> int mix_obs_and_bad(T mix_obs_v) { int mix_k2 = mix_obs_v; return ARR(mix_k2); }
 int call_mix() { return mix_ok_and_bad(1) + mix_ok_and_bad(NoInt{}) + mix_obs_and_bad(1) + mix_obs_and_bad(NoInt{}); }
 ";
-    parse_pinned(bad_src, 22, false, true, |fe, session| {
-        let lit = find_macro_literal_containing(fe.ast, "dh_invalid_fn");
-        let r = stringized_literal_holders(session, lit);
-        assert!(!r.exact);
-        assert_eq!(r.inexact_reason, Some(HoldersInexactReason::DisallowedHolder));
-        assert_eq!(r.verdict, StringizedKind::Unknown);
+    let exp_mix_k1 = snap(
+        &[
+            ("mix_ok_and_bad(type-parameter-0-0) [pattern]", StringizedKind::Decays),
+            ("mix_ok_and_bad<int>(int)", StringizedKind::Decays),
+            ("mix_ok_and_bad<NoInt>(NoInt)", StringizedKind::Decays),
+        ],
+        true,
+        None,
+        StringizedKind::Decays,
+    );
+    let exp_mix_k2 = snap(
+        &[
+            ("mix_obs_and_bad(type-parameter-0-0) [pattern]", StringizedKind::LengthObserved),
+            ("mix_obs_and_bad<int>(int)", StringizedKind::LengthObserved),
+            ("mix_obs_and_bad<NoInt>(NoInt)", StringizedKind::LengthObserved),
+        ],
+        true,
+        None,
+        StringizedKind::LengthObserved,
+    );
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            parse_pinned(bad_src, compat, keys, true, |fe, session| {
+                let ctx = format!("bad compat {compat} keys {keys}");
+                let lit = find_macro_literal_containing(fe.ast, "dh_invalid_fn");
+                assert_holders_eq(
+                    fe.ast,
+                    session,
+                    lit,
+                    &exp_disallowed,
+                    &format!("{ctx} invalid_fn"),
+                );
 
-        // Pattern + valid <int> specialization stay listed even when <NoInt> fails (INVALID).
-        let lit_mix = find_macro_literal_containing(fe.ast, "mix_k1");
-        let r_mix = stringized_literal_holders(session, lit_mix);
-        assert!(r_mix.holders.len() >= 2, "valid holders must stay listed: {r_mix:?}");
-        if !r_mix.exact {
-            assert_eq!(r_mix.inexact_reason, Some(HoldersInexactReason::DisallowedHolder));
-            assert_eq!(r_mix.verdict, StringizedKind::Unknown);
+                let lit_mix = find_macro_literal_containing(fe.ast, "mix_k1");
+                assert_holders_eq(fe.ast, session, lit_mix, &exp_mix_k1, &format!("{ctx} mix_k1"));
+
+                let lit_obs = find_macro_literal_containing(fe.ast, "mix_k2");
+                assert_holders_eq(fe.ast, session, lit_obs, &exp_mix_k2, &format!("{ctx} mix_k2"));
+            });
         }
-
-        let lit_obs = find_macro_literal_containing(fe.ast, "mix_k2");
-        let r_obs = stringized_literal_holders(session, lit_obs);
-        assert!(r_obs.holders.len() >= 2, "valid holders must stay listed: {r_obs:?}");
-        assert_eq!(r_obs.verdict, StringizedKind::LengthObserved);
-    });
+    }
 }
 
 #[test]
 fn tentative_parse_ambiguities_stay_exact() {
-    // Two distinct tentative-parse constructs holding stringized literals:
-    // (1) declaration/expression ambiguity `T(ONE(x));` and `if`/`for` init;
-    // (2) template-argument / less-than ambiguity `cmp_fn<1>(ONE(x))`.
     let src1 = r"
 struct Wrap { int v; Wrap(int x) : v(x) {} };
 int rep(const char *, int x) { return x; }
@@ -672,33 +1018,52 @@ int ambig_template_lt(int x, int tent_tmpl_lt, int tent_cond_lt) {
     return cmp_fn<1>(ONE(tent_tmpl_lt)) + (x < 2 ? ONE(tent_cond_lt) : 0);
 }
 ";
+    let exp1 = snap(
+        &[("ambig_decl_expr(int, int, int)", StringizedKind::Decays)],
+        true,
+        None,
+        StringizedKind::Decays,
+    );
+    let exp2 = snap(
+        &[("ambig_template_lt(int, int, int)", StringizedKind::Decays)],
+        true,
+        None,
+        StringizedKind::Decays,
+    );
     for compat in [19u8, 22u8] {
-        parse_pinned(src1, compat, false, false, |fe, session| {
-            for needle in ["tent_decl_expr", "tent_if_body", "tent_for_body"] {
-                let lit = find_macro_literal_containing(fe.ast, needle);
-                let r = stringized_literal_holders(session, lit);
-                assert!(r.exact, "compat {compat} {needle}: {r:?}");
-                assert_eq!(r.inexact_reason, None);
-                assert_eq!(r.verdict, StringizedKind::Decays);
-                assert_eq!(r.holders.len(), 1);
-                assert_by_loc_matches(fe, session, lit);
-            }
-        });
-        parse_pinned(src2, compat, false, false, |fe, session| {
-            for needle in ["tent_tmpl_lt", "tent_cond_lt"] {
-                let lit = find_macro_literal_containing(fe.ast, needle);
-                let r = stringized_literal_holders(session, lit);
-                assert!(r.exact, "compat {compat} {needle}: {r:?}");
-                assert_eq!(r.inexact_reason, None);
-                assert_eq!(r.verdict, StringizedKind::Decays);
-                assert_eq!(r.holders.len(), 1);
-                assert_by_loc_matches(fe, session, lit);
-            }
-        });
+        for keys in [false, true] {
+            parse_pinned(src1, compat, keys, false, |fe, session| {
+                for needle in ["tent_decl_expr", "tent_if_body", "tent_for_body"] {
+                    let lit = find_macro_literal_containing(fe.ast, needle);
+                    assert_holders_eq(
+                        fe.ast,
+                        session,
+                        lit,
+                        &exp1,
+                        &format!("compat {compat} keys {keys} {needle}"),
+                    );
+                }
+            });
+            parse_pinned(src2, compat, keys, false, |fe, session| {
+                for needle in ["tent_tmpl_lt", "tent_cond_lt"] {
+                    let lit = find_macro_literal_containing(fe.ast, needle);
+                    assert_holders_eq(
+                        fe.ast,
+                        session,
+                        lit,
+                        &exp2,
+                        &format!("compat {compat} keys {keys} {needle}"),
+                    );
+                }
+            });
+        }
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests PCH snapshot, named module BMI, and header unit BMI across compat x keys"
+)]
 #[test]
 fn pch_snapshot_is_exact_and_bmi_module_and_header_unit_are_imported_unit() {
     let header_body = r#"
@@ -738,109 +1103,90 @@ int use_mod() {
     return PDep<int>().run_dep() + PTwin<int>().run_twin(1) + consumer_own(2);
 }
 ";
+    let hu_hdr_src = r"
+namespace wp5518_dummy {}
+int rep_hu(const char *, int x);
+#define HU_ONE(x) rep_hu(#x, x)
+template <class T> int hu_fn(T hu_arg) { return HU_ONE(hu_arg); }
+";
+    let hu_use_src = r#"
+import "wp5518_hu.h";
+namespace wp5518_hu_consumer_ns {}
+int run_hu() { return hu_fn(1); }
+"#;
+
+    let exp_pch_dep = snap(
+        &[
+            ("PDep::run_dep() [pattern]", StringizedKind::Deferred),
+            ("PDep<int>::run_dep()", StringizedKind::Decays),
+        ],
+        true,
+        None,
+        StringizedKind::Deferred,
+    );
+    let exp_pch_twin = snap(
+        &[
+            ("PTwin::run_twin(type-parameter-0-0) [pattern]", StringizedKind::Deferred),
+            ("PTwin<int>::run_twin(int)", StringizedKind::LengthObserved),
+        ],
+        true,
+        None,
+        StringizedKind::LengthObserved,
+    );
+    let exp_mod_iface = snap(
+        &[("PDep::run_dep() [pattern]", StringizedKind::Deferred)],
+        true,
+        None,
+        StringizedKind::Deferred,
+    );
+    let exp_mod_dep = snap(
+        &[
+            ("PDep::run_dep() [pattern]", StringizedKind::Deferred),
+            ("PDep<int>::run_dep()", StringizedKind::Decays),
+        ],
+        false,
+        Some(HoldersInexactReason::ImportedUnit),
+        StringizedKind::Unknown,
+    );
+    let exp_mod_twin = snap(
+        &[
+            ("PTwin::run_twin(type-parameter-0-0) [pattern]", StringizedKind::Deferred),
+            ("PTwin<int>::run_twin(int)", StringizedKind::LengthObserved),
+        ],
+        false,
+        Some(HoldersInexactReason::ImportedUnit),
+        StringizedKind::LengthObserved,
+    );
+    let exp_mod_local =
+        snap(&[("consumer_own(int)", StringizedKind::Decays)], true, None, StringizedKind::Decays);
+    let exp_hu = snap(
+        &[
+            ("hu_fn(type-parameter-0-0) [pattern]", StringizedKind::Deferred),
+            ("hu_fn<int>(int)", StringizedKind::Decays),
+        ],
+        false,
+        Some(HoldersInexactReason::ImportedUnit),
+        StringizedKind::Unknown,
+    );
 
     for compat in [19u8, 22u8] {
-        // 1. PCH snapshot restore: exact answers identical to direct parse.
-        {
-            let scratch = Scratch::new();
-            let hdr_path = scratch.write("wp5518.h", header_body);
-            let pch_path = scratch.0.join("wp5518.pch");
-            let main_path = scratch.write("use.cpp", pch_consumer);
-            let pch_args = vec![
-                "-std=c++20".to_owned(),
-                TARGET.to_owned(),
-                format!("-fclang-compat={compat}"),
-                "-fkiln-written-refs".to_owned(),
-                "-fkiln-decl-extents".to_owned(),
-                "-fkiln-pch-snapshot".to_owned(),
-                "-x".to_owned(),
-                "c++-header".to_owned(),
-                hdr_path.to_str().unwrap().to_owned(),
-                "-o".to_owned(),
-                pch_path.to_str().unwrap().to_owned(),
-            ];
-            let code = kiln_driver::run(
-                &pch_args,
-                Io {
-                    stdout: Box::new(std::io::sink()),
-                    stderr: SharedWriter::new(std::io::sink()),
-                    stdin: Box::new(std::io::empty()),
-                },
-            );
-            assert_eq!(code, 0, "compat {compat} PCH build failed");
-
-            let pch_bytes = std::fs::read(&pch_path).unwrap();
-            let lay = kiln_driver::pch_fuzz::layout(&pch_bytes).expect("pch layout");
-            let section = &pch_bytes[lay.snapshot().expect("snapshot section")];
-            let roots_start =
-                kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
-            let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
-            let sm: SourceManager = reader.get().expect("SourceManager");
-            let interner: Arc<Interner> = reader.get().expect("Interner");
-            let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-            engine.snap_restore(&mut reader).expect("DiagEngine");
-            let mut pp_opts = PpOptions::new(Std::Cxx20);
-            pp_opts.pp_record = true;
-            let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
-            pp.snap_restore(&mut reader).expect("Preprocessor");
-            let mut popts = ParseOptions {
-                std: Std::Cxx20,
-                written_refs: true,
-                decl_extents: true,
-                ..ParseOptions::default()
-            };
-            popts.clang_compat = u32::from(compat);
-            let target = Target::from_triple("aarch64-unknown-linux-gnu").expect("aarch64 target");
-            let mut sema = kiln_parse::new_sema(
-                Arc::clone(&interner),
-                &engine,
-                target.clone(),
-                &popts,
-                ConstexprLimits::default(),
-            );
-            sema.snap_restore(&mut reader).expect("Sema");
-            sema.ast.written_refs.begin_ns_layout();
-            let main_id = sm
-                .add_virtual(&main_path.to_string_lossy(), pch_consumer.to_owned())
-                .expect("main file");
-            pp.enter_next_main_file(main_id).expect("enter main file");
-            pp.record_directive_sites();
-            let (tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
-            assert_eq!(engine.error_count(), 0, "compat {compat}: PCH consumer errors");
-
-            let opening = ns(&tu.ast, &["wp5518_consumer_ns"]);
-            let session = RequalSession::with_retained_openings(
-                &tu.ast,
-                &sm,
-                pp.record().expect("pp record"),
-                &[opening],
-                tu.ast.symbols().intern("acme"),
-                &[],
-            )
-            .unwrap();
-            let lit_dep = find_macro_literal_containing(&tu.ast, "hw<T>(lib::S(\"pch_123\"))");
-            let r_dep = stringized_literal_holders(&session, lit_dep);
-            assert!(r_dep.exact, "pch compat {compat}: {r_dep:?}");
-            assert_eq!(r_dep.inexact_reason, None);
-            assert_eq!(r_dep.verdict, StringizedKind::Deferred);
-            assert_eq!(r_dep.holders.len(), 2);
-
-            let lit_twin = find_macro_literal_containing(&tu.ast, "twin_arg");
-            let r_twin = stringized_literal_holders(&session, lit_twin);
-            assert!(r_twin.exact, "pch compat {compat}: {r_twin:?}");
-            assert_eq!(r_twin.verdict, StringizedKind::LengthObserved);
-            assert_eq!(r_twin.holders.len(), 2);
-        }
-
-        // 2. C++20 module interface (exact in its own unit) + consumer (ImportedUnit for
-        // imported literals, LengthObserved still wins, consumer's own literal stays exact).
         for keys in [false, true] {
+            let ctx = format!("compat {compat} keys {keys}");
+
+            // 1. PCH snapshot restore matches direct `-include` parse identically.
+            let needles = ["hw<T>(lib::S(\"pch_123\"))", "twin_arg"];
+            let direct = direct_include_snaps(header_body, pch_consumer, compat, keys, &needles);
+            let restored = pch_restore_snaps(header_body, pch_consumer, compat, keys, &needles);
+            assert_eq!(restored, direct, "{ctx}: PCH restore must match direct parse");
+            assert_eq!(restored[0], exp_pch_dep, "{ctx} pch dep");
+            assert_eq!(restored[1], exp_pch_twin, "{ctx} pch twin");
+
+            // 2. Named C++20 module interface (exact) + BMI consumer (ImportedUnit).
             let scratch = Scratch::new();
             let cppm = scratch.write("wp5518_mod.cppm", mod_src);
             let pcm = scratch.0.join("wp5518_mod.pcm");
             let use_cpp = scratch.write("use_mod.cpp", mod_consumer);
 
-            // Check interface's own unit first: exact, Deferred.
             let iface_args = [
                 "-std=c++20".to_owned(),
                 "-fsyntax-only".to_owned(),
@@ -864,16 +1210,17 @@ int use_mod() {
                 )
                 .unwrap();
                 let lit_dep = find_macro_literal_containing(fe.ast, "hw<T>(lib::S(\"mod_123\"))");
-                let r = stringized_literal_holders(&session, lit_dep);
-                assert!(r.exact, "iface compat {compat} keys {keys}: {r:?}");
-                assert_eq!(r.inexact_reason, None);
-                assert_eq!(r.verdict, StringizedKind::Deferred);
-                assert_eq!(r.holders.len(), 1);
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_dep,
+                    &exp_mod_iface,
+                    &format!("{ctx} iface"),
+                );
             })
             .unwrap();
-            assert_eq!(irep.errors, 0, "iface errors: {:?}", irep.first_error);
+            assert_eq!(irep.errors, 0, "{ctx} iface errors: {:?}", irep.first_error);
 
-            // Precompile BMI image.
             let build_args = vec![
                 "-std=c++20".to_owned(),
                 TARGET.to_owned(),
@@ -894,9 +1241,8 @@ int use_mod() {
                     stdin: Box::new(std::io::empty()),
                 },
             );
-            assert_eq!(code, 0, "compat {compat} BMI build failed");
+            assert_eq!(code, 0, "{ctx} BMI build failed");
 
-            // Consumer importing BMI image.
             let use_args = [
                 "-std=c++20".to_owned(),
                 "-fsyntax-only".to_owned(),
@@ -905,7 +1251,7 @@ int use_mod() {
                 format!("-fmodule-file=wp5518_mod={}", pcm.display()),
                 use_cpp.to_str().unwrap().to_owned(),
             ];
-            let crep = run_front_end("kiln++", &use_args, opts, |fe| {
+            let crep = run_front_end("kiln++", &use_args, opts.clone(), |fe| {
                 let opening = ns(fe.ast, &["wp5518_consumer_ns"]);
                 let session = RequalSession::with_retained_openings(
                     fe.ast,
@@ -916,106 +1262,445 @@ int use_mod() {
                     &[],
                 )
                 .unwrap();
-
-                // Imported literal (Decays + Deferred) -> ImportedUnit, Unknown, holders still listed.
                 let lit_dep = find_macro_literal_containing(fe.ast, "hw<T>(lib::S(\"mod_123\"))");
-                let r_dep = stringized_literal_holders(&session, lit_dep);
-                assert!(!r_dep.exact, "mod consumer compat {compat} keys {keys}: {r_dep:?}");
-                assert_eq!(r_dep.inexact_reason, Some(HoldersInexactReason::ImportedUnit));
-                assert_eq!(r_dep.verdict, StringizedKind::Unknown);
-                assert_eq!(r_dep.holders.len(), 2, "present holders still listed: {r_dep:?}");
-
-                // Imported literal with LengthObserved -> ImportedUnit, LengthObserved still wins.
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_dep,
+                    &exp_mod_dep,
+                    &format!("{ctx} mod dep"),
+                );
                 let lit_twin = find_macro_literal_containing(fe.ast, "mod_twin_arg");
-                let r_twin = stringized_literal_holders(&session, lit_twin);
-                assert!(!r_twin.exact);
-                assert_eq!(r_twin.inexact_reason, Some(HoldersInexactReason::ImportedUnit));
-                assert_eq!(r_twin.verdict, StringizedKind::LengthObserved);
-                assert_eq!(r_twin.holders.len(), 2);
-
-                // Consumer's own literal -> unaffected by import (exact, Decays).
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_twin,
+                    &exp_mod_twin,
+                    &format!("{ctx} mod twin"),
+                );
                 let lit_local = find_macro_literal_containing(fe.ast, "local_arg");
-                let r_local = stringized_literal_holders(&session, lit_local);
-                assert!(r_local.exact, "consumer own literal must stay exact: {r_local:?}");
-                assert_eq!(r_local.inexact_reason, None);
-                assert_eq!(r_local.verdict, StringizedKind::Decays);
-                assert_eq!(r_local.holders.len(), 1);
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_local,
+                    &exp_mod_local,
+                    &format!("{ctx} mod local"),
+                );
             })
             .unwrap();
-            assert_eq!(crep.errors, 0, "consumer errors: {:?}", crep.first_error);
+            assert_eq!(crep.errors, 0, "{ctx} consumer errors: {:?}", crep.first_error);
+
+            // 3. Header unit BMI: also marked ImportedUnit across compat x keys.
+            let hu_scratch = Scratch::new();
+            let hu_hdr = hu_scratch.write("wp5518_hu.h", hu_hdr_src);
+            let hu_pcm = hu_scratch.0.join("wp5518_hu.pcm");
+            let hu_use = hu_scratch.write("use_hu.cpp", hu_use_src);
+            let hu_build_args = vec![
+                "-std=c++20".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                "-fkiln-bmi-image".to_owned(),
+                "-fmodule-header".to_owned(),
+                hu_hdr.to_str().unwrap().to_owned(),
+                "-o".to_owned(),
+                hu_pcm.to_str().unwrap().to_owned(),
+            ];
+            let code = kiln_driver::run(
+                &hu_build_args,
+                Io {
+                    stdout: Box::new(std::io::sink()),
+                    stderr: SharedWriter::new(std::io::sink()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(code, 0, "{ctx} header unit BMI build failed");
+
+            let hu_use_args = [
+                "-std=c++20".to_owned(),
+                "-fsyntax-only".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                format!("-I{}", hu_scratch.0.display()),
+                format!("-fmodule-file={}", hu_pcm.display()),
+                hu_use.to_str().unwrap().to_owned(),
+            ];
+            let rep = run_front_end("kiln++", &hu_use_args, opts, |fe| {
+                let opening = ns(fe.ast, &["wp5518_hu_consumer_ns"]);
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opening],
+                    fe.ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                let lit = find_macro_literal_containing(fe.ast, "hu_arg");
+                assert_holders_eq(fe.ast, &session, lit, &exp_hu, &format!("{ctx} hu"));
+            })
+            .unwrap();
+            assert_eq!(rep.errors, 0, "{ctx} header unit errors: {:?}", rep.first_error);
         }
     }
+}
 
-    // 3. Header unit BMI: also marked ImportedUnit because non-inline bodies are omitted.
-    {
-        let scratch = Scratch::new();
-        let hu_hdr = scratch.write(
-            "wp5518_hu.h",
-            r"
-namespace wp5518_dummy {}
-int rep_hu(const char *, int x);
-#define HU_ONE(x) rep_hu(#x, x)
-template <class T> int hu_fn(T hu_arg) { return HU_ONE(hu_arg); }
-",
-        );
-        let hu_pcm = scratch.0.join("wp5518_hu.pcm");
-        let hu_use = scratch.write(
-            "use_hu.cpp",
-            r#"
-import "wp5518_hu.h";
-namespace wp5518_hu_consumer_ns {}
-int run_hu() { return hu_fn(1); }
-"#,
-        );
-        let build_args = vec![
-            "-std=c++20".to_owned(),
-            TARGET.to_owned(),
-            "-fclang-compat=22".to_owned(),
-            "-fkiln-bmi-image".to_owned(),
-            "-fmodule-header".to_owned(),
-            hu_hdr.to_str().unwrap().to_owned(),
-            "-o".to_owned(),
-            hu_pcm.to_str().unwrap().to_owned(),
-        ];
-        let code = kiln_driver::run(
-            &build_args,
-            Io {
-                stdout: Box::new(std::io::sink()),
-                stderr: SharedWriter::new(std::io::sink()),
-                stdin: Box::new(std::io::empty()),
-            },
-        );
-        assert_eq!(code, 0, "header unit BMI build failed");
+/// Pins fail-closed `NonBodyOccurrence` when a literal has BOTH a listed holder
+/// and a Phase-2 non-body occurrence (lambda init-capture in an ordinary
+/// function, a function template pattern + specialization, and a generic
+/// lambda), plus literals in local array bounds, `decltype`, `sizeof`
+/// (expression vs type operand), and `noexcept` inside a function body.
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins holder + non-body capture initializers and unevaluated operand shapes across compat x keys"
+)]
+#[test]
+fn holder_with_non_body_occurrence_and_unevaluated_operands() {
+    let src = r#"
+int rep(const char *, int x) { return x; }
+#define S(x) #x
 
-        let use_args = [
-            "-std=c++20".to_owned(),
-            "-fsyntax-only".to_owned(),
-            TARGET.to_owned(),
-            "-fclang-compat=22".to_owned(),
-            format!("-I{}", scratch.0.display()),
-            format!("-fmodule-file={}", hu_pcm.display()),
-            hu_use.to_str().unwrap().to_owned(),
-        ];
-        let rep = run_front_end("kiln++", &use_args, options(), |fe| {
-            let opening = ns(fe.ast, &["wp5518_hu_consumer_ns"]);
-            let session = RequalSession::with_retained_openings(
-                fe.ast,
-                fe.sm,
-                fe.pp.record().unwrap(),
-                &[opening],
-                fe.ast.symbols().intern("acme"),
+// Init-capture holds the literal in both the enclosing function body (Phase 1)
+// and the closure field initializer (Phase 2) -> non-empty holders AND exact == false.
+int f15() { auto l = [p = S(v15)] { return p[0]; }; return l(); }
+template <class T> int tf15(T) { auto l = [p = S(tv15)] { return p[0]; }; return l(); }
+int gl15() { auto l = [p = S(glv15)](auto x) { return p[0] + int(x); }; return l(1); }
+
+// Non-body type/unevaluated operands inside a function body:
+// - local array bound, decltype, sizeof(type), noexcept -> NonBodyOccurrence (fail-closed Unknown)
+// - direct sizeof(expr) -> exact LengthObserved (fail-closed: length is observed)
+int f_arr_b() { int a[sizeof(S(v_arr_b))]; return int(sizeof(a)); }
+int f_decltype() { decltype(S(v_decltype)) p = "1234567890"; return p[0]; }
+int f_sizeof() { return int(sizeof(S(v_sizeof))); }
+int f_sizeof_ty() { return int(sizeof(char[sizeof(S(v_sizeof_ty))])); }
+bool f_noexcept(int v_noex) { return noexcept(rep(S(v_noex), v_noex)); }
+
+int driver() {
+    return f15() + tf15(1) + gl15() + f_arr_b() + f_decltype()
+        + f_sizeof() + f_sizeof_ty() + int(f_noexcept(1));
+}
+"#;
+    let cases = [
+        (
+            "v15",
+            snap(
+                &[("f15()", StringizedKind::Unknown)],
+                false,
+                Some(HoldersInexactReason::NonBodyOccurrence),
+                StringizedKind::Unknown,
+            ),
+        ),
+        (
+            "tv15",
+            snap(
+                &[
+                    ("tf15(type-parameter-0-0) [pattern]", StringizedKind::Unknown),
+                    ("tf15<int>(int)", StringizedKind::Unknown),
+                ],
+                false,
+                Some(HoldersInexactReason::NonBodyOccurrence),
+                StringizedKind::Unknown,
+            ),
+        ),
+        (
+            "glv15",
+            snap(
+                &[("gl15()", StringizedKind::Unknown)],
+                false,
+                Some(HoldersInexactReason::NonBodyOccurrence),
+                StringizedKind::Unknown,
+            ),
+        ),
+        (
+            "v_arr_b",
+            snap(
                 &[],
-            )
+                false,
+                Some(HoldersInexactReason::NonBodyOccurrence),
+                StringizedKind::Unknown,
+            ),
+        ),
+        (
+            "v_decltype",
+            snap(
+                &[],
+                false,
+                Some(HoldersInexactReason::NonBodyOccurrence),
+                StringizedKind::Unknown,
+            ),
+        ),
+        (
+            "v_sizeof",
+            snap(
+                &[("f_sizeof()", StringizedKind::LengthObserved)],
+                true,
+                None,
+                StringizedKind::LengthObserved,
+            ),
+        ),
+        (
+            "v_sizeof_ty",
+            snap(
+                &[],
+                false,
+                Some(HoldersInexactReason::NonBodyOccurrence),
+                StringizedKind::Unknown,
+            ),
+        ),
+        (
+            "v_noex",
+            snap(
+                &[],
+                false,
+                Some(HoldersInexactReason::NonBodyOccurrence),
+                StringizedKind::Unknown,
+            ),
+        ),
+    ];
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            parse_pinned(src, compat, keys, false, |fe, session| {
+                for (needle, expected) in &cases {
+                    let lit = find_macro_literal_eq(fe.ast, needle);
+                    assert_holders_eq(
+                        fe.ast,
+                        session,
+                        lit,
+                        expected,
+                        &format!("compat {compat} keys {keys} {needle}"),
+                    );
+                }
+            });
+        }
+    }
+}
+
+/// Pins `DeclId` creation order (spec/ast.md §18.13): a specialization created
+/// by a use before the pattern's out-of-line definition precedes the pattern in
+/// `holders`, for both function templates and class-template members, and a
+/// PCH-restored unit preserves the exact same order.
+#[test]
+fn holder_order_is_decl_id_creation_order_and_pch_preserved() {
+    let header_body = r"
+namespace wp5518_dummy {}
+int rep(const char *, int x) { return x; }
+template <unsigned long N> int rep(const char (&)[N], long x) { return int(N) + int(x); }
+#define OBS(x) rep(#x, x)
+
+template <class T> int late(T);
+int u09() { return late(1L); }
+template <class T> int late(T v09) { return OBS(v09); }
+
+template <class T> struct LateBox { int m(T x); };
+int u_late_box() { return LateBox<long>().m(1L); }
+template <class T> int LateBox<T>::m(T lb_v) { return OBS(lb_v); }
+";
+    let consumer = r"
+namespace wp5518_consumer_ns {}
+int call_late() { return u09() + u_late_box(); }
+";
+    let exp_v09 = snap(
+        &[
+            ("late<long>(long)", StringizedKind::LengthObserved),
+            ("late(type-parameter-0-0) [pattern]", StringizedKind::Deferred),
+        ],
+        true,
+        None,
+        StringizedKind::LengthObserved,
+    );
+    let exp_lb = snap(
+        &[
+            ("LateBox<long>::m(long)", StringizedKind::LengthObserved),
+            ("LateBox::m(type-parameter-0-0) [pattern]", StringizedKind::Deferred),
+        ],
+        true,
+        None,
+        StringizedKind::LengthObserved,
+    );
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            let ctx = format!("compat {compat} keys {keys}");
+            let needles = ["v09", "lb_v"];
+            let direct = direct_include_snaps(header_body, consumer, compat, keys, &needles);
+            let restored = pch_restore_snaps(header_body, consumer, compat, keys, &needles);
+            assert_eq!(restored, direct, "{ctx}: PCH restore must preserve DeclId holder order");
+            assert_eq!(direct[0], exp_v09, "{ctx} late");
+            assert_eq!(direct[1], exp_lb, "{ctx} LateBox::m");
+        }
+    }
+}
+
+/// Pins three edge-case fail-closed guards in `holders.rs`:
+/// 1. `DuplicateDeliveredLoc`: macro-expanded `__PRETTY_FUNCTION__` inside a
+///    function template instantiated twice produces two distinct reachable
+///    `StringLiteral` nodes carrying the same delivered macro `Loc` (pinned via
+///    both `stringized_literal_holders` and `stringized_literal_holders_at`).
+/// 2. `ImportedUnit` via `spec_info`: an explicit specialization defined in the
+///    importing unit of a template exported by an imported module is
+///    conservatively marked `ImportedUnit`.
+/// 3. Outside-evaluated downgrade: a variadic fold expansion placing one shared
+///    `StringLiteral` into both a `CXXFunctionalCastExpr(CXXConstructExpr)`
+///    (`OkCtor(S(v))`) and a C++20 parenthesized aggregate initialization
+///    (`BadAggr(S(v))` binding `const char (&)[2]`) downgrades the
+///    specialization from `Decays` to `Unknown`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins DuplicateDeliveredLoc, ImportedUnit spec_info, and outside-evaluated downgrade"
+)]
+#[test]
+fn duplicate_delivered_loc_imported_explicit_spec_and_pack_outside_eval() {
+    let src = r"
+int rep(const char *, int x) { return x; }
+#define S(x) #x
+#define PF __PRETTY_FUNCTION__
+
+template <class T> int pf_fn(T x) { return rep(PF, int(x)); }
+
+struct OkCtor { OkCtor(const char *p) { (void)p; } };
+struct BadAggr { const char (&r)[2]; };
+template <class... Ts> void pack_mf() { ((void)Ts(S(v)), ...); }
+
+int run_edge_cases() {
+    pack_mf<OkCtor, BadAggr>();
+    return pf_fn(1) + pf_fn(1L);
+}
+";
+    let exp_pf_int = snap(
+        &[("pf_fn<int>(int)", StringizedKind::Unknown)],
+        false,
+        Some(HoldersInexactReason::DuplicateDeliveredLoc),
+        StringizedKind::Unknown,
+    );
+    let exp_pf_long = snap(
+        &[("pf_fn<long>(long)", StringizedKind::Unknown)],
+        false,
+        Some(HoldersInexactReason::DuplicateDeliveredLoc),
+        StringizedKind::Unknown,
+    );
+    let exp_pf_by_loc = snap(
+        &[
+            ("pf_fn<int>(int)", StringizedKind::Unknown),
+            ("pf_fn<long>(long)", StringizedKind::Unknown),
+        ],
+        false,
+        Some(HoldersInexactReason::DuplicateDeliveredLoc),
+        StringizedKind::Unknown,
+    );
+    let exp_pack = snap(
+        &[
+            ("pack_mf() [pattern]", StringizedKind::Unknown),
+            ("pack_mf<OkCtor, BadAggr>()", StringizedKind::Unknown),
+        ],
+        true,
+        None,
+        StringizedKind::Unknown,
+    );
+    let exp_imported_expl = snap(
+        &[("me_fn<int>(int)", StringizedKind::Decays)],
+        false,
+        Some(HoldersInexactReason::ImportedUnit),
+        StringizedKind::Unknown,
+    );
+
+    let mod_src = "export module wp5524_me;\n\
+         export int rep_me(const char *, int x) { return x; }\n\
+         export template <class T> int me_fn(T x) { return int(x); }\n";
+    let use_src = "import wp5524_me;\n\
+         namespace wp5518_dummy {}\n\
+         #define LOCAL_ONE(x) rep_me(#x, x)\n\
+         template <> int me_fn<int>(int me_arg) { return LOCAL_ONE(me_arg); }\n\
+         int run_me() { return me_fn(1); }\n";
+
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            let ctx = format!("compat {compat} keys {keys}");
+            parse_pinned(src, compat, keys, false, |fe, session| {
+                // 1. DuplicateDeliveredLoc via macro-expanded __PRETTY_FUNCTION__.
+                let lit_int = find_macro_literal_containing(fe.ast, "[T = int]");
+                let lit_long = find_macro_literal_containing(fe.ast, "[T = long]");
+                assert_ne!(lit_int, lit_long);
+                let loc = first_macro_loc(fe.ast, lit_int);
+                assert_eq!(loc, first_macro_loc(fe.ast, lit_long));
+                assert_eq!(
+                    holders_snap(fe.ast, &stringized_literal_holders(session, lit_int)),
+                    exp_pf_int,
+                    "{ctx} pf_fn<int> by_id"
+                );
+                assert_eq!(
+                    holders_snap(fe.ast, &stringized_literal_holders(session, lit_long)),
+                    exp_pf_long,
+                    "{ctx} pf_fn<long> by_id"
+                );
+                assert_eq!(
+                    holders_snap(fe.ast, &stringized_literal_holders_at(session, loc)),
+                    exp_pf_by_loc,
+                    "{ctx} pf_fn by_loc merged"
+                );
+
+                // 3. Outside-evaluated downgrade on pack expansion with OkCtor + BadAggr.
+                let lit_v = find_macro_literal_eq(fe.ast, "v");
+                assert_holders_eq(fe.ast, session, lit_v, &exp_pack, &format!("{ctx} pack_mf"));
+            });
+
+            // 2. ImportedUnit via spec_info on explicit specialization of imported template.
+            let scratch = Scratch::new();
+            let cppm = scratch.write("wp5524_me.cppm", mod_src);
+            let pcm = scratch.0.join("wp5524_me.pcm");
+            let use_cpp = scratch.write("use_me.cpp", use_src);
+            let build_args = vec![
+                "-std=c++20".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                "-fkiln-bmi-image".to_owned(),
+                "--precompile".to_owned(),
+                "-x".to_owned(),
+                "c++-module".to_owned(),
+                cppm.to_str().unwrap().to_owned(),
+                "-o".to_owned(),
+                pcm.to_str().unwrap().to_owned(),
+            ];
+            let code = kiln_driver::run(
+                &build_args,
+                Io {
+                    stdout: Box::new(std::io::sink()),
+                    stderr: SharedWriter::new(std::io::sink()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(code, 0, "{ctx} me BMI build failed");
+
+            let use_args = [
+                "-std=c++20".to_owned(),
+                "-fsyntax-only".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                format!("-fmodule-file=wp5524_me={}", pcm.display()),
+                use_cpp.to_str().unwrap().to_owned(),
+            ];
+            let mut opts = options();
+            opts.written_ref_keys = keys;
+            let rep = run_front_end("kiln++", &use_args, opts, |fe| {
+                let opening = ns(fe.ast, &["wp5518_dummy"]);
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opening],
+                    fe.ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                let lit = find_macro_literal_containing(fe.ast, "me_arg");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit,
+                    &exp_imported_expl,
+                    &format!("{ctx} me_fn"),
+                );
+            })
             .unwrap();
-            let lit = find_macro_literal_containing(fe.ast, "hu_arg");
-            let r = stringized_literal_holders(&session, lit);
-            assert!(!r.exact, "header unit imported literal must be ImportedUnit: {r:?}");
-            assert_eq!(r.inexact_reason, Some(HoldersInexactReason::ImportedUnit));
-            assert_eq!(r.verdict, StringizedKind::Unknown);
-            assert_eq!(r.holders.len(), 2);
-        })
-        .unwrap();
-        assert_eq!(rep.errors, 0, "header unit consumer errors: {:?}", rep.first_error);
+            assert_eq!(rep.errors, 0, "{ctx} me errors: {:?}", rep.first_error);
+        }
     }
 }
 
@@ -1118,4 +1803,224 @@ int wp5518_probe(int a) { return WP5518_ONE(a); }
     })
     .unwrap();
     assert_eq!(report.errors, 0, "errors: {:?}", report.first_error);
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "module BMI build and four-way compat/keys matrix")]
+fn wp5524_importer_defined_specializations_exact() {
+    // Importer-defined specializations of imported class templates (PB, PC,
+    // PD, PE) are owned by the importing unit and answer `exact == true` with
+    // no `ImportedUnit`, whereas an explicit specialization of an imported
+    // function template (`me_fn<int>`) stays conservatively marked
+    // `ImportedUnit`.
+    let mod_src = r"
+export module wp5524_probe;
+export int rep_me(const char *, int x) { return x; }
+export template<class T> int me_fn(T x) { return int(x); }
+export template<class T> struct PB { int m(T x) { return int(x); } };
+export template<class T> struct PC { int m(T x) { return int(x); } };
+export template<class T> struct PD { int m(T x) { return int(x); } };
+export template<class T> struct PE { template<class U> int mt(U x) { return int(x); } };
+";
+    let imp_src = r"
+import wp5524_probe;
+#define LOCAL_ONE(x) rep_me(#x, x)
+namespace wp5524_probe_ns {}
+template<> int me_fn<int>(int me_arg) { return LOCAL_ONE(me_arg); }
+template<> int PB<int>::m(int pb_arg) { return LOCAL_ONE(pb_arg); }
+template<> struct PC<int> { int m(int pc_arg) { return LOCAL_ONE(pc_arg); } };
+template<class T> struct PD<T*> { int m(T* pd_arg) { return LOCAL_ONE(pd_arg[0]); } };
+template<> template<> int PE<int>::mt<int>(int pe_arg) { return LOCAL_ONE(pe_arg); }
+int run() {
+  int i = 0;
+  return me_fn<int>(1) + PB<int>().m(1) + PC<int>().m(1) + PD<int*>().m(&i) + PE<int>().mt(1);
+}
+";
+
+    let expected_fn_spec = snap(
+        &[("me_fn<int>(int)", StringizedKind::Decays)],
+        false,
+        Some(HoldersInexactReason::ImportedUnit),
+        StringizedKind::Unknown,
+    );
+    let expected_member_spec =
+        snap(&[("PB<int>::m(int)", StringizedKind::Decays)], true, None, StringizedKind::Decays);
+    let expected_class_spec =
+        snap(&[("PC<int>::m(int)", StringizedKind::Decays)], true, None, StringizedKind::Decays);
+    let expected_partial_spec = snap(
+        &[
+            ("PD::m(type-parameter-0-0 *) [pattern]", StringizedKind::Deferred),
+            ("PD<int *>::m(int *)", StringizedKind::Decays),
+        ],
+        true,
+        None,
+        StringizedKind::Deferred,
+    );
+    let expected_mem_tmpl_spec = snap(
+        &[("PE<int>::mt<int>(int)", StringizedKind::Decays)],
+        true,
+        None,
+        StringizedKind::Decays,
+    );
+
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            let ctx = format!("compat {compat} keys {keys}");
+            let scratch = Scratch::new();
+            let cppm = scratch.write("wp5524_probe.cppm", mod_src);
+            let pcm = scratch.0.join("wp5524_probe.pcm");
+            let use_cpp = scratch.write("use_probe.cpp", imp_src);
+
+            let build_args = vec![
+                "-std=c++20".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                "-fkiln-bmi-image".to_owned(),
+                "--precompile".to_owned(),
+                "-x".to_owned(),
+                "c++-module".to_owned(),
+                cppm.to_str().unwrap().to_owned(),
+                "-o".to_owned(),
+                pcm.to_str().unwrap().to_owned(),
+            ];
+            let code = kiln_driver::run(
+                &build_args,
+                Io {
+                    stdout: Box::new(std::io::sink()),
+                    stderr: SharedWriter::new(std::io::sink()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(code, 0, "{ctx} probe BMI build failed");
+
+            let use_args = [
+                "-std=c++20".to_owned(),
+                "-fsyntax-only".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                format!("-fmodule-file=wp5524_probe={}", pcm.display()),
+                use_cpp.to_str().unwrap().to_owned(),
+            ];
+            let mut opts = options();
+            opts.written_ref_keys = keys;
+            let crep = run_front_end("kiln++", &use_args, opts, |fe| {
+                let opening = ns(fe.ast, &["wp5524_probe_ns"]);
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opening],
+                    fe.ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                let lit_me = find_macro_literal_eq(fe.ast, "me_arg");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_me,
+                    &expected_fn_spec,
+                    &format!("{ctx} me_arg"),
+                );
+                let lit_pb = find_macro_literal_eq(fe.ast, "pb_arg");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_pb,
+                    &expected_member_spec,
+                    &format!("{ctx} pb_arg"),
+                );
+                let lit_pc = find_macro_literal_eq(fe.ast, "pc_arg");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_pc,
+                    &expected_class_spec,
+                    &format!("{ctx} pc_arg"),
+                );
+                let lit_pd = find_macro_literal_eq(fe.ast, "pd_arg[0]");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_pd,
+                    &expected_partial_spec,
+                    &format!("{ctx} pd_arg"),
+                );
+                let lit_pe = find_macro_literal_eq(fe.ast, "pe_arg");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_pe,
+                    &expected_mem_tmpl_spec,
+                    &format!("{ctx} pe_arg"),
+                );
+            })
+            .unwrap();
+            assert_eq!(crep.errors, 0, "{ctx} probe importer errors: {:?}", crep.first_error);
+        }
+    }
+}
+
+#[test]
+fn wp5524_non_generic_lambda_in_pattern_carries_pattern_marker() {
+    // Non-generic lambda inside a function template pattern gets the
+    // `[pattern]` marker on its call operator alongside its instantiations.
+    let lam_src = r"
+namespace lib {
+int one(const char *, int x) { return x; }
+int one(const char *, long x) { return int(x); }
+}
+#define ONE(x) lib::one(#x, x)
+namespace wp5524_lam_ns {}
+template<class T> int g2(T pg2_v) {
+  auto l = [&] { return ONE(pg2_v); };
+  return l();
+}
+int use_g2() { return g2(1) + g2(2L); }
+";
+    let expected_lam = snap(
+        &[
+            (
+                "g2(type-parameter-0-0)::(lambda)::operator()() const [pattern]",
+                StringizedKind::Deferred,
+            ),
+            ("g2<int>(int)::(lambda)::operator()() const", StringizedKind::Unknown),
+            ("g2<long>(long)::(lambda)::operator()() const", StringizedKind::Unknown),
+        ],
+        true,
+        None,
+        StringizedKind::Unknown,
+    );
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            let ctx = format!("compat {compat} keys {keys} non-generic lambda in pattern");
+            let scratch = Scratch::new();
+            let path = scratch.write("lam.cpp", lam_src);
+            let args = [
+                "-std=c++20".to_owned(),
+                "-fsyntax-only".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                path.to_str().unwrap().to_owned(),
+            ];
+            let mut opts = options();
+            opts.written_ref_keys = keys;
+            let rep = run_front_end("kiln++", &args, opts, |fe| {
+                let opening = ns(fe.ast, &["wp5524_lam_ns"]);
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opening],
+                    fe.ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                let lit = find_macro_literal_eq(fe.ast, "pg2_v");
+                assert_holders_eq(fe.ast, &session, lit, &expected_lam, &ctx);
+            })
+            .unwrap();
+            assert_eq!(rep.errors, 0, "{ctx} errors: {:?}", rep.first_error);
+        }
+    }
 }

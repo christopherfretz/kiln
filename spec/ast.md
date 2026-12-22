@@ -7599,8 +7599,11 @@ WP-5518 adds the unit-wide aggregate query
 from a lazy per-session index built once on first call (sessions that never
 call either query pay nothing):
 
-- **Direct holders**. `holders` lists, in deterministic declaration order,
-  every accepted function-like definition (ordinary function, template pattern,
+- **Direct holders**. `holders` lists, in `DeclId` order (the order in which
+  kiln created the declarations): deterministic for a unit and its options; a
+  specialization created by a use before the pattern's definition precedes the
+  pattern; a client must not read meaning into the position. It includes every
+  accepted function-like definition (ordinary function, template pattern,
   implicit or explicit specialization with a body here, class-template or
   specialization member, lambda call-operator pattern and each of its
   specializations) whose own body directly holds `literal`, paired with that
@@ -7610,9 +7613,9 @@ call either query pay nothing):
   as a plain call argument inside a lambda body answers `Unknown` today
   (unchanged from WP-5503). An occurrence in a body outside the evaluated
   call/bound walker (such as a structured binding initializer, range-for
-  statement, `if constexpr`, capture initializer, or `try`/`asm`/coroutine
-  statement) attributes `Unknown` to that holder unless the holder also observes
-  the array bound.
+  statement, `if constexpr`, capture initializer, parenthesized aggregate
+  initialization, or `try`/`asm`/coroutine statement) attributes `Unknown` to
+  that holder unless the holder also observes the array bound.
 - **Exactness and `HoldersInexactReason`**. `exact` is `true` only when
   `holders` is guaranteed to cover every place in this translation unit where
   `literal` is evaluated or observed; unreachable tentative-parse orphan
@@ -7625,9 +7628,22 @@ call either query pay nothing):
      `holders` is empty.
   2. `ImportedUnit`: `literal` or any declaration holding it belongs to an
      imported unit (named module or header unit) whose BMI image may omit
-     non-inline bodies; a literal originating in the importing unit's own code
-     is unaffected. PCH snapshot restore preserves the full AST and returns
-     identical answers to a direct parse.
+     non-inline bodies. A declaration owned by an imported unit
+     (`ast.modules.owner(d).unit != 0`) or a function-template specialization
+     (`TemplLinkKind::Specialization`) whose primary template is owned by an
+     imported unit is conservatively treated as belonging to the imported unit
+     even when defined in the importing unit. By contrast, members of explicit
+     specializations of imported class templates (both out-of-line member
+     specializations such as `template<> int PB<int>::m(int)` and members of an
+     explicit class specialization `template<> struct PC<int>`), explicit
+     specializations of member templates created in the importing unit
+     (`template<> template<> int PE<int>::mt<int>(int)`), and partial
+     specializations defined in the importing unit (`template<class T> struct
+     PD<T*>`) are judged by their own owning unit (the importing unit, so
+     `exact == true` when their bodies live in the importing unit); a literal
+     originating in the importing unit's own non-imported declarations is
+     likewise unaffected. PCH snapshot restore preserves the full AST and
+     returns identical answers (in the same `DeclId` order) to a direct parse.
   3. `DuplicateDeliveredLoc`: more than one reachable `StringLiteral` carries
      the same macro-delivered token location.
   4. `DisallowedHolder`: `literal` occurs directly inside a function-like
@@ -7689,12 +7705,19 @@ module image, or AST format change:
   `NonBodyOccurrence` to exact holder entries) and propagating the enclosing
   statement's outside-evaluated flag so R1 roots at evaluated scope preserve
   `Decays` while those nested inside non-evaluated wrappers stay `Unknown`.
-  R1 initializers (`DeclStmt`, init-statements, and condition declarations) also
-  feed child-lambda discovery, so a lambda wrapped in a constructor or list
-  initializer (`Fn g = [&]{...};`, `if (Fn g = [&]{...}; c)`,
-  `if (Fn g = [&]{...})`) is discovered as a direct child lambda of the
-  enclosing function (preserving `LengthObserved` for bound observers and
-  `Unknown` for plain call arguments inside the lambda body, never `Decays`).
+  R1 initializers (`DeclStmt`, init-statements, and condition declarations),
+  every non-constexpr condition variable (including C++26 structured-binding
+  condition declarations), and C++20 range-for init-statements also feed
+  child-lambda discovery (while R1 roots remain R1-only and exclude range-for),
+  so a lambda wrapped in a constructor or list initializer (`Fn g = [&]{...};`,
+  `if (Fn g = [&]{...}; c)`, `if (Fn g = [&]{...})`,
+  `switch (FnI g = [&]{...})`, `while (Fn g = [&]{...})`,
+  `for (; Fn g = [&]{...};)`,
+  `if (auto [a, b] = P{[&]{...}, 1})`,
+  `for (Fn g = [&]{...}; int e : arr)`) is discovered as a direct child lambda
+  of the enclosing function (preserving `LengthObserved` for bound observers
+  and `Unknown` for plain call arguments inside the lambda body, never
+  `Decays`).
 - **R2 (Non-template call operator)**. A `CXXOperatorCallExpr` for `operator()`
   at argument index `i >= 1` (parameter `i - 1`) on an object whose canonical
   type is a complete, non-dependent, non-lambda, non-local, non-pattern class
@@ -7736,6 +7759,56 @@ module image, or AST format change:
   `G<const char*>`), the pattern is read from the specialization's member
   template, where class-template parameters are already substituted while
   member-template parameters remain dependent.
+
+WP-5527 replaces `stringized_literal_holders`'s separate expression allowlist
+with one per-holder total path-coverage rule shared across
+`stringized_literal_kind_in`, `stringized_literal_holders` (and
+`stringized_literal_holders_at`), and `stringized_literal_kind` /
+`stringized_argument_certificate` (no public API change and no PCH snapshot,
+module image, or AST format change):
+
+- **Total path coverage (WP-5527)**. A holder's own-use judgement is `Decays`
+  or `Deferred` only when every path in the holder's direct body to `literal`
+  is covered by a recorded classifying node `(N, literal)` reached through
+  evaluated statements (the same evaluated statement and R1 initializer
+  positions walked by `HolderWalker` / `inspect`) and only the wrappers
+  stripped by `literal()` / `decayed_literal()` (`ParenExpr` and
+  `ImplicitCastExpr` with `ArrayToPointerDecay`, `NoOp`, or `BitCast`), with
+  all covered paths agreeing; any uncovered path (including a second path
+  through a shared `ExprId` under a different cover or outside-evaluated state)
+  downgrades the holder to `Unknown` unless `LengthObserved` already holds.
+  Both `stringized_literal_kind_in` and `stringized_literal_holders` read from
+  this single per-holder index, so `stringized_literal_holders` agrees with
+  `stringized_literal_kind_in(session, h.holder, literal)` for every listed
+  holder `h` (when `h.holder` contains no nested lambda folding into `literal`).
+- **Proof statement (WP-5527)**. When `stringized_literal_holders(session, literal)`
+  answers `exact == true` and `verdict == Decays`:
+  - *Ordinary (non-template) function* (`holders = [(fn, Decays)]`): proves
+    that `literal` is a reachable, macro-delivered ordinary `StringLiteral`
+    with a unique delivered token location in this unit, not from an imported
+    unit, with no disallowed holder and no non-body occurrence, and that every
+    path from `fn`'s direct body to `literal` is covered by a single proven
+    decaying runtime argument use under D1/D2/D3 or R1/R2/R3 (a non-`constexpr`,
+    non-overloaded, non-format-position callee taking `const char*`, or
+    `const void*`/variadic for free calls). Changing `literal`'s array length
+    cannot alter overload resolution, template deduction, a type, a
+    `sizeof`/array-reference binding, or constant-expression evaluation anywhere
+    in this translation unit.
+  - *Templates*: `exact == true` with `verdict == Decays` holds only when every
+    listed holder (including any pattern) answers `Decays` (never when any
+    holder is `Deferred`). When `exact == true` and `verdict == Deferred`,
+    every instantiation present in this unit decays and the pattern holds no
+    direct observer, but unseen instantiations in other translation units are
+    not checked.
+  - *Not proved*: (1) runtime inspection of the literal's characters/content
+    through the decayed `const char*` pointer; (2) other macro landings of the
+    same source edit — for example, a macro expanding `#x` twice yields two
+    distinct `StringLiteral` nodes where the first may answer `exact == true,
+    Decays` while the second binds `const char (&)[N]`, or another landing
+    pastes/evaluates `x` outside `literal` (to certify an edit across every
+    landing of a macro argument, use `stringized_argument_certificate` /
+    `respell_stringized_argument_admissible`, or check every delivered fate in
+    `fates_of_made`); (3) uses in other translation units.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
@@ -23543,30 +23616,44 @@ special-member, type-trait, and partial-specialization match attempts:
     `subst_delegations(k)` gains a `DelegationRole::Attempt` delegation edge
     whenever a closing recording key scope `k` (`KeyMode::Record`, including
     keys whose own `unaccounted == 0`, across `close_attempt_key` and
-    `Failed`/`Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
+    `Failed` or `Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
     child key `c` — from (i) a key-homed non-attempt key routed back into `k`
     instead of `UnsweptHook` when a site sheds non-attempt keys, (ii) a
     replayed `Produced` signature/explicit-specifier key of a reused memoized
-    function template specialization, or (iii) a `VarInit` or `ConstexprBody`
-    entity-part key placed at a use inside `k` — that is not already reachable
-    from `k`'s existing delegations (within the 256-node BFS bound) and whose
-    delegation closure is charged (`subst_closures_charged`: reaches a key with
+    function template specialization, or (iii) a `VarInit` entity-part key
+    placed at a use inside `k` — that is not already reachable from `k`'s
+    existing delegations (within the 256-node BFS bound) and whose delegation
+    closure is charged (`subst_closures_charged`: reaches a key with
     `unaccounted() != Some(0)`, a `Failed` deduction, a `Rejected` default-arg
     deduction, or exceeds the closure limit). Such promoted edges appear in
     `subst_delegations(k)` and `subst_attempt_delegations(k)` (never in
     `subst_produced_delegations(k)` unless `k` already carried a `Produced`
-    edge to that target), while the `SelectionPlace::Subst(k)` place link
-    retains the child's stamped role (`Produced` or `Attempt`). When an
-    `unaccounted == 0` receiving key gains such a placement/edge to an
+    edge to that target), while each place link recorded for the child under
+    `k` — at `SelectionPlace::Subst(k)` (for `attempt_keys`, and additionally
+    for `sfinae_attempt_keys` when `k` closes `Failed` or `Rejected`) or at a fresh
+    `SelectionPlace::Spec` or `SelectionPlace::TokenLess` row that `k` recorded
+    (never `SelectionPlace::Written` or `SelectionPlace::SpecEntry`) — retains
+    the child's stamped role (`Produced` or `Attempt`). The same step also runs
+    for a `ConstexprBody` entity-part key placed at a use inside `k` and for a
+    `sfinae_attempt_keys` child with no other place; no program is known that
+    reaches either of these two with a charged, newly placed child, so their
+    effect is not pinned by a test. When
+    an `unaccounted == 0` receiving key gains such a placement/edge to an
     uncertified child, `subst_certified(k)` flips fail-closed from `true` to
     `false`. `-fkiln-dump-written-refs` adds no role token and keeps every row,
-    summary, `unaccounted=`, `root`, and `fail=` line unchanged, while
-    entity-part use-site placement, key-homed non-attempt shedding, and
-    function-specialization signature-key replay move `place=` lines (across
-    100 `written_refs` conformance goldens: 589 `place=unplaced` lines removed,
-    1,120 `place=` lines added) and add promoted `delegation=` lines (3 across
-    those goldens). Carried in PCH snapshots
-    (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
+    `unaccounted=`, `root`, and `fail=` line unchanged; on each key's summary
+    line (`key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`),
+    every token before `cert=` stays unchanged while `cert=` can flip `1 -> 0`
+    when an `unaccounted == 0` receiving key gains a placement or promoted
+    `Attempt` edge to an uncertified child (because a promotion only adds an
+    edge and `subst_certified` is a conjunction over delegations, `cert=` never
+    flips `0 -> 1`; 0 `cert=` moves across the 100 moved `written_refs`
+    conformance goldens), while entity-part use-site placement, key-homed
+    non-attempt shedding, and function-specialization signature-key replay move
+    `place=` lines (across 100 `written_refs` conformance goldens: 589
+    `place=unplaced` lines removed, 1,120 `place=` lines added) and add
+    promoted `delegation=` lines (3 across those goldens). Carried in PCH
+    snapshots (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
     `subst_delegation_roles` and `subst_place_attempt_roles`) and native module
     declaration images (`IMAGE_VERSION = 225`: `DELEG_ATTEMPT = 0x40` packed
     into the existing delegation tag byte and `PLACE_PRODUCED = 0x80` packed

@@ -5,14 +5,14 @@ use std::collections::{HashMap, HashSet};
 use kiln_ast::decl::{TlsKind, VarStorage};
 use kiln_ast::expr::{ExprKind as E, OffsetofComponent, OffsetofStep};
 use kiln_ast::ids::{AttrId, DeclId, ExprId, ListId, StmtId};
-use kiln_ast::stmt::{IfKind, StmtKind as S};
+use kiln_ast::stmt::StmtKind as S;
 use kiln_ast::templates::{PatternMemInitArgs, Requirement};
 use kiln_ast::{Ast, RawId};
 use kiln_source::Loc;
 
 use super::{
-    HolderMode, HolderUse, RequalSession, StringizedKind, classify_argument, classify_holder,
-    ensure_holder_index, is_function_holder_kind, is_r1_local_var,
+    RequalSession, StringizedKind, classify_holder, ensure_holder_index, evaluate_holder_use,
+    is_function_holder_kind,
 };
 
 /// One direct function-like definition holding a string literal and its
@@ -45,7 +45,13 @@ pub enum HoldersInexactReason {
     /// unmatched delivered location (for [`stringized_literal_holders_at`]).
     InvalidOrNonStringLiteral,
     /// The literal or any declaration holding it belongs to an imported unit
-    /// (named module or header unit) whose BMI image may omit non-inline bodies.
+    /// (named module or header unit) whose BMI image may omit non-inline
+    /// bodies: either owned by an imported unit or a function-template
+    /// specialization whose primary template is owned by an imported unit
+    /// (members of explicit class specializations, member-template
+    /// specializations created in the importing unit, and partial
+    /// specializations defined in the importing unit are judged by their own
+    /// owning unit).
     ImportedUnit,
     /// More than one reachable `StringLiteral` expression carries the same
     /// delivered macro token location as the queried literal.
@@ -64,13 +70,45 @@ pub enum HoldersInexactReason {
 }
 
 /// Aggregate stringized-literal answer over all direct holders in a unit
-/// (WP-5518).
+/// (WP-5518, WP-5527).
+///
+/// # Proof statement
+///
+/// When `exact == true` and `verdict == StringizedKind::Decays`:
+/// - **Ordinary (non-template) function** (single holder `[fn: Decays]`): proves
+///   that `literal` is a reachable, macro-delivered ordinary `StringLiteral`
+///   with a unique delivered token location in this unit, not from an imported
+///   unit, with no disallowed holder and no non-body occurrence, and that every
+///   path from `fn`'s direct body to `literal` is covered by a single proven
+///   decaying runtime argument use of a non-`constexpr`, non-overloaded,
+///   non-format-position callee taking `const char*` (or `const void*`/variadic
+///   for free calls). Changing the literal's array length cannot change overload
+///   resolution, deduction, a type, a `sizeof`/array-reference binding, or
+///   constant-expression evaluation anywhere in this translation unit.
+/// - **Templates**: `verdict == Decays` with `exact == true` occurs only when
+///   every listed holder (including any pattern) answers `Decays` (never when a
+///   pattern is `Deferred`). When `exact == true` and `verdict == Deferred`,
+///   every instantiation present in this unit decays and the pattern holds no
+///   direct observer, but unseen instantiations in other units are not checked.
+/// - **What this does NOT prove**: (1) runtime inspection of the literal's
+///   characters/content through the decayed `const char*` pointer; (2) other
+///   macro landings of the same source edit (e.g. a macro expanding `#x` twice
+///   produces two distinct `StringLiteral` nodes, where one may answer
+///   `exact == true, Decays` while the second binds `const char (&)[N]`, or
+///   another landing uses `x` outside `literal`) — use
+///   [`crate::stringized_argument_certificate`] (or check all `fates_of_made`)
+///   to certify an edit across every landing; (3) uses in other translation
+///   units.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StringizedHolders {
-    /// Direct function-like definitions (in declaration order) accepted by
-    /// `classify_holder` whose own body holds the literal, each with its
-    /// own-use [`StringizedKind`]. When [`Self::exact`] is `false`, this list
-    /// is a lower bound (classified holders that are present are still listed).
+    /// Direct function-like definitions accepted by `classify_holder` whose own
+    /// body holds the literal, each with its own-use [`StringizedKind`], in
+    /// `DeclId` order (the order in which kiln created the declarations):
+    /// deterministic for a unit and its options; a specialization created by a
+    /// use before the pattern's definition precedes the pattern; a caller must
+    /// not read meaning into the position. When [`Self::exact`] is `false`,
+    /// this list is a lower bound (classified holders that are present are
+    /// still listed).
     pub holders: Vec<StringizedHolder>,
     /// `true` only when [`Self::holders`] covers every place in this
     /// translation unit where the literal is evaluated or observed.
@@ -168,8 +206,8 @@ pub fn stringized_literal_holders_at(
             .map_or_else(StringizedHolders::invalid, LiteralEntry::to_result),
         many => {
             // Multiple reachable `StringLiteral` nodes share delivered `Loc`
-            // `at`: union classified holders in deterministic declaration order
-            // so `LengthObserved` still wins if any holder observes the bound.
+            // `at`: union classified holders in `DeclId` creation order so
+            // `LengthObserved` still wins if any holder observes the bound.
             let mut merged: HashMap<DeclId, StringizedKind> = HashMap::new();
             let mut imported = false;
             for lit in many {
@@ -293,16 +331,17 @@ impl LiteralHoldersIndex {
             }
         }
 
-        // Phase 1: walk every function-like definition in declaration order and
-        // attribute direct body occurrences to that definition (never folding
-        // nested lambdas into their enclosing function).
+        // Phase 1: walk every function-like definition in `DeclId` creation
+        // order and attribute direct body occurrences to that definition (never
+        // folding nested lambdas into their enclosing function).
         let mut body_owned_local_vars: HashSet<DeclId> = HashSet::new();
         let mut body_non_body_roots: Vec<(bool, ExprId)> = Vec::new();
-        let mut body_lits: HashMap<ExprId, bool> = HashMap::new();
+        let mut body_lits: HashSet<ExprId> = HashSet::new();
         for d in ast.decls.ids() {
             if !is_function_holder_kind(ast.decls.get(d).kind()) {
                 continue;
             }
+            // Member templates of class template specializations are redeclared without a body; skip bodyless declarations.
             let Some(body) = ast.decls.function(d).and_then(|f| f.body) else {
                 continue;
             };
@@ -321,7 +360,7 @@ impl LiteralHoldersIndex {
                 continue;
             }
             if d_imported {
-                for &lit in body_lits.keys() {
+                for &lit in &body_lits {
                     if let Some(entry) = by_literal.get_mut(&lit) {
                         entry.inexact_bits |= INEXACT_IMPORTED;
                     }
@@ -331,40 +370,14 @@ impl LiteralHoldersIndex {
                 let _ = ensure_holder_index(session, d);
                 let map = session.landing.per_holder.borrow();
                 let idx = &map[&d];
-                for (&lit, &saw_outside_evaluated) in &body_lits {
-                    let mut kind = match idx.own_uses.get(&lit).copied() {
-                        Some(HolderUse::Bound) => StringizedKind::LengthObserved,
-                        Some(HolderUse::Deferred) => {
-                            if matches!(
-                                mode,
-                                HolderMode::PatternRuntime | HolderMode::PatternLambda
-                            ) {
-                                StringizedKind::Deferred
-                            } else {
-                                StringizedKind::Unknown
-                            }
-                        }
-                        Some(HolderUse::Argument(call, i)) => {
-                            if matches!(
-                                mode,
-                                HolderMode::ConcreteLambda | HolderMode::PatternLambda
-                            ) {
-                                StringizedKind::Unknown
-                            } else {
-                                classify_argument(session, call, i)
-                            }
-                        }
-                        Some(HolderUse::Ambiguous) | None => StringizedKind::Unknown,
-                    };
-                    if saw_outside_evaluated && kind != StringizedKind::LengthObserved {
-                        kind = StringizedKind::Unknown;
-                    }
+                for &lit in &body_lits {
+                    let kind = evaluate_holder_use(session, mode, idx.own_uses.get(&lit).copied());
                     if let Some(entry) = by_literal.get_mut(&lit) {
                         entry.holders.push(StringizedHolder { holder: d, kind });
                     }
                 }
             } else {
-                for &lit in body_lits.keys() {
+                for &lit in &body_lits {
                     if let Some(entry) = by_literal.get_mut(&lit) {
                         entry.inexact_bits |= INEXACT_DISALLOWED;
                     }
@@ -418,26 +431,24 @@ fn is_body_owned_local_var(ast: &Ast, d: DeclId) -> bool {
 }
 
 /// Collects every reachable macro-delivered `StringLiteral` occurring directly
-/// inside `body`, paired with whether any occurrence was reached outside
-/// `HolderWalker`'s evaluated statement/expression subset. Never enters nested
-/// `LambdaExpr` bodies, `CXXDefaultArgExpr` defaults, or `CXXDefaultInitExpr`
-/// defaults. Pushes non-body subtrees inside `body` (types, template args,
-/// `noexcept(...)`, `requires { ... }`, statement attributes) into
-/// `non_body_roots`.
+/// inside `body`. Never enters nested `LambdaExpr` bodies, `CXXDefaultArgExpr`
+/// defaults, or `CXXDefaultInitExpr` defaults. Pushes non-body subtrees inside
+/// `body` (types, template args, `noexcept(...)`, `requires { ... }`, statement
+/// attributes) into `non_body_roots`.
 #[allow(clippy::too_many_lines, reason = "exhaustive walk of StmtKind and ExprKind")]
 fn collect_direct_body_lits(
     ast: &Ast,
     body: StmtId,
     macro_lits: &HashMap<ExprId, LiteralEntry>,
     body_owned_local_vars: &mut HashSet<DeclId>,
-    found: &mut HashMap<ExprId, bool>,
+    found: &mut HashSet<ExprId>,
     non_body_roots: &mut Vec<(bool, ExprId)>,
     d_imported: bool,
 ) {
-    let mut stmt_stack: Vec<(StmtId, bool)> = vec![(body, false)];
-    let mut expr_stack: Vec<(ExprId, bool)> = Vec::new();
-    let mut seen_stmts: HashSet<(StmtId, bool)> = HashSet::new();
-    let mut seen_exprs: HashSet<(ExprId, bool)> = HashSet::new();
+    let mut stmt_stack: Vec<StmtId> = vec![body];
+    let mut expr_stack: Vec<ExprId> = Vec::new();
+    let mut seen_stmts: HashSet<StmtId> = HashSet::new();
+    let mut seen_exprs: HashSet<ExprId> = HashSet::new();
     let mut kids: Vec<ExprId> = Vec::new();
     let mut written: Vec<ExprId> = Vec::new();
 
@@ -445,61 +456,60 @@ fn collect_direct_body_lits(
     let lists = &ast.lists;
 
     while !stmt_stack.is_empty() || !expr_stack.is_empty() {
-        while let Some((s, outside_eval)) = stmt_stack.pop() {
-            if !seen_stmts.insert((s, outside_eval)) {
+        while let Some(s) = stmt_stack.pop() {
+            if !seen_stmts.insert(s) {
                 continue;
             }
             match stmts.get(s).kind() {
                 S::CompoundStmt => {
                     for c in lists.iter::<StmtId>(stmts.compound_body(s)) {
-                        stmt_stack.push((c, outside_eval));
+                        stmt_stack.push(c);
                     }
                 }
-                S::ExprStmt => expr_stack.push((stmts.expr_stmt_expr(s), outside_eval)),
+                S::ExprStmt => expr_stack.push(stmts.expr_stmt_expr(s)),
                 S::ReturnStmt => {
                     if let Some(e) = stmts.return_value(s) {
-                        expr_stack.push((e, outside_eval));
+                        expr_stack.push(e);
                     }
                 }
                 S::IfStmt => {
                     let i = *stmts.if_data(s);
-                    let branch_outside = outside_eval || stmts.if_kind(s) != IfKind::Ordinary;
                     if let Some(st) = i.init {
-                        stmt_stack.push((st, branch_outside));
+                        stmt_stack.push(st);
                     }
                     if let Some(cv) = i.cond_var
                         && is_body_owned_local_var(ast, cv)
                     {
                         body_owned_local_vars.insert(cv);
                         if let Some(init) = ast.decls.var(cv).and_then(|v| v.init) {
-                            expr_stack.push((init, branch_outside || !is_r1_local_var(ast, cv)));
+                            expr_stack.push(init);
                         }
                     }
                     if let Some(e) = i.cond {
-                        expr_stack.push((e, branch_outside));
+                        expr_stack.push(e);
                     }
                     if let Some(st) = i.then {
-                        stmt_stack.push((st, branch_outside));
+                        stmt_stack.push(st);
                     }
                     if let Some(st) = i.els {
-                        stmt_stack.push((st, branch_outside));
+                        stmt_stack.push(st);
                     }
                 }
                 S::SwitchStmt => {
                     let w = *stmts.switch_data(s);
                     if let Some(st) = w.init {
-                        stmt_stack.push((st, outside_eval));
+                        stmt_stack.push(st);
                     }
                     if let Some(cv) = w.cond_var
                         && is_body_owned_local_var(ast, cv)
                     {
                         body_owned_local_vars.insert(cv);
                         if let Some(init) = ast.decls.var(cv).and_then(|v| v.init) {
-                            expr_stack.push((init, outside_eval || !is_r1_local_var(ast, cv)));
+                            expr_stack.push(init);
                         }
                     }
-                    expr_stack.push((w.cond, outside_eval));
-                    stmt_stack.push((w.body, outside_eval));
+                    expr_stack.push(w.cond);
+                    stmt_stack.push(w.body);
                 }
                 S::CaseStmt => {
                     let c = *stmts.case_data(s);
@@ -507,10 +517,10 @@ fn collect_direct_body_lits(
                     if let Some(e) = c.rhs {
                         non_body_roots.push((d_imported, e));
                     }
-                    stmt_stack.push((c.sub, outside_eval));
+                    stmt_stack.push(c.sub);
                 }
-                S::DefaultStmt => stmt_stack.push((stmts.default_sub(s), outside_eval)),
-                S::LabelStmt => stmt_stack.push((stmts.sub_stmt(s), true)),
+                S::DefaultStmt => stmt_stack.push(stmts.default_sub(s)),
+                S::LabelStmt => stmt_stack.push(stmts.sub_stmt(s)),
                 S::AttributedStmt => {
                     written.clear();
                     for a in lists.iter::<AttrId>(stmts.stmt_attrs(s)) {
@@ -519,29 +529,29 @@ fn collect_direct_body_lits(
                     for &e in &written {
                         non_body_roots.push((d_imported, e));
                     }
-                    stmt_stack.push((stmts.sub_stmt(s), true));
+                    stmt_stack.push(stmts.sub_stmt(s));
                 }
                 S::WhileStmt | S::ForStmt | S::DoStmt => {
                     let l = *stmts.loop_data(s);
                     if let Some(st) = l.init {
-                        stmt_stack.push((st, outside_eval));
+                        stmt_stack.push(st);
                     }
                     if let Some(cv) = l.cond_var
                         && is_body_owned_local_var(ast, cv)
                     {
                         body_owned_local_vars.insert(cv);
                         if let Some(init) = ast.decls.var(cv).and_then(|v| v.init) {
-                            expr_stack.push((init, outside_eval || !is_r1_local_var(ast, cv)));
+                            expr_stack.push(init);
                         }
                     }
                     if let Some(e) = l.cond {
-                        expr_stack.push((e, outside_eval));
+                        expr_stack.push(e);
                     }
                     if let Some(e) = l.inc {
-                        expr_stack.push((e, outside_eval));
+                        expr_stack.push(e);
                     }
                     if let Some(st) = l.body {
-                        stmt_stack.push((st, outside_eval));
+                        stmt_stack.push(st);
                     }
                 }
                 S::DeclStmt => {
@@ -549,8 +559,7 @@ fn collect_direct_body_lits(
                         if is_body_owned_local_var(ast, decl) {
                             body_owned_local_vars.insert(decl);
                             if let Some(init) = ast.decls.var(decl).and_then(|v| v.init) {
-                                expr_stack
-                                    .push((init, outside_eval || !is_r1_local_var(ast, decl)));
+                                expr_stack.push(init);
                             }
                         }
                     }
@@ -558,92 +567,92 @@ fn collect_direct_body_lits(
                 S::CXXForRangeStmt => {
                     let r = *stmts.range_for_data(s);
                     if let Some(st) = r.init {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push(st);
                     }
                     if let Some(e) = r.cond {
-                        expr_stack.push((e, true));
+                        expr_stack.push(e);
                     }
                     if let Some(e) = r.inc {
-                        expr_stack.push((e, true));
+                        expr_stack.push(e);
                     }
-                    stmt_stack.push((r.body, true));
+                    stmt_stack.push(r.body);
                 }
                 S::CXXExpansionStmt => {
                     let x = *stmts.expansion_data(s);
                     if let Some(st) = x.init {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push(st);
                     }
                     for e in lists.iter::<ExprId>(x.exprs) {
-                        expr_stack.push((e, true));
+                        expr_stack.push(e);
                     }
                     if let Some(e) = x.range_init {
-                        expr_stack.push((e, true));
+                        expr_stack.push(e);
                     }
-                    stmt_stack.push((x.body, true));
+                    stmt_stack.push(x.body);
                     for st in lists.iter::<StmtId>(x.prelude) {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push(st);
                     }
                     for st in lists.iter::<StmtId>(x.expansions) {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push(st);
                     }
                 }
-                S::IndirectGotoStmt => expr_stack.push((stmts.indirect_goto_target(s), true)),
+                S::IndirectGotoStmt => expr_stack.push(stmts.indirect_goto_target(s)),
                 S::ContractAssertStmt => non_body_roots.push((d_imported, stmts.contract_cond(s))),
                 S::CoreturnStmt => {
                     if let Some(e) = stmts.coreturn_operand(s) {
-                        expr_stack.push((e, true));
+                        expr_stack.push(e);
                     }
                     if let Some(e) = stmts.coreturn_promise_call(s) {
-                        expr_stack.push((e, true));
+                        expr_stack.push(e);
                     }
                 }
                 S::CoroutineBodyStmt => {
                     let c = *stmts.coroutine_body(s);
-                    stmt_stack.push((c.body, true));
-                    stmt_stack.push((c.promise_stmt, true));
-                    expr_stack.push((c.init_suspend, true));
-                    expr_stack.push((c.final_suspend, true));
+                    stmt_stack.push(c.body);
+                    stmt_stack.push(c.promise_stmt);
+                    expr_stack.push(c.init_suspend);
+                    expr_stack.push(c.final_suspend);
                     if let Some(st) = c.on_exception {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push(st);
                     }
                     if let Some(st) = c.on_fallthrough {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push(st);
                     }
-                    expr_stack.push((c.allocate, true));
-                    expr_stack.push((c.deallocate, true));
-                    expr_stack.push((c.return_value, true));
+                    expr_stack.push(c.allocate);
+                    expr_stack.push(c.deallocate);
+                    expr_stack.push(c.return_value);
                     if let Some(st) = c.return_stmt {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push(st);
                     }
                     if let Some(st) = c.return_on_alloc_failure {
-                        stmt_stack.push((st, true));
+                        stmt_stack.push(st);
                     }
                     for m in lists.iter::<StmtId>(c.param_moves) {
-                        stmt_stack.push((m, true));
+                        stmt_stack.push(m);
                     }
                 }
                 S::GCCAsmStmt => {
                     for op in stmts.asm_operands(s) {
-                        expr_stack.push((op.expr, true));
+                        expr_stack.push(op.expr);
                     }
                 }
                 S::CXXTryStmt => {
-                    stmt_stack.push((stmts.try_block(s), true));
+                    stmt_stack.push(stmts.try_block(s));
                     for h in lists.iter::<StmtId>(stmts.try_handlers(s)) {
-                        stmt_stack.push((h, true));
+                        stmt_stack.push(h);
                     }
                 }
-                S::CXXCatchStmt => stmt_stack.push((stmts.catch_block(s), true)),
+                S::CXXCatchStmt => stmt_stack.push(stmts.catch_block(s)),
                 S::NullStmt | S::BreakStmt | S::ContinueStmt | S::GotoStmt => {}
             }
         }
 
-        while let Some((e, outside_eval)) = expr_stack.pop() {
-            if !seen_exprs.insert((e, outside_eval)) {
+        while let Some(e) = expr_stack.pop() {
+            if !seen_exprs.insert(e) {
                 continue;
             }
             if macro_lits.contains_key(&e) {
-                found.entry(e).and_modify(|prev| *prev |= outside_eval).or_insert(outside_eval);
+                found.insert(e);
             }
             let n = *ast.exprs.get(e);
             written.clear();
@@ -689,13 +698,12 @@ fn collect_direct_body_lits(
                     continue;
                 }
                 // `LambdaExpr`: `children_into` yields only capture initializers
-                // (which are evaluated in the enclosing function outside
-                // `HolderWalker`). Never enter `LambdaExpr.body`.
+                // (evaluated in the enclosing function). Never enter `LambdaExpr.body`.
                 E::LambdaExpr => {
                     kids.clear();
                     ast.exprs.children_into(e, lists, &mut kids);
                     for &k in &kids {
-                        expr_stack.push((k, true));
+                        expr_stack.push(k);
                     }
                     continue;
                 }
@@ -703,35 +711,35 @@ fn collect_direct_body_lits(
                 // defaults owned by `ParmVar` / `Field` (walked in Phase 2).
                 E::CXXDefaultArgExpr | E::CXXDefaultInitExpr => continue,
                 E::StmtExpr => {
-                    stmt_stack.push((ast.exprs.stmt_expr_body(e), true));
+                    stmt_stack.push(ast.exprs.stmt_expr_body(e));
                 }
                 E::PackIndexingExpr => {
                     if let Some(a) = ExprId::from_raw(n.a()) {
-                        expr_stack.push((a, true));
+                        expr_stack.push(a);
                     }
                     if let Some(b) = ExprId::from_raw(n.b()) {
-                        expr_stack.push((b, true));
+                        expr_stack.push(b);
                     }
                 }
                 E::OpaqueValueExpr => {
                     if let Some(src) = ast.exprs.opaque_source(e) {
-                        expr_stack.push((src, outside_eval));
+                        expr_stack.push(src);
                     }
                 }
                 E::CXXRewrittenBinaryOperator => {
                     let (_, w) = ast.exprs.rewritten_written(e);
                     for item in lists.iter::<ExprId>(w) {
-                        expr_stack.push((item, outside_eval));
+                        expr_stack.push(item);
                     }
                 }
                 E::CoawaitExpr | E::CoyieldExpr => {
                     for item in lists.iter::<ExprId>(ListId::new(n.a())) {
-                        expr_stack.push((item, true));
+                        expr_stack.push(item);
                     }
                 }
                 E::InitListExpr => {
                     if let Some(syn) = ast.exprs.syntactic_list(e) {
-                        expr_stack.push((syn, true));
+                        expr_stack.push(syn);
                     }
                 }
                 E::ArrayTypeTraitExpr => {
@@ -743,7 +751,7 @@ fn collect_direct_body_lits(
                 }
                 E::GenericSelectionExpr => {
                     for assoc in ast.exprs.generic_assocs(e, lists) {
-                        expr_stack.push((assoc.expr, true));
+                        expr_stack.push(assoc.expr);
                     }
                 }
                 _ => {}
@@ -763,16 +771,15 @@ fn collect_direct_body_lits(
                 }
             }
             if let Some(&orig) = ast.templates.pack_index_origin.get(e) {
-                expr_stack.push((orig, true));
+                expr_stack.push(orig);
             }
             if let Some(&w) = ast.templates.pack_index_written.get(e) {
-                expr_stack.push((w, true));
+                expr_stack.push(w);
             }
-            let child_outside = outside_eval || !expr_walked_by_holder_walker(n.kind());
             kids.clear();
             ast.exprs.children_into(e, lists, &mut kids);
             for &k in &kids {
-                expr_stack.push((k, child_outside));
+                expr_stack.push(k);
             }
         }
     }
@@ -782,7 +789,7 @@ fn collect_direct_body_lits(
     clippy::too_many_lines,
     reason = "one arm per expression kind with type/template/NNS operands"
 )]
-fn push_expr_type_non_body_roots(ast: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
+pub(super) fn push_expr_type_non_body_roots(ast: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
     use kiln_ast::expr::{GenericControl, TypeidOperand};
     use kiln_ast::ids::{NnsId, QualType};
 
@@ -895,32 +902,6 @@ fn push_expr_type_non_body_roots(ast: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
     } {
         ast.types.written_nns_exprs(q, out);
     }
-}
-
-fn expr_walked_by_holder_walker(k: E) -> bool {
-    matches!(
-        k,
-        E::CallExpr
-            | E::CXXMemberCallExpr
-            | E::CXXOperatorCallExpr
-            | E::CXXConstructExpr
-            | E::CXXTemporaryObjectExpr
-            | E::CXXUnresolvedConstructExpr
-            | E::UnaryExprOrTypeTraitExpr
-            | E::ParenExpr
-            | E::ImplicitCastExpr
-            | E::ExprWithCleanups
-            | E::CXXBindTemporaryExpr
-            | E::MaterializeTemporaryExpr
-            | E::UnaryOperator
-            | E::BinaryOperator
-            | E::ConditionalOperator
-            | E::CStyleCastExpr
-            | E::CXXStaticCastExpr
-            | E::CXXFunctionalCastExpr
-            | E::MemberExpr
-            | E::CXXDependentScopeMemberExpr
-    )
 }
 
 #[allow(clippy::too_many_lines, reason = "visits every non-body declaration root")]
