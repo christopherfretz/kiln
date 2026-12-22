@@ -280,7 +280,10 @@ impl Sema<'_, '_> {
                 }
                 None => (None, None, REF_DEPENDENT, None),
             },
-            Target::Concept(c) => (Some(c), None, 0, None),
+            Target::Concept(c) => {
+                let f = self.written_concept_shadow(q, c).filter(|&s| s != c);
+                (Some(c), f, 0, None)
+            }
             Target::Decl(d, f) => (Some(d), f.filter(|&f| f != d), 0, None),
             Target::Overloaded(x) => {
                 let flags = if self.in_template() { REF_DEPENDENT } else { REF_UNRESOLVED };
@@ -369,7 +372,20 @@ impl Sema<'_, '_> {
                     early_ule.and_then(|u| self.qualified_written_udir(&r, u, has_multi_templates))
                 })
                 .or_else(|| e.and_then(|x| self.take_qualified_written_udir(&r, x)));
+            let dep_pseudo_dtor = peeled_expr.is_some_and(|x| {
+                self.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
+                    && self.ast.types.is_dependent(self.ety(self.ast.exprs.pseudo_destructor(x).0))
+            });
+            let prev_member_class = if dep_pseudo_dtor {
+                Some(std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, true))
+            } else {
+                None
+            };
             self.fill_written_provenance_with_udir(id, udir);
+            if let Some(prev) = prev_member_class {
+                self.written_walk_prov.nns_member_class_found = prev;
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
             if let Some(x) = peeled_expr {
                 self.note_forwarded_member_routes(id, x);
             }
@@ -509,6 +525,7 @@ impl Sema<'_, '_> {
         let x = self.peel_written_expr(e);
         let lookup = self.written_walk_prov.dtor_lookup.remove(&x);
         let n = self.ast.exprs.get(x);
+        let base_raw = n.a();
         if n.kind() != ExprKind::MemberExpr
             || self.kind_of(self.ast.exprs.decl(x)) != DeclKind::CXXDestructor
         {
@@ -543,9 +560,21 @@ impl Sema<'_, '_> {
             crate::lookup::DtorLookupOrigin::InObjectClass => (RefQualifier::NONE, REF_MEMBER),
             crate::lookup::DtorLookupOrigin::Lexical => (RefQualifier::NONE, 0),
         };
-        let Some(type_id) =
-            self.push_written_ref_at(at, entity, found, RefRole::Type, type_q, type_flags)
-        else {
+        let dep_member_dtor = origin == crate::lookup::DtorLookupOrigin::Lexical
+            && ExprId::try_new(base_raw).is_some_and(|b| self.ast.types.is_dependent(self.ety(b)));
+        let prev_member_class = if dep_member_dtor {
+            Some(std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, true))
+        } else {
+            None
+        };
+        let pushed = self.push_written_ref_at(at, entity, found, RefRole::Type, type_q, type_flags);
+        if let Some(prev) = prev_member_class {
+            self.written_walk_prov.nns_member_class_found = prev;
+            if let Some(id) = pushed {
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
+        }
+        let Some(type_id) = pushed else {
             return;
         };
         if let QualLink::Entry(prev) = q.link()
@@ -1263,6 +1292,33 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records the first type-name `F` of a pseudo-destructor `p->[S::]F::~Q`
+    /// (`parse_pseudo_dtor_first`), suppressing plain scope-walk routes when
+    /// `dependent_member_object` is true (object-class lookup deferred to
+    /// instantiation; WP-5497).
+    pub fn note_written_pseudo_dtor_first_type(
+        &mut self,
+        range: Span,
+        ty: Option<QualType>,
+        q: RefQualifier,
+        lookup: Option<(kiln_source::symbol::Symbol, Option<DeclId>)>,
+        dependent_member_object: bool,
+    ) -> Option<WrittenRefId> {
+        let prev = if dependent_member_object {
+            Some(std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, true))
+        } else {
+            None
+        };
+        let id = self.note_written_type_found(range, ty, None, RefRole::Type, q, lookup);
+        if let Some(prev) = prev {
+            self.written_walk_prov.nns_member_class_found = prev;
+            if let Some(id) = id {
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
+        }
+        id
+    }
+
     /// Records the nested-name-specifier component written at `range`
     /// that produced `n` (a template-id component names template
     /// `tmpl`), with qualifier `q`; returns the link for the next
@@ -1277,14 +1333,33 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return q;
         }
+        let nns_shadow = self.written_walk_prov.nns_found_shadow.take();
+        let dep_member_scope = q.link() == QualLink::None
+            && match self.templ.member_scope {
+                Some(crate::templ::MemberScope::Dependent) => true,
+                Some(crate::templ::MemberScope::Class(c)) => {
+                    self.is_dependent_type(self.tag_type(c))
+                }
+                None => false,
+            };
+        let nns_member_class =
+            std::mem::take(&mut self.written_walk_prov.nns_member_class_found) || dep_member_scope;
         let component = self.ast.types.nns_view(n);
         let (entity, found, flags) = match component {
             Nns::Namespace { ns, .. } => (Some(ns), None, 0),
             Nns::NamespaceAlias { alias, .. } => (Some(alias), None, 0),
             Nns::Type { ty, .. } => match tmpl {
-                Some(t) => (Some(t), None, 0),
+                Some(t) => {
+                    let shadow = self.written_nns_shadow(q, t).filter(|&s| s != t);
+                    (Some(t), shadow, 0)
+                }
                 None => match self.written_type_entity(ty, 0) {
-                    Some((d, f)) => (Some(d), f, 0),
+                    Some((d, f)) => {
+                        let shadow = f.or(nns_shadow).filter(|&s| {
+                            s != d && self.ast.first(self.ast.strip_shadow(s)) == self.ast.first(d)
+                        });
+                        (Some(d), shadow, 0)
+                    }
                     None if !self.ast.types.is_error(ty) && self.ast.types.is_dependent(ty) => {
                         (None, None, REF_DEPENDENT)
                     }
@@ -1294,9 +1369,16 @@ impl Sema<'_, '_> {
             Nns::Identifier { .. } | Nns::Splice(_) => (None, None, REF_DEPENDENT),
             Nns::Global => (None, None, REF_UNRESOLVED),
         };
-        let Some(id) = self.push_written_ref(range, entity, found, RefRole::Nns, q, flags) else {
+        let prev_member_class =
+            std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, nns_member_class);
+        let id = self.push_written_ref(range, entity, found, RefRole::Nns, q, flags);
+        self.written_walk_prov.nns_member_class_found = prev_member_class;
+        let Some(id) = id else {
             return q;
         };
+        if nns_member_class {
+            self.written_walk_prov.non_plain_walk_entries.insert(id);
+        }
         let link = RefQualifier::entry(id);
         let dependent_type = match component {
             Nns::Type { ty, .. } => self.ast.types.is_dependent(ty),
@@ -1422,7 +1504,8 @@ impl Sema<'_, '_> {
         };
         let target = match (target, lookup) {
             (Some((d, None)), Some((name, qual))) => {
-                Some((d, self.written_template_shadow(name, qual, d)))
+                let kind = Self::written_lookup_kind(role, Some(self.kind_of(d)));
+                Some((d, self.written_shadow_for(name, qual, d, kind)))
             }
             (t, _) => t,
         };
@@ -1435,7 +1518,24 @@ impl Sema<'_, '_> {
             }
             None => (None, None, REF_UNRESOLVED),
         };
-        let id = self.push_written_ref(range, entity, found, role, q, flags)?;
+        let is_elab_tag = role == RefRole::Type
+            && ty.is_some_and(|t| {
+                matches!(
+                    self.ast.types.view(t.ty()),
+                    TypeView::Elaborated {
+                        keyword: kiln_ast::types::TagKeyword::Struct
+                            | kiln_ast::types::TagKeyword::Class
+                            | kiln_ast::types::TagKeyword::Union
+                            | kiln_ast::types::TagKeyword::Enum,
+                        ..
+                    }
+                )
+            });
+        let prev_elab =
+            std::mem::replace(&mut self.written_walk_prov.in_elaborated_tag_ref, is_elab_tag);
+        let id = self.push_written_ref(range, entity, found, role, q, flags);
+        self.written_walk_prov.in_elaborated_tag_ref = prev_elab;
+        let id = id?;
         if flags == REF_UNRESOLVED
             && let Some((name, Some(_))) = lookup
         {
@@ -1556,17 +1656,84 @@ impl Sema<'_, '_> {
         qual: Option<DeclId>,
         entity: DeclId,
     ) -> Option<DeclId> {
+        self.written_shadow_for(name, qual, entity, crate::lookup::LookupKind::Ordinary)
+    }
+
+    fn written_shadow_for(
+        &self,
+        name: kiln_source::symbol::Symbol,
+        qual: Option<DeclId>,
+        entity: DeclId,
+        kind: crate::lookup::LookupKind,
+    ) -> Option<DeclId> {
         self.suspend_attempt_lookup_count(true);
         let f = match qual {
-            Some(q) => self.lookup_qualified(q, name, crate::lookup::LookupKind::Ordinary),
-            None => self.lookup_name(name, crate::lookup::LookupKind::Ordinary),
+            Some(q) => self.lookup_qualified(q, name, kind),
+            None => self.lookup_name(name, kind),
         };
         self.suspend_attempt_lookup_count(false);
         f.decls
             .iter()
             .zip(&f.found)
-            .find(|&(&d, &s)| d != s && self.ast.first(d) == self.ast.first(entity))
+            .find(|&(&d, &s)| {
+                d != s
+                    && self.kind_of(s) == DeclKind::UsingShadow
+                    && self.ast.first(d) == self.ast.first(entity)
+            })
             .map(|(_, &s)| s)
+    }
+
+    /// Recovers the `UsingShadow` for a concept name written after qualifier
+    /// `q` (WP-5497), without adding extra lookup-time marks.
+    fn written_concept_shadow(&mut self, q: RefQualifier, entity: DeclId) -> Option<DeclId> {
+        let name = self.ast.decls.get(entity).name().as_ident()?;
+        let kind = crate::lookup::LookupKind::Ordinary;
+        self.lmarks.suspend(true);
+        let shadow = match q.link() {
+            QualLink::None => self.written_shadow_for(name, None, entity, kind),
+            QualLink::Global => self.written_shadow_for(name, Some(self.ast.tu), entity, kind),
+            QualLink::Entry(e) => self
+                .ast
+                .written_refs
+                .get(e)
+                .entity
+                .and_then(|d| self.written_qualifier_scope(d))
+                .and_then(|scope| self.written_shadow_for(name, Some(scope), entity, kind)),
+            QualLink::Specifier => None,
+        };
+        self.lmarks.suspend(false);
+        shadow
+    }
+
+    /// Recovers the `UsingShadow` for a template-id or scanned NNS component
+    /// naming `entity` after qualifier `q` (WP-5497), without adding extra
+    /// lookup-time marks.
+    fn written_nns_shadow(&mut self, q: RefQualifier, entity: DeclId) -> Option<DeclId> {
+        let name = self.ast.decls.get(entity).name().as_ident()?;
+        let kind = crate::lookup::LookupKind::Nested;
+        self.lmarks.suspend(true);
+        let shadow = match q.link() {
+            QualLink::None => {
+                if let Some(c) = self.member_qualifier_class()
+                    && let Some(s) = self.written_shadow_for(name, Some(c), entity, kind)
+                {
+                    Some(s)
+                } else {
+                    self.written_shadow_for(name, None, entity, kind)
+                }
+            }
+            QualLink::Global => self.written_shadow_for(name, Some(self.ast.tu), entity, kind),
+            QualLink::Entry(e) => self
+                .ast
+                .written_refs
+                .get(e)
+                .entity
+                .and_then(|d| self.written_qualifier_scope(d))
+                .and_then(|scope| self.written_shadow_for(name, Some(scope), entity, kind)),
+            QualLink::Specifier => None,
+        };
+        self.lmarks.suspend(false);
+        shadow
     }
 
     /// Records the nested-name-specifier component written at `range`
@@ -1582,9 +1749,12 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return q;
         }
+        let is_ns = d.is_some_and(|d| {
+            matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
+        });
         if q.link() == QualLink::None
+            && is_ns
             && let Some(d) = d
-            && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
             && let Some(name) = self.ast.decls.get(d).name().as_ident()
         {
             // The scanned qualifier first classifies with ordinary lookup.
@@ -1597,8 +1767,13 @@ impl Sema<'_, '_> {
             };
             self.remember_written_namespace_walk(name, kind, range.lo, None);
         }
+        let found = if !is_ns && let Some(d) = d {
+            self.written_nns_shadow(q, d).filter(|&s| s != d)
+        } else {
+            None
+        };
         let flags = if d.is_some() { 0 } else { REF_UNRESOLVED };
-        match self.push_written_ref(range, d, None, RefRole::Nns, q, flags) {
+        match self.push_written_ref(range, d, found, RefRole::Nns, q, flags) {
             Some(id) => RefQualifier::entry(id),
             None => q,
         }
@@ -1697,7 +1872,12 @@ impl Sema<'_, '_> {
             Some(_) => 0,
             None => REF_UNRESOLVED,
         };
-        self.push_written_ref_at(at, entity, None, role, q, flags)
+        let found = if role == RefRole::Concept {
+            entity.and_then(|c| self.written_concept_shadow(q, c).filter(|&s| s != c))
+        } else {
+            None
+        };
+        self.push_written_ref_at(at, entity, found, role, q, flags)
     }
 
     /// The dependent entry `id` names the dependent type `t` written at
@@ -2174,6 +2354,36 @@ impl Sema<'_, '_> {
                 let spelling = sm.span_text(r.range).unwrap_or("");
                 let msg = format!(
                     "{label} ({}) {spelling:?}: unqualified member-function row lacks a route set (invariant P)",
+                    r.role.spelling()
+                );
+                self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                return;
+            }
+            // WP-5497: presence invariant P on resolved unqualified
+            // namespace-scope non-function entries in covered roles.
+            let target = r.found.filter(|&f| !self.is_injected_found(f)).unwrap_or(e);
+            let key = self.ast.first(self.ast.strip_shadow(target));
+            let key_kind = self.kind_of(key);
+            let plain_ns_nonfn = label == "entry"
+                && how == RefLookup::Unqualified
+                && r.qualifier.link() == QualLink::None
+                && r.flags & REF_MEMBER == 0
+                && self.ast.decls.builtin_id(e).is_none()
+                && self.ast.decls.get(target).name() != DeclName::EMPTY
+                && self.in_namespace_scope(target)
+                && self.in_namespace_scope(key)
+                && Self::is_plain_ns_nonfn_role(r.role, key_kind)
+                && !self.written_walk_prov.non_plain_walk_entries.contains(&w)
+                && !self.is_enclosing_spec_template(r.enclosing, key)
+                && !(r.role == RefRole::Type
+                    && crate::lookup::is_tag_kind(key_kind)
+                    && Self::preceded_by_tag_keyword(sm, r.range.lo))
+                && !(r.role == RefRole::Nns && Self::preceded_by_member_access(sm, r.range.lo));
+            if plain_ns_nonfn {
+                let at = sm.spelling_loc(r.range.lo);
+                let spelling = sm.span_text(r.range).unwrap_or("");
+                let msg = format!(
+                    "{label} ({}) {spelling:?}: unqualified namespace-scope non-function row lacks a route set (invariant P)",
                     r.role.spelling()
                 );
                 self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
@@ -5293,6 +5503,10 @@ impl Sema<'_, '_> {
     /// the current scopes, believed only when it finds `r`'s entity
     /// (spec/ast.md §18.7.1). `None` when neither can apply or the lookup
     /// disagrees.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "handles class/namespace walk provenance, shadow selection, and non-plain-walk exemptions in one pass"
+    )]
     fn written_lookup_provenance(
         &mut self,
         id: WrittenRefId,
@@ -5303,6 +5517,7 @@ impl Sema<'_, '_> {
         // name denotes: look up the entity's name again.
         let target = r.found.filter(|&f| !self.is_injected_found(f)).unwrap_or(entity);
         let key = self.ast.first(self.ast.strip_shadow(target));
+        let key_kind = self.kind_of(key);
         let class = self.written_class_of(key);
         // An elaborated class name (`friend class TO;`, `friend class
         // TO<K, int>;`) is looked up through the class scopes too, and
@@ -5321,29 +5536,36 @@ impl Sema<'_, '_> {
                     | RefRole::Elaborated
                     | RefRole::UsingDecl
             );
-        let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
+        let in_ns = self.in_namespace_scope(target);
+        let may_udir = self.any_using_directive() && in_ns;
         // A using-enum introducer has no declaration identity key.
         let has_shadow = self
             .ast
             .shadow_using(target)
             .is_some_and(|using| self.kind_of(using) == DeclKind::Using);
         let qual_ns = self.written_namespace_qualifier(id, r);
-        if !may_inject && !may_udir && !has_shadow && qual_ns.is_none() {
+        let plain_ns_nonfn = self.is_plain_ns_nonfn_entry(r, in_ns, key, key_kind);
+        if !may_inject && !may_udir && !has_shadow && qual_ns.is_none() && !plain_ns_nonfn {
             return None;
         }
         let name = self.ast.decls.get(target).name();
         if name == DeclName::EMPTY {
             return None;
         }
-        let kind = Self::written_lookup_kind(r.role, Some(self.kind_of(key)));
+        let kind = Self::written_lookup_kind(r.role, Some(key_kind));
         let specifier = r.qualifier.link() == QualLink::Specifier;
         let (found, p) = if specifier {
             if r.role == RefRole::Redecl || self.ast.written_refs.routes_complete(id) {
                 return None;
             }
             self.lookup_qualified_walk(qual_ns?, name, kind, true)
+        } else if let Some(walk) = self.written_walk(r, name, kind) {
+            walk
         } else {
-            self.written_walk(r, name, kind)?
+            if plain_ns_nonfn {
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
+            return None;
         };
         // A class template's injected-class-name is found as its pattern
         // ([temp.local]/1).
@@ -5352,7 +5574,7 @@ impl Sema<'_, '_> {
         // of a base specialization (`TO<int, int>` in a class derived from
         // `TO<C, short>`, [temp.local]/1, /4; WP-5069).
         let names_template = self.kind_of(key) == DeclKind::ClassTemplate;
-        let hit = found.decls.iter().map(|&d| self.unwrap_indirect_field(d)).find(|&d| {
+        let Some(hit) = found.decls.iter().map(|&d| self.unwrap_indirect_field(d)).find(|&d| {
             let f = self.ast.first(d);
             f == key
                 || (p.in_class
@@ -5361,7 +5583,15 @@ impl Sema<'_, '_> {
                             && self.is_injected_found(f)
                             && self.injected_template_of(f) == Some(key)
                             && self.is_strict_base_of_scope(p.scope, f))))
-        })?;
+        }) else {
+            if plain_ns_nonfn {
+                self.written_walk_prov.non_plain_walk_entries.insert(id);
+            }
+            return None;
+        };
+        if plain_ns_nonfn && (p.in_class || p.in_block || p.scope.is_none()) {
+            self.written_walk_prov.non_plain_walk_entries.insert(id);
+        }
         if let Some(ns) = qual_ns
             && r.role != RefRole::Redecl
             && !self.ast.written_refs.routes_complete(id)
@@ -5381,20 +5611,8 @@ impl Sema<'_, '_> {
             // could never supply their legacy using-directive provenance.
             return None;
         }
-        // The class whose injected-class-name was found: the one lookup
-        // found, else the entity's.
-        let hit_class =
-            if self.is_injected_found(hit) { Some(self.ast.first(hit)) } else { class_key };
         let injected = if may_inject && p.in_class {
-            match (hit_class, p.scope) {
-                (Some(c), Some(s)) if self.ast.first(s) == c => Some(InjectedFind { base: None }),
-                (Some(c), Some(_)) if self.is_strict_base_of_scope(p.scope, c) => {
-                    // A base's: `found` is the base lookup found (WP-5069).
-                    let base = if self.is_injected_found(hit) { hit } else { c };
-                    Some(InjectedFind { base: Some(base) })
-                }
-                _ => None,
-            }
+            self.written_injected_find(hit, class_key, p.scope)
         } else {
             None
         };
@@ -5405,17 +5623,179 @@ impl Sema<'_, '_> {
                     .iter()
                     .any(|hit| self.ast.first(self.ast.strip_shadow(hit.decl)) == key));
         if r.qualifier.link() == QualLink::None
-            && (has_shadow || udir.path != RefUdirPath::Absent || candidate_through_directive)
+            && !self.written_walk_prov.nns_member_class_found
+            && (has_shadow
+                || udir.path != RefUdirPath::Absent
+                || candidate_through_directive
+                || (plain_ns_nonfn && !p.in_block && p.scope.is_some()))
             && !p.in_class
-            && !self.kind_of(key).is_function()
-            && self.kind_of(key) != DeclKind::FunctionTemplate
+            && !key_kind.is_function()
+            && key_kind != DeclKind::FunctionTemplate
             && self.ast.written_refs.route_set_id(id).is_none()
         {
             // The selected declaration can be direct when another
-            // declaration of the same type was found by a directive.
+            // declaration of the same type was found by a directive, or
+            // when a plain namespace-scope walk found an in-scope non-function.
             self.record_ordinary_nonfunction_routes(id, name, key, &found, &p);
         }
         Some((injected, udir))
+    }
+
+    fn written_injected_find(
+        &self,
+        hit: DeclId,
+        class_key: Option<DeclId>,
+        scope: Option<DeclId>,
+    ) -> Option<InjectedFind> {
+        let hit_class =
+            if self.is_injected_found(hit) { Some(self.ast.first(hit)) } else { class_key };
+        match (hit_class, scope) {
+            (Some(c), Some(s)) if self.ast.first(s) == c => Some(InjectedFind { base: None }),
+            (Some(c), Some(_)) if self.is_strict_base_of_scope(scope, c) => {
+                let base = if self.is_injected_found(hit) { hit } else { c };
+                Some(InjectedFind { base: Some(base) })
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `r` qualifies for plain namespace-scope non-function ordinary
+    /// route recording during `written_lookup_provenance` (WP-5497).
+    fn is_plain_ns_nonfn_entry(
+        &self,
+        r: &WrittenRef,
+        in_ns: bool,
+        key: DeclId,
+        key_kind: DeclKind,
+    ) -> bool {
+        !self.is_c()
+            && !self.written_walk_prov.in_elaborated_tag_ref
+            && !self.written_walk_prov.nns_member_class_found
+            && r.qualifier.link() == QualLink::None
+            && r.flags & (REF_MEMBER | kiln_ast::written_refs::REF_BUILTIN) == 0
+            && in_ns
+            && self.in_namespace_scope(key)
+            && Self::is_plain_ns_nonfn_role(r.role, key_kind)
+    }
+
+    /// True when `enclosing` lies (semantically or lexically, covering both
+    /// out-of-line members and in-class friends) inside a class template
+    /// specialization (explicit or partial) of `template_key`, where
+    /// unqualified naming of the template resolves to the specialization's
+    /// injected-class-name in class scope.
+    fn is_enclosing_spec_template(&self, enclosing: Option<DeclId>, template_key: DeclId) -> bool {
+        if self.kind_of(template_key) != DeclKind::ClassTemplate {
+            return false;
+        }
+        let is_spec = |c: DeclId| {
+            self.ast
+                .partial_spec_info(c)
+                .is_some_and(|(_, info)| self.ast.first(info.template) == template_key)
+                || self
+                    .ast
+                    .spec_info(c)
+                    .is_some_and(|(_, info)| self.ast.first(info.template) == template_key)
+        };
+        for lexical in [false, true] {
+            let mut cur = enclosing;
+            for _ in 0..64 {
+                let Some(c) = cur else { break };
+                if is_spec(c) {
+                    return true;
+                }
+                cur = if lexical {
+                    self.ast.decls.lexical_ctx(c)
+                } else {
+                    self.ast.decls.get(c).ctx()
+                };
+            }
+        }
+        false
+    }
+
+    /// True when `loc` in its spelling buffer is immediately preceded by `.` or
+    /// `->` (with an optional `template` keyword), i.e., a member-access
+    /// qualifier or pseudo-destructor first type name whose lookup starts in
+    /// the object's class (`[basic.lookup.qual.general]/2`).
+    fn preceded_by_member_access(sm: &SourceManager, loc: Loc) -> bool {
+        let sp = sm.spelling_loc(loc);
+        let Some((fid, off)) = sm.offset_of(sp) else { return false };
+        let prefix = sm.text(fid).get(..off as usize).unwrap_or("");
+        let mut trimmed = prefix.trim_end();
+        if let Some(before) = trimmed.strip_suffix("template")
+            && !before.as_bytes().last().is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            trimmed = before.trim_end();
+        }
+        trimmed.ends_with('.') || trimmed.ends_with("->")
+    }
+
+    /// True when the token immediately preceding `loc` in its spelling buffer
+    /// is a tag keyword (`struct`, `class`, `union`, or `enum`), used by
+    /// invariant P to distinguish elaborated-tag `Type` rows (`struct S *p;`)
+    /// from plain `Type` rows (WP-5497).
+    fn preceded_by_tag_keyword(sm: &SourceManager, loc: Loc) -> bool {
+        let sp = sm.spelling_loc(loc);
+        let Some((fid, off)) = sm.offset_of(sp) else { return false };
+        let src = sm.text(fid);
+        let prefix = src.get(..off as usize).unwrap_or("");
+        let mut s = prefix.as_bytes();
+        loop {
+            while let Some(&b) = s.last()
+                && b.is_ascii_whitespace()
+            {
+                s = &s[..s.len() - 1];
+            }
+            if s.ends_with(b"*/")
+                && let Some(pos) = s[..s.len() - 2].windows(2).rposition(|w| w == b"/*")
+            {
+                s = &s[..pos];
+                continue;
+            }
+            break;
+        }
+        let end = s.len();
+        let mut start = end;
+        while start > 0 && (s[start - 1].is_ascii_alphanumeric() || s[start - 1] == b'_') {
+            start -= 1;
+        }
+        matches!(&s[start..end], b"struct" | b"class" | b"union" | b"enum")
+    }
+
+    /// Whether an unqualified, non-member, non-builtin written reference row
+    /// naming `key_kind` at namespace scope is covered by plain scope-walk
+    /// ordinary route recording (spec/ast.md §18.16, WP-5497).
+    fn is_plain_ns_nonfn_role(role: RefRole, key_kind: DeclKind) -> bool {
+        match role {
+            RefRole::Type
+            | RefRole::Nns
+            | RefRole::Template
+            | RefRole::Base
+            | RefRole::Concept
+            | RefRole::MemInit => matches!(
+                key_kind,
+                DeclKind::CXXRecord
+                    | DeclKind::Enum
+                    | DeclKind::Typedef
+                    | DeclKind::TypeAlias
+                    | DeclKind::ClassTemplate
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::Concept
+            ),
+            RefRole::Expr => matches!(
+                key_kind,
+                DeclKind::Var
+                    | DeclKind::Binding
+                    | DeclKind::VarTemplate
+                    | DeclKind::VarTemplateSpecialization
+                    | DeclKind::VarTemplatePartialSpecialization
+                    | DeclKind::EnumConstant
+            ),
+            _ => false,
+        }
     }
 
     /// A typedef or alias of a type found by the same lookup is another

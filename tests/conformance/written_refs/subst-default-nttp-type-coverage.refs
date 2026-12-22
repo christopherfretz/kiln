@@ -1,7 +1,7 @@
 10:29-10:30  type  'T' -> T@10:16 in=mk@10:31
-11:17-11:21  type  'Base' -> Base@8:8 in=(anonymous)@11:21
-13:12-13:16  base  'Base' -> Base@8:8 in=n::A@13:8
-17:7-17:11  type  'Base' -> Base@8:8 in=(anonymous)@17:11
+11:17-11:21  type  'Base' -> Base@8:8 in=(anonymous)@11:21 routes=ord(::->Base@8:8)
+13:12-13:16  base  'Base' -> Base@8:8 in=n::A@13:8 routes=ord(::->Base@8:8)
+17:7-17:11  type  'Base' -> Base@8:8 in=(anonymous)@17:11 routes=ord(::->Base@8:8)
 21:28-21:29  expr  'g' -> (dependent) in=CDf@22:9 held def=1+adl
 21:28-21:29  expr  'g' def=g@9:6
 21:28-21:29  expr  'g' -> n::g@17:5 spec=CDf@22:9 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
@@ -74,13 +74,13 @@
 31:30-31:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 key=nttp-type:ADf@32:7<n::A>#1 adl-ns= routes=ord(::->mk@10:31)
 32:22-32:23  expr  'N' -> N@31:40 in=ADf@32:7
 34:37-34:38  type  'T' -> T@34:16 in=KDf@34:27
-34:33-34:36  concept  'CDf' -> CDf@22:9 in=KDf@34:27
+34:33-34:36  concept  'CDf' -> CDf@22:9 in=KDf@34:27 routes=ord(::->CDf@22:9)
 35:41-35:42  type  'T' -> T@35:16 in=KSize@35:27
-35:35-35:40  concept  'CSize' -> CSize@24:9 in=KSize@35:27
+35:35-35:40  concept  'CSize' -> CSize@24:9 in=KSize@35:27 routes=ord(::->CSize@24:9)
 36:39-36:40  type  'T' -> T@36:16 in=KKey@36:27
-36:34-36:38  concept  'CKey' -> CKey@26:9 in=KKey@36:27
+36:34-36:38  concept  'CKey' -> CKey@26:9 in=KKey@36:27 routes=ord(::->CKey@26:9)
 37:38-37:39  type  'T' -> T@37:16 in=KSDf@37:27
-37:34-37:37  nns  'SDf' -> SDf@28:8 in=KSDf@37:27
+37:34-37:37  nns  'SDf' -> SDf@28:8 in=KSDf@37:27 routes=ord(::->SDf@28:8)
 37:42-37:43  expr  'v' -> (dependent) q=37:34 in=KSDf@37:27 dep-lookup=type-member
 37:42-37:43  expr  'v' -> SDf<n::A>::v@28:40 spec=KSDf@37:27
 37:42-37:43  expr  'v' -> SDf<n::A>::v@28:40 key=sat:KSDf@37:27<n::A>
@@ -88,16 +88,16 @@
 37:44-37:46  operator  '==' -> (builtin) spec=KSDf@37:27 how=builtin routes=none
 37:44-37:46  operator  '==' -> (builtin) key=sat:KSDf@37:27<n::A> how=builtin routes=none
 38:36-38:37  type  'T' -> T@38:16 in=KVD@38:27
-38:33-38:35  expr  'vd' -> vd@30:20 in=KVD@38:27
+38:33-38:35  expr  'vd' -> vd@30:20 in=KVD@38:27 routes=ord(::->vd@30:20)
 38:39-38:41  operator  '==' -> (dependent) in=KVD@38:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
 38:39-38:41  operator  '==' -> (builtin) spec=KVD@38:27 how=builtin routes=none
 38:39-38:41  operator  '==' -> (builtin) key=sat:KVD@38:27<n::A> how=builtin routes=none
 39:45-39:46  type  'T' -> T@39:16 in=KADf@39:27
-39:41-39:44  template  'ADf' -> ADf@32:7 in=KADf@39:27
+39:41-39:44  template  'ADf' -> ADf@32:7 in=KADf@39:27 routes=ord(::->ADf@32:7)
 40:58-40:59  type  'T' -> T@40:16 in=RCDf@40:27
-40:54-40:57  concept  'CDf' -> CDf@22:9 in=RCDf@40:27
+40:54-40:57  concept  'CDf' -> CDf@22:9 in=RCDf@40:27 routes=ord(::->CDf@22:9)
 41:59-41:60  type  'T' -> T@41:16 in=RSDf@41:27
-41:55-41:58  nns  'SDf' -> SDf@28:8 in=RSDf@41:27
+41:55-41:58  nns  'SDf' -> SDf@28:8 in=RSDf@41:27 routes=ord(::->SDf@28:8)
 41:63-41:64  expr  'v' -> (dependent) q=41:55 in=RSDf@41:27 dep-lookup=type-member
 41:63-41:64  expr  'v' -> SDf<n::A>::v@28:40 spec=RSDf@41:27
 41:63-41:64  expr  'v' -> SDf<n::A>::v@28:40 key=sat:RSDf@41:27<n::A>
@@ -106,28 +106,28 @@
 41:65-41:67  operator  '==' -> (builtin) key=sat:RSDf@41:27<n::A> how=builtin routes=none
 48:19-48:20  nns  'n' -> n@12:11 in=static_assert@48:1 routes=ord(::->n@12:11)
 48:22-48:23  type  'A' -> n::A@13:8 q=48:19 in=static_assert@48:1 routes=qual(n@12:11->n::A@13:8)
-48:15-48:18  concept  'KDf' -> KDf@34:27 in=static_assert@48:1
+48:15-48:18  concept  'KDf' -> KDf@34:27 in=static_assert@48:1 routes=ord(::->KDf@34:27)
 48:34-48:35  nns  'n' -> n@12:11 in=static_assert@48:1 routes=ord(::->n@12:11)
 48:37-48:38  type  'A' -> n::A@13:8 q=48:34 in=static_assert@48:1 routes=qual(n@12:11->n::A@13:8)
-48:28-48:33  concept  'KSize' -> KSize@35:27 in=static_assert@48:1
+48:28-48:33  concept  'KSize' -> KSize@35:27 in=static_assert@48:1 routes=ord(::->KSize@35:27)
 48:48-48:49  nns  'n' -> n@12:11 in=static_assert@48:1 routes=ord(::->n@12:11)
 48:51-48:52  type  'A' -> n::A@13:8 q=48:48 in=static_assert@48:1 routes=qual(n@12:11->n::A@13:8)
-48:43-48:47  concept  'KKey' -> KKey@36:27 in=static_assert@48:1
+48:43-48:47  concept  'KKey' -> KKey@36:27 in=static_assert@48:1 routes=ord(::->KKey@36:27)
 49:20-49:21  nns  'n' -> n@12:11 in=static_assert@49:1 routes=ord(::->n@12:11)
 49:23-49:24  type  'A' -> n::A@13:8 q=49:20 in=static_assert@49:1 routes=qual(n@12:11->n::A@13:8)
-49:15-49:19  concept  'KSDf' -> KSDf@37:27 in=static_assert@49:1
+49:15-49:19  concept  'KSDf' -> KSDf@37:27 in=static_assert@49:1 routes=ord(::->KSDf@37:27)
 49:33-49:34  nns  'n' -> n@12:11 in=static_assert@49:1 routes=ord(::->n@12:11)
 49:36-49:37  type  'A' -> n::A@13:8 q=49:33 in=static_assert@49:1 routes=qual(n@12:11->n::A@13:8)
-49:29-49:32  concept  'KVD' -> KVD@38:27 in=static_assert@49:1
+49:29-49:32  concept  'KVD' -> KVD@38:27 in=static_assert@49:1 routes=ord(::->KVD@38:27)
 49:47-49:48  nns  'n' -> n@12:11 in=static_assert@49:1 routes=ord(::->n@12:11)
 49:50-49:51  type  'A' -> n::A@13:8 q=49:47 in=static_assert@49:1 routes=qual(n@12:11->n::A@13:8)
-49:42-49:46  concept  'KADf' -> KADf@39:27 in=static_assert@49:1
+49:42-49:46  concept  'KADf' -> KADf@39:27 in=static_assert@49:1 routes=ord(::->KADf@39:27)
 50:20-50:21  nns  'n' -> n@12:11 in=static_assert@50:1 routes=ord(::->n@12:11)
 50:23-50:24  type  'A' -> n::A@13:8 q=50:20 in=static_assert@50:1 routes=qual(n@12:11->n::A@13:8)
-50:15-50:19  concept  'RCDf' -> RCDf@40:27 in=static_assert@50:1
+50:15-50:19  concept  'RCDf' -> RCDf@40:27 in=static_assert@50:1 routes=ord(::->RCDf@40:27)
 50:34-50:35  nns  'n' -> n@12:11 in=static_assert@50:1 routes=ord(::->n@12:11)
 50:37-50:38  type  'A' -> n::A@13:8 q=50:34 in=static_assert@50:1 routes=qual(n@12:11->n::A@13:8)
-50:29-50:33  concept  'RSDf' -> RSDf@41:27 in=static_assert@50:1
+50:29-50:33  concept  'RSDf' -> RSDf@41:27 in=static_assert@50:1 routes=ord(::->RSDf@41:27)
 keys  key=default:CKey@26:9<n::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:CKey@26:9<n::A>#1 delegation=nttp-type:CKey@26:9<n::A>#1
 keys  key=default:CKey@26:9<n::A>#1 place=subst:sat:KKey@36:27<n::A>

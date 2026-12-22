@@ -21,34 +21,34 @@
 21:20-21:26  expr  'Delete' def=lib::Delete@16:28
 21:20-21:26  expr  'Delete' -> lib::Delete<lib::A>@16:28 found=lib::Delete@16:28 spec=lib::tmpl<lib::A>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)
 21:20-21:26  expr  'Delete' -> lib::Delete<lib::E>@23:18 found=lib::Delete@16:28 spec=lib::tmpl<lib::E>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)
-23:25-23:26  type  'E' -> lib::E@18:8 in=lib::Delete<E>@23:18
+23:25-23:26  type  'E' -> lib::E@18:8 in=lib::Delete<E>@23:18 routes=ord(lib@14:11->lib::E@18:8)
 23:18-23:24  spec-target  'Delete' -> lib::Delete@16:28 in=lib::Delete<E>@23:18
-23:28-23:29  type  'E' -> lib::E@18:8 in=(anonymous)@23:31
-24:8-24:9  type  'E' -> lib::E@18:8 in=e@24:11
-24:14-24:15  type  'A' -> lib::A@17:8 in=a@24:17
+23:28-23:29  type  'E' -> lib::E@18:8 in=(anonymous)@23:31 routes=ord(lib@14:11->lib::E@18:8)
+24:8-24:9  type  'E' -> lib::E@18:8 in=e@24:11 routes=ord(lib@14:11->lib::E@18:8)
+24:14-24:15  type  'A' -> lib::A@17:8 in=a@24:17 routes=ord(lib@14:11->lib::A@17:8)
 25:3-25:7  expr  'tmpl' -> lib::tmpl<E>@19:25 found=lib::tmpl@19:25 in=lib::i@24:6 how=both adl-ns=lib@14:11 adl-cls=lib::E@18:8 adl-bring=lib@14:11<-lib::E@18:8 routes=ord(lib@14:11->lib::tmpl@19:25),adl-ns(lib@14:11->lib::tmpl@19:25)
 25:8-25:9  expr  'e' -> e@24:11 in=lib::i@24:6
 26:3-26:7  expr  'tmpl' -> lib::tmpl<A>@19:25 found=lib::tmpl@19:25 in=lib::i@24:6 how=both adl-ns=lib@14:11 adl-cls=lib::A@17:8 adl-bring=lib@14:11<-lib::A@17:8 routes=ord(lib@14:11->lib::tmpl@19:25),adl-ns(lib@14:11->lib::tmpl@19:25)
 26:8-26:9  expr  'a' -> a@24:17 in=lib::i@24:6
 32:29-32:30  type  'T' -> T@32:19 in=(anonymous)@32:32
-34:26-34:27  nns  'B' -> ptm::B@31:8 in=ptm::X@34:45
+34:26-34:27  nns  'B' -> ptm::B@31:8 in=ptm::X@34:45 routes=ord(ptm@30:11->ptm::B@31:8)
 34:32-34:33  type  'T' -> T@34:17 in=(anonymous)@34:35
 35:33-35:34  type  'T' -> T@35:17 in=ptm::x@35:43
-35:37-35:38  nns  'B' -> ptm::B@31:8 in=ptm::x@35:43
+35:37-35:38  nns  'B' -> ptm::B@31:8 in=ptm::x@35:43 routes=ord(ptm@30:11->ptm::B@31:8)
 35:40-35:41  expr  'm' -> (dependent) q=35:37 in=ptm::x@35:43 def=1
 35:40-35:41  expr  'm' def=ptm::B::m@32:27
 35:40-35:41  expr  'm' -> ptm::B::m<int>@32:27 found=ptm::B::m@32:27 spec=ptm::f<int>@35:25
-35:31-35:32  template  'X' -> ptm::X@34:45 in=ptm::x@35:43
+35:31-35:32  template  'X' -> ptm::X@34:45 in=ptm::x@35:43 routes=ord(ptm@30:11->ptm::X@34:45)
 36:15-36:16  spec-target  'f' -> ptm::f@35:25 in=ptm::f<int>@35:25
 42:29-42:30  type  'T' -> T@42:19 in=(anonymous)@42:32
-44:31-44:32  base  'B' -> prot::B@40:7 in=prot::D@44:27
+44:31-44:32  base  'B' -> prot::B@40:7 in=prot::D@44:27 routes=ord(prot@39:11->prot::B@40:7)
 45:39-45:40  nns  'D' -> prot::D@44:27 in=prot::D::q@45:43 how=injected
 45:46-45:47  type  'T' -> T@45:19 in=(anonymous)@45:49
 45:54-45:55  nns  'D' -> prot::D@44:27 in=prot::D::q@45:43 how=injected
 45:57-45:58  expr  'm' -> (dependent) q=45:54 in=prot::D::q@45:43 def=1
 45:57-45:58  expr  'm' def=prot::B::m@42:27
 45:57-45:58  expr  'm' -> prot::B::m<int>@42:27 found=prot::B::m@42:27 spec=prot::D<int>::r<int>@45:27 naming=prot::D<int>@44:27
-47:12-47:13  template  'D' -> prot::D@44:27 in=prot::i@47:6
+47:12-47:13  template  'D' -> prot::D@44:27 in=prot::i@47:6 routes=ord(prot@39:11->prot::D@44:27)
 47:21-47:22  member  'r' -> prot::D<int>::r<int>@45:27 found=prot::D<int>::r@45:27 in=prot::i@47:6
 token-less  16:43  operator-delete -> operator delete@? in=lib::Delete@16:28 spec=lib::Delete<lib::A>@16:28 how=qualified
 token-less  16:43  destructor -> lib::A::~A@17:8 in=lib::Delete@16:28 spec=lib::Delete<lib::A>@16:28 how=member

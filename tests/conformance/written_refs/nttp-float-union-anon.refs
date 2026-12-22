@@ -54,21 +54,21 @@
 40:15-40:17  spec-target  'ei' -> ei@30:24 in=ei<nan>@30:24
 41:18-41:31  expr  '__builtin_nan' -> __builtin_nan@40:18 in=ei<nan(0x1)>@30:24 how=builtin routes=none
 41:15-41:17  spec-target  'ei' -> ei@30:24 in=ei<nan(0x1)>@30:24
-42:18-42:19  type  'F' -> F@8:8 in=ei<F{1e-1}>@30:24
+42:18-42:19  type  'F' -> F@8:8 in=ei<F{1e-1}>@30:24 routes=ord(::->F@8:8)
 42:15-42:17  spec-target  'ei' -> ei@30:24 in=ei<F{1e-1}>@30:24
-43:18-43:19  type  'F' -> F@8:8 in=ei<F{1.0000000000000002e-1}>@30:24
+43:18-43:19  type  'F' -> F@8:8 in=ei<F{1.0000000000000002e-1}>@30:24 routes=ord(::->F@8:8)
 43:15-43:17  spec-target  'ei' -> ei@30:24 in=ei<F{1.0000000000000002e-1}>@30:24
-44:18-44:19  type  'U' -> U@9:7 in=ei<U{.<anon 0> = {1, 0}}>@30:24
+44:18-44:19  type  'U' -> U@9:7 in=ei<U{.<anon 0> = {1, 0}}>@30:24 routes=ord(::->U@9:7)
 44:15-44:17  spec-target  'ei' -> ei@30:24 in=ei<U{.<anon 0> = {1, 0}}>@30:24
-45:18-45:19  type  'U' -> U@9:7 in=ei<U{.<anon 1> = {1, 0}}>@30:24
+45:18-45:19  type  'U' -> U@9:7 in=ei<U{.<anon 1> = {1, 0}}>@30:24 routes=ord(::->U@9:7)
 45:15-45:17  spec-target  'ei' -> ei@30:24 in=ei<U{.<anon 1> = {1, 0}}>@30:24
-46:18-46:19  type  'U' -> U@9:7 in=ei<U{.<anon 2> = {1, 0}}>@30:24
+46:18-46:19  type  'U' -> U@9:7 in=ei<U{.<anon 2> = {1, 0}}>@30:24 routes=ord(::->U@9:7)
 46:15-46:17  spec-target  'ei' -> ei@30:24 in=ei<U{.<anon 2> = {1, 0}}>@30:24
-47:18-47:19  type  'U' -> U@9:7 in=ei<U{.named = 1}>@30:24
+47:18-47:19  type  'U' -> U@9:7 in=ei<U{.named = 1}>@30:24 routes=ord(::->U@9:7)
 47:15-47:17  spec-target  'ei' -> ei@30:24 in=ei<U{.named = 1}>@30:24
-48:18-48:20  type  'U2' -> U2@19:7 in=ei<U2{.<anon 0> = {.<anon 0> = {1}}}>@30:24
+48:18-48:20  type  'U2' -> U2@19:7 in=ei<U2{.<anon 0> = {.<anon 0> = {1}}}>@30:24 routes=ord(::->U2@19:7)
 48:15-48:17  spec-target  'ei' -> ei@30:24 in=ei<U2{.<anon 0> = {.<anon 0> = {1}}}>@30:24
-49:18-49:20  type  'U2' -> U2@19:7 in=ei<U2{.<anon 0> = {.<anon 1> = {1}}}>@30:24
+49:18-49:20  type  'U2' -> U2@19:7 in=ei<U2{.<anon 0> = {.<anon 1> = {1}}}>@30:24 routes=ord(::->U2@19:7)
 49:15-49:17  spec-target  'ei' -> ei@30:24 in=ei<U2{.<anon 0> = {.<anon 1> = {1}}}>@30:24
-50:18-50:20  type  'U2' -> U2@19:7 in=ei<U2{.z = 1}>@30:24
+50:18-50:20  type  'U2' -> U2@19:7 in=ei<U2{.z = 1}>@30:24 routes=ord(::->U2@19:7)
 50:15-50:17  spec-target  'ei' -> ei@30:24 in=ei<U2{.z = 1}>@30:24

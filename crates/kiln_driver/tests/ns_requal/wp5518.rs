@@ -181,17 +181,14 @@ fn find_fn_decls(ast: &Ast, name: &str) -> Vec<DeclId> {
 }
 
 fn is_pattern_fn(ast: &Ast, d: DeclId) -> bool {
-    if ast.decls.function(d).is_some_and(|f| {
-        matches!(
-            f.templ.get(),
-            Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
-        )
-    }) {
-        return true;
-    }
-    let mut ctx = ast.decls.get(d).ctx();
-    while let Some(c) = ctx {
-        if ast.decls.get(c).kind() == DeclKind::ClassTemplatePartialSpecialization
+    let mut cur = Some(d);
+    while let Some(c) = cur {
+        if ast.decls.function(c).is_some_and(|f| {
+            matches!(
+                f.templ.get(),
+                Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
+            )
+        }) || ast.decls.get(c).kind() == DeclKind::ClassTemplatePartialSpecialization
             || ast.decls.record(c).is_some_and(|r| {
                 matches!(
                     r.templ.get(),
@@ -201,7 +198,7 @@ fn is_pattern_fn(ast: &Ast, d: DeclId) -> bool {
         {
             return true;
         }
-        ctx = ast.decls.get(c).ctx();
+        cur = ast.decls.get(c).ctx();
     }
     false
 }
@@ -1841,4 +1838,224 @@ int wp5518_probe(int a) { return WP5518_ONE(a); }
     })
     .unwrap();
     assert_eq!(report.errors, 0, "errors: {:?}", report.first_error);
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "module BMI build and four-way compat/keys matrix")]
+fn wp5524_importer_defined_specializations_exact() {
+    // Importer-defined specializations of imported class templates (PB, PC,
+    // PD, PE) are owned by the importing unit and answer `exact == true` with
+    // no `ImportedUnit`, whereas an explicit specialization of an imported
+    // function template (`me_fn<int>`) stays conservatively marked
+    // `ImportedUnit`.
+    let mod_src = r"
+export module wp5524_probe;
+export int rep_me(const char *, int x) { return x; }
+export template<class T> int me_fn(T x) { return int(x); }
+export template<class T> struct PB { int m(T x) { return int(x); } };
+export template<class T> struct PC { int m(T x) { return int(x); } };
+export template<class T> struct PD { int m(T x) { return int(x); } };
+export template<class T> struct PE { template<class U> int mt(U x) { return int(x); } };
+";
+    let imp_src = r"
+import wp5524_probe;
+#define LOCAL_ONE(x) rep_me(#x, x)
+namespace wp5524_probe_ns {}
+template<> int me_fn<int>(int me_arg) { return LOCAL_ONE(me_arg); }
+template<> int PB<int>::m(int pb_arg) { return LOCAL_ONE(pb_arg); }
+template<> struct PC<int> { int m(int pc_arg) { return LOCAL_ONE(pc_arg); } };
+template<class T> struct PD<T*> { int m(T* pd_arg) { return LOCAL_ONE(pd_arg[0]); } };
+template<> template<> int PE<int>::mt<int>(int pe_arg) { return LOCAL_ONE(pe_arg); }
+int run() {
+  int i = 0;
+  return me_fn<int>(1) + PB<int>().m(1) + PC<int>().m(1) + PD<int*>().m(&i) + PE<int>().mt(1);
+}
+";
+
+    let expected_fn_spec = snap(
+        &[("me_fn<int>(int)", StringizedKind::Decays)],
+        false,
+        Some(HoldersInexactReason::ImportedUnit),
+        StringizedKind::Unknown,
+    );
+    let expected_member_spec =
+        snap(&[("PB<int>::m(int)", StringizedKind::Decays)], true, None, StringizedKind::Decays);
+    let expected_class_spec =
+        snap(&[("PC<int>::m(int)", StringizedKind::Decays)], true, None, StringizedKind::Decays);
+    let expected_partial_spec = snap(
+        &[
+            ("PD::m(type-parameter-0-0 *) [pattern]", StringizedKind::Deferred),
+            ("PD<int *>::m(int *)", StringizedKind::Decays),
+        ],
+        true,
+        None,
+        StringizedKind::Deferred,
+    );
+    let expected_mem_tmpl_spec = snap(
+        &[("PE<int>::mt<int>(int)", StringizedKind::Decays)],
+        true,
+        None,
+        StringizedKind::Decays,
+    );
+
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            let ctx = format!("compat {compat} keys {keys}");
+            let scratch = Scratch::new();
+            let cppm = scratch.write("wp5524_probe.cppm", mod_src);
+            let pcm = scratch.0.join("wp5524_probe.pcm");
+            let use_cpp = scratch.write("use_probe.cpp", imp_src);
+
+            let build_args = vec![
+                "-std=c++20".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                "-fkiln-bmi-image".to_owned(),
+                "--precompile".to_owned(),
+                "-x".to_owned(),
+                "c++-module".to_owned(),
+                cppm.to_str().unwrap().to_owned(),
+                "-o".to_owned(),
+                pcm.to_str().unwrap().to_owned(),
+            ];
+            let code = kiln_driver::run(
+                &build_args,
+                Io {
+                    stdout: Box::new(std::io::sink()),
+                    stderr: SharedWriter::new(std::io::sink()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(code, 0, "{ctx} probe BMI build failed");
+
+            let use_args = [
+                "-std=c++20".to_owned(),
+                "-fsyntax-only".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                format!("-fmodule-file=wp5524_probe={}", pcm.display()),
+                use_cpp.to_str().unwrap().to_owned(),
+            ];
+            let mut opts = options();
+            opts.written_ref_keys = keys;
+            let crep = run_front_end("kiln++", &use_args, opts, |fe| {
+                let opening = ns(fe.ast, &["wp5524_probe_ns"]);
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opening],
+                    fe.ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                let lit_me = find_macro_literal_eq(fe.ast, "me_arg");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_me,
+                    &expected_fn_spec,
+                    &format!("{ctx} me_arg"),
+                );
+                let lit_pb = find_macro_literal_eq(fe.ast, "pb_arg");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_pb,
+                    &expected_member_spec,
+                    &format!("{ctx} pb_arg"),
+                );
+                let lit_pc = find_macro_literal_eq(fe.ast, "pc_arg");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_pc,
+                    &expected_class_spec,
+                    &format!("{ctx} pc_arg"),
+                );
+                let lit_pd = find_macro_literal_eq(fe.ast, "pd_arg[0]");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_pd,
+                    &expected_partial_spec,
+                    &format!("{ctx} pd_arg"),
+                );
+                let lit_pe = find_macro_literal_eq(fe.ast, "pe_arg");
+                assert_holders_eq(
+                    fe.ast,
+                    &session,
+                    lit_pe,
+                    &expected_mem_tmpl_spec,
+                    &format!("{ctx} pe_arg"),
+                );
+            })
+            .unwrap();
+            assert_eq!(crep.errors, 0, "{ctx} probe importer errors: {:?}", crep.first_error);
+        }
+    }
+}
+
+#[test]
+fn wp5524_non_generic_lambda_in_pattern_carries_pattern_marker() {
+    // Non-generic lambda inside a function template pattern gets the
+    // `[pattern]` marker on its call operator alongside its instantiations.
+    let lam_src = r"
+namespace lib {
+int one(const char *, int x) { return x; }
+int one(const char *, long x) { return int(x); }
+}
+#define ONE(x) lib::one(#x, x)
+namespace wp5524_lam_ns {}
+template<class T> int g2(T pg2_v) {
+  auto l = [&] { return ONE(pg2_v); };
+  return l();
+}
+int use_g2() { return g2(1) + g2(2L); }
+";
+    let expected_lam = snap(
+        &[
+            (
+                "g2(type-parameter-0-0)::(lambda)::operator()() const [pattern]",
+                StringizedKind::Deferred,
+            ),
+            ("g2<int>(int)::(lambda)::operator()() const", StringizedKind::Unknown),
+            ("g2<long>(long)::(lambda)::operator()() const", StringizedKind::Unknown),
+        ],
+        true,
+        None,
+        StringizedKind::Unknown,
+    );
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            let ctx = format!("compat {compat} keys {keys} non-generic lambda in pattern");
+            let scratch = Scratch::new();
+            let path = scratch.write("lam.cpp", lam_src);
+            let args = [
+                "-std=c++20".to_owned(),
+                "-fsyntax-only".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                path.to_str().unwrap().to_owned(),
+            ];
+            let mut opts = options();
+            opts.written_ref_keys = keys;
+            let rep = run_front_end("kiln++", &args, opts, |fe| {
+                let opening = ns(fe.ast, &["wp5524_lam_ns"]);
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opening],
+                    fe.ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                let lit = find_macro_literal_eq(fe.ast, "pg2_v");
+                assert_holders_eq(fe.ast, &session, lit, &expected_lam, &ctx);
+            })
+            .unwrap();
+            assert_eq!(rep.errors, 0, "{ctx} errors: {:?}", rep.first_error);
+        }
+    }
 }

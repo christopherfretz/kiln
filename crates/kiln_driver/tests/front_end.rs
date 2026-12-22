@@ -1584,7 +1584,10 @@ fn developer_switches_follow_the_environment() {
     let raw = dump(Environment::fixed([("KILN_WREF_RAW", "1")]));
     let plain = dump(Environment::fixed::<&str, &str>([]));
     assert!(raw.starts_with('#') && raw.contains(" 2:9-2:10  expr  'v' -> v@1:5"), "{raw}");
-    assert_eq!(plain, "2:9-2:10  expr  'v' -> v@1:5 in=w@2:5\n", "the process's variable");
+    assert_eq!(
+        plain, "2:9-2:10  expr  'v' -> v@1:5 in=w@2:5 routes=ord(::->v@1:5)\n",
+        "the process's variable"
+    );
     assert!(dump(Environment::process()).starts_with('#'), "the process environment");
 }
 

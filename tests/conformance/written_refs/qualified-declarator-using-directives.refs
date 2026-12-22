@@ -1,7 +1,7 @@
-9:11-9:17  type  'Result' -> legacy::fs::Result@8:8 in=legacy::fs::choose@9:18
+9:11-9:17  type  'Result' -> legacy::fs::Result@8:8 in=legacy::fs::choose@9:18 routes=ord(legacy::fs@6:11->legacy::fs::Result@8:8)
 13:14-13:16  nns  'fs' -> legacy::fs@6:11 in=legacy::h3@13:6 routes=ord(legacy@5:11->legacy::fs@6:11)
 13:18-13:24  type  'Result' -> legacy::fs::Result@8:8 q=13:14 in=legacy::h3@13:6 routes=qual(legacy::fs@6:11->legacy::fs::Result@8:8)
-19:11-19:17  type  'Global' -> Global@18:8 in=choose@19:18
+19:11-19:17  type  'Global' -> Global@18:8 in=choose@19:18 routes=ord(::->Global@18:8)
 21:15-21:21  nns  'legacy' -> legacy@5:11 in=legacy::x@21:23 routes=ord(::->legacy@5:11)
 21:23-21:24  redecl  'x' -> legacy::x@11:18 q=21:15 in=legacy::x@21:23 routes=qual(legacy@5:11->legacy::x@11:18)
 21:48-21:50  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@21:32 routes=ord(legacy@5:11->legacy::fs@6:11)

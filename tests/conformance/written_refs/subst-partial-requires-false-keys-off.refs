@@ -41,25 +41,25 @@
 84:62-84:66  type  'Nope' -> (dependent) q=84:59 in=PTidArg@84:8 dep-lookup=type-member
 84:48-84:49  expr  'g' -> (dependent) q=84:36 in=PTidArg@84:8 dep-lookup=type-member held
 84:8-84:15  spec-target  'PTidArg' -> PTidArg@80:44 in=PTidArg@84:8
-88:18-88:19  type  'S' -> S@9:8 in=static_assert@88:1
-88:15-88:17  nns  'PP' -> PP@16:35 in=static_assert@88:1
+88:18-88:19  type  'S' -> S@9:8 in=static_assert@88:1 routes=ord(::->S@9:8)
+88:15-88:17  nns  'PP' -> PP@16:35 in=static_assert@88:1 routes=ord(::->PP@16:35)
 88:29-88:30  expr  'v' -> PP<S, false>::v@25:24 q=88:15 in=static_assert@88:1
-89:15-89:17  nns  'PP' -> PP@16:35 in=static_assert@89:1
+89:15-89:17  nns  'PP' -> PP@16:35 in=static_assert@89:1 routes=ord(::->PP@16:35)
 89:31-89:32  expr  'v' -> PP<int, false>::v@25:24 q=89:15 in=static_assert@89:1
-90:18-90:19  type  'S' -> S@9:8 in=static_assert@90:1
-90:15-90:17  nns  'PE' -> PE@28:35 in=static_assert@90:1
+90:18-90:19  type  'S' -> S@9:8 in=static_assert@90:1 routes=ord(::->S@9:8)
+90:15-90:17  nns  'PE' -> PE@28:35 in=static_assert@90:1 routes=ord(::->PE@28:35)
 90:29-90:30  expr  'v' -> PE<S, false>::v@36:24 q=90:15 in=static_assert@90:1
-91:25-91:27  type  'D4' -> D4@39:8 in=static_assert@91:1
-91:15-91:24  nns  'PQualLast' -> PQualLast@45:35 in=static_assert@91:1
+91:25-91:27  type  'D4' -> D4@39:8 in=static_assert@91:1 routes=ord(::->D4@39:8)
+91:15-91:24  nns  'PQualLast' -> PQualLast@45:35 in=static_assert@91:1 routes=ord(::->PQualLast@45:35)
 91:37-91:38  expr  'v' -> PQualLast<D4, false>::v@50:24 q=91:15 in=static_assert@91:1
-92:29-92:31  type  'D4' -> D4@39:8 in=static_assert@92:1
-92:15-92:28  nns  'PQualCallLast' -> PQualCallLast@53:35 in=static_assert@92:1
+92:29-92:31  type  'D4' -> D4@39:8 in=static_assert@92:1 routes=ord(::->D4@39:8)
+92:15-92:28  nns  'PQualCallLast' -> PQualCallLast@53:35 in=static_assert@92:1 routes=ord(::->PQualCallLast@53:35)
 92:41-92:42  expr  'v' -> PQualCallLast<D4, false>::v@58:24 q=92:15 in=static_assert@92:1
-93:25-93:27  type  'H4' -> H4@61:8 in=static_assert@93:1
-93:29-93:32  type  'H4U' -> H4U@70:8 in=static_assert@93:1
-93:15-93:24  nns  'PMArgExpr' -> PMArgExpr@72:44 in=static_assert@93:1
+93:25-93:27  type  'H4' -> H4@61:8 in=static_assert@93:1 routes=ord(::->H4@61:8)
+93:29-93:32  type  'H4U' -> H4U@70:8 in=static_assert@93:1 routes=ord(::->H4U@70:8)
+93:15-93:24  nns  'PMArgExpr' -> PMArgExpr@72:44 in=static_assert@93:1 routes=ord(::->PMArgExpr@72:44)
 93:42-93:43  expr  'v' -> PMArgExpr<H4, H4U, false>::v@77:24 q=93:15 in=static_assert@93:1
-94:23-94:25  type  'H4' -> H4@61:8 in=static_assert@94:1
-94:27-94:30  type  'H4U' -> H4U@70:8 in=static_assert@94:1
-94:15-94:22  nns  'PTidArg' -> PTidArg@80:44 in=static_assert@94:1
+94:23-94:25  type  'H4' -> H4@61:8 in=static_assert@94:1 routes=ord(::->H4@61:8)
+94:27-94:30  type  'H4U' -> H4U@70:8 in=static_assert@94:1 routes=ord(::->H4U@70:8)
+94:15-94:22  nns  'PTidArg' -> PTidArg@80:44 in=static_assert@94:1 routes=ord(::->PTidArg@80:44)
 94:40-94:41  expr  'v' -> PTidArg<H4, H4U, false>::v@85:24 q=94:15 in=static_assert@94:1

@@ -1,4 +1,4 @@
-13:15-13:18  type  'Box' -> ops::Box@12:8 in=(anonymous)@13:18
+13:15-13:18  type  'Box' -> ops::Box@12:8 in=(anonymous)@13:18 routes=ord(ops@10:11->ops::Box@12:8)
 15:15-15:18  nns  'ops' -> ops@10:11 in=(anonymous)@15:23 routes=ord(::->ops@10:11)
 15:20-15:23  type  'Box' -> ops::Box@12:8 q=15:15 in=(anonymous)@15:23 routes=qual(ops@10:11->ops::Box@12:8)
 16:19-16:20  type  'T' -> T@16:16 in=val@16:21
@@ -29,25 +29,25 @@
 18:40-18:41  operator  '-' -> (unresolved) key=alias:Neg@18:25<ops::Tag> adl-ns=ops@10:11 adl-cls=ops::Tag@11:8 adl-bring=ops@10:11<-ops::Tag@11:8 routes=ord(::->operator-@15:5) failed
 21:33-21:34  type  'T' -> T@21:16 in=HasAdd@21:26
 21:42-21:43  type  'T' -> T@21:16 in=HasAdd@21:26
-21:38-21:41  template  'Add' -> Add@17:25 in=HasAdd@21:26
-21:36-21:37  template  'V' -> V@19:26 in=HasAdd@21:26
+21:38-21:41  template  'Add' -> Add@17:25 in=HasAdd@21:26 routes=ord(::->Add@17:25)
+21:36-21:37  template  'V' -> V@19:26 in=HasAdd@21:26 routes=ord(::->V@19:26)
 21:26-21:32  spec-target  'HasAdd' -> HasAdd@20:40 in=HasAdd@21:26
 23:33-23:34  type  'T' -> T@23:16 in=HasNeg@23:26
 23:42-23:43  type  'T' -> T@23:16 in=HasNeg@23:26
-23:38-23:41  template  'Neg' -> Neg@18:25 in=HasNeg@23:26
-23:36-23:37  template  'V' -> V@19:26 in=HasNeg@23:26
+23:38-23:41  template  'Neg' -> Neg@18:25 in=HasNeg@23:26 routes=ord(::->Neg@18:25)
+23:36-23:37  template  'V' -> V@19:26 in=HasNeg@23:26 routes=ord(::->V@19:26)
 23:26-23:32  spec-target  'HasNeg' -> HasNeg@22:40 in=HasNeg@23:26
 24:23-24:31  nns  'empty_ns' -> empty_ns@7:11 in=static_assert@24:1 routes=ord(::->empty_ns@7:11)
 24:33-24:38  type  'Empty' -> empty_ns::Empty@8:8 q=24:23 in=static_assert@24:1 routes=qual(empty_ns@7:11->empty_ns::Empty@8:8)
-24:16-24:22  nns  'HasAdd' -> HasAdd@20:40 in=static_assert@24:1
+24:16-24:22  nns  'HasAdd' -> HasAdd@20:40 in=static_assert@24:1 routes=ord(::->HasAdd@20:40)
 24:41-24:46  expr  'value' -> HasAdd<empty_ns::Empty>::value@20:71 q=24:16 in=static_assert@24:1
 25:23-25:26  nns  'ops' -> ops@10:11 in=static_assert@25:1 routes=ord(::->ops@10:11)
 25:28-25:31  type  'Tag' -> ops::Tag@11:8 q=25:23 in=static_assert@25:1 routes=qual(ops@10:11->ops::Tag@11:8)
-25:16-25:22  nns  'HasAdd' -> HasAdd@20:40 in=static_assert@25:1
+25:16-25:22  nns  'HasAdd' -> HasAdd@20:40 in=static_assert@25:1 routes=ord(::->HasAdd@20:40)
 25:34-25:39  expr  'value' -> HasAdd<ops::Tag>::value@20:71 q=25:16 in=static_assert@25:1
 26:23-26:26  nns  'ops' -> ops@10:11 in=static_assert@26:1 routes=ord(::->ops@10:11)
 26:28-26:31  type  'Tag' -> ops::Tag@11:8 q=26:23 in=static_assert@26:1 routes=qual(ops@10:11->ops::Tag@11:8)
-26:16-26:22  nns  'HasNeg' -> HasNeg@22:40 in=static_assert@26:1
+26:16-26:22  nns  'HasNeg' -> HasNeg@22:40 in=static_assert@26:1 routes=ord(::->HasNeg@22:40)
 26:34-26:39  expr  'value' -> HasNeg<ops::Tag>::value@22:71 q=26:16 in=static_assert@26:1
 keys  key=alias:Add@17:25<empty_ns::Empty> rows=3 unaccounted=0 failed cert=1
 keys  key=alias:Add@17:25<empty_ns::Empty> fail=sema_invalid_operands at=17:49
