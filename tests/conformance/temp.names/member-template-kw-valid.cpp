@@ -84,11 +84,43 @@ int concrete(Env::S* s, Env::S& r, X<int>* ds, X<int>& dr) {
        + s->::old::template OX<int>::k() + r.::old::template OX<int>::k();
 }
 
-int use(Env::S* s, X<int>* ds) {
+struct QualBase {
+  template<class T> int f() { return 1; }
+};
+struct QualDer : QualBase {
+  int f;
+};
+int v_qual_hides_non_tmpl(QualDer& d, QualDer* p) {
+  return d.QualBase::template f<int>() + p->QualBase::template f<int>();
+}
+
+struct MixedOvl {
+  int f(int) { return 1; }
+  template<class T> int f(T) { return 2; }
+};
+int v_mixed_ovl(MixedOvl& m, MixedOvl* p) {
+  return m.template f<int>(1) + p->template f<int>(1);
+}
+
+struct PreFoundBase {
+  template<class U> int f() { return 1; }
+};
+template<class T> struct PreFoundDer : PreFoundBase {
+  template<class V> auto g() -> decltype(this->template f<V>()) { return 0; }
+  int f;
+};
+int v_prefound_hidden_later() {
+  PreFoundDer<int> d;
+  return d.g<int>();
+}
+
+int use(Env::S* s, X<int>* ds, QualDer* qd, MixedOvl* mo) {
   v_vis_dtor(ds, *ds);
   return v_mem_fn(s, *s) + v_qual_after(s, *s) + v_rooted(s, *s)
        + v_op_call(s, *s) + v_op_plus(s, *s)
        + v_vis_nest_gt(s, *s) + v_vis_nontype(s, *s) + Env::v_dep_arg(s, *s)
        + v_vis_empty(s, *s) + v_vis_chain(s, *s) + v_vis_tk(s, *s)
-       + v_decltype(s) + v_defarg(s) + concrete(s, *s, ds, *ds);
+       + v_decltype(s) + v_defarg(s) + concrete(s, *s, ds, *ds)
+       + v_qual_hides_non_tmpl(*qd, qd) + v_mixed_ovl(*mo, mo)
+       + v_prefound_hidden_later();
 }

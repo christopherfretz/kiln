@@ -2137,11 +2137,15 @@ the first lex in a skipped group and at a split `>>`).
     unqualified-id`, a non-template-id qualifier `N::` falls through to the
     member-template path (diagnosing missing template-argument list on a
     dependent object, or `'N' following the 'template' keyword does not refer
-    to a template` with `note: declared as a non-template here` at parse time
-    when a concrete class finds only non-templates or enclosing lexical scope
-    finds a non-template or namespace-scope function template while class,
-    alias, variable, concept, and template template parameter names fall
-    through to `no member named`), and
+    to a template` with `note: declared as a non-template here` on an
+    already-defined concrete class object reached directly or through a
+    pointer, array, or overloaded `operator->` — both at parse time and at
+    template instantiation when unambiguous class lookup finds only
+    non-templates, and at parse time when class lookup finds nothing and
+    unambiguous enclosing lexical lookup finds a non-template or
+    namespace-scope function template while class, alias, variable, concept,
+    and template template parameter names and ambiguous lookups fall through
+    to member lookup), and
     `template` before a destructor `~` (unqualified or after a qualifier) is
     rejected at `template` with `'template' keyword not permitted in destructor
     name` and fails the member-access expression with no cascading errors
