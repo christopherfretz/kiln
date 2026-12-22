@@ -45,7 +45,13 @@ pub enum HoldersInexactReason {
     /// unmatched delivered location (for [`stringized_literal_holders_at`]).
     InvalidOrNonStringLiteral,
     /// The literal or any declaration holding it belongs to an imported unit
-    /// (named module or header unit) whose BMI image may omit non-inline bodies.
+    /// (named module or header unit) whose BMI image may omit non-inline
+    /// bodies: either owned by an imported unit or a function-template
+    /// specialization whose primary template is owned by an imported unit
+    /// (members of explicit class specializations, member-template
+    /// specializations created in the importing unit, and partial
+    /// specializations defined in the importing unit are judged by their own
+    /// owning unit).
     ImportedUnit,
     /// More than one reachable `StringLiteral` expression carries the same
     /// delivered macro token location as the queried literal.

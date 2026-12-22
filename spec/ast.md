@@ -7614,12 +7614,22 @@ call either query pay nothing):
      `holders` is empty.
   2. `ImportedUnit`: `literal` or any declaration holding it belongs to an
      imported unit (named module or header unit) whose BMI image may omit
-     non-inline bodies; a specialization of an imported template is
-     conservatively treated as belonging to the imported unit even when defined
-     in the importing unit, while a literal originating in the importing unit's
-     own non-imported declarations is unaffected. PCH snapshot restore preserves
-     the full AST and returns identical answers (in the same `DeclId` order) to
-     a direct parse.
+     non-inline bodies. A declaration owned by an imported unit
+     (`ast.modules.owner(d).unit != 0`) or a function-template specialization
+     (`TemplLinkKind::Specialization`) whose primary template is owned by an
+     imported unit is conservatively treated as belonging to the imported unit
+     even when defined in the importing unit. By contrast, members of explicit
+     specializations of imported class templates (both out-of-line member
+     specializations such as `template<> int PB<int>::m(int)` and members of an
+     explicit class specialization `template<> struct PC<int>`), explicit
+     specializations of member templates created in the importing unit
+     (`template<> template<> int PE<int>::mt<int>(int)`), and partial
+     specializations defined in the importing unit (`template<class T> struct
+     PD<T*>`) are judged by their own owning unit (the importing unit, so
+     `exact == true` when their bodies live in the importing unit); a literal
+     originating in the importing unit's own non-imported declarations is
+     likewise unaffected. PCH snapshot restore preserves the full AST and
+     returns identical answers (in the same `DeclId` order) to a direct parse.
   3. `DuplicateDeliveredLoc`: more than one reachable `StringLiteral` carries
      the same macro-delivered token location.
   4. `DisallowedHolder`: `literal` occurs directly inside a function-like
