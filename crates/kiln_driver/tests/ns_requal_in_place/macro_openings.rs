@@ -40,7 +40,7 @@ using namespace yaml;
 void IO::get() {}
 ";
 
-fn multi_file_sources(headers: &[(&str, &str)], main: &str) -> Sources {
+pub(super) fn multi_file_sources(headers: &[(&str, &str)], main: &str) -> Sources {
     let sources = Sources::new("", main);
     for &(name, text) in headers {
         std::fs::write(sources.0.join(name), text).unwrap();
@@ -48,7 +48,7 @@ fn multi_file_sources(headers: &[(&str, &str)], main: &str) -> Sources {
     sources
 }
 
-fn root_openings_in(fe: &FrontEnd<'_, '_>, file: &str, name: &str) -> Vec<DeclId> {
+pub(super) fn root_openings_in(fe: &FrontEnd<'_, '_>, file: &str, name: &str) -> Vec<DeclId> {
     let sym = fe.interner.intern(name);
     fe.ast
         .namespace_defs()
@@ -78,7 +78,7 @@ fn file_id(fe: &FrontEnd<'_, '_>, name: &str) -> FileId {
         .unwrap_or_else(|| panic!("missing file {name}"))
 }
 
-fn apply_edits(
+pub(super) fn apply_edits(
     fe: &FrontEnd<'_, '_>,
     files: &[(&str, &str)],
     old_root: &str,
@@ -157,7 +157,7 @@ fn apply_edits(
     out
 }
 
-fn run_edited_with_clang(
+pub(super) fn run_edited_with_clang(
     compat: &str,
     headers: &[(&str, &str)],
     edited: &HashMap<String, String>,

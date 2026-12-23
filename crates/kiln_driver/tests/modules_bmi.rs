@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655. The importer validates older constant sections
+/// WP-4563, WP-4655, WP-5557 (10 and 11). The importer validates older constant sections
 /// and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
@@ -352,7 +352,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10] {
+    for version in [7u32, 8, 9, 10, 11, 12] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -425,8 +425,8 @@ fn old_typeid_operand_names_replay_capsule() {
             assert_eq!(sizes(), [1, 1, 1, 1, body, body, body], "the file's answers {compat}");
             for s in &mut c.sections {
                 match s.tag {
-                    bmi::SECTION_CONSTS => s.bytes[4..8].copy_from_slice(&10_u32.to_le_bytes()),
-                    bmi::SECTION_IMAGE => s.bytes[..4].copy_from_slice(&225_u32.to_le_bytes()),
+                    bmi::SECTION_CONSTS => s.bytes[4..8].copy_from_slice(&12_u32.to_le_bytes()),
+                    bmi::SECTION_IMAGE => s.bytes[..4].copy_from_slice(&231_u32.to_le_bytes()),
                     _ => {}
                 }
             }
@@ -2188,9 +2188,10 @@ fn kind2_declaration_image_fallback() {
     }
 }
 
-/// The source capsule remains usable when its declaration image is older,
-/// also 225, the last version of this layout without the names of a `typeid`
-/// operand (WP-5656).
+/// The source capsule remains usable when its declaration image is older:
+/// also the versions 225 and 231 of kilns that had the same layout and
+/// another lookup for a template's defaulted comparison (WP-5557) or did not
+/// capture what the operand of a `typeid` names (WP-5656).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2198,7 +2199,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, version - 1] {
+    for older in [225, 231, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();

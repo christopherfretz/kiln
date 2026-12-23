@@ -752,6 +752,8 @@ const VERSIONED: u32 = u32::MAX;
 /// substituted type check for deduced array bounds (WP-4562).
 /// Version 10 also requires lexical namespace lookup for block-scope
 /// using-directives (WP-4655).
+/// Version 11 is WP-5556's. Version 12 also requires the unqualified
+/// lookup of a template's defaulted comparison (WP-5557).
 /// Version 21 also requires the closures and instantiations of what the
 /// operand of a `typeid` names (WP-5656, WP-5658).
 const VERSION: u32 = 21;
