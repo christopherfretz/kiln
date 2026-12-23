@@ -1548,7 +1548,7 @@ fn module_lists(ast: &Ast) -> Vec<String> {
 /// The parts of a module's text: a class, and a function with a class placed
 /// in a `DeclStmt` and in an `if`, or without. A declaration image does not
 /// carry a function with a local class.
-const CLASS: &str = "export module m;\nexport struct S { struct Q *p; int k; };\n";
+const MODULE_HEAD: &str = "export module m;\nexport struct S { struct Q *p; int k; };\n";
 const PLACED: &str = "export inline int g(S s) {\n\
     struct R *r = nullptr; if (sizeof(struct V *)) return s.k; return r == nullptr; }\n";
 const PLAIN: &str =
@@ -1563,7 +1563,7 @@ fn an_importer_has_recorded_lists_unless_an_image_restored_them() {
     let common = ["--target=x86_64-unknown-linux-gnu", "-std=c++20", "-w"];
     let lists = |dir: &str, g: &str, image: &str| {
         let d = scratch::scratch(dir);
-        std::fs::write(d.join("m.cppm"), format!("{CLASS}{g}")).unwrap();
+        std::fs::write(d.join("m.cppm"), format!("{MODULE_HEAD}{g}")).unwrap();
         std::fs::write(d.join("u.cpp"), IMPORTER).unwrap();
         let out = kilnpp()
             .args(common)
