@@ -9781,9 +9781,19 @@ Ownership projection fails closed:
   inside an inline or nested namespace of a renamed, re-homed, or split
   namespace), ownership follows that `using`-declaration's projected semantic
   namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
-  `[namespace.def]/inline`, WP-5242), while still failing closed if the
-  underlying target entity itself is split or unanswerable, if the
-  `using`-declaration's owning namespace does not move, or if the shadow is
+  `[namespace.def]/inline`, WP-5242), and also when its owning namespace does
+  not move (including translation-unit scope and chained namespace-scope
+  `using`-declarations) if the shadow targets an enumerator that is not itself
+  a namespace member (scoped or class-scope enumerator, including under
+  `-std=c++17` extensions; WP-5578). When distinct routes find shadows in
+  different namespaces, `projected_ref_owner` refuses with
+  `QualifierUnstable`; for a chained `RefRole::UsingDecl` row whose route
+  finds a namespace-scope enumerator shadow, every shadow introduced by that
+  `Using` declaration must target a non-namespace-member enumerator through a
+  namespace-scope `using`-declaration. It continues to fail closed if the
+  underlying target entity itself is split or unanswerable, if the shadow's
+  target is already a namespace member and the owning namespace does not move
+  (preserving the target's owner unchanged), or if the route-found shadow is
   class-scope (including inherited constructors `ConstructorUsingShadow`) or
   block-scope.
 - Members of an inline namespace return their direct enclosing inline namespace
