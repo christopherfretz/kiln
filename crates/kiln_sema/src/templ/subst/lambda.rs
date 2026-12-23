@@ -72,6 +72,34 @@ impl Substituter<'_, '_, '_> {
         Some(body.entity)
     }
 
+    /// Whether pattern lambda `l` names a template parameter of a generic
+    /// lambda being rebuilt around it, a level this substitution retains:
+    /// `X` while `T` is substituted in `decltype([]<class X>(X *p)
+    /// noexcept(noexcept([](auto) requires C<X> {}(0))) {}((T *)0))`. What
+    /// is built from `l` is then a pattern still, substituted again with
+    /// `X` when the enclosing operator is instantiated, so its closure type
+    /// is dependent ([temp.dep.type]/9) and it is not
+    /// [`crate::Sema::substituted_lambda_never_dependent`].
+    ///
+    /// A member template's own parameter does not count: its signature is
+    /// substituted from the original pattern again, and a closure type in
+    /// it is mangled as the class's (spec/sema-lambda.md §9).
+    fn lambda_names_enclosing_lambda_param(&self, l: LambdaId) -> bool {
+        let open = self.sema.lambdas.get(self.sema.lambda_base..).unwrap_or_default();
+        let Some(heads) = open.first().and_then(|o| self.sema.templ.heads.get(o.heads..)) else {
+            return false;
+        };
+        if heads.is_empty() {
+            return false;
+        }
+        let Some(named) = self.sema.lambda_outer_depths(l) else { return false };
+        (0..64_u16).any(|d| {
+            named & (1 << d) != 0
+                && self.args.level(d).is_none_or(|l| l.mode == LevelMode::Retain)
+                && heads.iter().any(|h| h.depth == self.args.retained_depth(d))
+        })
+    }
+
     /// The lambda-expression `e` of the pattern.
     #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
     pub(crate) fn lambda_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
@@ -111,7 +139,8 @@ impl Substituter<'_, '_, '_> {
             pat_caps.as_ref().map(|p| &*p.items),
             &mut cap_items,
         )?;
-        let never_dependent = self.sema.substituted_lambda_never_dependent();
+        let never_dependent = self.sema.substituted_lambda_never_dependent()
+            && !self.lambda_names_enclosing_lambda_param(id);
         let always_dependent = self.sema.substituted_lambda_always_dependent();
         let lexical_ctx = self.exception_requirement_context();
         let lambda = self.sema.act_on_lambda_start_in(

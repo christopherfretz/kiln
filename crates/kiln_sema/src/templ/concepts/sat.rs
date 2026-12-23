@@ -141,12 +141,18 @@ impl Sema<'_, '_> {
         // A redeclared member template: the pattern's constraints with
         // the specialization's levels outside the template's own.
         let remapped;
-        let (levels, remapped_member) = if let Some((_, outer)) =
+        let (levels, remapped_member) = if let Some((pattern, outer)) =
             self.inst.concepts.member_constraints.get(&tmpl)
             && self.ast.template_info(tmpl).is_some()
             && let Some(own) = levels.levels.last()
         {
             let mut m = outer.clone();
+            // A level between the recorded ones and the template's own is
+            // not known yet (retained): the constraints name the template's
+            // parameters at the pattern's depth.
+            for _ in m.depth()..usize::from(self.template_param_depth(*pattern)) {
+                m.push(ArgListId::EMPTY, tmpl, LevelMode::Retain);
+            }
             m.levels.push(*own);
             remapped = m;
             (&remapped, true)
@@ -255,6 +261,15 @@ impl Sema<'_, '_> {
         }
         let (_, outer) = self.inst.concepts.member_constraints.get(&f)?;
         if self.levels_dependent(outer) {
+            return None;
+        }
+        // A lambda's in a member template's signature, substituted for the
+        // class alone, may name the member template's parameters, which no
+        // recorded level holds yet: it (and the closure's conversion
+        // function, constrained the same) is checked with them.
+        if self.ast.decls.get(f).ctx().is_some_and(|c| self.ast.closure_lambda(c).is_some())
+            && self.names_level_past(r, outer.depth())
+        {
             return None;
         }
         // A function in a dependent context (a member of a local class in
