@@ -47,6 +47,7 @@ use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
+mod guide;
 mod late;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
 
@@ -880,6 +881,12 @@ enum ExtentKind {
     /// when a cached satisfaction or atom check runs with no active recording
     /// holder (WP-5094, WP-5099).
     Probe,
+    /// The formation of a constrained implicit deduction guide
+    /// ([`Sema::form_guide`], WP-5685). `outer`: enclosing arguments are
+    /// substituted, so an edge is a miss of the guide. `missed`: the guide
+    /// missed by such an edge or by a bit of a declaration it is formed
+    /// from, which the holder below does not observe.
+    Guide { outer: bool, missed: bool },
 }
 
 #[derive(Debug)]
@@ -3587,6 +3594,7 @@ impl Sema<'_, '_> {
         if target.holder != ExtentHolder::Extent || target.suppressed {
             return;
         }
+        self.note_guide_edge(identity);
         let Some(ext) = self.key_scopes.extents.get(target.index) else { return };
         if ext.missed {
             return;
@@ -12178,6 +12186,7 @@ impl Sema<'_, '_> {
         if holder != ExtentHolder::Extent || self.trait_form_initializer(var).is_some() {
             return false;
         }
+        self.note_guide_edge(d);
         let Some(ext) = self.key_scopes.extents.last() else { return false };
         if ext.missed || self.is_no_value_suppressed(ExtentHolder::Extent) {
             return false;
@@ -19315,14 +19324,25 @@ impl Sema<'_, '_> {
     /// constraints were checked (`ConceptState::member_constraints`): for a
     /// closure's call operator rebuilt in a template nothing else leads from
     /// the key to the clause, whose names would read as covered (§18.19).
+    /// The conversion function template of a generic lambda outside a
+    /// template has no such pattern: it names the call operator's template,
+    /// whose clause it shares.
     fn committed_region_decl(&self, s: &KeyScope, account: &KeyAccount) -> Option<DeclId> {
-        if s.kind == SubstKind::Satisfaction
-            && account.unaccounted == SUBST_NO_ACCOUNT
-            && let Some(&(pattern, _)) = self.inst.concepts.member_constraints.get(&s.template)
-            && pattern != s.template
-            && self.written_key_pattern_region(pattern, s.kind).is_some()
-        {
-            return Some(pattern);
+        // `member_constraints` is about the check of constraints: a key of
+        // another kind answers for a region of its own.
+        if s.kind == SubstKind::Satisfaction && account.unaccounted == SUBST_NO_ACCOUNT {
+            let pattern = match self.inst.concepts.member_constraints.get(&s.template) {
+                Some(&(pattern, _)) => Some(pattern),
+                None => self.lambda_conversion_call_template(s.template),
+            };
+            // An entry can name its own template, as `associated_constraints`
+            // allows for: that is the default, not another declaration.
+            if let Some(pattern) = pattern
+                && pattern != s.template
+                && self.written_key_pattern_region(pattern, s.kind).is_some()
+            {
+                return Some(pattern);
+            }
         }
         (s.region_decl != s.template).then_some(s.region_decl)
     }
@@ -19830,6 +19850,9 @@ impl Sema<'_, '_> {
         let Some(region_key) = self.written_key_pattern_region(s.region_decl, s.kind) else {
             return KeyAccount { unaccounted: SUBST_NO_ACCOUNT, ..KeyAccount::default() };
         };
+        if s.kind == SubstKind::Satisfaction && self.guide_account_withheld(s.template) {
+            return KeyAccount { unaccounted: SUBST_NO_ACCOUNT, ..KeyAccount::default() };
+        }
         // Lazily memoize sorted `R` per `(region_key, kind)`.
         let region_entries =
             self.key_scopes.region_cache.entry((region_key, s.kind)).or_insert_with(|| {

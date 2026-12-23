@@ -1521,6 +1521,9 @@ impl WrittenRefs {
             }
             let decl = self.subst_region_decl(ast, key);
             open.entry(decl).or_default().push((k.kind, key));
+            // Only the region of an implicit guide repeats spans, and it has
+            // `Constraint` spans alone: a key of another kind would find no
+            // other writer. The test saves the search.
             if k.kind != SubstKind::Satisfaction {
                 continue;
             }
@@ -1534,9 +1537,12 @@ impl WrittenRefs {
             let repeated = self
                 .subst_region_spans(decl)
                 .iter()
+                // `writers` has the spans of no other part.
                 .filter(|s| s.part == RegionPart::Constraint)
                 .filter_map(|s| writers.get(&(s.lo, s.hi)))
                 .flatten()
+                // Filed above. A second time would change no answer: a site
+                // names the first key it finds.
                 .filter(|&&writer| writer != decl);
             for &writer in repeated {
                 open.entry(writer).or_default().push((k.kind, key));

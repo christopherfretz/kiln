@@ -2431,6 +2431,39 @@ D inherited{Z()};
     );
 }
 
+/// A key names another region than its template's only where nothing else
+/// leads to the clause it checked: not the key of a constrained member
+/// template, which has an account, and not the implicit `operator==` of a
+/// constrained defaulted `operator<=>`, whose pattern has no region.
+#[test]
+fn a_satisfaction_key_names_no_region_it_does_not_need() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = "namespace std { struct strong_ordering { int v;
+static const strong_ordering equal, less, greater;
+friend constexpr bool operator==(strong_ordering, int) { return true; }
+friend constexpr bool operator<(strong_ordering, int) { return false; } };
+inline constexpr strong_ordering strong_ordering::equal{0}, strong_ordering::less{-1}, strong_ordering::greater{1}; }
+struct Y { static constexpr bool v = true, w = true; };
+template<class O> struct M { template<class U> static int m(U) requires (U::v && O::w); };
+int a = M<Y>::m(Y());
+template<class T> struct E { int n; friend auto operator<=>(const E &, const E &) requires (T::v) = default; };
+bool b = E<Y>{1} == E<Y>{1};
+";
+    let (ast, sm, dump) = parse_written_refs_keys_parity("region-names.cpp", src);
+    let mut found: Vec<_> = ast
+        .written_refs
+        .subst_keys()
+        .filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+        .map(|(id, key)| {
+            let line = line_col(&sm, ast.decls.get(key.template).loc()).0;
+            (line, key.unaccounted(), ast.written_refs.subst_region_decl_raw(id))
+        })
+        .collect();
+    found.sort_by_key(|key| key.0);
+    assert_eq!(found, [(7, Some(0), None), (9, None, None)], "{dump}");
+}
+
 #[test]
 fn non_template_constraints_have_satisfaction_regions() {
     use kiln_ast::written_refs::{RegionPart, SubstKind, SubstOutcome};

@@ -6240,7 +6240,7 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 230 (WP-5685) requires that the
+**Versioning and the fingerprint.** Version 244 (WP-5685) requires that the
 requires-clause of a lambda has a constraint region of its own (WP-5645). In a
 previous image it is part of the declaration around the lambda, whose names
 would read as covered while the lambda's satisfaction key is open (spec/ast.md

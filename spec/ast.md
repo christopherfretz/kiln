@@ -20482,7 +20482,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   aggregate deduction candidates and the guide of `C()`. It repeats the
   `Constraint` spans of those declarations, and only those, so it has no
   `Deduction` region (WP-5685); without the spans of a constrained one it
-  gets none and its key reads `unaccounted=?`. The outcome of the key is the
+  gets none and its key reads `unaccounted=?`. Forming a constrained guide is
+  a declaration extent of its own that sets the guide's declaration bit,
+  which its key reads as a miss when it opens: when the bit of the class
+  template or of the constructor is set, or that of a member template one of
+  them was instantiated from, and when the arguments of the enclosing class
+  template specializations took another key or a declaration that can miss, a
+  certified one as well, because an extent keeps no edges. So the key is
+  never certified where the one of a function template with the same clause,
+  or the constructor's own, is not. The bits are those a PCH and a module
+  have already; built without keys they are absent, as is the region, and
+  the key reads `unaccounted=?`. The guide of a member class template of a
+  class template that is itself constrained has no account either: that
+  clause is checked without the enclosing arguments (WP-5676).
+  The outcome of the key is the
   one of the guide's own satisfaction check, which runs as for a function
   template with the constructor's requires-clause as its trailing one: at
   level 22 a parameter type that fails before that clause is checked makes
@@ -20508,7 +20521,8 @@ Over-reporting is acceptable; under-reporting is a defect.
     (WP-5650); `template<> int S<int>::m(C auto x)` has an account;
   - a declaration read from a file built before its region was recorded.
 
-  The key of a lambda written in a template, of its conversion function and
+  The key of a lambda written in a template, of the conversion function of a
+  generic lambda, in a template or not, and
   of an explicit specialization of a member template still names the
   declaration whose clause was checked, as its `region_decl`. That gives it
   no account: the selection coverage reads it (§18.19).
@@ -26962,7 +26976,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
 | `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
-| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site. An implicit guide's key answers for the `Constraint` spans it repeats, so it is open for the declarations that wrote them (WP-5685). A `Satisfaction` key without an account whose declaration has no region (a closure's call operator or conversion function rebuilt in a template, an explicit specialization of a member template) is open for the pattern whose constraints it checked, recorded as its `region_decl` |
+| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site. An implicit guide's key answers for the `Constraint` spans it repeats, so it is open for the declarations that wrote them (WP-5685). A `Satisfaction` key without an account whose declaration has no region (a closure's call operator rebuilt in a template, a generic lambda's conversion function, an explicit specialization of a member template) is open for the pattern whose constraints it checked, recorded as its `region_decl` |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.
