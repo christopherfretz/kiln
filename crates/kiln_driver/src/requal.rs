@@ -55,6 +55,7 @@ mod kept_qualified;
 mod landing;
 mod member;
 mod namespace_declarator;
+mod observed_pairing;
 mod operator;
 mod position;
 mod scopes;
@@ -143,6 +144,12 @@ struct RequalPlacementState {
     split_cut_or_paste_observed: Vec<ObservedPlacement>,
     /// One A8 observation per distinct certified added directive or guard.
     directive_observed: Vec<ObservedPlacement>,
+    /// One A8 observation per distinct written reference that relies on a
+    /// cut of a split session (WP-5439).
+    reference_observed: Vec<ObservedPlacement>,
+    /// The written-reference rows that rely on a cut, ascending: the rows
+    /// whose entries `reference_observed` lists (WP-5439).
+    reference_rows: Vec<WrittenRefId>,
 }
 
 /// Placement evidence accumulated over a set of certified positions (split
@@ -174,6 +181,8 @@ impl RequalPlacementState {
             directive_products: directives.products,
             split_cut_or_paste_observed: cuts.observed,
             directive_observed: directives.observed,
+            reference_observed: Vec::new(),
+            reference_rows: Vec::new(),
         }
     }
 }
@@ -526,6 +535,22 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Empty under fleet scope (WP-5415). The caller applies the agreement
     /// rule to these, across every command of its closed build, before it
     /// accepts the edit; an observation is never a fleet claim.
+    ///
+    /// A split session also observes the positions its edit relies on
+    /// besides its insertions (WP-5439), after those of their list: the
+    /// start of each cut opening's body and of each opening that starts a
+    /// namespace a directive nominates (with the split cuts), each
+    /// directive pair's retained directive and each respelled written
+    /// directive that is in a group (with the directives). These are
+    /// construction positions only: the written references the session
+    /// relies on are listed apart, by
+    /// [`Self::reference_observed_placements`], with group numbers of the
+    /// same numbering. Every entry carries its
+    /// [`ObservedPlacement::pairing`]: the groups of positions a unit must
+    /// read together (a position listed once carries every group it belongs
+    /// to). Placements are unpaired. The session certifies its edit for the
+    /// command it was built in and for no other: the caller's contract
+    /// across commands is spec/ast.md §4.3.1.
     #[must_use]
     pub fn observed_placements(&self) -> Vec<ObservedPlacement> {
         let Some(state) = self.placement_state.as_deref() else {
@@ -542,8 +567,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     }
 
     /// Under A8, the observation of every distinct certified split cut, in
-    /// certification order. Empty for a session that is not a split and
-    /// under fleet scope (WP-5415).
+    /// certification order, then of each opening body start the session
+    /// relies on (WP-5439), with the same pairing records as
+    /// [`Self::observed_placements`]. Empty for a session that is not a
+    /// split and under fleet scope (WP-5415).
     #[must_use]
     pub fn split_cut_observed_placements(&self) -> &[ObservedPlacement] {
         if !self.opening_split {
@@ -554,10 +581,67 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// Under A8, the observation of every distinct certified added
     /// using-directive site, including a split directive pair's guard, in
-    /// certification order. Empty under fleet scope (WP-5415).
+    /// certification order, then of each pair's retained directive and each
+    /// respelled written directive (WP-5439), with the same pairing records
+    /// as [`Self::observed_placements`]. Empty under fleet scope (WP-5415).
     #[must_use]
     pub fn directive_observed_placements(&self) -> &[ObservedPlacement] {
         self.placement_state.as_deref().map_or(&[], |s| &s.directive_observed)
+    }
+
+    /// Under A8, the observation of every written reference whose meaning
+    /// relies on a cut of this split session (WP-5439), in written-reference
+    /// order: a reference that lies inside a cut opening, or that names a
+    /// declaration (what it denotes, what lookup found, a route or a
+    /// definition-time candidate, the using-declaration of a shadow among
+    /// these, or any redeclaration of these) lying inside one. Each is an
+    /// [`crate::ObservedPairRole::Dependent`] of the
+    /// [`crate::ObservedGroupKind::SplitOpening`] group of every cut opening it
+    /// relies on: the session certifies its respelling, or its spelling as
+    /// written, against that opening's cuts. One entry per position of a
+    /// row that relies on a cut: the first token of that row's own range at
+    /// its expansion location (for a row written in a macro argument or
+    /// body, the outermost invocation's macro-name token). Rows at one
+    /// position share one entry, and one written reference can carry
+    /// several (a qualifier row that itself relies on a cut has its own).
+    /// A position [`Self::observed_placements`] also lists is listed here
+    /// too, with the same pairing record. A caller takes a row's entry from
+    /// [`Self::reference_observed_placement`] and never derives it. An entry
+    /// is an obligation, never an admission: every command that reads it
+    /// proves its lookup with its own row query (spec/ast.md §4.3.1). Empty
+    /// for a session that is not a split and under fleet scope.
+    #[must_use]
+    pub fn reference_observed_placements(&self) -> &[ObservedPlacement] {
+        if !self.opening_split {
+            return &[];
+        }
+        self.placement_state.as_deref().map_or(&[], |s| &s.reference_observed)
+    }
+
+    /// The entry of [`Self::reference_observed_placements`] that written
+    /// reference `row` owes a query at: `Some` if and only if the row itself
+    /// relies on a cut (the predicate that lists it), and then the entry at
+    /// the row's position, the first token of its own range at its
+    /// expansion location. `None` for a row that relies on no cut, even
+    /// where it shares its position with a row that does (two rows written
+    /// in one macro invocation), for a session that is not an A8 split, and
+    /// for a row out of range (WP-5439).
+    #[must_use]
+    pub fn reference_observed_placement(&self, row: WrittenRefId) -> Option<&ObservedPlacement> {
+        let refs = &self.ast.written_refs;
+        let relies = self
+            .placement_state
+            .as_deref()
+            .is_some_and(|s| s.reference_rows.binary_search(&row).is_ok());
+        if row.index() >= refs.len() || !relies {
+            return None;
+        }
+        let at = self.sm.expansion_loc(refs.get(row).range.lo);
+        let (file, offset) = self.sm.offset_of(at)?;
+        let name = self.sm.file_name(file);
+        self.reference_observed_placements()
+            .iter()
+            .find(|o| o.witness.offset == offset && o.witness.file == name)
     }
 
     /// Uses the actual, independently admissible paste offsets for added
@@ -2282,6 +2366,19 @@ pub enum RequalReason {
     Forwarder,
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
+    /// Under A8 ([`ScopeClaim::ObservedUnit`]), the session relies on a
+    /// position it cannot pair with the positions that rely on it (WP-5439):
+    /// the start of a cut opening's body, a directive pair's retained
+    /// directive, a respelled written directive (each when it is in a
+    /// group), a namespace start a directive needs, or a written reference
+    /// that relies on a cut has no observation (its own A8 check refuses,
+    /// for example a reference live in two instances of its file, or no
+    /// observed position starts the namespace before the directive). The
+    /// refusal's boundary and declaration name the position (for a
+    /// reference, its position and the declaration it denotes). A
+    /// session-construction refusal only: no row query of a built session
+    /// gives it.
+    ObservedPairing,
     /// Not a refusal: keep the declaration exactly as written. No respelling
     /// is certified because none is needed. Given for an unqualified
     /// C-language-linkage definition outside the moved namespace whose name

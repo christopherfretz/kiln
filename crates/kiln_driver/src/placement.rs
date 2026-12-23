@@ -8,8 +8,9 @@ pub use paste::*;
 mod unit_scope;
 pub use unit_scope::{
     ArmObservation, ChainObservation, CutOrder, FileContentId, FileEntryLiveness, FileEntryUnknown,
-    InstanceKey, InstanceLiveness, ObservedHazard, ObservedObligation, ObservedPlacement,
-    PositionLiveness, ScopeWitness, WitnessOpening, file_entry_liveness, position_liveness,
+    InstanceKey, InstanceLiveness, ObservedGroupKind, ObservedHazard, ObservedObligation,
+    ObservedPairMembership, ObservedPairRole, ObservedPairing, ObservedPlacement, PositionLiveness,
+    ScopeWitness, WitnessOpening, file_entry_liveness, position_liveness,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
