@@ -86,14 +86,7 @@ impl Sema<'_, '_> {
         let m = self.ovl.members.remove(&x)?;
         let loc = self.ast.exprs.get(x).loc();
         let base = if m.arrow { self.arrow_chain_object(m.base) } else { m.base };
-        let r = self.bound_dependent_member(
-            Some(base),
-            m.arrow,
-            m.name,
-            m.nns,
-            m.targs,
-            loc,
-        );
+        let r = self.bound_dependent_member(Some(base), m.arrow, m.name, m.nns, m.targs, loc);
         self.retarget_written_ref(x, r);
         self.keep_template_id_end(x, r);
         Some(r)

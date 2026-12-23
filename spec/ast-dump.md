@@ -514,9 +514,14 @@ sketch above (WP-071/072).
 The dependent expressions use clang's dependent type, `'<dependent
 type>'`:
 - `DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr '…' lvalue
-  ./-><name>`, `UnresolvedLookupExpr '…' lvalue [(ADL)] = '<name>'
+  ./-><name> [bound_qualifier]`, `UnresolvedLookupExpr '…' lvalue [(ADL)] = '<name>'
   [empty]`, `CXXUnresolvedConstructExpr '<type>'`, `PackExpansionExpr`,
   `CXXFoldExpr` and `SizeOfPackExpr 'unsigned long' <pack>`.
+  `bound_qualifier` is kiln's: the access has a qualifier whose first name
+  keeps what the template's definition found and is not looked up in the
+  class of the instantiation (`ExprFlags::QUALIFIER_BOUND`,
+  spec/sema-templates.md "The first name of a member access's qualifier";
+  WP-5595). clang prints nothing for it.
 - `CXXSpliceExpr '<dependent type>' lvalue [.|->]` (P2996, WP-474): a
   splice-expression `[: r :]` whose operand is value-dependent, with the
   operand as its child; a member splice `e.[: r :]` / `e->[: r :]` adds
@@ -803,5 +808,7 @@ spec/harness.md "Test kinds". The golden `<test>.expected` is required.
   checked against clang now, and against kiln once kiln dumps.
 - `oracle: clang` additionally requires clang's normalized dump to
   equal the golden (when the compiler is kiln, or a different clang).
+- Compared with clang, a golden is read without the word
+  `bound_qualifier` (`without_kiln_words`): clang does not dump it.
 - A missing golden, or a dump the normalizer rejects, makes the test
   ERROR. `--update` rewrites an existing golden with the actual dump.

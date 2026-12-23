@@ -1,0 +1,50 @@
+11:12-11:16  type  'Base' -> Base@9:8 in=AL@11:7 routes=ord(::->Base@9:8)
+12:14-12:18  base  'Base' -> Base@9:8 in=Val@12:8 routes=ord(::->Base@9:8)
+12:20-12:22  base  'OB' -> OB@10:8 in=Val@12:8 routes=ord(::->OB@10:8)
+12:36-12:38  type  'OB' -> OB@10:8 found=OB@10:8 in=Val::AL@12:31 how=injected
+13:31-13:32  base  'T' -> T@13:17 in=P@13:27
+13:58-13:60  nns  'AL' -> AL@11:7 in=P::f@13:39
+13:62-13:63  member  'm' -> (dependent) q=13:58 in=P::f@13:39 def=0
+13:62-13:63  member  'm' -> Base::m@9:19 spec=P<Val>::f@13:39
+15:29-15:30  type  'T' -> T@15:17 in=C@15:27
+15:27-15:28  spec-target  'C' -> C@14:27 in=C@15:27
+15:36-15:37  base  'T' -> T@15:17 in=C@15:27
+15:63-15:65  nns  'AL' -> AL@11:7 in=C::f@15:44
+15:67-15:68  member  'm' -> (dependent) q=15:63 in=C::f@15:44 def=0
+15:67-15:68  member  'm' -> Base::m@9:19 spec=C<Val *>::f@15:44
+17:33-17:34  base  'T' -> T@16:17 in=O::N@17:29
+17:60-17:62  nns  'AL' -> AL@11:7 in=O::N::f@17:41
+17:64-17:65  member  'm' -> (dependent) q=17:60 in=O::N::f@17:41 def=0
+17:64-17:65  member  'm' -> Base::m@9:19 spec=O<Val>::N<int>::f@17:41
+19:31-19:32  base  'T' -> T@19:17 in=F@19:27
+20:17-20:18  type  'F' -> F@19:27 in=c@20:20 how=injected
+20:32-20:33  expr  'c' -> c@20:20 in=fr@20:14
+20:35-20:37  nns  'AL' -> AL@11:7 in=fr@20:14
+20:39-20:40  member  'm' -> (dependent) q=20:35 in=fr@20:14 def=0
+20:39-20:40  member  'm' -> Base::m@9:19 spec=fr@20:14
+22:34-22:35  type  'T' -> T@22:17 in=p@22:38
+22:32-22:33  template  'P' -> P@13:27 in=p@22:38 routes=ord(::->P@13:27)
+22:50-22:51  expr  'p' -> p@22:38 in=outside@22:24
+22:53-22:55  nns  'AL' -> AL@11:7 in=outside@22:24
+22:53-22:55  nns  'AL' -> Val::AL@12:31 spec=outside<Val>@22:24
+22:57-22:58  member  'm' -> (dependent) q=22:53 in=outside@22:24
+22:57-22:58  member  'm' -> OB::m@10:17 spec=outside<Val>@22:24
+23:3-23:6  type  'Val' -> Val@12:8 in=f@23:8 routes=ord(::->Val@12:8)
+23:1-23:2  template  'F' -> F@19:27 in=f@23:8 routes=ord(::->F@19:27)
+24:3-24:6  type  'Val' -> Val@12:8 in=p@24:8 routes=ord(::->Val@12:8)
+24:1-24:2  template  'P' -> P@13:27 in=p@24:8 routes=ord(::->P@13:27)
+25:9-25:10  expr  'p' -> p@24:8 in=a@25:5 routes=ord(::->p@24:8)
+25:11-25:12  member  'f' -> P<Val>::f@13:39 in=a@25:5
+26:11-26:14  type  'Val' -> Val@12:8 in=b@26:5 routes=ord(::->Val@12:8)
+26:9-26:10  template  'C' -> C@14:27 in=b@26:5 routes=ord(::->C@14:27)
+26:20-26:21  member  'f' -> C<Val *>::f@15:44 in=b@26:5
+27:11-27:14  type  'Val' -> Val@12:8 in=c@27:5 routes=ord(::->Val@12:8)
+27:9-27:10  nns  'O' -> O@16:27 in=c@27:5 routes=ord(::->O@16:27)
+27:17-27:18  template  'N' -> O<Val>::N@17:29 q=27:9 in=c@27:5
+27:26-27:27  member  'f' -> O<Val>::N<int>::f@17:41 in=c@27:5
+28:9-28:11  expr  'fr' -> fr@20:14 in=d@28:5 how=adl adl-ns=:: adl-cls=F@19:27,Val@12:8,Base@9:8,OB@10:8 adl-bring=::<-F@19:27,Val@12:8,Base@9:8,OB@10:8 routes=adl-friend(F@19:27->fr@20:14)
+28:13-28:14  expr  'f' -> f@23:8 in=d@28:5 routes=ord(::->f@23:8)
+28:12-28:13  operator  '&' -> (builtin) in=d@28:5 how=builtin adl-ns=:: adl-cls=F@19:27,Val@12:8,Base@9:8,OB@10:8 adl-bring=::<-F@19:27,Val@12:8,Base@9:8,OB@10:8 routes=none search=operator&:member+unqualified+adl()
+29:9-29:16  expr  'outside' -> outside<Val>@22:24 found=outside@22:24 in=e@29:5 how=both adl-ns=:: adl-cls=P@13:27,Val@12:8,Base@9:8,OB@10:8 adl-bring=::<-P@13:27,Val@12:8,Base@9:8,OB@10:8 routes=ord(::->outside@22:24),adl-ns(::->outside@22:24)
+29:18-29:19  expr  'p' -> p@24:8 in=e@29:5 routes=ord(::->p@24:8)
+29:17-29:18  operator  '&' -> (builtin) in=e@29:5 how=builtin adl-ns=:: adl-cls=P@13:27,Val@12:8,Base@9:8,OB@10:8 adl-bring=::<-P@13:27,Val@12:8,Base@9:8,OB@10:8 routes=none search=operator&:member+unqualified+adl()

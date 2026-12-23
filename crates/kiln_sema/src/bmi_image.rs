@@ -296,6 +296,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template's defaulted comparisons to use the operators unqualified lookup
 /// finds at the `= default`: stored bodies, types and rows of an older image
 /// can name the operator argument-dependent lookup alone selected.
+/// Version 304 (WP-5595) has the same layout and gives bit 4 of a
+/// `CXXDependentScopeMemberExpr`'s `bits` a meaning
+/// (`ExprFlags::QUALIFIER_BOUND`): an older image never sets it, and an
+/// importer would look the qualifier's first name up again.
 pub const IMAGE_VERSION: u32 = 304;
 
 /// "None" in an index or offset field.

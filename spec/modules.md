@@ -6276,7 +6276,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 231 (WP-5557) requires a template's defaulted comparisons to use
+**Versioning and the fingerprint.** Version 304 (WP-5595) carries
+`ExprFlags::QUALIFIER_BOUND` in bit 4 of a `CXXDependentScopeMemberExpr`'s
+`bits` (spec/sema-templates.md "The first name of a member access's
+qualifier"), with the layout unchanged. Version 231 (WP-5557) requires a template's defaulted comparisons to use
 the operators unqualified lookup finds at the `= default`, with the layout
 of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after

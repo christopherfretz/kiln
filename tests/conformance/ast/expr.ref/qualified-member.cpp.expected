@@ -53,7 +53,7 @@ TranslationUnitDecl
 |     `-CompoundStmt
 |       `-ReturnStmt
 |         `-BinaryOperator '<dependent type>' '+'
-|           |-CXXDependentScopeMemberExpr '<dependent type>' lvalue ->m
+|           |-CXXDependentScopeMemberExpr '<dependent type>' lvalue ->m bound_qualifier
 |           | `-CXXThisExpr 'TD<T> *' this
 |           `-CallExpr '<dependent type>'
 |             `-MemberExpr '<bound member function type>' ->h

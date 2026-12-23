@@ -2325,9 +2325,7 @@ impl Substituter<'_, '_, '_> {
             self.sema.note_written_expr_attempt_failure(e);
         }
         // Still dependent (in a member template, a generic lambda).
-        if bound
-            && self.sema.ast.exprs.get(r).kind() == ExprKind::CXXDependentScopeMemberExpr
-        {
+        if bound && self.sema.ast.exprs.get(r).kind() == ExprKind::CXXDependentScopeMemberExpr {
             self.sema.ast.exprs.set_qualifier_bound(r);
         }
         if let Some(w) = conv_written {

@@ -24704,11 +24704,14 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   nested-name-specifier (excluding an unrooted member-access qualifier after
   `.`/`->` on a type-dependent object, or on an object whose class `C` is
   declared in a dependent context, **except** when `C` is the current
-  instantiation by context — the class whose member is being parsed or a class
-  enclosing it — `C` has a definition or is being defined, and no base of `C`
-  has a dependent type, with no look-through of member-class bases of the
+  instantiation by context — the class whose member, or whose friend function
+  defined in the class (a friend is not a member), is being parsed, or a class
+  enclosing that class — `C` has a definition or is being defined, and no base
+  of `C` has a dependent type, with no look-through of member-class bases of the
   current instantiation and any missing definition or depth cap failing closed
-  as excluded; in that exempt case, including a nested class of a class
+  as excluded (known limit: a base-specifier that is ill-formed is dropped, so
+  in a rejected program `C` can read as a class without a dependent base; the
+  unit has failed then); in that exempt case, including a nested class of a class
   template or a local class of a function template whose bases are all
   non-dependent, unrooted member-access qualifiers resolved outside the class
   carry `Complete` routes, while names inside a member-access qualifier's
@@ -24850,9 +24853,12 @@ dependent context — including a namespace or namespace-alias first component
 and all components rooted at it, a forward-declared or sibling/nested member
 class not enclosing the point of use, and `this->` / `(*this).` in a class
 template with any dependent-type base, including a base naming a member class
-of the current instantiation, which stays `NotInScope` although compilers
-bind it at definition; **except** when `C` is the current instantiation by
-context — the class whose member is being parsed or a class enclosing it —
+of the current instantiation: the name is dependent there
+([temp.dep.type]/5.4), so the row stays `NotInScope`, although clang, GCC and
+kiln keep the definition's binding at instantiation (spec/sema-templates.md,
+"Dependent forms"); **except** when `C` is the current instantiation by
+context — the class whose member, or whose friend function defined in the
+class, is being parsed, or a class enclosing that class —
 `C` has a definition or is being defined, and no base of `C` has a dependent
 type, in which case unrooted qualifiers resolved outside the class carry
 `Complete` routes — including in a nested class of a class template or a

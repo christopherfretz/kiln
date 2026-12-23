@@ -1110,11 +1110,48 @@ pub enum TypeidOperand {
     Expr(ExprId),
 }
 
+/// The `bits` byte of an [`ExprNode`]: value kind (bits 0..=1), object kind
+/// (2..=3) and the per-kind [`ExprFlags`] (4..=7). The schema hash carries a
+/// note when a stored bit gets a meaning, so a snapshot whose producer did
+/// not write the bit is refused (as [`ExprDeps`] does).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ExprBits(u8);
+
+/// The schema note of [`ExprBits`].
+const EXPR_BITS_NOTE: &str = "ExprBits: bit 4 of CXXDependentScopeMemberExpr is QUALIFIER_BOUND";
+
+impl kiln_snap::Snap for ExprBits {
+    const SIZE: Option<usize> = <u8 as kiln_snap::Snap>::SIZE;
+
+    fn put(&self, w: &mut kiln_snap::Writer) {
+        self.0.put(w);
+    }
+
+    fn get(r: &mut kiln_snap::Reader<'_>) -> Result<Self, kiln_snap::SnapError> {
+        Ok(ExprBits(r.get()?))
+    }
+
+    const SCHEMA_HASH: u64 = kiln_snap::SchemaHash::new("struct", "ExprBits")
+        .note(EXPR_BITS_NOTE)
+        .field::<u8>("0")
+        .finish();
+
+    fn schema(s: &mut kiln_snap::Schema) {
+        let d = kiln_snap::Desc::new("struct")
+            .hash(Self::SCHEMA_HASH)
+            .note(EXPR_BITS_NOTE)
+            .field::<u8>("0");
+        if s.register::<Self>(d) {
+            u8::schema(s);
+        }
+    }
+}
+
 /// The 20-byte expression header (spec/ast.md §5.1).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
 pub struct ExprNode {
     kind: ExprKind,
-    bits: u8,
+    bits: ExprBits,
     deps: ExprDeps,
     aux: u8,
     ty: QualType,
@@ -1139,7 +1176,7 @@ impl ExprNode {
         b: u32,
     ) -> Self {
         let bits = vk as u8 | ((ok as u8) << 2) | flags.0;
-        ExprNode { kind, bits, deps, aux, ty, loc, a, b }
+        ExprNode { kind, bits: ExprBits(bits), deps, aux, ty, loc, a, b }
     }
     /// A header from its stored fields, for the module image's loader
     /// (`kiln_sema` `bmi_body`, spec/modules.md §11.11 "Part 2a"), which
@@ -1155,12 +1192,12 @@ impl ExprNode {
         a: u32,
         b: u32,
     ) -> Self {
-        ExprNode { kind, bits, deps, aux, ty, loc, a, b }
+        ExprNode { kind, bits: ExprBits(bits), deps, aux, ty, loc, a, b }
     }
     /// The packed value category (bits 0-1), object kind (bits 2-3) and
     /// per-kind flags (bits 4-7), as stored (the module image).
     pub const fn raw_bits(&self) -> u8 {
-        self.bits
+        self.bits.0
     }
     /// The kind.
     pub const fn kind(&self) -> ExprKind {
@@ -1168,7 +1205,7 @@ impl ExprNode {
     }
     /// The value category.
     pub const fn value_category(&self) -> ValueCategory {
-        match self.bits & 3 {
+        match self.bits.0 & 3 {
             1 => ValueCategory::LValue,
             2 => ValueCategory::XValue,
             _ => ValueCategory::PRValue,
@@ -1176,7 +1213,7 @@ impl ExprNode {
     }
     /// The object kind.
     pub const fn object_kind(&self) -> ObjectKind {
-        match (self.bits >> 2) & 3 {
+        match (self.bits.0 >> 2) & 3 {
             1 => ObjectKind::BitField,
             2 => ObjectKind::VectorComponent,
             _ => ObjectKind::Ordinary,
@@ -1184,7 +1221,7 @@ impl ExprNode {
     }
     /// True if the per-kind flag `f` is set.
     pub const fn has(&self, f: ExprFlags) -> bool {
-        self.bits & f.0 == f.0 && f.0 != 0
+        self.bits.0 & f.0 == f.0 && f.0 != 0
     }
     /// The dependence bits.
     pub const fn deps(&self) -> ExprDeps {
@@ -2501,7 +2538,7 @@ impl ExprArena {
             "expected a call, found {:?}",
             n.kind
         );
-        n.bits |= ExprFlags::ADL.0;
+        n.bits.0 |= ExprFlags::ADL.0;
     }
 
     /// Marks the `MemberExpr` `e` as written as a member splice
@@ -2512,7 +2549,7 @@ impl ExprArena {
     pub fn set_member_spliced(&mut self, e: ExprId) {
         let n = &mut self.nodes[e.index() as usize];
         assert!(n.kind == ExprKind::MemberExpr, "expected a member access, found {:?}", n.kind);
-        n.bits |= ExprFlags::SPLICED.0;
+        n.bits.0 |= ExprFlags::SPLICED.0;
     }
 
     /// Marks the qualifier of the dependent member access `e` as bound at
@@ -2527,7 +2564,7 @@ impl ExprArena {
             "expected a dependent member access, found {:?}",
             n.kind
         );
-        n.bits |= ExprFlags::QUALIFIER_BOUND.0;
+        n.bits.0 |= ExprFlags::QUALIFIER_BOUND.0;
     }
 
     /// Marks the brace-less list `e` as opened by a designator
@@ -2539,7 +2576,7 @@ impl ExprArena {
             "expected an initializer list, found {:?}",
             n.kind
         );
-        n.bits |= ExprFlags::DESIGNATED.0;
+        n.bits.0 |= ExprFlags::DESIGNATED.0;
     }
 
     /// Makes the prefix `++`/`--` `e` a prvalue: C17 6.5.3.1p2 defines
@@ -2547,7 +2584,7 @@ impl ExprArena {
     pub fn set_c_prefix_incdec_prvalue(&mut self, e: ExprId) {
         let n = &mut self.nodes[e.index() as usize];
         assert!(n.kind == ExprKind::UnaryOperator, "expected a unary operator, found {:?}", n.kind);
-        n.bits &= !3;
+        n.bits.0 &= !3;
     }
 
     /// Marks the `UnresolvedLookupExpr` `e` as using argument-dependent
@@ -2577,8 +2614,8 @@ impl ExprArena {
     /// [expr.comma]/1), which the builder cannot see. Monotone.
     pub fn mark_bitfield(&mut self, e: ExprId) {
         let n = &mut self.nodes[e.index() as usize];
-        assert!(n.bits & 3 != 0, "only a glvalue can designate a bit-field");
-        n.bits = (n.bits & !(3 << 2)) | ((ObjectKind::BitField as u8) << 2);
+        assert!(n.bits.0 & 3 != 0, "only a glvalue can designate a bit-field");
+        n.bits.0 = (n.bits.0 & !(3 << 2)) | ((ObjectKind::BitField as u8) << 2);
     }
 
     /// Marks the glvalue `e` as designating a vector component
@@ -2588,8 +2625,8 @@ impl ExprArena {
     /// `++`/`--`, and of the right operand of `,`). Monotone.
     pub fn mark_vector_component(&mut self, e: ExprId) {
         let n = &mut self.nodes[e.index() as usize];
-        assert!(n.bits & 3 != 0, "only a glvalue can designate a vector component");
-        n.bits = (n.bits & !(3 << 2)) | ((ObjectKind::VectorComponent as u8) << 2);
+        assert!(n.bits.0 & 3 != 0, "only a glvalue can designate a vector component");
+        n.bits.0 = (n.bits.0 & !(3 << 2)) | ((ObjectKind::VectorComponent as u8) << 2);
     }
 
     /// Retypes the string literal `e` that initializes a character array
@@ -2604,7 +2641,7 @@ impl ExprArena {
         loop {
             let n = &mut self.nodes[e.index() as usize];
             n.ty = ty;
-            n.bits &= !3;
+            n.bits.0 &= !3;
             match n.kind {
                 ExprKind::StringLiteral => return,
                 ExprKind::ParenExpr => e = ExprId::new(n.a),
@@ -2658,7 +2695,7 @@ impl ExprArena {
     pub fn mark_part_of_explicit_cast(&mut self, e: ExprId) {
         let n = &mut self.nodes[e.index() as usize];
         assert!(n.kind == ExprKind::ImplicitCastExpr, "not an ImplicitCastExpr");
-        n.bits |= ExprFlags::PART_OF_EXPLICIT_CAST.0;
+        n.bits.0 |= ExprFlags::PART_OF_EXPLICIT_CAST.0;
     }
 
     /// Marks `DeclRefExpr` `e` [`ExprFlags::NAMES_CLOSURE_COPY`]. Monotone.
@@ -2668,7 +2705,7 @@ impl ExprArena {
     pub fn mark_names_closure_copy(&mut self, e: ExprId) {
         let n = &mut self.nodes[e.index() as usize];
         assert!(n.kind == ExprKind::DeclRefExpr, "not a DeclRefExpr");
-        n.bits |= ExprFlags::NAMES_CLOSURE_COPY.0;
+        n.bits.0 |= ExprFlags::NAMES_CLOSURE_COPY.0;
     }
 
     fn expect_call(&self, e: ExprId) -> &ExprNode {
@@ -3707,7 +3744,7 @@ impl ExprArena {
     pub fn set_immediate_escalating(&mut self, e: ExprId) {
         let n = &mut self.nodes[e.index() as usize];
         match n.kind {
-            ExprKind::DeclRefExpr => n.bits |= ExprFlags::IMMEDIATE_ESCALATING.bits(),
+            ExprKind::DeclRefExpr => n.bits.0 |= ExprFlags::IMMEDIATE_ESCALATING.bits(),
             ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
                 n.aux |= 1 << 5;
             }

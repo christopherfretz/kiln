@@ -2824,7 +2824,10 @@ impl Test<'_> {
             self.clang_ast(&compiler, spec, false)?
         };
         let mut failures = String::new();
-        if let Some(d) = ast_diff(&want, &got) {
+        // What clang's JSON can say of the golden.
+        let clang_want = without_kiln_words(&want);
+        let own = if self.cfg.compiler_kind == CompilerKind::Kiln { &want } else { &clang_want };
+        if let Some(d) = ast_diff(own, &got) {
             if self.cfg.update {
                 fs::write(&golden, &got).map_err(|e| {
                     Problem::Broken(format!("cannot write {}: {e}", golden.display()))
@@ -2839,7 +2842,7 @@ impl Test<'_> {
             && (self.cfg.compiler_kind == CompilerKind::Kiln || oracle != self.cfg.compiler)
         {
             let theirs = self.clang_ast(&oracle, spec, true)?;
-            if let Some(d) = ast_diff(&want, &theirs) {
+            if let Some(d) = ast_diff(&clang_want, &theirs) {
                 let _ = write!(
                     failures,
                     "the oracle's normalized dump differs from {golden_name}:\n{}",
@@ -3501,6 +3504,22 @@ fn vtables_diff(want: &str, got: &str) -> Option<String> {
         let _ = writeln!(out, "... and {} more differing blocks", shown - MAX_SHOWN_BLOCKS);
     }
     Some(out)
+}
+
+/// An `ast` golden without the words kiln prints for state clang keeps
+/// but does not dump (spec/ast-dump.md §7): `bound_qualifier` of a
+/// `CXXDependentScopeMemberExpr`.
+fn without_kiln_words(golden: &str) -> String {
+    let mut out = String::with_capacity(golden.len());
+    for l in golden.lines() {
+        let l = match l.strip_suffix(" bound_qualifier") {
+            Some(rest) if l.contains("CXXDependentScopeMemberExpr ") => rest,
+            _ => l,
+        };
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
 }
 
 /// A line diff of two dumps, or `None` when they are equal up to trailing

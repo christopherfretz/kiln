@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 344)
+u32 FORMAT_VERSION                      little-endian (now 369)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -566,6 +566,12 @@ Version 351 (WP-5450) adds the formed-type record of class and alias
 template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
+
+Version 369 (WP-5595) carries `ExprFlags::QUALIFIER_BOUND` (bit 4 of the
+`bits` byte of a `CXXDependentScopeMemberExpr`; spec/sema-templates.md "The
+first name of a member access's qualifier"). The layout is unchanged;
+`ExprBits`'s schema hash carries a note, so a snapshot whose producer did
+not write the bit is refused and replayed.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
