@@ -1,0 +1,94 @@
+12:27-12:28  type  'T' -> T@12:17 in=CT::s@12:31
+12:24-12:26  nns  'CT' -> CT@11:27 in=CT::s@12:31 routes=ord(::->CT@11:27)
+12:31-12:32  redecl  's' -> CT::s@11:43 q=12:24 in=CT::s@12:31
+15:32-15:33  expr  'f' -> f@9:5 in=expression@15:5 routes=ord(::->f@9:5)
+15:46-15:47  expr  'v' -> v@9:21 in=expression@15:5 routes=ord(::->v@9:21)
+15:58-15:59  nns  'S' -> S@8:8 in=expression@15:5 routes=ord(::->S@8:8)
+15:61-15:62  expr  's' -> S::s@8:30 q=15:58 in=expression@15:5
+16:35-16:36  expr  'f' -> f@9:5 in=expression_control@16:5 adl-ns= routes=ord(::->f@9:5)
+16:41-16:42  expr  'v' -> v@9:21 in=expression_control@16:5 routes=ord(::->v@9:21)
+16:45-16:46  nns  'S' -> S@8:8 in=expression_control@16:5 routes=ord(::->S@8:8)
+16:48-16:49  expr  's' -> S::s@8:30 q=16:45 in=expression_control@16:5
+17:42-17:44  expr  'ft' -> ft@10:24 in=template_id@17:5 routes=ord(::->ft@10:24)
+18:36-18:38  expr  'ft' -> ft<int>@10:24 found=ft@10:24 in=template_id_control@18:5 adl-ns= routes=ord(::->ft@10:24)
+19:5-19:6  nns  'S' -> S@8:8 in=address@19:9 routes=ord(::->S@8:8)
+19:25-19:26  nns  'S' -> S@8:8 in=address@19:9 routes=ord(::->S@8:8)
+19:28-19:29  expr  'a' -> S::a@8:16 q=19:25 in=address@19:9
+20:5-20:6  nns  'S' -> S@8:8 in=address_control@20:9 routes=ord(::->S@8:8)
+20:28-20:29  nns  'S' -> S@8:8 in=address_control@20:9 routes=ord(::->S@8:8)
+20:31-20:32  expr  'a' -> S::a@8:16 q=20:28 in=address_control@20:9
+21:12-21:13  type  'S' -> S@8:8 in=o@21:14 routes=ord(::->S@8:8)
+21:17-21:18  type  'S' -> S@8:8 in=p@21:20 routes=ord(::->S@8:8)
+21:32-21:33  expr  'o' -> o@21:14 in=member@21:5
+21:39-21:40  nns  'S' -> S@8:8 in=member@21:5 routes=ord(::->S@8:8)
+21:42-21:43  expr  'a' -> S::a@8:16 q=21:39 in=member@21:5
+21:49-21:50  expr  'p' -> p@21:20 in=member@21:5
+21:57-21:58  nns  'S' -> S@8:8 in=member@21:5 routes=ord(::->S@8:8)
+21:60-21:61  expr  'g' -> S::g@8:37 q=21:57 in=member@21:5
+21:69-21:70  expr  'o' -> o@21:14 in=member@21:5
+21:85-21:86  nns  'S' -> S@8:8 in=member@21:5 routes=ord(::->S@8:8)
+21:88-21:90  expr  'mt' -> S::mt@8:79 q=21:85 in=member@21:5
+22:20-22:21  type  'S' -> S@8:8 in=o@22:22 routes=ord(::->S@8:8)
+22:25-22:26  type  'S' -> S@8:8 in=p@22:28 routes=ord(::->S@8:8)
+22:40-22:41  expr  'o' -> o@22:22 in=member_control@22:5
+22:42-22:43  member  'a' -> S::a@8:16 in=member_control@22:5
+22:46-22:47  expr  'p' -> p@22:28 in=member_control@22:5
+22:49-22:50  member  'g' -> S::g@8:37 in=member_control@22:5
+22:55-22:56  expr  'o' -> o@22:22 in=member_control@22:5
+22:66-22:68  template  'mt' -> S::mt<int>@8:79 found=S::mt@8:79 in=member_control@22:5
+23:15-23:16  type  'S' -> S@8:8 in=type1@23:20 routes=ord(::->S@8:8)
+23:41-23:43  template  'CT' -> CT@11:27 in=type2@23:52 routes=ord(::->CT@11:27)
+24:1-24:2  type  'S' -> S@8:8 in=type_control1@24:3 routes=ord(::->S@8:8)
+24:18-24:20  template  'CT' -> CT@11:27 in=type_control2@24:26 routes=ord(::->CT@11:27)
+25:27-25:28  nns  'q' -> q@13:11 in=scope@25:5 routes=ord(::->q@13:11)
+25:30-25:31  nns  'n' -> q::n@13:25 q=25:27 in=scope@25:5 routes=qual(q@13:11->q::n@13:25)
+25:36-25:37  expr  'x' -> q::n::x@13:33 q=specifier:25:22 in=scope@25:5 routes=qual(q::n@13:25->q::n::x@13:33)
+25:47-25:48  type  'S' -> S@8:8 in=scope@25:5 routes=ord(::->S@8:8)
+25:53-25:54  expr  's' -> S::s@8:30 q=specifier:25:42 in=scope@25:5 routes=member(S@8:8->S::s@8:30)
+25:71-25:73  template  'CT' -> CT@11:27 in=scope@25:5 routes=ord(::->CT@11:27)
+25:83-25:84  expr  's' -> CT<int>::s@11:43 q=specifier:25:57 in=scope@25:5 routes=member(CT<int>@11:27->CT<int>::s@11:43)
+26:30-26:31  nns  'q' -> q@13:11 in=scope_control@26:5 routes=ord(::->q@13:11)
+26:33-26:34  nns  'n' -> q::n@13:25 q=26:30 in=scope_control@26:5 routes=qual(q@13:11->q::n@13:25)
+26:36-26:37  expr  'x' -> q::n::x@13:33 q=26:33 in=scope_control@26:5 routes=qual(q::n@13:25->q::n::x@13:33)
+26:42-26:43  nns  'S' -> S@8:8 in=scope_control@26:5 routes=ord(::->S@8:8)
+26:45-26:46  expr  's' -> S::s@8:30 q=26:42 in=scope_control@26:5
+26:49-26:51  nns  'CT' -> CT@11:27 in=scope_control@26:5 routes=ord(::->CT@11:27)
+26:58-26:59  expr  's' -> CT<int>::s@11:43 q=26:49 in=scope_control@26:5
+27:18-27:19  type  'S' -> S@8:8 in=D1@27:8 routes=ord(::->S@8:8)
+27:45-27:47  template  'CT' -> CT@11:27 in=D2@27:35 routes=ord(::->CT@11:27)
+28:13-28:14  base  'S' -> S@8:8 in=D3@28:8 routes=ord(::->S@8:8)
+28:32-28:34  base  'CT' -> CT@11:27 in=D4@28:27 routes=ord(::->CT@11:27)
+29:24-29:25  nns  'q' -> q@13:11 in=alias@29:11 routes=ord(::->q@13:11)
+29:27-29:28  nns  'n' -> q::n@13:25 q=29:24 in=alias@29:11 routes=qual(q@13:11->q::n@13:25)
+30:27-30:28  nns  'q' -> q@13:11 in=alias_control@30:11 routes=ord(::->q@13:11)
+30:30-30:31  ns-alias  'n' -> q::n@13:25 q=30:27 in=alias_control@30:11 routes=qual(q@13:11->q::n@13:25)
+31:41-31:42  nns  'q' -> q@13:11 in=using-directive@31:20 routes=ord(::->q@13:11)
+31:44-31:45  nns  'n' -> q::n@13:25 q=31:41 in=using-directive@31:20 routes=qual(q@13:11->q::n@13:25)
+31:50-31:51  expr  'y' -> q::n::y@13:42 in=directive@31:6 udir=q::n@31:20 routes=ord(::,udir=q::n@31:20->q::n::y@13:42)
+32:44-32:45  nns  'q' -> q@13:11 in=using-directive@32:28 routes=ord(::->q@13:11)
+32:47-32:48  using-directive  'n' -> q::n@13:25 q=32:44 in=using-directive@32:28 routes=qual(q@13:11->q::n@13:25)
+32:50-32:51  expr  'y' -> q::n::y@13:42 in=directive_control@32:6 udir=q::n@32:28 routes=ord(::,udir=q::n@32:28->q::n::y@13:42)
+33:38-33:39  nns  'q' -> q@13:11 in=E@33:33 routes=ord(::->q@13:11)
+33:41-33:42  nns  'n' -> q::n@13:25 q=33:38 in=E@33:33 routes=qual(q@13:11->q::n@13:25)
+33:44-33:45  type  'E' -> q::n::E@13:50 q=33:41 in=E@33:33 routes=qual(q::n@13:25->q::n::E@13:50)
+33:58-33:59  expr  'e' -> q::n::e@13:54 found=e@33:33 in=i@33:54
+34:41-34:42  nns  'q' -> q@13:11 in=E@34:47 routes=ord(::->q@13:11)
+34:44-34:45  nns  'n' -> q::n@13:25 q=34:41 in=E@34:47 routes=qual(q@13:11->q::n@13:25)
+34:47-34:48  using-decl  'E' -> q::n::E@13:50 q=34:44 in=E@34:47 routes=qual(q::n@13:25->q::n::E@13:50)
+34:58-34:59  expr  'e' -> q::n::e@13:54 found=e@34:47 in=i@34:54
+37:5-37:6  expr  'f' -> f@9:5 in=argument1@37:8 routes=ord(::->f@9:5)
+37:1-37:2  template  'G' -> G@36:37 in=argument1@37:8 routes=ord(::->G@36:37)
+37:23-37:24  nns  'q' -> q@13:11 in=argument2@37:29 routes=ord(::->q@13:11)
+37:26-37:27  nns  'n' -> q::n@13:25 q=37:23 in=argument2@37:29 routes=qual(q@13:11->q::n@13:25)
+37:19-37:20  template  'G' -> G@36:37 in=argument2@37:29 routes=ord(::->G@36:37)
+37:44-37:46  template  'CT' -> CT@11:27 in=argument3@37:48 routes=ord(::->CT@11:27)
+37:40-37:41  template  'G' -> G@36:37 in=argument3@37:48 routes=ord(::->G@36:37)
+37:63-37:64  nns  'S' -> S@8:8 in=argument4@37:69 routes=ord(::->S@8:8)
+37:66-37:67  expr  'a' -> S::a@8:16 q=37:63 in=argument4@37:69
+37:59-37:60  template  'G' -> G@36:37 in=argument4@37:69 routes=ord(::->G@36:37)
+39:9-39:10  expr  'f' -> f@9:5 in=argument5@39:15 routes=ord(::->f@9:5)
+39:1-39:2  template  'H' -> H@38:30 in=argument5@39:15 routes=ord(::->H@38:30)
+40:4-40:5  expr  'f' -> f@9:5 in=argument_control@40:7 routes=ord(::->f@9:5)
+40:1-40:2  template  'H' -> H@38:30 in=argument_control@40:7 routes=ord(::->H@38:30)
+token-less  33:58  builtin-conversion -> (builtin) in=i@33:54 how=builtin
+token-less  34:58  builtin-conversion -> (builtin) in=i@34:54 how=builtin

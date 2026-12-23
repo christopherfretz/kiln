@@ -20,6 +20,7 @@ use super::{SubstFail, SubstResult, Substituter};
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
 use crate::templ::args::ArgLookup;
+use crate::written_refs::Target;
 
 /// Outcome of expanding a `CXXDependentScopeMemberExpr`'s definition-time
 /// found set (`TemplateTables::dependent_member_found`, WP-4869 / WP-4920).
@@ -2868,6 +2869,37 @@ impl Substituter<'_, '_, '_> {
             let x = crate::templ::actions::TemplateIdRef::Overload(x);
             return Ok(self.sema.act_on_reflect_template_id(x, name_loc, loc, end));
         }
+        let errors = self.sema.written_spec_errors();
+        let carry_mark = if errors.is_some() {
+            self.sema.attempt_carry_mark()
+        } else {
+            crate::written_specs::CarryLookupMark::default()
+        };
+        let res = self.reflect_dependent_scope_name(e, loc, end);
+        if let Some(errors) = errors {
+            let kept = match res {
+                Ok((r, target, nns)) => {
+                    self.sema.note_written_spec_reflect(e, r, target, Some(nns), carry_mark)
+                }
+                Err(_) => {
+                    self.sema.note_written_spec_failed(e, errors);
+                    false
+                }
+            };
+            self.sema.finish_carry_node(carry_mark, kept);
+        }
+        res.map(|(r, _, _)| r)
+    }
+
+    /// The reflection the dependent qualified operand `e` (a
+    /// `DependentScopeDeclRefExpr`) of a `^^` gives once substituted, what
+    /// its last name names, and its substituted qualifier.
+    fn reflect_dependent_scope_name(
+        &mut self,
+        e: ExprId,
+        loc: Loc,
+        end: Loc,
+    ) -> SubstResult<(ExprId, Target, NnsId)> {
         let Some(nns) = NnsId::try_new(self.sema.ast.exprs.get(e).a()) else {
             return Err(SubstFail);
         };
@@ -2876,7 +2908,9 @@ impl Substituter<'_, '_, '_> {
         let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(name_loc);
         let template_kw = self.sema.ast.templates.template_kw.get(e).copied();
         let targs = self.sema.ast.templates.expr_targs.get(e).copied();
-        let nns = self.written_expr_scope(e, begin, |s| s.nns(nns, begin))?;
+        let nns = self.with_nns_entry(kiln_ast::written_refs::PatternNode::Expr(e), |s| {
+            s.written_expr_scope(e, begin, |s| s.nns(nns, begin))
+        })?;
         // A destructor name keeps its (substituted) type to check against
         // the class the qualifier names.
         let (name, destroyed, conv_written) =
@@ -2898,6 +2932,7 @@ impl Substituter<'_, '_, '_> {
                 name,
                 targs,
                 template_kw,
+                None,
                 name_loc,
                 loc,
                 end,
@@ -2905,7 +2940,7 @@ impl Substituter<'_, '_, '_> {
             if let Some(w) = conv_written {
                 self.sema.note_conv_written_type(r, w);
             }
-            return Ok(r);
+            return Ok((r, self.sema.reflect_dependent_target(r), nns));
         }
         // `^^T::template m<args>` ([temp.names]/5): the member template's
         // specialization, as `^^C::m<args>` reflects it.
@@ -2922,10 +2957,9 @@ impl Substituter<'_, '_, '_> {
                 self.sema.set_template_id_begin(x, begin, name_loc);
                 self.sema.set_template_id_qualifier(x, nns);
                 let res = crate::templ::actions::TemplateIdRef::Overload(x);
-                let r = self.sema.act_on_reflect_template_id(res, name_loc, loc, end);
-                return Ok(self
-                    .sema
-                    .check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc));
+                let (r, target) = self.sema.reflect_template_id(res, name_loc, loc, end);
+                let r = self.sema.check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc);
+                return Ok((r, target, nns));
             };
             let t = self.member_template_named(nns, id, name_loc)?;
             let l = self.args(l, loc)?;
@@ -2941,25 +2975,28 @@ impl Substituter<'_, '_, '_> {
                 res = crate::templ::actions::TemplateIdRef::Overload(x);
             }
             let ctx = self.nns_context(nns, begin)?;
-            let r = self.sema.act_on_reflect_template_id(res, name_loc, loc, end);
-            return Ok(self.sema.check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc));
+            let (r, target) = self.sema.reflect_template_id(res, name_loc, loc, end);
+            let r = self.sema.check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc);
+            return Ok((r, target, nns));
         }
         let ctx = self.nns_context(nns, begin)?;
         if let Some(t) = destroyed {
             let class = self.sema.ast.types.as_record(t);
             if class.map(|c| self.sema.ast.first(c)) != Some(self.sema.ast.first(ctx)) {
-                return Ok(self.sema.reflect_bad_operand(name_loc, loc));
+                let r = self.sema.reflect_bad_operand(name_loc, loc);
+                return Ok((r, Target::Unresolved, nns));
             }
-            return Ok(self.sema.reflect_destructor_of(ctx, name_loc, loc, end));
+            let (r, target) = self.sema.reflect_destructor_of(ctx, name_loc, loc, end);
+            return Ok((r, target, nns));
         }
         let q = crate::using::Qualifier { ctx, nns, loc: begin };
-        let r = self.sema.act_on_reflect_dn(Some(q), name, name_loc, loc, end);
+        let (r, target, _) = self.sema.reflect_dn(Some(q), name, None, name_loc, loc, end);
         let template_kw = template_kw.is_some();
         let r = self.sema.check_reflect_dependent_kind(r, ctx, name, template_kw, name_loc, loc);
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
         }
-        Ok(r)
+        Ok((r, target, nns))
     }
 
     /// Substitutes the written conversion target type carried in

@@ -1,0 +1,270 @@
+14:12-14:13  base  'B' -> B@12:8 in=D@14:8 routes=ord(::->B@12:8)
+19:30-19:34  type  'info' -> info@11:7 in=r1@19:35 routes=ord(::->info@11:7)
+19:42-19:43  nns  'T' -> T@19:17 in=r1@19:35
+19:45-19:46  expr  'a' -> (dependent) q=19:42 in=r1@19:35 dep-lookup=type-member
+19:45-19:46  expr  'a' -> B::a@12:16 spec=r1<D>@19:35 naming=D@14:8
+19:45-19:46  expr  'a' -> S::a@13:16 spec=r1<S>@19:35
+20:41-20:42  nns  'T' -> T@20:17 in=c1@20:35
+20:44-20:45  expr  'a' -> (dependent) q=20:41 in=c1@20:35 dep-lookup=type-member
+20:44-20:45  expr  'a' -> B::a@12:16 spec=c1<D>@20:35 naming=D@14:8
+20:44-20:45  expr  'a' -> S::a@13:16 spec=c1<S>@20:35
+20:40-20:41  operator  '&' -> (dependent) in=c1@20:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+20:40-20:41  operator  '&' -> (builtin) spec=c1<D>@20:35 how=builtin
+20:40-20:41  operator  '&' -> (builtin) spec=c1<S>@20:35 how=builtin
+21:30-21:34  type  'info' -> info@11:7 in=r2@21:35 routes=ord(::->info@11:7)
+21:42-21:43  nns  'T' -> T@21:17 in=r2@21:35
+21:45-21:46  expr  's' -> (dependent) q=21:42 in=r2@21:35 dep-lookup=type-member
+21:45-21:46  expr  's' -> D::s@14:27 spec=r2<D>@21:35
+21:45-21:46  expr  's' -> S::s@13:30 spec=r2<S>@21:35
+22:41-22:42  nns  'T' -> T@22:17 in=c2@22:35
+22:44-22:45  expr  's' -> (dependent) q=22:41 in=c2@22:35 dep-lookup=type-member
+22:44-22:45  expr  's' -> D::s@14:27 spec=c2<D>@22:35
+22:44-22:45  expr  's' -> S::s@13:30 spec=c2<S>@22:35
+22:40-22:41  operator  '&' -> (dependent) in=c2@22:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+22:40-22:41  operator  '&' -> (builtin) spec=c2<D>@22:35 how=builtin routes=none
+22:40-22:41  operator  '&' -> (builtin) spec=c2<S>@22:35 how=builtin routes=none
+23:30-23:34  type  'info' -> info@11:7 in=r3@23:35 routes=ord(::->info@11:7)
+23:42-23:43  nns  'T' -> T@23:17 in=r3@23:35
+23:45-23:46  expr  'g' -> (dependent) q=23:42 in=r3@23:35 dep-lookup=type-member
+23:45-23:46  expr  'g' -> D::g@14:34 spec=r3<D>@23:35
+23:45-23:46  expr  'g' -> S::g@13:37 spec=r3<S>@23:35
+24:41-24:42  nns  'T' -> T@24:17 in=c3@24:35
+24:44-24:45  expr  'g' -> (dependent) q=24:41 in=c3@24:35 dep-lookup=type-member
+24:44-24:45  expr  'g' -> D::g@14:34 spec=c3<D>@24:35
+24:44-24:45  expr  'g' -> S::g@13:37 spec=c3<S>@24:35
+24:40-24:41  operator  '&' -> (dependent) in=c3@24:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+24:40-24:41  operator  '&' -> (builtin) spec=c3<D>@24:35 how=builtin
+24:40-24:41  operator  '&' -> (builtin) spec=c3<S>@24:35 how=builtin
+25:30-25:34  type  'info' -> info@11:7 in=r4@25:35 routes=ord(::->info@11:7)
+25:42-25:43  nns  'T' -> T@25:17 in=r4@25:35
+25:45-25:47  expr  'me' -> (dependent) q=25:42 in=r4@25:35 dep-lookup=type-member
+25:45-25:47  expr  'me' -> D::me@14:60 spec=r4<D>@25:35 naming=D@14:8
+25:45-25:47  expr  'me' -> S::me@13:63 spec=r4<S>@25:35 naming=S@13:8
+26:39-26:40  nns  'T' -> T@26:17 in=c4@26:34
+26:42-26:44  expr  'me' -> (dependent) q=26:39 in=c4@26:34 dep-lookup=type-member
+26:42-26:44  expr  'me' -> D::me@14:60 spec=c4<D>@26:34 naming=D@14:8
+26:42-26:44  expr  'me' -> S::me@13:63 spec=c4<S>@26:34 naming=S@13:8
+27:30-27:34  type  'info' -> info@11:7 in=r5@27:35 routes=ord(::->info@11:7)
+27:42-27:43  nns  'T' -> T@27:17 in=r5@27:35
+27:45-27:55  expr  'operator()' -> (dependent) q=27:42 in=r5@27:35 dep-lookup=type-member
+27:45-27:55  expr  'operator()' -> D::operator()@14:70 spec=r5<D>@27:35
+27:45-27:55  expr  'operator()' -> S::operator()@13:79 spec=r5<S>@27:35
+28:41-28:42  nns  'T' -> T@28:17 in=c5@28:35
+28:44-28:54  expr  'operator()' -> (dependent) q=28:41 in=c5@28:35 dep-lookup=type-member
+28:44-28:54  expr  'operator()' -> D::operator()@14:70 spec=c5<D>@28:35
+28:44-28:54  expr  'operator()' -> S::operator()@13:79 spec=c5<S>@28:35
+28:40-28:41  operator  '&' -> (dependent) in=c5@28:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+28:40-28:41  operator  '&' -> (builtin) spec=c5<D>@28:35 how=builtin
+28:40-28:41  operator  '&' -> (builtin) spec=c5<S>@28:35 how=builtin
+29:30-29:34  type  'info' -> info@11:7 in=r6@29:35 routes=ord(::->info@11:7)
+29:51-29:52  nns  'T' -> T@29:17 in=r6@29:35
+29:54-29:55  type  'M' -> (dependent) q=29:51 in=r6@29:35 dep-lookup=type-member
+29:54-29:55  type  'M' -> D::M@14:46 spec=r6<D>@29:35
+29:54-29:55  type  'M' -> S::M@13:49 spec=r6<S>@29:35
+30:55-30:56  nns  'T' -> T@30:17 in=c6@30:34
+30:58-30:59  type  'M' -> (dependent) q=30:55 in=c6@30:34 dep-lookup=type-member
+30:58-30:59  type  'M' -> D::M@14:46 spec=c6<D>@30:34
+30:58-30:59  type  'M' -> S::M@13:49 spec=c6<S>@30:34
+31:30-31:34  type  'info' -> info@11:7 in=r7@31:35 routes=ord(::->info@11:7)
+31:42-31:43  nns  'T' -> T@31:17 in=r7@31:35
+31:46-31:47  expr  'T' -> (dependent) q=31:42 tilde=31:45 in=r7@31:35 dep-lookup=type-member
+31:46-31:47  expr  'T' -> D::~D@14:8 spec=r7<D>@31:35
+31:46-31:47  expr  'T' -> S::~S@13:69 spec=r7<S>@31:35
+31:46-31:47  type  'T' -> T@31:17 tilde=31:45 dtor-of=expr@31:46 in=r7@31:35
+32:30-32:34  type  'info' -> info@11:7 in=r8@32:35 routes=ord(::->info@11:7)
+32:45-32:46  type  'T' -> T@32:17 in=r8@32:35
+32:42-32:44  nns  'CT' -> CT@15:65 in=r8@32:35 routes=ord(::->CT@15:65)
+32:49-32:50  expr  'a' -> (dependent) q=32:42 in=r8@32:35 dep-lookup=type-member
+32:49-32:50  expr  'a' -> CT<D>::a@15:74 spec=r8<D>@32:35
+32:49-32:50  expr  'a' -> CT<S>::a@15:74 spec=r8<S>@32:35
+33:44-33:45  type  'T' -> T@33:17 in=c8@33:35
+33:41-33:43  nns  'CT' -> CT@15:65 in=c8@33:35 routes=ord(::->CT@15:65)
+33:48-33:49  expr  'a' -> (dependent) q=33:41 in=c8@33:35 dep-lookup=type-member
+33:48-33:49  expr  'a' -> CT<D>::a@15:74 spec=c8<D>@33:35
+33:48-33:49  expr  'a' -> CT<S>::a@15:74 spec=c8<S>@33:35
+33:40-33:41  operator  '&' -> (dependent) in=c8@33:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+33:40-33:41  operator  '&' -> (builtin) spec=c8<D>@33:35 how=builtin
+33:40-33:41  operator  '&' -> (builtin) spec=c8<S>@33:35 how=builtin
+34:30-34:34  type  'info' -> info@11:7 in=r9@34:35 routes=ord(::->info@11:7)
+34:45-34:46  type  'T' -> T@34:17 in=r9@34:35
+34:42-34:44  expr  'ft' -> (dependent) in=r9@34:35 def=1
+34:42-34:44  expr  'ft' def=ft@15:33
+34:42-34:44  expr  'ft' -> ft<D>@15:33 found=ft@15:33 spec=r9<D>@34:35 routes=ord(::->ft@15:33)
+34:42-34:44  expr  'ft' -> ft<S>@15:33 found=ft@15:33 spec=r9<S>@34:35 routes=ord(::->ft@15:33)
+35:44-35:45  type  'T' -> T@35:17 in=c9@35:35
+35:41-35:43  expr  'ft' -> (dependent) in=c9@35:35 def=1
+35:41-35:43  expr  'ft' def=ft@15:33
+35:41-35:43  expr  'ft' -> ft<D>@15:33 found=ft@15:33 spec=c9<D>@35:35 routes=ord(::->ft@15:33)
+35:41-35:43  expr  'ft' -> ft<S>@15:33 found=ft@15:33 spec=c9<S>@35:35 routes=ord(::->ft@15:33)
+35:40-35:41  operator  '&' -> (dependent) in=c9@35:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+35:40-35:41  operator  '&' -> (builtin) spec=c9<D>@35:35 how=builtin routes=none
+35:40-35:41  operator  '&' -> (builtin) spec=c9<S>@35:35 how=builtin routes=none
+36:30-36:34  type  'info' -> info@11:7 in=s1@36:35 routes=ord(::->info@11:7)
+36:42-36:43  nns  'n' -> n@16:11 in=s1@36:35 routes=ord(::->n@16:11)
+36:48-36:49  type  'T' -> T@36:17 in=s1@36:35
+36:45-36:47  expr  'gt' -> (dependent) q=36:42 in=s1@36:35 routes=qual(n@16:11->n::gt@16:38) def=1
+36:45-36:47  expr  'gt' def=n::gt@16:38
+36:45-36:47  expr  'gt' -> n::gt<D>@16:38 found=n::gt@16:38 spec=s1<D>@36:35 routes=qual(n@16:11->n::gt@16:38)
+36:45-36:47  expr  'gt' -> n::gt<S>@16:38 found=n::gt@16:38 spec=s1<S>@36:35 routes=qual(n@16:11->n::gt@16:38)
+37:41-37:42  nns  'n' -> n@16:11 in=d1@37:35 routes=ord(::->n@16:11)
+37:47-37:48  type  'T' -> T@37:17 in=d1@37:35
+37:44-37:46  expr  'gt' -> (dependent) q=37:41 in=d1@37:35 routes=qual(n@16:11->n::gt@16:38) def=1
+37:44-37:46  expr  'gt' def=n::gt@16:38
+37:44-37:46  expr  'gt' -> n::gt<D>@16:38 found=n::gt@16:38 spec=d1<D>@37:35 routes=qual(n@16:11->n::gt@16:38)
+37:44-37:46  expr  'gt' -> n::gt<S>@16:38 found=n::gt@16:38 spec=d1<S>@37:35 routes=qual(n@16:11->n::gt@16:38)
+37:40-37:41  operator  '&' -> (dependent) in=d1@37:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+37:40-37:41  operator  '&' -> (builtin) spec=d1<D>@37:35 how=builtin routes=none
+37:40-37:41  operator  '&' -> (builtin) spec=d1<S>@37:35 how=builtin routes=none
+38:30-38:34  type  'info' -> info@11:7 in=s2@38:35 routes=ord(::->info@11:7)
+38:45-38:46  type  'T' -> T@38:17 in=s2@38:35
+38:42-38:44  expr  'vt' -> vt@17:34 in=s2@38:35 routes=ord(::->vt@17:34)
+39:42-39:43  type  'T' -> T@39:17 in=d2@39:34
+39:39-39:41  expr  'vt' -> vt@17:34 in=d2@39:34 routes=ord(::->vt@17:34)
+40:30-40:34  type  'info' -> info@11:7 in=s3@40:35 routes=ord(::->info@11:7)
+40:42-40:43  expr  'f' -> f@15:5 in=s3@40:35 routes=ord(::->f@15:5)
+41:41-41:42  expr  'f' -> f@15:5 in=d3@41:35 routes=ord(::->f@15:5)
+42:30-42:34  type  'info' -> info@11:7 in=s4@42:35 routes=ord(::->info@11:7)
+42:42-42:43  nns  'n' -> n@16:11 in=s4@42:35 routes=ord(::->n@16:11)
+43:30-43:34  type  'info' -> info@11:7 in=s5@43:35 routes=ord(::->info@11:7)
+43:42-43:43  nns  'S' -> S@13:8 in=s5@43:35 routes=ord(::->S@13:8)
+43:45-43:46  expr  'a' -> S::a@13:16 q=43:42 in=s5@43:35
+46:11-46:12  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:8-46:10  expr  'r1' -> r1@19:35 found=r1@19:35 in=vs@46:106 routes=ord(::->r1@19:35)
+46:18-46:19  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:15-46:17  expr  'r2' -> r2@21:35 found=r2@21:35 in=vs@46:106 routes=ord(::->r2@21:35)
+46:25-46:26  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:22-46:24  expr  'r3' -> r3@23:35 found=r3@23:35 in=vs@46:106 routes=ord(::->r3@23:35)
+46:32-46:33  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:29-46:31  expr  'r4' -> r4@25:35 found=r4@25:35 in=vs@46:106 routes=ord(::->r4@25:35)
+46:39-46:40  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:36-46:38  expr  'r5' -> r5@27:35 found=r5@27:35 in=vs@46:106 routes=ord(::->r5@27:35)
+46:46-46:47  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:43-46:45  expr  'r6' -> r6@29:35 found=r6@29:35 in=vs@46:106 routes=ord(::->r6@29:35)
+46:53-46:54  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:50-46:52  expr  'r7' -> r7@31:35 found=r7@31:35 in=vs@46:106 routes=ord(::->r7@31:35)
+46:60-46:61  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:57-46:59  expr  'r8' -> r8@32:35 found=r8@32:35 in=vs@46:106 routes=ord(::->r8@32:35)
+46:67-46:68  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:64-46:66  expr  'r9' -> r9@34:35 found=r9@34:35 in=vs@46:106 routes=ord(::->r9@34:35)
+46:74-46:75  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:71-46:73  expr  's1' -> s1@36:35 found=s1@36:35 in=vs@46:106 routes=ord(::->s1@36:35)
+46:81-46:82  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:78-46:80  expr  's2' -> s2@38:35 found=s2@38:35 in=vs@46:106 routes=ord(::->s2@38:35)
+46:88-46:89  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:85-46:87  expr  's3' -> s3@40:35 found=s3@40:35 in=vs@46:106 routes=ord(::->s3@40:35)
+46:95-46:96  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:92-46:94  expr  's4' -> s4@42:35 found=s4@42:35 in=vs@46:106 routes=ord(::->s4@42:35)
+46:102-46:103  type  'S' -> S@13:8 in=vs@46:106 routes=ord(::->S@13:8)
+46:99-46:101  expr  's5' -> s5@43:35 found=s5@43:35 in=vs@46:106 routes=ord(::->s5@43:35)
+46:1-46:7  template  'Values' -> Values@45:27 in=vs@46:106 routes=ord(::->Values@45:27)
+47:11-47:12  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:8-47:10  expr  'r1' -> r1@19:35 found=r1@19:35 in=vd@47:106 routes=ord(::->r1@19:35)
+47:18-47:19  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:15-47:17  expr  'r2' -> r2@21:35 found=r2@21:35 in=vd@47:106 routes=ord(::->r2@21:35)
+47:25-47:26  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:22-47:24  expr  'r3' -> r3@23:35 found=r3@23:35 in=vd@47:106 routes=ord(::->r3@23:35)
+47:32-47:33  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:29-47:31  expr  'r4' -> r4@25:35 found=r4@25:35 in=vd@47:106 routes=ord(::->r4@25:35)
+47:39-47:40  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:36-47:38  expr  'r5' -> r5@27:35 found=r5@27:35 in=vd@47:106 routes=ord(::->r5@27:35)
+47:46-47:47  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:43-47:45  expr  'r6' -> r6@29:35 found=r6@29:35 in=vd@47:106 routes=ord(::->r6@29:35)
+47:53-47:54  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:50-47:52  expr  'r7' -> r7@31:35 found=r7@31:35 in=vd@47:106 routes=ord(::->r7@31:35)
+47:60-47:61  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:57-47:59  expr  'r8' -> r8@32:35 found=r8@32:35 in=vd@47:106 routes=ord(::->r8@32:35)
+47:67-47:68  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:64-47:66  expr  'r9' -> r9@34:35 found=r9@34:35 in=vd@47:106 routes=ord(::->r9@34:35)
+47:74-47:75  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:71-47:73  expr  's1' -> s1@36:35 found=s1@36:35 in=vd@47:106 routes=ord(::->s1@36:35)
+47:81-47:82  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:78-47:80  expr  's2' -> s2@38:35 found=s2@38:35 in=vd@47:106 routes=ord(::->s2@38:35)
+47:88-47:89  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:85-47:87  expr  's3' -> s3@40:35 found=s3@40:35 in=vd@47:106 routes=ord(::->s3@40:35)
+47:95-47:96  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:92-47:94  expr  's4' -> s4@42:35 found=s4@42:35 in=vd@47:106 routes=ord(::->s4@42:35)
+47:102-47:103  type  'D' -> D@14:8 in=vd@47:106 routes=ord(::->D@14:8)
+47:99-47:101  expr  's5' -> s5@43:35 found=s5@43:35 in=vd@47:106 routes=ord(::->s5@43:35)
+47:1-47:7  template  'Values' -> Values@45:27 in=vd@47:106 routes=ord(::->Values@45:27)
+48:11-48:12  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:8-48:10  expr  'c1' -> c1@20:35 found=c1@20:35 in=ws@48:85 routes=ord(::->c1@20:35)
+48:18-48:19  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:15-48:17  expr  'c2' -> c2@22:35 found=c2@22:35 in=ws@48:85 routes=ord(::->c2@22:35)
+48:25-48:26  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:22-48:24  expr  'c3' -> c3@24:35 found=c3@24:35 in=ws@48:85 routes=ord(::->c3@24:35)
+48:32-48:33  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:29-48:31  expr  'c4' -> c4@26:34 found=c4@26:34 in=ws@48:85 routes=ord(::->c4@26:34)
+48:39-48:40  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:36-48:38  expr  'c5' -> c5@28:35 found=c5@28:35 in=ws@48:85 routes=ord(::->c5@28:35)
+48:46-48:47  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:43-48:45  expr  'c6' -> c6@30:34 found=c6@30:34 in=ws@48:85 routes=ord(::->c6@30:34)
+48:53-48:54  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:50-48:52  expr  'c8' -> c8@33:35 found=c8@33:35 in=ws@48:85 routes=ord(::->c8@33:35)
+48:60-48:61  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:57-48:59  expr  'c9' -> c9@35:35 found=c9@35:35 in=ws@48:85 routes=ord(::->c9@35:35)
+48:67-48:68  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:64-48:66  expr  'd1' -> d1@37:35 found=d1@37:35 in=ws@48:85 routes=ord(::->d1@37:35)
+48:74-48:75  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:71-48:73  expr  'd2' -> d2@39:34 found=d2@39:34 in=ws@48:85 routes=ord(::->d2@39:34)
+48:81-48:82  type  'S' -> S@13:8 in=ws@48:85 routes=ord(::->S@13:8)
+48:78-48:80  expr  'd3' -> d3@41:35 found=d3@41:35 in=ws@48:85 routes=ord(::->d3@41:35)
+48:1-48:7  template  'Values' -> Values@45:27 in=ws@48:85 routes=ord(::->Values@45:27)
+49:11-49:12  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:8-49:10  expr  'c1' -> c1@20:35 found=c1@20:35 in=wd@49:85 routes=ord(::->c1@20:35)
+49:18-49:19  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:15-49:17  expr  'c2' -> c2@22:35 found=c2@22:35 in=wd@49:85 routes=ord(::->c2@22:35)
+49:25-49:26  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:22-49:24  expr  'c3' -> c3@24:35 found=c3@24:35 in=wd@49:85 routes=ord(::->c3@24:35)
+49:32-49:33  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:29-49:31  expr  'c4' -> c4@26:34 found=c4@26:34 in=wd@49:85 routes=ord(::->c4@26:34)
+49:39-49:40  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:36-49:38  expr  'c5' -> c5@28:35 found=c5@28:35 in=wd@49:85 routes=ord(::->c5@28:35)
+49:46-49:47  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:43-49:45  expr  'c6' -> c6@30:34 found=c6@30:34 in=wd@49:85 routes=ord(::->c6@30:34)
+49:53-49:54  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:50-49:52  expr  'c8' -> c8@33:35 found=c8@33:35 in=wd@49:85 routes=ord(::->c8@33:35)
+49:60-49:61  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:57-49:59  expr  'c9' -> c9@35:35 found=c9@35:35 in=wd@49:85 routes=ord(::->c9@35:35)
+49:67-49:68  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:64-49:66  expr  'd1' -> d1@37:35 found=d1@37:35 in=wd@49:85 routes=ord(::->d1@37:35)
+49:74-49:75  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:71-49:73  expr  'd2' -> d2@39:34 found=d2@39:34 in=wd@49:85 routes=ord(::->d2@39:34)
+49:81-49:82  type  'D' -> D@14:8 in=wd@49:85 routes=ord(::->D@14:8)
+49:78-49:80  expr  'd3' -> d3@41:35 found=d3@41:35 in=wd@49:85 routes=ord(::->d3@41:35)
+49:1-49:7  template  'Values' -> Values@45:27 in=wd@49:85 routes=ord(::->Values@45:27)
+55:20-55:24  type  'info' -> info@11:7 in=X::x1@55:25 routes=ord(::->info@11:7)
+56:20-56:24  type  'info' -> info@11:7 in=X::x2@56:25 routes=ord(::->info@11:7)
+57:20-57:24  type  'info' -> info@11:7 in=X::x3@57:25 routes=ord(::->info@11:7)
+55:41-55:42  expr  'a' -> X::a@53:7 in=X::x1@55:25 would-be-dep
+56:41-56:42  nns  'X' -> X@52:27 in=X::x2@56:25 how=injected
+56:44-56:45  expr  'a' -> X::a@53:7 q=56:41 in=X::x2@56:25 would-be-dep
+57:43-57:44  type  'T' -> T@52:17 in=X::x3@57:25
+57:41-57:42  nns  'X' -> X@52:27 in=X::x3@57:25 how=injected
+57:47-57:48  expr  'g' -> X::g@53:14 q=57:41 in=X::x3@57:25 would-be-dep
+59:11-59:15  type  'info' -> info@11:7 in=x@59:16 routes=ord(::->info@11:7)
+59:20-59:21  nns  'X' -> X@52:27 in=x@59:16 routes=ord(::->X@52:27)
+59:28-59:30  expr  'x1' -> X<int>::x1@55:25 q=59:20 in=x@59:16
+63:20-63:24  type  'info' -> info@11:7 in=Q@63:44 routes=ord(::->info@11:7)
+63:31-63:32  nns  'T' -> T@63:17 in=Q@63:44
+63:34-63:35  expr  'a' -> (dependent) q=63:31 in=Q@63:44 dep-lookup=type-member
+63:34-63:35  expr  'a' -> S::a@13:16 spec=Q@63:44
+64:3-64:4  type  'S' -> S@13:8 in=q1@64:6 routes=ord(::->S@13:8)
+64:1-64:2  template  'Q' -> Q@63:44 in=q1@64:6 routes=ord(::->Q@63:44)
+66:8-66:9  nns  'T' -> T@65:17 in=Y::m@66:19
+66:11-66:12  expr  'a' -> (dependent) q=66:8 in=Y::m@66:19 dep-lookup=type-member
+66:11-66:12  expr  'a' -> S::a@13:16 spec=Y<S>@65:27
+68:3-68:4  type  'S' -> S@13:8 in=y1@68:6 routes=ord(::->S@13:8)
+68:1-68:2  template  'Y' -> Y@65:27 in=y1@68:6 routes=ord(::->Y@65:27)
+69:31-69:32  type  'T' -> T@69:17 in=o@69:33
+69:45-69:46  expr  'o' -> o@69:33 in=member@69:24
+69:52-69:53  nns  'T' -> T@69:17 in=member@69:24
+69:55-69:56  expr  'a' -> (dependent) q=69:52 in=member@69:24 dep-lookup=type-member
+69:55-69:56  expr  'a' -> B::a@12:16 spec=member<D>@69:24 naming=D@14:8
+69:55-69:56  expr  'a' -> S::a@13:16 spec=member<S>@69:24
+70:10-70:16  expr  'member' -> member<S>@69:24 found=member@69:24 in=z1@70:5 how=both adl-ns=:: adl-cls=S@13:8 adl-bring=::<-S@13:8 routes=ord(::->member@69:24),adl-ns(::->member@69:24)
+70:17-70:18  type  'S' -> S@13:8 in=z1@70:5 routes=ord(::->S@13:8)
+70:24-70:30  expr  'member' -> member<D>@69:24 found=member@69:24 in=z1@70:5 how=both adl-ns=:: adl-cls=D@14:8,B@12:8 adl-bring=::<-D@14:8,B@12:8 routes=ord(::->member@69:24),adl-ns(::->member@69:24)
+70:31-70:32  type  'D' -> D@14:8 in=z1@70:5 routes=ord(::->D@14:8)
+token-less  26:42  builtin-conversion -> (builtin) in=c4@26:34 spec=c4<D>@26:34 how=builtin
+token-less  26:42  builtin-conversion -> (builtin) in=c4@26:34 spec=c4<S>@26:34 how=builtin
+token-less  30:39  builtin-conversion -> (builtin) in=c6@30:34 how=builtin

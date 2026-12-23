@@ -14260,6 +14260,62 @@ of one entity have one entity id however many redeclarations there are.
 `Redecl` is new in stage 3; `RefRole`'s other values were reserved by
 stage 1.
 
+#### 18.4.1 The operand of `^^` (WP-5560)
+
+The last name of a reflection operand ([expr.reflect]) has one entry,
+like every written name. A type-id operand is parsed as every other
+type-id and its names are the stage-2 entries. For the other operands
+(an identifier, an operator-, conversion- or literal-operator-function-id,
+a destructor name, a template-id, each with or without a qualifier),
+`parse_reflect_expr` measures the name and links the qualifier's last
+component, and `Sema::act_on_reflect_name`, `act_on_reflect_dependent`,
+`act_on_reflect_template_id` and `act_on_reflect_destructor` record it
+(`kiln_sema::written_refs::reflect`).
+
+Rule: the entry has the entity, `found`, routes, qualifier, flags and
+enclosing declaration of the same name written without `^^` in the same
+scope. The routes are those of the operand's own lookup; no second
+lookup runs for them.
+
+| operand | role | entity |
+|---|---|---|
+| function, variable, enumerator, data member, member function, parameter, structured binding | `expr` | what lookup finds |
+| operator, conversion and literal operator function | `expr` | the function |
+| destructor `^^S::~S` | `expr`, with a companion `type` entry (as `p->S::~S()`) | the destructor; the type-name |
+| function or variable template `^^ft`, `^^vt` | `expr` | the template: the reflection holds it, so there is no `found` |
+| `^^ft<int>`, `^^vt<int>` | `expr` | as `&ft<int>`, `vt<int>` |
+| class or alias template, template template parameter | `template` | the template |
+| concept | `concept` | the concept |
+| namespace, namespace alias | `nns` | the namespace, or the alias (not what it names) |
+| a type kept off the type-id path | `type` | the type's declaration |
+
+`^^::` writes no name and has no entry, and `^^[: r :]` is ill-formed and
+has only the entries of `r`. `^^f` performs no argument-dependent lookup,
+so its control is `&f`, not a call. `^^` never has a target type: an
+overload set is resolved only by explicit template arguments.
+
+An ill-formed operand has the entity when lookup found exactly one
+(an inaccessible member, a non-type template parameter, a function
+found by a using-declaration, with `found`), else the entry is
+`UNRESOLVED` (an overload set, an undeclared name, a constructor name).
+
+**Dependent operands.** `^^T::a` is `DEPENDENT` in the pattern, keyed by
+its `DependentScopeDeclRefExpr`, and every specialization that
+substitutes it has its entry (§18.9.4, `note_written_spec_reflect`) with
+the entity the operand's lookup finds there. For `^^T::M` without
+`typename`, where `M` is a type, the operand is ill-formed and the
+entry names `M`; in the immediate context of a substitution it records
+nothing (§18.9.3). Member names of the current instantiation are
+resolved in the pattern, as the control's. `^^D::a`, where a dependent
+base of `D` would declare `a`, is rejected at the definition and has an
+`UNRESOLVED` entry; accepting it is WP-5654.
+
+**Splices.** The operand of a splice is an ordinary constant expression,
+so `[: ^^X :]` has the entry of `^^X`, whatever the splice stands for: a
+base, a member, a namespace, a using-directive's operand.
+`using enum [: ^^E :];` has no `using-decl` entry, since no name is
+written there but the operand's.
+
 ### 18.5 Speculation, macros, templates, PCH
 
 - **Speculation.** kiln's parser never re-parses consumed tokens:

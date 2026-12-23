@@ -571,9 +571,29 @@ impl Sema<'_, '_> {
         if r.flags & REF_DEPENDENT == 0 {
             return false;
         }
+        let target = self.written_target(rebuilt);
+        let nns = self.written_expr_qualifier(rebuilt);
+        self.note_written_spec_target(w, pattern, rebuilt, target, nns, fallback_nns, carry_mark)
+    }
+
+    /// Records that the dependent name of entry `w`, whose node is
+    /// `pattern`, was rebuilt as `rebuilt` with qualifier `nns` and names
+    /// `target` in the current specialization
+    /// ([`Self::note_written_spec_expr`]).
+    #[allow(clippy::too_many_arguments, reason = "the parts of one rebuilt name")]
+    pub(crate) fn note_written_spec_target(
+        &mut self,
+        w: WrittenRefId,
+        pattern: ExprId,
+        rebuilt: ExprId,
+        target: Target,
+        nns: Option<NnsId>,
+        fallback_nns: Option<NnsId>,
+        carry_mark: CarryLookupMark,
+    ) -> bool {
+        let r = *self.ast.written_refs.get(w);
         let node = PatternNode::Expr(pattern);
         let peeled = self.written_target_peeled(rebuilt);
-        let target = self.written_target(rebuilt);
         if self
             .written_current_instantiation_rebuild()
             .is_some_and(|scope| scope.entries.contains(&w.index()))
@@ -596,7 +616,6 @@ impl Sema<'_, '_> {
         let keys = self.written_row_keys(w, Some(node));
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
         let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
-        let nns = self.written_expr_qualifier(rebuilt);
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
         match target {
             Target::Dependent(_) => unreachable!("handled above"),
@@ -1192,7 +1211,7 @@ impl Sema<'_, '_> {
     /// Sema-synthesized non-written lookup nodes (UDL suffixes, multi-arg
     /// subscript `operator[]`) are excluded, as is a failure inside a SFINAE
     /// context (§18.9.3).
-    fn maybe_note_expr_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
+    pub(crate) fn maybe_note_expr_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
         if !self.ast.written_refs.records_pattern_nodes() || self.key_scopes.image_builds != 0 {
             return;
         }

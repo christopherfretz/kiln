@@ -3494,13 +3494,14 @@ fn routes_and_bringers_satisfy_invariants() {
     );
 }
 
-/// P checks the two namespace splices and the qualified using-directive.
+/// P checks the two namespace splices, the qualified using-directive and
+/// the two operands `^^legacy` (13:22 and 14:19, WP-5560).
 #[test]
 fn route_presence_checks_reflected_namespace_specifiers() {
     let src = include_str!("../../../tests/conformance/basic.splice/qualified-route-splice.cpp");
     let c = verify_routes_and_bringers_in(Path::new("qualified-route-splice.cpp"), src, None)
         .expect("the reflection fixture compiles");
-    assert_eq!(c.presence, 5);
+    assert_eq!(c.presence, 7);
     assert!(c.incomplete_namespace.is_empty(), "{}", c.incomplete_namespace.join("\n"));
     assert!(c.bad.is_empty(), "{}", c.bad.join("\n"));
 }
