@@ -7,7 +7,7 @@
 mod scratch;
 
 use kiln_ast::written_refs::{
-    DefOnlySite, QualStep, RefRole, RouteState, WrittenRefId, WrittenRefs,
+    DefOnlySite, QualStep, RefRole, RouteKind, RouteState, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -348,6 +348,70 @@ int main() { return g(1); }
         ],
     );
     assert!(DefOnlySite::ALL.is_sorted());
+}
+
+/// A class template named first, on an object of dependent type or of a
+/// local or member class of the template: the row and its entity are there,
+/// but no route and no record, whatever the arguments are. Before WP-5523 the
+/// row had a route if the argument list held a qualified name or a
+/// `decltype`, and none otherwise. The names inside the argument list keep
+/// their proven routes.
+#[test]
+fn template_named_first_has_a_row_and_no_record() {
+    let src = "\
+namespace In { struct Tg {}; }
+struct Tag {};
+template <class T> struct X { static int k() { return 1; } };
+template <class T> int g(T *d) { return d->X<In::Tg>::k(); }
+template <class T> int h(T *d) { return d->X<Tag>::k(); }
+template <class T> int lq(T) { struct L : T, X<In::Tg>, X<Tag> {}; L l;
+  int a = l.X<In::Tg>::k();
+  int b = l.X<Tag>::k();
+  return a + b; }
+template <class T> int e(T *d) { return d->X<decltype(In::Tg())>::k(); }
+template <class T> struct C { struct M : X<In::Tg> {};
+  int f() { M m; return m.template X<In::Tg>::k(); } };
+struct D : X<In::Tg>, X<Tag> {};
+struct Empty {};
+int main() { D d; return g(&d) + h(&d) + lq(Empty()) + e(&d) + C<int>{}.f(); }
+";
+    each_mode("def_only_template_first", src, false, |fe, what| {
+        assert_eq!(def_only(fe), [""; 0], "{what}");
+        let (ast, refs) = (fe.ast, &fe.ast.written_refs);
+        let mut got = Vec::new();
+        for (id, r) in refs.iter() {
+            let line = fe.sm.line_col(fe.sm.spelling_loc(r.range.lo)).unwrap().line;
+            let text = fe.sm.span_text(r.range).unwrap();
+            if ![4, 5, 7, 8, 10, 12].contains(&line) || !["X", "In", "Tg"].contains(&text) {
+                continue;
+            }
+            let entity = name(ast, r.entity.unwrap());
+            let routes: Vec<_> = refs
+                .routes(id)
+                .iter()
+                .map(|route| {
+                    let scope = match route.kind {
+                        RouteKind::Ordinary { scope, .. } => scope,
+                        RouteKind::Qualified { ns, .. } => ns,
+                        ref other => panic!("{what}: {other:?}"),
+                    };
+                    format!("{}->{}", name(ast, scope), name(ast, route.found))
+                })
+                .collect();
+            got.push(format!("{line} {entity} {:?} {}", refs.route_state(id), routes.join(", ")));
+        }
+        let mut want = Vec::new();
+        for (line, qualified) in
+            [(4, true), (5, false), (7, true), (8, false), (10, true), (12, true)]
+        {
+            if qualified {
+                want.push(format!("{line} In Complete ::->In"));
+                want.push(format!("{line} In::Tg Complete In->In::Tg"));
+            }
+            want.push(format!("{line} X NotInScope "));
+        }
+        assert_eq!(got, want, "{what}");
+    });
 }
 
 /// No record where the routes are proven, or where the object's class has

@@ -26272,7 +26272,8 @@ the definition-only route of `AL` is the namespace alias also where `T` has
 a member `AL` and `g<T>` calls a member of that. A client proves the
 result of an edit some other way, per specialization.
 
-**Which entries.** Exactly those whose routes WP-5523 removed: the unrooted
+**Which entries.** Those whose routes WP-5523 removed, with the one
+exception named below: the unrooted
 first component of a qualifier after `.` or `->` for which one of the forms
 below holds and which lookup outside the object's class found at namespace
 scope, and every component rooted at it that a namespace holds. A first
@@ -26283,9 +26284,12 @@ object's class is not a dependent type, which is so for the pattern of a
 class template and not for an object of dependent type (`t.AL::m()`) or a
 member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
 condition of WP-5497, under which such a component had a route until
-WP-5523; the other ones never had one. The form is decided once, for the
-first component, and is the same for all components behind it. Where several
-hold, the first in this order is recorded:
+WP-5523. The other ones had none, with one exception that has no record: a
+class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
+holds a qualified name or a `decltype` had a route, while `t.X<Tag>::k()` had
+none. That was an accident of how the argument is spelled. The form is
+decided once, for the first component, and is the same for all components
+behind it. Where several hold, the first in this order is recorded:
 
 - `DependentObject`: the object's type is dependent and not the current
   instantiation (`t.legacy::B::m()`);
