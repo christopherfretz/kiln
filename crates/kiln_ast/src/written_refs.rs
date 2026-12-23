@@ -9501,6 +9501,74 @@ mod tests {
         }
     }
 
+    /// The accessor of every kind of row returns the causes of either part
+    /// of its set (spec/ast.md §18.13.11, WP-5763), and nothing at all for a
+    /// row without a record.
+    #[test]
+    fn every_cause_is_answered() {
+        for cause in [
+            FOUND_INCOMPLETE_UNMAPPED,
+            FOUND_INCOMPLETE_UNRECORDED,
+            FOUND_INCOMPLETE_TEMPLATE_ID,
+            FOUND_DEPENDENT_BASE,
+            FOUND_UNRESOLVED_USING,
+        ] {
+            let mut t = WrittenRefs::default();
+            t.set_on(true);
+            let set = |t: &mut WrittenRefs, how, flags| t.intern_found(&[], how, flags);
+            let ordinary = set(&mut t, RefLookup::Unqualified, cause);
+            let complete = set(&mut t, RefLookup::Unqualified, 0);
+            let open = set(&mut t, RefLookup::Adl, cause);
+            let closed = set(&mut t, RefLookup::Adl, 0);
+            let open = AdlSet::default().with_found(Some(open));
+            let closed = AdlSet::default().with_found(Some(closed));
+
+            let main =
+                [(ordinary, &closed), (complete, &open), (complete, &closed)].map(|(o, a)| {
+                    let w = t.push(entry(None)).unwrap();
+                    t.set_ordinary_candidates(w, o);
+                    t.set_adl(w, a.clone());
+                    w
+                });
+            let bare = t.push(entry(None)).unwrap();
+            assert_eq!(main.map(|w| t.call_candidates(w).unwrap().incomplete()), [cause, cause, 0]);
+            assert_eq!(t.call_candidates(bare), None);
+
+            let dependent = WrittenRef { flags: REF_DEPENDENT, ..entry(None) };
+            let w = t.push(dependent).unwrap();
+            t.set_found(w, ordinary);
+            assert_eq!(t.call_candidates(w), None, "its rows answer");
+            let r = SpecRef { adl: Some(t.intern_adl(closed.clone())), ..spec_row(w, 10, 20) };
+            let bare = SpecRef { adl: None, ..r };
+            assert_eq!(t.spec_call_candidates(&r).unwrap().incomplete(), cause);
+            assert_eq!(t.spec_call_candidates(&bare), None);
+            let keyed = |r| SubstRef::of_spec(r);
+            assert_eq!(t.subst_call_candidates(&keyed(&r)).unwrap().incomplete(), cause);
+            assert_eq!(t.subst_call_candidates(&keyed(&bare)), None);
+
+            let row = TokenLessSelection {
+                cause: TokenLessCause::Decl(DeclId::new(10)),
+                loc: Loc::INVALID,
+                holder: None,
+                spec: None,
+                entity: None,
+                found: None,
+                udir: None,
+                adl: Some(t.intern_adl(open)),
+                routes: None,
+                index: 0,
+                role: TokenLessRole::RangeNe,
+                how: RefLookup::Adl,
+                flags: 0,
+            };
+            let tl = t.push_token_less(row).unwrap();
+            let bare = TokenLessSelection { adl: None, index: 1, ..row };
+            let bare = t.push_token_less(bare).unwrap();
+            assert_eq!(t.token_less_call_candidates(tl).unwrap().incomplete(), cause);
+            assert_eq!(t.token_less_call_candidates(bare), None);
+        }
+    }
+
     /// `route_state` and its row variants tell a row without a route set
     /// (`NotInScope`) from a complete and an incomplete one (spec/ast.md
     /// §18.16.1, WP-3959).

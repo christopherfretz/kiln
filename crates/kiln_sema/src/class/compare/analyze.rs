@@ -118,7 +118,11 @@ impl Sema<'_, '_> {
             attempts: Vec::new(),
             looked_up: false,
         };
+        // An analysis inside a resolution leaves the records of the calls
+        // around it alone.
+        let outer = std::mem::take(&mut self.written_walk_prov.call_lookups);
         let r = self.analyze_top(&mut cx);
+        self.written_walk_prov.call_lookups = outer;
         self.special.cmp.exclude = saved;
         if r.deleted && !diagnose && cx.looked_up && self.records_written_refs() {
             self.note_token_less_cmp_lookups(f);

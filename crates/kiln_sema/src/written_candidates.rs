@@ -68,8 +68,11 @@ impl CallLookup {
 }
 
 /// The records kept at one instantiation depth: a construct's rows are
-/// made right after it is built, a range-based `for`'s after its five
-/// calls, so a few would do.
+/// made right after it is built, so a few would do. What can run any number
+/// of calls in between has its own records: an instantiation (its depth),
+/// a synthesized function and the analysis of a defaulted comparison (they
+/// set the records around them aside), and the body of a range-based `for`
+/// (its head holds the statement's, [`Sema::call_lookups_at`]).
 const KEPT: usize = 32;
 
 /// The lookups not yet read by their rows, innermost instantiation last.
@@ -77,14 +80,14 @@ const KEPT: usize = 32;
 pub(crate) struct CallLookups(Vec<Arc<CallLookup>>);
 
 impl CallLookups {
-    fn push(&mut self, l: CallLookup) {
+    fn push(&mut self, l: Arc<CallLookup>) {
         let v = &mut self.0;
         if let Some(oldest) = v.len().checked_sub(2 * KEPT)
             && v[oldest].depth == l.depth
         {
             v.drain(oldest..oldest + KEPT);
         }
-        v.push(Arc::new(l));
+        v.push(l);
     }
 
     /// Forgets the records of the frames deeper than `depth`.
@@ -113,7 +116,7 @@ impl Sema<'_, '_> {
         ordinary: Vec<Cand>,
     ) {
         let operands = args.map(|a| a.and_then(|e| self.lookup_operand(e))).collect();
-        self.written_walk_prov.call_lookups.push(CallLookup {
+        self.written_walk_prov.call_lookups.push(Arc::new(CallLookup {
             depth: self.inst.stack.len(),
             loc,
             name,
@@ -123,7 +126,22 @@ impl Sema<'_, '_> {
             adl,
             ordinary: Some(ordinary),
             flags,
-        });
+        }));
+    }
+
+    /// The records of the resolutions at `loc` in this frame, for a
+    /// construct whose rows are made after calls that can push them out.
+    pub(crate) fn call_lookups_at(&self, loc: Loc) -> Vec<Arc<CallLookup>> {
+        let depth = self.inst.stack.len();
+        let here = |l: &&Arc<CallLookup>| l.depth == depth && l.loc == loc;
+        self.written_walk_prov.call_lookups.0.iter().filter(here).cloned().collect()
+    }
+
+    /// Keeps the records of [`Self::call_lookups_at`] again.
+    pub(crate) fn keep_again(&mut self, lookups: Vec<Arc<CallLookup>>) {
+        for l in lookups {
+            self.written_walk_prov.call_lookups.push(l);
+        }
     }
 
     /// The kept lookups of the resolution of `name` at `loc` applied to
