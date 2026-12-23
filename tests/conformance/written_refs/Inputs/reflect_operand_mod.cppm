@@ -1,6 +1,6 @@
-// The operands of `^^` in a module unit (WP-5560, spec/ast.md §18.4.1),
-// imported from its image by reflect-operand-module-image.cpp and
-// replayed by reflect-operand-module-replay.cpp.
+// The operands of `^^` in a module unit (WP-5560, spec/ast.md §18.4.1). It
+// has no image, since its `info` variables are not carried:
+// reflect-operand-module-replay.cpp replays it.
 export module reflect_operand_mod;
 export using info = decltype(^^int);
 export {
