@@ -7,13 +7,17 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use kiln_ast::Ast;
+use kiln_ast::builder::AstBuilder;
 use kiln_ast::decl::{DeclKind, VarEvalState};
+use kiln_ast::expr::{ExprFlags, NonOdrUse};
+use kiln_ast::held::HeldVarFault;
+use kiln_ast::ids::DeclId;
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
 use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
 use kiln_sema::target::{Arch, Target};
-use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
+use kiln_source::{Loc, SourceManager};
 
 struct Shape {
     name: &'static str,
@@ -132,4 +136,37 @@ fn an_erroneous_statement_retires_everything_it_built() {
         }
     }
     assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// `KILN_VERIFY_HELD_VARS` (spec/ast.md §5.1): no fault in any shape, and
+/// one for each way to break the contract.
+#[test]
+fn the_held_variable_check_reports_both_sides() {
+    for s in SHAPES {
+        let (ast, _) = parse(s.src, 22);
+        assert_eq!(ast.held_var_faults(), [], "{}", s.name);
+    }
+    let (mut ast, _) = parse(
+        "struct R { int d[2]; constexpr const int *begin() const { return d; }
+           constexpr const int *end() const { return d + 2; } };
+         extern const int *g; constexpr R r{{1, 2}};
+         void f() { template for (constexpr int v : r) {} }",
+        22,
+    );
+    assert_eq!(ast.held_var_faults(), []);
+    let named = |ast: &Ast, name: &str| {
+        let is = |&d: &DeclId| {
+            ast.decls.get(d).name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+        };
+        ast.decls.ids().find(is).expect(name)
+    };
+    let (g, end) = (named(&ast, "g"), named(&ast, "__end"));
+    let ty = ast.decls.get(end).ty().expect("a type");
+    let mut b = AstBuilder::new(&mut ast);
+    let r = b.decl_ref(end, ty, Loc::INVALID, None, NonOdrUse::None, ExprFlags::NONE);
+    ast.decls.set_init(g, r).expect("no initializer yet");
+    assert_eq!(ast.held_var_faults(), [HeldVarFault::NamedBy(end, r)]);
+    let begin = ast.decls.var(named(&ast, "__begin")).and_then(|v| v.init).expect("declared");
+    ast.decls.set_init(end, begin).expect("retired");
+    assert_eq!(ast.held_var_faults(), [HeldVarFault::Unheld(end)]);
 }

@@ -75,6 +75,16 @@ pub(crate) fn decl_order_verify(env: &Environment) -> bool {
     env.var_os("KILN_DECL_ORDER_VERIFY").is_some_and(|v| v == "1")
 }
 
+/// Whether `KILN_VERIFY_HELD_VARS=1` is set in `env`: at the end of a
+/// unit without errors the front end checks that every initialized
+/// block-scope variable is declared by a statement and that nothing names
+/// one that sema made and no statement declares, a fault being an error
+/// `drv_verify_held_vars` (spec/ast.md §5.1; `cargo xtask test` sets it
+/// for every compile of a kiln++).
+pub(crate) fn verify_held_vars(env: &Environment) -> bool {
+    env.var_os("KILN_VERIFY_HELD_VARS").is_some_and(|v| v == "1")
+}
+
 /// Whether `KILN_STATIC_INIT_FACTS=1` is set in `env`: a compile to code
 /// records the static-initialization facts and code generation reads
 /// them, as `-fkiln-static-init-facts` (spec/ast.md §25.6; a corpus run

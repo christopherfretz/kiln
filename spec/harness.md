@@ -2415,6 +2415,17 @@ to every kiln++ it runs, so `KILN_VERIFY_SUBST_FAILED=1 cargo xtask test
 violation shows as an unexpected error. It is a diagnosis tool, not a CI
 step (WP-3281).
 
+## The held-variable check
+
+Every kiln++ the harness runs has `KILN_VERIFY_HELD_VARS=1` in its
+environment (WP-5619): at the end of a unit without errors kiln checks
+spec/ast.md §5.1 "Held variables" (every initialized block-scope variable
+is declared by a statement; nothing names a variable that sema made and
+no statement declares) and reports each violation as an error `kiln
+internal check failed (KILN_VERIFY_HELD_VARS): ...`, which fails the test
+as an unexpected error. So the corpus steps of CI are the check's lane.
+`KILN_VERIFY_HELD_VARS=0 cargo xtask test` runs without it.
+
 ## The ODR oracle
 
 `scripts/mason/odr_oracle.py` (WP-1581; Python 3 standard library only;

@@ -661,7 +661,7 @@ impl Test<'_> {
         let mut c = Command::new(program);
         c.current_dir(&self.cfg.root);
         if self.is_kiln(program) {
-            c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+            self.kiln_env(&mut c);
         }
         c.arg(format!("-std={}", spec.std));
         c.args(self.no_crash_reports(program));
@@ -933,7 +933,7 @@ impl Test<'_> {
         crate::util::isolate_caches(&mut c);
         c.current_dir(&self.cfg.root);
         if self.is_kiln(program) {
-            c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+            self.kiln_env(&mut c);
         }
         // `as-header-unit`: the test file is built as a header unit in
         // place of `-fsyntax-only` (WP-1802).
@@ -1181,7 +1181,7 @@ impl Test<'_> {
             crate::util::isolate_caches(&mut c);
             c.current_dir(&self.cfg.root);
             if kiln {
-                c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                self.kiln_env(&mut c);
             }
             c.arg(format!("-std={}", spec.std));
             c.args(self.no_crash_reports(program));
@@ -1292,7 +1292,7 @@ impl Test<'_> {
             let base = |c: &mut Command| {
                 c.current_dir(&self.cfg.root);
                 if kiln {
-                    c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                    self.kiln_env(c);
                     self.verify_written_refs(c, spec);
                 }
                 c.arg(format!("-std={}", spec.std));
@@ -1399,7 +1399,7 @@ impl Test<'_> {
             crate::util::isolate_caches(&mut c);
             c.current_dir(&self.cfg.root);
             if kiln {
-                c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                self.kiln_env(&mut c);
             }
             // kiln++ compiles a `.c` file as C++ unless told otherwise.
             if lang == Lang::C {
@@ -1432,7 +1432,7 @@ impl Test<'_> {
         let mut link = Command::new(program);
         link.current_dir(&self.cfg.root);
         if self.is_kiln(program) {
-            link.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+            self.kiln_env(&mut link);
         }
         let gcc = self.gcc_under_test(program);
         if !gcc {
@@ -1616,6 +1616,16 @@ impl Test<'_> {
                 indent(&tail(&stderr, 20))
             ),
         })
+    }
+
+    /// The environment of every kiln++ the harness runs: the LLVM tools
+    /// under test, and the held-variable check (spec/ast.md §5.1), whose
+    /// faults are errors, unless `KILN_VERIFY_HELD_VARS` is set already.
+    fn kiln_env(&self, c: &mut Command) {
+        c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+        if std::env::var_os("KILN_VERIFY_HELD_VARS").is_none() {
+            c.env("KILN_VERIFY_HELD_VARS", "1");
+        }
     }
 
     /// Verify declarative rows in a written-reference test's source unit, or
@@ -2078,7 +2088,7 @@ impl Test<'_> {
             crate::util::isolate_caches(&mut c);
             c.current_dir(&self.cfg.root);
             if self.is_kiln(compiler) {
-                c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                self.kiln_env(&mut c);
                 self.verify_written_refs(&mut c, spec);
             }
             if lang == Lang::C {

@@ -478,6 +478,7 @@ impl CodegenJob<'_> {
             drain_inst_chains: a.drain_inst_chains,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
+            verify_held_vars: crate::env::verify_held_vars(&a.env),
             decl_extents: a.decl_extents,
             ns_layout: !a.no_ns_layout,
             clause_extents: a.clause_extents,

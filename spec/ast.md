@@ -10779,6 +10779,18 @@ struct ExprNode {        // 20 bytes
      defaulted comparison built only to compute its exception specification
      (`Sema::resolve_cmp_exc`). The bindings of a retired declaration go
      with it: no statement names them either.
+     **Held variables.** So in a unit without errors every block-scope
+     variable that has an initializer is declared by a statement that a
+     walk from the roots reaches (a `DeclStmt`, a condition, a
+     range-based `for`, a handler, an init-capture, a coroutine body, a
+     structured binding declaration for the variables of its bindings),
+     and no expression, capture, constant or written reference that such a
+     walk reaches names a variable that sema made and no statement
+     declares. `Ast::held_var_faults`
+     (`crates/kiln_ast/src/held.rs`) lists the violations;
+     `KILN_VERIFY_HELD_VARS=1` in a kiln++'s environment makes each an
+     error (`drv_verify_held_vars`), and the conformance harness sets it
+     for every compile (`spec/harness.md` "The held-variable check").
   4. **Folded `NoOp` casts and error recovery** (replacing an inner
      `ImplicitCastExpr <NoOp>` with a combined one under write-once
      immutability, and discarded operands of `RecoveryExpr`).

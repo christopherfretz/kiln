@@ -213,6 +213,9 @@ pub struct ParseOptions {
     /// (`KILN_DECL_ORDER_VERIFY`, spec/ast.md §4.6); implies
     /// [`Self::decl_extents`].
     pub decl_order_verify: bool,
+    /// Check the held-variable contract at the end of a unit without
+    /// errors (`KILN_VERIFY_HELD_VARS`, spec/ast.md §5.1).
+    pub verify_held_vars: bool,
     /// Record the clause-extent table (`-fkiln-clause-extents`; spec/ast.md
     /// §27, WP-3703): off by default.
     pub clause_extents: bool,
@@ -346,6 +349,7 @@ impl Default for ParseOptions {
             odr_uses: false,
             drain_inst_chains: false,
             decl_order_verify: false,
+            verify_held_vars: false,
             decl_extents: false,
             ns_layout: true,
             clause_extents: false,
@@ -873,6 +877,9 @@ fn finish_tu<'a, 'sm>(
     }
     if opts.decl_order_verify {
         s.report_decl_order_violations(src.source_manager());
+    }
+    if opts.verify_held_vars && !s.has_errors() {
+        s.report_held_var_faults();
     }
     if opts.verify_odr_uses {
         s.report_odr_use_faults();

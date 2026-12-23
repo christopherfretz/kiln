@@ -20,10 +20,12 @@ fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
 }
 
-/// Runs kiln++, and gives what it wrote to stderr.
+/// Runs kiln++ with its held-variable check (spec/ast.md §5.1), and gives
+/// what it wrote to stderr.
 fn run_cli(dir: &Path, args: &[&str]) -> String {
     let mut c = Command::new(kilnpp());
-    c.env("KILN_SNAP_TIMING", "1").args(args).current_dir(dir).stdin(Stdio::null());
+    c.env("KILN_VERIFY_HELD_VARS", "1").env("KILN_SNAP_TIMING", "1");
+    c.args(args).current_dir(dir).stdin(Stdio::null());
     let out = c.output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "kiln++ {args:?} failed:\n{err}");
@@ -274,7 +276,8 @@ fn retired_in_a_unit_that_reads_a_pch() {
         }
     });
     // The driver: a difference between the restored state and the text's
-    // is an error.
+    // is an error, and so is a variable that breaks the held-variable
+    // contract in the restored unit.
     let mut args = BASE.to_vec();
     args.extend(["-x", "c++-header", "h.h", "-o", "h.pch"]);
     run_cli(&dir, &args);
