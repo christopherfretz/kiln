@@ -29338,17 +29338,15 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   that anything asked for between the declaration and the emission, so
   that `template <class T> int t() { static const int v = f(); return v;
   }`, whose `return` reads `v`, is dynamic with a guard; kiln folds it
-  (*early static*, the same value). In an inline or `static` function
-  an earlier evaluation of an expression that names `v` asks so too: an
-  operand of arithmetic (`v + 1`) or the condition of `?:`, also when `v`
-  is named only in `__builtin_constant_p(v)`; not a plain `return v;`,
-  `int a = v;` or `if (v)`. The builtin then tells: `return
-  __builtin_constant_p(v) ? 1 : 0;` is 0 in clang and 1 in kiln, while
-  `return __builtin_constant_p(v);` is 1 in both. In a named module's
-  purview clang 22
-  does so for an external `const` or `thread_local` variable read before
-  the end of the unit when it compiles the interface in one step, not
-  when it compiles its `.pcm`. (2) The fold outside a constant context
+  (*early static*, the same value). In an inline or `static` function an
+  earlier evaluation of an expression that names `v` asks so too, for
+  example an operand of arithmetic or `__builtin_constant_p(v)` as a
+  condition (`?:`, `if`; the latter in clang only without `-w`, as a
+  warning evaluates it): the builtin is then false in clang and true in
+  kiln. In a named module's purview clang 22 does so for an external
+  `const` or `thread_local` variable read before the end of the unit when
+  it compiles the interface in one step, not when it compiles its `.pcm`.
+  (2) The fold outside a constant context
   runs in kiln for the types and forms named above; clang folds any
   initializer, so `static P v = P{f(), 2};` in a function template is
   *dynamic* in kiln (the same value). An unused internal or inline
