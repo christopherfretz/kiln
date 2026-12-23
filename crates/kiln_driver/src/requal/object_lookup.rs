@@ -11,10 +11,11 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::{DeclId, ExprId};
 use kiln_lex::{Lexer, Punct, TokFlags, TokKind};
+use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, Span};
+use kiln_source::{ExpansionKind, Loc, Span};
 
-use super::{RequalReason, RequalSession, written_name};
+use super::{RequalReason, RequalSession, macro_state, written_name};
 
 /// Whether an `Ok` for `row` as it is written stands. Called on answers
 /// that every other check accepts, so no refusal changes its reason.
@@ -79,7 +80,9 @@ pub(super) fn check_spelling(
     rooted: bool,
 ) -> Result<(), RequalReason> {
     check(session, row)?;
-    if rooted {
+    if rooted || replaced == 0 && path.is_empty() {
+        // Nothing is looked up in the object's class, or the name stays as it
+        // is written, with its `::`.
         return Ok(());
     }
     let site = site(session, row);
@@ -91,10 +94,6 @@ pub(super) fn check_spelling(
         return Ok(());
     }
     let written = written_name(session, row, session.ast.written_refs.get(row))?;
-    if written.rooted && replaced == 0 && path.is_empty() {
-        // As written: the `::` stays.
-        return Ok(());
-    }
     let mut names = written.qualifier.iter().chain(std::iter::once(&written.terminal));
     let before = (!written.rooted).then(|| written.qualifier.first().unwrap_or(&written.terminal));
     let first = path.first().or_else(|| names.nth(usize::from(replaced)));
@@ -187,7 +186,7 @@ fn member_access(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Option<V
 /// Where the member access that `row` qualifies can have its location: at the
 /// member's name, or at the `~` or the name behind it of a destructor. The
 /// flag says that a destructor name with a row of its own is behind `row`, or
-/// that a macro hides what is.
+/// that a macro can hide one.
 fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (Vec<Loc>, bool) {
     let refs = &session.ast.written_refs;
     let terminal = session.written_terminal(row);
@@ -220,40 +219,76 @@ fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (Vec<Loc>
 enum Behind {
     /// `::~` with its `~` there.
     Destructor(Loc),
-    /// `::` and something else (`int C::*p`).
+    /// Something else, whatever the macros of the unit are (`int C::*p`,
+    /// `^^N::C`).
     Other,
-    /// Not the tokens of a qualifier: a macro or a directive has them.
+    /// Not known: a macro or a directive has tokens there.
     Unknown,
 }
 
 /// Reads what follows the component `name`, its template arguments and `::`
 /// where the name is spelled.
 fn behind(session: &RequalSession<'_, '_>, name: Span) -> Behind {
-    let start = session.sm.spelling_loc(name.lo);
-    let Some((file, start_offset)) = session.sm.offset_of(start) else { return Behind::Unknown };
+    let sm = session.sm;
+    // In a macro's body, the parameters and what follows the invocation are
+    // not to be seen; in an argument, what follows the parameter is not.
+    let (mut start, mut in_argument, mut in_body) = (name.lo, false, false);
+    while let Some(expansion) = sm.expansion_info(start) {
+        let argument = expansion.kind == ExpansionKind::MacroArg;
+        in_argument |= argument;
+        in_body |= !argument;
+        start = sm.immediate_spelling_loc(start);
+    }
+    let Some((file, start_offset)) = sm.offset_of(start) else { return Behind::Unknown };
     let base = Loc::from_raw(start.to_raw() - start_offset);
-    let (Some(len), Some(opts)) = (session.sm.file_len(file), session.ast.placement_lex_options)
-    else {
+    let (Some(len), Some(opts)) = (sm.file_len(file), session.ast.placement_lex_options) else {
         return Behind::Unknown;
     };
-    let symbols = session.ast.symbols();
     // From the name itself: a line splice in it makes it longer than it is.
-    let mut lex = Lexer::new_in_range(session.sm, symbols, file, start_offset..len, base, opts);
+    let symbols = session.ast.symbols();
+    let mut lex = Lexer::new_in_range(sm, symbols, file, start_offset..len, base, opts);
     lex.set_keep_comments(false);
     lex.next();
-    let (mut angles, mut brackets) = (0_u32, 0_u32);
+    let no_macro = |name: Symbol, at: Loc| {
+        !in_body && matches!(macro_state(session.ast, name, at), Ok(Some(MacroState::Undefined)))
+    };
+    let other = |known: bool| if known { Behind::Other } else { Behind::Unknown };
+    // `known`: no token so far can stand for others.
+    let (mut angles, mut brackets, mut known) = (0_u32, 0_u32, !in_body);
     loop {
         let token = lex.next();
+        let outside = (angles, brackets) == (0, 0);
         let punct = match token.kind {
             TokKind::Punct(Punct::Hash) if token.has(TokFlags::START_OF_LINE) => {
                 return Behind::Unknown;
             }
-            TokKind::Punct(punct) => punct,
             TokKind::Eof => return Behind::Unknown,
-            _ if (angles, brackets) == (0, 0) => return Behind::Unknown,
+            TokKind::Punct(punct) => punct,
+            TokKind::Identifier(name) => {
+                known &= no_macro(name, token.span.lo);
+                if outside {
+                    return other(known);
+                }
+                continue;
+            }
+            _ if outside => return Behind::Unknown,
             _ => continue,
         };
         let closed = match punct {
+            Punct::ColonColon if outside => {
+                let next = lex.next();
+                return match next.kind {
+                    TokKind::Punct(Punct::Tilde) => Behind::Destructor(next.span.lo),
+                    TokKind::Punct(Punct::Star) => other(known),
+                    TokKind::Identifier(name) => other(known && no_macro(name, next.span.lo)),
+                    _ => Behind::Unknown,
+                };
+            }
+            Punct::Less if brackets == 0 => {
+                angles += 1;
+                Some(())
+            }
+            _ if outside => return other(known && !in_argument),
             Punct::LParen | Punct::LSquare | Punct::LBrace => {
                 brackets += 1;
                 Some(())
@@ -262,22 +297,10 @@ fn behind(session: &RequalSession<'_, '_>, name: Span) -> Behind {
                 brackets.checked_sub(1).map(|n| brackets = n)
             }
             _ if brackets > 0 => Some(()),
-            Punct::Less => {
-                angles += 1;
-                Some(())
-            }
             Punct::Greater => angles.checked_sub(1).map(|n| angles = n),
             Punct::GreaterGreater => angles.checked_sub(2).map(|n| angles = n),
-            Punct::ColonColon if angles == 0 => {
-                let next = lex.next();
-                return match next.kind {
-                    TokKind::Punct(Punct::Tilde) => Behind::Destructor(next.span.lo),
-                    TokKind::Punct(Punct::Star) => Behind::Other,
-                    _ => Behind::Unknown,
-                };
-            }
             Punct::Semi => None,
-            _ => (angles > 0).then_some(()),
+            _ => Some(()),
         };
         if closed.is_none() {
             return Behind::Unknown;

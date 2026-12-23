@@ -30,19 +30,31 @@ fn each_mode_of(
     src: &str,
     check: impl Fn(&FrontEnd<'_, '_>, &str) + Sync,
 ) {
+    each_mode_with(stds, &[], label, src, check);
+}
+
+/// [`each_mode_of`] with the options `flags`.
+fn each_mode_with(
+    stds: &[&str],
+    flags: &[&str],
+    label: &str,
+    src: &str,
+    check: impl Fn(&FrontEnd<'_, '_>, &str) + Sync,
+) {
     let dir = scratch(label);
     let main = dir.join("t.cpp");
     std::fs::write(&main, src).unwrap();
     for level in ["19", "22"] {
         for std in stds {
             let what = format!("{label}, level {level}, C++{std}");
-            let args = [
+            let mut args = vec![
                 format!("-std=c++{std}"),
                 TARGET.to_owned(),
                 format!("-fclang-compat={level}"),
                 "-fsyntax-only".to_owned(),
                 main.to_str().unwrap().to_owned(),
             ];
+            args.extend(flags.iter().map(|&flag| flag.to_owned()));
             let mut opts = FrontEndOptions::default();
             opts.written_refs = true;
             opts.pp_record = true;
@@ -710,15 +722,47 @@ template <class T, class C> void f() {{
     }
 }
 
-/// A chain that ends in its qualifier and is no member access.
+/// A chain that ends in its qualifier and is no member access, also in the
+/// argument of a macro. `^^N::fn` has no name row behind the qualifier. A name
+/// there that is no macro cannot hide a destructor name.
 #[test]
 fn a_qualifier_without_a_name_behind() {
-    for (label, code) in
-        [("member_pointer", "int In::IB::*p;"), ("member_function_pointer", "int (In::IB::*p)();")]
-    {
+    let macros = "#define ID(...) __VA_ARGS__\n#define NAME fn\n";
+    for (label, code) in [
+        ("member_pointer", "int In::IB::*p;"),
+        ("member_function_pointer", "int (In::IB::*p)();"),
+        ("type", "constexpr auto r = ^^In::IB;"),
+        ("function", "constexpr auto r = ^^In::fn;"),
+        ("template", "constexpr auto r = ^^In::V;"),
+        ("concept", "constexpr auto r = ^^In::C;"),
+    ] {
         let label = format!("object_lookup_no_name_{label}");
-        each_mode(&label, &first_names(code), |fe, what| {
+        // Two lines joined for each `#define`, so that `code` stays on line 8.
+        let src = first_names(code).replacen('\n', " ", 2).replacen(
+            "struct IB",
+            "int fn(); template <class> struct V; template <class> concept C = true; struct IB",
+            1,
+        );
+        let src = format!("{macros}{src}");
+        each_mode_with(&["26"], &["-freflection"], &label, &src, |fe, what| {
             assert_eq!(respelled(fe, "In", 1, &["acme", "In"], false), Ok(()), "{what}");
+        });
+    }
+    // With a macro in it, the spelling can only be kept, which asks nothing.
+    for (label, code) in [
+        ("argument", "constexpr auto r = ID(^^In::fn);"),
+        ("argument_end", "constexpr auto r = ^^ID(In)::fn;"),
+        ("macro", "constexpr auto r = ^^In::NAME;"),
+    ] {
+        let label = format!("object_lookup_kept_{label}");
+        let src = first_names(code).replacen('\n', " ", 2);
+        let src = format!("{macros}{}", src.replacen("struct IB", "int fn(); struct IB", 1));
+        each_mode_with(&["26"], &["-freflection"], &label, &src, |fe, what| {
+            let record = fe.pp.record().unwrap();
+            let session = RequalSession::new(fe.ast, fe.sm, record, &NsCounterfactual::NONE);
+            let row = component(fe, 8, "In");
+            let kept = respell_admissible_projected(&session, row, 0, false);
+            assert_eq!(kept, Ok(Vec::new()), "{what}");
         });
     }
 }
