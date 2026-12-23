@@ -29331,7 +29331,9 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   return v; }` with `t<int>` instantiated before `f` is defined is
   *early static*.
 - **Named modules.** In the purview of a named module the variables that
-  must be emitted wait for the end of the unit (static locals do not). An
+  must be emitted wait for the end of the unit (static locals do not), an
+  explicitly instantiated static data member included (known difference
+  5). An
   interface unit at `-fclang-compat=19` marks none. The global module
   fragment of an implementation unit is treated at that level as that of
   an interface unit (the kind of the unit is not known yet). A variable
@@ -29366,7 +29368,16 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   calls it not constant and folds it again, where
   `__builtin_is_constant_evaluated()` is false. The storage is static in
   both for an object; clang initializes such a reference dynamically
-  (WP-5683, the second fold for every type).
+  (WP-5683, the second fold for every type). (5) A
+  static data member of a class template that is explicitly instantiated
+  in a named module's unit, in its purview or its global module fragment,
+  before something its initializer needs is defined waits in kiln for the
+  end of the unit, where it is *early static*. clang emits it at the
+  instantiation, so it is dynamic, at 19 in an implementation unit, at 22
+  also in an interface unit compiled in one step (not when clang compiles
+  the `.pcm`, nor an interface unit at 19). A static local of the purview
+  is dynamic in kiln at 22 as in clang's one-step compile; when clang
+  compiles the `.pcm` it folds it at the end of the unit (WP-5723).
 - C has no dynamic initialization, no verdict here and no mark.
 - **Destruction** ([basic.start.term]):
   - a trivially destructible type, or a reference: *trivial*, except a

@@ -23,6 +23,11 @@
 //! The rows under `# The limit` hold today's answer for a variable that is
 //! instantiated at the end of the unit: its verdict is taken there, where
 //! another point of instantiation gives another one (spec/ast.md §25.1).
+//!
+//! The `btw_*` rows are two instantiations that share a non-dependent
+//! initializer, with something it needs defined between them, in both
+//! orders: each has its own answer. One answer for both would be wrong
+//! (WP-5712).
 #![forbid(unsafe_code)]
 
 mod scratch;
