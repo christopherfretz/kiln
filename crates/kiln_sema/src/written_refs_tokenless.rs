@@ -177,6 +177,9 @@ impl Sema<'_, '_> {
     /// is defined can come after. The unit's row stands for both. It has no
     /// cause when the image does not carry the specialization's comparison
     /// (the unit did not use it) and takes the dropped row's.
+    ///
+    /// The filters by role and by cause are precautions, no program is known
+    /// to need them; both only keep more rows.
     pub(crate) fn drop_repeated_cmp_rows(&mut self, from: u32, units: std::ops::Range<u32>) {
         use kiln_ast::written_refs::TokenLessId as Id;
         let refs = &self.ast.written_refs;
