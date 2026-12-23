@@ -3891,9 +3891,8 @@ impl Substituter<'_, '_, '_> {
         }
         // Where `F` is written, and its type at the definition.
         let fl = self.sema.dtor_first_loc(e, nns);
-        let f = match self.sema.ast.types.nns_view(nns) {
-            Nns::Type { ty, .. } => ty,
-            _ => return Ok(RelookedDtor::Object(base, arrow)),
+        let Nns::Type { ty: f, .. } = self.sema.ast.types.nns_view(nns) else {
+            return Ok(RelookedDtor::Object(base, arrow));
         };
         if self.sema.ast.written_refs.has_pattern_nodes() {
             self.subst_expr_nns = Some((e, s.1));

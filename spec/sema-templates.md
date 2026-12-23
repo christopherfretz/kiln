@@ -5360,7 +5360,7 @@ here because the GCC cases reaching them are template tests:
   the typename-specifier `S::F`, `S::Q`, `Q` first, as clang 22
   (`Substituter::pseudo_destructor_relooked`). clang 19 rejects these
   forms when only the object's class supplies `S`; kiln accepts them at
-  level 19 too.
+  level 19 too (`p3-member-qualifier-destructor-cxx19-run.cpp`).
 
   A later component that the definition's `N` does not have
   (`t.acme::Only::f()` with `Only` only in the class's `acme`) makes the

@@ -2158,7 +2158,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 12. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 18. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2169,6 +2169,8 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   block-scope using-directives (WP-4655). Version 11 is WP-5556's.
   Version 12 also requires the unqualified lookup at the `= default` for a
   template's defaulted comparison (WP-5557, spec/sema-class.md §4.12).
+  Version 18 also requires the lookup of a member access's qualifier in the
+  object's class at the instantiation (WP-5792, spec/sema-templates.md).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6276,7 +6278,14 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 231 (WP-5557) requires a template's defaulted comparisons to use
+**Versioning and the fingerprint.** Version 306 (WP-5792) has the layout of
+version 238. It requires the written qualifier of a destructor name
+(`x.N::B::~B()`) in `expr_nns`, and the lookup of a member access's qualifier
+in the object's class at the instantiation. An older image has no qualifier for
+such a destructor call, so an importer would destroy the subobject the
+definition found, and its stored bodies and values can hold the definition's
+answer.
+Version 231 (WP-5557) requires a template's defaulted comparisons to use
 the operators unqualified lookup finds at the `= default`, with the layout
 of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
