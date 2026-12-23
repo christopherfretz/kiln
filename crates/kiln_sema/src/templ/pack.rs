@@ -1615,6 +1615,23 @@ impl Sema<'_, '_> {
                 }
                 return;
             }
+            // `Ts::v`, `x.Ts::f()` and `T::template v<Us>`: the qualifier's
+            // packs and the explicit template arguments' ([temp.variadic]/5;
+            // clang's `TraverseNestedNameSpecifierLoc`), then the object's
+            // below.
+            ExprKind::DependentScopeDeclRefExpr | ExprKind::CXXDependentScopeMemberExpr => {
+                let q = if n.kind() == ExprKind::DependentScopeDeclRefExpr {
+                    NnsId::try_new(n.a())
+                } else {
+                    self.ast.templates.expr_nns.get(e).copied()
+                };
+                if let Some(q) = q {
+                    self.nns_packs(q, out, depth + 1);
+                }
+                if let Some(&args) = self.ast.templates.expr_targs.get(e) {
+                    self.arg_list_packs(args, out, depth + 1);
+                }
+            }
             _ => {}
         }
         if let Some(t) = self.ast.exprs.conv_written_type(e) {
