@@ -24678,7 +24678,8 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 `token-less-conversions`, `token-less-new-delete`,
 `token-less-coroutines`, `token-less-defaulted-cmp`; holders and
 defaulted-comparison routes, WP-3957: `token-less-holders`,
-`token-less-cmp-routes`, `token-less-cmp-using-decl-enum`, and the PCH
+`token-less-cmp-routes`, `token-less-cmp-using-decl-enum`,
+`token-less-cmp-template`, `token-less-cmp-template-out-of-line`, and the PCH
 pair `token-less-pch` / `token-less-pch-include`).
 
 ### 18.16 Lookup routes (WP-3885, WP-4142)
@@ -25382,13 +25383,22 @@ also for the implicit `==` of a defaulted `<=>`, which shares the
 argument-dependent lookup alone (with clang, a candidate ordinary lookup
 finds there is the best match without rewriting, which deletes the
 function, [class.compare.secondary]/2), so its routes are `adl-*`.
-A class template specialization's defaulted comparison is analyzed
-inside its instantiation, whose ordinary walk runs in the template's
-scopes, and gets its routes from that walk as before. Fail closed: a
+A comparison made by a template instantiation (a class template's, a
+member template's, a local class's of a template, or one defaulted
+outside its class template) uses the lookups of its pattern's
+`= default` and no walk of its own (sema-class.md §4.12, WP-5557). Its
+row takes the pattern's routes: `Sema::cmp_ord_routes_of` finds them
+through `Ast::instantiated_from`, so they are stored once however many
+specializations there are, and maps the key of a block-scope operator
+declaration to the function it became in the instantiation (the same
+place in both `lookups`). The route items stay the pattern's, as in the
+row of an operator expression in that block. Fail closed: a
 capture made with written references off (a prefix built without them)
 or carried in a module image (`ord_routes` is not in the image) leaves
-the row `routes=incomplete`, as does a winner the stored walk did not
-find. A dependent range-for's operators (`OperSetId` of the
+the row `routes=incomplete`, a specialization's row too, as does a
+winner the stored walk did not find. The rows of a specialization the image
+carries come with their routes, and the importer keeps no second one
+(modules.md §11.11 "Defaulted comparisons"). A dependent range-for's operators (`OperSetId` of the
 definition, no walk provenance) still fail closed in its
 specializations.
 
@@ -25403,7 +25413,8 @@ specializations.
   cached in `WrittenRefs::spec_ord_routes` so template instantiations can
   combine them with live ADL routes without re-walking the wrong scope;
   a defaulted comparison's in `CompareState::ord_routes` (§18.16.4,
-  WP-3957).
+  WP-3957), under the comparison that was written, not its
+  specializations (WP-5557).
 - **Public API.** On `WrittenRefs`: `lookup_names`, `routes`,
   `route_flags`, `routes_complete`, `route_state` (WP-3959, §18.16.1),
   plus `spec_*`, `subst_*`, and
