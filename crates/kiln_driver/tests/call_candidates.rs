@@ -743,8 +743,8 @@ struct job { struct promise_type {
             let dump = String::from_utf8_lossy(&out.stdout).into_owned();
             let row = dump.lines().find(|l| l.contains("'co_await' -> (unresolved)"));
             let row = row.unwrap_or_else(|| panic!("{what} {compat}: no row:\n{dump}"));
-            let set = field(row).unwrap_or_else(|| panic!("{what} {compat}: no field: {row}"));
-            assert!(set.ends_with("+incomplete:unrecorded"), "{what} {compat}: {row}");
+            assert!(row.contains(" cand="), "{what} {compat}: {row}");
+            assert!(row.ends_with("+incomplete:unrecorded"), "{what} {compat}: {row}");
         }
     }
 }
