@@ -519,7 +519,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
-pub(crate) const FORMAT_VERSION: u32 = 353;
+/// Version 371 (WP-4505) is a new diagnostic id, `sema_section_mismatch`
+/// (`-Wsection`); no stored field changes.
+pub(crate) const FORMAT_VERSION: u32 = 371;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

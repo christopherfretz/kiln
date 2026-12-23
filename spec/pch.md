@@ -567,6 +567,9 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
+Version 371 (WP-4505) adds `DiagId::sema_section_mismatch` (`-Wsection`),
+which changes `DiagId`'s schema hash; no stored field changes.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
