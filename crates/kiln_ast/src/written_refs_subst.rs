@@ -37,7 +37,7 @@ use crate::types::{TypeFlags, TypeNames};
 /// Whether a written entry needs evidence in the account of its region.
 /// A constraint can read a resolved member whose instantiation-dependent
 /// value indirectly depends on a lookup (e.g. `requires (ok)`).
-fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
+pub(super) fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
     entry.flags & REF_DEPENDENT != 0
         || (part == RegionPart::Constraint && entry.would_be_dependent())
 }
@@ -3552,7 +3552,10 @@ impl WrittenRefs {
         let dependent_args = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
         let dependent_alias_names = written.for_dependent_alias_root();
         let certified = self.subst_certified(ast);
-        let mut blocks: Vec<(String, String)> = self
+        // Counting probe (WP-5745): printed after the block of its key and
+        // no part of the order or the merging of equal blocks.
+        let mut probe = self.probe_skipped_lines(ast, sm, headers, &certified);
+        let mut blocks: Vec<(String, String, String)> = self
             .subst_keys()
             .map(|(id, k)| {
                 let key = format!("key={}", headers[id.index()]);
@@ -3628,15 +3631,22 @@ impl WrittenRefs {
                         let _ = writeln!(body, "keys  {key} unaccounted-other={remainder}");
                     }
                 }
-                (l, body)
+                (l, body, std::mem::take(&mut probe[id.index()]))
             })
             .collect();
         blocks.sort();
         blocks.dedup();
-        for (l, body) in blocks {
-            out.push_str(&l);
-            out.push_str(&body);
+        for (i, (l, body, probe)) in blocks.iter().enumerate() {
+            if i == 0 || (&blocks[i - 1].0, &blocks[i - 1].1) != (l, body) {
+                out.push_str(l);
+                out.push_str(body);
+            }
+            out.push_str(probe);
         }
+        for l in self.probe_no_key_lines(ast, canon, pos) {
+            out.push_str(&l);
+        }
+        out.push_str(super::skipped::NOT_COUNTED);
     }
 
     /// Per key, the sorted `made=` lines of the template-keyed rows its run

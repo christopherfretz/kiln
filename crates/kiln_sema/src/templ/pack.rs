@@ -456,6 +456,9 @@ impl Substituter<'_, '_, '_> {
                             }
                         }
                         Err(e) => {
+                            if track_elems && k + 1 < n {
+                                self.sema.probe_note_pack_cut(key_mark, elem_starts[0]);
+                            }
                             res = Err(e);
                             break;
                         }
@@ -893,7 +896,9 @@ impl Substituter<'_, '_, '_> {
                 }
             };
         };
-        for (x, slice) in it {
+        let probe_mark = self.sema.key_scope_mark();
+        let probe_first = self.sema.key_scope_events_len(probe_mark);
+        while let Some((x, slice)) = it.next() {
             self.check_stack(|_| loc)?;
             folded = slice;
             applied = true;
@@ -907,6 +912,9 @@ impl Substituter<'_, '_, '_> {
                 }
             });
             if self.sema.is_err_expr(acc) {
+                if it.next().is_some() {
+                    self.sema.probe_note_pack_cut(probe_mark, probe_first);
+                }
                 return Err(SubstFail);
             }
         }

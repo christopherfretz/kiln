@@ -10,7 +10,9 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, NnsId, TemplateNameId};
 use kiln_ast::types::{ArgView, ExcSpec, RefQual, TemplateArg, TemplateName, TypeFlags, TypeView};
-use kiln_ast::written_refs::{DeduceRegion, DeduceRegions, DeductionStep, FailReason, SubstKind};
+use kiln_ast::written_refs::{
+    DeduceRegion, DeduceRegions, DeductionExtra, DeductionStep, FailReason, SubstKind,
+};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -656,6 +658,8 @@ impl Sema<'_, '_> {
         let default_attempt = self.begin_deduced_default_attempt();
         let ft_first = self.ast.first(ft);
         let mut dscope = self.new_deduction_scope(ft_first, written_lookup);
+        let early = self.clang_compat >= 22;
+        self.ast.written_refs.probe_set_early_constraints(early);
         let mut r =
             self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params, &mut dscope);
         let provenance = dscope
@@ -669,8 +673,14 @@ impl Sema<'_, '_> {
         self.end_deduced_default_attempt(default_attempt, r.is_ok(), signature_missed);
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let keys_before = self.ast.written_refs.subst_key_len();
+        let evidence = dscope.scope.is_some_and(|id| self.key_scope_has_evidence(id));
         let (key, memo_hit, droppable) =
             self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
+        if let Err(f) = &r
+            && key.is_none()
+        {
+            self.probe_note_failed_deduction(&dscope, f, evidence);
+        }
         if let Some(k) = key
             && dscope.failed_deduce()
         {
@@ -722,6 +732,65 @@ impl Sema<'_, '_> {
             &outer,
         );
         r
+    }
+
+    /// Counting probe (WP-5745): a deduction that ended after it opened a
+    /// substitution (or by a failure) and committed no key.
+    fn probe_note_failed_deduction(
+        &mut self,
+        dscope: &DeductionScope,
+        f: &DeductionFailure,
+        evidence: bool,
+    ) {
+        use kiln_ast::written_refs::skipped::ProbeNoKey;
+        if !dscope.eligible || self.key_scopes.shadow_alias_replays != 0 {
+            return;
+        }
+        let (args, step, index, rejected, why) = match dscope.outcome {
+            Some(DeductionScopeOutcome::Failed { args, step, index, .. }) => {
+                (args, step, index, false, "failed")
+            }
+            Some(DeductionScopeOutcome::Rejected { args, step, index, .. })
+                if dscope.scope.is_some() =>
+            {
+                (args, step, index, true, "rejected")
+            }
+            Some(DeductionScopeOutcome::Unrecorded) => {
+                let args = f.args.unwrap_or(ArgListId::EMPTY);
+                let step = if self.clang_compat >= 22 {
+                    DeductionStep::Deduce
+                } else {
+                    DeductionStep::Post
+                };
+                (args, step, 0, false, "constraint")
+            }
+            Some(DeductionScopeOutcome::Aborted) => {
+                let args = f.args.unwrap_or(ArgListId::EMPTY);
+                (args, DeductionStep::Signature, 0, false, "aborted")
+            }
+            _ => return,
+        };
+        if self.probe_dependent(args) {
+            return;
+        }
+        let args = self.ast.types.canonical_args(args);
+        let Some(extra) = DeductionExtra::try_new(step, dscope.explicit_count, index) else {
+            return;
+        };
+        let identity = (SubstKind::Deduction, dscope.ft, args, extra.encode());
+        let no_evidence = why != "aborted" && !evidence;
+        self.ast.written_refs.probe_note_no_key(ProbeNoKey {
+            identity,
+            rejected,
+            no_evidence,
+            why: if why == "constraint" || why == "aborted" {
+                why
+            } else if no_evidence {
+                "no-lookup"
+            } else {
+                "withheld"
+            },
+        });
     }
 
     /// Builds the per-attempt deduction bookkeeping scope.

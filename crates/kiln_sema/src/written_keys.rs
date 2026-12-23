@@ -27,6 +27,7 @@ use kiln_ast::ids::ListId;
 use kiln_ast::names::DeclName;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, NoexceptValue, TemplateArg, TypeFlags, TypeView};
+use kiln_ast::written_refs::skipped::ProbeNoKey;
 use kiln_ast::written_refs::{
     AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionParamKind,
     DeductionStep, DelegationRole, DependentLookupKind, ExtentChargeEvent, ExtentDropDeclKind,
@@ -1142,6 +1143,9 @@ pub(crate) struct KeyScope {
     pub(crate) spelling: Option<kiln_ast::written_refs::KeySpelling>,
     /// Append-only accounting events (reaches, credits, not-reached, reach-short).
     pub(crate) events: Vec<ScopeEvent>,
+    /// Counting probe (WP-5745): entries of a pack expansion that failed
+    /// with elements left.
+    pub(crate) probe_cut: Vec<WrittenRefId>,
     /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
     pub(crate) delegations: Vec<SubstDelegation>,
     /// Role tag parallel to `delegations` (§18.14.12, WP-5479).
@@ -2882,6 +2886,7 @@ impl Sema<'_, '_> {
             inst_given_range: Vec::new(),
             undelivered_misses: 0,
             frame_events_start,
+            probe_cut: Vec::new(),
             miss_walk: Vec::new(),
             miss_walk_seen: FxHashMap::default(),
             late: Vec::new(),
@@ -2986,6 +2991,7 @@ impl Sema<'_, '_> {
             inst_given_range: Vec::new(),
             undelivered_misses: 0,
             frame_events_start,
+            probe_cut: Vec::new(),
             miss_walk: Vec::new(),
             miss_walk_seen: FxHashMap::default(),
             late: Vec::new(),
@@ -3335,6 +3341,16 @@ impl Sema<'_, '_> {
                         }
                         None
                     };
+                    if !shadow_replay && committed.is_none() && !self.probe_dependent(s.args) {
+                        let no_evidence =
+                            s.rows.is_empty() && s.delegations.is_empty() && s.misses == 0;
+                        self.ast.written_refs.probe_note_no_key(ProbeNoKey {
+                            identity: (s.kind, s.template, s.args, s.extra),
+                            rejected: false,
+                            no_evidence,
+                            why: if no_evidence { "no-lookup" } else { "withheld" },
+                        });
+                    }
                     if !shadow_replay
                         && committed.is_none()
                         && s.events.iter().any(|e| matches!(e, ScopeEvent::Twin(..)))
@@ -19293,6 +19309,7 @@ impl Sema<'_, '_> {
         } else {
             s.extra
         };
+        self.ast.written_refs.probe_note_cut((s.kind, s.template, s.args, extra), &s.probe_cut);
         let id = self.ast.written_refs.commit_subst_with_account(
             s.kind,
             outcome,
@@ -21525,6 +21542,35 @@ impl Sema<'_, '_> {
             .get(m.index as usize)
             .filter(|s| s.serial == m.serial)
             .map_or(0, |s| s.events.len())
+    }
+
+    /// Counting probe (WP-5745): a pack expansion failed with elements left.
+    /// Its entries touched since event `first` are cut for those elements.
+    pub(crate) fn probe_note_pack_cut(&mut self, mark: Option<KeyScopeMark>, first: usize) {
+        let Some(m) = mark else { return };
+        let Some(s) = self.key_scopes.scopes.get_mut(m.index as usize) else { return };
+        if s.serial != m.serial || first > s.events.len() {
+            return;
+        }
+        for &ev in &s.events[first..] {
+            if let ScopeEvent::Reach(w)
+            | ScopeEvent::Credit(w)
+            | ScopeEvent::Defer(w)
+            | ScopeEvent::FailedLookup(w)
+            | ScopeEvent::FailedSite(w) = ev
+                && !s.probe_cut.contains(&w)
+            {
+                s.probe_cut.push(w);
+            }
+        }
+    }
+
+    /// Counting probe (WP-5745): whether `args` are still dependent.
+    pub(crate) fn probe_dependent(&self, args: ArgListId) -> bool {
+        self.ast
+            .types
+            .arg_list_flags(args)
+            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
     }
 
     /// Checks multi-element pack expansion consistency (WP-4245 D8): any entry
