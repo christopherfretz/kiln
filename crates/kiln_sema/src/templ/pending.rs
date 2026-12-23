@@ -158,6 +158,8 @@ impl Sema<'_, '_> {
                 }
                 s.drain_pending_instantiations();
             }
+            #[cfg(debug_assertions)]
+            s.verify_var_def_insts_guard();
         });
     }
 
@@ -262,12 +264,19 @@ impl Sema<'_, '_> {
             // Explicitly instantiated before its template was defined:
             // codegen defines these itself (`emit_late_explicit_insts`).
             if self.is_var_spec(p.decl) {
+                self.inst.in_explicit_inst_def += 1;
                 self.instantiate_late_var_spec(p.decl, p.poi);
                 if self.var_pattern_def(p.decl).is_none() {
+                    self.note_var_def_undefined(p.decl);
                     self.undefined_explicit_inst(p.decl, p.poi);
                 }
+                self.note_var_def_explicit(p.decl);
+                self.inst.in_explicit_inst_def -= 1;
             } else if self.kind_of(p.decl) == kiln_ast::decl::DeclKind::Var {
+                self.inst.in_explicit_inst_def += 1;
                 self.instantiate_static_member_def(p.decl, p.poi);
+                self.note_var_def_explicit(p.decl);
+                self.inst.in_explicit_inst_def -= 1;
             } else {
                 self.instantiate_function_definition(p.decl, p.poi);
                 if self.ast.definition(p.decl).is_none() {
@@ -331,9 +340,23 @@ impl Sema<'_, '_> {
             // (`note_var_referenced`): clang never queues it, so never
             // reports it undefined.
         } else if is_var && self.inst.member_defs.contains(&p.decl) {
+            if self.ast.governing_explicit_inst_kind(p.decl)
+                == Some(kiln_ast::templates::SpecKind::ExplicitInstantiationDeclaration)
+            {
+                self.note_var_def_extern_suppressed(p.decl);
+            } else {
+                self.note_var_def_undefined(p.decl);
+            }
             self.undefined_explicit_inst(p.decl, p.poi);
             self.undefined_var_template(p.decl, p.poi);
         } else if self.is_var_spec(p.decl) && self.var_pattern_def(p.decl).is_none() {
+            if self.ast.governing_explicit_inst_kind(p.decl)
+                == Some(kiln_ast::templates::SpecKind::ExplicitInstantiationDeclaration)
+            {
+                self.note_var_def_extern_suppressed(p.decl);
+            } else {
+                self.note_var_def_undefined(p.decl);
+            }
             self.undefined_var_template(p.decl, p.poi);
         }
         None

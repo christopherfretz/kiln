@@ -3032,6 +3032,13 @@ impl Sema<'_, '_> {
                 && !self.ast.is_in_class_static(x)
                 && !self.ast.decls.get(x).has(DeclFlags::INVALID)
         }) else {
+            if self.ast.governing_explicit_inst_kind(v)
+                == Some(SpecKind::ExplicitInstantiationDeclaration)
+            {
+                self.note_var_def_extern_suppressed(v);
+            } else {
+                self.note_var_def_undefined(v);
+            }
             return;
         };
         // [temp.explicit]/12: an explicit instantiation declaration
@@ -3043,6 +3050,7 @@ impl Sema<'_, '_> {
             == Some(SpecKind::ExplicitInstantiationDeclaration)
             && !self.might_be_constant_var(v)
         {
+            self.note_var_def_extern_suppressed(v);
             return;
         }
         self.inst.member_defs.remove(&v);
@@ -3163,6 +3171,9 @@ impl Sema<'_, '_> {
         });
         self.sess_window_end(crate::session::Key::Init(self.ast.first(v)), unit);
         self.pop_inst_frame();
+        if self.ast.is_var_definition(d) {
+            self.note_var_def_instantiated(d);
+        }
         self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
     }
 
@@ -3187,6 +3198,7 @@ impl Sema<'_, '_> {
             == Some(SpecKind::ExplicitInstantiationDeclaration)
             && !self.might_be_constant_var(v)
         {
+            self.note_var_def_extern_suppressed(v);
             return;
         }
         self.inst.deferred_inits.remove(&v);
@@ -3261,6 +3273,9 @@ impl Sema<'_, '_> {
         });
         self.sess_window_end(crate::session::Key::Init(self.ast.first(v)), unit);
         self.pop_inst_frame();
+        if self.ast.is_var_definition(v) {
+            self.note_var_def_instantiated(v);
+        }
         self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
     }
 
@@ -4680,3 +4695,261 @@ impl Substituter<'_, '_, '_> {
 /// the outermost [`Sema::in_inst_context`] switched from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OuterAnchor(pub(crate) Option<(DeclId, bool)>);
+
+impl Sema<'_, '_> {
+    /// Whether `v` is an instantiated namespace- or class-scope variable
+    /// eligible for [`kiln_ast::templates::TemplateTables::var_def_insts`]
+    /// (spec/sema-templates.md §4.4): static data members of class template
+    /// specializations (and of their nested/local classes) and variable
+    /// template specializations (including partial specializations and member
+    /// variable templates); never an explicit specialization, never a function
+    /// body's static local.
+    fn is_var_def_inst_eligible(&self, v: DeclId) -> bool {
+        if self.kind_of(v) != DeclKind::Var {
+            return false;
+        }
+        let first = self.ast.first(v);
+        if self.ast.decls.get(first).has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        if self.ast.instantiated_from(first).is_none() && !self.is_var_spec(first) {
+            return false;
+        }
+        if self
+            .ast
+            .spec_info(first)
+            .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+            && self.ast.class_scope_specialization_pattern(first).is_none()
+        {
+            return false;
+        }
+        let Some(ctx) = self.ast.decls.get(first).ctx() else {
+            return false;
+        };
+        matches!(
+            self.kind_of(ctx),
+            DeclKind::TranslationUnit
+                | DeclKind::Namespace
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+                | DeclKind::CXXRecord
+        )
+    }
+
+    /// Pure read-only AST flags (`CONST_DECLARED`, `TRIVIAL_DTOR`): never
+    /// triggers type completion or instantiation.
+    fn var_def_free_flags(&self, first: DeclId) -> u8 {
+        use kiln_ast::templates::VarDefInst;
+        let mut flags = 0u8;
+        let const_declared = self.ast.redecls_of(first).any(|r| {
+            self.ast
+                .decls
+                .var(r)
+                .is_some_and(|vd| vd.spec.is_constexpr() || vd.spec.is_constinit())
+        });
+        if const_declared {
+            flags |= VarDefInst::CONST_DECLARED;
+        }
+        let ty = self
+            .ast
+            .redecls_of(first)
+            .find_map(|r| self.ast.decls.get(r).ty())
+            .unwrap_or(QualType::ERROR);
+        if self.var_type_has_trivial_dtor(ty) {
+            flags |= VarDefInst::TRIVIAL_DTOR;
+        }
+        flags
+    }
+
+    /// True iff `ty` is a non-reference, already-complete, trivially
+    /// destructible type (arrays of such included), checked by reading the AST
+    /// only without ever completing a class or instantiating a template.
+    fn var_type_has_trivial_dtor(&self, ty: QualType) -> bool {
+        use kiln_ast::types::{BuiltinType as B, TypeView as V};
+        if self.is_error_type(ty) || self.is_dependent_type(ty) {
+            return false;
+        }
+        let mut t = ty;
+        for _ in 0..256 {
+            match self.ast.types.canonical_view(t) {
+                V::ConstantArray(a) => t = a.elem,
+                V::IncompleteArray(_)
+                | V::VariableArray { .. }
+                | V::DependentSizedArray { .. } => {
+                    return false;
+                }
+                _ => break,
+            }
+        }
+        match self.ast.types.canonical_view(t) {
+            V::LValueRef(_) | V::RValueRef(_) | V::Function(_) => false,
+            V::Builtin(b) => !matches!(b, B::Void | B::Dependent | B::Error),
+            V::Pointer(_)
+            | V::MemberPointer { .. }
+            | V::Complex(_)
+            | V::Vector { .. }
+            | V::BitInt { .. } => true,
+            V::Atomic(inner) => self.var_type_has_trivial_dtor(inner),
+            V::Enum(e) => {
+                self.ast.definition(e).is_some()
+                    || self.ast.decls.enumeration(e).is_some_and(kiln_ast::decl::EnumData::is_fixed)
+            }
+            V::Record(r) => self.ast.definition(r).is_some_and(|def| {
+                !self.ast.decls.get(def).has(DeclFlags::INVALID)
+                    && self.ast.decls.record(def).is_some_and(|rd| {
+                        rd.defn.contains(DefinitionBits::COMPLETE)
+                            && rd.defn.contains(DefinitionBits::TRIVIAL_DTOR)
+                            && !rd.defn.contains(DefinitionBits::DEFAULTED_DTOR_DELETED)
+                    })
+            }),
+            _ => false,
+        }
+    }
+
+    fn ensure_var_def_inst_index(&mut self) {
+        if self.inst.var_def_inst_index.len() != self.ast.templates.var_def_insts().len() {
+            self.inst.var_def_inst_index.clear();
+            for (i, e) in self.ast.templates.var_def_insts().iter().enumerate() {
+                self.inst.var_def_inst_index.insert(e.var, i);
+            }
+        }
+    }
+
+    fn upsert_var_def_inst(&mut self, first: DeclId, set_flags: u8, clear_flags: u8) {
+        self.ensure_var_def_inst_index();
+        if let Some(&idx) = self.inst.var_def_inst_index.get(&first) {
+            self.ast.templates.update_var_def_inst_flags(idx, set_flags, clear_flags);
+        } else {
+            let entry = kiln_ast::templates::VarDefInst { var: first, flags: set_flags };
+            let idx = self.ast.templates.push_var_def_inst(entry);
+            self.inst.var_def_inst_index.insert(first, idx);
+        }
+    }
+
+    /// Records that eligible variable `v`'s definition was instantiated in
+    /// this unit (spec/sema-templates.md §4.6).
+    pub(crate) fn note_var_def_instantiated(&mut self, v: DeclId) {
+        use kiln_ast::templates::VarDefInst;
+        if !self.is_var_def_inst_eligible(v) {
+            return;
+        }
+        let first = self.ast.first(v);
+        let mut flags = self.var_def_free_flags(first);
+        let gov = self.ast.governing_explicit_inst_kind(first);
+        if self.inst.in_explicit_inst_def > 0 || gov == Some(SpecKind::ExplicitInstantiationDefinition)
+        {
+            flags |= VarDefInst::EXPLICIT;
+        }
+        if gov == Some(SpecKind::ExplicitInstantiationDeclaration) {
+            flags |= VarDefInst::EXTERN_DECL;
+        }
+        if self.module_current_unit() != 0 {
+            flags |= VarDefInst::IMPORTED;
+        }
+        self.upsert_var_def_inst(first, flags, VarDefInst::UNDEFINED);
+        #[cfg(debug_assertions)]
+        self.inst.var_def_inst_marked_this_tu.insert(first);
+    }
+
+    /// Records that eligible variable `v` was required in this unit but its
+    /// definition was suppressed by an explicit instantiation declaration
+    /// (`extern template`).
+    pub(crate) fn note_var_def_extern_suppressed(&mut self, v: DeclId) {
+        use kiln_ast::templates::VarDefInst;
+        if !self.is_var_def_inst_eligible(v) {
+            return;
+        }
+        let first = self.ast.first(v);
+        let mut flags = VarDefInst::EXTERN_DECL | self.var_def_free_flags(first);
+        if self.module_current_unit() != 0 {
+            flags |= VarDefInst::IMPORTED;
+        }
+        self.upsert_var_def_inst(first, flags, 0);
+    }
+
+    /// Records that eligible variable `v` was required in this unit but no
+    /// definition was made because the pattern has none in this unit.
+    pub(crate) fn note_var_def_undefined(&mut self, v: DeclId) {
+        use kiln_ast::templates::VarDefInst;
+        if !self.is_var_def_inst_eligible(v) {
+            return;
+        }
+        let first = self.ast.first(v);
+        if self.ast.is_var_definition(first)
+            || self.ast.redecls_of(first).any(|r| self.ast.is_var_definition(r))
+        {
+            return;
+        }
+        let mut flags = VarDefInst::UNDEFINED | self.var_def_free_flags(first);
+        if self.inst.in_explicit_inst_def > 0 {
+            flags |= VarDefInst::EXPLICIT;
+        }
+        if self.module_current_unit() != 0 {
+            flags |= VarDefInst::IMPORTED;
+        }
+        self.upsert_var_def_inst(first, flags, 0);
+    }
+
+    /// Marks `EXPLICIT` on an existing entry for variable `d`, or on all
+    /// existing entries owned by class `d`.
+    pub(crate) fn note_var_def_explicit(&mut self, d: DeclId) {
+        let first = self.ast.first(d);
+        if self.kind_of(first) == DeclKind::CXXRecord {
+            self.ast.mark_var_def_inst_flag_under_class(first, kiln_ast::templates::VarDefInst::EXPLICIT);
+        } else {
+            self.ast.templates.mark_var_def_inst_flag(first, kiln_ast::templates::VarDefInst::EXPLICIT);
+        }
+    }
+
+    /// Marks `EXTERN_DECL` on an existing entry for variable `d`, or on all
+    /// existing entries owned by class `d`.
+    pub(crate) fn note_var_def_extern_decl(&mut self, d: DeclId) {
+        let first = self.ast.first(d);
+        if self.kind_of(first) == DeclKind::CXXRecord {
+            self.ast
+                .mark_var_def_inst_flag_under_class(first, kiln_ast::templates::VarDefInst::EXTERN_DECL);
+        } else {
+            self.ast
+                .templates
+                .mark_var_def_inst_flag(first, kiln_ast::templates::VarDefInst::EXTERN_DECL);
+        }
+    }
+
+    /// Debug-only guard hook called from `var_init_with_place`.
+    #[cfg(debug_assertions)]
+    pub(crate) fn note_var_init_guard(&mut self, v: DeclId) {
+        if self.is_var_def_inst_eligible(v) && self.ast.is_var_definition(v) {
+            self.inst.var_init_guard_seen.insert(self.ast.first(v));
+        }
+    }
+
+    /// Verifies at the end of the TU that `var_def_insts` has no duplicate
+    /// variables and matches every eligible variable definition whose
+    /// initializer ran through `var_init_with_place` in this unit.
+    #[cfg(debug_assertions)]
+    pub(crate) fn verify_var_def_insts_guard(&self) {
+        let list = self.ast.templates.var_def_insts();
+        let mut list_set = kiln_source::fx::FxHashSet::default();
+        for e in list {
+            assert!(list_set.insert(e.var), "duplicate VarDefInst entry for {:?}", e.var);
+            if self.inst.var_init_guard_seen.contains(&e.var) {
+                assert!(
+                    (e.flags & kiln_ast::templates::VarDefInst::UNDEFINED) == 0,
+                    "defined VarDefInst entry {:?} still carries UNDEFINED",
+                    e.var
+                );
+            }
+        }
+        for &v in &self.inst.var_init_guard_seen {
+            assert!(
+                list_set.contains(&v),
+                "var_init_with_place ran for {:?} with no VarDefInst entry",
+                v
+            );
+        }
+        assert_eq!(
+            self.inst.var_def_inst_marked_this_tu, self.inst.var_init_guard_seen,
+            "VarDefInst marking set diverged from var_init_with_place guard"
+        );
+    }
+}

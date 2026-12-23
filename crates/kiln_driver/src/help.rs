@@ -368,6 +368,9 @@ KILN DEVELOPMENT:
   -fkiln-dump-friend-bindings
                           [kiln] Dump friend lookup decisions (with
                           -fsyntax-only)
+  -fkiln-dump-var-def-insts
+                          [kiln] Dump the set of instantiated variable
+                          definitions (with -fsyntax-only)
   -fkiln-dump-pp-record   [kiln] Dump the preprocessing record (with -E: the
                           origin of each token from a macro)
   -fkiln-dump-pp-record=source-order

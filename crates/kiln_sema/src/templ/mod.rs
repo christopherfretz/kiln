@@ -987,6 +987,25 @@ pub struct InstState {
     /// classes given a typedef/alias linkage name inside instantiations
     /// (WP-4263).
     pub(crate) anon_window: anon_window::AnonWindowGraph,
+    /// Transient index from canonical variable `DeclId` into
+    /// `TemplateTables::var_def_insts` for O(1) deduplication and flag updates.
+    #[snap(skip)]
+    pub(crate) var_def_inst_index: kiln_source::fx::FxHashMap<DeclId, usize>,
+    /// Nesting depth of explicit instantiation definitions (`template struct
+    /// X<int>;` / `template int v<int>;`) so variables defined within get
+    /// [`kiln_ast::templates::VarDefInst::EXPLICIT`]. Transient.
+    #[snap(skip)]
+    pub(crate) in_explicit_inst_def: u32,
+    /// Debug-only guard: every eligible instantiated variable definition whose
+    /// initializer passed `var_init_with_place` in this unit.
+    #[cfg(debug_assertions)]
+    #[snap(skip)]
+    pub(crate) var_init_guard_seen: kiln_source::fx::FxHashSet<DeclId>,
+    /// Debug-only guard: every eligible instantiated variable definition marked
+    /// via `note_var_def_instantiated` in this unit.
+    #[cfg(debug_assertions)]
+    #[snap(skip)]
+    pub(crate) var_def_inst_marked_this_tu: kiln_source::fx::FxHashSet<DeclId>,
 }
 
 impl Sema<'_, '_> {

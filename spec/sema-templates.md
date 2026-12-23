@@ -3764,6 +3764,34 @@ reports a dropped statement, part or declaration lookup.
   last member. References inside another instantiation, or during the
   end-of-TU drain, are not recorded: codegen emits those at first use.
   `tests/codegen/var_template_point_of_instantiation.cpp`.
+- Independently of `ref_var_insts` and `end_of_tu_defs` (which remain
+  unchanged for code generation), `TemplateTables::var_def_insts` records
+  the **set** of eligible instantiated variable definitions in the unit
+  during the ordinary parse (spec/ast.md §8.11, WP-5589): static data
+  members of class template specializations (including nested and local
+  classes) and variable template specializations (including partial
+  specializations and member variable templates), excluding explicit
+  specializations and static locals of function bodies. Every site that
+  makes an instantiated variable a definition calls
+  `Sema::note_var_def_instantiated` (`templ/var.rs`
+  `instantiate_var_spec_init`, `templ/class.rs`
+  `instantiate_static_member_def` and `subst_static_member_init`,
+  `templ/member.rs` `member_explicit_var_spec`, and `templ/subst/decls.rs`
+  `var_decl` for non-deferred `DeclaratorContext::Member` static data
+  members); variables suppressed by an
+  explicit instantiation declaration (`extern template`) record
+  `EXTERN_DECL`, and variables required with no pattern definition in the
+  unit record `UNDEFINED` where sema detects it (`instantiate_static_member_def`
+  and `pending.rs` `instantiate_pending_inner`). Explicit instantiation
+  definitions and declarations also update `EXPLICIT` / `EXTERN_DECL` on
+  existing entries (`templ/var.rs`, `templ/spec.rs`). `CONST_DECLARED` and
+  `TRIVIAL_DTOR` are computed purely from existing AST metadata without ever
+  completing a type or triggering an instantiation. A debug-only guard in
+  `Substituter::var_init_with_place` (`templ/subst/decls.rs`) verified at
+  the end of `perform_pending_instantiations` asserts that no eligible
+  instantiated variable definition is omitted or duplicated. The set's
+  iteration order is unspecified and carries no statement about start-up
+  order.
 - A reference written in an unevaluated operand outside any
   constant-evaluated context (`decltype(A<int>::value)`, `sizeof`,
   `noexcept`) instantiates nothing: only the declaration is needed

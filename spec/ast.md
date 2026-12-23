@@ -12223,6 +12223,50 @@ using-declaration, else the declaration itself) in
   `CXXDependentScopeMemberExpr` only, `IMAGE_VERSION = 184`, spec/modules.md
   §11.11); `Dc::Lookup` accepts `Payload::DepUsing { typename: false, .. }`.
 
+### 8.11 Set of instantiated variable definitions (`TemplateTables::var_def_insts`, WP-5589)
+
+- **Purpose**: records the set of instantiated variable definitions (plus
+  extern-suppressed and required-but-undefined variables) produced during the
+  ordinary parse of a translation unit, with no option required.
+  `TemplateTables::ref_var_insts` and `TemplateTables::end_of_tu_defs` stay
+  unchanged alongside it.
+- **Record**: `TemplateTables::var_def_insts: Vec<VarDefInst>` (accessed via
+  `TemplateTables::var_def_insts() -> &[VarDefInst]`), where
+  `pub struct VarDefInst { pub var: DeclId, pub flags: u8 }` stores the
+  canonical first declaration `var` and a bitmask `flags`:
+  - `EXPLICIT` (`1 << 0`): named by an explicit instantiation definition of
+    the variable or of an enclosing class in this unit (also set on an
+    existing entry).
+  - `EXTERN_DECL` (`1 << 1`): named by an explicit instantiation declaration
+    (`extern template`) of the variable or of an enclosing class in this unit
+    (before or after), or required and suppressed by one.
+  - `IMPORTED` (`1 << 2`): instantiated while importing a module unit.
+  - `UNDEFINED` (`1 << 3`): required in this unit with no definition made
+    because the pattern has none in this unit (cleared if a definition is
+    later instantiated in the same unit).
+  - `CONST_DECLARED` (`1 << 4`): declared `constexpr` or `constinit` on some
+    redeclaration (pure AST read).
+  - `TRIVIAL_DTOR` (`1 << 5`): non-reference type that was already complete
+    when the entry was recorded and has a trivial, non-deleted destructor
+    (arrays of such included); checked by reading the AST only, never
+    completing a type or triggering an instantiation.
+- **Membership & order**: each canonical variable appears at most once. The
+  set covers static data members of class template specializations (including
+  members of nested classes and local classes of specializations) and
+  variable template specializations (including partial specializations and
+  member variable templates). Explicit specializations and function-body
+  static locals are excluded. **The list's order is unspecified** and makes
+  no statement about program start-up or initialization order.
+- **Dump**: `-fkiln-dump-var-def-insts` (with `-fsyntax-only`,
+  `Ast::dump_var_def_insts`) prints one line per entry (`<qualified-name>`
+  with template arguments and optional ` flags=...`), sorted
+  lexicographically for determinism with no `DeclId` or hash-order
+  dependence. Recording is always on; the flag only prints.
+- **Snapshots and images**: carried in PCH snapshots (`FORMAT_VERSION = 354`,
+  spec/pch.md) so a preamble's entries and deferred queue both reach the
+  including unit's set. Native module images and `IMAGE_VERSION` are
+  unchanged.
+
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)
 All results of constant evaluation that the AST retains are **interned**

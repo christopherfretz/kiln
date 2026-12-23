@@ -802,6 +802,9 @@ impl SyntaxJob<'_> {
         if a.dump_friend_bindings {
             result.output.push_str(&tu.ast.dump_friend_bindings(sm, main_id));
         }
+        if a.dump_var_def_insts {
+            result.output.push_str(&tu.ast.dump_var_def_insts());
+        }
         if let Some(d) = pp_record {
             result.output.push_str(&d);
         }

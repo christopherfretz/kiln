@@ -262,7 +262,11 @@ impl Substituter<'_, '_, '_> {
             self.var_align_attrs(v, d);
             self.sema.pop_selection_place(pushed);
         }
-        self.var_init_with_place(d, v, Some(var_place))?;
+        let init_res = self.var_init_with_place(d, v, Some(var_place));
+        if ctx == DeclaratorContext::Member && self.sema.ast.is_var_definition(v) {
+            self.sema.note_var_def_instantiated(v);
+        }
+        init_res?;
         self.sema.diagnose_unused_inst_var(d, v);
         Ok(v)
     }
@@ -524,12 +528,16 @@ impl Substituter<'_, '_, '_> {
             });
         let Some(init) = data.init else {
             if self.sema.undeduced_var_spec_without_init(v) {
+                #[cfg(debug_assertions)]
+                self.sema.note_var_init_guard(v);
                 return Ok(());
             }
             let uninit_place = var_place.unwrap_or(crate::performer::Performer::unswept(
                 crate::performer::SiteKind::TypeHead,
             ));
             self.sema.with_selection_place(Some(uninit_place), |s| s.act_on_uninit(v));
+            #[cfg(debug_assertions)]
+            self.sema.note_var_init_guard(v);
             return Ok(());
         };
         let style = data.spec.init_style();
@@ -589,6 +597,8 @@ impl Substituter<'_, '_, '_> {
             });
             self.sema.written_tl_claimant = claimant;
             self.sema.end_var_init_reads(reads, v);
+            #[cfg(debug_assertions)]
+            self.sema.note_var_init_guard(v);
             if let Some(ks) = var_init_key_scope {
                 let concrete = self.sema.ast.decls.var(v).and_then(|x| x.init);
                 let ok = concrete.is_some_and(|c| !self.sema.is_pure_var_init(init, Some(c)));
@@ -637,9 +647,13 @@ impl Substituter<'_, '_, '_> {
                 self.sema.recover_err(&[], at)
             };
             self.sema.act_on_init(v, crate::init::Initializer::Expr(e));
+            #[cfg(debug_assertions)]
+            self.sema.note_var_init_guard(v);
             Ok(())
         } else {
             self.sema.end_var_init_reads(reads, v);
+            #[cfg(debug_assertions)]
+            self.sema.note_var_init_guard(v);
             if let Some(ks) = var_init_key_scope {
                 self.sema.key_scope_close_as(
                     ks,

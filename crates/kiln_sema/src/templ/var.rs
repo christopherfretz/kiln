@@ -452,6 +452,7 @@ impl Sema<'_, '_> {
             == Some(SpecKind::ExplicitInstantiationDeclaration)
             && !self.might_be_constant_var(v)
         {
+            self.note_var_def_extern_suppressed(v);
             return;
         }
         self.inst.member_defs.remove(&v);
@@ -475,6 +476,7 @@ impl Sema<'_, '_> {
             std::mem::take(&mut self.lambda_mangle.template_default),
             self.lambda_mangle.signature.take(),
         );
+        let mut ran_var_init = false;
         self.in_inst_context(ctx, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.map_contexts(&pairs);
@@ -493,6 +495,7 @@ impl Sema<'_, '_> {
                 sub.type_begin = None;
             }
             sub.sema.initializing = Some(v);
+            ran_var_init = true;
             // A failure was diagnosed; the variable is left uninitialized.
             let _ = sub.var_init(pattern, v);
         });
@@ -504,6 +507,9 @@ impl Sema<'_, '_> {
         ) = saved_mangle;
         self.sess_window_end(crate::session::Key::Init(self.ast.first(v)), unit);
         self.pop_inst_frame();
+        if ran_var_init && self.ast.is_var_definition(v) {
+            self.note_var_def_instantiated(v);
+        }
         self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
     }
 
@@ -1284,8 +1290,13 @@ impl Sema<'_, '_> {
             // `InstantiateVariableDefinition` first; WP-907).
             if effect && !declaration {
                 self.module_note_explicit_inst_def(v);
+                self.inst.in_explicit_inst_def += 1;
                 self.instantiate_late_var_spec(v, name_loc);
                 self.instantiate_var_spec_init(v, name_loc);
+                self.note_var_def_explicit(v);
+                self.inst.in_explicit_inst_def -= 1;
+            } else if declaration && (effect || repeat_decl) {
+                self.note_var_def_extern_decl(v);
             }
             let anchor = (effect && !declaration).then(|| self.explicit_inst_anchor()).flatten();
             if effect || repeat_decl || after_spec {
@@ -1452,11 +1463,20 @@ impl Sema<'_, '_> {
         let redecl = self.builder().var_inst_redecl(m, lexical, name_loc, declared.0, vspec);
         self.note_spec_written_ns(redecl, d.qualifier, lexical);
         self.note_explicit_inst_decl(redecl);
-        if declaration || repeat_decl || after_spec {
+        if declaration {
+            if !after_spec {
+                self.note_var_def_extern_decl(m);
+            }
             return;
         }
+        if repeat_decl || after_spec {
+            return;
+        }
+        self.inst.in_explicit_inst_def += 1;
         self.instantiate_static_member_init(m, name_loc);
         self.instantiate_static_member_def(m, name_loc);
+        self.note_var_def_explicit(m);
+        self.inst.in_explicit_inst_def -= 1;
         if self.inst.member_defs.contains(&m) {
             // Defined later, or an error at the end of the TU (clang
             // `PerformPendingInstantiations`, spec/sema-templates.md §4.4),

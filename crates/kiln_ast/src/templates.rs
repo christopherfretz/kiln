@@ -30,6 +30,41 @@ use crate::names::DeclName;
 use crate::slot::ColdMap;
 use crate::types::{ArgView, TemplateArg, TypeFlags, TypeKind};
 
+/// One instantiated variable definition (or required-but-undefined /
+/// extern-suppressed variable) recorded in [`TemplateTables::var_def_insts`]
+/// (spec/ast.md §8, spec/sema-templates.md §4.4).
+///
+/// The table is a set (each canonical variable appears at most once); its
+/// iteration order is unspecified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
+pub struct VarDefInst {
+    /// Canonical first declaration of the variable.
+    pub var: DeclId,
+    /// Bitmask of `VarDefInst::*` flags.
+    pub flags: u8,
+}
+
+impl VarDefInst {
+    /// Named by an explicit instantiation definition of the variable or of an
+    /// enclosing class in this unit.
+    pub const EXPLICIT: u8 = 1 << 0;
+    /// Named by an explicit instantiation declaration (`extern template`) of
+    /// the variable or of an enclosing class in this unit (before or after),
+    /// or suppressed by one when required.
+    pub const EXTERN_DECL: u8 = 1 << 1;
+    /// Instantiated while importing a module unit (`module_current_unit != 0`).
+    pub const IMPORTED: u8 = 1 << 2;
+    /// Required in this unit (at use or during the end-of-unit drain), with no
+    /// definition made because the pattern has none in this unit.
+    pub const UNDEFINED: u8 = 1 << 3;
+    /// Declared `constexpr` or `constinit` on some redeclaration.
+    pub const CONST_DECLARED: u8 = 1 << 4;
+    /// Non-reference type that was already complete when recorded and is
+    /// trivially destructible (arrays of such included); never triggers type
+    /// completion.
+    pub const TRIVIAL_DTOR: u8 = 1 << 5;
+}
+
 /// A template parameter list ([temp.pre]/1): `template < params >
 /// requires-clause?`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
@@ -537,6 +572,10 @@ pub struct TemplateTables {
     /// translation unit names (first declarations), which clang hands to
     /// codegen as it loads them (spec/modules.md §7).
     ref_var_insts: Vec<(DeclId, bool, DeclId)>,
+    /// Set of instantiated variable definitions (plus extern-suppressed and
+    /// required-but-undefined variables) in this unit (spec/ast.md §8,
+    /// spec/sema-templates.md §4.4). Order is unspecified.
+    var_def_insts: Vec<VarDefInst>,
     /// Classes in `explicit_member_insts` whose members codegen defines
     /// only there, not where the class was first declared in its lexical
     /// context: an explicit instantiation definition following an
@@ -670,6 +709,7 @@ impl Default for TemplateTables {
             explicit_member_insts: FxHashMap::default(),
             end_of_tu_defs: Vec::new(),
             ref_var_insts: Vec::new(),
+            var_def_insts: Vec::new(),
             moved_class_insts: FxHashSet::default(),
             written_args: FxHashMap::default(),
             args_as_written: FxHashMap::default(),
@@ -1001,6 +1041,36 @@ impl TemplateTables {
         &self.ref_var_insts
     }
 
+    /// The set of instantiated variable definitions (plus extern-suppressed
+    /// and required-but-undefined variables) recorded in this unit
+    /// (spec/ast.md §8, spec/sema-templates.md §4.4). Order is unspecified.
+    pub fn var_def_insts(&self) -> &[VarDefInst] {
+        &self.var_def_insts
+    }
+
+    /// Appends a new [`VarDefInst`] entry and returns its index.
+    pub fn push_var_def_inst(&mut self, entry: VarDefInst) -> usize {
+        let idx = self.var_def_insts.len();
+        self.var_def_insts.push(entry);
+        idx
+    }
+
+    /// Updates the flags of `var_def_insts[idx]` by clearing `clear` and
+    /// setting `set`.
+    pub fn update_var_def_inst_flags(&mut self, idx: usize, set: u8, clear: u8) {
+        if let Some(e) = self.var_def_insts.get_mut(idx) {
+            e.flags = (e.flags & !clear) | set;
+        }
+    }
+
+    /// Sets `flag` bits on the existing entry for `var` (canonical first
+    /// declaration), if present.
+    pub fn mark_var_def_inst_flag(&mut self, var: DeclId, flag: u8) {
+        if let Some(e) = self.var_def_insts.iter_mut().find(|e| e.var == var) {
+            e.flags |= flag;
+        }
+    }
+
     /// Records the pattern of an instantiated decl that has no
     /// [`TemplLink`] (fields, enumerators, parameters, typedefs, locals).
     pub fn set_instantiated_from(&mut self, inst: DeclId, pattern: DeclId) {
@@ -1137,6 +1207,7 @@ impl HeapSize for TemplateTables {
         r.push(MemRow::of_vec("templ.member_specs", &self.member_specs));
         r.push(MemRow::of_vec("templ.end_of_tu_defs", &self.end_of_tu_defs));
         r.push(MemRow::of_vec("templ.ref_var_insts", &self.ref_var_insts));
+        r.push(MemRow::of_vec("templ.var_def_insts", &self.var_def_insts));
         r.push(MemRow::of_set("templ.preferred_named", &self.preferred_named));
         r.push(MemRow::of_map("templ.specializations", &self.specializations));
         let order = self.spec_order.values().map(|v| v.capacity() * 4).sum::<usize>() as u64;
@@ -1280,6 +1351,77 @@ impl Ast {
     pub fn template_info(&self, d: DeclId) -> Option<&TemplateInfo> {
         let n = self.decls.get(d);
         if is_template_kind(n.kind()) { self.templates.info(n.data()) } else { None }
+    }
+
+    /// Sets `flag` on every existing [`VarDefInst`] whose variable is owned
+    /// (directly or through nested classes) by class `cls_first`.
+    pub fn mark_var_def_inst_flag_under_class(&mut self, cls_first: DeclId, flag: u8) {
+        let decls = &self.decls;
+        let redecls = &self.redecls;
+        let first_of = |d: DeclId| decls.redecl(d).map_or(d, |r| redecls.get(r.group).first);
+        for e in &mut self.templates.var_def_insts {
+            let mut c = decls.get(e.var).ctx();
+            while let Some(x) = c {
+                if decls.get(x).kind() != DeclKind::CXXRecord {
+                    break;
+                }
+                if first_of(x) == cls_first {
+                    e.flags |= flag;
+                    break;
+                }
+                c = decls.get(x).ctx();
+            }
+        }
+    }
+
+    /// One line per entry of [`TemplateTables::var_def_insts`], sorted
+    /// deterministically by formatted line (no `DeclId`, location, or hash
+    /// order; spec/ast.md §8).
+    pub fn dump_var_def_insts(&self) -> String {
+        let names = crate::dump::AstNames::for_debug_info_at(self, None, &[]);
+        let mut lines = Vec::with_capacity(self.templates.var_def_insts().len());
+        for e in self.templates.var_def_insts() {
+            let mut line = String::new();
+            crate::types::TypeNames::write_decl_name(&names, e.var, true, &mut line);
+            if let Some((_, spec)) = self.spec_info(e.var) {
+                crate::types::write_arg_list_scoped_of(
+                    &self.types,
+                    &names,
+                    e.var,
+                    spec.print_args,
+                    &mut line,
+                );
+            }
+            if e.flags != 0 {
+                line.push_str(" flags=");
+                let bits = [
+                    (VarDefInst::EXPLICIT, "EXPLICIT"),
+                    (VarDefInst::EXTERN_DECL, "EXTERN_DECL"),
+                    (VarDefInst::IMPORTED, "IMPORTED"),
+                    (VarDefInst::UNDEFINED, "UNDEFINED"),
+                    (VarDefInst::CONST_DECLARED, "CONST_DECLARED"),
+                    (VarDefInst::TRIVIAL_DTOR, "TRIVIAL_DTOR"),
+                ];
+                let mut first = true;
+                for (bit, label) in bits {
+                    if e.flags & bit != 0 {
+                        if !first {
+                            line.push(',');
+                        }
+                        line.push_str(label);
+                        first = false;
+                    }
+                }
+            }
+            lines.push(line);
+        }
+        lines.sort();
+        let mut out = String::new();
+        for l in lines {
+            out.push_str(&l);
+            out.push('\n');
+        }
+        out
     }
 
     /// The parameter record of template parameter `d`.

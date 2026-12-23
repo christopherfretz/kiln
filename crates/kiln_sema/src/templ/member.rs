@@ -168,7 +168,11 @@ impl Substituter<'_, '_, '_> {
                 self.sema.inst.deferred_inits.insert(v);
             }
         } else {
-            self.var_init(m, v)?;
+            let r = self.var_init(m, v);
+            if self.sema.ast.is_var_definition(v) {
+                self.sema.note_var_def_instantiated(v);
+            }
+            r?;
         }
         Ok(v)
     }

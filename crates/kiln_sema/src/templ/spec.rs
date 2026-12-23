@@ -1501,6 +1501,9 @@ impl Sema<'_, '_> {
                 SpecKind::ExplicitSpecialization | SpecKind::ExplicitInstantiationDeclaration,
                 true,
             ) => {
+                if info.kind == SpecKind::ExplicitInstantiationDeclaration {
+                    self.note_var_def_extern_decl(spec);
+                }
                 let dump_kind = (info.kind == SpecKind::ExplicitSpecialization).then_some(true);
                 return Ok(self.add_explicit_class_inst_redecl(
                     spec, keyword, qualifier, lexical, name_loc, has_qual, dump_kind,
@@ -1514,6 +1517,9 @@ impl Sema<'_, '_> {
                     declaration,
                     name_loc,
                 )? {
+                    if declaration && info.kind != SpecKind::ExplicitSpecialization {
+                        self.note_var_def_extern_decl(spec);
+                    }
                     return Ok(self.add_explicit_class_inst_redecl(
                         spec,
                         keyword,
@@ -1532,7 +1538,14 @@ impl Sema<'_, '_> {
             // instantiation's written arguments.
             self.ast.templates.set_args_as_written(spec, written_list, false);
         }
-        if self.ast.definition(spec).is_none() && !self.instantiate_explicit(spec, name_loc) {
+        if !declaration {
+            self.inst.in_explicit_inst_def += 1;
+        }
+        let ok = self.ast.definition(spec).is_some() || self.instantiate_explicit(spec, name_loc);
+        if !declaration {
+            self.inst.in_explicit_inst_def -= 1;
+        }
+        if !ok {
             return Err(());
         }
         let kind = if declaration {
@@ -1548,6 +1561,8 @@ impl Sema<'_, '_> {
         });
         if !declaration {
             self.module_note_explicit_inst_def(spec);
+        } else {
+            self.note_var_def_extern_decl(spec);
         }
         let written_decl = if first_explicit {
             self.builder().declare_spec_in(spec, lexical, name_loc);
@@ -1573,7 +1588,14 @@ impl Sema<'_, '_> {
                 None,
             )
         };
+        if !declaration {
+            self.inst.in_explicit_inst_def += 1;
+        }
         self.instantiate_members_of(spec, name_loc, declaration, 0);
+        if !declaration {
+            self.note_var_def_explicit(spec);
+            self.inst.in_explicit_inst_def -= 1;
+        }
         // The vtable of an explicit instantiation definition is emitted
         // with it, so its virtual members are odr-used: an implicit
         // virtual destructor is defined here (clang
@@ -1822,7 +1844,14 @@ impl Sema<'_, '_> {
             _ => {}
         }
         let fresh = self.ast.definition(m).is_none();
-        if !self.instantiate_class(m, name_loc, false) {
+        if !declaration {
+            self.inst.in_explicit_inst_def += 1;
+        }
+        let ok = self.instantiate_class(m, name_loc, false);
+        if !declaration {
+            self.inst.in_explicit_inst_def -= 1;
+        }
+        if !ok {
             if self.ast.definition(m).is_none()
                 && !self.ast.decls.get(m).has(DeclFlags::INVALID)
                 && let Some(pattern) = self.ast.instantiated_from(m)
@@ -1868,7 +1897,16 @@ impl Sema<'_, '_> {
                 self.ast.templates.add_explicit_member_inst(after, m);
             }
         }
+        if !declaration {
+            self.inst.in_explicit_inst_def += 1;
+        }
         self.instantiate_members_of(m, name_loc, declaration, 0);
+        if !declaration {
+            self.note_var_def_explicit(m);
+            self.inst.in_explicit_inst_def -= 1;
+        } else {
+            self.note_var_def_extern_decl(m);
+        }
         if !declaration {
             self.mark_vtable_used(m, name_loc);
         }
