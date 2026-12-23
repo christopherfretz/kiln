@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use kiln_ast::ConstValueId;
 use kiln_ast::exact_map::DeclAnswers;
-use kiln_oven::{EvalFailure, FoldValue, FrameObject, Overflow, StaticInitEval};
+use kiln_oven::{DeclaredInit, EvalFailure, FoldValue, FrameObject, Overflow, StaticInitEval};
 use kiln_sema::EvalAnswer;
 
 fn assert_implements_eval_answer<R: EvalAnswer>() {}
@@ -33,6 +33,7 @@ fn eval_answer_implemented_for_all_with_oven_result_types() {
     assert_implements_eval_answer::<EvalFailure>();
     assert_implements_eval_answer::<FoldValue>();
     assert_implements_eval_answer::<StaticInitEval>();
+    assert_implements_eval_answer::<DeclaredInit>();
     assert_implements_eval_answer::<Overflow>();
     assert_implements_eval_answer::<FrameObject>();
     assert_implements_eval_answer::<Vec<u8>>();

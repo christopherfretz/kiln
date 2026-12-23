@@ -1298,7 +1298,7 @@ fn all_dumps() -> Vec<String> {
     let (located, sm, main) = located();
     let fixtures = vec![spec_example(), decl_kinds(), located];
     let mut out = Vec::new();
-    for bits in 0..32u32 {
+    for bits in 0..64u32 {
         let opts = DumpOptions {
             ids: bits & 1 != 0,
             locs: bits & 2 != 0,
@@ -1309,6 +1309,7 @@ fn all_dumps() -> Vec<String> {
             sources: Some(&sm),
             main_file: Some(main),
             written_tags: false,
+            verdicts: bits & 32 != 0,
         };
         for x in &fixtures {
             out.push(x.dump_with(&opts));

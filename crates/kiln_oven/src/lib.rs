@@ -221,6 +221,18 @@ fn apply_fold_policy(
     }
 }
 
+/// The result of [`Oven::declared_init`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeclaredInit {
+    /// A constant initializer, with its value.
+    Constant(ConstValueId),
+    /// Not a constant initializer.
+    NotConstant,
+    /// No verdict: a host call was refused, or a resource or nesting limit
+    /// ended the evaluation. Whoever asks later evaluates again.
+    Undecided,
+}
+
 /// The result of [`Oven::static_init`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StaticInitEval {
@@ -232,6 +244,7 @@ pub enum StaticInitEval {
     /// Neither: why the constant initialization failed.
     NotConstant(FailKind),
 }
+
 pub use frame::{FrameEval, FrameObject};
 use host::HostMode;
 pub use host::{HostCalls, HostError, HostOut};
@@ -2130,6 +2143,90 @@ impl Oven {
         #[cfg(feature = "op-stats")]
         trial_stats::end(trial, "fold_constant_init", r.is_some(), self.memo.hits);
         r
+    }
+
+    /// [`Oven::fold_constant_init`] of an automatic variable, at its
+    /// declaration (spec/ast.md §9.2): the same evaluation, but a host call
+    /// is refused silently, as when a use of the variable is classified
+    /// (spec/host-calls.md §4: a function definition never calls the
+    /// handler), and an evaluation that ended for a reason that is not the
+    /// initializer's own gives no verdict.
+    pub fn declared_init(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        var: DeclId,
+    ) -> DeclaredInit {
+        #[cfg(feature = "op-stats")]
+        let trial = trial_stats::begin(bridge.ast(), Some(e), self.memo.hits);
+        self.last_rejected = FoldFlags::NONE;
+        // As in `fold_constant_init`: below compat 22 the flags of the
+        // variables read are inherited, which only a checked run does.
+        let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
+        let is_ref =
+            bridge.ast().decls.get(var).ty().is_none_or(|t| bridge.ast().types.is_reference(t));
+        let r =
+            match (!track_c19 && !is_ref).then(|| self.leaf_fold(bridge, e, Some(var))).flatten() {
+                Some(r) => r.map_or(DeclaredInit::NotConstant, DeclaredInit::Constant),
+                None => self.declared_init_full(bridge, e, var, track_c19),
+            };
+        #[cfg(feature = "op-stats")]
+        trial_stats::end(
+            trial,
+            "declared_init",
+            matches!(r, DeclaredInit::Constant(_)),
+            self.memo.hits,
+        );
+        r
+    }
+
+    /// [`Oven::declared_init`] by the full path.
+    fn declared_init_full(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        var: DeclId,
+        track_c19: bool,
+    ) -> DeclaredInit {
+        let saved_checking = if track_c19 {
+            if self.has_unverified_vars {
+                let base = self.nested_frame_base();
+                self.verify_unchecked_vars(bridge, base);
+            }
+            Some(std::mem::replace(&mut self.checking_next, true))
+        } else {
+            None
+        };
+        let mark = self.trial_mark();
+        // An outermost evaluation counts its nesting cutoffs from zero, a
+        // nested one goes on counting the enclosing evaluation's.
+        let hits0 = if self.ctx_depth == 0 { 0 } else { self.run.nesting_hits };
+        let host = self.host_enter(HostMode::Silent);
+        let refused = std::mem::replace(&mut self.host.refused, false);
+        let (r, c) = self.eval_ctx(bridge, e, Some(var), true, false, true);
+        let host_refused = self.host.refused;
+        // An enclosing evaluation that asks too sees a refusal in here.
+        self.host.refused |= refused;
+        self.host_leave(host);
+        if let Some(prev) = saved_checking {
+            self.checking_next = prev;
+        }
+        self.last_rejected = c.rejected;
+        if host_refused || self.run.nesting_hits != hits0 {
+            return DeclaredInit::Undecided;
+        }
+        match r {
+            Ok(v) => DeclaredInit::Constant(v),
+            Err(f) => {
+                self.reclaim_failed(mark);
+                match f.kind {
+                    FailKind::NotConstant | FailKind::Destruction => DeclaredInit::NotConstant,
+                    FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit => {
+                        DeclaredInit::Undecided
+                    }
+                }
+            }
+        }
     }
 
     /// How the initializer `e` of variable `var`, of static or thread

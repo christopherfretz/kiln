@@ -37,6 +37,7 @@ pub mod fp;
 pub mod friend_form;
 pub mod friend_view;
 pub mod ids;
+pub mod init_verdict;
 pub mod journal;
 pub mod lambda;
 mod layout_sugar;

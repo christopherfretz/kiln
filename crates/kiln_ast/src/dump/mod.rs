@@ -80,6 +80,9 @@ pub struct DumpOptions<'a> {
     pub implicit: bool,
     /// Include top-level declarations of files other than `main_file`.
     pub all_files: bool,
+    /// Print ` init-verdict=<word>` on each variable declaration that has
+    /// an initializer ([`Ast::init_verdict`], spec/ast.md §29.8).
+    pub verdicts: bool,
     /// Print only the matching declarations, each as its own tree.
     pub filter: Option<Filter>,
     /// The source manager the AST's locations refer to. Without it no
@@ -102,6 +105,7 @@ impl std::fmt::Debug for DumpOptions<'_> {
             .field("canonical_types", &self.canonical_types)
             .field("implicit", &self.implicit)
             .field("all_files", &self.all_files)
+            .field("verdicts", &self.verdicts)
             .field("filter", &self.filter)
             .field("sources", &self.sources.is_some())
             .field("main_file", &self.main_file)
@@ -1695,6 +1699,13 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                     self.line.push_str(" static-destroy=");
                     self.line.push_str(x.name());
                 }
+            }
+            if self.opts.verdicts
+                && v.init.is_some()
+                && let Some(w) = ast.init_verdict(d)
+            {
+                self.line.push_str(" init-verdict=");
+                self.line.push_str(w.name());
             }
         } else if let Some(p) = decls.param(d) {
             let p = *p;

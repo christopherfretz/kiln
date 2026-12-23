@@ -28,7 +28,7 @@ use crate::{SharedWriter, make_engine};
 pub struct SyntaxJob<'j>(pub Job<'j>);
 
 /// The dump options of `-fdump-ast=<opts>` (`ids`, `locs`, `canonical`,
-/// `implicit`, `all-files`), or the unknown option.
+/// `implicit`, `all-files`, `verdicts`), or the unknown option.
 pub fn dump_options<'a>(
     opts: &str,
     filter: Option<String>,
@@ -48,6 +48,7 @@ pub fn dump_options<'a>(
             "canonical" => d.canonical_types = true,
             "implicit" => d.implicit = true,
             "all-files" => d.all_files = true,
+            "verdicts" => d.verdicts = true,
             _ => return Err(o.to_owned()),
         }
     }

@@ -140,6 +140,21 @@ impl EvalAnswer for kiln_oven::StaticInitEval {
     }
 }
 
+impl sealed::Sealed for kiln_oven::DeclaredInit {}
+impl EvalAnswer for kiln_oven::DeclaredInit {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        match *self {
+            Self::Constant(v) => {
+                out.mix_val_tag(0x17);
+                v.record_eval_answer(out);
+            }
+            Self::NotConstant => out.mix_val_tag(0x18),
+            Self::Undecided => out.mix_val_tag(0x19),
+        }
+    }
+}
+
 impl sealed::Sealed for kiln_oven::Overflow {}
 impl EvalAnswer for kiln_oven::Overflow {
     #[inline]
@@ -1022,6 +1037,18 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             return None;
         }
         self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_constant_init(b, e, var))
+    }
+
+    /// Whether the initializer `e` of automatic variable `var` is constant
+    /// at its declaration ([`Oven::declared_init`]; spec/ast.md §9.2).
+    /// Silent. The written-reference keys of the code around `var` are not
+    /// charged: what asks about `var` later charges its own read.
+    pub(crate) fn declared_init(&mut self, e: ExprId, var: DeclId) -> kiln_oven::DeclaredInit {
+        self.clear_last_eval_rejected();
+        if !self.eval_stack_ok(e) {
+            return kiln_oven::DeclaredInit::Undecided;
+        }
+        self.with_oven(None, EvalRoot::Continuation, |oven, b| oven.declared_init(b, e, var))
     }
 
     /// How the initializer `e` of variable `var` of static or thread

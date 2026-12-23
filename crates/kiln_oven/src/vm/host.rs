@@ -47,7 +47,10 @@ impl Oven {
         // it is memoized (§5).
         self.run.impure += 1;
         let speculative = match self.host.mode {
-            HostMode::Silent => return Err(Fault::Quiet),
+            HostMode::Silent => {
+                self.host.refused = true;
+                return Err(Fault::Quiet);
+            }
             HostMode::Speculative => true,
             HostMode::Allowed => {
                 self.run.is_fold()

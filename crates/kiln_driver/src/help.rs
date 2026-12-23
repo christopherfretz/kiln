@@ -326,7 +326,7 @@ COMPILE-TIME EVALUATION:
 
 KILN DEVELOPMENT:
   -fdump-ast[=<options>]  With -fsyntax-only: dump the AST (options: ids,
-                          locs, canonical, implicit, all-files)
+                          locs, canonical, implicit, all-files, verdicts)
   -fdump-ast-filter=<text>
                           Dump only the declarations whose qualified name
                           contains <text>

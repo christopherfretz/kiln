@@ -17,7 +17,7 @@ use kiln_ast::types::{
     AutoKeyword, BuiltinType, ExcSpec, FuncInfo, ParamAbi, Quals, RefQual, TagKeyword, TypeFlags,
     TypeView,
 };
-use kiln_ast::{AttrId, DeclHead, DeclId, ExprId, QualType, StmtId, StringLitId};
+use kiln_ast::{AttrId, ConstValueId, DeclHead, DeclId, ExprId, QualType, StmtId, StringLitId};
 use kiln_diag::{DiagId, FixIt};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
@@ -42,7 +42,7 @@ use crate::vector::VectorAttrPos;
 use crate::{Sema, target};
 use kiln_ast::templates::is_template_kind;
 use kiln_ast::written_refs::{ElaboratedOutcome, ElaboratedUse, REF_DEPENDENT, RefUdirPath};
-use kiln_oven::{EvalContext, EvalKind};
+use kiln_oven::{DeclaredInit, EvalContext, EvalKind};
 
 /// Result of rebuilding a nested-name-specifier in the current instantiation
 /// ([`Sema::rebuild_ci_nns_info`]).
@@ -10994,52 +10994,93 @@ impl Sema<'_, '_> {
 
     /// [expr.const]/2: a potentially-constant variable is usable in
     /// constant expressions only from its initializing declaration on, so
-    /// the value of a namespace-scope `const` integral or enumeration
-    /// variable is fixed where its initializer is: one that reads a
-    /// variable whose initializer is not yet seen (`extern const int a;
-    /// const int b = a; const int a = 1;`) stays not constant, rather than
-    /// being folded from a later definition at the point of use. Silent
-    /// (the variable may never be used in a constant expression); clang's
+    /// the value of a `const` integral or enumeration variable, or of an
+    /// automatic reference, is fixed where its initializer is: one that
+    /// reads a variable whose initializer is not yet seen (`extern const
+    /// int a; const int b = a; const int a = 1;`) or calls a function not
+    /// yet defined stays not constant, rather than being folded from a
+    /// later definition at the point of use. Silent (the variable may
+    /// never be used in a constant expression); clang's
     /// `CheckCompleteVariableDeclaration` caches the same evaluation.
     fn fix_const_int_init(&mut self, v: DeclId, e: ExprId) {
-        let vn = *self.ast.decls.get(v);
-        let Some(ty) = vn.ty() else { return };
-        let q = self.ast.types.effective_quals(ty);
-        let c = self.ast.types.canonical(ty);
-        if !q.is_const()
-            || q.is_volatile()
-            || !(self.ast.types.is_integral(c) || self.ast.types.as_enum(c).is_some())
-            || vn.has(DeclFlags::INVALID)
-            || !self.has_static_storage(v)
-            || self.is_dependent_type(ty)
-            || self.has_errors_in(e)
-            || self.expr_is_value_dependent(e)
+        if !self.has_static_storage(v) {
+            self.fix_local_init(v, e);
+            return;
+        }
+        if !self.is_const_int_var(v)
+            || !self.init_verdict_possible(v, e)
             || self.ast.decls.begin_eval(v).is_err()
         {
             return;
         }
-        match self.fold_constant_init(e, v) {
-            Some(cv) => {
-                let rej = self.last_eval_rejected();
-                if rej == 0 {
-                    self.ast.decls.finish_eval(v, Some(cv));
-                } else if self.clang_compat >= 22 {
-                    // At compat >= 22, an initializer that relied on rejected
-                    // behaviour (e.g. out-of-range unscoped enum conversion) is
-                    // NOT a constant initializer (clang 22
-                    // `CheckCompleteVariableDeclaration`, WP-3787): record
-                    // `NotConstant` so `static_assert` rejects it.
-                    self.ast.decls.finish_eval(v, None);
-                } else {
-                    // At compat < 22, keep the constant value (matching clang 19)
-                    // and record its reliance bits on the AST for checked silent
-                    // folds.
-                    self.ast.decls.finish_eval(v, Some(cv));
-                    self.note_var_eval_rejected(v, rej);
-                }
-            }
-            None => self.ast.decls.finish_eval(v, None),
+        let value = self.fold_constant_init(e, v);
+        self.finish_init_verdict(v, value);
+    }
+
+    /// The verdict of an automatic `const` integral or enumeration
+    /// variable or reference `v` initialized by `e`, taken at its
+    /// declaration (spec/ast.md §9.2; for a specialization, when its body
+    /// is instantiated) and never revised. A variable that already has one
+    /// (`constexpr`) keeps it; C has no such variables (clang
+    /// `mightBeUsableInConstantExpressions`). An evaluation that gives no
+    /// verdict (a host call, a resource limit) leaves the variable
+    /// `NotEvaluated`: each use then decides, as before.
+    pub(crate) fn fix_local_init(&mut self, v: DeclId, e: ExprId) {
+        let Some(ty) = self.ast.decls.get(v).ty() else { return };
+        if self.is_c()
+            || self.has_static_storage(v)
+            || !self.has_automatic_storage(v)
+            || !(self.ast.types.is_reference(ty) || self.is_const_int_var(v))
+            || !self.init_verdict_possible(v, e)
+            || self.ast.decls.begin_eval(v).is_err()
+        {
+            return;
         }
+        match self.declared_init(e, v) {
+            DeclaredInit::Constant(c) => self.finish_init_verdict(v, Some(c)),
+            DeclaredInit::NotConstant => self.finish_init_verdict(v, None),
+            DeclaredInit::Undecided => self.ast.decls.abort_eval(v),
+        }
+    }
+
+    /// Whether `v` is a `const` non-volatile variable of integral or
+    /// enumeration type.
+    fn is_const_int_var(&self, v: DeclId) -> bool {
+        let Some(ty) = self.ast.decls.get(v).ty() else { return false };
+        let q = self.ast.types.effective_quals(ty);
+        let c = self.ast.types.canonical(ty);
+        q.is_const()
+            && !q.is_volatile()
+            && (self.ast.types.is_integral(c) || self.ast.types.as_enum(c).is_some())
+    }
+
+    /// Whether the initializer `e` of `v` can be evaluated at the
+    /// declaration: valid, and not dependent.
+    fn init_verdict_possible(&mut self, v: DeclId, e: ExprId) -> bool {
+        let vn = *self.ast.decls.get(v);
+        !vn.has(DeclFlags::INVALID)
+            && vn.ty().is_some_and(|ty| !self.is_dependent_type(ty))
+            && !self.has_errors_in(e)
+            && !self.expr_is_value_dependent(e)
+    }
+
+    /// Records the verdict on `v` (`Evaluating`): the value `value` of its
+    /// initializer, or not constant.
+    fn finish_init_verdict(&mut self, v: DeclId, value: Option<ConstValueId>) {
+        let rej = if value.is_some() { self.last_eval_rejected() } else { 0 };
+        if rej != 0 && self.clang_compat >= 22 {
+            // At compat >= 22, an initializer that relied on rejected
+            // behaviour (e.g. out-of-range unscoped enum conversion) is
+            // NOT a constant initializer (clang 22
+            // `CheckCompleteVariableDeclaration`, WP-3787): record
+            // `NotConstant` so `static_assert` rejects it.
+            self.ast.decls.finish_eval(v, None);
+            return;
+        }
+        self.ast.decls.finish_eval(v, value);
+        // At compat < 22, keep the constant value (matching clang 19) and
+        // record its reliance bits on the AST for checked silent folds.
+        self.note_var_eval_rejected(v, rej);
     }
 
     /// Remembers where `constinit` was written on `v`.
@@ -16038,7 +16079,7 @@ impl Sema<'_, '_> {
     /// An operand's value in the "expression evaluates to" note (clang
     /// `ConvertAPValueToString`): a float as `APFloat::toString` prints
     /// it (`1`, `2.5E+10`, `+Inf`).
-    fn comparison_value_text(&self, v: kiln_ast::ids::ConstValueId) -> String {
+    fn comparison_value_text(&self, v: ConstValueId) -> String {
         match self.ast.consts.scalar(v) {
             Some(kiln_ast::consts::Scalar::Float { kind, bits, .. }) => {
                 kiln_ast::consts::fltstr::to_string(kind, bits, 0)

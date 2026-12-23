@@ -2501,6 +2501,26 @@ impl Oven {
                 self.thaw_into(b, cv, p, top);
                 p
             }
+            // Decided at its declaration, now constant: something its
+            // initializer needs was defined or completed later. The
+            // verdict stands and later folds do not read the variable.
+            VarEvalState::NotConstant
+                if let Some(init) = info.init
+                    && self.settled_local(b, d)
+                    && self.run.nesting < MAX_NESTING =>
+            {
+                let hits0 = self.run.nesting_hits;
+                match self.eval_var_init_as_declared(b, g, d, ty, init, top, hu) {
+                    Ok(p) => {
+                        let a = self.mem.alloc_of_mut(Ptr::decode(p));
+                        a.flags = flags::EXTERNAL | flags::CONST;
+                        a.origin = Origin::External(d);
+                        p
+                    }
+                    Err(p) if self.run.var_limit.is_some() || self.run.nesting_hits != hits0 => p,
+                    Err(_) => self.refold_var_init(b, g, d, ty, init, top, hu),
+                }
+            }
             VarEvalState::NotConstant => match info.init {
                 // Not constant-initialized: a fold reads the value of its
                 // initializer evaluated non-manifestly (below).
@@ -2555,6 +2575,36 @@ impl Oven {
                 }
             }
         }
+    }
+
+    /// Whether `d` is an automatic variable whose verdict was taken at its
+    /// declaration (sema's `fix_local_init`, spec/ast.md §9.2). A
+    /// `constexpr` one that failed is an error of its own.
+    fn settled_local(&self, b: &mut dyn SemaBridge, d: DeclId) -> bool {
+        is_local_var(b.ast(), d) && !is_constexpr_var(b.ast(), d)
+    }
+
+    /// [`Oven::eval_var_init`] as sema's verdict at the declaration
+    /// evaluated it, without the modes of code generation's folds: `Ok`
+    /// for a variable that was not constant there means that something
+    /// defined or completed since then makes it constant.
+    #[allow(clippy::too_many_arguments)]
+    fn eval_var_init_as_declared(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        g: u32,
+        d: DeclId,
+        ty: OTy,
+        init: ExprId,
+        top: u32,
+        hu: u16,
+    ) -> Result<u64, u64> {
+        let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_c_static);
+        (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_c_static) =
+            (false, false, false, false);
+        let r = self.eval_var_init(b, g, d, ty, init, top, hu, false, true);
+        (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_c_static) = modes;
+        r
     }
 
     /// The object of potentially-constant variable `d` whose constant

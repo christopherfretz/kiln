@@ -1227,6 +1227,12 @@ impl Sema<'_, '_> {
         let r = self.build_decl_ref(hv, loc);
         self.ast.decls.set_ty(b, t);
         let _ = self.ast.decls.set_binding(b, r, Some(hv));
+        // Once the binding names its holding variable: only then is the
+        // object of a prvalue `get<i>` known as the variable's own (CWG
+        // 3135, `Ast::holding_object`), whose address is constant.
+        if !vspec.is_constexpr() && !vspec.is_constinit() {
+            self.fix_local_init(hv, init);
+        }
         Some(true)
     }
 
