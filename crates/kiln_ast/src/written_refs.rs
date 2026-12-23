@@ -9520,8 +9520,8 @@ mod tests {
             let complete = set(&mut t, RefLookup::Unqualified, 0);
             let open = set(&mut t, RefLookup::Adl, cause);
             let closed = set(&mut t, RefLookup::Adl, 0);
-            let open = AdlSet::default().with_found(Some(open));
-            let closed = AdlSet::default().with_found(Some(closed));
+            let open = AdlSet::new(&[], &[], &[]).with_found(Some(open));
+            let closed = AdlSet::new(&[], &[], &[]).with_found(Some(closed));
 
             let main =
                 [(ordinary, &closed), (complete, &open), (complete, &closed)].map(|(o, a)| {

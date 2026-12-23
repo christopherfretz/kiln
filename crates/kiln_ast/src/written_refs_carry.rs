@@ -5162,7 +5162,7 @@ mod tests {
                 assert!(refs.adl_equal_but_candidates(Some(*a), Some(*b)));
             }
         }
-        let other = refs.intern_adl(AdlSet::default().with_found(Some(some)));
+        let other = refs.intern_adl(AdlSet::new(&[], &[], &[]).with_found(Some(some)));
         assert!(!refs.adl_equal_but_candidates(Some(ids[0]), Some(other)));
         assert_eq!(refs.adl_without_candidates(ids[0]), ids[3]);
         // The union keeps every candidate and every cause.
@@ -5237,6 +5237,6 @@ mod tests {
         assert!(refused(&|s| s.candidate_rows[0].1 = wild));
         assert!(refused(&|s| s.candidate_token_less.push((TokenLessId::from_index(5), ord))));
         assert!(refused(&|s| s.candidate_token_less[0].1 = wild));
-        assert!(refused(&|s| s.adl_sets.push(AdlSet::default().with_found(Some(wild)))));
+        assert!(refused(&|s| s.adl_sets.push(AdlSet::new(&[], &[], &[]).with_found(Some(wild)))));
     }
 }

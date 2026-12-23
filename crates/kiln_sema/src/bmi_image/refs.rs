@@ -7958,7 +7958,7 @@ mod tests {
             }),
             ("unknown flag", |t| t.search_pool[1][0] |= 4 << 16),
             ("flags past a byte", |t| t.search_pool[1][0] |= 0x100 << 16),
-            ("found set past the sets", |t| t.search_pool[0][2] = 1),
+            ("found set past the sets", |t| t.search_pool[0][2] = 99),
             ("found set without an ADL search", |t| t.search_pool[1][1] = 0),
             ("ADL search without its found set", |t| t.search_pool[0][1] = NONE),
             ("member-rev on `!=`", |t| t.search_pool[0][0] |= 2 << 8),

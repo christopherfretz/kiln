@@ -36,7 +36,7 @@ Ready operator co_await(Any) noexcept;
 namespace acme {
 struct Aw {};
 Ready operator co_await(Aw);
-template <class T> auto operator co_await(T) -> typename T::none;
+struct Low { Low(Aw) noexcept; }; Ready operator co_await(Low) noexcept;
 } // namespace acme
 namespace legacy { struct Aw {}; }
 task one() { co_await acme::Aw{}; }
