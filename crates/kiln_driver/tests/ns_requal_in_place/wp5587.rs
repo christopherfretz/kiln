@@ -7,9 +7,11 @@ use std::collections::BTreeMap;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{QualStep, RefRole, RouteKind, RouteState};
 use kiln_driver::{
-    UsingDeclarationRoutes, UsingRouteUnknown, projected_respell_target,
-    respell_admissible_projected, using_declaration_routes,
+    UsingDeclarationRoutes, UsingRouteUnknown, projected_respell_target, requal_admissible,
+    respell_admissible, respell_admissible_projected, respell_admissible_written,
+    using_declaration_routes,
 };
+use kiln_source::symbol::Symbol;
 
 use super::*;
 
@@ -645,4 +647,234 @@ namespace legacy { int u() { return static_cast<int>(a); } }
         using_declaration_routes(ast, &sm, row, None),
         UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin),
     );
+}
+
+/// The components of `ns` from the translation unit, unnamed ones left out.
+fn ns_path(ast: &kiln_ast::Ast, ns: DeclId) -> Vec<Symbol> {
+    let mut out = Vec::new();
+    let mut cur = Some(ns);
+    while let Some(d) = cur {
+        out.extend(ast.decls.get(d).name().as_ident());
+        cur = ast.decls.get(d).ctx();
+    }
+    out.reverse();
+    out
+}
+
+/// The translation unit and every namespace, once each.
+fn all_targets(ast: &kiln_ast::Ast) -> Vec<DeclId> {
+    let mut out = vec![ast.primary_context(ast.tu)];
+    for d in ast.namespace_defs() {
+        let ns = ast.primary_context(d.decl);
+        if !out.contains(&ns) {
+            out.push(ns);
+        }
+    }
+    out
+}
+
+/// What the three queries that take a target answer for `row`: each target of
+/// `targets`, rooted and unrooted, each number of replaced components, and as
+/// the written path each target's full path and its last component.
+fn direct_answers(
+    fe: &FrontEnd<'_, '_>,
+    sess: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    targets: &[DeclId],
+) -> Vec<(String, String)> {
+    let ast = fe.ast;
+    let text = |path: &[Symbol]| {
+        path.iter().map(|&s| ast.symbols().as_str(s)).collect::<Vec<_>>().join("::")
+    };
+    let mut written: Vec<Vec<Symbol>> = Vec::new();
+    for &ns in targets {
+        let full = ns_path(ast, ns);
+        let last: Vec<Symbol> = full.last().copied().into_iter().collect();
+        for path in [full, last] {
+            if !path.is_empty() && !written.contains(&path) {
+                written.push(path);
+            }
+        }
+    }
+    let answer = |r: Result<Vec<Symbol>, RequalReason>| match r {
+        Ok(path) => format!("Ok({})", text(&path)),
+        Err(e) => format!("{e:?}"),
+    };
+    let mut out = Vec::new();
+    for &ns in targets {
+        let (name, target) = (name_of(fe, ns), NsRef::Real(ns));
+        for rooted in [false, true] {
+            let at = format!("{name}{}", if rooted { " rooted" } else { "" });
+            out.push((
+                format!("requal {at}"),
+                answer(requal_admissible(sess, row, target, rooted)),
+            ));
+            for replaced in [0, 1] {
+                out.push((
+                    format!("respell/{replaced} {at}"),
+                    answer(respell_admissible(sess, row, replaced, target, rooted)),
+                ));
+                for path in &written {
+                    let r = respell_admissible_written(sess, row, replaced, target, path, rooted);
+                    out.push((
+                        format!("written/{replaced} {at} as {}", text(path)),
+                        answer(r.map(|()| Vec::new())),
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Runs `check` on `program` in `form`, ill-formed or not.
+fn with_form<T: Send>(
+    program: &str,
+    form: Form,
+    compat: &str,
+    check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
+) -> T {
+    let sources = Sources::new("", &written(program, form));
+    let mut args: Vec<String> = TARGET_ARGS.iter().map(|s| (*s).to_owned()).collect();
+    args.push("-fsyntax-only".to_owned());
+    args.push(format!("-fclang-compat={compat}"));
+    args.push(sources.0.join("main.cpp").to_string_lossy().into_owned());
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.decl_extents = true;
+    opts.pp_record = true;
+    opts.pp_record_scope = kiln_pp::PpRecordScope::Full;
+    opts.token_table = true;
+    opts.record_lookups = true;
+    run_front_end("kiln++", &args, opts, |fe| check(fe)).unwrap().value.expect("the check ran")
+}
+
+/// The answers of [`direct_answers`] for each use of `program`: in the
+/// unedited session, with each named namespace renamed and with each opening
+/// split off by itself.
+fn direct_facts(program: &str, form: Form, compat: &str) -> Vec<(String, Vec<(String, String)>)> {
+    with_form(program, form, compat, |fe| {
+        let ast = fe.ast;
+        let pp = fe.pp.record().unwrap();
+        let acme = ast.symbols().intern("acme");
+        let acme_path = [acme];
+        let targets = all_targets(ast);
+        let mut out = Vec::new();
+        for ((line, col), row) in uses(fe, program) {
+            let none = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+            out.push((format!("{line}:{col} unedited"), direct_answers(fe, &none, row, &targets)));
+            for &ns in &targets[1..] {
+                if ast.decls.get(ns).name().as_ident().is_none() {
+                    continue;
+                }
+                let rename_ns = [(ns, &acme_path[..])];
+                let cf = NsCounterfactual { rename_ns: &rename_ns, ..NsCounterfactual::NONE };
+                let sess = RequalSession::new(ast, fe.sm, pp, &cf);
+                out.push((
+                    format!("{line}:{col} rename {}", name_of(fe, ns)),
+                    direct_answers(fe, &sess, row, &targets),
+                ));
+            }
+            for (i, open) in named_openings(fe).into_iter().enumerate() {
+                let split =
+                    RequalSession::with_retained_openings(ast, fe.sm, pp, &[open], acme, &[]);
+                out.push((
+                    format!("{line}:{col} split {i}"),
+                    match split {
+                        Ok(sess) => direct_answers(fe, &sess, row, &targets),
+                        Err(e) => vec![("no session".to_owned(), format!("{e:?}"))],
+                    },
+                ));
+            }
+        }
+        out
+    })
+}
+
+/// `requal_admissible`, `respell_admissible` and `respell_admissible_written`
+/// answer for a use as for its twin: every form, target, rootedness and
+/// written path.
+#[test]
+fn wp5587_direct_queries_match_twin() {
+    for compat in ["22", "19"] {
+        for &(name, _, program) in forms::FORMS {
+            let got = direct_facts(program, Form::UsingEnum, compat);
+            assert!(!got.is_empty(), "c{compat} {name}: no use row");
+            let twin = direct_facts(program, Form::Twin, compat);
+            assert_eq!(got, twin, "c{compat} {name}: `using enum` against its twin");
+        }
+    }
+}
+
+/// The answers of one session, grouped by answer in order of appearance. A
+/// replaced component is always refused: the uses have no qualifier.
+fn grouped(label: &str, answers: &[(String, String)]) -> Vec<String> {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (query, answer) in answers {
+        if query.contains("/1 ") {
+            assert_eq!(answer, "UnsupportedForm", "{label}: {query}");
+            continue;
+        }
+        match groups.iter_mut().find(|(a, _)| a == answer) {
+            Some((_, queries)) => queries.push(query),
+            None => groups.push((answer, vec![query])),
+        }
+    }
+    if let [(answer, _)] = groups[..] {
+        return vec![format!("{label}: all {answer}")];
+    }
+    groups.iter().map(|(a, queries)| format!("{label}: {a}: {}", queries.join(", "))).collect()
+}
+
+/// The same answers written out for the forms in which a route set changes
+/// them, so that a change of both twins together shows.
+#[test]
+fn wp5587_direct_queries_literal_answers() {
+    let cases: [(&str, &[&str]); 4] = [
+        // Two shadows of one enumerator, in a namespace and in its inline one.
+        ("r_same_enum_inline_two", &["8:26 unedited: all QualifierUnstable"]),
+        // Introduced again in a later opening: the first use, then the second.
+        (
+            "r_redeclared",
+            &[
+                "4:35 unedited: NoEvidence: requal ::, respell/0 ::, written/0 :: as legacy, written/0 :: rooted as legacy, requal legacy, respell/0 legacy, written/0 legacy as legacy, requal legacy rooted, respell/0 legacy rooted, written/0 legacy rooted as legacy",
+                "4:35 unedited: QualifierUnstable: requal :: rooted, respell/0 :: rooted",
+                "4:35 rename legacy: NoEvidence: requal ::, respell/0 ::, requal legacy, respell/0 legacy, requal legacy rooted, respell/0 legacy rooted",
+                "4:35 rename legacy: QualifierUnstable: written/0 :: as legacy, requal :: rooted, respell/0 :: rooted, written/0 :: rooted as legacy, written/0 legacy as legacy, written/0 legacy rooted as legacy",
+                "4:35 split 0: NoEvidence: requal ::, respell/0 ::",
+                "4:35 split 0: QualifierUnstable: written/0 :: as legacy, requal :: rooted, respell/0 :: rooted, written/0 :: rooted as legacy, requal legacy, respell/0 legacy, written/0 legacy as legacy, requal legacy rooted, respell/0 legacy rooted, written/0 legacy rooted as legacy",
+                "7:35 unedited: Ok(): requal ::, respell/0 ::, written/0 legacy as legacy, written/0 legacy rooted as legacy",
+                "7:35 unedited: QualifierUnstable: written/0 :: as legacy, requal :: rooted, respell/0 :: rooted, written/0 :: rooted as legacy",
+                "7:35 unedited: Ok(legacy): requal legacy, respell/0 legacy, requal legacy rooted, respell/0 legacy rooted",
+                "7:35 rename legacy: NoEvidence: requal ::, respell/0 ::, requal legacy, respell/0 legacy, requal legacy rooted, respell/0 legacy rooted",
+                "7:35 rename legacy: QualifierUnstable: written/0 :: as legacy, requal :: rooted, respell/0 :: rooted, written/0 :: rooted as legacy, written/0 legacy as legacy, written/0 legacy rooted as legacy",
+                "7:35 split 0: NoEvidence: requal ::, respell/0 ::, written/0 :: as legacy, written/0 :: rooted as legacy, requal legacy, respell/0 legacy, written/0 legacy as legacy, requal legacy rooted, respell/0 legacy rooted, written/0 legacy rooted as legacy",
+                "7:35 split 0: QualifierUnstable: requal :: rooted, respell/0 :: rooted",
+            ],
+        ),
+        // A scoped enumeration at block scope.
+        (
+            "block",
+            &[
+                "5:25 unedited: NoEvidence: requal ::, respell/0 ::",
+                "5:25 unedited: QualifierUnstable: written/0 :: as ext, requal :: rooted, respell/0 :: rooted, written/0 :: rooted as ext, requal ext, respell/0 ext, written/0 ext as ext, requal ext rooted, respell/0 ext rooted, written/0 ext rooted as ext",
+            ],
+        ),
+        // Ill-formed: a member of the same name declared after the introduction.
+        ("r_real_member_after", &["6:26 unedited: all NoEvidence"]),
+    ];
+    for (name, want) in cases {
+        let program = forms::FORMS.iter().find(|f| f.0 == name).unwrap().2;
+        let sessions: Vec<&str> = want.iter().map(|l| l.split(": ").next().unwrap()).collect();
+        for compat in ["22", "19"] {
+            for form in [Form::UsingEnum, Form::Twin] {
+                let got: Vec<String> = direct_facts(program, form, compat)
+                    .iter()
+                    .filter(|(label, _)| sessions.contains(&label.as_str()))
+                    .flat_map(|(label, answers)| grouped(label, answers))
+                    .collect();
+                assert_eq!(got, want, "c{compat} {name} {form:?}");
+            }
+        }
+    }
 }
