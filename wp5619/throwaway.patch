@@ -1,0 +1,323 @@
+diff --git a/crates/kiln_ast/src/decl.rs b/crates/kiln_ast/src/decl.rs
+index 3774ab844..09423be5f 100644
+--- a/crates/kiln_ast/src/decl.rs
++++ b/crates/kiln_ast/src/decl.rs
+@@ -3374,6 +3374,15 @@ impl DeclArena {
+         r
+     }
+ 
++    /// THROWAWAY WP-5619.
++    pub fn retire_init(&mut self, v: DeclId) {
++        let d = self.var_mut(v);
++        d.init = None;
++        d.spec = d.spec.with_constexpr(false);
++        d.eval = VarEval::default();
++        self.bump_decl_gen();
++    }
++
+     /// Records the block-scope local object index (`Ast::local_index`,
+     /// spec/ast.md §4.2; WP-4833) on variable `v`.
+     pub fn set_local_index(&mut self, v: DeclId, index: u32) {
+diff --git a/crates/kiln_ast/src/lib.rs b/crates/kiln_ast/src/lib.rs
+index 35df7752b..0824d8922 100644
+--- a/crates/kiln_ast/src/lib.rs
++++ b/crates/kiln_ast/src/lib.rs
+@@ -70,6 +70,8 @@ mod sve_checks;
+ pub mod templates;
+ #[cfg(debug_assertions)]
+ pub mod trait_read_audit;
++#[doc(hidden)]
++pub mod unheld;
+ pub mod types;
+ mod var_def;
+ pub mod visibility;
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 5fdb34c68..16f9cf3da 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -748,6 +748,13 @@ impl SyntaxJob<'_> {
+             return;
+         }
+         result.output.push_str(&tu.cfg_dump);
++        if let Ok(to) = std::env::var("KILN_UNHELD") {
++            use std::io::Write as _;
++            let t = kiln_ast::unheld::report(&tu.ast, sm, engine.error_count() > 0);
++            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to) {
++                let _ = f.write_all(t.as_bytes());
++            }
++        }
+         if a.dump_used_but_undefined {
+             crate::used_undefined::dump(&tu.ast, sm, &mut result.output);
+         }
+diff --git a/crates/kiln_oven/src/compile.rs b/crates/kiln_oven/src/compile.rs
+index 801c9f329..7b6e232dd 100644
+--- a/crates/kiln_oven/src/compile.rs
++++ b/crates/kiln_oven/src/compile.rs
+@@ -1367,6 +1367,7 @@ impl Oven {
+             && !memo
+             && f.decl.is_some()
+             && crate::kbc::inline::inlinable(&self.code, entry as usize, end).is_ok();
++        b.body_compiled(d);
+     }
+ }
+ 
+diff --git a/crates/kiln_oven/src/lib.rs b/crates/kiln_oven/src/lib.rs
+index a8ecd88e7..7e39314b4 100644
+--- a/crates/kiln_oven/src/lib.rs
++++ b/crates/kiln_oven/src/lib.rs
+@@ -432,6 +432,8 @@ pub trait SemaBridge {
+     /// evaluate nested constant expressions with `oven` meanwhile
+     /// (R-OVEN-1: spec/oven.md "Nested evaluation").
+     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>;
++    /// THROWAWAY WP-5619: the body of `f` was compiled.
++    fn body_compiled(&mut self, _f: DeclId) {}
+     /// A function-pointer call resolved to `f` in a run that records
+     /// indirect body reads.
+     fn observe_indirect_call(&mut self, _f: DeclId) {}
+diff --git a/crates/kiln_sema/src/expansion.rs b/crates/kiln_sema/src/expansion.rs
+index 51b0e8cd9..535fe809b 100644
+--- a/crates/kiln_sema/src/expansion.rs
++++ b/crates/kiln_sema/src/expansion.rs
+@@ -16,7 +16,7 @@ use kiln_ast::ids::ArgListId;
+ use kiln_ast::names::DeclName;
+ use kiln_ast::stmt::{ExpansionData, ExpansionForm, StmtKind};
+ use kiln_ast::types::{AutoKeyword, Quals};
+-use kiln_ast::{DeclHead, DeclId, ExprId, ListId, QualType, StmtId};
++use kiln_ast::{RawId, DeclHead, DeclId, ExprId, ListId, QualType, StmtId};
+ use kiln_diag::{DiagClass, DiagId};
+ use kiln_oven::{EvalContext, EvalKind};
+ use kiln_source::Loc;
+@@ -37,6 +37,13 @@ use crate::templ::subst::{SubstFail, SubstResult, Substituter};
+ /// size is counted by evaluating `begin + i != end` for each `i`.
+ const MAX_ITERATING: u64 = 1 << 20;
+ 
++/// THROWAWAY WP-5619: "" (main), "a" (`__end` in the prelude, the extra
++/// iter retired), "c" (both retired), "t" (two passes: no extra iter).
++pub(crate) fn x5619() -> &'static str {
++    static X: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    X.get_or_init(|| std::env::var("KILN_X5619").unwrap_or_default())
++}
++
+ /// The outcome of [`Sema::expansion_count_elements`] when it does not
+ /// fall back.
+ enum OnePass {
+@@ -319,6 +326,25 @@ impl Sema<'_, '_> {
+         self.builder().var(h, ty, spec, None)
+     }
+ 
++    /// THROWAWAY WP-5619: every variable of the current function declared
++    /// since `first` loses its initializer.
++    fn x5619_retire_since(&mut self, first: DeclId) {
++        self.x5619_retire_in(first, self.ctx);
++    }
++
++    /// THROWAWAY WP-5619: those of function `ctx`.
++    pub(crate) fn x5619_retire_in(&mut self, first: DeclId, ctx: DeclId) {
++        for i in first.raw()..self.ast.decls.next_id().raw() {
++            let d = DeclId::new(i);
++            if self.kind_of(d) == DeclKind::Var
++                && self.ast.decls.get(d).ctx() == Some(ctx)
++                && self.ast.decls.var(d).is_some_and(|v| v.init.is_some())
++            {
++                self.ast.decls.retire_init(d);
++            }
++        }
++    }
++
+     /// Whether `d` is the error of a use of an enclosing function's
+     /// local that cannot be captured (`err_lambda_impcap` and kin).
+     fn is_capture_error(d: &kiln_diag::Diag) -> bool {
+@@ -382,9 +408,13 @@ impl Sema<'_, '_> {
+     ) -> Option<T> {
+         let attempt = |s: &mut Self, bind: RangeBind| {
+             let tl = s.token_less_rollback_mark();
++            let first = s.ast.decls.next_id();
+             let (r, stash) = s.capturing(|s| f(s, bind));
+             let r = r.filter(|_| !stash.has_error());
+             if r.is_none() {
++                if !x5619().is_empty() {
++                    s.x5619_retire_since(first);
++                }
+                 s.rollback_token_less(tl);
+             }
+             (r, stash)
+@@ -506,16 +536,39 @@ impl Sema<'_, '_> {
+         }
+         let diff = self.expansion_difference_type(begin, colon)?;
+         let inc = self.expansion_increment(begin, colon).ok()?;
+-        let prelude = vec![
++        let mut prelude = vec![
+             self.act_on_decl_stmt(&[range], range_loc),
+             self.act_on_decl_stmt(&[begin], colon),
+         ];
++        if x5619() == "a" {
++            prelude.push(self.act_on_decl_stmt(&[end], colon));
++        }
++        let r = self.expansion_iterating_rest(prelude, begin, end, bind, diff, inc, colon);
++        if matches!(x5619(), "c" | "t") {
++            self.ast.decls.retire_init(end);
++        }
++        r
++    }
++
++    #[allow(clippy::too_many_arguments, reason = "throwaway")]
++    fn expansion_iterating_rest(
++        &mut self,
++        prelude: Vec<StmtId>,
++        begin: DeclId,
++        end: DeclId,
++        bind: RangeBind,
++        diff: QualType,
++        inc: Option<DeclId>,
++        colon: Loc,
++    ) -> Option<(Vec<StmtId>, Vec<Element>)> {
+         let n = if bind == RangeBind::Runtime {
+             self.expansion_runtime_size(begin, end, diff, colon)?
+         } else if let Some(n) = self.expansion_size_difference(begin, end, colon) {
+             n
+         } else {
+-            if let Some(one) = self.expansion_count_elements(begin, end, bind, diff, colon) {
++            if x5619() != "t"
++                && let Some(one) = self.expansion_count_elements(begin, end, bind, diff, colon)
++            {
+                 return match one {
+                     OnePass::Elements(elems) => {
+                         self.expansion_increment_constant(inc, elems.len() as u64, colon)?;
+@@ -692,6 +745,7 @@ impl Sema<'_, '_> {
+         colon: Loc,
+     ) -> Option<OnePass> {
+         let tl = self.token_less_rollback_mark();
++        let mut made: Vec<DeclId> = Vec::new();
+         let (r, stash) = self.capturing(|s| {
+             if !s.expansion_more(begin, end, colon)? {
+                 return Some(OnePass::Elements(Vec::new()));
+@@ -699,7 +753,11 @@ impl Sema<'_, '_> {
+             let mut elems = Vec::new();
+             for i in 0..MAX_ITERATING {
+                 let iter = s.expansion_iter(begin, i, bind, diff, colon)?;
++                made.push(iter);
+                 if i > 0 && !s.expansion_more(iter, end, colon)? {
++                    if !x5619().is_empty() {
++                        s.ast.decls.retire_init(iter);
++                    }
+                     return Some(OnePass::Elements(elems));
+                 }
+                 let ds = s.act_on_decl_stmt(&[iter], colon);
+@@ -709,6 +767,11 @@ impl Sema<'_, '_> {
+         });
+         if r.is_none() || stash.has_error() {
+             self.rollback_token_less(tl);
++            if !x5619().is_empty() {
++                for v in made {
++                    self.ast.decls.retire_init(v);
++                }
++            }
+             return None;
+         }
+         self.release(stash, Vec::new());
+diff --git a/crates/kiln_sema/src/meta/iterate.rs b/crates/kiln_sema/src/meta/iterate.rs
+index d5a0e8502..fc4e86848 100644
+--- a/crates/kiln_sema/src/meta/iterate.rs
++++ b/crates/kiln_sema/src/meta/iterate.rs
+@@ -11,7 +11,7 @@
+ use kiln_ast::decl::{DeclFlags, DeclKind, VarSpec};
+ use kiln_ast::names::DeclName;
+ use kiln_ast::types::{ArgView, AutoKeyword, BuiltinType, TemplateArg};
+-use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId};
++use kiln_ast::{RawId, DeclHead, DeclId, ExprId, QualType, StmtId};
+ use kiln_oven::{MetaOp, Shape};
+ use kiln_source::Loc;
+ 
+@@ -21,6 +21,22 @@ use crate::range_for::RangeInit;
+ use crate::scope::{Scope, ScopeKind};
+ use crate::templ::actions::TemplateIdRef;
+ 
++thread_local! {
++    /// THROWAWAY WP-5619: the thunks built and not compiled yet.
++    pub(crate) static X5619_THUNK: std::cell::RefCell<Vec<(DeclId, DeclId)>> =
++        const { std::cell::RefCell::new(Vec::new()) };
++}
++
++/// THROWAWAY WP-5619.
++fn x5619_log(m: &str) {
++    use std::io::Write as _;
++    if let Ok(to) = std::env::var("KILN_X5619T")
++        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to)
++    {
++        let _ = writeln!(f, "{m}");
++    }
++}
++
+ impl Sema<'_, '_> {
+     /// Whether a range argument of type `q` is read by its layout
+     /// (§3.5): a non-class, or one of the standard contiguous classes
+@@ -88,6 +104,8 @@ impl Sema<'_, '_> {
+         };
+         let loc = n.loc();
+         let tl = self.token_less_rollback_mark();
++        let first = self.ast.decls.next_id();
++        let (d0, s0, e0) = (first.raw(), self.ast.stmts.len(), self.ast.exprs.len());
+         let (body, stash) = self.in_inst_context(ctx, |s| {
+             s.capturing(|s| {
+                 s.scopes.push(Scope::new(ScopeKind::Function, Some(f)));
+@@ -98,8 +116,22 @@ impl Sema<'_, '_> {
+         });
+         if stash.has_error() || body.is_none() {
+             self.rollback_token_less(tl);
++            x5619_log(&format!("THUNK-FAILED f={f:?} op={op:?}"));
++            if !crate::expansion::x5619().is_empty() {
++                self.x5619_retire_in(first, f);
++            }
+             return Some(Err(()));
+         }
++        x5619_log(&format!(
++            "THUNK-BUILD f={f:?} op={op:?} decls=+{} stmts=+{} exprs=+{}",
++            self.ast.decls.next_id().raw() - d0,
++            self.ast.stmts.len() - s0,
++            self.ast.exprs.len() - e0
++        ));
++        X5619_THUNK.with(|t| t.borrow_mut().push((f, first)));
++        if crate::expansion::x5619() == "h" {
++            let _ = self.ast.decls.set_body(f, body.expect("checked above"));
++        }
+         Some(Ok(body.expect("checked above")))
+     }
+ 
+diff --git a/crates/kiln_sema/src/meta/mod.rs b/crates/kiln_sema/src/meta/mod.rs
+index 9e0c4a851..5dc69c14c 100644
+--- a/crates/kiln_sema/src/meta/mod.rs
++++ b/crates/kiln_sema/src/meta/mod.rs
+@@ -9,7 +9,7 @@ mod annot;
+ mod define;
+ mod ext;
+ mod gcc_names;
+-mod iterate;
++pub(crate) mod iterate;
+ mod key;
+ pub(crate) mod member;
+ pub(crate) mod names;
+diff --git a/crates/kiln_sema/src/oven_bridge.rs b/crates/kiln_sema/src/oven_bridge.rs
+index bf6402061..99acdb4e0 100644
+--- a/crates/kiln_sema/src/oven_bridge.rs
++++ b/crates/kiln_sema/src/oven_bridge.rs
+@@ -374,6 +374,20 @@ impl SemaBridge for Bridge<'_, '_, '_> {
+         self.sema.instantiate_for_oven(f, oven)
+     }
+ 
++    fn body_compiled(&mut self, f: DeclId) {
++        let x = crate::expansion::x5619();
++        if x.is_empty() || x == "h" {
++            return;
++        }
++        let hit = crate::meta::iterate::X5619_THUNK.with(|t| {
++            let mut t = t.borrow_mut();
++            t.iter().position(|&(g, _)| g == f).map(|i| t.remove(i))
++        });
++        if let Some((g, first)) = hit {
++            self.sema.x5619_retire_in(first, g);
++        }
++    }
++
+     fn observe_indirect_call(&mut self, f: DeclId) {
+         self.sema.note_indirect_lambda_call(f, self.required_eval);
+     }
