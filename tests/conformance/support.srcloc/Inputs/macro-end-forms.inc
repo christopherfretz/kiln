@@ -1,0 +1,201 @@
+// More rows of macro-end-table-run.cpp (see macro-end-rows.inc): default
+// arguments that hold immediate invocations, implicit constructions, and
+// line splices before the closing parenthesis.
+#undef ID
+#undef M2
+#define ID(...) __VA_ARGS__
+constexpr P d1(P p = ID( cv()  )) { return p; }
+constexpr P d2(P p = ID( cvs()  )) { return p; }
+constexpr P d3(P p = ID( cv(__builtin_LINE(), __builtin_COLUMN(), __builtin_FILE())  )) { return p; }
+constexpr P d4(std::source_location s = ID( std::source_location::current()  )) { return from(s); }
+constexpr P d5(P p = ID( cvs(std::source_location::current())  )) { return p; }
+constexpr P d6(P p = d5()) { return p; }
+struct M1 { P p = ID( cv()  ); P q = ID( cv(__builtin_LINE(), __builtin_COLUMN(), __builtin_FILE())  ); P r = ID( cvs(std::source_location::current())  ); P s = d5(); };
+struct M2 { P p = ID( cv()  ); P q = ID( cv(__builtin_LINE(), __builtin_COLUMN(), __builtin_FILE())  ); P r = ID( cvs(std::source_location::current())  ); P s = d5(); constexpr M2() {} };
+template <int N = ID( __builtin_COLUMN()  )> constexpr int nt() { return N; }
+template <class T, int N = ID( pos().c  )> struct NT { static constexpr int v = N; };
+template <int N> constexpr int nv() { return N; }
+template <class T> constexpr bool cc = requires { requires ID( __builtin_COLUMN()  ) == sizeof(T) * 0 + 0; };
+enum En { e1 = ID( __builtin_COLUMN()  ), e2 = ID( pos().c   ) };
+struct Bf { unsigned b : ID( __builtin_COLUMN()  ); };
+struct Base { P p; constexpr Base(std::source_location s = std::source_location::current()) : p(from(s)) {} };
+struct Der : Base { constexpr Der() : ID( Base()  ) {} };
+struct Der2 : Base { ID( constexpr Der2() {}  ) };
+struct Der3 : Base { using Base::Base; };
+struct Der4 : Base {};
+struct Mem { Base b; ID( constexpr Mem() {}  ) };
+struct Mem2 { Base b; };
+#define MKD(n) struct n : Base { constexpr n() = default; };
+MKD( Der5  )
+struct Cv { P p; constexpr operator P() const { return p; } constexpr Cv(int, std::source_location s = std::source_location::current()) : p(from(s)) {} };
+constexpr P viaconv(Cv c) { return c.p; }
+constexpr Cv rconv() { return ID( 3  ); }
+constexpr Cv rconv2() { ID( return 3;  ) }
+struct Arr { P p[2]; };
+struct RG { P v[1]; constexpr const P *begin(std::source_location s = std::source_location::current()) { v[0] = from(s); return v; } constexpr const P *end() const { return v + 1; } };
+constexpr P range() { RG r{}; for (P p : ID( r  )) return p; return {}; }
+constexpr P range2() { RG r{}; ID( for (P p : r) return p;  ) return {}; }
+constexpr P range3() { RG r{}; for (P p : r) return p; return {}; }
+P f_d1() { CE P v = d1(); return v; }
+P f_d2() { CE P v = d2(); return v; }
+P f_d3() { CE P v = d3(); return v; }
+P f_d4() { CE P v = d4(); return v; }
+P f_d5() { CE P v = d5(); return v; }
+P f_d6() { CE P v = d6(); return v; }
+P f_d1_id() { CE P v = ID( d1()  ); return v; }
+P f_d2_id() { CE P v = ID( d2()  ); return v; }
+P f_d3_id() { CE P v = ID( d3()  ); return v; }
+P f_d4_id() { CE P v = ID( d4()  ); return v; }
+P f_d5_id() { CE P v = ID( d5()  ); return v; }
+P f_d6_id() { CE P v = ID( d6()  ); return v; }
+P f_M1p() { CE P v = M1{}.p; return v; }
+P f_M1p_id() { CE P v = ID( M1{}.p  ); return v; }
+P f_M2p() { CE P v = M2().p; return v; }
+P f_M1q() { CE P v = M1{}.q; return v; }
+P f_M1q_id() { CE P v = ID( M1{}.q  ); return v; }
+P f_M2q() { CE P v = M2().q; return v; }
+P f_M1r() { CE P v = M1{}.r; return v; }
+P f_M1r_id() { CE P v = ID( M1{}.r  ); return v; }
+P f_M2r() { CE P v = M2().r; return v; }
+P f_M1s() { CE P v = M1{}.s; return v; }
+P f_M1s_id() { CE P v = ID( M1{}.s  ); return v; }
+P f_M2s() { CE P v = M2().s; return v; }
+P f_nt() { CE P v = mk(0, nt<>(), ""); return v; }
+P f_NT() { CE P v = mk(0, NT<int>::v, ""); return v; }
+P f_nv() { CE P v = mk(0, nv<ID( __builtin_COLUMN()  )>(), ""); return v; }
+P f_nv2() { CE P v = mk(0, nv<ID( pos().c  )>(), ""); return v; }
+P f_e1() { CE P v = mk(0, e1, ""); return v; }
+P f_e2() { CE P v = mk(0, e2, ""); return v; }
+P f_Der() { CE P v = Der().p; return v; }
+P f_Der2() { CE P v = Der2().p; return v; }
+P f_Der3() { CE P v = Der3().p; return v; }
+P f_Der3_id() { CE P v = ID( Der3()  ).p; return v; }
+P f_Der4() { CE P v = Der4{}.p; return v; }
+P f_Der4_id() { CE P v = ID( Der4{}  ).p; return v; }
+P f_Der4p_id() { CE P v = ID( Der4()  ).p; return v; }
+P f_Der5() { CE P v = Der5().p; return v; }
+P f_Mem() { CE P v = Mem().b.p; return v; }
+P f_Mem2() { CE P v = Mem2{}.b.p; return v; }
+P f_Mem2_id() { CE P v = ID( Mem2{}  ).b.p; return v; }
+P f_conv() { CE P v = viaconv(ID( 1  )); return v; }
+P f_conv2() { CE P v = ID( viaconv( 1 )  ); return v; }
+P f_conv3() { CE P v = viaconv({ID( 1  )}); return v; }
+P f_rconv() { CE P v = rconv().p; return v; }
+P f_rconv2() { CE P v = rconv2().p; return v; }
+P f_arr() { CE P v = (Arr{{ ID( pos()  ), pos() }}.p[0]); return v; }
+P f_arr1() { CE P v = (Arr{{ ID( pos()  ), pos() }}.p[1]); return v; }
+P f_range() { CE P v = range(); return v; }
+P f_range2() { CE P v = range2(); return v; }
+P f_range3() { CE P v = range3(); return v; }
+P f_arrbound() { CE P v = mk(0, sizeof(char[ID( __builtin_COLUMN()  )]), ""); return v; }
+P f_align() { CE P v = mk(0, sizeof(Bf), ""); return v; }
+P f_noexc() { CE P v = mk(0, noexcept(ID( pos() )), ""); return v; }
+P f_cond() { CE P v = ID( 1  ) ? ID( pos()  ) : pos(); return v; }
+P f_comma() { CE P v = (ID( (void)0 ), ID( pos()  )); return v; }
+P f_stmtnv() { CE P v = ID( P(pos())  ); return v; }
+P f_ctad() { CE P v = ID( std::source_location(std::source_location::current())  ).line() ? ID( from(std::source_location::current())  ) : pos(); return v; }
+P f_newx() { auto *p = ID( new Base  ); P v = p->p; delete p; return v; }
+P f_newy() { auto *p = new ID( Base()  ); P v = p->p; delete p; return v; }
+P f_decl() { ID( Base b;  ) return b.p; }
+P f_decl2() { Base ID( b  ); return b.p; }
+P f_decl3() { Base b ID( {}  ); return b.p; }
+P f_decl4() { ID( Base  ) b; return b.p; }
+P f_statl() { ID( static Base b;  ) return b.p; }
+ID( Base gb;  )
+P f_gb() { return gb.p; }
+P f_thr() { try { ID( throw Base();  ) } catch (Base &b) { return b.p; } }
+P f_cap() { return ID( [b = Base()] { return b.p; }()  ); }
+P f_uniq() { return ID( std::make_unique<Base>()  )->p; }
+P f_arrnew() { auto *p = ID( new Base[2]  ); P v = p[1].p; delete[] p; return v; }
+P f_arrdef() { ID( Base b[2];  ) return b[1].p; }
+P f_sp1() { CE P v = ID(pos()\
+); return v; }
+P f_sp2() { CE P v = ID(pos() \
+\
+); return v; }
+P f_sp3() { CE P v = ID(pos()
+\
+  ); return v; }
+P f_sp4() { CE P v = ID(ID(pos()\
+)); return v; }
+P f_sp5() { CE P v = ID(ID( pos() )\
+); return v; }
+void run() {
+  check("d1", f_d1());
+  check("d2", f_d2());
+  check("d3", f_d3());
+  check("d4", f_d4());
+  check("d5", f_d5());
+  check("d6", f_d6());
+  check("d1_id", f_d1_id());
+  check("d2_id", f_d2_id());
+  check("d3_id", f_d3_id());
+  check("d4_id", f_d4_id());
+  check("d5_id", f_d5_id());
+  check("d6_id", f_d6_id());
+  check("M1p", f_M1p());
+  check("M1p_id", f_M1p_id());
+  check("M2p", f_M2p());
+  check("M1q", f_M1q());
+  check("M1q_id", f_M1q_id());
+  check("M2q", f_M2q());
+  check("M1r", f_M1r());
+  check("M1r_id", f_M1r_id());
+  check("M2r", f_M2r());
+  check("M1s", f_M1s());
+  check("M1s_id", f_M1s_id());
+  check("M2s", f_M2s());
+  check("nt", f_nt());
+  check("NT", f_NT());
+  check("nv", f_nv());
+  check("nv2", f_nv2());
+  check("e1", f_e1());
+  check("e2", f_e2());
+  check("Der", f_Der());
+  check("Der2", f_Der2());
+  check("Der3", f_Der3());
+  check("Der3_id", f_Der3_id());
+  check("Der4", f_Der4());
+  check("Der4_id", f_Der4_id());
+  check("Der4p_id", f_Der4p_id());
+  check("Der5", f_Der5());
+  check("Mem", f_Mem());
+  check("Mem2", f_Mem2());
+  check("Mem2_id", f_Mem2_id());
+  check("conv", f_conv());
+  check("conv2", f_conv2());
+  check("conv3", f_conv3());
+  check("rconv", f_rconv());
+  check("rconv2", f_rconv2());
+  check("arr", f_arr());
+  check("arr1", f_arr1());
+  check("range", f_range());
+  check("range2", f_range2());
+  check("range3", f_range3());
+  check("arrbound", f_arrbound());
+  check("align", f_align());
+  check("noexc", f_noexc());
+  check("cond", f_cond());
+  check("comma", f_comma());
+  check("stmtnv", f_stmtnv());
+  check("ctad", f_ctad());
+  check("newx", f_newx());
+  check("newy", f_newy());
+  check("decl", f_decl());
+  check("decl2", f_decl2());
+  check("decl3", f_decl3());
+  check("decl4", f_decl4());
+  check("statl", f_statl());
+  check("gb", f_gb());
+  check("thr", f_thr());
+  check("cap", f_cap());
+  check("uniq", f_uniq());
+  check("arrnew", f_arrnew());
+  check("arrdef", f_arrdef());
+  check("sp1", f_sp1());
+  check("sp2", f_sp2());
+  check("sp3", f_sp3());
+  check("sp4", f_sp4());
+  check("sp5", f_sp5());
+}
+#undef ID

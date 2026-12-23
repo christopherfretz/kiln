@@ -3805,23 +3805,28 @@ impl Sema<'_, '_> {
     }
 
     /// Records the values of every source-location builtin for a use `e`
-    /// at `loc` in context `ctx` (clang `SourceLocExpr::EvaluateInContext`
-    /// with `getExpansionRange(Loc).getEnd()`, kiln's expansion location);
-    /// `location` builds the `__impl` object too.
+    /// at `loc` in context `ctx` (clang `SourceLocExpr::EvaluateInContext`);
+    /// the struct bit of `kinds_mask` builds the `__impl` object too. The
+    /// position is that of the last token of the outermost macro invocation
+    /// around `loc` (clang `getExpansionRange(Loc).getEnd()`; spec/ast.md
+    /// §5.8 "Position"). Contract sites and `std::meta::source_location_of`
+    /// follow GCC, which takes the invocation's start, and do not come here.
     fn record_source_loc(&mut self, e: ExprId, loc: Loc, ctx: DeclId, kinds_mask: u8) {
         use crate::ambient::PosChannel;
         use kiln_source::SourcePathUse;
         let location = kinds_mask & SRC_LOC_STRUCT_BIT != 0;
+        let trigraphs = self.lex_opts.is_some_and(|o| o.trigraphs);
+        let end = self.diags.sm().expansion_last_token_loc(loc, trigraphs);
         let current = self.func.as_ref().map(|s| s.decl);
         // The values stored on a default's pattern are provisional. A
         // call using it observes the caller's location instead.
         if self.inst.default_arg_uses.as_ref().is_none_or(|(owner, _)| *owner != current) {
             if location {
-                self.diags.sm().note_source_path_use(loc, SourcePathUse::SourceLocation);
+                self.diags.sm().note_source_path_use(end, SourcePathUse::SourceLocation);
             } else if kinds_mask & (1u8 << SourceLocKind::File as u8) != 0 {
-                self.diags.sm().note_source_path_use(loc, SourcePathUse::FileBuiltin);
+                self.diags.sm().note_source_path_use(end, SourcePathUse::FileBuiltin);
             } else if kinds_mask & (1u8 << SourceLocKind::FileName as u8) != 0 {
-                self.diags.sm().note_source_path_use(loc, SourcePathUse::FileNameBuiltin);
+                self.diags.sm().note_source_path_use(end, SourcePathUse::FileNameBuiltin);
             }
         }
         let mut channels = [PosChannel::Line; 4];
@@ -3851,7 +3856,11 @@ impl Sema<'_, '_> {
         // written by default, GCC 16.1's search-built path under
         // `gcc`; spec/reflection.md §3.9), then `-fmacro-prefix-map=`
         // applies (clang `SourceLocExpr::EvaluateInContext`).
-        let (file, line, column) = self.pos_read_presumed(loc, &channels[..nch]);
+        // The log keeps the use's own location.
+        for &channel in &channels[..nch] {
+            self.note_pos_read(loc, channel);
+        }
+        let (file, line, column) = self.pos_read_presumed(end, &[]);
         let file_name = file.rsplit('/').next().unwrap_or(&file).to_owned();
         let record_fn_pos = location || (kinds_mask & (1u8 << SourceLocKind::Function as u8) != 0);
         let (plain, pretty) = if location {
@@ -3882,6 +3891,7 @@ impl Sema<'_, '_> {
             line,
             column,
             location,
+            // The use itself: an image's reader computes the values from it.
             at: loc,
             ctx,
         };

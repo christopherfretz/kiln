@@ -11164,6 +11164,40 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   initialization's location and context). Consumers (Oven, codegen) take
   the values of the outermost `CXXDefaultArgExpr`/`CXXDefaultInitExpr` in
   scope that has an entry, else the `SourceLocExpr`'s own.
+- **Position** (WP-5556): the presumed file, line and column of the
+  value are those of the LAST token of the outermost macro invocation
+  around the use, as clang (`SourceLocExpr`, `getExpansionRange(Loc)
+  .getEnd()`): the closing `)` of a function-like macro's invocation,
+  the name of an object-like macro. Without a macro it is the token
+  itself. The use is the builtin's own location, or, for a default
+  argument or default member initializer, the call's or construction's
+  (above): the invocation around THAT decides, not one around the
+  default. One exception, clang's too: a builtin written directly in an
+  immediate invocation inside a default argument or default member
+  initializer is evaluated where it is written, so it takes the end of
+  ITS OWN invocation. A last token with a line splice right before it
+  starts at the splice (`)` after `\` newline is at the `\`; after
+  `??/` where trigraphs are on), as every token does.
+  `SourceManager::expansion_last_token_loc` finds the token and
+  `Sema::record_source_loc` is its only user.
+  *Which features take which end*, each by its own oracle: the six
+  builtins, and so `std::source_location::current()`, follow clang and
+  take the invocation's END. A contract assertion's location
+  (spec/contracts.md), `std::meta::source_location_of` and the `where()`
+  of a `std::meta::exception` that a reflection function throws
+  (spec/reflection.md) exist only in GCC, and follow GCC 16.1, which
+  gives the invocation's START. (An exception the program constructs
+  itself takes `where()` from the constructor's default argument
+  `std::source_location::current()`, so it has the END.) `__LINE__` is
+  the preprocessor's and has always taken the line of the closing `)`.
+  Diagnostics, debug locations, `[[clang::annotate]]`, sanitizer
+  locations and the `(lambda at F:L:C)` names keep the start
+  (`SourceManager::expansion_loc`), as in clang.
+  Tests: `tests/conformance/support.srcloc/macro-end-*`,
+  `basic.contract.eval/run-macro-site.cpp`,
+  `meta.reflection.names/source-location-of-macro-run.cpp`,
+  `meta.reflection.exception/where-macro-run.cpp`,
+  `tests/codegen/builtins_srcloc_macro.cpp`.
 
 #### 5.8.1 Kiln-made strings and their makers (WP-3000)
 Some string objects no `StringLiteral` of the source spells are made by

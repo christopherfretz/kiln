@@ -445,6 +445,28 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [support.srcloc.cons], WP-5556: a snapshot whose source-location
+    /// values are those of a macro invocation's start is not used, even
+    /// when the schema and the build agree.
+    #[test]
+    fn old_source_location_positions_replay() {
+        let d = built("old-source-location-positions", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old_versions = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "source-location positions", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: source-location positions differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// [namespace.udir]/2, WP-4655. A prefix can carry a call bound using a
     /// semantic namespace even though the directive is written outside it.
     #[test]
