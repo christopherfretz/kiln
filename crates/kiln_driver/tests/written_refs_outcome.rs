@@ -1159,7 +1159,7 @@ inline int pre_use(new_root::X x) {{
     );
 }
 
-/// Pins native BMI module declaration image carriage (`IMAGE_VERSION = 225`,
+/// Pins native BMI module declaration image carriage (`IMAGE_VERSION = 239`,
 /// `DELEG_ATTEMPT = 0x40`): `DelegationRole`, `SubstKeyOutcome`, and
 /// `key_attempts` imported from a `.pcm` match the producer parse identically.
 #[test]

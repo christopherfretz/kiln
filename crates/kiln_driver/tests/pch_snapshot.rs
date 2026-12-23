@@ -836,8 +836,14 @@ static_assert(alignof(typename [: saved :]) == 16);
         });
         let newer_name = format!("v{newer}.pch");
         let newer_why = format!("its section has format version {newer}, expected {cur}");
+        // The last version without the candidates of successful calls
+        // (WP-5763).
+        let older: Box<Edit> =
+            Box::new(|b: &[u8]| [&b[..8], &353u32.to_le_bytes()[..], &b[12..]].concat());
+        let older_why = format!("its section has format version 353, expected {cur}");
         for (name, edit, why) in [
             (newer_name.as_str(), version, newer_why.as_str()),
+            ("v353.pch", older, older_why.as_str()),
             ("schema.pch", schema, "written by another build (schema hash)"),
         ] {
             std::fs::write(d.join(name), with_section(&pch, edit)).unwrap();
