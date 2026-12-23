@@ -31,8 +31,8 @@ fn written(program: &str, form: Form) -> String {
     let mut out = String::new();
     for line in program.lines() {
         match line.strip_prefix("<<").and_then(|l| l.strip_suffix(">>")) {
-            Some(e) if form == Form::UsingEnum => out.push_str(&format!("using enum {e};")),
-            Some(e) => out.push_str(&format!("using {e}::a;")),
+            Some(e) if form == Form::UsingEnum => out += &["using enum ", e, ";"].concat(),
+            Some(e) => out += &["using ", e, "::a;"].concat(),
             None => out.push_str(line),
         }
         out.push('\n');
@@ -102,14 +102,15 @@ fn routes_text(fe: &FrontEnd<'_, '_>, row: WrittenRefId) -> String {
                 QualStep::AnonRecord(_) => "anon".to_owned(),
             })
             .collect();
-        out.push_str(&format!(
+        let route = format!(
             " {kind}({} [{}] {:?} {}@{})",
             name_of(fe, scope),
             steps.join(","),
             ast.decls.get(route.found).kind(),
             name_of(fe, route.found),
             line_of(fe, route.found),
-        ));
+        );
+        out.push_str(&route);
     }
     out
 }
@@ -274,9 +275,11 @@ int main() { return static_cast<int>(legacy::u()); }
 
 #[test]
 fn wp5587_namespace_scope_positions_match_twin() {
+    type Case = (&'static str, &'static str, Vec<(String, String)>);
+
     let legacy = || (one("legacy", "", "legacy::a", 2), "legacy".to_owned());
     let same = |uses: usize| vec![legacy(); uses];
-    let cases: [(&str, &str, Vec<(String, String)>); 9] = [
+    let cases: [Case; 9] = [
         (
             "same opening",
             "namespace legacy { enum class E { a = 4 };\n<<E>>\n\
@@ -541,7 +544,7 @@ fn form_routes(program: &str, form: Form, compat: &str) -> (Vec<String>, Vec<Str
     })
     .unwrap();
     let (letters, texts) = report.value.expect("the check ran");
-    (letters, texts, u32::try_from(report.errors).unwrap())
+    (letters, texts, report.errors)
 }
 
 /// Every form, ill-formed ones too: the routes of its uses and equality with
