@@ -316,11 +316,11 @@ fn a_module_carries_the_verdict() {
     }
 }
 
-/// An importer folds the initializer again with the whole module visible,
-/// as clang 22 and 19 do (spec/ast.md §9.2): the values are those of the
-/// text, and only `__builtin_constant_p` tells.
+/// An importer answers as the module's text. Clang 22 and 19 fold a failed
+/// initializer again there, so that their third number is 30 in the
+/// importer and 55 in the text (spec/ast.md §9.2).
 #[test]
-fn an_importer_folds_again() {
+fn an_importer_answers_as_the_text() {
     let unit = "constexpr int f(int);\n\
         export inline int ret() { const int v = f(0); return v; }\n\
         export inline int plus() { const int v = f(0); return +v; }\n\
@@ -339,9 +339,12 @@ fn an_importer_folds_again() {
     assert_eq!(exe(&["text.cpp"]), "55 55 55 55 30");
     std::fs::write(d.join("m.cppm"), format!("export module m;\n{unit}")).unwrap();
     std::fs::write(d.join("main.cpp"), format!("import m;\n{main}")).unwrap();
-    ok(&d, &["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"]);
     ok(&d, &["-std=c++20", "-c", "m.cppm", "-o", "m.o"]);
-    assert_eq!(exe(&["-fmodule-file=m=m.pcm", "main.cpp", "m.o"]), "55 55 30 55 30");
+    for image in [&[][..], &["-fkiln-bmi-image"]] {
+        ok(&d, &[&["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"], image].concat());
+        let got = exe(&["-fmodule-file=m=m.pcm", "main.cpp", "m.o"]);
+        assert_eq!(got, "55 55 55 55 30", "{image:?}");
+    }
 }
 
 /// An evaluation that a host call or a limit ends gives no verdict, and

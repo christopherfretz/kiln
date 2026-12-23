@@ -12632,11 +12632,11 @@ constexpr int f(int) { return __builtin_is_constant_evaluated() ? 30 : 55; }
   evaluates the initializer again. `const int v =
   __builtin_is_constant_evaluated() ? x : 9;` is `NotConstant` and its 9
   is stored.
-- A module image does not carry the mark (§25.5), so in an importer the
-  initializer of an inline function's or a template's variable is folded
-  again with the whole module visible, as in clang: `v` holds the value of
-  the run-time call either way, but `__builtin_constant_p(v)` is true
-  there and false in the module's own unit.
+- In a module's importer the variables of an inline function or a
+  template of the module have the answers they have in the module's text.
+  Clang folds a failed initializer again there with the whole module
+  visible, so at `-O0` its `__builtin_constant_p(v)` is true in the
+  importer and false in the text; the value of `v` is the same.
 - No verdict: the evaluation is silent, and one that ended for a reason
   that is not the initializer's own writes nothing. A host call is refused
   (spec/host-calls.md §4), a step, depth or memory limit was hit, or the
@@ -30985,5 +30985,5 @@ Tests: `crates/kiln_driver/tests/late_definition_locals.rs`
 `verdict_of_each_kind_of_variable`,
 `verdict_of_a_pattern_and_of_each_instantiation`, `dump_words`,
 `a_precompiled_header_carries_the_verdict`,
-`a_module_carries_the_verdict`, `an_importer_folds_again`,
+`a_module_carries_the_verdict`, `an_importer_answers_as_the_text`,
 `no_verdict_from_a_host_call_or_a_limit`.
