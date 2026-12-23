@@ -5907,9 +5907,12 @@ partial specialization of one, which clang ignores.
   template itself the first declaration's alone counts, as in clang and g++.
 
 Only declarations seen before the specialization is formed count, in every
-compiler. A GNU attribute that a redeclaration adds after the definition is
-ignored with a warning, here as for every entity (spec/sema.md §4.5; g++
-applies it). A partial or explicit specialization's `alignas` that differs
+compiler. A GNU `aligned` that a redeclaration adds after a definition
+without one is dropped with clang's warning, as for every entity
+(spec/sema.md §4.5; g++ applies it to a partial specialization). After a
+definition that has one, a stricter one counts for a partial specialization,
+as in g++ (clang: the first declaration's), and not for the template itself,
+as in every compiler. A partial or explicit specialization's `alignas` that differs
 from the definition's, or that the definition lacks, is an error, as in
 clang (g++ accepts both for a partial one).
 Tests: `tests/conformance/dcl.attr.grammar/template-redecl-*.cpp`.

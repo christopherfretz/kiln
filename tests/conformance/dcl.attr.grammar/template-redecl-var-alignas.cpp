@@ -29,7 +29,10 @@ template <class T> alignas(64) T late = T();
 static_assert(alignof(late<int>) == alignof(int));
 static_assert(alignof(late<short>) == 64);
 
-// GNU `aligned` on the definition alone does not hold.
+// GNU `aligned` on the definition alone, or stricter after it, does not hold.
 template <class T> extern T gnu;
 template <class T> __attribute__((aligned(64))) T gnu = T();
 static_assert(alignof(gnu<int>) == alignof(int));
+template <class T> __attribute__((aligned(32))) T after = T();
+template <class T> extern __attribute__((aligned(128))) T after;
+static_assert(alignof(after<int>) == 32);
