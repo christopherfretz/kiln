@@ -826,13 +826,49 @@ fn grouped(label: &str, answers: &[(String, String)]) -> Vec<String> {
     groups.iter().map(|(a, queries)| format!("{label}: {a}: {}", queries.join(", "))).collect()
 }
 
+/// The inline namespace introduces the enumerator first: its key is not the
+/// first of the found set, so a set reduced to one key per entity loses it.
+const INLINE_FIRST: &str = r"
+namespace e { enum class E { a = 4 }; }
+namespace l { inline namespace v {
+<<e::E>>
+}
+int u() { return static_cast<int>(a); } }
+namespace l {
+<<e::E>>
+int w() { return static_cast<int>(a); } }
+int main() { return l::u() - 4 + l::w() - 4; }
+";
+
+/// A block-scope using-directive comes before the use. Lookup by position
+/// refuses there, so without a route set every answer is `NoEvidence`.
+const AFTER_DIRECTIVE: &str = r"
+namespace o { int z; }
+namespace f { enum class E { a = 4 };
+<<E>>
+}
+namespace f { int g() { using namespace o; return static_cast<int>(a); } }
+int main() { return f::g() - 4; }
+";
+
 /// The same answers written out for the forms in which a route set changes
 /// them, so that a change of both twins together shows.
 #[test]
 fn wp5587_direct_queries_literal_answers() {
-    let cases: [(&str, &[&str]); 4] = [
+    let cases: [(&str, &[&str]); 6] = [
         // Two shadows of one enumerator, in a namespace and in its inline one.
         ("r_same_enum_inline_two", &["8:26 unedited: all QualifierUnstable"]),
+        ("inline_first", &["9:35 unedited: all QualifierUnstable"]),
+        // The recorded route answers `Ok` for the rooted namespace.
+        (
+            "after_directive",
+            &[
+                "6:68 unedited: NoEvidence: requal ::, respell/0 ::, written/0 :: as o, written/0 :: as f, requal o, respell/0 o, written/0 o as o, written/0 o as f, requal f, respell/0 f, written/0 f as o, written/0 f as f",
+                "6:68 unedited: QualifierUnstable: requal :: rooted, respell/0 :: rooted, written/0 :: rooted as o, written/0 :: rooted as f, requal o rooted, respell/0 o rooted, written/0 o rooted as o, written/0 o rooted as f, written/0 f rooted as o",
+                "6:68 unedited: Ok(f): requal f rooted, respell/0 f rooted",
+                "6:68 unedited: Ok(): written/0 f rooted as f",
+            ],
+        ),
         // Introduced again in a later opening: the first use, then the second.
         (
             "r_redeclared",
@@ -864,7 +900,11 @@ fn wp5587_direct_queries_literal_answers() {
         ("r_real_member_after", &["6:26 unedited: all NoEvidence"]),
     ];
     for (name, want) in cases {
-        let program = forms::FORMS.iter().find(|f| f.0 == name).unwrap().2;
+        let program = match name {
+            "inline_first" => INLINE_FIRST,
+            "after_directive" => AFTER_DIRECTIVE,
+            _ => forms::FORMS.iter().find(|f| f.0 == name).unwrap().2,
+        };
         let sessions: Vec<&str> = want.iter().map(|l| l.split(": ").next().unwrap()).collect();
         for compat in ["22", "19"] {
             for form in [Form::UsingEnum, Form::Twin] {

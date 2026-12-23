@@ -402,3 +402,7 @@ mod wp5435;
 mod wp5578;
 #[path = "ns_requal_in_place/wp5587.rs"]
 mod wp5587;
+#[path = "ns_requal_in_place/wp5642.rs"]
+mod wp5642;
+#[path = "ns_requal_in_place/wp5642_random.rs"]
+mod wp5642_random;
