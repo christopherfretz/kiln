@@ -9955,9 +9955,27 @@ Ownership projection fails closed:
   edited view (after rename and re-home; in an opening split, the namespace of
   each one's segment): one namespace answers it, more than one refuses with
   `QualifierUnstable`. In a session with any `NsCounterfactual::remove` or
-  `add` entry such a row refuses with `NotNamespaceMember`: removal and
-  addition are not modelled for these names. The answer states membership at
-  the end of the unit, not visibility at the row. Shadows of namespace members
+  `add` entry such a row never has an owner: removal and addition are not
+  modelled for these names, and whether the session removes or adds one of the
+  `using`-declarations, using-directives, or enumerations involved is not
+  consulted for them. The row refuses with `QualifierUnstable` (WP-5642) when
+  its routes, compared as in any other session, reach two namespaces, where the
+  place of such a shadow is the edited namespace of its `using`-declaration if
+  a rename or re-home moves that namespace (a namespace that keeps its path has
+  moved too when the edited view merges it with others under another
+  representative, as when one namespace is re-homed to that path and another is
+  renamed to it); when the declarations that its own `using`-declaration
+  introduces have no common namespace (a type and an enumerator of one name;
+  the type follows its own `remove` / `add` entries); or when the edited view
+  itself refuses with that reason (an inline-namespace collision). In every
+  other case, a `NoEvidence` of the edited view included, it refuses with
+  `NotNamespaceMember`, unless a route recorded before the first such shadow
+  refuses, which gives its own reason. Stated limit: the comparison takes the
+  routes in recorded order and ends with `NotNamespaceMember` at the first such
+  shadow whose namespace stays in place (a translation unit always does), so
+  with two moved routes and an unmoved one the refusal depends on whether the
+  unmoved one is recorded last. The answer states membership at the end of the
+  unit, not visibility at the row. Shadows of namespace members
   keep the moved-shadow rule of WP-5242: when the owning `Using` or `UsingEnum`
   declaration moves with a renamed, re-homed, or split namespace in the session
   (including inside an inline or nested namespace of a renamed, re-homed, or
@@ -29371,6 +29389,25 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   sema left `NotEvaluated`: a scalar literal, signed or converted, is not
   evaluated at the declaration, as nothing declared later changes its
   answer.
+- **A constant whose template gets its definition later.** The verdict
+  needs the value of the constants that `e` reads. An instantiation that
+  shares the non-dependent `e` with its pattern names them again
+  (spec/sema-templates.md §4.6 "Points of instantiation"), and so does
+  each use of a default argument or default member initializer, so in
+  `template <class T> int X<T>::m = V<int>::n;` with `V<T>::n` defined
+  between `X<int>::m`'s and `X<long>::m`'s instantiation the first is
+  *dynamic* and the second *constant*, as in clang. A call does not name
+  again what the body of a function that is already defined reads: with
+  `constexpr int f() { return V<int>::n; }` and `m = f()` both are
+  *dynamic*, as in clang (g++ makes the second *constant*).
+- **An array whose bound comes later.** With `extern const int a[];`
+  clang folds address arithmetic on `a` at once, trusting the index, but
+  does not accept it as a constant expression: `&a[1] - a` is *early
+  static*, and `__builtin_constant_p(&a[1] - a)` is true, also inside a
+  constant expression. Kiln does the same (spec/oven.md "Lax folds"). g++
+  waits for the bound, so a call `f(&a[1], a)` runs at start-up there. An
+  order comparison of two such addresses and the value of an element do
+  not fold before the array is completed: *dynamic*.
 - **The limit.** The word is the verdict at the variable's declaration.
   A variable implicitly instantiated at the end of the unit is declared
   there: a static data member of a class template and a variable
@@ -29420,40 +29457,54 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   that anything asked for between the declaration and the emission, so
   that `template <class T> int t() { static const int v = f(); return v;
   }`, whose `return` reads `v`, is dynamic with a guard; kiln folds it
-  (*early static*, the same value). In an inline or `static` function an
-  earlier evaluation of an expression that names `v` asks so too, for
-  example an operand of arithmetic or `__builtin_constant_p(v)` as a
-  condition (`?:`, `if`; the latter in clang only without `-w`, as a
-  warning evaluates it): the builtin is then false in clang and true in
-  kiln. In a named module's purview clang 22 does so for an external
-  `const` or `thread_local` variable read before the end of the unit when
-  it compiles the interface in one step, not when it compiles its `.pcm`.
-  (2) The fold outside a constant context
-  runs in kiln for the types and forms named above; clang folds any
-  initializer, so `static P v = P{f(), 2};` in a function template is
-  *dynamic* in kiln (the same value). An unused internal or inline
+  (*early static*). The value is the same, but not when it is set: after
+  `extern const int k; static const int v = k + 1; int q = v;` with `k`
+  defined next, clang runs an initializer for `v` where kiln emits its
+  value, so a tool that needs every start-up initializer clang runs must
+  not trust *early static* (WP-5804). *Constant* for a variable defined
+  after a const variable that was not constant at its own definition is
+  unproven: it depends on which analyses happen to read the variable
+  first (warning options, system headers, order, the form of the read);
+  known difference, WP-5804.
+  With `int h() { return v + 1; }` in place of `q`, `int w =
+  __builtin_constant_p(v) ? 6 : run();` after `k` is *dynamic* as in
+  clang, but with `-w`, or with `v` and `h` in a system header,
+  *constant* with 6, where clang and g++ start it and get what `run()`
+  returns: the flag changes what the program computes. With `if (v) g();`
+  as the read, only `-Weverything` makes it *dynamic*. In an inline or
+  `static` function an earlier evaluation of an expression that names
+  `v` asks so too, for example an operand of arithmetic or
+  `__builtin_constant_p(v)` as a condition (`?:`, `if`; the latter in
+  clang only without `-w`, as a warning evaluates it): the builtin is
+  then false in clang and true in kiln. In a named module's purview
+  clang 22 does so for an external `const` or `thread_local` variable
+  read before the end of the unit when it compiles the interface in one
+  step, not when it compiles its `.pcm`. (2) The fold outside a constant
+  context runs in kiln for the types and forms named above; clang folds
+  any initializer, so `static P v = P{f(), 2};` in a function template
+  is *dynamic* in kiln (the same value). An unused internal or inline
   aggregate that folds at the end of its namespace is not emitted; clang
-  emits it. (3) An array of unknown bound whose bound a later
-  declaration gives: clang folds `&arr[2]` at once, kiln where the bound
-  is known, and marks no such variable (WP-4443). (4) A variable that is
-  neither of a type named above nor initialized by an initializer list
-  (a class object initialized through a constructor, `L l(1.0 / 0.0);`
-  or `D d;` with a default member initializer, or a reference) has no
-  second fold in kiln, so one whose value relied on a floating division
-  by zero, a NaN or, at compat >= 22, an out-of-range enumeration value
-  stays *constant*, with the value of the constant evaluation: clang
-  calls it not constant and folds it again, where
+  emits it. (3) An index before the start of an array of unknown bound
+  (`&a[-1] - a`) does not fold in kiln, nor does one past the bound of a
+  completed array, which clang folds too: *dynamic* (WP-4443). (4) A
+  variable that is neither of a type named above nor initialized by an
+  initializer list (a class object initialized through a constructor, `L
+  l(1.0 / 0.0);` or `D d;` with a default member initializer, or a
+  reference) has no second fold in kiln, so one whose value relied on a
+  floating division by zero, a NaN or, at compat >= 22, an out-of-range
+  enumeration value stays *constant*, with the value of the constant
+  evaluation: clang calls it not constant and folds it again, where
   `__builtin_is_constant_evaluated()` is false. The storage is static in
   both for an object; clang initializes such a reference dynamically
-  (WP-5683, the second fold for every type). (5) A
-  static data member of a class template that is explicitly instantiated
-  in a named module's unit, in its purview or its global module fragment,
-  before something its initializer needs is defined waits in kiln for the
-  end of the unit, where it is *early static*. clang emits it at the
-  instantiation, so it is dynamic, at 19 in an implementation unit, at 22
-  also in an interface unit compiled in one step (not when clang compiles
-  the `.pcm`, nor an interface unit at 19). A static local of the purview
-  is dynamic in kiln at 22 as in clang's one-step compile; when clang
+  (WP-5683, the second fold for every type). (5) A static data member of
+  a class template that is explicitly instantiated in a named module's
+  unit, in its purview or its global module fragment, before something
+  its initializer needs is defined waits in kiln for the end of the
+  unit, where it is *early static*. clang emits it at the instantiation,
+  so it is dynamic, at 19 in an implementation unit, at 22 also in an
+  interface unit compiled in one step (not when clang compiles the
+  `.pcm`, nor an interface unit at 19). A static local of the purview is
+  dynamic in kiln at 22 as in clang's one-step compile; when clang
   compiles the `.pcm` it folds it at the end of the unit (WP-5723).
 - C has no dynamic initialization, no verdict here and no mark.
 - **Destruction** ([basic.start.term]):

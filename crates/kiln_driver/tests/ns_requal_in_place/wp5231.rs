@@ -50,15 +50,15 @@ struct SplitNames {
 }
 
 #[derive(Clone, Copy)]
-struct Unit<'a> {
-    ast: &'a Ast,
-    sm: &'a SourceManager,
-    pp: &'a PpRecord,
-    main_file: FileId,
+pub(super) struct Unit<'a> {
+    pub(super) ast: &'a Ast,
+    pub(super) sm: &'a SourceManager,
+    pub(super) pp: &'a PpRecord,
+    pub(super) main_file: FileId,
 }
 
 impl<'a> Unit<'a> {
-    fn from_front_end(fe: &'a FrontEnd<'a, '_>) -> Self {
+    pub(super) fn from_front_end(fe: &'a FrontEnd<'a, '_>) -> Self {
         Self {
             ast: fe.ast,
             sm: fe.sm,
@@ -595,7 +595,7 @@ fn retained_declarator_replays_even_when_a_rooted_replacement_would_glue() {
 
 const OWN_YAML: &str = "namespace legacy { struct Moved {}; namespace yaml { struct Own {}; } }";
 
-fn with_restored_pch(
+pub(super) fn with_restored_pch(
     dir: &Path,
     header: &str,
     consumer: &str,

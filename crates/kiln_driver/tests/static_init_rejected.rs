@@ -100,8 +100,24 @@ fn enum_range() {
 #[test]
 fn float_ub() {
     for level in LEVELS {
-        assert_eq!(output("float_ub.cpp", level), repeat("5005", 15));
-        all_words("float_ub.cpp", level, "f_", 15, StaticInit::EarlyStatic);
+        assert_eq!(output("float_ub.cpp", level), repeat("5005", 19));
+        all_words("float_ub.cpp", level, "f_", 19, StaticInit::EarlyStatic);
+    }
+}
+
+/// The emitted object, not only the value a read by name folds.
+#[test]
+fn through_address() {
+    for level in LEVELS {
+        assert_eq!(output("through_address.cpp", level), repeat("5000", 5));
+        let ir = stdout(
+            command(&["-S", "-emit-llvm", "-o", "-", level]).arg(source("through_address.cpp")),
+        );
+        let objects =
+            ir.lines().filter(|l| l.starts_with('@') && l.contains("a_")).collect::<Vec<_>>();
+        assert_eq!(objects.len(), 5, "{level}: {objects:?}");
+        assert!(objects.iter().all(|l| l.contains("constant i32 5000")), "{level}: {objects:?}");
+        all_words("through_address.cpp", level, "a_", 5, StaticInit::EarlyStatic);
     }
 }
 

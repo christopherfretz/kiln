@@ -462,24 +462,6 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
-    /// [class.compare.default]/1, WP-5557. A prefix can carry the value of a
-    /// template's defaulted comparison, evaluated with the operators
-    /// argument-dependent lookup alone finds.
-    #[test]
-    fn old_defaulted_comparison_lookup_replays() {
-        let d = built("old-defaulted-comparison-lookup", &[]);
-        let path = d.join("h.pch");
-        let pch = std::fs::read(&path).unwrap();
-        let old = with_identity_component(&pch, "defaulted comparison lookup", None);
-        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
-            let args = consume(flags);
-            std::fs::write(&path, &pch).unwrap();
-            assert_eq!(note(&ok(&d, &args)), USED);
-            std::fs::write(&path, &old).unwrap();
-            assert_eq!(note(&ok(&d, &args)), "not used: defaulted comparison lookup differs");
-        }
-    }
-
     /// WP-5584: a snapshot without the verdicts taken at the declarations of
     /// the prefix's variables would give them the answer of the end of the
     /// unit: it is refused, and the variables get clang's.
@@ -498,6 +480,24 @@ static_assert(alignof(typename [: saved :]) == 16);
                 std::fs::write(&path, &old).unwrap();
                 assert_eq!(note(&ok(&d, &args)), "not used: static initialization verdicts differ");
             }
+        }
+    }
+
+    /// [class.compare.default]/1, WP-5557. A prefix can carry the value of a
+    /// template's defaulted comparison, evaluated with the operators
+    /// argument-dependent lookup alone finds.
+    #[test]
+    fn old_defaulted_comparison_lookup_replays() {
+        let d = built("old-defaulted-comparison-lookup", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "defaulted comparison lookup", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            assert_eq!(note(&ok(&d, &args)), "not used: defaulted comparison lookup differs");
         }
     }
 
