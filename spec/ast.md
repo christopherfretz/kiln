@@ -23976,6 +23976,15 @@ everything the substitution makes, whichever templates own them, and a
 difference in their names is no dependence on the order of the runs:
 libstdc++'s `ranges::borrowed_subrange_t`, whose key several range
 algorithms share under different parameter names, is not flagged.
+A position alone is not enough for a member template's parameter, whose
+depth in the class template is another than in a specialization of the
+class, and whose index is another in a deduction guide made from a
+constructor: two parameters also count as one when they have one source
+location and one name (a `Loc`, so two expansions of one macro, or two
+inclusions of one header, write two parameters; unnamed ones need one index
+too), a constant parameter with the same or a dependent type. The
+location stands in for the parameter's own pattern declaration, which no
+parameter records.
 The record itself, and so every printed item, keeps the first run's names.
 Everything else compares as printed, and so stays flagged when it differs:
 a parameter at another position, even one of the same name (an argument
@@ -24093,9 +24102,10 @@ image keys from its run start on (its own index if none). An imported key
 that maps to a key the importer already has keeps the importer's record,
 compared as a later run (template parameters by position): it is flagged
 `order_dependent` when the image's record spells differently or is flagged
-itself. A flag that an older snapshot or image stores for a difference in
-names stays until that file is written again: it is stricter than needed,
-never laxer, so the comparison is no part of either format's version.
+itself. A snapshot is read only by the build that wrote it; a
+declaration image of another build with the same image version keeps what
+it stores for the runs inside it (from before WP-5693: a flag for a
+difference in names, and no flag for two parameters of one name).
 
 **Dependent alias specialization converted arguments (WP-5197).** A
 substituted alias template specialization type
@@ -24162,9 +24172,10 @@ tables parsed with keys only: runs that differ only in names (a type,
 constant and template template parameter, a pack, an enclosing template's
 parameter, libstdc++'s `<algorithm>`), runs that really differ (index,
 depth, two parameters swapped, type, expression, a `decltype` operand that
-finds another declaration, one name at two positions), a PCH's and a module
-image's record against a later run, and the compat 19 answer that WP-5709
-changes.
+finds another declaration, one name at two positions, as the packs of two
+constructor templates), one parameter at two depths, two expansions of one
+macro, a header included twice, a PCH's and a module image's record against
+a later run, and the compat 19 answer that WP-5709 changes.
 
 #### 18.14.14 Discarded-only marks (WP-5127)
 

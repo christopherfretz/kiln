@@ -3463,9 +3463,9 @@ pub(super) fn is_implicit(ast: &Ast, d: DeclId) -> bool {
 
 /// Writes template parameter `d` by position (spec/ast.md §18.14.13): its
 /// kind, depth, index and pack-ness, a constant parameter also its canonical
-/// type, and a template template parameter also its own list in the same
-/// way. False for any other declaration, which has no position and keeps its
-/// name.
+/// type, then where it is written; a template template parameter also its
+/// own list in the same way. False for any other declaration, which has no
+/// position and keeps its name.
 pub(crate) fn write_param_position(ast: &Ast, d: DeclId, out: &mut String) -> bool {
     let Some(p) = ast.template_parm(d) else { return false };
     let n = ast.decls.get(d);
@@ -3474,12 +3474,28 @@ pub(crate) fn write_param_position(ast: &Ast, d: DeclId, out: &mut String) -> bo
         DeclKind::TemplateTemplateParm => 'X',
         _ => 'T',
     };
-    crate::types::write_parm_position(kind, u32::from(p.depth), u32::from(p.index), p.pack, out);
+    let mut ty = String::new();
     if kind == 'N'
-        && let Some(ty) = n.ty()
+        && let Some(q) = n.ty()
     {
-        let _ = write!(out, "{{{}}}", ast.types.canonical(ty).raw());
+        let dependent = if ast.types.is_dependent(q) { "*" } else { "" };
+        let _ = write!(ty, "{}{dependent}", ast.types.canonical(q).raw());
     }
+    let at = (kind, u32::from(p.depth), u32::from(p.index), p.pack);
+    // Where it is written, with its name: a deduction guide's copy of a
+    // constructor's parameter has another index. An unnamed one is never
+    // the same as one of another index.
+    let mut written = String::new();
+    if n.loc().is_valid() {
+        let _ = write!(written, "{} ", n.loc().to_raw());
+        match n.name().as_ident() {
+            Some(s) => written.push_str(ast.symbols().as_str(s)),
+            None => {
+                let _ = write!(written, "{}", p.index);
+            }
+        }
+    }
+    crate::types::write_parm_position(at, &ty, &written, out);
     if kind == 'X' {
         out.push('{');
         if let Some(l) = p.params {

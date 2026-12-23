@@ -155,7 +155,9 @@ impl<'s> DiagNames<'s> {
 
     /// Names a template parameter by its position (depth, index and
     /// pack-ness) wherever it appears, canonical or not, instead of by its
-    /// name (spec/ast.md §18.14.13): text to compare, not to show.
+    /// name (spec/ast.md §18.14.13): text for
+    /// [`same_but_parm_names`](crate::types::same_but_parm_names), not to
+    /// show.
     pub(crate) fn with_param_positions(self) -> Self {
         Self { param_positions: true, ..self }
     }

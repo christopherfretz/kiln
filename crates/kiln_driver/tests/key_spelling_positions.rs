@@ -391,3 +391,186 @@ fn a_record_of_a_module_image_is_compared_by_position() {
         }
     }
 }
+
+const MEMBERS: &str = "\
+template <int N> struct c { };
+template <class T> struct d { };
+template <class T, class V = d<T>> struct w { };
+template <class T> using pw = w<T>;
+";
+/// Parameters of member templates, which are written once and have one
+/// position in the class template and another in its specializations and
+/// deduction guides: the
+/// declarations, a first and a later run of one `pw` key, and whether they
+/// spell it with different parameters (then with the same name).
+const MEMBER_USES: &[(&str, &str, &str, bool)] = &[
+    // The default argument was instantiated with `S<int>`, the body is
+    // instantiated from the pattern: one parameter `U` at two depths.
+    (
+        "template <class T> struct S {
+           template <class... U, class X = pw<c<sizeof...(U)>>> void m(U...) { pw<c<sizeof...(U)>> x; }
+         };",
+        "using t1 = decltype(S<int>().m(1, 2));",
+        "inline void h(S<int> s) { s.m(1, 2); }",
+        false,
+    ),
+    (
+        "template <class T> struct S {
+           template <T... N, class X = pw<c<sizeof...(N)>>> void m() { pw<c<sizeof...(N)>> x; }
+         };",
+        "using t1 = decltype(S<int>().m<1, 2>());",
+        "inline void h(S<int> s) { s.m<1, 2>(); }",
+        false,
+    ),
+    // A constructor's parameter and the implicit deduction guide's copy.
+    (
+        "template <class T> struct G {
+           template <class U, class... V, class X = pw<c<sizeof...(V)>>> G(T, U, V...);
+         };",
+        "using t1 = decltype(G(1, 2, 3, 4));",
+        "inline G<long> g(1L, 2, 3, 4);",
+        false,
+    ),
+    // Two constructors, as in libc++'s `tuple`.
+    (
+        "template <class... T> struct tup {
+           template <class... U, class = pw<c<sizeof...(U) == sizeof...(T)>>> tup(U &&...);
+           template <class L, class... U, class = pw<c<sizeof...(U) == sizeof...(T)>>>
+           tup(char *, const L &, U &&...);
+         };",
+        "inline tup<int> a;",
+        "inline tup<int> b((char *)0, 2);",
+        true,
+    ),
+    // One token of a macro, two expansions.
+    (
+        "#define ONE(NAME, ...) \\
+           template <__VA_ARGS__ class... U, class X = pw<c<sizeof...(U)>>> void NAME(U...) { }
+         struct R { ONE(p) ONE(q, class L,) };",
+        "using t1 = decltype(R().p(1, 2));",
+        "using t2 = decltype(R().q<char>(1, 2));",
+        true,
+    ),
+];
+
+/// The same with function templates, which a declaration image carries.
+const FREE_USES: &[(&str, &str, &str, bool)] = &[
+    (
+        "template <class... U, class X = pw<c<sizeof...(U)>>> X p(U...);
+         template <class L, class... U, class X = pw<c<sizeof...(U)>>> X q(L, U...);",
+        "using t1 = decltype(p(1, 2));",
+        "using t2 = decltype(q(1, 2, 3));",
+        true,
+    ),
+    (
+        "#define ONE(NAME, ...) \\
+           template <__VA_ARGS__ class... U, class X = pw<c<sizeof...(U)>>> X NAME(U...);
+         ONE(p) ONE(q, class L,)",
+        "using t1 = decltype(p(1, 2));",
+        "using t2 = decltype(q<char>(1, 2));",
+        true,
+    ),
+    (
+        "template <class... U, class X = pw<c<sizeof...(U)>>> X p(U...);
+         template <class... R, class X = pw<c<sizeof...(R)>>> X q(R...);",
+        "using t1 = decltype(p(1, 2));",
+        "using t2 = decltype(q(1, 2));",
+        false,
+    ),
+];
+
+fn check_member_uses(what: &str, compat: &str, r: &[(String, String, bool)], real: bool) {
+    assert!(r.iter().any(|r| r.0 == "alias:pw"), "{what} at {compat}: {r:?}");
+    // At compat 19 nothing compares the second use of an alias key (WP-5709).
+    let real = real && compat.ends_with("22");
+    let alias = r.iter().any(|r| r.0 == "alias:pw" && r.2);
+    assert_eq!(alias, real, "{what} at {compat}: {r:?}");
+}
+
+#[test]
+fn a_member_templates_parameter_is_one_parameter_at_two_positions() {
+    let dir = scratch("spelling-members");
+    let file = dir.join("t.cpp");
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for &(decls, a, b, real) in MEMBER_USES.iter().chain(FREE_USES) {
+            for (a, b) in [(a, b), (b, a)] {
+                std::fs::write(&file, format!("{MEMBERS}{decls}\n{a}\n{b}\n")).unwrap();
+                let r =
+                    parse(&["-std=c++20", TARGET, compat, "-fsyntax-only", file.to_str().unwrap()]);
+                check_member_uses(a, compat, &r, real);
+            }
+        }
+    }
+}
+
+/// One header included twice: one text, two parameters.
+#[test]
+fn a_header_included_twice_writes_two_parameters() {
+    let dir = scratch("spelling-twice");
+    let h = "template <EXTRA class... U, class X = pw<c<sizeof...(U)>>> void m(U...);\n";
+    std::fs::write(dir.join("h.inc"), h).unwrap();
+    let file = dir.join("t.cpp");
+    for (extra, m, real) in [("", "m", false), ("class L,", "m<char>", true)] {
+        let text = format!(
+            "{MEMBERS}#define EXTRA\nnamespace a {{\n#include \"h.inc\"\n}}\n#undef EXTRA\n\
+             #define EXTRA {extra}\nnamespace b {{\n#include \"h.inc\"\n}}\n\
+             using t1 = decltype(a::m(1, 2));\nusing t2 = decltype(b::{m}(1, 2));\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        let compat = "-fclang-compat=22";
+        let r = parse(&["-std=c++20", TARGET, compat, "-fsyntax-only", file.to_str().unwrap()]);
+        check_member_uses(extra, compat, &r, real);
+    }
+}
+
+/// The same with the first run, or both, restored from a PCH.
+#[test]
+fn a_member_templates_parameter_survives_a_pch() {
+    let dir = scratch("spelling-members-pch");
+    std::fs::write(dir.join("empty.cpp"), "").unwrap();
+    for &(decls, a, b, real) in MEMBER_USES.iter().chain(FREE_USES) {
+        std::fs::write(dir.join("one.h"), format!("{MEMBERS}{decls}\n{a}\n")).unwrap();
+        std::fs::write(dir.join("both.h"), format!("{MEMBERS}{decls}\n{a}\n{b}\n")).unwrap();
+        std::fs::write(dir.join("use.cpp"), format!("{b}\n")).unwrap();
+        for (header, user) in [("one.h", "use.cpp"), ("both.h", "empty.cpp")] {
+            let base = ["-std=c++20", TARGET, "-fclang-compat=22"];
+            let mk = ["-fkiln-written-ref-keys", "-x", "c++-header", header, "-o", "p.pch"];
+            kiln(&dir, &[&base[..], &mk].concat());
+            let read = ["-fkiln-dump-written-ref-spellings", "-fsyntax-only", "-v"];
+            let o = kiln(&dir, &[&base[..], &read, &["-include-pch", "p.pch", user]].concat());
+            assert!(o.stderr.contains("snapshot matches; restoring it"), "{}", o.stderr);
+            let l: Vec<_> = o.stdout.lines().filter(|l| l.contains("key=alias:pw@")).collect();
+            assert!(!l.is_empty(), "{header} {b}:\n{}", o.stdout);
+            let mark = l.iter().any(|l| l.contains(" order-dependent "));
+            assert_eq!(mark, real, "{header} {b}: {l:#?}");
+        }
+    }
+}
+
+/// The same with the first run, or both, in a module. A class template with
+/// such a member gets no declaration image and is replayed; the function
+/// templates are read from the image.
+#[test]
+fn a_member_templates_parameter_survives_a_module() {
+    let dir = scratch("spelling-members-module");
+    let base = ["-std=c++20", TARGET, "-fclang-compat=22", "-fkiln-bmi-image"];
+    let cases = MEMBER_USES.iter().map(|c| (c, false)).chain(FREE_USES.iter().map(|c| (c, true)));
+    for (&(decls, a, b, real), image) in cases {
+        for (unit, user) in [(a.to_owned(), b), (format!("{a}\n{b}"), "")] {
+            let m = format!("export module m;\nexport {{\n{MEMBERS}{decls}\n{unit}\n}}\n");
+            std::fs::write(dir.join("m.cppm"), m).unwrap();
+            std::fs::write(dir.join("u.cpp"), format!("import m;\n{user}\n")).unwrap();
+            let mk = ["-fkiln-written-ref-keys", "--precompile", "m.cppm", "-o", "m.pcm"];
+            kiln(&dir, &[&base[..], &mk].concat());
+            let v = ["-fkiln-written-ref-keys", "-v", "-fsyntax-only", "-fmodule-file=m=m.pcm"];
+            let v = kiln(&dir, &[&base[..], &v, &["u.cpp"]].concat());
+            let note = "imported 'm' from its declaration image";
+            assert!(v.stderr.contains(note) || !image, "{decls}: {}", v.stderr);
+            let pcm = format!("-fmodule-file=m={}", dir.join("m.pcm").display());
+            let user_file = dir.join("u.cpp");
+            let args = ["-fsyntax-only", pcm.as_str(), user_file.to_str().unwrap()];
+            let r = parse(&[&base[..], &args].concat());
+            check_member_uses(&format!("{decls} {unit} | {user}"), "22", &r, real);
+        }
+    }
+}

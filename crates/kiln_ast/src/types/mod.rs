@@ -54,7 +54,6 @@ pub use layout::{FloatFormat, LayoutCache, RecordLayout, TargetTypes};
 pub use names::{DeclSet, TemplateName};
 pub use nns::{Nns, NnsKind};
 pub use node::{ConstArray, TypeNode};
-pub(crate) use print::write_parm_position;
 pub use print::{
     PrintOptions, RawNames, TypeNames, aka, dump_strings, print_type, vector_diag_arg,
     write_arg_list, write_arg_list_c, write_arg_list_canonical, write_arg_list_debug,
@@ -63,4 +62,5 @@ pub use print::{
     write_declarator, write_nns, write_nns_resolved, write_template_arg, write_template_name,
     write_type,
 };
+pub(crate) use print::{same_but_parm_names, write_parm_position};
 pub use profile_expr::deps_type_flags;

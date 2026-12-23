@@ -61,17 +61,21 @@ const _: () = assert!(size_of::<KeySpelling>() == 20);
 impl KeySpelling {
     /// Whether `other`, another run's record of the same key, spells the
     /// key as this record does: sugared arguments and root that print the
-    /// same when every template parameter prints by its position (depth,
-    /// index, pack-ness) and not by its name, with their `decltype`
-    /// operands at the same source positions. The key fixes the canonical
-    /// arguments, so nothing a run makes can depend on a parameter's name
-    /// (WP-5693); a declaration that is no template parameter prints its
-    /// name. How the arguments were obtained (written positions, rest,
-    /// formed) is not compared: a definition writes a template-id that each
-    /// substitution of it then forms again, with the same forms.
+    /// same when a template parameter counts by its position (depth, index,
+    /// pack-ness), or by where it is written, and not by its name, with
+    /// their `decltype` operands at the same source positions. The key fixes
+    /// the canonical arguments, so nothing a run makes can depend on a
+    /// parameter's name (WP-5693); a declaration that is no template
+    /// parameter prints its name. How the arguments were obtained (written
+    /// positions, rest, formed) is not compared: a definition writes a
+    /// template-id that each substitution of it then forms again, with the
+    /// same forms.
     pub fn spells_as(&self, ast: &crate::Ast, other: &KeySpelling) -> bool {
-        self.args == other.args && self.root == other.root
-            || printed(ast, self) == printed(ast, other)
+        if self.args == other.args && self.root == other.root {
+            return true;
+        }
+        let ((a, at), (b, bt)) = (printed(ast, self), printed(ast, other));
+        at == bt && crate::types::same_but_parm_names(&a, &b)
     }
 }
 
