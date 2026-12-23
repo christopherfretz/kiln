@@ -1381,8 +1381,8 @@ void run() {{ M(abc); }}
     }
 }
 
-/// A friend naming `operator<<` in a `-isystem` header outside top-level
-/// `::std` refuses standard stream inserters (kills checking system-header
+/// A friend naming `operator<<` in a `-isystem` header that is not under
+/// top-level `::std` refuses standard stream inserters (kills checking system-header
 /// without `::std`), and a friend expanded in a `-isystem` header inside
 /// `namespace std` whose text or operator name is spelled in a user macro also
 /// refuses (kills dropping the spelling-location check).
@@ -1652,8 +1652,11 @@ void run(std::ostream& os) {{ M(abc); }}
 
 /// Explicit instantiations carrying a prefix attribute that attaches
 /// (`diagnose_if`, `enable_if`, `noinline` — both definition and `extern template`)
-/// refuse as `Unknown`; `visibility` on a sole declaration and an attribute
-/// after the declarator (which clang ignores) stay `Decays`.
+/// refuse as `Unknown`; `visibility` on an explicit instantiation definition
+/// that is the only explicit instantiation of the specialization and an
+/// attribute after the declarator (which clang ignores) stay `Decays`;
+/// `visibility` on an `extern template` declaration, or together with a second
+/// explicit instantiation, refuses.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn attributed_explicit_instantiations_refuse() {

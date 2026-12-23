@@ -7491,10 +7491,13 @@ and braced initialization. The only qualifying uses are the following.
   `operator<<` in the translation unit must come from top-level namespace
   `std` in a system header at both expansion and spelling locations,
   including member declarations and hidden friends. This conservative
-  check can reject unrelated overloads; a friend whose class is a member of
-  namespace `std` (also a specialization or nested class defined from outside
-  `namespace std { }`) and whose befriended name is spelled in a system header
-  is trusted like the standard library, whatever attributes it carries.
+  check can reject unrelated overloads. A friend is trusted like the standard
+  library, whatever attributes it carries, when its class is enclosed at any
+  depth by top-level namespace `std` (a member of `std` or of an inline or
+  nested namespace of it, a nested class, a local class of a function there,
+  or a specialization, also when defined from outside `namespace std { }`)
+  and its befriended name lies in a system header at both its expansion and
+  its spelling location.
 - **D3**. A diagnostic helper may qualify under D1. A directly constructed
   temporary may also qualify when its non-template class has just one
   user-declared constructor, with no friend declaration naming the class's
@@ -7908,11 +7911,13 @@ module image, or AST format change):
       the translation unit resides under top-level `::std` in a system header
       at both expansion and spelling locations (excluding all user-defined
       `operator<<` overloads, templates, hidden friends, and non-`std` or
-      user-macro-spelled friend declarations). A friend whose class is a member
-      of namespace `std` (also a specialization or nested class defined from
-      outside `namespace std { }`) and whose befriended name is spelled in a
-      system header is trusted like the standard library, whatever attributes
-      it carries.
+      user-macro-spelled friend declarations). A friend is trusted like the
+      standard library, whatever attributes it carries, when its class is
+      enclosed at any depth by top-level namespace `std` (a member of `std` or
+      of an inline or nested namespace of it, a nested class, a local class of
+      a function there, or a specialization, also when defined from outside
+      `namespace std { }`) and its befriended name lies in a system header at
+      both its expansion and its spelling location.
       Although the rvalue stream inserter (`[ostream.rvalue]`,
       `template<class Ostream, class T> Ostream&& operator<<(Ostream&&, const
       T&)`) passes the all-in-`::std` screen and deduces `T = char[N]`, D2
@@ -8017,9 +8022,12 @@ the literal's argument position `i`:
      specialization; an explicit instantiation without a written attribute does
      not refuse. An attribute written before its declarator that attaches to
      the specialization, such as `diagnose_if`, `enable_if`, or `noinline`,
-     refuses as `Unknown`; `visibility` on a sole declaration, an attribute
-     the compiler ignores as unknown, and an attribute after the declarator
-     (which clang ignores) do not).
+     refuses as `Unknown`; `visibility` on an explicit instantiation definition
+     that is the only explicit instantiation of the specialization, an
+     attribute the compiler ignores as unknown, and an attribute after the
+     declarator (which clang ignores) do not; `visibility` on an
+     `extern template` declaration, or together with a second explicit
+     instantiation, refuses).
   4. Out of scope (answered `Unknown`): namespace-scope function templates,
      member templates of class templates, non-static member calls with a
      written object, unqualified calls inside `C` or a derived class, calls
@@ -24669,8 +24677,23 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - an unqualified non-call expression selecting a function (non-member or
   class member, such as `&f`, `&s`, or a function-to-pointer conversion);
 - an unqualified namespace or namespace-alias name at the head of a
-  nested-name-specifier or as the target of a using-directive or
-  namespace-alias definition (WP-4163);
+  nested-name-specifier (excluding an unrooted member-access qualifier after
+  `.`/`->` on a type-dependent object, or on an object whose class `C` is
+  declared in a dependent context, **except** when `C` is the current
+  instantiation by context — the class whose member is being parsed or a class
+  enclosing it — `C` has a definition or is being defined, and no base of `C`
+  has a dependent type, with no look-through of member-class bases of the
+  current instantiation and any missing definition or depth cap failing closed
+  as excluded; in that exempt case, including a nested class of a class
+  template or a local class of a function template whose bases are all
+  non-dependent, unrooted member-access qualifiers resolved outside the class
+  carry `Complete` routes, while names inside a member-access qualifier's
+  template-argument list or `decltype(...)` specifier keep their routes; a
+  `Complete` route on such a member-access qualifier does not imply that
+  requalification certifies the row, because requalification refuses with
+  `DependentMemberQualifier` whenever the access itself remains dependent;
+  WP-5523) or as the target of a
+  using-directive or namespace-alias definition (WP-4163);
 - a resolved, unqualified non-function written name found through a
   using-directive or with a recorded using-shadow, when the lookup is
   resolved outside class scope. This includes functional-cast types,
@@ -24694,7 +24717,10 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   WP-5497);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
-  ([namespace.qual]/2, WP-4142);
+  ([namespace.qual]/2, WP-4142), excluding components rooted at an unrooted
+  member-access qualifier after `.`/`->` on a type-dependent object (a
+  `::`-rooted qualifier such as `p->::A::In::Base::m()` is looked up only from
+  global scope and keeps its routes; WP-5523);
 - a class member name qualified by a type-valued specifier such as
   `decltype(e)::`, a type splice, or a pack-index-specifier (WP-4537);
 - a class-qualified expression, explicit member access, or specialized
@@ -24793,9 +24819,25 @@ Declarator-ids (`Elaborated`, `SpecTarget`, `Redecl`), elaborated-type-specifier
 referring to an existing tag (`struct S *p;`, role `Type`), class-scope finds
 (including injected-class-names of primary classes, bases, and explicit/partial
 specializations, class-member types/templates/static data members, class-scope
-using-shadows, and member-access qualifiers or destructor names after `.`/`->`
-resolved in the object's class or on a type-dependent object where object-class
-lookup is deferred to instantiation),
+using-shadows, and every component of an unrooted member-access qualifier or
+destructor name after `.`/`->` resolved in the object's class, on a
+type-dependent object, or on an object whose class `C` is declared in a
+dependent context — including a namespace or namespace-alias first component
+and all components rooted at it, a forward-declared or sibling/nested member
+class not enclosing the point of use, and `this->` / `(*this).` in a class
+template with any dependent-type base, including a base naming a member class
+of the current instantiation, which stays `NotInScope` although compilers
+bind it at definition; **except** when `C` is the current instantiation by
+context — the class whose member is being parsed or a class enclosing it —
+`C` has a definition or is being defined, and no base of `C` has a dependent
+type, in which case unrooted qualifiers resolved outside the class carry
+`Complete` routes — including in a nested class of a class template or a
+local class of a function template whose bases are all non-dependent,
+although a `Complete` route on such a qualifier does not imply that
+requalification certifies the row when the access itself stays dependent —
+while names inside a member-access qualifier's template-argument list or
+`decltype(...)` specifier and `::`-rooted qualifiers after `.`/`->` keep
+their routes; WP-5523),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
 (including `using enum` of a scoped enumeration) stay `NotInScope`.

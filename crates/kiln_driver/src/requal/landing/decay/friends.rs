@@ -245,10 +245,10 @@ impl FriendIndex {
         self.recorded.contains(&(owner, name))
     }
 
-    /// Whether any `Friend` declaration outside top-level `::std` in a system
-    /// header (both expansion and spelling locations) names `name`, or the
-    /// index saw an unrecognized friend shape. Used by `stream::accepts` for
-    /// `operator<<`.
+    /// Whether any `Friend` declaration that is not under top-level `::std`
+    /// in a system header (both expansion and spelling locations) names
+    /// `name`, or the index saw an unrecognized friend shape. Used by
+    /// `stream::accepts` for `operator<<`.
     pub(super) fn refuses_non_system_std_stream(&self, name: DeclName) -> bool {
         self.unknown > 0 || self.non_system_std_names.contains(&name)
     }

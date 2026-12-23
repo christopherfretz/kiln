@@ -57,8 +57,8 @@ pub(super) fn accepts(session: &RequalSession<'_, '_>, call: ExprId) -> bool {
     // template. Check a superset of member, ordinary and ADL candidates,
     // including uninstantiated patterns and hidden friends. This may refuse
     // unrelated overloads elsewhere in the TU. Also refuse when any `Friend`
-    // declaration outside top-level `::std` in a system header (both expansion
-    // and spelling locations) names `operator<<` (WP-5580).
+    // declaration that is not under top-level `::std` in a system header (both
+    // expansion and spelling locations) names `operator<<` (WP-5580).
     ast.decls.ids().all(|d| ast.decls.get(d).name() != name || system_std(ast, sm, d, false))
         && !super::friends::index(session).refuses_non_system_std_stream(name)
 }
