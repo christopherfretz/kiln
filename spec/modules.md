@@ -2158,7 +2158,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 12. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 13. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2169,6 +2169,10 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   block-scope using-directives (WP-4655). Version 11 is WP-5556's.
   Version 12 also requires the unqualified lookup at the `= default` for a
   template's defaulted comparison (WP-5557, spec/sema-class.md §4.12).
+  Version 13 also requires a variable's initializer to be decided at its
+  declaration, and arithmetic on addresses in an array of unknown bound to
+  fold (WP-5584): an older file can hold the other value of a
+  `__builtin_constant_p` and of what depends on it.
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
