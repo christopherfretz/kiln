@@ -486,8 +486,6 @@ fn a_dependent_operand_has_an_entry_per_specialization() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
-/// The kinds whose control is written in another construct, beside other
-/// names.
 /// `^^d` reads the declaration of `d`, as any other use of its name does
 /// (spec/ast.md §18.14.11): a key over the one is certified as a key over
 /// the other. A declaration that reads the closure `lam` is unaccounted.
@@ -552,6 +550,8 @@ fn an_operand_charges_a_key_as_its_name_does() {
     assert_eq!(wrong, "");
 }
 
+/// The kinds whose control is written in another construct, beside other
+/// names.
 #[test]
 fn an_operand_names_templates_namespaces_and_concepts() {
     const TTP: &str = "template<template<class> class> struct X;";
