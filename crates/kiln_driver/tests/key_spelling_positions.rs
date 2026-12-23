@@ -604,8 +604,9 @@ fn a_member_templates_parameter_survives_a_module() {
     }
 }
 
-/// An image from before the comparison by identity (version 225) can lack
-/// the flag: it is refused and the module is replayed, which sets it.
+/// An image from before the comparison by identity (versions 225 and 231)
+/// can lack the flag: it is refused and the module is replayed, which sets
+/// it.
 #[test]
 fn an_image_that_can_lack_the_flag_is_replayed() {
     use kiln_pp::bmi;
@@ -619,12 +620,15 @@ fn an_image_that_can_lack_the_flag_is_replayed() {
         ["-std=c++20", TARGET, "-fclang-compat=22", "-fkiln-bmi-image", "-fkiln-written-ref-keys"];
     kiln(&dir, &[&base[..], &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
     let mut capsule = bmi::read_file(&dir.join("m.pcm")).unwrap();
-    let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
-    image.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
-    std::fs::write(dir.join("old.pcm"), bmi::write(&capsule)).unwrap();
+    for old in [225u32, 231] {
+        let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&old.to_le_bytes());
+        std::fs::write(dir.join(format!("old{old}.pcm")), bmi::write(&capsule)).unwrap();
+    }
     for (pcm, note) in [
         ("m.pcm", "imported 'm' from its declaration image"),
-        ("old.pcm", "replayed 'm': its declaration image version is 225, expected "),
+        ("old225.pcm", "replayed 'm': its declaration image version is 225, expected "),
+        ("old231.pcm", "replayed 'm': its declaration image version is 231, expected "),
     ] {
         let import = format!("-fmodule-file=m={pcm}");
         let flags = ["-fkiln-dump-written-ref-spellings", "-fsyntax-only", "-v", &import, "u.cpp"];
