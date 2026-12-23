@@ -3,9 +3,9 @@
 //! [expr.reflect], [meta.reflection]).
 //!
 //! The sources declare the library intrinsics themselves
-//! (`reflected_entity/meta.h`), so no `<meta>` header is needed. Rows of
-//! the last name of a non-type `^^` operand are not used: each control row
-//! is the same name written without `^^`.
+//! (`reflected_entity/meta.h`), so no `<meta>` header is needed. The
+//! answers are compared with the row of the operand's own name (WP-5560,
+//! §18.4.1) and with a control row, the same name written without `^^`.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -344,6 +344,150 @@ fn declarations_match_their_control_rows() {
         assert_eq!(entity(u.ast, "na"), (nns("al::v"), None), "the alias, not its namespace");
         assert_ne!(entity(u.ast, "na"), entity(u.ast, "ns"));
         assert_eq!(entity(u.ast, "tu"), (u.ast.tu, None));
+    });
+}
+
+/// The row marked as the operand of the one `^^` in the declaration of
+/// `var`, whichever file or module unit it is in.
+fn operand<'a>(ast: &'a Ast, var: &str) -> &'a WrittenRef {
+    let refs = &ast.written_refs;
+    let mut rows = refs
+        .reflect_operands()
+        .iter()
+        .map(|&id| refs.get(id))
+        .filter(|r| r.enclosing.is_some_and(|d| name(ast, d).rsplit("::").next() == Some(var)));
+    let row = rows.next().unwrap_or_else(|| panic!("no operand row in {var}"));
+    assert!(rows.next().is_none(), "two operand rows in {var}");
+    row
+}
+
+/// The answer for the argument of `var` is what the operand's row names,
+/// through [`Ast::reflected_key`]: the entity, and the template as the
+/// row's `found`. `at` is the variable whose declaration writes the `^^`.
+#[track_caller]
+fn matches_operand_at(ast: &Ast, var: &str, at: &str) {
+    let row = operand(ast, at);
+    let entity = ast.reflected_key(row.entity.unwrap_or_else(|| panic!("{at}: no entity")));
+    match of(ast, var) {
+        ReflectedEntity::Entity { entity: e, template } => {
+            assert_eq!((e, template), (entity, row.found.map(|f| ast.reflected_key(f))), "{var}");
+        }
+        ReflectedEntity::Type(t) => {
+            assert_eq!(ast.type_entity(t).map(|t| t.named()), Some(entity), "{var}");
+        }
+        other => panic!("{var}: {other:?}"),
+    }
+}
+
+#[track_caller]
+fn matches_operand(u: &Unit<'_>, var: &str, marker: &str, word: &str, role: RefRole) {
+    assert_eq!(operand(u.ast, var).range, u.row(marker, word, role).range, "{var}");
+    matches_operand_at(u.ast, var, var);
+}
+
+/// Each declaration kind against the row of the operand itself.
+#[test]
+fn operands_match_their_rows() {
+    let src = format!(
+        "{DECLARATIONS}struct P {{ int a, b; }}; constexpr P pair{{1, 2}}; auto [b0, b1] = pair;\n\
+         Gen<^^b0> bi;\n"
+    );
+    parse("operands", &src, |u| {
+        for (var, marker, word) in [
+            ("f", "^^n::f> f", "f"),
+            ("v", "^^n::v> v", "v>"),
+            ("en", "^^n::en> en", "en"),
+            ("m", "^^n::S::m> m", "m>"),
+            ("s", "^^n::S::s> s", "s>"),
+            ("g", "^^n::S::g> g", "g>"),
+            ("cm", "^^n::CT<int>::m> cm", "m>"),
+            ("cs", "^^n::CT<int>::s> cs", "s>"),
+            ("cg", "^^n::CT<int>::g> cg", "g>"),
+            ("bi", "^^b0> bi", "b0"),
+        ] {
+            matches_operand(u, var, marker, word, RefRole::Expr);
+            assert_eq!(entity(u.ast, var).1, None, "{var}");
+        }
+        let binding = u.ast.decls.get(entity(u.ast, "bi").0).kind();
+        assert_eq!(binding, DeclKind::Binding);
+    });
+}
+
+/// Templates, concepts and specializations: a template by itself has no
+/// `found`, a specialization has the template there.
+#[test]
+fn template_operands_match_their_rows() {
+    let src = format!(
+        "{DECLARATIONS}namespace n {{ template<class T> using AT = CT<T>; template<class T> concept C = true; }}\n\
+         Gen<^^n::ft> tf; Gen<^^n::vt> tv; Gen<^^n::CT> tc; Gen<^^n::AT> ta; Gen<^^n::C> co;\n\
+         template<template<class> class TT> struct H {{ static constexpr Gen<^^TT> tt{{}}; }}; H<n::CT> h; auto *use = &H<n::CT>::tt;\n"
+    );
+    parse("template-operands", &src, |u| {
+        for (var, marker, word, role) in [
+            ("tf", "^^n::ft> tf", "ft", RefRole::Expr),
+            ("tv", "^^n::vt> tv", "vt", RefRole::Expr),
+            ("tc", "^^n::CT> tc", "CT", RefRole::Template),
+            ("ta", "^^n::AT> ta", "AT", RefRole::Template),
+            ("co", "^^n::C> co", "C", RefRole::Concept),
+        ] {
+            matches_operand(u, var, marker, word, role);
+            assert_eq!(entity(u.ast, var).1, None, "{var}");
+        }
+        for (var, marker, word) in [
+            ("fi", "^^n::ft<int>> fi", "ft"),
+            ("fc", "^^n::ft<char>> fc", "ft"),
+            ("vi", "^^n::vt<int>> vi", "vt"),
+            ("vp", "^^n::vt<int *>> vp", "vt"),
+            ("cmt", "^^n::CT<int>::mt<int>> cmt", "mt"),
+        ] {
+            matches_operand(u, var, marker, word, RefRole::Expr);
+            assert!(entity(u.ast, var).1.is_some(), "{var}");
+        }
+        // `^^TT` names the parameter; what it reflects in a specialization
+        // is what the argument there names.
+        let parameter = u.row("^^TT>", "TT", RefRole::Template).entity.unwrap();
+        assert_eq!(u.ast.decls.get(parameter).kind(), DeclKind::TemplateTemplateParm);
+        let argument = u.row_entity("H<n::CT> h", "CT", RefRole::Template);
+        assert_eq!(entity(u.ast, "tt"), (u.ast.reflected_key(argument), None));
+    });
+}
+
+/// An alias of a namespace is the alias, in the row as in the answer; the
+/// global namespace has no name and no row.
+#[test]
+fn namespace_operands_match_their_rows() {
+    parse("namespace-operands", DECLARATIONS, |u| {
+        matches_operand(u, "ns", "^^n> ns", "n", RefRole::Nns);
+        matches_operand(u, "na", "^^al> na", "al", RefRole::Nns);
+        let kind = |var| u.ast.decls.get(operand(u.ast, var).entity.unwrap()).kind();
+        assert_eq!((kind("ns"), kind("na")), (DeclKind::Namespace, DeclKind::NamespaceAlias));
+        assert_eq!(entity(u.ast, "tu"), (u.ast.tu, None));
+        let at = u32::try_from(u.source.find("^^::> tu").unwrap()).unwrap();
+        let (lo, hi) = (u.sm.loc(u.main, at), u.sm.loc(u.main, at + 4));
+        let inside = |r: &WrittenRef| lo <= r.range.lo && r.range.lo < hi;
+        assert!(!u.ast.written_refs.iter().any(|(_, r)| inside(r)));
+    });
+}
+
+/// A member of an anonymous union is its `IndirectField` in the row, as in
+/// the row of `&O::ua`; a namespace-scope one is the `Field`.
+#[test]
+fn anonymous_union_operand_matches_through_its_leaf() {
+    let src = "struct O { union { int ua; int ub; }; }; static union { int ga; };
+Gen<^^O::ua> m; Gen<^^ga> g;
+void control() { (void)&O::ua; }
+";
+    parse("union-operands", src, |u| {
+        matches_operand(u, "m", "^^O::ua> m", "ua", RefRole::Expr);
+        matches_operand(u, "g", "^^ga> g", "ga", RefRole::Expr);
+        let (m, row) = (entity(u.ast, "m").0, operand(u.ast, "m").entity.unwrap());
+        assert_eq!(u.ast.decls.get(row).kind(), DeclKind::IndirectField);
+        assert_ne!(row, m);
+        assert_eq!(u.ast.reflected_key(row), m);
+        assert_eq!(row, u.row_entity("&O::ua", "ua", RefRole::Expr));
+        let g = operand(u.ast, "g").entity.unwrap();
+        assert_eq!(u.ast.decls.get(g).kind(), DeclKind::Field);
+        assert_eq!(g, entity(u.ast, "g").0);
     });
 }
 
@@ -717,6 +861,16 @@ fn every_answer(ast: &Ast) -> Vec<String> {
     (1..=EVERY_ANSWER.len()).map(|i| describe(ast, of(ast, &format!("k{i:02}")))).collect()
 }
 
+/// The variables of [`EVERY_KIND`] whose `^^` operand has one name, against
+/// that name's row; `k14`'s is written in `vti`, and `k04` is a pointer.
+fn every_operand_matches(ast: &Ast) {
+    for i in (1..=22).filter(|&i| i != 4) {
+        let var = format!("k{i:02}");
+        matches_operand_at(ast, &var, if i == 14 { "vti" } else { &var });
+    }
+    assert_eq!(type_of(ast, "k04"), None);
+}
+
 fn header() -> String {
     format!("#pragma once\n#include \"meta.h\"\nusing namespace std::meta;\n{EVERY_KIND}")
 }
@@ -754,7 +908,10 @@ fn every_kind_from_a_restored_pch() {
     let dir = scratch("every-pch");
     std::fs::write(dir.join("meta.h"), META).unwrap();
     std::fs::write(dir.join("k.h"), header()).unwrap();
-    kiln(&dir, &["-fkiln-pch-snapshot", "-x", "c++-header", "k.h", "-o", "k.pch"]);
+    kiln(
+        &dir,
+        &["-fkiln-pch-snapshot", "-fkiln-written-refs", "-x", "c++-header", "k.h", "-o", "k.pch"],
+    );
     let pch = std::fs::read(dir.join("k.pch")).unwrap();
     let layout = kiln_driver::pch_fuzz::layout(&pch).expect("pch layout");
     let section = &pch[layout.snapshot().expect("snapshot section")];
@@ -767,7 +924,12 @@ fn every_kind_from_a_restored_pch() {
     engine.snap_restore(&mut r).expect("DiagEngine");
     let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx26));
     pp.snap_restore(&mut r).expect("Preprocessor");
-    let opts = ParseOptions { std: Std::Cxx26, reflection: true, ..ParseOptions::default() };
+    let opts = ParseOptions {
+        std: Std::Cxx26,
+        reflection: true,
+        written_refs: true,
+        ..ParseOptions::default()
+    };
     let target = Target::from_triple(TARGET).unwrap();
     let limits = ConstexprLimits::default();
     let mut sema =
@@ -779,6 +941,7 @@ fn every_kind_from_a_restored_pch() {
     let (tu, _) = kiln_parse::continue_preprocessed(sema, pp, &target, &opts);
     assert_eq!(engine.error_count(), 0);
     assert_eq!(every_answer(&tu.ast), EVERY_ANSWER);
+    every_operand_matches(&tu.ast);
 }
 
 /// The importer of a named module. An interface with a reflection has no
@@ -792,9 +955,23 @@ fn every_kind_in_an_importer() {
          export {{\n{EVERY_KIND}}}\n"
     );
     std::fs::write(dir.join("k.cppm"), unit).unwrap();
-    kiln(&dir, &["--precompile", "k.cppm", "-o", "k.pcm"]);
-    let user = "import k;\nauto *use = &k01;\n";
-    let got = run(&dir, &["-fmodule-file=k=k.pcm"], user, false, |fe| every_answer(fe.ast));
+    kiln(&dir, &["-fkiln-written-refs", "--precompile", "k.cppm", "-o", "k.pcm"]);
+    // The same operands written in the importer, against the unit's
+    // entities.
+    let user = "import k;\nauto *use = &k01;\n\
+        Gen<^^n::S> u01; Gen<^^n::A> u02; Gen<^^n::E> u05; Gen<^^n::CT<int>> u06; Gen<^^n::AT<int>> u07;\n\
+        Gen<^^n::f> u08; Gen<^^n::v> u09; Gen<^^n::en> u10; Gen<^^n::S::m> u11; Gen<^^n::S::g> u12;\n\
+        Gen<^^n::ft<int>> u13; Gen<^^n::CT> u15; Gen<^^n::ft> u16; Gen<^^n::vt> u17; Gen<^^n::AT> u18;\n\
+        Gen<^^n::C> u19; Gen<^^n> u20; Gen<^^al> u21; Gen<^^n::O::ua> u22;\n";
+    let got = run(&dir, &["-fmodule-file=k=k.pcm"], user, false, |fe| {
+        every_operand_matches(fe.ast);
+        for i in (1..=22).filter(|i| ![3, 4, 14].contains(i)) {
+            let (unit, user) = (format!("k{i:02}"), format!("u{i:02}"));
+            matches_operand_at(fe.ast, &user, &user);
+            assert_eq!(of(fe.ast, &user), of(fe.ast, &unit), "{user}");
+        }
+        every_answer(fe.ast)
+    });
     assert_eq!(got, EVERY_ANSWER);
 }
 
@@ -874,6 +1051,8 @@ void control() { legacy::T t; other::T o; legacy::f(); other::f(); }
                 entity(u.ast, "fb").0,
             ];
             assert_eq!(answers, rows);
+            let operands = ["a", "b", "fa", "fb"].map(|v| operand(u.ast, v).entity.unwrap());
+            assert_eq!(answers, operands.map(|d| u.ast.reflected_key(d)));
             answers.map(|d| decl_identity_key(u.ast, u.sm, d, rename).expect("a key"))
         })
     };

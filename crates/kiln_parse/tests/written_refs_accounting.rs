@@ -2411,13 +2411,14 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
 /// name or namespace alias (WP-4163) and a non-function name reached
 /// through a using-directive on a written row (WP-4536). Allocation and
 /// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside P.
-/// `host`: parse with the host's libstdc++ (`-std=c++26`).
+/// `host`: parse with the host's libstdc++ (`-std=c++26`). `unrouted`: the
+/// entries of that spelling lose their routes first, a sabotage.
 fn verify_routes_and_bringers_in(
     path: &Path,
     src: &str,
     host: Option<&Host>,
 ) -> Option<RouteCheck> {
-    verify_routes_and_bringers_with(path, src, host, false)
+    verify_routes_and_bringers_with(path, src, host, false, None)
 }
 
 #[allow(
@@ -2429,6 +2430,7 @@ fn verify_routes_and_bringers_with(
     src: &str,
     host: Option<&Host>,
     allow_errors: bool,
+    unrouted: Option<&str>,
 ) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{
@@ -2446,9 +2448,18 @@ fn verify_routes_and_bringers_with(
     let pp = preprocessor_with_options(&sm, &engine, &interner, main, host, &opts);
     let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
     let limits = ConstexprLimits::default();
-    let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
+    let (mut tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
     if !allow_errors && engine.error_count() > 0 {
         return None;
+    }
+    if let Some(word) = unrouted {
+        let of_word = |r: &kiln_ast::written_refs::WrittenRef| sm.span_text(r.range) == Some(word);
+        let ids: Vec<_> =
+            tu.ast.written_refs.iter().filter(|(_, r)| of_word(r)).map(|(id, _)| id).collect();
+        assert!(!ids.is_empty(), "no entry {word}");
+        for id in ids {
+            tu.ast.written_refs.clear_routes(id);
+        }
     }
 
     let ast = &tu.ast;
@@ -2667,18 +2678,18 @@ fn verify_routes_and_bringers_with(
 
     let mut presence_checked = 0usize;
     let mut incomplete_namespace = Vec::new();
-    // The name of a dependent namespace alias (`namespace A = [: R :];`): the
-    // entry has the block-scope route to the alias, its specializations name
-    // the namespace the alias stands for there and have no route of their own.
+    // The name of a dependent namespace alias (`namespace A = [: R :];`): its
+    // pattern entry has the block-scope route to the alias, but the entries
+    // of its specializations name the namespace and have no route. Only
+    // those are excused.
     let names_dependent_alias = |w: kiln_ast::written_refs::WrittenRefId| {
         let r = refs.get(w);
         r.role == RefRole::Nns
+            && r.qualifier.link() == QualLink::None
             && r.flags & REF_DEPENDENT != 0
-            && !refs.routes(w).is_empty()
-            && refs
-                .routes(w)
-                .iter()
-                .all(|rt| ast.decls.get(rt.found).kind() == DeclKind::NamespaceAlias)
+            && matches!(refs.routes(w), [rt]
+                if matches!(rt.kind, RouteKind::Ordinary { udir: None, .. })
+                    && ast.decls.get(rt.found).kind() == DeclKind::NamespaceAlias)
     };
 
     let mut check_presence = |label: &str,
@@ -2785,8 +2796,7 @@ fn verify_routes_and_bringers_with(
             && !rooted_at_dep_member_access(w)
             && r.flags & REF_MEMBER == 0
             && r.qualifier.link() == QualLink::None
-            && is_namespace_name(entity)
-            && !names_dependent_alias(w);
+            && is_namespace_name(entity);
         if (qualified || ordinary_namespace) && state == RouteState::Incomplete {
             let at = sm.line_col(sm.spelling_loc(r.range.lo)).map_or_else(
                 || "unknown position".to_owned(),
@@ -2954,6 +2964,10 @@ fn verify_routes_and_bringers_with(
             && !ordinary_namespace
             && !ordinary_udir
             && !plain_ns_nonfn
+        {
+            return;
+        }
+        if state == RouteState::NotInScope && label.starts_with("spec#") && names_dependent_alias(w)
         {
             return;
         }
@@ -3725,6 +3739,35 @@ fn route_presence_checks_reflected_namespace_specifiers() {
     assert!(c.bad.is_empty(), "{}", c.bad.join("\n"));
 }
 
+/// The per-specialization entries of a dependent namespace alias have no
+/// route, and P excuses them because the pattern's entry has the route to
+/// the alias. Without that route they are reported, and so is a namespace
+/// name of any other form.
+#[test]
+fn a_dependent_namespace_alias_is_excused_only_by_its_patterns_route() {
+    let check = |src: &str, unrouted| {
+        verify_routes_and_bringers_with(Path::new("alias.cpp"), src, None, false, unrouted)
+            .expect("the program compiles")
+            .bad
+    };
+    let alias = "//@ args: -std=c++26 -freflection
+namespace A { inline constexpr int g = 1; } namespace B { inline constexpr int g = 2; }
+template<decltype(^^::) R> int f() { namespace Alias = [: R :]; return Alias::g; }
+int x = f<^^A>() + f<^^B>();
+";
+    assert_eq!(check(alias, None), [""; 0]);
+    let bad = check(alias, Some("Alias"));
+    let of_spec =
+        |b: &&String| b.contains("spec#") && b.contains("unqualified namespace reference");
+    assert_eq!(bad.iter().filter(of_spec).count(), 2, "{bad:#?}");
+    let plain = "namespace A { inline constexpr int g = 1; } namespace Alias = A;
+template<class T> int f(T) { return Alias::g; }
+int x = f(1);
+";
+    assert_eq!(check(plain, None), [""; 0]);
+    assert!(!check(plain, Some("Alias")).is_empty());
+}
+
 /// The route invariants (A1, A2, C1, C3, C4 and the presence invariant P,
 /// spec/ast.md §18.16.1, WP-3959) over a TU parsed with the host's
 /// libstdc++: `<bits/stdc++.h>`, or the source in `KILN_REFS_TU`.
@@ -3949,6 +3992,7 @@ struct E {
         src,
         None,
         true,
+        None,
     )
     .expect("verification result");
     assert!(c.bad.is_empty(), "invariant P violations:\n{}", c.bad.join("\n"));
@@ -4112,9 +4156,14 @@ struct M {
   }
 };
 ";
-    let c_err =
-        verify_routes_and_bringers_with(Path::new("wp4795_error_tu.cpp"), err_src, None, true)
-            .expect("error TU should still parse");
+    let c_err = verify_routes_and_bringers_with(
+        Path::new("wp4795_error_tu.cpp"),
+        err_src,
+        None,
+        true,
+        None,
+    )
+    .expect("error TU should still parse");
     assert!(
         c_err.bad.is_empty(),
         "WP-4795 error TU invariant violations:\n{}",
