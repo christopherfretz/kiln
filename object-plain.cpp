@@ -1,0 +1,1 @@
+namespace old { struct X { int v; }; } struct F { template <class T> void operator()(T &, T &) const {} }; inline constexpr F sw{}; template <class T> concept S = requires(T &a, T &b) { sw(a, b); }; template <S T> int f(T) { return 1; } int r = f(old::X{});

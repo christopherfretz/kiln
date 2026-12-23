@@ -1,0 +1,1 @@
+namespace old { struct X { int v; }; } template <class T> constexpr bool nx() { return true; } template <class T> void sw(T &) noexcept(nx<T>()) {} template <class T> concept S = requires(T &a) { sw(a); }; template <S T> int f(T) { return 1; } int r = f(old::X{});

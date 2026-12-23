@@ -1,0 +1,1 @@
+namespace old { struct X { int v; }; } template <class T> struct M { void go() noexcept(sizeof(T) > 0) {} }; template <class T> concept S = requires(M<T> &a) { a.go(); }; template <S T> int f(T) { return 1; } int r = f(old::X{});
