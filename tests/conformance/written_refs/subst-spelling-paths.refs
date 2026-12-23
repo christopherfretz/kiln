@@ -364,7 +364,7 @@ keys  key=sat:k@40:56<n::X> delegation=sat:HasType@39:27<n::X>
 keys  key=sat:k@40:56<n::X> place=written:expr@41:20
 keys  key=sat:k@40:56<n::X> root[0]=HasType<n::X>
 keys  key=sat:k@40:56<n::X> spelling arg[0]=canonical-only:deduced
-keys  key=sat:tc@45:15<n::X> rows=0 unaccounted=? cert=0
+keys  key=sat:tc@45:15<n::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:tc@45:15<n::X> delegation=sat:HasType@39:27<n::X>
 keys  key=sat:tc@45:15<n::X> place=written:expr@46:15
 keys  key=sat:tc@45:15<n::X> root[0]=HasType<n::X>

@@ -19017,10 +19017,10 @@ long use(const CtorBox<int> &box) {
     }
 
     // 8: Mixed explicit template-head + invented abbreviated `C auto`
-    // parameters ([dcl.fct]/22, [temp.constr.decl]/3): Satisfaction must fail
-    // closed (`unaccounted=?`, zero foreign rows) rather than claiming
-    // completeness over only the explicit head's `requires`-clause, while the
-    // explicit parameter spelling keeps `unaccounted=1` + `unaccounted-silent`.
+    // parameters ([dcl.fct]/22, [temp.constr.decl]/3): Satisfaction accounts
+    // for every constraint, the invented parameters' too, so the first call's
+    // key reads like the explicit parameter spelling's (`unaccounted=1` +
+    // `unaccounted-silent`), with no foreign row (WP-5645).
     let mixed_head_src = "\
 template<class T> concept C = sizeof(T) > 1;
 template<class T, class U> concept D = sizeof(T) == sizeof(U);
@@ -19046,25 +19046,20 @@ long use() {
         with_keys_in_compat(mixed_head_src, compat, |ast, sm| {
             let refs = &ast.written_refs;
             let dump = refs.dump(ast, sm, None);
-            let mut mixed_sat = 0usize;
+            let mut mixed_sat = Vec::new();
             let mut explicit_sat = 0usize;
             for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Satisfaction) {
                 match name_of(ast, key.template).as_str() {
                     "mixed" => {
-                        mixed_sat += 1;
-                        assert_eq!(
-                            key.unaccounted(),
-                            None,
-                            "mixed explicit+abbreviated head must withhold Satisfaction account (compat={compat})\n{dump}"
-                        );
+                        mixed_sat.push(key.unaccounted());
                         assert!(
-                            !refs.has_subst_region_for(key.template, SubstKind::Satisfaction),
-                            "mixed head must not carry a partial Constraint region\n{dump}"
+                            refs.has_subst_region_for(key.template, SubstKind::Satisfaction),
+                            "mixed head must carry its Constraint region\n{dump}"
                         );
                         assert_eq!(
                             refs.subst_foreign(id),
                             0,
-                            "withheld Satisfaction key must not report foreign rows\n{dump}"
+                            "every row is of a constraint in the region\n{dump}"
                         );
                     }
                     "explicit_form" => {
@@ -19079,7 +19074,7 @@ long use() {
                     _ => {}
                 }
             }
-            assert_eq!(mixed_sat, 3, "compat={compat}\n{dump}");
+            assert_eq!(mixed_sat, [Some(1), Some(0), Some(0)], "compat={compat}\n{dump}");
             assert_eq!(explicit_sat, 1, "compat={compat}\n{dump}");
         });
     }
@@ -41886,8 +41881,7 @@ fn wp5125_certified(dump: &str, key: &str) -> Option<bool> {
 /// concept charges through its satisfaction key `sat:f<int>`. The clean
 /// lambda's concept-id readers stay complete, and the readers of the
 /// constraints whose operands are all dependent stay certified (but the
-/// nested requirement's and the abbreviated template's, which their
-/// requires-expression and invented parameter charge by themselves).
+/// nested requirement's, which its requires-expression charges by itself).
 #[test]
 fn wp5125_concept_definition_bits_order_independent() {
     wp5125_check(&WP5125_CONSTRAINTS);
@@ -41964,13 +41958,13 @@ fn wp5125_check(constraints: &[(&str, Wp5125)]) {
                                         Some(true),
                                         "{ctx}"
                                     );
-                                    if u != 1 && u != 5 {
+                                    if u != 1 {
                                         assert_eq!(cert, Some(true), "{ctx}");
                                     }
                                 }
                                 Wp5125::Clean => {
                                     assert_eq!(second, Some(0), "XB2 {ctx}");
-                                    if u != 1 && u != 5 {
+                                    if u != 1 {
                                         assert_eq!(reader, Some(0), "{ctx}");
                                     }
                                 }

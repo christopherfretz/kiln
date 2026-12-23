@@ -398,9 +398,15 @@ impl SelectionCoverageIndex {
             _ if is_template_parm(ast, p.decl) => 3,
             _ => 4,
         };
+        // An invented parameter `C auto x` has one written extent for its
+        // type and its type-constraint ([dcl.fct]/22). Its names are the
+        // constraint's, as in a written head: a `Satisfaction` key reads
+        // them.
+        let is_constraint = |s: RegionSpan| s.part == RegionPart::Constraint;
         spans.sort_by_key(|p| {
             let s = p.span;
-            (std::cmp::Reverse(s.hi - s.lo), s.lo, priority(p), p.decl, s.part, s.index)
+            let extent = (std::cmp::Reverse(s.hi - s.lo), s.lo);
+            (extent, priority(p), p.decl, is_constraint(s), s.part, s.index)
         });
         self.shared.resize(spans.len(), false);
         let mut start = 0;
