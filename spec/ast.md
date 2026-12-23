@@ -16572,6 +16572,10 @@ names to be carried.
   §23.4, WP-3782, PCH `FORMAT_VERSION` 208); and the operator search
   records and their rows (`search_pool`, `search_rows`,
   `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213);
+  and the candidates of the resolved calls and operators
+  (`AdlSet::found`, `candidate_rows` and
+  `candidate_token_less`, §18.13.11, WP-5763, PCH
+  `FORMAT_VERSION` 363);
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
   `FORMAT_VERSION` 229; extended with `SpecMiss::frame: SpecMissFrame`,
   WP-4788, PCH `FORMAT_VERSION` 273); and `WrittenRef::extra_flags`
@@ -16636,7 +16640,10 @@ names to be carried.
   sorted `[friend_rec, head_idx, start, len]` for carried `Friend`
   declarations whose own heads have recorded refs, §23.4, WP-3782, BMI
   `IMAGE_VERSION` 116), the operator search records with their
-  entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), and
+  entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), the
+  candidates of the resolved calls and operators (§18.13.11, WP-5763,
+  `IMAGE_VERSION` 239: a candidate the image does not carry or the
+  importer cannot map marks its set incomplete), and
   the misses of its carried specializations (§18.9.4, WP-3919,
   `IMAGE_VERSION` 125; extended with `frame: u8` validated via
   `SpecMissFrame::from_u8`, WP-4788, `IMAGE_VERSION` 181), plus `WrittenRef::extra_flags`
@@ -18643,8 +18650,9 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   for every operator other than member-only `=`, `[]`, `()`, surrogate
   calls and `->`, which run no non-member lookup and have no ADL set;
   WP-3791), `how=adl`, `how=both`, or `unqualified` with the associated ADL
-  set for a non-member candidate (re-running `adl_lookup_explained`
-  against the entry's definition-context found set, WP-2920), `udir=`
+  set for a non-member candidate (what the resolution's own lookup
+  found, §18.13.11, against the entry's definition-context found set,
+  WP-2920), `udir=`
   for one the definition's using-directive made visible (both for
   `unqualified` and `both`); a rewritten or reversed candidate
   ([over.match.oper]/3.4, /8) with `REWRITTEN` and `REVERSED` (one
@@ -18899,9 +18907,10 @@ post-`await_transform` associated ADL set when none applies. A discarded
   (including rewritten/reversed comparisons, where the operator name is
   the one actually looked up — `operator==` for a rewritten `!=`,
   `operator<=>` for a rewritten `<` — and `operator co_await`), the
-  recording site re-runs `Sema::adl_lookup_explained` on the
-  unconverted operands in both the main table and the per-specialization
-  table (`[basic.lookup.argdep]/2`, `[over.match.oper]/3.2`): the parser
+  recording site takes the lookups of the resolution by the unconverted
+  operands (`oper_call_lookup`, §18.13.11) in both the main table and
+  the per-specialization table (`[basic.lookup.argdep]/2`,
+  `[over.match.oper]/3.2`): the parser
   supplies the operands as written to `note_written_operator`, and the
   substituter supplies the substituted unconverted operands to
   `note_written_spec_oper` and `note_written_spec_fold` (while
@@ -18922,8 +18931,8 @@ post-`await_transform` associated ADL set when none applies. A discarded
   for dependent specializations with only fundamental/pointer operands).
   User-defined literal lookup ([over.literal]/2, [lex.ext]) is
   unqualified only: never `how=both` and never an associated set.
-  Re-running ADL runs only when `records_written_refs()` is on: with
-  recording off each site remains one branch.
+  The resolution keeps its lookups only when `records_written_refs()` is
+  on: with recording off each site remains one branch.
 - **The operator join.** For every `CXXOperatorCallExpr` of the code
   as written (`for_each_written_expr`, instantiations left out) that is
   not type-dependent, whose callee names a function and whose location
