@@ -24605,7 +24605,8 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 `token-less-coroutines`, `token-less-defaulted-cmp`; holders and
 defaulted-comparison routes, WP-3957: `token-less-holders`,
 `token-less-cmp-routes`, `token-less-cmp-using-decl-enum`,
-`token-less-cmp-template`, `token-less-cmp-template-out-of-line`, and the PCH
+`token-less-cmp-template`, `token-less-cmp-template-out-of-line`,
+`token-less-cmp-secondary`, and the PCH
 pair `token-less-pch` / `token-less-pch-include`).
 
 ### 18.16 Lookup routes (WP-3885, WP-4142)
@@ -25304,10 +25305,13 @@ the `= default` gets: complete through a using-declaration, a direct
 using-directive or a using-directive chain (`UdirPath::Chain`, WP-3961;
 also for the implicit `==` of a defaulted `<=>`, which shares the
 `<=>`'s capture). A secondary comparison's rewritten `<=>` or
-`==` takes the same path; in a valid program it is found by
-argument-dependent lookup alone (with clang, a candidate ordinary lookup
-finds there is the best match without rewriting, which deletes the
-function, [class.compare.secondary]/2), so its routes are `adl-*`.
+`==` takes the same path. It may be a member, or a non-member found by
+ordinary lookup, by argument-dependent lookup, or by both; its routes are
+those of a subobject row (`Ordinary` routes and `udir` from the capture,
+`adl-*` from the live lookup; a member has none). The defaulted function
+itself is not a candidate. The function is deleted when the selected
+operator is not a rewritten candidate, i.e. has the defaulted operator's
+own name ([class.compare.secondary]/2; WP-5610).
 A comparison made by a template instantiation (a class template's, a
 member template's, a local class's of a template, or one defaulted
 outside its class template) uses the lookups of its pattern's

@@ -2139,7 +2139,13 @@ a port of the clang 19 function it names.
   `DefaultedComparisonAnalyzer`). Overload resolution for each subobject
   comparison `xi @ xi` (opaque lvalues) runs with the defaulted function
   excluded from the candidate set (`OverloadCandidateSet.exclude`,
-  clang's `DefaultedFn`) and with the captured lookups. A deleted
+  clang's `DefaultedFn`) and with the captured lookups. A secondary
+  comparison (`!=`, `<`, `<=`, `>`, `>=`) resolves `a @ b` on its own
+  parameters the same way: it is deleted when no candidate is viable or
+  usable, or when the selected one is not rewritten; a rewritten
+  candidate may be a member or a non-member, found by either lookup. One
+  whose written form draws only a warning is defined, with that warning
+  (`docs/status/deviations.md`; WP-5610). A deleted
   explicitly defaulted comparison warns
   (`-Wdefaulted-function-deleted`) and a use reports
   `sema_ovl_deleted_comparison` with the analyzer's notes.
