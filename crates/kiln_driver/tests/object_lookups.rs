@@ -671,6 +671,13 @@ fn a_dependent_destructor_name_behind_arguments() {
         ("macro_colons", "(&@)->In::V<T> COLONS ~V();", unknown),
         ("macro_destructor", "(&@)->In::V<T>::DESTRUCTOR;", unknown),
         ("macro_arguments", "(&@)->In::V ARGUMENTS::~V();", unknown),
+        // The file's tokens show `V<...>()`, `V<...>::fn` or `V<...>,` there.
+        ("macro_in_arguments_call", "(&@)->In::V<DTOR_THEN g<T>();", unknown),
+        ("macro_in_arguments", "(&@)->In::V<DTOR_THEN_G>();", unknown),
+        ("macro_in_arguments_name", "(&@)->In::V<DTOR_THEN_W>::fn();", unknown),
+        ("macro_open", "(&@)->In::V<N_OPEN 1>, T>::~V();", unknown),
+        ("macro_open_close", "(&@)->In::V<N_OPEN sizeof(T)>>::~V();", unknown),
+        ("macro_close", "(&@)->In::V<T CLOSE::~V();", unknown),
         ("directive", "(&@)->In::V<T>\n#if 1\n::~V()\n#endif\n;", unknown),
         ("directive_arguments", "(&@)->In::V<\n#if 0\n>::x\n#endif\nT>::~V();", unknown),
     ] {
@@ -687,6 +694,12 @@ struct X : acme::In::IB, V<int> {{ struct acme {{}}; }} x; struct Y : acme::In::
 #define COLONS ::
 #define DESTRUCTOR ~V()
 #define ARGUMENTS <T>
+#define DTOR_THEN T>::~V();
+#define DTOR_THEN_G T>::~V(); g<T
+#define DTOR_THEN_W T>::~V(); W<T
+#define N_OPEN N<
+#define CLOSE >
+template <class> void g(); template <class> struct W {{ static void fn(); }};
 template <class T, class C> void f() {{
   {}
 }}
@@ -763,6 +776,14 @@ fn a_qualifier_without_a_name_behind() {
             let row = component(fe, 8, "In");
             let kept = respell_admissible_projected(&session, row, 0, false);
             assert_eq!(kept, Ok(Vec::new()), "{what}");
+            // What the macro has behind its parameter is not looked at, so a
+            // new first name is refused although this is no member access.
+            if label == "object_lookup_kept_argument_end" {
+                let entity = fe.ast.written_refs.get(row).entity.unwrap();
+                let acme = fe.ast.decls.get(fe.ast.resolve_alias(entity)).ctx().unwrap();
+                let got = requal_admissible(&session, row, NsRef::Real(acme), false);
+                assert_eq!(got, Err(RequalReason::NoEvidence), "{what}");
+            }
         });
     }
 }
