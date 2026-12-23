@@ -7,7 +7,7 @@
 //! keys  key=<text> skipped-behind-failure=<n|?> same=<a|?> later=<b|?> pack=<c> kind=<kind> step=<step|-> fail=<reason> cert=<0|1|none> reasons=<word>:<n>,...[ why=<reason>]
 //! keys  key=<text> skipped-behind-rejection=<n|?> kind=deduce step=<step> cert=<0|1|none> reasons=<word>:<n>[ why=<reason>]
 //! keys  key=<text> relies-on-skipped=1 kind=<kind> cert=1
-//! keys  withheld-key=<text> group=<dependent|constant> kind=<kind> reason=<r> unaccounted=<n|none> account=<complete|short> edge=<omitted|kept|-> rows=<all|fields-differ|partial> unmirrored=<n> differ=<n> no-twin=<n> bindings=<n> runs=<n> reader-none=<n> reader=<none|open|both> key-written=<0|1>
+//! keys  withheld-key=<text> group=<dependent|constant> kind=<kind> reason=<r> unaccounted=<n|none> account=<complete|short> edge=<omitted|kept|-> rows=<all|fields-differ|partial> unmirrored=<n> differ=<n> no-twin=<n> bindings=<n> runs=<n> reader-none=<n> reader=<none|open|both> key-written=<0|1> pattern-files=[<string>,...]
 //! keys  withheld-runs=<n> keys=<n> reader-none-keys=<n>
 //! keys  skipped-probe-not-counted=<list>
 //! ```
@@ -122,11 +122,13 @@ impl WrittenRefs {
             if run.twins.contains(&spec) || around.contains(&spec) {
                 return true;
             }
+            // A specialization of a class made from a partial specialization
+            // has that one as its pattern, not the primary template.
             let from = match ast.spec_info(spec) {
-                Some((_, info)) => Some(info.template),
-                None => ast.instantiated_from(spec),
+                Some((_, info)) => [Some(info.template), Some(info.from)],
+                None => [ast.instantiated_from(spec), None],
             };
-            if !from.is_some_and(|p| patterns.contains(&ast.first(p))) {
+            if !from.into_iter().flatten().any(|p| patterns.contains(&ast.first(p))) {
                 return false;
             }
             // The arguments of the nearest specialization around the row.
@@ -168,6 +170,7 @@ impl WrittenRefs {
     pub(super) fn probe_withheld_lines(
         &self,
         ast: &crate::Ast,
+        sm: &SourceManager,
         canon: &crate::diag_names::DiagNames<'_>,
         pos: &dyn Fn(Loc) -> String,
     ) -> Vec<String> {
@@ -198,13 +201,15 @@ impl WrittenRefs {
             let mut key = String::new();
             Self::write_key_identity(identity, ast, canon, pos, &mut key);
             let (kind, template, args, extra) = identity;
+            let mut files = String::new();
+            Self::probe_pattern_files(ast, sm, kind, template, &mut files);
             for r in kinds {
                 let n = v.iter().filter(|x| x.0 == r).count();
                 let none = v.iter().filter(|x| x.0 == r && x.1).count();
                 let (dependent, reason, unaccounted, edge, n4) = r;
                 let (unmirrored, differ, no_twin, bindings) = n4;
                 out.push(format!(
-                    "keys  withheld-key={key} group={} kind={} reason={reason} unaccounted={} account={} edge={edge} rows={} unmirrored={unmirrored} differ={differ} no-twin={no_twin} bindings={bindings} runs={n} reader-none={none} reader={} key-written={}\n",
+                    "keys  withheld-key={key} group={} kind={} reason={reason} unaccounted={} account={} edge={edge} rows={} unmirrored={unmirrored} differ={differ} no-twin={no_twin} bindings={bindings} runs={n} reader-none={none} reader={} key-written={}{files}\n",
                     if dependent { "dependent" } else { "constant" },
                     kind.spelling(),
                     if unaccounted == u16::MAX { "none".to_owned() } else { unaccounted.to_string() },

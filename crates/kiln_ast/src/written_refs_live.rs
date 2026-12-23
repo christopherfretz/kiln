@@ -362,6 +362,24 @@ impl WrittenRefs {
         (skipped.map(|s| s + by_arm), gap.len() + resolved, unknown.map(|u| u - by_arm))
     }
 
+    /// ` pattern-files=[...]`: the files of the pattern of a key.
+    pub(super) fn probe_pattern_files(
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        kind: SubstKind,
+        template: DeclId,
+        out: &mut String,
+    ) {
+        let mut pattern = vec![template, Self::subst_written_decl(ast, template)];
+        if kind == SubstKind::PartialMatch
+            && let Some((_, p)) = ast.partial_spec_info(template)
+        {
+            pattern.push(p.template);
+        }
+        out.push_str(" pattern-files=");
+        json(files(ast, sm, pattern), out);
+    }
+
     fn probe_live_body(
         &self,
         ast: &crate::Ast,
@@ -371,13 +389,6 @@ impl WrittenRefs {
         (kind, template, args, _): ProbeIdentity,
         out: &mut String,
     ) {
-        let written = Self::subst_written_decl(ast, template);
-        let mut pattern = vec![template, written];
-        if kind == SubstKind::PartialMatch
-            && let Some((_, p)) = ast.partial_spec_info(template)
-        {
-            pattern.push(p.template);
-        }
         let mut r = Reached::default();
         r.args(ast, args, true);
         // The arguments of an enclosing specialization are arguments too.
@@ -388,8 +399,8 @@ impl WrittenRefs {
             }
             cur = ast.decls.get(d).ctx();
         }
-        let _ = write!(out, "{head} pattern-files=");
-        json(files(ast, sm, pattern), out);
+        out.push_str(head);
+        Self::probe_pattern_files(ast, sm, kind, template, out);
         let _ = write!(out, "\n{head} argument-files=");
         let mut f = files(ast, sm, r.decls.iter().copied());
         if r.builtin {

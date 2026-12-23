@@ -3648,7 +3648,7 @@ impl WrittenRefs {
         }
         self.probe_live_lines(ast, sm, canon, headers, &certified, pos, out);
         if self.subst_keys_on() {
-            for l in self.probe_withheld_lines(ast, canon, pos) {
+            for l in self.probe_withheld_lines(ast, sm, canon, pos) {
                 out.push_str(&l);
             }
             out.push_str(super::skipped::NOT_COUNTED);
