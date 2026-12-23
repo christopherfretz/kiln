@@ -41,5 +41,6 @@ Read the bounds of `@stored` and `@fresh` in the `.ll` files.
 
 With main as the reader as well: 7 and 7 (function), 2 and 2 (template) from all three kinds, no error.
 
-Wanted once files of another build are refused (WP-5749): never 7, and the new error in every cell.
+Wanted once files of another build are refused (WP-5749): never 7, and no
+silent cell: the file is refused, or the new error is given.
 The three writing commands fail with the new error when `OLD` is a build that has WP-5769.
