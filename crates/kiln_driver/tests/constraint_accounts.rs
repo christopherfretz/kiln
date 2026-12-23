@@ -1246,6 +1246,45 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
     }
 }
 
+/// The key of a lambda's clause counts an enumerator of a local class that a
+/// qualifier reaches (`H::HE`), which has no row, so the names of the clause
+/// are incomplete, as in a member template. WP-5744 gives that name its row:
+/// the points below, two of them in the conformance corpus, are then complete.
+#[test]
+fn a_local_classes_enumerator_leaves_a_lambdas_clause_incomplete() {
+    const CORPUS: &str =
+        include_str!("../../../tests/conformance/expr.prim.lambda/requires-enclosing-local.cpp");
+    let clause = "requires (E > 0 && H::HE > 0)";
+    let lambda = format!(
+        "template<int N> void f() {{ enum {{ E = N }}; struct H {{ enum {{ HE = N }}; }};\n\
+         auto l = []<class T>(T) {clause} {{}};\nl(1); }}\ntemplate void f<3>();\n"
+    );
+    let line = 1 + CORPUS.lines().position(|l| l.contains("auto l_enum = ")).unwrap();
+    assert!(CORPUS.lines().nth(line - 1).unwrap().contains(clause));
+    for level in ["22", "19"] {
+        for (name, source, line) in [("lambda", lambda.as_str(), 2), ("corpus", CORPUS, line)] {
+            let found: Vec<String> = coverage(name, "c++26", level, source)
+                .into_iter()
+                .filter_map(|l| l.strip_prefix(&format!("{line}:")).map(str::to_owned))
+                .collect();
+            assert_eq!(found.len(), 2, "{name}: {found:?}");
+            for point in found {
+                let (_, state) = point.split_once("  ").unwrap();
+                assert!(state.starts_with("incomplete(key-account#"), "{name}: {point}");
+                assert!(state.ends_with(" part=Constraint[0] rows=2"), "{name}: {point}");
+            }
+        }
+        let dir = scratch("constraint-coverage-lambda-keys");
+        std::fs::write(dir.join("t.cpp"), &lambda).unwrap();
+        assert_eq!(
+            keys(&dump(&dir, "c++26", level, &[], "t.cpp"), "operator()"),
+            [
+                "<int> rows=2 unaccounted=1 cert=0; made= builtin-conversion -> (builtin) in=f()::(lambda)::operator(); made= builtin-conversion -> (builtin) in=f()::(lambda)::operator(); made=operator '>' -> (builtin); made=operator '>' -> (builtin); place=spec:operator; root[0]=E > 0; root[1]=H::HE > 0; unaccounted-silent=expr 'HE'"
+            ]
+        );
+    }
+}
+
 /// The region an implicit guide repeats is of no text of its own: each part
 /// of the class template and its constructor keeps one line, with the rows
 /// of the guide's check under it.
@@ -1426,21 +1465,48 @@ const GUIDED: &str = "export template<class T> concept V = T::v;\n\
 const GUIDED_USE: &str = "int use() { G a{Y()}; G b{Y(), Y()}; G c(a); A d{Y()}; return in(Y()); }\n\
     template<class T> constexpr bool q = requires(T t) { G(t); };\nbool r = q<Z>;\n";
 
+/// Checks that the keys `of` finds in `usage` are the same with the text of
+/// `exported`, over its PCH and over both kinds of module, and that a PCH
+/// built without keys gives them no account. Returns the keys' first parts.
+fn over_a_pch_and_a_module(
+    name: &str,
+    exported: &str,
+    usage: &str,
+    of: impl Fn(&str) -> Vec<String>,
+) -> Vec<String> {
+    let dir = scratch(&format!("constraint-accounts-{name}-carried"));
+    std::fs::write(dir.join("h.h"), exported.replace("export ", "")).unwrap();
+    std::fs::write(dir.join("use.cpp"), usage).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\n{exported}")).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{usage}")).unwrap();
+    let found = |extra: &[&str], file: &str| of(&dump(&dir, "c++20", "22", extra, file));
+    let text = found(&["-include", "h.h"], "use.cpp");
+    let on = "-fkiln-written-ref-keys";
+    build(&dir, &[on, "-x", "c++-header", "h.h", "-o", "on.pch"]);
+    assert_eq!(found(&from_pch("on.pch"), "use.cpp"), text);
+    build(&dir, &[on, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    build(&dir, &[on, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "image.pcm"]);
+    for (file, image) in [("m.pcm", None), ("image.pcm", Some("-fkiln-bmi-image"))] {
+        let file = format!("-fmodule-file=m={file}");
+        let extra: Vec<&str> = std::iter::once(file.as_str()).chain(image).collect();
+        assert_eq!(found(&extra, "import.cpp"), text, "{file}");
+    }
+    build(&dir, &["-x", "c++-header", "h.h", "-o", "off.pch"]);
+    let off = found(&from_pch("off.pch"), "use.cpp");
+    assert_eq!(off.len(), text.len());
+    for key in off {
+        assert!(key.contains(" unaccounted=? ") && key.contains(" cert=0"), "{key}");
+    }
+    text.iter().map(|k| k.split(';').next().unwrap().to_owned()).collect()
+}
+
 /// An implicit guide formed in a PCH, or in a translation unit that takes
 /// its class template from a PCH or a module, has the account it has in one
 /// translation unit; with a class template that has no region it has none.
 #[test]
 fn guides_account_over_a_pch_and_a_module() {
-    let dir = scratch("constraint-accounts-guides-carried");
-    std::fs::write(dir.join("h.h"), GUIDED.replace("export ", "")).unwrap();
-    std::fs::write(dir.join("use.cpp"), GUIDED_USE).unwrap();
-    std::fs::write(dir.join("m.cppm"), format!("export module m;\n{GUIDED}")).unwrap();
-    std::fs::write(dir.join("import.cpp"), format!("import m;\n{GUIDED_USE}")).unwrap();
-    let guides = |extra: &[&str], file: &str| {
-        keys(&dump(&dir, "c++20", "22", extra, file), "deduction guide")
-    };
-    let text = guides(&["-include", "h.h"], "use.cpp");
-    let heads: Vec<&str> = text.iter().map(|k| k.split(';').next().unwrap()).collect();
+    let heads =
+        over_a_pch_and_a_module("guides", GUIDED, GUIDED_USE, |text| keys(text, "deduction guide"));
     assert_eq!(
         heads,
         [
@@ -1452,20 +1518,33 @@ fn guides_account_over_a_pch_and_a_module() {
             "<Z> rows=2 unaccounted=0 unsatisfied cert=1",
         ]
     );
-    let on = "-fkiln-written-ref-keys";
-    build(&dir, &[on, "-x", "c++-header", "h.h", "-o", "on.pch"]);
-    assert_eq!(guides(&from_pch("on.pch"), "use.cpp"), text);
-    build(&dir, &[on, "--precompile", "m.cppm", "-o", "m.pcm"]);
-    build(&dir, &[on, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "image.pcm"]);
-    for (file, image) in [("m.pcm", None), ("image.pcm", Some("-fkiln-bmi-image"))] {
-        let file = format!("-fmodule-file=m={file}");
-        let extra: Vec<&str> = std::iter::once(file.as_str()).chain(image).collect();
-        assert_eq!(guides(&extra, "import.cpp"), text, "{file}");
-    }
-    build(&dir, &["-x", "c++-header", "h.h", "-o", "off.pch"]);
-    for key in guides(&from_pch("off.pch"), "use.cpp") {
-        assert!(key.contains(" unaccounted=? ") && key.contains(" cert=0"), "{key}");
-    }
+}
+
+const CLOSURES: &str = "export struct Y { static constexpr bool v = true; };
+export template<class T> int f(T t) { return [](T) requires (T::v) { return 7; }(t); }
+export template<class T> int g(T t) { return [](auto x) requires (decltype(x)::v) && (T::v) { return 7; }(t); }
+export template<class T> int h(T t) { int (*p)(T) = [](T) requires (T::v) { return 7; }; return p(t); }
+export template<class T> struct W { int v; std::strong_ordering operator<=>(const W&) const requires (T::v) = default; };
+";
+
+/// The same for the keys of lambdas, their conversion functions and the
+/// implicit `operator==`.
+#[test]
+fn lambdas_and_equality_account_over_a_pch_and_a_module() {
+    let usage = "int a = f(Y()) + g(Y()) + h(Y()) + (W<Y>{1} == W<Y>{1});\n";
+    let heads = over_a_pch_and_a_module(
+        "closures",
+        &format!("export {ORDERING}{CLOSURES}"),
+        usage,
+        |text| {
+            ["operator()", "operator int", "operator=="]
+                .iter()
+                .flat_map(|name| keys(text, name))
+                .collect()
+        },
+    );
+    let one = "<Y> rows=1 unaccounted=0 cert=1";
+    assert_eq!(heads, [one, "<Y> rows=2 unaccounted=0 cert=1", one, one, one]);
 }
 
 const ORDERING: &str = "namespace std { struct strong_ordering { int v;\n\
