@@ -1,0 +1,92 @@
+WP-5599 Step-1 Probe Matrix (main 15068a2d8)
+Compilers: c19=clang++-19, c22=clang++-22, g14=g++-14, k19=kiln++ -fclang-compat=19, k22=kiln++ -fclang-compat=22
+Flags: --target=x86_64-unknown-linux-gnu -std=c++20 -fsyntax-only (unless noted)
+
+--- Part A: braced initialization in unevaluated operands ---
+d1_decltype_fn.cpp                           c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR  (also c++17/20/23)
+d2_sfinae_run.cpp (run, c++17/20/23)         c19:1   c22:1   g14:1   k19:2   k22:2
+d2_sfinae_constexpr.cpp                      c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_sizeof_fn.cpp                             c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_noexcept_op_fn.cpp                        c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_requires_fn.cpp                           c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_default_targ_fn.cpp                       c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_narrowing_600.cpp                         c19:ERR c22:ERR g14:ERR k19:ERR k22:ERR  (c19/c22: "constant expression evaluates to 600..."; k19/k22: "non-constant-expression...")
+d1_static_memfn.cpp                          c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_nonstatic_memfn.cpp                       c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_ctor_literal_field.cpp                    c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_ctor_conv_op.cpp                          c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_ctor_arg_brace.cpp                        c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_var_templ_constexpr.cpp                   c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_var_templ_from_fn.cpp                     c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_static_constexpr_mem.cpp                  c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_static_const_ool.cpp                      c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_agg_member_brace.cpp                      c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_designated_init.cpp                       c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_const_ref_temp_brace.cpp                  c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_float_to_float.cpp                        c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_int_to_float.cpp                          c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_consteval_fn.cpp                          c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+d1_vec_brace.cpp                             c19:OK  c22:OK  g14:ERR k19:ERR k22:ERR
+brace_subexpr_fn_char.cpp                    c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+
+--- Side effects & POI (UnevaluatedList) ---
+poi_non_narrowing_int_brace.cpp              c19:ERR c22:ERR g14:ERR k19:OK  k22:OK   (c19/c22: static_assert fires at brace)
+poi_narrowing_char_brace.cpp                 c19:ERR c22:ERR g14:ERR k19:ERR k22:ERR
+poi_non_narrowing_var_brace.cpp              c19:ERR c22:ERR g14:ERR k19:OK  k22:OK   (c19/c22: static_assert fires at brace)
+poi_narrowing_var_brace.cpp                  c19:ERR c22:ERR g14:ERR k19:ERR k22:ERR
+brace_subexpr_fn_int.cpp                     c19:ERR c22:ERR g14:ERR k19:OK  k22:OK   (c19/c22: static_assert fires at brace)
+brace_agg_non_narrowing.cpp                  c19:ERR c22:ERR g14:OK  k19:OK  k22:OK   (c19/c22: static_assert fires at brace)
+poi_later_def_brace.cpp                      c19:ERR c22:ERR g14:OK  k19:ERR k22:ERR  (c19/c22: non-constant-expression)
+poi_later_expl_spec_brace.cpp                c19:ERR c22:ERR g14:ERR k19:ERR k22:ERR  (c19/c22: explicit specialization of 'f<int>' after instantiation)
+brace_non_constexpr_fn_int.cpp               c19:OK  c22:OK  g14:OK  k19:OK  k22:OK   (control: non-constexpr not instantiated)
+brace_non_constexpr_fn_char.cpp              c19:ERR c22:ERR g14:OK  k19:ERR k22:ERR
+paren_constexpr_fn_char.cpp                  c19:OK  c22:OK  g14:OK  k19:OK  k22:OK   (control: parens not braced)
+paren_constexpr_var_char.cpp                 c19:OK  c22:OK  g14:OK  k19:OK  k22:OK   (control: parens not braced)
+brace_sizeof_bad_var.cpp                     c19:OK  c22:OK  g14:OK  k19:OK  k22:OK   (control: nested sizeof pushes Unevaluated)
+brace_sizeof_bad_fn.cpp                      c19:OK  c22:OK  g14:ERR k19:OK  k22:OK   (control: nested sizeof pushes Unevaluated)
+
+--- Other constant-evaluating positions inside unevaluated operands / signatures ---
+pos_array_bound_sizeof.cpp                   c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_array_bound_var_templ.cpp                c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_array_bound_static_ool.cpp               c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+sig_array_bound_var.cpp                      c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+sig_array_bound_fn.cpp                       c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+decltype_new_array_fn.cpp                    c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+decltype_new_array_var.cpp                   c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_targ_in_decltype.cpp                     c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_targ_in_sizeof.cpp                       c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_targ_var_in_decltype.cpp                 c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_noexcept_spec_fn.cpp                     c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_noexcept_spec_in_decltype.cpp            c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_noexcept_spec_var_in_decltype.cpp        c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_enum_in_decltype_lambda.cpp              c19:OK  c22:OK  g14:ERR k19:OK  k22:OK
+decltype_enum_var.cpp                        c19:OK  c22:OK  g14:ERR k19:OK  k22:OK
+pos_bitfield_in_sizeof_lambda.cpp            c19:OK  c22:OK  g14:ERR k19:OK  k22:OK
+decltype_bitfield_var.cpp                    c19:OK  c22:OK  g14:ERR k19:OK  k22:OK
+pos_alignas_in_sizeof_lambda.cpp             c19:OK  c22:OK  g14:ERR k19:OK  k22:OK
+decltype_alignas_var.cpp                     c19:OK  c22:OK  g14:ERR k19:OK  k22:OK
+pos_case_in_decltype_lambda.cpp              c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+pos_if_constexpr_in_decltype_lambda.cpp      c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+decltype_static_assert_var.cpp               c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+decltype_static_assert_fn.cpp                c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+
+--- Part B: spurious variable instantiation in unevaluated operands ---
+partb_sizeof_bad_var_in_static_assert.cpp    c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+partb_sizeof_bad_var_in_default_targ.cpp     c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+partb_sizeof_bad_var_in_requires.cpp         c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+partb_sizeof_bad_var_in_array_bound.cpp      c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+partb_decltype_bad_var_in_template.cpp       c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+partb_noexcept_op_bad_var_in_static_assert.cpp c19:OK c22:OK g14:OK  k19:ERR k22:ERR
+partb_decltype_bad_var_in_static_assert.cpp  c19:OK  c22:OK  g14:OK  k19:ERR k22:ERR
+partb_sizeof_bad_fn_in_static_assert.cpp     c19:OK  c22:OK  g14:ERR k19:OK  k22:OK
+partb_sizeof_bad_fn_in_default_targ.cpp      c19:OK  c22:OK  g14:ERR k19:OK  k22:OK
+partb_sizeof_bad_var_at_ns.cpp               c19:OK  c22:OK  g14:OK  k19:OK  k22:OK
+partb_fold_sizeof_var_early_hit.cpp (-std=c++17 run)   c19:56  c22:56  g14:123 k19:65  k22:65
+partb_fold_sizeof_const_early_hit.cpp (-std=c++17 run) c19:56  c22:56  g14:123 k19:65  k22:65
+
+Root cause sites:
+- crates/kiln_sema/src/lib.rs:666 (`unevaluated: u32`) & crates/kiln_sema/src/consteval.rs:394 (`constant_evaluated`)
+- crates/kiln_sema/src/templ/class.rs:2717-2720 (`note_var_referenced` `decl_only`)
+- crates/kiln_sema/src/expr.rs:3387 (`unevaluated == 0` gating `mark_function_named` / `mark_var_named`)
+- crates/kiln_sema/src/init.rs:2674 (`check_narrowing_impl` calling `try_fold(e)`)
+- crates/kiln_sema/src/oven_bridge.rs:734-735 (`instantiate_for_oven` returning `None` when `eval_loc` is `None`) and :949 (`try_fold` passing `None`)

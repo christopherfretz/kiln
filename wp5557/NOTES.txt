@@ -1,0 +1,10 @@
+WP-5557 code-reading notes only (no code changes, no probe runs):
+- crates/kiln_sema/src/class/mod.rs:423 (`act_on_instantiated_defaulted`): carries `fp_at_decl` from `pfirst` to `first`, does not carry `special.cmp.lookups` / `ord_routes`.
+- crates/kiln_sema/src/class/compare/default.rs:108 (`defaulted_comparison`): calls `capture_cmp_lookups(f)` only when `self.inst.stack.is_empty()`.
+- crates/kiln_sema/src/class/compare/default.rs:709-714 (implicit `==` for `<=>`): copies `lookups` and `ord_routes` from `sfirst` to `f`.
+- crates/kiln_sema/src/templ/class.rs:2298 (out-of-line defaulted comparison instantiation): copies `lookups` from `pfirst` to `first`, does not copy `ord_routes`.
+- crates/kiln_sema/src/class/compare/mod.rs:478-520 (`CompareState`): derives `kiln_snap::Snap` (`lookups` and `ord_routes` already travel in PCH snapshots).
+- crates/kiln_sema/src/overload/oper.rs:444 (`resolve_overloaded_operator`): reads `self.special.cmp.lookups.get(&f)`.
+- crates/kiln_sema/src/written_refs_tokenless.rs:1510-1518: reads `special.cmp.lookups` and `special.cmp.ord_routes`.
+- crates/kiln_sema/src/bmi_image/defcmp.rs: already serializes `special.cmp.lookups` (falls back on using-declaration / external lookups).
+Design note to check: looking up via `instantiated_from` chain (sharing without per-instantiation cloning) avoids cloning Vecs on every specialization and keeps PCH/module formats unchanged; check friend `= default` `instantiated_from` linkage and out-of-line `= default`.

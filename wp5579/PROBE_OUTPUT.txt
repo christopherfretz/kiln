@@ -1,0 +1,136 @@
+=== F0_ctrl_nontmpl [compat=19] ===
+errs=0 first_err=None
+  EXPR MemberExpr@1:77 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:55 role=Type how=Unqualified text="B" q=None tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(3)@1:74 role=Nns how=Unqualified text="B" q=None tilde=false rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(4)@1:78 role=Member how=Member text="B" q=Entry(WrittenRefId(3)) tilde=true rstate=NotInScope orig=4 ent=Some("CXXDestructor(<special>)")
+  ROW WrittenRefId(5)@1:78 role=Type how=Injected text="B" q=Entry(WrittenRefId(3)) tilde=true rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+=== F0_ctrl_nontmpl [compat=22 IDENTICAL] ===
+=== F1_p_arrow_B_dtor [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:96 qual=Some(true) (arrow=true dty_dep=false) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:96 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:73 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(3)@1:92 role=Type how=Unqualified text="B" q=None tilde=false rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(4)@1:96 role=Type how=Unqualified text="B" q=None tilde=true rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(6)@2:7 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+  ROW WrittenRefId(7)@2:15 role=Type how=Qualified text="B" q=Entry(WrittenRefId(6)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(8)@2:30 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+=== F1_p_arrow_B_dtor [compat=22 IDENTICAL] ===
+=== F2a_p_arrow_T_dtor_class [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:96 qual=Some(true) (arrow=true dty_dep=true) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:96 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:73 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(3)@1:92 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(4)@1:96 role=Type how=Unqualified text="T" q=None tilde=true rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(6)@2:7 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+  ROW WrittenRefId(7)@2:15 role=Type how=Qualified text="B" q=Entry(WrittenRefId(6)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(8)@2:30 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+=== F2a_p_arrow_T_dtor_class [compat=22 IDENTICAL] ===
+=== F2b_p_arrow_T_dtor_scalar [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:67 qual=Some(true) (arrow=true dty_dep=true) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR CXXPseudoDestructorExpr@1:67 qual=Some(true) (arrow=true dty_dep=false) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:44 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(3)@1:63 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(4)@1:67 role=Type how=Unqualified text="T" q=None tilde=true rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(6)@2:24 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+=== F2b_p_arrow_T_dtor_scalar [compat=22 IDENTICAL] ===
+=== F3a_p_arrow_N_B_dtor_enclosing [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:94 qual=Some(true) (arrow=true dty_dep=false) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:94 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:68 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(3)@1:87 role=Nns how=Unqualified text="N" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(N)")
+  ROW WrittenRefId(4)@1:90 role=Type how=Qualified text="B" q=Entry(WrittenRefId(3)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(5)@1:94 role=Type how=Qualified text="B" q=Entry(WrittenRefId(3)) tilde=true rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(7)@2:7 role=Nns how=Unqualified text="N" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(N)")
+  ROW WrittenRefId(8)@2:10 role=Type how=Qualified text="B" q=Entry(WrittenRefId(7)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(9)@2:25 role=Nns how=Unqualified text="N" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(N)")
+=== F3a_p_arrow_N_B_dtor_enclosing [compat=22 IDENTICAL] ===
+=== F3b_p_arrow_N_B_dtor_nonenclosing [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@2:70 qual=Some(true) (arrow=true dty_dep=false) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@2:70 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@2:44 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(3)@2:63 role=Nns how=Unqualified text="N" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(N)")
+  ROW WrittenRefId(4)@2:66 role=Type how=Qualified text="B" q=Entry(WrittenRefId(3)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(5)@2:70 role=Type how=Qualified text="B" q=Entry(WrittenRefId(3)) tilde=true rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(7)@3:7 role=Nns how=Unqualified text="N" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(N)")
+  ROW WrittenRefId(8)@3:10 role=Type how=Qualified text="B" q=Entry(WrittenRefId(7)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(9)@3:25 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+=== F3b_p_arrow_N_B_dtor_nonenclosing [compat=22 IDENTICAL] ===
+=== F4a_p_arrow_Alias_T_dtor [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:138 qual=Some(true) (arrow=true dty_dep=false) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:138 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:81 role=Type how=Unqualified text="B" q=None tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(2)@1:108 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(4)@1:133 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(5)@1:127 role=Nns how=Unqualified text="Alias" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TypeAliasTemplate(Alias)")
+  ROW WrittenRefId(6)@1:138 role=Type how=Qualified text="B" q=Entry(WrittenRefId(5)) tilde=true rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(8)@2:7 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+  ROW WrittenRefId(9)@2:15 role=Type how=Qualified text="B" q=Entry(WrittenRefId(8)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(10)@2:30 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+=== F4a_p_arrow_Alias_T_dtor [compat=22 IDENTICAL] ===
+=== F4b_p_arrow_template_Alias_T_dtor [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:147 qual=Some(true) (arrow=true dty_dep=false) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:147 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:81 role=Type how=Unqualified text="B" q=None tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(2)@1:108 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(4)@1:142 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(5)@1:136 role=Nns how=Unqualified text="Alias" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TypeAliasTemplate(Alias)")
+  ROW WrittenRefId(6)@1:147 role=Type how=Qualified text="B" q=Entry(WrittenRefId(5)) tilde=true rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(8)@2:7 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+  ROW WrittenRefId(9)@2:15 role=Type how=Qualified text="B" q=Entry(WrittenRefId(8)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(10)@2:30 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+=== F4b_p_arrow_template_Alias_T_dtor [compat=22 IDENTICAL] ===
+=== F5_p_dot_B_dtor [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:95 qual=Some(true) (arrow=false dty_dep=false) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:95 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:73 role=Type how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(3)@1:91 role=Type how=Unqualified text="B" q=None tilde=false rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(4)@1:95 role=Type how=Unqualified text="B" q=None tilde=true rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(6)@2:7 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+  ROW WrittenRefId(7)@2:15 role=Type how=Qualified text="B" q=Entry(WrittenRefId(6)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(8)@2:30 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+=== F5_p_dot_B_dtor [compat=22 IDENTICAL] ===
+=== F6a_this_arrow_B_dtor_no_dep_base [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:112 qual=Some(true) (arrow=true dty_dep=false) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:112 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:112 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:80 role=Base how=Unqualified text="B" q=None tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(2)@1:108 role=Type how=Injected text="B" q=None tilde=false rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(3)@1:112 role=Type how=Injected text="B" q=None tilde=true rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(5)@2:7 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+=== F6a_this_arrow_B_dtor_no_dep_base [compat=22 IDENTICAL] ===
+=== F6b_this_arrow_B_dtor_dep_base [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:111 qual=Some(true) (arrow=true dty_dep=false) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:111 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  EXPR MemberExpr@1:111 qual=None (member_nns=Some("type(dep=false,rec=Some(\"B\"))")) | expr_nns=None first=None name=None begin=false pat=None expr_row=None
+  ROW WrittenRefId(1)@1:79 role=Base how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(2)@1:107 role=Type how=Unqualified text="B" q=None tilde=false rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(3)@1:111 role=Type how=Unqualified text="B" q=None tilde=true rstate=NotInScope orig=0 ent=Some("CXXRecord(B)")
+  ROW WrittenRefId(5)@2:7 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+  ROW WrittenRefId(6)@2:18 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+  ROW WrittenRefId(7)@2:26 role=Type how=Qualified text="B" q=Entry(WrittenRefId(6)) tilde=false rstate=Complete orig=0 ent=Some("CXXRecord(B)")
+=== F6b_this_arrow_B_dtor_dep_base [compat=22 IDENTICAL] ===
+=== F7_dep_prefix_T_Inner_dtor [compat=19] ===
+errs=0 first_err=None
+  EXPR CXXPseudoDestructorExpr@1:134 qual=Some(true) (arrow=true dty_dep=true) | expr_nns=None first=Some("dep=true,rec=None") name=None begin=true pat=None expr_row=None
+  EXPR MemberExpr@1:134 qual=None (member_nns=Some("type(dep=false,rec=Some(\"Inner\"))")) | expr_nns=None first=None name=None begin=true pat=None expr_row=None
+  ROW WrittenRefId(1)@1:97 role=Nns how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(2)@1:100 role=Type how=None text="Inner" q=Entry(WrittenRefId(1)) tilde=false rstate=NotInScope orig=1 ent=None
+  ROW WrittenRefId(4)@1:123 role=Nns how=Unqualified text="T" q=None tilde=false rstate=NotInScope orig=0 ent=Some("TemplateTypeParm(T)")
+  ROW WrittenRefId(5)@1:126 role=Type how=None text="Inner" q=Entry(WrittenRefId(4)) tilde=false rstate=NotInScope orig=1 ent=None
+  ROW WrittenRefId(6)@1:134 role=Type how=None text="Inner" q=Entry(WrittenRefId(4)) tilde=true rstate=NotInScope orig=1 ent=None
+  ROW WrittenRefId(8)@2:7 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+  ROW WrittenRefId(10)@2:18 role=Type how=Qualified text="Inner" q=Entry(WrittenRefId(9)) tilde=false rstate=NotInScope orig=0 ent=Some("CXXRecord(Inner)")
+  ROW WrittenRefId(11)@2:37 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+  ROW WrittenRefId(12)@2:47 role=Nns how=Unqualified text="legacy" q=None tilde=false rstate=Complete orig=0 ent=Some("Namespace(legacy)")
+=== F7_dep_prefix_T_Inner_dtor [compat=22 IDENTICAL] ===
