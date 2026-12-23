@@ -427,10 +427,15 @@ impl WrittenRefs {
     }
 
     /// Whether `decl` has at least one recorded region span belonging to
-    /// `kind`.
+    /// `kind`. `Constraint` spans alone are no region of a deduction: an
+    /// implicit declaration repeats only those (WP-5685), and a written
+    /// function template always has its `ReturnType` span.
     #[inline]
     pub fn has_subst_region_for(&self, decl: DeclId, kind: SubstKind) -> bool {
-        self.subst_region_spans(decl).iter().any(|s| s.part.belongs_to(kind))
+        self.subst_region_spans(decl).iter().any(|s| {
+            s.part.belongs_to(kind)
+                && (kind != SubstKind::Deduction || s.part != RegionPart::Constraint)
+        })
     }
 
     /// The parse-time region spans of written declaration `decl` (empty when

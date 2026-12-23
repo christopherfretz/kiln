@@ -2594,6 +2594,34 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Gives `to`, a declaration no one wrote, the constraint region of the
+    /// declarations `from` whose associated constraints it has (its
+    /// `Constraint` spans only). Without the region of one of them it gets
+    /// none: its keys would claim a complete account over the others.
+    pub(crate) fn repeat_constraint_region(&mut self, to: DeclId, from: &[DeclId]) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let mut spans = Vec::new();
+        for &d in from {
+            let constrained = if self.ast.template_info(d).is_some() {
+                !self.associated_constraints(d).is_empty()
+            } else {
+                self.ast.templates.trailing_requires.get(d).is_some()
+            };
+            if !constrained {
+                continue;
+            }
+            let region = self.written_key_pattern_region(d, SubstKind::Satisfaction);
+            let Some(region) = region else { return };
+            let written = self.ast.written_refs.subst_region_spans(region);
+            spans.extend(written.iter().filter(|s| s.part.belongs_to(SubstKind::Satisfaction)));
+        }
+        if !spans.is_empty() {
+            self.ast.written_refs.set_subst_region(to, &spans);
+        }
+    }
+
     /// Counts dependent written lookups in a skipped atom for the census.
     /// Count only a direct, single-buffer range, so an expansion's source
     /// spelling cannot turn an unrelated entry into a short-circuited one.

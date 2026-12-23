@@ -1246,6 +1246,10 @@ impl WrittenRefs {
         let mut parts = FxHashMap::default();
         let mut member_args: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
         for (decl, list) in self.subst_regions() {
+            // The region of a declaration no one wrote repeats another's.
+            if fn_of(ast, decl).is_some_and(|f| ast.decls.get(f).has(DeclFlags::IMPLICIT)) {
+                continue;
+            }
             let decl_parts = Self::parts_of_decl(decl, list);
             spans.extend_from_slice(&decl_parts);
             if !decl_parts.is_empty() {
