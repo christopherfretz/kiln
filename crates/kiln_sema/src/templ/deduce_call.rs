@@ -4002,8 +4002,8 @@ impl Sema<'_, '_> {
             return;
         }
         let loc = ops.first().map_or(set.loc, |&e| self.ast.exprs.get(e).loc());
-        self.add_template_candidate(set, ft, found, None, kind, IcsOptions::NONE, loc);
-        if let Some(c) = set.cands.last_mut() {
+        let c = self.add_template_candidate(set, ft, found, None, kind, IcsOptions::NONE, loc);
+        if let Some(c) = c {
             c.rewrite = rewrite;
         }
     }
