@@ -1,0 +1,7 @@
+integration/next (best effort; never a landing input)
+main 15068a2d88672750cf5fee67c997ee7103126356
+pr #1919 8dbb96ebca668430756165724fd1bbba19d96727
+pr #1918 fbc33a5afe603565beda2ffa4812b2f0024abdb0
+pr #1917 a8ff5d5738db86652bd1f4439c4da8bba0c3ed38
+skipped none
+dropped(build) none
