@@ -2602,7 +2602,7 @@ impl Oven {
         g: u32,
         d: DeclId,
         ty: OTy,
-        cv: kiln_ast::ids::ConstValueId,
+        cv: ConstValueId,
         top: u32,
         hu: u16,
     ) -> u64 {

@@ -8164,11 +8164,13 @@ pub mod proto_folded {
     use std::collections::HashMap;
     use std::sync::{LazyLock, RwLock};
     static MAP: LazyLock<RwLock<HashMap<DeclId, ConstValueId>>> = LazyLock::new(RwLock::default);
+    /// Records the folded value `v` of `d` (prototype).
     pub fn set(d: DeclId, v: ConstValueId) {
         if std::env::var_os("KILN_WP5804_NOFOLDED").is_none() {
             MAP.write().unwrap().entry(d).or_insert(v);
         }
     }
+    /// The folded value of `d` (prototype).
     pub fn get(d: DeclId) -> Option<ConstValueId> {
         MAP.read().unwrap().get(&d).copied()
     }
