@@ -1171,6 +1171,7 @@ impl Writer<'_, '_, '_> {
 
     /// The section (after every other: its declarations are records
     /// already written, its expressions those of bodies already walked).
+    #[allow(clippy::too_many_lines, reason = "one step per list of the section, in order")]
     pub(super) fn refs_section(&mut self) -> W<()> {
         const UNCARRIED: &str = "a written name of a declaration the image does not carry";
         if !self.s.ast.written_refs.is_on() {
