@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655. The importer validates older constant sections
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5584 (12). The importer validates older constant sections
 /// and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
@@ -352,12 +352,70 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9] {
+    for version in [7u32, 8, 9, 10, 11, 12] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
         std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
         ok(&d, args);
+    }
+}
+
+/// WP-5584. A module file of an older kiln holds 6 and 3 for `index` and
+/// `read`: an index into an array of unknown bound did not fold, and `d` had
+/// the value of the end of the unit. They are computed again, also when the
+/// declaration image is refused and the source replayed. That gives `read`
+/// the 3 again, clang's is 4: an importer folds `d` of a replayed module with
+/// `late` defined, as at level 19 the module itself does.
+#[test]
+fn constants_from_before_the_declaration_verdict_are_recomputed() {
+    use kiln_pp::bmi;
+    let d = scratch("declaration-verdict-constants");
+    let now = "export module m;\nexport extern \"C++\" const int ar[];\n\
+               export constexpr int index = __builtin_constant_p(&ar[2] - ar) ? 5 : 6;\n\
+               export constexpr int late(int x);\nexport inline const double d = late(4);\n\
+               export constexpr int late(int x) { return x + 1; }\n\
+               export constexpr int read = __builtin_constant_p(d) ? 3 : 4;\n";
+    // The same offsets, with the older kiln's values.
+    let old = now.replace("? 5 : 6", "? 6 : 6").replace("? 3 : 4", "? 3 : 3");
+    let user = |index: u32, read: u32| {
+        format!(
+            "import m;\nchar a[index], b[read];\nstatic_assert(sizeof a == {index} && sizeof b == {read});\n"
+        )
+    };
+    std::fs::write(d.join("now.cpp"), user(5, 4)).unwrap();
+    std::fs::write(d.join("old.cpp"), user(6, 3)).unwrap();
+    std::fs::write(d.join("again.cpp"), user(5, 3)).unwrap();
+    for image in [&[][..], &["-v", "-fkiln-bmi-image"]] {
+        let run = |args: &[&str]| {
+            let o = kiln(&d, &[&["-fclang-compat=22"], image, args].concat());
+            assert_eq!(o.code, 0, "{args:?}: {}", o.stderr);
+            o
+        };
+        let import = |file: &str| run(&["-fsyntax-only", "-fmodule-file=m=m.pcm", file]);
+        std::fs::write(d.join("m.cppm"), now).unwrap();
+        run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+        import("now.cpp");
+
+        std::fs::write(d.join("m.cppm"), &old).unwrap();
+        run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+        let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+        capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap().text = now.into();
+        let mut write = |tag, at: usize, version: Option<u32>| {
+            let s = capsule.sections.iter_mut().find(|s| s.tag == tag);
+            if let Some(version) = version {
+                s.unwrap().bytes[at..at + 4].copy_from_slice(&version.to_le_bytes());
+            }
+            std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+        };
+        let replayed = "replayed 'm': its declaration image version is 231";
+        write(bmi::SECTION_IMAGE, 0, (!image.is_empty()).then_some(231));
+        // The replay reads the stored constants.
+        let o = import("old.cpp");
+        assert_eq!(o.stderr.contains(replayed), !image.is_empty(), "{}", o.stderr);
+        write(bmi::SECTION_CONSTS, 4, Some(12));
+        let o = import("again.cpp");
+        assert_eq!(o.stderr.contains(replayed), !image.is_empty(), "{}", o.stderr);
     }
 }
 
@@ -2113,30 +2171,33 @@ fn kind2_declaration_image_fallback() {
     }
 }
 
-/// The source capsule remains usable when its declaration image is older.
+/// The source capsule remains usable when its declaration image is older:
+/// also the version 225 of a kiln that had the same layout and another
+/// lookup for a template's defaulted comparison (WP-5557).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
     let d = setup_im("older-image");
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
-    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    image.bytes[..4].copy_from_slice(&(version - 1).to_le_bytes());
-    std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
-    let o = kiln(
-        &d,
-        &["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"],
-    );
-    assert_eq!(o.code, 0, "{}", o.stderr);
-    assert!(
-        o.stderr.contains(&format!(
-            "replayed 'im': its declaration image version is {}, expected {version}",
-            version - 1
-        )),
-        "{}",
-        o.stderr
-    );
+    for older in [225, version - 1] {
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&older.to_le_bytes());
+        std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
+        let o = kiln(
+            &d,
+            &["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"],
+        );
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(
+            o.stderr.contains(&format!(
+                "replayed 'im': its declaration image version is {older}, expected {version}"
+            )),
+            "{}",
+            o.stderr
+        );
+    }
 }
 
 /// A damaged image section behind a valid checksum is the corrupt-file

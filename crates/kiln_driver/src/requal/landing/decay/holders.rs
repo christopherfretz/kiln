@@ -89,9 +89,11 @@ pub enum HoldersInexactReason {
 ///     function of that name in the unit taking `const char*` / `const void*`
 ///     or a variadic `...` position (D1, requiring plain arguments when
 ///     unqualified), a sole user-declared constructor on a direct temporary
-///     taking `const char*` (D3), or a sole canonical `operator()` across a
-///     complete non-dependent non-lambda class hierarchy with no surrogate
-///     conversion functions or conversion templates (R2 non-template taking
+///     taking `const char*` with no friend declaration naming the class's
+///     constructor (D3), or a sole canonical `operator()` across a complete
+///     non-dependent non-lambda class hierarchy with no surrogate conversion
+///     functions or conversion templates and no friend declaration naming
+///     `operator()` on the class or any base (R2 non-template taking
 ///     `const char*`, or R3 unconstrained member template taking a fixed
 ///     non-dependent `const char*` parameter with no explicit template
 ///     arguments). Because no competing overload or literal-deduced template
@@ -107,29 +109,39 @@ pub enum HoldersInexactReason {
 ///     (`SpecKind != ExplicitSpecialization`, allowing implicit instantiations
 ///     and explicit instantiation declarations), taking
 ///     `basic_ostream<char, char_traits<char>>&` and `const char*`, AND every
-///     `operator<<` declaration anywhere in the translation unit resides in
-///     `::std` in a system header (excluding all user-defined `operator<<`
-///     overloads, templates, and hidden friends). Although `[ostream.rvalue]`
-///     (`operator<<(Ostream&&, const T&)`) passes the all-in-`::std` screen and
-///     deduces `T = char[N]`, D2 checks that the stream operand is an lvalue
-///     (`ValueCategory::LValue`), for which `Ostream` deduces to an lvalue
-///     reference and fails its rvalue-stream constraint regardless of `N`, so
-///     `[ostream.rvalue]` is never viable for an lvalue stream whatever the
-///     literal's bound is, while `[ostream.inserters.character]` inserters take
-///     `const char*`. Therefore changing `literal`'s array length cannot alter
-///     overload resolution, template deduction, a type, a
-///     `sizeof`/array-reference binding, or constant-expression evaluation
-///     anywhere in this translation unit.
+///     `operator<<` declaration and every function-targeting `Friend`
+///     declaration naming `operator<<` anywhere in the translation unit resides
+///     under top-level `::std` in a system header at both expansion and spelling
+///     locations (excluding all user-defined `operator<<` overloads, templates,
+///     hidden friends, and non-`std` or user-macro-spelled friend declarations).
+///     A friend is trusted like the standard library, whatever attributes it
+///     carries, when its class is enclosed at any depth by top-level namespace
+///     `std` (a member of `std` or of an inline or nested namespace of it, a
+///     nested class, a local class of a function there, or a specialization,
+///     also when defined from outside `namespace std { }`) and its befriended
+///     name lies in a system header at both its expansion and its spelling
+///     location.
+///     Although `[ostream.rvalue]` (`operator<<(Ostream&&, const T&)`) passes
+///     the all-in-`::std` screen and deduces `T = char[N]`, D2 checks that the
+///     stream operand is an lvalue (`ValueCategory::LValue`), for which
+///     `Ostream` deduces to an lvalue reference and fails its rvalue-stream
+///     constraint regardless of `N`, so `[ostream.rvalue]` is never viable for
+///     an lvalue stream whatever the literal's bound is, while
+///     `[ostream.inserters.character]` inserters take `const char*`. Therefore
+///     changing `literal`'s array length cannot alter overload resolution,
+///     template deduction, a type, a `sizeof`/array-reference binding, or
+///     constant-expression evaluation anywhere in this translation unit.
 ///   - *WP-5543 (uniform static member overload set)*: a qualified call with no
 ///     explicit template arguments to a non-`constexpr` static member function
 ///     or static member function template of a non-template class whose uniform
 ///     overload set takes exact non-dependent `const char*` at that position
 ///     with no explicit specialization of any member template of that name, no
-///     disallowed or parameter attributes across the set, and no friend
-///     declaration naming the selected specialization. Changing `literal`'s
-///     array length cannot alter overload resolution, template deduction, a
-///     type, a `sizeof`/array-reference binding, or constant-expression
-///     evaluation anywhere in this translation unit.
+///     disallowed or parameter attributes across the set, and no function friend
+///     declaration anywhere in the unit naming that class's member (whole name,
+///     selected or not; or with a dependent/unresolvable class qualifier).
+///     Changing `literal`'s array length cannot alter overload resolution,
+///     template deduction, a type, a `sizeof`/array-reference binding, or
+///     constant-expression evaluation anywhere in this translation unit.
 /// - **Templates**: `verdict == Decays` with `exact == true` occurs only when
 ///   `holders` is non-empty and every listed holder (including any pattern)
 ///   answers `Decays` (never when any holder is `Deferred`). When
@@ -148,7 +160,9 @@ pub enum HoldersInexactReason {
 ///   another landing uses `x` outside `literal`) — use
 ///   [`crate::stringized_argument_certificate`] (or check all `fates_of_made`)
 ///   to certify an edit across every landing; (3) uses in other translation
-///   units.
+///   units; (4) units parsed with errors — the certificate is defined only for
+///   translation units parsed without errors (in an errored unit a friend
+///   declaration or overload candidate may be missing from the AST).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StringizedHolders {
     /// Direct function-like definitions accepted by `classify_holder` whose own

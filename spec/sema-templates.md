@@ -3706,7 +3706,9 @@ reports a dropped statement, part or declaration lookup.
   clang rebuilds the name). A use of a default argument or of a default
   member initializer, in a template or not, is such a reference to the
   names in it (`define_default_constant_vars`, clang
-  `MarkDeclarationsReferencedInExpr`). Unevaluated operands and lambda
+  `MarkDeclarationsReferencedInExpr`), and through them to the names in
+  the default arguments and initializers they use, each walked once for
+  one use, with no limit on their number. Unevaluated operands and lambda
   bodies are not walked, and a variable that has its definition is not
   referenced again (WP-5584).
 - Function and variable definitions that are not needed immediately go on

@@ -111,13 +111,10 @@ impl Sema<'_, '_> {
         }
         let Some(root) = self.default_arg_or_init(p) else { return };
         let mut stack = self.take_walk_stack(root);
-        // A default argument can name its own function.
-        let mut left = 10_000u32;
+        // Once each: a default argument can name its own function, or name
+        // another one twice, which can do so too.
+        let mut seen = FxHashSet::default();
         while let Some(x) = stack.pop() {
-            left -= 1;
-            if left == 0 {
-                break;
-            }
             let nested = match self.ast.exprs.get(x).kind() {
                 ExprKind::ExpressionTraitExpr
                 | ExprKind::RequiresExpr
@@ -139,7 +136,8 @@ impl Sema<'_, '_> {
                 ExprKind::CXXDefaultInitExpr => Some(self.ast.exprs.default_init_field(x)),
                 _ => None,
             };
-            stack.extend(nested.and_then(|p| self.default_arg_or_init(p)));
+            let nested = nested.filter(|&n| n != p && seen.insert(n));
+            stack.extend(nested.and_then(|n| self.default_arg_or_init(n)));
             self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
         }
         self.put_walk_stack(stack);
