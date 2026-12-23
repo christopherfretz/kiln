@@ -14,7 +14,8 @@ pub enum InitVerdict {
     /// verdict: each instantiation has its own, and they can differ.
     Pattern,
     /// Nothing is recorded: the variable has no initializer, is of a kind
-    /// no verdict is taken for, or its evaluation gave none.
+    /// no verdict is taken for (an automatic `const double`, a static one
+    /// with a scalar literal), or its evaluation gave none.
     None,
     /// The initializer was not constant at the declaration, whatever is
     /// defined later in the unit.

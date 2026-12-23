@@ -12662,17 +12662,23 @@ constexpr int f(int) { return __builtin_is_constant_evaluated() ? 30 : 55; }
   or enumeration nor a reference, and C, where a `const` object is no
   constant expression (clang `mightBeUsableInConstantExpressions`).
 
-**Known differences from clang in the IR, not in the program's
-behaviour.** Clang takes no verdict at the declaration for these and
-folds them when it emits the function; kiln folds them after the whole
-unit is parsed, so a later definition can make kiln store a constant where
-clang calls the function. The value stored is that of the run-time call
-(the fold is not manifestly constant-evaluated). With `f` as above:
+**Known differences from clang.** Clang takes no verdict at the
+declaration for these; it evaluates them when something first asks, at the
+latest when it emits the function. Kiln folds them after the whole unit is
+parsed, so a later definition can make kiln store a constant where clang
+calls the function. The value stored is that of the run-time call (the
+fold is not manifestly constant-evaluated). With `f` as above:
 
 - a `const` aggregate or array: `const A v{f(0)};`;
 - a `const` floating-point variable: `const double v = f(0);`;
 - a `const` pointer: `const int *const v = f2(0);`;
 - an expression with no variable: `if (f(0) == 55)`.
+
+A program sees the first three only through `__builtin_constant_p`: with
+`const double v = f(0);`, `__builtin_constant_p(v)` in the body of `g` asks
+before `f` is defined, so clang answers false; kiln answers true with the
+later definition (as an array bound too, once an instantiation in the same
+function has defined `f`).
 
 For a variable that is `NotConstant` kiln always calls. Clang makes the
 second evaluation when something first asks for the value. That is
@@ -31064,7 +31070,7 @@ it.
 | `Constant` | the initializer was a constant one at the declaration |
 | `NotConstant` | it was not, whatever is defined later in the unit |
 | `Pattern` | the variable is a template's pattern, or is declared in one (a function or class template, a partial specialization, a member of one, a generic lambda), at any depth. It has no verdict and its answer stands for no instantiation: ask each instantiation, whose answers can differ even when they share one non-dependent initializer (one instantiated before a definition the initializer needs, one after) |
-| `None` | nothing was decided: no initializer, a kind no verdict is taken for (not `const`, `const` of a class, array, floating-point or pointer type and not `constexpr`), C, or an evaluation without a verdict (§9.2) |
+| `None` | nothing was decided: no initializer, a kind no verdict is taken for (an automatic variable that is neither `constexpr`, nor `const` of integral or enumeration type, nor a reference), a variable of static or thread storage whose initializer is a scalar literal (`static int n = 3;`; a `const` integral one and a `constexpr` one have a verdict), C, or an evaluation without a verdict (§9.2) |
 
 No answer at all (`Option::None`) when `d` is not a variable: a parameter,
 or a structured binding, whose holding variable or decomposition is asked
@@ -31076,8 +31082,8 @@ What it answers for:
   whether the object it is bound to has a constant value (`int &r = x;` of
   a static `x` is `Constant`);
 - **a `static` or `thread_local` local, or a variable of namespace
-  scope**: the same question of its initializer, for a `const` integral or
-  enumeration one, `constexpr` and `constinit`. How such a variable is
+  scope**: the same question of its initializer, for a variable of any type
+  (§25.1). How such a variable is
   initialized (static, early static, dynamic) is another question, which
   §25 answers;
 - **a variable read only through a pointer or a reference to it**: the
