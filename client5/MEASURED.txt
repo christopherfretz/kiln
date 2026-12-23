@@ -1,0 +1,12 @@
+Exit status, pre -> post, -std=c++17 (g++ 14, clang++ 19 / 22 equal; kiln = a release build of main's ancestor ca34cfe35, no var_def_insts list yet)
+program             g++      clang    kiln
+unsure_after_late   30->27   45->45   45->45
+mix_const_plain     9->6     6->6     6->6
+mix_sa_plain        9->6     6->6     (not run)
+mix_vt_plain        9->6     6->6     (not run)
+rounds_const        9->6     9->9     (not run)
+rounds_plain        9->6     9->9     9->6
+nondep_gcc_moves    9->6     6->6     9->9
+nondep_same_gap     9->9     6->9     9->9
+nondep_plain_ctl    9->9     9->9     (not run)
+kind_*: see TABLE.txt (not re-run here)
