@@ -420,14 +420,15 @@ impl Sema<'_, '_> {
     /// A concrete class (not declared in a dependent context) is never
     /// dependent. A templated class `c` is dependent unless all three hold:
     /// (i) `c` has a definition (or is being defined);
-    /// (ii) `c` is the current instantiation by context (the class whose member
-    ///      is being parsed or a class enclosing it), not a sibling, nested, or
+    /// (ii) its definition is the one every specialization has
+    ///      ([`Self::class_definition_is_final`]): not a sibling, nested, or
     ///      forward-declared member class;
-    /// (iii) no base of `c` (directly or transitively) has a dependent type
-    ///       (no look-through of member-class bases of the current
-    ///       instantiation; any missing definition or depth cap fails closed).
+    /// (iii) no base of `c` (directly or transitively) has a dependent type,
+    ///       except a class for which (ii) holds, whose own bases count (any
+    ///       missing definition or depth cap fails closed).
     ///
-    /// The first condition that fails names the site form.
+    /// Otherwise the site form is `DependentBase` where `c` is the current
+    /// instantiation by context and `TemplatedClass` elsewhere.
     pub(crate) fn member_class_def_only_site(&self, c: DeclId) -> Option<DefOnlySite> {
         let first = self.ast.first(c);
         let def_opt = self.ast.definition(c);
@@ -439,10 +440,31 @@ impl Sema<'_, '_> {
             return None;
         }
         let Some(def) = def_opt else { return Some(DefOnlySite::TemplatedClass) };
-        if !self.encloses(c, self.ctx) && !self.in_declarator_scope_of(c) {
-            return Some(DefOnlySite::TemplatedClass);
+        if self.class_definition_is_final(c) && !self.has_dependent_bases_fail_closed(def, 0) {
+            return None;
         }
-        self.has_dependent_bases_fail_closed(def, 0).then_some(DefOnlySite::DependentBase)
+        Some(if self.is_current_instantiation_here(c) {
+            DefOnlySite::DependentBase
+        } else {
+            DefOnlySite::TemplatedClass
+        })
+    }
+
+    /// Whether `c` is the class whose member is being parsed or a class
+    /// enclosing it.
+    fn is_current_instantiation_here(&self, c: DeclId) -> bool {
+        self.encloses(c, self.ctx) || self.in_declarator_scope_of(c)
+    }
+
+    /// Whether every specialization that instantiates the code being parsed
+    /// has the definition of templated class `c` seen here (WP-5661): `c` is
+    /// the current instantiation by context (the class whose member is being
+    /// parsed or a class enclosing it), or a local class or a class nested in
+    /// one ([temp.dep.type]/1.5). A member class of a class template can be
+    /// specialized or defined elsewhere ([temp.expl.spec]/1), a local class
+    /// and its members cannot.
+    fn class_definition_is_final(&self, c: DeclId) -> bool {
+        self.is_current_instantiation_here(c) || self.is_local_class(c)
     }
 
     fn has_dependent_bases_fail_closed(&self, c: DeclId, depth: u32) -> bool {
@@ -454,12 +476,12 @@ impl Sema<'_, '_> {
             return false;
         }
         self.ast.decls.bases(def, &self.ast.lists).any(|b| {
-            self.is_dependent_type(b.ty)
-                || self
-                    .ast
-                    .types
-                    .as_record(b.ty)
-                    .is_some_and(|r| self.has_dependent_bases_fail_closed(r, depth + 1))
+            match self.current_instantiation_record(b.ty) {
+                Some(r) if !self.is_dependent_type(b.ty) || self.class_definition_is_final(r) => {
+                    self.has_dependent_bases_fail_closed(r, depth + 1)
+                }
+                _ => true,
+            }
         })
     }
 

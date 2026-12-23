@@ -24713,14 +24713,17 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   `.`/`->` on a type-dependent object, or on an object whose class `C` is
   declared in a dependent context, **except** when `C` is the current
   instantiation by context — the class whose member is being parsed or a class
-  enclosing it — `C` has a definition or is being defined, and no base of `C`
-  has a dependent type, with no look-through of member-class bases of the
-  current instantiation and any missing definition or depth cap failing closed
-  as excluded; in that exempt case, including a nested class of a class
-  template or a local class of a function template whose bases are all
-  non-dependent, unrooted member-access qualifiers resolved outside the class
-  carry `Complete` routes, while names inside a member-access qualifier's
-  template-argument list or `decltype(...)` specifier keep their routes; a
+  enclosing it — or a local class or a class nested in one
+  ([temp.dep.type]/1.5; WP-5661), `C` has a definition or is being defined,
+  and no base of `C` has a dependent type other than a class of these same
+  kinds, whose own bases count in turn, with no look-through of member-class
+  bases of the current instantiation and any missing definition or depth cap
+  failing closed as excluded; in that exempt case, inside the class (a nested
+  class of a class template, a local class) and outside it (an object `l` of a
+  local class, `l.legacy::B::m()`), unrooted member-access qualifiers resolved
+  outside the class carry `Complete` routes, while names inside a
+  member-access qualifier's template-argument list or `decltype(...)`
+  specifier keep their routes; a
   `Complete` route on such a member-access qualifier does not imply that
   requalification certifies the row, because requalification refuses with
   `DependentMemberQualifier` whenever the access itself remains dependent;
@@ -24860,11 +24863,11 @@ class not enclosing the point of use, and `this->` / `(*this).` in a class
 template with any dependent-type base, including a base naming a member class
 of the current instantiation, which stays `NotInScope` although compilers
 bind it at definition; **except** when `C` is the current instantiation by
-context — the class whose member is being parsed or a class enclosing it —
-`C` has a definition or is being defined, and no base of `C` has a dependent
-type, in which case unrooted qualifiers resolved outside the class carry
-`Complete` routes — including in a nested class of a class template or a
-local class of a function template whose bases are all non-dependent,
+context — the class whose member is being parsed or a class enclosing it — or
+a local class or a class nested in one (WP-5661), `C` has a
+definition or is being defined, and no base of `C` has a dependent type other
+than a class of these same kinds, whose own bases count in turn, in which case
+unrooted qualifiers resolved outside the class carry `Complete` routes —
 although a `Complete` route on such a qualifier does not imply that
 requalification certifies the row when the access itself stays dependent —
 while names inside a member-access qualifier's template-argument list or
@@ -26305,22 +26308,24 @@ behind it. Where several hold, the first in this order is recorded:
 - `DependentObject`: the object's type is dependent and not the current
   instantiation (`t.legacy::B::m()`);
 - `TemplatedClass`: the object's class is declared in a dependent context
-  and is not the current instantiation: a local class of a template, or a
-  nested, sibling or not yet defined member class. A local class with a
-  dependent base, used outside its own members, has this form;
+  and is not the current instantiation: a nested, sibling or not yet defined
+  member class, or a local class of a template with a dependent base, used
+  outside its own members. A local class without one has proven routes
+  (§18.16.1, WP-5661);
 - `DependentBase`: the object's class is the current instantiation and has a
   base of dependent type, itself or through a base (`this->`, `(*this).`).
 
 **Whether the object's class has a dependent base**
 (`object_dependent_base`). `site` does not say it: `TemplatedClass` covers a
-local `struct L : T, legacy::B {}` and a local `struct L : legacy::B {}`. In
-the first one a specialization can find `legacy` in `T`, so `l.legacy::B::m()`
-can call another function than the definition's (clang calls `T`'s, g++ the
-definition's); in the second one it cannot. Only `No` says that no dependent
-base is written, `Unknown` is to be read like `Yes`, and `No` speaks of the
-template's definition: an explicit specialization of a member class
+member class `struct N : T, legacy::B {}` and a member class
+`struct P : legacy::B {}`. In the first one a specialization can find
+`legacy` in `T`, so `n.legacy::B::m()` can call another function than the
+definition's (clang calls `T`'s, g++ the definition's). Only `No` says that no
+dependent base is written, `Unknown` is to be read like `Yes`, and `No` speaks
+of the template's definition: an explicit specialization of a member class
 (`template <> struct A<int>::P { ... };`) can have other bases and members. A
-local class cannot be specialized.
+local class cannot be specialized: without a dependent base it has proven
+routes and no record (below).
 
 - `Yes`: the class, or a base of it at any depth, has a base of dependent
   type. The type is read as written: a member or local class of the template
@@ -26335,6 +26340,17 @@ local class cannot be specialized.
 
 The answer is decided with the site form, for the first component, and is the
 same for all components behind it. An incomplete record has it too.
+
+**Why a local class is proven (WP-5661).** A local class of a templated
+function, and a class nested in it, cannot be specialized or defined
+elsewhere, so without a dependent base every specialization has the members
+that the definition shows: a first name not found in it is not found in any
+of them. A member class of a class template has no such guarantee
+(`template <> struct A<int>::M` can bring the name). The proven route of a
+later component names what the definition found also when its namespace gets
+another declaration of the name before the instantiation: kiln calls the
+one found at the definition, clang looks the component up again
+(docs/status/deviations.md).
 
 A component that the object's class itself provided (an
 injected-class-name, a member type) has no definition-only routes, like it
@@ -26361,6 +26377,7 @@ refused. A record naming a declaration that the image does not carry is
 written as incomplete, and never makes the image unavailable.
 
 Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
+`crates/kiln_driver/tests/member_qualifier_routes.rs`,
 `crates/kiln_ast/src/written_refs_carry.rs`
 (`def_only_routes_stay_apart_and_validate`, `def_only_routes_intern_nothing`,
 `def_only_enums_refuse_unknown_values`),

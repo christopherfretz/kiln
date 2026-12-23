@@ -2019,3 +2019,47 @@ fn template_argument_in_a_member_qualifier_is_respelled() {
         clang(&sources, compat, &(edited + &main), None);
     }
 }
+
+// ---------------------------------------------------------------------------
+// WP-5661: a local class of a template that no specialization changes
+// ---------------------------------------------------------------------------
+
+const CLOSED_LOCAL_HEADER: &str = "#pragma once\n\
+namespace legacy {\n\
+struct Base { int m() { return 1; } };\n\
+struct D : Base {};\n\
+inline int concrete(D c) { return c.legacy::Base::m(); }\n\
+template<class T> int local(T) { struct L : Base {} l; return l.legacy::Base::m(); }\n\
+}\n";
+
+/// `l.legacy::Base::m()` on an object of a local class that no
+/// specialization changes is certified like the same words on a concrete
+/// object, with the same answers.
+#[test]
+fn a_closed_local_class_is_answered_like_a_concrete_object() {
+    const MAIN: &str = "#include \"lookup.h\"\n\
+int main() { return legacy::concrete(legacy::D()) == 1 && legacy::local(0) == 1 ? 0 : 1; }\n";
+    let sources = Sources::new(CLOSED_LOCAL_HEADER, MAIN);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let hdr = header_base(fe, "lookup.h", "legacy");
+            let session = split_at(fe, hdr, CLOSED_LOCAL_HEADER, "lookup.h", "inline int");
+            let acme = vec![fe.ast.symbols().intern("acme")];
+            let answers = |needle| {
+                let row = |plus| row_in(fe, hdr, CLOSED_LOCAL_HEADER, needle, plus, RefRole::Nns);
+                let (first, second) = (row(2), row(10));
+                (
+                    [first, second].map(|id| session.projected_ref_owner(id)),
+                    [true, false].map(|rooted| {
+                        [first, second]
+                            .map(|id| respell_admissible_projected(&session, id, 1, rooted))
+                    }),
+                )
+            };
+            let want = answers("c.legacy::Base::m();");
+            assert_eq!(want.1[0][0], Ok(acme), "{compat}: the control is certified");
+            assert_eq!(answers("l.legacy::Base::m();"), want, "{compat}");
+        });
+        clang(&sources, compat, MAIN, None);
+    }
+}

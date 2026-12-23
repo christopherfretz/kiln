@@ -106,7 +106,8 @@ fn expect(label: &str, src: &str, errors: bool, want: &[&str]) {
 }
 
 /// `this->` in a class template with a dependent base, and an object of a
-/// local class of a function template.
+/// member class of a template. An object of a local class without a
+/// dependent base has proven routes (WP-5661).
 ///
 /// A qualified name after `this->` in a class template is found at the
 /// template's definition: no compiler tried (clang 22 and 19, g++ 13, 14 and
@@ -132,6 +133,16 @@ int main() { return C<int>{}.g(); }
 namespace legacy { struct B { int m() { return 4; } }; }
 template <class T> int g(T) { struct L : legacy::B {} l; return l.legacy::B::m(); }
 int main() { return g(1); }
+",
+        false,
+        &[],
+    );
+    expect(
+        "def_only_member_class",
+        "\
+namespace legacy { struct B { int m() { return 4; } }; }
+template <class T> struct A { struct M : legacy::B {}; int g(M x) { return x.legacy::B::m(); } };
+int main() { return A<int>{}.g({}); }
 ",
         false,
         &["2 legacy templated-class no: ::->legacy", "2 B templated-class no: legacy->legacy::B"],
@@ -480,7 +491,8 @@ fn dump_lines(label: &str, src: &str) -> [Vec<String>; 2] {
 /// form: member classes, local classes, a class with no definition yet, a
 /// base of a base, and a class template that is a base of its own member. A
 /// `this->` row whose class has a dependent base says yes; one whose class
-/// has none keeps its proven routes. No program can ask in the class's own
+/// has none keeps its proven routes, and so do `o->` with the enclosing class
+/// as base and the local class `K` (WP-5661). No program can ask in the class's own
 /// base clause: clang and g++ reject `((R *)nullptr)->legacy::B::m()` there.
 #[test]
 fn object_dependent_base() {
@@ -495,8 +507,6 @@ fn object_dependent_base() {
         "12:33-12:34  nns  'B' -> legacy::B@1:27 q=12:25 in=A::r@12:7 def-only=templated-class,base=yes:qual(legacy@1:11->legacy::B@1:27)",
         "13:27-13:33  nns  'legacy' -> legacy@1:11 in=A::f@13:7 def-only=templated-class,base=unknown:ord(::->legacy@1:11)",
         "13:35-13:36  nns  'B' -> legacy::B@1:27 q=13:27 in=A::f@13:7 def-only=templated-class,base=unknown:qual(legacy@1:11->legacy::B@1:27)",
-        "16:68-16:74  nns  'legacy' -> legacy@1:11 in=A::O::o@16:48 def-only=dependent-base,base=yes:ord(::->legacy@1:11)",
-        "16:76-16:77  nns  'B' -> legacy::B@1:27 q=16:68 in=A::O::o@16:48 def-only=dependent-base,base=yes:qual(legacy@1:11->legacy::B@1:27)",
         "17:70-17:76  nns  'legacy' -> legacy@1:11 in=member@17:24 def-only=dependent-object,base=unknown:ord(::->legacy@1:11)",
         "17:78-17:79  nns  'B' -> legacy::B@1:27 q=17:70 in=member@17:24 def-only=dependent-object,base=unknown:qual(legacy@1:11->legacy::B@1:27)",
         "17:89-17:95  nns  'legacy' -> legacy@1:11 in=member@17:24 def-only=dependent-object,base=unknown:ord(::->legacy@1:11)",
@@ -507,8 +517,6 @@ fn object_dependent_base() {
         "22:75-22:76  nns  'B' -> legacy::B@1:27 q=22:67 in=D::O::o@22:48 def-only=dependent-base,base=yes:qual(legacy@1:11->legacy::B@1:27)",
         "27:12-27:18  nns  'legacy' -> legacy@1:11 in=local@23:24 def-only=templated-class,base=yes:ord(::->legacy@1:11)",
         "27:20-27:21  nns  'B' -> legacy::B@1:27 q=27:12 in=local@23:24 def-only=templated-class,base=yes:qual(legacy@1:11->legacy::B@1:27)",
-        "27:31-27:37  nns  'legacy' -> legacy@1:11 in=local@23:24 def-only=templated-class,base=no:ord(::->legacy@1:11)",
-        "27:39-27:40  nns  'B' -> legacy::B@1:27 q=27:31 in=local@23:24 def-only=templated-class,base=no:qual(legacy@1:11->legacy::B@1:27)",
         "27:50-27:56  nns  'legacy' -> legacy@1:11 in=local@23:24 def-only=templated-class,base=yes:ord(::->legacy@1:11)",
         "27:58-27:59  nns  'B' -> legacy::B@1:27 q=27:50 in=local@23:24 def-only=templated-class,base=yes:qual(legacy@1:11->legacy::B@1:27)",
         "27:69-27:75  nns  'legacy' -> legacy@1:11 in=local@23:24 def-only=dependent-object,base=unknown:ord(::->legacy@1:11)",
@@ -566,8 +574,8 @@ fn object_dependent_base_tells_a_hidden_name() {
         "6:31-6:33  nns  'IB' -> In::IB@1:23 q=6:27 in=Nested::f@6:7 def-only=templated-class,base=yes:qual(In@1:11->In::IB@1:23)",
         "8:74-8:80  nns  'legacy' -> legacy@2:11 in=space@8:24 def-only=templated-class,base=yes:ord(::->legacy@2:11)",
         "8:82-8:83  nns  'B' -> legacy::B@2:27 q=8:74 in=space@8:24 def-only=templated-class,base=yes:qual(legacy@2:11->legacy::B@2:27)",
-        "9:71-9:77  nns  'legacy' -> legacy@2:11 in=right@9:24 def-only=templated-class,base=no:ord(::->legacy@2:11)",
-        "9:79-9:80  nns  'B' -> legacy::B@2:27 q=9:71 in=right@9:24 def-only=templated-class,base=no:qual(legacy@2:11->legacy::B@2:27)",
+        "9:82-9:88  nns  'legacy' -> legacy@2:11 in=Right::f@9:64 def-only=templated-class,base=no:ord(::->legacy@2:11)",
+        "9:90-9:91  nns  'B' -> legacy::B@2:27 q=9:82 in=Right::f@9:64 def-only=templated-class,base=no:qual(legacy@2:11->legacy::B@2:27)",
     ];
     for got in dump_lines("def_only_hidden", HIDDEN) {
         assert_eq!(got, want);
@@ -583,7 +591,7 @@ template <class T> struct Nested {
   int f() { L l; return l.In::IB::m(); }
 };
 template <class T> int space(T) { struct L : T, legacy::B {} l; return l.legacy::B::m(); }
-template <class T> int right(T) { struct L : legacy::B {} l; return l.legacy::B::m(); }
+template <class T> struct Right { struct L : legacy::B {}; int f(L l) { return l.legacy::B::m(); } };
 int main() { return 0; }
 ";
 
@@ -613,7 +621,7 @@ fn object_dependent_base_is_carried() {
         exported += "\n";
     }
     let use_of = "int use() { return legacy::B{}.m(); }\n";
-    carried("def_only_carried_base", body, &(exported + "}\n"), use_of, 30);
+    carried("def_only_carried_base", body, &(exported + "}\n"), use_of, 26);
 }
 
 /// Compares the records of `body` read as text, from a PCH, from a replayed

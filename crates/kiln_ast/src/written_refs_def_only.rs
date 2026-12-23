@@ -26,8 +26,9 @@ pub enum DefOnlySite {
     /// (`t.legacy::B::m()`).
     DependentObject,
     /// The object's class is a templated class that is not the current
-    /// instantiation: a local class of a template, or a nested, sibling or
-    /// not yet defined member class of a class template.
+    /// instantiation: a nested, sibling or not yet defined member class of a
+    /// class template, or a local class of a template with a dependent base
+    /// (without one its routes are proven, WP-5661).
     TemplatedClass,
     /// The object's class is the current instantiation and has a dependent
     /// base, itself or through a base (`this->legacy::B::m()`).
