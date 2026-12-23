@@ -20459,14 +20459,28 @@ Over-reporting is acceptable; under-reporting is a defect.
   test lists the forms that can select nothing and takes any other for one
   that can: literals, names of parameters and variables, `sizeof...`,
   `noexcept`, operators, conditionals, folds and casts between operands of
-  known type, traits that only read the shape of a type, and `sizeof`,
-  `alignof` and `typeid` of a parameter's type when every template argument,
-  those of the class templates around it included, is a value, a built-in
-  type, an enumeration or class written outside templates, or a pointer to,
-  reference to or array of these. A lambda, a statement expression
-  and any kind of expression added later count as selecting. So
-  `requires (sizeof(x) == 4)` gives no key for `int` and gives one for a
-  specialization of a class template.
+  known type, traits that only read the form of a type (`__is_same`,
+  `__is_class`, `__is_signed`), and `sizeof`, `alignof` and `typeid` of a type
+  that is complete without selecting anything. That is a built-in type, an
+  enumeration, a class written outside templates, a pointer to any type, a
+  reference to or array of these, and a parameter whose argument is, or for a
+  constant template parameter has, one of these types. It is not a
+  specialization of a class template,
+  complete or not, a class written in a template, or a dependent type other
+  than a parameter. The traits that read the definition of a class and none of
+  its functions follow the same rule: `__is_abstract`, `__is_aggregate`,
+  `__is_empty`, `__is_final`, `__is_layout_compatible`,
+  `__is_pointer_interconvertible_base_of`, `__is_polymorphic`,
+  `__is_standard_layout`, and, for their second operand,
+  `__is_base_of` and `__builtin_is_virtual_base_of`. A cast of a number, an
+  enumeration or a pointer to a number or enumeration, the destruction of any
+  of these (`x.~T()`), and a cast to a reference to the operand's own type
+  (`static_cast<T &&>(x)`) select nothing either; the type after substitution
+  decides, and a class, an array and a cast between pointers count. Every
+  other trait, a
+  lambda, a statement expression and any kind of expression added later count
+  as selecting. So `requires (sizeof(x) == 4)` gives no key for `int` and
+  gives one for a specialization of a class template.
   A clause that also has a name or operator to look up in substitution
   counts the same one lookup in an abbreviated function template and in a
   generic lambda, with either head: `requires requires { typename
@@ -20479,9 +20493,22 @@ Over-reporting is acceptable; under-reporting is a defect.
   be one function), in a subscript of a known array or pointer, and in an
   assignment to a known operand that is neither a class nor an enumeration
   (`n = x`).
-  Two limits remain. In a written template-head such a clause is accounted for
-  its names and operators alone, and a selection without a token that failed
-  is not shown (WP-5788). The substitution of an alias template or of a
+  A trait that looks into a class made from a template completes it, which is
+  a substitution without a record of its own. It counts beside a name too, and
+  in a written template-head: `!__is_empty(X<T>)`, where the constraint forms
+  the specialization, and `D<T> && !__is_empty(T)` with one as the argument:
+  the arguments of the key name it, not what completing it looked up. A trait
+  that asks about one type does not complete the class for a pointer or a
+  reference to it. One that converts between two types can, to look for a base
+  (`__is_convertible(X<T> *, B *)`), and counts whatever the other type is.
+  Three limits remain. Of the constructs that complete a class made from a
+  template, only the built-in type traits, `sizeof` and `alignof` count beside
+  a name. The others read `cert=1` although another definition of a template
+  that the class uses changes the answer: `noexcept` of a constructor, a
+  destructor, a copy or an assignment, `static_cast` to a base, and an argument
+  or a pointer converted to a base (WP-5834). In a written template-head any
+  other clause that selects without a token is accounted for its names and
+  operators alone, and such a selection that failed is not shown (WP-5788). The substitution of an alias template or of a
   default template argument, and the operand of `^^`, are not checked for
   selections without a token (WP-5786).
 - **Forms with and without a region.**
