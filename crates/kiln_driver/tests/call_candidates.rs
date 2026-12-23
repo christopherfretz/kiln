@@ -698,3 +698,53 @@ int use3() { return take(n::C{}); }
         }
     }
 }
+
+/// A `co_await` where none is allowed ends before its operator is resolved:
+/// the row has no record of the lookups, and says so. It is never an empty
+/// set without a mark, which would read as "no candidate".
+#[test]
+fn an_await_that_is_not_resolved_says_incomplete() {
+    let head = "\
+namespace std {
+template <class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class = void> struct coroutine_handle {
+  static coroutine_handle from_address(void *) noexcept;
+  operator coroutine_handle<>() const noexcept;
+};
+}
+namespace n {
+struct A { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; void await_resume() noexcept; };
+struct B {};
+A operator co_await(B);
+}
+struct job { struct promise_type {
+  job get_return_object();
+  n::A initial_suspend() noexcept;
+  n::A final_suspend() noexcept;
+  void return_void();
+  void unhandled_exception();
+}; };
+";
+    let dir = scratch("wp5763-await");
+    let bin = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    for (what, line) in [
+        ("handler", "job f() { try {} catch (...) { co_await n::A{}; } }"),
+        ("outside a function", "int x = co_await n::A{};"),
+        ("unevaluated", "job f() { (void)sizeof(co_await n::A{}); co_return; }"),
+    ] {
+        std::fs::write(dir.join("t.cpp"), format!("{head}{line}\n")).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let out = Command::new(&bin)
+                .args(["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{what}: accepted");
+            let dump = String::from_utf8_lossy(&out.stdout).into_owned();
+            let row = dump.lines().find(|l| l.contains("'co_await' -> (unresolved)"));
+            let row = row.unwrap_or_else(|| panic!("{what} {compat}: no row:\n{dump}"));
+            let set = field(row).unwrap_or_else(|| panic!("{what} {compat}: no field: {row}"));
+            assert!(set.ends_with("+incomplete:unrecorded"), "{what} {compat}: {row}");
+        }
+    }
+}

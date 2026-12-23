@@ -2114,7 +2114,8 @@ fn kind2_declaration_image_fallback() {
 }
 
 /// The source capsule remains usable when its declaration image is older:
-/// also the version 225 of a kiln that had the same layout and another
+/// also version 231, the last without the candidates of a call (WP-5763),
+/// and the version 225 of a kiln that had the same layout and another
 /// lookup for a template's defaulted comparison (WP-5557).
 #[test]
 fn kind2_older_image_replays_capsule() {
@@ -2123,7 +2124,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, version - 1] {
+    for older in [225, 231, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
