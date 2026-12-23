@@ -10,8 +10,9 @@
 
 use kiln_ast::decl::{DeclFlags, DeclKind, VarSpec};
 use kiln_ast::names::DeclName;
+use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{ArgView, AutoKeyword, BuiltinType, TemplateArg};
-use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId};
+use kiln_ast::{DeclHead, DeclId, ExprId, QualType, RawId, StmtId};
 use kiln_oven::{MetaOp, Shape};
 use kiln_source::Loc;
 
@@ -88,6 +89,7 @@ impl Sema<'_, '_> {
         };
         let loc = n.loc();
         let tl = self.token_less_rollback_mark();
+        let first = self.ast.decls.next_id();
         let (body, stash) = self.in_inst_context(ctx, |s| {
             s.capturing(|s| {
                 s.scopes.push(Scope::new(ScopeKind::Function, Some(f)));
@@ -98,9 +100,58 @@ impl Sema<'_, '_> {
         });
         if stash.has_error() || body.is_none() {
             self.rollback_token_less(tl);
+            let vars = self.locals_made_since(f, first);
+            self.retire_thunk_vars(&vars);
             return Some(Err(()));
         }
         Some(Ok(body.expect("checked above")))
+    }
+
+    /// The evaluator is done with `body` of `f`
+    /// ([`kiln_oven::SemaBridge::body_done`]): when that is a thunk
+    /// ([`Self::meta_iter_thunk`]), which no declaration holds, its
+    /// variables are retired. A later need builds a thunk of its own.
+    pub(crate) fn retire_meta_thunk(&mut self, f: DeclId, body: StmtId) {
+        if self.defined_body(f).is_some() || self.meta_intrinsic_of(f).is_none() {
+            return;
+        }
+        let vars = self.thunk_vars(body);
+        self.retire_thunk_vars(&vars);
+    }
+
+    /// The variables of thunk `body`: each buffer, and of the range-based
+    /// `for` that fills it (and those nested in it) the implicit ones and
+    /// the loop variable.
+    fn thunk_vars(&self, body: StmtId) -> Vec<DeclId> {
+        let st = &self.ast.stmts;
+        let mut vars = Vec::new();
+        for mut s in self.ast.lists.iter::<StmtId>(st.compound_body(body)) {
+            if st.get(s).kind() == StmtKind::DeclStmt {
+                vars.extend(self.ast.lists.iter::<DeclId>(st.decl_stmt_decls(s)));
+            }
+            while st.get(s).kind() == StmtKind::CXXForRangeStmt {
+                let r = st.range_for_data(s);
+                vars.extend([Some(r.range), r.begin, r.end, Some(r.loop_var)].iter().flatten());
+                s = r.body;
+            }
+        }
+        vars
+    }
+
+    fn retire_thunk_vars(&mut self, vars: &[DeclId]) {
+        for v in vars {
+            self.meta_packed_elems.remove(v);
+        }
+        self.retire_vars(vars);
+    }
+
+    /// The variables of function `f` declared since `first` (a
+    /// declaration id): those of a body built for `f` and discarded.
+    pub(crate) fn locals_made_since(&self, f: DeclId, first: DeclId) -> Vec<DeclId> {
+        (first.raw()..self.ast.decls.next_id().raw())
+            .map(DeclId::new)
+            .filter(|&d| self.kind_of(d) == DeclKind::Var && self.ast.decls.get(d).ctx() == Some(f))
+            .collect()
     }
 
     fn meta_iter_body(

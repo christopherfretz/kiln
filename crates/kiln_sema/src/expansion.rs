@@ -319,10 +319,10 @@ impl Sema<'_, '_> {
         self.builder().var(h, ty, spec, None)
     }
 
-    /// Retires those of `vars`, variables of an expansion statement that no
-    /// statement names, that still have an initializer
-    /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/sema.md §7.6a).
-    fn retire_expansion_vars(&mut self, vars: &[DeclId]) {
+    /// Retires those of `vars`, variables sema made that no statement
+    /// names, that still have an initializer
+    /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/ast.md §5.1).
+    pub(crate) fn retire_vars(&mut self, vars: &[DeclId]) {
         for &v in vars {
             if self.ast.decls.var(v).is_some_and(|x| x.init.is_some()) {
                 self.ast.decls.retire_init(v);
@@ -338,7 +338,7 @@ impl Sema<'_, '_> {
         for b in self.decomp_binding_list(v) {
             vars.extend(self.ast.decls.binding_var(b));
         }
-        self.retire_expansion_vars(&vars);
+        self.retire_vars(&vars);
     }
 
     /// Whether `d` is the error of a use of an enclosing function's
@@ -544,7 +544,7 @@ impl Sema<'_, '_> {
             n
         } else {
             if let Some(one) = self.expansion_count_elements(begin, end, bind, diff, colon) {
-                self.retire_expansion_vars(&[end]);
+                self.retire_vars(&[end]);
                 return match one {
                     OnePass::Elements(elems) => {
                         self.expansion_increment_constant(inc, elems.len() as u64, colon)?;
@@ -555,7 +555,7 @@ impl Sema<'_, '_> {
             }
             self.expansion_size(begin, end, diff, colon)?
         };
-        self.retire_expansion_vars(&[end]);
+        self.retire_vars(&[end]);
         self.expansion_increment_constant(inc, n, colon)?;
         let mut elems = Vec::new();
         for i in 0..n {
@@ -732,7 +732,7 @@ impl Sema<'_, '_> {
             for i in 0..MAX_ITERATING {
                 let iter = s.expansion_iter(begin, i, bind, diff, colon)?;
                 if i > 0 && !s.expansion_more(iter, end, colon)? {
-                    s.retire_expansion_vars(&[iter]);
+                    s.retire_vars(&[iter]);
                     return Some(OnePass::Elements(elems));
                 }
                 let ds = s.act_on_decl_stmt(&[iter], colon);
@@ -743,7 +743,7 @@ impl Sema<'_, '_> {
         if r.is_none() || stash.has_error() {
             self.rollback_token_less(tl);
             let made = self.expansion_vars.split_off(made);
-            self.retire_expansion_vars(&made);
+            self.retire_vars(&made);
             return None;
         }
         self.release(stash, Vec::new());
@@ -1327,7 +1327,7 @@ impl Substituter<'_, '_, '_> {
         let vars = self.sema.expansion_vars.split_off(mark);
         if r.is_err() {
             // There is no statement: nothing names what was built for it.
-            self.sema.retire_expansion_vars(&vars);
+            self.sema.retire_vars(&vars);
         }
         r
     }

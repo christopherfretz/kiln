@@ -1,0 +1,317 @@
+//! Variables that sema made for a computation of its own and that no
+//! statement declares have no initializer (spec/ast.md §2.4, §5.1;
+//! WP-5619): those of an expansion statement and those of the body made
+//! for the evaluator when a metafunction iterates a range argument
+//! (spec/reflection.md §3.5), in the unit that made them, read back from a
+//! PCH, and in a module importer.
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use kiln_ast::Ast;
+use kiln_ast::decl::{DeclKind, VarEvalState};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+
+fn kilnpp() -> PathBuf {
+    Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
+}
+
+/// Runs kiln++, and gives what it wrote to stderr.
+fn run_cli(dir: &Path, args: &[&str]) -> String {
+    let mut c = Command::new(kilnpp());
+    c.env("KILN_SNAP_TIMING", "1").args(args).current_dir(dir).stdin(Stdio::null());
+    let out = c.output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "kiln++ {args:?} failed:\n{err}");
+    err
+}
+
+/// Runs the front end on `args` and gives `f` the unit; no errors.
+fn front_end(dir: &Path, args: &[&str], f: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
+    let mut o = FrontEndOptions::default();
+    o.working_directory = Some(dir.to_owned());
+    o.pch_probe = false;
+    let args: Vec<String> = BASE.iter().chain(args).map(|s| (*s).to_owned()).collect();
+    let mut f = Some(f);
+    let r = run_front_end("kiln++", &args, o, |fe| {
+        assert_eq!(fe.diags.error_count(), 0, "{args:?}");
+        f.take().expect("one unit")(fe);
+    })
+    .expect("the front end runs");
+    assert_eq!(r.errors, 0, "{args:?}: {:?}", r.first_error);
+}
+
+const BASE: &[&str] = &["-std=c++26", "-freflection", "--target=x86_64-unknown-linux-gnu"];
+
+/// `NAME I+N` for every implicit variable of a function whose name is in
+/// `names`: `I` with an initializer, `N` without one through any accessor.
+fn count(ast: &Ast, names: &[&str]) -> String {
+    let mut n: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        if node.kind() != DeclKind::Var || !ast.decls.var_is_synthesized(d) {
+            continue;
+        }
+        let name = node.name().as_ident().map_or("[]", |s| ast.symbols().as_str(s)).to_owned();
+        if !names.contains(&name.as_str()) {
+            continue;
+        }
+        let v = ast.decls.var(d).expect("a variable");
+        let c = n.entry(name.clone()).or_default();
+        if v.init.is_some() {
+            c.0 += 1;
+            continue;
+        }
+        c.1 += 1;
+        assert_eq!(v.eval.state(), VarEvalState::NotEvaluated, "{name}");
+        assert!(!v.spec.is_constexpr(), "{name}");
+        assert_eq!(ast.static_init_fact(d), None, "{name}");
+    }
+    n.iter().map(|(k, (i, u))| format!("{k} {i}+{u}")).collect::<Vec<_>>().join(", ")
+}
+
+/// A `std::vector` the evaluator can fill and the intrinsics read, and the
+/// intrinsic declared directly.
+const LIB: &str = r"
+void *operator new(decltype(sizeof 0), void *p) noexcept;
+namespace std {
+using size_t = decltype(sizeof 0);
+template <class T> struct allocator {
+  constexpr T *allocate(size_t n) { return static_cast<T *>(::operator new(n * sizeof(T))); }
+  constexpr void deallocate(T *p, size_t) { ::operator delete(p); }
+};
+template <class T> constexpr T *construct_at(T *p, const T &v) { return ::new (static_cast<void *>(p)) T(v); }
+template <class T> class vector {
+  T *begin_ = nullptr, *end_ = nullptr, *cap_ = nullptr;
+public:
+  using value_type = T;
+  constexpr vector() = default;
+  vector(const vector &) = delete;
+  constexpr ~vector() { if (begin_) allocator<T>().deallocate(begin_, cap_ - begin_); }
+  constexpr void emplace_back(const T &v) {
+    if (end_ == cap_) {
+      size_t n = end_ - begin_, c = n ? 2 * n : 4;
+      T *p = allocator<T>().allocate(c);
+      for (size_t i = 0; i != n; ++i) std::construct_at(p + i, begin_[i]);
+      if (begin_) allocator<T>().deallocate(begin_, n);
+      begin_ = p; end_ = p + n; cap_ = p + c;
+    }
+    std::construct_at(end_, v); ++end_;
+  }
+  constexpr const T *data() const { return begin_; }
+  constexpr size_t size() const { return end_ - begin_; }
+  constexpr const T *begin() const { return begin_; }
+  constexpr const T *end() const { return end_; }
+};
+template <class T> struct remove_ref { using type = T; };
+template <class T> struct remove_ref<T &> { using type = T; };
+template <class T> struct remove_ref<T &&> { using type = T; };
+namespace ranges {
+template <class R> using range_value_t = typename remove_ref<R>::type::value_type;
+}
+namespace meta {
+using info = decltype(^^int);
+template <class T> consteval T extract(info r);
+template <class R> consteval info __kiln_reflect_constant_array(R &&r);
+}
+}
+";
+
+/// A user's containers, whose iterators are found by ADL and are neither
+/// pointers nor the library's: `Rows` holds `int[2][3]`, walked by two
+/// nested loops more.
+const RANGES: &str = r"
+namespace user {
+template <class T> struct It {
+  const T *p;
+  constexpr const T &operator*() const { return *p; }
+  constexpr It &operator++() { ++p; return *this; }
+};
+template <class T> constexpr bool operator!=(It<T> a, It<T> b) { return a.p != b.p; }
+struct Ints { using value_type = int; int d[3]; };
+struct Rows { using value_type = int[2][3]; int d[1][2][3]; };
+constexpr It<int> begin(const Ints &r) { return {r.d}; }
+constexpr It<int> end(const Ints &r) { return {r.d + 3}; }
+constexpr It<int[2][3]> begin(const Rows &r) { return {r.d}; }
+constexpr It<int[2][3]> end(const Rows &r) { return {r.d + 1}; }
+}
+";
+
+const THUNK: &[&str] = &[
+    "__range1",
+    "__begin1",
+    "__end1",
+    "__kiln_elems0",
+    "__kiln_elem0_0",
+    "__kiln_elem0_1",
+    "__kiln_elem0_2",
+];
+
+const EXPANSION: &[&str] = &["__range", "__begin", "__end", "__iter", "__u", "[]"];
+
+/// A metafunction over `Ints` in a consteval function, and one over `Rows`.
+const USE: &str = r"
+consteval int third() {
+  user::Ints r{{0, 3, 6}};
+  return std::meta::extract<const int *>(std::meta::__kiln_reflect_constant_array(r))[2];
+}
+inline constexpr int t = third();
+static_assert(t == 6);
+";
+const USE_ROWS: &str = r"
+constexpr user::Rows rows{{{{1, 2, 3}, {4, 5, 6}}}};
+static_assert(std::meta::__kiln_reflect_constant_array(rows) !=
+              std::meta::__kiln_reflect_constant_array(user::Ints{{1, 2, 3}}));
+";
+
+/// Expansion statements over a range counted by `!=`, over one counted by
+/// `end - begin`, and over a local `constexpr` tuple-like object, whose
+/// first binding attempt is abandoned.
+const STATEMENTS: &str = r"
+namespace std {
+template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+}
+struct P { int x, y; template <std::size_t I> constexpr const int &get() const { return I ? y : x; } };
+template <> struct std::tuple_size<const P> { static constexpr std::size_t value = 2; };
+template <std::size_t I> struct std::tuple_element<I, const P> { using type = const int; };
+struct R { int d[2]; constexpr const int *begin() const { return d; } constexpr const int *end() const { return d + 2; } };
+namespace user {
+constexpr It<int> operator+(It<int> a, long n) { return {a.p + n}; }
+constexpr long operator-(It<int> a, It<int> b) { return a.p - b.p; }
+}
+inline constexpr user::Ints ui{{1, 2, 3}};
+inline constexpr R gr{{3, 4}};
+template <class T> constexpr int sum() {
+  int r = 0;
+  template for (constexpr int v : ui) { r += v; }
+  template for (constexpr int v : gr) { r += v; }
+  constexpr P t{3, 4};
+  template for (constexpr auto v : t) { r += v; }
+  return r;
+}
+inline constexpr int s = sum<int>();
+static_assert(s == 20);
+";
+
+const THUNK_VARS: &str =
+    "__begin1 0+1, __end1 0+1, __kiln_elem0_0 0+1, __kiln_elems0 0+1, __range1 0+1";
+const ROWS_VARS: &str = "__begin1 0+4, __end1 0+4, __kiln_elem0_0 0+2, __kiln_elem0_1 0+1, \
+     __kiln_elem0_2 0+1, __kiln_elems0 0+2, __range1 0+4";
+const STATEMENT_VARS: &str = "[] 1+1, __begin 2+0, __end 0+2, __iter 5+1, __range 2+0, __u 2+2";
+
+#[test]
+fn an_iterated_range_argument_leaves_no_initialized_variable() {
+    let dir = scratch::scratch("retired-thunk");
+    std::fs::write(dir.join("a.cpp"), [LIB, RANGES, USE].concat()).unwrap();
+    std::fs::write(dir.join("b.cpp"), [LIB, RANGES, USE_ROWS].concat()).unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        front_end(&dir, &["-fsyntax-only", level, "a.cpp"], |fe| {
+            assert_eq!(count(fe.ast, THUNK), THUNK_VARS);
+        });
+        front_end(&dir, &["-fsyntax-only", level, "b.cpp"], |fe| {
+            assert_eq!(count(fe.ast, THUNK), ROWS_VARS);
+        });
+    }
+}
+
+#[test]
+fn a_body_that_is_not_compiled_is_retired_too() {
+    // [expr.const]: whether a `constexpr` specialization whose address a
+    // constant holds escalates is asked of its definition, so the evaluator
+    // asks for the body of the metafunction and compiles nothing.
+    let dir = scratch::scratch("retired-thunk-address");
+    let lib = LIB.replace(
+        "template <class R> consteval info __kiln_reflect",
+        "template <class R> constexpr info __kiln_reflect",
+    );
+    assert_ne!(lib, LIB);
+    let user = "constexpr auto *p = &std::meta::__kiln_reflect_constant_array<user::Ints &>;\n";
+    std::fs::write(dir.join("a.cpp"), [&lib, RANGES, user].concat()).unwrap();
+    front_end(&dir, &["-fsyntax-only", "a.cpp"], |fe| {
+        assert_eq!(count(fe.ast, THUNK), THUNK_VARS);
+    });
+}
+
+#[test]
+fn a_body_that_cannot_be_built_is_retired_too() {
+    // The range's iterator has no `++`: the thunk fails after its buffer
+    // and the loop's variables were made.
+    let dir = scratch::scratch("retired-thunk-fails");
+    let ranges = RANGES.replace("constexpr It &operator++() { ++p; return *this; }", "");
+    assert_ne!(ranges, RANGES);
+    std::fs::write(dir.join("a.cpp"), [LIB, &ranges, USE].concat()).unwrap();
+    let mut o = FrontEndOptions::default();
+    o.working_directory = Some(dir.to_path_buf());
+    let args: Vec<String> =
+        BASE.iter().chain(&["-fsyntax-only", "a.cpp"]).map(|s| (*s).to_owned()).collect();
+    let r = run_front_end("kiln++", &args, o, |fe| {
+        assert!(!count(fe.ast, THUNK).is_empty());
+        for v in count(fe.ast, THUNK).split(", ") {
+            assert!(v.contains(" 0+"), "{v}");
+        }
+    })
+    .expect("the front end runs");
+    assert_ne!(r.errors, 0);
+}
+
+#[test]
+fn retired_in_a_unit_that_reads_a_pch() {
+    let dir = scratch::scratch("retired-pch");
+    std::fs::write(dir.join("h.h"), [LIB, RANGES, STATEMENTS, USE].concat()).unwrap();
+    std::fs::write(dir.join("m.cpp"), "static_assert(s == 20 && t == 6);\n").unwrap();
+    let header = dir.join("h.h");
+    let text = ["-fsyntax-only", "-include", header.to_str().unwrap(), "m.cpp"];
+    front_end(&dir, &text, |fe| {
+        let read = kiln_snap::from_bytes::<Ast>(&kiln_snap::to_bytes(fe.ast)).expect("decodes");
+        for ast in [fe.ast, &read] {
+            assert_eq!(count(ast, THUNK), THUNK_VARS);
+            assert_eq!(count(ast, EXPANSION), STATEMENT_VARS);
+        }
+    });
+    // The driver: a difference between the restored state and the text's
+    // is an error.
+    let mut args = BASE.to_vec();
+    args.extend(["-x", "c++-header", "h.h", "-o", "h.pch"]);
+    run_cli(&dir, &args);
+    let mut args = BASE.to_vec();
+    args.extend(["-fsyntax-only", "-fkiln-pch-snapshot=check", "-include-pch", "h.pch", "m.cpp"]);
+    let err = run_cli(&dir, &args);
+    assert!(err.contains("snapshot-timing: restore"), "{err}");
+}
+
+#[test]
+fn retired_in_a_module_importer() {
+    let dir = scratch::scratch("retired-module");
+    let module = |exported: &str| {
+        ["export module m;\nexport extern \"C++\" {\n", LIB, RANGES, exported, "}\n"].concat()
+    };
+    std::fs::write(dir.join("m.cppm"), module(&[STATEMENTS, USE].concat())).unwrap();
+    let mut args = BASE.to_vec();
+    args.extend(["--precompile", "m.cppm", "-o", "m.pcm"]);
+    run_cli(&dir, &args);
+    // One importer evaluates again, one reads the exported constants only.
+    // The evaluation that made the thunk changed the AST, so the module
+    // file does not carry its result (spec/modules.md §11.11 "Fallback"):
+    // the import evaluates it, and both importers have a thunk of their
+    // own.
+    let twice = "[] 2+2, __begin 4+0, __end 0+4, __iter 10+2, __range 4+0, __u 4+4";
+    for (body, statements) in [
+        ("static_assert(third() == 6 && sum<int>() == 20 && sum<long>() == 20);\n", twice),
+        ("", STATEMENT_VARS),
+    ] {
+        std::fs::write(
+            dir.join("u.cpp"),
+            format!("import m;\n{body}int f() {{ return s + t; }}\n"),
+        )
+        .unwrap();
+        front_end(&dir, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"], |fe| {
+            assert_eq!(count(fe.ast, THUNK), THUNK_VARS);
+            assert_eq!(count(fe.ast, EXPANSION), statements);
+        });
+    }
+}

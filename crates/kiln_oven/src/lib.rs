@@ -432,6 +432,12 @@ pub trait SemaBridge {
     /// evaluate nested constant expressions with `oven` meanwhile
     /// (R-OVEN-1: spec/oven.md "Nested evaluation").
     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>;
+    /// The evaluator is done with `body`, which
+    /// [`SemaBridge::ensure_body`] returned for `f`: it has compiled it,
+    /// or will not. Called once after each such return; a later need asks
+    /// for the body again. Sema then drops what only a body made for the
+    /// evaluator held (spec/reflection.md §3.5; WP-5619).
+    fn body_done(&mut self, _f: DeclId, _body: StmtId) {}
     /// A function-pointer call resolved to `f` in a run that records
     /// indirect body reads.
     fn observe_indirect_call(&mut self, _f: DeclId) {}

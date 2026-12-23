@@ -10772,7 +10772,10 @@ struct ExprNode {        // 20 bytes
      reachable from a declaration; each `__iter` that is no element's;
      and an abandoned structured binding declaration with the `__u`
      variables that held its bindings; and every variable of a statement
-     that failed. The bindings of a retired declaration go with it: no
+     that failed. Retired are also the variables of the body made for the
+     evaluator when a metafunction iterates a range argument
+     (`spec/reflection.md` §3.5): `__kiln_elemsK`, `__kiln_elemK_D`,
+     `__rangeN`, `__beginN` and `__endN`. The bindings of a retired declaration go with it: no
      statement names them either.
   4. **Folded `NoOp` casts and error recovery** (replacing an inner
      `ImplicitCastExpr <NoOp>` with a combined one under write-once
@@ -10857,7 +10860,8 @@ struct ExprNode {        // 20 bytes
     `hunt_pch_snapshot_and_module_image`,
     `pattern_node_error_expr_repro_and_variants`,
     `sweep_conformance_error_reachability`).
-  Tests: `crates/kiln_parse/tests/expansion_held.rs` (retired variables),
+  Tests: `crates/kiln_parse/tests/expansion_held.rs` and
+  `crates/kiln_driver/tests/retired_vars.rs` (retired variables),
   `crates/kiln_parse/tests/orphan_exprs.rs`
   (`repro_constexpr_unsigned_gt_zero`, `repro_non_constexpr_binary_lvalues`,
   `repro_ordinary_call_callee_no_orphan_casts`,
