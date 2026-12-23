@@ -19523,18 +19523,18 @@ impl Sema<'_, '_> {
         self.add_token_less_miss(s);
     }
 
-    /// A constraint that names nothing and can still select a function or a
-    /// partial specialization (a range-based `for`, a conversion to `bool`,
-    /// an initialisation) has no region entry its key could be charged for,
-    /// and a selection that fails leaves no record: one miss, so that
-    /// neither the key nor its caller is certified (spec/ast.md §18.14.11).
+    /// A constraint can select a function or a partial specialization where
+    /// nothing is written (a range-based `for`, a conversion to `bool`, an
+    /// initialisation): no region entry stands for the selection, and one
+    /// that fails leaves no record. One miss, so that neither the key nor
+    /// its caller is certified (spec/ast.md §18.14.11).
     fn add_token_less_miss(&self, s: &mut KeyScope) {
         if s.kind != SubstKind::Satisfaction || s.dependent_args || s.has_miss() {
             return;
         }
         let d =
             SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
-        if self.ast.written_refs.selects_without_token_only(&self.ast, d) {
+        if self.ast.written_refs.selects_without_token(&self.ast, d) {
             s.misses = 1;
         }
     }

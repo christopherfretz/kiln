@@ -593,13 +593,22 @@ fn a_constraint_that_only_looks_up_operators_has_a_key() {
                      place=written:expr; root[0]={root}"
                 )
             };
-            same_clause(
-                &format!("lookup-{i}-{}{}", &args[1..2], functions.len().min(1)),
-                &["namespace n { struct A {};\n", functions, "}\n"],
-                clause,
-                arg,
-                &[&expected],
-            );
+            let name = format!("lookup-{i}-{}{}", &args[1..2], functions.len().min(1));
+            let before = ["namespace n { struct A {};\n", functions, "}\n"];
+            if clause.starts_with("requires requires") {
+                same_clause(&name, &before, clause, arg, &[&expected]);
+                continue;
+            }
+            // The conversion to `bool`, and the class a call's type can be,
+            // are selected without a token: a written head does not count
+            // that yet (WP-5788).
+            let counted =
+                expected.replace("unaccounted=0", "unaccounted=1").replace("cert=1", "cert=0");
+            let rest = format!("{clause} {{ return 1; }}\nint g(...);\nint a = g({arg});\n");
+            let before = before.concat();
+            let control = format!("{before}template<class T> int g(T x) {rest}");
+            has_keys(&format!("{name}-control"), "g", &control, &[&expected]);
+            has_keys(&name, "g", &format!("{before}int g(auto x) {rest}"), &[&counted]);
         }
     }
 }
@@ -631,8 +640,9 @@ fn a_failed_lookup_in_a_satisfied_disjunction_is_accounted() {
 }
 
 /// A constraint into which substitution performs no lookup and which can
-/// select nothing records no key, be it dependent, satisfied or not. Its non-dependent names are looked up
-/// where they are written, and have their rows there.
+/// select nothing records no key, be it dependent, satisfied or not. Its
+/// non-dependent names are looked up where they are written, and have their
+/// rows there.
 #[test]
 fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
     let before = "constexpr int N = 4;\nconstexpr int F(int) { return 1; }\n\
@@ -690,10 +700,45 @@ fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
     );
 }
 
+/// The head lines of the satisfaction key of a function `f` constrained by
+/// `requires <clause>`, and whether an alias that asks for it is certified,
+/// with `U` in `clause` for the parameter's type: in a written template-head,
+/// an abbreviated function template and a generic lambda with either head.
+fn four_forms(name: &str, types: &str, clause: &str, arg: &str) -> [(String, bool); 4] {
+    let (named, deduced) = (clause.replace('U', "V"), clause.replace('U', "decltype(u)"));
+    let forms = [
+        format!("template<class V> int f(V u) requires {named} {{ return 1; }}"),
+        format!("int f(auto u) requires {deduced} {{ return 1; }}"),
+        format!("struct O : decltype([](auto u) requires {deduced} {{ return 1; }}) {{}} f;"),
+        format!("struct O : decltype([]<class V>(V u) requires {named} {{ return 1; }}) {{}} f;"),
+    ];
+    forms.map(|function| {
+        let of = if function.starts_with("struct") { "operator()" } else { "f" };
+        let dir = scratch(&format!("constraint-accounts-{name}"));
+        let source = format!(
+            "{types}{function}\n\
+             template<class T> auto al(int) -> decltype(f(T{{}}));\n\
+             template<class T> char al(...);\n\
+             template<class T> using F = decltype(al<T>(0));\nF<{arg}> v;\n"
+        );
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        let [new, old] = ["22", "19"].map(|level| {
+            let text = dump(&dir, "c++20", level, &[], "a.cpp");
+            let found = keys(&text, of);
+            assert_eq!(found.len(), 1, "`{clause}`: {function}\n{text}");
+            let alias = |l: &&str| l.starts_with("keys  key=alias:F@") && l.contains(" rows=");
+            let alias = text.lines().find(alias).unwrap();
+            let head = found[0].split_once("> ").unwrap().1.split(';').next().unwrap();
+            (head.to_owned(), alias.ends_with(" cert=1"))
+        });
+        assert_eq!(new, old, "`{clause}`: {function}");
+        new
+    })
+}
+
 /// A constraint that names nothing and can still select a function or a
 /// partial specialization (spec/ast.md §18.15) has a key with one unaccounted
 /// lookup, satisfied or not, and an alias that asks for it is not certified.
-/// `U` stands for the parameter's type.
 #[test]
 fn a_constraint_that_selects_without_a_token_is_not_certified() {
     let types = "namespace n { struct R { int d[2]; };\n\
@@ -720,51 +765,108 @@ fn a_constraint_that_selects_without_a_token_is_not_certified() {
         ("(alignof(U) == 1 && sizeof(U[2]) > 2)", "X<int *>", "X<int>"),
     ];
     for (i, (clause, good, bad)) in cases.into_iter().enumerate() {
-        let (named, deduced) = (clause.replace('U', "V"), clause.replace('U', "decltype(u)"));
-        let forms = [
-            ("written", format!("template<class V> int f(V u) requires {named} {{ return 1; }}")),
-            ("auto", format!("int f(auto u) requires {deduced} {{ return 1; }}")),
-            (
-                "lambda",
-                format!(
-                    "struct O : decltype([](auto u) requires {deduced} {{ return 1; }}) {{}} f;"
-                ),
-            ),
-            (
-                "written-lambda",
-                format!(
-                    "struct O : decltype([]<class V>(V u) requires {named} {{ return 1; }}) {{}} f;"
-                ),
-            ),
-        ];
-        for (form, function) in forms {
-            let of = if form.ends_with("lambda") { "operator()" } else { "f" };
-            for (arg, unsatisfied) in [(good, ""), (bad, " unsatisfied")] {
-                if arg.is_empty() {
-                    continue;
-                }
-                let source = format!(
-                    "{types}{function}\n\
-                     template<class T> auto al(int) -> decltype(f(T{{}}));\n\
-                     template<class T> char al(...);\n\
-                     template<class T> using F = decltype(al<T>(0));\nF<{arg}> v;\n"
-                );
-                let dir = scratch(&format!("constraint-accounts-token-less-{i}-{form}"));
-                std::fs::write(dir.join("a.cpp"), source).unwrap();
-                for level in ["22", "19"] {
-                    let text = dump(&dir, "c++20", level, &[], "a.cpp");
-                    let found = keys(&text, of);
-                    let account = format!("<{arg}> rows=0 unaccounted=1{unsatisfied} cert=0; ");
-                    assert!(
-                        found.len() == 1 && found[0].starts_with(&account),
-                        "`{clause}`, {form}, level {level}: {found:?}\n{text}"
-                    );
-                    let alias =
-                        |l: &&str| l.starts_with("keys  key=alias:F@") && l.contains(" rows=");
-                    let alias = text.lines().find(alias).unwrap();
-                    assert!(alias.ends_with(" cert=0"), "`{clause}`, {form}: {alias}\n{text}");
-                }
+        for (arg, unsatisfied) in [(good, ""), (bad, " unsatisfied")] {
+            if arg.is_empty() {
+                continue;
             }
+            let head = format!("rows=0 unaccounted=1{unsatisfied} cert=0");
+            for found in four_forms(&format!("token-less-{i}"), types, clause, arg) {
+                assert_eq!(found, (head.clone(), false), "`{clause}` with {arg}");
+            }
+        }
+    }
+}
+
+/// A constraint that also names something has the same unaccounted lookup in
+/// an abbreviated function template and in a generic lambda. In a written
+/// template-head it is accounted for its names alone (WP-5788).
+#[test]
+fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
+    let types = "template<class T> struct P; template<class T> struct P<T *> { char c[4]; };\n\
+        struct Y { using x = int; using y = P<int *>; operator bool() const;\n\
+        Y() = default; Y(int); }; struct Z { using x = int; using y = P<int>; };\n\
+        int takes(int); extern int arr[2];\n\
+        struct M { int m(int); }; extern M o;\n\
+        template<class T> struct X { using x = T; char c; };\n\
+        template<class T> struct X<T *> { using x = T; char c[9]; };\n";
+    let cases = [
+        ("bool(U{});", "Y", "Z"),
+        ("U{} ? 1 : 2;", "Y", "Z"),
+        ("U(1);", "Y", "Z"),
+        ("requires __is_constructible(U, int);", "Y", "Z"),
+        ("requires sizeof(U) > 1;", "X<int *>", "X<int>"),
+        // No partial specialization matches: the class is incomplete.
+        ("requires sizeof(typename U::y) > 1;", "Y", "Z"),
+        // The function or array is known where the clause is written: only
+        // the argument's conversion is left.
+        ("::takes(u);", "Y", "Z"),
+        ("(takes)(u);", "Y", "Z"),
+        ("o.m(u);", "Y", "Z"),
+        ("arr[u];", "Y", "Z"),
+    ];
+    for (i, (requirement, good, bad)) in cases.into_iter().enumerate() {
+        let clause = format!("requires {{ typename U::x; {requirement} }}");
+        let rows = 1 + usize::from(requirement.contains("U::y"));
+        for (arg, unsatisfied) in [(good, ""), (bad, " unsatisfied")] {
+            let name = format!("token-less-beside-{i}");
+            let [written, forms @ ..] = four_forms(&name, types, &clause, arg);
+            for found in forms {
+                let head = format!("rows={rows} unaccounted=1{unsatisfied} cert=0");
+                assert_eq!(found, (head, false), "`{clause}` with {arg}");
+            }
+            if !clause.contains("sizeof") {
+                let head = format!("rows={rows} unaccounted=0{unsatisfied} cert=1");
+                assert_eq!(written, (head, true), "`{clause}` with {arg}");
+            }
+        }
+    }
+}
+
+/// A selection at a written name or operator is accounted there, found or
+/// failed, so it charges nothing beside the clause's other names.
+#[test]
+fn a_failed_selection_at_a_token_has_its_row() {
+    let types = "struct Z { using x = int; };\n\
+        int takes(int); int over(int); int over(long);\n\
+        template<class T> T id(T);\n";
+    for (i, (requirement, token)) in [
+        ("takes(u)", "takes"),
+        ("::over(u)", "over"),
+        ("id<int>(u)", "id"),
+        ("u(1)", "("),
+        ("u.y()", "y"),
+        ("decltype(u)::y", "y"),
+        ("u + u", "+"),
+        ("!u", "!"),
+        ("u += 1", "+="),
+        ("u != u", "!="),
+        ("u[1]", "["),
+        ("(u + ... + 1)", "+"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fold = requirement.contains("...");
+        let (parameter, first) = if fold { ("auto... u", "") } else { ("auto u", "decltype(u)") };
+        let first = if fold { String::new() } else { format!("typename {first}::x; ") };
+        let dir = scratch(&format!("constraint-accounts-token-{i}"));
+        std::fs::write(
+            dir.join("a.cpp"),
+            format!(
+                "{types}int f({parameter}) requires requires {{ {first}{requirement}; }} \
+                 {{ return 1; }}\nchar f(...);\nauto v = f(Z());\n"
+            ),
+        )
+        .unwrap();
+        for level in ["22", "19"] {
+            let text = dump(&dir, "c++20", level, &[], "a.cpp");
+            let found = keys(&text, "f");
+            assert!(
+                found.len() == 1 && found[0].contains(" unaccounted=0 unsatisfied cert=1"),
+                "`{requirement}`: {found:?}\n{text}"
+            );
+            let row = format!("'{token}' -> (unresolved) key=sat:f@");
+            assert!(text.contains(&row), "`{requirement}`: no row `{row}`\n{text}");
         }
     }
 }

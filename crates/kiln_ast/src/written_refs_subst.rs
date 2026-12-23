@@ -865,19 +865,27 @@ impl WrittenRefs {
     /// region entry.
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         self.region_without_lookup(ast, d).is_some_and(|target| {
-            d.kind != SubstKind::Satisfaction || !trivial::constraints_can_select(ast, target, d)
+            d.kind != SubstKind::Satisfaction
+                || !trivial::constraints_can_select(ast, target, d, trivial::Named::Selects)
         })
     }
 
-    /// Whether the constraint of check `d` names nothing that needs an
-    /// account and yet can make a selection with no token. No region entry
-    /// stands for that selection, so nothing else can charge the check's
-    /// key for it (spec/ast.md §18.14.11).
-    pub fn selects_without_token_only(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
-        d.kind == SubstKind::Satisfaction
-            && self
-                .region_without_lookup(ast, d)
-                .is_some_and(|target| trivial::constraints_can_select(ast, target, d))
+    /// Whether check `d` can make a selection with no token that nothing
+    /// else can charge its key for (spec/ast.md §18.14.11): no region entry
+    /// stands for it, and one that fails leaves no row. For a constraint
+    /// that names nothing that needs an account, in any form; for one that
+    /// also has such a name, only in the forms of
+    /// [`trivial::is_abbreviated_or_lambda`].
+    pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        if d.kind != SubstKind::Satisfaction {
+            return false;
+        }
+        if let Some(target) = self.region_without_lookup(ast, d) {
+            return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
+        }
+        let target = Self::subst_written_decl(ast, d.template);
+        trivial::is_abbreviated_or_lambda(ast, target)
+            && trivial::constraints_can_select(ast, target, d, trivial::Named::Accounted)
     }
 
     /// The written declaration whose region answers for `d`, when no entry
