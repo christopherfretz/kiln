@@ -11603,12 +11603,12 @@ lexical container open where it is declared:
 No position is named, so none can be missed: `void f() { struct Q *p; void
 g(struct P *); int n = sizeof(struct R *); }` has the lists `Q, p`, `P, g` and
 `n, R`; `if (struct Q *p = v)` has `Q` in the side list of the `IfStmt`.
-`friend struct Y;` (§4.4) places nothing: its `Friend` declaration holds the
-class. Nor does an instantiation: the instantiated class and the instantiated
+`friend struct Y;` (§4.4) places nothing: the compiler's list of the class has
+`Y` before its `Friend` declaration. Nor does an instantiation: the instantiated class and the instantiated
 statement have their own declarations only. In C a tag's lexical context is
 the context it is written in, so a file-scope prototype's `struct P` is listed
-at the translation unit, and a member's in its struct; block-scope lists are as
-in C++.
+at the translation unit, a member's in its struct and an enumerator's in its
+enumeration, by the compiler's lists already; block-scope lists are as in C++.
 
 **Owner and context.** `lexical_owner(d)` answers for every declaration and is
 `lexical_ctx(d)` but for a class this section places. For one placed in a class

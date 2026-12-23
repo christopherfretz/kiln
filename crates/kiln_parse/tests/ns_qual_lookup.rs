@@ -1110,13 +1110,13 @@ fn counterfactual_add_of_a_class_that_declares_another() {
              namespace C {{ using namespace B; inline namespace J {{}} }}"
         ));
         let s = u.decl("A", "S");
-        let (a, b, c) = (u.ns("A"), u.ns("B"), u.ns("C"));
+        let all = ["A", "B", "C"].map(|ns| NsRef::Real(u.ns(ns)));
         assert_eq!(u.qi("A", "E"), a_e, "{body}");
-        let add = &[(NsRef::Real(b), s)][..];
-        let moved = NsCounterfactual { add, remove: &[(NsRef::Real(a), s)], ..Default::default() };
-        for ns in [a, b, c] {
+        let add = &[(all[1], s)][..];
+        let moved = NsCounterfactual { add, remove: &[(all[0], s)], ..Default::default() };
+        for ns in all {
             for name in ["E", "S"] {
-                assert_view_matches_move(&u, &moved, NsRef::Real(ns), u.id(name));
+                assert_view_matches_move(&u, &moved, ns, u.id(name));
             }
         }
         // Added without the removal: one declaration in two namespaces, which
@@ -1124,16 +1124,17 @@ fn counterfactual_add_of_a_class_that_declares_another() {
         let added = NsCounterfactual { add, ..Default::default() };
         let view = |ns, n| {
             kiln_ast::ns_lookup::view_tally();
-            match lookup_in_namespace(&u.ast, NsRef::Real(ns), u.id(n), &added) {
+            match lookup_in_namespace(&u.ast, ns, u.id(n), &added) {
                 Ok(r) => u.render(&r, &added),
                 Err(NsViewError::Unanswerable(_)) => {
                     let rules = kiln_ast::ns_lookup::view_tally();
-                    rules.iter().map(|(rule, _)| format!("refused {rule}")).collect()
+                    let rules: Vec<&str> = rules.iter().map(|&(rule, _)| rule).collect();
+                    format!("refused {}", rules.concat())
                 }
                 Err(e) => panic!("{body}: {e:?}"),
             }
         };
-        let got = [a, b, c].map(|ns| ["E", "S"].map(|n| view(ns, n)));
+        let got = all.map(|ns| ["E", "S"].map(|n| view(ns, n)));
         let mut want = [&[a_e, "S@1 own"], &in_b[..]].concat();
         if body.contains("struct E* p") {
             // The added `S` declares `E`, and A keeps `S` and so `E` too: a

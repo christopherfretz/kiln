@@ -13464,9 +13464,9 @@ impl Sema<'_, '_> {
             self.check_forward_ref_enum(prev, nloc);
         }
         let d = self.new_tag_decl(h, keyword, (scoped, fixed), prev, plain_ref);
-        // C lists a tag where it is written; a friend declaration is not a
-        // declaration of its class body's.
-        if qualifier.is_some() || self.is_c() || is_friend_ref {
+        // The compiler's lists hold these where they are written, but at
+        // block scope.
+        if qualifier.is_some() || self.is_c() {
             self.collect_stmt_tag(d, self.ctx);
         } else {
             self.place_tag(d, ctx, use_ == TagUse::Reference);

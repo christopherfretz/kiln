@@ -531,9 +531,10 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 LexicalList::Members(c) => (Some(c), "members of".to_owned()),
                 LexicalList::DeclStmt(s) | LexicalList::Stmt(s) => {
                     let id = if self.opts.ids { format!("#s{}", s.index()) } else { String::new() };
-                    let tag = ast.lexical_list(list).into_iter();
-                    let owner = tag.filter(|&d| ast.is_lexically_placed_tag(d));
-                    let f = owner.filter_map(|d| ast.decls.lexical_ctx(d)).next();
+                    let tags = ast.lexical_list(list).into_iter();
+                    let f = tags
+                        .filter(|&d| ast.is_lexically_placed_tag(d))
+                        .find_map(|d| ast.decls.lexical_ctx(d));
                     (f, format!("{:?}{id} in", ast.stmts.get(s).kind()))
                 }
             };

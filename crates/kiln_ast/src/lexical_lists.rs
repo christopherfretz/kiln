@@ -469,7 +469,7 @@ impl Ast {
                     faults.push(LexicalListFault::Owner { decl: e, scope: d });
                 }
             }
-            self.note_moved(&entries, self.members(d), &mut moved);
+            Self::note_moved(&entries, self.members(d), &mut moved);
             self.check_list(LexicalList::Members(d), &entries, &mut listed, &mut faults);
         }
         for s in (1..=self.stmts.len() as u32).map(StmtId::new) {
@@ -477,7 +477,7 @@ impl Ast {
                 let Ok(list) = self.stmt_lexical_decls(s) else { continue };
                 let entries: Vec<DeclId> = list.collect();
                 let own = self.lists.iter::<DeclId>(self.stmts.decl_stmt_decls(s));
-                self.note_moved(&entries, own, &mut moved);
+                Self::note_moved(&entries, own, &mut moved);
                 self.check_list(LexicalList::DeclStmt(s), &entries, &mut listed, &mut faults);
             } else if let Ok(list) = self.stmt_declared_classes(s) {
                 let entries: Vec<DeclId> = list.collect();
@@ -528,9 +528,11 @@ impl Ast {
         }
         match spec {
             Some(SpecKind::Undeclared | SpecKind::ImplicitInstantiation) => {
-                return Some(match self.is_formed_guide(d) {
-                    true => Unlisted::FormedGuide,
-                    false => Unlisted::ImplicitSpecialization,
+                let guide = self.is_formed_guide(d);
+                return Some(if guide {
+                    Unlisted::FormedGuide
+                } else {
+                    Unlisted::ImplicitSpecialization
                 });
             }
             Some(SpecKind::ExplicitSpecialization) if !self.is_made_by_instantiation(d) => {
@@ -574,7 +576,6 @@ impl Ast {
 
     /// Adds to `moved` the entries that are in only one of `lexical` and `own`.
     fn note_moved(
-        &self,
         lexical: &[DeclId],
         own: impl Iterator<Item = DeclId>,
         moved: &mut FxHashSet<DeclId>,
@@ -922,19 +923,19 @@ mod tests {
         let s = add(&mut ast, tu, "S");
         let q = add(&mut ast, tu, "Q");
         ast.place_tag_in_scope(s, q);
-        let p = add(&mut ast, s, "P");
+        let own = add(&mut ast, s, "P");
         let r = add(&mut ast, tu, "R");
         ast.place_tag_in_scope(s, r);
-        let z = add(&mut ast, tu, "Z");
+        let last = add(&mut ast, tu, "Z");
 
         let members = |ast: &Ast, c| ast.members(c).collect::<Vec<_>>();
         let lexical = |ast: &Ast, c| ast.lexical_members(c).unwrap().collect::<Vec<_>>();
         let all = members(&ast, tu);
-        assert_eq!(all[all.len() - 4..], [s, q, r, z]);
-        assert_eq!(members(&ast, s), [p]);
-        assert_eq!(lexical(&ast, s), [q, p, r]);
-        assert_eq!(lexical(&ast, tu)[all.len() - 4..], [s, z]);
-        for (d, owner, ctx) in [(q, s, tu), (r, s, tu), (p, s, s), (z, tu, tu)] {
+        assert_eq!(all[all.len() - 4..], [s, q, r, last]);
+        assert_eq!(members(&ast, s), [own]);
+        assert_eq!(lexical(&ast, s), [q, own, r]);
+        assert_eq!(lexical(&ast, tu)[all.len() - 4..], [s, last]);
+        for (d, owner, ctx) in [(q, s, tu), (r, s, tu), (own, s, s), (last, tu, tu)] {
             assert_eq!(ast.lexical_owner(d), Ok(Some(owner)));
             assert_eq!(ast.decls.lexical_ctx(d), Some(ctx));
             assert_eq!(ast.is_lexically_placed_tag(d), owner != ctx);
@@ -943,9 +944,9 @@ mod tests {
         assert_eq!(ast.verify_lexical_lists(), []);
 
         // An overlay entry the compiler's list has already.
-        ast.place_tag_in_scope(s, p);
+        ast.place_tag_in_scope(s, own);
         let faults = ast.verify_lexical_lists();
-        assert!(faults.contains(&LexicalListFault::Placed { decl: p }), "{faults:?}");
+        assert!(faults.contains(&LexicalListFault::Placed { decl: own }), "{faults:?}");
     }
 
     #[test]
@@ -1014,13 +1015,13 @@ mod tests {
     /// a snapshot of it after `spoil` reads back as.
     fn restored(spoil: fn(&mut LexicalLists)) -> Result<Vec<Vec<DeclId>>, String> {
         let (mut ast, [a, b, c]) = unit();
-        let s = AstBuilder::new(&mut ast).compound(&[], Loc::INVALID, Loc::INVALID);
-        ast.place_tag_in_stmt(s, c);
-        ast.place_tag_in_stmt(s, b);
+        let stmt = AstBuilder::new(&mut ast).compound(&[], Loc::INVALID, Loc::INVALID);
+        ast.place_tag_in_stmt(stmt, c);
+        ast.place_tag_in_stmt(stmt, b);
         let name = DeclName::ident(ast.symbols().intern("S"));
         let head = DeclHead::new(ast.tu, name, Loc::INVALID);
-        let r = AstBuilder::new(&mut ast).record(head, TagKind::Struct, None);
-        ast.place_tag_in_scope(r, a);
+        let class = AstBuilder::new(&mut ast).record(head, TagKind::Struct, None);
+        ast.place_tag_in_scope(class, a);
         assert_eq!(ast.verify_lexical_lists(), []);
         spoil(&mut ast.lexical_lists);
         let mut w = Writer::new();
@@ -1028,16 +1029,16 @@ mod tests {
         let bytes = w.into_bytes();
         let back = Ast::get(&mut Reader::new(&bytes)).map_err(|e| e.to_string())?;
         Ok(vec![
-            back.lexical_members(r).unwrap().collect(),
-            back.stmt_declared_classes(s).unwrap().collect(),
+            back.lexical_members(class).unwrap().collect(),
+            back.stmt_declared_classes(stmt).unwrap().collect(),
         ])
     }
 
     #[test]
     fn a_snapshot_with_broken_lexical_lists_is_refused() {
+        type Break = fn(&mut LexicalLists);
         let (_, [a, b, c]) = unit();
         assert_eq!(restored(|_| ()), Ok(vec![vec![a], vec![b, c]]));
-        type Break = fn(&mut LexicalLists);
         let breaks: [(&str, Break); 9] = [
             ("a class out of range", |l| l.stmt_tags[1].1 = DeclId::new(9999)),
             ("a statement out of range", |l| l.stmt_tags[1].0 = StmtId::new(9999)),

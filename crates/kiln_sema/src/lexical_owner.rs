@@ -116,10 +116,10 @@ impl Sema<'_, '_> {
     /// elaborated-type-specifier declares, where it is written.
     pub(crate) fn place_tag(&mut self, d: DeclId, ctx: DeclId, reference: bool) {
         let owner = self.lexical_tag_context(ctx, reference);
-        if owner != ctx {
-            self.ast.place_tag_in_scope(owner, d);
-        } else {
+        if owner == ctx {
             self.collect_stmt_tag(d, ctx);
+        } else {
+            self.ast.place_tag_in_scope(owner, d);
         }
     }
 

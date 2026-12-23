@@ -7,6 +7,7 @@
 //! the lists after a precompiled header, a replayed module and a module's
 //! declaration image. Every unit also passes `Ast::verify_lexical_lists`.
 #![forbid(unsafe_code)]
+#![allow(clippy::many_single_char_names, reason = "short names mirror the C++ under test")]
 
 mod scratch;
 
@@ -623,7 +624,94 @@ fn c_mode_block_and_prototype_scope() {
     assert_eq!(rep.errors, 0, "C mode errors: {:?}", rep.first_error);
 }
 
+/// In C the compiler's lists hold a tag in the struct or enumeration it is
+/// written in, inside a function too: nothing is placed there.
 #[test]
+fn c_structs_and_enumerations_list_their_tags_themselves() {
+    let d = scratch::scratch("c_members_wp5596");
+    let path = d.join("t.c");
+    let src = "struct A { struct Q1 *a; void (*f)(struct Q2 *); };\n\
+               void f(void) {\n\
+                 struct B { struct Q3 *a; enum E { X = sizeof(struct Q4 *) } e; } b;\n\
+                 enum G { Y = sizeof(struct Q5 *) };\n\
+               }\n";
+    std::fs::write(&path, src).unwrap();
+    let args = ["--target=x86_64-unknown-linux-gnu", "-std=c17", "-fsyntax-only", "-w"];
+    let args: Vec<String> =
+        args.iter().copied().chain([path.to_str().unwrap()]).map(str::to_owned).collect();
+    let rep = run_front_end("kiln", &args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        assert_eq!(check_single_lexical_list(ast), Vec::<String>::new());
+        assert_eq!(ast.changed_lexical_lists(), []);
+        let of = |kind, name| names_of(ast, lexical(ast, find_decl(ast, kind, name)));
+        assert_eq!(of(DeclKind::CXXRecord, "A"), ["Q1", "a", "Q2", "f"]);
+        assert_eq!(of(DeclKind::CXXRecord, "B"), ["Q3", "a", "E", "Q4", "e"]);
+        assert_eq!(of(DeclKind::Enum, "E"), ["X"]);
+        assert_eq!(of(DeclKind::Enum, "G"), ["Q5", "Y"]);
+        let stmts = compound_children(ast, find_fn_body(ast, "f"));
+        assert_eq!(decl_stmt_names(ast, stmts[0]), ["B", "b"]);
+        assert_eq!(decl_stmt_names(ast, stmts[1]), ["G"]);
+    })
+    .unwrap();
+    assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
+}
+
+/// The lists hold in a unit with errors: a class defined where none may be, a
+/// qualified name of no class, a friend enumeration, and the classes of a statement dropped after an error, which the statement
+/// around it lists.
+#[test]
+fn an_erroneous_unit_has_single_lists_too() {
+    let d = scratch::scratch("erroneous_wp5596");
+    let lists = |src: &str| {
+        let path = d.join("t.cpp");
+        std::fs::write(&path, src).unwrap();
+        let args = ["--target=x86_64-unknown-linux-gnu", "-std=c++20", "-fsyntax-only", "-w"];
+        let args: Vec<String> =
+            args.iter().copied().chain([path.to_str().unwrap()]).map(str::to_owned).collect();
+        let rep = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            let ast = fe.ast;
+            assert_eq!(check_single_lexical_list(ast), Vec::<String>::new(), "{src}");
+            let tag = |k: DeclKind| matches!(k, DeclKind::CXXRecord | DeclKind::Enum);
+            let q =
+                ast.decls.ids().find(|&d| tag(ast.decls.get(d).kind()) && name_of(ast, d) == "Q");
+            let owner = ast.lexical_owner(q.unwrap());
+            let side: Vec<String> = ast
+                .all_stmt_declared_classes()
+                .map(|(s, d)| format!("{:?} {}", ast.stmts.get(s).kind(), name_of(ast, d)))
+                .collect();
+            (owner.unwrap().map(|o| name_of(ast, o)), side)
+        })
+        .unwrap();
+        assert_ne!(rep.errors, 0, "{src}");
+        rep.value.unwrap()
+    };
+    for in_class in [
+        "struct S { void g() noexcept(sizeof(struct Q { int x; })); };",
+        "struct S { struct ::Q *p; };",
+        "void f() { struct S { friend enum Q; }; }",
+    ] {
+        assert_eq!(lists(in_class), (Some("S".to_owned()), vec![]), "{in_class}");
+    }
+    let in_lambda = lists("int l = [] { struct Q *; return 1; }();");
+    let body = vec!["CompoundStmt Q".to_owned()];
+    assert_eq!(in_lambda, (Some("<CXXMethod>".to_owned()), body), "the body of the lambda");
+    for dropped in [
+        "int n = ({ struct Q *; 1; });",
+        "if (struct Q *p = ) ;",
+        "sizeof(struct Q *) = ;",
+        "alignas(sizeof(struct Q *))",
+        "try { } catch (struct Q *p)",
+        "for (struct Q *p : ) ;",
+        "struct Q *;",
+        "asm(\"\" : \"r\"(sizeof(struct Q *)) ;",
+    ] {
+        let want = (Some("f".to_owned()), vec!["CompoundStmt Q".to_owned()]);
+        assert_eq!(lists(&format!("void f() {{ {dropped} }}")), want, "{dropped}");
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
 fn pch_snapshot_preserves_stmt_declared_classes_and_lists() {
     let hdr = r"
 namespace legacy { struct A { struct N; }; }
@@ -881,7 +969,7 @@ fn every_standard_header_is_in_single_lists() {
     let path = d.join("headers.cpp");
     let mut src = String::new();
     for h in STD_HEADERS {
-        src += &format!("#if __has_include(<{h}>)\n#include <{h}>\n#endif\n");
+        src.extend(["#if __has_include(<", h, ">)\n#include <", h, ">\n#endif\n"]);
     }
     std::fs::write(&path, src).unwrap();
     for lib in ["-stdlib=libstdc++", "-stdlib=libc++"] {

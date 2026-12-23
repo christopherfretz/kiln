@@ -699,7 +699,9 @@ impl Parser<'_, '_> {
     ) {
         // The member-specification and the replayed members start their
         // own region (spec/ast.md §18.12.8).
+        let lexical = self.s.open_lexical_class(r);
         self.in_mangle_region(false, |p| p.parse_record_body_in(r, final_loc, in_type_id));
+        self.s.close_lexical_class(lexical);
     }
 
     fn parse_record_body_in(&mut self, r: DeclId, final_loc: Option<Loc>, in_type_id: bool) {
@@ -739,7 +741,6 @@ impl Parser<'_, '_> {
         // A lead pending outside (a class defined in a template head's
         // default argument) waits for the class's end (spec/ast.md §19.3).
         let outer_lead = self.ext_lead.take();
-        let lexical = self.s.open_lexical_class(r);
         if self.at(Punct::LBrace) {
             let open = self.bump().span.lo;
             let members_mark = self.s.written_ref_len();
@@ -794,7 +795,6 @@ impl Parser<'_, '_> {
                 if then_semi { "semi" } else { "nosemi" }
             )
         });
-        self.s.close_lexical_class(lexical);
         self.s.act_on_finish_record_definition(r, then_semi);
         let class = self.late.pop();
         if let Some(mut class) = class {
