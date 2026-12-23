@@ -1023,7 +1023,7 @@ fn wp5578_moved_sessions_and_split_macro_argument_in_place() {
 }
 
 #[test]
-fn wp5578_removed_or_moved_using_declaration_follows_edited_view() {
+fn wp5578_remove_and_add_gate_refuses_enumerator_using_shadows() {
     let src = "\
 namespace ext { enum class E { a = 4 }; }
 namespace legacy { using ext::E::a; int f(); }
@@ -1040,7 +1040,7 @@ int use() { return int(legacy::a) + legacy::f(); }
             let a_row = ref_in(fe, src, "legacy::a", "legacy::", RefRole::Expr);
             let f_row = ref_in(fe, src, "legacy::f", "legacy::", RefRole::Expr);
 
-            // Removing the using-declaration refuses NotNamespaceMember (same as removing f).
+            // Removing the using-declaration refuses NotNamespaceMember.
             let rem_u = [(legacy, u)];
             let del = NsCounterfactual { remove: &rem_u, ..NsCounterfactual::NONE };
             let del_sess = RequalSession::new(ast, fe.sm, pp, &del);
@@ -1055,8 +1055,9 @@ int use() { return int(legacy::a) + legacy::f(); }
                 "c{compat} removed using-decl respell target must refuse"
             );
 
-            // Moving the using-declaration with remove + add + placements follows the new
-            // namespace, matching a function moved in the same session.
+            // Moving the using-declaration with remove + add + placements: the
+            // function control follows New(0), while the enumerator using-shadow
+            // refuses NotNamespaceMember because remove/add are not modelled.
             let nn = [NewNs {
                 parent: NsRef::Real(ast.tu),
                 name: ast.symbols().intern("mason"),
@@ -1080,27 +1081,25 @@ int use() { return int(legacy::a) + legacy::f(); }
             );
             assert_eq!(
                 mv_sess.projected_ref_owner(a_row),
-                Ok(NsRef::New(0)),
-                "c{compat} moved using-decl must follow new namespace"
+                Err(R::NotNamespaceMember),
+                "c{compat} remove+add session refuses enumerator using-shadow"
             );
 
-            // Adding the using-declaration elsewhere without removing it from `legacy`
-            // spans two namespaces and refuses QualifierUnstable.
+            // Adding only also hits the remove/add gate -> NotNamespaceMember.
             let add_only = [(NsRef::New(0), u)];
-            let split_cf =
-                NsCounterfactual { new_ns: &nn, add: &add_only, ..NsCounterfactual::NONE };
-            let split_pl = [(u, to)];
-            let split_sess =
-                RequalSession::with_placements(ast, fe.sm, pp, &split_cf, &split_pl).unwrap();
+            let add_cf = NsCounterfactual { new_ns: &nn, add: &add_only, ..NsCounterfactual::NONE };
+            let add_pl = [(u, to)];
+            let add_sess =
+                RequalSession::with_placements(ast, fe.sm, pp, &add_cf, &add_pl).unwrap();
             assert_eq!(
-                split_sess.projected_ref_owner(a_row),
-                Err(R::QualifierUnstable),
-                "c{compat} duplicated using-decl across namespaces must refuse QualifierUnstable"
+                add_sess.projected_ref_owner(a_row),
+                Err(R::NotNamespaceMember),
+                "c{compat} add-only session refuses enumerator using-shadow"
             );
         });
     }
 
-    // Redeclared using-declaration: removing only one keeps `legacy`, removing both refuses.
+    // Redeclared using-declaration: any remove entry refuses NotNamespaceMember.
     let redecl_src = "\
 namespace ext { enum class E { a = 4 }; }
 namespace legacy { using ext::E::a; using ext::E::a; }
@@ -1120,8 +1119,8 @@ int use() { return int(legacy::a); }
             let cf_one = NsCounterfactual { remove: &rem_one, ..NsCounterfactual::NONE };
             assert_eq!(
                 RequalSession::new(ast, fe.sm, pp, &cf_one).projected_ref_owner(a_row),
-                Ok(legacy),
-                "c{compat} one redeclaration left keeps legacy"
+                Err(R::NotNamespaceMember),
+                "c{compat} remove entry refuses even with another redeclaration left"
             );
 
             let rem_all = [(legacy, usings[0]), (legacy, usings[1])];
@@ -1136,9 +1135,7 @@ int use() { return int(legacy::a); }
 }
 
 #[test]
-fn wp5578_removed_or_moved_tu_using_declaration_and_chain_follow_edited_view() {
-    // Translation-unit scope and through a chain: removing `using E::a;` at TU scope
-    // refuses `::a`, the own row `using ::a;` in `q`, and `q::a`.
+fn wp5578_remove_and_add_gate_refuses_tu_using_declaration_and_chain() {
     let tu_chain_src = "\
 enum class E { a = 4 };
 using E::a;
@@ -1165,24 +1162,10 @@ int use() { return int(::a) + int(q::a); }
             let rem = [(tu, u_tu)];
             let del = NsCounterfactual { remove: &rem, ..NsCounterfactual::NONE };
             let sess = RequalSession::new(ast, fe.sm, pp, &del);
-            assert_eq!(
-                sess.projected_ref_owner(row_tu_a),
-                Err(R::NotNamespaceMember),
-                "c{compat} removed TU using-decl refuses ::a"
-            );
-            assert_eq!(
-                sess.projected_ref_owner(row_own),
-                Err(R::NotNamespaceMember),
-                "c{compat} removed TU using-decl refuses own row using ::a"
-            );
-            assert_eq!(
-                sess.projected_ref_owner(row_q_a),
-                Err(R::NotNamespaceMember),
-                "c{compat} removed TU using-decl refuses chained q::a"
-            );
+            assert_eq!(sess.projected_ref_owner(row_tu_a), Err(R::NotNamespaceMember));
+            assert_eq!(sess.projected_ref_owner(row_own), Err(R::NotNamespaceMember));
+            assert_eq!(sess.projected_ref_owner(row_q_a), Err(R::NotNamespaceMember));
 
-            // Moving the TU using-declaration to a new namespace `mason` moves `::a` and
-            // `using ::a;` to `mason`.
             let nn = [NewNs {
                 parent: NsRef::Real(ast.tu),
                 name: ast.symbols().intern("mason"),
@@ -1194,8 +1177,8 @@ int use() { return int(::a) + int(q::a); }
             let to = at(fe, tu_chain_src, "namespace q", 0);
             let pl = [(u_tu, to)];
             let mv_sess = RequalSession::with_placements(ast, fe.sm, pp, &mv, &pl).unwrap();
-            assert_eq!(mv_sess.projected_ref_owner(row_tu_a), Ok(NsRef::New(0)));
-            assert_eq!(mv_sess.projected_ref_owner(row_own), Ok(NsRef::New(0)));
+            assert_eq!(mv_sess.projected_ref_owner(row_tu_a), Err(R::NotNamespaceMember));
+            assert_eq!(mv_sess.projected_ref_owner(row_own), Err(R::NotNamespaceMember));
         });
     }
 }
@@ -1375,5 +1358,660 @@ static_assert(int(legacy::a) == 4);
                 );
             });
         }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5578_gate_refuses_removed_enum_renamed_using_long_chain_and_dangling_redecl() {
+    use std::fmt::Write as _;
+    let nth = |fe: &FrontEnd<'_, '_>, k: DeclKind, n: usize| -> DeclId {
+        fe.ast.decls.ids().filter(|&d| fe.ast.decls.get(d).kind() == k).nth(n).unwrap()
+    };
+
+    // Enumeration removed.
+    let src_enum = "\
+namespace ext { enum class E { a = 4 }; }
+namespace p { using ext::E::a; }
+int use() { return int(p::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src_enum).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let pp = fe.pp.record().unwrap();
+            let rem = [(NsRef::Real(ns_primary(fe, "ext")), nth(fe, DeclKind::Enum, 0))];
+            let cf = NsCounterfactual { remove: &rem, ..NsCounterfactual::NONE };
+            assert_eq!(
+                RequalSession::new(fe.ast, fe.sm, pp, &cf).projected_ref_owner(ref_in(
+                    fe,
+                    src_enum,
+                    "p::a",
+                    "p::",
+                    RefRole::Expr
+                )),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed enumeration must refuse"
+            );
+        });
+    }
+
+    // Renamed namespace + its using-declaration removed (own row and use row).
+    let src_ren_rem = "\
+namespace ext { enum class E { a = 4 }; }
+namespace p { using ext::E::a; }
+namespace q { using p::a; }
+int use() { return int(p::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src_ren_rem).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let pp = fe.pp.record().unwrap();
+            let p_primary = ns_primary(fe, "p");
+            let rem = [(NsRef::Real(p_primary), nth(fe, DeclKind::Using, 0))];
+            let to = [fe.ast.symbols().intern("acme")];
+            let ren = [(p_primary, &to[..])];
+            let cf = NsCounterfactual { remove: &rem, rename_ns: &ren, ..NsCounterfactual::NONE };
+            let sess = RequalSession::new(fe.ast, fe.sm, pp, &cf);
+            assert_eq!(
+                sess.projected_ref_owner(ref_in(
+                    fe,
+                    src_ren_rem,
+                    "using p::a;",
+                    "using p::",
+                    RefRole::UsingDecl,
+                )),
+                Err(R::NotNamespaceMember),
+                "c{compat} renamed p + removed using refuses own row"
+            );
+            assert_eq!(
+                sess.projected_ref_owner(ref_in(
+                    fe,
+                    src_ren_rem,
+                    "int(p::a)",
+                    "int(p::",
+                    RefRole::Expr,
+                )),
+                Err(R::NotNamespaceMember),
+                "c{compat} renamed p + removed using refuses use row p::a"
+            );
+        });
+    }
+
+    // Chain of 65 with p0's using-declaration removed -> NotNamespaceMember.
+    let mut src_65 = String::from(
+        "namespace ext { enum class E { a = 4 }; }\nnamespace p0 { using ext::E::a; }\n",
+    );
+    for i in 1..=65 {
+        let _ = writeln!(src_65, "namespace p{i} {{ using p{}::a; }}", i - 1);
+    }
+    src_65 += "int use() { return int(p65::a); }\n";
+    for compat in ["19", "22"] {
+        Sources::new("", &src_65).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let pp = fe.pp.record().unwrap();
+            let rem = [(NsRef::Real(ns_primary(fe, "p0")), nth(fe, DeclKind::Using, 0))];
+            let cf = NsCounterfactual { remove: &rem, ..NsCounterfactual::NONE };
+            assert_eq!(
+                RequalSession::new(fe.ast, fe.sm, pp, &cf).projected_ref_owner(ref_in(
+                    fe,
+                    &src_65,
+                    "p65::a",
+                    "p65::",
+                    RefRole::Expr
+                )),
+                Err(R::NotNamespaceMember),
+                "c{compat} chain 65 with p0 using removed refuses"
+            );
+        });
+    }
+
+    // Dangling redeclaration in BOTH written orders -> NotNamespaceMember.
+    let src_dang_1 = "\
+namespace ext { enum class E { a = 4 }; }
+namespace p { using ext::E::a; }
+namespace legacy {
+  using p::a;
+  using ext::E::a;
+}
+int use() { return int(legacy::a); }
+";
+    let src_dang_2 = "\
+namespace ext { enum class E { a = 4 }; }
+namespace p { using ext::E::a; }
+namespace legacy {
+  using ext::E::a;
+  using p::a;
+}
+int use() { return int(legacy::a); }
+";
+    for (label, src, direct_idx) in
+        [("chain_first", src_dang_1, 2), ("direct_first", src_dang_2, 1)]
+    {
+        for compat in ["19", "22"] {
+            Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+                let pp = fe.pp.record().unwrap();
+                let rem = [
+                    (NsRef::Real(ns_primary(fe, "p")), nth(fe, DeclKind::Using, 0)),
+                    (NsRef::Real(ns_primary(fe, "legacy")), nth(fe, DeclKind::Using, direct_idx)),
+                ];
+                let cf = NsCounterfactual { remove: &rem, ..NsCounterfactual::NONE };
+                assert_eq!(
+                    RequalSession::new(fe.ast, fe.sm, pp, &cf).projected_ref_owner(ref_in(
+                        fe,
+                        src,
+                        "legacy::a",
+                        "legacy::",
+                        RefRole::Expr,
+                    )),
+                    Err(R::NotNamespaceMember),
+                    "c{compat} {label} dangling redeclaration refuses"
+                );
+            });
+        }
+    }
+
+    // Namespace-scope unscoped enumerator removed + p renamed -> NotNamespaceMember.
+    let src_unscoped = "\
+namespace ext { enum U { a = 4 }; }
+namespace p { using ext::a; }
+int use() { return p::a; }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src_unscoped).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let pp = fe.pp.record().unwrap();
+            let e = NsRef::Real(ns_primary(fe, "ext"));
+            let p_primary = ns_primary(fe, "p");
+            let rem = [(e, nth(fe, DeclKind::Enum, 0)), (e, nth(fe, DeclKind::EnumConstant, 0))];
+            let to = [fe.ast.symbols().intern("acme")];
+            let ren = [(p_primary, &to[..])];
+            let cf = NsCounterfactual { remove: &rem, rename_ns: &ren, ..NsCounterfactual::NONE };
+            assert_eq!(
+                RequalSession::new(fe.ast, fe.sm, pp, &cf).projected_ref_owner(ref_in(
+                    fe,
+                    src_unscoped,
+                    "p::a",
+                    "p::",
+                    RefRole::Expr
+                )),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed unscoped enumerator with renamed p refuses"
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5578_gate_refuses_any_remove_or_add_including_unrelated_and_holder_removed() {
+    let src = "\
+namespace ext { struct S { enum class E { a = 4 }; }; }
+namespace p { using ext::S::E::a; }
+namespace other { int unrelated(); }
+int use() { return int(p::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let p_primary = ns_primary(fe, "p");
+            let ext_ns = NsRef::Real(ns_primary(fe, "ext"));
+            let other_ns = NsRef::Real(ns_primary(fe, "other"));
+            let p_ns = NsRef::Real(p_primary);
+            let a_row = ref_in(fe, src, "p::a", "p::", RefRole::Expr);
+            let s_decl =
+                ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::CXXRecord).unwrap();
+            let u_decl =
+                ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Using).unwrap();
+            let f_decl = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Function
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == "unrelated")
+                })
+                .unwrap();
+            let to = [ast.symbols().intern("acme")];
+            let ren = [(p_primary, &to[..])];
+            let nn = [NewNs {
+                parent: NsRef::Real(ast.tu),
+                name: ast.symbols().intern("mason"),
+                inline: false,
+            }];
+
+            // 1. p renamed + remove of unrelated fn in another ns -> NotNamespaceMember.
+            let rem_unrel = [(other_ns, f_decl)];
+            let cf1 =
+                NsCounterfactual { remove: &rem_unrel, rename_ns: &ren, ..NsCounterfactual::NONE };
+            assert_eq!(
+                RequalSession::new(ast, fe.sm, pp, &cf1).projected_ref_owner(a_row),
+                Err(R::NotNamespaceMember),
+                "c{compat} renamed p + unrelated remove refuses"
+            );
+
+            // 2. p renamed + only add of unrelated decl -> NotNamespaceMember.
+            let add_unrel = [(NsRef::New(0), f_decl)];
+            let cf2 = NsCounterfactual {
+                new_ns: &nn,
+                add: &add_unrel,
+                rename_ns: &ren,
+                ..NsCounterfactual::NONE
+            };
+            assert_eq!(
+                RequalSession::new(ast, fe.sm, pp, &cf2).projected_ref_owner(a_row),
+                Err(R::NotNamespaceMember),
+                "c{compat} renamed p + unrelated add-only refuses"
+            );
+
+            // 3. Unmoved + unrelated removal -> NotNamespaceMember.
+            let cf3 = NsCounterfactual { remove: &rem_unrel, ..NsCounterfactual::NONE };
+            assert_eq!(
+                RequalSession::new(ast, fe.sm, pp, &cf3).projected_ref_owner(a_row),
+                Err(R::NotNamespaceMember),
+                "c{compat} unmoved + unrelated remove refuses"
+            );
+
+            // 4. Removed + added using-declaration -> NotNamespaceMember.
+            let rem_u = [(p_ns, u_decl)];
+            let add_u = [(NsRef::New(0), u_decl)];
+            let cf4 = NsCounterfactual {
+                new_ns: &nn,
+                remove: &rem_u,
+                add: &add_u,
+                ..NsCounterfactual::NONE
+            };
+            assert_eq!(
+                RequalSession::new(ast, fe.sm, pp, &cf4).projected_ref_owner(a_row),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed + added using-decl refuses"
+            );
+
+            // 5. Holder class removed -> NotNamespaceMember.
+            let rem_s = [(ext_ns, s_decl)];
+            let cf5 = NsCounterfactual { remove: &rem_s, ..NsCounterfactual::NONE };
+            assert_eq!(
+                RequalSession::new(ast, fe.sm, pp, &cf5).projected_ref_owner(a_row),
+                Err(R::NotNamespaceMember),
+                "c{compat} holder class removed refuses"
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5578_no_chain_bound_when_remove_and_add_empty() {
+    use std::fmt::Write as _;
+    for chain_len in [65usize, 70] {
+        let mut src = String::from(
+            "namespace ext { enum class E { a = 4 }; }\nnamespace p0 { using ext::E::a; }\n",
+        );
+        for i in 1..=chain_len {
+            let _ = writeln!(src, "namespace p{i} {{ using p{}::a; }}", i - 1);
+        }
+        let _ = writeln!(src, "int use() {{ return int(p0::a) + int(p{chain_len}::a); }}");
+        let last_name = format!("p{chain_len}");
+        let last_ctx = format!("p{chain_len}::a");
+        let last_pfx = format!("p{chain_len}::");
+        for compat in ["19", "22"] {
+            Sources::new("", &src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+                let pp = fe.pp.record().unwrap();
+                let p0 = ns_primary(fe, "p0");
+                let plast = ns_primary(fe, &last_name);
+                let to = [fe.ast.symbols().intern("acme")];
+                let ren = [(p0, &to[..])];
+                let cf = NsCounterfactual { rename_ns: &ren, ..NsCounterfactual::NONE };
+                let sess = RequalSession::new(fe.ast, fe.sm, pp, &cf);
+                assert_eq!(
+                    sess.projected_ref_owner(ref_in(
+                        fe,
+                        &src,
+                        "int(p0::a)",
+                        "int(p0::",
+                        RefRole::Expr,
+                    )),
+                    Ok(NsRef::Real(p0)),
+                    "c{compat} chain {chain_len}: p0::a follows renamed p0"
+                );
+                assert_eq!(
+                    sess.projected_ref_owner(ref_in(
+                        fe,
+                        &src,
+                        &format!("int({last_ctx})"),
+                        &format!("int({last_pfx}"),
+                        RefRole::Expr,
+                    )),
+                    Ok(NsRef::Real(plast)),
+                    "c{compat} chain {chain_len}: p{chain_len}::a follows p{chain_len}"
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5578_homes_without_split_rename_rehome_openings_linkage_and_tu() {
+    let src = "\
+namespace ext { enum class E { a = 4 }; }
+enum class GE { b = 5 };
+using GE::b;
+namespace host {}
+namespace p { using ext::E::a; }
+namespace p { extern \"C++\" { using ext::E::a; } }
+namespace q { using p::a; }
+namespace r { using q::a; }
+int use() { return int(p::a) + int(q::a) + int(r::a) + int(::b); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let p = ns_primary(fe, "p");
+            let q = ns_primary(fe, "q");
+            let r = ns_primary(fe, "r");
+            let host = ns_primary(fe, "host");
+            let p_a = ref_in(fe, src, "p::a)", "p::", RefRole::Expr);
+            let q_a = ref_in(fe, src, "q::a)", "q::", RefRole::Expr);
+            let r_a = ref_in(fe, src, "r::a)", "r::", RefRole::Expr);
+            let tu_b = ref_in(fe, src, "::b)", "::", RefRole::Expr);
+            let own_p_a = ref_in(fe, src, "using p::a;", "using p::", RefRole::UsingDecl);
+
+            // 1a. p renamed (with two openings + extern "C++" block).
+            let acme = [ast.symbols().intern("acme")];
+            let rename_p = [(p, &acme[..])];
+            let cf_rename = NsCounterfactual { rename_ns: &rename_p, ..NsCounterfactual::NONE };
+            let sess_rename = RequalSession::new(ast, fe.sm, pp, &cf_rename);
+            assert_eq!(sess_rename.projected_ref_owner(p_a), Ok(NsRef::Real(p)));
+            assert_eq!(sess_rename.projected_ref_owner(q_a), Ok(NsRef::Real(q)));
+            assert_eq!(sess_rename.projected_ref_owner(own_p_a), Ok(NsRef::Real(p)));
+            assert_eq!(sess_rename.projected_ref_owner(tu_b), Ok(NsRef::Real(ast.tu)));
+
+            // 1b. p re-homed into host.
+            let rehome_p = [(p, NsRef::Real(host))];
+            let cf_rehome = NsCounterfactual { rehome_ns: &rehome_p, ..NsCounterfactual::NONE };
+            let sess_rehome = RequalSession::new(ast, fe.sm, pp, &cf_rehome);
+            assert_eq!(sess_rehome.projected_ref_owner(p_a), Ok(NsRef::Real(p)));
+            assert_eq!(sess_rehome.projected_ref_owner(q_a), Ok(NsRef::Real(q)));
+            assert_eq!(sess_rehome.projected_ref_owner(own_p_a), Ok(NsRef::Real(p)));
+            assert_eq!(sess_rehome.projected_ref_owner(tu_b), Ok(NsRef::Real(ast.tu)));
+
+            // 2. Middle of chain of three (`q`) renamed.
+            let mid = [ast.symbols().intern("q_new")];
+            let ren_q = [(q, &mid[..])];
+            let cf_q = NsCounterfactual { rename_ns: &ren_q, ..NsCounterfactual::NONE };
+            let sess_q = RequalSession::new(ast, fe.sm, pp, &cf_q);
+            assert_eq!(sess_q.projected_ref_owner(p_a), Ok(NsRef::Real(p)));
+            assert_eq!(sess_q.projected_ref_owner(q_a), Ok(NsRef::Real(q)));
+            assert_eq!(sess_q.projected_ref_owner(r_a), Ok(NsRef::Real(r)));
+        });
+    }
+}
+
+fn openings(fe: &FrontEnd<'_, '_>, _file: &str, name: &str) -> Vec<DeclId> {
+    let ast = fe.ast;
+    ast.namespace_defs()
+        .filter(|d| {
+            ast.decls.get(d.decl).name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+        })
+        .map(|d| d.decl)
+        .collect()
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5578_split_group_segments_using_enum_and_target_filter() {
+    // 1. Single opening split: using stays vs enum moves vs using moves.
+    let src_basic = "\
+namespace legacy { enum class E { a = 4 }; }
+namespace legacy { using E::a; }
+int use() { return int(legacy::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src_basic).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let legacy = ns_primary(fe, "legacy");
+            let ops = openings(fe, "main.cpp", "legacy");
+            assert_eq!(ops.len(), 2);
+            let acme = ast.symbols().intern("acme");
+            let a_row = ref_in(fe, src_basic, "legacy::a", "legacy::", RefRole::Expr);
+
+            // Enum moves (ops[0] renamed), using-decl stays (ops[1] retained) -> Ok(legacy).
+            let s_enum_moves =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[ops[0]], acme, &[])
+                    .unwrap();
+            assert_eq!(
+                s_enum_moves.projected_ref_owner(a_row),
+                Ok(NsRef::Real(legacy)),
+                "c{compat} enum moves, using stays -> Ok(legacy)"
+            );
+
+            // Using-decl moves (ops[1] renamed), enum stays (ops[0] retained) -> Ok(New(0)).
+            let s_using_moves =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[ops[1]], acme, &[])
+                    .unwrap();
+            assert_eq!(
+                s_using_moves.projected_ref_owner(a_row),
+                Ok(NsRef::New(0)),
+                "c{compat} using moves, enum stays -> Ok(New(0))"
+            );
+        });
+    }
+
+    // 2. Chained split: upstream moves / downstream stays, and reverse.
+    let src_chain = "\
+namespace ext { enum class E { a = 4 }; }
+namespace up { using ext::E::a; }
+namespace dn { using up::a; }
+int use() { return int(up::a) + int(dn::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src_chain).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let up = ns_primary(fe, "up");
+            let dn = ns_primary(fe, "dn");
+            let up_open = opening(fe, "main.cpp", "up");
+            let dn_open = opening(fe, "main.cpp", "dn");
+            let acme = ast.symbols().intern("acme");
+            let up_a = ref_in(fe, src_chain, "up::a)", "up::", RefRole::Expr);
+            let dn_a = ref_in(fe, src_chain, "dn::a)", "dn::", RefRole::Expr);
+            let own_up = ref_in(fe, src_chain, "using up::a;", "using up::", RefRole::UsingDecl);
+
+            let s_up_moves =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[up_open], acme, &[])
+                    .unwrap();
+            assert_eq!(s_up_moves.projected_ref_owner(up_a), Ok(NsRef::New(0)));
+            assert_eq!(s_up_moves.projected_ref_owner(own_up), Ok(NsRef::New(0)));
+            assert_eq!(s_up_moves.projected_ref_owner(dn_a), Ok(NsRef::Real(dn)));
+
+            let s_dn_moves =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[dn_open], acme, &[])
+                    .unwrap();
+            assert_eq!(s_dn_moves.projected_ref_owner(up_a), Ok(NsRef::Real(up)));
+            assert_eq!(s_dn_moves.projected_ref_owner(own_up), Ok(NsRef::Real(up)));
+            assert_eq!(s_dn_moves.projected_ref_owner(dn_a), Ok(NsRef::New(0)));
+        });
+    }
+
+    // 3. Two openings of legacy with `using ext::E::a;`: one moved -> QualifierUnstable
+    //    for both the use row and the own row of a chained using-declaration; both retained -> Ok(legacy).
+    let src_two_open = "\
+namespace ext { enum class E { a = 4 }; }
+namespace legacy { using ext::E::a; }
+namespace legacy { using ext::E::a; }
+namespace legacy { int other(); }
+namespace q { using legacy::a; }
+int use() { return int(legacy::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src_two_open).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let legacy = ns_primary(fe, "legacy");
+            let ops = openings(fe, "main.cpp", "legacy");
+            assert_eq!(ops.len(), 3);
+            let acme = ast.symbols().intern("acme");
+            let use_row = ref_in(fe, src_two_open, "int(legacy::a)", "int(legacy::", RefRole::Expr);
+            let own_row =
+                ref_in(fe, src_two_open, "using legacy::a;", "using legacy::", RefRole::UsingDecl);
+
+            // Move first opening, retain second -> QualifierUnstable.
+            let s_move0 =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[ops[0]], acme, &[])
+                    .unwrap();
+            assert_eq!(
+                s_move0.projected_ref_owner(use_row),
+                Err(R::QualifierUnstable),
+                "c{compat} split two openings move[0] use row -> QualifierUnstable"
+            );
+            assert_eq!(
+                s_move0.projected_ref_owner(own_row),
+                Err(R::QualifierUnstable),
+                "c{compat} split two openings move[0] own row -> QualifierUnstable"
+            );
+
+            // Move second opening, retain first -> QualifierUnstable.
+            let s_move1 =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[ops[1]], acme, &[])
+                    .unwrap();
+            assert_eq!(
+                s_move1.projected_ref_owner(use_row),
+                Err(R::QualifierUnstable),
+                "c{compat} split two openings move[1] use row -> QualifierUnstable"
+            );
+            assert_eq!(
+                s_move1.projected_ref_owner(own_row),
+                Err(R::QualifierUnstable),
+                "c{compat} split two openings move[1] own row -> QualifierUnstable"
+            );
+
+            // Retain both using openings, move third unrelated opening -> Ok(legacy).
+            let s_both_ret =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[ops[2]], acme, &[])
+                    .unwrap();
+            assert_eq!(
+                s_both_ret.projected_ref_owner(use_row),
+                Ok(NsRef::Real(legacy)),
+                "c{compat} both using openings retained -> Ok(legacy)"
+            );
+            assert_eq!(
+                s_both_ret.projected_ref_owner(own_row),
+                Ok(NsRef::Real(legacy)),
+                "c{compat} both using openings retained own row -> Ok(legacy)"
+            );
+        });
+    }
+
+    // 4. Linkage block in one opening + plain using in another (both orders),
+    //    one moved -> QualifierUnstable.
+    let src_linkage_1 = "\
+namespace ext { enum class E { a = 4 }; }
+namespace legacy { extern \"C++\" { using ext::E::a; } }
+namespace legacy { using ext::E::a; }
+int use() { return int(legacy::a); }
+";
+    let src_linkage_2 = "\
+namespace ext { enum class E { a = 4 }; }
+namespace legacy { using ext::E::a; }
+namespace legacy { extern \"C++\" { using ext::E::a; } }
+int use() { return int(legacy::a); }
+";
+    for (label, src) in [("linkage_first", src_linkage_1), ("plain_first", src_linkage_2)] {
+        for compat in ["19", "22"] {
+            Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+                let ast = fe.ast;
+                let pp = fe.pp.record().unwrap();
+                let ops = openings(fe, "main.cpp", "legacy");
+                assert_eq!(ops.len(), 2);
+                let acme = ast.symbols().intern("acme");
+                let use_row = ref_in(fe, src, "legacy::a", "legacy::", RefRole::Expr);
+                for idx in [0usize, 1] {
+                    let sess = RequalSession::with_retained_openings(
+                        ast,
+                        fe.sm,
+                        pp,
+                        &[ops[idx]],
+                        acme,
+                        &[],
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        sess.projected_ref_owner(use_row),
+                        Err(R::QualifierUnstable),
+                        "c{compat} {label} linkage block split move[{idx}] -> QualifierUnstable"
+                    );
+                }
+            });
+        }
+    }
+
+    // 5. `using enum ext::E;` in one opening and `using ext::E::a;` in another,
+    //    one moved -> QualifierUnstable (in both written orders).
+    let src_ue_1 = "\
+namespace ext { enum class E { a = 4 }; }
+namespace legacy { using enum ext::E; }
+namespace legacy { using ext::E::a; }
+int use() { return int(legacy::a); }
+";
+    let src_ue_2 = "\
+namespace ext { enum class E { a = 4 }; }
+namespace legacy { using ext::E::a; }
+namespace legacy { using enum ext::E; }
+int use() { return int(legacy::a); }
+";
+    for (label, src) in [("using_enum_first", src_ue_1), ("using_decl_first", src_ue_2)] {
+        for compat in ["19", "22"] {
+            Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+                let ast = fe.ast;
+                let pp = fe.pp.record().unwrap();
+                let ops = openings(fe, "main.cpp", "legacy");
+                assert_eq!(ops.len(), 2);
+                let acme = ast.symbols().intern("acme");
+                let use_row = ref_in(fe, src, "legacy::a", "legacy::", RefRole::Expr);
+                for idx in [0usize, 1] {
+                    let sess = RequalSession::with_retained_openings(
+                        ast,
+                        fe.sm,
+                        pp,
+                        &[ops[idx]],
+                        acme,
+                        &[],
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        sess.projected_ref_owner(use_row),
+                        Err(R::QualifierUnstable),
+                        "c{compat} {label} move[{idx}] -> QualifierUnstable"
+                    );
+                }
+            });
+        }
+    }
+
+    // 6. Same-named using-declaration of a different target (struct `s::a`) retained,
+    //    `using ext::E::a;` moved -> Ok(New(0)) (target check excludes `s::a`).
+    let src_target = "\
+namespace ext { enum class E { a = 4 }; }
+namespace s { struct a {}; }
+namespace legacy { using s::a; }
+namespace legacy { using ext::E::a; }
+int use() { return int(legacy::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src_target).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let ops = openings(fe, "main.cpp", "legacy");
+            assert_eq!(ops.len(), 2);
+            let acme = ast.symbols().intern("acme");
+            let use_row = ref_in(fe, src_target, "legacy::a", "legacy::", RefRole::Expr);
+            let sess = RequalSession::with_retained_openings(ast, fe.sm, pp, &[ops[1]], acme, &[])
+                .unwrap();
+            assert_eq!(
+                sess.projected_ref_owner(use_row),
+                Ok(NsRef::New(0)),
+                "c{compat} struct s::a retained + enum using moved -> Ok(New(0))"
+            );
+        });
     }
 }
