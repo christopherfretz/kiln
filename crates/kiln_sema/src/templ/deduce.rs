@@ -860,6 +860,10 @@ impl Sema<'_, '_> {
                 None | Some(ArgView::Null) => None,
                 Some(_) => continue,
             };
+            // The common case, `A &&...`: the arguments deduced every element.
+            if old.is_none() && per.iter().any(|x| x.0 == idx && x.1.len() == n) {
+                continue;
+            }
             let m = given.unwrap_or(0);
             let mut new = vec![TemplateArg::NULL; n];
             if let Some(old) = &old {
