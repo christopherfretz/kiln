@@ -995,13 +995,12 @@ impl Sema<'_, '_> {
             return;
         }
         let (t1, t2) = (types[0], types.get(1).copied());
-        if self.acceptable_nonmember(d, t1, t2) {
-            if let Some(c) =
+        if self.acceptable_nonmember(d, t1, t2)
+            && let Some(c) =
                 self.add_candidate(set, d, found, CandidateKind::Function, IcsOptions::NONE)
-            {
-                c.rewrite = rewrite;
-                c.adl_only = adl_only;
-            }
+        {
+            c.rewrite = rewrite;
+            c.adl_only = adl_only;
         }
         if reversed_too
             && let Some(t2) = t2
@@ -1094,12 +1093,10 @@ impl Sema<'_, '_> {
             }
             if reversed {
                 self.add_reversed(set, d, f, CandidateKind::Method, rewrite);
-            } else {
-                if let Some(x) =
-                    self.add_candidate(set, d, f, CandidateKind::Method, IcsOptions::NONE)
-                {
-                    x.rewrite = rewrite;
-                }
+            } else if let Some(x) =
+                self.add_candidate(set, d, f, CandidateKind::Method, IcsOptions::NONE)
+            {
+                x.rewrite = rewrite;
             }
         }
     }
