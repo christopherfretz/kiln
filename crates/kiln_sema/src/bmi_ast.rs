@@ -752,9 +752,10 @@ const VERSIONED: u32 = u32::MAX;
 /// lookup of a template's defaulted comparison (WP-5557).
 /// Version 13 also requires a variable's initializer to be decided at its
 /// declaration, and arithmetic on addresses in an array of unknown bound to
-/// fold (WP-5584).
-const VERSION: u32 = 13;
-const EVAL_POLICY_VERSION: u32 = 13;
+/// fold (WP-5584). Versions 14 to 19 are other packages'. Version 20 also
+/// requires the second evaluation of a static object of every type (WP-5683).
+const VERSION: u32 = 20;
+const EVAL_POLICY_VERSION: u32 = 20;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

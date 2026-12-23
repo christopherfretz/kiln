@@ -501,6 +501,65 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5683: a snapshot of a compiler that folded a static object once
+    /// holds the first evaluation's value, or none, and what was computed from
+    /// it. The header changes after the build so that the snapshot holds the
+    /// old answers and the replay gives the new ones.
+    #[test]
+    fn old_static_init_values_replay() {
+        let header = "inline const int &ref = 1. / 0. > 0 ? (__builtin_is_constant_evaluated() ? 3 : 7) : 0;\n\
+             struct L { double v; constexpr L(double x) : v(x) {} };\n\
+             inline const L ub(1. / 0. > 0 ? (__builtin_is_constant_evaluated() ? 3 : 7) : 0);\n\
+             inline int bound[(int)ub.v + 1];\n";
+        let old_answers = header.replace("? 3 : 7", "? 3 : 3");
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = scratch(&format!("old-static-init-values-{}", &compat[15..]));
+            std::fs::write(
+                d.join("t.cpp"),
+                "extern \"C\" int printf(const char *, ...);\n\
+                 int main() { printf(\"%d %g %d\", ref, ub.v, (int)(sizeof bound / sizeof(int))); }\n",
+            )
+            .unwrap();
+            let flags = ["-std=c++20", compat, "-Wno-division-by-zero"];
+            let write = |text: &str| {
+                std::fs::write(d.join("h.h"), text).unwrap();
+                let rest = ["-fkiln-pch-snapshot", "-x", "c++-header", "h.h", "-o", "h.pch"];
+                ok(&d, &[&flags[..], &rest].concat());
+                std::fs::read(d.join("h.pch")).unwrap()
+            };
+            let read = |pch: &[u8], validate: &[&str]| {
+                std::fs::write(d.join("h.pch"), pch).unwrap();
+                let rest = ["-include-pch", "h.pch", "-v", "t.cpp", "-o", "t"];
+                let o = ok(&d, &[&flags[..], validate, &rest].concat());
+                let run = std::process::Command::new(d.join("t")).output().unwrap();
+                let used = notes(&o)[0].split_once("': snapshot ").unwrap().1.to_owned();
+                (used, String::from_utf8(run.stdout).unwrap())
+            };
+            let policy =
+                |pch: &[u8], p| with_identity_component(pch, "static initialization verdicts", p);
+            let no_validate = &["-Xclang", "-fno-validate-pch"][..];
+            let refused = "not used: static initialization verdicts differ";
+
+            let old = write(&old_answers);
+            // The same size and time: the snapshot is not refused for its file.
+            let time = std::fs::metadata(d.join("h.h")).unwrap().modified().unwrap();
+            std::fs::write(d.join("h.h"), header).unwrap();
+            let h = std::fs::File::options().write(true).open(d.join("h.h")).unwrap();
+            h.set_modified(time).unwrap();
+            let want = (USED.to_owned(), "3 3 4".to_owned());
+            assert_eq!(read(&old, no_validate), want, "the snapshot's answers {compat}");
+            for p in [None, Some("0"), Some("1")] {
+                let want = (refused.to_owned(), "7 7 8".to_owned());
+                assert_eq!(read(&policy(&old, p), no_validate), want, "{compat} {p:?}");
+            }
+
+            let new = write(header);
+            assert_eq!(read(&new, &[]), (USED.to_owned(), "7 7 8".to_owned()), "{compat}");
+            let want = (refused.to_owned(), "7 7 8".to_owned());
+            assert_eq!(read(&policy(&new, Some("1")), &[]), want, "{compat}");
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.

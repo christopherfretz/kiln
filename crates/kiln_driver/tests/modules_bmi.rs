@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5584 (12). The importer validates older constant sections
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5584 (12), WP-5683 (13). The importer validates older constant sections
 /// and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
@@ -352,7 +352,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11, 12] {
+    for version in [7u32, 8, 9, 10, 11, 12, 13] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -416,6 +416,49 @@ fn constants_from_before_the_declaration_verdict_are_recomputed() {
         write(bmi::SECTION_CONSTS, 4, Some(12));
         let o = import("again.cpp");
         assert_eq!(o.stderr.contains(replayed), !image.is_empty(), "{}", o.stderr);
+    }
+}
+
+/// WP-5683: a module file or declaration image of a compiler that folded a
+/// static object once holds constants that read the first evaluation's
+/// answer. The source in the file changes after the build so that the stored
+/// constant is the old one and a recomputed one is the new one.
+#[test]
+fn old_static_init_constants_replay_capsule() {
+    use kiln_pp::bmi;
+
+    let source = "export module m;\n\
+        export inline const int &ref = 1. / 0. > 0 ? (__builtin_is_constant_evaluated() ? 3 : 7) : 0;\n\
+        export inline constexpr int c = __builtin_constant_p(ref) ? 1 : 2;\n";
+    let old_source = source.replace("? 1 : 2", "? 1 : 1");
+    assert_ne!(old_source, source);
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [false, true] {
+            let d = scratch(&format!("old-static-init-constants-{}-{image}", &compat[15..]));
+            std::fs::write(d.join("m.cppm"), &old_source).unwrap();
+            std::fs::write(d.join("u.cpp"), "import m;\nint g = c;\n").unwrap();
+            let with = |rest: &[&'static str]| {
+                let mut a = vec!["-std=c++20", "-Wno-division-by-zero", compat];
+                a.extend(image.then_some("-fkiln-bmi-image"));
+                a.extend_from_slice(rest);
+                a
+            };
+            let read = with(&["-S", "-emit-llvm", "-fmodule-file=m=m.pcm", "u.cpp", "-o", "u.ll"]);
+            let answer = |c: &bmi::Capsule| {
+                std::fs::write(d.join("m.pcm"), bmi::write(c)).unwrap();
+                ok(&d, &read);
+                let ir = std::fs::read_to_string(d.join("u.ll")).unwrap();
+                [1, 2].map(|n| ir.contains(&format!("@g = dso_local global i32 {n}")))
+            };
+            ok(&d, &with(&["--precompile", "m.cppm", "-o", "m.pcm"]));
+            let mut c = bmi::read_file(&d.join("m.pcm")).unwrap();
+            let file = c.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+            file.text = file.text.replace("? 1 : 1", "? 1 : 2");
+            assert_eq!(answer(&c), [true, false], "the stored constant {compat} image {image}");
+            let constants = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+            constants.bytes[4..8].copy_from_slice(&13_u32.to_le_bytes());
+            assert_eq!(answer(&c), [false, true], "{compat} image {image}");
+        }
     }
 }
 
