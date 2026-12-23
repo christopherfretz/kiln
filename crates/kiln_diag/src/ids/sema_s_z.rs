@@ -3,6 +3,7 @@
 // belongs to it. `cargo xtask diag-split` maintains this layout.
 
 sema_section_conflict = Error (2) "{0} causes a section type conflict with {1}";
+sema_section_mismatch = Warning [Section] (0) "section does not match previous declaration";
 sema_selectany_non_extern_data = Error (0) "'selectany' can only be applied to data items with external linkage";
 // WP-2072: an evaluation session's run of a constexpr entry that is not an
 // immediate function failed (spec/eval-session.md §7); the notes are

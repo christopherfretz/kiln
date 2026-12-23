@@ -511,6 +511,7 @@ impl Substituter<'_, '_, '_> {
         if nodes.iter().any(|(_, n)| n.kind == AttrKind::ALIGNED) {
             self.sema.finish_decl_alignment(spec, &mut out);
         }
+        self.sema.check_section_redecl(Some(spec), &out);
         self.sema.builder().append_attrs(spec, &out);
     }
 

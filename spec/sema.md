@@ -4908,6 +4908,14 @@ instantiation unless stated.
     do not. `#pragma section` and `__declspec(allocate)` (clang
     `PSF_Implicit`) are not modelled. Test:
     `tests/conformance/ext.gnu.section/section-conflict.cpp`.
+    A declaration whose `section` differs from the nearest earlier
+    declaration's (WP-4505, clang `mergeSectionAttr`,
+    `check_section_redecl`) is the `-Wsection` warning `section does not
+    match previous declaration` with a `previous attribute is here` note;
+    its own counts. The instantiated definition of a static data member is
+    checked against the instantiated member again. Test:
+    `tests/conformance/ext.gnu.section/section-redeclaration-mismatch.cpp`,
+    `section-mismatch-static-member.cpp`.
     `#pragma clang section kind="name" ...` (WP-1744; clang
     `PragmaClangSectionHandler`, `ActOnPragmaClangSection`; kind `bss`,
     `data`, `rodata`, `relro` or `text`, the name one or more adjacent

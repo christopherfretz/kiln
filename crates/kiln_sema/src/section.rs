@@ -106,6 +106,27 @@ impl Sema<'_, '_> {
         self.unify_section(lit, READ | EXECUTE, d);
     }
 
+    /// The first `section` attribute among `attrs`.
+    fn section_among(&self, mut attrs: impl Iterator<Item = AttrId>) -> Option<AttrNode> {
+        attrs.find_map(|a| Some(*self.ast.attrs.get(a)).filter(|n| n.kind == AttrKind::SECTION))
+    }
+
+    /// clang `mergeSectionAttr`: a declaration with the attributes `attrs`
+    /// whose `section` names another section than the nearest declaration
+    /// from `prev` back that has one is a warning; its own counts.
+    pub(crate) fn check_section_redecl(&self, prev: Option<DeclId>, attrs: &[AttrId]) {
+        let Some(own) = self.section_among(attrs.iter().copied()) else { return };
+        let earlier = std::iter::successors(prev, |&p| self.ast.prev(p)).find_map(|p| {
+            self.section_among(self.ast.lists.iter::<AttrId>(self.ast.attrs.of_decl(p)))
+        });
+        if let Some(old) = earlier.filter(|o| o.a != own.a) {
+            let note = self.diag(DiagId::note_previous_attribute, old.loc);
+            // clang repeats the pattern's for each instantiated definition.
+            let msg = self.diag(DiagId::sema_section_mismatch, own.loc).per_instantiation();
+            self.emit(msg.with_note(note));
+        }
+    }
+
     /// `#pragma clang section <kind>="<name>"` at the kind token `loc`
     /// (`name` empty: `""`, which clears the kind); clang
     /// `ActOnPragmaClangSection`. On ELF every name is a valid section
