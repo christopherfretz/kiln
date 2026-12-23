@@ -24,6 +24,10 @@ pub(crate) enum UnresolvedCall {
     Dependent(ExprId),
 }
 
+/// Where [`Sema::resolve_unresolved_call_inner`] leaves what its
+/// argument-dependent and its ordinary lookup found.
+type Looked<'a> = (&'a mut Option<super::adl::AdlFacts>, &'a mut Option<Vec<(DeclId, DeclId)>>);
+
 impl UnresolvedCall {
     fn resolved(self) -> Option<ExprId> {
         match self {
@@ -415,8 +419,8 @@ impl Sema<'_, '_> {
         r
     }
 
-    /// [`Sema::resolve_unresolved_call`]; with `explain`, `(facts, ordinary)` receive
-    /// what argument-dependent lookup saw, and the candidates of the
+    /// [`Sema::resolve_unresolved_call`]; with `explain`, `(facts, ordinary)`
+    /// receive what argument-dependent lookup saw, and the candidates of the
     /// name's own lookup unless that searched a class.
     #[allow(
         clippy::too_many_arguments,
@@ -430,7 +434,7 @@ impl Sema<'_, '_> {
         addr: bool,
         args: &[ExprId],
         braced: &[Option<InitList>],
-        (facts, ordinary): (&mut Option<super::adl::AdlFacts>, &mut Option<Vec<(DeclId, DeclId)>>),
+        (facts, ordinary): Looked<'_>,
         explain: bool,
     ) -> Option<UnresolvedCall> {
         let n = *self.ast.exprs.get(ule);

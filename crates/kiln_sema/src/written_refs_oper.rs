@@ -1662,7 +1662,7 @@ impl Sema<'_, '_> {
             };
             Some((fop, fns))
         };
-        let (search, facts) = self.written_oper_search(op, &args, n.loc(), sel, Some(w));
+        let (search, facts) = self.written_oper_search(op, &args, n.loc(), sel.as_ref(), Some(w));
         if let Some(f) = facts.as_ref()
             && let Some((refined, set)) = self.written_call_lookup(Some(t.0), t.1, f)
         {
@@ -1989,7 +1989,7 @@ impl Sema<'_, '_> {
             };
             Some((fop, fns))
         };
-        let (search, facts) = self.written_oper_search(op, ops, n.loc(), sel, None);
+        let (search, facts) = self.written_oper_search(op, ops, n.loc(), sel.as_ref(), None);
         self.ast.written_refs.set_search(id, search);
         if facts.is_some() {
             self.note_oper_ordinary_of(id, op, ops, n.loc());
@@ -2376,20 +2376,20 @@ impl Sema<'_, '_> {
     /// `[]`, `()` and `->` (/3.2). What argument-dependent lookup found per
     /// name is the resolution's own ([`Sema::oper_call_lookup`]); for
     /// `sel`, the selected non-member function's name and ordinary lookup's
-    /// candidates of that name, its facts tell `how` (§18.7.4). The facts are returned whenever ADL ran (their
-    /// `also` and `only` empty without `sel`). A call on a class object
-    /// also searched its conversion functions ([over.call.object]/2); a
-    /// `!=` or `==` from C++20 records the [over.match.oper]/4 searches
-    /// for `operator!=` ([`Sema::written_ne_searches`]; `def` is the
-    /// dependent entry whose definition-context found set holds the
-    /// unqualified candidates in an instantiation, `None` for a main
-    /// entry, looked up here).
+    /// candidates of that name, its facts tell `how` (§18.7.4). The facts are
+    /// returned whenever ADL ran (their `also` and `only` empty without
+    /// `sel`). A call on a class object also searched its conversion
+    /// functions ([over.call.object]/2); a `!=` or `==` from C++20 records
+    /// the [over.match.oper]/4 searches for `operator!=`
+    /// ([`Sema::written_ne_searches`]; `def` is the dependent entry whose
+    /// definition-context found set holds the unqualified candidates in an
+    /// instantiation, `None` for a main entry, looked up here).
     pub(crate) fn written_oper_search(
         &mut self,
         op: OO,
         ops: &[ExprId],
         loc: Loc,
-        sel: Option<(OO, Vec<(DeclId, DeclId)>)>,
+        sel: Option<&(OO, Vec<(DeclId, DeclId)>)>,
         def: Option<WrittenRefId>,
     ) -> (OperSearch, Option<AdlFacts>) {
         let binary = ops.len() == 2;
@@ -2426,7 +2426,7 @@ impl Sema<'_, '_> {
             let found = l.adl_named(DeclName::operator(name));
             search.adl[i] = Some(self.intern_cands(found, RefLookup::Adl, l.flags));
         }
-        let seed = sel.as_ref().map(|(n, seed)| (DeclName::operator(*n), seed.as_slice()));
+        let seed = sel.map(|(n, seed)| (DeclName::operator(*n), seed.as_slice()));
         let facts = self.call_lookup_facts(&l, seed);
         let eq = DeclName::operator(OO::EqualEqual);
         let adl_eq: Vec<DeclId> = l.adl_named(eq).iter().map(|&(d, _)| d).collect();
