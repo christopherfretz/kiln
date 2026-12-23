@@ -6240,7 +6240,13 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 224 (WP-5450) carries the
+**Versioning and the fingerprint.** Version 234 (WP-5584) has the layout of
+version 225; an inline variable's stored value changed, and with it the
+start-up word an importer gives the variable (the word itself is not stored).
+The value is decided at the declaration (spec/ast.md §25.1), so a variable
+whose initializer uses something defined later in the unit is not
+constant-initialized. An older image holds the value computed at the end of the
+unit, which an importer would emit. Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27

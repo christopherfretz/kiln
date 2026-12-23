@@ -2168,22 +2168,27 @@ impl Oven {
 
     /// How the initializer `e` of variable `var`, of static or thread
     /// storage duration, initializes it, as code generation decides
-    /// (spec/ast.md §25, `kiln_codegen` `fold::prepass`): in the modes of
-    /// codegen's folds (floating results that are NaN or infinite kept,
-    /// leaks allowed), [`Oven::fold_constant_init`]; a value that holds
-    /// the address of an automatic variable is no constant form. When
-    /// that fails and `fallback` (a scalar or initializer-list
-    /// initializer), [`Oven::fold_static_fallback`]. Silent; not
+    /// (spec/ast.md §25, `kiln_codegen` `fold::prepass`):
+    /// [`Oven::fold_constant_init`]; a value that holds the address of an
+    /// automatic variable is no constant form. When `refolds` (a scalar or
+    /// initializer-list initializer, which codegen folds again), one clang
+    /// notes something about is not constant (`VarDecl::evaluateValueImpl`):
+    /// a floating operation that divides by zero or gives a NaN and, at
+    /// compat >= 22, an out-of-range unscoped enumeration value. Any other
+    /// initializer, and any in C, keeps such a value. When the evaluation
+    /// fails and `fallback`, [`Oven::fold_static_fallback`]. Silent; not
     /// recorded.
     pub fn static_init(
         &mut self,
         bridge: &mut dyn SemaBridge,
         e: ExprId,
         var: DeclId,
+        refolds: bool,
         fallback: bool,
     ) -> StaticInitEval {
         let modes = (self.fold_float_ub, self.fold_leaks);
-        (self.fold_float_ub, self.fold_leaks) = (true, true);
+        let strict = refolds && !bridge.ast().lang_c;
+        (self.fold_float_ub, self.fold_leaks) = (!strict, true);
         let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
         let saved_checking = if track_c19 {
             if self.has_unverified_vars {
@@ -2201,6 +2206,12 @@ impl Oven {
             self.checking_next = prev;
         }
         self.last_rejected = c.rejected;
+        let enum_range = c.rejected.contains(FoldFlags::ENUM_RANGE);
+        let r = if strict && self.clang_compat >= 22 && enum_range {
+            r.and_then(|_| Err(EvalFailure::silent(FailKind::NotConstant)))
+        } else {
+            r
+        };
         let r = match r {
             Ok(v) if automatic_referent(bridge.ast(), v).is_none() => StaticInitEval::Constant(v),
             // Constant, but with no constant form: dynamic, as codegen
