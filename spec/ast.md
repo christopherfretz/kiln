@@ -16149,11 +16149,13 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `at` is the written occurrence (or the substitution's anchor if no occurrence
   is available). The name of a dependent reflect-expression's operand
   (`size` of `^^T::size`) has no entry, so its concrete resolution is a
-  miss, and a failed attempt that ends on it counts one too, at the name
-  (WP-5613). A key counts one miss for all the reflected names it resolved,
-  and none when it has another miss: the value of an expression that reads
-  the name is one. A translation-unit miss with neither takes the nearest frame's
-  valid point of instantiation, if any. An overload set awaits concrete
+  miss, and a failed attempt that ends on it counts one too, at the name, with
+  keys on and off, also when the name fails in a requirement (WP-5613). The
+  miss of a completed partial match is at the partial's template-id, whether or
+  not the name is in a requirement. A key counts one miss for all the reflected
+  names it resolved, and none when it has another miss: the value of an
+  expression that reads the name is one. A translation-unit miss with neither
+  takes the nearest frame's valid point of instantiation, if any. An overload set awaits concrete
   selection before its pending miss is recorded. A module declaration image
   writes a miss (frame `instantiation`) for a row of a complete class
   specialization it carries whose declarations it cannot carry, at the
@@ -19771,7 +19773,8 @@ substitution in progress, each with a private row buffer
   counts a miss on it instead, as the check can still finish with an answer. A
   poisoned `PartialMatch` commits no key when the match completes; when it is
   rejected, its `Failed` key counts a miss for the poison. The key of a
-  poisoned `Deduction` that failed or was rejected does the same. A poisoned
+  poisoned `Deduction` that failed or was rejected does the same, also when
+  its constraints reject it and the poison is all it recorded. A poisoned
   `Alias`, `DefaultArg` or `NttpType` that completes commits its key with the
   miss counted, because the completion verifier below requires a key
   (WP-5613).
@@ -20180,8 +20183,16 @@ it adds no `specs()` row and removes none.
 Turning keys on leaves the main entries and specialization rows
 unchanged. A partial-specialization match with no ordinary row owner may
 replace its `SpecMiss` with a keyed row for the same resolution or a miss
-on its `PartialMatch` key (§18.14.11). A lookup with an ordinary row
-owner retains its `SpecMiss` even if a substitution key counts it.
+on its `PartialMatch` key (§18.14.11). The `discarded-no-key` miss of a
+failed function template deduction or partial specialization match may be
+replaced in the same way when the attempt commits a `Failed` key: by a keyed
+row for the same occurrence or, when the name that failed has no entry
+(`size` of `^^T::size`), by a miss that the key counts. The key gives no
+position for it, and the count is a lower bound: it is at least 1 whenever
+such a name failed, and several such names that fail in requirements of one
+attempt may be counted once. An attempt that commits no key keeps its
+`SpecMiss` (WP-5613). A lookup with an ordinary row owner retains its
+`SpecMiss` even if a substitution key counts it.
 For a retained `SpecMiss` at the same `(spec, at)`, turning keys on may
 promote `SpecMiss::frame` in **exactly two directions** (§18.9.4, WP-4794):
 `keyless-frame` -> `instantiation` and `discarded-no-key` ->

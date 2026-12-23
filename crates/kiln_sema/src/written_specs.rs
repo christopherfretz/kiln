@@ -1931,13 +1931,18 @@ impl Sema<'_, '_> {
             })
     }
 
+    /// The miss of a completed partial match, at the partial's template-id. A
+    /// name in a requirement of the match counts like one outside (WP-5613).
     fn partial_occurrence_miss(&self) -> Option<SpecMiss> {
         let (depth, pending) = self.key_scopes.partial_misses.last()?;
         if *depth == 0
             || *depth > self.inst.stack.len()
-            || !self.inst.stack.frames[*depth..]
-                .iter()
-                .all(|f| f.kind == FrameKind::PartialOrderingTtp)
+            || !self.inst.stack.frames[*depth..].iter().all(|f| {
+                matches!(
+                    f.kind,
+                    FrameKind::PartialOrderingTtp | FrameKind::RequirementInstantiation
+                )
+            })
             || self.in_written_resolution_trial()
         {
             return None;

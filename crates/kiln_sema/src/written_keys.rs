@@ -3059,11 +3059,13 @@ impl Sema<'_, '_> {
     }
 
     /// Whether scope `id` has recorded any row, delegation, or miss so far.
+    /// A poison is a miss of the key to come (WP-5613).
     pub(crate) fn key_scope_has_evidence(&self, id: KeyScopeId) -> bool {
         self.key_scopes.scopes.get(id.0 as usize).is_some_and(|s| {
             !s.rows.is_empty()
                 || !s.delegations.is_empty()
                 || s.all_misses() != 0
+                || s.poisoned
                 || !s.inst_given.is_empty()
         })
     }

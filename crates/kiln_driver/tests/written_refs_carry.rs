@@ -19,7 +19,7 @@
 
 mod scratch;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1002,6 +1002,7 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     let still_missing: HashSet<_> =
         plain_on.lines().filter(|l| l.starts_with("spec-miss  ")).collect();
     let mut plain_off = String::with_capacity(off.len());
+    let mut gone_of: HashMap<&str, u32> = HashMap::new();
     for line in off.lines() {
         if let Some((at, rest)) =
             line.strip_prefix("spec-miss  ").and_then(|m| m.split_once(" spec="))
@@ -1031,9 +1032,33 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
                     || keyed_partial_accounts_for_miss(l, at, owner)
                     || nested_key_covers_miss(on, l, at, owner)
             }) {
-                problems.push(format!(
-                    "miss disappeared without a matching keyed row or miss account: {line}"
-                ));
+                // A failed name without an entry (WP-5613): the failed key
+                // of the attempt counts it and gives no position. No line
+                // may go against a count of 0. The lines that go for one
+                // owner may not be more than the misses its failed keys
+                // count. They can be fewer: a line is kept once per
+                // position, a count once per attempt. The count is a lower
+                // bound (spec/ast.md §18.14.8): several names that fail in
+                // requirements of one attempt can be counted once. This
+                // rule refuses such a program, although its table is right.
+                let misses = failed_key_misses(on, owner);
+                let gone = gone_of.entry(owner).or_insert(0);
+                *gone += 1;
+                if frame != "discarded-no-key" {
+                    problems.push(format!(
+                        "miss disappeared without a matching keyed row or miss account: {line}"
+                    ));
+                } else if misses == 0 {
+                    problems.push(format!(
+                        "miss disappeared and no failed key of its owner counts one: {line}"
+                    ));
+                } else if *gone > misses {
+                    problems.push(format!(
+                        "{gone} misses of one owner disappeared and its failed keys count \
+                         {misses} (a key can count several names that fail in requirements \
+                         once, spec/ast.md §18.14.8): {line}"
+                    ));
+                }
             }
         } else {
             plain_off.push_str(line);
@@ -1301,6 +1326,30 @@ fn still_dependent_carry_qualifier<'a>(off: &'a str, at: &str) -> Option<&'a str
     })
 }
 
+/// The misses that the failed keys of attempts of `owner` (`Name@loc` of a
+/// partial specialization or a function template) count together. The header
+/// of a deduction key has no location, so the keys of all templates of that
+/// name count.
+fn failed_key_misses(on: &str, owner: &str) -> u32 {
+    let name = owner.rsplit_once('@').map_or(owner, |(name, _)| name);
+    let keys = || on.lines().filter_map(|l| l.strip_prefix("keys  key="));
+    keys()
+        .filter_map(|l| no_cert(l).strip_suffix(" failed")?.split_once(" rows="))
+        .map(|(key, _)| key)
+        .filter(|key| {
+            deduction_of(key, name)
+                || key
+                    .strip_prefix("partial:")
+                    .is_some_and(|key| member_partial_arguments(key, owner).is_some())
+        })
+        .flat_map(|key| {
+            keys().filter_map(move |l| {
+                l.strip_prefix(key)?.strip_prefix(" unaccounted-misses=")?.parse::<u32>().ok()
+            })
+        })
+        .sum()
+}
+
 fn keyed_partial_accounts_for_miss(line: &str, at: &str, owner: &str) -> bool {
     // An unkeyed partial miss is anchored at the template-id and can
     // represent several substitutions. In the keyed dump each miss count
@@ -1528,6 +1577,44 @@ fn keys_can_cover_only_a_matching_miss() {
         assert!(compare_keys_dump(&member_off, &unrelated).is_err(), "{unrelated}");
     }
 
+    // WP-5613: the name that failed has no entry, so the failed key of the
+    // attempt counts the miss and has no row for it.
+    let text = "8:3-8:4  type  'T' -> T@8:1 in=f@8:9\n";
+    let gone = |at: &str| format!("spec-miss  {at} spec=f@8:9 frame=discarded-no-key\n");
+    let key = "f(int *) -> int template<type-parameter-0-0><int>#deduce/e1";
+    let counts = |rows: &str, misses: u32| {
+        let counted = format!("keys  key=deduce:{key} unaccounted-misses={misses}\n");
+        format!(
+            "{text}keys  key=deduce:{key} rows=0 {rows}\n{}",
+            if misses == 0 { "" } else { &counted }
+        )
+    };
+    let failed = counts("unaccounted=1 failed cert=0", 1);
+    let one = format!("{}{text}", gone("8:20"));
+    let two = format!("{}{}{text}", gone("8:20"), gone("8:30"));
+    assert_eq!(compare_keys_dump(&one, &failed), Ok(()));
+    assert_eq!(compare_keys_dump(&two, &counts("unaccounted=2 failed cert=0", 2)), Ok(()));
+    let refusal = |off: &str, on: &str| compare_keys_dump(off, on).unwrap_err();
+    // Never against a count of 0: a failed key that claims to be complete,
+    // one that is not failed, one of another template, or none.
+    for on in [
+        counts("unaccounted=0 failed cert=1", 0),
+        counts("unaccounted=1 cert=0", 1),
+        counts("unaccounted=1 rejected cert=0", 1),
+        failed.replace("deduce:f(", "deduce:g("),
+        failed.replace("deduce:f(", "alias:f("),
+        text.to_owned(),
+    ] {
+        let why = refusal(&one, &on);
+        assert!(why.starts_with("miss disappeared and no failed key of its owner"), "{why}\n{on}");
+    }
+    // Nor more of them than counted.
+    let why = refusal(&two, &failed);
+    assert!(why.starts_with("2 misses of one owner disappeared"), "{why}");
+    // The miss of a completed substitution is not one of a failed key.
+    let completed = one.replace("discarded-no-key", "keyless-frame");
+    assert!(refusal(&completed, &failed).starts_with("miss disappeared without a matching"));
+
     // WP-4979: a failed deduction key accounts for a still-dependent carry
     // with a `(dependent)` row when the same key records the bound lookup at
     // the carry's qualifier (`q=`).
@@ -1565,6 +1652,52 @@ fn keys_can_cover_only_a_matching_miss() {
         let off = format!("spec-miss  9:92 spec=du@9:33 frame=discarded-no-key\n{off_row}");
         let on = format!("{off_row}{carry}{bound}{failure}{summary}");
         assert!(compare_keys_dump(&off, &on).is_err(), "{off_row}");
+    }
+}
+
+/// The rule of [`compare_keys_dump`] for a failed name without an entry, on
+/// the compiler's own dumps (spec/ast.md §18.14.8, WP-5613). The first
+/// program has one such name. The second has two, each in a requirement of
+/// its own, and its key counts them once: the rule refuses it, which is its
+/// known limit.
+#[test]
+fn a_failed_key_counts_names_that_fail_in_requirements_once() {
+    let dir = scratch("keys-count-once");
+    let program = |bound: &str| {
+        format!(
+            "struct S {{ int size; }};\n\
+             template <class T> constexpr int f(int (*)[{bound}]) {{ return 1; }}\n\
+             template <class T> constexpr int f(...) {{ return 0; }}\n\
+             static_assert(f<int>(nullptr) == 0);\n"
+        )
+    };
+    let one = program("requires { ^^T::size; } ? 1 : -1");
+    let two = program("requires { ^^T::size; } ? 1 : requires { ^^T::nope; } ? 1 : -1");
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (src, misses) in [(&one, 1), (&two, 2)] {
+            std::fs::write(dir.join("a.cpp"), src).unwrap();
+            let dump = |keys: &str| {
+                let std = ["-std=c++26", "-freflection", level, "-fsyntax-only"];
+                let o =
+                    kiln(&dir, &[&std[..], &["-fkiln-dump-written-refs", keys, "a.cpp"]].concat());
+                assert_eq!(o.code, 0, "{level}:\n{}", o.stderr);
+                o.stdout
+            };
+            let (off, on) = (dump("-fkiln-written-refs"), dump("-fkiln-written-ref-keys"));
+            let lines = |dump: &str| dump.lines().filter(|l| l.starts_with("spec-miss  ")).count();
+            assert_eq!((lines(&off), lines(&on)), (misses, 0), "{level}:\n{off}\n{on}");
+            assert_eq!(failed_key_misses(&on, "f@2:34"), 1, "{level}:\n{on}");
+            let answer = compare_keys_dump(&off, &on);
+            if misses == 1 {
+                assert_eq!(answer, Ok(()), "{level}");
+            } else {
+                let why = answer.unwrap_err();
+                assert!(
+                    why.contains("a key can count several names that fail in requirements once"),
+                    "{level}: {why}"
+                );
+            }
+        }
     }
 }
 

@@ -164,7 +164,10 @@ inline int use() { return P<S>::v + P<int>::v; }
             let misses: &[&str] = if keys {
                 &[]
             } else {
-                &["spec-miss  hdr.h:3:27 spec=P@hdr.h:3:27 frame=keyless-frame"]
+                &[
+                    "spec-miss  hdr.h:3:27 spec=P@hdr.h:3:27 frame=keyless-frame",
+                    "spec-miss  hdr.h:3:52 spec=P@hdr.h:3:27 frame=discarded-no-key",
+                ]
             };
             assert_eq!(lines(&dump, "spec-miss"), misses, "{level} keys={keys}:\n{dump}");
             if keys {
@@ -176,6 +179,113 @@ inline int use() { return P<S>::v + P<int>::v; }
             }
         }
     }
+}
+
+/// The `spec-miss` lines and the key summaries of `hdr`, with keys off and
+/// on, each way a table can be read.
+fn assert_misses(name: &str, hdr: &str, off: &[&str], on: &[&str], keys: &[&str]) {
+    let std = ["-std=c++26", "-freflection"];
+    for level in LEVELS {
+        let dump = dump_each_way(name, &std, level, false, hdr);
+        assert_eq!(lines(&dump, "spec-miss"), off, "{name} {level} keys off:\n{dump}");
+        let dump = dump_each_way(name, &std, level, true, hdr);
+        assert_eq!(lines(&dump, "spec-miss"), on, "{name} {level} keys on:\n{dump}");
+        // Level 19 checks the constraints after the signature.
+        let step = if level == LEVELS[0] { "#deduce/" } else { "#post/" };
+        let keys: Vec<_> = keys.iter().map(|k| k.replace("#CONSTRAINT/", step)).collect();
+        assert_eq!(lines(&dump, " rows="), keys, "{name} {level} keys on:\n{dump}");
+    }
+}
+
+/// The name that fails has no entry. The failed attempt says so in both
+/// modes: with a key by the miss the key counts, without one by its line
+/// (spec/ast.md §18.9.4 "Misses", §18.14.8).
+#[test]
+fn a_failed_reflected_name_is_a_miss_with_keys_on_and_off() {
+    let signature = "\
+template <class T> constexpr int f(decltype((void)^^T::size) *) { return 1; }
+template <class... Ts> constexpr int f(...) { return 0; }
+inline int use() { return f<int>((int *)nullptr); }
+";
+    assert_misses(
+        "wp5613-miss-signature",
+        signature,
+        &["spec-miss  hdr.h:1:56 spec=f@hdr.h:1:34 frame=discarded-no-key"],
+        &[],
+        &[
+            "keys  key=deduce:f(decltype((void)...) *) -> int template<type-parameter-0-0><int>#deduce/e1 rows=0 unaccounted=1 failed cert=0",
+        ],
+    );
+    let requirement = "\
+template <class T> constexpr int f(int (*)[requires { ^^T::size; } ? 1 : -1]) { return 1; }
+template <class T> constexpr int f(...) { return 0; }
+inline int use() { return f<int>(nullptr); }
+";
+    assert_misses(
+        "wp5613-miss-requirement",
+        requirement,
+        &["spec-miss  hdr.h:1:60 spec=f@hdr.h:1:34 frame=discarded-no-key"],
+        &[],
+        &[
+            "keys  key=deduce:f(int (*)[requires { ...; } ? 1 : -1]) -> int template<type-parameter-0-0><int>#deduce/e1 rows=0 unaccounted=1 failed cert=0",
+        ],
+    );
+    // An attempt that makes a closure commits no key (WP-5696).
+    let closure = "\
+template <class T> T dv();
+template <class T> using al = decltype((void)([](auto *p) -> decltype(^^T::size) { return ^^T::size; }(dv<T *>())));
+template <class T> constexpr int f(al<T> *) { return 1; }
+template <class... Ts> constexpr int f(...) { return 0; }
+inline int use() { return f<int>((int *)nullptr); }
+";
+    let line = ["spec-miss  hdr.h:2:76 spec=f@hdr.h:3:34 frame=discarded-no-key"];
+    assert_misses("wp5613-miss-closure", closure, &line, &line, &[]);
+}
+
+/// Such a name in a requirement leaves the substitution going, and the
+/// associated constraints reject the deduction. Its key counts the name,
+/// although nothing else was recorded.
+#[test]
+fn a_deduction_its_constraints_reject_counts_the_failed_name() {
+    let hdr = "\
+template <class T> constexpr int f(int (*)[requires { ^^T::nope; } ? 1 : 1]) requires (sizeof(T) == 99) { return 1; }
+template <class T> constexpr int f(...) { return 0; }
+inline int use() { return f<int>(nullptr); }
+";
+    assert_misses(
+        "wp5613-miss-rejected",
+        hdr,
+        &["spec-miss  hdr.h:1:60 spec=f@hdr.h:1:34 frame=discarded-no-key"],
+        &[],
+        &[
+            "keys  key=deduce:f(int (*)[requires { ...; } ? 1 : 1]) -> int template<type-parameter-0-0> requires((sizeof(type-parameter-0-0) == 99))<int>#CONSTRAINT/e1 rows=0 unaccounted=1 failed cert=0",
+        ],
+    );
+}
+
+/// A requirement around the name changes neither miss: the completed match
+/// has its own at the template-id, the rejected one at the name.
+#[test]
+fn a_match_past_a_requirement_with_a_reflected_name_is_a_miss() {
+    let hdr = "\
+struct S { int size; };
+template <class T, class = void> struct R { static constexpr int v = 0; };
+template <class T> struct R<T, decltype((void)sizeof(int[requires { ^^T::size; } ? 1 : -1]))> { static constexpr int v = 1; };
+inline int use() { return R<S>::v + R<int>::v; }
+";
+    assert_misses(
+        "wp5613-miss-match",
+        hdr,
+        &[
+            "spec-miss  hdr.h:3:27 spec=R@hdr.h:3:27 frame=keyless-frame",
+            "spec-miss  hdr.h:3:74 spec=R@hdr.h:3:27 frame=discarded-no-key",
+        ],
+        &[],
+        &[
+            "keys  key=partial:R@hdr.h:3:27<S, void> rows=0 unaccounted=1 cert=0",
+            "keys  key=partial:R@hdr.h:3:27<int, void> rows=0 unaccounted=1 failed cert=0",
+        ],
+    );
 }
 
 /// A pseudo-destructor's type-name that fails in a requirement has no entry
@@ -535,6 +645,29 @@ inline int use() {{ return f<S>(0) + f<S>(0) + f<No>(0) + A<S>::v + var<S> + M<S
             let dir = scratch(&format!("{test}-{}-alone", &level[15..]));
             std::fs::write(dir.join("a.cpp"), &hdr).unwrap();
             let _ = run(&dir, &["-std=c++20", level, KEYS, "-fsyntax-only", "a.cpp"]);
+        }
+    }
+}
+
+/// The key of a requires-clause is named by the closure it constrains. That
+/// closure is written in the type of the parameter `I`, so its scope is `I`,
+/// whose name prints the type again (WP-5797).
+#[test]
+fn a_constrained_closure_in_a_parameters_type_has_a_finite_name() {
+    let hdr = "\
+struct S { static constexpr bool v = true; };
+template <class T, decltype([](T *p) requires (T::v) { return 1; }((T *)nullptr)) I = 1> int d(T *) { return I; }
+inline int use() { return d((S *)nullptr); }
+";
+    for level in LEVELS {
+        let _ = dump_each_way("wp5797-head", &["-std=c++20"], level, false, hdr);
+        let dump = dump_each_way("wp5797-head", &["-std=c++20"], level, true, hdr);
+        let keys = lines(&dump, " rows=");
+        assert_eq!(keys.len(), 2, "{level}:\n{dump}");
+        for (key, function) in keys.iter().zip(["operator int (*)(S *)()", "operator()(S *)"]) {
+            assert!(key.starts_with("keys  key=sat:d("), "{level}:\n{key}");
+            assert!(key.contains("::(enclosing parameter)::(lambda #1)"), "{level}:\n{key}");
+            assert!(key.contains(&format!("::(lambda #2)::{function} const")), "{level}:\n{key}");
         }
     }
 }
