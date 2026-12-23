@@ -548,8 +548,9 @@ impl WrittenRefs {
             if k.kind == SubstKind::Deduction && (!slots.is_empty() || k.unaccounted().is_none()) {
                 return Err("a deduction key has a root or no account");
             }
-            // A failed match goes on after a failed argument, so `Failed`
-            // can stand before or between the argument slots (WP-5603).
+            // The slots after one that trapped an error but returned a result
+            // are substituted, so `Failed` can stand before or between the
+            // argument slots of a failed match (WP-5603).
             let failed_ok =
                 |x: &RootSlot| x.tag == RootTag::Failed && k.outcome == SubstOutcome::Failed;
             if k.kind == SubstKind::PartialMatch
@@ -3680,8 +3681,9 @@ mod tests {
         }
     }
 
-    /// §18.14.10: a failed match goes on after a failed slot, so a
-    /// `Failed` slot can stand before, between and after its argument
+    /// §18.14.10: the slots after one that trapped an error but returned a
+    /// result are substituted, so on a failed match a
+    /// `Failed` slot can stand before, between and after the argument
     /// slots and its parameter type slots (WP-5603); an argument slot
     /// after a parameter type slot is still an error, and so is a
     /// `Failed` slot of a match that succeeded.

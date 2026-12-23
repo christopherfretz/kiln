@@ -810,8 +810,8 @@ impl Sema<'_, '_> {
         // expansion's elements in order; a bare non-type parameter's
         // deduced value. A slot whose substitution trapped an error reads
         // `Failed` whatever it returned: a node over an error, or a
-        // complete one (an access check, a narrowing). The substitution
-        // of the later slots goes on (WP-5603).
+        // complete one (an access check, a narrowing). After a slot that
+        // returned a result the later slots are substituted (WP-5603).
         if let Some(k) = key {
             let mut slots: Vec<RootSlot> = bounds
                 .iter()

@@ -20300,9 +20300,10 @@ conversion, a deleted or inaccessible destructor of a temporary, a deleted
 function). So the root of a failed match holds no node built over a
 trapped error, and no tree of a slot that failed. A slot that holds a whole
 pack expansion fails with any of its elements; the slots of an expanded
-parameter type pack fail one by one. A failed slot does not end the
-substitution: the later slots are substituted, with their rows, and each
-reads what its own substitution gave. The error state is the match's own
+parameter type pack fail one by one. The substitution ends at a slot whose
+substitution stopped, and the later slots read `NotReached`. After a slot
+that trapped an error but returned a result, the later slots are
+substituted, with their rows. The error state is the match's own
 wherever the match is first instantiated, including while a braced list is
 being initialized (an element of that list needs the match, for example
 through a constructor template's default template argument, WP-5119): the
@@ -22317,20 +22318,24 @@ expression is accounted by that expression's own sites, as for any member
 access (WP-5029).
 
 A member access or pseudo-destructor that fails after its written `->` was
-applied records the `->` as its `(*p).` twin records the `*` (WP-5603). When
-the `operator->` chain finished, each call has its row, in application order.
+applied records the `->`; its `(*p).` twin has a row for its `*` (WP-5603).
+The row is that of the object the `->` was applied to, whatever check failed
+after it (a member that is no template after `template`, a first type-name
+that is not the object's type). When the `operator->` chain finished, each
+call has its row, in application order.
 Otherwise there is one row: `(builtin)` when the object's type is a pointer or
 an array (`dv<T *>()->size` with no member `size`, with an incomplete or an
 ambiguous class, or with `T` = `int`; `dv<T *>()->~X()` with `T` = `int`), and
-`(unresolved)` for any other object (a scalar, a class with no `operator->`, a
+`(unresolved)` for any other object (a scalar, a function, a member function
+named without a call as in `dv<T *>()->f->m`, a class with no `operator->`, a
 deleted or circular one, or one that returns a class without `operator->`; the
 calls before the failing one are not named, as at an ordinary use). With the
 row the key is complete when nothing else is charged, and `fail=` names the
 failing entry where the lookup has one. This holds for every kind of key, and
 for a requirement of a `requires`-expression. An instantiation that *succeeds*
 although such a requirement in it failed records the `->` too, as it records a
-`*` there: a match of `P<T, false>` against
-`P<T, requires { dv<T *>()->nope; }>`, a satisfied
+`*` there. That is any instantiation, for example a match of `P<T, false>`
+against `P<T, requires { dv<T *>()->nope; }>`, a satisfied
 `!requires { dv<T *>()->nope; }`, an alias, a default argument, a base clause or
 a function body with such an expression in it. This is the only case in which
 the rule adds a row to a successful key, and its `spec=` row is also there when

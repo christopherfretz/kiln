@@ -323,6 +323,26 @@ pub(crate) struct WrittenWalkScratch {
     /// subsequent component rooted at one of these entries also skips qualified
     /// route recording (WP-5523).
     pub dep_member_nns_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
+    /// What the `->` of the member access being rebuilt was applied to,
+    /// opened and read by `Substituter::expr` (WP-5603).
+    pub applied_arrow: AppliedArrow,
+}
+
+/// What the written `->` of a member access was applied to while the access
+/// was rebuilt (spec/ast.md §18.14.12, WP-5603). An access that fails is an
+/// error expression, whose operands do not say it: they are whatever the
+/// failing check had at hand.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum AppliedArrow {
+    /// Not applied: there was no `->`, or the access was refused before it.
+    #[default]
+    Unapplied,
+    /// Applied to an object of the type `object`.
+    To {
+        object: QualType,
+        /// The last `operator->` call of a finished chain ([over.ref]/1).
+        chain: Option<kiln_ast::ExprId>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

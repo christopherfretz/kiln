@@ -8269,6 +8269,7 @@ impl Sema<'_, '_> {
         if self.ety(base) == QualType::BOUND_MEMBER {
             let call = self.recover_bound_member(base);
             if self.is_err_expr(call) {
+                self.note_applied_arrow(base, arrow);
                 return self.recover_err(&[call], loc);
             }
             return self.act_on_member_in_kw(
@@ -8283,6 +8284,7 @@ impl Sema<'_, '_> {
                 arrow,
             );
         }
+        self.note_applied_arrow(base, arrow);
         if let Some(e) = self.try_dependent_member_q_in(
             base,
             qual,
@@ -8364,7 +8366,10 @@ impl Sema<'_, '_> {
     ) -> Result<(ExprId, bool), ExprId> {
         if arrow && self.ast.types.as_record(self.ety(base)).is_some() {
             match self.arrow_base(base, op_loc) {
-                crate::overload::arrow::ArrowBase::Arrow(e) => Ok((e, true)),
+                crate::overload::arrow::ArrowBase::Arrow(e) => {
+                    self.note_applied_arrow_chain(e);
+                    Ok((e, true))
+                }
                 crate::overload::arrow::ArrowBase::Dot => Ok((base, false)),
                 crate::overload::arrow::ArrowBase::Err => Err(self.recover_err(&[base], loc)),
             }

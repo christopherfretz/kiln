@@ -1900,8 +1900,9 @@ static_assert(__is_same(P<S>::Result, int));\n";
     assert_eq!(keyed_lines(&imported, "part.cppm"), expected);
 }
 
-/// A failed match goes on after a failed argument, so its root has argument
-/// slots after a `Failed` one (spec/ast.md §18.14.10, WP-5603). A PCH
+/// The arguments after one that trapped an error but returned a result are
+/// substituted, so the root of a failed match can have argument slots after a
+/// `Failed` one (spec/ast.md §18.14.10, WP-5603). A PCH
 /// snapshot and a module's declaration image carry such a key, and the
 /// loaded lines are the textual ones.
 #[test]

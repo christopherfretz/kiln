@@ -270,6 +270,7 @@ impl Substituter<'_, '_, '_> {
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let saved_callee_noted = self.callee_noted.take();
+        let saved_arrow = std::mem::take(&mut self.sema.written_walk_prov.applied_arrow);
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -286,6 +287,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             None
         };
+        let arrow = std::mem::replace(&mut self.sema.written_walk_prov.applied_arrow, saved_arrow);
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
             self.inherit_written_extent(e, r);
@@ -374,9 +376,8 @@ impl Substituter<'_, '_, '_> {
                 let kept_expr =
                     !dup && self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
                 let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
-                let arrow_applied = self.arrow_unapplied.take() != Some(e);
                 let kept_oper =
-                    !dup && self.sema.note_written_spec_oper(e, r, ops, arrow_applied, carry_mark);
+                    !dup && self.sema.note_written_spec_oper(e, r, ops, arrow, carry_mark);
                 let mut leftover = self.sema.take_expr_attempts(r);
                 // A `->` chain re-formed for a non-dependent access (no
                 // operator pattern node took it above).
@@ -2261,7 +2262,6 @@ impl Substituter<'_, '_, '_> {
         let trapped = self.sema.sfinae_errors();
         let r = match pre_found {
             ExpandedMemberFound::EmptyPack => {
-                self.arrow_unapplied = Some(e);
                 self.diagnose_empty_pack_using(Some(base), name, true, loc)
             }
             ExpandedMemberFound::Found(found) => {
@@ -2308,7 +2308,6 @@ impl Substituter<'_, '_, '_> {
                     loc,
                 ) {
                     self.note_deferred_this(None, this_at);
-                    self.arrow_unapplied = Some(e);
                     return Ok(self.sema.recover_err(&[base], loc));
                 }
                 self.sema.with_selection_place(mem_place, |s| {
@@ -3500,6 +3499,7 @@ impl Substituter<'_, '_, '_> {
             Some(s) => Some(self.find_instantiated_decl(s, loc)?),
             None => None,
         };
+        self.sema.note_applied_arrow(base, arrow);
         self.sema.pattern_member_access = true;
         let obj = self.sema.member_object(base, loc, op_loc, arrow);
         self.sema.pattern_member_access = false;
@@ -4742,7 +4742,13 @@ impl Substituter<'_, '_, '_> {
         if let Some(errors) = written {
             if let Ok(r) = r {
                 let kept_expr = self.sema.note_written_spec_expr(c, r, None, carry_mark);
-                let kept_oper = self.sema.note_written_spec_oper(c, r, None, true, carry_mark);
+                let kept_oper = self.sema.note_written_spec_oper(
+                    c,
+                    r,
+                    None,
+                    crate::lookup::AppliedArrow::Unapplied,
+                    carry_mark,
+                );
                 self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
                 self.callee_noted = Some((c, r));
             } else {

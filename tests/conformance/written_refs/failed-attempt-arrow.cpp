@@ -1,7 +1,7 @@
 // A failed attempt records the written `->` whose member access failed after
 // it ([expr.ref]/2, [over.ref]/1, spec/ast.md §18.14.12): `(builtin)` on a
-// pointer or array, `(unresolved)` on anything else, as the `(*p).` twin
-// records its `*`. A `->` that was not applied has no row.
+// pointer or array, `(unresolved)` on anything else; the `(*p).` twin has a
+// row for its `*`. A `->` that was not applied has no row.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: failed-attempt-arrow.refs

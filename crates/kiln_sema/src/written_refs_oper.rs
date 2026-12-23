@@ -39,6 +39,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, Span};
 
 use crate::Sema;
+use crate::lookup::AppliedArrow;
 use crate::overload::adl::AdlFacts;
 use crate::written_keys::RowKeys;
 
@@ -953,16 +954,15 @@ impl Sema<'_, '_> {
     /// `pattern` is a dependent operator's node, what its token selected in
     /// the current specialization is that entry's row (spec/ast.md
     /// §18.13.6, §18.13.7, WP-3789). A fold-expression's rows are made per
-    /// application ([`Self::note_written_spec_fold`]). A member access
-    /// refused before its `->` was applied (`!arrow_applied`) has no row of
-    /// it and stays charged. Callers test `WrittenRefs::has_pattern_nodes`
-    /// first.
+    /// application ([`Self::note_written_spec_fold`]). `applied` is what
+    /// the `->` of a member access was applied to. Callers test
+    /// `WrittenRefs::has_pattern_nodes` first.
     pub(crate) fn note_written_spec_oper(
         &mut self,
         pattern: ExprId,
         rebuilt: ExprId,
         operands: Option<&[ExprId]>,
-        arrow_applied: bool,
+        applied: AppliedArrow,
         carry_mark: crate::written_specs::CarryLookupMark,
     ) -> bool {
         if rebuilt == pattern {
@@ -991,11 +991,9 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, Some(rebuilt));
             return false;
         };
-        let picks = if arrow && !arrow_applied {
-            Vec::new()
-        } else if arrow {
+        let picks = if arrow {
             let at = self.ast.written_refs.get(w).range.lo;
-            self.written_arrow_sels(w, rebuilt, at)
+            self.written_arrow_sels(w, rebuilt, at, applied)
         } else {
             self.written_oper_sels(w, pattern, rebuilt, operands)
         };
@@ -1748,17 +1746,50 @@ impl Sema<'_, '_> {
         self.ast.types.as_record(self.base_element(ty))
     }
 
+    /// Notes, for the member access being rebuilt, that its `->` is applied
+    /// to `object`, which did not fail itself ([expr.ref]/2). The first call
+    /// counts: a builder can hand the converted object to another one. A
+    /// still dependent object says nothing about the operator.
+    pub(crate) fn note_applied_arrow(&mut self, object: ExprId, arrow: bool) {
+        let t = self.ety(object);
+        if arrow
+            && matches!(self.written_walk_prov.applied_arrow, AppliedArrow::Unapplied)
+            && !self.ast.types.is_dependent(t)
+        {
+            self.written_walk_prov.applied_arrow = AppliedArrow::To { object: t, chain: None };
+        }
+    }
+
+    /// The `->` noted by [`Self::note_applied_arrow`] called `operator->` up
+    /// to the call `end`, which gave a non-class object ([over.ref]/1).
+    pub(crate) fn note_applied_arrow_chain(&mut self, end: ExprId) {
+        if let AppliedArrow::To { chain, .. } = &mut self.written_walk_prov.applied_arrow {
+            *chain = Some(end);
+        }
+    }
+
     /// What the `->` at `at` of the rebuilt member access `r` applied:
     /// each `operator->` in application order ([over.ref]/1); a built-in
     /// `->` (a pointer) nothing; a class object with no `operator->`
-    /// (diagnosed) a failure. A member access that failed after its `->`
-    /// is an error expression over the object `->` was applied to
-    /// (WP-5603); one over nothing, or over an object that failed itself
-    /// or is still dependent, applied none.
-    fn written_arrow_sels(&mut self, w: WrittenRefId, r: ExprId, at: Loc) -> Vec<OperSel> {
+    /// (diagnosed) a failure. For a member access that failed, `applied`
+    /// says it, not the operands of the error expression; with nothing
+    /// applied there is no row (WP-5603).
+    fn written_arrow_sels(
+        &mut self,
+        w: WrittenRefId,
+        r: ExprId,
+        at: Loc,
+        applied: AppliedArrow,
+    ) -> Vec<OperSel> {
         let x = self.written_oper_peel(r);
+        let (failed_object, mut cur) = if !self.is_err_expr(x) {
+            (None, self.written_arrow_outermost(x, at))
+        } else if let AppliedArrow::To { object, chain } = applied {
+            (Some(object), chain)
+        } else {
+            return Vec::new();
+        };
         let mut chain = Vec::new();
-        let mut cur = self.written_arrow_outermost(x, at);
         while let Some(c) = cur.map(|c| self.written_oper_peel(c))
             && self.ast.exprs.get(c).kind() == ExprKind::CXXOperatorCallExpr
             && self.ast.exprs.operator_call_op(c) == OO::Arrow
@@ -1774,16 +1805,7 @@ impl Sema<'_, '_> {
                 .map(|&c| self.written_call_sel(w, c, 0, OO::Arrow, None))
                 .collect();
         }
-        if self.is_err_expr(x) {
-            let mut kids = Vec::new();
-            self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
-            let Some(object) = kids
-                .first()
-                .map(|&b| self.ety(b))
-                .filter(|&t| !self.is_error_type(t) && !self.ast.types.is_dependent(t))
-            else {
-                return Vec::new();
-            };
+        if let Some(object) = failed_object {
             let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]));
             return vec![if self.ast.types.is_pointer(object) || self.ast.types.is_array(object) {
                 OperSel::Builtin(None, rs, None)

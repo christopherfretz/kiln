@@ -4587,8 +4587,9 @@ fn keys_ok(
             return k.root.is_empty() && k.unaccounted != SUBST_NO_ACCOUNT;
         }
         if kind == SubstKind::PartialMatch {
-            // A failed match goes on after a failed argument, so `Failed`
-            // can stand before or between the argument slots (WP-5603).
+            // The slots after one that trapped an error but returned a result
+            // are substituted, so `Failed` can stand before or between the
+            // argument slots of a failed match (WP-5603).
             let failed = outcome == SubstOutcome::Failed;
             let failed_ok = |x: &SlotRec| failed && matches!(x, SlotRec::Failed);
             let arg = |x: &SlotRec| matches!(x, SlotRec::Args(_)) || failed_ok(x);
@@ -6663,9 +6664,19 @@ mod tests {
             reason: FailReason::CHILD.raw(),
             after_failure: 0,
         });
-        // An argument slot after a failed one (WP-5603).
-        partial.root[1] = SlotRec::Failed;
-        partial.root.insert(2, partial.root[0].clone());
+        // An argument slot after a failed one, then a failed slot after a
+        // parameter type slot and after a not-reached one (WP-5603).
+        let (arg, ty) = (partial.root[0].clone(), partial.root[1].clone());
+        assert!(matches!((&arg, &ty), (SlotRec::Args(_), SlotRec::Type(_))));
+        partial.root = vec![
+            arg.clone(),
+            SlotRec::Failed,
+            arg,
+            ty,
+            SlotRec::Failed,
+            SlotRec::NotReached(0),
+            SlotRec::Failed,
+        ];
         partial.delegations[0].linked = true;
 
         let mut deduction = t.keys[1].clone();

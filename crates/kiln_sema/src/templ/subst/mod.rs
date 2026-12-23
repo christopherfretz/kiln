@@ -300,10 +300,6 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// when lookup of the terminal name fails and returns a qualifier-less
     /// recovery expression (WP-4254).
     pub(crate) subst_expr_nns: Option<(kiln_ast::ExprId, NnsId)>,
-    /// The pattern member access whose rebuild was refused before its `->`
-    /// was applied to the substituted object, so `note_written_spec_oper`
-    /// records no `->` row for it (spec/ast.md §18.14.12, WP-5603).
-    pub(crate) arrow_unapplied: Option<kiln_ast::ExprId>,
     /// Pattern `WrittenRefId` of the current nested-name-specifier component
     /// being substituted, walked leftward through `RefQualifier` so multi-level
     /// dependent qualifiers attach completion attempts to their exact NNS entry.
@@ -393,7 +389,6 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             enclosing_locals_seeded: false,
             failed_nns: None,
             subst_expr_nns: None,
-            arrow_unapplied: None,
             nns_qual_entry: None,
         }
     }
