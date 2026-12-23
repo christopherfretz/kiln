@@ -9,4 +9,9 @@ rounds_plain        9->6     9->9     9->6
 nondep_gcc_moves    9->6     6->6     9->9
 nondep_same_gap     9->9     6->9     9->9
 nondep_plain_ctl    9->9     9->9     (not run)
+queue_constexpr_added  9->6  6->6     6->6
+queue_constexpr_moved  9->6  6->6     6->6
+queue_root_only        9->6  6->6     6->6
+queue_variable_added   9->6  6->6     6->6
+queue_variable_moved   9->6  6->6     6->6
 kind_*: see TABLE.txt (not re-run here)
