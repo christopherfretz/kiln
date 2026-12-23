@@ -194,7 +194,7 @@ A single variable whose evaluation cannot finish (limit, stack, invalid initiali
 
 [read] Further traces that a dump does not show:
 - Each decided variable carries its fact and may carry its evaluated value. A dump made after the call with fact printing on would show the words.
-- `linkage_names` reads the facts, so it can answer "unknown initialization" less often after the call than before.
+- `linkage_names` reads the facts, so its answer changes after the call, in two ways: "unknown initialization" becomes a known symbol set, and the emission of an unused discardable variable with a dynamic initializer that has side effects, or with a registered destructor, changes from "on use" to "always, retained". The second is a changed known answer, not only a filled gap. (Corrected: an earlier text of this report named only the first.)
 - The evaluation can define an implicit destructor, comparison or exception specification that nothing in the unit had asked for. It never instantiates a function body. No corpus unit showed this.
 
 So a client that digests the tree should do it before the call.
@@ -247,7 +247,7 @@ Partly held. [read] Every parse records `SpecInfo::point_of_instantiation: Loc` 
 - For a use inside another template the place is the line in that template's text, the same for all its specializations.
 - The entity that asked (which type, which field) is not kept. It is known only while the parse runs.
 
-Filling the missing place means passing the call's location into the conversion trial: a small change, no new storage. Naming the requester means storing one id per specialization in every parse: 4 bytes each, under 35 KB on the units measured. [estimate]
+Filling the missing place means passing the call's location into the conversion trial: no new storage, but about ten call sites, and two diagnostic notes that have no location today get clang's: "implicit instantiation first required here" and "in instantiation of template class ... requested here". [measured: two small files, levels 22 and 19, against clang++ 22] Naming the requester means storing one id per specialization in every parse: 4 bytes each, under 35 KB on the units measured. [estimate]
 
 ### 3.2 Can the row of a resolved call name the candidates ADL added and resolution rejected?
 
@@ -300,7 +300,7 @@ At 12 bytes a row that is under 100 KB, only when asked for. [estimate]
 1. **A unit with errors**: refuse, or answer for the variables without errors, as the option does? Proposed: refuse. A partial list looks complete. The option keeps its behaviour, so test 1 compares only units without errors through the public call.
 2. **The new entry `run_front_end_unit` with `ParsedUnit`**: accepted? The client changes one call, and reads through `unit.front_end()`.
 3. **The mark `IfUsed`**: accepted, instead of running code generation for certainty (+3.5 to +50 %)?
-4. **`linkage_names` after the call** may know more than before it. Accept and document (proposed), or hide the facts from it?
+4. **`linkage_names` after the call** answers differently from before it (2 (f)). Hide the facts from it (now proposed), or accept and document? Hiding: before it returns, the call writes back the fact bits and the evaluated value of every variable it touched, so every reader sees the unit as before; the answer then has to carry each constant's value in its row. About 60 lines and a test.
 5. **Landing order** with the pending change to the facts: either works; landing this one second avoids a repeat of the corpus comparison.
 
 ## 5. Public-text draft
