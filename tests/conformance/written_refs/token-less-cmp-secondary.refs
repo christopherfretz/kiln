@@ -1,0 +1,46 @@
+10:16-10:31  type  'strong_ordering' -> std::strong_ordering@8:8 in=std::strong_ordering::less@10:32 shared=std::strong_ordering::equal@10:38,std::strong_ordering::greater@10:45 how=injected
+11:36-11:51  type  'strong_ordering' -> std::strong_ordering@8:8 in=(anonymous)@11:51 how=injected
+12:35-12:50  type  'strong_ordering' -> std::strong_ordering@8:8 in=(anonymous)@12:50 how=injected
+16:39-16:45  type  'member' -> n::member@16:8 in=(anonymous)@16:46 how=injected
+16:84-16:90  type  'member' -> n::member@16:8 in=(anonymous)@16:91 how=injected
+16:99-16:105  type  'member' -> n::member@16:8 in=(anonymous)@16:106 how=injected
+18:23-18:29  type  'before' -> n::before@17:8 in=(anonymous)@18:30 routes=ord(n@15:11->n::before@17:8)
+18:38-18:44  type  'before' -> n::before@17:8 in=(anonymous)@18:45 routes=ord(n@15:11->n::before@17:8)
+19:1-19:4  nns  'std' -> std@7:11 in=n::operator<=>@19:22 routes=ord(::->std@7:11)
+19:6-19:21  type  'strong_ordering' -> std::strong_ordering@8:8 q=19:1 in=n::operator<=>@19:22 routes=qual(std@7:11->std::strong_ordering@8:8)
+19:40-19:46  type  'before' -> n::before@17:8 in=(anonymous)@19:47 routes=ord(n@15:11->n::before@17:8)
+19:55-19:61  type  'before' -> n::before@17:8 in=(anonymous)@19:62 routes=ord(n@15:11->n::before@17:8)
+20:8-20:14  redecl  'before' -> n::before@17:8 in=n::before@20:8
+20:39-20:45  type  'before' -> n::before@17:8 in=(anonymous)@20:46 how=injected
+20:86-20:92  type  'before' -> n::before@17:8 in=(anonymous)@20:93 how=injected
+21:46-21:52  type  'hidden' -> n::hidden@21:8 in=(anonymous)@21:53 how=injected
+21:61-21:67  type  'hidden' -> n::hidden@21:8 in=(anonymous)@21:68 how=injected
+21:93-21:99  type  'hidden' -> n::hidden@21:8 in=(anonymous)@21:100 how=injected
+24:23-24:24  nns  'a' -> a@23:11 in=(anonymous)@24:35 routes=ord(::->a@23:11)
+24:26-24:34  type  'ordinary' -> a::ordinary@23:22 q=24:23 in=(anonymous)@24:35 routes=qual(a@23:11->a::ordinary@23:22)
+24:43-24:44  nns  'a' -> a@23:11 in=(anonymous)@24:55 routes=ord(::->a@23:11)
+24:46-24:54  type  'ordinary' -> a::ordinary@23:22 q=24:43 in=(anonymous)@24:55 routes=qual(a@23:11->a::ordinary@23:22)
+25:22-25:30  redecl  'ordinary' -> a::ordinary@23:22 in=a::ordinary@25:22
+25:55-25:63  type  'ordinary' -> a::ordinary@23:22 in=(anonymous)@25:64 how=injected
+27:37-27:38  nns  'b' -> b@26:11 in=(anonymous)@27:45 routes=ord(::->b@26:11)
+27:40-27:44  type  'used' -> b::used@26:22 q=27:37 in=(anonymous)@27:45 routes=qual(b@26:11->b::used@26:22)
+27:53-27:54  nns  'b' -> b@26:11 in=(anonymous)@27:61 routes=ord(::->b@26:11)
+27:56-27:60  type  'used' -> b::used@26:22 q=27:53 in=(anonymous)@27:61 routes=qual(b@26:11->b::used@26:22)
+28:21-28:22  nns  'u' -> u@27:11 in=b::operator==@28:24 routes=ord(::->u@27:11)
+28:24-28:34  using-decl  'operator==' -> u::operator==@27:20 q=28:21 in=b::operator==@28:24 routes=qual(u@27:11->u::operator==@27:20)
+28:43-28:47  redecl  'used' -> b::used@26:22 in=b::used@28:43
+28:72-28:76  type  'used' -> b::used@26:22 in=(anonymous)@28:77 how=injected
+30:37-30:38  nns  'c' -> c@29:11 in=(anonymous)@30:48 routes=ord(::->c@29:11)
+30:40-30:47  type  'through' -> c::through@29:22 q=30:37 in=(anonymous)@30:48 routes=qual(c@29:11->c::through@29:22)
+30:56-30:57  nns  'c' -> c@29:11 in=(anonymous)@30:67 routes=ord(::->c@29:11)
+30:59-30:66  type  'through' -> c::through@29:22 q=30:56 in=(anonymous)@30:67 routes=qual(c@29:11->c::through@29:22)
+31:31-31:32  using-directive  'v' -> v@30:11 in=using-directive@31:15 routes=ord(::->v@30:11)
+31:41-31:48  redecl  'through' -> c::through@29:22 in=c::through@31:41
+31:73-31:80  type  'through' -> c::through@29:22 in=(anonymous)@31:81 how=injected
+token-less  16:67  defaulted-cmp-member[0] -> n::member::operator==@16:22 in=n::operator!=@16:67 rewritten how=member adl-ns=n@15:11 adl-cls=n::member@16:8 adl-bring=n@15:11<-n::member@16:8 names=operator!=,operator== routes=none
+token-less  20:22  defaulted-cmp-member[0] -> n::operator==@18:6 in=n::before::operator!=@20:22 rewritten how=both adl-ns=n@15:11 adl-cls=n::before@17:8 adl-bring=n@15:11<-n::before@17:8 names=operator!=,operator== routes=ord(n@15:11->n::operator==@18:6),adl-ns(n@15:11->n::operator==@18:6)
+token-less  20:70  defaulted-cmp-member[0] -> n::operator<=>@19:22 in=n::before::operator<@20:70 rewritten how=both adl-ns=n@15:11 adl-cls=n::before@17:8 adl-bring=n@15:11<-n::before@17:8 names=operator<,operator<=> routes=ord(n@15:11->n::operator<=>@19:22),adl-ns(n@15:11->n::operator<=>@19:22)
+token-less  21:76  defaulted-cmp-member[0] -> n::operator==@21:29 in=n::hidden::operator!=@21:76 rewritten how=adl adl-ns=n@15:11 adl-cls=n::hidden@21:8 adl-bring=n@15:11<-n::hidden@21:8 names=operator!=,operator== routes=adl-friend(n::hidden@21:8->n::operator==@21:29)
+token-less  25:38  defaulted-cmp-member[0] -> operator==@24:6 in=a::ordinary::operator!=@25:38 rewritten how=unqualified adl-ns=a@23:11 adl-cls=a::ordinary@23:22 adl-bring=a@23:11<-a::ordinary@23:22 names=operator!=,operator== routes=ord(::->operator==@24:6)
+token-less  28:55  defaulted-cmp-member[0] -> u::operator==@27:20 found=b::operator==@28:24 in=b::used::operator!=@28:55 rewritten how=both adl-ns=b@26:11 adl-cls=b::used@26:22 adl-bring=b@26:11<-b::used@26:22 names=operator!=,operator== routes=ord(b@26:11->b::operator==@28:24),adl-ns(b@26:11->b::operator==@28:24)
+token-less  31:56  defaulted-cmp-member[0] -> v::operator==@30:20 in=c::through::operator!=@31:56 rewritten how=unqualified udir=v@31:15 adl-ns=c@29:11 adl-cls=c::through@29:22 adl-bring=c@29:11<-c::through@29:22 names=operator!=,operator== routes=ord(::,udir=v@31:15->v::operator==@30:20)

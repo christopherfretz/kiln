@@ -5,7 +5,6 @@
 //@ std: c++20
 //@ args: -fclang-compat=19
 //@ skip(clang): -fclang-compat is kiln's option
-//@ xfail(kiln): WP-5610, at level 19 a defaulted secondary comparison is deleted when unqualified lookup finds its non-member operator
 
 // A forward-declared `==` template.
 namespace c06 {

@@ -1,0 +1,11 @@
+Dumping test_call:
+FunctionDecl test_call 'int (const n::M &)'
+|-ParmVarDecl used m 'const n::M &'
+`-CompoundStmt
+  `-ReturnStmt
+    `-CallExpr 'int'
+      |-ImplicitCastExpr 'int (*)(const n::M &, int)' <FunctionToPointerDecay>
+      | `-DeclRefExpr 'int (const n::M &, int)' lvalue Function 'f' 'int (const n::M &, int)'
+      |-DeclRefExpr 'const n::M' lvalue ParmVar 'm' 'const n::M &'
+      `-IntegerLiteral 'int' 1
+
