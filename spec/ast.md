@@ -14279,7 +14279,10 @@ component, and `Sema::act_on_reflect_name`, `act_on_reflect_dependent`,
 Rule: the entry has the entity, `found`, routes, qualifier, flags and
 enclosing declaration of the same name written without `^^` in the same
 scope. The routes are those of the operand's own lookup; no second
-lookup runs for them.
+lookup runs for them. The entity is what lookup found, as in every
+row: it is compared with what the reflection holds through
+`Ast::reflected_key`, and for a type `TypeEntity::is_named_by`
+(§18.12.11), never by its raw id.
 
 | operand | role | entity |
 |---|---|---|
@@ -18534,19 +18537,53 @@ and function types.
 (§4.4, "The entity key"). A row's `entity` and `found` are what lookup
 found: `ff` in `ff(1)` may name a later redeclaration, or the entity's
 key may be a friend of a class template that declared it first (three
-different ids for one function), and `&O::ua` names an anonymous union's
-member through its `IndirectField` while the reflection holds the member.
-Compare through `Ast::reflected_key(d)`, never the raw row id:
+different ids for one function), `&O::ua` names an anonymous union's
+member through its `IndirectField` while the reflection holds the member,
+and a row that redeclares or befriends a template (`template<class T>
+struct TO;`, `template<class U> friend struct TO;`, `template<class T>
+void ft(T) { }`, `template<class T> int S::sv = 0;`, a repeated
+`template<class T> using AT = ...;`) has the template's pattern as its
+entity while the reflection holds the template. Compare through
+`Ast::reflected_key(d)`, which looks through all of these, never the raw
+row id.
+
+The `entity` or `owner` of an answer computed in a template's own body
+from `std::meta::access_context::current()` is the template's pattern;
+pass both through `reflected_key` before comparing. `^^x` in a template is
+dependent and has no value there, but that scope is not dependent: in
+`template<class T> void ft(int p)` it is the pattern of `ft`, and the
+first of its `parameters_of` has that pattern as its `owner`. It is
+another reflection than `^^ft`, so the answer keeps the pattern. No other
+answer is changed by `reflected_key`. Below, `entity` and `owner` stand
+for the result:
 
 - `Entity`: `entity == reflected_key(row.entity)`, and with a `template`
-  also `template == reflected_key(row.found)`;
-- `Type(q)`: `type_entity(q).named() == reflected_key(row.entity)`,
-  where `named()` is the template of a template-id, else the entity. The
-  arguments and qualifiers are in `q`;
-- `Param(i)` of `f`: each declaration of a function has its own
+  also `template == reflected_key(row.found)`. A row that targets a
+  specialization of a function or variable template (`template<> void
+  ft<char>(char);`, `template void ft<int>(int);`, `friend void
+  ft<int>(int);`, `template<> int vt<char>;`) has the template as its
+  entity and no `found`: `template == reflected_key(row.entity)` says that
+  it names the template, not which specialization;
+- `Type(q)`: `type_entity(q).is_named_by(reflected_key(row.entity))`. This
+  is the one rule for types: true when the row names the type's entity or
+  its template. Neither the row's role nor its `found` tells which of the
+  two a row has, the spelling does: with template arguments it is the
+  template (`TO<int>::s`, `struct B : TO<int>`), as the
+  injected-class-name the specialization (`D::TO::s` with `struct D :
+  TO<int>`, `struct B : D::TO`, `^^TO` inside `struct Z : TO<int>` or
+  inside `template<> struct TO<char>`), and both occur under the roles
+  `Base`, `MemInit`, `Nns`, `Elaborated` and `UsingDecl`. A match on the
+  template says "this row names the type's template": the arguments, like
+  the qualifiers, are compared through `q`. The injected-class-name inside
+  the primary template or a partial specialization (`template<class T>
+  struct TO<T &> { TO *self; };`) names the template `TO` in this sense,
+  not which partial specialization. The type of `self` is the pattern's or
+  the partial specialization's own, and `type_entity` gives it that
+  template too, through the same lookup as `reflected_key`;
+- `Param(i)` of `owner`: each declaration of a function has its own
   `ParmVar`s and a row names one of them, so the way is from the row to
   the part: row entity `p` is that parameter when `decls.param(p).index`
-  is `i` and `reflected_key` of its context is `f`. Rows of a template's
+  is `i` and `reflected_key` of its context is `owner`. Rows of a template's
   pattern name the pattern's parameters, which a pack shifts. The other
   parts have no row.
 
@@ -18561,10 +18598,16 @@ properties are those of the redeclaration chain (`Ast::first`, §4.4).
 - An alias under a qualifier of its own is not kept
   (`Ast::reflection_type`): with `using TS = S;`, the row of `^^const TS`
   names `TS` and the answer's type entity is `S`.
+- A row on a constructor's or destructor's name (`using TO<int>::TO;`,
+  `p->~TO()`) has that function as its entity and does not name the type.
+  A destructor's name has a second row of role `Type` that does (§18.4).
 - Two refusals: `dms(m) == None` (a query while the parse runs, or a
   table a caller replaced), and an annotation with ordinal `None`: it is
-  in no list, because an explicit specialization dropped the annotations
-  instantiated from the pattern after it was reflected.
+  in no list, because an explicit specialization dropped or replaced the
+  annotations instantiated from the pattern after it was reflected. A
+  parameter's annotation is replaced: `annotations_of` of the parameter
+  then lists a new one with the same value, so the refusal does not say
+  that the place has no annotation.
 - No id in an answer is stable across parses. Declarations have
   `decl_identity_key` (§18.12.10); constants, types and descriptions are
   written by their content.

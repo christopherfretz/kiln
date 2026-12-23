@@ -26,6 +26,8 @@ class access_context {
   info scope; info designating;
   consteval access_context(info s, info d) noexcept : scope(s), designating(d) {}
 public:
+  static consteval access_context current() noexcept;
+  consteval info scope_() const noexcept { return scope; }
   static consteval access_context unchecked() noexcept { return {info(), info()}; }
 };
 struct data_member_options {
