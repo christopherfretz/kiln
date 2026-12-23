@@ -10100,11 +10100,11 @@ strict-diags and generated from clang 22.
 A class that an implicit conversion sequence completes is given no point
 of instantiation (`Sema::require_complete_operand`). Its note, and the
 note of the match of its partial specializations, names the operand
-instead, as clang does
-(`InstFrame::operand`; WP-5769): where the operand begins for its own class
-and for a list's target class, its operator's or member's place
-(`Sema::expr_loc`) for the class another operand is converted to. Nothing
-else reads that place. Tests
+instead, as clang does (`InstFrame::operand`; WP-5769): where the operand
+begins for its own class and for a list's target class, its operator's or
+member's place (`Sema::expr_loc`) for the class another operand is
+converted to. Only diagnostics read that place (the note, and the frame of
+the diagnostic's record, spec/diag.md §10.6). Tests
 `temp.inst/class-completed-by-conversion-note.cpp` and
 `temp.inst/partial-specialization-matched-by-conversion-note.cpp`.
 
