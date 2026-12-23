@@ -60,6 +60,10 @@ pub(crate) struct VarInfo {
     /// clang `EvaluateAsRValue`): `const` non-volatile with an initializer
     /// (clang `findCompleteObject` only notes such a read).
     pub lax: bool,
+    /// The initialization was settled as dynamic at the declaration
+    /// ([`kiln_ast::decl::VarSpec::is_init_final`]): no read evaluates the
+    /// initializer again.
+    pub init_final: bool,
 }
 
 /// Whether variable `d` is declared `constexpr` (on any declaration).
@@ -75,6 +79,7 @@ pub(crate) fn var_info(ast: &Ast, d: DeclId) -> VarInfo {
         ty: ast.decls.get(d).ty().unwrap_or(QualType::INT),
         is_const: false,
         lax: false,
+        init_final: false,
     };
     // A template parameter object ([temp.param]/8): a `const` object
     // whose value is the template argument's.
@@ -98,6 +103,7 @@ pub(crate) fn var_info(ast: &Ast, d: DeclId) -> VarInfo {
             if info.init.is_none() && v.init.is_some() {
                 info.init = v.init;
                 info.state = v.eval.state();
+                info.init_final = v.spec.is_init_final();
                 info.ty = ast.decls.get(r).ty().unwrap_or(info.ty);
             }
         }
@@ -2523,8 +2529,9 @@ impl Oven {
             }
             VarEvalState::NotConstant => match info.init {
                 // Not constant-initialized: a fold reads the value of its
-                // initializer evaluated non-manifestly (below).
-                Some(init) if info.usable || info.lax => {
+                // initializer evaluated non-manifestly (below), unless a
+                // dynamic initializer was settled at the declaration.
+                Some(init) if (info.usable || info.lax) && !info.init_final => {
                     if self.run.nesting < MAX_NESTING {
                         self.refold_var_init(b, g, d, ty, init, top, hu)
                     } else {

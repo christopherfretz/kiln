@@ -1,0 +1,52 @@
+# name | exit code (clang 19 and 22) | static data (clang 19 and 22) | recorded words (kiln)
+# name ! static data kiln emits ! why it differs from clang
+h03_static_const | 55 | _ZZ1gvE1v=global i32 0; init 0; guard 1 | v dynamic/trivial
+h03b_static_const_addr | 55 | _ZZ1gvE1v=global i32 0; init 0; guard 1 | v dynamic/trivial
+h07_tmpl_static_const | 55 | _ZZ2slIiEDavE1v=global i32 0; x=global i32 4; init 0; guard 1 | v early-static/trivial, x constant/trivial
+h07_tmpl_static_const ! _ZZ2slIiEDavE1v=constant i32 55; x=global i32 4; init 0; guard 0 ! clang keeps a failed evaluation cached and emits a guard
+h14_tmpl_late_control | 30 | _ZZ2slIiEDavE1v=global i32 30; x=global i32 4; init 0; guard 0 | v constant/trivial, x constant/trivial
+h15_tmpl_int_ret | 30 | _ZZ2slIiEivE1v=global i32 30; x=global i32 0; init 1; guard 0 | v constant/trivial, x dynamic/trivial
+n06_ns_const | 55 | _ZL1v=global i32 0; init 1; guard 0 | v dynamic/trivial
+n07_ns_extern_const | 55 | v=global i32 0; init 1; guard 0 | v dynamic/trivial
+q01_read_before_init | 0 | early=global i32 0; w=global i32 0; init 2; guard 0 | early dynamic/trivial, w dynamic/trivial
+q02_read_in_function | 0 | early=global i32 0; w=global i32 0; init 2; guard 0 | early dynamic/trivial, w dynamic/trivial
+r11_class_completed_later_addr | 1 | a=global %struct.A zeroinitializer; b=global %struct.B zeroinitializer; v=global i8 1; init 0; guard 0 | v constant/trivial, a constant/trivial, b constant/trivial
+t01_vt_implicit | 30 | _Z1mIiE=global i32 30; x=global i32 0; init 1; guard 0 | m constant/trivial, x dynamic/trivial, m constant/trivial
+t02_vt_const | 55 | _Z1mIiE=global i32 0; x=global i32 0; init 2; guard 1 | m dynamic/trivial, x dynamic/trivial, m dynamic/trivial
+t03_member | 30 | _ZN1XIiE1mE=global i32 30; x=global i32 0; init 1; guard 0 | x dynamic/trivial, m constant/trivial
+t04_member_const | 55 | _ZN1XIiE1mE=global i32 0; x=global i32 0; init 2; guard 1 | x dynamic/trivial, m dynamic/trivial
+t05_member_inline | 30 | _ZN1XIiE1mE=global i32 30; x=global i32 0; init 1; guard 0 | m constant/trivial, x dynamic/trivial
+t09_member_late_use_control | 30 | _ZN1XIiE1mE=constant i32 30; init 0; guard 0 | m constant/trivial
+form_o_sc | 55 | _ZZ1gvE1v=global i32 0; init 0; guard 1 | v dynamic/trivial
+form_t_late | 30 | _ZZ2slIiEDavE1v=global i32 30; init 0; guard 0 | v constant/trivial
+form_t_ref | 55 | x=global i32 4; init 0; guard 0 | x constant/trivial
+form_t_sc | 55 | _ZZ2slIiEDavE1v=constant i32 55; x=global i32 4; init 0; guard 0 | v early-static/trivial, x constant/trivial
+shared_s02_static_const | 61 | _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+shared_s02_static_const_rev | 41 | _ZZ1tIiEDavE1v=constant i32 30; _ZZ1tIlEDavE1v=constant i32 55; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+shared_s03_static_const_ptr | 61 | _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+shared_s03_static_const_ptr_rev | 41 | _ZZ1tIiEDavE1v=constant i32 30; _ZZ1tIlEDavE1v=constant i32 55; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+shared_s10_vt | 36 | _Z1mIiE=global i32 30; _Z1mIlE=global i32 30; early=global i32 0; init 1; guard 0 | m constant/trivial, m constant/trivial, early dynamic/trivial, m constant/trivial, m constant/trivial
+shared_s11_vt_const | 61 | _Z1mIiE=global i32 0; _Z1mIlE=constant i32 30; early=global i32 0; init 2; guard 1 | m dynamic/trivial, m constant/trivial, early dynamic/trivial, m dynamic/trivial, m constant/trivial
+shared_s11_vt_const_explicit | 61 | _Z1mIiE=global i32 0; _Z1mIlE=constant i32 30; init 1; guard 1 | m constant/trivial, m dynamic/trivial, m constant/trivial
+shared_s12_member | 36 | _ZN1XIiE1mE=global i32 30; _ZN1XIlE1mE=global i32 30; early=global i32 0; init 1; guard 0 | early dynamic/trivial, m constant/trivial, m constant/trivial
+shared_s13_member_const | 61 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=constant i32 30; early=global i32 0; init 2; guard 1 | early dynamic/trivial, m dynamic/trivial, m constant/trivial
+shared_s13_member_const_explicit | 61 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=constant i32 30; init 1; guard 1 | m dynamic/trivial, m constant/trivial
+shared_s14_member_inline | 36 | _ZN1XIiE1mE=global i32 30; _ZN1XIlE1mE=global i32 30; early=global i32 0; init 1; guard 0 | m constant/trivial, m constant/trivial, early dynamic/trivial
+fold_m_static | 55 | _ZZ1gvE1v=global i32 0; init 0; guard 1 | v dynamic/trivial
+fold_x61_static_const | 61 | _ZZ1tIiEDavE1v=global i32 0; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 1 | v early-static/trivial, v constant/trivial, early constant/trivial
+fold_x61_static_const ! _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 ! clang keeps a failed evaluation cached and emits a guard
+fold_x61_static_ptr | 61 | _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+adl_late_post | 55 | _ZN1XIiE1mE=global i32 5; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 1; guard 1 | x constant/trivial, z constant/trivial, m constant/trivial, m dynamic/trivial
+adl_late_pre | 55 | _ZN1XIiE1mE=global i32 5; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 1; guard 1 | x constant/trivial, z constant/trivial, m dynamic/trivial, m constant/trivial
+adl_late_const_post | 55 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 2; guard 2 | x constant/trivial, m dynamic/trivial, z constant/trivial, m dynamic/trivial
+adl_late_const_pre | 5 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 2; guard 2 | x constant/trivial, z constant/trivial, m dynamic/trivial, m dynamic/trivial
+adl_late_const_ctl_post | 5 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 2; guard 2 | x constant/trivial, z constant/trivial, m dynamic/trivial, m dynamic/trivial
+adl_late_const_ctl_pre | 5 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 2; guard 2 | x constant/trivial, z constant/trivial, m dynamic/trivial, m dynamic/trivial
+adl_late_const_twin_post | 55 | _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 1; guard 1 | x constant/trivial, m constant/trivial, z constant/trivial, m dynamic/trivial
+adl_late_const_twin_pre | 55 | _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 1; guard 1 | x constant/trivial, z constant/trivial, m dynamic/trivial, m constant/trivial
+adl_late_ctl_post | 55 | _ZN1XIiE1mE=global i32 5; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 1; guard 1 | x constant/trivial, z constant/trivial, m dynamic/trivial, m constant/trivial
+adl_late_ctl_pre | 55 | _ZN1XIiE1mE=global i32 5; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 1; guard 1 | x constant/trivial, z constant/trivial, m dynamic/trivial, m constant/trivial
+adl_late_twin_post | 55 | _ZN1XIiE1mE=global i32 5; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 1; guard 1 | x constant/trivial, z constant/trivial, m constant/trivial, m dynamic/trivial
+adl_late_twin_pre | 55 | _ZN1XIiE1mE=global i32 5; _ZN1XIlE1mE=global i32 0; x=global i32 4; z=global i32 8; init 1; guard 1 | x constant/trivial, z constant/trivial, m dynamic/trivial, m constant/trivial
+emit_e15_extern_c_static | 7 | c=constant i32 5; init 0; guard 0 | v early-static/trivial, r constant/trivial, c constant/trivial
+emit_e20_static_var_dynamic_read | 10 | _ZL1v=global i32 0; init 1; guard 0 | v dynamic/trivial

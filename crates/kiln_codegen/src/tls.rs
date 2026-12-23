@@ -146,14 +146,17 @@ impl Cg<'_> {
             // not to need dynamic initialization.
             return match init {
                 None => true,
-                Some(i) => !ast.is_trivial_default_construction(i) && self.folds.get(i).is_none(),
+                Some(i) => {
+                    !ast.is_trivial_default_construction(i)
+                        && self.folds.get_var(ast, first, i).is_none()
+                }
             };
         }
         if self.tls_var_def(first).is_none() {
             return true;
         }
         init.filter(|&i| !ast.is_trivial_default_construction(i))
-            .is_some_and(|i| self.folds.get(i).is_none())
+            .is_some_and(|i| self.folds.get_var(ast, first, i).is_none())
     }
 
     /// `Builder.CreateThreadLocalAddress(g)` in the current function:

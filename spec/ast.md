@@ -29320,7 +29320,7 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     value is emitted;
   - otherwise, when `v`'s type is arithmetic, enumeration, pointer,
     pointer to member, vector, or `e` is an initializer list, and `e`
-    folds outside a constant context (clang
+    folds outside a constant context where `v` is emitted (below; clang
     `ConstantEmitter::tryEmitPrivateForVarInit`; integer-pointer casts
     allowed): *early static* ([basic.start.static]/3), the folded value
     is emitted and no initializer runs. A static local in a function
@@ -29330,6 +29330,34 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     namespace-scope or static member variable, ordered or unordered per
     [basic.start.dynamic]), on first use (a static local, guarded), or
     per thread (`thread_local`).
+- **A verdict taken at the declaration stands** (WP-5584). An entity
+  defined after `v` (a `constexpr` function, a `const` object, a friend
+  defined by a later instantiation) does not make constant an initializer
+  that sema evaluated at `v`'s declaration and found not to be
+  (`VarEvalState::NotConstant`, §9.2). The verdict is `v`'s own: the
+  instantiations of a template that share one non-dependent initializer
+  can differ (`kiln_codegen` `Folds::get_var`). In C++ `fold::prepass`
+  evaluates only a variable sema left `NotEvaluated`.
+- **Where the fold outside a constant context runs.** clang emits a
+  variable that must be emitted at its declaration: one whose linkage is
+  not discardable, or that is `used`, or whose initializer or destruction
+  may have side effects (any call has), and a static local where every
+  function around it is emitted so (not an inline, internal or implicitly
+  instantiated one, unless `used` or a constructor function). Its fold
+  sees what is defined there. When that fold fails sema marks the
+  variable (`VarSpec::is_init_final`, bit 24, `Ast::is_init_final`): it
+  is *dynamic*, code generation does not fold it again and no read of it
+  evaluates the initializer again. Any other variable is emitted at the
+  end of the unit, and the fold there sees the later definitions:
+  `constexpr int f(); template <class T> int t() { static const int v =
+  f(); return v; }` with `t<int>` instantiated before `f` is defined is
+  *early static*. In a unit of a named module every variable waits for
+  the end of the unit, but clang keeps the failed verdict of one it looks
+  at before (internal or inline, with a call in its initializer; a static
+  local of a function that is not exported): only those are *dynamic*,
+  and none in an interface unit at `-fclang-compat=19`, nor there in the
+  global module fragment of an implementation unit (the kind of the unit
+  is not known yet). C has no dynamic initialization and no mark.
 - **Destruction** ([basic.start.term]):
   - a trivially destructible type, or a reference: *trivial*, except a
     reference whose dynamic initialization materializes a static or
@@ -29388,7 +29416,8 @@ Option<StaticDestruction> }`, in spare bits 16 to 23 of `VarSpec`
 (`VarSpec::static_init_fact`, `DeclArena::set_static_init_fact`): bits 16
 to 18 the initialization (0 none, 1 constant, 2 early static, 3 dynamic,
 4 not evaluated), 19 to 21 the reason, 22 and 23 the destruction (0
-undecided, 1 trivial, 2 constant, 3 registered). No node grows; a
+undecided, 1 trivial, 2 constant, 3 registered). Bit 24 is
+`is_init_final` (§25.1), set with the option on or off. No node grows; a
 round-trip unit test covers the encoding.
 
 ### 25.4 Dump
@@ -29403,7 +29432,7 @@ dump is unchanged.
 The option is not part of a snapshot's identity (spec/pch.md
 "Identity"). A prefix records no facts, so a snapshot holds none (the
 `VarSpec` bits are carried raw; `FORMAT_VERSION` unchanged). A module
-image never carries them: its writer masks them
+image never carries them or `is_init_final`: its writer masks them
 (`VarSpec::without_static_init_fact`, `IMAGE_VERSION` unchanged), and an
 importer's own definitions get its own facts.
 

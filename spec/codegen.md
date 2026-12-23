@@ -51,6 +51,11 @@ panic and never silently wrong IR.
   initializer it can fold; WP-415): `int g = __builtin_is_constant_evaluated()
   ? x : 7;` is the global `i32 7` with no dynamic initializer, and a
   re-folded initializer is never registered for constant destruction.
+  A variable sema evaluated at its declaration and found not constant is
+  not evaluated in a constant context again, whatever is defined after it,
+  and the results are per variable where the instantiations of a template
+  share an initializer (`Folds::get_var`; spec/ast.md §25.1, WP-5584;
+  `tests/codegen/static_init_late_definition.cpp`).
   A vector initializer is re-folded the same way (`tryEmitPrivate`
   evaluates it as an rvalue: `i4 gv = cv;` with `const i4 cv = {..}` is
   a static initializer; WP-453, §7w). An initializer list is re-folded
