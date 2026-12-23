@@ -1,5 +1,5 @@
 // braced-constant-signature-module-image-run.cpp: a specialization that
-// only the importer forms still has its narrowing (200 does not fit) reported
+// only the importer forms still has its narrowing (400 does not fit) reported
 // (WP-5599).
 //@ module: bcs=Inputs/braced-constant-signature.cppm
 //@ args: -fkiln-bmi-image

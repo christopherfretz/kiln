@@ -2,7 +2,7 @@
 // (`-fkiln-bmi-image`): the importer forms the specializations the module
 // formed before the constexpr functions their signatures call have bodies,
 // and does not check the lists the module checked again; a specialization
-// only the importer forms is checked (`h<int>`; the value of 200 does not
+// only the importer forms is checked (`h<int>`; the value of 400 does not
 // fit, so the other `h` is called), and so is one whose failure is a
 // substitution failure (`in2<int>`) (WP-5599, spec/modules.md §11.11).
 //@ module: bcs=Inputs/braced-constant-signature.cppm

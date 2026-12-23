@@ -4,7 +4,7 @@ export template <class T> auto g(int) -> decltype(char{f<sizeof(T)>()}, 1) { ret
 export template <class T> int g(long) { return 2; }
 export inline int r = g<int>(0);
 
-export template <class T> auto h(int) -> decltype(char{f<sizeof(T) * 50>()}, 1) { return 1; }
+export template <class T> auto h(int) -> decltype(char{f<sizeof(T) * 100>()}, 1) { return 1; }
 export template <class T> int h(long) { return 2; }
 export inline int rh = h<char>(0);
 
@@ -21,5 +21,5 @@ export inline auto ro2 = out2<int>(0);
 export template <class T> struct G { char (*p)[char{f<sizeof(T) * 50>()}]; };
 export inline int rg = sizeof(*G<char>{}.p);
 
-export template <class T> auto only(int) -> decltype(char{f<sizeof(T) * 50>()}, 1) { return 1; }
+export template <class T> auto only(int) -> decltype(char{f<sizeof(T) * 100>()}, 1) { return 1; }
 export inline int ronly = only<char>(0);
