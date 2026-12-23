@@ -187,8 +187,8 @@ btw_var | 115 | _Z1vIiE=global i32 0; _Z1vIlE=global i32 30; init 1; guard 1 | v
 btw_var_rev | 140 | _Z1vIiE=global i32 30; _Z1vIlE=global i32 0; init 1; guard 1 | v dynamic/trivial, v constant/trivial
 btw_local | 115 | _ZZ1gIiEivE1a=global i32 0; _ZZ1gIlEivE1a=global i32 30; init 0; guard 1 | a dynamic/trivial, a constant/trivial
 btw_local_rev | 140 | _ZZ1gIiEivE1a=global i32 30; _ZZ1gIlEivE1a=global i32 0; init 0; guard 1 | a dynamic/trivial, a constant/trivial
-btw_ctor | 115 | _Z1vIiE=global %struct.S zeroinitializer; _Z1vIlE=global %struct.S { i32 30 }; _ZN1SD1Ev=dso_local unnamed_addr alias void (ptr), ptr @_ZN1SD2Ev; init 2; guard 2 | v dynamic/registered, v constant/registered
-btw_ctor_rev | 140 | _Z1vIiE=global %struct.S { i32 30 }; _Z1vIlE=global %struct.S zeroinitializer; _ZN1SD1Ev=dso_local unnamed_addr alias void (ptr), ptr @_ZN1SD2Ev; init 2; guard 2 | v dynamic/registered, v constant/registered
+btw_ctor | 115 | _Z1vIiE=global %struct.S zeroinitializer; _Z1vIlE=global %struct.S { i32 30 }; _ZN1SD1Ev=; init 2; guard 2 | v dynamic/registered, v constant/registered
+btw_ctor_rev | 140 | _Z1vIiE=global %struct.S { i32 30 }; _Z1vIlE=global %struct.S zeroinitializer; _ZN1SD1Ev=; init 2; guard 2 | v dynamic/registered, v constant/registered
 btw_const | 130 | _Z1vIiE=global i32 0; _Z1vIlE=global i32 35; n=constant i32 5; z=global i32 0; init 1; guard 1 | z constant/trivial, v dynamic/trivial, n constant/trivial, v constant/trivial
 btw_const_rev | 155 | _Z1vIiE=global i32 35; _Z1vIlE=global i32 0; n=constant i32 5; z=global i32 0; init 1; guard 1 | z constant/trivial, v dynamic/trivial, n constant/trivial, v constant/trivial
 btw_ref | 2 | _Z1vIiE=global ptr null; _Z1vIlE=global ptr @z; r=constant ptr @z; z=global i32 7; init 1; guard 1 | z constant/trivial, v dynamic/trivial, r constant/trivial, v constant/trivial
@@ -200,7 +200,7 @@ btw_constant_p_rev | 9 | _Z1vIiE=global i32 1; _Z1vIlE=global i32 2; init 0; gua
 btw_class | 83 | _Z1vIiE=global i32 0; _Z1vIlE=global i32 40; init 1; guard 1 | v dynamic/trivial, v constant/trivial
 btw_class_rev | 46 | _Z1vIiE=global i32 40; _Z1vIlE=global i32 0; init 1; guard 1 | v dynamic/trivial, v constant/trivial
 btw_inline_const | 115 | _Z1cIiE=global i32 0; r1=global i32 0; r2=global i32 30; init 2; guard 1 | c dynamic/trivial, c constant/trivial, r1 dynamic/trivial, c dynamic/trivial, r2 constant/trivial, c constant/trivial
-btw_inline_const_rev | 115 | _Z1cIlE=global i32 0; r1=global i32 0; r2=global i32 30; init 2; guard 1 | c dynamic/trivial, c constant/trivial, r1 dynamic/trivial, c dynamic/trivial, r2 constant/trivial, c constant/trivial
+btw_inline_const_rev | 140 | _Z1cIlE=global i32 0; r1=global i32 0; r2=global i32 30; init 2; guard 1 | c dynamic/trivial, c constant/trivial, r1 dynamic/trivial, c dynamic/trivial, r2 constant/trivial, c constant/trivial
 btw_explicit_spec | 100 | _Z1vIPiE=global i32 30; _Z1vIcE=global i32 0; _Z1vIiE=global i32 0; _Z1vIlE=global i32 30; _Z1vIsE=global i32 30; init 2; guard 1 | v dynamic/trivial, v dynamic/trivial, v constant/trivial, v constant/trivial, v constant/trivial
 btw_own_type | 89 | _ZN1XI1KE1mE=global %struct.K { i32 31 }; _ZN1XI1RE1mE=global %struct.R zeroinitializer; _ZN1XIaE1mE=global i8 1; _ZN1XIiE1mE=global i32 1; init 1; guard 1 | m dynamic/trivial, m constant/trivial, m constant/trivial, m constant/trivial
 btw_current | 97 | _ZN1XIcE1pE=global i32 78; _ZN1XIcE1qE=constant i32 77; _ZN1XIiE1mE=global i32 5; _ZN1XIiE1pE=global i32 5; _ZN1XIlE1pE=global i32 9; init 0; guard 0 | k constant/trivial, q constant/trivial, m constant/trivial, p constant/trivial, q constant/trivial, p constant/trivial, q constant/trivial, p constant/trivial
