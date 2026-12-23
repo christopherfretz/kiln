@@ -52,7 +52,7 @@ impl Sema<'_, '_> {
 
     /// `^^` names `target`, which reads its declaration as any other use of
     /// the name does ([`Sema::probe_named_extent`]; spec/ast.md §18.14.11).
-    fn probe_reflect_operand(&mut self, target: Target) {
+    pub(crate) fn probe_reflect_operand(&mut self, target: Target) {
         if let Target::Decl(d, _) = target {
             self.probe_named_extent(d);
         }

@@ -155,6 +155,7 @@ macro_rules! case {
 
 /// Every kind of entity, unqualified, qualified and global.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of cases")]
 fn an_operand_has_the_row_of_its_name() {
     check(
         PRE,
@@ -499,6 +500,8 @@ fn an_operand_charges_a_key_as_its_name_does() {
         template <class T> concept K = lam(1) == 2; template <class T> concept L = true;\n\
         enum E { x = lam(1) }; enum F { x1 = 1 };\n\
         struct S { static int f(long); static int g(long); };\n\
+        struct M { template <class U> static int mt(decltype(lam(1), 1L)); };\n\
+        struct N { template <class U> static int nt(long); };\n\
         int S::f(decltype(lam(1), 1L)) { return 0; }\n\
         template <unsigned long R> struct P {};\n";
     // The operand, its control and the argument for `T`; certified or not.
@@ -513,6 +516,12 @@ fn an_operand_charges_a_key_as_its_name_does() {
         ("^^wt", "wt<int>", "int", true),
         ("^^ft", "&ft<int>", "int", false),
         ("^^gt", "&gt<int>", "int", true),
+        ("^^ft<int>", "&ft<int>", "int", false),
+        ("^^gt<int>", "&gt<int>", "int", true),
+        ("^^ft<T>", "&ft<T>", "int", false),
+        ("^^gt<T>", "&gt<T>", "int", true),
+        ("^^M::mt<T>", "&M::mt<T>", "int", false),
+        ("^^N::nt<T>", "&N::nt<T>", "int", true),
         ("^^K", "K<int>", "int", false),
         ("^^L", "L<int>", "int", true),
         ("^^x", "x", "int", false),

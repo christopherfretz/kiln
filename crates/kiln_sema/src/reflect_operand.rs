@@ -429,7 +429,13 @@ impl Sema<'_, '_> {
         loc: Loc,
         end: Loc,
     ) -> ExprId {
-        self.reflect_template_id(r, name_loc, loc, end).0
+        // A class, alias or variable template-id has read its declaration.
+        let selects = matches!(r, TemplateIdRef::Overload(_));
+        let (e, target) = self.reflect_template_id(r, name_loc, loc, end);
+        if selects {
+            self.probe_reflect_operand(target);
+        }
+        e
     }
 
     /// [`Sema::act_on_reflect_template_id`], with what the template-id

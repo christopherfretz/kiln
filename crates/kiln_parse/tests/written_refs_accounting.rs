@@ -1168,36 +1168,20 @@ fn splice_at(src: &str, at: u32) -> bool {
     s.trim_start().starts_with("[:")
 }
 
-/// The reflection half of [`join`] (§18.4.1, WP-5560): each written `^^`
-/// that reflects a named declaration, or a dependent name, has exactly one
-/// entry marked as its operand's name, which is at the operand and names
-/// that declaration; every marked entry is the operand of a written `^^`.
-/// An operand is found from its entry: the token before the first of its
-/// qualifier is the `^^` (a type-id can have other specifiers first, so a
-/// type has only the second half). Every `CXXReflectExpr` of the file is
-/// read, whether or not a written-expression walk reaches it (the operand
-/// of a splice, a template argument), with the ones instantiation makes at
-/// the same `^^`. The number checked and the mismatches.
-fn join_reflects(
+/// What the expressions of each written `^^` reflect (`None`: a dependent
+/// name), by the offset of the `^^`.
+type Hats = std::collections::BTreeMap<u32, Vec<Option<kiln_ast::DeclId>>>;
+
+/// The written `^^` of `src`, and the lines where a macro writes one (its
+/// operand is not looked for). `offset` gives a location's place in `src`.
+fn written_hats(
     ast: &kiln_ast::Ast,
-    sm: &SourceManager,
-    main: FileId,
     src: &str,
-) -> (usize, Vec<(String, String)>) {
-    use kiln_ast::decl::DeclKind;
+    offset: &dyn Fn(kiln_source::Loc) -> Option<u32>,
+) -> (Hats, HashSet<usize>) {
     use kiln_ast::expr::ExprKind;
     use kiln_ast::reflect::Reflectee;
-    use kiln_ast::written_refs::{QualLink, REF_DEPENDENT, RefRole, WrittenRefId};
-    use std::collections::BTreeMap;
-    let refs = &ast.written_refs;
-    let offset = |l| match sm.offset_of(sm.expansion_loc(l)) {
-        Some((f, o)) if f == main => Some(o),
-        _ => None,
-    };
-    let line = |at: u32| src[..at as usize].matches('\n').count();
-    // What the expressions of each `^^` reflect, by its offset, and the
-    // lines where a macro writes one (its operand is not looked for).
-    let mut hats: BTreeMap<u32, Vec<Option<kiln_ast::DeclId>>> = BTreeMap::new();
+    let mut hats = Hats::new();
     let mut macro_lines = HashSet::new();
     for e in (1..=ast.exprs.len() as u32).map(kiln_ast::ExprId::new) {
         let x = ast.exprs.get(e);
@@ -1206,7 +1190,7 @@ fn join_reflects(
         }
         let Some(at) = offset(x.loc()) else { continue };
         if x.loc().is_macro() {
-            macro_lines.insert(line(at));
+            macro_lines.insert(line_of(src, at));
             continue;
         }
         // The value of a template argument, at the parameter's use.
@@ -1225,6 +1209,39 @@ fn join_reflects(
             _ => {}
         }
     }
+    (hats, macro_lines)
+}
+
+/// The line (from 0) of offset `at` of `src`.
+fn line_of(src: &str, at: u32) -> usize {
+    src[..at as usize].matches('\n').count()
+}
+
+/// The reflection half of [`join`] (§18.4.1, WP-5560): each written `^^`
+/// that reflects a named declaration, or a dependent name, has exactly one
+/// entry marked as its operand's name, which is at the operand and names
+/// that declaration; every marked entry is the operand of a written `^^`.
+/// An operand is found from its entry: the token before the first of its
+/// qualifier is the `^^` (a type-id can have other specifiers first, so a
+/// type has only the second half). Every `CXXReflectExpr` of the file is
+/// read, whether or not a written-expression walk reaches it (the operand
+/// of a splice, a template argument), with the ones instantiation makes at
+/// the same `^^`. The number checked and the mismatches.
+fn join_reflects(
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    main: FileId,
+    src: &str,
+) -> (usize, Vec<(String, String)>) {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{QualLink, REF_DEPENDENT, RefRole, WrittenRefId};
+    use std::collections::BTreeMap;
+    let refs = &ast.written_refs;
+    let offset = |l| match sm.offset_of(sm.expansion_loc(l)) {
+        Some((f, o)) if f == main => Some(o),
+        _ => None,
+    };
+    let (hats, macro_lines) = written_hats(ast, src, &offset);
     // The `^^` before each marked entry.
     let mut marked: BTreeMap<u32, Vec<WrittenRefId>> = BTreeMap::new();
     let mut bad = Vec::new();
@@ -1244,7 +1261,7 @@ fn join_reflects(
         let before = before.strip_suffix('~').unwrap_or(before).trim_end();
         if before.ends_with("^^") {
             marked.entry(before.len() as u32 - 2).or_default().push(id);
-        } else if !macro_lines.contains(&line(lo))
+        } else if !macro_lines.contains(&line_of(src, lo))
             && !matches!(refs.get(id).role, RefRole::Type | RefRole::Template)
         {
             let at = line_col(sm, Scope::Main(main), (main, lo));
