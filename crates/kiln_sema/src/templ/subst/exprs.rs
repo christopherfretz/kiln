@@ -2181,7 +2181,6 @@ impl Substituter<'_, '_, '_> {
                 if relooked.is_none() {
                     root = self.sema.member_root_of(e, q, base, arrow);
                 }
-                self.sema.templ.member_root = root;
                 let res = match relooked {
                     Some((ctx, nns)) => Ok(crate::using::Qualifier { ctx, nns, loc: at }),
                     None => self.member_qualifier(e, q, base, arrow, at),

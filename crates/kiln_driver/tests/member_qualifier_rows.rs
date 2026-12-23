@@ -212,6 +212,72 @@ fn rows_of_a_type_named_first() {
     }
 }
 
+/// The class finds more than one type by the name, the definition's among
+/// them: the access keeps the definition's, and the row does not call it the
+/// class's.
+#[test]
+fn an_ambiguous_name_in_the_class() {
+    let src = format!(
+        "{HEAD}using legacy::In::Base;
+struct X {{ using Base = legacy::In::Base; }}; struct Y {{ struct Base {{}}; }};
+struct D1 : legacy::In::Base, X, Y {{}}; struct D2 : X, Y, legacy::In::Base {{}};
+/*S*/ template <class T> struct C : T {{ int g() {{ return this->Base::m(); }} }};
+int u = C<D1>{{}}.g() + C<D2>{{}}.g();
+"
+    );
+    each_mode("member_rows_ambiguous", &src, |dump, mode| {
+        let at = |spec| nns(dump, line_of(&src, "/*S*/"), spec);
+        let entries = at(false);
+        assert_eq!(entries.len(), 1, "{mode}: {entries:?}");
+        assert_eq!(at(true), [entries[0].clone(), entries[0].clone()], "{mode}");
+    });
+}
+
+/// Naming the variable template instantiates `g` for a class with a `legacy`
+/// of its own, in the middle of the outer access: both keep their rows.
+#[test]
+fn an_instantiation_inside_the_access() {
+    let src = "\
+namespace legacy { struct Base { template <class U> static inline auto v = g(U{}); }; }
+struct EB { template <class U> static inline int v = 1; };
+struct E : EB { struct legacy { using Base = EB; }; };
+template <class T> auto g(T x) { return x.legacy::Base::template v<E>; }
+struct D : legacy::Base {};
+int u = g(D{});
+";
+    each_mode("member_rows_nested", src, |dump, mode| {
+        let rows = nns(dump, 4, true);
+        let routed = rows.iter().filter(|r| r.contains("routes=")).count();
+        let own = rows.iter().filter(|r| r.contains("-> E::legacy")).count();
+        assert_eq!((rows.len(), routed, own), (4, 2, 2), "{mode}: {rows:#?}");
+    });
+}
+
+/// A satisfaction rebuilds a generic lambda's body, whose access stays
+/// dependent on the lambda's own parameter: the names that the class of the
+/// object was asked for are rows of the satisfaction.
+#[test]
+fn an_access_still_dependent_has_rows_by_key() {
+    let src = format!(
+        "{HEAD}
+/*P*/ template <class T> concept C = requires(T t) {{ [](auto y, T z) {{ return z.legacy::In::Base::template f<decltype(y)>; }}; }};
+static_assert(C<D>);
+"
+    );
+    each_mode("member_rows_keyed", &src, |dump, mode| {
+        let keyed: Vec<_> = nns(dump, line_of(&src, "/*P*/"), false)
+            .into_iter()
+            .filter(|r| r.contains(" key=sat:C@"))
+            .collect();
+        if mode.ends_with("-keys") {
+            assert_eq!(keyed.len(), 3, "{mode}: {keyed:#?}");
+            assert!(keyed.iter().all(|r| r.contains("routes=")), "{mode}: {keyed:#?}");
+        } else {
+            assert!(keyed.is_empty(), "{mode}: {keyed:#?}");
+        }
+    });
+}
+
 /// The class of the object has the name too, for the same type: the name is
 /// the class's, so the row has no route, although the definition found the
 /// type through a using-declaration ([basic.lookup.qual.general]/2-3).
@@ -289,6 +355,14 @@ fn no_rows_for_other_first_names() {
         (
             "parameter",
             "template <class U, class T> int g(T x) { return x.U::m(); } int u = g<legacy::In::Base>(D{});",
+        ),
+        (
+            "member_class",
+            "template <class T> struct A { struct N : T {}; int g() { N n; return n.legacy::In::Base::m(); } }; int u = A<D>{}.g();",
+        ),
+        (
+            "local_class",
+            "template <class T> int g(T) { struct L : T {} l; return l.legacy::In::Base::m(); } int u = g(D{});",
         ),
     ] {
         let src = format!("{HEAD}\n/*P*/ {program}\n");
