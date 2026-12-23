@@ -2,6 +2,7 @@
 
 mod elf;
 
+use std::cell::OnceCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -184,19 +185,17 @@ impl Args {
         command_directory: &WorkDir,
         selected: Option<&LlvmInstall>,
     ) -> CompilerIdentity {
-        let driver = match resolve_executable(&self.argv0, command_directory, &self.env) {
-            Ok(driver) => driver,
-            Err(reason) => return CompilerIdentity::unknown(reason),
-        };
-        self.compiler_identity_from_resolved(driver, selected)
+        let program = CommandProgram::new(&self.argv0, command_directory, &self.env);
+        self.compiler_identity_of(&program, selected)
     }
 
-    pub(super) fn compiler_identity_from_resolved(
+    /// [`Self::compiler_identity`] of this command's `program`.
+    pub(crate) fn compiler_identity_of(
         &self,
-        driver: ResolvedDriver,
+        program: &CommandProgram,
         selected: Option<&LlvmInstall>,
     ) -> CompilerIdentity {
-        let mut identity = identify_resolved_compiler(&self.argv0, driver, &self.env, selected);
+        let mut identity = identify_program(&self.argv0, program, &self.env, selected);
         if identity.family.value() != Some(&CompilerFamily::Clang)
             || identity.driver_mode == Fact::Unknown(UnknownReason::ClangOverrideOptions)
         {
@@ -238,28 +237,70 @@ pub fn identify_compiler(
     env: &Environment,
     selected: Option<&LlvmInstall>,
 ) -> CompilerIdentity {
-    let driver = match resolve_executable(argv0, command_directory, env) {
-        Ok(driver) => driver,
-        Err(reason) => return CompilerIdentity::unknown(reason),
-    };
-    identify_resolved_compiler(argv0, driver, env, selected)
+    identify_program(argv0, &CommandProgram::new(argv0, command_directory, env), env, selected)
 }
 
-fn identify_resolved_compiler(
+/// The file of a command's program: resolved once and read at most once
+/// per command, for the identity, the configuration check and the GCC
+/// installation ([`crate::gcc_selection`]). Made for one command and
+/// dropped with it, so no answer outlives the files it came from.
+pub(crate) struct CommandProgram {
+    driver: Result<ResolvedDriver, UnknownReason>,
+    file: OnceCell<Result<elf::Driver, UnknownReason>>,
+}
+
+impl CommandProgram {
+    pub(crate) fn new(argv0: &str, directory: &WorkDir, env: &Environment) -> Self {
+        Self { driver: resolve_executable(argv0, directory, env), file: OnceCell::new() }
+    }
+
+    /// The program of `args`, from the directory the command runs in.
+    pub(crate) fn of(args: &Args) -> Self {
+        Self::new(&args.argv0, &args.command_directory, &args.env)
+    }
+
+    /// The program's file, every symbolic link followed.
+    pub(crate) fn real(&self) -> Result<&Path, UnknownReason> {
+        self.driver.as_ref().map(|driver| driver.real.as_path()).map_err(|&reason| reason)
+    }
+
+    /// Whether the program is this executable, which needs no reading.
+    pub(crate) fn is_this_executable(&self) -> bool {
+        self.real().is_ok_and(|real| std::env::current_exe().is_ok_and(|exe| exe == real))
+    }
+
+    fn file(&self, real: &Path) -> &Result<elf::Driver, UnknownReason> {
+        self.file.get_or_init(|| elf::inspect(real))
+    }
+
+    /// What the file says about itself when it is a GCC driver.
+    pub(crate) fn gcc_driver(&self) -> Option<&elf::GccDriver> {
+        match self.file(self.real().ok()?) {
+            Ok(elf::Driver::Gcc(driver)) => Some(driver),
+            _ => None,
+        }
+    }
+}
+
+fn identify_program(
     argv0: &str,
-    driver: ResolvedDriver,
+    program: &CommandProgram,
     env: &Environment,
     selected: Option<&LlvmInstall>,
 ) -> CompilerIdentity {
+    let driver = match &program.driver {
+        Ok(driver) => driver,
+        Err(reason) => return CompilerIdentity::unknown(*reason),
+    };
     let real_name = driver.real.file_name().and_then(|name| name.to_str());
-    let mut identity = match elf::inspect(&driver.real) {
-        Ok(elf::Driver::Clang { clang_major, llvm_major }) => {
+    let mut identity = match program.file(&driver.real) {
+        &Ok(elf::Driver::Clang { clang_major, llvm_major }) => {
             let multicall = real_name
                 .is_some_and(|name| matches!(unversioned_name(name), "llvm" | "llvm-driver"));
             if multicall && !is_clang_driver_name(argv0) {
                 CompilerIdentity::unknown(UnknownReason::UnrecognizedDriver)
             } else {
-                let mut identity = clang_identity(&driver, clang_major, llvm_major, selected);
+                let mut identity = clang_identity(driver, clang_major, llvm_major, selected);
                 if env.var_os("CCC_OVERRIDE_OPTIONS").is_some() {
                     identity.driver_mode = Fact::Unknown(UnknownReason::ClangOverrideOptions);
                     identity.installed_dir = Fact::Unknown(UnknownReason::ClangOverrideOptions);
@@ -274,8 +315,8 @@ fn identify_resolved_compiler(
                 identity
             }
         }
-        Ok(elf::Driver::Gcc(version)) => {
-            let mut identity = gcc_identity(version, selected);
+        Ok(elf::Driver::Gcc(gcc)) => {
+            let mut identity = gcc_identity(gcc.version(), selected);
             identity.driver_mode = match real_name.map(unversioned_name) {
                 Some(name) if name.ends_with("g++") || name == "c++" => {
                     Fact::known(DriverMode::Gxx, Evidence::CanonicalProgramName)
@@ -287,9 +328,9 @@ fn identify_resolved_compiler(
             };
             identity
         }
-        Err(reason) => CompilerIdentity::unknown(reason),
+        Err(reason) => CompilerIdentity::unknown(*reason),
     };
-    identity.driver_real = Fact::known(driver.real, Evidence::CanonicalPath);
+    identity.driver_real = Fact::known(driver.real.clone(), Evidence::CanonicalPath);
     identity
 }
 
@@ -462,15 +503,15 @@ fn io_reason(error: &io::Error) -> UnknownReason {
     }
 }
 
-pub(super) struct ResolvedDriver {
+struct ResolvedDriver {
     invocation: PathBuf,
     /// LLVM through 18 looks up the name again for `InstalledDir`, ignoring
     /// empty PATH components that the original launch may have used.
     legacy_invocation: Option<PathBuf>,
-    pub(super) real: PathBuf,
+    real: PathBuf,
 }
 
-pub(super) fn resolve_executable(
+fn resolve_executable(
     argv0: &str,
     directory: &WorkDir,
     env: &Environment,

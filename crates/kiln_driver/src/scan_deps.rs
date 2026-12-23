@@ -25,6 +25,7 @@ use kiln_pp::bmi::UnitKind;
 use kiln_source::{SourceManager, Span};
 
 use crate::args::{Args, Lang, program_basename, valid_optional_triple_prefix};
+use crate::compiler_identity::CommandProgram;
 use crate::pp_cmd::Job;
 use crate::{Io, SharedWriter, deps, make_engine};
 
@@ -579,14 +580,15 @@ fn scan(args: &Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned> {
     diag_opts.show_carets = false;
     let dsm = SourceManager::new();
     let drv = make_engine(&dsm, &diag_opts, diags.clone(), None);
-    if crate::refuse_clang_command(args, &drv) {
+    let program = CommandProgram::of(args);
+    if crate::refuse_clang_command(args, &program, &drv) {
         drv.flush();
         return None;
     }
     for e in &args.errors {
         crate::emit_arg_error(e, &drv);
     }
-    let tc = crate::toolchain_of(args, &drv);
+    let tc = crate::toolchain_for(args, &program, &drv);
     let inputs: Vec<_> = args
         .inputs
         .iter()

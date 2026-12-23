@@ -24,6 +24,7 @@ use kiln_source::Span;
 use crate::args::{
     Args, ClangCompatSource, DriverMode, Input, Lang, SEPARATE_OR_EQ, Valued, split_valued,
 };
+use crate::gcc_selection::GccOrigin;
 use crate::toolchain::Toolchain;
 
 /// One frontend job of the fragment: its input and output (`None` under
@@ -104,6 +105,13 @@ pub(crate) fn fragment(args: &Args, tc: &Toolchain, jobs: &[CdbJob<'_>]) -> Stri
         }
         if args.predef.clang_compat_source == ClangCompatSource::ProgramName {
             arg(&format!("-fclang-compat={}", args.predef.clang_compat.major()));
+        }
+        // The fragment names kiln, so the installation the command's own
+        // program chose has to be written (WP-5681).
+        if tc.gcc_origin == GccOrigin::Program
+            && let Some(gcc) = &tc.gcc
+        {
+            arg(&format!("--gcc-install-dir={}", gcc.path));
         }
         for a in &rest {
             arg(a);

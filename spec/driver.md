@@ -70,7 +70,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `--sysroot`, `-isysroot` | sysroot (`-isysroot` wins for headers) |
 | `-resource-dir <dir>` | the builtin headers are in `<dir>/include` |
 | `-stdlib=libstdc++` / `libc++` | C++ standard library headers (default libstdc++) |
-| `--gcc-toolchain=<dir>` | joined only: the GCC installation search looks under `<dir>` instead of `<sysroot>/usr` (see "Toolchain") |
+| `--gcc-toolchain=<dir>` | joined only: the GCC installation search looks under `<dir>`, before the command's own GCC and `<sysroot>/usr` (see "GCC installation") |
 | `--gcc-install-dir=<dir>` | joined only: `<dir>` (`.../lib/gcc/<triple>/<version>`) is the GCC installation; wins over `--gcc-toolchain=`; without a `crtbegin.o` in it, `'<dir>' does not contain a GCC installation` and no GCC |
 | `--llvm-dir=<dir>` | joined only, last wins (WP-1016): `<dir>` is the LLVM installation kiln drives ("LLVM discovery"); not one, or not LLVM 19 or 22, is an error |
 | `-fexperimental-library`, `-fno-experimental-library` | libc++'s experimental library: `__has_feature(experimental_library)` and `__has_extension(experimental_library)` are 1 (a `kiln_pp` feature overlay, as clang's cc1 flag; libc++ derives `_LIBCPP_ENABLE_EXPERIMENTAL` from it), and the link step gets `-fexperimental-library` (clang adds `-lc++experimental`); the last wins (`Args::experimental_library`, WP-461) |
@@ -990,6 +990,16 @@ any other value is the error `unsupported argument '<v>' to option
 '--driver-mode='`. `kiln_driver::run` runs as `kiln++`;
 `kiln_driver::run_as(argv0, ...)` takes the name.
 
+**Compiler launchers** (WP-5681). In `<launcher> <compiler> <arguments>`,
+as a compilation database has it when the build runs its compiler through
+a cache, the compiler is the program for every rule of this section and
+for "GCC installation". The launchers are the programs with the file name
+`ccache`, `sccache`, `distcc` or `icecc`. One launcher is skipped, and
+`Args::launcher` holds it as written. The launcher's first argument is the
+compiler unless it is an option, an `@file` or a file with the extension
+of a source, assembly, object or library file. In that case, and for any
+other program, nothing is skipped.
+
 The program name also supplies a default `-fclang-compat` level when no
 explicit `-fclang-compat=` appears anywhere on the command line (WP-4725,
 WP-4729, `clang_compat_from_program_name`): take the basename, strip `.exe`,
@@ -1254,9 +1264,10 @@ relocatable tree, unpacked anywhere as `<prefix>` (WP-927):
   (`Toolchain::llvm_major`;
   22 when none was found, `llvm::DEFAULT_LLVM_MAJOR`) selects the IR that
   differs between LLVM 19 and 22 (spec/codegen.md, coroutines and §6).
-- **GCC:** clang 19/22 `GCCInstallationDetector::init`. The prefix is
-  `--gcc-toolchain=<dir>` (a trailing `/` dropped) if given, else
-  `<sysroot>/usr`. Under it, for `lib64` then `lib` and the target's
+- **GCC:** "GCC installation" (below) says which installation a command
+  uses. The search is clang 19/22 `GCCInstallationDetector::init`. The
+  prefix is `--gcc-toolchain=<dir>` (a trailing `/` dropped) if given,
+  else `<sysroot>/usr`. Under it, for `lib64` then `lib` and the target's
   candidate triples in clang's order, every `<prefix>/<lib>/gcc/<triple>/<version>`
   and then `<prefix>/<lib>/gcc-cross/<triple>/<version>` (Debian's cross
   compilers, such as `libstdc++-14-dev-amd64-cross`; WP-1002)
@@ -1272,12 +1283,10 @@ relocatable tree, unpacked anywhere as `<prefix>` (WP-927):
   clang 19). A build with
   `KILN_DEFAULT_GCC=<driver>` in its environment (`toolchain::DEFAULT_GCC`;
   for a distribution whose C++ compiler is a GCC outside `/usr` behind a
-  wrapper, such as RHEL's gcc-toolset) instead takes, when there is no
-  `--sysroot`, `--gcc-toolchain` or `--gcc-install-dir`, the `install:`
-  directory of `<driver> -print-search-dirs` as if it were given to
-  `--gcc-install-dir` (no candidates; the link passes it to `clang++`), and
-  falls back to the search above if the driver fails or names another
-  target's installation.
+  wrapper, such as RHEL's gcc-toolset) has a build default: the
+  `install:` directory of `<driver> -print-search-dirs`, used as if it
+  were given to `--gcc-install-dir` (no candidates). It is not used when
+  the driver fails or names another target's installation.
 
 The search list is the user's directories in command-line order, then the
 toolchain's (clang 19 `Linux::AddClangCXXStdlibIncludeArgs` followed by
@@ -1369,6 +1378,96 @@ kiln does not support). A build that sets them gets the same search list
 as one that does not; pass the directories as `-I`/`-isystem` (or
 `--sysroot`) instead. This is a deviation from clang 19 ("Deviations
 from clang 19").
+
+### GCC installation (WP-5681)
+
+A command whose program (`argv[0]`) is a GCC driver uses the installation
+that driver belongs to: `/opt/gcc-16/bin/g++ -c a.cpp` reads GCC 16's
+libstdc++ whatever is in `/usr`. The first step that applies decides, for
+each command by itself:
+
+1. `--gcc-install-dir=<dir>`, else `--gcc-toolchain=<dir>`.
+2. The installation of the command's program. As with the real driver,
+   `--sysroot` does not replace it: the C++ headers, `crtbegin.o` and
+   libgcc are that GCC's, and `<sysroot>/usr/include` and the libraries
+   come from the sysroot.
+3. With `--sysroot`, the search below `<sysroot>/usr`.
+4. The build default (`KILN_DEFAULT_GCC`). Its driver runs only when this
+   step is reached.
+5. The search below `/usr`.
+
+**Which programs.** Both of these hold:
+
+- the file name of the program as invoked, or of the file it leads to
+  with every symbolic link followed, is
+  `[<triple>-](g++|gcc|c++|cc)[-<version>]`;
+- that file is a GCC driver by its contents (the ELF evidence of
+  "Compiler identity of a compile command"). A `cc` that is Clang and a
+  `g++` that is a shell script are not.
+
+The program is found as the command's shell finds it. A name with a slash
+is relative to the directory the command was started in
+(`FrontEndOptions::working_directory` for the library entry, not
+`-working-directory`). A bare name is looked up on the `PATH` of the
+command's environment (`FrontEndOptions::environment`). No process is
+started, and the file is read once per command, also for the
+configuration check of "Clang configuration files".
+
+**Which installation.** The prefix is the parent of the directory that
+holds the resolved file. Below it the search above runs, limited to
+
+- the target triple stored in the driver's file. It has to be one of the
+  command's target, and so has a triple in either name;
+- the driver's own version: the one stored in its file, else the version
+  its resolved name ends in, else any (the newest is taken). The directory
+  `14` is the installation of 14.2.0. Another version is never taken.
+
+**Falling back.** If step 2 finds no installation the later steps run as
+for kiln under its own name, and the reason is kept
+(`gcc_selection::ProgramGccUnused`):
+
+| reason | when |
+|---|---|
+| `NotResolved` | the name leads to no executable file, such as a bare `g++` that is not on `PATH` |
+| `Launcher` | the file is a compiler launcher (`g++ -> ccache`) |
+| `NotGcc` | the file is not a GCC driver by its contents |
+| `TripleMismatch` | the driver compiles for another target (a cross GCC without `--target=`) |
+| `NoInstallation` | there is no installation below the prefix |
+| `VersionMissing` | the driver's version is not installed below the prefix |
+
+`-v` then prints, before the GCC lines,
+
+```
+GCC of the command's program '<program>' not used: <reason>
+```
+
+Layouts that keep the installation elsewhere or wrap the driver in a
+script fall back. Conda, musl, Nix and Gentoo toolchains are among those
+not examined.
+
+**What follows the installation:** the libstdc++ directories and
+`<gcc>/../../../../<triple>/include` of the search list,
+`libstdc++exp.a`, the outline-atomics default, and, through
+`--gcc-install-dir=<installation>` for steps 2 and 4, everything that asks
+the linking `clang++` (the link, `-print-search-dirs`,
+`-print-file-name=`, `-print-libgcc-file-name`). A `-MJ` fragment names
+kiln as its program, so for step 2 it has that option too.
+
+**Reading it back.** `FrontEnd::gcc` and `PreprocessUnit::gcc` give a
+unit's `gcc_selection::GccSelection`, and
+`gcc_selection::gcc_selection(&args)` gives it for parsed arguments
+without compiling, as `search_list(&args)` does for the search list:
+
+- `gcc`: the installation of the `Selected GCC installation:` line;
+- `origin`: the step that supplied it, `Flag` (steps 1 and 3), `Program`,
+  `BuildDefault` or `Search`;
+- `program_unused`: the reason above. It is `None` when the program's
+  installation was used, when step 1 decided, and when the program has no
+  GCC driver's name;
+- `launcher`: the launcher that was skipped ("Compiler launchers").
+
+Tests: `crates/kiln_driver/tests/gcc_selection.rs`, and
+`gcc_selection::tests::build_default_gcc` for step 4.
 
 ### LLVM discovery (WP-1016)
 
@@ -3715,7 +3814,8 @@ which build systems concatenate into `compile_commands.json`. `output` is
 left out under `-fsyntax-only`; a link names each source's temporary
 object; `--driver-mode=g++` only under `kiln++`; `-fclang-compat=<major>`
 is emitted after it when inferred from a versioned clang program name
-(WP-4725). The command line is
+(WP-4725), and `--gcc-install-dir=<installation>` when the command's own
+program chose it ("GCC installation"). The command line is
 clang's rendering: without the inputs, `-o`, `-x`, `-MJ` and the other
 dependency options, a joined or separately valued option as two
 strings (`-D`, `X=1`; `-I=inc` as `-I`, `=inc`), an `=`-joined one
@@ -4573,7 +4673,9 @@ and `codegen`.
 
 - `-v` prints the same to standard error, plus the selected clang
   compatibility level and its source (`Clang compat: <major> (flag|program
-  name|default)`, WP-4725) and the selected GCC installation. For each input
+  name|default)`, WP-4725) and the selected GCC installation, with the
+  reason when a GCC driver's own one was not used ("GCC installation").
+  For each input
   it then prints clang's search-list block:
   the `ignoring nonexistent directory` and `ignoring duplicate directory`
   notes, the `#include "..." search starts here:` and

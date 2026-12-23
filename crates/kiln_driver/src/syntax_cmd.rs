@@ -20,6 +20,7 @@ use kiln_sema::target::Target;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::front_end::Hooks;
+use crate::gcc_selection::GccSelection;
 use crate::pp_cmd::{Job, JobResult, PpInputs};
 use crate::{SharedWriter, make_engine};
 
@@ -711,6 +712,7 @@ impl SyntaxJob<'_> {
                 main: main_id,
                 args: job.args,
                 search_identity,
+                gcc: GccSelection::of(job.args, job.toolchain),
             };
             h.see(&unit, &mut pp);
         }

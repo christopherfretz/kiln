@@ -1,0 +1,333 @@
+//! Which GCC installation a command uses, and why (spec/driver.md
+//! "GCC installation", WP-5681). A command whose program is a GCC driver
+//! uses the installation that driver belongs to. The driver's file is
+//! read for this and never run.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use crate::args::{Args, is_compiler_launcher, program_basename};
+use crate::compiler_identity::{CommandProgram, UnknownReason};
+use crate::toolchain::{GccInstall, Target, Toolchain, gcc_version_key, scan_gcc};
+
+/// The step that supplied the GCC installation. The steps are tried in
+/// this order, except that `--sysroot` (a [`Self::Flag`]) comes after
+/// [`Self::Program`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GccOrigin {
+    /// `--gcc-install-dir`, `--gcc-toolchain`, or the search below
+    /// `<sysroot>/usr` of an explicit `--sysroot`.
+    Flag,
+    /// The installation of the command's own program, a GCC driver.
+    Program,
+    /// The `KILN_DEFAULT_GCC` that kiln was built with.
+    BuildDefault,
+    /// The search below `/usr`.
+    #[default]
+    Search,
+}
+
+/// Why the installation of a program with a GCC driver's name was not
+/// used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ProgramGccUnused {
+    /// The name leads to no executable file, such as a bare `g++` that is
+    /// not on the command's `PATH`.
+    NotResolved(UnknownReason),
+    /// The name leads to a compiler launcher (`g++ -> ccache`), which does
+    /// not say which compiler it starts.
+    Launcher,
+    /// The file is not a GCC driver by its contents: a script, a Clang, or
+    /// any other program.
+    NotGcc,
+    /// The driver compiles for another target than the command's.
+    TripleMismatch,
+    /// There is no GCC installation below the driver's prefix.
+    NoInstallation {
+        /// The parent of the directory that holds the driver.
+        prefix: PathBuf,
+    },
+    /// The driver's own version is not installed below its prefix.
+    VersionMissing {
+        /// The parent of the directory that holds the driver.
+        prefix: PathBuf,
+        /// The driver's version, as its file or its name states it.
+        version: String,
+    },
+}
+
+impl fmt::Display for ProgramGccUnused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotResolved(_) => f.write_str("no such executable file"),
+            Self::Launcher => f.write_str("it is a compiler launcher"),
+            Self::NotGcc => f.write_str("its file is not a GCC driver"),
+            Self::TripleMismatch => f.write_str("it compiles for another target"),
+            Self::NoInstallation { prefix } => {
+                write!(f, "no GCC installation below '{}'", prefix.display())
+            }
+            Self::VersionMissing { prefix, version } => {
+                write!(f, "GCC {version} is not installed below '{}'", prefix.display())
+            }
+        }
+    }
+}
+
+/// The GCC installation of one command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GccSelection {
+    /// The installation, the one of `-v`'s `Selected GCC installation:`
+    /// line. `None` when `origin` found none.
+    pub gcc: Option<GccInstall>,
+    /// The step that supplied `gcc`, or the last one tried.
+    pub origin: GccOrigin,
+    /// Why the program's own installation was not used. `None` when it
+    /// was, when `--gcc-install-dir` or `--gcc-toolchain` decided before
+    /// the program was asked, and when the program has no GCC driver's
+    /// name.
+    pub program_unused: Option<ProgramGccUnused>,
+    /// The compiler launcher that was skipped, as written
+    /// ([`Args::launcher`]).
+    pub launcher: Option<String>,
+}
+
+impl GccSelection {
+    /// The selection that made `tc`, the toolchain of `args`.
+    pub(crate) fn of(args: &Args, tc: &Toolchain) -> Self {
+        Self {
+            gcc: tc.gcc.clone(),
+            origin: tc.gcc_origin,
+            program_unused: tc.gcc_program_unused.clone(),
+            launcher: args.launcher.clone(),
+        }
+    }
+}
+
+/// The GCC installation of the parsed command line `args`, without
+/// compiling: the one its jobs use, as [`crate::search_list`] gives their
+/// search list. Computed from the disk on every call.
+pub fn gcc_selection(args: &Args) -> GccSelection {
+    GccSelection::of(args, &crate::quiet_toolchain_of(args))
+}
+
+/// A program name of a GCC driver:
+/// `[<triple>-](g++|gcc|c++|cc)[-<version>]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GccName<'a> {
+    triple: Option<&'a str>,
+    version: Option<&'a str>,
+}
+
+impl<'a> GccName<'a> {
+    fn parse(name: &'a str) -> Option<Self> {
+        let is_version =
+            |v: &str| v.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let (base, version) = match name.rsplit_once('-') {
+            Some((base, v)) if is_version(v) => (base, Some(v)),
+            _ => (name, None),
+        };
+        let (triple, tool) = match base.rsplit_once('-') {
+            Some((triple, tool)) => (Some(triple), tool),
+            None => (None, base),
+        };
+        // `clang-g++` and `<triple>-clang-g++` are Clang's names, and a
+        // single word before the tool (`afl-gcc`) is no triple.
+        let triple_ok = triple.is_none_or(|t| {
+            t.rsplit_once('-').is_some_and(|(cpu, last)| !cpu.is_empty() && last != "clang")
+        });
+        (matches!(tool, "g++" | "gcc" | "c++" | "cc") && triple_ok)
+            .then_some(Self { triple, version })
+    }
+}
+
+/// Whether `v`, a version directory's name, is the version `full` or a
+/// leading part of it (`14` of `14.2.0`).
+fn is_version_part(v: &str, full: &str) -> bool {
+    full.strip_prefix(v).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The installation of the command's `program`, spelled `argv0`, and the
+/// version directories seen below its prefix. `Ok(None)` when neither the
+/// name nor the file it leads to has a GCC driver's name.
+pub(crate) fn program_gcc(
+    argv0: &str,
+    program: &CommandProgram,
+    target: &Target,
+) -> Result<Option<(GccInstall, Vec<String>)>, ProgramGccUnused> {
+    let invoked = GccName::parse(program_basename(argv0));
+    let real = match program.real() {
+        Ok(real) => real,
+        Err(_) if invoked.is_none() => return Ok(None),
+        Err(reason) => return Err(ProgramGccUnused::NotResolved(reason)),
+    };
+    let real_name = real.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let resolved = GccName::parse(real_name);
+    if invoked.is_none() && resolved.is_none() {
+        return Ok(None);
+    }
+    if is_compiler_launcher(real_name) {
+        return Err(ProgramGccUnused::Launcher);
+    }
+    if program.is_this_executable() {
+        return Err(ProgramGccUnused::NotGcc);
+    }
+    let driver = program.gcc_driver().ok_or(ProgramGccUnused::NotGcc)?;
+
+    // The file's own triple decides; a triple in a name must agree.
+    let known = |t: &str| target.gcc_triples().contains(&t);
+    let triples: Vec<&str> =
+        driver.triples.iter().map(String::as_str).filter(|t| known(t)).collect();
+    let named = [invoked, resolved].into_iter().flatten().filter_map(|n| n.triple);
+    if triples.is_empty() || !named.into_iter().all(known) {
+        return Err(ProgramGccUnused::TripleMismatch);
+    }
+
+    let prefix = real.parent().and_then(Path::parent).unwrap_or(Path::new("/"));
+    let no_installation = || ProgramGccUnused::NoInstallation { prefix: prefix.to_owned() };
+    let dir = prefix.to_str().ok_or_else(no_installation)?;
+    // Versions no installation can have are not the driver's own.
+    let stored: Vec<&str> = driver
+        .versions
+        .iter()
+        .map(String::as_str)
+        .filter(|v| gcc_version_key(v).is_some_and(|key| key >= vec![4, 1, 1]))
+        .collect();
+    let suffix = resolved.and_then(|n| n.version);
+    let (gcc, seen) =
+        scan_gcc(dir.trim_end_matches('/'), &triples, |v| match (&stored[..], suffix) {
+            ([], None) => true,
+            ([], Some(suffix)) => is_version_part(v, suffix) || is_version_part(suffix, v),
+            (stored, _) => stored.iter().any(|full| is_version_part(v, full)),
+        });
+    match (gcc, stored.first().copied().or(suffix)) {
+        (Some(gcc), _) => Ok(Some((gcc, seen))),
+        (None, Some(version)) if !seen.is_empty() => Err(ProgramGccUnused::VersionMissing {
+            prefix: prefix.to_owned(),
+            version: version.to_owned(),
+        }),
+        (None, _) => Err(no_installation()),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/gcc_driver_file/mod.rs"]
+mod gcc_driver_file;
+
+#[cfg(test)]
+mod tests {
+    use super::gcc_driver_file::{gcc_driver, install, installation};
+    use super::*;
+    use crate::env::Environment;
+    use kiln_diag::DiagOptions;
+    use kiln_source::SourceManager;
+
+    const X86: &str = "x86_64-linux-gnu";
+
+    /// The rows of a kiln built with `KILN_DEFAULT_GCC`, whose driver is a
+    /// script here so that a run leaves a trace.
+    #[test]
+    fn build_default_gcc() {
+        let root = std::env::temp_dir().join(format!("kiln-build-default-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = std::fs::canonicalize(&root).unwrap();
+        let own = installation(&root.join("p"), X86, "14", 14);
+        install(&root.join("p/bin/g++"), &gcc_driver("14.2.0", X86));
+        install(&root.join("wrapper/g++"), b"#!/bin/sh\nexit 1\n");
+        let of_default = installation(&root.join("d"), X86, "13", 13);
+        let of_sysroot = installation(&root.join("s/usr"), X86, "12", 12);
+        let of_flag = installation(&root.join("q"), X86, "11", 11);
+        let ran = root.join("ran");
+        let default = root.join("default-gcc");
+        let script = format!("#!/bin/sh\n: > '{}'\necho 'install: {of_default}/'\n", ran.display());
+        install(&default, script.as_bytes());
+
+        let sysroot = format!("--sysroot={}", root.join("s").display());
+        let toolchain = format!("--gcc-toolchain={}", root.join("q").display());
+        let install_dir = format!("--gcc-install-dir={of_flag}");
+        let (gcc, wrapper) = ("p/bin/g++", "wrapper/g++");
+        let not_gcc = Some(ProgramGccUnused::NotGcc);
+        for (program, flag, want, origin, unused) in [
+            // A GCC driver uses its own installation, a wrapper script of
+            // that name and kiln under its own name the build's.
+            (gcc, None, &own, GccOrigin::Program, None),
+            (wrapper, None, &of_default, GccOrigin::BuildDefault, not_gcc.clone()),
+            ("kiln++", None, &of_default, GccOrigin::BuildDefault, None),
+            // `--sysroot` switches the build default off.
+            (gcc, Some(&sysroot), &own, GccOrigin::Program, None),
+            (wrapper, Some(&sysroot), &of_sysroot, GccOrigin::Flag, not_gcc),
+            ("kiln++", Some(&sysroot), &of_sysroot, GccOrigin::Flag, None),
+            (gcc, Some(&toolchain), &of_flag, GccOrigin::Flag, None),
+            ("kiln++", Some(&toolchain), &of_flag, GccOrigin::Flag, None),
+            ("kiln++", Some(&install_dir), &of_flag, GccOrigin::Flag, None),
+        ] {
+            let program = root.join(program).display().to_string();
+            let mut argv = vec!["--target=x86_64-linux-gnu".to_owned()];
+            argv.extend(flag.cloned());
+            let mut args = Args::parse_as(&program, &argv);
+            args.env = Environment::fixed([("PATH", "")]);
+            let sm = SourceManager::new();
+            let sink = crate::SharedWriter::new(std::io::sink());
+            let drv = crate::make_engine(&sm, &DiagOptions::default(), sink, None);
+            let tc =
+                crate::toolchain_with(&args, &CommandProgram::of(&args), default.to_str(), &drv);
+            let selection = GccSelection::of(&args, &tc);
+            let what = format!("{program} {flag:?}");
+            assert_eq!(selection.gcc.map(|g| g.path).as_ref(), Some(want), "{what}");
+            assert_eq!(selection.origin, origin, "{what}");
+            assert_eq!(selection.program_unused, unused, "{what}");
+            // Run only when its turn comes.
+            let was_run = std::fs::remove_file(&ran).is_ok();
+            assert_eq!(was_run, origin == GccOrigin::BuildDefault, "{what}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn gcc_driver_names() {
+        let name = |triple, version| Some(GccName { triple, version });
+        let x86 = Some("x86_64-linux-gnu");
+        for (text, want) in [
+            ("g++", name(None, None)),
+            ("gcc", name(None, None)),
+            ("c++", name(None, None)),
+            ("cc", name(None, None)),
+            ("g++-14", name(None, Some("14"))),
+            ("gcc-16.1.0", name(None, Some("16.1.0"))),
+            ("x86_64-linux-gnu-g++", name(x86, None)),
+            ("x86_64-linux-gnu-gcc-14", name(x86, Some("14"))),
+            ("kiln++", None),
+            ("clang++", None),
+            ("clang++-19", None),
+            ("clang-g++", None),
+            ("clang-gcc-19", None),
+            ("x86_64-linux-gnu-clang-g++", None),
+            ("afl-gcc", None),
+            ("-g++", None),
+            ("g++-", None),
+            ("g++-14.", None),
+            ("gcc-ar", None),
+            ("cpp-14", None),
+            ("", None),
+        ] {
+            assert_eq!(GccName::parse(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn version_parts() {
+        for (dir, full, want) in [
+            ("14", "14.2.0", true),
+            ("14.2.0", "14.2.0", true),
+            ("14.2", "14.2.0", true),
+            ("1", "14.2.0", false),
+            ("14.2.0", "14", false),
+            ("13", "14.2.0", false),
+        ] {
+            assert_eq!(is_version_part(dir, full), want, "{dir} {full}");
+        }
+    }
+}

@@ -1,5 +1,7 @@
 //! The ELF evidence used by the compiler identity query. The file is read
 //! as bytes. The query never loads it or opens its shared libraries.
+//! The facts a GCC driver stores about itself also pick its installation
+//! ([`crate::gcc_selection`], WP-5681).
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -15,7 +17,27 @@ const DT_NEEDED: u64 = 1;
 
 pub(super) enum Driver {
     Clang { clang_major: Major, llvm_major: Major },
-    Gcc(Option<(u32, u32, u32)>),
+    Gcc(GccDriver),
+}
+
+/// What a GCC driver's `.rodata` says about the driver.
+#[derive(Default)]
+pub(crate) struct GccDriver {
+    /// The version, when the resolved name's suffix confirms it.
+    version: Option<(u32, u32, u32)>,
+    /// Every whole string of the form `<major>.<minor>.<patch>`. The
+    /// driver's own version is one; a real driver also holds an unrelated
+    /// one (`2.1.0`).
+    pub(crate) versions: Vec<String>,
+    /// Every whole string that could be a target triple. The driver's own
+    /// target (`DEFAULT_TARGET_MACHINE`) is one.
+    pub(crate) triples: Vec<String>,
+}
+
+impl GccDriver {
+    pub(super) fn version(&self) -> Option<(u32, u32, u32)> {
+        self.version
+    }
 }
 
 pub(super) type Major = Result<Option<u32>, UnknownReason>;
@@ -27,10 +49,7 @@ pub(super) fn inspect(path: &Path) -> Result<Driver, UnknownReason> {
         return Err(UnknownReason::UnsupportedExecutable);
     }
     if magic.starts_with(b"#!")
-        || matches!(
-            path.file_name().and_then(|s| s.to_str()),
-            Some("ccache" | "distcc" | "sccache" | "icecc")
-        )
+        || path.file_name().and_then(|s| s.to_str()).is_some_and(crate::args::is_compiler_launcher)
     {
         return Err(UnknownReason::Wrapper);
     }
@@ -69,7 +88,13 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
     let mut found = [false; GCC_DRIVER_FORMATS.len()];
     let mut read_version_next = false;
     let mut version = None;
+    let mut driver = GccDriver::default();
     for string in data.split(|&byte| byte == 0).filter(|s| !s.is_empty()) {
+        if version_triplet(string).is_some() {
+            driver.versions.push(String::from_utf8_lossy(string).into_owned());
+        } else if triple_like(string) {
+            driver.triples.push(String::from_utf8_lossy(string).into_owned());
+        }
         if read_version_next {
             version =
                 Some(version_triplet(string).filter(|&(major, _, _)| expected == Some(major)));
@@ -83,7 +108,16 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
             read_version_next = true;
         }
     }
-    found.iter().all(|&found| found).then_some(Driver::Gcc(version.flatten()))
+    driver.version = version.flatten();
+    found.iter().all(|&found| found).then_some(Driver::Gcc(driver))
+}
+
+/// `<cpu>-<rest>` in the characters of a triple. The caller compares the
+/// strings with the triples it knows.
+fn triple_like(value: &[u8]) -> bool {
+    value.first().is_some_and(u8::is_ascii_alphanumeric)
+        && value.contains(&b'-')
+        && value.iter().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(b))
 }
 
 /// The little-endian ELF64 section information for a Linux executable.
@@ -295,9 +329,28 @@ mod tests {
     #[test]
     fn gcc_version_requires_a_matching_resolved_file_suffix() {
         let data = AMD64_GCC_14;
-        assert!(matches!(gcc_driver_data(data, Some(14)), Some(Driver::Gcc(Some((14, 2, 0))))));
-        assert!(matches!(gcc_driver_data(data, Some(13)), Some(Driver::Gcc(None))));
-        assert!(matches!(gcc_driver_data(data, None), Some(Driver::Gcc(None))));
+        let version = |expected| match gcc_driver_data(data, expected) {
+            Some(Driver::Gcc(driver)) => driver.version,
+            _ => panic!("not a GCC driver"),
+        };
+        assert_eq!(version(Some(14)), Some((14, 2, 0)));
+        assert_eq!(version(Some(13)), None);
+        assert_eq!(version(None), None);
+    }
+
+    /// WP-5681: the stored versions and triples do not depend on the name.
+    #[test]
+    fn gcc_driver_lists_its_whole_versions_and_triples() {
+        let mut data = AMD64_GCC_14.to_vec();
+        data.extend_from_slice(b"2.1.0\0x86_64-linux-gnu\0--sysroot\0/x86_64-linux-gnu/\0");
+        for expected in [None, Some(13), Some(14)] {
+            let Some(Driver::Gcc(driver)) = gcc_driver_data(&data, expected) else {
+                panic!("not a GCC driver");
+            };
+            assert_eq!(driver.versions, ["14.2.0", "2.1.0"]);
+            // The chunk of `x86_64-linux-gnuCOLLECT_GCC_OPTI` is no triple.
+            assert_eq!(driver.triples, ["x86_64-linux-gnu"]);
+        }
     }
 
     #[test]

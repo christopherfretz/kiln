@@ -725,7 +725,9 @@ file (`-Whigher-precision-for-complex-division`), as clang 22 does.
 Packagers can set `KILN_DEFAULT_LLVM_DIR` and `KILN_DEFAULT_GCC` when
 building kiln, to compile in an LLVM directory to try before the search
 or a GCC driver outside `/usr` (spec/driver.md, "LLVM discovery" and
-"Toolchain").
+"GCC installation"). When kiln is started under the name of a GCC driver
+(`argv[0]` is `/opt/gcc-16/bin/g++`, as a tool that replays a compilation
+database does), it uses that driver's own GCC instead.
 
 Experimental: `cargo xtask kiln-hod build --profile release` builds a
 `kiln`/`kiln++` with the hod back end linked in (the `kiln_hod/`

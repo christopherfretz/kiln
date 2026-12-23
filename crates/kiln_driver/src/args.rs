@@ -194,6 +194,36 @@ pub fn program_basename(argv0: &str) -> &str {
     }
 }
 
+/// Whether `name`, a file name, is a compiler launcher's: a program that
+/// runs the compiler its first argument names.
+pub(crate) fn is_compiler_launcher(name: &str) -> bool {
+    matches!(name, "ccache" | "sccache" | "distcc" | "icecc")
+}
+
+/// The compiler and its arguments when the command is
+/// `<launcher> <compiler> <arguments>`, as compilation databases contain
+/// it (spec/driver.md "Compiler launchers", WP-5681). `None` for any other
+/// program, and for a launcher followed by an option, a response file or
+/// an input file, which names no compiler.
+pub(crate) fn split_launcher<'a>(
+    argv0: &str,
+    argv: &'a [String],
+) -> Option<(&'a str, &'a [String])> {
+    let (next, rest) = argv.split_first()?;
+    let input = || {
+        AsmKind::of_path(next).is_some()
+            || crate::codegen_cmd::is_source_path(next)
+            || std::path::Path::new(next)
+                .extension()
+                .is_some_and(|e| e == "o" || e == "a" || e == "so")
+    };
+    (is_compiler_launcher(program_basename(argv0))
+        && !next.is_empty()
+        && !next.starts_with(['-', '@'])
+        && !input())
+    .then_some((next, rest))
+}
+
 /// An input file (`-` is standard input).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
@@ -839,10 +869,15 @@ impl VolatileRoots {
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Args {
-    /// The command line as given (for `ClangFeatures::from_args`).
+    /// The command line as given (for `ClangFeatures::from_args`), after
+    /// the compiler's name.
     pub argv: Vec<String>,
     /// The compiler program spelling as supplied, including directories.
+    /// After a [`Self::launcher`], the launcher's first argument.
     pub argv0: String,
+    /// The compiler launcher in front of the compiler (`ccache g++ ...`),
+    /// as written. It is skipped (WP-5681).
+    pub launcher: Option<String>,
     /// Whether Clang's installed directory needs facts outside the
     /// canonical executable and invocation paths.
     pub clang_install_dir_option: Option<crate::compiler_identity::ClangInstallDirOption>,
@@ -1810,6 +1845,9 @@ impl Args {
         response_files_expanded: bool,
         fallback_compat: Option<ClangCompat>,
     ) -> Args {
+        let compiler = split_launcher(argv0, argv);
+        let launcher = compiler.is_some().then(|| argv0.to_owned());
+        let (argv0, argv) = compiler.unwrap_or((argv0, argv));
         let unexpanded_response_file =
             !response_files_expanded && crate::rsp::has_response_file(argv);
         let clang_cl_error =
@@ -1837,6 +1875,7 @@ impl Args {
         let mut a = Args {
             argv: argv.to_vec(),
             argv0: argv0.to_owned(),
+            launcher,
             clang_install_dir_option,
             clang_no_canonical_prefixes,
             clang_driver_mode_option,
