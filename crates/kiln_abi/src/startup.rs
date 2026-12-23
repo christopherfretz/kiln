@@ -66,6 +66,26 @@ pub struct StaticInitFacts {
     ///    code generation emits those in the order it meets their uses.
     /// 6. The initializers of an imported module run first and are not in
     ///    the list. Neither are functions with a `constructor` attribute.
+    ///
+    /// How to read it:
+    ///
+    /// - The list is only an order, no place: it names no use that caused
+    ///   an instantiation, and a moved instantiation shows only if it
+    ///   passes another entry.
+    /// - `Unordered` is the standard's word: no order is promised between
+    ///   those entries. The list says what is emitted for this one unit,
+    ///   and in a program of several units the final order depends on the
+    ///   other units too. Exact: the group also holds inline variables that
+    ///   are no instantiations, which the standard calls partially ordered.
+    ///   Of two of them, the one that is defined before the other in every
+    ///   unit starts first ([basic.start.dynamic]/3). An instantiation is
+    ///   unordered against everything.
+    /// - A variable initialized by a constant is not in the start order at
+    ///   all, only in `variables`, which is sorted by declaration. Exact:
+    ///   this holds for one without a destructor to register. With one, the
+    ///   row says [`Constant`](StaticInit::Constant) and
+    ///   [`Registered`](StaticDestruction::Registered), and the variable
+    ///   has an entry, because the registration is code at start-up.
     pub start_order: Vec<StartEntry>,
 }
 

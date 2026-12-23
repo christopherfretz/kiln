@@ -29700,6 +29700,25 @@ implementation, in `kiln_abi`.
 6. The initializers of an imported module run first and are not in the
    list. Neither are functions with a `constructor` attribute.
 
+**How to read the order.**
+
+- The list is only an order, no place: it names no use that caused an
+  instantiation, and a moved instantiation shows only if it passes another
+  entry.
+- `Unordered` is the standard's word: no order is promised between those
+  entries. The list says what is emitted for this one unit, and in a
+  program of several units the final order depends on the other units too.
+  Exact: the group also holds inline variables that are no instantiations,
+  which the standard calls partially ordered. Of two of them, the one that
+  is defined before the other in every unit starts first
+  ([basic.start.dynamic]/3). An instantiation is unordered against
+  everything.
+- A variable initialized by a constant is not in the start order at all,
+  only in the variable list, which is sorted by declaration. Exact: this
+  holds for one without a destructor to register. With one, the row says
+  *constant* and *registered*, and the variable has an entry, because the
+  registration is code at start-up.
+
 **Refusals.** A unit that cannot be answered as a whole gives a reason,
 never an empty list, whatever the option says:
 

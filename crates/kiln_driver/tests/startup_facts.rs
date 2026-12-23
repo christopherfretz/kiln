@@ -130,15 +130,20 @@ fn ask(cl: &[String], option: bool) -> Seen {
 fn unit_and_ir(name: &str, src: &str, extra: &[&str]) -> (Seen, String) {
     let s = scratch::scratch(name);
     let main = write(&s, "main.cpp", src);
-    let off = ask(&cl(extra, &main), false);
-    assert_eq!(off, ask(&cl(extra, &main), true));
+    file_and_ir(&s, &main, extra)
+}
+
+/// [`unit_and_ir`] of the file `main`, with `s` for its output.
+fn file_and_ir(s: &Path, main: &str, extra: &[&str]) -> (Seen, String) {
+    let off = ask(&cl(extra, main), false);
+    assert_eq!(off, ask(&cl(extra, main), true));
     let out = s.join("out.ll");
     // In a debug build the option also turns on code generation's own check
     // of the order.
     let o = Command::new(kiln())
         .args(["-w", "-S", "-emit-llvm", "-fkiln-static-init-facts"])
         .args(extra)
-        .arg(&main)
+        .arg(main)
         .arg("-o")
         .arg(&out)
         .output()
@@ -243,6 +248,73 @@ fn a_renamed_namespace_reorders_the_start() {
     }
 }
 
+/// The file of a program that uses a header, `dep/d.h`, and names its own
+/// type in `own/a.h`, in namespace `space`. With the header's `legacy` a
+/// call finds the header's `touch` as a candidate, which is rejected, and
+/// `K<int>` is instantiated before `St<long>::v`; `both`: the program also
+/// uses `St<long>::v`.
+fn image(dir: &Path, space: &str, candidate: &str, both: bool) -> String {
+    for d in ["dep", "own"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let header = "inline int n = 7;\n\
+                  template <class T> struct St { static int v; };\n\
+                  template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);\n\
+                  template <class T> struct K { char c[&St<T>::v ? 1 : 2]; };\n\
+                  template <class T, class U> struct with { using type = U; };\n\
+                  int touch(...);\n";
+    write(dir, "dep/d.h", &format!("{header}namespace legacy {{ {candidate} }}\n"));
+    write(dir, "own/a.h", &format!("namespace {space} {{ struct Info {{ int v; }}; }}\n"));
+    let main = format!(
+        "#include \"../dep/d.h\"\n#include \"a.h\"\n\
+         static_assert(sizeof(touch({space}::Info{{}})) == 4, \"\");\n\
+         {}int *a = &St<int>::v; int z = sizeof(K<int>);\n\
+         int main() {{ return n; }}\n",
+        if both { "int *b = &St<long>::v; " } else { "" }
+    );
+    write(dir, "own/a.cpp", &main)
+}
+
+/// The same program with its type in another namespace starts in another
+/// order: the list says so, `llvm.global_ctors` follows it and the program
+/// returns another value. The rejected candidate is a function whose
+/// parameter needs the class complete, or a template whose default
+/// argument does. With one variable to start there is nothing to pass, so
+/// the lists are the same and do not show the moved instantiation.
+#[test]
+fn a_rejected_candidate_moves_the_start() {
+    let plain = "int touch(const K<int> &);";
+    let template = "template <class T, int = sizeof(K<typename with<T, int>::type>)> \
+                    typename T::none touch(const T &);";
+    let dir = scratch::scratch("startup-images");
+    let entry = |t: &str| (format!("_ZN2StI{t}E1vE"), StartPhase::Unordered, StartEmission::Always);
+    let (int, long) = (entry("i"), entry("l"));
+    for (form, candidate) in [("plain", plain), ("template", template)] {
+        for (space, both, want, returns) in [
+            ("legacy", true, vec![int.clone(), long.clone()], 50),
+            ("acme", true, vec![long.clone(), int.clone()], 7),
+            ("legacy", false, vec![int.clone()], 7),
+            ("acme", false, vec![int.clone()], 7),
+        ] {
+            let main = image(&dir, space, candidate, both);
+            for std in ["-std=c++17", "-std=c++23"] {
+                for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+                    let case = format!("{form} {space} both={both} {std} {level}");
+                    let (seen, ir) = file_and_ir(&dir, &main, &[std, level]);
+                    assert_eq!(seen.order, want, "{case}");
+                    assert_eq!(symbols(&seen), emitted_order(&ir), "{case}");
+                    let exe = dir.join("a.out");
+                    let mut c = Command::new(kiln());
+                    let o = c.args(["-w", std, level, &main, "-o"]).arg(&exe).output().unwrap();
+                    assert!(o.status.success(), "{case}: {}", String::from_utf8_lossy(&o.stderr));
+                    let status = Command::new(&exe).status().unwrap();
+                    assert_eq!(status.code(), Some(returns), "{case}");
+                }
+            }
+        }
+    }
+}
+
 /// Every group that starts with the program, against the emitted order:
 /// priorities before and after the unordered ones, equal priorities, a
 /// variable of a namespace, of a class, of a template, an inline one.
@@ -271,7 +343,9 @@ fn the_order_is_the_emitted_one() {
         let phase = |s: &str| seen.order.iter().find(|e| e.0 == s).unwrap().1;
         assert_eq!(phase("p1"), StartPhase::Prioritized(101));
         assert_eq!(phase("last"), StartPhase::Prioritized(65535));
+        // An inline variable, and beside it an implicit instantiation.
         assert_eq!(phase("in"), StartPhase::Unordered);
+        assert_eq!(phase("_ZN1CIiE1mE"), StartPhase::Unordered);
         assert_eq!(phase("_ZN1n2u2E"), StartPhase::Ordered);
         assert_eq!(emitted[..3], ["p1", "p2", "p2b"]);
     }
@@ -340,7 +414,9 @@ fn rows_without_a_place() {
         (StaticInit::Dynamic, trivial),
     ];
     assert_eq!(rows, want);
-    assert_eq!(symbols(&seen), ["s"]);
+    // Initialized by a constant, listed for its destructor.
+    let entry = ("s".to_owned(), StartPhase::Ordered, StartEmission::Always);
+    assert_eq!(seen.order, [entry]);
     let (none, _) = unit_and_ir("startup-rows", src, &["-fno-c++-static-destructors"]);
     assert!(none.order.is_empty(), "{:?}", none.order);
 }
