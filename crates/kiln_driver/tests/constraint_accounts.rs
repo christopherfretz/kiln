@@ -1191,6 +1191,26 @@ fn a_member_specializations_open_key_leaves_the_primarys_clause_incomplete() {
     }
 }
 
+/// The key of an implicit guide answers for the clauses of the class
+/// template and the constructor, whose text it is: open, it leaves their
+/// names incomplete as a function template's does.
+#[test]
+fn an_open_key_of_a_repeated_clause_leaves_the_written_one_incomplete() {
+    let last =
+        "template<class T> constexpr bool q = requires(T t) { G(t, 1, 1); };\nbool r = q<Y>;\n";
+    let head = "requires (T::v)";
+    for (name, form) in [
+        ("guide", "struct G {\nG(T, typename T::x, typename T::q) requires (T::w) {} G(...); };"),
+        ("guide-function", "void G(T, typename T::x, typename T::q) requires (T::w);"),
+    ] {
+        let source = format!("{GUIDES}template<class T> {head} {form}\n{last}");
+        for clause in [head, "requires (T::w)"] {
+            let points = clause_coverage(name, "22", &source, clause).0;
+            assert_eq!(points, ["incomplete(key-account"], "{name}: {clause}");
+        }
+    }
+}
+
 /// The forms of open satisfaction keys that do not lead to the clause they
 /// checked, whose names read complete all the same. Each names the package
 /// that closes it, which has to turn its line here.
@@ -1273,8 +1293,11 @@ fn constraint_states(dir: &Path, args: &[&str], file: &str) -> (Vec<String>, Str
 }
 
 const OPEN_KEYS: &str = "template<class T> int f(T t) {\n\
-    return []<class U>(U) requires (U::v || U::w) { return 0; }(t); }\n";
-const OPEN_KEYS_USE: &str = "int a = f(Y());\n";
+    return []<class U>(U) requires (U::v || U::w) { return 0; }(t); }\n\
+    template<class T> requires (T::v) struct G {\n\
+    G(T, typename T::x, typename T::q) requires (T::w) {} G(...); };\n";
+const OPEN_KEYS_USE: &str = "template<class T> constexpr bool q = requires(T t) { G(t, 1, 1); };\n\
+                             int a = f(Y()) + q<Y>;\n";
 
 /// Writes `m.cppm` with [`OPEN_KEYS`] and `import.cpp`, and builds the
 /// module with its declaration image as `image.pcm`.
@@ -1286,8 +1309,9 @@ fn open_keys_module(dir: &Path) {
     build(dir, &[&on[..], &["m.cppm", "-o", "image.pcm"]].concat());
 }
 
-/// The states of a closure's clause are the same where the template is
-/// written, over a PCH that has the key, and over both kinds of module.
+/// The states of the clauses of a closure and of an implicit guide are the
+/// same where the template is written, over a PCH that has their keys, and
+/// over both kinds of module.
 #[test]
 fn an_open_key_reaches_a_carried_clause() {
     let dir = scratch("constraint-coverage-carried");
@@ -1298,7 +1322,7 @@ fn an_open_key_reaches_a_carried_clause() {
     let on = "-fkiln-written-ref-keys";
     build(&dir, &[on, "-x", "c++-header", "h.h", "-o", "on.pch"]);
     build(&dir, &[on, "--precompile", "m.cppm", "-o", "m.pcm"]);
-    let expected = ["incomplete(key-account"; 2];
+    let expected = ["incomplete(key-account"; 4];
     assert_eq!(constraint_states(&dir, &["-include", "h.h"], "use.cpp").0, expected);
     assert_eq!(constraint_states(&dir, &from_pch("on.pch"), "use.cpp").0, expected);
     let replayed = ["-fmodule-file=m=m.pcm"];
@@ -1324,7 +1348,7 @@ fn an_image_without_the_lambdas_clause_is_replayed() {
     let older = ["-fmodule-file=m=older.pcm", "-fkiln-bmi-image"];
     let (states, notes) = constraint_states(&dir, &older, "import.cpp");
     assert!(notes.contains("replayed 'm': its declaration image version is 225"), "{notes}");
-    assert_eq!(states, ["incomplete(key-account"; 2]);
+    assert_eq!(states, ["incomplete(key-account"; 4]);
 }
 
 /// Every declaration of a redeclared abbreviated function template has a
