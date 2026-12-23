@@ -78,25 +78,25 @@ fn made(ast: &Ast) -> String {
 
 #[test]
 fn every_shape_retires_what_no_statement_declares() {
-    let mut wrong = String::new();
+    let mut wrong = Vec::new();
     for level in [22, 19] {
         for s in SHAPES {
             let (ast, errors) = parse(s.src, level);
             assert!(errors.is_empty(), "{} at {level}: {errors:?}", s.name);
             let got = made(&ast);
             if got != s.vars {
-                wrong += &format!("{} at {level}: {got:?}, expected {:?}\n", s.name, s.vars);
+                wrong.push(format!("{} at {level}: {got:?}, expected {:?}", s.name, s.vars));
             }
         }
     }
-    assert!(wrong.is_empty(), "\n{wrong}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
 fn an_erroneous_statement_retires_everything_it_built() {
     // A count that fails; a range whose `end` is not constant; structured
     // bindings that are not constant or cannot be formed.
-    let mut wrong = String::new();
+    let mut wrong = Vec::new();
     for (src, vars) in [
         (
             "struct It { const int *p; constexpr int operator*() const { return *p; }
@@ -133,10 +133,10 @@ fn an_erroneous_statement_retires_everything_it_built() {
         assert!(!errors.is_empty(), "{src}");
         let got = made(&ast);
         if got != vars {
-            wrong += &format!("{got:?}, expected {vars:?}: {src}\n");
+            wrong.push(format!("{got:?}, expected {vars:?}: {src}"));
         }
     }
-    assert!(wrong.is_empty(), "\n{wrong}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// `KILN_VERIFY_HELD_VARS` (spec/ast.md §5.1): no fault in any shape, and
