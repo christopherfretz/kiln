@@ -739,20 +739,9 @@ pub(crate) fn consumer(
         // WP-1383 (the default since WP-1404): the snapshot stands in
         // for the producer's `-include`s and the header; the replay
         // arguments below stay the fallback.
-        // WP-5749: what another build stored is not looked at, and the
-        // warning says whose it is. `-fno-validate-pch` leaves the record
-        // unchecked; the snapshot's own identity decides then.
-        let foreign = if args.pch.no_validate {
-            None
-        } else {
-            foreign_build(&rec.kiln, &kiln_line(args), crate::version::build_id())
-        };
-        let found = if let Some(why) = foreign {
-            Err(crate::pch_snapshot::Refusal::configuration(why))
-        } else if let Some(why) = snapshot_refused(args, &rec, inputs) {
-            Err(crate::pch_snapshot::Refusal::quiet(why))
-        } else {
-            crate::pch_snapshot::find(args, tc, std, diag_opts, pch, &rec, extras)
+        let found = match not_looked_at(args, &rec, inputs) {
+            Some(refusal) => Err(refusal),
+            None => crate::pch_snapshot::find(args, tc, std, diag_opts, pch, &rec, extras),
         };
         match found {
             Ok(u) => {
@@ -783,6 +772,24 @@ pub(crate) fn consumer(
     }
     finish(e);
     Ok(Some(out))
+}
+
+/// The refusal of `rec`'s snapshot before the snapshot is looked at, or
+/// `None`: another build stored it (WP-5749), which the user is told, or
+/// [`snapshot_refused`]. `-fno-validate-pch` leaves the record unchecked;
+/// the snapshot's own identity decides then.
+fn not_looked_at(
+    args: &Args,
+    rec: &Record,
+    inputs: &[&Input],
+) -> Option<crate::pch_snapshot::Refusal> {
+    use crate::pch_snapshot::Refusal;
+    if !args.pch.no_validate
+        && let Some(why) = foreign_build(&rec.kiln, &kiln_line(args), crate::version::build_id())
+    {
+        return Some(Refusal::configuration(why));
+    }
+    snapshot_refused(args, rec, inputs).map(Refusal::quiet)
 }
 
 /// Why a consumer of `rec` does not take its snapshot (WP-1394,
