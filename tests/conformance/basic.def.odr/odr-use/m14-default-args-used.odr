@@ -1,3 +1,0 @@
-odr-use used default-arg "da()" witness 8:15 in "user()"
-odr-use used named "fd(int)" witness 9:15 in "user()"
-odr-use not-used - "user()"

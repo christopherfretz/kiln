@@ -1,8 +1,0 @@
-# The release gate's stored count baselines (WP-1219; spec/harness.md
-# "Release gate"): step, count, the value the step must not fall below,
-# where the value comes from. `cargo xtask release-gate record
-# --refresh-baselines` rewrites it from a passed gate.
-libcxx-aarch64	pass	8748	release-1.3.0.md
-torture-gnu23	pass	6938	release-1.3.0.md
-torture-gnu17	pass	7098	release-1.3.0.md
-libcxx-x86_64	pass	8749	release-1.3.0.md

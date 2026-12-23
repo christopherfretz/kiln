@@ -1,1 +1,0 @@
-int unguarded_fn();

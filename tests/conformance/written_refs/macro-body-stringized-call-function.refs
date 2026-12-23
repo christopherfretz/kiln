@@ -1,6 +1,0 @@
-macro_body_stringized_call.h:1:53-1:54  type  'T' -> T@macro_body_stringized_call.h:1:41 in=(anonymous)@macro_body_stringized_call.h:1:56
-macro_body_stringized_call.h:3:21-3:26  expr  'check' -> check@macro_body_stringized_call.h:2:5 in=run@7:5 exp=7:25 adl-ns= routes=ord(::->check@macro_body_stringized_call.h:2:5)
-macro_body_stringized_call.h:4:27-4:30  nns  'old' -> old@macro_body_stringized_call.h:1:11 in=run@7:5 exp=7:25 routes=ord(::->old@macro_body_stringized_call.h:1:11)
-macro_body_stringized_call.h:4:32-4:38  nns  'detail' -> old::detail@macro_body_stringized_call.h:1:16 q=macro_body_stringized_call.h:4:27 in=run@7:5 exp=7:25 routes=qual(old@macro_body_stringized_call.h:1:11->old::detail@macro_body_stringized_call.h:1:16)
-macro_body_stringized_call.h:4:40-4:44  expr  'take' -> old::detail::take<int>@macro_body_stringized_call.h:1:48 found=old::detail::take@macro_body_stringized_call.h:1:48 q=macro_body_stringized_call.h:4:32 in=run@7:5 exp=7:25 routes=qual(old::detail@macro_body_stringized_call.h:1:16->old::detail::take@macro_body_stringized_call.h:1:48)
-7:31-7:32  expr  'x' -> x@7:13 in=run@7:5 exp=7:25

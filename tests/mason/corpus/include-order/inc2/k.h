@@ -1,1 +1,0 @@
-#define K 3

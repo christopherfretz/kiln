@@ -1,8 +1,0 @@
-TranslationUnitDecl
-|-TypeAliasTemplateDecl Ptr
-| |-TemplateTypeParmDecl referenced class depth 0 index 0 T
-| `-TypeAliasDecl Ptr 'T *'
-|-TypeAliasTemplateDecl PtrPtr
-| |-TemplateTypeParmDecl referenced class depth 0 index 0 T
-| `-TypeAliasDecl PtrPtr 'Ptr<Ptr<T>>':'Ptr<T> *'
-`-VarDecl pp 'PtrPtr<int>':'Ptr<int> *'

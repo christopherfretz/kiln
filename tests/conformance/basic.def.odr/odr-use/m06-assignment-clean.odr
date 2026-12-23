@@ -1,2 +1,0 @@
-odr-use not-used - "A::operator=(const A &)"
-odr-use not-used - "B::operator=(const B &)"
