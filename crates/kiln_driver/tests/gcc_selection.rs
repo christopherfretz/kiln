@@ -125,19 +125,19 @@ impl<'a> Command<'a> {
     /// the test harness's 2 MiB for a unit with standard headers.
     fn run(&self, more: &[&str]) -> (i32, String, String) {
         let (out, err) = (SharedBuffer::new(), SharedBuffer::new());
-        let io = Io {
-            stdout: Box::new(out.clone()),
-            stderr: SharedWriter::new(err.clone()),
-            stdin: Box::new(std::io::empty()),
-        };
         let mut words = self.args.clone();
         words.extend(more.iter().map(|&a| a.to_owned()));
         let size = stack_size_of(&words);
-        let code = std::thread::scope(|scope| {
-            let compile = || {
-                StackGuard::install(size);
-                run_as(&self.program, &words, io)
+        let compile = || {
+            StackGuard::install(size);
+            let io = Io {
+                stdout: Box::new(out.clone()),
+                stderr: SharedWriter::new(err.clone()),
+                stdin: Box::new(std::io::empty()),
             };
+            run_as(&self.program, &words, io)
+        };
+        let code = std::thread::scope(|scope| {
             let thread = std::thread::Builder::new().stack_size(size);
             thread.spawn_scoped(scope, compile).unwrap().join().unwrap()
         });
