@@ -22329,7 +22329,9 @@ although such a requirement in it failed records the `->` too, as it records a
 a function body with such an expression in it. This is the only case in which
 the rule adds a row to a successful key, and its `spec=` row is also there when
 keys are off (as an unsatisfied check's, a failed alias's and a failed default
-argument's are).
+argument's are). The two exceptions are those of the `*` row: a partial match
+has keyed rows only, and an `(unresolved)` operator is recorded under a key
+only.
 
 A `->` that was not applied has no row. A `->` over an operand that failed is
 not reached. A template argument, a qualifier or a conversion type written
