@@ -20,6 +20,8 @@ mod declarator_ids;
 mod expr_ids;
 #[path = "written_refs/namespace_routes.rs"]
 mod namespace_routes;
+#[path = "written_refs/pseudo_dtor_links.rs"]
+mod pseudo_dtor_links;
 #[path = "written_refs/udir_paths.rs"]
 mod udir_paths;
 

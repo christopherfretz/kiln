@@ -567,6 +567,10 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
+Version 356 (WP-5579) adds the written qualifiers of pseudo-destructors
+(`pseudo_dtors`) to `WrittenRefsSection`, validated on restore
+(spec/ast.md §18.10.1, §18.11.1).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

@@ -2587,6 +2587,10 @@ impl Writer<'_, '_, '_> {
                     loc,
                     words,
                 });
+                // The written references name the image's bodies only.
+                if self.bs.texpr > 0 && ast.written_refs.pseudo_dtor_link(e).is_some() {
+                    return Err("a qualified pseudo-destructor in a type's expression");
+                }
                 self.bs.emap.insert(e, i);
             }
             Node::S(s) => {

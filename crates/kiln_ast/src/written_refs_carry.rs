@@ -24,6 +24,7 @@
 //! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
+//! | `pseudo_dtors` | state: the written qualifier and destroyed type's name of each qualified `CXXPseudoDestructorExpr` (§18.11.1, WP-5579) |
 //! | `formed.rows`, `formed.classes`, `formed.reasons` (as `formed_rows`, `formed_classes`, `formed_reasons`) | state: what each class or alias template-id row formed (§18.12.10 (b), WP-5450) |
 //! | `formed.max_decl` | rebuilt from `formed.classes` |
 //! | `udir_candidates`, `token_less_udir_candidates` | state: the candidate routes through using-directives of the ordinary lookups of non-dependent calls, operators and literal operators (§18.16.7, WP-5417); token-less ids follow the compaction |
@@ -53,6 +54,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::formed::FormedTable;
 use super::made_by::MadeBy;
+use super::pseudo_dtor::{PseudoDtorLink, links_ok};
 use super::search::SearchTable;
 use super::template_id::TemplateIdTable;
 use super::{
@@ -109,6 +111,10 @@ pub struct WrittenRefsSection {
     /// `Member`/`Expr` rows, strictly sorted by `(companion, primary)` with
     /// `primary < companion` (§18.4, WP-4721).
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The written qualifier and destroyed type's name of each qualified
+    /// `CXXPseudoDestructorExpr`, strictly sorted by expression
+    /// (§18.11.1, WP-5579).
+    pub(super) pseudo_dtors: Vec<(ExprId, PseudoDtorLink)>,
     /// The class or alias template-id rows, one bit per row (bit `i` of
     /// word `i / 64`, no trailing zero word; §18.12.10 (b), WP-5450).
     formed_rows: Vec<u64>,
@@ -295,7 +301,7 @@ fn groups_ok(s: &WrittenRefsSection) -> bool {
 
 impl WrittenRefs {
     #[allow(clippy::too_many_lines, reason = "packs all written-reference table sections")]
-    fn section(&self) -> WrittenRefsSection {
+    pub(super) fn section(&self) -> WrittenRefsSection {
         let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
         let mut token_less = Vec::with_capacity(self.token_less_len());
         let mut tl_remap = if self.subst.attempts_by_place.is_empty()
@@ -418,6 +424,7 @@ impl WrittenRefs {
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             dtor_companions: self.dtor_companions.clone(),
+            pseudo_dtors: self.pseudo_dtors.clone(),
             formed_rows: self.formed.rows.clone(),
             formed_classes: self.formed.classes.clone(),
             formed_reasons: self.formed.reasons.clone(),
@@ -1028,7 +1035,10 @@ impl WrittenRefs {
     /// The table a section decodes to, checked against itself (every
     /// entry, row and set id in range, every qualifier before the entry
     /// it qualifies), with recording `on`.
-    fn from_section(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
+    pub(super) fn from_section(
+        mut s: WrittenRefsSection,
+        on: bool,
+    ) -> Result<WrittenRefs, &'static str> {
         let mut subst = Self::subst_from_section(&mut s)?;
         let raw_spec_nodes = std::mem::take(&mut s.spec_nodes);
         if !raw_spec_nodes.iter().all(|&(_, id)| id.index() < s.entries.len()) {
@@ -1203,13 +1213,16 @@ impl WrittenRefs {
         Ok(())
     }
 
+    /// Whether entry `id` is a destructor name `~T`, by the carried leads.
+    fn section_has_tilde(s: &WrittenRefsSection, id: WrittenRefId) -> bool {
+        s.leads
+            .binary_search_by_key(&id, |l| l.entry)
+            .ok()
+            .is_some_and(|i| s.leads[i].tilde.is_valid())
+    }
+
     fn validate_dtor_companions(s: &WrittenRefsSection) -> Result<(), &'static str> {
-        let has_tilde = |id: WrittenRefId| {
-            s.leads
-                .binary_search_by_key(&id, |l| l.entry)
-                .ok()
-                .is_some_and(|i| s.leads[i].tilde.is_valid())
-        };
+        let has_tilde = |id| Self::section_has_tilde(s, id);
         let ok = s.dtor_companions.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1)
             && s.dtor_companions.iter().all(|&(companion, primary)| {
                 primary < companion
@@ -1245,6 +1258,11 @@ impl WrittenRefs {
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
+        if !links_ok(&s.pseudo_dtors, &s.entries, |id| Self::section_has_tilde(&s, id)) {
+            return Err(
+                "a pseudo-destructor link out of order, out of range, or on an invalid written reference",
+            );
+        }
         let formed = FormedTable::from_section(
             std::mem::take(&mut s.formed_rows),
             std::mem::take(&mut s.formed_classes),
@@ -1348,6 +1366,7 @@ impl WrittenRefs {
             unrecorded: s.unrecorded,
             leads: s.leads,
             dtor_companions: s.dtor_companions,
+            pseudo_dtors: s.pseudo_dtors,
             formed,
             groups: s.groups,
             group_decls: s.group_decls,

@@ -1071,6 +1071,13 @@ impl Substituter<'_, '_, '_> {
                 };
                 let before = self.sema.active_attempt_evidence_mark();
                 let r = self.pseudo_destructor_expr(e, base, loc);
+                if let Ok(x) = r
+                    && self.sema.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
+                {
+                    // On a scalar, or still dependent: written as `e` was
+                    // (spec/ast.md §18.11.1). On a class `x` is a `MemberExpr`.
+                    self.sema.ast.written_refs.copy_pseudo_dtor_link(e, x);
+                }
                 match r {
                     Err(_) => {
                         if self.sema.active_attempt_has_new_evidence(before) {

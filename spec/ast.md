@@ -13934,7 +13934,10 @@ Stage-2 recording sites (WP-1931; all in `kiln_parse`, entries made by
   type-name, not a nested-name-specifier: looked up as the access looks
   it up, `Sema::pseudo_destructor_first_type`) and `Q` are role `type`,
   qualified by `S`'s last component (or `::`), a simple-template-id's
-  template name as the entity, both dependent under a dependent `S`;
+  template name as the entity, both dependent under a dependent `S`.
+  The `~` row's `qualifier` says where `Q` was looked up (`S`), not that
+  `F` was written before it: the expression's link says that
+  (`WrittenRefs::pseudo_dtor_link`, §18.11.1, WP-5579);
 - a class destructor call's written type name (`p->~X()`, `p->~error_type()`,
   `p->N::~X()`, `p->N::S::~Alias()`, `p->~X<args>()`, `X::~X()`,
   WP-4668, WP-4721): alongside the tilde `member` (or `expr` for `X::~X()`) row
@@ -16516,6 +16519,9 @@ names to be carried.
   canonical non-`ParmVar`, non-scope text-owning declarations, §18.3.2,
   WP-4702, PCH `FORMAT_VERSION` 265, validated for strict ordering,
   `ParmVar` key kind, and non-`ParmVar`/non-scope owner kind on restore);
+  and `pseudo_dtors` (the written qualifiers of pseudo-destructors, sorted
+  by expression, §18.11.1, WP-5579, PCH `FORMAT_VERSION` 356, validated for
+  strict ordering, range, roles and the name's `tilde` lead on restore);
   and the formed-type record of class and alias template-id rows
   (`formed_rows`, `formed_classes`, `formed_reasons`, §18.12.10, WP-5450,
   validated on restore: marks only on rows of a role that carries a
@@ -16583,7 +16589,12 @@ names to be carried.
   (sorted `[companion, primary]` pairs linking companion destructor
   `type` rows to their primary `member`/`expr` destructor rows, §18.4,
   WP-4721, `IMAGE_VERSION` 172, validated for ordering, range, roles,
-  and `tilde` leads on import). The
+  and `tilde` leads on import), and `pseudo_dtors` (`[expr, component,
+  name]` of each pseudo-destructor of the image's bodies written with a
+  qualifier, §18.11.1, WP-5579, `IMAGE_VERSION` 227, validated for
+  ordering, expression kind, range, roles and the `tilde` lead on import;
+  one in a type's expression, `decltype(p->B::~B())`, or whose names are
+  the preamble's fails the image, so the importer replays the unit). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
@@ -16839,6 +16850,54 @@ tool that reports on a call) finds the entry of its name by location.
   §18.4). The location rule makes the map unnecessary: a client indexes
   the entries by `name_lo` in one pass, or looks one name up by
   location in the table sorted by `range`. The rule holds either way.
+- **The one exception: the qualifier of a pseudo-destructor** (WP-5579).
+  `WrittenRefs::pseudo_dtor_link(e)` answers, for a
+  `CXXPseudoDestructorExpr` `e` whose name was written with a qualifier
+  (`p->S::F::~Q()`), the last component before the `::~` (`F`'s entry, of
+  role `type`, `nns` or `template`; `QualLink::Specifier` for a
+  `decltype(...)::` or a splice, which has none) and the entry of `Q`
+  (`None` for `~decltype(e)`). The components before `F` are reached
+  leftwards, each by the `qualifier` of the one after it, up to a leading
+  `::`. Reason: a pseudo-destructor has no entry of its own to join. `F`
+  and `Q` are two rows of one name, nothing in either names the other,
+  and a macro can put both at one location. The table is cold and is
+  filled only while written references are recorded; an expression
+  without a qualifier takes nothing. No other map from an expression to
+  its entries exists (the pattern nodes of §18.9.1 and §18.14.12 are the
+  instantiation's keys). `pseudo_dtor_links()` lists all of them, sorted
+  by expression.
+
+  The link follows what was written, so it is also there where
+  `ExprArena::pseudo_destructor_qualified` is false: a destroyed type
+  found late (`p->C<T>::~D()`, `p.T::~Q()`) and `p->B::~decltype(*p)()`.
+  Its entries are the ones of the parse. A copy that substitution makes
+  and that is still a `CXXPseudoDestructorExpr` has the link of the
+  expression it was made from, to the same entries: on a scalar, and
+  **every pseudo-destructor expression that is still dependent after
+  substitution of an enclosing template carries the link** (in a generic
+  lambda or a member template of what was instantiated). So after `using
+  I = T;` in such a lambda, the link of `p->I::~I()` in `h<int>` names
+  the written `I`, the pattern's alias of `T`, and not the alias of `int`
+  that `h<int>` has.
+
+  No link:
+  - a name written without a qualifier (`p->~T()`,
+    `p->~decltype(*p)()`);
+  - the instantiation on a class: it is a `MemberExpr`, which is not a
+    pseudo-destructor and has its own qualifier
+    (`ExprArena::decl_ref_extra`), as has a destructor call outside a
+    template.
+
+  Known limit of that `MemberExpr`: its qualifier is made from the class
+  the destroyed type became, and does not keep the namespaces that were
+  written. In
+  ```cpp
+  namespace N { struct B { ~B() {} }; }
+  template <class T> void f(T *p) { p->N::B::~B(); }
+  void g(N::B *b) { f(b); }
+  ```
+  the qualifier in `f<N::B>` is the type `B`, without `N`. The pattern's
+  link has both.
 - **Test.** `every_name_expression_joins_its_entry`
   (`crates/kiln_parse/tests/written_refs_accounting.rs`) parses every
   file of `tests/conformance/written_refs/` and the directories §18.8
