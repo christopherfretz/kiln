@@ -2160,6 +2160,7 @@ impl Substituter<'_, '_, '_> {
         let relook = self.pattern_object_dependent(orig_base, arrow);
         let (base, this_at) = self.member_base_deferred(orig_base)?;
         let orig_q = self.sema.ast.templates.expr_nns.get(e).copied();
+        let mut root = None;
         let qual = match orig_q {
             Some(q) => {
                 let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
@@ -2177,10 +2178,17 @@ impl Substituter<'_, '_, '_> {
                 } else {
                     None
                 };
+                if relooked.is_none() {
+                    root = self.sema.member_root_of(e, q, base, arrow);
+                }
+                self.sema.templ.member_root = root;
                 let res = match relooked {
                     Some((ctx, nns)) => Ok(crate::using::Qualifier { ctx, nns, loc: at }),
                     None => self.member_qualifier(e, q, base, arrow, at),
                 };
+                // An instantiation the qualifier needed can have been
+                // through this access for other arguments.
+                self.sema.templ.member_root = root;
                 match res {
                     Ok(qual) => {
                         self.failed_nns = saved_nns;
@@ -2204,6 +2212,7 @@ impl Substituter<'_, '_, '_> {
                 if let Some(q) = qual
                     && self.pack.found.is_none()
                 {
+                    self.sema.templ.member_root = root;
                     self.sema.note_written_spec_nns_failed(
                         kiln_ast::written_refs::PatternNode::Expr(e),
                         None,
@@ -2225,6 +2234,7 @@ impl Substituter<'_, '_, '_> {
                     if let Some(q) = qual
                         && self.pack.found.is_none()
                     {
+                        self.sema.templ.member_root = root;
                         self.sema.note_written_spec_nns_failed(
                             kiln_ast::written_refs::PatternNode::Expr(e),
                             None,
@@ -2319,6 +2329,8 @@ impl Substituter<'_, '_, '_> {
             self.sema.note_conv_written_type(r, w);
         }
         self.note_deferred_this(Some(r), this_at);
+        // Read where the rebuilt access is recorded.
+        self.sema.templ.member_root = root;
         Ok(r)
     }
 

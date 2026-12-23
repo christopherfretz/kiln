@@ -3,8 +3,8 @@
 // definition found (namespace `acme`), and each specialization whose
 // object's class has its own `acme` gets rows naming what the
 // instantiation bound ([basic.lookup.qual.general]/2-3): `W::acme`,
-// `W::acme::B`, and `WB::f` for the member. A specialization whose class
-// has no `acme` (`f<U>`) adds no qualifier rows. A component missing from
+// `W::acme::B`, and `WB::f` for the member. One whose class has no `acme`
+// (`f<U>`) keeps those, with their routes. A component missing from
 // the definition's namespace (`Only`) is a dependent entry resolved per
 // specialization; its first component gets a row too.
 //@ written-refs: spec-member-qualifier-object-class.refs

@@ -15205,7 +15205,7 @@ classification for the supported patterns.
 
   | field | type | meaning |
   |---|---|---|
-  | `entry` | `WrittenRefId` (4) | the pattern's main-table entry: `DEPENDENT`, no entity; or a member qualifier's component the definition resolved and the instantiation looked up again in the object's class (below) |
+  | `entry` | `WrittenRefId` (4) | the pattern's main-table entry: `DEPENDENT`, no entity; or a member qualifier's component the definition resolved and the instantiation looked up in the object's class (below) |
   | `spec` | `DeclId` (4) | the specialization whose instantiation resolved the name, or the enclosing non-template function for an expansion statement inside one (§18.9.2) |
   | `entity` | `Option<DeclId>` (4) | what the name denotes there, as §18.2's `entity` (a function template's specialization, a class's first declaration, ...); `None`: unresolved (§18.9.3) |
   | `found` | `Option<DeclId>` (4) | what lookup found, when it differs from `entity` (the template of a specialization) |
@@ -15226,9 +15226,38 @@ classification for the supported patterns.
   forms"): each component it formed so (`TemplState::relooked_nns`)
   gets a row on its resolved pattern entry when it names something else
   than the entry (`W::acme`, `W::acme::B`), with the member's row
-  (`WB::f`). A specialization whose class has no `acme` adds no
-  qualifier rows (WP-3406;
+  (`WB::f`) (WP-3406;
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`).
+- **Member qualifiers that keep the definition's names (WP-5661).** A
+  specialization that binds such a qualifier to what the definition found
+  gets a row for each component too. The row says what the same component
+  is recorded as in `x.acme::B::f()` with `x` of the specialization's class,
+  and which of three things the class says about the first name:
+  - The class and its bases have no such name. The definition's lookup is
+    then this specialization's lookup: the rows have the entry's `entity`,
+    `found` and using-directive, and as routes the entry's definition-only
+    routes (§18.16.9), which are proven for this specialization. An
+    incomplete or ambiguous record gives an incomplete route set.
+  - The class finds the same entity by the name (`x.Base::m()` with
+    `using legacy::Base;` before the template, and `x` of a class derived
+    from `legacy::Base`, whose injected-class-name is `Base`). The name is
+    the class's: the first component's row has `how` `Member`, the class as
+    `naming_class`, what the class lookup found, and **no route**. A
+    using-declaration that the definition found has no part in it.
+  - The class has another entity by the name, and kiln keeps the
+    definition's: the object is `*this` of a class with a dependent base,
+    whose qualifier is bound at the definition. The rows name the entity
+    bound, without routes.
+
+  No row for a component whose routes are proven at the definition
+  (`x.::acme::B::f()`), one that names something of the template itself (`U` in
+  `x.U::f()`), a template named first (`x.TB<int>::k()`, which has no
+  definition-only record either), the components behind one of these, or an
+  object of a member or local class of the template. A client that reads which specializations bind
+  a qualifier to `acme` reads the rows: an entry of a dependent access
+  without a row for a specialization is not evidence that the
+  specialization kept the definition's name. Tests:
+  `crates/kiln_driver/tests/member_qualifier_rows.rs`.
 - **The using-directive.** Ordinary unqualified lookup of a dependent
   name runs at the pattern's definition ([temp.dep.candidate]/1,
   [temp.res.general]/1); only argument-dependent lookup runs at the
@@ -26370,7 +26399,8 @@ row, route and key do not depend on it.
 
 **Carriage.** PCH snapshots carry the table (`WrittenRefsSection::def_only`,
 `FORMAT_VERSION` 362) and module declaration images do (`def_only` in
-`refs`, `IMAGE_VERSION` 238); a replayed module records it again. A
+`refs`, `IMAGE_VERSION` 238; the entries and rows of WP-5661 have the same
+layout, and come with `FORMAT_VERSION` 367 and `IMAGE_VERSION` 303); a replayed module records it again. A
 section with an entry out of range or out of order, an entry that also has
 routes, an unknown site form or dependent-base answer, or an incomplete record with routes is
 refused. A record naming a declaration that the image does not carry is

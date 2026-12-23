@@ -522,7 +522,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
-pub(crate) const FORMAT_VERSION: u32 = 362;
+/// Version 367 (WP-5661) has the bytes of 362 with other rows: proven
+/// routes for member qualifiers on objects of a local class, definition-only
+/// routes for a type named first on an object of dependent type, and the
+/// qualifier rows of specializations that keep the definition's names. A
+/// snapshot without them would read as "no such specialization".
+pub(crate) const FORMAT_VERSION: u32 = 367;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

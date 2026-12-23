@@ -187,6 +187,7 @@ mod vla;
 mod weak_import;
 mod written_keys;
 mod written_marks;
+mod written_member_root;
 mod written_memos;
 mod written_refs;
 mod written_refs_oper;

@@ -1,0 +1,351 @@
+//! The per-specialization rows of a member access's qualifier on an object
+//! of dependent type (spec/ast.md §18.9.1, WP-5661): each says what the same
+//! words on an object of the specialization's class are recorded as.
+
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use scratch::scratch;
+use std::path::Path;
+
+const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
+
+/// A class `D` derived from `legacy::In::Base`; the classes whose names
+/// begin with `H` give a class derived from them a member of that name.
+const HEAD: &str = "\
+namespace legacy { namespace In {
+struct Base { int m() { return 1; } int v = 1; static int s() { return 1; } template <class U> int f() { return 1; } };
+template <class U> struct TB { int t() { return 1; } };
+} }
+namespace legacy { using TD = In::Base; using In::Base; namespace NA = In; }
+namespace AN = legacy;
+struct D : legacy::In::Base, legacy::In::TB<int> {};
+struct HL { struct legacy { struct In { struct Base { int m() { return 2; } }; }; }; };
+struct E : legacy::In::Base, HL, HL::legacy::In::Base {};
+";
+
+/// Runs kiln++ in `dir` and returns its standard output.
+fn kiln(dir: &Path, args: &[&str]) -> String {
+    let bin = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let out = std::process::Command::new(bin).current_dir(dir).args(args).output().unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    assert!(out.status.success(), "kiln++ {args:?}: {}", text(&out.stderr));
+    let err = text(&out.stderr);
+    if args.contains(&"-include-pch") {
+        assert!(err.contains("snapshot matches; restoring it"), "no snapshot read: {err}");
+    }
+    if args.contains(&"-fkiln-bmi-image") && args.contains(&"imp.cpp") {
+        assert!(err.contains("imported 'n' from its declaration image"), "{err}");
+    }
+    text(&out.stdout)
+}
+
+/// The qualifier lines of `dump` for source line `line`: the rows of a
+/// specialization (`spec`), or the entries. Without position, qualifier
+/// link, holder and specialization, which differ between the same words at
+/// two places.
+fn nns(dump: &str, line: usize, spec: bool) -> Vec<String> {
+    dump.lines()
+        .filter(|l| l.starts_with(&format!("{line}:")) && l.contains("  nns  "))
+        .filter(|l| l.contains(" spec=") == spec)
+        .map(|l| {
+            let words = l
+                .split_whitespace()
+                .skip(2)
+                .filter(|w| !["q=", "in=", "spec=", "def-only="].iter().any(|p| w.starts_with(p)));
+            words.collect::<Vec<_>>().join(" ")
+        })
+        .collect()
+}
+
+/// Dumps `src` at both compatibility levels, with and without keys.
+fn each_mode(label: &str, src: &str, check: impl Fn(&str, &str)) {
+    let dir = scratch(label);
+    std::fs::write(dir.join("t.cpp"), src).unwrap();
+    for level in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for keys in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+            let args = ["-std=c++20", TARGET, level, keys, "-fsyntax-only"];
+            let dump = kiln(&dir, &[&args[..], &["-fkiln-dump-written-refs", "t.cpp"]].concat());
+            check(&dump, &format!("{label}: {level} {keys}"));
+        }
+    }
+}
+
+/// The line of `src` that contains `marker`.
+fn line_of(src: &str, marker: &str) -> usize {
+    1 + src.lines().position(|l| l.contains(marker)).unwrap_or_else(|| panic!("no {marker}"))
+}
+
+/// `dep` holds the access in a template (at `/*P*/`), `control` the same
+/// words on an object of the class: `want` names have rows, the rows are
+/// the control's entries, and the pattern keeps no proven route.
+fn same_as_control(label: &str, head: &str, dep: &str, control: &str, want: usize) {
+    let src = format!("{HEAD}{head}\n/*P*/ {dep}\n/*C*/ {control}\n");
+    let (p, c) = (line_of(&src, "/*P*/"), line_of(&src, "/*C*/"));
+    each_mode(label, &src, |dump, mode| {
+        let control = nns(dump, c, false);
+        assert_eq!(control.len(), want, "{mode}: {control:?}");
+        assert_eq!(nns(dump, p, true), control, "{mode}");
+        for entry in nns(dump, p, false) {
+            assert!(!entry.contains("routes="), "{mode}: pattern {entry}");
+        }
+    });
+}
+
+/// Every way to write the access, with a namespace first.
+#[test]
+fn rows_equal_the_entries_of_a_concrete_object() {
+    let q = "legacy::In::Base::m()";
+    let on_x = |what: &str, access: &str, names: usize| {
+        same_as_control(
+            &format!("member_rows_{what}"),
+            "",
+            &format!("template <class T> int g(T x) {{ return {access}; }} int u = g(D{{}});"),
+            &format!("int c(D x) {{ return {access}; }}"),
+            names,
+        );
+    };
+    on_x("call", &format!("x.{q}"), 3);
+    on_x("arrow", &format!("(&x)->{q}"), 3);
+    on_x("data", "x.legacy::In::Base::v", 3);
+    on_x("static", "x.legacy::In::Base::s()", 3);
+    on_x("template_member", "x.legacy::In::Base::template f<int>()", 3);
+    on_x("template_id", "x.legacy::In::template TB<int>::t()", 3);
+    on_x("typedef", "x.legacy::TD::m()", 2);
+    on_x("using_declaration", "x.legacy::Base::m()", 2);
+    on_x("aliases", "x.AN::NA::Base::m()", 3);
+    let forms = [
+        (
+            "class_member",
+            format!(
+                "template <class T> struct C {{ int g(T x) {{ return x.{q}; }} }}; int u = C<D>{{}}.g(D{{}});"
+            ),
+        ),
+        ("lambda", format!("auto g = [](auto x) {{ return x.{q}; }}; int u = g(D{{}});")),
+        (
+            "default_argument",
+            format!(
+                "template <class T> int g(T x, int i = T{{}}.{q}) {{ return i; }} int u = g(D{{}});"
+            ),
+        ),
+        (
+            "nested_lambda",
+            format!(
+                "template <class T> int g(T x) {{ return [&](auto) {{ return x.{q}; }}(0); }} int u = g(D{{}});"
+            ),
+        ),
+        (
+            "this",
+            format!(
+                "template <class T> struct C : T {{ int g() {{ return this->{q}; }} }}; int u = C<D>{{}}.g();"
+            ),
+        ),
+    ];
+    for (what, dep) in forms {
+        same_as_control(
+            &format!("member_rows_{what}"),
+            "",
+            &dep,
+            &format!("int c(D x) {{ return x.{q}; }}"),
+            3,
+        );
+    }
+}
+
+/// A using-directive that the definition's lookup went through is on the
+/// row, for the first name and for a later one.
+#[test]
+fn rows_have_the_using_directives() {
+    let first = "using namespace legacy;";
+    let later = "namespace O { using namespace legacy::In; }";
+    for (what, head, access) in
+        [("first", first, "x.In::Base::m()"), ("later", later, "x.O::Base::m()")]
+    {
+        let label = format!("member_rows_udir_{what}");
+        let dep = format!("template <class T> int g(T x) {{ return {access}; }} int u = g(D{{}});");
+        let control = format!("int c(D x) {{ return {access}; }}");
+        same_as_control(&label, head, &dep, &control, 2);
+        let src = format!("{HEAD}{head}\n/*P*/ {dep}\n");
+        each_mode(&label, &src, |dump, mode| {
+            let rows = nns(dump, line_of(&src, "/*P*/"), true);
+            let through = rows.iter().filter(|r| r.contains(" udir=") && r.contains("routes="));
+            assert_eq!(through.count(), 1, "{mode}: {rows:?}");
+        });
+    }
+}
+
+/// The class of the object has the name too, for the same type: the name is
+/// the class's, so the row has no route, although the definition found the
+/// type through a using-declaration ([basic.lookup.qual.general]/2-3).
+#[test]
+fn no_route_where_the_class_has_the_name() {
+    let head = "using legacy::In::Base;
+struct Typedef : legacy::In::Base { using Base = legacy::In::Base; };
+struct Using : D { using D::Base; };";
+    for class in ["D", "Typedef", "Using"] {
+        let src = format!(
+            "{HEAD}{head}
+/*P*/ template <class T> int g(T x) {{ return x.Base::m(); }} int u = g({class}{{}});
+/*C*/ int c({class} x) {{ return x.Base::m(); }}
+"
+        );
+        each_mode(&format!("member_rows_trap_{class}"), &src, |dump, mode| {
+            let rows = nns(dump, line_of(&src, "/*P*/"), true);
+            let control = nns(dump, line_of(&src, "/*C*/"), false);
+            assert_eq!(rows.len(), 1, "{mode}: {rows:?}");
+            assert!(!rows[0].contains("routes="), "{mode}: {rows:?}");
+            assert!(!rows[0].contains("udir="), "{mode}: {rows:?}");
+            // A row also states the class the name was looked up in, unless
+            // the entity is that class's own.
+            let naming = if class == "Typedef" { None } else { Some(class) };
+            let (row, stated) = match rows[0].split_once(" naming=") {
+                Some((row, rest)) => (row, rest.split_once('@').map(|n| n.0)),
+                None => (rows[0].as_str(), None),
+            };
+            assert_eq!(stated, naming, "{mode}: {rows:?}");
+            assert!(rows[0].ends_with(" how=member"), "{mode}: {rows:?}");
+            assert_eq!([row.trim_end_matches(" how=member")], control[..], "{mode}");
+        });
+    }
+}
+
+/// The class has another entity of the name. For an object of type `T` the
+/// access takes it; for the current instantiation it keeps the
+/// definition's, and the row does not prove its route.
+#[test]
+fn another_entity_in_the_class() {
+    let src = format!(
+        "{HEAD}
+/*T*/ template <class T> int g(T x) {{ return x.legacy::In::Base::m(); }} int u = g(E{{}});
+/*C*/ int c(E x) {{ return x.legacy::In::Base::m(); }}
+/*S*/ template <class T> struct C : T {{ int g() {{ return this->legacy::In::Base::m(); }} }}; int v = C<E>{{}}.g();
+"
+    );
+    each_mode("member_rows_hidden", &src, |dump, mode| {
+        let at = |marker, spec| nns(dump, line_of(&src, marker), spec);
+        let control = at("/*C*/", false);
+        assert_eq!(control.len(), 3, "{mode}");
+        assert!(control[0].contains("HL::legacy"), "{mode}: {control:?}");
+        assert_eq!(at("/*T*/", true), control, "{mode}");
+        let kept = at("/*S*/", true);
+        let entries = at("/*S*/", false);
+        assert_eq!(kept, entries, "{mode}");
+        assert!(kept.len() == 3 && !kept.concat().contains("HL::"), "{mode}: {kept:?}");
+        assert!(!kept.concat().contains("routes="), "{mode}: {kept:?}");
+    });
+}
+
+/// Names that get no row: proven at the definition (`::legacy`), the
+/// template's own (`U`), and a template named first.
+#[test]
+fn no_rows_for_other_first_names() {
+    for (what, program) in [
+        (
+            "rooted",
+            "template <class T> int g(T x) { return x.::legacy::In::Base::m(); } int u = g(D{});",
+        ),
+        (
+            "template_first",
+            "using namespace legacy::In; template <class T> int g(T x) { return x.template TB<int>::t(); } int u = g(D{});",
+        ),
+        (
+            "parameter",
+            "template <class U, class T> int g(T x) { return x.U::m(); } int u = g<legacy::In::Base>(D{});",
+        ),
+    ] {
+        let src = format!("{HEAD}\n/*P*/ {program}\n");
+        each_mode(&format!("member_rows_none_{what}"), &src, |dump, mode| {
+            let rows = nns(dump, line_of(&src, "/*P*/"), true);
+            assert!(rows.is_empty(), "{mode}: {rows:?}");
+        });
+    }
+}
+
+/// One row for a component and a specialization, however often it is used.
+#[test]
+fn one_row_for_each_specialization() {
+    let src = format!(
+        "{HEAD}struct D2 : D {{}};
+/*P*/ template <class T> int g(T x) {{ return x.legacy::In::Base::m(); }}
+int u = g(D{{}}) + g(D2{{}}) + g(D{{}});
+int v = g(D{{}}) + g(E{{}});
+"
+    );
+    let p = line_of(&src, "/*P*/");
+    each_mode("member_rows_specs", &src, |dump, mode| {
+        let raw: Vec<_> = dump
+            .lines()
+            .filter(|l| l.starts_with(&format!("{p}:")) && l.contains("  nns  "))
+            .filter(|l| l.contains(" spec="))
+            .collect();
+        for spec in ["g<D>@", "g<D2>@", "g<E>@"] {
+            let n = raw.iter().filter(|l| l.contains(&format!(" spec={spec}"))).count();
+            assert_eq!(n, 3, "{mode}: {spec}: {raw:#?}");
+        }
+        assert_eq!(raw.len(), 9, "{mode}: {raw:#?}");
+    });
+}
+
+/// A PCH, a replayed module unit and a declaration image give the rows of
+/// the text, for a specialization made in the header, one made in the
+/// importer only, and a closure whose template was instantiated in the
+/// header and which is called in the importer.
+#[test]
+fn carried_like_the_text() {
+    let dir = scratch("member_rows_carried");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let templates = "\
+template <class T> int g(T x) { return x.legacy::In::Base::m(); }
+template <class T> int t(T x) { return x.Base::m(); }
+template <class T> auto l(T x) { return [=](auto) mutable { return x.legacy::In::Base::m(); }; }
+";
+    let head = format!("{HEAD}using legacy::In::Base;\nstruct D2 : D {{}};\n");
+    let made = "inline int here() { return g(D{}) + t(D{}); }\ninline auto made = l(D{});\n";
+    let main = "int use() { return here() + g(D2{}) + t(D2{}) + g(E{}) + made(0); }\n";
+    // A closure in the interface leaves a module file without an image.
+    let imaged_made = "inline int here() { return g(D{}) + t(D{}); }\n";
+    let imaged_main = "int use() { return here() + g(D2{}) + t(D2{}) + g(E{}); }\n";
+    write("h.h", &format!("{head}{templates}{made}"));
+    write("text.cpp", &format!("#include \"h.h\"\n{main}"));
+    write("use.cpp", main);
+    write("m.cppm", &format!("export module m; export {{ {head}{templates}{made} }}"));
+    write("rep.cpp", &format!("import m;\n{main}"));
+    write("n.cppm", &format!("export module n; export {{ {head}{templates}{imaged_made} }}"));
+    write("imp.cpp", &format!("import n;\n{imaged_main}"));
+    let rows = |dump: &str| {
+        let mut rows: Vec<String> = dump
+            .lines()
+            .filter(|l| l.contains("  nns  ") && l.contains(" spec=") && l.contains("legacy"))
+            .map(|l| l.split_once("  nns  ").unwrap().1.replace("h.h:", ""))
+            .collect();
+        rows.sort();
+        rows
+    };
+    for level in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for keys in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+            let what = format!("{level} {keys}");
+            let run =
+                |args: &[&str]| kiln(&dir, &[&["-std=c++20", TARGET, level, keys], args].concat());
+            let read = |args: &[&str]| {
+                let dump = ["-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+                rows(&run(&[&dump, args].concat()))
+            };
+            let text = read(&["text.cpp"]);
+            // `g`: three names for `D`, `D2` and `E`; `t`: one for `D` and
+            // `D2`; the closure: three.
+            assert_eq!(text.len(), 14, "{what}: {text:#?}");
+            run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+            assert_eq!(read(&["-include-pch", "h.pch", "use.cpp"]), text, "{what} PCH");
+            run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+            let replayed = read(&["-fmodule-file=m=m.pcm", "rep.cpp"]);
+            assert_eq!(replayed.len(), 14, "{what}: {replayed:#?}");
+            run(&["--precompile", "n.cppm", "-o", "n.pcm"]);
+            let replayed = read(&["-fmodule-file=n=n.pcm", "imp.cpp"]);
+            assert_eq!(replayed.len(), 11, "{what}: {replayed:#?}");
+            run(&["-fkiln-bmi-image", "--precompile", "n.cppm", "-o", "n.pcm"]);
+            let image = read(&["-fkiln-bmi-image", "-fmodule-file=n=n.pcm", "imp.cpp"]);
+            assert_eq!(image, replayed, "{what} image");
+        }
+    }
+}

@@ -367,7 +367,10 @@ static_assert(alignof(typename [: saved :]) == 16);
         let old = format!("its section has format version 0, expected {}", format_version());
         // The last version without definition-only routes (WP-5764).
         let without = format!("its section has format version 353, expected {}", format_version());
-        let cases: [(&str, Box<Edit>); 4] = [
+        // The last version without the qualifier rows of specializations that
+        // keep the definition's names: the same layout (WP-5661).
+        let no_rows = format!("its section has format version 362, expected {}", format_version());
+        let cases: [(&str, Box<Edit>); 5] = [
             ("its section is truncated (no header)", Box::new(|b: &[u8]| b[..5].to_vec())),
             (
                 "its section is not a kiln snapshot (bad magic)",
@@ -377,6 +380,10 @@ static_assert(alignof(typename [: saved :]) == 16);
             (
                 &without,
                 Box::new(|b: &[u8]| [&b[..8], &353_u32.to_le_bytes()[..], &b[12..]].concat()),
+            ),
+            (
+                &no_rows,
+                Box::new(|b: &[u8]| [&b[..8], &362_u32.to_le_bytes()[..], &b[12..]].concat()),
             ),
         ];
         for (why, edit) in cases {

@@ -656,7 +656,9 @@ impl Sema<'_, '_> {
             }
             Target::Unresolved => self.push_written_spec_unresolved(w, keys, pattern),
         }
-        self.note_written_spec_qualifiers(w, keys, nns);
+        // An overload set (`x.N::B::template f<int>` before its call) does
+        // not have the qualifier.
+        self.note_written_spec_qualifiers(w, keys, nns.or(fallback_nns));
         false
     }
 
@@ -3351,12 +3353,24 @@ impl Sema<'_, '_> {
         key: Option<ScopeRef>,
         nns: Option<NnsId>,
     ) {
+        let kept = self.member_root_for(w);
         let mut link = self.ast.written_refs.get(w).qualifier;
         let mut cur = nns;
         for _ in 0..64 {
             let (QualLink::Entry(qid), Some(c)) = (link.link(), cur) else { return };
             let q = *self.ast.written_refs.get(qid);
             let relooked = self.templ.relooked_nns.contains(&c);
+            if let Some(answer) = kept
+                && let Some(k) = key
+                && q.entity.is_some()
+                && !relooked
+            {
+                self.note_attempted_written_lookup(qid);
+                self.note_verifier_carried_bound_qual(qid);
+                let qual_keys =
+                    RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
+                self.push_member_root_row(qid, c, answer, qual_keys);
+            }
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
                 let prefix_cls =
                     self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
@@ -3488,7 +3502,13 @@ impl Sema<'_, '_> {
     /// The dependent components of entry `w`'s qualifier, paired from the
     /// right with the components of the substituted `nns`: each names
     /// what its substituted component names (§18.9.4).
+    /// So does each component the definition bound, where the object's class
+    /// was asked for the first name and left it ([`MemberRoot`]; §18.9.1,
+    /// WP-5661).
+    ///
+    /// [`MemberRoot`]: crate::written_member_root::MemberRoot
     fn note_written_spec_qualifiers(&mut self, w: WrittenRefId, keys: RowKeys, nns: Option<NnsId>) {
+        let kept = self.member_root_for(w);
         let mut link = self.ast.written_refs.get(w).qualifier;
         let mut cur = nns;
         for _ in 0..64 {
@@ -3521,6 +3541,8 @@ impl Sema<'_, '_> {
                 if !relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity {
                     self.push_written_spec(qid, keys, entity, found, prefix_cls);
                 }
+            } else if let Some(answer) = kept {
+                self.push_member_root_row(qid, c, answer, keys);
             }
             link = q.qualifier;
             cur = self.ast.types.nns_prefix(c);

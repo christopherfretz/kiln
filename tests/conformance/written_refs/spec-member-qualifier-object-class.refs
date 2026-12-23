@@ -9,8 +9,10 @@
 15:40-15:41  expr  't' -> t@15:28 in=f@15:24
 15:42-15:46  nns  'acme' -> acme@11:11 in=f@15:24 def-only=dependent-object,base=unknown:ord(::->acme@11:11)
 15:42-15:46  nns  'acme' -> W::acme@13:33 spec=f<W>@15:24
+15:42-15:46  nns  'acme' -> acme@11:11 spec=f<U>@15:24 routes=ord(::->acme@11:11)
 15:48-15:49  nns  'B' -> acme::B@11:25 q=15:42 in=f@15:24 def-only=dependent-object,base=unknown:qual(acme@11:11->acme::B@11:25)
 15:48-15:49  nns  'B' -> W::acme::B@13:46 spec=f<W>@15:24
+15:48-15:49  nns  'B' -> acme::B@11:25 spec=f<U>@15:24 routes=qual(acme@11:11->acme::B@11:25)
 15:51-15:52  member  'f' -> (dependent) q=15:48 in=f@15:24
 15:51-15:52  member  'f' -> WB::f@12:17 spec=f<W>@15:24
 15:51-15:52  member  'f' -> acme::B::f@11:33 spec=f<U>@15:24

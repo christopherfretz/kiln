@@ -12,10 +12,11 @@
 use std::collections::HashMap;
 
 use super::{
-    QualStep, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefQualifier, Route, RouteKind, WrittenRefId,
-    WrittenRefs,
+    QualStep, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefQualifier, Route, RouteKind, RouteSetId,
+    WrittenRefId, WrittenRefs,
 };
 use crate::ids::DeclId;
+use crate::names::DeclName;
 
 /// Why a specialization can look the first name of a member-access
 /// qualifier up again (spec/ast.md §18.16.9, WP-5764). Where several hold,
@@ -110,6 +111,13 @@ pub struct DefOnlyRoute {
     /// The namespace steps from `scope` to `found`, every using-directive
     /// among them, in lookup order.
     pub steps: Box<[QualStep]>,
+}
+
+impl DefOnlyRoute {
+    /// The using-directives among the steps, in lookup order.
+    fn udirs(&self) -> impl Iterator<Item = DeclId> + '_ {
+        self.steps.iter().filter_map(|s| if let QualStep::Udir(u) = *s { Some(u) } else { None })
+    }
 }
 
 /// What lookup in the definition context found for a component of a
@@ -242,6 +250,40 @@ impl WrittenRefs {
         self.set_def_only_routes(id, set);
     }
 
+    /// The definition-only routes of entry `id` as an interned route set for
+    /// the row of a specialization whose object's class does not declare the
+    /// qualifier's first name: there the definition's lookup is the lookup
+    /// ([basic.lookup.qual.general]/3; §18.9.1, WP-5661). `name` is the name
+    /// looked up. An incomplete or ambiguous record gives an incomplete set.
+    /// `None` for an entry without a record.
+    pub fn confirmed_def_only_routes(
+        &mut self,
+        id: WrittenRefId,
+        name: DeclName,
+    ) -> Option<RouteSetId> {
+        let set = self.def_only_routes(id)?;
+        if !set.complete || set.ambiguous {
+            return Some(self.intern_routes(&[name], &[], 0));
+        }
+        let ordinary = self.get(id).qualifier.link() == super::QualLink::None;
+        let owned = set.routes.clone();
+        let routes: Vec<Route> = owned
+            .iter()
+            .map(|r| {
+                let path = self.intern_qual_steps(&r.steps);
+                let kind = if ordinary {
+                    let dirs: Vec<DeclId> = r.udirs().collect();
+                    let udir = self.intern_udir_path(&dirs);
+                    RouteKind::Ordinary { scope: r.scope, udir, path }
+                } else {
+                    RouteKind::Qualified { ns: r.scope, path }
+                };
+                Route { found: r.found, kind }
+            })
+            .collect();
+        Some(self.intern_routes(&[name], &routes, ROUTES_COMPLETE))
+    }
+
     /// Whether `set` is one the recorder makes: only a complete set lists
     /// routes, or is ambiguous.
     pub(super) fn def_only_well_formed(set: &DefOnlyRoutes) -> bool {
@@ -279,11 +321,7 @@ impl WrittenRefs {
                 out.push(',');
             }
             if qualifier.link() == super::QualLink::None {
-                let dirs: Vec<DeclId> = r
-                    .steps
-                    .iter()
-                    .filter_map(|s| if let QualStep::Udir(u) = *s { Some(u) } else { None })
-                    .collect();
+                let dirs: Vec<DeclId> = r.udirs().collect();
                 Self::dump_ord_route(r.scope, &dirs, &r.steps, r.found, ast, names, pos, decl, out);
             } else {
                 Self::dump_qual_route(r.scope, &r.steps, r.found, ast, names, pos, decl, out);

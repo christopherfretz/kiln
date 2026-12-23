@@ -621,6 +621,12 @@ pub struct TemplState {
     /// §18.9.1). Not in a snapshot: transient.
     #[snap(skip)]
     pub(crate) relooked_nns: kiln_source::fx::FxHashSet<kiln_ast::ids::NnsId>,
+    /// How the first qualifier name of the member access being substituted
+    /// relates to the object's class, when the definition's answer for it
+    /// stands: the qualifier's entries get per-specialization rows then
+    /// too (spec/ast.md §18.9.1, WP-5661). Not in a snapshot: transient.
+    #[snap(skip)]
+    pub(crate) member_root: crate::written_member_root::MemberRootOf,
     /// The implicit deduction guides of each class template (first
     /// declaration), formed on first use ([over.match.class.deduct]/1).
     pub(crate) ctad_guides: kiln_source::fx::FxHashMap<DeclId, Vec<DeclId>>,

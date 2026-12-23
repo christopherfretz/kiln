@@ -1728,7 +1728,7 @@ impl Sema<'_, '_> {
     /// member access, a class-specific operator, or the class-scope step
     /// of an unqualified lookup (which goes on to the enclosing scopes).
     /// Delegates to [`kiln_ast::Ast::lookup_in_class_core`].
-    fn lookup_in_class_with(
+    pub(crate) fn lookup_in_class_with(
         &self,
         c: DeclId,
         name: DeclName,
