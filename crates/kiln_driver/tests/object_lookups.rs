@@ -717,7 +717,8 @@ struct Other : OB { struct legacy { typedef OB B; }; };
 template <class T> int g(T) { struct L : T, legacy::B {} l; return l.legacy::B::m(); }
 template <class T> struct A { struct K : legacy::B {}; int f() { K k; return k.legacy::B::m(); } };
 template <class T> int d(T t) { return t.legacy::B::m(); }
-inline int here() { return g(None{}) + A<int>{}.f(); }
+template <class T> void z(T *t) { t->legacy::B::~B(); }
+inline int here() { legacy::B b; z(&b); return g(None{}) + A<int>{}.f(); }
 ";
     let use_of = "int use() { return g(Other{}) + here(); }\n";
     std::fs::write(dir.join("h.h"), body).unwrap();
@@ -746,6 +747,7 @@ inline int here() { return g(None{}) + A<int>{}.f(); }
                 "templated-class,base=yes,name:{<None>}=not-found;\
                  {<Other>}=different(Other::legacy)",
                 "templated-class,base=no,name,replaceable:{<int>}=not-found",
+                "dependent-object,base=unknown,name,replaceable:incomplete(not-known)",
             ],
             "{level}"
         );

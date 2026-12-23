@@ -373,14 +373,25 @@ impl WrittenRefs {
     }
 
     /// Links entry `id`, if it is the name behind the qualifier of a site,
-    /// to the site by where the member access has it
-    /// ([`Self::name_lo`]).
+    /// to the site by where the member access has it.
     pub fn link_object_site(&mut self, id: WrittenRefId) {
         if self.object_lookups.sites.is_empty() || self.get(id).role == RefRole::Nns {
             return;
         }
         let Some(root) = self.object_site_root(id).filter(|&root| root != id) else { return };
-        let at = self.name_lo(id);
+        // A destructor's access has its `~` or the name behind it.
+        let tilde = self.tilde(id);
+        let name = self.expr_lo(id).unwrap_or(self.get(id).range.lo);
+        let named = self.claim_member_name(root, name);
+        let linked = tilde.is_none_or(|at| self.claim_member_name(root, at)) && named;
+        if let Some(site) = self.object_lookups.sites.get_mut(&root) {
+            site.linked = linked;
+        }
+    }
+
+    /// Makes `at` the member name of site `root`; false if another site has
+    /// it.
+    fn claim_member_name(&mut self, root: WrittenRefId, at: Loc) -> bool {
         let table = &mut self.object_lookups;
         let claimed = *table.members.entry(at).or_insert(Some(root));
         let linked = claimed == Some(root);
@@ -391,9 +402,7 @@ impl WrittenRefs {
                 site.linked = false;
             }
         }
-        if let Some(site) = table.sites.get_mut(&root) {
-            site.linked = linked;
-        }
+        linked
     }
 
     /// Links the sites of a table read from a file: `ids` are its entries.
