@@ -303,10 +303,8 @@ impl Ast {
                 | DeclKind::UnresolvedUsingTypename
                 | DeclKind::Friend
         );
-        // A friend template's pattern says that it is one.
-        let pattern = self.template_info(d).and_then(|t| t.pattern);
-        let friend = |d: DeclId| self.decls.get(d).misc().friend() != FriendKind::None;
-        named && self.decl_qualifier(d).is_some() && !friend(d) && !pattern.is_some_and(friend)
+        let friend = self.decls.get(d).misc().friend() != FriendKind::None;
+        named && self.decl_qualifier(d).is_some() && !friend
     }
 
     /// Whether the lexical lists of `d` are recorded: not for a declaration a
@@ -781,14 +779,12 @@ impl Ast {
     /// member the instantiation declared then counts as explicit too. Its
     /// lexical context is still the specialization, that of the text is not.
     pub(crate) fn is_made_by_instantiation(&self, d: DeclId) -> bool {
-        let own = |d| {
-            let spec = self.spec_info(d).map(|(_, s)| s.kind);
-            spec.or_else(|| self.member_spec_info(d).map(|(_, m)| m.kind))
-        };
         let mut at = Some(d);
         while let Some(c) = at {
-            // A member's record is on its first declaration.
-            match own(c).or_else(|| own(self.first(c))) {
+            // Not of the first declaration: the text may define a member an
+            // instantiation declared.
+            let spec = self.spec_info(c).map(|(_, s)| s.kind);
+            match spec.or_else(|| self.member_spec_info(c).map(|(_, m)| m.kind)) {
                 Some(SpecKind::ExplicitSpecialization) => {}
                 Some(_) => return true,
                 None if self.instantiated_from(c).is_some() => return true,
@@ -1190,9 +1186,9 @@ mod tests {
         ast.place_tag_in_scope(class, d);
         assert_eq!(ast.verify_lexical_lists(), []);
         spoil(&mut ast.lexical_lists);
-        let mut w = Writer::new();
-        ast.put(&mut w);
-        let bytes = w.into_bytes();
+        let mut image = Writer::new();
+        ast.put(&mut image);
+        let bytes = image.into_bytes();
         let back = Ast::get(&mut Reader::new(&bytes)).map_err(|e| e.to_string())?;
         Ok(vec![
             back.lexical_members(class).unwrap().collect(),

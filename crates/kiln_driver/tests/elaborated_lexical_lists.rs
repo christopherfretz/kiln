@@ -1738,6 +1738,16 @@ fn a_member_specialized_after_its_class_is_instantiated_is_no_fault() {
         // `O`, `O::R`, `O::K`, `R`, `Q` and `K`.
         assert_eq!(ast.lexical_text_check().unwrap().compared, 6);
     });
+    // A member that a class-scope specialization declares and the text
+    // defines for one instantiation is compared.
+    let src = "template<class T> struct O { template<class U> struct I;\n\
+                 template<> struct I<int> { struct M; enum class E; }; };\n\
+               struct O<char>::I<int>::M { struct Q *p; };\n\
+               enum class O<char>::I<int>::E { a };\n";
+    parse_cpp("class_scope_member_wp5596", src, &[], |ast| {
+        // `O`, `I`, `I<int>`, the declared `M` and `E`, the defined ones and `Q`.
+        assert_eq!(ast.lexical_text_check().unwrap().compared, 8);
+    });
     // The text of every kind of specialized member is compared.
     let src = "template<int N> struct O { void f(); static int s; template<class T> struct M;\n\
                  template<class T> void g(T); struct I { struct J; }; };\n\
@@ -1987,13 +1997,13 @@ fn an_out_of_line_declaration_lists_its_classes_where_it_is_written() {
             after("out_of_line_wp5596", how, OUT_OF_LINE_HEAD, &body, |ast| {
                 let at = if second_block { block_from_end(ast, "n", 1) } else { ast.tu };
                 let last = block_from_end(ast, "n", 0);
-                let list = |c| {
+                let written = |c| {
                     let mut l = names_of(ast, lexical(ast, c));
                     l.retain(|n| names.contains(&n.as_str()));
                     l
                 };
-                assert_eq!(list(at), ["x", "Q0", "I", "Q1", "E2", "Q2", "Q3", "f"], "{how:?}");
-                assert_eq!(list(last), ["Q4", "p4", "Q5", "g"], "{how:?}");
+                assert_eq!(written(at), ["x", "Q0", "I", "Q1", "E2", "Q2", "Q3", "f"], "{how:?}");
+                assert_eq!(written(last), ["Q4", "p4", "Q5", "g"], "{how:?}");
                 for (q, c) in [("Q0", at), ("Q1", at), ("Q2", at), ("Q3", at), ("Q4", last)] {
                     let d = find_decl(ast, DeclKind::CXXRecord, q);
                     assert_eq!(ast.lexical_owner(d), Ok(Some(c)), "{how:?}: {q}");
@@ -2117,6 +2127,11 @@ fn check_out_of_line(head: &str, rest: &str, image: bool, want: &[&str]) {
             for d in ast.decls.ids() {
                 let placed = ast.is_lexically_placed_tag(d);
                 assert!(!placed || !ast.is_written_out_of_line(d), "{how:?}: {src}");
+                // A template carries the friend mark of its pattern.
+                let friend = |d: DeclId| ast.decls.get(d).misc().friend();
+                if let Some(pattern) = ast.template_info(d).and_then(|t| t.pattern) {
+                    assert_eq!(friend(d), friend(pattern), "{how:?}: {src}");
+                }
             }
             out_of_line(ast)
         });
@@ -2133,8 +2148,7 @@ fn a_reopened_namespace_is_not_out_of_line() {
     check_out_of_line("namespace a::b { int x; } namespace a::b { int y; }", "", true, &[]);
 }
 
-/// A friend is declared in the class, with a qualified name too; a friend
-/// template through its pattern, which alone says that it is a friend.
+/// A friend is declared in the class, with a qualified name too.
 #[test]
 fn a_friend_is_not_out_of_line() {
     let src = "namespace n { struct S { friend void ff(int); friend void hidden(S) { } \
@@ -2427,11 +2441,13 @@ fn a_trailing_attribute_in_c_lists_its_tag_around_the_structure() {
 /// compared with the text.
 #[test]
 fn delayed_attributes_includes_and_fragments_are_compared_with_the_text() {
+    // The name of a list, and what is in it.
+    type Want = (&'static str, &'static [&'static str]);
     let d = scratch::scratch("text_places_wp5596");
     let write = |name: &str, text: &str| std::fs::write(d.join(name), text).unwrap();
     write("member.inc", "struct Q9 *inner;\n");
     write("reopen.inc", "struct Q7 *w; }\nnamespace k {\n");
-    let programs: [(&str, &str, &[(&str, &[&str])]); 3] = [
+    let programs: [(&str, &str, &[Want]); 3] = [
         (
             "tsa.cpp",
             "struct __attribute__((capability(\"m\"))) M {};\n\
@@ -2447,7 +2463,7 @@ fn delayed_attributes_includes_and_fragments_are_compared_with_the_text() {
         (
             "inc.cpp",
             "struct S {\n#include \"member.inc\"\n};\nnamespace k {\n#include \"reopen.inc\"\n\
-             struct Q8 *z; }\n",
+             struct Q8 *z; }\nnamespace a::b { struct Q6 *v; }\n",
             &[("S", &["Q9", "S::inner"])],
         ),
         (

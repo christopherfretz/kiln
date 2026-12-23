@@ -2179,8 +2179,8 @@ fn work_queue_releases_slots_on_panic() {
 /// Every compile of the suite checks the lexical lists (WP-5596).
 #[test]
 fn every_compile_checks_the_lexical_lists() {
-    let mut cmd = std::process::Command::new("kiln++");
-    super::runner::set_kiln_env(&mut cmd, "llvm".as_ref());
+    let mut cmd = Command::new("kiln++");
+    runner::set_kiln_env(&mut cmd, "llvm".as_ref());
     let env = |k: &str| cmd.get_envs().find(|e| e.0 == k).and_then(|e| e.1);
     assert_eq!(env("KILN_VERIFY_LEXICAL_LISTS"), Some("1".as_ref()));
     assert_eq!(env("KILN_LLVM_DIR"), Some("llvm".as_ref()));

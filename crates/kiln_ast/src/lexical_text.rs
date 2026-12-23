@@ -288,8 +288,8 @@ mod tests {
                 u.class(s, "L")
             } else {
                 // A function has no member list.
-                let f = u.function(s);
-                let l = u.class(f, "L");
+                let func = u.function(s);
+                let l = u.class(func, "L");
                 u.ast.place_tag_in_stmt(stmt, l);
                 l
             };
