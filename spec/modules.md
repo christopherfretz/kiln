@@ -6240,7 +6240,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 224 (WP-5450) carries the
+**Versioning and the fingerprint.** Version 233 (WP-5693) keeps the layout:
+the `order_dependent` flag of a key's spelling record compares template
+parameters by identity and not by name (spec/ast.md §18.14.13), and an older
+image can lack the flag for two parameters of one name. Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27

@@ -24102,10 +24102,10 @@ image keys from its run start on (its own index if none). An imported key
 that maps to a key the importer already has keeps the importer's record,
 compared as a later run (template parameters by position): it is flagged
 `order_dependent` when the image's record spells differently or is flagged
-itself. A snapshot is read only by the build that wrote it; a
-declaration image of another build with the same image version keeps what
-it stores for the runs inside it (from before WP-5693: a flag for a
-difference in names, and no flag for two parameters of one name).
+itself. The flag is stored for the runs inside a unit. A
+snapshot is read only by the build that wrote it; a declaration image from
+before WP-5693 (`IMAGE_VERSION` below 233), which can lack the flag for two
+parameters of one name, is refused and its module replayed.
 
 **Dependent alias specialization converted arguments (WP-5197).** A
 substituted alias template specialization type

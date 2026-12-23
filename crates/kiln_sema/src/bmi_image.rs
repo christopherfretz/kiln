@@ -292,7 +292,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-pub const IMAGE_VERSION: u32 = 225;
+/// Version 233 (WP-5693) keeps the layout. The `order_dependent` flag of a
+/// key's spelling record compares template parameters by identity (position,
+/// or place where they are written) and not by name: an older image can lack
+/// the flag for two parameters of one name, and can hold it for a mere
+/// difference in names.
+pub const IMAGE_VERSION: u32 = 233;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
