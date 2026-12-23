@@ -206,6 +206,18 @@ fn parse_options(host: Option<&Host>) -> ParseOptions {
     }
 }
 
+/// [`parse_options`] for the source `src`: with `-freflection` when its
+/// `//@ args:` line has it, since `^^` is one token only then (WP-5560).
+fn parse_options_of(src: &str, host: Option<&Host>) -> ParseOptions {
+    let defaults = parse_options(host);
+    let reflection = defaults.reflection
+        || src.lines().any(|line| {
+            line.strip_prefix("//@ args:")
+                .is_some_and(|args| args.split_whitespace().any(|flag| flag == "-freflection"))
+        });
+    ParseOptions { reflection, ..defaults }
+}
+
 /// The predefined macros of `kiln -std=c++26 --target=x86_64-linux-gnu`
 /// for `opts`, so `__SIZE_TYPE__` and the others are defined as on the
 /// command line (without them a corpus file's `using size_t =
@@ -308,6 +320,13 @@ impl Scan {
             {
                 self.attr = Some((0, 0));
             }
+            // `[[=e]]`: the names of an annotation's expression are names.
+            Punct::Equal
+                if self.attr == Some((0, 0))
+                    && matches!(prev, Some(TokKind::Punct(Punct::LSquare | Punct::Comma))) =>
+            {
+                self.attr = None;
+            }
             Punct::RSquare
                 if self.attr == Some((0, 0)) && prev == Some(TokKind::Punct(Punct::RSquare)) =>
             {
@@ -379,9 +398,10 @@ fn idents(
     main: FileId,
     scope: Scope,
     host: Option<&Host>,
+    opts: &ParseOptions,
 ) -> Vec<Ident> {
     let engine = DiagEngine::new(sm, &DiagOptions::default(), MemorySink::new());
-    let mut pp = preprocessor(sm, &engine, interner, main, host);
+    let mut pp = preprocessor_with_options(sm, &engine, interner, main, host, opts);
     // `__attribute` is GCC's other spelling of `__attribute__`.
     let attributes = [interner.intern("__attribute__"), interner.intern("__attribute")];
     let declspec = interner.intern("__declspec");
@@ -525,10 +545,10 @@ fn account_tu(name: &str, src: &str, host: Option<&Host>) -> Report {
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
-    let opts = parse_options(host);
+    let opts = parse_options_of(src, host);
     // Not `parse_tu`: it preprocesses with no predefined macros, and the
     // test's preprocessor has the target's, as the command line.
-    let pp = preprocessor(&sm, &engine, &interner, main, host);
+    let pp = preprocessor_with_options(&sm, &engine, &interner, main, host, &opts);
     let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
     let limits = ConstexprLimits::default();
     let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
@@ -541,7 +561,7 @@ fn account_tu(name: &str, src: &str, host: Option<&Host>) -> Report {
         }
         return Report { seen: 0, left: Vec::new(), skipped: true };
     }
-    let ids = idents(&sm, &interner, main, scope, host);
+    let ids = idents(&sm, &interner, main, scope, host, &opts);
     let unknown = unknown_attributes(&sink, &sm, scope);
     let cov = covered(&sm, scope, &tu, &ids);
     let label_defs = label_def_locs(&sm, scope, &tu);
@@ -752,8 +772,13 @@ const PINNED: &[&str] = &[
     "templates",
 ];
 
+/// The `tests/conformance` directories of the reflection and splice
+/// syntax, accounted for as the [`PINNED`] ones (WP-5560).
+const REFLECTION: &[&str] =
+    &["expr.reflect", "basic.splice", "dcl.type.splice", "expr.prim.splice"];
+
 /// Every identifier of the written-reference corpus, and of the pinned
-/// conformance directories, is accounted for.
+/// and the reflection directories, is accounted for.
 #[test]
 fn every_identifier_is_accounted_for() {
     let dir = conformance().join("written_refs");
@@ -761,7 +786,7 @@ fn every_identifier_is_accounted_for() {
     assert!(counted >= 20, "the corpus parses ({counted} files)");
     assert!(seen > 1000, "the corpus has identifiers ({seen})");
     let (mut pinned_counted, mut pinned_seen) = (0, 0);
-    for d in PINNED {
+    for d in PINNED.iter().chain(REFLECTION) {
         let (c, _, s, l) = run(&conformance().join(d));
         assert!(c > 0, "{d}: no file without errors");
         pinned_counted += c;
@@ -864,8 +889,8 @@ fn join(name: &str, src: &str) -> Option<JoinReport> {
     let main = sm.add_virtual(name, src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts = parse_options(None);
-    let pp = preprocessor(&sm, &engine, &interner, main, None);
+    let opts = parse_options_of(src, None);
+    let pp = preprocessor_with_options(&sm, &engine, &interner, main, None, &opts);
     let target = Target::for_arch(Arch::X86_64);
     let limits = ConstexprLimits::default();
     let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
@@ -896,6 +921,10 @@ fn join(name: &str, src: &str) -> Option<JoinReport> {
         let udl = user_parent(ast, &parent, e)
             .is_some_and(|(c, p)| ast.is_udl_call(p) && ast.exprs.callee(p) == c);
         if !udl && implicit_name(ast, &parent, e, src, a.1) {
+            continue;
+        }
+        // `[: r :]` names what `r` reflects and writes no name for it.
+        if splice_at(src, a.1) {
             continue;
         }
         checked += 1;
@@ -949,7 +978,8 @@ fn join(name: &str, src: &str) -> Option<JoinReport> {
     let (n, b) = join_allocs(ast, &sm, main, &allocs);
     opers += n;
     oper_bad.extend(b);
-    Some(JoinReport { names: checked, bad, opers, oper_bad })
+    let (reflects, reflect_bad) = join_reflects(ast, &sm, main, src);
+    Some(JoinReport { names: checked, bad, opers, oper_bad, reflects, reflect_bad })
 }
 
 /// The expressions of the code as written that [`join`] checks.
@@ -1119,6 +1149,154 @@ struct JoinReport {
     bad: Vec<(String, String)>,
     opers: usize,
     oper_bad: Vec<(String, String)>,
+    reflects: usize,
+    reflect_bad: Vec<(String, String)>,
+}
+
+/// Which half of [`join`]'s report [`run_join`] gives.
+#[derive(Clone, Copy)]
+enum JoinHalf {
+    Names,
+    Operators,
+    Reflections,
+}
+
+/// Whether a splice-specifier begins at offset `at` of `src`.
+fn splice_at(src: &str, at: u32) -> bool {
+    let s = &src[at as usize..];
+    let s = s.strip_prefix("template").or_else(|| s.strip_prefix("typename")).unwrap_or(s);
+    s.trim_start().starts_with("[:")
+}
+
+/// The reflection half of [`join`] (§18.4.1, WP-5560): each written `^^`
+/// that reflects a named declaration, or a dependent name, has exactly one
+/// entry marked as its operand's name, which is at the operand and names
+/// that declaration; every marked entry is the operand of a written `^^`.
+/// An operand is found from its entry: the token before the first of its
+/// qualifier is the `^^` (a type-id can have other specifiers first, so a
+/// type has only the second half). Every `CXXReflectExpr` of the file is
+/// read, whether or not a written-expression walk reaches it (the operand
+/// of a splice, a template argument), with the ones instantiation makes at
+/// the same `^^`. The number checked and the mismatches.
+fn join_reflects(
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    main: FileId,
+    src: &str,
+) -> (usize, Vec<(String, String)>) {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::reflect::Reflectee;
+    use kiln_ast::written_refs::{QualLink, REF_DEPENDENT, RefRole, WrittenRefId};
+    use std::collections::BTreeMap;
+    let refs = &ast.written_refs;
+    let offset = |l| match sm.offset_of(sm.expansion_loc(l)) {
+        Some((f, o)) if f == main => Some(o),
+        _ => None,
+    };
+    let line = |at: u32| src[..at as usize].matches('\n').count();
+    // What the expressions of each `^^` reflect, by its offset, and the
+    // lines where a macro writes one (its operand is not looked for).
+    let mut hats: BTreeMap<u32, Vec<Option<kiln_ast::DeclId>>> = BTreeMap::new();
+    let mut macro_lines = HashSet::new();
+    for e in (1..=ast.exprs.len() as u32).map(kiln_ast::ExprId::new) {
+        let x = ast.exprs.get(e);
+        if x.kind() != ExprKind::CXXReflectExpr {
+            continue;
+        }
+        let Some(at) = offset(x.loc()) else { continue };
+        if x.loc().is_macro() {
+            macro_lines.insert(line(at));
+            continue;
+        }
+        // The value of a template argument, at the parameter's use.
+        if !src[at as usize..].starts_with("^^") {
+            continue;
+        }
+        let of = hats.entry(at).or_default();
+        if ast.exprs.reflect_dependent_name(e).is_some() {
+            of.push(None);
+            continue;
+        }
+        match ast.reflect_operand(e) {
+            Reflectee::Decl(d) | Reflectee::NamespaceAlias(d) => of.push(Some(d)),
+            Reflectee::Namespace(d) if d != ast.tu => of.push(Some(d)),
+            Reflectee::Template(t) => of.extend(ast.types.template_decl(t).map(Some)),
+            _ => {}
+        }
+    }
+    // The `^^` before each marked entry.
+    let mut marked: BTreeMap<u32, Vec<WrittenRefId>> = BTreeMap::new();
+    let mut bad = Vec::new();
+    for &id in refs.reflect_operands() {
+        let mut first = id;
+        let lo = loop {
+            match refs.get(first).qualifier.link() {
+                QualLink::Entry(q) => first = q,
+                QualLink::Global => break refs.global_colon(first),
+                QualLink::Specifier => break refs.specifier_lo(first),
+                QualLink::None => break Some(refs.get(first).range.lo),
+            }
+        };
+        let Some(lo) = lo.and_then(offset) else { continue };
+        let before = src[..lo as usize].trim_end();
+        let before = before.strip_suffix("template").unwrap_or(before).trim_end();
+        let before = before.strip_suffix('~').unwrap_or(before).trim_end();
+        if before.ends_with("^^") {
+            marked.entry(before.len() as u32 - 2).or_default().push(id);
+        } else if !macro_lines.contains(&line(lo))
+            && !matches!(refs.get(id).role, RefRole::Type | RefRole::Template)
+        {
+            let at = line_col(sm, Scope::Main(main), (main, lo));
+            bad.push((at, "a marked entry after no `^^`".to_owned()));
+        }
+    }
+    // The entity of an entry, a member of an anonymous union as its field.
+    let same = |x: kiln_ast::DeclId, d: kiln_ast::DeclId| {
+        let x = ast.strip_shadow(x);
+        ast.first(ast.indirect_field_leaf(x).unwrap_or(x)) == ast.first(d)
+    };
+    let mut checked = 0;
+    for (&at, of) in &hats {
+        if of.is_empty() {
+            continue;
+        }
+        checked += 1;
+        let ids = marked.get(&at).map_or(&[][..], Vec::as_slice);
+        let what = match ids {
+            [id] => {
+                let r = refs.get(*id);
+                let named = match r.entity {
+                    None => r.flags & REF_DEPENDENT != 0 && of.contains(&None),
+                    // `^^vt<T>` names the template.
+                    Some(x) => {
+                        of.iter().flatten().any(|&d| same(x, d))
+                            || (of.contains(&None)
+                                && matches!(
+                                    ast.decls.get(x).kind(),
+                                    DeclKind::VarTemplate | DeclKind::FunctionTemplate
+                                ))
+                    }
+                };
+                if named {
+                    continue;
+                }
+                let kind = |d: kiln_ast::DeclId| ast.decls.get(d).kind();
+                format!(
+                    "`^^` of {:?}: the entry names {:?}",
+                    of.iter().map(|d| d.map(kind)).collect::<Vec<_>>(),
+                    r.entity.map(kind),
+                )
+            }
+            _ => format!("`^^`: {} entries", ids.len()),
+        };
+        bad.push((line_col(sm, Scope::Main(main), (main, at)), what));
+    }
+    for at in marked.keys().filter(|at| !hats.contains_key(at)) {
+        let at = line_col(sm, Scope::Main(main), (main, *at));
+        bad.push((at, "a marked entry of no written `^^`".to_owned()));
+    }
+    (checked, bad)
 }
 
 /// The first ancestor of `e` that is not an implicit wrapper, with the
@@ -1227,9 +1405,8 @@ fn implicit_name(
 }
 
 /// [`join`] over every `.cpp` file of `dir`: `(files, names, mismatches
-/// as (file, line:col, what))`, of the name join or, with `opers`, of the
-/// operator join.
-fn run_join(dir: &Path, opers: bool) -> (usize, usize, Vec<(String, String, String)>) {
+/// as (file, line:col, what))`, of the join `half`.
+fn run_join(dir: &Path, half: JoinHalf) -> (usize, usize, Vec<(String, String, String)>) {
     let files = cpp_files(dir);
     let base = dir.to_path_buf();
     let worker = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
@@ -1244,7 +1421,11 @@ fn run_join(dir: &Path, opers: bool) -> (usize, usize, Vec<(String, String, Stri
                 continue;
             };
             let Some(r) = r else { continue };
-            let (n, b) = if opers { (r.opers, r.oper_bad) } else { (r.names, r.bad) };
+            let (n, b) = match half {
+                JoinHalf::Names => (r.names, r.bad),
+                JoinHalf::Operators => (r.opers, r.oper_bad),
+                JoinHalf::Reflections => (r.reflects, r.reflect_bad),
+            };
             counted += 1;
             names += n;
             bad.extend(b.into_iter().map(|(at, w)| (shown.clone(), at, w)));
@@ -1254,14 +1435,34 @@ fn run_join(dir: &Path, opers: bool) -> (usize, usize, Vec<(String, String, Stri
     worker.expect("a thread").join().expect("no panic")
 }
 
-/// The join over the written-reference corpus and the pinned directories.
+/// The reflection join (§18.4.1) over the written-reference corpus and the
+/// reflection directories: every `^^` has its operand's entry, marked.
+#[test]
+fn every_reflection_joins_its_operands_entry() {
+    let mut dirs = vec!["written_refs"];
+    dirs.extend_from_slice(REFLECTION);
+    let (mut files, mut reflects, mut bad) = (0, 0, Vec::new());
+    for d in dirs {
+        let (c, n, b) = run_join(&conformance().join(d), JoinHalf::Reflections);
+        files += c;
+        reflects += n;
+        bad.extend(b.into_iter().map(|(f, at, w)| format!("{d}/{f}:{at}: {w}")));
+    }
+    eprintln!("reflection join: {files} files, {reflects} reflections, {} mismatches", bad.len());
+    assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad.join("\n"));
+    assert!(reflects > 100, "the corpus has reflections of names ({reflects})");
+}
+
+/// The join over the written-reference corpus, the pinned and the
+/// reflection directories.
 #[test]
 fn every_name_expression_joins_its_entry() {
     let mut dirs = vec!["written_refs"];
     dirs.extend_from_slice(PINNED);
+    dirs.extend_from_slice(REFLECTION);
     let (mut files, mut names, mut bad) = (0, 0, Vec::new());
     for d in dirs {
-        let (c, n, b) = run_join(&conformance().join(d), false);
+        let (c, n, b) = run_join(&conformance().join(d), JoinHalf::Names);
         files += c;
         names += n;
         bad.extend(b.into_iter().map(|(f, at, w)| format!("{d}/{f}:{at}: {w}")));
@@ -1276,7 +1477,7 @@ fn every_name_expression_joins_its_entry() {
 #[ignore = "set KILN_REFS_DIR to a directory of sources"]
 fn every_name_expression_joins_its_entry_in_a_directory() {
     let Ok(dir) = std::env::var("KILN_REFS_DIR") else { return };
-    let (files, names, bad) = run_join(Path::new(&dir), false);
+    let (files, names, bad) = run_join(Path::new(&dir), JoinHalf::Names);
     eprintln!("join: {files} files, {names} name expressions, {} mismatches", bad.len());
     for (f, at, w) in &bad {
         eprintln!("{f}:{at}: {w}");
@@ -1294,7 +1495,7 @@ fn every_operator_use_joins_its_entries() {
     dirs.extend_from_slice(PINNED);
     let (mut files, mut opers, mut bad) = (0, 0, Vec::new());
     for d in dirs {
-        let (c, n, b) = run_join(&conformance().join(d), true);
+        let (c, n, b) = run_join(&conformance().join(d), JoinHalf::Operators);
         files += c;
         opers += n;
         bad.extend(b.into_iter().map(|(f, at, w)| format!("{d}/{f}:{at}: {w}")));
@@ -1497,7 +1698,7 @@ template <class T> void tf() {
         ConstexprLimits::default(),
     );
     assert_eq!(engine.error_count(), 0);
-    let ids = idents(&sm, &interner, main, Scope::Main(main), None);
+    let ids = idents(&sm, &interner, main, Scope::Main(main), None, &opts);
     let defs = label_def_locs(&sm, Scope::Main(main), &tu);
     let mut excused: Vec<&str> =
         ids.iter().filter(|i| defs.contains(&i.at)).map(|i| interner.as_str(i.sym)).collect();
@@ -2241,13 +2442,7 @@ fn verify_routes_and_bringers_with(
     let main = sm.add_virtual(&name, src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let defaults = parse_options(host);
-    let reflection = defaults.reflection
-        || src.lines().any(|line| {
-            line.strip_prefix("//@ args:")
-                .is_some_and(|args| args.split_whitespace().any(|flag| flag == "-freflection"))
-        });
-    let opts = ParseOptions { written_ref_keys: true, reflection, ..defaults };
+    let opts = ParseOptions { written_ref_keys: true, ..parse_options_of(src, host) };
     let pp = preprocessor_with_options(&sm, &engine, &interner, main, host, &opts);
     let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
     let limits = ConstexprLimits::default();
@@ -2472,6 +2667,20 @@ fn verify_routes_and_bringers_with(
 
     let mut presence_checked = 0usize;
     let mut incomplete_namespace = Vec::new();
+    // The name of a dependent namespace alias (`namespace A = [: R :];`): the
+    // entry has the block-scope route to the alias, its specializations name
+    // the namespace the alias stands for there and have no route of their own.
+    let names_dependent_alias = |w: kiln_ast::written_refs::WrittenRefId| {
+        let r = refs.get(w);
+        r.role == RefRole::Nns
+            && r.flags & REF_DEPENDENT != 0
+            && !refs.routes(w).is_empty()
+            && refs
+                .routes(w)
+                .iter()
+                .all(|rt| ast.decls.get(rt.found).kind() == DeclKind::NamespaceAlias)
+    };
+
     let mut check_presence = |label: &str,
                               w: kiln_ast::written_refs::WrittenRefId,
                               entity: Option<kiln_ast::DeclId>,
@@ -2576,7 +2785,8 @@ fn verify_routes_and_bringers_with(
             && !rooted_at_dep_member_access(w)
             && r.flags & REF_MEMBER == 0
             && r.qualifier.link() == QualLink::None
-            && is_namespace_name(entity);
+            && is_namespace_name(entity)
+            && !names_dependent_alias(w);
         if (qualified || ordinary_namespace) && state == RouteState::Incomplete {
             let at = sm.line_col(sm.spelling_loc(r.range.lo)).map_or_else(
                 || "unknown position".to_owned(),
@@ -2907,7 +3117,8 @@ fn verify_routes_and_bringers_with(
             let namespace = is_namespace_name(entity);
             let anon_member = is_ns_anon_member(entity);
             // C1: ordinary paths can name non-member functions, namespaces
-            // or namespace aliases, and namespace-scope anonymous-union members.
+            // or namespace aliases (a dependent one with no entity yet), and
+            // namespace-scope anonymous-union members.
             // A using-directive or using-declaration can bring in other
             // namespace-scope names. Qualified namespace and class Member
             // routes can name types, variables, or an overload set without a
@@ -2929,6 +3140,12 @@ fn verify_routes_and_bringers_with(
             }
             let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }))
                 || (has_member && (has_class_specifier || unqual_member_key_shadow));
+            let dependent_alias = entity.is_none()
+                && !routes.is_empty()
+                && routes.iter().all(|rt| {
+                    matches!(rt.kind, RouteKind::Ordinary { .. })
+                        && ast.decls.get(rt.found).kind() == DeclKind::NamespaceAlias
+                });
             let ordinary_using = how == RefLookup::Unqualified
                 && entity.and_then(enclosing_ns).is_some()
                 && routes.iter().all(|r| matches!(r.kind, RouteKind::Ordinary { .. }))
@@ -2970,6 +3187,7 @@ fn verify_routes_and_bringers_with(
                 && !qualified
                 && !ordinary_using
                 && !ordinary_plain_ns_nonfn
+                && !dependent_alias
                 && !failed
                 && !routes.is_empty()
             {
@@ -3428,7 +3646,8 @@ fn verify_routes_and_bringers_with(
 /// corpus and the pinned conformance directories.
 #[test]
 fn routes_and_bringers_satisfy_invariants() {
-    let mut dirs = vec!["written_refs", "basic.splice"];
+    let mut dirs = vec!["written_refs"];
+    dirs.extend_from_slice(REFLECTION);
     dirs.extend_from_slice(PINNED);
     let mut total_tus = 0usize;
     let mut total_adl = 0usize;
