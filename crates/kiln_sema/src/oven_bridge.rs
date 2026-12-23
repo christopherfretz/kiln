@@ -120,6 +120,24 @@ impl EvalAnswer for FoldValue {
     }
 }
 
+impl sealed::Sealed for kiln_oven::AutomaticInit {}
+impl EvalAnswer for kiln_oven::AutomaticInit {
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        match *self {
+            Self::Constant(v) => {
+                out.mix_val_tag(0x17);
+                out.val_ids.push(v);
+            }
+            Self::Folds(v) => {
+                out.mix_val_tag(0x18);
+                out.val_ids.push(v);
+            }
+            Self::FoldsReference => out.mix_val_tag(0x19),
+            Self::NotConstant => out.mix_val_tag(0x1A),
+        }
+    }
+}
+
 impl sealed::Sealed for kiln_oven::StaticInitEval {}
 impl EvalAnswer for kiln_oven::StaticInitEval {
     #[inline]
@@ -1064,7 +1082,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         e: ExprId,
         v: DeclId,
         reference: bool,
-    ) -> Option<Result<ConstValueId, bool>> {
+    ) -> Option<kiln_oven::AutomaticInit> {
         if !self.eval_stack_ok(e) {
             return None;
         }

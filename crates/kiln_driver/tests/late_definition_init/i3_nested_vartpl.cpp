@@ -1,5 +1,5 @@
 // `f<int>` asks for m<int> while `v` is being initialized: a variable template.
-// clang keeps that failure and starts m<int> (5 in kiln at once, WP-5804).
+// The verdict on m<int> is taken at its instantiation there: it is started, as in clang (WP-5804).
 extern const int v;
 template <class T> const int m = v + 1;
 template <class T> constexpr int f() { return __builtin_constant_p(m<T>) ? 1 : 4; }

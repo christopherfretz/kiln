@@ -1,5 +1,5 @@
 // A constant that `m` names is defined after `m`, and `q` reads `m`: never `constant`.
-// clang keeps the failure at the read and runs an initializer for `m` (WP-5804).
+// It is started: the verdict at its declaration is final (WP-5804), as in clang after that read.
 template <class T> struct Q { static const int v; };
 static const int m = Q<int>::v + 1;
 int q = m;

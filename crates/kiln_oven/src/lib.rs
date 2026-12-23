@@ -74,6 +74,21 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 pub use failure::{EvalFailure, FailKind, Note, Overflow};
 
+/// The verdict on an automatic variable's initializer at its declaration
+/// ([`Oven::automatic_init_folds`], spec/ast.md §25.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomaticInit {
+    /// A constant initializer, with its value.
+    Constant(ConstValueId),
+    /// Not constant; it folds to this value outside a constant expression.
+    Folds(ConstValueId),
+    /// A reference that is not constant and folds outside a constant
+    /// expression.
+    FoldsReference,
+    /// Neither: no later read evaluates it.
+    NotConstant,
+}
+
 /// Behaviour a checked non-silent manifest evaluation at `-fclang-compat=22`
 /// rejects that a silent fold relied on to produce its value (spec/oven.md
 /// "Checked silent folds", WP-3772).
@@ -2212,18 +2227,19 @@ impl Oven {
         v.filter(|&v| automatic_referent(bridge.ast(), v).is_none())
     }
 
-    /// Whether a read of automatic variable `var` through its initializer
-    /// `e` finds a value here: as a constant initializer, or folded again.
-    /// `None` without a verdict: a host call was refused (a definition
-    /// never calls the handler, spec/host-calls.md §4) or a limit was hit,
-    /// so the read evaluates it. Silent; not recorded.
+    /// The verdict on automatic variable `var` at its declaration, whose
+    /// initializer is `e`: what a later read finds. `None` without one: a
+    /// host call was refused (a definition never calls the handler,
+    /// spec/host-calls.md §4) or the evaluations were nested too deeply for
+    /// the native stack, so a read evaluates `e`. A step, depth or memory
+    /// limit is a verdict: not constant. Silent; not recorded.
     pub fn automatic_init_folds(
         &mut self,
         bridge: &mut dyn SemaBridge,
         e: ExprId,
         var: DeclId,
         reference: bool,
-    ) -> Option<Result<ConstValueId, bool>> {
+    ) -> Option<AutomaticInit> {
         let refused = std::mem::replace(&mut self.host.refused, false);
         let hits0 = if self.ctx_depth == 0 { 0 } else { self.run.nesting_hits };
         // Only a variable usable in constant expressions is constant-
@@ -2231,41 +2247,28 @@ impl Oven {
         // constant context, WP-3742): its value is that of the fold.
         let usable = reference || value::var_info(bridge.ast(), var).usable;
         let host = self.host_enter(HostMode::Silent);
-        let (r, _) = if usable {
-            let (r, x) = self.eval_ctx(bridge, e, Some(var), true, false, true);
-            (r, Some(x))
-        } else {
-            (Err(EvalFailure::silent(FailKind::NotConstant)), None)
-        };
+        let value =
+            usable.then(|| self.eval_ctx(bridge, e, Some(var), true, false, true).0.ok()).flatten();
         self.host_leave(host);
-        let limit = std::env::var_os("KILN_WP5804_LIMIT_OPEN").is_some()
-            && r.as_ref().is_err_and(|f| {
-                matches!(f.kind, FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit)
-            });
-        let cut = limit || self.run.nesting_hits != hits0;
-        let folds = match r {
-            Ok(c) => Some(Ok(c)),
-            Err(_) if cut || self.host.refused => None,
-            Err(_) => {
+        let verdict = match value {
+            Some(c) => Some(AutomaticInit::Constant(c)),
+            None if self.host.refused || self.run.nesting_hits != hits0 => None,
+            None => {
                 let folds = if reference {
-                    self.folds_reference(bridge, e, var)
+                    self.folds_reference(bridge, e, var).then_some(AutomaticInit::FoldsReference)
                 } else {
-                    let v = self.fold_static_fallback(bridge, e);
-                    if let Some(v) = v {
-                        kiln_ast::decl::proto_folded::set(bridge.ast().first(var), v);
-                    }
-                    v.is_some()
+                    self.fold_static_fallback(bridge, e).map(AutomaticInit::Folds)
                 };
-                (folds || !self.host.refused).then_some(Err(folds))
+                folds.or_else(|| (!self.host.refused).then_some(AutomaticInit::NotConstant))
             }
         };
         self.host.refused |= refused;
-        folds
+        verdict
     }
 
     /// Whether the initializer `e` of reference `var`, not a constant
-    /// initializer, folds outside a constant context ([`Oven::
-    /// fold_static_fallback`] of a glvalue).
+    /// initializer, folds outside a constant context
+    /// ([`Oven::fold_static_fallback`] of a glvalue).
     pub fn folds_reference(&mut self, bridge: &mut dyn SemaBridge, e: ExprId, var: DeclId) -> bool {
         let lax = (self.run.lax, self.mem.lax);
         (self.run.lax, self.mem.lax) = (true, true);

@@ -71,15 +71,6 @@ fn is_constexpr_var(ast: &Ast, d: DeclId) -> bool {
     ast.redecls_of(d).any(|r| ast.decls.var(r).is_some_and(|v| v.spec.is_constexpr()))
 }
 
-/// PROTOTYPE (WP-5804): one line per read that is refused the retry.
-fn proto_read(ast: &Ast, d: DeclId) {
-    static ON: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var_os("KILN_WP5804_TRACE").is_some());
-    if *ON {
-        eprintln!("WP5804 read d{} at {:?}", ast.first(d).index(), ast.decls.get(d).loc());
-    }
-}
-
 pub(crate) fn var_info(ast: &Ast, d: DeclId) -> VarInfo {
     let mut info = VarInfo {
         usable: false,
@@ -2103,8 +2094,8 @@ impl Oven {
                     let refused = std::mem::replace(&mut self.host.refused, false);
                     let p = self.resolve_var(b, g, d, top);
                     if self.host.refused {
-                        // PROTOTYPE (WP-5804): a refused host call is no
-                        // answer: kept for this evaluation only.
+                        // A refused host call is no answer: kept for this
+                        // evaluation only.
                         self.mark_provisional(g);
                         self.note_thaw_ephemeral(false);
                     }
@@ -2536,17 +2527,11 @@ impl Oven {
                         self.external_slot(g, ty, d)
                     }
                 }
-                _ => {
-                    if info.init_final && (info.usable || info.lax) {
-                        proto_read(b.ast(), d);
-                    }
-                    self.external(b, ty, d)
-                }
+                _ => self.external(b, ty, d),
             },
-            VarEvalState::NotEvaluated if info.init_final => {
-                proto_read(b.ast(), d);
-                self.external(b, ty, d)
-            }
+            // Settled at its declaration (spec/ast.md §25.1): not tried
+            // again, whatever is defined since.
+            VarEvalState::NotEvaluated if info.init_final => self.external(b, ty, d),
             VarEvalState::Evaluating => {
                 // Mid-initialization: kept for this evaluation only (an
                 // automatic variable has no `eval_inner` placeholder to
@@ -2570,7 +2555,7 @@ impl Oven {
                     self.run.nesting_hits += 1;
                     return self.external_slot(g, ty, d);
                 }
-                if let Some(cv) = kiln_ast::decl::proto_folded::get(b.ast().first(d)) {
+                if let Some(cv) = b.ast().folded_init(d) {
                     return self.folded_var(b, g, d, ty, cv, top, hu);
                 }
                 // Automatic non-usable `const` variables (e.g. `const double
@@ -2593,8 +2578,9 @@ impl Oven {
         }
     }
 
-    /// PROTOTYPE (WP-5804): variable `d` with the value `cv` its initializer
-    /// folded to at the declaration, which only a lax fold reads.
+    /// The object of variable `d`, not constant, with the value `cv` its
+    /// initializer folded to at the declaration
+    /// ([`kiln_ast::decl::VarEval::folded`]), which only a lax fold reads.
     #[allow(clippy::too_many_arguments)]
     fn folded_var(
         &mut self,
@@ -2636,7 +2622,7 @@ impl Oven {
         top: u32,
         hu: u16,
     ) -> u64 {
-        if let Some(cv) = kiln_ast::decl::proto_folded::get(b.ast().first(d)) {
+        if let Some(cv) = b.ast().folded_init(d) {
             return self.folded_var(b, g, d, ty, cv, top, hu);
         }
         let lax = (self.run.lax, self.mem.lax);
@@ -2646,10 +2632,6 @@ impl Oven {
         let r = self.eval_var_init(b, g, d, ty, init, top, hu, true, false);
         self.fold_float_ub = float_ub;
         (self.run.lax, self.mem.lax) = lax;
-        if r.is_err() && std::env::var_os("KILN_WP5804_TRACE").is_some() {
-            let state = b.ast().decls.var(d).map(|v| v.eval.state());
-            eprintln!("WP5804 unsettled d{} {state:?}", b.ast().first(d).index());
-        }
         match r {
             Ok(p) | Err(p) => p,
         }

@@ -1,4 +1,4 @@
-// Nothing reads `m` before `v` is defined: `k` is 6 at once, as in clang (g++ starts it).
+// Nothing reads `m` before `v` is defined: `k` is started, as in g++ and as after a read. In clang it is 6 at once (WP-5804).
 int run() { return 7; }
 extern const int v;
 static const int m = v + 1;

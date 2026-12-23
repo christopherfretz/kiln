@@ -818,9 +818,13 @@ const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
 /// The producer decided the initialization and destruction of static and
-/// thread variables at their declarations (WP-5584).
+/// thread variables at their declarations (WP-5584). Policy 3: of every
+/// variable, once and for all, and an initializer that is not constant is
+/// recorded with the value it folds to there: a variable's evaluation word
+/// has that meaning since (spec/ast.md §9.2, WP-5804). Without it, a
+/// snapshot can hold a value computed from a later definition.
 const STATIC_INIT_VERDICTS: &str = "static initialization verdicts";
-const STATIC_INIT_VERDICTS_POLICY: &str = "1";
+const STATIC_INIT_VERDICTS_POLICY: &str = "3";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

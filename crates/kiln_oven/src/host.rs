@@ -140,7 +140,8 @@ pub(crate) struct Host {
     /// handler's `Err`, results over a capacity) since the flag was last
     /// cleared ([`Oven::clear_host_failed`]).
     pub(crate) failed: bool,
-    /// A call was refused silently since the flag was last cleared.
+    /// A call was refused silently ([`HostMode::Silent`]) since the flag
+    /// was last cleared: the evaluation has no answer.
     pub(crate) refused: bool,
     /// The arguments read and the results written, reused across calls.
     pub(crate) ints_in: Vec<u64>,

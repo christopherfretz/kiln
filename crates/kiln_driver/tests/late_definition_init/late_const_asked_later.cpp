@@ -1,5 +1,5 @@
 // `h` reads `m` before `v` is defined and `k`, defined after `v`, asks about `m`.
-// clang keeps the failure of `m` and starts `k`: 0 at first. Under -w kiln tries `m` again: 6 (WP-5804).
+// `m` is not constant, so `k` is started: 0 at first, with -w too (WP-5804).
 int run() { return 7; }
 extern const int v;
 static const int m = v + 1;

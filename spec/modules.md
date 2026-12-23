@@ -1422,6 +1422,23 @@ error: module file 'm.pcm' was built with '-std=c++20' but the current compilati
 fatal error: module file 'm.pcm' cannot be loaded due to a configuration mismatch with the current compilation
 ```
 
+One field is no mismatch (WP-5804): `constexpr-limits`, the effective
+`-fconstexpr-steps=`, `-fconstexpr-depth=` and `-fconstexpr-memory=`
+(`-fconstexpr-ops-limit=` sets the first). An evaluation that stops at a limit
+decides that a variable is not constant (spec/ast.md §25.1), so a value or a
+verdict holds only under the limits it was computed with. When they differ, or
+the file does not say them, the importer drops the constant section and the
+declaration image (`bmi::limits_mismatch` in `load_capsule`) and replays the
+source, as if the file had been written without them; `-v` says why:
+
+```
+note: replayed 'm': it was evaluated with '-fconstexpr-steps=20000 -fconstexpr-depth=512 -fconstexpr-memory=268435456', this compilation uses '-fconstexpr-steps=1048576 -fconstexpr-depth=512 -fconstexpr-memory=268435456'
+```
+
+The replay takes each verdict where the source declares the variable. The
+cached `std` modules have one file per set of limits, as for any other
+field.
+
 The other diagnostics, at the import's module name (or without a location
 for a driver input):
 
@@ -2158,7 +2175,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 13. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 22. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2173,6 +2190,9 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   declaration, and arithmetic on addresses in an array of unknown bound to
   fold (WP-5584): an older file can hold the other value of a
   `__builtin_constant_p` and of what depends on it.
+  Version 22 also requires that verdict to be final (WP-5804): in an older file
+  a `const` variable that is not constant at its declaration can be constant
+  after a later definition. No kiln wrote versions 14 through 21.
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -2239,21 +2259,25 @@ section travels inside the module file, whose fingerprint (§11.4) and
 kiln version are checked before any section is read. So a result is used
 only under the same `-std=`, target, exceptions, RTTI, `char`
 signedness, `char8_t`, sized deallocation, freestanding, reflection
-flags, `-fclang-compat=` and kiln build. Named capsule replay uses the
+flags, `-fclang-compat=`, evaluation limits (`constexpr-limits`, whose
+difference drops the section instead of the file, §11.4) and kiln build. Named
+capsule replay uses the
 writer's predefines and file texts (§11.2). Header units resolve
 dependencies in the enclosing unit's context. Their carried results
 apply only with the format-3 preprocessing digest and verification of
 the other inputs described in §11.6. The kiln version
 check covers the Oven. A kiln that evaluates differently is a different
-version. Two inputs outside the fingerprint remain part of a reused
-result, as with clang's evaluated BMI values:
+version. Until WP-5804 a result the writer computed was used under any limits,
+as clang uses a BMI's evaluated values. kiln took other results of the same
+file again, so one unit could mix the answers of two limits: with `inline
+const int m = f(100000);` and `constexpr int a = __builtin_constant_p(m) ? 6 :
+7;` written with `-fconstexpr-steps=20000`, an importer without the option read
+7 for `a` and 6 for the same expression of its own.
 
-- the evaluation limits (`-fconstexpr-steps=`, `-fconstexpr-depth=`): a
-  result the writer computed is used even if the importer's limit is
-  lower;
-- `__DATE__` / `__TIME__`: a reused value derived from them keeps the
-  writer's result. A value recomputed during header-unit replay uses
-  the spellings provided by that replay.
+One input outside the fingerprint remains part of a reused result, as with
+clang's evaluated BMI values: `__DATE__` / `__TIME__`. A reused value derived
+from them keeps the writer's result. A value recomputed during header-unit
+replay uses the spellings provided by that replay.
 
 #### What is carried (the writer)
 
@@ -6280,7 +6304,14 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 234 (WP-5584) has the layout of
+**Versioning and the fingerprint.** Version 305 (WP-5804) carries the
+verdicts of the declarations: bits 24 and 25 of a variable's specifiers
+(`VarSpec::is_init_final`, `is_dtor_final`; spec/ast.md §25.1), and in its
+evaluation word bit 31 with a constant's index for an initializer that is not
+constant and folded to that value there (`VarEval::folded`). An importer does
+not take a verdict again. A module that has such a value of a type no constant
+of the image can hold (an aggregate or an array, WP-5857) has no image. Version
+234 (WP-5584) has the layout of
 version 225; an inline variable's stored value changed, and with it the
 start-up word an importer gives the variable (the word itself is not stored).
 The value is decided at the declaration (spec/ast.md §25.1), so a variable

@@ -1256,10 +1256,34 @@ fn body(r: &mut R<'_>, format: u32) -> Res<Capsule> {
     })
 }
 
+/// The fingerprint field of the constant-evaluation limits
+/// (`-fconstexpr-steps=`, `-fconstexpr-depth=`, `-fconstexpr-memory=`), the
+/// one whose difference is no mismatch: the limits decide what is a constant
+/// (spec/ast.md §25.1), so an importer with other ones uses the source the
+/// file holds, not what was evaluated ([`limits_mismatch`], WP-5804).
+pub const LIMITS_FIELD: &str = "constexpr-limits";
+
+/// The recorded and the current constant-evaluation limits
+/// ([`LIMITS_FIELD`]) if they differ, `"(none)"` for a missing field.
+#[must_use]
+pub fn limits_mismatch(
+    recorded: &[(String, String)],
+    current: &[(String, String)],
+) -> Option<(String, String)> {
+    let get = |v: &[(String, String)]| {
+        v.iter()
+            .find(|(n, _)| n == LIMITS_FIELD)
+            .map_or_else(|| "(none)".to_owned(), |(_, s)| s.clone())
+    };
+    let (was, now) = (get(recorded), get(current));
+    (was != now).then_some((was, now))
+}
+
 /// The fingerprint fields that differ between a module file's `recorded`
 /// fingerprint and the `current` compilation's, in recorded order, then
 /// fields only the current one has: (recorded spelling, current
-/// spelling), `"(none)"` for a missing field.
+/// spelling), `"(none)"` for a missing field. [`LIMITS_FIELD`] is not
+/// among them.
 #[must_use]
 pub fn mismatches(
     recorded: &[(String, String)],
@@ -1271,12 +1295,12 @@ pub fn mismatches(
     let mut out = Vec::new();
     for (k, v) in recorded {
         let cur = get(current, k);
-        if &cur != v {
+        if &cur != v && k != LIMITS_FIELD {
             out.push((v.clone(), cur));
         }
     }
     for (k, v) in current {
-        if !recorded.iter().any(|(n, _)| n == k) {
+        if k != LIMITS_FIELD && !recorded.iter().any(|(n, _)| n == k) {
             out.push(("(none)".to_owned(), v.clone()));
         }
     }

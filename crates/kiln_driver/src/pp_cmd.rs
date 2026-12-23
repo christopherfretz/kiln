@@ -931,6 +931,8 @@ impl Job<'_> {
             ("contracts", on(p.contracts_for(&self.std), "-fcontracts", "-fno-contracts")),
             ("reflection-mangling", format!("-fkiln-reflection-mangling={mangling}")),
             ("clang-compat", format!("-fclang-compat={}", p.clang_compat.major())),
+            // Not a mismatch: see the field.
+            (bmi::LIMITS_FIELD, a.constexpr.limits_spelling()),
         ];
         fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
     }
@@ -961,7 +963,8 @@ impl Job<'_> {
     }
 
     /// With `-v`, one note per imported module file that holds a
-    /// declaration image: built from it, or replayed and why
+    /// declaration image: built from it, or replayed and why; also per
+    /// module file whose constants were evaluated under other limits
     /// (spec/modules.md §11.11 "Part 2a", "ODR merging").
     pub(crate) fn note_image_imports(&self, pp: &Preprocessor<'_, '_>) {
         if !self.args.verbose {

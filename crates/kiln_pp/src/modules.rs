@@ -222,8 +222,10 @@ pub(crate) struct ImageStop {
 }
 
 /// How an imported module file that holds a declaration image was read,
-/// with the image enabled (spec/modules.md §11.11 "Part 2a"): the
-/// driver's `-v` notes ([`Preprocessor::image_imports`]).
+/// with the image enabled (spec/modules.md §11.11 "Part 2a"), or one whose
+/// constants or image were evaluated under other limits
+/// ([`bmi::limits_mismatch`]): the driver's `-v` notes
+/// ([`Preprocessor::image_imports`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageImport {
     /// The unit's key (`M`, `M:P`).
@@ -1241,7 +1243,7 @@ impl Preprocessor<'_, '_> {
         expected: Option<&str>,
         span: Span,
     ) -> Option<Capsule> {
-        let (c, bmi_size, bmi_digest) = match read {
+        let (mut c, bmi_size, bmi_digest) = match read {
             Ok(v) => v,
             Err(BmiError::NotKiln { clang: true }) => {
                 self.emit(Diag::new(DiagId::pp_module_file_clang, span).arg(path));
@@ -1291,6 +1293,18 @@ impl Preprocessor<'_, '_> {
             }
             self.emit(Diag::new(DiagId::pp_module_file_config_mismatch, span).arg(path));
             return None;
+        }
+        // What the writer evaluated holds under its limits only (WP-5804):
+        // under others the unit is replayed, and each verdict is taken where
+        // the source declares the variable.
+        if let Some((was, now)) = bmi::limits_mismatch(&c.fingerprint, &current) {
+            let evaluated =
+                |s: &bmi::Section| matches!(s.tag, bmi::SECTION_CONSTS | bmi::SECTION_IMAGE);
+            if c.sections.iter().any(evaluated) {
+                c.sections.retain(|s| !evaluated(s));
+                let why = format!("it was evaluated with '{was}', this compilation uses '{now}'");
+                self.log_image(&c.module, Some(why));
+            }
         }
         // The module file holds its inputs' text as it was built, which an
         // overlay of the run replaces or removes; it records its inputs but

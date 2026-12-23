@@ -110,6 +110,16 @@ impl ConstexprOpts {
         Some(if ok { Ok(()) } else { Err(ArgError::InvalidInt(arg.to_owned(), v.to_owned())) })
     }
 
+    /// The effective limits that decide what is a constant, as options: the
+    /// [`kiln_pp::bmi::LIMITS_FIELD`] of a module file.
+    pub fn limits_spelling(&self) -> String {
+        let b = self.limits().budget;
+        format!(
+            "-fconstexpr-steps={} -fconstexpr-depth={} -fconstexpr-memory={}",
+            b.steps, b.depth, b.bytes
+        )
+    }
+
     /// The limits of each translation unit.
     pub fn limits(&self) -> ConstexprLimits {
         let mut l = ConstexprLimits::default();

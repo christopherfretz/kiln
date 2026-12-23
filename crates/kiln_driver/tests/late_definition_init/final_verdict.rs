@@ -1,0 +1,387 @@
+//! The verdict on a variable's initializer is taken once, at its declaration
+//! (spec/ast.md §25.1, WP-5804). A variable that is not constant there is
+//! never usable in constant expressions later: no option, no earlier read
+//! and no file kind changes that.
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use super::{FACTS, TRIPLE, data, scratch};
+
+const LEVELS: [&str; 2] = ["-fclang-compat=22", "-fclang-compat=19"];
+
+/// `kiln++` with exactly `args`, in `dir`.
+fn kiln(dir: &Path, args: &[&str]) -> Output {
+    let exe = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    Command::new(exe).current_dir(dir).arg(TRIPLE).args(args).output().unwrap()
+}
+
+/// [`kiln`], which must succeed: what it writes to the two streams.
+fn ok(dir: &Path, args: &[&str]) -> (String, String) {
+    let o = kiln(dir, args);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.success(), "{args:?}: {err}");
+    (String::from_utf8(o.stdout).unwrap(), err)
+}
+
+fn exit(dir: &Path, args: &[&str]) -> i32 {
+    ok(dir, &[args, &["-o", "a.exe"]].concat());
+    Command::new(dir.join("a.exe")).status().unwrap().code().unwrap()
+}
+
+/// What can stand between `m`, which is not constant, and the definition of
+/// `v`: nothing, or a read that a warning, the program or nothing evaluates.
+const BETWEEN: [(&str, &str); 10] = [
+    ("nothing", ""),
+    ("arithmetic", "int h() { return m + 1; }"),
+    ("value", "int h() { return m; }"),
+    ("initializer", "int z = m;"),
+    ("sizeof", "int h() { return sizeof(m); }"),
+    ("conversion", "float h() { return m; }"),
+    ("uninitialized", "int h(bool b) { int x; if (m) x = 1; return x; }"),
+    ("condition", "void g(); void h() { if (m) g(); }\nvoid g() {}"),
+    ("loop", "inline void h() { while (m) {} }"),
+    ("address", "const int *q = &m;"),
+];
+
+const OPTIONS: [&[&str]; 10] = [
+    &[],
+    &["-Wall"],
+    &["-Wall", "-Wextra"],
+    &["-Weverything"],
+    &["-w"],
+    &["-Wno-everything"],
+    &["-Wno-overflow"],
+    &["-Wno-comma"],
+    &["-Wno-integer-overflow"],
+    &["-Wall", "-Wextra", "-w"],
+];
+
+/// The answer does not depend on which analysis reads the variable first:
+/// `k` is initialized at start-up, with 7, as in g++ (13, 14, 16.1) in every
+/// cell. clang says 6 where nothing evaluated `m` before `v` is defined
+/// (docs/status/deviations.md).
+#[test]
+fn no_option_and_no_read_changes_the_verdict() {
+    let cell = |name: &str, between: &str| {
+        let dir = scratch::scratch(&format!("final_verdict_{name}"));
+        let decls = format!("extern const int v;\nstatic const int m = v + 1;\n{between}\n");
+        let rest = "extern const int v = 4;\nint k = __builtin_constant_p(m) ? 6 : run();\n\
+                    int main() { return k; }\n";
+        let run = "int run() { return 7; }\n";
+        std::fs::write(dir.join("a.cpp"), format!("{run}{decls}{rest}")).unwrap();
+        std::fs::write(
+            dir.join("system.cpp"),
+            format!("{run}# 1 \"sys.h\" 1 3\n{decls}# 1 \"a.cpp\" 2\n{rest}"),
+        )
+        .unwrap();
+        for level in LEVELS {
+            let ir = |options: &[&str], file: &str| {
+                let base = ["-std=c++20", level, "-S", "-emit-llvm", "-o", "-", file];
+                data(&ok(&dir, &[&base, options].concat()).0)
+            };
+            let plain = ir(&[], "a.cpp");
+            assert!(plain.contains("; k=global i32 0;"), "{name} {level}: {plain}");
+            for options in OPTIONS {
+                assert_eq!(ir(options, "a.cpp"), plain, "{name} {level} {options:?}");
+            }
+            assert_eq!(ir(&[], "system.cpp"), plain, "{name} {level}, a system header");
+            assert_eq!(ir(&[FACTS], "a.cpp"), plain, "{name} {level}, the facts recorded");
+            for std in ["-std=c++17", "-std=c++20", "-std=c++26"] {
+                assert_eq!(exit(&dir, &[std, level, "a.cpp"]), 7, "{name} {level} {std}");
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for (name, between) in BETWEEN {
+            s.spawn(move || cell(name, between));
+        }
+    });
+}
+
+/// `constinit` and `static_assert` give the same answer as code generation,
+/// with every option: the variable is not constant.
+#[test]
+fn a_checked_read_is_rejected_with_every_option() {
+    let dir = scratch::scratch("final_verdict_checked");
+    for (name, read, message) in [
+        ("constinit", "constinit int k = m;", "does not have a constant initializer"),
+        ("assert", "static_assert(m == 5);", "is not an integral constant expression"),
+        ("bound", "extern \"C\" int a[m]; int b[m == 5 ? 1 : -1];", "variable"),
+    ] {
+        let text = format!(
+            "extern const int v;\nstatic const int m = v + 1;\nextern const int v = 4;\n{read}\n"
+        );
+        std::fs::write(dir.join(format!("{name}.cpp")), text).unwrap();
+        for level in LEVELS {
+            for options in OPTIONS {
+                let base = ["-std=c++20", level, "-fsyntax-only", &format!("{name}.cpp")];
+                let o = kiln(&dir, &[&base, options].concat());
+                let err = String::from_utf8_lossy(&o.stderr);
+                assert!(!o.status.success(), "{name} {level} {options:?}: accepted");
+                assert!(err.contains(message), "{name} {level} {options:?}: {err}");
+            }
+        }
+    }
+}
+
+/// The evaluations that stop at a limit: a function, the option that lowers
+/// the limit, and an argument that needs more than that.
+const LIMITS: [(&str, &str, &str, u32); 4] = [
+    ("steps", STEPS, "-fconstexpr-steps=20000", 100_000),
+    ("ops", STEPS, "-fconstexpr-ops-limit=20000", 100_000),
+    (
+        "depth",
+        "constexpr int g(int n) { return n ? g(n - 1) : 3; }\n\
+         constexpr int f(int n) { return g(n); }",
+        "-fconstexpr-depth=100",
+        400,
+    ),
+    (
+        "memory",
+        "constexpr int f(int n) { int *p = new int[n]{}; delete[] p; return 3; }",
+        "-fconstexpr-memory=4k",
+        4000,
+    ),
+];
+const STEPS: &str = "constexpr int f(int n) \
+                     { int s = 0; for (int i = 0; i < n; ++i) s += i & 1; return s * 0 + 3; }";
+
+/// An evaluation that stops at a step, depth or memory limit is a verdict
+/// too: it does not go on when `v` is constant and the limit would not be
+/// reached.
+#[test]
+fn a_limit_is_final() {
+    let dir = scratch::scratch("final_verdict_limit");
+    for (name, function, low, n) in LIMITS {
+        let text = format!(
+            "{function}\nint run() {{ return 7; }}\nextern const int v;\n\
+             static const int m = __builtin_constant_p(v) ? 1 : f({n});\n\
+             extern const int v = 4;\nint k = __builtin_constant_p(m) ? 6 : run();\n\
+             int main() {{ return k; }}\n"
+        );
+        std::fs::write(dir.join("a.cpp"), text).unwrap();
+        for level in LEVELS {
+            for option in ["-Wall", "-w"] {
+                let got = exit(&dir, &["-std=c++20", level, low, option, "a.cpp"]);
+                assert_eq!(got, 7, "{name} {level} {option}");
+            }
+        }
+    }
+}
+
+/// `m` as a header holds it, a use, and a variable defined after both.
+struct Unit<'a> {
+    header: String,
+    user: &'a str,
+}
+
+/// The data of `user` after `header` as text and read back from a
+/// precompiled header, a module file and a module file with a declaration
+/// image, each written with `write` and read with `read`, and the `-v` notes.
+fn file_kinds(
+    dir: &Path,
+    unit: &Unit<'_>,
+    write: &[&str],
+    read: &[&str],
+) -> Vec<(&'static str, String, String)> {
+    let export = |t: &str| {
+        let lines = t.lines().map(|l| match l {
+            "" => String::new(),
+            l => format!("export {l}\n"),
+        });
+        format!("export module m;\n{}", lines.collect::<String>())
+    };
+    let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    w("h.h", &unit.header);
+    w("text.cpp", &format!("#include \"h.h\"\n{}", unit.user));
+    w("use.cpp", unit.user);
+    w("m.cppm", &export(&unit.header));
+    w("import.cpp", &format!("import m;\n{}", unit.user));
+    let image = ["-fkiln-bmi-kind=2", "-fkiln-bmi-image"];
+    ok(dir, &[write, &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+    ok(dir, &[write, &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+    ok(dir, &[write, &image, &["--precompile", "m.cppm", "-o", "i.pcm"]].concat());
+    [
+        ("text", vec!["text.cpp"]),
+        ("pch", vec!["-include-pch", "h.pch", "use.cpp"]),
+        ("module", vec!["-fmodule-file=m=m.pcm", "import.cpp"]),
+        ("image", vec![image[0], image[1], "-fmodule-file=m=i.pcm", "import.cpp"]),
+    ]
+    .into_iter()
+    .map(|(kind, args)| {
+        let base = ["-v", "-S", "-emit-llvm", "-o", "-"];
+        let (ir, err) = ok(dir, &[read, &base, &args].concat());
+        // What the user defines: an importer does not emit all the module does.
+        let of_user =
+            data(&ir).split("; ").filter(|v| v.starts_with("u_")).collect::<Vec<_>>().join("; ");
+        (kind, of_user, err)
+    })
+    .collect()
+}
+
+/// A module file or precompiled header holds the verdicts: the reader, which
+/// defines `v` first, does not take them again.
+#[test]
+fn every_file_kind_keeps_the_verdict() {
+    let header = "extern const int v;\nstruct S { int x; };\nenum E { e0 = 0, e7 = 7 };\n\
+        constexpr int late();\n\
+        constexpr int gc() { return __builtin_is_constant_evaluated() ? 1 : 3; }\n\
+        inline const int m = v + 1;\n\
+        inline const double d = __builtin_constant_p(v) ? 1 : 3;\n\
+        inline const S s = {__builtin_constant_p(v) ? 1 : 3};\n\
+        inline const int a[2] = {__builtin_constant_p(v) ? 1 : 3, 4};\n\
+        inline const int l = late();\n\
+        inline int fold() { const int x = gc() + (1.0 / 0.0 > 0); return x; }\n\
+        inline int scalar() { const int x = __builtin_constant_p(v) ? 1 : 3; return x; }\n\
+        inline int range() { const E x = (E)(__builtin_constant_p(v) ? 1 : 3); return x; }\n\
+        constexpr int late() { return 5; }\n";
+    let user = "extern const int v = 4;\nint run();\n\
+        int u_m = __builtin_constant_p(m) ? 6 : run();\n\
+        int u_d = __builtin_constant_p(d) ? (int)d : run();\n\
+        int u_s = __builtin_constant_p(s.x) ? s.x : run();\n\
+        int u_l = __builtin_constant_p(l) ? 6 : run();\n";
+    let dir = scratch::scratch("final_verdict_files");
+    for level in LEVELS {
+        let flags = ["-std=c++20", "-w", level];
+        let unit = Unit { header: header.to_owned(), user };
+        let all = file_kinds(&dir, &unit, &flags, &flags);
+        for (kind, got, notes) in &all {
+            assert_eq!(
+                got, "u_d=global i32 3; u_l=global i32 0; u_m=global i32 0; u_s=global i32 3",
+                "{level} {kind}"
+            );
+            let want = match *kind {
+                "pch" => "snapshot used",
+                "image" => "from its declaration image",
+                _ => "",
+            };
+            assert!(notes.contains(want), "{level} {kind}: {notes}");
+        }
+    }
+}
+
+/// The limits decide what is a constant, so what one compilation evaluated
+/// is not used under other limits: a precompiled header is refused, and an
+/// importer computes the constants of a module file and its declarations
+/// again from the source the file holds. It gives what the text gives, not
+/// some values of the writer's limits and some of its own. The verdict is
+/// taken at the declaration then too: `n` is not constant though the
+/// importer sees the later definition of `v`.
+#[test]
+fn a_file_written_under_other_limits() {
+    let dir = scratch::scratch("final_verdict_file_limits");
+    let user = "extern const int v = 4;\nint u_bound[bound];\n\
+                int u_count[__builtin_constant_p(m) ? 6 : 7];\n\
+                int run();\nint u_start = __builtin_constant_p(m) ? 6 : run();\n\
+                int u_late = __builtin_constant_p(n) ? 6 : run();\nint u_agg = agg.y;\n\
+                int u_elem = arr[1];\n";
+    let default = "u_agg=global i32 3; u_bound=global [6 x i32] zeroinitializer; \
+                   u_count=global [6 x i32] zeroinitializer; u_elem=global i32 3; \
+                   u_late=global i32 0; u_start=global i32 6";
+    let low_data = "u_agg=global i32 0; u_bound=global [7 x i32] zeroinitializer; \
+                    u_count=global [7 x i32] zeroinitializer; u_elem=global i32 0; \
+                    u_late=global i32 0; u_start=global i32 0";
+    for (name, function, low, n) in LIMITS {
+        let header = format!(
+            "{function}\nextern const int v;\nstruct P {{ int x, y; }};\n\
+             inline const int m = f({n});\n\
+             constexpr int bound = __builtin_constant_p(m) ? 6 : 7;\n\
+             inline const int n = v + 1;\n\
+             inline const P agg = {{1, f({n})}};\ninline const int arr[2] = {{1, f({n})}};\n"
+        );
+        // A function of one line, as `export` is put before each.
+        let unit = Unit { header, user };
+        for level in LEVELS {
+            let normal = ["-std=c++20", "-w", level];
+            let lowered = ["-std=c++20", "-w", level, low];
+            for (what, write, read, want) in [
+                ("low, read with the default", &lowered[..], &normal[..], default),
+                ("default, read with low", &normal, &lowered, low_data),
+                ("default", &normal, &normal, default),
+                ("low", &lowered, &lowered, low_data),
+            ] {
+                let same = write.len() == read.len();
+                for (kind, got, notes) in file_kinds(&dir, &unit, write, read) {
+                    let at = format!("{name} {level} written with {what}: {kind}");
+                    assert_eq!(got, want, "{at}\n{notes}");
+                    let replayed = "replayed 'm': it was evaluated with '-fconstexpr-steps=";
+                    match kind {
+                        "pch" => assert_eq!(notes.contains("snapshot used"), same, "{at}: {notes}"),
+                        "module" => assert_eq!(notes.contains(replayed), !same, "{at}: {notes}"),
+                        "image" => {
+                            assert_eq!(notes.contains(replayed), !same, "{at}: {notes}");
+                            let used = notes.contains("from its declaration image");
+                            assert_eq!(used, same, "{at}: {notes}");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A structured binding's verdict is taken once the binding names it, so a
+/// binding is usable in constant expressions by the next declaration as it
+/// was before WP-5804. Per `-std=` (17, 20, 23, 26), accepted or rejected.
+/// clang 22 says the same but for the bindings of an automatic tuple-like
+/// object, which it rejects as clang 19 and g++ 14 do and g++ 16.1 accepts at
+/// C++26, as kiln at every level.
+#[test]
+fn structured_bindings() {
+    let dir = scratch::scratch("final_verdict_bindings");
+    let prelude = "namespace std { template <class T> struct tuple_size;\n\
+        template <decltype(sizeof 0) I, class T> struct tuple_element; }\n\
+        struct X { template <decltype(sizeof 0) I> constexpr int get() const { return int(I) + 10; } };\n\
+        template <> struct std::tuple_size<X> { static constexpr decltype(sizeof 0) value = 2; };\n\
+        template <> struct std::tuple_size<const X> { static constexpr decltype(sizeof 0) value = 2; };\n\
+        template <decltype(sizeof 0) I> struct std::tuple_element<I, X> { using type = int; };\n\
+        template <decltype(sizeof 0) I> struct std::tuple_element<I, const X> { using type = const int; };\n\
+        struct A { int a, b; };\ntypedef int R[2];\n";
+    let uses = [
+        "static_assert(c == 10 && d == 11);",
+        "const int z = d + 1; static_assert(z == 12);",
+        "static const int z = d + 1; extern int k[z];",
+    ];
+    let tuple = ("static constexpr X s{};", "X{}");
+    let aggregate = ("static constexpr A s{10, 11};", "A{10, 11}");
+    let array = ("static constexpr R s = {10, 11};", "s");
+    let all = ["aaaa"; 3];
+    let since_26 = ["rrra"; 3];
+    // A member or element of a hidden object that is only `const`.
+    let object = ["rrrr", "rrrr", "aaaa"];
+    for ((constant, value), decl, want) in [
+        (tuple, "const auto", all),
+        (tuple, "static const auto", all),
+        (tuple, "constexpr auto", since_26),
+        (tuple, "static constexpr auto", since_26),
+        (tuple, "const auto &", all),
+        (tuple, "static const auto &", all),
+        (aggregate, "const auto", object),
+        (aggregate, "static const auto", object),
+        (aggregate, "constexpr auto", since_26),
+        (aggregate, "static constexpr auto", since_26),
+        (aggregate, "const auto &", ["rrrr"; 3]),
+        (aggregate, "static const auto &", all),
+        (array, "const auto", object),
+        (array, "static const auto", object),
+        (array, "constexpr auto", since_26),
+        (array, "static constexpr auto", since_26),
+        (array, "const auto &", all),
+        (array, "static const auto &", all),
+    ] {
+        for (use_, want) in uses.into_iter().zip(want) {
+            let text =
+                format!("{prelude}{constant}\nvoid f() {{\n  {decl} [c, d] = {value};\n  {use_}\n}}\n");
+            std::fs::write(dir.join("a.cpp"), text).unwrap();
+            for level in LEVELS {
+                let got = ["-std=c++17", "-std=c++20", "-std=c++23", "-std=c++26"].map(|std| {
+                    let o = kiln(&dir, &[std, level, "-w", "-fsyntax-only", "a.cpp"]);
+                    if o.status.success() { 'a' } else { 'r' }
+                });
+                assert_eq!(String::from_iter(got), want, "{decl} = {value}; {use_} {level}");
+            }
+        }
+    }
+}

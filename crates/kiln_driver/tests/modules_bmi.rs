@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5584 (12). The importer validates older constant sections
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5584 (12), WP-5804 (13 and up). The importer validates older constant sections
 /// and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
@@ -352,7 +352,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11, 12] {
+    for version in [7u32, 8, 9, 10, 11, 12, 13, 21] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -364,9 +364,8 @@ fn old_evaluation_policies_recompute_capsule_constants() {
 /// WP-5584. A module file of an older kiln holds 6 and 3 for `index` and
 /// `read`: an index into an array of unknown bound did not fold, and `d` had
 /// the value of the end of the unit. They are computed again, also when the
-/// declaration image is refused and the source replayed. That gives `read`
-/// the 3 again, clang's is 4: an importer folds `d` of a replayed module with
-/// `late` defined, as at level 19 the module itself does.
+/// declaration image is refused and the source replayed: the replay takes the
+/// verdict on `d` at its declaration, not with `late` defined (WP-5804).
 #[test]
 fn constants_from_before_the_declaration_verdict_are_recomputed() {
     use kiln_pp::bmi;
@@ -385,7 +384,6 @@ fn constants_from_before_the_declaration_verdict_are_recomputed() {
     };
     std::fs::write(d.join("now.cpp"), user(5, 4)).unwrap();
     std::fs::write(d.join("old.cpp"), user(6, 3)).unwrap();
-    std::fs::write(d.join("again.cpp"), user(5, 3)).unwrap();
     for image in [&[][..], &["-v", "-fkiln-bmi-image"]] {
         let run = |args: &[&str]| {
             let o = kiln(&d, &[&["-fclang-compat=22"], image, args].concat());
@@ -414,7 +412,7 @@ fn constants_from_before_the_declaration_verdict_are_recomputed() {
         let o = import("old.cpp");
         assert_eq!(o.stderr.contains(replayed), !image.is_empty(), "{}", o.stderr);
         write(bmi::SECTION_CONSTS, 4, Some(12));
-        let o = import("again.cpp");
+        let o = import("now.cpp");
         assert_eq!(o.stderr.contains(replayed), !image.is_empty(), "{}", o.stderr);
     }
 }

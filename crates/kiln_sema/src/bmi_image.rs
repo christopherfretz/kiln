@@ -302,7 +302,7 @@ use locs::{FileRec, LocTable, SlocRec};
 /// declaration, so a variable whose initializer uses something defined later
 /// in the unit is not constant-initialized; an older image holds the value
 /// computed at the end of the unit, which an importer would emit.
-pub const IMAGE_VERSION: u32 = 234;
+pub const IMAGE_VERSION: u32 = 305;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -7859,9 +7859,11 @@ impl Sema<'_, '_> {
             if init != NONE {
                 let _ = self.builder().set_var_init(v, built.expr(init));
             }
-            if eval != NONE && self.ast.decls.begin_eval(v).is_ok() {
+            if eval < body::NOT_CONST && eval & body::FOLDED != 0 {
+                self.ast.decls.set_folded(v, built.consts[(eval & !body::FOLDED) as usize]);
+            } else if eval != NONE {
                 let value = (eval != body::NOT_CONST).then(|| built.consts[eval as usize]);
-                self.ast.decls.finish_eval(v, value);
+                self.ast.decls.load_eval(v, value);
             }
         }
         for &(rec, bits) in &img.eval_rejected_decls {

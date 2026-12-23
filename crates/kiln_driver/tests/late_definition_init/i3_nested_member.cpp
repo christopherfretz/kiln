@@ -1,5 +1,5 @@
 // `f<int>` asks for X<int>::m while `v` is being initialized: the member of a class template.
-// clang keeps that failure and starts X<int>::m (5 in kiln at once, WP-5804).
+// The verdict on X<int>::m is taken at its instantiation there: it is started, as in clang (WP-5804).
 extern const int v;
 template <class T> struct X { static const int m; };
 template <class T> const int X<T>::m = v + 1;

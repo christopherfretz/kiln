@@ -15466,7 +15466,6 @@ impl Sema<'_, '_> {
         loc: Loc,
         lbrace: Loc,
     ) -> DeclId {
-        self.open_emission_block();
         let mut prev = None;
         if let Some((n, nloc)) = name {
             let mut conflict = false;
@@ -15580,7 +15579,6 @@ impl Sema<'_, '_> {
         self.pop_namespace_visibility(ns, Loc::INVALID);
         self.scopes.pop();
         self.ctx = self.ast.decls.lexical_ctx(ns).unwrap_or(self.ast.tu);
-        self.close_emission_block();
     }
 
     /// `extern "C"` / `extern "C++"` ([dcl.link]); `lang` is the string
@@ -15607,7 +15605,6 @@ impl Sema<'_, '_> {
         let ls = self.builder().linkage_spec(ctx, l, loc);
         self.scopes.push(Scope::new(ScopeKind::LinkageSpec, Some(ls)));
         self.ctx = ls;
-        self.open_emission_block();
         Some(ls)
     }
 
@@ -15621,7 +15618,6 @@ impl Sema<'_, '_> {
     pub fn act_on_finish_linkage_spec(&mut self, ls: DeclId) {
         self.scopes.pop();
         self.ctx = self.ast.decls.get(ls).ctx().unwrap_or(self.ast.tu);
-        self.close_emission_block();
     }
 
     /// `using namespace N;` ([namespace.udir]). The nominated namespace is

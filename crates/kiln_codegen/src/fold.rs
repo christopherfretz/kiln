@@ -173,51 +173,8 @@ impl SemaBridge for Bridge<'_> {
     }
 }
 
-/// PROTOTYPE (WP-5804): the variables settled as dynamic (or, automatic, as
-/// never read through the initializer) that fold at the end of the unit: what
-/// the rule changes, whether or not code is generated for them.
-fn proto_check(ast: &mut Ast, oven: &mut Oven, target: &Target) {
-    if std::env::var_os("KILN_WP5804_TRACE").is_none() {
-        return;
-    }
-    let vars: Vec<DeclId> = ast
-        .decls
-        .ids()
-        .filter(|&d| ast.decls.var(d).is_some_and(|v| v.spec.is_init_final()))
-        .collect();
-    for &d in &vars {
-        ast.decls.clear_init_final(d);
-    }
-    let mut fresh = Oven::new(oven.budget());
-    fresh.set_clang_compat(oven.clang_compat());
-    fresh.set_cxx_year(oven.cxx_year());
-    let mut b =
-        Bridge { ast, abi: target, cxx_year: oven.cxx_year(), aligns: FxHashMap::default() };
-    for &d in &vars {
-        let Some(e) = b.ast.decls.var(d).and_then(|v| v.init) else { continue };
-        let ty = b.ast.decls.get(d).ty().unwrap();
-        let folds = if b.ast.types.is_reference(ty) {
-            fresh.folds_reference(&mut b, e, d)
-        } else {
-            fresh.fold_static_fallback(&mut b, e).is_some()
-        };
-        if folds {
-            let auto = b
-                .ast
-                .decls
-                .var(d)
-                .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotEvaluated);
-            eprintln!("WP5804 changed d{} auto={auto}", d.index());
-        }
-    }
-    for &d in &vars {
-        b.ast.decls.set_init_final(d);
-    }
-}
-
 /// Folds every candidate expression of the translation unit.
 pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds {
-    proto_check(ast, oven, target);
     let (cands, inits, shared, c_static, imm, statics, dtors, ps_args, arr_lists, fams) = {
         let mut c = Collect {
             ast,
@@ -481,11 +438,10 @@ fn fold_var_init(
         // evaluated again (none for a trivial default construction
         // whose object did not fold: zero-initialized all the same).
         Some(StaticInit::Constant) => return (sema_any_value(b.ast, var), false),
-        // Not constant-initialized, initialized statically: the same
-        // fallback fold sema's decision ran.
+        // Not constant-initialized, initialized statically: with the value
+        // sema's decision folded at the declaration.
         Some(StaticInit::EarlyStatic) => {
-            let v = kiln_ast::decl::proto_folded::get(b.ast.first(var))
-                .or_else(|| oven.fold_static_fallback(b, e));
+            let v = b.ast.folded_init(var).or_else(|| oven.fold_static_fallback(b, e));
             return (v, v.is_some());
         }
         Some(StaticInit::Dynamic) => return (None, false),
@@ -504,7 +460,7 @@ fn fold_var_init(
     if b.ast.is_init_final(var) {
         return (None, false);
     }
-    if let Some(v) = kiln_ast::decl::proto_folded::get(b.ast.first(var)) {
+    if let Some(v) = b.ast.folded_init(var) {
         return (Some(v), true);
     }
     // So is its answer that the initializer is not constant, whatever the

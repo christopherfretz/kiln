@@ -1258,7 +1258,8 @@ bit_accessors!(VarSpec:
 
 /// The state of a variable's constant evaluation (spec/ast.md §9.2), 4
 /// bytes: `0` `NotEvaluated`, `u32::MAX` `Evaluating`, `u32::MAX − 1`
-/// `NotConstant`, else a `ConstValueId`.
+/// `NotConstant`, else a `ConstValueId`; with the top bit, `NotConstant`
+/// whose initializer folds to that value ([`VarEval::folded`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarEval(u32);
 
@@ -1278,6 +1279,15 @@ pub enum VarEvalState {
 impl VarEval {
     const EVALUATING: u32 = u32::MAX;
     const NOT_CONSTANT: u32 = u32::MAX - 1;
+    const FOLDED: u32 = 1 << 31;
+    const EVALUATING_WORD: VarEval = VarEval(Self::EVALUATING);
+
+    /// The value the initializer of a variable that is not constant folds
+    /// to at its declaration, if it folds.
+    pub fn folded(self) -> Option<ConstValueId> {
+        (self.0 & Self::FOLDED != 0 && self.0 < Self::NOT_CONSTANT)
+            .then(|| ConstValueId::new(self.0 & !Self::FOLDED))
+    }
 
     /// Decodes the state.
     pub fn state(self) -> VarEvalState {
@@ -1285,6 +1295,7 @@ impl VarEval {
             0 => VarEvalState::NotEvaluated,
             Self::EVALUATING => VarEvalState::Evaluating,
             Self::NOT_CONSTANT => VarEvalState::NotConstant,
+            v if v & Self::FOLDED != 0 => VarEvalState::NotConstant,
             v => VarEvalState::Value(ConstValueId::new(v)),
         }
     }
@@ -3381,12 +3392,7 @@ impl DeclArena {
     }
 
     /// Sets a variable's initializer (write-once, §2.4).
-    #[track_caller]
     pub fn set_init(&mut self, v: DeclId, init: ExprId) -> Result<(), AlreadySet> {
-        let d = self.var_mut(v);
-        if !matches!(d.eval.state(), VarEvalState::NotEvaluated) || d.spec.is_init_final() {
-            proto_second("init", v, "");
-        }
         let r = set_once(&mut self.var_mut(v).init, init, "VarData.init", RawId::raw);
         if r.is_ok() {
             self.bump_decl_gen();
@@ -3433,21 +3439,19 @@ impl DeclArena {
     }
 
     /// Settles variable `v`'s initialization as dynamic
-    /// ([`VarSpec::is_init_final`]).
+    /// ([`VarSpec::is_init_final`]). The verdict is taken once, at the
+    /// declaration (§25.1): one that has a value, or that is settled, is not
+    /// settled again.
     #[track_caller]
     pub fn set_init_final(&mut self, v: DeclId) {
         let d = self.var_mut(v);
-        if d.spec.is_init_final() || matches!(d.eval.state(), VarEvalState::Value(_)) {
-            proto_second("final", v, &format!("{:?}", d.eval.state()));
-        }
-        let d = self.var_mut(v);
+        debug_assert!(
+            !d.spec.is_init_final()
+                && d.eval.folded().is_none()
+                && matches!(d.eval.state(), VarEvalState::NotEvaluated | VarEvalState::NotConstant),
+            "a second verdict on a variable's initializer"
+        );
         d.spec = d.spec.with_init_final(true);
-    }
-
-    /// PROTOTYPE (WP-5804).
-    pub fn clear_init_final(&mut self, v: DeclId) {
-        let d = self.var_mut(v);
-        d.spec = d.spec.with_init_final(false);
     }
 
     /// Settles variable `v`'s destruction as registered
@@ -3459,17 +3463,18 @@ impl DeclArena {
 
     /// `NotEvaluated → Evaluating` (§9.2). Returns the current state
     /// unchanged as `Err` if it is not `NotEvaluated` (`Evaluating` there
-    /// means a self-referential initializer).
+    /// means a self-referential initializer). A variable whose initializer
+    /// was found not to be constant at its declaration (§25.1) is not
+    /// evaluated again.
     #[track_caller]
     pub fn begin_eval(&mut self, v: DeclId) -> Result<(), VarEvalState> {
         let d = self.var_mut(v);
-        if !matches!(d.eval.state(), VarEvalState::NotEvaluated) || d.spec.is_init_final() {
-            let (state, last) = (d.eval.state(), d.spec.is_init_final());
-            proto_second("begin", v, &format!("{state:?} final={last}"));
-        }
-        let d = self.var_mut(v);
         match d.eval.state() {
             VarEvalState::NotEvaluated => {
+                debug_assert!(
+                    !d.spec.is_init_final(),
+                    "an evaluation after the verdict on a variable's initializer"
+                );
                 d.eval = VarEval(VarEval::EVALUATING);
                 Ok(())
             }
@@ -3488,13 +3493,44 @@ impl DeclArena {
         d.eval = VarEval(match value {
             Some(c) => {
                 assert!(
-                    c.index() < VarEval::NOT_CONSTANT,
+                    c.index() < VarEval::FOLDED,
                     "ConstValueId collides with VarEval sentinels"
                 );
                 c.index()
             }
             None => VarEval::NOT_CONSTANT,
         });
+    }
+
+    /// The verdict of a module image on variable `v`, not evaluated here:
+    /// `value`, or not constant. The writer took it at the declaration, and
+    /// the specifiers read with it may say [`VarSpec::is_init_final`].
+    ///
+    /// # Panics
+    /// If `v` has a verdict.
+    pub fn load_eval(&mut self, v: DeclId, value: Option<ConstValueId>) {
+        let d = self.var_mut(v);
+        assert_eq!(d.eval.state(), VarEvalState::NotEvaluated, "a second verdict");
+        d.eval = VarEval::EVALUATING_WORD;
+        self.finish_eval(v, value);
+    }
+
+    /// Variable `v`, not constant, folds to `value` at its declaration
+    /// ([`VarEval::folded`]).
+    ///
+    /// # Panics
+    /// If `v` is a constant or being evaluated, or already has such a value.
+    #[track_caller]
+    pub fn set_folded(&mut self, v: DeclId, value: ConstValueId) {
+        let d = self.var_mut(v);
+        assert!(
+            matches!(d.eval.state(), VarEvalState::NotEvaluated | VarEvalState::NotConstant)
+                && d.eval.folded().is_none()
+                && !d.spec.is_init_final(),
+            "a second verdict on a variable's initializer"
+        );
+        assert!(value.index() < VarEval::FOLDED, "ConstValueId collides with VarEval::FOLDED");
+        d.eval = VarEval(VarEval::FOLDED | value.index());
     }
 
     /// `Evaluating → NotEvaluated`: an evaluation was abandoned without a
@@ -8044,16 +8080,6 @@ mod snap_range_tests {
     }
 }
 
-/// PROTOTYPE (WP-5804): a second write of a variable's verdict, traced.
-#[track_caller]
-fn proto_second(what: &str, v: DeclId, state: &str) {
-    if std::env::var_os("KILN_WP5804_TRACE").is_some() {
-        let at = std::panic::Location::caller();
-        let file = at.file().rsplit("crates/").next().unwrap_or("");
-        eprintln!("WP5804 second {what} {file}:{} d{} {state}", at.line(), v.index());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Access, DeclMisc, FriendKind};
@@ -8153,25 +8179,5 @@ mod tests {
 
         // `without_redecl_caches` clears only bits 14..=15.
         assert_eq!(DeclMisc(u16::MAX).without_redecl_caches().bits(), 0x3FFF);
-    }
-}
-
-/// PROTOTYPE (WP-5804): the value an initializer that is not constant folds
-/// to at its declaration, by first declaration. The implementation keeps it
-/// in the arena.
-pub mod proto_folded {
-    use super::{ConstValueId, DeclId};
-    use std::collections::HashMap;
-    use std::sync::{LazyLock, RwLock};
-    static MAP: LazyLock<RwLock<HashMap<DeclId, ConstValueId>>> = LazyLock::new(RwLock::default);
-    /// Records the folded value `v` of `d` (prototype).
-    pub fn set(d: DeclId, v: ConstValueId) {
-        if std::env::var_os("KILN_WP5804_NOFOLDED").is_none() {
-            MAP.write().unwrap().entry(d).or_insert(v);
-        }
-    }
-    /// The folded value of `d` (prototype).
-    pub fn get(d: DeclId) -> Option<ConstValueId> {
-        MAP.read().unwrap().get(&d).copied()
     }
 }

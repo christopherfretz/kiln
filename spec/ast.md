@@ -12670,7 +12670,9 @@ struct UnionMember { at: u32, field: DeclId }       // active member of the unio
 
 **When `VarData.eval` is written** (WP-2504). Every constant initializer
 sema checks is evaluated when it is checked, and the result is written
-then, once: `Value(id)` or `NotConstant`. The checks are a `constexpr`
+then, once: `Value(id)` or `NotConstant`, the latter with the value the
+initializer folds to outside a constant expression, if it does
+(`VarEval::folded`, bit 31 with the value's index; WP-5804). The checks are a `constexpr`
 (or `constexpr` structured binding's) initializer
 (`check_constexpr_init`), an in-class initializer of a non-inline
 `const` integral or enumeration static data member
@@ -12679,7 +12681,9 @@ and a `const` non-volatile integral or enumeration variable with static
 storage (`fix_const_int_init`: a namespace-scope one, an out-of-line
 static data member definition, `const int S::y = 2;`), and in C++ any
 other variable of static or thread storage (`settle_static_init`,
-WP-5584, §25.1) whose initializer is not a scalar literal. The check
+WP-5584, §25.1) and any automatic `const` non-volatile object or reference
+(`settle_automatic`, WP-5804) whose initializer is not a scalar literal. The
+check
 runs where the initializer is: at the declaration, or, for a member of a
 class template specialization or a variable template specialization,
 when the initializer is instantiated (at its first use, at the end of
@@ -12689,10 +12693,13 @@ from its check (before WP-2504 the in-class form was evaluated by its
 check but the value dropped). A dependent initializer (a template's
 pattern) is not evaluated and stays `NotEvaluated`. A later use never
 writes `eval` (except, with `-fkiln-static-init-facts`, the end-of-unit
-pass of §25.2): an Oven that reads a variable still `NotEvaluated` (an
-automatic one read by a lax fold, an initializer not yet instantiated)
-evaluates its initializer into its own global object, which that Oven
-keeps, and leaves `eval` as it is. A module or precompiled header image
+pass of §25.2), and none evaluates an initializer that was not constant when
+it was checked: `DeclArena::set_init_final`, `set_folded` and `begin_eval`
+check that a verdict is taken once (the first and the last in debug builds).
+An Oven that reads a variable still `NotEvaluated` (one whose initializer is a
+literal or is not instantiated yet, or whose check was refused a host call)
+evaluates its initializer into its own global object, which that Oven keeps,
+and leaves `eval` as it is. A module or precompiled header image
 carries `eval` as written
 (`crates/kiln_parse/tests/eval_session_results.rs`
 `evaluated_values_are_written_when_checked`).
@@ -29577,7 +29584,8 @@ with *not evaluated*. Bit 19 with *constant* is reserved: the verdict was
 taken at the end of the unit and another point of instantiation gives
 another one (§25.1, the limit). It is always 0 today; using it moves no
 other encoding. Bits 24 and 25 are `is_init_final` and `is_dtor_final`
-(§25.1), set with the option on or off. No node grows; a round-trip unit
+(§25.1), set with the option on or off, `is_init_final` for automatic
+variables too. No node grows; a round-trip unit
 test covers the encoding.
 
 ### 25.4 Dump
@@ -29592,15 +29600,18 @@ dump is unchanged.
 The option is not part of a snapshot's identity (spec/pch.md
 "Identity"). A prefix records no facts, so a snapshot holds none; it does
 hold the verdicts of the prefix's variables (`VarData.eval`, bits 24 and
-25, carried raw), so a snapshot written before WP-5584, which has none,
-is refused by the `static initialization verdicts` component
-(`FORMAT_VERSION` unchanged). A module image carries `eval` as §9.2 says
-and never the facts or bits 24 and 25: its writer masks them
+25, carried raw), so a snapshot written before WP-5804, which has none or
+others, is refused by the `static initialization verdicts` component
+(`FORMAT_VERSION` unchanged). A module image carries `eval` as §9.2 says and
+bits 24 and 25, and never the facts: its writer masks them
 (`VarSpec::without_static_init_fact`), and an importer's own definitions
-get its own facts. An image written before WP-5584 can hold a value of an
-inline variable that its declaration does not give, so it is refused by its
-version (`IMAGE_VERSION` 234) and the module's source is replayed
-(spec/modules.md §11.11).
+get its own facts. An image written before WP-5804 has no verdict for a
+variable that is not constant, so it is refused by its version
+(`IMAGE_VERSION` 305) and the module's source is replayed
+(spec/modules.md §11.11). So text, snapshot and module file give one answer.
+All three depend on the evaluation limits the verdicts were taken under, which
+are part of a snapshot's identity and of a module file's fingerprint
+(spec/modules.md §11.4).
 
 ### 25.6 Self-check
 

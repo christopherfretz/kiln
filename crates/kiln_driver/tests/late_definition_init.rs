@@ -17,11 +17,13 @@
 //! number of dynamic initializer functions and of guard variables) are
 //! those of clang 19 and 22, which agree on every program here. A line
 //! `name ! static data ! why`, or `name ! exit code ! static data ! why`,
-//! lists a program whose static data, or both, kiln gives differently. The
-//! `late_const_*` and `i3_nested_*` rows of that kind are WP-5804: clang
-//! keeps the failure of an evaluation that a use asked for before the
-//! constant was defined. The words are the recorded facts
-//! (`-fkiln-static-init-facts`) in the order of the dump.
+//! lists a program whose static data, or both, kiln gives differently. Most
+//! are WP-5804 (`final_verdict.rs`): clang folds an initializer that is not
+//! constant again where it emits the variable, which can be the end of the
+//! namespace or of the unit, and finds the later definition; kiln's verdict
+//! at the declaration is final, and like g++ it starts the variable. The
+//! words are the recorded facts (`-fkiln-static-init-facts`) in the order of
+//! the dump.
 //!
 //! The rows under `# The limit` hold today's answer for a variable that is
 //! instantiated at the end of the unit: its verdict is taken there, where
@@ -35,6 +37,8 @@
 //! array.
 #![forbid(unsafe_code)]
 
+#[path = "late_definition_init/final_verdict.rs"]
+mod final_verdict;
 mod scratch;
 
 use std::collections::BTreeMap;
@@ -227,61 +231,6 @@ fn exit_codes() {
         }
         bad
     });
-}
-
-/// The check for a warning on `m + 1` evaluates `m` where that is not
-/// constant yet, and the failure is kept, as in clang: `k` starts as 0.
-/// With `-w`, as in the table, kiln does not check and `k` is 6 at once
-/// (WP-5804): `-w` must not change a program, today it does.
-#[test]
-fn asked_by_a_warning() {
-    let src = dir().join("late_const_asked_later.cpp");
-    let src = src.to_str().unwrap();
-    let tmp = scratch::scratch("late_definition_init_warning");
-    let exe = tmp.join("a.exe");
-    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
-        for facts in [None, Some(FACTS)] {
-            let run = |args: &[&str]| {
-                let mut c =
-                    Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"));
-                let o = c.args(["-std=c++20", level, src]).args(facts).args(args).output();
-                let o = o.unwrap();
-                assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-                String::from_utf8(o.stdout).unwrap()
-            };
-            let ir = data(&run(&[TRIPLE, "-S", "-emit-llvm", "-o", "-"]));
-            assert!(ir.contains("; k=global i32 0;"), "{level} {facts:?}: {ir}");
-            run(&["-O0", "-o", exe.to_str().unwrap()]);
-            let got = Command::new(&exe).status().unwrap().code();
-            assert_eq!(got, Some(0), "{level} {facts:?}");
-        }
-    }
-    // Nor does kiln check in a system header: 6 without any flag.
-    let text = std::fs::read_to_string(src).unwrap();
-    let (header, rest) = text.split_once("extern const int v = 4;\n").unwrap();
-    let system = exe.with_file_name("system.cpp");
-    std::fs::write(
-        &system,
-        format!("# 1 \"sys.h\" 1 3\n{header}# 1 \"a.cpp\" 2\nextern const int v = 4;\n{rest}"),
-    )
-    .unwrap();
-    let mut c = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"));
-    let o = c.args(["-std=c++20", TRIPLE, "-S", "-emit-llvm", "-o", "-"]).arg(&system).output();
-    let ir = data(&String::from_utf8(o.unwrap().stdout).unwrap());
-    assert!(ir.contains("; k=global i32 6;"), "{ir}");
-
-    // `constinit` rejects `k` for the same reason; accepted with `-w`.
-    let checked = exe.with_file_name("constinit.cpp");
-    std::fs::write(&checked, text.replace("int k = ", "constinit int k = ")).unwrap();
-    let checked = checked.to_str().unwrap();
-    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
-        output(&[level, "-fsyntax-only", checked]);
-        let mut c = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"));
-        let o = c.args(["-std=c++20", level, "-fsyntax-only", checked]).output().unwrap();
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert!(!o.status.success(), "{level}: accepted");
-        assert!(err.contains("variable does not have a constant initializer"), "{level}: {err}");
-    }
 }
 
 /// The recorded words, at both compatibility levels.
