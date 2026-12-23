@@ -7754,7 +7754,7 @@ impl Sema<'_, '_> {
             self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
         if counted && !skipped_holder {
             let drop_holder = match target.holder {
-                ExtentHolder::None => Some(ExtentDropHolder::None),
+                ExtentHolder::None | ExtentHolder::VarBit => Some(ExtentDropHolder::None),
                 ExtentHolder::Blocked => Some(ExtentDropHolder::Blocked),
                 ExtentHolder::Repeat => Some(ExtentDropHolder::Repeat),
                 h if self.is_shadow_repeat_holder(h) => Some(ExtentDropHolder::Repeat),
@@ -8009,7 +8009,10 @@ impl Sema<'_, '_> {
                     false
                 }
             }
-            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => false,
+            ExtentHolder::Repeat
+            | ExtentHolder::Blocked
+            | ExtentHolder::None
+            | ExtentHolder::VarBit => false,
         };
         if charged && counted {
             self.ast.written_refs.note_extent_charge(event);
@@ -8042,7 +8045,7 @@ impl Sema<'_, '_> {
             ExtentHolder::Repeat => target.index < f.scopes_len,
             ExtentHolder::Extent => target.index < f.extents_len,
             ExtentHolder::Attempt => target.index < f.attempts_len,
-            ExtentHolder::None | ExtentHolder::Blocked => true,
+            ExtentHolder::None | ExtentHolder::VarBit | ExtentHolder::Blocked => true,
         };
         if !self.key_scopes.memo_frames[..end].iter().any(|f| !f.tainted && outside(f)) {
             return;
@@ -8321,7 +8324,7 @@ impl Sema<'_, '_> {
                 ExtentHolder::Repeat => r.target.index < frame.scopes_len,
                 ExtentHolder::Extent => r.target.index < frame.extents_len,
                 ExtentHolder::Attempt => r.target.index < frame.attempts_len,
-                ExtentHolder::None | ExtentHolder::Blocked => true,
+                ExtentHolder::None | ExtentHolder::VarBit | ExtentHolder::Blocked => true,
             };
             if !outside {
                 continue;
@@ -8374,6 +8377,7 @@ impl Sema<'_, '_> {
             ExtentHolder::Extent => true,
             ExtentHolder::Attempt
             | ExtentHolder::None
+            | ExtentHolder::VarBit
             | ExtentHolder::Blocked
             | ExtentHolder::Repeat => false,
         }
@@ -8809,7 +8813,10 @@ impl Sema<'_, '_> {
                 .deduced_default_attempts
                 .last()
                 .map(|a| HolderStamp::Attempt(a.serial, self.in_deduced_default_attempt())),
-            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => None,
+            ExtentHolder::Repeat
+            | ExtentHolder::Blocked
+            | ExtentHolder::None
+            | ExtentHolder::VarBit => None,
         }
     }
 
@@ -12751,7 +12758,10 @@ impl Sema<'_, '_> {
             ExtentHolder::Key(id) => HolderStamp::Key(id.0, target.serial),
             ExtentHolder::Extent => HolderStamp::Extent(target.serial),
             ExtentHolder::Attempt => HolderStamp::Attempt(target.serial, target.in_default),
-            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => return,
+            ExtentHolder::Repeat
+            | ExtentHolder::Blocked
+            | ExtentHolder::None
+            | ExtentHolder::VarBit => return,
         };
         self.watch_trait_init_stamp(stamp, charge);
     }
@@ -12801,7 +12811,10 @@ impl Sema<'_, '_> {
                             }
                         }
                     }
-                    ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => {}
+                    ExtentHolder::Repeat
+                    | ExtentHolder::Blocked
+                    | ExtentHolder::None
+                    | ExtentHolder::VarBit => {}
                 }
             }
         }
@@ -12822,7 +12835,10 @@ impl Sema<'_, '_> {
                     (if in_default { a.missed } else { a.signature_missed }, a.delegations.len())
                 })
             }
-            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => (false, 0),
+            ExtentHolder::Repeat
+            | ExtentHolder::Blocked
+            | ExtentHolder::None
+            | ExtentHolder::VarBit => (false, 0),
         }
     }
 
@@ -12877,7 +12893,10 @@ impl Sema<'_, '_> {
             ExtentHolder::Key(id) => ReaderKind::Key(self.key_scopes.scopes[id.0 as usize].kind),
             ExtentHolder::Extent => ReaderKind::Extent,
             ExtentHolder::Attempt => ReaderKind::Attempt(self.in_deduced_default_attempt()),
-            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => return None,
+            ExtentHolder::Repeat
+            | ExtentHolder::Blocked
+            | ExtentHolder::None
+            | ExtentHolder::VarBit => return None,
         };
         let home = match self.current_noted_home() {
             None => HomeClass::Exempt,

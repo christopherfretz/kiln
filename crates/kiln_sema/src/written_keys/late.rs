@@ -346,7 +346,10 @@ impl Sema<'_, '_> {
                 .get_mut(target.index)
                 .filter(|a| a.serial == target.serial)
                 .map(|a| if target.in_default { &mut a.late_default } else { &mut a.late }),
-            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => None,
+            ExtentHolder::Repeat
+            | ExtentHolder::Blocked
+            | ExtentHolder::None
+            | ExtentHolder::VarBit => None,
         };
         if let Some(list) = list {
             push_edge(list, e);
