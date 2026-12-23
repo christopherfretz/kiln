@@ -1917,6 +1917,7 @@ fn definition_only_routes_change_no_answer() {
                 split_at(fe, hdr, DEF_ONLY_HEADER, "lookup.h", "template<class T> struct H");
             let in_place =
                 RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let (mut changed, mut states) = (Vec::new(), Vec::new());
             for (needle, plus, want) in [
                 ("this->AL::m();", 6, THIS_AL),
                 ("this->In::IB::m();", 6, THIS_IN),
@@ -1931,11 +1932,6 @@ fn definition_only_routes_change_no_answer() {
                 let refs = &fe.ast.written_refs;
                 let set = refs.def_only_routes(id).unwrap_or_else(|| panic!("{what}"));
                 assert!(set.complete && set.routes.len() == 1, "{what}: {set:?}");
-                assert_eq!(
-                    refs.route_state(id),
-                    kiln_ast::written_refs::RouteState::NotInScope,
-                    "{what}"
-                );
                 let projected = |rooted| respell_admissible_projected(&session, id, 0, rooted);
                 let tu = NsRef::Real(fe.ast.tu);
                 let placed = |rooted| respell_admissible(&in_place, id, 0, tu, rooted);
@@ -1947,7 +1943,16 @@ fn definition_only_routes_change_no_answer() {
                     placed(false),
                     placed(true)
                 );
-                assert_eq!(got, want, "{what}");
+                if got != want {
+                    changed.push(format!("{what}: {got}"));
+                }
+                states.push((what, refs.route_state(id)));
+            }
+            // The answers first: they are what a reader that takes the
+            // routes as proven changes.
+            assert!(changed.is_empty(), "{changed:#?}");
+            for (what, state) in states {
+                assert_eq!(state, kiln_ast::written_refs::RouteState::NotInScope, "{what}");
             }
         });
         clang(&sources, compat, DEF_ONLY_MAIN, None);

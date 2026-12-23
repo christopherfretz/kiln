@@ -66,13 +66,14 @@ fn def_only(fe: &FrontEnd<'_, '_>) -> Vec<String> {
             for r in &set.routes {
                 let mut s = name(ast, r.scope);
                 for step in &r.steps {
-                    s += &match *step {
+                    let step = match *step {
                         QualStep::Udir(d) => {
                             format!(">udir {}", name(ast, ast.using_directive_scopes(d).unwrap().1))
                         }
                         QualStep::Inline(d) => format!(">inline {}", name(ast, d)),
                         QualStep::AnonRecord(_) => ">anon".to_owned(),
                     };
+                    s += &step;
                 }
                 routes.push(s + "->" + &name(ast, r.found));
             }
@@ -543,7 +544,9 @@ fn object_dependent_base_is_carried() {
     for line in body.lines() {
         // A member class is not declared at namespace scope.
         let outside = line.contains(">::O : ");
-        exported += &if outside { format!("}}\n{line}\nexport {{\n") } else { format!("{line}\n") };
+        let line = if outside { format!("}}\n{line}\nexport {{") } else { line.to_owned() };
+        exported += &line;
+        exported += "\n";
     }
     let use_of = "int use() { return legacy::B{}.m(); }\n";
     carried("def_only_carried_base", body, &(exported + "}\n"), use_of, 30);
