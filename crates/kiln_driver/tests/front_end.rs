@@ -4337,3 +4337,65 @@ fn wp5181_probe_skipped_lookup_log_digest_and_content_inputs() {
         assert_eq!(log0.first_difference(&log_back), None);
     }
 }
+
+/// WP-5610: an ill-formed function template that argument-dependent lookup
+/// finds is no candidate, and passing it over does not mark the function
+/// ordinary lookup found, a candidate before it, as found by
+/// argument-dependent lookup (nor, for `!=`, as rewritten from the
+/// template's `==`). At compat level 19, where templates are not deferred,
+/// the dump had ` adl` on the call and a `CXXRewrittenBinaryOperator`. The
+/// one diagnostic is clang's; no conformance test can hold the dump of a
+/// program with an error.
+#[test]
+fn invalid_template_passed_over_leaves_the_candidate_before_it() {
+    let s = Scratch::new("invalid-template-dump");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let programs: [(&str, &str, &str); 3] = [
+        (
+            "call.cpp",
+            "struct I;\nnamespace n { struct M {}; template <class T> I f(T, char*) { throw 0; } }\n\
+             int f(n::M, int);\nint k = f(n::M{}, 1);\n",
+            "`-CallExpr 'int'",
+        ),
+        (
+            "oper.cpp",
+            "struct I;\n\
+             namespace n { struct M {}; template <class T> I operator+(T, char*) { throw 0; } }\n\
+             int operator+(n::M, long);\nint k = n::M{} + 1;\n",
+            "`-CXXOperatorCallExpr 'int' '+'",
+        ),
+        (
+            "rewritten.cpp",
+            "struct I;\nstruct M { int operator!=(long) const;\n\
+             template <class T> I operator==(T*) const { throw 0; } };\nint k = M{} != 1;\n",
+            "`-CXXOperatorCallExpr 'int' '!='",
+        ),
+    ];
+    for (name, text, call) in programs {
+        let file = s.write(name, text.as_bytes());
+        for level in ["19", "22"] {
+            let out = Command::new(&kilnpp)
+                .args([
+                    "-std=c++20",
+                    "--target=x86_64-unknown-linux-gnu",
+                    &format!("-fclang-compat={level}"),
+                    "-fsyntax-only",
+                    "-fdump-ast",
+                    &file,
+                ])
+                .output()
+                .expect("run kiln++");
+            let (dump, err) =
+                (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            let errors: Vec<&str> = err.lines().filter(|l| l.contains(" error: ")).collect();
+            assert!(!out.status.success(), "{name} at {level}: accepted");
+            assert!(
+                matches!(errors[..], [e] if e.ends_with("incomplete result type 'I' in function definition")),
+                "{name} at {level}:\n{err}"
+            );
+            let k = dump.split_once("k 'int'").map_or("", |(_, k)| k);
+            assert!(k.lines().any(|l| l.trim_start() == call), "{name} at {level}:\n{dump}");
+            assert!(!k.contains("CXXRewrittenBinaryOperator"), "{name} at {level}:\n{dump}");
+        }
+    }
+}
