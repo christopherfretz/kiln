@@ -1,0 +1,84 @@
+## kiln++ -fclang-compat=22 
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: variable does not have a constant initializer
+constant_noread: start-up 6 main 6
+usesys: start-up 6 main 6
+useusr: start-up 0 main 7
+## kiln++ -fclang-compat=19 
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: variable does not have a constant initializer
+constant_noread: start-up 6 main 6
+usesys: start-up 6 main 6
+useusr: start-up 0 main 7
+## clang++-22 
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: variable does not have a constant initializer
+constant_noread: start-up 6 main 6
+usesys: start-up 0 main 7
+useusr: start-up 0 main 7
+## clang++-19 
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: variable does not have a constant initializer
+constant_noread: start-up 6 main 6
+usesys: start-up 0 main 7
+useusr: start-up 0 main 7
+## g++-13 
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: ‘constinit’ variable ‘k’ does not have a constant initializer
+constant_noread: start-up 0 main 7
+usesys: start-up 0 main 7
+useusr: start-up 0 main 7
+## g++-14 
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: ‘constinit’ variable ‘k’ does not have a constant initializer
+constant_noread: start-up 0 main 7
+usesys: start-up 0 main 7
+useusr: start-up 0 main 7
+## kiln++ -fclang-compat=22 -w
+constant: start-up 6 main 6
+value: start-up 6 main 6
+constinit: start-up 6 main 6
+constant_noread: start-up 6 main 6
+usesys: start-up 6 main 6
+useusr: start-up 6 main 6
+## kiln++ -fclang-compat=19 -w
+constant: start-up 6 main 6
+value: start-up 6 main 6
+constinit: start-up 6 main 6
+constant_noread: start-up 6 main 6
+usesys: start-up 6 main 6
+useusr: start-up 6 main 6
+## clang++-22 -w
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: variable does not have a constant initializer
+constant_noread: start-up 6 main 6
+usesys: start-up 0 main 7
+useusr: start-up 0 main 7
+## clang++-19 -w
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: variable does not have a constant initializer
+constant_noread: start-up 6 main 6
+usesys: start-up 0 main 7
+useusr: start-up 0 main 7
+## g++-13 -w
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: ‘constinit’ variable ‘k’ does not have a constant initializer
+constant_noread: start-up 0 main 7
+usesys: start-up 0 main 7
+useusr: start-up 0 main 7
+## g++-14 -w
+constant: start-up 0 main 7
+value: start-up 7 main 7
+constinit: rejected: constinit.cpp:7:15: error: ‘constinit’ variable ‘k’ does not have a constant initializer
+constant_noread: start-up 0 main 7
+usesys: start-up 0 main 7
+useusr: start-up 0 main 7
