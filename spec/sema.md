@@ -14593,8 +14593,9 @@ template-declaration or explicit instantiation and gets clang's errors
     is "invalid operands to binary expression" at the range, and an index
     whose type is not `std::ptrdiff_t` is the braced cast
     `D{i}` (`expansion_index`). `__end` is built for counting only (the
-    draft's consteval lambda declares its own `e`) and is not in the
-    prelude. A `__range` or `begin`/`end` call that fails stops the
+    draft's consteval lambda declares its own `e`), is not in the
+    prelude, and is retired once N is known (*Retired variables*, below).
+    A `__range` or `begin`/`end` call that fails stops the
     statement (captured, `stash_has_error`), so no element is built
     after the first error. *Implicit variables in constant evaluation*:
     `__range`, `__begin`, `__end` and `__iter` (`Sema::expansion_vars`,
@@ -14701,12 +14702,13 @@ template-declaration or explicit instantiation and gets clang's errors
     first and the count tests `__iter != __end` (i = 0 tests `__begin !=
     __end`, so an empty range never builds `__begin + 0`), so `__begin + i`
     is resolved and evaluated once per element, not once for the count and
-    again for the element; the `__iter` built for i = N is dropped. The
+    again for the element; the `__iter` built for i = N is retired. The
     left operand of `!=` is then a `const` lvalue, as the wording's `i !=
     end` names a variable, rather than the prvalue `__begin + i`. The pass
     runs with its diagnostics captured; on any error (or a non-constant
-    test) it is discarded and the separate count and element loop above
-    run and diagnose, so diagnostics are unchanged. Per element it still
+    test) it is discarded, every `__iter` it built is retired, and the
+    separate count and element loop above run and diagnose, so
+    diagnostics are unchanged. Per element it still
     resolves `+`, `!=` and unary `*` and evaluates `__iter`, the test and
     the element (docs/status/perf-history.md "WP-467";
     `tests/stress/expansion-iterating-user-iterator.cpp` budgets the
@@ -14750,6 +14752,17 @@ template-declaration or explicit instantiation and gets clang's errors
     copy. A dependent temporary is rebuilt per instantiation
     (`shared-pattern-temporaries-run.cpp`, GCC oracle, run time and
     constant evaluation).
+- **Retired variables** (WP-5619). A variable that the statement does not
+  declare keeps no initializer once it has served
+  (`DeclArena::retire_init`, spec/ast.md §2.4, §5.1): `__end`, every
+  `__iter` that is no element's, the structured binding declaration of an
+  abandoned `expansion_fallback` attempt with the variables holding its
+  `__u` ([dcl.struct.bind]/7), and, when the statement fails, everything
+  built for it. So a function's initialized variables are all declared by
+  its statements. Nothing reads the initializer afterwards: N is a number
+  by then, the evaluator's compiled constants hold values, and no
+  expression of the statement names the variable. Test:
+  `crates/kiln_parse/tests/expansion_held.rs`.
 - **Binding a constexpr destructuring range** (`expansion_fallback`,
   `RangeBind`; the iterating form does not use it since WP-1483).
   The range is never copied. A prvalue initializer is bound as the

@@ -3374,6 +3374,49 @@ impl DeclArena {
         r
     }
 
+    /// Retires variable `v`: its initializer, `constexpr`, evaluation
+    /// state and static-initialization fact are gone, so every accessor
+    /// answers for it as for a variable declared without an initializer
+    /// (spec/ast.md §2.4, §5.1; WP-5619). The only way an initializer is
+    /// ever cleared. It is for a variable sema made for a computation of
+    /// its own and that no statement, binding, capture or record names.
+    ///
+    /// # Panics
+    /// If `v` is not a variable; in debug builds also if it is not
+    /// [`DeclArena::var_is_synthesized`] or has no initializer.
+    pub fn retire_init(&mut self, v: DeclId) {
+        debug_assert!(self.var_is_synthesized(v), "{v:?} is written in the source");
+        let d = self.var_mut(v);
+        debug_assert!(d.init.is_some(), "{v:?} has no initializer to retire");
+        d.init = None;
+        d.spec = VarSpec(d.spec.with_constexpr(false).0 & !crate::static_init::FACT_MASK);
+        d.eval = VarEval::default();
+        self.bump_decl_gen();
+    }
+
+    /// Whether sema made variable `v`: it is implicit; or it is a local of
+    /// a defaulted function, which has none in the source; or it is an
+    /// unnamed structured binding declaration whose bindings all stand at
+    /// its own location (a written one's stand after its `[`).
+    pub fn var_is_synthesized(&self, v: DeclId) -> bool {
+        let n = self.get(v);
+        if n.kind() != DeclKind::Var {
+            return false;
+        }
+        n.has(DeclFlags::IMPLICIT)
+            || n.ctx()
+                .and_then(|c| self.function(c))
+                .is_some_and(|f| f.spec.defaulted() != Defaulted::No)
+            || n.name() == DeclName::EMPTY
+                && self.decomp_bindings(v).is_some()
+                && self
+                    .cold
+                    .binding_decomp
+                    .iter()
+                    .filter(|&(_, &d)| d == v)
+                    .all(|(b, _)| self.get(b).loc() == n.loc())
+    }
+
     /// Records the block-scope local object index (`Ast::local_index`,
     /// spec/ast.md §4.2; WP-4833) on variable `v`.
     pub fn set_local_index(&mut self, v: DeclId, index: u32) {

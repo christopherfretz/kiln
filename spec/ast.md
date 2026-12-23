@@ -98,6 +98,7 @@ After a node is created its header and side record are immutable, except:
 |---|---|---|
 | `FunctionData.body` | once (definition parsed or instantiated) | sema |
 | `VarData.init`, `VarData.eval` | init once; eval state machine §9.2 | sema / Oven via bridge |
+| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state and its static-initialization fact: a variable sema made for a computation of its own, which no statement, binding, capture or record names (§5.1; WP-5619). It stays as an implicit variable without an initializer | sema |
 | `RecordData` definition data, `members` | while the class is being defined; frozen at `}` (except `define_aggregate`, §10, and the row below) | sema |
 | `DeclArena::completed_records` | append-only: each class definition at its `}` (`complete_definition`; instantiations included), read as the layout dump's order (spec/abi.md §8.4; WP-324) | sema via builder |
 | `DeclArena::top_level_ends` | append-only: (last member of the TU's member list, class-completion epoch) at the end of each top-level declaration of the TU (`end_top_level_decl`, called by the parser); a TU member belongs to the first end at or after it in the list, the classes complete to codegen there (spec/codegen.md §7z; WP-492) | parser |
@@ -10760,6 +10761,19 @@ struct ExprNode {        // 20 bytes
      difference-type counting literals, and `expansion_more`'s per-element
      `!=` probes in `expansion_count_elements` — and attribute argument
      expressions whose evaluated value is stored on the `AttrNode`).
+     **Initializers of retired variables** (WP-5619): a variable that
+     sema made only for such an evaluation, or in an attempt it
+     abandoned, and that no statement, binding, capture or record names,
+     loses its initializer once the evaluation is over
+     (`DeclArena::retire_init`, §2.4). It stays in the arena without an
+     initializer, through every accessor, also when read back from a PCH
+     and in a module importer. Retired are, of an expansion statement
+     (`spec/sema.md` §7.6a): `__end`, whose `end-expr` is therefore not
+     reachable from a declaration; each `__iter` that is no element's;
+     and an abandoned structured binding declaration with the `__u`
+     variables that held its bindings; and every variable of a statement
+     that failed. The bindings of a retired declaration go with it: no
+     statement names them either.
   4. **Folded `NoOp` casts and error recovery** (replacing an inner
      `ImplicitCastExpr <NoOp>` with a combined one under write-once
      immutability, and discarded operands of `RecoveryExpr`).
@@ -10843,7 +10857,8 @@ struct ExprNode {        // 20 bytes
     `hunt_pch_snapshot_and_module_image`,
     `pattern_node_error_expr_repro_and_variants`,
     `sweep_conformance_error_reachability`).
-  Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
+  Tests: `crates/kiln_parse/tests/expansion_held.rs` (retired variables),
+  `crates/kiln_parse/tests/orphan_exprs.rs`
   (`repro_constexpr_unsigned_gt_zero`, `repro_non_constexpr_binary_lvalues`,
   `repro_ordinary_call_callee_no_orphan_casts`,
   `c_mode_ordinary_call_has_zero_orphans`, `binary_arithmetic_mixed_signedness`,

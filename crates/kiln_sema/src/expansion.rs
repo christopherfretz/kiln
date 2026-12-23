@@ -319,6 +319,28 @@ impl Sema<'_, '_> {
         self.builder().var(h, ty, spec, None)
     }
 
+    /// Retires those of `vars`, variables of an expansion statement that no
+    /// statement names, that still have an initializer
+    /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/sema.md §7.6a).
+    fn retire_expansion_vars(&mut self, vars: &[DeclId]) {
+        for &v in vars {
+            if self.ast.decls.var(v).is_some_and(|x| x.init.is_some()) {
+                self.ast.decls.retire_init(v);
+            }
+        }
+    }
+
+    /// Retires the structured binding declaration `v` of an abandoned
+    /// destructuring and the variables that hold its bindings
+    /// ([dcl.struct.bind]/7).
+    fn retire_decomposition(&mut self, v: DeclId) {
+        let mut vars = vec![v];
+        for b in self.decomp_binding_list(v) {
+            vars.extend(self.ast.decls.binding_var(b));
+        }
+        self.retire_expansion_vars(&vars);
+    }
+
     /// Whether `d` is the error of a use of an enclosing function's
     /// local that cannot be captured (`err_lambda_impcap` and kin).
     fn is_capture_error(d: &kiln_diag::Diag) -> bool {
@@ -364,7 +386,8 @@ impl Sema<'_, '_> {
 
     /// The `constexpr` declaration of a destructuring expansion
     /// statement over `e`, built by `f(bind)` (spec/sema.md "Expansion
-    /// statements"), always by reference ([stmt.expand]/5.3 declares
+    /// statements"; the declaration made goes to its last argument, and an
+    /// abandoned attempt's is retired), always by reference ([stmt.expand]/5.3 declares
     /// `constexpr auto&& [u...] = e`): a prvalue's temporary is bound by
     /// the automatic `constexpr` reference ([`RangeBind::Automatic`], in
     /// every mode; a reference to an automatic temporary is a constant
@@ -378,14 +401,18 @@ impl Sema<'_, '_> {
     fn expansion_fallback<T>(
         &mut self,
         e: ExprId,
-        f: impl Fn(&mut Self, RangeBind) -> Option<T>,
+        f: impl Fn(&mut Self, RangeBind, &mut Option<DeclId>) -> Option<T>,
     ) -> Option<T> {
         let attempt = |s: &mut Self, bind: RangeBind| {
             let tl = s.token_less_rollback_mark();
-            let (r, stash) = s.capturing(|s| f(s, bind));
+            let mut made = None;
+            let (r, stash) = s.capturing(|s| f(s, bind, &mut made));
             let r = r.filter(|_| !stash.has_error());
             if r.is_none() {
                 s.rollback_token_less(tl);
+                if let Some(v) = made {
+                    s.retire_decomposition(v);
+                }
             }
             (r, stash)
         };
@@ -428,8 +455,9 @@ impl Sema<'_, '_> {
     /// `*iter`. N is counted on `begin-expr` and `end-expr` as a constant
     /// expression: on the `constexpr` variables `__begin` and `__end`
     /// when they are (`__end` is not part of the rewrite: it is built
-    /// only to count, and never declared in the prelude), else on their
-    /// initializers ([`Sema::expansion_runtime_size`]). These implicit
+    /// only to count, never declared in the prelude, and retired once N is
+    /// known), else on their initializers
+    /// ([`Sema::expansion_runtime_size`]). These implicit
     /// variables follow C++26 in every mode (`Sema::expansion_vars`). The
     /// prelude and the elements.
     fn expansion_iterating(
@@ -516,6 +544,7 @@ impl Sema<'_, '_> {
             n
         } else {
             if let Some(one) = self.expansion_count_elements(begin, end, bind, diff, colon) {
+                self.retire_expansion_vars(&[end]);
                 return match one {
                     OnePass::Elements(elems) => {
                         self.expansion_increment_constant(inc, elems.len() as u64, colon)?;
@@ -526,6 +555,7 @@ impl Sema<'_, '_> {
             }
             self.expansion_size(begin, end, diff, colon)?
         };
+        self.retire_expansion_vars(&[end]);
         self.expansion_increment_constant(inc, n, colon)?;
         let mut elems = Vec::new();
         for i in 0..n {
@@ -680,8 +710,9 @@ impl Sema<'_, '_> {
     /// evaluated once per element rather than once for the count and
     /// once for the element (`begin != end` for `i == 0`, as
     /// [`Sema::expansion_size`]; the `__iter` built for `i == N` is
-    /// dropped). `None` when anything fails, with nothing diagnosed: the
-    /// separate count and elements then run and diagnose.
+    /// retired). `None` when anything fails, with nothing diagnosed and
+    /// every `__iter` built here retired: the separate count and elements
+    /// then run and diagnose.
     /// [`OnePass::Capped`] after the 2^20 element limit is diagnosed.
     fn expansion_count_elements(
         &mut self,
@@ -692,6 +723,7 @@ impl Sema<'_, '_> {
         colon: Loc,
     ) -> Option<OnePass> {
         let tl = self.token_less_rollback_mark();
+        let made = self.expansion_vars.len();
         let (r, stash) = self.capturing(|s| {
             if !s.expansion_more(begin, end, colon)? {
                 return Some(OnePass::Elements(Vec::new()));
@@ -700,6 +732,7 @@ impl Sema<'_, '_> {
             for i in 0..MAX_ITERATING {
                 let iter = s.expansion_iter(begin, i, bind, diff, colon)?;
                 if i > 0 && !s.expansion_more(iter, end, colon)? {
+                    s.retire_expansion_vars(&[iter]);
                     return Some(OnePass::Elements(elems));
                 }
                 let ds = s.act_on_decl_stmt(&[iter], colon);
@@ -709,6 +742,8 @@ impl Sema<'_, '_> {
         });
         if r.is_none() || stash.has_error() {
             self.rollback_token_less(tl);
+            let made = self.expansion_vars.split_off(made);
+            self.retire_expansion_vars(&made);
             return None;
         }
         self.release(stash, Vec::new());
@@ -1044,14 +1079,19 @@ impl Sema<'_, '_> {
     ) -> Option<(Vec<StmtId>, Vec<Element>)> {
         let (v, prelude, elems) = if constexpr {
             // Each attempt's bindings stay out of the enclosing scope.
-            self.expansion_fallback(e, |s, bind| {
+            self.expansion_fallback(e, |s, bind, made| {
                 s.push_scope(ScopeKind::Block);
-                let r = s.expansion_decomp(e, Some(bind), colon);
+                let r = s.expansion_decomp(e, Some(bind), colon, made);
                 s.pop_scope();
                 r
             })?
         } else {
-            self.expansion_decomp(e, None, colon)?
+            let mut made = None;
+            let r = self.expansion_decomp(e, None, colon, &mut made);
+            if let (None, Some(v)) = (&r, made) {
+                self.retire_decomposition(v);
+            }
+            r?
         };
         // [class.temporary]/9 (CWG3043): the expansion-initializer's
         // temporaries persist for the lifetime of the reference (an
@@ -1065,12 +1105,14 @@ impl Sema<'_, '_> {
 
     /// `auto&& [__u...] = e;`, or for a `constexpr` one (`bind` given)
     /// `[static] constexpr auto&& [__u...] = e;` as `bind` says: the
-    /// decomposition, its declaration and its bindings.
+    /// decomposition, its declaration and its bindings. `made` gets the
+    /// decomposition even when it fails.
     fn expansion_decomp(
         &mut self,
         e: ExprId,
         bind: Option<RangeBind>,
         colon: Loc,
+        made: &mut Option<DeclId>,
     ) -> Option<(DeclId, Vec<StmtId>, Vec<Element>)> {
         let mut ds = DeclSpec::new(colon);
         let _ = ds.set_base(TypeSpecKind::Auto, None, colon);
@@ -1094,6 +1136,7 @@ impl Sema<'_, '_> {
         let auto = self.type_from_declspec_at(&ds, colon);
         let ty = self.ast.types.rvalue_ref_to(auto);
         let v = self.declare_decomposition(&ds, ty, &d, &dc, false);
+        *made = Some(v);
         // `e` was parsed (or substituted) long before this declaration,
         // whose full-expression it ends: its temporaries are this
         // initializer's cleanups, as for a shared subexpression.
@@ -1281,7 +1324,11 @@ impl Substituter<'_, '_, '_> {
         // statements nested in its elements) are known while it expands.
         let mark = self.sema.expansion_vars.len();
         let r = self.expand_expansion_in(init, src, data, depth, loc);
-        self.sema.expansion_vars.truncate(mark);
+        let vars = self.sema.expansion_vars.split_off(mark);
+        if r.is_err() {
+            // There is no statement: nothing names what was built for it.
+            self.sema.retire_expansion_vars(&vars);
+        }
         r
     }
 
