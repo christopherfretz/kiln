@@ -670,6 +670,7 @@ impl Sema<'_, '_> {
     /// `export` declaration / `export { ... }` ([module.interface]/1):
     /// opens the transparent export context.
     pub fn act_on_start_export(&mut self, loc: Loc) -> DeclId {
+        self.open_emission_block();
         self.module_activate();
         let phase = self.ambient().module_ambient.phase();
         let f = self.modules.frames.last().cloned().unwrap_or_default();
@@ -727,6 +728,7 @@ impl Sema<'_, '_> {
         }
         self.module_owner_changed();
         self.module_check_exported(e, block.then_some(loc));
+        self.close_emission_block();
     }
 
     /// True if the current context is an export declaration, seen

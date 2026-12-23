@@ -250,7 +250,9 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         let form = |b: &Bridge<'_>, v: Option<ConstValueId>| {
             v.filter(|&v| kiln_oven::automatic_referent(b.ast, v).is_none())
         };
-        let (v, again) = if let Some(vars) = shared.get(&e) {
+        let (v, again) = if let Some(vars) = shared.get(&e)
+            && !vars.iter().all(|&d| no_verdict(b.ast, d))
+        {
             let all: Vec<_> = vars
                 .iter()
                 .map(|&d| {
@@ -271,6 +273,8 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
                 (v, again)
             }
         } else if let Some(&var) = inits.get(&e) {
+            // Variables that share `e` and have no verdict (a literal) all
+            // get this one answer.
             let (v, again) = fold_var_init(&mut b, oven, e, var);
             (form(&b, v), again)
         } else {
@@ -373,6 +377,8 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
                 continue;
             }
             Some(StaticDestruction::Trivial | StaticDestruction::Registered) => continue,
+            // Not constant at the declaration (WP-5584).
+            None if b.ast.is_dtor_final(d) => continue,
             None => {}
         }
         let value = init
@@ -384,6 +390,17 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         }
     }
     folds
+}
+
+/// Whether sema left the initializer of variable `d` to code generation
+/// (spec/ast.md §25.1): nothing tells it from another variable's.
+fn no_verdict(ast: &Ast, d: DeclId) -> bool {
+    recorded_init(ast, d).is_none()
+        && !ast.is_init_final(d)
+        && ast
+            .decls
+            .var(d)
+            .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotEvaluated)
 }
 
 /// The folded value of `e`, the initializer of variable `var` (the

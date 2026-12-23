@@ -4845,6 +4845,10 @@ this check until WP-1568 fixed the Oven;
 `tests/codegen/dtor_constant_destruction.cpp`
 checks every case above against clang on both triples.
 
+Whether a static or thread variable's destruction is constant is decided at
+its declaration, so a destructor defined `constexpr` only later is
+registered (`Ast::is_dtor_final`, spec/ast.md §25.1, WP-5584).
+
 With `-fkiln-static-init-facts` (spec/ast.md §25) sema has recorded,
 for each static or thread variable, the initialization kind and the
 destruction kind by this rule and §7f's; the fold prepass then takes a

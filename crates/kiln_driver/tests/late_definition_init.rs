@@ -4,7 +4,7 @@
 //! instantiation. Whether such a variable is constant-initialized is
 //! decided where it is declared, not with the later definitions visible,
 //! and once per variable where the instantiations of a template share one
-//! initializer.
+//! initializer. The same holds for whether its destruction is constant.
 //!
 //! `late_definition_init/*.cpp` are the programs and
 //! `late_definition_init/table.txt` the answers, one line per program:
@@ -19,6 +19,10 @@
 //! `name ! static data ! why` lists a program whose static data kiln
 //! emits differently. The words are the recorded facts
 //! (`-fkiln-static-init-facts`) in the order of the dump.
+//!
+//! The rows under `# The limit` hold today's answer for a variable that is
+//! instantiated at the end of the unit: its verdict is taken there, where
+//! another point of instantiation gives another one (spec/ast.md §25.1).
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -219,11 +223,14 @@ fn recorded_words() {
             };
             let got: Vec<_> = dump
                 .lines()
-                .filter(|l| l.contains("VarDecl") || l.contains("VarTemplateSpecialization"))
                 .filter_map(|l| {
                     let init = word(l, " static-init=")?;
                     let destroy = word(l, " static-destroy=").unwrap_or_else(|| "-".to_owned());
-                    let name = l.split(" '").next()?.rsplit(' ').next()?;
+                    let name = if l.contains("DecompositionDecl ") {
+                        "[]"
+                    } else {
+                        l.split(" '").next()?.rsplit(' ').next()?
+                    };
                     Some(format!("{name} {init}/{destroy}"))
                 })
                 .collect();
@@ -236,7 +243,7 @@ fn recorded_words() {
     });
 }
 
-/// A program split after any of its lines into a precompiled header and
+/// A program split after any of its declarations into a precompiled header and
 /// the rest compiles as it does with the header included as text: what was
 /// decided at a declaration of the prefix is kept in the snapshot.
 #[test]
@@ -249,7 +256,12 @@ fn precompiled_prefix() {
         let file = |ext: &str| dir.join(format!("{}.{ext}", r.name)).to_str().unwrap().to_owned();
         let (header, pch, main) = (file("h"), file("pch"), file("cpp"));
         for n in 1..lines.len() {
-            std::fs::write(&header, lines[..n].concat()).unwrap();
+            // Between declarations only.
+            let head = lines[..n].concat();
+            if head.matches('{').count() != head.matches('}').count() {
+                continue;
+            }
+            std::fs::write(&header, head).unwrap();
             std::fs::write(&main, lines[n..].concat()).unwrap();
             output(&[TRIPLE, "-x", "c++-header", &header, "-o", &pch]);
             let ir = |how: &str, prefix: &str| {
@@ -268,24 +280,50 @@ fn precompiled_prefix() {
     });
 }
 
-/// In a unit of a named module clang waits for the end of the unit, where
-/// the later definition is seen (55), but keeps the failed evaluation of a
-/// variable it looks at before (0, a dynamic initializer): at level 22 one
-/// of internal or inline linkage and a static local, at level 19 none in an
-/// interface unit.
+/// The IR of `text` as module unit `name`, and what variable `v` starts as.
+fn module_value(src: &Path, text: &str, flags: &[&str]) -> (String, String) {
+    std::fs::write(src, text).unwrap();
+    let mut args = vec![TRIPLE, "-S", "-emit-llvm", "-o", "-"];
+    args.extend(flags);
+    args.push(src.to_str().unwrap());
+    let got = data(&output(&args));
+    let v = got
+        .split("; ")
+        .find(|v| v.starts_with("v=") || v.contains("1v"))
+        .unwrap_or_else(|| panic!("no `v`: {got}"));
+    (got.clone(), v.rsplit(' ').next().unwrap().to_owned())
+}
+
+/// In a unit of a named module clang emits the variables that must be
+/// emitted at the end of the unit, where the later definition is seen (55).
+/// One emitted only for its initializer's side effects (internal or inline
+/// linkage) and a static local are dynamic (0) at level 22; an interface
+/// unit has none at level 19. A static local in an `export` block waits for
+/// the end of the block.
 #[test]
 fn module_units() {
     let dir = scratch::scratch("late_definition_init_module");
     let late = "constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }";
     for (name, form, use_, at_22) in [
-        ("ext", "extern const int v; const int v=f(0);", "&v", 55),
-        ("internal", "static const int v=f(0);", "&v", 0),
-        ("inline", "inline const int v=f(0);", "&v", 0),
-        ("member", "struct S{ static const int v; }; const int S::v=f(0);", "&S::v", 55),
-        ("local", "const int*g(){ static const int v=f(0); return &v; }", "g()", 0),
+        ("ext-const", "extern const int v; const int v=f(0);", "&v", 55),
+        ("ext", "int v=f(0);", "&v", 55),
+        ("internal-const", "static const int v=f(0);", "&v", 0),
+        ("internal", "static int v=f(0);", "&v", 0),
+        ("inline-const", "inline const int v=f(0);", "&v", 0),
+        ("inline", "inline int v=f(0);", "&v", 0),
+        ("tls", "thread_local int v=f(0);", "&v", 55),
+        ("static-tls", "static thread_local int v=f(0);", "&v", 0),
+        ("member-const", "struct S{ static const int v; }; const int S::v=f(0);", "&S::v", 55),
+        ("member", "struct S{ static int v; }; int S::v=f(0);", "&S::v", 55),
+        ("member-inline", "struct S{ static inline int v=f(0); };", "&S::v", 0),
+        ("local-const", "const int*g(){ static const int v=f(0); return &v; }", "g()", 0),
+        ("local", "int*g(){ static int v=f(0); return &v; }", "g()", 0),
+        ("local-inline", "inline int*g(){ static int v=f(0); return &v; }", "g()", 55),
     ] {
-        let (decl, use_) =
-            (format!("constexpr int f(int); {form}"), format!("int use(){{ return *{use_}; }}"));
+        // Not `*&v`: clang evaluates `v` for such a read and keeps the
+        // failure (spec/ast.md §25.1, the known differences).
+        let decl = format!("constexpr int f(int); {form}");
+        let use_ = format!("int use(){{ const int*p={use_}; return *p; }}");
         for (unit, text) in [
             ("purview", format!("export module A;\n{decl}\n{use_}\n{late}\n")),
             (
@@ -297,17 +335,50 @@ fn module_units() {
             ),
         ] {
             let src = dir.join(format!("{name}-{unit}.cppm"));
-            std::fs::write(&src, text).unwrap();
             for (level, want) in [("-fclang-compat=22", at_22), ("-fclang-compat=19", 55)] {
-                let src = src.to_str().unwrap();
-                let ir = output(&[TRIPLE, level, "-S", "-emit-llvm", "-o", "-", src]);
-                let got = data(&ir);
-                let v = got
-                    .split("; ")
-                    .find(|v| v.starts_with("v=") || v.contains("1v"))
-                    .unwrap_or(&got);
-                assert!(v.ends_with(&format!(" i32 {want}")), "{name} {unit} {level}: {got}");
+                let (all, got) = module_value(&src, &text, &[level]);
+                assert_eq!(got, want.to_string(), "{name} {unit} {level}: {all}");
             }
+        }
+    }
+    let local = "int*g(){ static int v=f(0); return &v; }";
+    for (name, text, at_22) in [
+        ("export", format!("constexpr int f(int);\nexport {local}\n{late}\n"), 0),
+        ("block", format!("export {{ constexpr int f(int);\n{local} }}\n{late}\n"), 0),
+        ("block-late", format!("export {{ constexpr int f(int);\n{local}\n{late} }}\n"), 55),
+    ] {
+        let src = dir.join(format!("{name}.cppm"));
+        for (level, want) in [("-fclang-compat=22", at_22), ("-fclang-compat=19", 55)] {
+            let (all, got) = module_value(&src, &format!("export module A;\n{text}"), &[level]);
+            assert_eq!(got, want.to_string(), "{name} {level}: {all}");
+        }
+    }
+}
+
+/// An importer emits an inline variable of the module with clang's value,
+/// from the module's declaration image and from its text: the failed
+/// evaluation of the module unit is not carried, and the importer folds the
+/// initializer at the end of its unit.
+#[test]
+fn imported_inline_variable() {
+    let dir = scratch::scratch("late_definition_init_import");
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let (interface, pcm, main) = (file("M.cppm"), file("M.pcm"), file("main.cpp"));
+    for ty in ["int", "const int"] {
+        std::fs::write(
+            &interface,
+            format!(
+                "export module M;\nconstexpr int f();\nexport inline {ty} v = f();\n\
+                 constexpr int f() {{ return __builtin_is_constant_evaluated() ? 30 : 55; }}\n"
+            ),
+        )
+        .unwrap();
+        let import = format!("-fmodule-file=M={pcm}");
+        for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+            output(&[TRIPLE, image, "-x", "c++-module", "--precompile", &interface, "-o", &pcm]);
+            let text = "import M;\nint main() { const int *p = &v; return *p; }\n";
+            let (all, got) = module_value(Path::new(&main), text, &[image, &import]);
+            assert_eq!(got, "55", "{ty} {image}: {all}");
         }
     }
 }
