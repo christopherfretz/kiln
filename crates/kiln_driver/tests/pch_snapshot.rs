@@ -799,6 +799,38 @@ static_assert(alignof(typename [: saved :]) == 16);
         bytes
     }
 
+    /// WP-5560: a snapshot of format 358 or before says nothing of the
+    /// operands of `^^` (353 is the last one written without them). It is
+    /// refused, and the header processed again has their entries.
+    #[test]
+    fn snapshot_without_reflection_operands_is_refused() {
+        let d = scratch("snapshot-operands");
+        std::fs::write(d.join("h.h"), "int f();\nextern int hf[sizeof(^^f)];\n").unwrap();
+        std::fs::write(d.join("t.cpp"), "int n = sizeof(hf);\n").unwrap();
+        let flags = ["-std=c++26", "-freflection", "-fkiln-written-refs", "-v"];
+        let run = |rest: &[&str]| ok(&d, &[&flags, rest].concat());
+        let o = run(&["-fkiln-pch-snapshot", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        assert_eq!(note(&o), "written", "{}", o.stderr);
+        let read = |file: &str| {
+            run(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include-pch", file, "t.cpp"])
+        };
+        let row = "h.h:2:24-2:25  expr  'f' -> f@h.h:1:5 op=^^ ";
+        let current = read("h.pch");
+        assert_eq!(note(&current), USED, "{}", current.stderr);
+        assert!(current.stdout.contains(row), "{}", current.stdout);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        for older in [353u32, 358] {
+            let edited = with_section(&pch, |b: &[u8]| {
+                [&b[..8], &older.to_le_bytes()[..], &b[12..]].concat()
+            });
+            std::fs::write(d.join("older.pch"), edited).unwrap();
+            let o = read("older.pch");
+            let why = format!("not used: its section has format version {older}, expected ");
+            assert!(note(&o).starts_with(&why), "{}", o.stderr);
+            assert!(o.stdout.contains(row), "{}", o.stdout);
+        }
+    }
+
     /// WP-1397 (spec/pch.md "Format versioning"): a PCH from another
     /// snapshot format version, another schema hash, with no snapshot
     /// section (what 1.1.0 wrote), or from another kiln is never misread:

@@ -18,6 +18,7 @@ fn kilnpp() -> PathBuf {
 
 struct Out {
     code: i32,
+    stdout: String,
     stderr: String,
 }
 
@@ -31,7 +32,8 @@ fn kiln(dir: &Path, args: &[&str]) -> Out {
         .unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
-    Out { code: o.status.code().unwrap_or(-1), stderr }
+    let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
+    Out { code: o.status.code().unwrap_or(-1), stdout, stderr }
 }
 
 fn ok(dir: &Path, args: &[&str]) {
@@ -2137,6 +2139,47 @@ fn kind2_older_image_replays_capsule() {
         "{}",
         o.stderr
     );
+}
+
+/// WP-5560: an image of version 228 or before says nothing of the operands
+/// of `^^` (225 is the last one written without them). It is refused, and
+/// the replayed unit has their entries.
+#[test]
+fn kind2_image_without_reflection_operands_is_refused() {
+    use kiln_pp::bmi;
+    let d = scratch("image-operands");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nexport { int f(); extern int hf[sizeof(^^f)]; }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nint n = sizeof(hf);\n").unwrap();
+    let flags = ["-std=c++26", "-freflection", "-fkiln-written-refs", "-fkiln-bmi-image"];
+    let run = |rest: &[&str]| {
+        let o = kiln(&d, &[&flags, rest].concat());
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        o
+    };
+    run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+    let read = |file: &str| {
+        let file = format!("-fmodule-file=m={file}");
+        run(&["-v", "-fsyntax-only", "-fkiln-dump-written-refs", &file, "u.cpp"])
+    };
+    let row = "m.cppm:2:41-2:42  expr  'f' -> f@m.cppm:2:14 op=^^ ";
+    let current = read("m.pcm");
+    assert!(current.stderr.contains("imported 'm' from its declaration image"));
+    assert!(current.stdout.contains(row), "{}", current.stdout);
+    let c = bmi::read(&std::fs::read(d.join("m.pcm")).unwrap()).unwrap();
+    for older in [225u32, 228] {
+        let mut c = c.clone();
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&older.to_le_bytes());
+        std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
+        let o = read("older.pcm");
+        let why = format!("replayed 'm': its declaration image version is {older}, expected ");
+        assert!(o.stderr.contains(&why), "{}", o.stderr);
+        assert!(o.stdout.contains(row), "{}", o.stdout);
+    }
 }
 
 /// A damaged image section behind a valid checksum is the corrupt-file
