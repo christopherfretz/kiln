@@ -335,6 +335,25 @@ impl Sema<'_, '_> {
         d: Option<&Declarator>,
         friend_loc: Loc,
     ) -> Option<DeclId> {
+        let result = self.act_on_friend_inner(ds, base, d, friend_loc);
+        // Every function friend (`d.is_some()`) must produce a `Friend`
+        // declaration unless the unit has errors; class-template friends with
+        // an unsupported dependent qualifier (`d.is_none()`) are legitimately
+        // ignored with `-Wunsupported-friend` (`ignore_dependent_friend_class_template`).
+        debug_assert!(
+            d.is_none() || result.is_some() || self.has_errors(),
+            "act_on_friend returned None for a function friend without an error in the unit"
+        );
+        result
+    }
+
+    fn act_on_friend_inner(
+        &mut self,
+        ds: &DeclSpec,
+        base: QualType,
+        d: Option<&Declarator>,
+        friend_loc: Loc,
+    ) -> Option<DeclId> {
         let base = self.ctad_friend_check(ds, base, d);
         // The friend's redeclaration lookup runs now (spec/ast.md
         // §18.17.1).
