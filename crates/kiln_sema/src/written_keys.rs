@@ -354,7 +354,8 @@ const BODY_CLOSURE_BUDGET: usize = 4096;
 struct VarInitCallees {
     /// The functions the initializer calls, constructs with or names.
     fns: Vec<DeclId>,
-    /// The default arguments and default member initializers it uses.
+    /// The default arguments and default member initializers it uses, and
+    /// its names of variables and enumerators.
     exprs: Vec<ExprId>,
 }
 
@@ -9575,7 +9576,11 @@ impl Sema<'_, '_> {
     /// ([`Self::var_init_body_charges`]: the body was instantiated once,
     /// here or earlier, so its reads are not this initialization's to
     /// note). The namespace-scope declaration extent (WP-5062) holds both
-    /// in a variable of non-dependent type.
+    /// in a variable of non-dependent type. What the initializer runs or
+    /// reads outside its own expression goes to `callees`, for the body
+    /// rules ([`Self::var_init_callees_charge`], WP-5824): the functions it
+    /// calls, constructs with or names, and its names of variables and
+    /// enumerators, whose initialization may have happened earlier.
     ///
     /// Whatever the variable's type, the walk also follows each construction
     /// (and each temporary's destructor) into the run of its constexpr
@@ -9653,6 +9658,11 @@ impl Sema<'_, '_> {
                         && self.var_init_read_missed(d)
                     {
                         return true;
+                    }
+                    // A variable or enumerator initialized earlier has its
+                    // account in its own key: the body rules read it.
+                    if dependent && !ctor_run && d != var && !k.is_function() {
+                        callees.exprs.push(e);
                     }
                 }
                 // In a constructor's run whatever the variable's type, as for
@@ -10178,7 +10188,10 @@ impl Sema<'_, '_> {
                 .deduced_default_attempts
                 .last()
                 .map(|a| NamingAuditHolder::Attempt(a.serial)),
-            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => None,
+            ExtentHolder::Repeat
+            | ExtentHolder::Blocked
+            | ExtentHolder::None
+            | ExtentHolder::VarBit => None,
         }
     }
 
@@ -10192,7 +10205,10 @@ impl Sema<'_, '_> {
             ExtentHolder::Key(id) => Some(NamingAuditHolder::Key(id.0, target.serial)),
             ExtentHolder::Extent => Some(NamingAuditHolder::Extent(target.serial)),
             ExtentHolder::Attempt => Some(NamingAuditHolder::Attempt(target.serial)),
-            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => None,
+            ExtentHolder::Repeat
+            | ExtentHolder::Blocked
+            | ExtentHolder::None
+            | ExtentHolder::VarBit => None,
         }
     }
 

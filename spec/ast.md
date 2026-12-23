@@ -21159,7 +21159,23 @@ Over-reporting is acceptable; under-reporting is a defect.
   function or constructor of a class template specialization), whether or not its body needs a
   dependent lookup, unless a complete `ConstexprBody` key accounts for its body; with no such key it
   charges. It fails closed: it proves neither an exception specification nor a body, so the same
-  shapes over clean parts charge too. Whatever the variable's type, the walk also follows each
+  shapes over clean parts charge too. Such a variable also walks the bodies its initialization runs
+  outside the expression (WP-5824): every constexpr function the initializer calls, constructs with
+  or names, and the default arguments and default member initializers it uses, by the same body
+  closure a key's or an extent's evaluation makes. Its initializer is evaluated at each instantiation,
+  under no declaration extent of its template, so a substitution, an unproved unevaluated form or a
+  missed body extent in `constexpr int fx() { return noexcept(W<long>()) ? 1 : 2; }` would reach no
+  reader of `template <class T> constexpr T v = fx();`; it charges the variable, as the extent charges
+  the same variable of type `int`. The walk hands each variable and enumerator the initializer names
+  to the body rules too: what `wv<X>` in `template <class T> constexpr T v = wv<X>;` substituted is in
+  its own `VarInit` key, and an earlier use may have initialized it, so the reader's certificate does
+  not depend on which use of `wv<X>` came first. A `sizeof` of a complete class in a named variable's
+  initializer charges too, for a reader of either type: over-reporting. The walk takes a key (`ConstexprBody`, `VarInit` or
+  `PartialMatch`) as the account of a part when the key is certified and no late charge is pending on
+  it, and counts a pending body bit as set. A pattern's value-dependent
+  initializer is not walked this way: its `VarInit` key accounts it. The walk runs whether or not the
+  unit has recorded a miss yet, so a reader's verdict does not follow what unrelated code precedes it.
+  Whatever the variable's type, the walk also follows each
   construction (and each temporary's destructor) into the run of its constexpr constructor
   (WP-5115), as the key path's body closure does: its ctor-initializers, written mem-initializers and
   the implicit base and member constructions alike, its body, the default arguments of the
@@ -21191,9 +21207,21 @@ Over-reporting is acceptable; under-reporting is a defect.
   initializer of a non-template, a member lookup through a missed base, an `auto` variable's type) are
   held by the namespace-scope declaration extent (WP-5062), and a satisfaction or atomic constraint
   answered from its cache replays its taint bit to every reader (WP-5094, rule O above). Not covered
-  (known gap, `unaccounted=0` while the value flips): the body of a non-template constexpr function
-  called by a variable template's initializer outside a construction's run
-  (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
+  (known gaps, `unaccounted=0` while the value follows an explicit specialization that no row or key
+  names): an unevaluated operand written directly in the initializer of a variable of dependent type
+  when that initializer is not value-dependent
+  (`template <class T> constexpr T w = (int)sizeof(Yt('a'));` over a deduction guide
+  `template <class A> Yt(A) -> Yt<A>;`; `(T)sizeof(Yt('a'))` and the same variable of type `int` are
+  charged), and a trait that completes a class template specialization
+  (`template <class T> constexpr T v = __is_trivially_copyable(Q<HT>);`, whatever the variable's type),
+  or that reads an exception specification (`template <class U> constexpr int wv =
+  __is_nothrow_constructible(U);`, for a plain class `X`, whatever the type of the variable that
+  reads `wv<X>`). A non-dependent member initializer of a class template's constructor (or of a
+  constructor template) that is not instantiated yet when a key evaluates it is not covered either
+  (WP-5866: `template <class V> struct Z { V i; constexpr Z() : i(wv<W>) {} };` read as `Z<int>().i` by an
+  alias template or by a variable of type `int`; a variable of dependent type, a read in the body, and
+  the same read after `constexpr int k = Z<int>().i;` are charged).
+  The member
   declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
   non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member
   initializer, an enumerator) and a non-template constexpr function's body read by a key directly.
@@ -22205,7 +22233,16 @@ Over-reporting is acceptable; under-reporting is a defect.
     has a numeric account. With no target key, a delegation is
     linked when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`). A `Constraint` region containing a would-be-dependent
+    `concept = true`). A concept-id of such a concept commits no
+    `Satisfaction` key, so the dump has no `sat:` line for it. Its
+    constraint has no lookup and no substitution of its own to record,
+    and a miss its check does make (an exception specification
+    instantiated by `noexcept(U())` for `U = W<long>`) is the reader's own,
+    so the absent line hides nothing: for
+    `template <class U> concept NC = noexcept(U());` the reader of `NC<X>`
+    is complete, the reader of `NC<W<long>>` is charged, and
+    `concept NW = noexcept(W<U>())`, whose region names a template,
+    commits `sat:NW<long>` with its own miss (WP-5824). A `Constraint` region containing a would-be-dependent
     entry cannot establish triviality. An unlinked delegation counts as
     unaccounted.
     Because a delegation target can be committed after its caller (for example
