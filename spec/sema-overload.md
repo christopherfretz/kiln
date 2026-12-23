@@ -1860,7 +1860,8 @@ Where the code differs from (or details) the design above:
   ordinary calls since WP-1928, §2.2). A defaulted comparison is kept out of the candidate
   sets of its own subobject comparisons (`OverloadCandidateSet.exclude`).
   Those comparisons use the operator lookups captured at its
-  `= default`. Selecting a deleted defaulted comparison reports
+  `= default`, in a template instantiation the ones captured at the
+  pattern's (WP-5557). Selecting a deleted defaulted comparison reports
   `sema_ovl_deleted_comparison` (`object of type 'A' cannot be compared
   because its 'operator==' is implicitly deleted`) followed by the
   analyzer's notes (sema-class.md §4.12).

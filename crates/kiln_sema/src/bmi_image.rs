@@ -292,6 +292,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
+/// Version 231 (WP-5557) has the layout of version 225 and requires a
+/// template's defaulted comparisons to use the operators unqualified lookup
+/// finds at the `= default`: stored bodies, types and rows of an older image
+/// can name the operator argument-dependent lookup alone selected.
 /// Version 239 (WP-5763) carries the candidates each resolved call and
 /// operator had (`AdlSetRec::found`, `cand_rows`, `token_less_cand_rows`) in
 /// `refs`: an older image has none, which would read as "not recorded".
@@ -7664,6 +7668,9 @@ impl Sema<'_, '_> {
             }
             debug_assert_eq!(ids.len(), i);
             ids.push(d);
+            // WP-5557: a later record can complete a specialization that
+            // evaluates it.
+            self.image_defaulted_cmp(img, i as u32, &ids, main);
             // WP-5134: as sema links it, once declared.
             if let Ok(k) = img.pattern_friend_links.binary_search_by_key(&(i as u32), |&(f, _)| f) {
                 let p = ids[img.pattern_friend_links[k].1 as usize];
@@ -7896,13 +7903,13 @@ impl Sema<'_, '_> {
         let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
         let tl_to = self.ast.written_refs.token_less_mark();
         self.image_refs(img, &mut tys, &cx);
+        let tl_units = tl_to..self.ast.written_refs.token_less_mark();
         // A section initializer instantiated while the records were read
         // (a member of placeholder type) came before them: a row of it
         // one of the unit's rows shadows is one replay never records
         // (WP-5042; WP-5041 row 16).
         self.drop_shadowed_token_less(tl_from, tl_to);
         self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
-        self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
         self.image_mark_specs(img, &ids, main);
         self.image_fn_spec_uses(img, &ids, main);
@@ -7944,6 +7951,10 @@ impl Sema<'_, '_> {
             self.image_source_loc_use(e, at, ctx, location);
         }
         self.image_diagnose_if_rechecks(&built, img.bodies.exprs.len() as u32);
+        // Every specialization the unit completed is complete, and its
+        // defaulted comparisons are checked: the unit's own row for a
+        // member has the routes too (WP-5557).
+        self.drop_repeated_cmp_rows(tl_from, tl_units);
         self.module_owner_changed();
     }
 
