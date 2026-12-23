@@ -316,34 +316,56 @@ fn a_module_carries_the_verdict() {
     }
 }
 
-/// An importer answers as the module's text. Clang 22 and 19 fold a failed
-/// initializer again there, so that their third number is 30 in the
-/// importer and 55 in the text (spec/ast.md §9.2).
+/// The run-time value, not the constant 30 of the later definition, in the
+/// module's text, in an importer and through a precompiled header; `f` is
+/// exported or not. Clang 22 and 19 give the same numbers but for `bcp` at
+/// `-O0` in the importer and through the header: they fold a failed
+/// initializer again there, so that it is 30 (spec/ast.md §9.2). At `-O2`
+/// every compiler's optimizer knows `v`.
 #[test]
 fn an_importer_answers_as_the_text() {
-    let unit = "constexpr int f(int);\n\
-        export inline int ret() { const int v = f(0); return v; }\n\
-        export inline int plus() { const int v = f(0); return +v; }\n\
-        export inline int bcp() { const int v = f(0); return __builtin_constant_p(v) ? 30 : 55; }\n\
-        export template <class T> auto t() { const int v = f(0); return +v; }\n\
-        int early = sizeof(t<int>());\n\
-        constexpr int f(int) { return __builtin_is_constant_evaluated() ? 30 : 55; }\n";
     let main = "extern \"C\" int printf(const char *, ...);\n\
-        int main() { printf(\"%d %d %d %d %d\", ret(), plus(), bcp(), t<int>(), t<long>()); }\n";
+        int main() { printf(\"%d %d %d %d %d %d\", ret(), stat(), plus(), bcp(), t<int>(), t<long>()); }\n";
     let d = scratch("importer");
-    let exe = |args: &[&str]| {
-        ok(&d, &[&["-std=c++20", "-O0", "-o", "a.exe"], args].concat());
-        String::from_utf8(Command::new(d.join("a.exe")).output().unwrap().stdout).unwrap()
-    };
-    std::fs::write(d.join("text.cpp"), unit.replace("export ", "") + main).unwrap();
-    assert_eq!(exe(&["text.cpp"]), "55 55 55 55 30");
-    std::fs::write(d.join("m.cppm"), format!("export module m;\n{unit}")).unwrap();
-    std::fs::write(d.join("main.cpp"), format!("import m;\n{main}")).unwrap();
-    ok(&d, &["-std=c++20", "-c", "m.cppm", "-o", "m.o"]);
-    for image in [&[][..], &["-fkiln-bmi-image"]] {
-        ok(&d, &[&["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"], image].concat());
-        let got = exe(&["-fmodule-file=m=m.pcm", "main.cpp", "m.o"]);
-        assert_eq!(got, "55 55 55 55 30", "{image:?}");
+    for export_f in ["", "export "] {
+        let unit = format!(
+            "{export_f}constexpr int f(int);\n\
+            export inline int ret() {{ const int v = f(0); return v; }}\n\
+            export inline int stat() {{ static const int v = f(0); return v; }}\n\
+            export inline int plus() {{ const int v = f(0); return +v; }}\n\
+            export inline int bcp() {{ const int v = f(0); return __builtin_constant_p(v) ? 30 : 55; }}\n\
+            export template <class T> auto t() {{ const int v = f(0); return +v; }}\n\
+            int early = sizeof(t<int>());\n\
+            {export_f}constexpr int f(int) {{ return __builtin_is_constant_evaluated() ? 30 : 55; }}\n"
+        );
+        let text = unit.replace("export ", "");
+        std::fs::write(d.join("text.cpp"), format!("{text}{main}")).unwrap();
+        std::fs::write(d.join("p.hpp"), &text).unwrap();
+        std::fs::write(d.join("uses.cpp"), main).unwrap();
+        std::fs::write(d.join("m.cppm"), format!("export module m;\n{unit}")).unwrap();
+        std::fs::write(d.join("main.cpp"), format!("import m;\n{main}")).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            for o in ["-O0", "-O2"] {
+                let flags = ["-std=c++20", compat, o];
+                let run = |how: &str, args: &[&str]| {
+                    ok(&d, &[&flags, &["-o", "a.exe"], args].concat());
+                    let out = Command::new(d.join("a.exe")).output().unwrap().stdout;
+                    let got = String::from_utf8(out).unwrap();
+                    let bcp = if o == "-O0" { 55 } else { 30 };
+                    let want = format!("55 55 55 {bcp} 55 30");
+                    assert_eq!(got, want, "{how} {flags:?} {export_f:?}");
+                };
+                run("text", &["text.cpp"]);
+                ok(&d, &[&flags[..], &["-x", "c++-header", "p.hpp", "-o", "p.pch"]].concat());
+                run("header", &["-include-pch", "p.pch", "uses.cpp"]);
+                ok(&d, &[&flags[..], &["-c", "m.cppm", "-o", "m.o"]].concat());
+                for image in [&[][..], &["-fkiln-bmi-image"]] {
+                    let pcm = ["--precompile", "m.cppm", "-o", "m.pcm"];
+                    ok(&d, &[&flags[..], &pcm, image].concat());
+                    run("importer", &["-fmodule-file=m=m.pcm", "main.cpp", "m.o"]);
+                }
+            }
+        }
     }
 }
 

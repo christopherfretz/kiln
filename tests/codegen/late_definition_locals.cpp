@@ -415,3 +415,14 @@ struct S{ constexpr int size() const; int g() const { const int v=S().size(); re
 constexpr int S::size() const { return __builtin_is_constant_evaluated()?30:55; }
 int run(){ return S().g(); }
 }
+// The bound of an array may come later too: the offset is a constant.
+namespace u_bound {
+extern int a[];
+long g(){ const long v=&a[2]-&a[0]; return v; }
+template<class T> T sl(){ const T v=&a[3]-&a[0]; return v; }
+long x=sizeof(sl<long>());
+}
+namespace u_bound {
+int a[4]={0,0,7,0};
+long run(){ return g()+sl<long>(); }
+}
