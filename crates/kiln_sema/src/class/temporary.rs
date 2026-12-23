@@ -242,7 +242,7 @@ impl Sema<'_, '_> {
     /// record its mark makes.
     pub(crate) fn mark_function_referenced_as(&mut self, f: DeclId, loc: Loc, kind: OdrUseKind) {
         self.note_function_reference(f, loc);
-        if self.in_unevaluated_list() {
+        if self.in_unevaluated_constant() {
             self.define_for_constant_evaluation(f, loc);
             return;
         }
@@ -255,7 +255,13 @@ impl Sema<'_, '_> {
             if self.ast.odr_uses.is_on() && !self.in_discarded_statement() {
                 self.note_odr_pattern(f, loc, kind);
             }
-            self.define_constexpr_special_in_template(f, loc);
+            if self.in_constant_expression() {
+                // `int p[char{f<1>()}];`, `static_assert(f<1>())`: the
+                // constant-expression is checked in the definition.
+                self.define_for_constant_evaluation(f, loc);
+            } else {
+                self.define_constexpr_special_in_template(f, loc);
+            }
             return;
         }
         let first = self.ast.first(f);
@@ -302,15 +308,27 @@ impl Sema<'_, '_> {
         self.mark_used_at(f, loc, kind);
     }
 
-    /// Function `f` is named at `loc` by an element of a braced-init-list
-    /// in an unevaluated operand: not an odr-use, but a constexpr function
-    /// is needed for constant evaluation ([expr.const]/21-22), so its
-    /// definition is instantiated or, for a defaulted special member,
-    /// inheriting constructor or closure conversion, made
-    /// ([temp.inst]/5, clang's `NeededForConstantEvaluation`). In a
-    /// template definition too: the narrowing check of a list that is not
-    /// dependent is done there.
-    fn define_for_constant_evaluation(&mut self, f: DeclId, loc: Loc) {
+    /// Function `f` is named at `loc` in an unevaluated operand or a
+    /// template definition, where no use is recorded: instantiates what
+    /// the expression may need of it for its constant evaluation.
+    pub(crate) fn note_needed_for_constant_evaluation(&mut self, f: DeclId, loc: Loc) {
+        if self.in_unevaluated_constant() || self.in_constant_expression() {
+            self.note_function_reference(f, loc);
+            self.define_for_constant_evaluation(f, loc);
+        }
+    }
+
+    /// Function `f` is named at `loc` where nothing is odr-used but the
+    /// expression is potentially constant evaluated: by an element of a
+    /// braced-init-list in an unevaluated operand, by a constraint whose
+    /// satisfaction is being decided, or by a constant-expression of a
+    /// template definition. A constexpr function is needed for constant
+    /// evaluation there ([expr.const]/21-22), so its definition is
+    /// instantiated or, for a defaulted special member, inheriting
+    /// constructor or closure conversion, made ([temp.inst]/5, clang's
+    /// `NeededForConstantEvaluation`). In a template definition too: a
+    /// list or constant-expression that is not dependent is checked there.
+    pub(crate) fn define_for_constant_evaluation(&mut self, f: DeclId, loc: Loc) {
         let first = self.ast.first(f);
         if !self.declared_constexpr(first)
             || self.func.as_ref().is_some_and(|s| self.ast.first(s.decl) == first)
@@ -337,12 +355,20 @@ impl Sema<'_, '_> {
         self.note_used_for_instantiation(f, loc);
     }
 
-    /// Defines and marks a constexpr defaulted special member of a
-    /// nondependent class at its use in a template. Constant evaluation
-    /// can need it while parsing the pattern (clang's
-    /// `NeededForConstantEvaluation`).
+    /// Defines a constexpr inheriting constructor, or defines and marks a
+    /// constexpr defaulted special member, of a nondependent class at its
+    /// use in a template. Constant evaluation can need it while parsing
+    /// the pattern (clang's `NeededForConstantEvaluation`).
     fn define_constexpr_special_in_template(&mut self, f: DeclId, loc: Loc) {
         let first = self.ast.first(f);
+        if self.inherited_ctor_base(first).is_some() {
+            if self.declared_constexpr(first)
+                && let Some(class) = self.ast.decls.get(first).ctx()
+            {
+                self.in_inst_context(class, |s| s.define_inheriting_ctor(first, loc));
+            }
+            return;
+        }
         let Some(kind) = self.special_kind_of(first) else { return };
         let spec = self.ast.decls.function(first).map(|x| x.spec).unwrap_or_default();
         if spec.defaulted() == Defaulted::No

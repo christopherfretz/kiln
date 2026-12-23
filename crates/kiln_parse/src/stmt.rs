@@ -925,12 +925,10 @@ impl Parser<'_, '_> {
                 self.parse_statement()
             };
         }
-        if constant {
-            self.s.enter_constant_evaluated();
-        }
+        let context = constant.then(|| self.s.enter_constant_expression());
         let c = self.parse_condition();
-        if constant {
-            self.s.exit_constant_evaluated(None);
+        if let Some(context) = context {
+            self.s.exit_constant_expression(None, context);
         }
         let Some(c) = c else {
             self.skip_until(&[Punct::RParen], false, true);

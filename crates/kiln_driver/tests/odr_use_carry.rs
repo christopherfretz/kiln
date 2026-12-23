@@ -378,3 +378,32 @@ fn template_kw_non_template_sfinae_not_odr_used() {
         out.stdout
     );
 }
+
+/// WP-5599: a defaulted constexpr member that a braced-init-list in an
+/// unevaluated operand needs is defined for constant evaluation and not
+/// odr-used; a trivial destructor is not defined for it.
+#[test]
+fn unevaluated_list_defines_for_constant_evaluation() {
+    let d = scratch("wp5599-unevaluated-list-odr-use");
+    std::fs::write(
+        d.join("list.cpp"),
+        "struct D { int x = 5; constexpr D() = default; constexpr D(const D &) = default;\n\
+         constexpr ~D() = default; };\n\
+         int a = sizeof(int{D(D{}).x});\n\
+         struct U { int x = 5; constexpr U() = default; };\n\
+         int b = sizeof(U{}.x);\n",
+    )
+    .unwrap();
+    let out = ok(&d, &["-fsyntax-only", "-fkiln-dump-odr-uses", "list.cpp"], &[]);
+    assert_eq!(out.stderr, "");
+    let row = |name: &str| {
+        let key = format!("\"{name}\"");
+        out.stdout
+            .lines()
+            .find(|l| l.contains(&key))
+            .unwrap_or_else(|| panic!("no row for {name} in:\n{}", out.stdout))
+    };
+    assert_eq!(row("D::D()"), "odr-use not-used const-eval-definition \"D::D()\"");
+    assert_eq!(row("D::~D()"), "odr-use unknown(trivial-destructor) - \"D::~D()\"");
+    assert_eq!(row("U::U()"), "odr-use not-used - \"U::U()\"");
+}

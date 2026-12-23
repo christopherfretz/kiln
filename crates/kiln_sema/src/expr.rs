@@ -662,7 +662,7 @@ impl Sema<'_, '_> {
     ///
     /// A constant-expression with temporaries of its own gets its own
     /// `ExprWithCleanups`; the enclosing full-expression's state from
-    /// before it began (recorded by [`Sema::exit_constant_evaluated`] or
+    /// before it began (recorded by [`Sema::exit_constant_expression`] or
     /// the substituter) is then restored, so `use(D(3)) + C<D(1).v>::v`
     /// still destroys `D(3)` at its end. A default template argument is
     /// substituted and converted in a context of its own
@@ -3414,9 +3414,7 @@ impl Sema<'_, '_> {
                     self.defer_template_def_id_use(ule, e, d, at, true);
                 }
             } else {
-                if self.in_unevaluated_list() {
-                    self.mark_function_named(d, at);
-                }
+                self.note_needed_for_constant_evaluation(d, at);
                 self.note_immediate_ref(e, d);
             }
         } else if !self.in_unevaluated()
@@ -8091,6 +8089,9 @@ impl Sema<'_, '_> {
     /// The default argument promotions for a variadic argument
     /// ([expr.call]/12).
     pub(crate) fn default_argument_promotion(&mut self, a: ExprId) -> ExprId {
+        // No parameter converts it, so this is the use point of a
+        // template-id resolved without a target (`va(f<int>)`).
+        self.commit_template_id_use(a);
         let x = conv::decay(self, a);
         let t = self.ety(x);
         if self.ast.types.builtin(t) == Some(BuiltinType::Float) {

@@ -24,7 +24,7 @@ consteval-block-declaration:
   required.
 - The parser builds the block as P3289R1's equivalence: a consteval
   lambda `[]() -> void consteval { … }` and a call to it, both inside
-  `enter/exit_constant_evaluated`, so the body is an immediate function
+  `enter/exit_constant_expression`, so the body is an immediate function
   context. The result is `DeclKind::ConstevalBlock`, whose payload is the
   `StaticAssert` record with `cond` = that call (no message). It is
   dumped as `ConstevalBlockDecl` with the call as its child

@@ -3104,6 +3104,20 @@ image carries no odr-use records (spec/ast.md §29.6.11). Constants the unit com
 specializations stay in the constant section (WP-1046), so
 initializers evaluated in the interface are not evaluated again.
 
+The importer forms and completes a specialization while it reads the
+records, before the constexpr functions its signature calls have bodies.
+The value of an element of a braced-init-list there may then be unknown
+(`auto g(int) -> decltype(char{f<sizeof(T)>()}, 1)`): the interface
+formed the same specialization and checked the list, so the narrowing
+check is not repeated for it (`BmiState::reforming_spec`,
+[dcl.init.list]/7). It is made under a substitution whose failure is no
+error, and for a specialization that only the importer forms, which is
+formed after the bodies are read. A constant-expression there whose value
+the type needs, such as a template argument, is still an error in the
+importer (`auto g(int) -> K<f<sizeof(T)>()> *`). Tests:
+tests/conformance/temp.inst/braced-constant-signature-module-image*.cpp
+(WP-5599).
+
 The importer completes a specialization while it reads the records,
 before the pattern's expressions (initializers, bit-field widths,
 default member initializers) are set with the bodies (WP-1300). So:

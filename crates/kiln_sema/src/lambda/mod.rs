@@ -1700,7 +1700,10 @@ impl Sema<'_, '_> {
             self.lambda_packs.insert(id, top.packs);
         }
         // clang `MaybeBindToTemporary` marks even a trivial destructor
-        // referenced, outside a decltype operand.
+        // referenced, outside a decltype operand. In a braced-init-list
+        // there it does too; that shows in no answer, since a closure's
+        // destructor is implicit and the binding of the temporary defines
+        // one that is not trivial.
         let in_decltype = self.decltype_calls.last().is_some_and(|x| self.directly_in_operand(x.0));
         if !in_decltype
             && let crate::class::Selected::Found(dtor) = self.select_special(

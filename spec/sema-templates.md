@@ -3776,9 +3776,17 @@ reports a dropped statement, part or declaration lookup.
     substituted `decltype` in a signature);
   - a constant-expression nested in an unevaluated operand is: a template
     argument (`decltype(B<A<int>::value>{})`), an array bound
-    (`sizeof(int[v<int>])`), a nested requirement; so is an element of a
-    braced-init-list (`sizeof(char{v<int>})`), where a constexpr function
-    is instantiated too (spec/sema.md §5.1);
+    (`sizeof(int[v<int>])`), the condition of an `if constexpr`; so is an
+    element of a braced-init-list (`sizeof(char{v<int>})`). A constexpr
+    function is instantiated in the same places (spec/sema.md §5.1);
+  - a constraint is not where it is written, apart from its
+    braced-init-lists: `template<class T> concept C = bool(!false ||
+    v<int>);` instantiates nothing. When the satisfaction of a
+    non-dependent atom or nested requirement is decided, the variables and
+    constexpr functions it names are instantiated, whether or not its
+    value needs them (`Sema::mark_shared_expr_referenced`). Satisfaction is
+    decided once for the arguments; a requires-expression that is not
+    dependent is decided where it is written, also in a concept;
   - what is instantiated for the operand (a body or initializer whose type
     is deduced, a class, a default argument) has a context of its own, and
     its names are referenced as they would be anywhere else.
@@ -5163,10 +5171,10 @@ A template argument and any other constant expression
 ([expr.const]/2, [expr.const]/22) are manifestly constant-evaluated and
 potentially evaluated even inside an unevaluated operand (`sizeof(A<f()>)`,
 `decltype(B<N + g()>{})`): the parser's `parse_constant_expr`
-(`enter_constant_expression`), `parse_requires_clause` / nested requirements
-(`enter_constant_evaluated`), and template substitution
+(`enter_constant_expression`), a constraint where it is written
+(`enter_constraint`, an unevaluated operand), and template substitution
 (`Substituter::constant_operand` / `constant_expand_exprs`, plus
-`enter_constant_evaluated` for `static_assert` messages) all run inside a
+`enter_constant_expression` for `static_assert` messages) all run inside a
 constant-evaluated context so neither shared nor dependent-rebuilt `consteval`
 or escalated immediate calls in unselected branches are evaluated as standalone
 immediate invocations. This covers template arguments, atomic constraints

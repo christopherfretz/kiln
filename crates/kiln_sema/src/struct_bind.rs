@@ -794,9 +794,9 @@ impl Sema<'_, '_> {
         // synthesized lookup does not create an odr-use, but reads the
         // value: the constant-evaluated context is the innermost one.
         self.enter_unevaluated();
-        self.enter_constant_evaluated();
+        self.push_constant_evaluated();
         let e = self.build_decl_ref(d, loc);
-        self.exit_constant_evaluated(Some(e));
+        self.pop_constant_evaluated();
         self.exit_unevaluated();
         let (n, fail) = if self.is_err_expr(e) {
             (None, None)

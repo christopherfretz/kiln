@@ -1688,9 +1688,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // marking them must not queue pending immediate-function refs
             // outside an enclosing full-expression.
             if let ArgView::Expr { expr, .. } = a.view() {
-                self.sema.enter_constant_evaluated();
+                let context = self.sema.enter_constant_expression();
                 self.sema.mark_shared_expr_referenced(expr);
-                self.sema.exit_constant_evaluated(None);
+                self.sema.exit_constant_expression(None, context);
             }
             // A canonical non-dependent expression argument (the `2` of a
             // dependent `Arr<T, 2>` in a conversion-function-id's
@@ -1700,9 +1700,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             if let ArgView::Profile(p) = a.view()
                 && let Some(e) = self.sema.ast.types.profile_expr(p)
             {
-                self.sema.enter_constant_evaluated();
+                let context = self.sema.enter_constant_expression();
                 self.sema.mark_shared_expr_referenced(e);
-                self.sema.exit_constant_evaluated(None);
+                self.sema.exit_constant_expression(None, context);
                 return Ok(self.sema.ast.builder().template_arg_expr(e));
             }
             return Ok(a);

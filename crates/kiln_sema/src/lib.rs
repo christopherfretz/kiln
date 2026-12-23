@@ -1328,7 +1328,7 @@ pub struct Sema<'a, 'sm> {
     /// unevaluated operands, innermost last.
     pub(crate) cleanup_saved: Vec<class::CleanupState>,
     /// The cleanup state at the start of each constant-expression being
-    /// parsed, innermost last ([`Sema::enter_constant_evaluated`]).
+    /// parsed, innermost last ([`Sema::enter_constant_expression`]).
     pub(crate) cleanup_marks: Vec<class::CleanupState>,
     /// The enclosing full-expression's pending cleanups at the start of a
     /// constant-expression that is completed later (a template argument

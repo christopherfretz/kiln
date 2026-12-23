@@ -382,17 +382,28 @@ impl Sema<'_, '_> {
         self.put_walk_stack(stack);
     }
 
-    /// Enters a manifestly constant-evaluated context ([expr.const]/22):
-    /// a constant-expression (`static_assert`, an array bound, a template
-    /// argument, `if constexpr`). Its invocations are not wrapped.
-    pub fn enter_constant_evaluated(&mut self) {
-        self.push_constant_evaluated();
-        self.cleanup_marks.push(self.cleanup);
+    /// Enters a constraint-expression where it is written (a
+    /// concept-definition's, a requires-clause, a nested-requirement).
+    pub fn enter_constraint(&mut self) {
+        self.push_constraint();
+        self.push_cleanups();
     }
 
-    /// Enters a constant-expression ([expr.const]): manifestly
-    /// constant-evaluated and potentially evaluated even inside an
-    /// unevaluated operand (`sizeof(f<(T(), 0)>())`, [expr.context]/1;
+    /// Leaves a constraint-expression entered with
+    /// [`Sema::enter_constraint`]; its temporaries are not the enclosing
+    /// full-expression's.
+    pub fn exit_constraint(&mut self) {
+        self.pop_unevaluated();
+        self.pop_cleanups();
+    }
+
+    /// Enters a constant-expression ([expr.const]/22: a `static_assert`,
+    /// an array bound, a template argument, an `if constexpr` condition):
+    /// manifestly constant-evaluated, so that its invocations are not
+    /// wrapped, and a full-expression of its own, not a subexpression of
+    /// what encloses it ([intro.execution]/3-5): what it names is odr-used
+    /// and captured even inside an unevaluated operand
+    /// (`sizeof(f<(T(), 0)>())`, `sizeof(static_cast<int (*)[n + 1]>(p))`;
     /// clang's `ConstantEvaluated` context). Returns the mark for
     /// [`Sema::exit_constant_expression`].
     pub fn enter_constant_expression(&mut self) -> EvalMark {
@@ -411,13 +422,6 @@ impl Sema<'_, '_> {
     /// or [`Sema::enter_template_argument`].
     pub fn exit_constant_expression(&mut self, e: Option<ExprId>, mark: EvalMark) {
         self.pop_eval_context(mark);
-        self.end_constant_context(e);
-    }
-
-    /// Leaves a context entered with [`Sema::enter_constant_evaluated`];
-    /// `e` is the constant-expression parsed in it, if any.
-    pub fn exit_constant_evaluated(&mut self, e: Option<ExprId>) {
-        self.pop_constant_evaluated();
         self.end_constant_context(e);
     }
 
