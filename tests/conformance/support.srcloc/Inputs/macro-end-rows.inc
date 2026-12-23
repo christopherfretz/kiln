@@ -1,7 +1,7 @@
 // The rows of macro-end-table-run.cpp: <form>__<kind>, each of 17 kinds of
 // source-location use in each form of macro invocation, then single forms.
 // CE is `constexpr` or empty. macro-end-expected.inc has the positions: a
-// line added or moved here changes them.
+// line added or moved here changes them. line_mid2's trailing blank is meant.
 #define ID(c) c
 #define NEST(x) ID(x)
 #define TW2(x) second(x, x)

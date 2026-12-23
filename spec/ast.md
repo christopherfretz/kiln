@@ -11177,10 +11177,18 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   itself. The use is the builtin's own location, or, for a default
   argument or default member initializer, the call's or construction's
   (above): the invocation around THAT decides, not one around the
-  default. One exception, clang's too: a builtin written directly in an
-  immediate invocation inside a default argument or default member
-  initializer is evaluated where it is written, so it takes the end of
-  ITS OWN invocation. A last token with a line splice right before it
+  default. That holds for every expression of the initializer that is
+  evaluated for the use, at run time as in constant evaluation: also for
+  an element of an array, a condition, or a builtin's argument, which
+  codegen may replace by a constant (spec/codegen.md, `Folds::uses`).
+  Two things in an initializer are not evaluated for the use and keep
+  their own place, as in clang: a builtin written directly in an
+  immediate invocation takes the end of ITS OWN invocation, and the body
+  of a lambda is written where it is. A statement expression (GCC
+  rejects one here) keeps its own place too, but that is a gap: clang
+  takes the use for all of it except a constant variable's initializer
+  (docs/status/deviations.md; WP-5746).
+  A last token with a line splice right before it
   starts at the splice (`)` after `\` newline is at the `\`; after
   `??/` where trigraphs are on), as every token does.
   `SourceManager::expansion_last_token_loc` finds the token and
@@ -11197,12 +11205,41 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   `std::source_location::current()`, an ordinary call at the place of
   construction, so it has the END, as for any class with such a
   constructor. GCC 16.1 gives the START there, as its `current()` always
-  does (docs/status/deviations.md). `__LINE__` is
-  the preprocessor's and has always taken the line of the closing `)`.
+  does (docs/status/deviations.md). `__LINE__` is the preprocessor's and
+  is unchanged. Written directly in a macro argument it has its own line;
+  otherwise the line of the closing `)` (an object-like macro's name) of
+  the outermost invocation it comes from, not counting invocations whose
+  argument it is written or produced in. After a line splice kiln takes
+  the physical line of that `)`, clang the splice's.
+  *Where kiln keeps the use and clang does not* (each row of
+  docs/status/deviations.md, WP-5556, has the program and every
+  compiler's answer):
+  (a) The initializer of a lambda's init-capture. For a default member
+  initializer or default argument that holds `[x =
+  std::source_location::current()]`, [support.srcloc.cons]/2 asks for the
+  location of the constructor, aggregate initialization or invocation
+  that uses the initializer whenever the call of `current()` is a
+  subexpression of it, and [intro.execution]/3 names the initializers of
+  the init-captures among a *lambda-expression*'s immediate
+  subexpressions (Note 1 of /4 leaves out the body). The text settles
+  only this spelling. `[x = __builtin_LINE()]` and `[x = loc()]`, with a
+  function `loc` that has `current()` as its default argument, take the
+  use in kiln because the three spellings are treated alike.
+  (b) A builtin written directly in the initializer, as an array element
+  or inside an expression that folds (`__builtin_LINE() < 9 ? 1 : 2`):
+  the use, in every evaluation and in the storage of a `constexpr`
+  object.
+  (c) The body of a lambda in a class template's default member
+  initializer: a call written there has its own place, in every
+  instantiation, as in a class that is no template.
+  (d) A call of a function object (`operator()`, `operator[]`) in a macro
+  invocation in a template has the invocation's end at clang 19's level
+  too.
   Diagnostics, debug locations, `[[clang::annotate]]`, sanitizer
   locations and the `(lambda at F:L:C)` names keep the start
   (`SourceManager::expansion_loc`), as in clang.
-  Tests: `tests/conformance/support.srcloc/macro-end-*`,
+  Tests: `tests/conformance/support.srcloc/macro-end-*`, `use-fold-*`
+  and `use-differs-*` there,
   `basic.contract.eval/run-macro-site.cpp`,
   `meta.reflection.names/source-location-of-macro-run.cpp`,
   `meta.reflection.exception/where-macro-run.cpp`,
