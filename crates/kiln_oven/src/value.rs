@@ -2572,7 +2572,10 @@ impl Oven {
     /// expression" (`const int cx = __builtin_is_constant_evaluated() ? x
     /// : 9;` folds to 9 in `int a[cx]`, `__builtin_constant_p(cx)` and
     /// codegen). So the object is [`crate::mem::LAX_READ`]: a strict read
-    /// still faults with that note (spec/oven.md "Lax folds").
+    /// still faults with that note (spec/oven.md "Lax folds"). A floating
+    /// result that is infinite or a NaN is kept whatever the mode of the
+    /// evaluation that asks first, as the object is cached (`const double
+    /// inf = 1.0 / 0.0; double g = inf;`: `g` is initialized statically).
     #[allow(clippy::too_many_arguments)]
     fn refold_var_init(
         &mut self,
@@ -2586,7 +2589,10 @@ impl Oven {
     ) -> u64 {
         let lax = (self.run.lax, self.mem.lax);
         (self.run.lax, self.mem.lax) = (true, true);
+        let float_ub = self.fold_float_ub;
+        self.fold_float_ub |= !b.ast().lang_c;
         let r = self.eval_var_init(b, g, d, ty, init, top, hu, true, false);
+        self.fold_float_ub = float_ub;
         (self.run.lax, self.mem.lax) = lax;
         match r {
             Ok(p) | Err(p) => p,

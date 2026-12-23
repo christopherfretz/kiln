@@ -1066,10 +1066,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         &mut self,
         e: ExprId,
         var: DeclId,
+        refolds: bool,
         fallback: bool,
     ) -> kiln_oven::StaticInitEval {
         self.clear_last_eval_rejected();
-        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.static_init(b, e, var, fallback))
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| {
+            oven.static_init(b, e, var, refolds, fallback)
+        })
     }
 
     /// Code generation's fold of a static variable's scalar or

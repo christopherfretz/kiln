@@ -29338,10 +29338,13 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   - no initializer, or a trivial default construction: zero-initialized,
     *constant*;
   - `e` is a constant initializer ([expr.const]/2: evaluated as a
-    constant expression in a manifestly constant-evaluated context,
-    float UB folded, leaked allocations allowed as clang folds them) whose
+    constant expression in a manifestly constant-evaluated context) whose
     value holds no address of an automatic object: *constant*, the
-    value is emitted;
+    value is emitted. An evaluation that divides a floating value by zero
+    or gives a NaN (`1.0 / 0.0`) is not constant, nor at compat >= 22
+    one that converts an out-of-range value to an unscoped enumeration
+    without a fixed underlying type (clang `VarDecl::evaluateValueImpl`:
+    it noted something), except in the forms of known difference 4 below;
   - otherwise, when `v`'s type is arithmetic, enumeration, pointer,
     pointer to member, vector, or `e` is an initializer list, and `e`
     folds outside a constant context where `v` is emitted (below; clang
@@ -29413,17 +29416,32 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   that anything asked for between the declaration and the emission, so
   that `template <class T> int t() { static const int v = f(); return v;
   }`, whose `return` reads `v`, is dynamic with a guard; kiln folds it
-  (*early static*, the same value). In a named module's purview clang 22
-  does so for an external `const` or `thread_local` variable read before
-  the end of the unit when it compiles the interface in one step, not
-  when it compiles its `.pcm`. (2) The fold outside a constant context
+  (*early static*, the same value). In an inline or `static` function an
+  earlier evaluation of an expression that names `v` asks so too, for
+  example an operand of arithmetic or `__builtin_constant_p(v)` as a
+  condition (`?:`, `if`; the latter in clang only without `-w`, as a
+  warning evaluates it): the builtin is then false in clang and true in
+  kiln. In a named module's purview clang 22 does so for an external
+  `const` or `thread_local` variable read before the end of the unit when
+  it compiles the interface in one step, not when it compiles its `.pcm`.
+  (2) The fold outside a constant context
   runs in kiln for the types and forms named above; clang folds any
   initializer, so `static P v = P{f(), 2};` in a function template is
   *dynamic* in kiln (the same value). An unused internal or inline
   aggregate that folds at the end of its namespace is not emitted; clang
   emits it. (3) An array of unknown bound whose bound a later
   declaration gives: clang folds `&arr[2]` at once, kiln where the bound
-  is known, and marks no such variable (WP-4443).
+  is known, and marks no such variable (WP-4443). (4) A variable that is
+  neither of a type named above nor initialized by an initializer list
+  (a class object initialized through a constructor, `L l(1.0 / 0.0);`
+  or `D d;` with a default member initializer, or a reference) has no
+  second fold in kiln, so one whose value relied on a floating division
+  by zero, a NaN or, at compat >= 22, an out-of-range enumeration value
+  stays *constant*, with the value of the constant evaluation: clang
+  calls it not constant and folds it again, where
+  `__builtin_is_constant_evaluated()` is false. The storage is static in
+  both for an object; clang initializes such a reference dynamically
+  (WP-5683, the second fold for every type).
 - C has no dynamic initialization, no verdict here and no mark.
 - **Destruction** ([basic.start.term]):
   - a trivially destructible type, or a reference: *trivial*, except a
