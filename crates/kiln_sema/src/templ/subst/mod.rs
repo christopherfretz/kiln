@@ -289,6 +289,11 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// Whether [`Self::enclosing_fns`] have already been expanded into
     /// [`Self::locals`].
     pub(crate) enclosing_locals_seeded: bool,
+    /// The bodies of the requires-expressions around the pattern whose
+    /// constraint is being substituted. A constraint may name their
+    /// parameters, which are mapped when first named
+    /// ([`Self::map_requires_param`]).
+    pub(crate) enclosing_requires: Vec<DeclId>,
     /// Deepest failing dependent nested-name-specifier component encountered
     /// during the current `nns()` call so the enclosing type or expression can
     /// record bound prefix rows (and, when `mark_unresolved` is true, attribute
@@ -387,6 +392,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             unsubst_range: None,
             enclosing_fns: Vec::new(),
             enclosing_locals_seeded: false,
+            enclosing_requires: Vec::new(),
             failed_nns: None,
             subst_expr_nns: None,
             nns_qual_entry: None,
@@ -2942,12 +2948,85 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// ([`Self::find_instantiated_decl`]); one whose expansion keeps a
     /// level not substituted stays a pack.
     pub(crate) fn nested_prototype_param(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        self.param_from_pattern_type(d, None, loc)?;
+        self.find_instantiated_decl(d, loc)
+    }
+
+    /// Whether `d` is a parameter of a requires-expression around the
+    /// pattern whose constraint is being substituted, not mapped yet.
+    fn is_unmapped_requires_param(&self, d: DeclId) -> bool {
+        !self.enclosing_requires.is_empty()
+            && !self.locals.contains_key(&d)
+            && self.sema.kind_of(d) == DeclKind::ParmVar
+            && self
+                .sema
+                .ast
+                .decls
+                .get(d)
+                .ctx()
+                .is_some_and(|c| self.enclosing_requires.contains(&c))
+    }
+
+    /// Maps `d`, a parameter of a requires-expression around the lambda or
+    /// local class whose constraint is being substituted
+    /// (`requires(T t) { [](T *) requires (decltype(t)::v) {}(p); }`), to a
+    /// parameter with the substituted type. The requires-expression has no
+    /// record of the parameters it was checked with
+    /// ([expr.prim.req.general]/5: it is an expression, not an entity), but
+    /// the constraint can only name `d` in an unevaluated operand, where
+    /// its type is all that counts. Nothing is done for any other `d`.
+    pub(crate) fn map_requires_param(&mut self, d: DeclId, loc: Loc) -> SubstResult<()> {
+        if !self.is_unmapped_requires_param(d) {
+            return Ok(());
+        }
+        let body = self.sema.ast.decls.get(d).ctx();
+        self.param_from_pattern_type(d, body, loc)
+    }
+
+    /// [`Self::map_requires_param`] and [`Self::maybe_seed_enclosing_locals`]
+    /// for a pack `d` whose length is wanted.
+    pub(crate) fn map_enclosing_pack(&mut self, d: DeclId, loc: Loc) -> SubstResult<()> {
+        if !self.locals.contains_key(&d) {
+            self.maybe_seed_enclosing_locals(d);
+        }
+        self.map_requires_param(d, loc)
+    }
+
+    /// Maps pattern parameter `d` in [`Self::locals`] to a parameter (one
+    /// per element for a pack) with its substituted type: a parameter of
+    /// requires-expression body `body`, else a prototype parameter no
+    /// function owns.
+    fn param_from_pattern_type(
+        &mut self,
+        d: DeclId,
+        body: Option<DeclId>,
+        loc: Loc,
+    ) -> SubstResult<()> {
         let node = *self.sema.ast.decls.get(d);
-        let Some(pd) = self.sema.ast.decls.param(d).copied() else { return Ok(d) };
+        let Some(pd) = self.sema.ast.decls.param(d).copied() else {
+            self.locals.insert(d, DeclOrPack::Decl(d));
+            return Ok(());
+        };
         let t = pd.original_ty.unwrap_or_else(|| self.decl_ty(d));
-        let ctx = self.sema.ctx;
         let flags = pd.flags & !kiln_ast::decl::ParamData::DEFAULT_ARG_PENDING;
         let pack = pd.flags & kiln_ast::decl::ParamData::PACK != 0;
+        let make = |s: &mut Self, ty: QualType, flags| {
+            if let Some(body) = body {
+                return s.sema.builder().param(
+                    body,
+                    node.name(),
+                    node.loc(),
+                    ty,
+                    pd.index,
+                    flags,
+                );
+            }
+            let ctx = s.sema.ctx;
+            let np =
+                s.sema.builder().prototype_param(ctx, node.name(), node.loc(), ty, pd.index, flags);
+            s.sema.unowned_params.insert(np);
+            np
+        };
         if pack && let Some(pat) = crate::templ::pack::type_pattern(self.sema, t) {
             let tys = match self
                 .expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))?
@@ -2955,45 +3034,21 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 crate::templ::pack::Expansion::Elements(v) => v,
                 crate::templ::pack::Expansion::Unexpanded(x) => {
                     let ty = self.sema.ast.types.pack_expansion(x, None);
-                    let np = self.sema.builder().prototype_param(
-                        ctx,
-                        node.name(),
-                        node.loc(),
-                        ty,
-                        pd.index,
-                        flags,
-                    );
-                    self.sema.unowned_params.insert(np);
+                    let np = make(self, ty, flags);
                     self.locals.insert(d, DeclOrPack::Decl(np));
-                    return Ok(np);
+                    return Ok(());
                 }
             };
             let flags = flags & !kiln_ast::decl::ParamData::PACK;
-            let ps: Vec<DeclId> = tys
-                .into_iter()
-                .map(|ty| {
-                    let np = self.sema.builder().prototype_param(
-                        ctx,
-                        node.name(),
-                        node.loc(),
-                        ty,
-                        pd.index,
-                        flags,
-                    );
-                    self.sema.unowned_params.insert(np);
-                    np
-                })
-                .collect();
+            let ps: Vec<DeclId> = tys.into_iter().map(|ty| make(self, ty, flags)).collect();
             let l = self.sema.ast.lists.push(&ps);
             self.locals.insert(d, DeclOrPack::Pack(l));
-            return self.find_instantiated_decl(d, loc);
+            return Ok(());
         }
         let ty = self.ty(t, loc)?;
-        let np =
-            self.sema.builder().prototype_param(ctx, node.name(), node.loc(), ty, pd.index, flags);
-        self.sema.unowned_params.insert(np);
+        let np = make(self, ty, flags);
         self.locals.insert(d, DeclOrPack::Decl(np));
-        Ok(np)
+        Ok(())
     }
 
     /// The element of the expanded local pack `l` (from pattern `d`) for
@@ -3032,6 +3087,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         reason = "resolves instantiated declarations across local, member, and enclosing scopes"
     )]
     fn find_instantiated_decl_inner(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        self.map_requires_param(d, loc)?;
         let mapped = match self.locals.get(&d).copied() {
             Some(x) => Some(x),
             None if !self.enclosing_locals_seeded && !self.enclosing_fns.is_empty() => {

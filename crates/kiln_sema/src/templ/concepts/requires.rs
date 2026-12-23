@@ -388,6 +388,7 @@ impl Substituter<'_, '_, '_> {
         let final_subst = self.final_subst;
         let lambda_bodies = self.lambda_bodies;
         let enclosing_fns = self.enclosing_fns.clone();
+        let enclosing_requires = self.enclosing_requires.clone();
         let enclosing_locals_seeded = self.enclosing_locals_seeded;
         let mut s = Substituter::new(&mut *self.sema, &levels);
         s.locals = locals;
@@ -396,6 +397,7 @@ impl Substituter<'_, '_, '_> {
         s.final_subst = final_subst;
         s.lambda_bodies = lambda_bodies;
         s.enclosing_fns = enclosing_fns;
+        s.enclosing_requires = enclosing_requires;
         s.enclosing_locals_seeded = enclosing_locals_seeded;
         s.set_deferred_pack(d.pack);
         s.requires_expr(d.pattern, loc)

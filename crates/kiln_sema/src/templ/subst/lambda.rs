@@ -621,6 +621,19 @@ impl Substituter<'_, '_, '_> {
     /// `LambdaScopeForCallOperatorInstantiationRAII` adds the enclosing
     /// lambdas' instantiated parameters to the scope).
     pub(crate) fn seed_enclosing_params(&mut self, entity: kiln_ast::DeclId) {
+        if self.sema.kind_of(entity) == DeclKind::RequiresExprBody {
+            // A nested requirement in a constraint of a lambda or local
+            // class names the parameters of the requires-expressions
+            // around that too.
+            let mut c = self.sema.ast.decls.get(entity).ctx();
+            while let Some(d) = c {
+                if self.sema.kind_of(d) == DeclKind::RequiresExprBody {
+                    self.enclosing_requires.push(d);
+                }
+                c = self.sema.ast.decls.get(d).ctx();
+            }
+            return;
+        }
         let Some(&(pat, _)) = self.sema.inst.concepts.member_constraints.get(&entity) else {
             return;
         };
@@ -632,7 +645,9 @@ impl Substituter<'_, '_, '_> {
     /// instantiated classes in [`Self::pairs`], mapping enclosing function
     /// parameters and lambda init-captures into [`Self::locals`], and
     /// recording enclosing functions in [`Self::enclosing_fns`] for lazy
-    /// local-declaration lookup (WP-3953, WP-4097).
+    /// local-declaration lookup (WP-3953, WP-4097), and the bodies of the
+    /// requires-expressions on the way in [`Self::enclosing_requires`]
+    /// (a rebuilt requires-expression shares its pattern's).
     pub(crate) fn seed_enclosing_from(&mut self, pat: kiln_ast::DeclId, inst: kiln_ast::DeclId) {
         let unwrap_tmpl = |s: &Self, d: kiln_ast::DeclId| match s.sema.kind_of(d) {
             DeclKind::FunctionTemplate => s.sema.templated_function(d),
@@ -644,9 +659,13 @@ impl Substituter<'_, '_, '_> {
         if p == n {
             return;
         }
-        let parent_skip_req = |s: &Self, d: kiln_ast::DeclId| -> Option<kiln_ast::DeclId> {
+        let parent_skip_req = |s: &Self,
+                               d: kiln_ast::DeclId,
+                               bodies: &mut Vec<kiln_ast::DeclId>|
+         -> Option<kiln_ast::DeclId> {
             let mut c = s.sema.ast.decls.get(d).ctx()?;
             while s.sema.kind_of(c) == DeclKind::RequiresExprBody {
+                bodies.push(c);
                 c = s.sema.ast.decls.get(c).ctx()?;
             }
             Some(c)
@@ -654,9 +673,11 @@ impl Substituter<'_, '_, '_> {
         let mut class_pairs = Vec::new();
         loop {
             let child_n = n;
-            let (Some(pc), Some(nc)) = (parent_skip_req(self, p), parent_skip_req(self, n)) else {
-                break;
-            };
+            let mut bodies = Vec::new();
+            let pc = parent_skip_req(self, p, &mut bodies);
+            self.enclosing_requires.append(&mut bodies);
+            let nc = parent_skip_req(self, n, &mut bodies);
+            let (Some(pc), Some(nc)) = (pc, nc) else { break };
             (p, n) = (pc, nc);
             if self.sema.kind_of(p) != self.sema.kind_of(n) {
                 break;

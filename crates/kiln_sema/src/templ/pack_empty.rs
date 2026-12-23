@@ -132,11 +132,8 @@ impl Substituter<'_, '_, '_> {
                     if self.failed_locals.contains(&decl) {
                         return PackPrecheck::Run;
                     }
-                    if !self.locals.contains_key(&decl)
-                        && !self.enclosing_locals_seeded
-                        && !self.enclosing_fns.is_empty()
-                    {
-                        self.maybe_seed_enclosing_locals(decl);
+                    if self.map_enclosing_pack(decl, loc).is_err() {
+                        return PackPrecheck::Run;
                     }
                     match self.locals.get(&decl).copied() {
                         Some(DeclOrPack::Pack(l)) => {

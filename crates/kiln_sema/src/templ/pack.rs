@@ -1102,12 +1102,7 @@ impl Substituter<'_, '_, '_> {
         if self.failed_locals.contains(&d) {
             return Err(SubstFail);
         }
-        if !self.locals.contains_key(&d)
-            && !self.enclosing_locals_seeded
-            && !self.enclosing_fns.is_empty()
-        {
-            self.maybe_seed_enclosing_locals(d);
-        }
+        self.map_enclosing_pack(d, loc)?;
         let len = if let Some(&DeclOrPack::Pack(l)) = self.locals.get(&d) {
             self.sema.ast.lists.len(l)
         } else if let Some(&DeclOrPack::Decl(x)) = self.locals.get(&d) {
