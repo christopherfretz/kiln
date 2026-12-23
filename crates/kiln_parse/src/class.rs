@@ -740,8 +740,8 @@ impl Parser<'_, '_> {
         // A lead pending outside (a class defined in a template head's
         // default argument) waits for the class's end (spec/ast.md §19.3).
         let outer_lead = self.ext_lead.take();
-        let lexical = self.s.open_lexical_class(r);
         if self.at(Punct::LBrace) {
+            let lexical = self.s.open_lexical_class(r);
             let open = self.bump().span.lo;
             let members_mark = self.s.written_ref_len();
             self.with_decl_order_exempt(|p| {
@@ -760,6 +760,8 @@ impl Parser<'_, '_> {
                     p.expect_closing(Punct::RBrace, Punct::LBrace, open);
                 }
             });
+            // The attributes after the `}` are not in the body.
+            self.s.close_lexical_class(lexical);
             self.s.note_member_spec_region(r, members_mark);
             self.ext_body(Some(r), open);
             // clang `ParseCXXMemberSpecification`: GNU attributes after
@@ -795,7 +797,6 @@ impl Parser<'_, '_> {
                 if then_semi { "semi" } else { "nosemi" }
             )
         });
-        self.s.close_lexical_class(lexical);
         self.s.act_on_finish_record_definition(r, then_semi);
         let class = self.late.pop();
         if let Some(mut class) = class {

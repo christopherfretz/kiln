@@ -1863,3 +1863,29 @@ fn an_out_of_line_declaration_lists_its_classes_where_it_is_written() {
         }
     }
 }
+
+/// The attributes after the `}` of a class are not in its body, unlike in
+/// clang's dump: a class they declare is listed around the class.
+#[test]
+fn a_trailing_attribute_lists_its_class_around_the_class() {
+    let attr = "__attribute__((aligned(sizeof(struct Q0 *))))";
+    let owner = |src: String, kind, name: &str| {
+        parse_cpp("trailing_attr_wp5596", &src, &[], |ast| {
+            let c = if name.is_empty() { ast.tu } else { find_decl(ast, kind, name) };
+            let q = find_decl(ast, DeclKind::CXXRecord, "Q0");
+            assert_eq!(ast.lexical_owner(q), Ok(Some(c)), "{src}");
+            names_of(ast, lexical(ast, c).filter(|&d| !ast.decls.get(d).has(DeclFlags::IMPLICIT)))
+        })
+    };
+    let unit = format!("struct S {{ int a; }} {attr}; int k;\n");
+    assert_eq!(owner(unit, DeclKind::CXXRecord, ""), ["S", "Q0", "k"]);
+    let block = format!("namespace n {{ struct S {{ int a; }} {attr} v; }}\n");
+    assert_eq!(owner(block, DeclKind::Namespace, "n"), ["S", "Q0", "v"]);
+    let nested = format!("struct O {{ struct S {{ int a; }} {attr}; int k; }};\n");
+    assert_eq!(owner(nested, DeclKind::CXXRecord, "O"), ["S", "Q0", "k"]);
+    let local = format!("void f() {{ struct S {{ int a; }} {attr} v; }}\n");
+    parse_cpp("trailing_attr_local_wp5596", &local, &[], |ast| {
+        let body = compound_children(ast, find_fn_body(ast, "f"));
+        assert_eq!(decl_stmt_names(ast, body[0]), ["S", "Q0", "v"]);
+    });
+}
