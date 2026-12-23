@@ -15,9 +15,12 @@
 //! Environment (prototype only): `KILN_STARTUP_SUMMARY=0` switches the
 //! computation off; `KILN_STARTUP_CHEAP=0` evaluates initializers the
 //! syntactic check would accept; `KILN_STARTUP_TRACE=1` prints one line
-//! per variable to standard error.
+//! per variable to standard error; `KILN_STARTUP_RESET=0` keeps one Oven
+//! for the whole unit; `KILN_STARTUP_LARGE=<n>`,
+//! `KILN_STARTUP_STEPS=<n>` and `KILN_STARTUP_BYTES=<n>` set the size of a
+//! list and the steps and memory of an evaluation above which a variable is undecided.
 
-use kiln_ast::consts::ConstStore;
+use kiln_ast::consts::{ConstStore, ConstValue, Scalar};
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, Defaulted, TlsKind, VarEvalState};
 use kiln_ast::expr::{CastKind, ExprKind, UnaryOp};
 use kiln_ast::static_init::{StartupSummary, StaticDestruction, StaticInit};
@@ -154,9 +157,9 @@ impl SemaBridge for Quiet<'_, '_, '_> {
         if !self.side.layouts.contains_key(&first) {
             let ast = &self.sema.ast;
             let complete = ast.definition(first).is_some_and(|d| {
-                ast.decls.record(d).is_some_and(|r| {
-                    r.defn.contains(kiln_ast::decl::DefinitionBits::COMPLETE)
-                })
+                ast.decls
+                    .record(d)
+                    .is_some_and(|r| r.defn.contains(kiln_ast::decl::DefinitionBits::COMPLETE))
             });
             if !complete {
                 return None;
@@ -243,6 +246,19 @@ impl SemaBridge for Quiet<'_, '_, '_> {
     }
 }
 
+/// Evaluations after which the Oven and its constants are dropped.
+const RESET_AFTER: u32 = 512;
+/// Bytes of constants after which they are dropped.
+const RESET_BYTES: u64 = 256 << 10;
+
+/// Elements of an initializer list that is not evaluated.
+const LARGE_LIST: u64 = 4096;
+
+#[allow(clippy::disallowed_methods)]
+fn env_number(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
 #[allow(clippy::disallowed_methods)]
 fn env_is(name: &str, v: &str) -> bool {
     std::env::var_os(name).is_some_and(|x| x == v)
@@ -262,6 +278,9 @@ impl Sema<'_, '_> {
         let n = &mut out.counts;
         n.opaque = self.ast.modules.units.len() > 1;
         let mark = self.ast.consts.mark();
+        let base = self.ast.consts.content_bytes();
+        let reset = !env_is("KILN_STARTUP_RESET", "0");
+        let mut since = 0u32;
         let mut side = Side::default();
         let mut oven: Option<Box<Oven>> = None;
         let candidates: Vec<DeclId> = self
@@ -305,6 +324,20 @@ impl Sema<'_, '_> {
             if trace {
                 self.trace_startup(d, inst, v, &w);
             }
+            // The constants and the code of finished evaluations are not
+            // needed: keep neither for the unit's length.
+            since += u32::from(w.evaluated || w.destruction);
+            if reset
+                && since > 0
+                && (since >= RESET_AFTER || self.ast.consts.content_bytes() - base > RESET_BYTES)
+            {
+                since = 0;
+                oven = None;
+                for t in side.temporaries.drain(..) {
+                    self.ast.decls.clear_lifetime_extended_value(t);
+                }
+                self.ast.consts.truncate(mark);
+            }
         }
         drop(oven);
         for t in side.temporaries.drain(..) {
@@ -325,7 +358,10 @@ impl Sema<'_, '_> {
         use kiln_ast::templates::SpecKind::ExplicitSpecialization;
         let first = self.ast.first(d);
         if self.ast.spec_info(d).is_some_and(|(_, i)| i.kind == ExplicitSpecialization)
-            || self.ast.member_spec_info(first).is_some_and(|(_, i)| i.kind == ExplicitSpecialization)
+            || self
+                .ast
+                .member_spec_info(first)
+                .is_some_and(|(_, i)| i.kind == ExplicitSpecialization)
         {
             return self.ast.class_scope_specialization_pattern(d).is_some();
         }
@@ -411,11 +447,14 @@ impl Sema<'_, '_> {
             Some(VarEvalState::Evaluating) | None => return Startup::Undecided("evaluating"),
             Some(s @ (VarEvalState::NotConstant | VarEvalState::NotEvaluated)) => {
                 w.unevaluated = s == VarEvalState::NotEvaluated;
-                if !destroyed && (trivial || cheap && self.plainly_constant(e)) {
+                if !destroyed && (trivial || cheap && w.unevaluated && self.plainly_constant(e)) {
                     return Startup::Empty;
                 }
                 if self.stack_exhausted() || self.stack_low() {
                     return Startup::Undecided("stack");
+                }
+                if self.large_list(e) {
+                    return Startup::Undecided("large-list");
                 }
                 if s == VarEvalState::NotConstant {
                     let v = fallback
@@ -485,8 +524,12 @@ impl Sema<'_, '_> {
         side: &mut Side,
         f: impl FnOnce(&mut Oven, &mut dyn SemaBridge) -> R,
     ) -> R {
-        let budget = self.oven().budget();
-        let o = oven.get_or_insert_with(|| Box::new(Oven::new(budget)));
+        let mut budget = self.oven().budget();
+        let o = oven.get_or_insert_with(|| {
+            budget.steps = env_number("KILN_STARTUP_STEPS", budget.steps).min(budget.steps);
+            budget.bytes = env_number("KILN_STARTUP_BYTES", budget.bytes).min(budget.bytes);
+            Box::new(Oven::new(budget))
+        });
         o.set_clang_compat(self.clang_compat);
         let mut b = Quiet { sema: self, side };
         o.set_cxx_year(b.cxx_year());
@@ -534,7 +577,7 @@ impl Sema<'_, '_> {
                         ExprKind::IntegerLiteral | ExprKind::FloatingLiteral
                     ),
                     UnaryOp::AddrOf => self.names_static_entity(x.operand(e)),
-                    _ => false,
+                    _ => self.small_int(e, 0).is_some(),
                 },
                 k if k.is_cast() && k != ExprKind::CXXReinterpretCastExpr => match x.cast_kind(e) {
                     CastKind::NoOp
@@ -553,7 +596,15 @@ impl Sema<'_, '_> {
                     CastKind::FunctionToPointerDecay => self.names_static_entity(x.operand(e)),
                     _ => false,
                 },
-                ExprKind::InitListExpr => {
+                ExprKind::DeclRefExpr
+                | ExprKind::SubstNonTypeTemplateParmExpr
+                | ExprKind::BinaryOperator => self.small_int(e, 0).is_some(),
+                ExprKind::InitListExpr
+                    if !matches!(
+                        self.ast.types.canonical_view(x.get(e).ty()),
+                        kiln_ast::types::TypeView::Vector { .. }
+                    ) =>
+                {
                     x.children_into(e, &self.ast.lists, &mut stack);
                     true
                 }
@@ -566,6 +617,88 @@ impl Sema<'_, '_> {
         true
     }
 
+    /// Whether the initializer list `e` has more than [`LARGE_LIST`]
+    /// elements, in all its levels: evaluating it would hold them all.
+    fn large_list(&self, e: ExprId) -> bool {
+        let limit = env_number("KILN_STARTUP_LARGE", LARGE_LIST);
+        let x = &self.ast.exprs;
+        let (mut stack, mut n) = (vec![e], 0u64);
+        while let Some(e) = stack.pop() {
+            if x.get(e).kind() == ExprKind::InitListExpr {
+                let at = stack.len();
+                x.children_into(e, &self.ast.lists, &mut stack);
+                n += (stack.len() - at) as u64;
+                if n > limit {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The value of integer constant expression `e` made of literals,
+    /// enumerators, template arguments, integral conversions and
+    /// arithmetic that stays in range; `None` says nothing.
+    fn small_int(&self, e: ExprId, depth: u32) -> Option<i128> {
+        use crate::constfold::{fits, int_info, wrap};
+        use kiln_ast::expr::BinaryOp;
+        if depth > 16 {
+            return None;
+        }
+        let x = &self.ast.exprs;
+        let n = x.get(e);
+        let sub = |s: &Self, e| s.small_int(e, depth + 1);
+        let v = match n.kind() {
+            ExprKind::IntegerLiteral => i128::from(x.int_value(e)?),
+            ExprKind::CXXBoolLiteralExpr => i128::from(x.bool_value(e)),
+            ExprKind::ParenExpr => return sub(self, x.operand(e)),
+            ExprKind::SubstNonTypeTemplateParmExpr => return sub(self, x.subst_replacement(e)),
+            ExprKind::DeclRefExpr => {
+                let d = x.decl(e);
+                if self.ast.decls.get(d).kind() != DeclKind::EnumConstant {
+                    return None;
+                }
+                let c = self.ast.decls.enumerator(d)?.value?;
+                match self.ast.consts.get(c) {
+                    ConstValue::Scalar(Scalar::Int { bits, signed: true, .. }) => bits.to_i128()?,
+                    ConstValue::Scalar(Scalar::Int { bits, .. }) => {
+                        i128::try_from(bits.to_u128()?).ok()?
+                    }
+                    _ => return None,
+                }
+            }
+            k if k.is_cast() => match x.cast_kind(e) {
+                CastKind::NoOp => return sub(self, x.operand(e)),
+                CastKind::IntegralCast if self.ast.types.as_enum(n.ty()).is_none() => {
+                    let (w, s) = int_info(&self.ast, n.ty())?;
+                    return Some(wrap(sub(self, x.operand(e))?, w, s));
+                }
+                _ => return None,
+            },
+            ExprKind::UnaryOperator => match x.unary_op(e) {
+                UnaryOp::Minus => sub(self, x.operand(e))?.checked_neg()?,
+                UnaryOp::Plus => sub(self, x.operand(e))?,
+                _ => return None,
+            },
+            ExprKind::BinaryOperator => {
+                let [l, r] = x.operands(e);
+                let (a, b) = (sub(self, l)?, sub(self, r)?);
+                match x.binary_op(e) {
+                    BinaryOp::Add => a.checked_add(b)?,
+                    BinaryOp::Sub => a.checked_sub(b)?,
+                    BinaryOp::Mul => a.checked_mul(b)?,
+                    BinaryOp::And => a & b,
+                    BinaryOp::Or => a | b,
+                    BinaryOp::Xor => a ^ b,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let (w, s) = int_info(&self.ast, n.ty())?;
+        fits(v, w, s).then_some(v)
+    }
+
     /// Whether `e` directly names a function or a variable of static
     /// storage duration that is no reference and not thread-local.
     fn names_static_entity(&self, e: ExprId) -> bool {
@@ -575,21 +708,14 @@ impl Sema<'_, '_> {
         let d = self.ast.exprs.decl(e);
         let n = self.ast.decls.get(d);
         match n.kind() {
-            DeclKind::Function => {
-                // An immediate function's address is no constant value.
-                self.ast
-                    .decls
-                    .function(d)
-                    .is_some_and(|f| f.spec.constexpr_kind() != ConstexprKind::Consteval)
-            }
+            // An immediate function's address is no constant value.
+            DeclKind::Function => !self.is_immediate_fn(d),
             DeclKind::Var | DeclKind::VarTemplateSpecialization => {
                 self.has_static_storage(d)
                     && n.ty().is_some_and(|t| !self.ast.types.is_reference(t))
-                    && self
-                        .ast
-                        .redecls_of(d)
-                        .chain(std::iter::once(d))
-                        .all(|r| self.ast.decls.var(r).is_some_and(|v| v.spec.tls() == TlsKind::None))
+                    && self.ast.redecls_of(d).chain(std::iter::once(d)).all(|r| {
+                        self.ast.decls.var(r).is_some_and(|v| v.spec.tls() == TlsKind::None)
+                    })
             }
             _ => false,
         }
