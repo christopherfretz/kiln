@@ -3096,12 +3096,12 @@ architecture enforcing **Invariant I**:
          pointed-to class per the pointer-mention rule above.
       7. **Named non-promise — results never computed under `-fsyntax-only` (A3):**
          `DeclMap`'s value-equality guarantee covers only semantic results
-         actually computed by the front end under `-fsyntax-only`. Results never
-         computed under `-fsyntax-only`—specifically (a) object/stack layouts
+         actually computed by the front end under `-fsyntax-only` and read by it.
+         The others—specifically (a) object/stack layouts
          computed only by codegen inside non-`constexpr` function bodies (e.g.,
          `int f() { S s; return 0; }` when `sizeof(S)` is not queried) and (b)
-         non-`constexpr` namespace-scope variable initializers (`int g = fn();`)
-         whose constant evaluation is not attempted under `-fsyntax-only`—are
+         non-`constexpr` namespace-scope variable initializers (`int g = fn();`),
+         whose value is stored (§25.1) but read by no constant expression—are
          **explicitly outside the `MAPPED(d)` value promise** (pinned by the
          `ExpectedOutsidePromise` A3 boundary cell in
          `crates/kiln_driver/tests/exact_path_matrix.rs::stage2_r7_a3_never_computed_boundary_cell`).
