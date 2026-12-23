@@ -1,0 +1,30 @@
+// [temp.deduct.call]/1, [temp.arg.explicit]/7: an argument for the pack of
+// a non-deduced context (p1-non-deduced-pack-conversion.cpp) is converted to
+// the substituted element type, so the function type is formed first and an
+// error in it outside the immediate context is a hard error, although the
+// argument does not convert and `f(...)` is viable. Clang and g++ agree. Only
+// a pattern without template parameters is checked before
+// (p1-non-deduced-pack-type-not-formed.cpp).
+//@ std: c++17
+//@ expect: compile-fail
+//@ strict-diags
+//@ diag: 24:17 error "static assertion failed due to requirement 'sizeof(List<char>) == 0'"
+//@ diag: 27:32 note "in instantiation of template class 'Hard<List<char>>' requested here"
+//@ diag: 29:9 note "while substituting deduced template arguments into function template 'f' [with P = <char>]"
+//@ diag: 24:27 note "expression evaluates to '1 == 0'"
+//@ diag: 24:17 error "static assertion failed due to requirement 'sizeof(List<short>) == 0'"
+//@ diag: 27:32 note "in instantiation of template class 'Hard<List<short>>' requested here"
+//@ diag: 30:9 note "while substituting deduced template arguments into function template 'f' [with P = <short>]"
+//@ diag: 24:27 note "expression evaluates to '1 == 0'"
+struct Explicit { explicit operator int *() const; };
+template <class...> struct List {};
+template <class T> struct Box { using type = int; };
+template <class T>
+struct Hard {
+  static_assert(sizeof(T) == 0);
+  using type = int;
+};
+template <class... P> typename Hard<List<P...>>::type f(List<P...>, typename Box<P>::type *...);
+int f(...);
+int a = f(List<char>(), 1);
+int b = f(List<short>(), Explicit());

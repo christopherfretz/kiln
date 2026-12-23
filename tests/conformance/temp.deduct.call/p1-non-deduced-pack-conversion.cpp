@@ -182,3 +182,20 @@ static_assert(sizeof(drops(List<char>(), &l, &i)) == 1);
 static_assert(sizeof(drops(List<char>(), nullptr, nullptr)) == 1);
 static_assert(sizeof(drops(List<char>(), &i, &l)) == 2);
 static_assert(sizeof(drops(List<char>(), &l)) == 2);
+
+// A default argument before the pack, and no argument left for the pack.
+template <class... P> R<1> defaulted(List<P...>, int = 0, typename Box<P>::type *...);
+R<2> defaulted(...);
+static_assert(sizeof(defaulted(List<>())) == 1);
+static_assert(sizeof(defaulted(List<char>(), 0, nullptr)) == 1);
+static_assert(sizeof(defaulted(List<char>(), 0)) == 2);
+static_assert(sizeof(defaulted(List<char>())) == 2);
+static_assert(sizeof(defaulted<>(List<char>(), 0, Conv())) == 1);
+static_assert(sizeof(defaulted<char>(List<char, long>(), 0, nullptr, nullptr)) == 1);
+template <class... P> R<1> given(List<P...>, typename Box<P>::type *...);
+template <class...> R<2> given(...);
+static_assert(sizeof(given<char>(List<char, long>())) == 2);
+static_assert(sizeof(given<char>(List<char, long>(), nullptr)) == 2);
+static_assert(sizeof(given<char>(List<>(), nullptr)) == 2);
+static_assert(sizeof(given<char, long>(List<char>(), nullptr)) == 2);
+static_assert(sizeof(given<char, long>(List<char, long>(), nullptr, 0)) == 1);
