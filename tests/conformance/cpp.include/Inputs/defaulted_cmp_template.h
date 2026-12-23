@@ -44,3 +44,9 @@ template <class T> bool block_using(T a, T b) {
   struct L { T e; bool operator==(const L&) const = default; };
   return L{a} == L{b};
 }
+namespace e { struct F { int v; }; }
+template <class T> bool block_decl(T a, T b) {
+  bool operator==(const T&, const T&);
+  struct L { T e; bool operator==(const L&) const = default; };
+  return L{a} == L{b};
+}

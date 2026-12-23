@@ -2212,7 +2212,10 @@ a port of the clang 19 function it names.
   and an instantiation takes them from the pattern it is made from
   (`Substituter::carry_cmp_lookups`, clang `SubstDefaultedFunction`;
   WP-5557), a member of a member template from the member instantiated
-  before it. A capture is never made inside an instantiation: the scopes
+  before it. An operator function declared in the enclosing block of a
+  function template is mapped to the instantiation's own declaration;
+  what a using-declaration or using-directive finds is a declaration
+  outside the template and stays. A capture is never made inside an instantiation: the scopes
   there are not the ones of the `= default`, and the synthesized body has
   none. Argument-dependent lookup is still done at the instantiation
   ([temp.dep.candidate]), so an operator declared after the template is

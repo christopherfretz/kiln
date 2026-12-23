@@ -1572,7 +1572,7 @@ impl Substituter<'_, '_, '_> {
                 // pattern's `default` keyword.
                 let first = self.sema.ast.first(d);
                 let at = self.sema.special.cmp.default_loc.get(&first).map_or(loc, |&(_, l)| l);
-                self.carry_cmp_lookups(f, d);
+                self.carry_cmp_lookups(f, d, loc);
                 self.sema.act_on_instantiated_defaulted(f, d, at);
             }
         }
@@ -1581,10 +1581,21 @@ impl Substituter<'_, '_, '_> {
 
     /// The operator lookups captured at pattern comparison `d`'s
     /// `= default` are instantiation `f`'s too ([class.compare.default]/1;
-    /// clang `SubstDefaultedFunction`), and so are their routes.
-    fn carry_cmp_lookups(&mut self, f: DeclId, d: DeclId) {
+    /// clang `SubstDefaultedFunction`), and so are their routes: a
+    /// block-scope operator declaration of the pattern becomes this
+    /// instantiation's.
+    fn carry_cmp_lookups(&mut self, f: DeclId, d: DeclId, loc: Loc) {
         let (pfirst, first) = (self.sema.ast.first(d), self.sema.ast.first(f));
-        let Some(found) = self.sema.special.cmp.lookups.get(&pfirst).cloned() else { return };
+        let Some(mut found) = self.sema.special.cmp.lookups.get(&pfirst).cloned() else { return };
+        for (t, x) in &mut found {
+            // Only the function, as clang: a using-declarator's shadow in
+            // a block is not a declaration of the instantiation.
+            let direct = *x == *t;
+            *t = self.find_instantiated_decl(*t, loc).unwrap_or(*t);
+            if direct {
+                *x = *t;
+            }
+        }
         let _ = self.sema.special.cmp.lookups.insert(first, found);
         if let Some(r) = self.sema.special.cmp.ord_routes.get(&pfirst).cloned() {
             let _ = self.sema.special.cmp.ord_routes.insert(first, r);

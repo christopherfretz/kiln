@@ -6,6 +6,7 @@
 //@ expect: run
 //@ std: c++20
 #include "Inputs/defaulted_cmp_template.h"
+bool operator==(const e::F& a, const e::F& b) { return a.v + 1 == b.v; }
 // `n::operator==` compares `a.v + 1` with `b.v`; the global template says
 // that everything is equal.
 template <class X> bool ok() { return X{{1}} == X{{2}} && !(X{{1}} == X{{1}}); }
@@ -24,4 +25,5 @@ int main() {
   if (!lambda(E{1}, E{2}) || lambda(E{1}, E{1})) return 8;
   if (!ok<q::U<E>>()) return 9;
   if (!block_using(E{1}, E{2}) || block_using(E{1}, E{1})) return 10;
+  if (!block_decl(e::F{1}, e::F{2}) || block_decl(e::F{1}, e::F{1})) return 11;
 }
