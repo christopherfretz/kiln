@@ -37,7 +37,13 @@ fn d1_nonordinary_literal_and_indirect_callee() {
     // backstop. Even a direct declaration carries the builtin attribute.
     refuses("", "((expr) + __builtin_strlen(#expr))");
     refuses(CHECK, "(check)((expr), #expr)");
-    refuses("struct H { static int check(int,const char*); };", "H::check((expr), #expr)");
+    // WP-5543: a qualified call to a static member function taking `const char*`
+    // (`H::check((expr), #expr)`) now proves decay; a non-static member call or
+    // static call via a function pointer still refuses.
+    refuses(
+        "struct H { static int check(int,const char*); }; using Fn = int(*)(int,const char*); static Fn fp = &H::check;",
+        "fp((expr), #expr)",
+    );
     refuses("extern \"C\" unsigned long strlen(const char*);", "((expr) + int(strlen(#expr)))");
 }
 

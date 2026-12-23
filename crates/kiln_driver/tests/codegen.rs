@@ -3772,3 +3772,124 @@ fn libstdcxx_map_insert_hint_pair_ctor_ir() {
         }
     }
 }
+
+#[test]
+fn out_of_line_static_member_through_using_emits_no_ir_and_valid_twin_emits_own_symbol() {
+    let d = scratch("wp5521-static-member-using-ir");
+    let invalid_src = "\
+struct B { static int s; };
+struct D : B { using B::s; };
+int D::s = 7;
+int main() { return B::s; }
+";
+    let valid_src = "\
+struct B { static int s; };
+struct D : B { static int t; };
+int D::t = 7;
+int main() { return D::t; }
+";
+    std::fs::write(d.join("invalid.cpp"), invalid_src).unwrap();
+    std::fs::write(d.join("valid.cpp"), valid_src).unwrap();
+
+    for compat in ["19", "22"] {
+        let bad = kiln_in(
+            &d,
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                &format!("-fclang-compat={compat}"),
+                "-S",
+                "-emit-llvm",
+                "-o",
+                "-",
+                "invalid.cpp",
+            ],
+        );
+        assert_ne!(
+            bad.status.code(),
+            Some(0),
+            "compat {compat}: out-of-line def through base using must fail"
+        );
+        let bad_ir = text(&bad.stdout);
+        assert!(bad_ir.is_empty(), "compat {compat}: failed unit must emit 0 IR, got:\n{bad_ir}");
+        let bad_err = text(&bad.stderr);
+        assert!(
+            bad_err.contains("error: no member named 's' in 'D'"),
+            "compat {compat}: unexpected stderr:\n{bad_err}"
+        );
+
+        let ok = kiln_in(
+            &d,
+            &[
+                "-std=c++20",
+                "--target=aarch64-unknown-linux-gnu",
+                &format!("-fclang-compat={compat}"),
+                "-S",
+                "-emit-llvm",
+                "-o",
+                "-",
+                "valid.cpp",
+            ],
+        );
+        assert_eq!(
+            ok.status.code(),
+            Some(0),
+            "compat {compat}: valid twin failed:\n{}",
+            text(&ok.stderr)
+        );
+        let ok_ir = text(&ok.stdout);
+        assert!(
+            ok_ir.contains("@_ZN1D1tE = dso_local global i32 7"),
+            "compat {compat}: expected D::t symbol in IR:\n{ok_ir}"
+        );
+        assert!(
+            !ok_ir.contains("@_ZN1B1sE"),
+            "compat {compat}: unexpected B::s symbol in IR:\n{ok_ir}"
+        );
+    }
+}
+
+/// WP-5530: `p->template m<int>(1)` on a concrete class object in SFINAE runs
+/// the object half of the member access (completing the class and marking its
+/// debuginfo definition required) before diagnosing the non-template member, so
+/// `-g` emits a complete `DICompositeType` with `elements:` and no
+/// `DIFlagFwdDecl` for both plain structs and class template specializations.
+#[test]
+fn debug_member_template_kw_completes_class() {
+    let d = scratch("wp5530-debug-member-template-kw");
+    let cases = [
+        (
+            "plain.cpp",
+            "S",
+            "struct S { int m; };\n\
+             template<class T> auto f(T* p, int) -> decltype(p->template m<int>(1)) { return 0; }\n\
+             template<class T> long f(T*, long) { return 0; }\n\
+             int use(S* s) { return (int)f(s, 0); }\n",
+        ),
+        (
+            "tmpl.cpp",
+            "W<int>",
+            "template<class U> struct W { U m; typedef U td; };\n\
+             template<class T> auto f(T* p, int) -> decltype(p->template td<int>(1)) { return 0; }\n\
+             template<class T> long f(T*, long) { return 0; }\n\
+             int use(W<int>* s) { return (int)f(s, 0); }\n",
+        ),
+    ];
+    for (file, name, src) in cases {
+        std::fs::write(d.join(file), src).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let o = kiln_in(&d, &["-std=c++20", compat, "-g", "-S", "-emit-llvm", "-o", "-", file]);
+            assert_eq!(o.status.code(), Some(0), "{file} {compat}: {}", text(&o.stderr));
+            let ir = text(&o.stdout);
+            let line = ir
+                .lines()
+                .find(|l| l.contains("DICompositeType") && l.contains(&format!("name: \"{name}\"")))
+                .unwrap_or_else(|| panic!("{file} {compat}: missing DICompositeType for {name}"));
+            assert!(line.contains("elements:"), "{file} {compat}: expected elements in {line}");
+            assert!(
+                !line.contains("DIFlagFwdDecl"),
+                "{file} {compat}: unexpected DIFlagFwdDecl in {line}"
+            );
+        }
+    }
+}

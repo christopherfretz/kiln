@@ -1,0 +1,174 @@
+26:20-26:21  base  'B' -> B@10:8 in=D@26:8 routes=ord(::->B@10:8)
+27:9-27:10  nns  'B' -> B@10:8 found=B@10:8 in=D::m@27:12 how=injected
+27:12-27:13  using-decl  'm' -> B::m@11:7 q=27:9 in=D::m@27:12
+29:12-29:13  base  'B' -> B@10:8 in=E@29:8 routes=ord(::->B@10:8)
+30:9-30:10  nns  'B' -> B@10:8 found=B@10:8 in=E::ov@30:12 how=injected
+30:12-30:14  using-decl  'ov' -> B::ov@23:7 q=30:9 in=E::ov@30:12
+33:32-33:33  type  'T' -> T@33:16 in=p@33:35
+33:55-33:56  expr  'p' -> p@33:35 in=f_plain@33:24
+33:67-33:72  template  'plain' -> (dependent) in=f_plain@33:24 held
+33:67-33:72  template  'plain' -> (unresolved) found=B::plain@15:7 key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><D>#signature/e0 naming=D@26:8 failed
+33:67-33:72  template  'plain' -> (unresolved) found=B::plain@15:7 key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><E>#signature/e0 naming=E@29:8 failed
+34:32-34:33  type  'T' -> T@34:16 in=(anonymous)@34:34
+36:31-36:32  type  'T' -> T@36:16 in=p@36:34
+36:54-36:55  expr  'p' -> p@36:34 in=f_nest@36:24
+36:66-36:67  template  'N' -> (dependent) in=f_nest@36:24 held
+36:66-36:67  template  'N' -> (unresolved) found=B::N@16:10 key=deduce:f_nest(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template N<int>(1)) template<type-parameter-0-0><E>#signature/e0 naming=E@29:8 failed
+37:31-37:32  type  'T' -> T@37:16 in=(anonymous)@37:33
+39:31-39:32  type  'T' -> T@39:16 in=p@39:34
+39:54-39:55  expr  'p' -> p@39:34 in=f_data@39:24
+39:66-39:67  template  'm' -> (dependent) in=f_data@39:24 held
+39:66-39:67  template  'm' -> (unresolved) found=B::m@11:7 key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><E>#signature/e0 naming=E@29:8 failed
+39:66-39:67  template  'm' -> (unresolved) found=D::m@27:12 key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><D>#signature/e0 naming=D@26:8 failed
+40:31-40:32  type  'T' -> T@40:16 in=(anonymous)@40:33
+42:33-42:34  type  'T' -> T@42:16 in=p@42:36
+42:56-42:57  expr  'p' -> p@42:36 in=f_static@42:24
+42:68-42:70  template  'sm' -> (dependent) in=f_static@42:24 held
+42:68-42:70  template  'sm' -> (unresolved) found=B::sm@12:14 key=deduce:f_static(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template sm<int>(1)) template<type-parameter-0-0><E>#signature/e0 naming=E@29:8 failed
+43:33-43:34  type  'T' -> T@43:16 in=(anonymous)@43:35
+45:31-45:32  type  'T' -> T@45:16 in=p@45:34
+45:54-45:55  expr  'p' -> p@45:34 in=f_enum@45:24
+45:66-45:68  template  'EV' -> (dependent) in=f_enum@45:24 held
+45:66-45:68  template  'EV' -> (unresolved) found=B::EV@13:10 key=deduce:f_enum(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template EV<int>(1)) template<type-parameter-0-0><E>#signature/e0 naming=E@29:8 failed
+46:31-46:32  type  'T' -> T@46:16 in=(anonymous)@46:33
+48:34-48:35  type  'T' -> T@48:16 in=p@48:37
+48:57-48:58  expr  'p' -> p@48:37 in=f_typedef@48:24
+48:69-48:71  template  'TD' -> (dependent) in=f_typedef@48:24 held
+48:69-48:71  template  'TD' -> (unresolved) found=B::TD@14:15 key=deduce:f_typedef(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template TD<int>(1)) template<type-parameter-0-0><E>#signature/e0 naming=E@29:8 failed
+49:34-49:35  type  'T' -> T@49:16 in=(anonymous)@49:36
+51:31-51:32  type  'T' -> T@51:16 in=p@51:34
+51:54-51:55  expr  'p' -> p@51:34 in=f_anon@51:24
+51:66-51:70  template  'anon' -> (dependent) in=f_anon@51:24 held
+51:66-51:70  template  'anon' -> (unresolved) found=B::(anonymous union at member-template-kw-non-template-sfinae.cpp:17:3)::anon@18:9 key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 naming=B@10:8 failed
+51:66-51:70  template  'anon' -> (unresolved) found=B::(anonymous union at member-template-kw-non-template-sfinae.cpp:17:3)::anon@18:9 key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 naming=D@26:8 failed
+52:31-52:32  type  'T' -> T@52:16 in=(anonymous)@52:33
+54:32-54:33  type  'T' -> T@54:16 in=p@54:35
+54:55-54:56  expr  'p' -> p@54:35 in=f_sanon@54:24
+54:67-54:73  template  's_anon' -> (dependent) in=f_sanon@54:24 held
+54:67-54:73  template  's_anon' -> (unresolved) found=B::(anonymous struct at member-template-kw-non-template-sfinae.cpp:20:3)::s_anon@21:9 key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 naming=B@10:8 failed
+54:67-54:73  template  's_anon' -> (unresolved) found=B::(anonymous struct at member-template-kw-non-template-sfinae.cpp:20:3)::s_anon@21:9 key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 naming=D@26:8 failed
+55:32-55:33  type  'T' -> T@55:16 in=(anonymous)@55:34
+57:29-57:30  type  'T' -> T@57:16 in=p@57:32
+57:52-57:53  expr  'p' -> p@57:32 in=f_ov@57:24
+57:64-57:66  template  'ov' -> (dependent) in=f_ov@57:24 held
+57:64-57:66  template  'ov' -> (unresolved) found=B::ov@23:7 key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><B>#signature/e0 naming=B@10:8 failed
+57:64-57:66  template  'ov' -> (unresolved) found=E::ov@30:12 key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><E>#signature/e0 naming=E@29:8 failed
+58:29-58:30  type  'T' -> T@58:16 in=(anonymous)@58:31
+60:9-60:10  type  'B' -> B@10:8 in=b@60:12 routes=ord(::->B@10:8)
+60:15-60:16  type  'D' -> D@26:8 in=d@60:18 routes=ord(::->D@26:8)
+60:21-60:22  type  'E' -> E@29:8 in=e@60:24 routes=ord(::->E@29:8)
+61:10-61:17  expr  'f_plain' -> f_plain<D>@34:24 found=f_plain@34:24 in=use@60:5 how=both adl-ns=:: adl-cls=D@26:8,B@10:8 adl-bring=::<-D@26:8,B@10:8 routes=ord(::->f_plain@34:24),adl-ns(::->f_plain@34:24)
+61:18-61:19  expr  'd' -> d@60:18 in=use@60:5
+61:26-61:33  expr  'f_plain' -> f_plain<E>@34:24 found=f_plain@34:24 in=use@60:5 how=both adl-ns=:: adl-cls=E@29:8,B@10:8 adl-bring=::<-E@29:8,B@10:8 routes=ord(::->f_plain@34:24),adl-ns(::->f_plain@34:24)
+61:34-61:35  expr  'e' -> e@60:24 in=use@60:5
+62:10-62:16  expr  'f_nest' -> f_nest<E>@37:24 found=f_nest@37:24 in=use@60:5 how=both adl-ns=:: adl-cls=E@29:8,B@10:8 adl-bring=::<-E@29:8,B@10:8 routes=ord(::->f_nest@37:24),adl-ns(::->f_nest@37:24)
+62:17-62:18  expr  'e' -> e@60:24 in=use@60:5
+63:10-63:16  expr  'f_data' -> f_data<D>@40:24 found=f_data@40:24 in=use@60:5 how=both adl-ns=:: adl-cls=D@26:8,B@10:8 adl-bring=::<-D@26:8,B@10:8 routes=ord(::->f_data@40:24),adl-ns(::->f_data@40:24)
+63:17-63:18  expr  'd' -> d@60:18 in=use@60:5
+63:25-63:31  expr  'f_data' -> f_data<E>@40:24 found=f_data@40:24 in=use@60:5 how=both adl-ns=:: adl-cls=E@29:8,B@10:8 adl-bring=::<-E@29:8,B@10:8 routes=ord(::->f_data@40:24),adl-ns(::->f_data@40:24)
+63:32-63:33  expr  'e' -> e@60:24 in=use@60:5
+64:10-64:18  expr  'f_static' -> f_static<E>@43:24 found=f_static@43:24 in=use@60:5 how=both adl-ns=:: adl-cls=E@29:8,B@10:8 adl-bring=::<-E@29:8,B@10:8 routes=ord(::->f_static@43:24),adl-ns(::->f_static@43:24)
+64:19-64:20  expr  'e' -> e@60:24 in=use@60:5
+65:10-65:16  expr  'f_enum' -> f_enum<E>@46:24 found=f_enum@46:24 in=use@60:5 how=both adl-ns=:: adl-cls=E@29:8,B@10:8 adl-bring=::<-E@29:8,B@10:8 routes=ord(::->f_enum@46:24),adl-ns(::->f_enum@46:24)
+65:17-65:18  expr  'e' -> e@60:24 in=use@60:5
+66:10-66:19  expr  'f_typedef' -> f_typedef<E>@49:24 found=f_typedef@49:24 in=use@60:5 how=both adl-ns=:: adl-cls=E@29:8,B@10:8 adl-bring=::<-E@29:8,B@10:8 routes=ord(::->f_typedef@49:24),adl-ns(::->f_typedef@49:24)
+66:20-66:21  expr  'e' -> e@60:24 in=use@60:5
+67:10-67:16  expr  'f_anon' -> f_anon<B>@52:24 found=f_anon@52:24 in=use@60:5 how=both adl-ns=:: adl-cls=B@10:8 adl-bring=::<-B@10:8 routes=ord(::->f_anon@52:24),adl-ns(::->f_anon@52:24)
+67:17-67:18  expr  'b' -> b@60:12 in=use@60:5
+67:25-67:31  expr  'f_anon' -> f_anon<D>@52:24 found=f_anon@52:24 in=use@60:5 how=both adl-ns=:: adl-cls=D@26:8,B@10:8 adl-bring=::<-D@26:8,B@10:8 routes=ord(::->f_anon@52:24),adl-ns(::->f_anon@52:24)
+67:32-67:33  expr  'd' -> d@60:18 in=use@60:5
+67:40-67:41  expr  'b' -> b@60:12 in=use@60:5
+67:43-67:47  member  'anon' -> B::(anonymous union at member-template-kw-non-template-sfinae.cpp:17:3)::anon@18:9 in=use@60:5
+68:10-68:17  expr  'f_sanon' -> f_sanon<B>@55:24 found=f_sanon@55:24 in=use@60:5 how=both adl-ns=:: adl-cls=B@10:8 adl-bring=::<-B@10:8 routes=ord(::->f_sanon@55:24),adl-ns(::->f_sanon@55:24)
+68:18-68:19  expr  'b' -> b@60:12 in=use@60:5
+68:26-68:33  expr  'f_sanon' -> f_sanon<D>@55:24 found=f_sanon@55:24 in=use@60:5 how=both adl-ns=:: adl-cls=D@26:8,B@10:8 adl-bring=::<-D@26:8,B@10:8 routes=ord(::->f_sanon@55:24),adl-ns(::->f_sanon@55:24)
+68:34-68:35  expr  'd' -> d@60:18 in=use@60:5
+68:42-68:43  expr  'b' -> b@60:12 in=use@60:5
+68:45-68:51  member  's_anon' -> B::(anonymous struct at member-template-kw-non-template-sfinae.cpp:20:3)::s_anon@21:9 in=use@60:5
+69:10-69:14  expr  'f_ov' -> f_ov<B>@58:24 found=f_ov@58:24 in=use@60:5 how=both adl-ns=:: adl-cls=B@10:8 adl-bring=::<-B@10:8 routes=ord(::->f_ov@58:24),adl-ns(::->f_ov@58:24)
+69:15-69:16  expr  'b' -> b@60:12 in=use@60:5
+69:23-69:27  expr  'f_ov' -> f_ov<E>@58:24 found=f_ov@58:24 in=use@60:5 how=both adl-ns=:: adl-cls=E@29:8,B@10:8 adl-bring=::<-E@29:8,B@10:8 routes=ord(::->f_ov@58:24),adl-ns(::->f_ov@58:24)
+69:28-69:29  expr  'e' -> e@60:24 in=use@60:5
+keys  key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 fail=sema_template_kw_refers_to_non_template at=51:66
+keys  key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 place=written:expr@67:10
+keys  key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 discarded-only=candidate:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0>@51:24 for=written:expr@67:10@67:10
+keys  key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 fail=sema_template_kw_refers_to_non_template at=51:66
+keys  key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 place=written:expr@67:25
+keys  key=deduce:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 discarded-only=candidate:f_anon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template anon<int>(1)) template<type-parameter-0-0>@51:24 for=written:expr@67:25@67:25
+keys  key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><D>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><D>#signature/e0 fail=sema_template_kw_refers_to_non_template at=39:66
+keys  key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><D>#signature/e0 place=written:expr@63:10
+keys  key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><D>#signature/e0 discarded-only=candidate:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0>@39:24 for=written:expr@63:10@63:10
+keys  key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><E>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><E>#signature/e0 fail=sema_template_kw_refers_to_non_template at=39:66
+keys  key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><E>#signature/e0 place=written:expr@63:25
+keys  key=deduce:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0><E>#signature/e0 discarded-only=candidate:f_data(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template m<int>(1)) template<type-parameter-0-0>@39:24 for=written:expr@63:25@63:25
+keys  key=deduce:f_enum(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template EV<int>(1)) template<type-parameter-0-0><E>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_enum(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template EV<int>(1)) template<type-parameter-0-0><E>#signature/e0 fail=sema_template_kw_refers_to_non_template at=45:66
+keys  key=deduce:f_enum(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template EV<int>(1)) template<type-parameter-0-0><E>#signature/e0 place=written:expr@65:10
+keys  key=deduce:f_enum(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template EV<int>(1)) template<type-parameter-0-0><E>#signature/e0 discarded-only=candidate:f_enum(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template EV<int>(1)) template<type-parameter-0-0>@45:24 for=written:expr@65:10@65:10
+keys  key=deduce:f_nest(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template N<int>(1)) template<type-parameter-0-0><E>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_nest(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template N<int>(1)) template<type-parameter-0-0><E>#signature/e0 fail=sema_template_kw_refers_to_non_template at=36:66
+keys  key=deduce:f_nest(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template N<int>(1)) template<type-parameter-0-0><E>#signature/e0 place=written:expr@62:10
+keys  key=deduce:f_nest(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template N<int>(1)) template<type-parameter-0-0><E>#signature/e0 discarded-only=candidate:f_nest(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template N<int>(1)) template<type-parameter-0-0>@36:24 for=written:expr@62:10@62:10
+keys  key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><B>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><B>#signature/e0 fail=sema_template_kw_refers_to_non_template at=57:64
+keys  key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><B>#signature/e0 place=written:expr@69:10
+keys  key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><B>#signature/e0 discarded-only=candidate:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0>@57:24 for=written:expr@69:10@69:10
+keys  key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><E>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><E>#signature/e0 fail=sema_template_kw_refers_to_non_template at=57:64
+keys  key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><E>#signature/e0 place=written:expr@69:23
+keys  key=deduce:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0><E>#signature/e0 discarded-only=candidate:f_ov(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template ov<int>(1)) template<type-parameter-0-0>@57:24 for=written:expr@69:23@69:23
+keys  key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><D>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><D>#signature/e0 fail=sema_template_kw_refers_to_non_template at=33:67
+keys  key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><D>#signature/e0 place=written:expr@61:10
+keys  key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><D>#signature/e0 discarded-only=candidate:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0>@33:24 for=written:expr@61:10@61:10
+keys  key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><E>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><E>#signature/e0 fail=sema_template_kw_refers_to_non_template at=33:67
+keys  key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><E>#signature/e0 place=written:expr@61:26
+keys  key=deduce:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0><E>#signature/e0 discarded-only=candidate:f_plain(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template plain<int>(1)) template<type-parameter-0-0>@33:24 for=written:expr@61:26@61:26
+keys  key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 fail=sema_template_kw_refers_to_non_template at=54:67
+keys  key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 place=written:expr@68:10
+keys  key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><B>#signature/e0 discarded-only=candidate:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0>@54:24 for=written:expr@68:10@68:10
+keys  key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 fail=sema_template_kw_refers_to_non_template at=54:67
+keys  key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 place=written:expr@68:26
+keys  key=deduce:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0><D>#signature/e0 discarded-only=candidate:f_sanon(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template s_anon<int>(1)) template<type-parameter-0-0>@54:24 for=written:expr@68:26@68:26
+keys  key=deduce:f_static(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template sm<int>(1)) template<type-parameter-0-0><E>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_static(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template sm<int>(1)) template<type-parameter-0-0><E>#signature/e0 fail=sema_template_kw_refers_to_non_template at=42:68
+keys  key=deduce:f_static(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template sm<int>(1)) template<type-parameter-0-0><E>#signature/e0 place=written:expr@64:10
+keys  key=deduce:f_static(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template sm<int>(1)) template<type-parameter-0-0><E>#signature/e0 discarded-only=candidate:f_static(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template sm<int>(1)) template<type-parameter-0-0>@42:24 for=written:expr@64:10@64:10
+keys  key=deduce:f_typedef(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template TD<int>(1)) template<type-parameter-0-0><E>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f_typedef(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template TD<int>(1)) template<type-parameter-0-0><E>#signature/e0 fail=sema_template_kw_refers_to_non_template at=48:69
+keys  key=deduce:f_typedef(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template TD<int>(1)) template<type-parameter-0-0><E>#signature/e0 place=written:expr@66:10
+keys  key=deduce:f_typedef(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template TD<int>(1)) template<type-parameter-0-0><E>#signature/e0 discarded-only=candidate:f_typedef(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template TD<int>(1)) template<type-parameter-0-0>@48:24 for=written:expr@66:10@66:10
+token-less  13:15  builtin-conversion -> (builtin) in=B@10:8 how=builtin
+token-less  34:51  builtin-conversion -> (builtin) in=f_plain@34:24 how=builtin
+token-less  37:50  builtin-conversion -> (builtin) in=f_nest@37:24 how=builtin
+token-less  40:50  builtin-conversion -> (builtin) in=f_data@40:24 how=builtin
+token-less  43:52  builtin-conversion -> (builtin) in=f_static@43:24 how=builtin
+token-less  46:50  builtin-conversion -> (builtin) in=f_enum@46:24 how=builtin
+token-less  49:53  builtin-conversion -> (builtin) in=f_typedef@49:24 how=builtin
+token-less  52:50  builtin-conversion -> (builtin) in=f_anon@52:24 how=builtin
+token-less  55:51  builtin-conversion -> (builtin) in=f_sanon@55:24 how=builtin
+token-less  58:48  builtin-conversion -> (builtin) in=f_ov@58:24 how=builtin
+token-less  61:21  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  61:37  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  62:20  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  63:20  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  63:35  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  64:22  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  65:20  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  66:23  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  67:20  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  67:35  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  67:43  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  68:21  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  68:37  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  68:45  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  69:18  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  69:21  builtin-conversion -> (builtin) in=use@60:5 how=builtin
+token-less  69:31  builtin-conversion -> (builtin) in=use@60:5 how=builtin

@@ -1091,6 +1091,43 @@ translation unit that fails costs about what it costs clang:
     base or dependent-base using-declaration reports
     `sema_member_def_no_match` / `sema_member_decl_no_match` (with
     `note: ... defined here` at compat >= 22), matching clang 19 and 22.
+  - under `[dcl.meaning.general]/3` and `[class.static.data]/3` (WP-5521),
+    `prev_candidates_dn` for a `CXXRecord` qualifier inspects
+    `lookup_in_dn(...).found` and drops `UsingShadow`,
+    `ConstructorUsingShadow`, `UnresolvedUsingValue`, and
+    `UnresolvedUsingTypename`, so out-of-line static data member and member
+    variable-template definitions (and explicit specializations of a class
+    template's static data member) through a base or dependent-base
+    using-declaration never bind to or define the base member and report
+    `sema_no_member` with no notes, matching clang 19 and 22;
+    `defers_method_friend` keeps its own `.decls` lookup (unwrapping
+    non-dependent base `UsingShadow`s): for a qualified member friend inside a
+    templated class or dependent context where the named class does not enclose
+    the lexical context and at least one of the friend's own template head,
+    function type, or qualifier NNS is dependent (a friend depending on no
+    template parameter is matched at definition), deferral requires every
+    declaration in `lookup_in_dn(def, dname, LookupKind::Ordinary).decls`
+    (after `strip_shadow`) to be a function or `FunctionTemplate`; when that
+    holds, a dependent qualifier defers unconditionally (including a lone
+    non-dependent base `using A::f;` alongside a dependent base `M<T>` in
+    either base order), and a non-dependent class qualifier defers when lookup
+    is non-empty and `pick_prev_function` does not already match an identical
+    `CXXMethod` signature (as pinned for `friend void FnDer::f(U);` in
+    `dcl.meaning/qualified-class-using-static-member-ok.cpp`, matching clang 19
+    and 22, with its instantiated rejection pinned in
+    `dcl.meaning/qualified-class-using-static-member-errors.cpp`). When the
+    lookup set contains an `UnresolvedUsingValue` — either from a dependent
+    base (`using DB<T>::f;`), from a class not known to be a base because the
+    class has a dependent base (`struct D : M<T> { using B::f; }`), or mixed
+    with a non-dependent base using-shadow (`struct D : A, B<T> { using A::f;
+    using B<T>::f; }`) — `defers_method_friend` returns `false` and kiln
+    matches and rejects at template definition (with the no-match error or
+    `cannot befriend target of using declaration`), whereas clang 19 and 22
+    accept until instantiation (known pre-existing gap, tracked as WP-5528;
+    xfail repros in
+    `class.friend/uninstantiated-friend-dependent-base-using.cpp`,
+    `class.friend/uninstantiated-friend-indirect-dep-base-using.cpp`, and
+    `class.friend/uninstantiated-friend-mixed-base-using.cpp`).
   In addition (WP-3819):
   - under `[temp.inst]/4` and `[basic.def.odr]/1`, instantiating a class
     template (or partial specialization / nested class of one) that defines a

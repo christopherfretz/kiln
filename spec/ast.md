@@ -7559,13 +7559,15 @@ inputs as `Unknown`.
   instantiation of a function template, class template member, nested class
   member, or member function template; still excluding `constexpr`, `consteval`,
   immediate-escalating, and local-class bodies), `stringized_literal_kind_in`
-  runs the existing D1–D3 proof (keeping D1/D3 callee `ordinary_context` rules
-  unchanged so template callees and template-class constructors still read
-  `Unknown`) and also records `LengthObserved` for a non-decayed literal
+  runs the D1–D3, R1–R3, and WP-5543 qualified-static-member proofs (keeping
+  D1/D3 callee `ordinary_context` rules unchanged so namespace-scope template
+  callees, template-class constructors, and members of class templates still
+  read `Unknown`) and also records `LengthObserved` for a non-decayed literal
   argument of a `CXXMemberCallExpr`. A concrete body's `Unknown` is not a
-  refutation of decay—it means only that the D1–D3 rules did not prove runtime
-  pointer decay for that call shape (for instance, member calls, template
-  callees, overloaded or attributed callees, or converting constructors).
+  refutation of decay—it means only that those proof rules did not prove runtime
+  pointer decay for that call shape (for instance, non-static member calls,
+  namespace-scope template callees, attributed callees, or converting
+  constructors).
 - **Lambdas**. A lambda call operator's implicit `constexpr` ([expr.prim.lambda.closure]/5)
   does not block `Deferred` in a pattern because `Deferred` makes no claim
   about constant evaluation; the `constexpr` and immediate-function gate stays
@@ -7590,6 +7592,407 @@ inputs as `Unknown`.
   AST and requires no PCH snapshot, module image, or AST format change; it
   returns identical answers after PCH snapshot and C++20 module declaration
   image restore.
+
+WP-5518 adds the unit-wide aggregate query
+`stringized_literal_holders(session, literal)` and its by-location twin
+`stringized_literal_holders_at(session, at)`, returning `StringizedHolders`
+(`holders: Vec<StringizedHolder>`, `exact: bool`,
+`inexact_reason: Option<HoldersInexactReason>`, `verdict: StringizedKind`)
+from a lazy per-session index built once on first call (sessions that never
+call either query pay nothing):
+
+- **Direct holders**. `holders` lists, in `DeclId` order (the order in which
+  kiln created the declarations): deterministic for a unit and its options; a
+  specialization created by a use before the pattern's definition precedes the
+  pattern; a client must not read meaning into the position. It includes every
+  accepted function-like definition (ordinary function, template pattern,
+  implicit or explicit specialization with a body here, class-template or
+  specialization member, lambda call-operator pattern and each of its
+  specializations) whose own body directly holds `literal`, paired with that
+  holder's own-use `StringizedKind` judgement. Direct means a function that
+  reaches `literal` only through a lexically nested lambda is not listed; the
+  lambda's call operator (pattern and each specialization) is. A literal used
+  as a plain call argument inside a lambda body answers `Unknown` today
+  (unchanged from WP-5503). Under the WP-5527 total path-coverage rule below,
+  an occurrence reached in a body through a construct outside the evaluated
+  call/bound walker without a proven call covering the path (such as a direct
+  occurrence in a structured binding initializer, range-for body or
+  init-statement, `if constexpr`, capture initializer, parenthesized aggregate
+  initialization, or `try`/`asm`/coroutine statement) attributes `Unknown` to
+  that holder unless the holder also observes the array bound (whereas a
+  literal that is the range-for range initializer, e.g.
+  `for (char c : S(range))`, belongs to the implicit `__range` variable and
+  reads `holders: []`, `exact: false`, `NonBodyOccurrence`, `Unknown`). A
+  literal inside a parenthesized aggregate initializer answers `Decays` only
+  when the same call node is also reached by the evaluated walk on another path
+  (such as a shared pack-expansion call where another element is reached by the
+  evaluated walk), while lone forms (`Agg(rep(#x, 1))`, `Agg v(rep(#x, 1))`, or
+  a pack whose elements are all aggregates) answer exact `Unknown`.
+  Child-lambda discovery for an accepted holder walks **only** the following
+  closed set of statement positions and expression forms:
+  - *Statement positions*: `CompoundStmt`, `ExprStmt`, `ReturnStmt`, ordinary
+    `IfStmt` (`IfKind::Ordinary` only — `if constexpr` and `if consteval` are
+    never walked, whatever their condition variable is), `SwitchStmt`,
+    `CaseStmt` sub-statement, `DefaultStmt` sub-statement, `WhileStmt`,
+    `ForStmt`, `DoStmt` (including `init`, non-`constexpr` `cond_var`
+    initializers, `cond`, `inc`, and body), `DeclStmt` non-`constexpr` variable
+    initializers, and C++20 `CXXForRangeStmt` init-statements (`DeclStmt`
+    non-`constexpr` variable initializers and `ExprStmt` expressions only). It
+    does **not** enter `try` blocks or `catch` handlers, labels (`LabelStmt`),
+    attributed statements (`AttributedStmt`), range-for bodies, `if constexpr`,
+    `if consteval`, `asm`, coroutine, or expansion statements.
+  - *Expression forms*:
+    - The `lambda_roots` search (`find_lambdas_in_expr` — fed by non-`constexpr`
+      variable initializers in `DeclStmt`, ordinary `if`/`switch`/`while`/`for`/
+      `do` condition declarations, and C++20 range-for `DeclStmt`
+      init-statements; C++20 range-for `ExprStmt` init-statements; and capture
+      initializers of discovered `LambdaExpr`s) enters **only**: `LambdaExpr`
+      (recording its call operator and also searching its capture initializers),
+      non-builtin `CallExpr`, `ParenExpr`, `ImplicitCastExpr`,
+      `ExprWithCleanups`, `CXXBindTemporaryExpr`, `MaterializeTemporaryExpr`,
+      `UnaryOperator`, `BinaryOperator`, `ConditionalOperator`,
+      `CStyleCastExpr`, `CXXStaticCastExpr`, `CXXFunctionalCastExpr`,
+      `CXXOperatorCallExpr`, `CXXMemberCallExpr`, `CXXConstructExpr`,
+      `CXXTemporaryObjectExpr`, `CXXUnresolvedConstructExpr`, `MemberExpr`,
+      `CXXDependentScopeMemberExpr`, and `InitListExpr` (braced aggregate/list
+      initialization).
+    - The evaluated `roots` walk (`HolderWalker::inspect` — fed by `ExprStmt`,
+      `ReturnStmt`, and condition/increment expressions) discovers `LambdaExpr`
+      directly (pushing its capture initializers into `lambda_roots`) and
+      descends **only** through `ParenExpr`, `ImplicitCastExpr`,
+      `ExprWithCleanups`, `CXXBindTemporaryExpr`, `MaterializeTemporaryExpr`,
+      `UnaryOperator`, `BinaryOperator`, `ConditionalOperator`,
+      `CStyleCastExpr`, `CXXStaticCastExpr`, `CXXFunctionalCastExpr`,
+      `CallExpr` when deferred in a pattern, calling a direct function, or
+      calling a `LambdaExpr` directly (pushing the lambda callee into
+      `lambda_roots`; not indirect function-pointer calls), `CXXMemberCallExpr`,
+      `CXXOperatorCallExpr`, non-list non-`initializer_list` `CXXConstructExpr`
+      under `CXXFunctionalCastExpr`, non-list non-`initializer_list`
+      `CXXTemporaryObjectExpr`, non-list `CXXUnresolvedConstructExpr` in a
+      pattern, `MemberExpr`, and `CXXDependentScopeMemberExpr` in a pattern (it
+      does not enter `InitListExpr` or list-init constructors in bare
+      expression/return statements).
+    - Neither walk enters parenthesized aggregate initialization
+      (`CXXParenListInitExpr`, e.g. `P([]{...}, 1)`), `std::initializer_list`
+      constructor initialization (`CXXStdInitializerListExpr`, e.g.
+      `IL{[]{...}}`), `new`-expressions (`CXXNewExpr`), builtin calls, fold
+      expressions (`CXXFoldExpr`), statement expressions (`StmtExpr`),
+      unevaluated operands, or default arguments/member initializers.
+  - *Judgement of discovered lambdas*: a discovered lambda holder preserves
+    `LengthObserved` for bound observers, answers exact `Deferred` only when
+    the literal is an argument of a deferred call (or dependent
+    `CXXUnresolvedConstructExpr` / dependent `<<`) in an uninstantiated generic
+    lambda with no uncovered path and no bound observer, and answers exact
+    `Unknown` otherwise (including a non-dependent call inside a generic
+    lambda; never `Decays`). A lambda in any other expression form or statement
+    position is not discovered, and `stringized_literal_holders` answers
+    `holders: []`, `exact: false`, `DisallowedHolder`, `Unknown`.
+- **Exactness and `HoldersInexactReason`**. `exact` is `true` only when
+  `holders` is guaranteed to cover every place in this translation unit where
+  `literal` is evaluated or observed; unreachable tentative-parse orphan
+  expressions are excluded by `Ast::reachable_exprs()` and do not cause
+  inexactness. Otherwise `exact` is `false` and `inexact_reason` reports the
+  first applicable cause in fixed priority order:
+  1. `InvalidOrNonStringLiteral`: out-of-range `ExprId`, unreachable orphan,
+     non-`StringLiteral`, plain file-spelled literal (no macro-delivered token
+     location), or unmatched delivered `Loc` (for `stringized_literal_holders_at`);
+     `holders` is empty.
+  2. `ImportedUnit`: `literal` or any declaration holding it belongs to an
+     imported unit (named module or header unit) whose BMI image may omit
+     non-inline bodies. A declaration owned by an imported unit
+     (`ast.modules.owner(d).unit != 0`) or a function-template specialization
+     (`TemplLinkKind::Specialization`) whose primary template is owned by an
+     imported unit is conservatively treated as belonging to the imported unit
+     even when defined in the importing unit. By contrast, members of explicit
+     specializations of imported class templates (both out-of-line member
+     specializations such as `template<> int PB<int>::m(int)` and members of an
+     explicit class specialization `template<> struct PC<int>`), explicit
+     specializations of member templates created in the importing unit
+     (`template<> template<> int PE<int>::mt<int>(int)`), and partial
+     specializations defined in the importing unit (`template<class T> struct
+     PD<T*>`) are judged by their own owning unit (the importing unit, so
+     `exact == true` when their bodies live in the importing unit); a literal
+     originating in the importing unit's own non-imported declarations is
+     likewise unaffected. PCH snapshot restore preserves the full AST and
+     returns identical answers (in the same `DeclId` order) to a direct parse.
+  3. `DuplicateDeliveredLoc`: more than one reachable `StringLiteral` carries
+     the same macro-delivered token location.
+  4. `DisallowedHolder`: `literal` occurs directly inside a function-like
+     definition refused by `classify_holder` (`constexpr`/`consteval`/immediate,
+     `INVALID`, local class member, lambda in a `requires`-expression, lambda
+     with a disallowed owner, or a lambda in an expression form or statement
+     position not walked for child-lambda discovery).
+  5. `NonBodyOccurrence`: `literal` occurs outside any function-like
+     definition's direct body (variable or static-member initializer, `static`/
+     `constexpr` local variable initializer, range-for range initializer
+     belonging to the implicit `__range` variable, default argument, default
+     member initializer, constructor mem-initializer,
+     `noexcept`/`explicit`/`requires` expression or clause, template argument,
+     `static_assert`, attribute, annotation, array bound, or other non-body AST
+     root).
+  When `inexact_reason` is `ImportedUnit`, `DuplicateDeliveredLoc`,
+  `DisallowedHolder`, or `NonBodyOccurrence`, all classified holders present
+  in the unit are still listed in `holders` as a lower bound.
+- **Verdict**. `verdict` is `LengthObserved` if any listed holder answers
+  `LengthObserved` (even when `!exact`); else `Unknown` if `!exact`,
+  `holders` is empty, or any listed holder answers `Unknown`; else `Deferred`
+  if at least one holder answers `Deferred` and all others answer `Decays`;
+  else `Decays`. Existing `stringized_literal_kind` and
+  `stringized_literal_kind_in` keep their signatures and answers unchanged, and
+  no PCH snapshot, module image, or AST format change is required.
+
+WP-5520 adds three proof rules to the `Decays` positive list of
+`stringized_literal_kind`, `stringized_literal_kind_in`,
+`stringized_argument_certificate`, and `stringized_literal_holders` (and
+`stringized_literal_holders_at`), with no public API change and no PCH snapshot,
+module image, or AST format change:
+
+- **R1 (Block-scope variable initializer and control-statement roots)**. The
+  initializer of a block-scope variable that is `DeclKind::Var`, not a
+  structured binding (`DecompositionDecl`), not `INVALID`, not `constexpr` or
+  `constinit`, automatic (`VarStorage::None` or `Register`, refusing `static`
+  and `extern`), and non-`thread_local` becomes an expression root of the same
+  evaluated walk (`inspect` / `HolderWalker`) when written in a `DeclStmt`, an
+  init-statement (declaration or expression statement), or a condition
+  declaration of an ordinary `if`, `switch`, `while`, `for`, or `do` statement
+  (together with the `switch` condition expression). Only a literal passed as an
+  argument of a proven call (or observed by a direct `sizeof` / array-reference
+  binding) inside that initializer is classified. A block-scope `const` integral
+  variable needs no separate refusal because every accepted callee is
+  non-`constexpr` (and no mode makes an ordinary function, user constructor, or
+  `operator()` implicitly `constexpr`), so a proven call is never evaluated as a
+  core constant expression ([expr.const]/5.2) and its return type does not
+  depend on the literal's bound. The following remain excluded: a literal that
+  is itself the initializer or bound by it (`const char* p = #x`, `auto p = #x`,
+  `auto& r = #x`, `char a[] = #x`), direct/list/copy variable construction
+  (`T v(#x)`, `T v{#x}`, `T v = #x`) and converting-constructor initializers
+  wrapping a call through a bare `CXXConstructExpr` (including C++14 elidable
+  copy-construction), structured bindings, `static`/`thread_local`/`constexpr`/
+  `constinit` locals (which stay `NonBodyOccurrence` in
+  `stringized_literal_holders`), range-for statements including C++20 range-for
+  init-statements, `if constexpr` (including its init-statement and discarded
+  branches) and `if consteval`, default member initializers, default arguments,
+  namespace-scope initializers, constructor mem-initializers, statement
+  expressions inside `sizeof`, nested lambda bodies, and local class members.
+  `stringized_literal_holders` aligns with R1 by visiting condition-variable
+  initializers as direct body-owned local variables (moving them from
+  `NonBodyOccurrence` to exact holder entries) and propagating the enclosing
+  statement's outside-evaluated flag so R1 roots at evaluated scope preserve
+  `Decays` while those nested inside non-evaluated wrappers stay `Unknown`.
+  For child-lambda discovery (while R1 roots remain R1-only and exclude
+  range-for), `DeclStmt` non-`constexpr` variable initializers, ordinary `if`/
+  `switch`/`while`/`for`/`do` non-`constexpr` condition variables (including
+  C++26 structured-binding condition declarations; `if constexpr` and
+  `if consteval` are never walked), and C++20 range-for init-statements
+  (non-`constexpr` declarations and expression init-statements only) feed the
+  closed expression walk above (descending through `CXXConstructExpr`,
+  `InitListExpr`, etc., and **not** through `CXXParenListInitExpr`,
+  `CXXStdInitializerListExpr`, `CXXNewExpr`, `CXXFoldExpr`, or `StmtExpr`, and
+  only at walked statement positions — not inside `try`/`catch`, labels,
+  attributed statements, or range-for bodies). A discovered lambda preserves
+  `LengthObserved` for bound observers, answers exact `Deferred` only for a
+  deferred call (or dependent unresolved construct / `<<`) in an uninstantiated
+  generic lambda, and answers exact `Unknown` otherwise (never `Decays`); a
+  lambda in any other expression form or statement position is not discovered
+  and answers `holders: []`, `exact: false`, `DisallowedHolder`, `Unknown`.
+- **R2 (Non-template call operator)**. A `CXXOperatorCallExpr` for `operator()`
+  at argument index `i >= 1` (parameter `i - 1`) on an object whose canonical
+  type is a complete, non-dependent, non-lambda, non-local, non-pattern class
+  `C` (including a concrete class template specialization) proves `Decays` when
+  a memoized transitive scan of `C` and all its bases finds: every base is
+  complete and non-dependent; across `C` and all bases (including through
+  `using Base::operator();` or a single virtual-base subobject) there is
+  **exactly one** canonical `operator()` declaration, a non-template member
+  function (refusing any second `operator()` in `C` or a base, derived hiding a
+  base's `operator()`, ambiguous lookup across bases, duplicate non-virtual base
+  subobjects, any `operator()` template alongside it, or an unresolved using);
+  and neither `C` nor any base declares a conversion function to a pointer or
+  reference to function (or reference to pointer to function) or any conversion
+  function template ([over.call.object]/2 surrogates; non-function conversions
+  such as `operator bool()` do not refuse). Every redeclaration of the selected
+  `operator()` must have no explicit object parameter, not be `static`,
+  `deleted`, `constexpr`, `consteval`, immediate, immediate-escalating,
+  `INVALID`, or constrained, must pass the D1/D3 attribute and `format`
+  refusals, and must have a fixed parameter `i - 1` (not `...`) of canonical
+  type `const char*` (not `const void*`). When `C` is a class template
+  specialization whose parameter substituted to `const char*` (e.g.,
+  `H<const char*>`), the specialization's concrete parameter qualifies; an
+  array-reference substitution (`H<const char (&)[N]>`) observes the bound, and a
+  dependent object in a template pattern remains `Deferred`.
+- **R3 (Member-template call operator)**. Under the same object, hierarchy,
+  surrogate, and method restrictions as R2, a `CXXOperatorCallExpr` for
+  `operator()` also proves `Decays` when the sole `operator()` declaration
+  across `C` and all bases is a single `FunctionTemplate` (refusing more than
+  one `operator()` template or any non-template `operator()` overload), the
+  callee is an implicit specialization (not an explicit specialization) called
+  with no explicit template arguments, neither the template, its parameters, nor
+  the pattern or specialization carries any constraint (`requires`-clause,
+  type-constraint, or constrained `auto`), and in the member template's own
+  pattern declaration on `C` no parameter pack precedes `i - 1` and parameter
+  `i - 1` is a fixed, non-dependent `const char*` (so the literal takes no part
+  in template argument deduction; a fixed `const char*` before a trailing
+  parameter pack qualifies, while a literal in a pack or dependent parameter
+  position refuses). A friend declaration anywhere that names a specialization
+  of the member-template `operator()` unconditionally marks that specialization
+  with `other_written_attrs`, which refuses when selected (WP-5543). For a
+  class template specialization (such as `G<const char*>`), the pattern is read
+  from the specialization's member template, where class-template parameters
+  are already substituted while member-template parameters remain dependent.
+
+WP-5527 replaces `stringized_literal_holders`'s separate expression allowlist
+with one per-holder total path-coverage rule shared across
+`stringized_literal_kind_in`, `stringized_literal_holders` (and
+`stringized_literal_holders_at`), and `stringized_literal_kind` /
+`stringized_argument_certificate` (no public API change and no PCH snapshot,
+module image, or AST format change):
+
+- **Total path coverage (WP-5527)**. A holder's own-use judgement is `Decays`
+  or `Deferred` only when every path in the holder's direct body to `literal`
+  is covered by a recorded classifying node `(N, literal)` reached through
+  evaluated statements (the same evaluated statement and R1 initializer
+  positions walked by `HolderWalker` / `inspect`) and only the wrappers
+  stripped by `literal()` / `decayed_literal()` (`ParenExpr` and
+  `ImplicitCastExpr` with `ArrayToPointerDecay`, `NoOp`, or `BitCast`), with
+  all covered paths agreeing; any uncovered path (including a second path
+  through a shared `ExprId` under a different cover or outside-evaluated state)
+  downgrades the holder to `Unknown` unless `LengthObserved` already holds.
+  Both `stringized_literal_kind_in` and `stringized_literal_holders` read from
+  this single per-holder index, so `stringized_literal_holders` agrees with
+  `stringized_literal_kind_in(session, h.holder, literal)` for every listed
+  holder `h` (when `h.holder` contains no nested lambda folding into `literal`).
+- **Proof statement (WP-5527 / WP-5534)**. When
+  `stringized_literal_holders(session, literal)` answers `exact == true` and
+  `verdict == Decays`:
+  - *Ordinary (non-template) function* (`holders = [(fn, Decays)]`): proves
+    that `literal` is a reachable, macro-delivered ordinary `StringLiteral`
+    with a unique delivered token location in this unit, not from an imported
+    unit, with no disallowed holder and no non-body occurrence, and that every
+    path from `fn`'s direct body to `literal` is covered by a single proven
+    decaying runtime argument use under one of:
+    - *D1 / D3 / R2 / R3 (non-overloaded callees)*: a non-`constexpr`,
+      non-format-position, non-overloaded callee — specifically a sole free
+      function of that name in the unit taking `const char*` / `const void*` or
+      a variadic `...` position (D1, requiring plain arguments when
+      unqualified), a sole user-declared constructor on a direct temporary
+      taking `const char*` (D3), or a sole canonical `operator()` across a
+      complete non-dependent non-lambda class hierarchy with no surrogate
+      conversion functions or conversion templates (R2 non-template taking
+      `const char*`, or R3 unconstrained member template taking a fixed
+      non-dependent `const char*` parameter with no explicit template
+      arguments). Because no competing overload or literal-deduced template
+      parameter exists, changing `literal`'s array length cannot alter overload
+      resolution, template deduction, a type, a `sizeof`/array-reference
+      binding, or constant-expression evaluation anywhere in this translation
+      unit.
+    - *D2 (standard narrow stream inserter, overloaded `operator<<`)*: an infix
+      `<<` on a `std::basic_ostream<char, std::char_traits<char>>` lvalue (with
+      at most one `DerivedToBase` implicit cast) whose right operand decays
+      directly (`ArrayToPointerDecay` on `StringLiteral`) to `const char*` for
+      a non-`constexpr` specialization of a system-header `::std::operator<<`
+      function template that is not an explicit specialization
+      (`SpecKind != ExplicitSpecialization`, allowing implicit instantiations
+      and explicit instantiation declarations such as `extern template
+      operator<<`), taking `basic_ostream<char, char_traits<char>>&` and
+      `const char*`, AND every `operator<<` declaration anywhere in the
+      translation unit resides in `::std` in a system header (excluding all
+      user-defined `operator<<` overloads, templates, and hidden friends).
+      Although the rvalue stream inserter (`[ostream.rvalue]`,
+      `template<class Ostream, class T> Ostream&& operator<<(Ostream&&, const
+      T&)`) passes the all-in-`::std` screen and deduces `T = char[N]`, D2
+      checks that the left operand is an lvalue (`ValueCategory::LValue`), for
+      which `Ostream` deduces to an lvalue reference and fails its rvalue-stream
+      constraint regardless of `N`, so `[ostream.rvalue]` is never viable for an
+      lvalue stream whatever the literal's bound is, while
+      `[ostream.inserters.character]` character-array inserters take
+      `const char*`. Therefore changing `literal`'s array length cannot alter
+      overload resolution, template deduction, a type, a
+      `sizeof`/array-reference binding, or constant-expression evaluation
+      anywhere in this translation unit.
+    - *WP-5543 (uniform static member overload set)*: a qualified call with no
+      explicit template arguments to a non-`constexpr` static member function
+      or static member function template of a non-template class whose uniform
+      overload set takes exact non-dependent `const char*` at that position
+      with no explicit specialization of any member template of that name, no
+      disallowed or parameter attributes across the set, and no friend
+      declaration naming the selected specialization. Changing `literal`'s
+      array length cannot alter overload resolution, template deduction, a
+      type, a `sizeof`/array-reference binding, or constant-expression
+      evaluation anywhere in this translation unit.
+  - *Templates*: `exact == true` with `verdict == Decays` holds only when
+    `holders` is non-empty and every listed holder (including any pattern)
+    answers `Decays` (never when any holder is `Deferred`). When
+    `exact == true` and `verdict == Deferred`, `holders` is non-empty and every
+    listed holder answers `Decays` or `Deferred` with at least one `Deferred`
+    (for example, a template pattern or an uncalled generic lambda inside an
+    instantiated template — even when no holder decays in this unit), and no
+    holder observes the array bound or answers `Unknown`; unseen instantiations
+    in other translation units and uncalled generic-lambda specializations are
+    not checked.
+  - *Not proved*: (1) runtime inspection of the literal's characters/content
+    through the decayed `const char*` pointer; (2) other macro landings of the
+    same source edit — for example, a macro expanding `#x` twice yields two
+    distinct `StringLiteral` nodes where the first may answer `exact == true,
+    Decays` while the second binds `const char (&)[N]`, or another landing
+    pastes/evaluates `x` outside `literal` (to certify an edit across every
+    landing of a macro argument, use `stringized_argument_certificate` /
+    `respell_stringized_argument_admissible`, or check every delivered fate in
+    `fates_of_made`); (3) uses in other translation units.
+
+WP-5543 extends the `CallExpr` decay rule (shared across
+`stringized_literal_kind`, `stringized_literal_kind_in`, and
+`stringized_literal_holders`, with no public API or format change) to a
+qualified call to a static member function or static member function template
+specialization of a non-template class `C` whose overload set is uniform at
+the literal's argument position `i`:
+
+- **Qualified static member calls with a uniform `const char*` parameter
+  (WP-5543)**. Direct argument `i` of a `CallExpr` proves `Decays` when all of
+  the following hold:
+  1. The callee is a direct function-to-pointer decay over a `DeclRefExpr`
+     written with a qualifier naming `C` and with no explicit template
+     arguments, denoting a non-builtin static member function or a
+     specialization of a static member function template of `C`, where `C` is
+     a complete, non-template, non-lambda class in an `ordinary_context`
+     namespace/class chain.
+  2. *Uniform overload set*: every member of `C` with the callee's identifier
+     name (functions and function templates, every redeclaration and template
+     pattern, static or non-static, deleted or not) has a fixed parameter at
+     position `i` whose declared type is exact non-dependent `const char*`
+     (canonical `const char*`, unadjusted, no top-level cv-qualifiers such as
+     `const char* const`), with no parameter pack at or before `i` and no
+     explicit object parameter, and passes the attribute checks (`visibility`
+     only on a single declaration; no `format` attribute, no other or dropped
+     written attributes such as `enable_if` or `diagnose_if`, no `INVALID`
+     redeclaration, and no parameter attributes), and no member template of
+     that name in `C` has any explicit specialization (`SpecKind::ExplicitSpecialization`
+     on any specialization of a member template of that name refuses the whole
+     name, selected or not). A friend declaration in `C` that declares a
+     namespace-scope function or function template of that name (as well as any
+     using-declaration, using-shadow, unresolved using-declaration, or
+     non-function member of that name in `C`) refuses; friend declarations
+     naming a member of another class, `C`'s own member, or a specialization of
+     a namespace-scope template are not candidates of `C::name` and do not
+     refuse; and a friend declaration anywhere that names a specialization of a
+     member template of the name unconditionally marks that specialization with
+     `other_written_attrs`, which refuses when selected. Because every
+     candidate in `C`'s overload set takes the same non-dependent `const char*`
+     at position `i`, carries no viability-altering attribute such as
+     `enable_if`, has no explicit specialization, and no befriended
+     specialization is selected, position `i` does not participate in template
+     argument deduction and undergoes the same array-to-pointer conversion for
+     every candidate and every string literal, so changing the literal's bound
+     or content cannot alter overload viability, selection, or deduction.
+  3. The selected function (and, when instantiated from a function template,
+     its primary `FunctionTemplate` and pattern, across all redeclarations)
+     passes the non-`constexpr`, non-`consteval`, non-immediate, non-deleted,
+     and attribute checks above (including refusing any befriended
+     specialization and any explicit specialization).
+  4. Out of scope (answered `Unknown`): namespace-scope function templates,
+     member templates of class templates, non-static member calls with a
+     written object, unqualified calls inside `C` or a derived class, calls
+     with explicit template arguments, and calls through a base class's
+     using-declaration or a derived-class qualifier naming a base member.
+  Tests: `crates/kiln_driver/tests/ns_requal/wp5543.rs`.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
@@ -12681,8 +13084,9 @@ These refine or replace the text above where they differ; each says why.
       or when the candidate loses, leaving `(Some, set)` in a zero-error unit;
       `(None, set)` on an `enable_if` candidate's parameter remains when the
       argument was explicitly supplied, when an earlier argument conversion
-      failed before reaching that parameter, when the candidate was dropped
-      before the check — arity mismatch, unsatisfied `requires`-clause,
+      failed before reaching that parameter (or a non-defaulted parameter is
+      missing on the strict explicit-object path), when the candidate was
+      dropped before the check — arity mismatch, unsatisfied `requires`-clause,
       deduction failure, or a non-viable conversion — or when the candidate is
       C-variadic so no default is pushed);
       or the parameter belongs to an instantiated
@@ -23396,30 +23800,44 @@ special-member, type-trait, and partial-specialization match attempts:
     `subst_delegations(k)` gains a `DelegationRole::Attempt` delegation edge
     whenever a closing recording key scope `k` (`KeyMode::Record`, including
     keys whose own `unaccounted == 0`, across `close_attempt_key` and
-    `Failed`/`Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
+    `Failed` or `Rejected` `Deduction` closes) holds a newly placed non-`BaseClause`
     child key `c` — from (i) a key-homed non-attempt key routed back into `k`
     instead of `UnsweptHook` when a site sheds non-attempt keys, (ii) a
     replayed `Produced` signature/explicit-specifier key of a reused memoized
-    function template specialization, or (iii) a `VarInit` or `ConstexprBody`
-    entity-part key placed at a use inside `k` — that is not already reachable
-    from `k`'s existing delegations (within the 256-node BFS bound) and whose
-    delegation closure is charged (`subst_closures_charged`: reaches a key with
+    function template specialization, or (iii) a `VarInit` entity-part key
+    placed at a use inside `k` — that is not already reachable from `k`'s
+    existing delegations (within the 256-node BFS bound) and whose delegation
+    closure is charged (`subst_closures_charged`: reaches a key with
     `unaccounted() != Some(0)`, a `Failed` deduction, a `Rejected` default-arg
     deduction, or exceeds the closure limit). Such promoted edges appear in
     `subst_delegations(k)` and `subst_attempt_delegations(k)` (never in
     `subst_produced_delegations(k)` unless `k` already carried a `Produced`
-    edge to that target), while the `SelectionPlace::Subst(k)` place link
-    retains the child's stamped role (`Produced` or `Attempt`). When an
-    `unaccounted == 0` receiving key gains such a placement/edge to an
+    edge to that target), while each place link recorded for the child under
+    `k` — at `SelectionPlace::Subst(k)` (for `attempt_keys`, and additionally
+    for `sfinae_attempt_keys` when `k` closes `Failed` or `Rejected`) or at a fresh
+    `SelectionPlace::Spec` or `SelectionPlace::TokenLess` row that `k` recorded
+    (never `SelectionPlace::Written` or `SelectionPlace::SpecEntry`) — retains
+    the child's stamped role (`Produced` or `Attempt`). The same step also runs
+    for a `ConstexprBody` entity-part key placed at a use inside `k` and for a
+    `sfinae_attempt_keys` child with no other place; no program is known that
+    reaches either of these two with a charged, newly placed child, so their
+    effect is not pinned by a test. When
+    an `unaccounted == 0` receiving key gains such a placement/edge to an
     uncertified child, `subst_certified(k)` flips fail-closed from `true` to
     `false`. `-fkiln-dump-written-refs` adds no role token and keeps every row,
-    summary, `unaccounted=`, `root`, and `fail=` line unchanged, while
-    entity-part use-site placement, key-homed non-attempt shedding, and
-    function-specialization signature-key replay move `place=` lines (across
-    100 `written_refs` conformance goldens: 589 `place=unplaced` lines removed,
-    1,120 `place=` lines added) and add promoted `delegation=` lines (3 across
-    those goldens). Carried in PCH snapshots
-    (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
+    `unaccounted=`, `root`, and `fail=` line unchanged; on each key's summary
+    line (`key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`),
+    every token before `cert=` stays unchanged while `cert=` can flip `1 -> 0`
+    when an `unaccounted == 0` receiving key gains a placement or promoted
+    `Attempt` edge to an uncertified child (because a promotion only adds an
+    edge and `subst_certified` is a conjunction over delegations, `cert=` never
+    flips `0 -> 1`; 0 `cert=` moves across the 100 moved `written_refs`
+    conformance goldens), while entity-part use-site placement, key-homed
+    non-attempt shedding, and function-specialization signature-key replay move
+    `place=` lines (across 100 `written_refs` conformance goldens: 589
+    `place=unplaced` lines removed, 1,120 `place=` lines added) and add
+    promoted `delegation=` lines (3 across those goldens). Carried in PCH
+    snapshots (`FORMAT_VERSION = 352`, attempt-evidence policy `"6"`:
     `subst_delegation_roles` and `subst_place_attempt_roles`) and native module
     declaration images (`IMAGE_VERSION = 225`: `DELEG_ATTEMPT = 0x40` packed
     into the existing delegation tag byte and `PLACE_PRODUCED = 0x80` packed
