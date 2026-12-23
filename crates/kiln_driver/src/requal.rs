@@ -3408,6 +3408,17 @@ fn check_namespace_spelling_impl(
             &expected,
             ownership,
         )?;
+        if refs.is_reflect_operand(id) {
+            check_reflect_operand(
+                session.ast,
+                lookup,
+                row,
+                (original.start, enclosing),
+                (&qualifier, rooted, name),
+                !original.qualifier.is_empty() && !qualifier.is_empty() && !rooted,
+                &after,
+            )?;
+        }
     }
     lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
@@ -3644,6 +3655,61 @@ fn check_in_expansion(
         &[orig_leader, new_leader],
         original.name,
     )
+}
+
+/// The operand of `^^` has the entry of the name without it, but its
+/// lookup is that of [expr.reflect] (spec/ast.md §18.4.1, WP-5560):
+///
+/// - a using-declaration is not reflected (/5), so a name that reaches the
+///   entity through a synthesized one does not compile there;
+/// - lookup of a namespace operand is not restricted to namespaces, classes
+///   and enumerations as that of a qualifier is: a function or variable of
+///   that name is found first (`namespace q { namespace n { } int n(); }`:
+///   `^^q::n` is the function, `q::n::x` names the namespace);
+/// - a namespace alias is another reflection than its namespace.
+fn check_reflect_operand(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    row: &WrittenRef,
+    (at, enclosing): (Loc, DeclId),
+    (qualifier, rooted, name): (&[Symbol], bool, DeclName),
+    allow_block_directives: bool,
+    after: &PositionedLookup,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if !after.forwarded.is_empty() {
+        return Err(R::QualifierUnstable);
+    }
+    if row.role != RefRole::Nns {
+        return Ok(());
+    }
+    let entity = row.entity.ok_or(R::NoEvidence)?;
+    let is_alias = |d: DeclId| ast.decls.get(d).kind() == DeclKind::NamespaceAlias;
+    let kind = LookupKind::Ordinary;
+    let ordinary = if allow_block_directives {
+        lookup.lookup_with_block_directives(at, enclosing, qualifier, false, name, kind)
+    } else {
+        lookup.lookup(at, enclosing, qualifier, rooted, name, kind)
+    }
+    .map_err(lookup_refusal)?
+    .ok_or(R::QualifierUnstable)?;
+    for positioned in [after, &ordinary] {
+        let same_kind = match &positioned.found {
+            NsLookupResult::Ambiguous(_) => false,
+            NsLookupResult::NotFound => !positioned.new_namespaces.is_empty() && !is_alias(entity),
+            NsLookupResult::Found(entries) => entries.iter().all(|e| {
+                if is_alias(entity) {
+                    ast.first(e.found) == ast.first(entity)
+                } else {
+                    ast.decls.get(e.found).kind() == DeclKind::Namespace
+                }
+            }),
+        };
+        if !same_kind {
+            return Err(R::QualifierUnstable);
+        }
+    }
+    Ok(())
 }
 
 /// Checks that `after` matches `expected` (or satisfies
@@ -5631,6 +5697,27 @@ fn can_unqualify_to_adl(
         && row.role == RefRole::Expr
         && row.entity.is_some_and(|d| is_function_name(session.ast.decls.get(d).kind()))
         && can_activate_adl(session, row.range.hi)
+}
+
+/// Whether the `^^` operand that `row` names is read as a type-id. A bare
+/// template name is not ([expr.reflect]/6); one in a macro body, whose next
+/// token is not looked for, is taken to be bare.
+fn reflects_type_id(session: &RequalSession<'_, '_>, row: &WrittenRef) -> bool {
+    match row.role {
+        RefRole::Type | RefRole::Elaborated => true,
+        RefRole::Template => {
+            let end = row.range.hi;
+            let Some((file, lo)) = session.sm.offset_of(end) else { return false };
+            let Some(hi) = session.sm.file_len(file) else { return false };
+            let Some(opts) = session.ast.placement_lex_options else { return false };
+            let base = Loc::from_raw(end.to_raw() - lo);
+            Lexer::new_in_range(session.sm, session.ast.symbols(), file, lo..hi, base, opts)
+                .next()
+                .kind
+                == TokKind::Punct(Punct::Less)
+        }
+        _ => false,
+    }
 }
 
 fn can_activate_adl(session: &RequalSession<'_, '_>, end: Loc) -> bool {

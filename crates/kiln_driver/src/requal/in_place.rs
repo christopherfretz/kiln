@@ -39,8 +39,8 @@ use super::{
     FoundKey, MemberDeclaratorEdit, MemberDeclaratorForm, RequalReason, RequalSession, WrittenName,
     check_edit_site_with_boundary, check_namespace_token, check_original_namespace_found,
     check_spelling, found_set, is_local_var_or_param, lex_written_name, lookup_kind,
-    lookup_refusal, original_found_set, positioned_found_set, written_builtin_conversion_type,
-    written_name,
+    lookup_refusal, original_found_set, positioned_found_set, reflects_type_id,
+    written_builtin_conversion_type, written_name,
 };
 
 /// Checks a qualified out-of-line namespace definition at its written site
@@ -1622,7 +1622,12 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             let row_moves_with_opening =
                 side == ScopeSide::Selected && !self.row_qual_starts_outside_moved_scope(id);
             if let QualLink::Entry(q) = row.qualifier.link() {
-                nns_consumed.insert(q);
+                // The operand of a `^^` that is no type-id leaves its
+                // qualifier unconsumed: which declarations are read of the
+                // reflected entity, no entry says (§18.4.1, WP-5560).
+                if !refs.is_reflect_operand(id) || reflects_type_id(self.session, row) {
+                    nns_consumed.insert(q);
+                }
                 if !row_moves_with_opening
                     && (is_dependent_or_uncertain(row)
                         || row.entity.is_none()
@@ -4786,10 +4791,9 @@ template<class T> struct Box { operator T() const; };
     /// `RetainedUseChecker::check_all_written_refs`. Source-level C++26
     /// reflection operands (`^^legacy::detail::anchor` and the reflection
     /// operand `^^legacy::detail::sub` inside `[: ^^legacy::detail::sub :]::x`)
-    /// leave the `detail` `RefRole::Nns` row unconsumed and are covered in
-    /// `ns_requal_in_place::wp4800` (plain `[: ^^legacy::detail :]::x` records
-    /// only a `legacy` `RefRole::Nns` row with `detail` as the terminal
-    /// reflection operand and certifies when `x` stays in `legacy::detail`);
+    /// leave the `detail` `RefRole::Nns` row unconsumed, as `detail` itself
+    /// is in `[: ^^legacy::detail :]::x`, and are covered in
+    /// `ns_requal_in_place::wp4800`;
     /// this unit test directly injects an unconsumed non-moved `RefRole::Nns`
     /// row targeting `legacy::detail` onto a certifying C++20 TU and verifies
     /// that in-place admission flips from `Ok` to
