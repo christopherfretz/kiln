@@ -4659,12 +4659,18 @@ a build reads only its own files (WP-5749).
   `leaf-check` compares two answers and stops on a difference,
   `std-intern` keeps the same types in another table, and `dist` leaves
   out the source tree's path. `tests/build_identity.rs` fails for a
-  feature that is in neither list.
+  feature that is in neither list, and for a file outside the `src`
+  trees that is compiled in and not in the digest.
 - A limit: when kiln is a git dependency of another workspace, that
   workspace's lock file chooses the version of `hashbrown`, the one crate
   from outside that the driver links, and a build script cannot see the
   choice. It reads and writes no byte of a stored file: the tables it
   keeps are rebuilt from the rows when a file is read.
+- The default GCC and LLVM directories a packager compiles in
+  (`KILN_DEFAULT_GCC`, `KILN_DEFAULT_LLVM_DIR`) are not in the identity.
+  They act through the search list, which a precompiled header and the
+  cache of `std` compare. For a module file the search list is not
+  compared: it holds the headers it was built with.
 - `kiln_pp::bmi::same_build(writer, reader)` is the one comparison. No
   identity equals nothing, another missing one included: such a build
   refuses every stored file, its own too, and does not use the cache of
@@ -4681,7 +4687,7 @@ a build reads only its own files (WP-5749).
 |---|---|---|
 | a module file, with its constants and declaration image | its header | a fatal error (spec/modules.md §11.4) |
 | an entry of the `std` cache | its stamp | a miss: built again and written over, without a message (spec/modules.md §11.12) |
-| a precompiled header's record | its `kiln` line (`unknown` for none) | the "different branch" error ("Precompiled headers") |
+| a precompiled header's record | its `kiln` line (`unknown` for none) | the "different branch" error ("Precompiled headers"); an error of its own when the reader has no identity (spec/pch.md) |
 | a precompiled header's snapshot | its `kiln build` component | the header is processed again, with `-Wpch-snapshot-unused` (spec/pch.md) |
 
 The kiln version and the format versions are compared first, so a file of

@@ -567,7 +567,7 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
-Version 361 (WP-5749) has two new diagnostic ids, which change the
+Version 361 (WP-5749) has three new diagnostic ids, which change the
 schema hash; the layout is that of version 353.
 
 ### SCHEMA_HASH and SHAPE_HASH
@@ -642,6 +642,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another schema hash | warning `-Wpch-snapshot-unused`, replay |
 | no snapshot section (kiln 1.1.0's, or `-fno-kiln-pch-snapshot`) | replay, `-v` note only |
 | another `kiln` line in the record | `error: PCH file built from a different branch (<theirs>) than the compiler (<ours>)`; with `-fno-validate-pch` the record is not checked, and the snapshot is judged by its own identity |
+| a kiln without a build identity reads (spec/driver.md "Build identity") | `error: PCH file 'x.pch' cannot be read: this kiln has no build identity, because it was built without all of its sources ('--version' says 'Build: none')`; with `-fno-validate-pch` warning `-Wpch-snapshot-unused`, replay |
 | another kiln build in the snapshot's identity (same schema) | warning `-Wpch-snapshot-unused` (`kiln build differs`), replay |
 | another or missing closure numbering policy | warning `-Wpch-snapshot-unused` (`Itanium closure numbering differs`), replay even with `-fno-validate-pch` |
 | another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |

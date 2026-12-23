@@ -1,14 +1,15 @@
 //! The digest of the sources kiln is built from (spec/driver.md "Build
-//! identity"; WP-5749). `build.rs` compiles this file to record it; the
-//! crate has it for its tests only.
+//! identity"; WP-5749). `build.rs` compiles this file to record it,
+//! and `tests/build_identity.rs` to test it; the crate itself does not.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher as _;
 use std::path::Path;
 
-/// Files outside a crate's `src` that are compiled into kiln
-/// (`include_str!`), relative to the workspace root.
-const EMBEDDED: [&str; 1] = ["resource/include/stdint.h"];
+/// Files outside the crates' `src` that are compiled into kiln
+/// (`include_str!`), relative to the workspace root;
+/// `tests/build_identity.rs` finds one that is missing here.
+pub(crate) const EMBEDDED: [&str; 1] = ["resource/include/stdint.h"];
 
 /// The digest of the sources kiln is built from, 32 hex digits: the
 /// manifest, build script and `src` tree of every `kiln_*` crate in
@@ -97,60 +98,4 @@ fn list(crates: &Path, dir: &str, files: &mut Vec<String>) -> Option<()> {
         }
     }
     Some(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// What the digest covers, on a made-up workspace.
-    #[test]
-    fn covers_the_sources() {
-        let root = std::env::temp_dir().join(format!("kiln-source-digest-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let write = |f: &str, text: &str| {
-            let p = root.join(f);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, text).unwrap();
-        };
-        let digest = |target: &str| source_digest(&root.join("crates"), target, &mut |_| ());
-        write("Cargo.lock", "1");
-        write("crates/kiln_a/Cargo.toml", "[package]\n");
-        write("crates/kiln_a/src/lib.rs", "a\n");
-        write("crates/kiln_a/src/sub/m.rs", "m\n");
-        write("crates/kiln_b/Cargo.toml", "[dependencies]\nkiln_a.workspace = true\n");
-        write("crates/kiln_b/src/lib.rs", "b\n");
-        let first = digest("64 little").unwrap();
-        assert!(first.len() == 32 && first.bytes().all(|b| b.is_ascii_hexdigit()), "{first}");
-        // Neither a test nor a hidden file is compiled into kiln.
-        write("crates/kiln_a/tests/t.rs", "t\n");
-        write("crates/kiln_a/src/.lib.rs.swp", "x");
-        assert_eq!(digest("64 little"), Some(first.clone()));
-        let mut seen = vec![first.clone()];
-        let mut changed = |what: &str, d: Option<String>| {
-            let d = d.expect(what);
-            assert!(!seen.contains(&d), "{what}");
-            seen.push(d);
-        };
-        changed("pointer width", digest("32 little"));
-        changed("byte order", digest("64 big"));
-        for (f, text) in [
-            ("crates/kiln_a/src/sub/m.rs", "n\n"),
-            ("crates/kiln_a/src/sub/m.rs", "n\r\n"),
-            ("crates/kiln_a/src/new.rs", ""),
-            ("crates/kiln_a/build.rs", "fn main() {}\n"),
-            ("crates/kiln_b/Cargo.toml", "[dependencies]\nkiln_a.workspace = true\n\n"),
-            ("Cargo.lock", "2"),
-            ("resource/include/stdint.h", "\n"),
-        ] {
-            write(f, text);
-            changed(f, digest("64 little"));
-        }
-        // A kiln crate that is not there: no digest, not a partial one.
-        std::fs::rename(root.join("crates/kiln_a"), root.join("kiln_a")).unwrap();
-        assert_eq!(digest("64 little"), None);
-        write("crates/kiln_b/Cargo.toml", "[dependencies.kiln_a]\nversion = \"1\"\n");
-        assert_eq!(digest("64 little"), None);
-        std::fs::remove_dir_all(&root).unwrap();
-    }
 }

@@ -209,12 +209,19 @@ fn unesc(s: &str) -> Option<String> {
     Some(o)
 }
 
-/// Whether the record line `theirs` is that of the build whose line is
-/// `ours` and whose identity is `build`. Without an identity it never is:
-/// the lines of two such builds are equal, but the builds need not be
-/// ([`bmi::same_build`]).
-fn same_kiln(theirs: &str, ours: &str, build: Option<&str>) -> bool {
-    build.is_some() && theirs == ours
+/// The error for a record whose line is `theirs`, read by the build whose
+/// line is `ours` and whose identity is `build`; `None` when that build
+/// wrote it. A build without an identity (spec/driver.md "Build identity")
+/// reads none: the lines of two such builds are equal, but the builds need
+/// not be ([`bmi::same_build`]).
+fn kiln_mismatch(theirs: &str, ours: &str, build: Option<&str>) -> Option<DiagId> {
+    if build.is_none() {
+        Some(DiagId::drv_pch_no_build)
+    } else if theirs != ours {
+        Some(DiagId::drv_pch_different_branch)
+    } else {
+        None
+    }
 }
 
 /// This kiln's identity line (a PCH from another one is rejected).
@@ -1075,8 +1082,13 @@ fn check_config(
     e: &kiln_diag::DiagEngine<'_>,
 ) -> bool {
     let me = kiln_line(args);
-    if !same_kiln(&rec.kiln, &me, crate::version::build_id()) {
-        Diag::new(DiagId::drv_pch_different_branch, Span::INVALID).arg(&rec.kiln).arg(me).emit(e);
+    if let Some(id) = kiln_mismatch(&rec.kiln, &me, crate::version::build_id()) {
+        let d = Diag::new(id, Span::INVALID);
+        let d = match id {
+            DiagId::drv_pch_no_build => d.arg(pch),
+            _ => d.arg(&rec.kiln).arg(me),
+        };
+        d.emit(e);
         return false;
     }
     let mut ok = true;
@@ -1419,12 +1431,17 @@ mod tests {
     use super::*;
 
     /// WP-5749: two builds without an identity write equal lines, and
-    /// neither reads the other's PCH, nor its own.
+    /// neither reads the other's PCH, nor its own; the error names that
+    /// cause, not a different branch.
     #[test]
-    fn equal_lines_without_an_identity_are_not_the_same_kiln() {
-        assert!(same_kiln("1.2.3 abc", "1.2.3 abc", Some("abc")));
-        assert!(!same_kiln("1.2.3 abd", "1.2.3 abc", Some("abc")));
-        assert!(!same_kiln("1.2.3 unknown", "1.2.3 unknown", None));
+    fn a_kiln_without_an_identity_reads_no_pch() {
+        assert_eq!(kiln_mismatch("1.2.3 abc", "1.2.3 abc", Some("abc")), None);
+        let other = Some(DiagId::drv_pch_different_branch);
+        assert_eq!(kiln_mismatch("1.2.3 abd", "1.2.3 abc", Some("abc")), other);
+        assert_eq!(kiln_mismatch("1.2.3 unknown", "1.2.3 abc", Some("abc")), other);
+        let none = Some(DiagId::drv_pch_no_build);
+        assert_eq!(kiln_mismatch("1.2.3 unknown", "1.2.3 unknown", None), none);
+        assert_eq!(kiln_mismatch("1.2.3 abc", "1.2.3 unknown", None), none);
     }
 
     fn sample() -> Record {

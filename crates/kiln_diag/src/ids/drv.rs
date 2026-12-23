@@ -126,6 +126,7 @@ drv_pch_macro_def_differs_19 = Error (4) "definition of macro '{0}' differs betw
 drv_pch_macro_def_undef = Error (3) "macro '{0}' was {1:defined|undef'd} in the precompiled file '{2}' but {1:undef'd|defined} on the command line";
 drv_pch_macro_def_undef_19 = Error (3) "macro '{0}' was {1:defined|undef'd} in the precompiled header{2:} but {1:undef'd|defined} on the command line";
 drv_pch_newer = Error (0) "PCH file uses a newer PCH format that cannot be read";
+drv_pch_no_build = Error (1) "PCH file '{0}' cannot be read: this kiln has no build identity, because it was built without all of its sources ('--version' says 'Build: none')";
 // WP-1037: a probed PCH for an `-include` that is not the first.
 drv_pch_not_first_include = Warning (2) "precompiled header '{0}' was ignored because '{1}' is not first '-include'";
 drv_pch_not_found = Fatal (1) "PCH file '{0}' not found: module file not found";

@@ -1432,7 +1432,7 @@ for a driver input):
 | no module file or source found | `fatal error: module 'M' not found` (§2, unchanged) |
 | `-fmodule-file=` names a missing file | `fatal error: module file 'x.pcm' not found` |
 | the file holds another module | `fatal error: module file 'x.pcm' holds module 'N', not 'M'` |
-| built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 3` |
+| built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 4` |
 | read by a program without a build identity | `fatal error: module file 'x.pcm' cannot be read: this program has no kiln build identity: kiln was built without all of its sources ('--version' says 'Build: none'), or the program does not set kiln_pp::ModuleOptions::build` |
 | written by another build of this version, or by one without an identity (`unknown`) | `fatal error: module file 'x.pcm' was written by another build of kiln (B1); this is build B2: build the module file again` |
 | bad checksum, truncated, malformed | `fatal error: module file 'x.pcm' is corrupt: <reason>` |
@@ -1456,7 +1456,7 @@ without an identity reads no module file. It is one check in
 | `-fprebuilt-module-path=` | the fatal error above; no other directory is tried |
 | the path a module file recorded for one it imports | the fatal error above, for the imported file |
 | a `.pcm` as the input | the fatal error above, without a location |
-| kiln's own cache of `std` and `std.compat` (§11.12) | not found: the identity is in the entry's key, so the unit is built again, with nothing but the `-v` remark of a miss |
+| kiln's own cache of `std` and `std.compat` (§11.12) | a miss: the entry's stamp names another build, so the unit is built again and written over the entry, with nothing but the `-v` remark of a miss |
 
 ### 11.5 Ownership and codegen across TUs
 

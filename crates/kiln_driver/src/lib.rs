@@ -130,8 +130,6 @@ pub mod scan_deps;
 pub mod session;
 #[cfg(test)]
 mod snap_tests;
-#[cfg(test)]
-mod source_digest;
 pub mod stats;
 mod stay_declarations;
 pub use stay_declarations::{
