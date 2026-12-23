@@ -347,6 +347,17 @@ const OPERAND_WALK_CAP: u32 = 16;
 /// the bodies it reaches, each body once. Past it the evaluation charges.
 const BODY_CLOSURE_BUDGET: usize = 4096;
 
+/// What the initializer of a variable of dependent type runs outside its
+/// own expression (WP-5824, `Sema::var_init_expr_charges`): the seeds of
+/// the walk `Sema::var_init_callees_charge` makes.
+#[derive(Default)]
+struct VarInitCallees {
+    /// The functions the initializer calls, constructs with or names.
+    fns: Vec<DeclId>,
+    /// The default arguments and default member initializers it uses.
+    exprs: Vec<ExprId>,
+}
+
 /// The state of one variable initialization's walk through the
 /// constructor runs it reaches (WP-5115, `Sema::var_init_expr_charges`).
 #[derive(Default)]
@@ -986,6 +997,11 @@ enum ExtentHolder {
     Repeat,
     Blocked,
     None,
+    /// The bit of a variable of dependent type, for the walk of the bodies
+    /// its initialization calls (WP-5824, [`Sema::end_var_init_reads`]):
+    /// never the holder of an evaluation. It records no edge, so a key
+    /// accounts for a part only when its certificate is final.
+    VarBit,
 }
 
 /// On-demand instantiation frame kinds governed by Rule X2 (H1 step 3).
@@ -7347,10 +7363,11 @@ impl Sema<'_, '_> {
         }
         let mut delegs = Vec::new();
         if self.collect_accepted_partial_delegation(var, &mut delegs).is_ok() {
+            let mut accounted = true;
             for d in delegs {
-                self.record_delegation_on_holder(holder, d);
+                accounted &= self.record_delegation_on_holder(holder, d);
             }
-            return false;
+            return holder == ExtentHolder::VarBit && !accounted;
         }
         let ExtentHolder::Key(id) = holder else { return true };
         if self.key_scopes.scopes[id.0 as usize].kind != SubstKind::Alias {
@@ -9189,10 +9206,16 @@ impl Sema<'_, '_> {
     /// for an enclosing scope.
     pub fn end_var_init_reads(&mut self, r: Option<VarInitReads>, var: DeclId) {
         let missed = self.finish_read_scope(r, |s| {
-            let init = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init);
+            let Some(init) = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init) else {
+                return false;
+            };
+            // Whether or not the unit has an extent bit yet: the walk also
+            // charges parts that have none (a `noexcept` in a constructor's
+            // run), so the answer must not follow what the unit read before.
             let dependent = s.var_pattern_type_dependent(var);
-            (dependent || !s.no_extent_bits())
-                && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
+            let mut callees = VarInitCallees::default();
+            s.var_init_expr_charges(var, init, dependent, &mut callees)
+                || (dependent && s.var_init_callees_charge(var, callees))
         });
         if missed {
             let _ = self.insert_var_init_miss(self.ast.first(var));
@@ -9219,7 +9242,7 @@ impl Sema<'_, '_> {
     fn finish_read_scope(
         &mut self,
         r: Option<VarInitReads>,
-        also: impl FnOnce(&Self) -> bool,
+        also: impl FnOnce(&mut Self) -> bool,
     ) -> bool {
         let Some(r) = r else { return false };
         let depth = self.key_scopes.class_read_depth.get();
@@ -9575,7 +9598,13 @@ impl Sema<'_, '_> {
     /// too, and so does a polymorphic class template specialization's
     /// object.
     #[allow(clippy::too_many_lines, reason = "closed initializer walk over ExprKind")]
-    fn var_init_expr_charges(&self, var: DeclId, init: ExprId, dependent: bool) -> bool {
+    fn var_init_expr_charges(
+        &self,
+        var: DeclId,
+        init: ExprId,
+        dependent: bool,
+        callees: &mut VarInitCallees,
+    ) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
         let missed = |d: DeclId| self.extent_bit(ast.first(d));
@@ -9600,6 +9629,9 @@ impl Sema<'_, '_> {
                     if k.is_function() {
                         if dependent && self.var_init_body_charges(d) {
                             return true;
+                        }
+                        if dependent && !ctor_run {
+                            callees.fns.push(d);
                         }
                         if ctor_run && !self.push_var_init_run(d, &mut run, &mut pending) {
                             return true;
@@ -9632,6 +9664,9 @@ impl Sema<'_, '_> {
                         if dependent && self.var_init_body_charges(f) {
                             return true;
                         }
+                        if dependent && !ctor_run {
+                            callees.fns.push(f);
+                        }
                         if ctor_run && !self.push_var_init_run(f, &mut run, &mut pending) {
                             return true;
                         }
@@ -9655,6 +9690,9 @@ impl Sema<'_, '_> {
                     }
                     let mut runs = vec![ctor];
                     self.push_virtual_members(ty, &mut runs);
+                    if dependent && !ctor_run {
+                        callees.fns.extend_from_slice(&runs);
+                    }
                     if runs.into_iter().any(|f| !self.push_var_init_run(f, &mut run, &mut pending))
                     {
                         return true;
@@ -9665,16 +9703,27 @@ impl Sema<'_, '_> {
                     if dependent && self.var_init_body_charges(dtor) {
                         return true;
                     }
+                    if dependent && !ctor_run {
+                        callees.fns.push(dtor);
+                    }
                     if !self.push_var_init_run(dtor, &mut run, &mut pending) {
                         return true;
                     }
                 }
                 ExprKind::CXXDefaultArgExpr => {
-                    pending.extend(ast.default_arg_expr(e).map(|d| (d, ctor_run)));
+                    let arg = ast.default_arg_expr(e);
+                    if dependent && !ctor_run {
+                        callees.exprs.extend(arg);
+                    }
+                    pending.extend(arg.map(|d| (d, ctor_run)));
                     continue;
                 }
                 ExprKind::CXXDefaultInitExpr => {
-                    pending.extend(ast.default_init_expr(e).map(|d| (d, true)));
+                    let member_init = ast.default_init_expr(e);
+                    if dependent && !ctor_run {
+                        callees.exprs.extend(member_init);
+                    }
+                    pending.extend(member_init.map(|d| (d, true)));
                     continue;
                 }
                 ExprKind::UnaryExprOrTypeTraitExpr
@@ -9689,6 +9738,38 @@ impl Sema<'_, '_> {
             pending.extend(run.children.drain(..).map(|c| (c, ctor_run)));
         }
         false
+    }
+
+    /// Whether a body that the initialization of variable `var`, of
+    /// dependent type, runs outside its initializer's own expression
+    /// (`callees`) charges it (WP-5824): the walk an evaluation under a
+    /// declaration extent makes ([`Self::body_closure`]), which holds the
+    /// same initializer of a variable of non-dependent type. The initializer
+    /// of a dependent type is evaluated at each instantiation, under no
+    /// extent of the variable, and its readers take a written initializer
+    /// that is not value-dependent as proved
+    /// ([`Self::var_template_init_account`]). A value-dependent one is
+    /// accounted by its `VarInit` key instead.
+    fn var_init_callees_charge(&mut self, var: DeclId, callees: VarInitCallees) -> bool {
+        if callees.fns.is_empty() && callees.exprs.is_empty() {
+            return false;
+        }
+        let mut cur = var;
+        for _ in 0..16 {
+            let pattern = match self.ast.spec_info(cur) {
+                Some((_, info)) => Some(self.var_pattern_def(cur).unwrap_or(info.from)),
+                None => self.ast.instantiated_from(cur),
+            };
+            let Some(pattern) = pattern.filter(|&p| p != cur) else { break };
+            if self
+                .written_var_initializer(pattern)
+                .is_some_and(|init| self.expr_is_value_dependent(init))
+            {
+                return false;
+            }
+            cur = pattern;
+        }
+        self.body_closure(callees.fns, callees.exprs, ExtentHolder::VarBit).is_some()
     }
 
     /// Queues the run of constexpr function `f` that a variable's
@@ -12090,12 +12171,22 @@ impl Sema<'_, '_> {
         role: DelegationRole,
         teed: &mut bool,
     ) -> bool {
+        if holder == ExtentHolder::VarBit {
+            return self.key_certificate_is_final(d);
+        }
         let (_, scopes) = self.extent_holder_tees();
         for &id in &scopes {
             self.key_scope_delegate_to_as(id, d.kind, d.template, d.args, d.extra, role);
         }
         *teed |= !scopes.is_empty();
         self.record_delegation_on_holder_only(holder, d, role)
+    }
+
+    /// Whether the key `d` names is certified and no late charge can still
+    /// change that.
+    fn key_certificate_is_final(&mut self, d: SubstDelegation) -> bool {
+        let key = self.ast.written_refs.subst_delegation_key(d);
+        key.is_some_and(|k| self.key_certified_settled(k) == (true, true))
     }
 
     fn record_delegation_on_holder_only(
@@ -14024,6 +14115,33 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// [`Self::body_missed`] for [`Self::body_closure`]'s `holder`. A
+    /// variable's bit takes no late edge, so a pending body bit counts as
+    /// set for it.
+    fn body_missed_for(&self, holder: ExtentHolder, f: DeclId) -> bool {
+        if self.body_missed(f) {
+            return true;
+        }
+        if holder != ExtentHolder::VarBit || !self.late_body_pending() {
+            return false;
+        }
+        let mut cur = self.ast.first(f);
+        let mut next = self.ast.function_pattern(f);
+        for _ in 0..8 {
+            if self.late_pending(LateNode::Body(cur)) {
+                return true;
+            }
+            if self.ast.first(next) == cur {
+                match self.written_tl_patterns.get(&next) {
+                    Some(&outer) if outer != next => next = outer,
+                    _ => break,
+                }
+            }
+            cur = self.ast.first(next);
+        }
+        false
+    }
+
     /// Whether this evaluation can read a lambda body through a function
     /// pointer. A generic lambda body may first instantiate during the
     /// evaluation, so existing body bits alone cannot decide this.
@@ -14300,7 +14418,7 @@ impl Sema<'_, '_> {
                     if !self.kind_of(g).is_function() {
                         continue;
                     }
-                    if self.body_missed(g) {
+                    if self.body_missed_for(holder, g) {
                         return Some(ExtentChargeEvent::FunctionBody);
                     }
                     if memo.is_some() {
@@ -14354,7 +14472,7 @@ impl Sema<'_, '_> {
                 }
                 return None;
             };
-            if self.body_missed(f) {
+            if self.body_missed_for(holder, f) {
                 return Some(ExtentChargeEvent::FunctionBody);
             }
             // A body not instantiated yet (the walk runs before the
@@ -14383,7 +14501,7 @@ impl Sema<'_, '_> {
                     }
                     if let Some(callees) = &cached.callees {
                         for &g in callees {
-                            if self.body_missed(g) {
+                            if self.body_missed_for(holder, g) {
                                 return Some(ExtentChargeEvent::FunctionBody);
                             }
                             enqueue(self, g, &mut seen, &mut work);
