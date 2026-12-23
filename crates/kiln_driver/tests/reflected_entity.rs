@@ -337,8 +337,8 @@ extern Gen<^^AT<int>> ai; extern Gen<^^AT> at; extern Gen<^^C> co;
 ";
 
 fn forms() -> String {
-    let lines: String = FORMS.iter().map(|(line, _)| format!("{line}\n")).collect();
-    format!("{lines}{FORM_ARGS}")
+    let lines = FORMS.map(|(line, _)| line).join("\n");
+    format!("{lines}\n{FORM_ARGS}")
 }
 
 /// What the rows on `TO`, `AT` and `C` in the one line `line` of the
