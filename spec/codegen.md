@@ -141,18 +141,29 @@ panic and never silently wrong IR.
   `spec/landed/codegen/WP-1008.md`). A list nested in an initializer
   that is already folded or tried as a whole, or in a list that folds,
   is not folded again.
-  In a default argument or default member initializer, such a list has
-  one value per use when it holds a source-location builtin, or a use
-  that does (spec/ast.md §5.8): `Collect` notes these lists
-  (`Folds::located`, by counting the source locations met while it walks
-  the initializer) and the uses with source-location values, and folds
-  each list once more in each of the uses (`Oven::fold_rvalue_in`,
-  `Folds::uses`). In a use the emitter copies only that value; a list
-  without one is emitted element by element. The value folded where the
-  list is written is never copied there: at run time an array of
-  `source_location`s had the position of the initializer (WP-5556,
-  `tests/conformance/support.srcloc/macro-end-table-run.cpp`). An
-  initializer without source locations is noted nowhere and folded once.
+  In a default argument or default member initializer, an expression
+  that holds a source-location builtin, or a use that does
+  (spec/ast.md §5.8), has one value per use, and every folded value the
+  emitter reads there is the use's: run time and constant evaluation
+  agree (WP-5556). `Collect` notes these expressions (`Folds::located`,
+  by counting the source locations met while it walks the initializer)
+  and the uses with source-location values, and each candidate among
+  them is folded once more in each of the uses (`Oven::fold_rvalue_in`,
+  `Folds::uses`). `Cg::folded` reads the value for the use being emitted
+  (`Folds::get_in`); an expression that does not fold there is emitted
+  as code. The value folded where the initializer is written is never
+  taken in a use: at run time the elements of an array of
+  `source_location`s, and conditions, `&&`, `||`, builtin calls and
+  their like, had the position of the initializer. What has one value
+  whatever the use stays on `Folds::get`: the constant initializer of a
+  variable, case values, flexible array members. Sema has one such
+  place too: a constant bound of an array new-expression in such an
+  initializer (`Sema::differs_per_use`) sizes no list; the list gets its
+  filler as for a runtime bound. An initializer without
+  source locations is noted nowhere and folded once. Tests:
+  `tests/conformance/support.srcloc/` `macro-end-table-run.cpp`,
+  `use-fold-run.cpp`, `use-fold-builtin-run.cpp` (and their `-19`
+  twins).
 - `builtins.rs`: builtin calls (§3, "Calls"; WP-088).
 - `consts.rs`: turns Oven byte images into `kiln_llvm` constants. It has a
   memory form (bool is `i8`) and a scalar form (bool is `i1`), plus string

@@ -38,13 +38,14 @@ pub(crate) struct Folds {
     /// that fold (clang `Expr::tryEvaluateObjectSize`), by (argument,
     /// `t`).
     pub obj_size: FxHashMap<(ExprId, u32), u64>,
-    /// WP-5556: the array initializer lists that hold a source-location
-    /// builtin (or a use with source-location values) inside a default
-    /// argument or default member initializer. `expr` has their value at
-    /// the place they are written in, `uses` the one in a use.
+    /// WP-5556: the expressions inside a default argument or default
+    /// member initializer that hold a source-location builtin (or a use
+    /// with source-location values). `expr` has the value of those that
+    /// are candidates at the place they are written in, `uses` the one in
+    /// a use.
     pub located: FxHashSet<ExprId>,
-    /// The values of the `located` lists per use: (list, the use whose
-    /// source-location values apply).
+    /// The values of the `located` candidates per use: (expression, the
+    /// use whose source-location values apply).
     pub uses: FxHashMap<(ExprId, ExprId), ConstValueId>,
 }
 
@@ -54,10 +55,11 @@ impl Folds {
         self.expr.get(&e).copied()
     }
 
-    /// The folded value of array initializer list `e` in the default
-    /// argument or default member initializer use `at` whose
-    /// source-location values apply (`None`: outside of one).
-    pub fn list(&self, e: ExprId, at: Option<ExprId>) -> Option<ConstValueId> {
+    /// The folded value of `e` in the default argument or default member
+    /// initializer use `at` whose source-location values apply (`None`:
+    /// outside of one). `None` for a located expression that did not fold
+    /// in the use: its value elsewhere is not the use's.
+    pub fn get_in(&self, e: ExprId, at: Option<ExprId>) -> Option<ConstValueId> {
         match at {
             Some(at) if self.located.contains(&e) => self.uses.get(&(e, at)).copied(),
             _ => self.get(e),
@@ -327,7 +329,9 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         }
     }
     array_lists(&mut b, oven, &mut folds, &tried, arr_lists);
-    use_folds(&mut b, oven, &mut folds, &located, &uses);
+    use_folds(&mut b, oven, &mut folds, (&located, &uses), |e| {
+        tried.contains(&e) && !inits.contains_key(&e)
+    });
     for (e, init) in statics {
         if let Some(v) = folds.get(init).filter(|_| !refolded.contains(&init)) {
             folds.expr.entry(e).or_insert(v);
@@ -434,12 +438,14 @@ fn array_lists(
 /// source-location values of the use `Use::at`, is what clang's
 /// `constinit` global holds too. Nothing is evaluated for a use without
 /// such values, or for an expression that holds no source location.
+/// `candidate` tells the expressions the main pass tried, a variable's
+/// constant initializer excepted.
 fn use_folds(
     b: &mut Bridge<'_>,
     oven: &mut Oven,
     folds: &mut Folds,
-    located: &FxHashMap<ExprId, Vec<ExprId>>,
-    uses: &[Use],
+    (located, uses): (&FxHashMap<ExprId, Vec<ExprId>>, &[Use]),
+    candidate: impl Fn(ExprId) -> bool,
 ) {
     folds.located = located.values().flatten().copied().collect();
     for u in uses {
@@ -448,8 +454,7 @@ fn use_folds(
         }
         for &e in located.get(&u.root).into_iter().flatten() {
             if !folds.uses.contains_key(&(e, u.at))
-                && is_array_list(b.ast, e)
-                && copied_size(b, e)
+                && (candidate(e) || (is_array_list(b.ast, e) && copied_size(b, e)))
                 && let Some(v) = oven
                     .fold_rvalue_in(b, e, u.at)
                     .filter(|&v| kiln_oven::automatic_referent(b.ast, v).is_none())
@@ -648,7 +653,7 @@ struct Collect<'a> {
     srclocs: u32,
     /// The default argument or default member initializer being walked.
     root: Option<ExprId>,
-    /// The array lists that hold a source location, by `root`.
+    /// The expressions that hold a source location, by `root`.
     located: FxHashMap<ExprId, Vec<ExprId>>,
     /// The uses with source-location values.
     uses: Vec<Use>,
@@ -994,6 +999,18 @@ impl Collect<'_> {
     }
 
     fn expr(&mut self, e: ExprId) {
+        let before = self.srclocs;
+        self.candidates(e);
+        if self.srclocs != before
+            && let Some(root) = self.root
+        {
+            self.located.entry(root).or_default().push(e);
+        }
+    }
+
+    /// The candidates in `e` (inlined: the walk recurses once per level).
+    #[inline(always)]
+    fn candidates(&mut self, e: ExprId) {
         let ast = self.ast;
         let n = ast.exprs.get(e);
         match n.kind() {
@@ -1065,14 +1082,8 @@ impl Collect<'_> {
             ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr if is_array_list(ast, e) => {
                 self.arr_lists.push((e, self.cover));
                 let saved = self.cover.replace(e);
-                let before = self.srclocs;
                 for c in ast.exprs.children(e, &ast.lists) {
                     self.expr(c);
-                }
-                if self.srclocs != before
-                    && let Some(root) = self.root
-                {
-                    self.located.entry(root).or_default().push(e);
                 }
                 self.cover = saved;
                 return;

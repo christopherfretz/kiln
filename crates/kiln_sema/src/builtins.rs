@@ -4333,8 +4333,25 @@ impl Sema<'_, '_> {
         let Some(init) = self.default_init_of(param) else {
             return 0;
         };
+        let kinds = self.srcloc_kinds_in(init);
+        self.srcloc.param_kinds.insert(param, kinds);
+        kinds
+    }
+
+    /// Whether `e`, a part of the default argument or default member
+    /// initializer being built, evaluates a source-location builtin: its
+    /// value is one of each use (WP-5556), not the one folded here.
+    pub(crate) fn differs_per_use(&mut self, e: ExprId) -> bool {
+        let current = self.func.as_ref().map(|s| s.decl);
+        self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current)
+            && self.srcloc_kinds_in(e) != 0
+    }
+
+    /// The source-location builtins evaluated in `e` (a mask of
+    /// `1 << kind`), through nested default arguments and initializers.
+    fn srcloc_kinds_in(&mut self, e: ExprId) -> u8 {
         let mut kinds = 0u8;
-        let mut stack = vec![init];
+        let mut stack = vec![e];
         while let Some(x) = stack.pop() {
             match self.ast.exprs.get(x).kind() {
                 ExprKind::SourceLocExpr => {
@@ -4351,7 +4368,6 @@ impl Sema<'_, '_> {
                 _ => self.ast.exprs.children_into(x, &self.ast.lists, &mut stack),
             }
         }
-        self.srcloc.param_kinds.insert(param, kinds);
         kinds
     }
 }
