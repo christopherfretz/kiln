@@ -180,6 +180,10 @@ sb09_tmpl_local | 61 | _ZZ1tIiEDavEDC1x1yE=global %struct.P { i32 55, i32 2 }; _
 sb09_tmpl_local ! _ZZ1tIiEDavEDC1x1yE=global %struct.P zeroinitializer; _ZZ1tIlEDavEDC1x1yE=global %struct.P { i32 30, i32 2 }; early=global i32 4; init 0; guard 1 ! kiln folds again only a scalar or an initializer list, clang any initializer
 ub01_plus | 3 | arr=global [3 x i32] [i32 1, i32 2, i32 3]; q=global ptr getelementptr (i8, ptr @arr, i64 8); init 0; guard 0 | q early-static/trivial, arr constant/trivial
 ub02_subscript | 3 | arr=global [3 x i32] [i32 1, i32 2, i32 3]; q=global ptr getelementptr (i8, ptr @arr, i64 8); init 0; guard 0 | q early-static/trivial, arr constant/trivial
+# A constant initializer that asks about a function defined through a friend: decided at the declaration.
+# main before WP-5584 gave 50 for both programs, with `_ZL2pf=constant ptr @_Z5fiftyv`.
+adl_completes_class_after | 7 | _ZL2pf=constant ptr @_Z5sevenv; address=global ptr @_ZL2pf; z=global i32 1; init 0; guard 0 | pf constant/trivial, z constant/trivial, address constant/trivial
+adl_completes_class_before | 50 | _ZL2pf=constant ptr @_Z5fiftyv; address=global ptr @_ZL2pf; z=global i32 1; init 0; guard 0 | pf constant/trivial, z constant/trivial, address constant/trivial
 # Two instantiations that share a non-dependent initializer, with something defined between them.
 btw_member | 115 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=global i32 30; init 1; guard 1 | m dynamic/trivial, m constant/trivial
 btw_member_rev | 140 | _ZN1XIiE1mE=global i32 30; _ZN1XIlE1mE=global i32 0; init 1; guard 1 | m dynamic/trivial, m constant/trivial
