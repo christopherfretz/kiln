@@ -3246,7 +3246,8 @@ the current directory (standard input is `-`). `-o -` is standard output.
   harness uses (spec/harness.md "Oracle toolchain").
 - **Link.** `clang++` with `--target=<triple>` (only if given),
   `--sysroot=`, `--gcc-toolchain=`, `--gcc-install-dir=` (as given, else
-  the `KILN_DEFAULT_GCC` installation, see "Toolchain"), the `-O` flag, `-pthread`, `-stdlib=`,
+  the installation of the command's program or of `KILN_DEFAULT_GCC`, see
+  "GCC installation"), the `-O` flag, `-pthread`, `-stdlib=`,
   `-fexperimental-library` (if given), then the objects,
   linker inputs and link options in command-line order, then
   `-o <out>` (default `a.out`). The temporary objects are removed
