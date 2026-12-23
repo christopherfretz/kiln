@@ -26545,11 +26545,14 @@ is refused too, although the call stays.
 | the same | not open; none, a gap, a class not known | `NoEvidence` |
 
 An object of an ordinary class has no site. For it the query finds the member
-access by the token before the qualifier and the location of the member's
-name, and searches the class of the object expression, before its conversion
-to the member's class: `x.In::` to `x.acme::In::` is `ObjectClassLookup` where
-the class of `x` has an `acme`, and `NoEvidence` where the access has no
-expression or its class is not known.
+access by the location of the member's name, also where a macro or a directive
+hides the `.`, and searches the class of the object expression, before its
+conversion to the member's class: `x.In::` to `x.acme::In::` is
+`ObjectClassLookup` where the class of `x` has an `acme`, and `NoEvidence`
+where the access has no expression or its class is not known. An access
+without an expression is known by the role of the member's row, or by the
+tokens for a destructor in a program with errors. A `->` before a trailing
+return type and the `template` of an explicit instantiation are no access.
 
 | query | `l.In::IB::m()`, an open class, before | after |
 |---|---|---|
