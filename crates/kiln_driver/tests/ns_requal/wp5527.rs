@@ -2333,3 +2333,271 @@ void wh_sb_gen() { while (auto [a, b] = P{[](auto z){ (void)rep2(z, S(x_wh_gen))
         }
     }
 }
+
+/// Pins the closed child-lambda discovery set and range-for range-initializer
+/// `NonBodyOccurrence` behavior across `-fclang-compat=19` and `22` (keys off
+/// and on):
+/// - `d1`..`d9` + `ok` (parenthesized aggregates, `std::initializer_list`,
+///   `if constexpr`, `try` block, generic lambda with non-dependent call,
+///   braced aggregate control, and range-for range initializer `for (char c : S(range))`);
+/// - every statement position entered by `statements_for_holder` vs its
+///   non-entered neighbours (`if consteval`, `catch`, label, attributed stmt,
+///   range-for body, `constexpr` local);
+/// - every expression form entered by `find_lambdas_in_expr` vs non-entered
+///   neighbours (`CXXNewExpr`, `CXXFoldExpr`, `StmtExpr`, unevaluated operand,
+///   default argument, and `InitListExpr` / indirect call in bare `ExprStmt`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins closed child-lambda discovery forms, neighbours, and range-init NonBodyOccurrence"
+)]
+#[test]
+fn child_lambda_discovery_closed_list_and_range_init_non_body() {
+    enum Want {
+        ExactLam(StringizedKind),
+        Inexact(HoldersInexactReason),
+    }
+    let src = r"
+namespace wp5527_dummy {}
+namespace std {
+template <class T> class initializer_list {
+    const T *b;
+    unsigned long n;
+public:
+    constexpr initializer_list() : b(nullptr), n(0) {}
+};
+}
+#define S(x) #x
+struct Fn {
+    int v = 0;
+    Fn() = default;
+    Fn(int) {}
+    template <class L> Fn(L) {}
+    explicit operator bool() const { return true; }
+};
+struct CFn { template <class L> constexpr CFn(L) {} constexpr explicit operator bool() const { return true; } };
+struct P { Fn a; int b; explicit operator bool() const { return true; } };
+struct IL { IL(std::initializer_list<Fn>) {} };
+struct Box {
+    template <class L> Fn operator+(L l) const { return Fn(l); }
+    template <class L> Fn take(L l) const { return Fn(l); }
+};
+template <class L> Fn id_fn(L l) { return Fn(l); }
+int r[1]{};
+int rep(const char *p, int x) { return p[0] + x; }
+int sink_fp(void (*fp)()) { return fp != nullptr; }
+
+// Reviewer d1..d9 + ok
+void d1() { for (P p([]{ (void)sizeof(S(d1)); }, 1); int e : r) { (void)p; (void)e; } }
+void d2() { for (auto [a, b] = P([]{ (void)sizeof(S(d2)); }, 1); int e : r) { (void)a; (void)b; (void)e; } }
+void d3() { for (IL v{[]{ (void)sizeof(S(d3)); }}; int e : r) { (void)v; (void)e; } }
+void d4() { for ((void)P([]{ (void)sizeof(S(d4)); }, 1); int e : r) { (void)e; } }
+void d5() { if (auto [a, b] = P([]{ (void)sizeof(S(d5)); }, 1)) { (void)a; (void)b; } }
+void d6() { if constexpr (CFn g = []{ (void)sizeof(S(d6)); }) { (void)g; } }
+void d7() { try { if (auto [a, b] = P{[]{ (void)sizeof(S(d7)); }, 1}) { (void)a; (void)b; } } catch (...) {} }
+void d8() { for (Fn g = [](auto a){ (void)a; (void)rep(S(d8), 1); }; int e : r) { (void)g; (void)e; } }
+void d9() { for (char c : S(range)) { (void)c; } }
+void ok() { for (P p{[]{ (void)sizeof(S(ok)); }, 1}; int e : r) { (void)p; (void)e; } }
+
+// Entered statement positions
+Fn st_ret() { return Fn([]{ (void)sizeof(S(st_ret)); }); }
+void st_expr() { (void)[]{ (void)sizeof(S(st_expr)); }; }
+void st_if_parts(bool c) {
+    if (Fn a = []{ (void)sizeof(S(st_if_init)); }; c) {
+        (void)a;
+        Fn b = []{ (void)sizeof(S(st_if_then)); }; (void)b;
+    } else {
+        Fn d = []{ (void)sizeof(S(st_if_else)); }; (void)d;
+    }
+    if (Fn([]{ (void)sizeof(S(st_if_cond)); })) {}
+}
+void st_switch_case_default(int x) {
+    switch (Fn a = []{ (void)sizeof(S(st_sw_init)); }; x) {
+    case 0: { Fn b = []{ (void)sizeof(S(st_case)); }; (void)b; break; }
+    default: { Fn c = []{ (void)sizeof(S(st_default)); }; (void)c; break; }
+    }
+}
+void st_loops() {
+    while (Fn([]{ (void)sizeof(S(st_wh_cond)); })) { Fn b = []{ (void)sizeof(S(st_wh_body)); }; (void)b; break; }
+    for (Fn a = []{ (void)sizeof(S(st_for_init)); };
+         Fn([]{ (void)sizeof(S(st_for_cond)); });
+         (void)Fn([]{ (void)sizeof(S(st_for_inc)); })) {
+        (void)a;
+        Fn b = []{ (void)sizeof(S(st_for_body)); }; (void)b;
+        break;
+    }
+    do { Fn b = []{ (void)sizeof(S(st_do_body)); }; (void)b; } while (false);
+}
+
+// Non-entered statement neighbours (DisallowedHolder)
+void st_if_consteval() { if consteval { Fn g = []{ (void)sizeof(S(nb_consteval)); }; (void)g; } }
+void st_catch() { try {} catch (...) { Fn g = []{ (void)sizeof(S(nb_catch)); }; (void)g; } }
+void st_label() { lbl: Fn g = []{ (void)sizeof(S(nb_label)); }; (void)g; }
+void st_attr() { [[likely]] { Fn g = []{ (void)sizeof(S(nb_attr)); }; (void)g; } }
+void st_ce_local() { constexpr CFn g = []{ (void)sizeof(S(nb_ce_local)); }; (void)g; }
+
+// Entered expression forms in lambda_roots (`find_lambdas_in_expr`)
+void ex_forms(bool c) {
+    auto cap = [x = []{ (void)sizeof(S(ex_cap)); }]{ (void)x; }; (void)cap;
+    Fn par = ([]{ (void)sizeof(S(ex_paren)); }); (void)par;
+    int un = sink_fp(+[]{ (void)sizeof(S(ex_unary)); }); (void)un;
+    Fn bin = (0, []{ (void)sizeof(S(ex_binary)); }); (void)bin;
+    Fn cond = (c ? Fn([]{ (void)sizeof(S(ex_cond)); }) : Fn(0)); (void)cond;
+    Fn ccast = (Fn)[]{ (void)sizeof(S(ex_ccast)); }; (void)ccast;
+    Fn scast = static_cast<Fn>([]{ (void)sizeof(S(ex_scast)); }); (void)scast;
+    Fn fcast = Fn([]{ (void)sizeof(S(ex_fcast)); }); (void)fcast;
+    Fn call = id_fn([]{ (void)sizeof(S(ex_call)); }); (void)call;
+    Fn op = Box{} + []{ (void)sizeof(S(ex_op)); }; (void)op;
+    Fn mem = Box{}.take([]{ (void)sizeof(S(ex_mem)); }); (void)mem;
+}
+template <class T> void ex_dep(T t) {
+    Fn u = T([]{ (void)sizeof(S(ex_unres)); }); (void)u;
+    Fn dm = t.take([]{ (void)sizeof(S(ex_depmem)); }); (void)dm;
+}
+
+// Non-entered expression neighbours (DisallowedHolder)
+void nb_new() { Fn *g = new Fn([]{ (void)sizeof(S(nb_new)); }); (void)g; }
+template <class... Ts> void nb_fold(Ts... ts) { int x = (0 + ... + (ts + Fn([]{ (void)sizeof(S(nb_fold)); }).v)); (void)x; }
+void nb_stmtexpr() { Fn g = ({ []{ (void)sizeof(S(nb_stmtexpr)); }; }); (void)g; }
+void nb_uneval() { (void)sizeof([]{ (void)sizeof(S(nb_uneval)); }); }
+void nb_defarg(Fn g = []{ (void)sizeof(S(nb_defarg)); }) { (void)g; }
+void nb_expr_initlist() { (void)P{[]{ (void)sizeof(S(nb_expr_il)); }, 1}; }
+void nb_expr_indcall(int (*fp)(void (*)())) { (void)fp(+[]{ (void)sizeof(S(nb_expr_ind)); }); }
+";
+
+    let checks: &[(&str, Want)] = &[
+        // Reviewer d1..d9 + ok
+        ("d1", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("d2", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("d3", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("d4", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("d5", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("d6", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("d7", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("d8", Want::ExactLam(StringizedKind::Unknown)),
+        ("range", Want::Inexact(HoldersInexactReason::NonBodyOccurrence)),
+        ("ok", Want::ExactLam(StringizedKind::LengthObserved)),
+        // Entered statement positions
+        ("st_ret", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_expr", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_if_init", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_if_then", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_if_else", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_if_cond", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_sw_init", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_case", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_default", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_wh_cond", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_wh_body", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_for_init", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_for_cond", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_for_inc", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_for_body", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("st_do_body", Want::ExactLam(StringizedKind::LengthObserved)),
+        // Non-entered statement neighbours
+        ("nb_consteval", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_catch", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_label", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_attr", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_ce_local", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        // Entered expression forms
+        ("ex_cap", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_paren", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_unary", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_binary", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_cond", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_ccast", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_scast", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_fcast", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_call", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_op", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_mem", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_unres", Want::ExactLam(StringizedKind::LengthObserved)),
+        ("ex_depmem", Want::ExactLam(StringizedKind::LengthObserved)),
+        // Non-entered expression neighbours
+        ("nb_new", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_fold", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_stmtexpr", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_uneval", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_defarg", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_expr_il", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+        ("nb_expr_ind", Want::Inexact(HoldersInexactReason::DisallowedHolder)),
+    ];
+
+    for compat in [19u8, 22u8] {
+        for keys in [false, true] {
+            let ctx = format!("compat {compat} keys {keys}");
+            let scratch = Scratch::new();
+            let path = scratch.write("closed_list.cpp", src);
+            let args = [
+                "-std=c++26".to_owned(),
+                "-fsyntax-only".to_owned(),
+                TARGET.to_owned(),
+                format!("-fclang-compat={compat}"),
+                path.to_str().unwrap().to_owned(),
+            ];
+            let mut opts = options();
+            opts.written_ref_keys = keys;
+            let report = run_front_end("kiln++", &args, opts, |fe| {
+                let opening = ns(fe.ast, &["wp5527_dummy"]);
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opening],
+                    fe.ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                super::assert_all_holders_agree_with_kind_in(fe.ast, &session, &ctx);
+
+                for &(needle, ref want) in checks {
+                    let lit = find_macro_literal_eq(fe.ast, needle);
+                    let loc = first_macro_loc(fe.ast, lit);
+                    let by_id = stringized_literal_holders(&session, lit);
+                    let by_loc = stringized_literal_holders_at(&session, loc);
+                    assert_eq!(by_id, by_loc, "{ctx} {needle}: holders vs holders_at");
+                    assert_eq!(
+                        stringized_literal_kind(&session, loc),
+                        StringizedKind::Unknown,
+                        "{ctx} {needle}: kind(loc)"
+                    );
+                    match *want {
+                        Want::ExactLam(kind) => {
+                            assert!(by_id.exact, "{ctx} {needle}: expected exact, got {by_id:?}");
+                            assert_eq!(
+                                by_id.inexact_reason, None,
+                                "{ctx} {needle}: inexact_reason"
+                            );
+                            assert_eq!(by_id.verdict, kind, "{ctx} {needle}: verdict");
+                            assert_eq!(by_id.holders.len(), 1, "{ctx} {needle}: 1 lambda holder");
+                            assert_eq!(by_id.holders[0].kind, kind, "{ctx} {needle}: holder kind");
+                            assert!(
+                                fe.ast.call_op_lambda(by_id.holders[0].holder).is_some(),
+                                "{ctx} {needle}: holder must be lambda call_op"
+                            );
+                            assert_eq!(
+                                stringized_literal_kind_in(&session, by_id.holders[0].holder, lit),
+                                kind,
+                                "{ctx} {needle}: kind_in"
+                            );
+                        }
+                        Want::Inexact(reason) => {
+                            assert_eq!(
+                                by_id,
+                                StringizedHolders {
+                                    holders: Vec::new(),
+                                    exact: false,
+                                    inexact_reason: Some(reason),
+                                    verdict: StringizedKind::Unknown,
+                                },
+                                "{ctx} {needle}: whole StringizedHolders equality"
+                            );
+                        }
+                    }
+                }
+            })
+            .unwrap();
+            assert_eq!(report.errors, 0, "{ctx}: {:?}", report.first_error);
+        }
+    }
+}

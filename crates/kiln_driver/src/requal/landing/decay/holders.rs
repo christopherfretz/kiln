@@ -59,15 +59,16 @@ pub enum HoldersInexactReason {
     /// The literal occurs directly inside a function-like definition refused by
     /// `classify_holder` (`constexpr`/`consteval`/immediate, `INVALID`, local
     /// class member, lambda in a `requires`-expression, lambda with a
-    /// disallowed owner, or a lambda in a position not walked for child-lambda
-    /// discovery such as a `constexpr` condition or range-for init variable or
-    /// a range-for body).
+    /// disallowed owner, or a lambda in an expression form or statement
+    /// position not walked for child-lambda discovery).
     DisallowedHolder,
     /// The literal occurs outside any function-like definition's direct body
-    /// (variable or static-member initializer, default argument, default member
-    /// initializer, constructor mem-initializer, `noexcept`/`explicit`/`requires`
-    /// clause, template argument, `static_assert`, attribute, annotation,
-    /// array bound, or other non-body AST root).
+    /// (variable or static-member initializer, range-for range initializer
+    /// belonging to the implicit `__range` variable, default argument, default
+    /// member initializer, constructor mem-initializer,
+    /// `noexcept`/`explicit`/`requires` clause, template argument,
+    /// `static_assert`, attribute, annotation, array bound, or other non-body
+    /// AST root).
     NonBodyOccurrence,
 }
 

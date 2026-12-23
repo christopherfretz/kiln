@@ -7614,20 +7614,77 @@ call either query pay nothing):
   (unchanged from WP-5503). Under the WP-5527 total path-coverage rule below,
   an occurrence reached in a body through a construct outside the evaluated
   call/bound walker without a proven call covering the path (such as a direct
-  occurrence in a structured binding initializer, range-for statement,
-  `if constexpr`, capture initializer, parenthesized aggregate initialization,
-  or `try`/`asm`/coroutine statement) attributes `Unknown` to that holder
-  unless the holder also observes the array bound; a literal inside a
-  parenthesized aggregate initializer answers `Decays` only when the same call
-  node is also reached by the evaluated walk on another path (such as a shared
-  pack-expansion call where another element is reached by the evaluated walk),
-  while lone forms (`Agg(rep(#x, 1))`, `Agg v(rep(#x, 1))`, or a pack whose
-  elements are all aggregates) answer exact `Unknown`; and a child lambda
-  inside a non-`constexpr` C++20 range-for init-statement declaration, a C++20
-  range-for expression init-statement, or a non-`constexpr` C++26
-  structured-binding condition declaration is discovered as a direct child
-  lambda of the enclosing function (preserving `LengthObserved`, exact
-  `Unknown`, or exact `Deferred` for a generic lambda, never `Decays`).
+  occurrence in a structured binding initializer, range-for body or
+  init-statement, `if constexpr`, capture initializer, parenthesized aggregate
+  initialization, or `try`/`asm`/coroutine statement) attributes `Unknown` to
+  that holder unless the holder also observes the array bound (whereas a
+  literal that is the range-for range initializer, e.g.
+  `for (char c : S(range))`, belongs to the implicit `__range` variable and
+  reads `holders: []`, `exact: false`, `NonBodyOccurrence`, `Unknown`). A
+  literal inside a parenthesized aggregate initializer answers `Decays` only
+  when the same call node is also reached by the evaluated walk on another path
+  (such as a shared pack-expansion call where another element is reached by the
+  evaluated walk), while lone forms (`Agg(rep(#x, 1))`, `Agg v(rep(#x, 1))`, or
+  a pack whose elements are all aggregates) answer exact `Unknown`.
+  Child-lambda discovery for an accepted holder walks **only** the following
+  closed set of statement positions and expression forms:
+  - *Statement positions*: `CompoundStmt`, `ExprStmt`, `ReturnStmt`, ordinary
+    `IfStmt` (`IfKind::Ordinary` only — `if constexpr` and `if consteval` are
+    never walked, whatever their condition variable is), `SwitchStmt`,
+    `CaseStmt` sub-statement, `DefaultStmt` sub-statement, `WhileStmt`,
+    `ForStmt`, `DoStmt` (including `init`, non-`constexpr` `cond_var`
+    initializers, `cond`, `inc`, and body), `DeclStmt` non-`constexpr` variable
+    initializers, and C++20 `CXXForRangeStmt` init-statements (`DeclStmt`
+    non-`constexpr` variable initializers and `ExprStmt` expressions only). It
+    does **not** enter `try` blocks or `catch` handlers, labels (`LabelStmt`),
+    attributed statements (`AttributedStmt`), range-for bodies, `if constexpr`,
+    `if consteval`, `asm`, coroutine, or expansion statements.
+  - *Expression forms*:
+    - The `lambda_roots` search (`find_lambdas_in_expr` — fed by non-`constexpr`
+      variable initializers in `DeclStmt`, ordinary `if`/`switch`/`while`/`for`/
+      `do` condition declarations, and C++20 range-for `DeclStmt`
+      init-statements; C++20 range-for `ExprStmt` init-statements; and capture
+      initializers of discovered `LambdaExpr`s) enters **only**: `LambdaExpr`
+      (recording its call operator and also searching its capture initializers),
+      non-builtin `CallExpr`, `ParenExpr`, `ImplicitCastExpr`,
+      `ExprWithCleanups`, `CXXBindTemporaryExpr`, `MaterializeTemporaryExpr`,
+      `UnaryOperator`, `BinaryOperator`, `ConditionalOperator`,
+      `CStyleCastExpr`, `CXXStaticCastExpr`, `CXXFunctionalCastExpr`,
+      `CXXOperatorCallExpr`, `CXXMemberCallExpr`, `CXXConstructExpr`,
+      `CXXTemporaryObjectExpr`, `CXXUnresolvedConstructExpr`, `MemberExpr`,
+      `CXXDependentScopeMemberExpr`, and `InitListExpr` (braced aggregate/list
+      initialization).
+    - The evaluated `roots` walk (`HolderWalker::inspect` — fed by `ExprStmt`,
+      `ReturnStmt`, and condition/increment expressions) discovers `LambdaExpr`
+      directly (pushing its capture initializers into `lambda_roots`) and
+      descends **only** through `ParenExpr`, `ImplicitCastExpr`,
+      `ExprWithCleanups`, `CXXBindTemporaryExpr`, `MaterializeTemporaryExpr`,
+      `UnaryOperator`, `BinaryOperator`, `ConditionalOperator`,
+      `CStyleCastExpr`, `CXXStaticCastExpr`, `CXXFunctionalCastExpr`,
+      `CallExpr` when deferred in a pattern, calling a direct function, or
+      calling a `LambdaExpr` directly (pushing the lambda callee into
+      `lambda_roots`; not indirect function-pointer calls), `CXXMemberCallExpr`,
+      `CXXOperatorCallExpr`, non-list non-`initializer_list` `CXXConstructExpr`
+      under `CXXFunctionalCastExpr`, non-list non-`initializer_list`
+      `CXXTemporaryObjectExpr`, non-list `CXXUnresolvedConstructExpr` in a
+      pattern, `MemberExpr`, and `CXXDependentScopeMemberExpr` in a pattern (it
+      does not enter `InitListExpr` or list-init constructors in bare
+      expression/return statements).
+    - Neither walk enters parenthesized aggregate initialization
+      (`CXXParenListInitExpr`, e.g. `P([]{...}, 1)`), `std::initializer_list`
+      constructor initialization (`CXXStdInitializerListExpr`, e.g.
+      `IL{[]{...}}`), `new`-expressions (`CXXNewExpr`), builtin calls, fold
+      expressions (`CXXFoldExpr`), statement expressions (`StmtExpr`),
+      unevaluated operands, or default arguments/member initializers.
+  - *Judgement of discovered lambdas*: a discovered lambda holder preserves
+    `LengthObserved` for bound observers, answers exact `Deferred` only when
+    the literal is an argument of a deferred call (or dependent
+    `CXXUnresolvedConstructExpr` / dependent `<<`) in an uninstantiated generic
+    lambda with no uncovered path and no bound observer, and answers exact
+    `Unknown` otherwise (including a non-dependent call inside a generic
+    lambda; never `Decays`). A lambda in any other expression form or statement
+    position is not discovered, and `stringized_literal_holders` answers
+    `holders: []`, `exact: false`, `DisallowedHolder`, `Unknown`.
 - **Exactness and `HoldersInexactReason`**. `exact` is `true` only when
   `holders` is guaranteed to cover every place in this translation unit where
   `literal` is evaluated or observed; unreachable tentative-parse orphan
@@ -7661,15 +7718,16 @@ call either query pay nothing):
   4. `DisallowedHolder`: `literal` occurs directly inside a function-like
      definition refused by `classify_holder` (`constexpr`/`consteval`/immediate,
      `INVALID`, local class member, lambda in a `requires`-expression, lambda
-     with a disallowed owner, or a lambda in a position not walked for
-     child-lambda discovery such as a `constexpr` condition or range-for init
-     variable or a range-for body).
+     with a disallowed owner, or a lambda in an expression form or statement
+     position not walked for child-lambda discovery).
   5. `NonBodyOccurrence`: `literal` occurs outside any function-like
      definition's direct body (variable or static-member initializer, `static`/
-     `constexpr` local variable initializer, default argument, default member
-     initializer, constructor mem-initializer, `noexcept`/`explicit`/`requires`
-     expression or clause, template argument, `static_assert`, attribute,
-     annotation, array bound, or other non-body AST root).
+     `constexpr` local variable initializer, range-for range initializer
+     belonging to the implicit `__range` variable, default argument, default
+     member initializer, constructor mem-initializer,
+     `noexcept`/`explicit`/`requires` expression or clause, template argument,
+     `static_assert`, attribute, annotation, array bound, or other non-body AST
+     root).
   When `inexact_reason` is `ImportedUnit`, `DuplicateDeliveredLoc`,
   `DisallowedHolder`, or `NonBodyOccurrence`, all classified holders present
   in the unit are still listed in `holders` as a lower bound.
@@ -7719,20 +7777,22 @@ module image, or AST format change:
   `NonBodyOccurrence` to exact holder entries) and propagating the enclosing
   statement's outside-evaluated flag so R1 roots at evaluated scope preserve
   `Decays` while those nested inside non-evaluated wrappers stay `Unknown`.
-  R1 initializers (`DeclStmt`, init-statements, and condition declarations),
-  every non-`constexpr` condition variable (including C++26 structured-binding
-  condition declarations), and C++20 range-for init-statements (non-`constexpr`
-  declarations and expression init-statements) also feed child-lambda discovery
-  (while R1 roots remain R1-only and exclude range-for), so a lambda wrapped in
-  a constructor or list initializer (`Fn g = [&]{...};`,
-  `if (Fn g = [&]{...}; c)`, `if (Fn g = [&]{...})`,
-  `switch (FnI g = [&]{...})`, `while (Fn g = [&]{...})`,
-  `for (; Fn g = [&]{...};)`,
-  `if (auto [a, b] = P{[&]{...}, 1})`,
-  `for (Fn g = [&]{...}; int e : arr)`) is discovered as a direct child lambda
-  of the enclosing function (preserving `LengthObserved` for bound observers,
-  exact `Unknown` for plain call arguments, or exact `Deferred` for a generic
-  lambda, never `Decays`).
+  For child-lambda discovery (while R1 roots remain R1-only and exclude
+  range-for), `DeclStmt` non-`constexpr` variable initializers, ordinary `if`/
+  `switch`/`while`/`for`/`do` non-`constexpr` condition variables (including
+  C++26 structured-binding condition declarations; `if constexpr` and
+  `if consteval` are never walked), and C++20 range-for init-statements
+  (non-`constexpr` declarations and expression init-statements only) feed the
+  closed expression walk above (descending through `CXXConstructExpr`,
+  `InitListExpr`, etc., and **not** through `CXXParenListInitExpr`,
+  `CXXStdInitializerListExpr`, `CXXNewExpr`, `CXXFoldExpr`, or `StmtExpr`, and
+  only at walked statement positions — not inside `try`/`catch`, labels,
+  attributed statements, or range-for bodies). A discovered lambda preserves
+  `LengthObserved` for bound observers, answers exact `Deferred` only for a
+  deferred call (or dependent unresolved construct / `<<`) in an uninstantiated
+  generic lambda, and answers exact `Unknown` otherwise (never `Decays`); a
+  lambda in any other expression form or statement position is not discovered
+  and answers `holders: []`, `exact: false`, `DisallowedHolder`, `Unknown`.
 - **R2 (Non-template call operator)**. A `CXXOperatorCallExpr` for `operator()`
   at argument index `i >= 1` (parameter `i - 1`) on an object whose canonical
   type is a complete, non-dependent, non-lambda, non-local, non-pattern class
