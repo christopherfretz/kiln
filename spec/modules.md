@@ -2158,7 +2158,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 10. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 14. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2166,7 +2166,9 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   results produced with the substituted NTTP type check for partial matching
   (WP-4563). Version 9 also requires the check for deduced array bounds
   (WP-4562). Version 10 also requires lexical namespace lookup for
-  block-scope using-directives (WP-4655).
+  block-scope using-directives (WP-4655). Version 14 also requires the
+  constraints of implicit and alias template deduction guides to be checked
+  with every enclosing level (WP-5676).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6240,7 +6242,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 224 (WP-5450) carries the
+**Versioning and the fingerprint.** Version 235 (WP-5676) has the layout of
+version 225 and requires the deduction rules of WP-5676
+(spec/sema-templates.md §6.6): an older image can hold calls and values of
+another overload. Capsule replay recomputes them. Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27

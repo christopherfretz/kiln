@@ -292,7 +292,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-pub const IMAGE_VERSION: u32 = 225;
+/// Version 235 (WP-5676) has the layout of version 225. It requires that a
+/// deduction from `typename M<O>::G(...)`, and the constraints of implicit and
+/// alias template deduction guides, are those of WP-5676: the calls and values
+/// an older image holds can be of another overload.
+pub const IMAGE_VERSION: u32 = 235;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

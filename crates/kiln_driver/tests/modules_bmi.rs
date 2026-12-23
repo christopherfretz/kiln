@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655. The importer validates older constant sections
+/// WP-4563, WP-4655, WP-5676. The importer validates older constant sections
 /// and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
@@ -352,7 +352,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9] {
+    for version in [7u32, 8, 9, 10, 11, 12, 13] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -2111,6 +2111,29 @@ fn kind2_declaration_image_fallback() {
             o.stderr
         );
     }
+}
+
+/// WP-5676: a main before it wrote version 225 with the same layout, and
+/// calls resolved with implicit deduction guides whose constraints were
+/// checked at the wrong level. The number is written out, so that the test
+/// fails when the version goes back.
+#[test]
+fn kind2_image_225_replays_capsule_for_guides() {
+    use kiln_pp::bmi;
+    let d = setup_im("image-225-guides");
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
+    let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
+    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+    image.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
+    std::fs::write(d.join("225.pcm"), bmi::write(&c)).unwrap();
+    let args = ["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=225.pcm", "u.cpp"];
+    let o = kiln(&d, &args);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stderr.contains("replayed 'im': its declaration image version is 225, expected "),
+        "{}",
+        o.stderr
+    );
 }
 
 /// The source capsule remains usable when its declaration image is older.

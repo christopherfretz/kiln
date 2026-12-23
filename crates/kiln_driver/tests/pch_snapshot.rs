@@ -600,6 +600,30 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5676: an old snapshot can hold implicit deduction guides whose
+    /// constraints were formed at the wrong level, and calls resolved with
+    /// them, in the same layout.
+    #[test]
+    fn old_implicit_guide_constraints_replay() {
+        let d = built("old-implicit-guide-constraints", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old_versions = [None, Some("0")].map(|policy| {
+            with_identity_component(&pch, "implicit deduction guide constraints", policy)
+        });
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: implicit deduction guide constraints differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// WP-4651: an old snapshot can carry a key for each redeclaration's
     /// copy of one default, even with the same layout. Policy 1 also predates definition-time keys.
     #[test]

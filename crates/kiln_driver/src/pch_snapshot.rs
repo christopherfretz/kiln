@@ -812,6 +812,12 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer checked the constraints of implicit and alias template
+/// deduction guides with every enclosing level (WP-5676). The stored guides,
+/// and the calls resolved with them, keep the producer's answer.
+const IMPLICIT_GUIDE_CONSTRAINTS: &str = "implicit deduction guide constraints";
+const IMPLICIT_GUIDE_CONSTRAINTS_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -858,6 +864,7 @@ fn identity_and_list(
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+        add(IMPLICIT_GUIDE_CONSTRAINTS, IMPLICIT_GUIDE_CONSTRAINTS_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1262,6 +1269,11 @@ fn cxx_policy_difference(
                 FOLDED_OPERAND_COVERAGE,
                 FOLDED_OPERAND_COVERAGE_POLICY,
                 "written-reference folded operand coverage differs",
+            ),
+            (
+                IMPLICIT_GUIDE_CONSTRAINTS,
+                IMPLICIT_GUIDE_CONSTRAINTS_POLICY,
+                "implicit deduction guide constraints differ",
             ),
         ] {
             if component(id, name) != Some(policy) {
