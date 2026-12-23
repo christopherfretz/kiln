@@ -784,8 +784,9 @@ fn a_constraint_that_selects_without_a_token_is_not_certified() {
 fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
     let types = "template<class T> struct P; template<class T> struct P<T *> { char c[4]; };\n\
         struct Y { using x = int; using y = P<int *>; operator bool() const;\n\
-        Y() = default; Y(int); }; struct Z { using x = int; using y = P<int>; };\n\
-        int takes(int); extern int arr[2];\n\
+        Y() = default; Y(int); int f(int); static int s(int); };\n\
+        struct Z { using x = int; using y = P<int>; int f(int); static int s(int); };\n\
+        int takes(int); extern int arr[2], n;\n\
         struct M { int m(int); }; extern M o;\n\
         template<class T> struct X { using x = T; char c; };\n\
         template<class T> struct X<T *> { using x = T; char c[9]; };\n";
@@ -803,10 +804,17 @@ fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
         ("(takes)(u);", "Y", "Z"),
         ("o.m(u);", "Y", "Z"),
         ("arr[u];", "Y", "Z"),
+        // One member function of the argument's class: its name is found.
+        ("u.f(u);", "Y", "Z"),
+        ("(U::s)(u);", "Y", "Z"),
+        // No `operator=` is looked up for these left operands.
+        ("n = u;", "Y", "Z"),
+        ("*arr = u;", "Y", "Z"),
     ];
     for (i, (requirement, good, bad)) in cases.into_iter().enumerate() {
         let clause = format!("requires {{ typename U::x; {requirement} }}");
-        let rows = 1 + usize::from(requirement.contains("U::y"));
+        let member = ["U::y", "u.f", "U::s"].iter().any(|m| requirement.contains(m));
+        let rows = 1 + usize::from(member);
         for (arg, unsatisfied) in [(good, ""), (bad, " unsatisfied")] {
             let name = format!("token-less-beside-{i}");
             let [written, forms @ ..] = four_forms(&name, types, &clause, arg);
@@ -824,16 +832,23 @@ fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
 
 /// A selection at a written name or operator is accounted there, found or
 /// failed, so it charges nothing beside the clause's other names.
+///
+/// The list of such forms (`selects_at_a_token`) was walked with failing
+/// operands: every binary operator, alone and in a fold, with the parameter
+/// on either side and operands of each kind of type on the other, known or a
+/// member of the parameter; calls, subscripts and unary operators of these.
+/// The exceptions are in the test above. `__real u` and `__imag u` have no
+/// row either: they select nothing, whatever the class.
 #[test]
 fn a_failed_selection_at_a_token_has_its_row() {
     let types = "struct Z { using x = int; };\n\
-        int takes(int); int over(int); int over(long);\n\
-        template<class T> T id(T);\n";
+        int takes(int); int over(int); int over(long); extern int n;\n\
+        extern enum E {} e; template<class T> T id(T);\n";
     for (i, (requirement, token)) in [
         ("takes(u)", "takes"),
         ("::over(u)", "over"),
         ("id<int>(u)", "id"),
-        ("u(1)", "("),
+        ("u()", "("),
         ("u.y()", "y"),
         ("decltype(u)::y", "y"),
         ("u + u", "+"),
@@ -841,7 +856,12 @@ fn a_failed_selection_at_a_token_has_its_row() {
         ("u += 1", "+="),
         ("u != u", "!="),
         ("u[1]", "["),
+        ("n += u", "+="),
+        ("n == u", "=="),
+        ("e = u", "="),
+        ("u = n", "="),
         ("(u + ... + 1)", "+"),
+        ("(n = ... = u)", "="),
     ]
     .into_iter()
     .enumerate()

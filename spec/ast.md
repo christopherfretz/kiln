@@ -20472,9 +20472,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   generic lambda, with either head: `requires requires { typename
   decltype(x)::type; bool(x); }` is not certified. There a selection made at a
   name or operator that substitution looks up counts nothing, because its
-  region entry shows it, found or failed. A call of a function that is known
-  where the clause is written (`::g(x)`, not an overload set) has no such
-  entry, and the conversion of its argument counts.
+  region entry shows it, found or failed. The conversion of an operand has no
+  such entry, and counts, in a call of a function that is known where the
+  clause is written (`::g(x)`, not an overload set), in a call with arguments
+  of a member that the template arguments name (`x.f(1)`, `T::f(x)`: it can
+  be one function), in a subscript of a known array or pointer, and in an
+  assignment to a known operand that is neither a class nor an enumeration
+  (`n = x`).
   Two limits remain. In a written template-head such a clause is accounted for
   its names and operators alone, and a selection without a token that failed
   is not shown (WP-5788). The substitution of an alias template or of a

@@ -894,19 +894,15 @@ impl WrittenRefs {
     fn region_without_lookup(&self, ast: &crate::Ast, d: SubstDelegation) -> Option<DeclId> {
         let target = match d.kind {
             SubstKind::DefaultArg => {
-                let Some(p) = d.parameter() else { return None };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
                 if self.has_subst_region_for(written, SubstKind::DefaultArg) {
                     written
                 } else {
                     // Inherited default from an earlier redeclaration's parameter.
                     let template = Self::subst_written_decl(ast, d.template);
-                    let Some(pat) = ast.template_info(template).and_then(|i| i.pattern) else {
-                        return None;
-                    };
-                    let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
-                        return None;
-                    };
+                    let pat = ast.template_info(template).and_then(|i| i.pattern)?;
+                    let pos = ast.template_parm(p).map(|i| i.index as usize)?;
                     let mut found = None;
                     for r in ast.redecls_of(pat) {
                         if let Some(t) = ast.described_template(r)
@@ -921,12 +917,11 @@ impl WrittenRefs {
                             }
                         }
                     }
-                    let Some(f) = found else { return None };
-                    f
+                    found?
                 }
             }
             SubstKind::NttpType => {
-                let Some(p) = d.parameter() else { return None };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
                 if self.has_subst_region(written) { written } else { return None }
             }

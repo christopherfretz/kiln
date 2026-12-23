@@ -13,7 +13,7 @@
 use super::SubstDelegation;
 use crate::Ast;
 use crate::decl::{DeclFlags, TemplLink};
-use crate::expr::{ExprKind, TraitKind, TypeTrait, TypeidOperand};
+use crate::expr::{BinaryOp, ExprKind, TraitKind, TypeTrait, TypeidOperand};
 use crate::ids::{ArgListId, DeclId, ExprId, QualType};
 use crate::types::{ArgView, TypeFlags, TypeView};
 
@@ -87,11 +87,29 @@ pub(super) enum Named {
 
 /// Whether the selection of `e` itself is made at a written name or
 /// operator that substitution looks up, so that a region entry answers for
-/// it. A call of a function, or a subscript of an array, that is known where
-/// the constraint is written has no such entry: only the conversions of its
-/// arguments are left to select, and one that fails leaves no row.
+/// it, found or failed.
+///
+/// These have no such entry, and only the conversions of the operands are
+/// left to select, of which a failed one leaves no row:
+/// - a call of a function, or a subscript of an array, that is known where
+///   the constraint is written;
+/// - a call with arguments of what the template arguments name (`x.f(1)`,
+///   `T::f(x)`): it can be one function, or a pointer to one, and the entry
+///   of `f` is found all the same;
+/// - an assignment to a known operand that is no class or enumeration, for
+///   which no `operator=` is looked up ([over.match.oper]/1, /3).
+///
+/// The test `a_failed_selection_at_a_token_has_its_row` has the forms.
 fn selects_at_a_token(ast: &Ast, e: ExprId) -> bool {
     let ex = &ast.exprs;
+    let first = || {
+        let mut x = ex.first_child(e, &ast.lists)?;
+        while ex.get(x).kind() == ExprKind::ParenExpr {
+            x = ex.operand(x);
+        }
+        Some(ex.get(x))
+    };
+    let view = |t: QualType| ast.types.view(ast.types.canonical(t).ty());
     match ex.get(e).kind() {
         ExprKind::MemberExpr
         | ExprKind::UnresolvedLookupExpr
@@ -101,24 +119,27 @@ fn selects_at_a_token(ast: &Ast, e: ExprId) -> bool {
         | ExprKind::CXXPseudoDestructorExpr
         | ExprKind::ConceptSpecializationExpr
         | ExprKind::UnaryOperator
-        | ExprKind::BinaryOperator
         | ExprKind::CompoundAssignOperator
         | ExprKind::CXXOperatorCallExpr
         | ExprKind::CXXRewrittenBinaryOperator
         | ExprKind::CXXFoldExpr => true,
-        ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::ArraySubscriptExpr => {
-            let Some(mut to) = ex.first_child(e, &ast.lists) else { return false };
-            while ex.get(to).kind() == ExprKind::ParenExpr {
-                to = ex.operand(to);
-            }
-            let n = ex.get(to);
-            n.is_type_dependent()
-                || matches!(
-                    n.kind(),
-                    ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr
-                )
-                || matches!(ast.types.view(ast.types.canonical(n.ty()).ty()), TypeView::Record(_))
+        ExprKind::BinaryOperator => {
+            ex.binary_op(e) != BinaryOp::Assign
+                || first().is_some_and(|n| {
+                    n.is_type_dependent()
+                        || matches!(view(n.ty()), TypeView::Record(_) | TypeView::Enum(_))
+                })
         }
+        ExprKind::CallExpr | ExprKind::CXXMemberCallExpr => {
+            let alone = ex.children(e, &ast.lists).len() == 1;
+            first().is_some_and(|n| match n.kind() {
+                ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr => true,
+                _ if n.is_type_dependent() => alone,
+                _ => matches!(view(n.ty()), TypeView::Record(_)),
+            })
+        }
+        ExprKind::ArraySubscriptExpr => first()
+            .is_some_and(|n| n.is_type_dependent() || matches!(view(n.ty()), TypeView::Record(_))),
         _ => false,
     }
 }
