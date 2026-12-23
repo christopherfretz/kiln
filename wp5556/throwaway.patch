@@ -1,0 +1,63 @@
+diff --git a/crates/kiln_sema/src/builtins.rs b/crates/kiln_sema/src/builtins.rs
+index 788a261a8..9621ebab6 100644
+--- a/crates/kiln_sema/src/builtins.rs
++++ b/crates/kiln_sema/src/builtins.rs
+@@ -3812,16 +3812,17 @@ impl Sema<'_, '_> {
+         use crate::ambient::PosChannel;
+         use kiln_source::SourcePathUse;
+         let location = kinds_mask & SRC_LOC_STRUCT_BIT != 0;
++        let end = self.diags.sm().expansion_last_token_loc(loc);
+         let current = self.func.as_ref().map(|s| s.decl);
+         // The values stored on a default's pattern are provisional. A
+         // call using it observes the caller's location instead.
+         if self.inst.default_arg_uses.as_ref().is_none_or(|(owner, _)| *owner != current) {
+             if location {
+-                self.diags.sm().note_source_path_use(loc, SourcePathUse::SourceLocation);
++                self.diags.sm().note_source_path_use(end, SourcePathUse::SourceLocation);
+             } else if kinds_mask & (1u8 << SourceLocKind::File as u8) != 0 {
+-                self.diags.sm().note_source_path_use(loc, SourcePathUse::FileBuiltin);
++                self.diags.sm().note_source_path_use(end, SourcePathUse::FileBuiltin);
+             } else if kinds_mask & (1u8 << SourceLocKind::FileName as u8) != 0 {
+-                self.diags.sm().note_source_path_use(loc, SourcePathUse::FileNameBuiltin);
++                self.diags.sm().note_source_path_use(end, SourcePathUse::FileNameBuiltin);
+             }
+         }
+         let mut channels = [PosChannel::Line; 4];
+@@ -3851,7 +3852,7 @@ impl Sema<'_, '_> {
+         // written by default, GCC 16.1's search-built path under
+         // `gcc`; spec/reflection.md §3.9), then `-fmacro-prefix-map=`
+         // applies (clang `SourceLocExpr::EvaluateInContext`).
+-        let (file, line, column) = self.pos_read_presumed(loc, &channels[..nch]);
++        let (file, line, column) = self.pos_read_presumed(end, &channels[..nch]);
+         let file_name = file.rsplit('/').next().unwrap_or(&file).to_owned();
+         let record_fn_pos = location || (kinds_mask & (1u8 << SourceLocKind::Function as u8) != 0);
+         let (plain, pretty) = if location {
+diff --git a/crates/kiln_source/src/manager.rs b/crates/kiln_source/src/manager.rs
+index 0823de959..d03ca9bc3 100644
+--- a/crates/kiln_source/src/manager.rs
++++ b/crates/kiln_source/src/manager.rs
+@@ -3250,6 +3250,24 @@ impl SourceManager {
+         loc
+     }
+ 
++    /// The file location of the last token of the outermost macro
++    /// invocation that produced `loc` (clang
++    /// `getExpansionRange(loc).getEnd()`): the `)` of a function-like
++    /// invocation, the name of an object-like one. Identity for file
++    /// locations.
++    pub fn expansion_last_token_loc(&self, mut loc: Loc) -> Loc {
++        while loc.is_macro() {
++            let Some(e) = self.expansion_info(loc) else { return Loc::INVALID };
++            loc = match e.kind {
++                ExpansionKind::Macro { name } if e.expansion.hi != name.hi => {
++                    Loc(e.expansion.hi.0 - 1)
++                }
++                _ => e.expansion.lo,
++            };
++        }
++        loc
++    }
++
+     /// Ensures `range_boundaries` covers every range and expansion entry
+     /// recorded so far, returning a read guard to the sorted index.
+     fn refresh_range_boundaries(&self) -> std::sync::RwLockReadGuard<'_, RangeBoundaryIndex> {
