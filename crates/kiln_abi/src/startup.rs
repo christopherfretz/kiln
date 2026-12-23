@@ -242,7 +242,7 @@ fn start_order(
         .filter(|v| {
             (v.init == StaticInit::Dynamic
                 || matches!(v.init, StaticInit::NotEvaluated(_))
-                || registers_destructor(em, dtors, v))
+                || registers_destructor(em, dtors, **v))
                 && !ast.is_function_local(v.decl)
                 && !ast.is_immediate_var(v.decl)
         })
@@ -253,7 +253,7 @@ fn start_order(
     }
     let row = |d: DeclId| rows.get(&ast.first(d));
     let runs_init = |d: DeclId| row(d).is_some_and(|v| v.init == StaticInit::Dynamic);
-    let runs_dtor = |d: DeclId| row(d).is_some_and(|v| registers_destructor(em, dtors, v));
+    let runs_dtor = |d: DeclId| row(d).is_some_and(|&v| registers_destructor(em, dtors, v));
     let headers = ast.modules.main_header_units();
     let mut starts = Vec::with_capacity(rows.len());
     for d in Walk::run(em) {
@@ -292,7 +292,7 @@ fn start_order(
 const DEFAULT_PRIORITY: u32 = 65535;
 
 /// Whether the variable of row `v` registers a destructor of its own.
-fn registers_destructor(em: Emit<'_>, dtors: StaticDestructors, v: &VariableStartup) -> bool {
+fn registers_destructor(em: Emit<'_>, dtors: StaticDestructors, v: VariableStartup) -> bool {
     let ast = em.ast();
     v.destruction == Some(StaticDestruction::Registered)
         && !ast.decls.get(v.decl).ty().is_some_and(|t| ast.types.is_reference(t))

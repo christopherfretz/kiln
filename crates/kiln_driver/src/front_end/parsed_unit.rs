@@ -211,8 +211,7 @@ mod tests {
         let file = std::env::temp_dir()
             .join(format!("kiln-parsed-unit-{}-{name}.cpp", std::process::id()));
         std::fs::write(&file, src).unwrap();
-        let mut o = FrontEndOptions::default();
-        o.static_init_facts = on;
+        let o = FrontEndOptions { static_init_facts: on, ..FrontEndOptions::default() };
         let cl = ["-fsyntax-only".to_owned(), file.to_str().unwrap().to_owned()];
         let r = run_front_end_unit("kiln++", &cl, o, test).unwrap();
         std::fs::remove_file(&file).unwrap();
