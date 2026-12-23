@@ -49274,6 +49274,7 @@ constexpr bool a = dc<P<int>>;",
 /// not certified).
 #[test]
 fn wp5599_constraint_forms() {
+    use std::fmt::Write as _;
     let spec = "template <> struct isp<unsigned long> { static constexpr bool value = true; };";
     for (constraint, expected) in WP5599_CONSTRAINT_FORMS {
         for compat in [19, 22] {
@@ -49295,7 +49296,7 @@ fn wp5599_constraint_forms() {
                     mark(partial)
                 );
                 for k in reached {
-                    out += &format!(" {k}{}", mark(k));
+                    let _ = write!(out, " {k}{}", mark(k));
                 }
                 out
             });
@@ -49467,6 +49468,7 @@ constexpr bool a = z<int>;",
 /// to nothing that names the entity. A change here is WP-5753's to make.
 #[test]
 fn wp5753_constraint_without_a_key_path() {
+    use std::fmt::Write as _;
     // The declaration, the constraint, the spelling its row is on, and the
     // partial specialization's key with what it reaches (`!`: not certified).
     for (decl, constraint, row, expected) in [
@@ -49496,7 +49498,7 @@ fn wp5753_constraint_without_a_key_path() {
             let key = CONSTRAINT_DC_MATCH[0].1;
             let mut got = format!("partial{}", mark(key));
             for k in &w.keys[key].1 {
-                got += &format!(" {k}{}", mark(k));
+                let _ = write!(got, " {k}{}", mark(k));
             }
             assert_eq!(got, expected, "{constraint} compat={compat}:\n{}", w.dump);
             assert!(
