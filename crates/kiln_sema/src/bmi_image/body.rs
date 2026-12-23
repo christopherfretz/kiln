@@ -47,6 +47,9 @@ use super::{
 pub(super) const PARAM: u32 = 0x8000_0000;
 /// A variable's evaluation state "not a constant" (`eval` field).
 pub(super) const NOT_CONST: u32 = u32::MAX - 1;
+/// With a constant's index: no constant, but folded to it at its
+/// declaration ([`kiln_ast::decl::VarEval::folded`]).
+pub(super) const FOLDED: u32 = 1 << 31;
 /// A dependent member name's word for a conversion-function name
 /// (WP-1345): this bit, the target type's index shifted left by 3 and
 /// its qualifiers (below `N_OP`).
@@ -1540,7 +1543,7 @@ pub(super) fn validate_bodies(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Re
                 if spec & super::specinit::INIT_SECT == 0 && *init != NONE && *init as usize >= ne {
                     return bad("bad variable initializer");
                 }
-                if *eval != NONE && *eval != NOT_CONST && *eval as usize >= b.consts.len() {
+                if *eval != NONE && *eval != NOT_CONST && (*eval & !FOLDED) as usize >= b.consts.len() {
                     return bad("bad variable value");
                 }
             }
@@ -3465,7 +3468,15 @@ impl Writer<'_, '_, '_> {
         let ty = self.qref(ast.decls.get(d).ty().ok_or("a malformed variable")?)?;
         let eval = match vd.eval.state() {
             VarEvalState::NotEvaluated => NONE,
-            VarEvalState::NotConstant => NOT_CONST,
+            VarEvalState::NotConstant => match vd.eval.folded() {
+                None => NOT_CONST,
+                Some(c) => {
+                    FOLDED
+                        | self
+                            .cnst(c)?
+                            .ok_or("a folded initializer whose value the image does not carry")?
+                }
+            },
             // An aggregate value is recomputed by the importer on use.
             VarEvalState::Value(c) => self.cnst(c)?.unwrap_or(NONE),
             VarEvalState::Evaluating => return Err("a variable under evaluation"),

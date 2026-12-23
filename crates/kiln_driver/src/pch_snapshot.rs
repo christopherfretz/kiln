@@ -820,7 +820,7 @@ const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 /// The producer decided the initialization and destruction of static and
 /// thread variables at their declarations (WP-5584).
 const STATIC_INIT_VERDICTS: &str = "static initialization verdicts";
-const STATIC_INIT_VERDICTS_POLICY: &str = "1";
+const STATIC_INIT_VERDICTS_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

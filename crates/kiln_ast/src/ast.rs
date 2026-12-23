@@ -2090,6 +2090,12 @@ impl Ast {
         self.redecls_of(d).any(|r| self.decls.var(r).is_some_and(|v| v.spec.is_init_final()))
     }
 
+    /// The value variable `d`, not constant, folds to at its declaration
+    /// ([`crate::decl::VarEval::folded`]).
+    pub fn folded_init(&self, d: DeclId) -> Option<ConstValueId> {
+        self.redecls_of(d).find_map(|r| self.decls.var(r).and_then(|v| v.eval.folded()))
+    }
+
     /// Whether variable `d` was found at its declaration to need its
     /// destructor registered ([`crate::decl::VarSpec::is_dtor_final`], on
     /// the declaration holding the initializer; §25.1).

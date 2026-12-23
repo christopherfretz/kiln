@@ -314,7 +314,12 @@ impl Sema<'_, '_> {
                 }
                 return;
             }
-            Some(Err(folds)) => Some(folds),
+            Some(Err((folds, value))) => {
+                if let Some(value) = value {
+                    self.ast.decls.set_folded(v, value);
+                }
+                Some(folds)
+            }
             None => None,
         };
         match folds {
@@ -384,7 +389,7 @@ impl Sema<'_, '_> {
             if proto_g()
                 && let Some(v) = v
             {
-                kiln_ast::decl::proto_folded::set(self.ast.first(var), v);
+                self.ast.decls.set_folded(var, v);
             }
             v.is_some()
         };

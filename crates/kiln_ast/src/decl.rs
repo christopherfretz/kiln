@@ -1213,9 +1213,10 @@ impl VarSpec {
         crate::static_init::StaticInitFact::decode(self.0)
     }
 
-    /// The specifiers without a static-initialization fact,
-    /// [`Self::is_init_final`] and [`Self::is_dtor_final`]: what a module
-    /// image carries (the importer records its own).
+    /// The specifiers without a static-initialization fact: what a module
+    /// image carries (an importer that records facts records its own; the
+    /// verdicts [`Self::is_init_final`] and [`Self::is_dtor_final`] are
+    /// carried).
     #[must_use]
     pub const fn without_static_init_fact(self) -> Self {
         VarSpec(self.0 & !crate::static_init::FACT_MASK)
@@ -1257,7 +1258,8 @@ bit_accessors!(VarSpec:
 
 /// The state of a variable's constant evaluation (spec/ast.md §9.2), 4
 /// bytes: `0` `NotEvaluated`, `u32::MAX` `Evaluating`, `u32::MAX − 1`
-/// `NotConstant`, else a `ConstValueId`.
+/// `NotConstant`, else a `ConstValueId`; with the top bit, `NotConstant`
+/// whose initializer folds to that value ([`VarEval::folded`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarEval(u32);
 
@@ -1277,6 +1279,14 @@ pub enum VarEvalState {
 impl VarEval {
     const EVALUATING: u32 = u32::MAX;
     const NOT_CONSTANT: u32 = u32::MAX - 1;
+    const FOLDED: u32 = 1 << 31;
+
+    /// The value the initializer of a variable that is not constant folds
+    /// to at its declaration, if it folds.
+    pub fn folded(self) -> Option<ConstValueId> {
+        (self.0 & Self::FOLDED != 0 && self.0 < Self::NOT_CONSTANT)
+            .then(|| ConstValueId::new(self.0 & !Self::FOLDED))
+    }
 
     /// Decodes the state.
     pub fn state(self) -> VarEvalState {
@@ -1284,6 +1294,7 @@ impl VarEval {
             0 => VarEvalState::NotEvaluated,
             Self::EVALUATING => VarEvalState::Evaluating,
             Self::NOT_CONSTANT => VarEvalState::NotConstant,
+            v if v & Self::FOLDED != 0 => VarEvalState::NotConstant,
             v => VarEvalState::Value(ConstValueId::new(v)),
         }
     }
@@ -3487,13 +3498,29 @@ impl DeclArena {
         d.eval = VarEval(match value {
             Some(c) => {
                 assert!(
-                    c.index() < VarEval::NOT_CONSTANT,
+                    c.index() < VarEval::FOLDED,
                     "ConstValueId collides with VarEval sentinels"
                 );
                 c.index()
             }
             None => VarEval::NOT_CONSTANT,
         });
+    }
+
+    /// Variable `v`, not constant, folds to `value` at its declaration
+    /// ([`VarEval::folded`]).
+    ///
+    /// # Panics
+    /// If `v` is a constant or being evaluated, or already has the value.
+    pub fn set_folded(&mut self, v: DeclId, value: ConstValueId) {
+        let d = self.var_mut(v);
+        assert!(
+            matches!(d.eval.state(), VarEvalState::NotEvaluated | VarEvalState::NotConstant)
+                && d.eval.folded().is_none(),
+            "a second folded value"
+        );
+        assert!(value.index() < VarEval::FOLDED, "ConstValueId collides with VarEval::FOLDED");
+        d.eval = VarEval(VarEval::FOLDED | value.index());
     }
 
     /// `Evaluating → NotEvaluated`: an evaluation was abandoned without a
@@ -8153,23 +8180,5 @@ mod tests {
 
         // `without_redecl_caches` clears only bits 14..=15.
         assert_eq!(DeclMisc(u16::MAX).without_redecl_caches().bits(), 0x3FFF);
-    }
-}
-
-/// PROTOTYPE (WP-5804): the value an initializer that is not constant folds
-/// to at its declaration, by first declaration. The implementation keeps it
-/// in the arena.
-pub mod proto_folded {
-    use super::{ConstValueId, DeclId};
-    use std::collections::HashMap;
-    use std::sync::{LazyLock, RwLock};
-    static MAP: LazyLock<RwLock<HashMap<DeclId, ConstValueId>>> = LazyLock::new(RwLock::default);
-    pub fn set(d: DeclId, v: ConstValueId) {
-        if std::env::var_os("KILN_WP5804_NOFOLDED").is_none() {
-            MAP.write().unwrap().entry(d).or_insert(v);
-        }
-    }
-    pub fn get(d: DeclId) -> Option<ConstValueId> {
-        MAP.read().unwrap().get(&d).copied()
     }
 }

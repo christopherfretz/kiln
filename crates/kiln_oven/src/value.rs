@@ -2570,7 +2570,7 @@ impl Oven {
                     self.run.nesting_hits += 1;
                     return self.external_slot(g, ty, d);
                 }
-                if let Some(cv) = kiln_ast::decl::proto_folded::get(b.ast().first(d)) {
+                if let Some(cv) = b.ast().folded_init(d) {
                     return self.folded_var(b, g, d, ty, cv, top, hu);
                 }
                 // Automatic non-usable `const` variables (e.g. `const double
@@ -2636,7 +2636,7 @@ impl Oven {
         top: u32,
         hu: u16,
     ) -> u64 {
-        if let Some(cv) = kiln_ast::decl::proto_folded::get(b.ast().first(d)) {
+        if let Some(cv) = b.ast().folded_init(d) {
             return self.folded_var(b, g, d, ty, cv, top, hu);
         }
         let lax = (self.run.lax, self.mem.lax);

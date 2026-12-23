@@ -302,7 +302,7 @@ use locs::{FileRec, LocTable, SlocRec};
 /// declaration, so a variable whose initializer uses something defined later
 /// in the unit is not constant-initialized; an older image holds the value
 /// computed at the end of the unit, which an importer would emit.
-pub const IMAGE_VERSION: u32 = 234;
+pub const IMAGE_VERSION: u32 = 305;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -1381,7 +1381,11 @@ fn var_spec(bits: u32) -> Option<VarSpec> {
             1 => VarPlaceholder::Auto,
             2 => VarPlaceholder::DecltypeAuto,
             _ => VarPlaceholder::GnuAutoType,
-        });
+        })
+        // The verdicts taken at the declaration (WP-5804): the importer
+        // does not take them again.
+        .with_init_final(bit(24))
+        .with_dtor_final(bit(25));
     (spec.bits() == bits & !specinit::INIT_SECT).then_some(spec)
 }
 
@@ -7855,7 +7859,9 @@ impl Sema<'_, '_> {
             if init != NONE {
                 let _ = self.builder().set_var_init(v, built.expr(init));
             }
-            if eval != NONE && self.ast.decls.begin_eval(v).is_ok() {
+            if eval < body::NOT_CONST && eval & body::FOLDED != 0 {
+                self.ast.decls.set_folded(v, built.consts[(eval & !body::FOLDED) as usize]);
+            } else if eval != NONE && self.ast.decls.begin_eval(v).is_ok() {
                 let value = (eval != body::NOT_CONST).then(|| built.consts[eval as usize]);
                 self.ast.decls.finish_eval(v, value);
             }

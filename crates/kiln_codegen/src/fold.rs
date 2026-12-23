@@ -479,7 +479,7 @@ fn fold_var_init(
         // Not constant-initialized, initialized statically: the same
         // fallback fold sema's decision ran.
         Some(StaticInit::EarlyStatic) => {
-            let v = kiln_ast::decl::proto_folded::get(b.ast.first(var))
+            let v = b.ast.folded_init(var)
                 .or_else(|| oven.fold_static_fallback(b, e));
             return (v, v.is_some());
         }
@@ -499,7 +499,7 @@ fn fold_var_init(
     if b.ast.is_init_final(var) {
         return (None, false);
     }
-    if let Some(v) = kiln_ast::decl::proto_folded::get(b.ast.first(var)) {
+    if let Some(v) = b.ast.folded_init(var) {
         return (Some(v), true);
     }
     // So is its answer that the initializer is not constant, whatever the
