@@ -21863,7 +21863,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   applied to the extent at the end of the decl-specifiers, before an initializer and at the end of
   each declarator, so it charges the part that made it. A use charges where it names
   such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
-  an overload candidate, a concept-id, an alias template-id, and a typedef or alias written as a
+  an overload candidate, a concept-id, an alias template-id, the operand of `^^` (WP-5560), and a
+  typedef or alias written as a
   nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it
   at the `::`; every typedef or alias in the component's sugar chain is read, and one named through a
   using-declaration charges too, though only the shadow is diagnosed for deprecation): an enumerator reads its enumeration (whose

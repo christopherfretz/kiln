@@ -23,6 +23,15 @@ fn dump(src: &str) -> (String, Vec<String>) {
 
 /// What `read` reads of `src`, and the errors of `src`.
 fn parse<R>(src: &str, read: impl FnOnce(&Ast, &SourceManager, FileId) -> R) -> (R, Vec<String>) {
+    parse_with(src, false, read)
+}
+
+/// [`parse`], with substitution keys when `keys`.
+fn parse_with<R>(
+    src: &str,
+    keys: bool,
+    read: impl FnOnce(&Ast, &SourceManager, FileId) -> R,
+) -> (R, Vec<String>) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -32,6 +41,7 @@ fn parse<R>(src: &str, read: impl FnOnce(&Ast, &SourceManager, FileId) -> R) -> 
         std: Std::Cxx26,
         reflection: true,
         written_refs: true,
+        written_ref_keys: keys,
         ..ParseOptions::default()
     };
     let target = Target::for_arch(Arch::X86_64);
@@ -478,6 +488,70 @@ fn a_dependent_operand_has_an_entry_per_specialization() {
 
 /// The kinds whose control is written in another construct, beside other
 /// names.
+/// `^^d` reads the declaration of `d`, as any other use of its name does
+/// (spec/ast.md §18.14.11): a key over the one is certified as a key over
+/// the other. A declaration that reads the closure `lam` is unaccounted.
+#[test]
+fn an_operand_charges_a_key_as_its_name_does() {
+    let pre = "constexpr auto lam = [](int v) { return v + 1; };\n\
+        constexpr int one = 1; int g(long); int f(decltype(lam(1), 1L));\n\
+        template <class T> constexpr int vt = lam(1);\n\
+        template <class T> constexpr int wt = 1;\n\
+        template <class T> int ft(decltype(lam(1), 1L)); template <class T> int gt(long);\n\
+        template <class T> concept K = lam(1) == 2; template <class T> concept L = true;\n\
+        enum E { x = lam(1) }; enum F { x1 = 1 };\n\
+        struct S { static int f(long); static int g(long); };\n\
+        int S::f(decltype(lam(1), 1L)) { return 0; }\n\
+        template <unsigned long R> struct P {};\n";
+    // The operand, its control and the argument for `T`; certified or not.
+    let cases = [
+        ("^^lam", "lam", "int", false),
+        ("^^one", "one", "int", true),
+        ("^^f", "&f", "int", false),
+        ("^^g", "&g", "int", true),
+        ("^^vt<int>", "vt<int>", "int", false),
+        ("^^wt<int>", "wt<int>", "int", true),
+        ("^^vt", "vt<int>", "int", false),
+        ("^^wt", "wt<int>", "int", true),
+        ("^^ft", "&ft<int>", "int", false),
+        ("^^gt", "&gt<int>", "int", true),
+        ("^^K", "K<int>", "int", false),
+        ("^^L", "L<int>", "int", true),
+        ("^^x", "x", "int", false),
+        ("^^x1", "x1", "int", true),
+        ("^^T::x", "T::x", "E", false),
+        ("^^T::x1", "T::x1", "F", true),
+        ("^^T::f", "&T::f", "S", false),
+        ("^^T::g", "&T::g", "S", true),
+    ];
+    let mut src = pre.to_owned();
+    for (i, (op, control, arg, _)) in cases.iter().enumerate() {
+        let _ = writeln!(
+            src,
+            "template <class T> using O{i}_ = P<sizeof({op})>; O{i}_<{arg}> o{i};\n\
+             template <class T> using C{i}_ = P<sizeof({control})>; C{i}_<{arg}> c{i};"
+        );
+    }
+    let ((dump, misses), errors) = parse_with(&src, true, |ast, sm, file| {
+        (ast.written_refs.dump(ast, sm, Some(file)), ast.written_refs.naming_audit_misses())
+    });
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(misses, 0);
+    let certified = |alias: String| {
+        let key = format!("keys  key=alias:{alias}@");
+        let line = dump.lines().find(|l| l.starts_with(&key) && l.contains(" cert="));
+        line.unwrap_or_else(|| panic!("{alias}:\n{dump}")).ends_with(" cert=1")
+    };
+    let mut wrong = String::new();
+    for (i, (op, control, _, want)) in cases.iter().enumerate() {
+        let got = (certified(format!("O{i}_")), certified(format!("C{i}_")));
+        if got != (*want, *want) {
+            let _ = writeln!(wrong, "{op} / {control}: {got:?}, expected {want}");
+        }
+    }
+    assert_eq!(wrong, "");
+}
+
 #[test]
 fn an_operand_names_templates_namespaces_and_concepts() {
     const TTP: &str = "template<template<class> class> struct X;";

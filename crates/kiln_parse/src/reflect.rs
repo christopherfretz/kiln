@@ -35,12 +35,7 @@ impl Parser<'_, '_> {
     pub(crate) fn parse_reflect_expr(&mut self) -> PExpr {
         self.s.ast.written_refs.note_instantiation_gap();
         let loc = self.bump().span.lo;
-        // `^^::` ([expr.reflect]/4): nothing that continues a qualified
-        // name follows the `::`.
-        if self.at(Punct::ColonColon)
-            && !matches!(self.tok_at(self.pos() + 1).kind, TokKind::Identifier(_))
-            && !matches!(Self::punct_of(self.tok_at(self.pos() + 1)), Some(Punct::Tilde))
-        {
+        if self.at_reflect_global() {
             self.bump();
             let end = self.prev_end();
             return Some(self.s.act_on_reflect_global(loc, end));
@@ -146,23 +141,43 @@ impl Parser<'_, '_> {
                     self.s.set_template_id_begin(e, operand, name_loc);
                     self.s.set_template_id_qualifier(e, q.nns);
                 }
-                match r {
-                    TemplateIdRef::Overload(e) | TemplateIdRef::Value(e) => {
-                        self.s.note_written_reflect_expr(e, written, tid);
-                    }
-                    TemplateIdRef::Type(t) if written.is_some() => {
-                        let at = self.token_span_at(name_loc);
-                        let head = self.note_type_name(at, link, Some(t), None, RefRole::Template);
-                        self.mark_reflect_type_name(head);
-                    }
-                    TemplateIdRef::Type(_) => {}
-                }
+                self.note_reflect_template_id(r, written, tid, name_loc);
                 let end = self.prev_end();
                 return Some(self.s.act_on_reflect_template_id(r, name_loc, loc, end));
             }
         }
         let end = self.prev_end();
         Some(self.s.act_on_reflect_name(qual, name, written, name_loc, loc, end))
+    }
+
+    /// Whether `^^::` ([expr.reflect]/4) is here, after the `^^`: nothing
+    /// that continues a qualified name follows the `::`.
+    fn at_reflect_global(&self) -> bool {
+        self.at(Punct::ColonColon)
+            && !matches!(self.tok_at(self.pos() + 1).kind, TokKind::Identifier(_))
+            && !matches!(Self::punct_of(self.tok_at(self.pos() + 1)), Some(Punct::Tilde))
+    }
+
+    /// Records the operand name `written` (at `name_loc`) of the
+    /// template-id `r`, whose recognition record is `tid`.
+    fn note_reflect_template_id(
+        &mut self,
+        r: TemplateIdRef,
+        written: Option<ReflectName>,
+        tid: Option<kiln_ast::written_refs::TemplateIdRecognitionId>,
+        name_loc: Loc,
+    ) {
+        let Some(ReflectName { q, .. }) = written else { return };
+        match r {
+            TemplateIdRef::Overload(e) | TemplateIdRef::Value(e) => {
+                self.s.note_written_reflect_expr(e, written, tid);
+            }
+            TemplateIdRef::Type(t) => {
+                let at = self.token_span_at(name_loc);
+                let head = self.note_type_name(at, q, Some(t), None, RefRole::Template);
+                self.mark_reflect_type_name(head);
+            }
+        }
     }
 
     /// The operand name that began at `lo` and ended at the last token

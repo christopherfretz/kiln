@@ -50,6 +50,14 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// `^^` names `target`, which reads its declaration as any other use of
+    /// the name does ([`Sema::probe_named_extent`]; spec/ast.md §18.14.11).
+    fn probe_reflect_operand(&mut self, target: Target) {
+        if let Target::Decl(d, _) = target {
+            self.probe_named_extent(d);
+        }
+    }
+
     /// Marks entry `id` as the name of a `^^` operand (spec/ast.md §18.4.1).
     pub fn mark_reflect_operand(&mut self, id: Option<WrittenRefId>) -> Option<WrittenRefId> {
         self.ast.written_refs.set_reflect_operand(id?);
@@ -66,6 +74,9 @@ impl Sema<'_, '_> {
         walk: Option<WalkProvenance>,
         nns: Option<NnsId>,
     ) -> Option<WrittenRefId> {
+        if written.is_some() {
+            self.probe_reflect_operand(target);
+        }
         let id = self.push_written_reflect_target(r, written, target, walk, nns);
         self.mark_reflect_operand(id)
     }
@@ -232,6 +243,7 @@ impl Sema<'_, '_> {
         } else {
             target
         };
+        self.probe_reflect_operand(target);
         self.note_written_spec_target(w, e, r, target, nns, nns, carry_mark)
     }
 
