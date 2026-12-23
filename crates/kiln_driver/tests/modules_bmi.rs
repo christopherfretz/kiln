@@ -330,8 +330,9 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5676. The importer validates older constant sections
-/// and re-evaluates their source under the current policy.
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5676 (12). The importer
+/// validates older constant sections and re-evaluates their source under the
+/// current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
@@ -2113,53 +2114,60 @@ fn kind2_declaration_image_fallback() {
     }
 }
 
-/// WP-5676: a main before it wrote version 225 with the same layout, and
-/// calls resolved with implicit deduction guides whose constraints were
-/// checked at the wrong level. The number is written out, so that the test
+/// WP-5676: a main before it wrote versions 225 and 231 with the same layout,
+/// and calls resolved with implicit deduction guides whose constraints were
+/// checked at the wrong level. The numbers are written out, so that the test
 /// fails when the version goes back.
 #[test]
-fn kind2_image_225_replays_capsule_for_guides() {
+fn kind2_older_images_replay_capsule_for_guides() {
     use kiln_pp::bmi;
-    let d = setup_im("image-225-guides");
+    let d = setup_im("older-image-guides");
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
-    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
-    image.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
-    std::fs::write(d.join("225.pcm"), bmi::write(&c)).unwrap();
-    let args = ["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=225.pcm", "u.cpp"];
-    let o = kiln(&d, &args);
-    assert_eq!(o.code, 0, "{}", o.stderr);
-    assert!(
-        o.stderr.contains("replayed 'im': its declaration image version is 225, expected "),
-        "{}",
-        o.stderr
-    );
+    for older in [225u32, 231] {
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&older.to_le_bytes());
+        std::fs::write(d.join("old.pcm"), bmi::write(&c)).unwrap();
+        let args = ["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=old.pcm", "u.cpp"];
+        let o = kiln(&d, &args);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(
+            o.stderr.contains(&format!(
+                "replayed 'im': its declaration image version is {older}, expected "
+            )),
+            "{}",
+            o.stderr
+        );
+    }
 }
 
-/// The source capsule remains usable when its declaration image is older.
+/// The source capsule remains usable when its declaration image is older:
+/// also the version 225 of a kiln that had the same layout and another
+/// lookup for a template's defaulted comparison (WP-5557).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
     let d = setup_im("older-image");
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
-    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    image.bytes[..4].copy_from_slice(&(version - 1).to_le_bytes());
-    std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
-    let o = kiln(
-        &d,
-        &["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"],
-    );
-    assert_eq!(o.code, 0, "{}", o.stderr);
-    assert!(
-        o.stderr.contains(&format!(
-            "replayed 'im': its declaration image version is {}, expected {version}",
-            version - 1
-        )),
-        "{}",
-        o.stderr
-    );
+    for older in [225, version - 1] {
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&older.to_le_bytes());
+        std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
+        let o = kiln(
+            &d,
+            &["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"],
+        );
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(
+            o.stderr.contains(&format!(
+                "replayed 'im': its declaration image version is {older}, expected {version}"
+            )),
+            "{}",
+            o.stderr
+        );
+    }
 }
 
 /// A damaged image section behind a valid checksum is the corrupt-file

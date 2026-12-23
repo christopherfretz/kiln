@@ -1,0 +1,15 @@
+11:23-11:24  type  'E' -> E@9:8 in=(anonymous)@11:26 routes=ord(::->E@9:8)
+11:34-11:35  type  'E' -> E@9:8 in=(anonymous)@11:37 routes=ord(::->E@9:8)
+13:3-13:4  type  'T' -> T@12:17 in=n::Later::m@13:5
+14:25-14:30  type  'Later' -> n::Later@12:27 in=(anonymous)@14:32 how=injected
+16:31-16:32  type  'T' -> T@16:17 in=n::Later::operator==@16:35
+16:25-16:30  nns  'Later' -> n::Later@12:27 in=n::Later::operator==@16:35 routes=ord(n@10:11->n::Later@12:27)
+16:52-16:57  type  'Later' -> n::Later@12:27 in=(anonymous)@16:59 how=injected
+16:35-16:45  redecl  'operator==' -> n::Later::operator==@14:8 q=16:25 in=n::Later::operator==@16:35
+18:10-18:11  nns  'n' -> n@10:11 in=a@18:22 routes=ord(::->n@10:11)
+18:19-18:20  type  'E' -> E@9:8 in=a@18:22 routes=ord(::->E@9:8)
+18:13-18:18  template  'Later' -> n::Later@12:27 q=18:10 in=a@18:22 routes=qual(n@10:11->n::Later@12:27)
+18:34-18:35  expr  'a' -> a@18:22 in=use@18:6
+18:39-18:40  expr  'a' -> a@18:22 in=use@18:6
+18:36-18:38  operator  '==' -> n::Later<E>::operator==@16:35 in=use@18:6 how=member adl-ns=n@10:11,:: adl-cls=n::Later@12:27,E@9:8 adl-bring=n@10:11<-n::Later@12:27;::<-E@9:8 routes=none search=operator==:member+member-rev+unqualified+adl(n::operator==@11:6) ne-search=n::Later@12:27,n@10:11:()
+token-less  16:35  defaulted-cmp-member[0] -> n::operator==@11:6 in=n::Later::operator==@14:8 spec=n::Later<E>::operator==@16:35 how=unqualified adl-ns=:: adl-cls=E@9:8 adl-bring=::<-E@9:8 routes=ord(n@10:11->n::operator==@11:6)
