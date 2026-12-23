@@ -1090,6 +1090,42 @@ fn counterfactual_add_hides_closure() {
     assert_eq!(u.qc("user", "f", &cf), "f@3 dir[acme]@4/inline(in)");
 }
 
+/// A class first declared in the added declaration's body, by a friend
+/// declaration or by an elaborated-type-specifier: the first declares no name
+/// for lookup, the second a member of the destination that the added
+/// declaration carries, whichever list holds it (spec/ast.md §6.1).
+#[test]
+fn counterfactual_add_of_a_class_that_declares_another() {
+    // `S` is in A and in B now, so B finds its own one before the directive;
+    // B's `E` hides A's, and A finds `E` only when its `S` declares it.
+    let in_b = ["E@2 own", "S@1 own", "E@2 dir[B]@3/own", "S@1 dir[B]@3/own"];
+    for (body, a_e) in [
+        ("namespace Z {} struct S { friend struct E; };", ""),
+        ("struct S { struct E* p; }; struct E { int k; };", "E@1 own"),
+        ("struct S { struct E* p; };", "E@1 own"),
+    ] {
+        let u = parse(&format!(
+            "namespace A {{ {body} }}
+             namespace B {{ struct E {{}}; using namespace A; }}
+             namespace C {{ using namespace B; inline namespace J {{}} }}"
+        ));
+        let s = u.decl("A", "S");
+        let (a, b, c) = (u.ns("A"), u.ns("B"), u.ns("C"));
+        assert_eq!(u.qi("A", "E"), a_e, "{body}");
+        let add = &[(NsRef::Real(b), s)][..];
+        let moved = NsCounterfactual { add, remove: &[(NsRef::Real(a), s)], ..Default::default() };
+        for ns in [a, b, c] {
+            for name in ["E", "S"] {
+                assert_view_matches_move(&u, &moved, NsRef::Real(ns), u.id(name));
+            }
+        }
+        // Added without the removal, which no program spells out.
+        let added = NsCounterfactual { add, ..Default::default() };
+        let got = ["A", "B", "C"].map(|ns| ["E", "S"].map(|n| u.qc(ns, n, &added)));
+        assert_eq!(got.concat(), [&[a_e, "S@1 own"], &in_b[..]].concat(), "{body}");
+    }
+}
+
 /// A removal that empties a namespace's own set makes the lookup search
 /// its directive closure again. A removal is per declaration: the entity
 /// stays while another declaration of it is left.
