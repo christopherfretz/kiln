@@ -1431,6 +1431,29 @@ own GCC. The C++ headers, `crtbegin.o` and libgcc are that GCC's, and
 as its compiler reads it, also when S holds another GCC or none. To choose
 another GCC, pass `--gcc-toolchain=` or `--gcc-install-dir=`.
 
+**C++ headers inside the GCC's sysroot.** A GCC can be configured with
+`--with-gxx-include-dir=<dir>` where `<dir>` begins with the value of its
+`--with-sysroot`. Its `--sysroot=S` then moves the C++ headers too. For
+such a program and `--sysroot=S`, the C++ directories are `S/<rest>`,
+`S/<rest>/<triple>` and `S/<rest>/backward`, where `<rest>` is `<dir>`
+without the sysroot, and none below the prefix. If S has no `<rest>`, there
+are no C++ headers. libgcc and `crtbegin.o` stay with the installation.
+The layout is read in the driver's file, which stores its configure line
+(what `g++ -v` prints after `Configured with: `), with the rule of
+`gcc/configure.ac`. A driver without that line, or with one that does not
+start with `<dir>/configure`, has the ordinary layout: its headers are
+below its prefix.
+
+A `<dir>` that is not in the sysroot has to be the installation's own
+`include/c++/<version>` (a directory of the configured `--prefix` moves with
+the driver). With any other one the program falls back
+(`HeadersElsewhere`).
+
+Not covered: such a GCC without `--sysroot`, which uses its built-in
+sysroot. Its C++ headers are looked for below its prefix. Not checked: a
+GCC really built with these options, and a driver whose packager altered
+the stored configure line.
+
 **Falling back.** If step 2 finds no installation the later steps run as
 for kiln under its own name, and the reason is kept
 (`gcc_selection::ProgramGccUnused`):
@@ -1441,6 +1464,7 @@ for kiln under its own name, and the reason is kept
 | `Launcher` | the file is a compiler launcher (`g++ -> ccache`) |
 | `NotGcc` | the file is not a GCC driver by its contents |
 | `TripleMismatch` | the driver's target, or a triple in one of its names, is not one that kiln searches for the command's target (a cross GCC without `--target=`); it names that triple |
+| `HeadersElsewhere` | the driver was configured to have its C++ headers in another directory, neither in its sysroot nor its installation's own |
 | `NoInstallation` | there is no installation below the prefix |
 | `VersionMissing` | the driver's version is not installed below the prefix |
 
@@ -1460,7 +1484,9 @@ not examined.
 `--gcc-install-dir=<installation>` for steps 2 and 4, everything that asks
 the linking `clang++` (the link, `-print-search-dirs`,
 `-print-file-name=`, `-print-libgcc-file-name`). A `-MJ` fragment names
-kiln as its program, so for step 2 it has that option too.
+kiln as its program, so for step 2 it has that option too. When
+`--sysroot` moved the C++ headers, it also ends in `-nostdinc++` and their
+directories as `-cxx-isystem`.
 
 **Reading it back.** `FrontEnd::gcc` and `PreprocessUnit::gcc` give a
 unit's `gcc_selection::GccSelection`, and

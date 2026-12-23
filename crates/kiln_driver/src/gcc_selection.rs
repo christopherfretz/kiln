@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use crate::args::{Args, is_compiler_launcher, program_basename};
 use crate::compiler_identity::{CommandProgram, UnknownReason};
-use crate::toolchain::{GccInstall, StdLib, Target, Toolchain, gcc_version_key, scan_gcc};
+use crate::toolchain::{
+    GccInstall, StdLib, Target, Toolchain, gcc_libstdcxx_dirs, gcc_version_key, scan_gcc,
+};
 
 /// The step that supplied the GCC installation. The steps are tried in
 /// this order, except that `--sysroot` (a [`Self::Flag`]) comes after
@@ -49,6 +51,13 @@ pub enum ProgramGccUnused {
         /// triple.
         triple: Option<String>,
     },
+    /// The driver was configured with a directory of C++ headers
+    /// (`--with-gxx-include-dir`) that is neither in its sysroot nor the
+    /// one of the installation below its prefix.
+    HeadersElsewhere {
+        /// That directory.
+        dir: PathBuf,
+    },
     /// There is no GCC installation below the driver's prefix.
     NoInstallation {
         /// The parent of the directory that holds the driver.
@@ -75,6 +84,9 @@ impl fmt::Display for ProgramGccUnused {
             Self::TripleMismatch { triple: None } => {
                 f.write_str("its target is not one kiln searches for")
             }
+            Self::HeadersElsewhere { dir } => {
+                write!(f, "it is configured to have its C++ headers in '{}'", dir.display())
+            }
             Self::NoInstallation { prefix } => {
                 write!(f, "no GCC installation below '{}'", prefix.display())
             }
@@ -94,7 +106,8 @@ pub struct GccSelection {
     pub gcc: Option<GccInstall>,
     /// The directory of `gcc`'s C++ headers (libstdc++), as the search list
     /// spells it. `None` when `gcc` has none. `-stdlib=libc++`,
-    /// `-nostdinc++` and the like do not change it.
+    /// `-nostdinc++` and the like do not change it. It is below `--sysroot`
+    /// for a GCC configured to have its headers in its sysroot.
     pub libstdcxx_dir: Option<PathBuf>,
     /// The directory of `gcc`'s libgcc and `crtbegin.o`.
     pub libgcc_dir: Option<PathBuf>,
@@ -175,14 +188,54 @@ fn is_linux_triple(text: &str) -> bool {
         && text.split('-').skip(1).any(|part| part == "linux")
 }
 
-/// The installation of the command's `program`, spelled `argv0`, and the
-/// version directories seen below its prefix. `Ok(None)` when neither the
-/// name nor the file it leads to has a GCC driver's name.
+/// The installation that a command's program belongs to.
+pub(crate) struct ProgramGcc {
+    pub(crate) gcc: GccInstall,
+    /// The version directories seen below the program's prefix.
+    pub(crate) seen: Vec<String>,
+    /// [`sysroot_headers`].
+    pub(crate) sysroot_headers: Option<String>,
+}
+
+/// Where `gcc`, below `prefix`, has its C++ headers, from the line it was
+/// `configured` with. `Some` is their path below the sysroot, for a GCC
+/// whose `--with-gxx-include-dir` is inside its `--with-sysroot`: its
+/// `--sysroot=S` moves them to `S`. `None` is the installation's own
+/// directory. The rule for the sysroot is the one of `gcc/configure.ac`.
+fn sysroot_headers(
+    configured: &str,
+    gcc: &GccInstall,
+    prefix: &Path,
+) -> Result<Option<String>, ProgramGccUnused> {
+    let words = crate::rsp::tokenize_gnu(configured);
+    let option =
+        |name: &str| words.iter().rev().find_map(|word| word.strip_prefix(name)?.strip_prefix('='));
+    let Some(dir) = option("--with-gxx-include-dir") else { return Ok(None) };
+    let below = |root: &str| dir.strip_prefix(root).filter(|rest| rest.starts_with('/'));
+    if let Some(root) = option("--with-sysroot")
+        && let Some(rest) = below(root.strip_suffix('/').filter(|r| !r.is_empty()).unwrap_or(root))
+    {
+        return Ok(Some(rest.to_owned()));
+    }
+    // A GCC that was moved finds a directory of its prefix below the new one.
+    let configured_prefix = option("--prefix").unwrap_or("/usr/local").trim_end_matches('/');
+    let dir =
+        below(configured_prefix).map_or_else(|| PathBuf::from(dir), |rest| prefix.join(&rest[1..]));
+    let real = |dir: &Path| std::fs::canonicalize(dir).ok();
+    let own = gcc_libstdcxx_dirs(gcc).first().and_then(|own| real(own));
+    if own.is_some() && own == real(&dir) {
+        return Ok(None);
+    }
+    Err(ProgramGccUnused::HeadersElsewhere { dir })
+}
+
+/// The installation of the command's `program`, spelled `argv0`. `Ok(None)`
+/// when neither the name nor the file it leads to has a GCC driver's name.
 pub(crate) fn program_gcc(
     argv0: &str,
     program: &CommandProgram,
     target: &Target,
-) -> Result<Option<(GccInstall, Vec<String>)>, ProgramGccUnused> {
+) -> Result<Option<ProgramGcc>, ProgramGccUnused> {
     let invoked = GccName::parse(program_basename(argv0));
     let real = match program.real() {
         Ok(real) => real,
@@ -232,7 +285,11 @@ pub(crate) fn program_gcc(
             (stored, _) => stored.iter().any(|full| is_version_part(v, full)),
         });
     match (gcc, stored.first().copied().or(suffix)) {
-        (Some(gcc), _) => Ok(Some((gcc, seen))),
+        (Some(gcc), _) => {
+            let configured = driver.configured.as_deref().unwrap_or("");
+            let sysroot_headers = sysroot_headers(configured, &gcc, prefix)?;
+            Ok(Some(ProgramGcc { gcc, seen, sysroot_headers }))
+        }
         (None, Some(version)) if !seen.is_empty() => Err(ProgramGccUnused::VersionMissing {
             prefix: prefix.to_owned(),
             version: version.to_owned(),

@@ -33,6 +33,9 @@ pub(crate) struct GccDriver {
     /// Every whole string that could be a target triple. The driver's own
     /// target (`DEFAULT_TARGET_MACHINE`) is one.
     pub(crate) triples: Vec<String>,
+    /// The command line GCC was configured with, what `-v` prints after
+    /// `Configured with: `. `None` when no string looks like one.
+    pub(crate) configured: Option<String>,
 }
 
 impl GccDriver {
@@ -99,6 +102,9 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
         } else if string[0].is_ascii_lowercase() && triple_like(string) {
             driver.triples.push(String::from_utf8_lossy(string).into_owned());
         }
+        if driver.configured.is_none() && configure_line(string) {
+            driver.configured = Some(String::from_utf8_lossy(string).into_owned());
+        }
         if read_version_next {
             version =
                 Some(version_triplet(string).filter(|&(major, _, _)| expected == Some(major)));
@@ -127,6 +133,12 @@ fn strings(data: &[u8]) -> impl Iterator<Item = &[u8]> {
         (string, rest) = rest.split_at(end);
         Some(string)
     })
+}
+
+/// `<dir>/configure <options>`.
+fn configure_line(value: &[u8]) -> bool {
+    matches!(value[0], b'/' | b'.')
+        && value.split(|&b| b == b' ').next().is_some_and(|word| word.ends_with(b"/configure"))
 }
 
 /// `<cpu>-<rest>` in the characters of a triple. The caller compares the
@@ -367,6 +379,7 @@ mod tests {
     fn gcc_driver_lists_its_whole_versions_and_triples() {
         let mut data = AMD64_GCC_14.to_vec();
         data.extend_from_slice(b"2.1.0\0x86_64-linux-gnu\0--sysroot\0/x86_64-linux-gnu/\0");
+        data.extend_from_slice(b"../lib/configure.x\0../src/configure -v --prefix=/usr\0");
         for expected in [None, Some(13), Some(14)] {
             let Some(Driver::Gcc(driver)) = gcc_driver_data(&data, expected) else {
                 panic!("not a GCC driver");
@@ -374,6 +387,7 @@ mod tests {
             assert_eq!(driver.versions, ["14.2.0", "2.1.0"]);
             // The chunk of `x86_64-linux-gnuCOLLECT_GCC_OPTI` is no triple.
             assert_eq!(driver.triples, ["x86_64-linux-gnu"]);
+            assert_eq!(driver.configured.as_deref(), Some("../src/configure -v --prefix=/usr"));
         }
     }
 

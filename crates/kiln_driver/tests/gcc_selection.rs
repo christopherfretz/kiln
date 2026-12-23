@@ -10,7 +10,9 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use gcc_driver_file::{gcc_driver, install, installation, other_program};
+use gcc_driver_file::{
+    configured_gcc_driver, gcc_driver, headers, install, installation, other_program,
+};
 use kiln_diag::SharedBuffer;
 use kiln_driver::args::{Args, DriverMode};
 use kiln_driver::compiler_identity::UnknownReason;
@@ -533,6 +535,132 @@ fn sysroot_and_explicit_installations() {
     let first_of_s = dirs.iter().position(|d| d.starts_with(&sysroot)).unwrap();
     assert!(dirs[..3].iter().all(|d| d.starts_with(&p)));
     assert!(dirs[first_of_s..].iter().all(|d| d.starts_with(&sysroot)));
+}
+
+/// A GCC configured with its C++ headers inside its sysroot: `--sysroot`
+/// moves them, and libgcc stays. The three directories are the ones that
+/// GCC 13, 14 and 16.1 listed with that configuration in their `cc1plus`.
+#[test]
+fn cxx_headers_in_the_sysroot() {
+    let (_guard, root) = root("gcc-selection-in-sysroot");
+    let (s, bare) = (root.join("s"), root.join("bare"));
+    let relocated = s.join("usr/include/c++/13");
+    headers(&relocated, X86, 77);
+    fs::create_dir_all(&bare).unwrap();
+    let target = "--target=x86_64-linux-gnu";
+    let flags = [&s, &bare].map(|dir| format!("--sysroot={}", dir.display()));
+    let slash = format!("{}/", flags[0]);
+    let toolchain = |p: &Path| format!("--gcc-toolchain={}", p.display());
+
+    let inside = "--with-sysroot=/R --with-gxx-include-dir=/R/usr/include/c++/13";
+    for (i, (configured, moves)) in [
+        (format!("/src/gcc/configure --prefix=/P {inside}"), true),
+        (
+            format!("../configure -v --with-pkgversion='A B' {}", inside.replace("=/R ", "=/R/ ")),
+            true,
+        ),
+        // The controls: no such options, and a driver that stores no line
+        // or one that is not recognized.
+        ("../src/configure -v --prefix=/usr --with-sysroot=/R".to_owned(), false),
+        (String::new(), false),
+        (format!("configured {inside}"), false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = root.join(format!("p{i}"));
+        install(&p.join("bin/g++"), &configured_gcc_driver("13.3.0", X86, &configured));
+        let gcc = installation(&p, X86, "13", 13);
+        let own = p.join("include/c++/13");
+        let ask = |flags: &[&str]| {
+            let command = Command::new(p.join("bin/g++"), &[&[target], flags].concat(), &root);
+            let (selection, _) = command.ask();
+            let dirs = kiln_driver::search_list(&command.parse());
+            let cxx: Vec<PathBuf> = dirs
+                .dirs()
+                .iter()
+                .filter(|d| d.origin == kiln_pp::SearchDirOrigin::CxxStdlib)
+                .map(|d| fs::canonicalize(&d.path).unwrap())
+                .collect();
+            (command, selection, cxx)
+        };
+        let three = |base: &Path| vec![base.to_owned(), base.join(X86), base.join("backward")];
+
+        for flag in [&flags[0], &slash] {
+            let (command, selection, cxx) = ask(&[flag]);
+            let (dir, mark) = if moves { (&relocated, 77) } else { (&own, 13) };
+            assert_eq!(cxx, three(dir), "{configured}");
+            assert_eq!(command.run(&["-fsyntax-only", &unit(&root, mark)]).0, 0, "{configured}");
+            assert_eq!(selection.origin, GccOrigin::Program);
+            assert_eq!(selection.program_unused, None);
+            assert_eq!(selection.libgcc_dir, Some(PathBuf::from(&gcc)));
+            assert_eq!(fs::canonicalize(selection.libstdcxx_dir.unwrap()).unwrap(), *dir);
+            let (code, file, err) = command.run(&["-print-file-name=crtbegin.o"]);
+            assert_eq!((code, file), (0, format!("{gcc}/crtbegin.o\n")), "{err}");
+        }
+        // A sysroot without them: there are none, as with the real driver.
+        let (_, selection, cxx) = ask(&[&flags[1]]);
+        assert_eq!(cxx, if moves { Vec::new() } else { three(&own) }, "{configured}");
+        assert_eq!(selection.libstdcxx_dir.is_none(), moves);
+        assert_eq!(selection.origin, GccOrigin::Program);
+        // Without `--sysroot`, and with the GCC of an explicit flag, it is
+        // the installation's own directory.
+        assert_eq!(ask(&[]).2, three(&own));
+        assert_eq!(ask(&[&flags[0], &toolchain(&p)]).2, three(&own));
+    }
+
+    // A `-MJ` fragment names kiln, which cannot see the driver: replaying
+    // it reads the same headers.
+    let (source, object) = (unit(&root, 77), text(&root.join("a.o")));
+    let fragment = text(&root.join("fragment.json"));
+    let command = Command::new(root.join("p0/bin/g++"), &[target, &flags[0]], &root);
+    let (code, _, err) = command.run(&["-c", &source, "-o", &object, "-MJ", &fragment]);
+    assert_eq!(code, 0, "{err}");
+    let written = fs::read_to_string(&fragment).unwrap();
+    let arguments = written.split_once("\"arguments\": [").unwrap().1.split_once(']').unwrap().0;
+    let words: Vec<&str> = arguments.split(", ").map(|w| w.trim_matches('"')).collect();
+    let (code, _, err) = Command::new("kiln++", &words[1..], &root).run(&["-fsyntax-only"]);
+    assert_eq!(code, 0, "{written} {err}");
+}
+
+/// `--with-gxx-include-dir` outside the sysroot: the installation is used
+/// when that is its own directory, also after it was moved. Otherwise its
+/// headers are not where kiln looks, and the program falls back.
+#[test]
+fn cxx_headers_outside_the_sysroot() {
+    let (_guard, root) = root("gcc-selection-elsewhere");
+    let gcc = installation(&root.join("p"), X86, "13", 13);
+    let searched = installation(&root.join("s/usr"), X86, "12", 12);
+    let sysroot = format!("--sysroot={}", root.join("s").display());
+    let own = root.join("p/include/c++/13").display().to_string();
+    let elsewhere = |dir: &str| Some(PathBuf::from(dir));
+    for (options, want) in [
+        (format!("--with-gxx-include-dir={own}"), None),
+        ("--prefix=/old --with-gxx-include-dir=/old/include/c++/13".to_owned(), None),
+        ("--with-gxx-include-dir=/usr/local/include/c++/13".to_owned(), None),
+        ("--with-gxx-include-dir=/other/c++/13".to_owned(), elsewhere("/other/c++/13")),
+        (
+            "--with-sysroot=/R --with-gxx-include-dir=/Rest/c++/13".to_owned(),
+            elsewhere("/Rest/c++/13"),
+        ),
+        ("--prefix=/old --with-gxx-include-dir=/old/c++".to_owned(), Some(root.join("p/c++"))),
+    ] {
+        let line = format!("../src/configure {options}");
+        install(&root.join("p/bin/g++"), &configured_gcc_driver("13.3.0", X86, &line));
+        let args = ["--target=x86_64-linux-gnu", &*sysroot];
+        let command = Command::new(root.join("p/bin/g++"), &args, &root);
+        let want = match want {
+            None => (Some(gcc.clone()), GccOrigin::Program, None),
+            Some(dir) => {
+                let note =
+                    format!("it is configured to have its C++ headers in '{}'", dir.display());
+                assert!(command.ask().1.contains(&note), "{options}");
+                let reason = ProgramGccUnused::HeadersElsewhere { dir };
+                (Some(searched.clone()), GccOrigin::Flag, Some(reason))
+            }
+        };
+        assert_eq!(command.answer(), want, "{options}");
+    }
 }
 
 /// What asks the linking `clang++` gets the installation of the headers,

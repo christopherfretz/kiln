@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use kiln_pp::{DirGroup, SearchDirOrigin, SearchDirSpec, join_path};
 
 use crate::compiler_identity::CommandProgram;
-use crate::gcc_selection::{GccOrigin, ProgramGccUnused, program_gcc};
+use crate::gcc_selection::{GccOrigin, ProgramGcc, ProgramGccUnused, program_gcc};
 use crate::llvm::{DEFAULT_LLVM_MAJOR, LlvmError, LlvmSelection, Search};
 
 /// A supported target.
@@ -412,6 +412,10 @@ pub struct Toolchain {
     /// Why the GCC installation of the command's program was not used
     /// ([`crate::gcc_selection::GccSelection::program_unused`]).
     pub gcc_program_unused: Option<ProgramGccUnused>,
+    /// The path of `gcc`'s C++ headers below its sysroot, for a program's
+    /// GCC that has them there: `--sysroot` moves them (spec/driver.md
+    /// "GCC installation").
+    pub(crate) gcc_sysroot_headers: Option<String>,
     /// The working directory the tools run in ([`crate::link::Command`];
     /// spec/driver.md "Working directory"): the process's unless the
     /// command line or the library entry names one.
@@ -600,6 +604,7 @@ impl Toolchain {
             gcc_candidates: Vec::new(),
             gcc_origin: GccOrigin::default(),
             gcc_program_unused: None,
+            gcc_sysroot_headers: None,
             work_dir: kiln_source::WorkDir::process(),
         }
     }
@@ -629,8 +634,9 @@ impl Toolchain {
         }
         let program = request.program.map(|(argv0, p)| program_gcc(argv0, p, &self.target));
         let unused = match program {
-            Some(Ok(Some((gcc, seen)))) => {
+            Some(Ok(Some(ProgramGcc { gcc, seen, sysroot_headers }))) => {
                 self.use_gcc(gcc, seen, GccOrigin::Program);
+                self.gcc_sysroot_headers = sysroot_headers;
                 return Ok(());
             }
             Some(Err(reason)) => Some(reason),
@@ -652,6 +658,7 @@ impl Toolchain {
     fn use_gcc(&mut self, gcc: GccInstall, seen: Vec<String>, origin: GccOrigin) {
         (self.gcc, self.gcc_candidates) = (Some(gcc), seen);
         (self.gcc_origin, self.gcc_program_unused) = (origin, None);
+        self.gcc_sysroot_headers = None;
     }
 
     /// Redoes the GCC installation search for `--gcc-toolchain=` or
@@ -659,7 +666,7 @@ impl Toolchain {
     /// the install directory holds no GCC installation (clang
     /// `err_drv_invalid_gcc_install_dir`); there is then no GCC.
     pub fn select_gcc(&mut self, search: GccSearch<'_>) -> Result<(), String> {
-        self.gcc_program_unused = None;
+        (self.gcc_program_unused, self.gcc_sysroot_headers) = (None, None);
         self.gcc_origin = match search {
             GccSearch::Default if self.sysroot.is_empty() => GccOrigin::Search,
             _ => GccOrigin::Flag,
@@ -882,35 +889,56 @@ impl Toolchain {
         candidates.into_iter().find(|p| p.is_file())
     }
 
-    /// clang `Generic_GCC::addGCCLibStdCxxIncludePaths`.
+    /// The libstdc++ directories of the installation, below `--sysroot`
+    /// when the program's GCC has its headers in its sysroot.
     fn libstdcxx_dirs(&self) -> Vec<PathBuf> {
         let Some(g) = &self.gcc else { return Vec::new() };
-        // clang `addGCCLibStdCxxIncludePaths`, first: `<libdir>/../<triple>
-        // /include/c++/<v>` (a cross GCC, such as Debian's `gcc-cross`
-        // packages), whose target directory is `.../<v>/<triple>`.
-        let cross = format!("{}/../../../../{}/include/c++/{}", g.path, g.triple, g.version);
-        if Path::new(&cross).is_dir() {
-            let target_dir = PathBuf::from(format!("{cross}/{}", g.triple));
-            let backward = PathBuf::from(format!("{cross}/backward"));
-            return vec![PathBuf::from(cross), target_dir, backward];
-        }
-        let inc = format!("{}/../../../../include", g.path);
-        let base = format!("{inc}/c++/{}", g.version);
-        if !Path::new(&base).is_dir() {
+        let Some(base) = self.libstdcxx_dir_in_sysroot() else { return gcc_libstdcxx_dirs(g) };
+        // As the real driver: only there, also when there are none.
+        if !base.is_dir() {
             return Vec::new();
         }
-        let triple_dir = PathBuf::from(format!("{inc}/{}/c++/{}", g.triple, g.version));
-        // clang `addLibStdCXXIncludePaths`: Debian's multiarch directory if
-        // it exists, else the nested one (listed even when missing, so `-v`
-        // reports it as nonexistent).
-        let target_dir = if triple_dir.is_dir() {
-            triple_dir
-        } else {
-            PathBuf::from(format!("{base}/{}", g.triple))
-        };
-        let backward = PathBuf::from(format!("{base}/backward"));
-        vec![PathBuf::from(base), target_dir, backward]
+        let (target_dir, backward) = (base.join(&g.triple), base.join("backward"));
+        vec![base, target_dir, backward]
     }
+
+    /// Where `--sysroot` moves the C++ headers of a program's GCC that has
+    /// them in its sysroot. `None` for any other GCC and without
+    /// `--sysroot`.
+    pub(crate) fn libstdcxx_dir_in_sysroot(&self) -> Option<PathBuf> {
+        let path = self.gcc_sysroot_headers.as_ref().filter(|_| !self.sysroot.is_empty())?;
+        let sysroot = self.sysroot.strip_suffix('/').unwrap_or(&self.sysroot);
+        Some(PathBuf::from(format!("{sysroot}{path}")))
+    }
+}
+
+/// clang `Generic_GCC::addGCCLibStdCxxIncludePaths`.
+pub(crate) fn gcc_libstdcxx_dirs(g: &GccInstall) -> Vec<PathBuf> {
+    // clang `addGCCLibStdCxxIncludePaths`, first: `<libdir>/../<triple>
+    // /include/c++/<v>` (a cross GCC, such as Debian's `gcc-cross`
+    // packages), whose target directory is `.../<v>/<triple>`.
+    let cross = format!("{}/../../../../{}/include/c++/{}", g.path, g.triple, g.version);
+    if Path::new(&cross).is_dir() {
+        let target_dir = PathBuf::from(format!("{cross}/{}", g.triple));
+        let backward = PathBuf::from(format!("{cross}/backward"));
+        return vec![PathBuf::from(cross), target_dir, backward];
+    }
+    let inc = format!("{}/../../../../include", g.path);
+    let base = format!("{inc}/c++/{}", g.version);
+    if !Path::new(&base).is_dir() {
+        return Vec::new();
+    }
+    let triple_dir = PathBuf::from(format!("{inc}/{}/c++/{}", g.triple, g.version));
+    // clang `addLibStdCXXIncludePaths`: Debian's multiarch directory if
+    // it exists, else the nested one (listed even when missing, so `-v`
+    // reports it as nonexistent).
+    let target_dir = if triple_dir.is_dir() {
+        triple_dir
+    } else {
+        PathBuf::from(format!("{base}/{}", g.triple))
+    };
+    let backward = PathBuf::from(format!("{base}/backward"));
+    vec![PathBuf::from(base), target_dir, backward]
 }
 
 /// An external LLVM tool the driver runs (`spec/codegen.md` §5).

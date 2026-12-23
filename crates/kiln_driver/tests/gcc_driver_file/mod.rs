@@ -34,10 +34,16 @@ fn elf(rodata: &[u8]) -> Vec<u8> {
 /// driver that does not store one. As in Debian's `g++-14`, there are
 /// also a `13` and a `2.1.0` that say nothing about the driver.
 pub fn gcc_driver(version: &str, triple: &str) -> Vec<u8> {
+    configured_gcc_driver(version, triple, "")
+}
+
+/// [`gcc_driver`] with the line it was `configured` with, the one `-v`
+/// prints. An empty one is a driver that does not store it.
+pub fn configured_gcc_driver(version: &str, triple: &str, configured: &str) -> Vec<u8> {
     let rodata = format!(
         "gcc driver version %s %sexecuting gcc version %s\n\0%s %s%s\n\0\0\0{version}\0\
          Configured with: %s\n\0Thread model: %s\n\0gcc version %s %s\n\0\
-         13\x002.1.0\0{triple}\0"
+         13\x002.1.0\0{triple}\0{configured}\0"
     );
     elf(rodata.as_bytes())
 }
@@ -61,9 +67,14 @@ pub fn installation(prefix: &Path, triple: &str, version: &str, mark: u32) -> St
     let gcc = prefix.join("lib/gcc").join(triple).join(version);
     fs::create_dir_all(&gcc).unwrap();
     fs::write(gcc.join("crtbegin.o"), "").unwrap();
-    let include = prefix.join("include/c++").join(version);
-    fs::create_dir_all(include.join(triple)).unwrap();
-    fs::create_dir_all(include.join("backward")).unwrap();
-    fs::write(include.join("iostream"), format!("#define GCC_HEADERS {mark}\n")).unwrap();
+    headers(&prefix.join("include/c++").join(version), triple, mark);
     gcc.to_str().unwrap().to_owned()
+}
+
+/// A libstdc++ directory with an `<iostream>` that defines `GCC_HEADERS`
+/// to `mark`.
+pub fn headers(dir: &Path, triple: &str, mark: u32) {
+    fs::create_dir_all(dir.join(triple)).unwrap();
+    fs::create_dir_all(dir.join("backward")).unwrap();
+    fs::write(dir.join("iostream"), format!("#define GCC_HEADERS {mark}\n")).unwrap();
 }
