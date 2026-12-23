@@ -1294,11 +1294,9 @@ struct Fn {
     }
 }
 
-/// WP-5543: a friend declaration naming a specialization of a member-template
-/// `operator()` marks the specialization with `other_written_attrs` (since
-/// sema does not retain the friend declaration's attributes or parameters), so
-/// R3 refuses when that specialization is selected — both with `diagnose_if`
-/// and without any written attribute.
+/// WP-5543 / WP-5580: a friend declaration naming `F::operator()` refuses
+/// `operator()` in `F` via the session-wide friend index, so R3 fails closed
+/// (`Unknown`) both with `diagnose_if` and without any written attribute.
 #[test]
 fn r3_befriended_operator_call_specialization_refuses() {
     let cases = [
