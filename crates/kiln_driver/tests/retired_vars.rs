@@ -315,3 +315,43 @@ fn retired_in_a_module_importer() {
         });
     }
 }
+
+/// A comparison category and defaulted comparisons whose exception
+/// specification is asked for before their definition: `cmp` is the
+/// synthesized body's local, `i0` the index of its loop over an array.
+const COMPARE: &str = r"
+namespace std {
+class strong_ordering {
+  signed char v;
+  constexpr explicit strong_ordering(signed char x) : v(x) {}
+public:
+  static const strong_ordering less, equal, equivalent, greater;
+  friend constexpr bool operator!=(strong_ordering a, int) noexcept { return a.v != 0; }
+  friend constexpr bool operator<(strong_ordering a, int) noexcept { return a.v < 0; }
+};
+inline constexpr strong_ordering strong_ordering::less(-1), strong_ordering::equal(0),
+    strong_ordering::equivalent(0), strong_ordering::greater(1);
+}
+struct T { int v; std::strong_ordering operator<=>(const T &) const noexcept(false); };
+struct A { int x; constexpr auto operator<=>(const A &) const = default; };
+struct B { int x[2]; bool operator==(const B &) const = default; };
+struct C { T t[2]; auto operator<=>(const C &) const = default; };
+static_assert(noexcept(A{1} <=> A{2}));
+static_assert(noexcept(B{} == B{}));
+static_assert(!noexcept(C{} <=> C{}));
+static_assert((A{1} <=> A{2}) < 0);
+";
+
+/// The body of a defaulted comparison that is built only to compute the
+/// exception specification ([except.spec]) keeps no initialized variable;
+/// `A`'s definition, built later, has the one `cmp` a statement declares.
+#[test]
+fn a_comparison_body_built_for_its_exception_specification_is_retired() {
+    let dir = scratch::scratch("retired-compare");
+    std::fs::write(dir.join("a.cpp"), COMPARE).unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        front_end(&dir, &["-fsyntax-only", level, "a.cpp"], |fe| {
+            assert_eq!(count(fe.ast, &["cmp", "i0"]), "cmp 1+2, i0 0+2");
+        });
+    }
+}

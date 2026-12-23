@@ -10775,8 +10775,10 @@ struct ExprNode {        // 20 bytes
      that failed. Retired are also the variables of the body made for the
      evaluator when a metafunction iterates a range argument
      (`spec/reflection.md` §3.5): `__kiln_elemsK`, `__kiln_elemK_D`,
-     `__rangeN`, `__beginN` and `__endN`. The bindings of a retired declaration go with it: no
-     statement names them either.
+     `__rangeN`, `__beginN` and `__endN`; and those of the body of a
+     defaulted comparison built only to compute its exception specification
+     (`Sema::resolve_cmp_exc`). The bindings of a retired declaration go
+     with it: no statement names them either.
   4. **Folded `NoOp` casts and error recovery** (replacing an inner
      `ImplicitCastExpr <NoOp>` with a combined one under write-once
      immutability, and discarded operands of `RecoveryExpr`).
