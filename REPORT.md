@@ -32,7 +32,7 @@ Base: main 391fc8439, release binary. No product code changed. Programs: pat.cpp
 | generic lambda outside a template | `?` | **complete** (no part) |
 | explicit specialization of a member template | `?` | **complete** on the PRIMARY's clause; the specialization's own: `no-region` |
 | written `==`, `<=>`, guide, member, member template, friend, destructor, conversion function, partial specialization, variable template, inherited constructor | count | incomplete (key-account): right |
-Only `sat` keys had `?` here and on the units below. A template template parameter's clause has NO key at all and is `complete` (`part=TtpParams`): not a `?`, noted only.
+Only `sat` keys had `?` here and on the units below. A template template parameter's clause has no key and is `complete` (`part=TtpParams`): right, nothing evaluates it (see Proposal). A constrained parameter whose concept has a written dependent argument (`Same<typename T::t> auto a`), in an abbreviated member template or a lambda in a template: `?`, **complete** (`part=ParamType`; prop/tc.cpp).
 
 Other readers of the account treat `?` as open: certificate (`subst_reliance`: own verdict only for `Some(0)`), delegation to a `?` key (`is_delegation_linked` false -> the caller is charged), default-argument charge, any-order closure.
 Per-place lines: no silent line is printed for a `?` key (the reader sees `?` only). The census counts it as `no-account`. So only the selection coverage (and what reads it) is wrong.
@@ -58,6 +58,7 @@ auto r1 = U<legacy::Y>{1} == U<legacy::Y>{1}; auto r2 = U<legacy::N>{1} == U<leg
 | `dependent_site_admissible` | **`Ok`** (2 lost definitions, 0 lost ADL, `RecordedRows`) | `NoEvidence(Coverage(KeyAccount))` |
 | `dependent_site_respell_admissible` | passes the coverage gate, then `InvalidSpelling(DependentName)` | `NoEvidence(Coverage(KeyAccount))` |
 Same with the clauses `requires { f(this->t()); }` and `([](auto x) { return f(x); }(T{}))`. An abbreviated member template with the lambda clause: `Ok` too; the same with a written template head refuses.
+Second run (api/probe_5815_b.rs, probe2.log): a generic lambda, a plain lambda and a converted lambda in a function template, and an explicit specialization of a member template (primary's clause): `Ok` as well, all clauses. A lambda in a variable template's initializer: refused, `NoEvidence(Lookup)`.
 So the first function DOES admit a site over an open account. The second is stopped by a later, unrelated rule for this clause (its spelling is in a mangled signature), not by the account.
 
 Is such an `Ok` false in its result? Looked for, NOT found: api/holes.py, 14 producers x 26 clause forms x 2 argument sets, 658 programs without an error, level 22, C++20: 10 points are `complete` with rows=0, and in all 10
@@ -97,7 +98,58 @@ libstdc++ C++23 level 22 use | ? keys 6 (guides 4 other 2) | complete 40252 | de
 ```
 **1 point, pattern "implicit guide of a constructor": libstdc++ C++23, `tuple:968:55` (`requires (is_default_constructible_v<_Elements> && ...)`, key of the guide with an empty pack, 1 row). 0 at C++17 and C++20, 0 in libc++.**
 `?` keys stand at 41 positions over both levels: 9 of guides, 32 of abbreviated function templates or constructors (`subrange`, `<format>`). Their clauses are already refused for another reason, or hold no dependent selection.
-Corpus: running (corpus-22.log, corpus-19.log).
+Corpus, level 22, 10,508 files at the runner's own flags: 541 `?` keys (279 lambda call operators, 145 abbreviated / explicit specialization, 71 guides, 41 conversion functions, 5 implicit `==`), 1,847,955 `complete` points, **75 depend on a `?` key** (guides in 8 files, lambdas in 5, conversion function in 1). No run missing. Level 19: running.
+
+## Proposal (for the ruling; no product code written; the places in the code are from reading, the answers of the table from runs)
+**Rule.** A key without an account (`?`) closes every dependent written name inside the source extent of the constraints that key checks.
+**Where: once, at the cause.** `selection_coverage_index` (written_refs_selcov.rs:1311) enters an open key under the declaration that has a region. For a `?` key there is none, so the entry is lost. In that same loop: when the key's kind has no
+region, take the constraint expressions of the key's declaration from the AST (`declared_constraints`, already there: head clause, constrained parameters, concept, trailing clause; for a guide those of the class template and the constructor),
+and mark the entries inside their extents with the key: `closed_by[entry] = key`. `selection_coverage` gives `KeyAccount{key}` for a marked name, `holder_coverage` for a holder with a marked name. That is the row `KeyAccount` of the spec table
+as it stands ("a committed key over a part of the group has `unaccounted() != Some(0)`"): the code comes to the contract, no new gap, no format number.
+No reader changes: the dump, both requal functions and `verify_selection_twins` all ask these two functions. The extents with macros already have a helper (`RequiresSpans`, written_refs_selcov_req.rs:38).
+- It reads the AST, not a recorded region: so it also holds for `?` keys that come from a PCH, a module or an older file.
+- **Fail closed:** a `?` key whose declaration gives no constraint extent (or a kind other than `sat`, never seen here) marks every part of its written declaration; if there is none, the unit's answers say `Unrecorded`. Never silently nothing.
+- Self-check of the dump: after the index is built, every `?` or open key must have marked or opened something, and no `complete` point may have a row of an open key. Mutant: skip the marking.
+- To check when it is built: a type-constraint's implicit concept-id does not always carry the location of its written arguments (comment at :1113): then take the parameter's own extent; an explicit specialization's key checks the PRIMARY's clause, so the
+  constraints must be those of the template it specializes as well.
+**One row can be cured fully now, separately:** open the key of the implicit `==` with the `<=>` as its region declaration (`satisfaction_key` / `key_scope_open_with_region(.., region_decl, ..)`, sat.rs:508). By reading, it then has V's count, its silent lines
+and the normal `KeyAccount`, without WP-5686's `repeat_constraint_region`. The rule above does not need it. I would leave it out unless you want U to print a number before WP-5686.
+
+**Per row.** "Later" = RUN with the parked head of WP-5686 (contains WP-5645 and WP-5685), level 22, C++20; `or` = `(T::v) || (zz(T{}))` (one name never reached), `and` = `&&` (every name has a row).
+| producer | main, both clauses | with the rule, both | later, `or` | later, `and` | turned back by |
+|---|---|---|---|---|---|
+| implicit `==`: member, friend, class nested in a template | **complete** (`or`, friend: second name `friend-template-decl`) | incomplete(key-account) | incomplete(key-account), key a number | complete, key a number | WP-5686 |
+| implicit guide of a constructor | `or`: refused already by the constructor's own key when that is checked, else **complete**; `and`: **complete** | incomplete(key-account) | incomplete(key-account), key a number | complete, key a number | WP-5685 |
+| implicit guide, class head's clause | `or`: refused already by the constructor's own key when that is checked, else **complete**; `and`: **complete** | incomplete(key-account) | incomplete(key-account), key a number | complete, key a number | WP-5685 |
+| implicit guide of an alias template | `or`: refused already by the constructor's own key when that is checked, else **complete**; `and`: **complete** | incomplete(key-account) | incomplete(key-account), key `?` beside the written one's key | **complete over the `?` key**: only the rule closes it | WP-5650 (key still `?` in the parked head) |
+| implicit guide of an inherited constructor (C++23) | `or`: refused already by the constructor's own key when that is checked, else **complete**; `and`: **complete** | incomplete(key-account) | incomplete(key-account), key `?` beside the written one's key | **complete over the `?` key**: only the rule closes it | WP-5650 (key still `?` in the parked head) |
+| abbreviated member template | **complete** (`or`: second name `unsubstituted-part`) | incomplete(key-account) | incomplete(key-account), key a number | complete, key a number | WP-5645 |
+| lambda in a function template: generic, plain, conversion function | **complete** | incomplete(key-account) | incomplete(key-account), key a number | complete, key a number | WP-5686 |
+| lambda in a variable template's initializer | **complete** | incomplete(key-account) | incomplete(key-account), key a number | complete, key a number | WP-5686 |
+| generic lambda outside a template | **complete** | incomplete(key-account) | incomplete(key-account), key a number | complete, key a number | WP-5645 |
+| explicit specialization of a member template (primary's clause) | **complete** | incomplete(key-account) | incomplete(key-account), key a number | complete, key a number | the parked stack does it (WP-5645 to 5686; which one: not isolated); WP-5650 only for the specialization's OWN clause (`no-region`) |
+The rule covers every `complete` row (simulated on these programs: prop/price.py marks the clause names of every row). For `or` the refusal is right and stays; for `and` it is the price until the named package lands: then the key has a number and the rule no longer applies to it.
+**Template template parameter's clause: not a fault, the rule need not cover it.** The clause is compared, never evaluated: kiln, clang 22 and 19, g++ 14 and 16.1 all accept `C<Bad>` with an unsatisfied clause (prop/ttp2.cpp). No name in it is ever resolved, so `complete` with 0 rows is the truth.
+
+**Price** (simulated from the dump and the source text, prop/price.py: requires-clauses found by the grammar; no build). `right` = a name of the clause has no row of the `?` key, so an account would not be 0; `price` = every name has a row: refused although nothing is missing.
+| where (level 22; all-headers also 19) | `complete` points | would become incomplete | right | price |
+|---|---|---|---|---|
+| both all-headers units, all 24 runs | 29k to 41k per run | 1 place: `tuple:968:55`, libstdc++ C++23 (guide of `tuple()`) | 0 | **1** |
+| corpus, 10,508 files (6,089 without an error; a unit with an error has no `complete` point) | 1,847,955 | 77 points in 15 files, 55 places | 34 points, 16 places | **43 points, 39 places** |
+Corpus by shape:
+| shape | right | price |
+|---|---|---|
+| implicit guide (`tuple`'s guides in libstdc++ 14 and 16 at C++23 in 6 files that use them; 2 own programs) | 32 points, 14 places | 9 points, 5 places |
+| lambda's call operator | 0 | 32 (24 in one test, `written_refs/lambda-requires-and-enclosing.cpp`) |
+| lambda's conversion function | 0 | 2 (same test) |
+| abbreviated template | 2 | 0 |
+| implicit `==`, explicit specialization | 0 | 0 (no such clause with a dependent lookup in a test without an error) |
+- Library places: `<tuple>` (libstdc++ 14 and 16, C++23 and later) and `ranges:1402:11` (libstdc++ 16). Most of `<tuple>` is a REAL hole: 32 of the 41 guide points stand in a clause with a name that no key accounts for. The 1 point of the all-headers units becomes 9 when a program deduces a `tuple` (4 of the 6 files).
+- `price` is an UPPER bound: on 42 counted keys of 105 corpus files the simulator said "nothing missing" for 40, and 16 of those had an account > 0 (12 or more in one file of reflections). Both keys it called open were open.
+- `depends on a ? key` (count.py) gave 75 points in the corpus, the rule 77: it also reaches a clause name without any row.
+- Not simulated: names in the written arguments of a constrained parameter (`C<typename T::t> auto a`) without a row; with a row they are counted.
+- Level 19 of the corpus: running (corpus-19.log, prop/price-19.log).
+
 
 ## Found beside it (main, not this package)
 `#include <unordered_map>` + `template class std::unordered_map<int, int>;` with `-fkiln-written-ref-keys -fkiln-dump-written-refs -fsyntax-only`: "kiln internal check failed (written-reference ranges): misheaded link" twice and
