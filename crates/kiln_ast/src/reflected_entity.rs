@@ -71,8 +71,10 @@ pub enum ReflectedPart {
         /// Its position among the annotations of that place over all
         /// declarations of the owner, first to latest (the order of
         /// `std::meta::annotations_of`). `None`: it is in no list (an
-        /// explicit specialization dropped it) and has no identity:
-        /// refuse.
+        /// explicit specialization dropped it, or replaced it with a new
+        /// annotation of its own parameter, which `annotations_of` then
+        /// lists) and has no identity: refuse. It does not say that the
+        /// place has no annotation.
         ordinal: Option<u32>,
     },
 }
@@ -96,15 +98,21 @@ pub struct TypeEntity {
     /// alias template.
     pub entity: DeclId,
     /// The template when the type is a specialization of a class or alias
-    /// template: what the row of the written name has as its entity.
+    /// template.
     pub template: Option<DeclId>,
 }
 
 impl TypeEntity {
-    /// The entity of the row of the type's written name: the template of a
-    /// template-id, else the declaration.
-    pub fn named(self) -> DeclId {
-        self.template.unwrap_or(self.entity)
+    /// Whether a written-reference row names this type or its template;
+    /// `key` is [`Ast::reflected_key`] of the row's `entity`.
+    ///
+    /// Both are asked because the spelling decides which one the row has,
+    /// not its role: `TO<int>::s` has the template and `D::TO::s`, with the
+    /// injected-class-name, the specialization. A match on the template
+    /// says that the row names the type's template: which specialization
+    /// is written there is compared through the type's arguments.
+    pub fn is_named_by(self, key: DeclId) -> bool {
+        key == self.entity || Some(key) == self.template
     }
 }
 
@@ -141,12 +149,20 @@ impl Ast {
     /// The identity [`Ast::reflected_entity`] and [`Ast::type_entity`] use
     /// for declaration `d` of a written-reference row (its `entity` or
     /// `found`): a using-shadow and the `IndirectField` of an
-    /// anonymous-union member are looked through, and the entity is keyed
-    /// ([`Ast::entity_key`]). A row's raw id may be a later redeclaration
-    /// or the `IndirectField` and must not be compared itself.
+    /// anonymous-union member are looked through, the pattern of a template
+    /// and a partial specialization answer the template (the row of a
+    /// redeclaration or friend declaration of a template, and that of the
+    /// injected-class-name inside either, has them), and the entity is keyed
+    /// ([`Ast::entity_key`]). A row's raw id may be any of these, or a
+    /// later redeclaration, and must not be compared itself. O(1), but for
+    /// the walk to an anonymous union's member.
     pub fn reflected_key(&self, d: DeclId) -> DeclId {
         let d = self.strip_shadow(d);
-        self.entity_key(self.indirect_field_leaf(d).unwrap_or(d))
+        let d = self.indirect_field_leaf(d).unwrap_or(d);
+        let template = self
+            .described_template(d)
+            .or_else(|| self.partial_spec_info(d).map(|(_, partial)| partial.template));
+        self.entity_key(template.unwrap_or(d))
     }
 
     /// The declaration type `q` names, qualifiers ignored: an alias answers
@@ -161,10 +177,17 @@ impl Ast {
                     return Some(TypeEntity { entity: self.entity_key(decl), template: None });
                 }
                 TypeView::TemplateSpecialization { name, alias: true, .. } => {
+                    // The key changes nothing today: the name is built from
+                    // the template's `first` (`Sema::template_name_for` in
+                    // templ/actions.rs), and of all templates only a class
+                    // template can have a pattern friend as its key
+                    // (`Ast::link_after_pattern_friend`).
                     let t = self.entity_key(self.types.template_decl(name)?);
                     return Some(TypeEntity { entity: t, template: Some(t) });
                 }
                 TypeView::Elaborated { named, .. } => named,
+                // No compiler code forms this type today
+                // (`TypeContext::using_type` has one caller, a unit test).
                 TypeView::Using { underlying, .. } => underlying,
                 TypeView::Paren(inner) => inner,
                 TypeView::ExtQual { base, .. } => base,
@@ -172,6 +195,10 @@ impl Ast {
                 _ => break,
             };
         }
+        // The key changes nothing today: record and enumeration types refer
+        // to the first declaration, and `Ast::link_after_pattern_friend`
+        // gives no specialization, non-template class or enumeration
+        // another key.
         let d = self.types.as_record(q).or_else(|| self.types.as_enum(q))?;
         Some(TypeEntity { entity: self.entity_key(d), template: self.template_key_of(d) })
     }
