@@ -11,3 +11,5 @@ Results are those of main 074b58d6, the same at 22 and 19 unless noted.
   6 concept, 7 in the body, 11 base initializer: `cert=0`, right.
 - `ctor-init-g-noh.cpp`: the same file without the function `h`, which is itself an earlier use. BODY=5 is then right; 1, 2, 4,
   8, 9, 12 and 16 stay wrong (checked at 22).
+- `ctor-init-inst.cpp`: `ctor-init-g.cpp` plus `-DINST`, which adds `constexpr int inst = Z<int>().i;` before `R`, so that the
+  constructor is instantiated before the key asks. All nine wrong forms then read `unaccounted=1 cert=0`, at 22 and 19.
