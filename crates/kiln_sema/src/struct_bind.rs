@@ -1224,10 +1224,12 @@ impl Sema<'_, '_> {
             self.constinit_locs.insert(hv, at);
             self.check_constinit(hv);
         }
-        self.settle_static_init(hv);
         let r = self.build_decl_ref(hv, loc);
         self.ast.decls.set_ty(b, t);
         let _ = self.ast.decls.set_binding(b, r, Some(hv));
+        // Once the binding names it: its temporary is then the object the
+        // binding denotes (CWG 3135), as a later read sees it.
+        self.settle_static_init(hv);
         Some(true)
     }
 

@@ -2212,6 +2212,43 @@ impl Oven {
         v.filter(|&v| automatic_referent(bridge.ast(), v).is_none())
     }
 
+    /// Whether a read of automatic variable `var` through its initializer
+    /// `e` finds a value here: as a constant initializer, or folded again.
+    /// `None` without a verdict: a host call was refused (a definition
+    /// never calls the handler, spec/host-calls.md §4) or a limit was hit,
+    /// so the read evaluates it. Silent; not recorded.
+    pub fn automatic_init_folds(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        var: DeclId,
+        reference: bool,
+    ) -> Option<bool> {
+        let refused = std::mem::replace(&mut self.host.refused, false);
+        let hits0 = if self.ctx_depth == 0 { 0 } else { self.run.nesting_hits };
+        let host = self.host_enter(HostMode::Silent);
+        let (r, _) = self.eval_ctx(bridge, e, Some(var), true, false, true);
+        self.host_leave(host);
+        let limit = std::env::var_os("KILN_WP5804_LIMIT_OPEN").is_some() && r.as_ref().is_err_and(|f| {
+            matches!(f.kind, FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit)
+        });
+        let cut = limit || self.run.nesting_hits != hits0;
+        let folds = match r {
+            Ok(_) => Some(true),
+            Err(_) if cut || self.host.refused => None,
+            Err(_) => {
+                let folds = if reference {
+                    self.folds_reference(bridge, e, var)
+                } else {
+                    self.fold_static_fallback(bridge, e).is_some()
+                };
+                (folds || !self.host.refused).then_some(folds)
+            }
+        };
+        self.host.refused |= refused;
+        folds
+    }
+
     /// Whether the initializer `e` of reference `var`, not a constant
     /// initializer, folds outside a constant context ([`Oven::
     /// fold_static_fallback`] of a glvalue).

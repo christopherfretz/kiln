@@ -2100,7 +2100,15 @@ impl Oven {
                 } else {
                     // P2280R4 is a defect report: every mode from C++11
                     // (as GCC; clang 22 only from C++23, WP-1527).
+                    let refused = std::mem::replace(&mut self.host.refused, false);
                     let p = self.resolve_var(b, g, d, top);
+                    if self.host.refused {
+                        // PROTOTYPE (WP-5804): a refused host call is no
+                        // answer: kept for this evaluation only.
+                        self.mark_provisional(g);
+                        self.note_thaw_ephemeral(false);
+                    }
+                    self.host.refused |= refused;
                     if self.run.var_limit.is_some() {
                         p
                     } else {

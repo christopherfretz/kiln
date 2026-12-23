@@ -172,6 +172,7 @@ impl Sema<'_, '_> {
         if !matches!(state, VarEvalState::NotEvaluated | VarEvalState::NotConstant)
             || !(self.has_static_storage(v) || d.spec.tls() != TlsKind::None)
         {
+            self.proto_none(v, "already evaluated");
             return;
         }
         let n = self.ast.decls.get(v);
@@ -184,6 +185,7 @@ impl Sema<'_, '_> {
             || self.ast.described_template(v).is_some()
             || self.in_template_pattern(v)
         {
+            self.proto_none(v, self.proto_why(v, e));
             return;
         }
         let mut unrecorded = None;
@@ -192,6 +194,7 @@ impl Sema<'_, '_> {
                 || self.has_flexible_array_elements(ty, e)
                 || !self.static_init_stack_ok(e)
             {
+                self.proto_none(v, self.proto_why(v, e));
                 return;
             }
             let eval = self.static_init_eval(e, v, self.folds_again(ty, e), false);
@@ -211,6 +214,9 @@ impl Sema<'_, '_> {
         }
         self.settle_static_destruction(v, ty, unrecorded);
         if !self.ast.decls.var(v).is_some_and(|x| x.eval.state() == VarEvalState::NotConstant) {
+            if self.ast.decls.var(v).is_some_and(|x| x.eval.state() == VarEvalState::NotEvaluated) {
+                self.proto_none(v, "static rejected value or limit");
+            }
             return;
         }
         if proto_g() {
@@ -227,6 +233,34 @@ impl Sema<'_, '_> {
             Emission::UnitEnd => return,
         }
         self.settle_dynamic_init(v, e, ty);
+    }
+
+    fn proto_none(&self, v: DeclId, why: &str) {
+        if proto_trace() {
+            eprintln!("WP5804 noverdict d{} {why}", self.ast.first(v).index());
+        }
+    }
+
+    fn proto_why(&self, v: DeclId, e: ExprId) -> &'static str {
+        let n = self.ast.decls.get(v);
+        let ty = n.ty().unwrap_or(QualType::INT);
+        let q = self.ast.types.effective_quals(ty);
+        if n.has(DeclFlags::INVALID) || self.has_errors_in(e) {
+            "invalid"
+        } else if n.has(DeclFlags::DEPENDENT_CTX)
+            || self.is_dependent_type(ty)
+            || self.expr_is_value_dependent(e)
+            || self.ast.described_template(v).is_some()
+            || self.in_template_pattern(v)
+        {
+            "template pattern"
+        } else if self.is_literal_initializer(e) {
+            "literal"
+        } else if !self.ast.types.is_reference(ty) && (!q.is_const() || q.is_volatile()) {
+            "automatic non-const"
+        } else {
+            "flexible array or stack"
+        }
     }
 
     fn proto_name(&self, v: DeclId) -> String {
@@ -251,16 +285,17 @@ impl Sema<'_, '_> {
             || !self.static_init_stack_ok(e)
             || self.in_template_pattern(v)
         {
+            self.proto_none(v, self.proto_why(v, e));
             return;
         }
-        let folds = if self.fold_constant_init(e, v).is_some() {
-            true
-        } else if reference {
-            self.folds_reference(e, v)
-        } else {
-            self.fold_static_fallback(e).is_some()
-        };
-        if !folds {
+        // Refused or cut off, it has no verdict: a read evaluates it.
+        let folds = self.automatic_init_folds(e, v, reference);
+        match folds {
+            None => self.proto_none(v, "automatic refused or limit"),
+            Some(true) => self.proto_none(v, "automatic folds"),
+            Some(false) => {}
+        }
+        if folds == Some(false) {
             if proto_trace() {
                 eprintln!("WP5804 final {} Automatic", self.proto_name(v));
             }
@@ -318,7 +353,11 @@ impl Sema<'_, '_> {
             (self.folds_again(ty, e) || self.ast.types.effective_quals(ty).is_const())
                 && self.fold_static_fallback(e).is_some()
         };
-        if !folds && !self.awaits_array_bound(e) {
+        if folds {
+            self.proto_none(v, "early static");
+        } else if self.awaits_array_bound(e) {
+            self.proto_none(v, "unknown bound");
+        } else {
             if proto_trace() {
                 let at = self.emission(v, e, ty);
                 eprintln!("WP5804 final {} {at:?}", self.proto_name(v));
@@ -392,7 +431,9 @@ impl Sema<'_, '_> {
             }
             StaticInitEval::NotConstant(
                 FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit,
-            ) => self.ast.decls.abort_eval(v),
+            ) if !proto_g() || std::env::var_os("KILN_WP5804_LIMIT_OPEN").is_some() => {
+                self.ast.decls.abort_eval(v);
+            }
             _ => self.ast.decls.finish_eval(v, None),
         }
     }

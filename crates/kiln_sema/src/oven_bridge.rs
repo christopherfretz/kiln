@@ -1058,6 +1058,20 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_fallback(b, e))
     }
 
+    /// [`Oven::automatic_init_folds`].
+    pub(crate) fn automatic_init_folds(
+        &mut self,
+        e: ExprId,
+        v: DeclId,
+        reference: bool,
+    ) -> Option<bool> {
+        if !self.eval_stack_ok(e) {
+            return None;
+        }
+        self.clear_last_eval_rejected();
+        self.with_oven(None, EvalRoot::Verdict, |o, b| o.automatic_init_folds(b, e, v, reference))
+    }
+
     /// [`Oven::folds_reference`].
     pub(crate) fn folds_reference(&mut self, e: ExprId, v: DeclId) -> bool {
         self.eval_stack_ok(e)
