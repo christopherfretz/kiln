@@ -332,6 +332,29 @@ impl Sema<'_, '_> {
         Some(id)
     }
 
+    /// Whether pseudo-destructor `x` keeps the qualifier the definition
+    /// found, to be looked up again in the object's class
+    /// (`Sema::note_dtor_qualifier`; WP-5792).
+    pub(crate) fn dtor_keeps_qualifier(&self, x: ExprId) -> bool {
+        self.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
+            && self.ast.templates.expr_nns.contains(x)
+            && !self.ast.templates.pseudo_dtor_name.contains(x)
+    }
+
+    /// Registers the entry of `F` (type `ty`, written at `at`) of the
+    /// pseudo-destructor `x`, `p->S::F::~Q()`, for its per-specialization
+    /// rows, if `x` [keeps its qualifier](Self::dtor_keeps_qualifier).
+    pub(crate) fn note_written_dtor_first_node(&mut self, x: ExprId, ty: QualType, at: Loc) {
+        if self.ast.written_refs.records_pattern_nodes()
+            && self.dtor_keeps_qualifier(x)
+            && let Some(id) = self.ast.written_refs.last_entry_at(at)
+            && matches!(self.ast.written_refs.get(id).role, RefRole::Type | RefRole::Nns)
+        {
+            let node = PatternNode::Type(ty.without_quals(), at);
+            self.ast.written_refs.note_pattern_node(node, id);
+        }
+    }
+
     /// Attaches lookup provenance, using-directive paths, overload walks, and
     /// route sets to newly pushed written-reference entry `id` (WP-4964).
     #[allow(clippy::too_many_arguments, reason = "forwards note_written_name row fields")]
@@ -472,6 +495,13 @@ impl Sema<'_, '_> {
             self.note_pattern_found(id, x);
         } else if let Some(x) = resolved_dep_node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
+        } else if let Some(x) = peeled_expr
+            && let Target::Type(t) = target
+            && self.dtor_keeps_qualifier(x)
+        {
+            self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
+            let t = self.unelaborated(t).without_quals();
+            self.ast.written_refs.note_pattern_node(PatternNode::Type(t, at), id);
         } else if let Some(t) = dtor_dep_ty {
             self.note_written_type_pattern_node(id, t, at);
             self.note_written_loc(crate::templ::written::WrittenKey::Type(t.without_quals()), at);

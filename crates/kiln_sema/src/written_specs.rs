@@ -567,8 +567,11 @@ impl Sema<'_, '_> {
         };
         let r = *self.ast.written_refs.get(w);
         // Resolved at the definition (a non-dependent overload set
-        // patched by overload resolution).
-        if r.flags & REF_DEPENDENT == 0 {
+        // patched by overload resolution), except the destructor name of
+        // `x.S::F::~F()` whose `S` the object's class supplied
+        // (`Substituter::pseudo_destructor_relooked`).
+        let relooked_dtor = fallback_nns.is_some() && self.dtor_keeps_qualifier(pattern);
+        if r.flags & REF_DEPENDENT == 0 && !relooked_dtor {
             return false;
         }
         let node = PatternNode::Expr(pattern);
@@ -596,7 +599,7 @@ impl Sema<'_, '_> {
         let keys = self.written_row_keys(w, Some(node));
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
         let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
-        let nns = self.written_expr_qualifier(rebuilt);
+        let nns = if relooked_dtor { fallback_nns } else { self.written_expr_qualifier(rebuilt) };
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
         match target {
             Target::Dependent(_) => unreachable!("handled above"),
@@ -612,7 +615,8 @@ impl Sema<'_, '_> {
                 self.defer_written_spec(w, keys, x);
             }
             Target::Decl(d, f) => {
-                self.push_written_spec_decl(w, &r, keys, d, f, last_naming.or(nns_class), peeled);
+                let naming = last_naming.filter(|_| !relooked_dtor).or(nns_class);
+                self.push_written_spec_decl(w, &r, keys, d, f, naming, peeled);
             }
             Target::Concept(c) => {
                 self.push_written_spec(w, keys, Some(c), None, nns_class);
@@ -3485,6 +3489,78 @@ impl Sema<'_, '_> {
         None
     }
 
+    /// What the substituted qualifier component `c` names: the entity and
+    /// the declaration found for it. `None` while it is still dependent.
+    fn written_nns_entity(&self, c: NnsId) -> Option<(Option<DeclId>, Option<DeclId>)> {
+        Some(match self.ast.types.nns_view(c) {
+            Nns::Namespace { ns, .. } => (Some(ns), None),
+            Nns::NamespaceAlias { alias, .. } => (Some(alias), None),
+            Nns::Type { ty, .. } => match self.written_type_entity(ty, 0) {
+                Some((d, f)) => (Some(d), f),
+                None if self.ast.types.is_dependent(ty) => return None,
+                None => (None, None),
+            },
+            // Still dependent: resolved by a later instantiation.
+            Nns::Identifier { .. } | Nns::Splice(_) => return None,
+            Nns::Global => (None, None),
+        })
+    }
+
+    /// Records the row of the template-id `F<A>` of `p->S::F<A>::~Q()` (type
+    /// `was` at `at` in the pattern) in this instantiation, as component `n`
+    /// names it in the `S` of the object's class (WP-5792).
+    pub(crate) fn note_written_spec_dtor_template_id(&mut self, was: QualType, at: Loc, n: NnsId) {
+        let node = PatternNode::Type(was.without_quals(), at);
+        let Some(w) = self.ast.written_refs.pattern_entry(node) else { return };
+        let Some((entity, found)) = self.written_nns_entity(n) else { return };
+        let keys = self.written_row_keys(w, Some(node));
+        let naming = self.ast.types.nns_prefix(n).and_then(|p| self.written_nns_class(p));
+        self.push_written_spec(w, keys, entity, found, naming);
+    }
+
+    /// Records the row of the first qualifier component of the member access
+    /// `pattern` in this instantiation, when the object's class has the name
+    /// too and it names what the definition found (`c`; `found`: the
+    /// using-declaration's member it was found as). The name was not found
+    /// where the expression is, so the row has no route and no
+    /// using-directive ([basic.lookup.qual.general]/2-3; spec/ast.md
+    /// §18.9.1, WP-5792).
+    pub(crate) fn note_written_spec_root_in_class(
+        &mut self,
+        pattern: ExprId,
+        c: NnsId,
+        found: Option<DeclId>,
+    ) {
+        let node = PatternNode::Expr(pattern);
+        let Some(w) = self.ast.written_refs.pattern_entry(node) else { return };
+        let mut root = None;
+        let mut link = self.ast.written_refs.get(w).qualifier;
+        for _ in 0..64 {
+            let QualLink::Entry(qid) = link.link() else { break };
+            root = Some(qid);
+            link = self.ast.written_refs.get(qid).qualifier;
+        }
+        let (Some(root), Some((Some(entity), f))) = (root, self.written_nns_entity(c)) else {
+            return;
+        };
+        let keys = self.written_row_keys(w, Some(node));
+        if keys.spec.is_none() && keys.key.is_none() {
+            return;
+        }
+        let how = Some(RefLookup::Member);
+        self.push_written_spec_with(
+            root,
+            keys,
+            Some(entity),
+            found.or(f),
+            0,
+            how,
+            None,
+            None,
+            None,
+        );
+    }
+
     /// The dependent components of entry `w`'s qualifier, paired from the
     /// right with the components of the substituted `nns`: each names
     /// what its substituted component names (§18.9.4).
@@ -3501,23 +3577,13 @@ impl Sema<'_, '_> {
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
                 let prefix_cls =
                     self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
-                let (entity, found) = match self.ast.types.nns_view(c) {
-                    Nns::Namespace { ns, .. } => (Some(ns), None),
-                    Nns::NamespaceAlias { alias, .. } => (Some(alias), None),
-                    Nns::Type { ty, .. } => match self.written_type_entity(ty, 0) {
-                        Some((d, f)) => {
-                            let f = f.or_else(|| {
-                                self.nns_using_shadow_for(&q, d, prefix_cls, keys.spec)
-                            });
-                            (Some(d), f)
-                        }
-                        None if self.ast.types.is_dependent(ty) => return,
-                        None => (None, None),
-                    },
-                    // Still dependent: resolved by a later instantiation.
-                    Nns::Identifier { .. } | Nns::Splice(_) => return,
-                    Nns::Global => (None, None),
-                };
+                let Some((entity, mut found)) = self.written_nns_entity(c) else { return };
+                if let Some(d) = entity
+                    && found.is_none()
+                    && matches!(self.ast.types.nns_view(c), Nns::Type { .. })
+                {
+                    found = self.nns_using_shadow_for(&q, d, prefix_cls, keys.spec);
+                }
                 if !relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity {
                     self.push_written_spec(qid, keys, entity, found, prefix_cls);
                 }
