@@ -135,3 +135,57 @@ variable template, a class template member and a constexpr one. Same acceptance 
 
 coord/iu.cpp: N<1>::m required through vt<1> named in a default argument; h uses vt<1>, f uses N<2>::m:
           clang N1=1 N2=2 (-DSWAP: N1=2 N2=1)   g++ N1=1 N2=2 in both   kiln at main N1=2 N2=1 in both
+
+client4/<name>/{pre,post}/m.cpp with dep/d.h (-I dep): needs that arise inside an instantiated function body.
+g++ instantiates most function bodies at the end of the unit; exit code a*16+c*4+X<int>::m:
+45 = before a, 30 = between a and c, 27 = after c. Exit codes pre->post (clang 19, g++ 14, kiln main 2f67609a4):
+  extern_inl_cls_mv_def    clang 45->45  g++ 30->27  kiln 45->45
+  extern_inl_cls_mv_need   clang 45->45  g++ 27->27  kiln 45->45
+  extern_out_cls_d_end     clang 45->45  g++ 27->27  kiln 45->45
+  extern_out_cls_d_first   clang 45->45  g++ 30->30  kiln 45->45
+  extern_out_cls_d_mid     clang 45->45  g++ 27->27  kiln 45->45
+  extern_out_cls_mv_def    clang 45->45  g++ 30->27  kiln 45->45
+  extern_out_mem_mv_def    clang 45->45  g++ 30->27  kiln 45->45
+  ifu_fn_root              clang 18->33  g++ 18->33  kiln 18->33
+  ifu_fn_root_ctl          clang 18->33  g++ 18->33  kiln 18->33
+  place_autofn             clang 45->45  g++ 45->45  kiln 45->45
+  place_cfn                clang 45->45  g++ 27->27  kiln 45->45
+  place_cfn_const          clang 45->45  g++ 45->45  kiln 45->45
+  place_cfn_ptr            clang 45->45  g++ 27->27  kiln 45->45
+  place_ctor               clang 45->45  g++ 27->27  kiln 45->45
+  place_direct             clang 45->45  g++ 45->45  kiln 45->45
+  place_fn                 clang 45->45  g++ 27->27  kiln 45->45
+  place_fn_cfn             clang 45->45  g++ 27->27  kiln 45->45
+  place_fn_var             clang 45->45  g++ 27->27  kiln 45->45
+  place_lam                clang 45->45  g++ 45->45  kiln 45->45
+  place_mem                clang 45->45  g++ 27->27  kiln 45->45
+  place_nondep             clang 45->45  g++ 27->27  kiln 45->45
+  place_nsdmi              clang 45->45  g++ 45->45  kiln 45->45
+  place_var                clang 45->45  g++ 45->45  kiln 45->45
+  place_var_cfn            clang 45->45  g++ 45->45  kiln 45->45
+  place_var_fn             clang 45->45  g++ 27->27  kiln 45->45
+  place_var_fnptr          clang 45->45  g++ 27->27  kiln 45->45
+  place_var_lam            clang 45->45  g++ 45->45  kiln 45->45
+  place_vdtor              clang 45->45  g++ 27->27  kiln 45->45
+  place_vtbl               clang 45->45  g++ 27->27  kiln 45->45
+  root_fn__cand            clang 45->45  g++ 27->30  kiln 45->45
+  root_fn__move            clang 45->45  g++ 30->27  kiln 45->45
+  root_mem__cand           clang 45->45  g++ 27->30  kiln 45->45
+  root_mem__move           clang 45->45  g++ 30->27  kiln 45->45
+  root_var__cand           clang 45->45  g++ 45->45  kiln 45->45
+  root_var__move           clang 45->45  g++ 45->45  kiln 45->45
+  root_varfn__cand         clang 45->45  g++ 27->30  kiln 45->45
+  root_varfn__move         clang 45->45  g++ 30->27  kiln 45->45
+  same_gap_cfn__X          clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_cfn__cf         clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_cfn_ptr__X      clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_ctor__vt        clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_fn__vt          clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_fn_cfn__vt      clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_fn_var__vt      clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_mem__vt         clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_nondep__vt      clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_var_fn__vt      clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_var_fnptr__vt   clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_vdtor__vt       clang 45->45  g++ 27->45  kiln 45->45
+  same_gap_vtbl__vt        clang 45->45  g++ 27->45  kiln 45->45
