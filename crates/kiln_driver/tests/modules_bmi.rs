@@ -1247,9 +1247,9 @@ fn friend_default_argument_added_to_an_imported_declaration() {
     for (decl, friend, added) in forms {
         let class = format!("template <class T> struct K {{ {friend} }};");
         let purview = format!("export module m;\nexport {class}\n");
-        let global = format!(
-            "module;\n#include \"k.h\"\nexport module m;\nexport using ::K;\nexport inline K<int> m;\n"
-        );
+        let global = "module;\n#include \"k.h\"\nexport module m;\nexport using ::K;\n\
+                      export inline K<int> m;\n"
+            .to_owned();
         let use_k = "import m;\nK<int> k;\n".to_owned();
         // The module, the importer, the errors expected.
         let cells: [(&str, String, String, &[&str]); 7] = [
