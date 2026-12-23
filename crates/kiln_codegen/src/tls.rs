@@ -40,7 +40,7 @@ impl Cg<'_> {
     /// default, `GetDefaultLLVMTLSModel`). A guard variable takes its
     /// variable's; `__tls_guard` the default.
     pub(crate) fn tls_model(&self, d: DeclId) -> TlsModel {
-        match self.ast.inherited_attr(d, kiln_ast::attr::AttrKind::TLS_MODEL).map(|n| n.a) {
+        match self.ast.emission_attr(d, kiln_ast::attr::AttrKind::TLS_MODEL).map(|n| n.a) {
             Some(1) => TlsModel::GeneralDynamic,
             Some(2) => TlsModel::LocalDynamic,
             Some(3) => TlsModel::InitialExec,

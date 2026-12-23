@@ -5307,7 +5307,8 @@ instantiation unless stated.
     inherits the strictest. A class redeclaration that names an existing
     class (`struct alignas(8) S;`) is checked against it
     (`merge_aligned_folded_redecl`). A dependent request skips the
-    check. The earlier definition (`definition_before`, a walk back
+    check, and so does an explicit or partial specialization of a class
+    template (`Ast::class_keeps_own_attrs`, WP-5800). The earlier definition (`definition_before`, a walk back
     along the chain) is looked up only when the new declaration has an
     `alignas` of its own, the one case it matters (WP-1076). Test:
     `tests/conformance/dcl.align/redecl-alignment-diag.cpp`;

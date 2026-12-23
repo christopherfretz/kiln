@@ -2253,6 +2253,105 @@ impl Ast {
         std::iter::successors(Some(d), move |&x| self.prev(x))
     }
 
+    /// Whether class declaration `d` is an explicit or partial
+    /// specialization of a class template (or of a member class template):
+    /// each of its declarations keeps its own attributes, nothing is
+    /// merged from an earlier or a later one (clang
+    /// `ActOnClassTemplateSpecialization`, which has no
+    /// `mergeDeclAttributes`; spec/sema-templates.md "Attributes of a
+    /// specialization", WP-5800). Not an explicit specialization of a
+    /// member class, `template<> struct O<int>::M;`, whose declarations
+    /// are merged.
+    #[must_use]
+    pub fn class_keeps_own_attrs(&self, d: DeclId) -> bool {
+        // Every kind of class has a record payload; the template link says
+        // which specialization it is.
+        if self.decls.get(d).kind().payload() != crate::decl::PayloadClass::Record {
+            return false;
+        }
+        self.partial_spec_info(d).is_some()
+            || self
+                .spec_info(d)
+                .is_some_and(|(_, s)| s.kind == crate::templates::SpecKind::ExplicitSpecialization)
+    }
+
+    /// The declarations whose attributes entity `d` has, latest first:
+    /// all of them, but only the definition (else `d`) of a class whose
+    /// declarations each keep their own ([`Self::class_keeps_own_attrs`]).
+    pub fn attr_redecls(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        let own = self.class_keeps_own_attrs(d);
+        let start = if own { self.definition(d).unwrap_or(d) } else { self.latest(d) };
+        std::iter::successors(Some(start), move |&x| if own { None } else { self.prev(x) })
+    }
+
+    /// The declarations whose alignment attributes declaration `d` has,
+    /// `d` first: [`Self::self_and_prev`], but `d` alone for a class whose
+    /// declarations each keep their own ([`Self::class_keeps_own_attrs`]).
+    pub fn attr_self_and_prev(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        let own = self.class_keeps_own_attrs(d);
+        std::iter::successors(Some(d), move |&x| if own { None } else { self.prev(x) })
+    }
+
+    /// The declarations, oldest first, whose attributes an implicit
+    /// specialization of a variable template has when it is instantiated
+    /// from `from`, a declaration of the template's pattern or of a partial
+    /// specialization (spec/sema-templates.md "Attributes of a
+    /// specialization", WP-5800): the first one alone at namespace scope
+    /// (clang `BuildVarTemplateInstantiation` takes `getFirstDecl()`), and
+    /// every one up to `from` for a member variable template (clang
+    /// `InstantiateVariableDefinition` merges the instantiated out-of-line
+    /// definition with the instantiated declaration, `MergeVarDecl`).
+    #[must_use]
+    pub fn var_spec_attr_decls(&self, from: DeclId) -> Vec<DeclId> {
+        let first = self.first(from);
+        let member = self.decls.get(first).ctx().is_some_and(|c| {
+            self.decls.get(c).kind().payload() == crate::decl::PayloadClass::Record
+        });
+        if !member {
+            return vec![first];
+        }
+        let mut v: Vec<DeclId> = self.self_and_prev(from).collect();
+        v.reverse();
+        v
+    }
+
+    /// [`Self::inherited_attr`] for an attribute that is only on an
+    /// entity's emission (`used`, `retain`, `tls_model`): a specialization
+    /// of a variable template has those of
+    /// [`Self::var_spec_attr_decls`] alone, and `used` and `retain` count
+    /// only on a declaration that is a definition (clang ignores them on
+    /// any other).
+    pub fn emission_attr(&self, d: DeclId, kind: crate::attr::AttrKind) -> Option<AttrNode> {
+        use crate::attr::AttrKind;
+        if !self.attrs.has_kind(kind) {
+            return None;
+        }
+        let first = self.first(d);
+        let from = match self.spec_info(first) {
+            Some((_, s))
+                if self.decls.get(first).kind() == DeclKind::Var
+                    && s.kind != crate::templates::SpecKind::ExplicitSpecialization =>
+            {
+                s.from
+            }
+            _ => return self.inherited_attr(d, kind),
+        };
+        let on = |r: DeclId| {
+            self.lists
+                .iter::<crate::ids::AttrId>(self.attrs.of_decl(r))
+                .map(|a| *self.attrs.get(a))
+                .find(|n| n.kind == kind)
+        };
+        let def_only = kind == AttrKind::USED || kind == AttrKind::RETAIN;
+        self.redecls_of(d).find_map(on).or_else(|| {
+            self.var_spec_attr_decls(from)
+                .into_iter()
+                .rev()
+                .filter(|&r| !def_only || self.is_var_definition(r))
+                .find_map(on)
+        })
+    }
+
     /// Records `d` as the definition of its entity (once).
     ///
     /// # Panics
@@ -2625,7 +2724,7 @@ impl Ast {
 
     /// Whether some declaration of `d` carries `attr`.
     fn any_redecl_has(&self, d: DeclId, attr: crate::attr::AttrKind) -> bool {
-        self.redecls_of(d).any(|r| {
+        self.attr_redecls(d).any(|r| {
             self.lists
                 .iter::<crate::ids::AttrId>(self.attrs.of_decl(r))
                 .any(|a| self.attrs.get(a).kind == attr)
@@ -2642,7 +2741,8 @@ impl Ast {
 
     /// The first `kind` attribute on a declaration of `d` (in declaration
     /// order), else on one of the pattern it was instantiated from: an
-    /// inheritable attribute (clang `mergeDeclAttributes`).
+    /// inheritable attribute (clang `mergeDeclAttributes`), as far as the
+    /// declarations are merged ([`Self::attr_redecls`]).
     pub fn inherited_attr(&self, d: DeclId, kind: crate::attr::AttrKind) -> Option<AttrNode> {
         // Most kinds never occur in a translation unit: then no
         // redeclaration chain is walked (WP-1076).
@@ -2652,7 +2752,7 @@ impl Ast {
         let mut d = d;
         // Each step leaves one level of instantiation.
         for _ in 0..64 {
-            let redecls: Vec<DeclId> = self.redecls_of(d).collect();
+            let redecls: Vec<DeclId> = self.attr_redecls(d).collect();
             let found = redecls.iter().rev().find_map(|&r| {
                 self.lists
                     .iter::<crate::ids::AttrId>(self.attrs.of_decl(r))

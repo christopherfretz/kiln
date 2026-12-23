@@ -22,7 +22,7 @@ use crate::Sema;
 
 /// The clang attribute class of a kiln kind, for "the definition already
 /// has one" (clang's `UnusedAttr` is both `unused` and `maybe_unused`).
-fn attr_class(k: AttrKind) -> AttrKind {
+pub(crate) fn attr_class(k: AttrKind) -> AttrKind {
     if k == AttrKind::MAYBE_UNUSED { AttrKind::UNUSED } else { k }
 }
 
@@ -124,6 +124,9 @@ impl Sema<'_, '_> {
     fn prior_definition(&self, d: DeclId) -> Option<DeclId> {
         let prev = self.attr_merge_prev(d)?;
         let kind = self.kind_of(d);
+        if self.ast.class_keeps_own_attrs(d) {
+            return None;
+        }
         if kind.is_function() {
             // A deleted or defaulted function is defined too.
             let defined = |p: DeclId| {

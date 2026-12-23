@@ -5838,6 +5838,59 @@ out-of-line definition that follows `A<int> a;` adds nothing to
 Tests: `tests/codegen/member_template_late_attrs.cpp` (IR),
 `dcl.attr.nodiscard/member-template-late-definition.cpp`.
 
+**Class templates and their member classes**
+(`Substituter::class_body_attrs`, `inherited_class_attrs`; WP-5800). A
+class specialization is instantiated from the definition of its pattern
+and has what the merge of the pattern's declarations up to that definition
+leaves on it (clang `mergeDeclAttributes`, then `InstantiateAttrs`), so
+`template<class T> struct __attribute__((packed)) S;` followed by a plain
+definition gives a packed `S<int>`. The chain is merged one declaration
+after the other, oldest first:
+
+- An attribute of the older declaration is inherited when the newer one
+  has none of its kind (`annotate`: none with the same string); its
+  dependent operands are substituted.
+- `aligned` / `alignas` (clang `mergeAlignedAttrs`,
+  `Sema::inherited_aligned_of_chain`): the strictest of the older
+  declaration's when it is stricter than all of the newer one's, and an
+  `alignas` when the newer one has none; nothing at a step where either
+  side has a dependent one. So `aligned(sizeof(T) * 8)` on the first
+  declaration alone does not align the specializations, as in clang.
+- Not merged: `visibility` and `type_visibility` (codegen reads the
+  pattern's), `mode`, `abi_tag` and `preferred_name` (read from the
+  template).
+
+An attribute of a declaration after the definition is dropped with
+clang's warning (spec/sema.md §4.5), an `alignas` there is an error. The
+same holds for a member class, a member class template, a class first
+declared as a friend, and an explicit specialization of a member class or
+member class template (`template<> struct [[gnu::packed]] O<int>::M;`),
+whose own declarations are merged among themselves.
+
+**Partial and explicit specializations of a class template** (and of a
+member class template) are not merged at all (`Ast::class_keeps_own_attrs`):
+each declaration keeps its own attributes, the definition's decide the
+layout and everything else, and no check compares them with an earlier or
+a later declaration's (clang `ActOnClassTemplateSpecialization` never calls
+`mergeDeclAttributes`); `deprecated` and `unavailable` are those of the
+latest declaration before the use. The readers go through `Ast::attr_redecls` /
+`attr_self_and_prev`. g++ agrees for an explicit specialization; for
+`packed` on the first declaration of a partial one it packs the class.
+
+**Variable templates** (`Substituter::var_spec_attrs`; WP-5800). A
+specialization has the attributes of the *first* declaration of its
+pattern, the template's or the partial specialization's (clang
+`BuildVarTemplateInstantiation` instantiates `getFirstDecl()`): an
+`aligned`, `section`, `weak` or `used` that only the definition after an
+`extern` declaration has does nothing. A member variable template's
+specialization also gets those of the out-of-line definition when that is
+instantiated, over the first declaration's by kind, the strictest alignment
+of both (`Ast::var_spec_attr_decls`, `Sema::late_var_spec_attrs`; clang
+`InstantiateVariableDefinition`, `MergeVarDecl`). `used`, `retain` and
+`tls_model` are read from the same declarations by codegen
+(`Ast::emission_attr`); `used` and `retain` count only on a definition.
+Tests: `tests/conformance/dcl.attr.grammar/template-redecl-*.cpp`.
+
 An explicit specialization ([temp.expl.spec]) is a declaration of its
 own: its attributes are checked and attached to it (`declare_explicit_spec`
 runs `check_decl_attrs` + `attach_attrs`), never taken from the primary
