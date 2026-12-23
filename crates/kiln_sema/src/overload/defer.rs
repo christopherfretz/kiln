@@ -84,7 +84,7 @@ impl Sema<'_, '_> {
             && let Some(b) = self.with_enable_if_loc(Loc::INVALID, |s| s.perfect_viable(set))
         {
             let c = set.cand(b);
-            if c.decl.is_some() && c.kind != CandidateKind::Surrogate && self.ovl_deleted(c.func())
+            if c.decl.is_some() && c.kind != CandidateKind::Surrogate && self.used_deleted(c.func())
             {
                 // The deleted call's notes list every candidate, the
                 // deferred templates deduced for them (clang

@@ -10,7 +10,7 @@ use kiln_ast::{DeclHead, DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
-use super::{CmpOrdRoutes, CmpUsage};
+use super::{CmpOrdRoutes, CmpPass, CmpUsage};
 use crate::Sema;
 use crate::overload::oper::rewritten_of;
 use crate::type_diff::DiffArgs as _;
@@ -491,7 +491,6 @@ impl Sema<'_, '_> {
         {
             return false;
         }
-        let (info, _) = self.analyze_cmp(f, k, rd, from, false);
         let first = self.ast.first(f) == f;
         // An out-of-line defaulted member of a class template relocates the
         // specialization's sole `DeclId` to the out-of-line pattern, so check
@@ -501,6 +500,15 @@ impl Sema<'_, '_> {
                 .ast
                 .instantiated_from(f)
                 .is_none_or(|p| self.fn_spec(self.ast.first(p)).defaulted() != Defaulted::No);
+        // A comparison defaulted after its first declaration is defined
+        // here, and a virtual one as its class is complete: neither can be
+        // found deleted later.
+        let pass = if first_defaulted && !self.fn_spec(f).is_virtual() {
+            CmpPass::Declared
+        } else {
+            CmpPass::Defined
+        };
+        let (info, _) = self.analyze_cmp(f, k, rd, from, pass);
         if !first_defaulted {
             if info.deleted {
                 let what = if implicit {
@@ -511,7 +519,7 @@ impl Sema<'_, '_> {
                     format!("this {w} comparison operator")
                 };
                 let mut d = self.diag(DiagId::sema_defaulted_cmp_non_first_deletes, floc).arg(what);
-                for n in self.analyze_cmp(f, k, rd, from, true).1 {
+                for n in self.analyze_cmp(f, k, rd, from, CmpPass::Explain).1 {
                     d = d.with_note(n);
                 }
                 self.emit(d);
@@ -530,7 +538,7 @@ impl Sema<'_, '_> {
             self.ast.decls.mark_function(f, FnSpec::new().with_deleted(true));
             if self.inst.stack.is_empty() && !implicit {
                 let mut d = self.diag(DiagId::sema_defaulted_cmp_deleted, floc).arg(k.index());
-                for n in self.analyze_cmp(f, k, rd, from, true).1 {
+                for n in self.analyze_cmp(f, k, rd, from, CmpPass::Explain).1 {
                     d = d.with_note(n);
                 }
                 if let Some(&(_, l)) = self.special.cmp.default_loc.get(&self.ast.first(f)) {

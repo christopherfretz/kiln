@@ -559,7 +559,7 @@ impl Sema<'_, '_> {
                 && (self.ast.templates.trailing_requires.get(d).is_some()
                     || !self.single_candidate_arity_viable(d, args.len())
                     || self.fn_has_undeduced_return(d)
-                    || self.is_deleted_fn(d));
+                    || self.used_deleted(d));
             // An invalid candidate (e.g. a duplicate definition of a valid
             // function, kept by `is_invalid_candidate`) still goes through
             // overload resolution rather than the one-candidate shortcut,

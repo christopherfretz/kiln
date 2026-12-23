@@ -15,6 +15,7 @@ use kiln_source::Loc;
 
 use super::SpecialKind;
 use crate::Sema;
+use crate::class::compare::CmpPass;
 use crate::overload::{ArgInfo, CandidateKind, IcsOptions, SetKind};
 use kiln_ast::expr::ValueCategory;
 
@@ -258,7 +259,7 @@ impl Sema<'_, '_> {
             {
                 // clang `DiagnoseDeletedDefaultedFunction` for a
                 // comparison: the analyzer explaining the deletion.
-                out.extend(self.analyze_cmp(m, k, rd, rd, true).1);
+                out.extend(self.analyze_cmp(m, k, rd, rd, CmpPass::Explain).1);
             }
             return out;
         }

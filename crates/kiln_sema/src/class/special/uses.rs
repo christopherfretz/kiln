@@ -79,7 +79,7 @@ impl Sema<'_, '_> {
         if !self.is_err_expr(e) && self.diagnose_unsatisfied_use(d, loc) {
             return;
         }
-        if !self.is_deleted_fn(d) || self.is_err_expr(e) {
+        if self.is_err_expr(e) || !self.used_deleted(d) || !self.is_deleted_fn(d) {
             return;
         }
         if unqualified && self.kind_of(d) == DeclKind::Function {
@@ -100,7 +100,7 @@ impl Sema<'_, '_> {
         if self.diagnose_unsatisfied_use(d, loc) {
             return;
         }
-        if !self.is_deleted_fn(d) {
+        if !self.used_deleted(d) || !self.is_deleted_fn(d) {
             return;
         }
         let msg =

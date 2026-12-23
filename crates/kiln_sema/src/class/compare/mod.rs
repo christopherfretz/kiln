@@ -27,6 +27,7 @@ mod default;
 mod synth;
 mod three_way;
 
+pub(crate) use analyze::CmpPass;
 pub(crate) use default::CmpKind;
 
 /// Why a comparison category type is needed (clang's

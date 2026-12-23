@@ -606,7 +606,7 @@ impl Sema<'_, '_> {
         }
         if set.cand(b).decl.is_some()
             && set.cand(b).kind != CandidateKind::Surrogate
-            && self.ovl_deleted(set.cand(b).func())
+            && self.used_deleted(set.cand(b).func())
         {
             return OvlOutcome::Deleted(b);
         }

@@ -90,6 +90,11 @@ impl Sema<'_, '_> {
     /// operator for 'T' first required here`) marks it invalid. Resolves
     /// its exception specification.
     pub(crate) fn define_defaulted_comparison(&mut self, f: DeclId, use_loc: Loc) {
+        if !self.is_deleted_fn(f) && self.used_deleted(f) {
+            // Used without having been named or selected.
+            self.diagnose_deleted_use(f, use_loc);
+            return;
+        }
         let Some((d, k, loc)) = self.cmp_to_define(f) else { return };
         let first = self.ast.first(d);
         let saved = self.push_synth(d, SynthKind::Comparison(k), use_loc);
@@ -112,7 +117,7 @@ impl Sema<'_, '_> {
     /// declaration defaulted, its kind and the body location; `None` when
     /// it is defined (or being defined), deleted, invalid, or its class
     /// is not complete and non-dependent.
-    fn cmp_to_define(&self, f: DeclId) -> Option<(DeclId, CmpKind, Loc)> {
+    pub(super) fn cmp_to_define(&self, f: DeclId) -> Option<(DeclId, CmpKind, Loc)> {
         let first = self.ast.first(f);
         let &(d, dl) = self.special.cmp.default_loc.get(&first)?;
         let k = self.cmp_kind(d)?;
@@ -608,6 +613,7 @@ impl Sema<'_, '_> {
             }
             return false;
         }
+        self.settle_secondary_cmp(first);
         let me = self.begin_member_extent(first, observed);
         let def = self
             .ast

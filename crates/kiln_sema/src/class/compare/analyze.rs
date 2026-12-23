@@ -5,8 +5,8 @@
 //! the notes explaining a deletion.
 
 use kiln_ast::class::CmpCategory;
-use kiln_ast::decl::{ConstexprKind, DefinitionBits, FieldData, TagKind};
-use kiln_ast::expr::ValueCategory;
+use kiln_ast::decl::{ConstexprKind, Defaulted, DefinitionBits, FieldData, FnSpec, TagKind};
+use kiln_ast::expr::{BinaryOp, ValueCategory};
 use kiln_ast::names::OverloadedOperator as OO;
 use kiln_ast::types::Quals;
 use kiln_ast::{DeclId, ExprId, QualType};
@@ -15,9 +15,11 @@ use kiln_source::Loc;
 
 use super::CmpKind;
 use crate::Sema;
+use crate::class::special::SynthKind;
 use crate::overload::ics::Ics;
-use crate::overload::oper::{OperForm, binary_of};
+use crate::overload::oper::{EqResult, OperForm, binary_of};
 use crate::overload::{CandidateKind, OverloadCandidateSet, OvlOutcome, Rewrite};
+use crate::scope::{Scope, ScopeKind};
 
 /// The result of analyzing a defaulted comparison (clang
 /// `DefaultedComparisonAnalyzer::Result`).
@@ -48,6 +50,22 @@ impl CmpAnalysis {
     }
 }
 
+/// What an analysis of a defaulted comparison is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CmpPass {
+    /// Its declaration: the selected operators. Whether the result of a
+    /// secondary comparison's operator is usable waits for the first use
+    /// ([`Sema::settle_secondary_cmp`]).
+    Declared,
+    /// A comparison defined where it is declared: that result too.
+    Defined,
+    /// The first use of a secondary comparison already declared: the
+    /// result; its rows are recorded.
+    Used,
+    /// The notes explaining a deletion.
+    Explain,
+}
+
 /// A subobject compared (clang `DefaultedComparisonSubobject`): the
 /// `{0:|member |base class }` select, its diagnostic argument and
 /// location.
@@ -64,6 +82,11 @@ struct Cx {
     k: CmpKind,
     rd: DeclId,
     from: DeclId,
+    /// The rewritten candidate's result is checked too
+    /// ([`Sema::unusable_result`]).
+    result: bool,
+    /// Rows and attempts of the selections are recorded.
+    record: bool,
     diagnose: bool,
     /// clang's `ExplainConstexpr`: the notes for the first callee that is
     /// not `constexpr` (and no deletion notes).
@@ -85,16 +108,17 @@ struct Cx {
 
 impl Sema<'_, '_> {
     /// Analyzes defaulted comparison `f` (kind `k`) of class `rd`, its
-    /// subobject comparisons resolved as in context `from` (for access).
-    /// With `diagnose`, the notes explaining a deletion.
+    /// subobject comparisons resolved as in context `from` (for access),
+    /// for `pass`; the notes when it explains a deletion.
     pub(crate) fn analyze_cmp(
         &mut self,
         f: DeclId,
         k: CmpKind,
         rd: DeclId,
         from: DeclId,
-        diagnose: bool,
+        pass: CmpPass,
     ) -> (CmpAnalysis, Vec<Diag>) {
+        let diagnose = pass == CmpPass::Explain;
         let first = self.ast.first(f);
         let saved = self.special.cmp.exclude.replace((first, self.ctx));
         let floc = self.ast.decls.get(f).loc();
@@ -104,6 +128,8 @@ impl Sema<'_, '_> {
             k,
             rd,
             from,
+            result: pass != CmpPass::Declared,
+            record: pass != CmpPass::Used,
             diagnose,
             explain_constexpr: false,
             notes: Vec::new(),
@@ -119,7 +145,7 @@ impl Sema<'_, '_> {
         if r.deleted && !diagnose && cx.looked_up && self.records_written_refs() {
             self.note_token_less_cmp_lookups(f);
         }
-        if !r.deleted && !diagnose && self.records_written_refs() {
+        if !r.deleted && cx.record && !diagnose && self.records_written_refs() {
             for row in cx.recorded {
                 let row_idx = row.index;
                 if let Some(tl_id) = self.ast.written_refs.push_token_less(row) {
@@ -128,7 +154,12 @@ impl Sema<'_, '_> {
             }
         }
         for (idx, attempts) in cx.attempts {
-            self.attach_cmp_attempts(f, Some(idx), attempts);
+            if cx.record || r.deleted {
+                self.attach_cmp_attempts(f, Some(idx), attempts);
+            } else {
+                // The body, built next, makes the same selections.
+                self.recycle_attempt_vec(attempts);
+            }
         }
         (r, cx.notes)
     }
@@ -153,6 +184,8 @@ impl Sema<'_, '_> {
             k,
             rd,
             from,
+            result: false,
+            record: true,
             diagnose: false,
             explain_constexpr: true,
             notes: Vec::new(),
@@ -337,7 +370,7 @@ impl Sema<'_, '_> {
         let arg_class = self.ast.types.as_record(t);
         let overloadable = arg_class.is_some() || self.ast.types.as_enum(t).is_some();
         cx.looked_up |= overloadable;
-        let (mut set, out, _, _) = self.oper_set(
+        let (mut set, out, _, reversible) = self.oper_set(
             OperForm::Binary(bop),
             op,
             &[xi, xi],
@@ -376,6 +409,20 @@ impl Sema<'_, '_> {
                     }
                     self.end_set(set);
                     return CmpAnalysis::DELETED;
+                }
+                // [over.match.best]: an operator ambiguous with its own
+                // reversed form, which a written comparison tolerates with
+                // -Wambiguous-reversed-operator, leaves no usable candidate.
+                if secondary && reversible {
+                    let with = self.tolerated_ambiguity(&set, c);
+                    if !with.is_empty() {
+                        for x in with.into_iter().chain([c]) {
+                            set.cands[x as usize].ambiguous_mark = true;
+                        }
+                        self.note_ambiguous_cmp(cx, op, sub, &mut set);
+                        self.end_set(set);
+                        return CmpAnalysis::DELETED;
+                    }
                 }
                 if let Some(ac) = arg_class
                     && cand.kind != CandidateKind::Builtin
@@ -416,6 +463,27 @@ impl Sema<'_, '_> {
                         self.end_set(set);
                         return CmpAnalysis::DELETED;
                     }
+                }
+                if cx.result
+                    && secondary
+                    && let Some(fd) = cand.decl
+                    && let Some((text, why)) =
+                        self.unusable_result(cx.f, cx.k, op, fd, cand.rewrite.is_reversed())
+                {
+                    if cx.diagnose {
+                        let id = if why.is_some() {
+                            DiagId::note_requirement_would_be_invalid
+                        } else {
+                            DiagId::note_requirement_would_be_invalid_unknown
+                        };
+                        let mut d = self.diag(id, self.ast.decls.get(fd).loc()).arg(1u8).arg(text);
+                        if let Some(w) = why {
+                            d = d.arg(w.message());
+                        }
+                        cx.notes.push(d);
+                    }
+                    self.end_set(set);
+                    return CmpAnalysis::DELETED;
                 }
                 let deducing =
                     op == OO::Spaceship && self.contains_deduced(self.declared_ret(cx.f));
@@ -527,26 +595,7 @@ impl Sema<'_, '_> {
                 }
             }
             OvlOutcome::Ambiguous => {
-                if cx.diagnose {
-                    let kk: u8 = if cx.k == CmpKind::ThreeWay && op != OO::Spaceship {
-                        if op == OO::EqualEqual { 1 } else { 2 }
-                    } else {
-                        0
-                    };
-                    let d = self
-                        .diag(DiagId::note_defaulted_cmp_ambiguous, sub.loc)
-                        .arg(&cx.fname)
-                        .arg(kk)
-                        .arg(sub.kind)
-                        .arg(&sub.decl);
-                    cx.notes.push(d);
-                    // clang notes these candidates with no operator
-                    // spelling and an invalid location.
-                    set.builtin_op = None;
-                    set.loc = Loc::INVALID;
-                    let ns = self.ovl_notes(&set, true);
-                    cx.notes.extend(ns);
-                }
+                self.note_ambiguous_cmp(cx, op, sub, &mut set);
                 r = CmpAnalysis::DELETED;
             }
             OvlOutcome::Deleted(c) => {
@@ -612,6 +661,172 @@ impl Sema<'_, '_> {
         }
         self.end_set(set);
         r
+    }
+
+    /// The note that the comparison `op` implied by the one analyzed is
+    /// ambiguous, with the candidates marked so.
+    fn note_ambiguous_cmp(
+        &mut self,
+        cx: &mut Cx,
+        op: OO,
+        sub: &Subobj,
+        set: &mut OverloadCandidateSet,
+    ) {
+        if !cx.diagnose {
+            return;
+        }
+        let kk: u8 = if cx.k == CmpKind::ThreeWay && op != OO::Spaceship {
+            if op == OO::EqualEqual { 1 } else { 2 }
+        } else {
+            0
+        };
+        let d = self
+            .diag(DiagId::note_defaulted_cmp_ambiguous, sub.loc)
+            .arg(&cx.fname)
+            .arg(kk)
+            .arg(sub.kind)
+            .arg(&sub.decl);
+        cx.notes.push(d);
+        // clang notes these candidates with no operator
+        // spelling and an invalid location.
+        set.builtin_op = None;
+        set.loc = Loc::INVALID;
+        let ns = self.ovl_notes(set, true);
+        cx.notes.extend(ns);
+    }
+
+    /// [class.compare.secondary]/2 for secondary comparison `f` (kind `k`,
+    /// operator `op`), whose rewritten candidate is `callee`: the
+    /// expression the candidate gives, with its error, when it is not
+    /// usable. That is `(x <=> y) @ 0` without a usable candidate, or one
+    /// that does not implicitly convert to `bool`; and an `==` that gives
+    /// no `bool`, which [over.match.oper]/10 makes ill-formed (an integer
+    /// is accepted with a warning, as where the comparison is written
+    /// out). `None` too while the return type of `callee` cannot be
+    /// deduced yet.
+    ///
+    /// The expression is resolved as in the body of `f`, in a SFINAE
+    /// context on an opaque operand; as [over.match.oper]/9 says, without
+    /// rewritten candidates for `@`.
+    fn unusable_result(
+        &mut self,
+        f: DeclId,
+        k: CmpKind,
+        op: OO,
+        callee: DeclId,
+        reversed: bool,
+    ) -> Option<(String, Option<Diag>)> {
+        let bop = binary_of(op)?;
+        let loc = self.ast.decls.get(f).loc();
+        if !self.try_deduce_return_type(callee, loc) {
+            return None;
+        }
+        let ret = self.fn_ret(callee);
+        let at = op.spelling();
+        if self.fn_operator(callee) == Some(OO::EqualEqual) {
+            if self.rewritten_eq_result(ret) != EqResult::Unusable {
+                return None;
+            }
+            let why = self
+                .diag(DiagId::sema_ovl_rewrite_equalequal_not_bool, loc)
+                .arg(self.ty_arg(ret))
+                .arg(at);
+            return Some((format!("x {at} y"), Some(why)));
+        }
+        let first = self.ast.first(f);
+        let saved = self.push_synth(f, SynthKind::Comparison(k), loc);
+        let saved_ex = self.special.cmp.exclude.replace((first, self.ctx));
+        let saved_scopes = std::mem::replace(
+            &mut self.scopes,
+            crate::scope::ScopeStack::from(vec![Scope::new(ScopeKind::Function, Some(f))]),
+        );
+        let r = self.in_constraint_trial(loc, |s| {
+            let expr_mark = s.ast.exprs.len();
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let ok = s.zero_comparison_usable(bop, callee, ret, reversed, loc);
+                s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                ok
+            })
+        });
+        self.scopes = saved_scopes;
+        self.special.cmp.exclude = saved_ex;
+        self.pop_synth(saved);
+        // Without a frame (the instantiation depth limit) nothing is known.
+        let why = match r? {
+            (_, Err(why)) => why,
+            (false, Ok(())) => None,
+            (true, Ok(())) => return None,
+        };
+        let text = if reversed { format!("0 {at} (y <=> x)") } else { format!("(x <=> y) {at} 0") };
+        Some((text, why))
+    }
+
+    /// Whether the result, of type `ret`, of `operator<=>` `callee` compares
+    /// with 0 by `bop` (`reversed`: 0 on the left) and the comparison is a
+    /// `return` operand of a function returning `bool`.
+    fn zero_comparison_usable(
+        &mut self,
+        bop: BinaryOp,
+        callee: DeclId,
+        ret: QualType,
+        reversed: bool,
+        loc: Loc,
+    ) -> bool {
+        let (ty, vc) = self.call_result_of(ret, loc, Some(callee), loc);
+        if ty == QualType::ERROR {
+            return false;
+        }
+        let x = self.builder().opaque_value_of(ty, vc, loc);
+        let zero =
+            self.builder().int_literal(QualType::INT, 0, kiln_ast::expr::Radix::Decimal, loc);
+        let (l, r) = if reversed { (zero, x) } else { (x, zero) };
+        let e = self.unrewritten_binary(bop, l, r, loc);
+        if self.is_err_expr(e) {
+            return false;
+        }
+        let ret = self.act_on_return(Some(e), loc);
+        self.ast.stmts.return_value(ret).is_some_and(|v| !self.is_err_expr(v))
+    }
+
+    /// The first use of secondary comparison `f`, declared as defaulted in
+    /// its class: whether what its operator returns can be used
+    /// ([class.compare.secondary]/2) is looked up now, not at the end of the
+    /// class, where that operator's return type may be undeduced or
+    /// incomplete (clang builds the body then, and GCC asks then unless the
+    /// function is `constexpr`).
+    /// `f` is deleted if not. Nothing to do once `f` is defined, or its
+    /// exception specification was computed from its body.
+    pub(crate) fn settle_secondary_cmp(&mut self, f: DeclId) {
+        let first = self.ast.first(f);
+        if self.fn_spec(first).exc_spec_computed()
+            || self.cmp_kind(f).is_none_or(CmpKind::is_primary)
+        {
+            return;
+        }
+        let Some((d, k, _)) = self.cmp_to_define(f) else { return };
+        let Some(rd) = self.cmp_class(d) else { return };
+        self.special.cmp.defining.push(first);
+        // Its deletedness is a lazy member fact (spec/ast.md §18.14.11).
+        let me = self.begin_member_extent(first, true);
+        let (r, _) = self.analyze_cmp(d, k, rd, rd, CmpPass::Used);
+        self.end_member_extent(me, Some(first), crate::written_keys::MemberFact::Declaration);
+        let _ = self.special.cmp.defining.pop();
+        if r.deleted {
+            for g in [d, first] {
+                self.ast.decls.mark_function(g, FnSpec::new().with_deleted(true));
+            }
+        }
+    }
+
+    /// [`Sema::ovl_deleted`] of `f`, selected by overload resolution or
+    /// named: a defaulted secondary comparison is settled first.
+    pub(crate) fn used_deleted(&mut self, f: DeclId) -> bool {
+        if self.ast.decls.function(f).is_some_and(|x| x.spec.defaulted() != Defaulted::No) {
+            self.settle_secondary_cmp(f);
+        }
+        self.ovl_deleted(f)
     }
 
     /// The declared (or deduced) return type of function `f`.

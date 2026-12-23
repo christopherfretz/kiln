@@ -71,9 +71,7 @@ impl Sema<'_, '_> {
                 }),
                 _ => self.fn_decl(x).is_some_and(|f| self.fn_spec(self.ast.first(f)).is_final()),
             },
-            Q::IsDeleted => {
-                self.fn_decl(x).is_some_and(|f| self.fn_spec(self.ast.first(f)).is_deleted())
-            }
+            Q::IsDeleted => self.fn_decl(x).is_some_and(|f| self.used_deleted(self.ast.first(f))),
             // A later redeclaration can explicitly default the function.
             Q::IsDefaulted => self.fn_decl(x).is_some_and(|f| {
                 self.ast.redecls_of(f).any(|d| self.fn_spec(d).defaulted() != Defaulted::No)

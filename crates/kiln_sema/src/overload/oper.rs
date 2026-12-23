@@ -36,6 +36,18 @@ pub(crate) enum OperForm {
     Call,
 }
 
+/// Whether a rewritten `!=` or reversed `==` can use what its
+/// `operator==` returns ([`Sema::rewritten_eq_result`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum EqResult {
+    /// `bool`, as [over.match.oper]/10 requires.
+    Bool,
+    /// An integer or unscoped enumeration, accepted with a warning.
+    Integer,
+    /// Any other type: ill-formed.
+    Unusable,
+}
+
 /// What [`Sema::try_overloaded_operator`] decided.
 #[derive(Debug)]
 pub(crate) enum OperResult {
@@ -586,6 +598,23 @@ impl Sema<'_, '_> {
         }
         let rewrites = self.std >= kiln_lex::Std::Cxx20;
         self.overloaded_operator(form, args, braced, loc, end, rewrites)
+    }
+
+    /// `l op r` for a binary `op`, without rewritten candidates: the
+    /// comparison with 0 of a rewritten `<=>` ([over.match.oper]/9).
+    pub(crate) fn unrewritten_binary(
+        &mut self,
+        op: BinaryOp,
+        l: ExprId,
+        r: ExprId,
+        loc: Loc,
+    ) -> ExprId {
+        let form = OperForm::Binary(op);
+        match self.overloaded_operator(form, &[l, r], &[None, None], loc, Loc::INVALID, false) {
+            OperResult::Done(e) => e,
+            OperResult::Converted(v) => self.builtin_binary(op, v[0], v[1], loc),
+            OperResult::Builtin | OperResult::BuiltinNotes(_) => self.builtin_binary(op, l, r, loc),
+        }
     }
 
     #[allow(clippy::too_many_lines, reason = "clang's candidate order, then each outcome")]
@@ -1257,22 +1286,13 @@ impl Sema<'_, '_> {
                     && pa.info().ref_qual() == pb.info().ref_qual()))
     }
 
-    /// clang's `-Wambiguous-reversed-operator`: a viable reversed
-    /// candidate with a better conversion for some operand than the
-    /// selected non-reversed candidate `b`, tolerated by
-    /// [`Sema::allow_ambiguity`].
-    fn diagnose_reversed_ambiguity(
-        &mut self,
-        set: &OverloadCandidateSet,
-        b: u32,
-        op: OO,
-        spelling: &str,
-        types: &[QualType],
-        loc: Loc,
-    ) {
+    /// The viable reversed candidates with a better conversion for some
+    /// operand than the selected non-reversed candidate `b`: ambiguous with
+    /// it ([over.match.best]), but tolerated by [`Sema::allow_ambiguity`].
+    pub(crate) fn tolerated_ambiguity(&mut self, set: &OverloadCandidateSet, b: u32) -> Vec<u32> {
         let f = set.cand(b).func();
         let best: Vec<Ics> = set.ics_of(b).to_vec();
-        let mut with: Vec<DeclId> = Vec::new();
+        let mut with = Vec::new();
         for c in 0..u32::try_from(set.cands.len()).unwrap_or(u32::MAX) {
             let x = set.cand(c);
             if !(x.viable && x.decl.is_some() && x.rewrite.is_reversed()) {
@@ -1287,9 +1307,40 @@ impl Sema<'_, '_> {
                 matches!((xs.get(k), best.get(k)), (Some(p), Some(q))
                     if self.compare_ics(p, q) == IcsCompare::Better)
             }) {
-                with.push(g);
+                with.push(c);
             }
         }
+        with
+    }
+
+    /// What a rewritten `!=` or reversed `==` can do with an `operator==`
+    /// returning `ret` ([over.match.oper]/10).
+    pub(crate) fn rewritten_eq_result(&self, ret: QualType) -> EqResult {
+        if self.ast.types.same_unqualified(ret, QualType::BOOL) {
+            EqResult::Bool
+        } else if self.ast.types.is_integral(ret) || crate::conv::is_unscoped_enum(self, ret) {
+            EqResult::Integer
+        } else {
+            EqResult::Unusable
+        }
+    }
+
+    /// clang's `-Wambiguous-reversed-operator`: a viable reversed
+    /// candidate with a better conversion for some operand than the
+    /// selected non-reversed candidate `b`, tolerated by
+    /// [`Sema::allow_ambiguity`].
+    fn diagnose_reversed_ambiguity(
+        &mut self,
+        set: &OverloadCandidateSet,
+        b: u32,
+        op: OO,
+        spelling: &str,
+        types: &[QualType],
+        loc: Loc,
+    ) {
+        let f = set.cand(b).func();
+        let with: Vec<DeclId> =
+            self.tolerated_ambiguity(set, b).into_iter().map(|c| set.cand(c).func()).collect();
         if with.is_empty() {
             return;
         }
@@ -1383,9 +1434,9 @@ impl Sema<'_, '_> {
             let ty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
             let ret =
                 self.ast.types.proto(ty).map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret);
-            if !self.ast.types.same_unqualified(ret, QualType::BOOL) {
-                let ext =
-                    self.ast.types.is_integral(ret) || crate::conv::is_unscoped_enum(self, ret);
+            let result = self.rewritten_eq_result(ret);
+            if result != EqResult::Bool {
+                let ext = result == EqResult::Integer;
                 let id = if ext {
                     DiagId::sema_ovl_rewrite_equalequal_not_bool_ext
                 } else {

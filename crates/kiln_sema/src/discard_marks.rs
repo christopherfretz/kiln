@@ -914,8 +914,9 @@ impl Sema<'_, '_> {
     /// was added: the defaulted comparison being defined
     /// ([class.compare.default], `OverloadCandidateSet::exclude`), a
     /// defaulted move operation defined as deleted, or a non-default
-    /// `target` version. Only through this result may a caller write to
-    /// the candidate it added (WP-5610).
+    /// `target` version. A caller writes to the candidate it added through
+    /// this result, or by an index taken before the call; never through the
+    /// last candidate of the set (WP-5610).
     pub(crate) fn add_candidate<'s>(
         &mut self,
         set: &'s mut OverloadCandidateSet,
