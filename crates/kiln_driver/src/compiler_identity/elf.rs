@@ -90,9 +90,12 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
     let mut version = None;
     let mut driver = GccDriver::default();
     for string in data.split(|&byte| byte == 0).filter(|s| !s.is_empty()) {
-        if version_triplet(string).is_some() {
-            driver.versions.push(String::from_utf8_lossy(string).into_owned());
-        } else if triple_like(string) {
+        // The first byte rules out nearly every string.
+        if string[0].is_ascii_digit() {
+            if version_triplet(string).is_some() {
+                driver.versions.push(String::from_utf8_lossy(string).into_owned());
+            }
+        } else if string[0].is_ascii_lowercase() && triple_like(string) {
             driver.triples.push(String::from_utf8_lossy(string).into_owned());
         }
         if read_version_next {
@@ -115,9 +118,8 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
 /// `<cpu>-<rest>` in the characters of a triple. The caller compares the
 /// strings with the triples it knows.
 fn triple_like(value: &[u8]) -> bool {
-    value.first().is_some_and(u8::is_ascii_alphanumeric)
+    value.iter().all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
         && value.contains(&b'-')
-        && value.iter().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(b))
 }
 
 /// The little-endian ELF64 section information for a Linux executable.
