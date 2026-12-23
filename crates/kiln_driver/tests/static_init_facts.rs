@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use kiln_ast::Ast;
+use kiln_ast::consts::{ConstValue, PtrBase, Scalar};
 use kiln_ast::ids::DeclId;
 use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
@@ -70,6 +71,72 @@ fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact
     })
     .unwrap();
     (s, r.value.unwrap())
+}
+
+/// `Ast::static_init_value` answers for a variable whose word is `constant`
+/// and has an initializer to evaluate, and for no other: not for one whose
+/// value the end of the unit would give (`late`, `folded`), nor for a
+/// value that names an automatic object.
+#[test]
+fn value_of_constant_words_only() {
+    let s = Scratch::new("value");
+    let main = s.write(
+        "main.cpp",
+        "constexpr int f();\n\
+         int late = f();\n\
+         inline int t() { static int folded = f(); return folded; }\n\
+         int inst = sizeof(t());\n\
+         int seven = 7; const double half = 0.5; int zero; constinit thread_local long tl = 3;\n\
+         int &ref = seven; struct S { int a; }; S s{4}; S trivial;\n\
+         int run(); int dyn = run();\n\
+         template <class T> struct M { static int member; };\n\
+         template <class T> int M<T>::member = 5;\n\
+         int g() { return t() + M<int>::member; }\n\
+         constexpr int f() { return 9; }\n",
+    );
+    let cl: Vec<String> =
+        ["-fsyntax-only", "-std=c++20", "-w", &main].iter().map(|&a| a.to_owned()).collect();
+    let values = |on: bool| {
+        let mut o = FrontEndOptions::default();
+        o.static_init_facts = on;
+        run_front_end("kiln++", &cl, o, |fe| {
+            let ast = fe.ast;
+            let mut m = BTreeMap::new();
+            for d in ast.decls.ids().filter(|&d| ast.decls.var(d).is_some()) {
+                if let Some(v) = ast.static_init_value(d) {
+                    let text = match ast.consts.get(v) {
+                        ConstValue::Scalar(Scalar::Int { bits, .. }) => bits.words()[0].to_string(),
+                        ConstValue::Scalar(Scalar::Pointer { base: PtrBase::Decl(x), .. }) => {
+                            format!("&{}", ident(ast, x))
+                        }
+                        ConstValue::Scalar(Scalar::Float { .. }) => "float".to_owned(),
+                        ConstValue::Aggregate(_) => "aggregate".to_owned(),
+                        ConstValue::Scalar(_) => "other".to_owned(),
+                    };
+                    m.insert(ident(ast, d).to_owned(), text);
+                }
+            }
+            m
+        })
+        .unwrap()
+        .value
+        .unwrap()
+    };
+    assert!(values(false).is_empty());
+    let got: Vec<(String, String)> = values(true).into_iter().collect();
+    let got: Vec<(&str, &str)> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    assert_eq!(
+        got,
+        [
+            ("half", "float"),
+            ("inst", "4"),
+            ("member", "5"),
+            ("ref", "&seven"),
+            ("s", "aggregate"),
+            ("seven", "7"),
+            ("tl", "3"),
+        ]
+    );
 }
 
 /// Compiles `src` to IR with the option off and on, and asserts the two

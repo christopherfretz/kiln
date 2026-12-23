@@ -262,6 +262,12 @@ enum EvalRoot {
     Var(DeclId),
     /// Function call evaluation root.
     Call(DeclId),
+    /// Static initialization verdict of a variable (spec/ast.md §25): how
+    /// it is initialized or destroyed when the program runs. No type, value
+    /// or substitution key reads it, so no extent or key is charged for it
+    /// (a read of the variable's value accounts its initializer itself) and
+    /// it is no answer of the declaration for the exact map.
+    Verdict,
     /// Sub-step or test gate with no standalone root expression.
     Continuation,
 }
@@ -675,7 +681,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     ) -> R {
         match root {
             EvalRoot::Expr(e) => self.note_key_constexpr_eval(e),
-            EvalRoot::RequiredNoted | EvalRoot::Continuation => {}
+            EvalRoot::RequiredNoted | EvalRoot::Verdict | EvalRoot::Continuation => {}
             EvalRoot::Var(v) => self.with_body_extents_hidden(|this| {
                 this.reach_part(crate::written_keys::OnDemandPart::Initializer, v);
             }),
@@ -701,7 +707,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.inst.eval_loc = saved;
         let _ = oven.set_indirect_call_observation(observation);
         self.oven = Some(oven);
-        self.record_eval_answer(&r);
+        if !matches!(root, EvalRoot::Verdict) {
+            self.record_eval_answer(&r);
+        }
         r
     }
 
@@ -1061,7 +1069,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         fallback: bool,
     ) -> kiln_oven::StaticInitEval {
         self.clear_last_eval_rejected();
-        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.static_init(b, e, var, fallback))
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.static_init(b, e, var, fallback))
     }
 
     /// Code generation's fold of a static variable's scalar or
@@ -1071,17 +1079,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_static_fallback(b, e))
-    }
-
-    /// [`Sema::fold_static_fallback`] of an automatic variable's
-    /// initializer, at its declaration: like [`Sema::declared_init`], it
-    /// charges no written-reference keys.
-    pub(crate) fn fold_local_fallback(&mut self, e: ExprId) -> Option<ConstValueId> {
-        if !self.eval_stack_ok(e) {
-            return None;
-        }
-        self.with_oven(None, EvalRoot::Continuation, |oven, b| oven.fold_static_fallback(b, e))
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_fallback(b, e))
     }
 
     /// Whether the native stack allows evaluating `e` (without the
@@ -1100,7 +1098,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         value: Option<ConstValueId>,
         const_context: bool,
     ) -> bool {
-        self.with_oven(None, EvalRoot::Var(var), |oven, b| {
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| {
             oven.has_constant_destruction(b, var, value, const_context)
         })
     }

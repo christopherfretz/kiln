@@ -19,6 +19,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{ExprKind, StorageDuration};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::TypeView;
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
 use kiln_oven::{FailKind, StaticInitEval};
@@ -26,6 +27,31 @@ use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 use crate::modules::ModulePhase;
+
+/// Where clang emits a variable ([`Sema::emission`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Emission {
+    /// Its declaration.
+    Declaration,
+    /// The end of the outermost namespace, linkage specification or export
+    /// block around it, else its declaration.
+    BlockEnd,
+    /// The end of the translation unit.
+    UnitEnd,
+}
+
+/// The open namespaces ([`Sema::vis_namespaces`]).
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+pub(crate) struct OpenNamespaces {
+    /// The definitions that pushed a `None` entry on `vis_stack`.
+    pub(crate) vis: Vec<DeclId>,
+    /// The number of open namespaces, linkage specifications and export
+    /// blocks.
+    blocks: u32,
+    /// The variables declared in them whose initialization is settled at
+    /// the end of the outermost one (spec/ast.md §25.1, WP-5584).
+    unemitted: Vec<DeclId>,
+}
 
 impl Sema<'_, '_> {
     /// Records the static-initialization fact of every eligible variable
@@ -103,38 +129,27 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// Settles the initialization of static or thread storage variable
-    /// `v`, whose initializer is complete, as dynamic
-    /// ([`kiln_ast::decl::VarSpec::is_init_final`], spec/ast.md §25.1) when
-    /// it was found not to be a constant initializer, `v` is emitted here,
-    /// and code generation's fallback fold fails here: a definition seen
-    /// later does not change it (clang: `VarDecl::evaluateValue` is cached
-    /// by `CheckCompleteVariableDeclaration`, and `EmitGlobal` emits the
-    /// initializer at once).
+    /// Decides the initialization of static or thread storage variable `v`,
+    /// whose initializer is complete, at its declaration (spec/ast.md
+    /// §25.1): whether it is a constant initializer is evaluated here, once,
+    /// and recorded as the variable's evaluated value, so a definition seen
+    /// later does not make it constant (clang: `VarDecl::evaluateValue` is
+    /// cached by `CheckCompleteVariableDeclaration`). One that is not
+    /// constant, is emitted here, and for which code generation's fallback
+    /// fold fails here is settled as dynamic
+    /// ([`kiln_ast::decl::VarSpec::is_init_final`]): `EmitGlobal` emits the
+    /// initializer at once.
     pub(crate) fn settle_static_init(&mut self, v: DeclId) {
         // C has no dynamic initialization (C23 6.7.11p4).
         if self.ast.lang_c {
             return;
         }
         let Some(d) = self.ast.decls.var(v) else { return };
-        if self.has_static_storage(v) || d.spec.tls() != TlsKind::None {
-            self.settle_init(v, false);
-        }
-    }
-
-    /// [`Self::settle_static_init`] of an automatic variable that was not
-    /// constant at its declaration ([`Self::fix_local_init`]), wherever the
-    /// functions around it are emitted (spec/ast.md §9.2).
-    pub(crate) fn settle_local_init(&mut self, v: DeclId) {
-        self.settle_init(v, true);
-    }
-
-    /// Marks `v` final if the fallback fold of its initializer fails here
-    /// and, for one that is not `automatic`, `v` is emitted here.
-    fn settle_init(&mut self, v: DeclId, automatic: bool) {
-        let Some(d) = self.ast.decls.var(v) else { return };
         let Some(e) = d.init else { return };
-        if d.eval.state() != VarEvalState::NotConstant {
+        let state = d.eval.state();
+        if !matches!(state, VarEvalState::NotEvaluated | VarEvalState::NotConstant)
+            || !(self.has_static_storage(v) || d.spec.tls() != TlsKind::None)
+        {
             return;
         }
         let n = self.ast.decls.get(v);
@@ -146,39 +161,194 @@ impl Sema<'_, '_> {
             || self.has_errors_in(e)
             || self.ast.described_template(v).is_some()
             || self.in_template_pattern(v)
-            || !(automatic || self.emitted_where_declared(v, e, ty))
         {
             return;
         }
-        let foldable =
-            self.is_fold_scalar(ty) || self.ast.exprs.get(e).kind() == ExprKind::InitListExpr;
-        let folds = foldable
-            && if automatic { self.fold_local_fallback(e) } else { self.fold_static_fallback(e) }
-                .is_some();
-        if !folds {
+        if state == VarEvalState::NotEvaluated {
+            if self.is_literal_initializer(e)
+                || self.has_flexible_array_elements(ty, e)
+                || !self.static_init_stack_ok(e)
+            {
+                return;
+            }
+            let eval = self.static_init_eval(e, v, false);
+            self.keep_static_init_eval(v, eval);
+        }
+        self.settle_static_destruction(v, ty);
+        if !self.ast.decls.var(v).is_some_and(|x| x.eval.state() == VarEvalState::NotConstant) {
+            return;
+        }
+        match self.emission(v, e, ty) {
+            Emission::Declaration => {}
+            Emission::BlockEnd if self.vis_namespaces.blocks == 0 => {}
+            Emission::BlockEnd => {
+                self.vis_namespaces.unemitted.push(v);
+                return;
+            }
+            Emission::UnitEnd => return,
+        }
+        self.settle_dynamic_init(v, e, ty);
+    }
+
+    /// Settles automatic variable `v`, whose initializer `e` was not
+    /// constant at its declaration ([`Self::fix_local_init`]): final when
+    /// the fallback fold fails here too. Unlike a static one's, that fold
+    /// runs at the declaration wherever clang emits the function around `v`
+    /// (spec/ast.md §9.2). A template's pattern is not emitted.
+    pub(crate) fn settle_local_init(&mut self, v: DeclId, e: ExprId) {
+        let n = self.ast.decls.get(v);
+        let Some(ty) = n.ty() else { return };
+        if n.has(DeclFlags::DEPENDENT_CTX)
+            || self.ast.described_template(v).is_some()
+            || self.in_template_pattern(v)
+        {
+            return;
+        }
+        self.settle_dynamic_init(v, e, ty);
+    }
+
+    /// Whether `e` is a scalar literal, signed or converted: nothing
+    /// declared later changes its answer, so it is left to the end of the
+    /// unit.
+    fn is_literal_initializer(&self, mut e: ExprId) -> bool {
+        loop {
+            match self.ast.exprs.get(e).kind() {
+                ExprKind::IntegerLiteral
+                | ExprKind::FloatingLiteral
+                | ExprKind::CharacterLiteral
+                | ExprKind::CXXBoolLiteralExpr
+                | ExprKind::CXXNullPtrLiteralExpr => return true,
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr | ExprKind::UnaryOperator => {
+                    e = self.ast.exprs.operand(e);
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// `{` of a namespace, a linkage specification or an export block.
+    pub(crate) fn open_emission_block(&mut self) {
+        self.vis_namespaces.blocks += 1;
+    }
+
+    /// The end of such a block: at the outermost one's clang emits what it
+    /// declares (`HandleTopLevelDecl`), so the initializers that wait for
+    /// it are settled.
+    pub(crate) fn close_emission_block(&mut self) {
+        self.vis_namespaces.blocks = self.vis_namespaces.blocks.saturating_sub(1);
+        if self.vis_namespaces.blocks != 0 || self.vis_namespaces.unemitted.is_empty() {
+            return;
+        }
+        for v in std::mem::take(&mut self.vis_namespaces.unemitted) {
+            let Some(e) = self.ast.decls.var(v).and_then(|d| d.init) else { continue };
+            let Some(ty) = self.ast.decls.get(v).ty() else { continue };
+            self.settle_dynamic_init(v, e, ty);
+        }
+    }
+
+    /// Settles variable `v`, not constant-initialized and emitted here, as
+    /// dynamic when code generation's fallback fold fails here.
+    fn settle_dynamic_init(&mut self, v: DeclId, e: ExprId, ty: QualType) {
+        // A `const` object of any type is read by later folds
+        // (spec/oven.md "Lax folds"), so it is final only without a value.
+        let foldable = self.is_fold_scalar(ty)
+            || self.ast.exprs.get(e).kind() == ExprKind::InitListExpr
+            || self.ast.types.effective_quals(ty).is_const();
+        if !foldable || self.fold_static_fallback(e).is_none() && !self.awaits_array_bound(e) {
             self.ast.decls.set_init_final(v);
         }
     }
 
-    /// Whether clang emits static or thread storage variable `v`, whose
-    /// initializer `e` is not constant, where it is declared
-    /// (`CodeGenModule::EmitGlobal`: `DeclMustBeEmitted` and
-    /// `MayBeEmittedEagerly`) rather than at the end of the unit, if
-    /// something uses it: a static local where every function around it is.
-    fn emitted_where_declared(&mut self, v: DeclId, e: ExprId, ty: QualType) -> bool {
+    /// Decides the destruction of static or thread storage variable `v` of
+    /// type `ty`, whose initialization is decided, at its declaration
+    /// (clang `Sema::FinalizeVarWithDestructor`): a destructor defined
+    /// later does not make it constant destruction.
+    fn settle_static_destruction(&mut self, v: DeclId, ty: QualType) {
+        if self.ast.types.is_reference(ty) || !self.ast.needs_destruction(ty) {
+            return;
+        }
+        let value = match self.ast.decls.var(v).map(|x| x.eval.state()) {
+            Some(VarEvalState::Value(c)) => Some(c),
+            Some(VarEvalState::NotConstant) => None,
+            _ => return,
+        };
+        if !self.has_constant_destruction(v, value, value.is_some()) {
+            self.ast.decls.set_dtor_final(v);
+        }
+    }
+
+    /// Whether initializer `e`, which makes no call, names an array still of
+    /// unknown bound. clang folds arithmetic on such an array; kiln only
+    /// where its definition is seen (WP-4443), so the fold at the end of
+    /// the unit decides.
+    fn awaits_array_bound(&self, e: ExprId) -> bool {
+        let ast = &self.ast;
+        let (mut stack, mut found) = (vec![e], false);
+        while let Some(x) = stack.pop() {
+            let n = ast.exprs.get(x);
+            match n.kind() {
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::LambdaExpr => return false,
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    found |=
+                        matches!(ast.types.canonical_view(n.ty()), TypeView::IncompleteArray(_));
+                }
+                _ => {}
+            }
+            ast.exprs.children_into(x, &ast.lists, &mut stack);
+        }
+        found
+    }
+
+    /// Records `eval`, the constant-initialization result of variable `v`,
+    /// as its evaluated value; a resource limit gives no verdict.
+    fn keep_static_init_eval(&mut self, v: DeclId, eval: StaticInitEval) {
+        let rej = self.last_eval_rejected();
+        if self.ast.decls.begin_eval(v).is_err() {
+            return;
+        }
+        match eval {
+            StaticInitEval::Constant(c) => {
+                self.ast.decls.finish_eval(v, Some(c));
+                self.note_var_eval_rejected(v, rej);
+            }
+            StaticInitEval::NotConstant(
+                FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit,
+            ) => self.ast.decls.abort_eval(v),
+            _ => self.ast.decls.finish_eval(v, None),
+        }
+    }
+
+    /// Where clang emits static or thread storage variable `v`, whose
+    /// initializer `e` is not constant: that is where its fallback fold
+    /// runs (`CodeGenModule::EmitGlobal`: `MustBeEmitted`,
+    /// `MayBeEmittedEagerly`), but the failed evaluation is kept from the
+    /// declaration for a variable that must be emitted only because its
+    /// initializer has side effects (`ASTContext::DeclMustBeEmitted`
+    /// evaluates it to decide). An aggregate's initializer list is folded
+    /// element by element where the variable is emitted all the same.
+    fn emission(&mut self, v: DeclId, e: ExprId, ty: QualType) -> Emission {
         let clang_compat = self.clang_compat;
         let em = Emit::new(&self.ast, EmissionOpts { clang_compat, ..EmissionOpts::default() });
-        // A named module unit's variables wait for the end of the unit.
-        // The failed evaluation is all the same kept for one whose
-        // initializer clang looks at before (internal or inline linkage, a
-        // static local); an interface unit of clang 19 reads its
-        // declarations back from the module image, which has none. In a
-        // global module fragment the kind of the unit is not known yet.
-        let named = self.ambient().module_ambient.phase() != ModulePhase::Start;
-        if named {
+        let ambient = &self.ambient().module_ambient;
+        // A variable read back from an imported unit has no verdict there
+        // either, whether its declarations come from the module's image
+        // (which masks the mark) or its text.
+        if ambient.cur() != 0 {
+            return Emission::UnitEnd;
+        }
+        // In a global module fragment the kind of the unit is not known
+        // yet. An interface unit of clang 19 reads its declarations back
+        // from the module image, which has no failed evaluation.
+        let named = ambient.phase() != ModulePhase::Start;
+        if named && clang_compat < 22 {
             let unit = self.ast.modules.units.first().map(|u| u.kind);
-            if clang_compat < 22 && unit != Some(UnitKind::Implementation) {
-                return false;
+            if unit != Some(UnitKind::Implementation) {
+                return Emission::UnitEnd;
             }
         }
         if self.is_local_var(v) {
@@ -189,24 +359,49 @@ impl Sema<'_, '_> {
                     && em.discardable_fn(x)
                     && (em.is_implicit_instantiation(x) || !em.retained(x))
                 {
-                    return false;
-                }
-                if named && n.kind().is_function() && self.ast.modules.owner(x).exported {
-                    return false;
+                    return Emission::UnitEnd;
                 }
                 c = n.ctx();
             }
-            return true;
+            return Emission::BlockEnd;
         }
-        if named {
-            return em.discardable_var(v) && em.may_have_side_effects(e);
-        }
-        !em.discardable_var(v)
+        let required = !em.discardable_var(v)
             || self.ast.inherited_attr(v, AttrKind::USED).is_some()
-            || em.may_have_side_effects(e)
             || (!self.ast.types.is_reference(ty)
                 && self.ast.needs_destruction(ty)
-                && !self.has_constant_destruction(v, None, false))
+                && !self.has_constant_destruction(v, None, false));
+        // The failed evaluation is kept, but an aggregate's initializer list
+        // is folded element by element without it (`ConstExprEmitter`).
+        let by_element = self.ast.exprs.get(e).kind() == ExprKind::InitListExpr
+            && (self.ast.types.as_record(ty).is_some() || self.ast.types.is_array(ty));
+        if !required {
+            let em = Emit::new(&self.ast, EmissionOpts { clang_compat, ..EmissionOpts::default() });
+            if !em.may_have_side_effects(e) {
+                return Emission::UnitEnd;
+            }
+        }
+        if !required && !by_element {
+            Emission::Declaration
+        } else if named {
+            // The variables of a named module unit wait for its end.
+            Emission::UnitEnd
+        } else if self.is_instantiated_var(v) {
+            // clang `HandleCXXStaticMemberVarInstantiation`.
+            Emission::Declaration
+        } else {
+            Emission::BlockEnd
+        }
+    }
+
+    /// Whether variable `v` is an instantiation, not written in the source:
+    /// a variable template specialization or a static data member of a class
+    /// template specialization that is not an explicit specialization.
+    fn is_instantiated_var(&self, v: DeclId) -> bool {
+        let kind = match self.ast.spec_info(v) {
+            Some((_, i)) => Some(i.kind),
+            None => self.ast.member_spec_info(self.ast.first(v)).map(|(_, i)| i.kind),
+        };
+        kind.is_some_and(|k| k != SpecKind::ExplicitSpecialization)
     }
 
     /// Records the fact of definition `d` on the declaration holding its
@@ -290,21 +485,7 @@ impl Sema<'_, '_> {
                     return not_evaluated(NotEvaluatedWhy::Stack);
                 }
                 let eval = self.static_init_eval(e, holder, fallback && !(static_local && fp_env));
-                let rej = self.last_eval_rejected();
-                // The constant-initialization result is the variable's
-                // evaluated value; a resource limit gives no verdict.
-                if self.ast.decls.begin_eval(holder).is_ok() {
-                    match eval {
-                        StaticInitEval::Constant(v) => {
-                            self.ast.decls.finish_eval(holder, Some(v));
-                            self.note_var_eval_rejected(holder, rej);
-                        }
-                        StaticInitEval::NotConstant(
-                            FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit,
-                        ) => self.ast.decls.abort_eval(holder),
-                        _ => self.ast.decls.finish_eval(holder, None),
-                    }
-                }
+                self.keep_static_init_eval(holder, eval);
                 eval
             }
         };
@@ -350,7 +531,9 @@ impl Sema<'_, '_> {
     ) -> StaticDestruction {
         if self.ast.types.is_reference(ty) || !self.ast.needs_destruction(ty) {
             StaticDestruction::Trivial
-        } else if self.has_constant_destruction(v, value, const_context) {
+        } else if !self.ast.is_dtor_final(v)
+            && self.has_constant_destruction(v, value, const_context)
+        {
             StaticDestruction::Constant
         } else {
             StaticDestruction::Registered

@@ -804,8 +804,8 @@ pub struct Sema<'a, 'sm> {
     /// linkage (clang pushes the invalid out-of-line declaration on the
     /// block's scope chain; WP-235).
     pub(crate) dropped_qualified_locals: kiln_source::fx::FxHashSet<DeclId>,
-    /// The open namespace definitions that pushed a `None` entry on `vis_stack`.
-    pub(crate) vis_namespaces: Vec<DeclId>,
+    /// The open namespace definitions, and what waits for their end.
+    pub(crate) vis_namespaces: static_init_facts::OpenNamespaces,
     /// Functions declared with a parameter that needed the missing-
     /// `typename` recovery: no qualified redeclaration matches them
     /// (spec/sema-templates.md, clang's invalid declaration).
@@ -1935,7 +1935,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             local_externs: Vec::new(),
             c_param_tags: Vec::new(),
             dropped_qualified_locals: kiln_source::fx::FxHashSet::default(),
-            vis_namespaces: Vec::new(),
+            vis_namespaces: static_init_facts::OpenNamespaces::default(),
             missing_typename_fns: kiln_source::fx::FxHashSet::default(),
             extern_c: kiln_source::fx::FxHashMap::default(),
             oven: Some(Box::new(Oven::new(Budget::default()))),

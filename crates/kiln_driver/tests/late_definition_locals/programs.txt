@@ -24,19 +24,19 @@ constexpr int f(int); int g(){ static const int v=f(0); return v; } constexpr in
 ==== t_sc 55
 constexpr int f(int); template<class T> auto sl(){ static const int v=f(T()); return v; } int x=sizeof(sl<int>()); constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return sl<int>(); }
 
-==== o_s 55 kiln 30 WP-5584
+==== o_s 55
 constexpr int f(int); int g(){ static int v=f(0); return v; } constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g(); }
 
-==== o_tl 55 kiln 30 WP-5584
+==== o_tl 55
 constexpr int f(int); int g(){ thread_local int v=f(0); return v; } constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g(); }
 
-==== t_s 55 kiln 30 WP-5584
+==== t_s 55
 constexpr int f(int); template<class T> auto sl(){ static int v=f(T()); return v; } int x=sizeof(sl<int>()); constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return sl<int>(); }
 
-==== t_tl 55 kiln 30 WP-5584
+==== t_tl 55
 constexpr int f(int); template<class T> auto sl(){ thread_local int v=f(T()); return v; } int x=sizeof(sl<int>()); constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return sl<int>(); }
 
-==== t_lam 55 kiln 30 WP-5584
+==== t_lam 55
 constexpr int f(int); template<class T> auto sl(){ auto l=[]{ static int v=f(T()); return v; }; return l(); } int x=sizeof(sl<int>()); constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return sl<int>(); }
 
 ==== t_late 30

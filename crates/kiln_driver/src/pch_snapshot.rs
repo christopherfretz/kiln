@@ -812,6 +812,11 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer decided the initialization and destruction of static and
+/// thread variables at their declarations (WP-5584).
+const STATIC_INIT_VERDICTS: &str = "static initialization verdicts";
+const STATIC_INIT_VERDICTS_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -858,6 +863,7 @@ fn identity_and_list(
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+        add(STATIC_INIT_VERDICTS, STATIC_INIT_VERDICTS_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1262,6 +1268,11 @@ fn cxx_policy_difference(
                 FOLDED_OPERAND_COVERAGE,
                 FOLDED_OPERAND_COVERAGE_POLICY,
                 "written-reference folded operand coverage differs",
+            ),
+            (
+                STATIC_INIT_VERDICTS,
+                STATIC_INIT_VERDICTS_POLICY,
+                "static initialization verdicts differ",
             ),
         ] {
             if component(id, name) != Some(policy) {
@@ -2610,6 +2621,20 @@ mod tests {
         assert_eq!(
             cxx_policy_difference(&current, std),
             Some("written-reference folded operand coverage differs"),
+        );
+    }
+
+    /// WP-5584: a snapshot of a compiler that decided static
+    /// initialization at the end of the unit has no verdicts to restore.
+    #[test]
+    fn static_init_verdicts_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        current.retain(|(name, _)| name != STATIC_INIT_VERDICTS);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("static initialization verdicts differ"),
         );
     }
 
