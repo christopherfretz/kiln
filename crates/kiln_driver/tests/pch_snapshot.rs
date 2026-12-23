@@ -817,6 +817,14 @@ static_assert(alignof(typename [: saved :]) == 16);
         bytes
     }
 
+    /// A file name, the edit that gives a snapshot section format version
+    /// `v`, and why this kiln does not use it.
+    fn other_format(v: u32) -> (String, Box<Edit>, String) {
+        let edit = move |b: &[u8]| [&b[..8], &v.to_le_bytes()[..], &b[12..]].concat();
+        let why = format!("its section has format version {v}, expected {}", format_version());
+        (format!("v{v}.pch"), Box::new(edit), why)
+    }
+
     /// WP-1397 (spec/pch.md "Format versioning"): a PCH from another
     /// snapshot format version, another schema hash, with no snapshot
     /// section (what 1.1.0 wrote), or from another kiln is never misread:
@@ -844,26 +852,18 @@ static_assert(alignof(typename [: saved :]) == 16);
         // build whose snapshotted types differ): the configuration
         // differs, so the consumer warns and replays.
         let cur = format_version();
-        let newer = cur + 1;
-        let version: Box<Edit> =
-            Box::new(move |b: &[u8]| [&b[..8], &newer.to_le_bytes()[..], &b[12..]].concat());
         let schema: Box<Edit> = Box::new(|b: &[u8]| {
             let mut b = b.to_vec();
             b[12] ^= 0x5a;
             b
         });
-        let newer_name = format!("v{newer}.pch");
-        let newer_why = format!("its section has format version {newer}, expected {cur}");
-        // The last version without the candidates of successful calls
-        // (WP-5763).
-        let older: Box<Edit> =
-            Box::new(|b: &[u8]| [&b[..8], &353u32.to_le_bytes()[..], &b[12..]].concat());
-        let older_why = format!("its section has format version 353, expected {cur}");
+        // 353: the last without the candidates of successful calls (WP-5763).
         for (name, edit, why) in [
-            (newer_name.as_str(), version, newer_why.as_str()),
-            ("v353.pch", older, older_why.as_str()),
-            ("schema.pch", schema, "written by another build (schema hash)"),
+            other_format(cur + 1),
+            other_format(353),
+            ("schema.pch".into(), schema, "written by another build (schema hash)".into()),
         ] {
+            let name = name.as_str();
             std::fs::write(d.join(name), with_section(&pch, edit)).unwrap();
             let o = compile(name, &[]);
             assert_eq!(o.code, 0, "{name}: {}", o.stderr);

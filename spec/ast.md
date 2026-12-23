@@ -19581,10 +19581,11 @@ each list sorted, a candidate found through a using-declaration as
 `<decl>~<found>`. A name can hold a space or a comma (`operator co_await`,
 `operator,`), so the field ends at the first space outside parentheses or
 at the end of the line, and a list element at the comma after its
-`@<place>`. **`cand=` alone is the whole set only on the main row of
-a call and on a token-less selection.** Elsewhere it does not repeat what
-the dump prints already, and a reader takes both; the accessors return
-the whole set:
+`@<place>`. File names are not escaped in any field of the dump, so a name
+with an unbalanced parenthesis or a comma cannot be split reliably.
+**`cand=` alone is the whole set only on the main row of a call and on a
+token-less selection.** Elsewhere it does not repeat what the dump prints
+already, and a reader takes both; the accessors return the whole set:
 
 - an operator's argument-dependent part stands per searched name in its
   `search=` fields (§18.13.10), as `adl(...)`;
