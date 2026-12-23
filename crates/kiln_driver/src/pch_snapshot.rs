@@ -522,7 +522,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
-pub(crate) const FORMAT_VERSION: u32 = 362;
+/// Version 366 (WP-5770) carries what instantiations find in the object's
+/// class for the first name of a member-access qualifier
+/// (`WrittenRefsSection::object_sites`) and the written form of that name
+/// in the transient walk provenance.
+pub(crate) const FORMAT_VERSION: u32 = 366;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

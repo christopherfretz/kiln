@@ -55,6 +55,7 @@ mod kept_qualified;
 mod landing;
 mod member;
 mod namespace_declarator;
+mod object_lookup;
 mod operator;
 mod position;
 mod scopes;
@@ -1523,6 +1524,12 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Returns a closed [`RequalReason`] if `row` cannot be resolved to a unique
     /// projected namespace owner in this session.
     pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
+        let owner = self.projected_ref_owner_inner(row)?;
+        object_lookup::check(self, row)?;
+        Ok(owner)
+    }
+
+    fn projected_ref_owner_inner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
         use RequalReason as R;
         require_layout(self.ast)?;
         self.require_forwarder_admission()?;
@@ -2400,6 +2407,13 @@ pub enum RequalReason {
     /// type-dependent object is looked up in the object's class at
     /// instantiation (`[basic.lookup.qual.general]/2`, `/4`).
     DependentMemberQualifier,
+    /// The first name of the member-access qualifier is looked up in the
+    /// object's class at each instantiation, and nothing proves that the
+    /// answer of the definition context holds there: the class has or can
+    /// have a dependent base, or what this unit's instantiations found
+    /// differs, is ambiguous or is not known
+    /// (`[basic.lookup.qual.general]/2`, spec/ast.md §18.16.10, WP-5770).
+    ObjectClassLookup,
     /// The name denotes an injected class name.
     InjectedClassName,
     /// Namespace lookup cannot find the written entity.
@@ -2656,7 +2670,10 @@ pub fn projected_respell_target(
         return Ok(NsRef::Real(session.ast.tu));
     }
     match projected_spelling_target(session, row, replaced)? {
-        Some(nominee) => Ok(nominee),
+        Some(nominee) => {
+            object_lookup::check(session, row)?;
+            Ok(nominee)
+        }
         None => session.projected_ref_owner(row),
     }
 }
@@ -2800,6 +2817,20 @@ struct WrittenName {
 }
 
 fn check_spelling(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+    declarative: bool,
+    proposed: Option<&[Symbol]>,
+) -> Result<Vec<Symbol>, RequalReason> {
+    let path = check_spelling_inner(session, id, replaced, target, rooted, declarative, proposed)?;
+    object_lookup::check(session, id)?;
+    Ok(path)
+}
+
+fn check_spelling_inner(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     replaced: u8,

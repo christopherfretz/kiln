@@ -1058,7 +1058,9 @@ impl Substituter<'_, '_, '_> {
                     None => self.callee(e),
                 }
             }
-            ExprKind::MemberExpr => self.subst_member_expr(e, n, loc, end),
+            ExprKind::MemberExpr => {
+                self.with_object_lookup(e, loc, |s| s.subst_member_expr(e, n, loc, end))
+            }
             ExprKind::CXXPseudoDestructorExpr => {
                 // The object expression's failure is its own sites' to
                 // account, as for any member access (WP-5029).
@@ -1071,7 +1073,10 @@ impl Substituter<'_, '_, '_> {
                     }
                 };
                 let before = self.sema.active_attempt_evidence_mark();
-                let r = self.pseudo_destructor_expr(e, base, loc);
+                let r = self.with_object_lookup(e, loc, |s| {
+                    s.note_site_object(loc, base, arrow);
+                    s.pseudo_destructor_expr(e, base, loc)
+                });
                 match r {
                     Err(_) => {
                         if self.sema.active_attempt_has_new_evidence(before) {
@@ -1095,7 +1100,7 @@ impl Substituter<'_, '_, '_> {
                 r
             }
             ExprKind::CXXDependentScopeMemberExpr => {
-                self.subst_dependent_scope_member_expr(e, n, loc)
+                self.with_object_lookup(e, loc, |s| s.subst_dependent_scope_member_expr(e, n, loc))
             }
             ExprKind::DependentScopeDeclRefExpr => {
                 self.subst_dependent_scope_decl_ref_expr(e, n, loc)
@@ -1965,6 +1970,7 @@ impl Substituter<'_, '_, '_> {
         // from the substituted `x` ([over.ref]/1).
         let base = if arrow { self.sema.arrow_chain_object(orig_base) } else { orig_base };
         let (base, this_at) = self.member_base_deferred(base)?;
+        self.note_site_object(loc, base, arrow);
         // A member splice `x.[: r :]` resolved in the pattern
         // designates its member ([expr.ref]/7, [expr.prim.splice]):
         // the access is formed again from the substituted object
@@ -2160,6 +2166,7 @@ impl Substituter<'_, '_, '_> {
         let arrow = n.aux() & 1 != 0;
         let relook = self.pattern_object_dependent(orig_base, arrow);
         let (base, this_at) = self.member_base_deferred(orig_base)?;
+        self.note_site_object(loc, base, arrow);
         let orig_q = self.sema.ast.templates.expr_nns.get(e).copied();
         let qual = match orig_q {
             Some(q) => {

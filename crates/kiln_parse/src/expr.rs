@@ -2120,6 +2120,9 @@ impl Parser<'_, '_> {
         let mut link = RefQualifier::NONE;
         let qual = if self.at_member_qualifier(template_kw) {
             self.s.begin_member_qualifier(e, arrow);
+            if template_kw {
+                self.s.note_member_qualifier_template_id(true);
+            }
             let q = self.parse_nested_name_nns();
             self.s.end_member_qualifier();
             let Ok(q) = q else { return None };

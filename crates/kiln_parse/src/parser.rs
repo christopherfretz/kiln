@@ -3708,6 +3708,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let saved_mq = self.s.suspend_member_qualifier();
             let parsed_args = self.parse_template_arg_list();
             self.s.restore_member_qualifier(saved_mq);
+            if qual.is_none() {
+                self.s.note_member_qualifier_template_id(false);
+            }
             let Some((args, langle, rangle)) = parsed_args else {
                 return Err(());
             };

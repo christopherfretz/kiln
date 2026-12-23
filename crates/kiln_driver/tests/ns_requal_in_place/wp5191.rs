@@ -1907,8 +1907,10 @@ fn definition_only_routes_change_no_answer() {
     const OBJECT: &str = "Err(DependentMemberQualifier) Err(DependentMemberQualifier) \
                           Err(DependentMemberQualifier) Err(DependentMemberQualifier) \
                           Err(DependentMemberQualifier)";
-    const LOCAL: &str = "Ok(New(1)) Err(QualifierUnstable) Err(QualifierUnstable) Ok([]) \
-                         Err(QualifierUnstable)";
+    // The two that were `Ok` for the local class are refused since WP-5770:
+    // the class can have a member of that name in a specialization.
+    const LOCAL: &str = "Err(ObjectClassLookup) Err(QualifierUnstable) Err(QualifierUnstable) \
+                         Err(ObjectClassLookup) Err(QualifierUnstable)";
     let sources = Sources::new(DEF_ONLY_HEADER, DEF_ONLY_MAIN);
     for compat in ["19", "22"] {
         sources.check(compat, |fe| {

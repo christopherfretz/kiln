@@ -302,6 +302,9 @@ pub(crate) struct WrittenWalkScratch {
     /// on a type-dependent object (including `this` inside a class template),
     /// consumed by the first NNS component (WP-5523).
     pub member_scope_dependent: bool,
+    /// How the first component of the qualifier `begin_member_qualifier`
+    /// entered is written (WP-5770).
+    pub member_first_form: kiln_ast::written_refs::ObjectSiteForm,
     /// True when the most recent identifier NNS component was resolved by
     /// `member_qualifier_first` in the object's class rather than in the
     /// enclosing namespace scope (WP-5497).
@@ -337,6 +340,8 @@ pub(crate) struct DepMemberFirst {
     /// pattern of a class template), the condition under which WP-5497
     /// recorded a route.
     pub names_type: bool,
+    /// An explicit specialization can replace the object's class (WP-5770).
+    pub replaceable: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

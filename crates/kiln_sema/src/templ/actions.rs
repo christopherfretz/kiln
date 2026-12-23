@@ -11,7 +11,7 @@ use kiln_ast::templates::{Requirement, TemplateParmInfo};
 use kiln_ast::types::{
     ArgView, Nns, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeKind, TypeView,
 };
-use kiln_ast::written_refs::{DefOnlyObject, DefOnlySite, DependentBaseAnswer};
+use kiln_ast::written_refs::{DefOnlyObject, DefOnlySite, DependentBaseAnswer, ObjectSiteForm};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -44,6 +44,7 @@ pub struct SavedMemberQualifier {
     scope: Option<MemberScope>,
     chain: Option<NnsId>,
     dependent: bool,
+    form: ObjectSiteForm,
 }
 
 impl Sema<'_, '_> {
@@ -472,6 +473,19 @@ impl Sema<'_, '_> {
         // `MemberScope::Class(c)`) stay excluded.
         self.written_walk_prov.member_scope_dependent =
             matches!(self.templ.member_scope, Some(MemberScope::Dependent));
+        self.written_walk_prov.member_first_form = ObjectSiteForm::Name;
+    }
+
+    /// The first component of the qualifier that
+    /// [`Sema::begin_member_qualifier`] started is a template-id, behind
+    /// `template` when `keyword` (WP-5770).
+    pub fn note_member_qualifier_template_id(&mut self, keyword: bool) {
+        let form = &mut self.written_walk_prov.member_first_form;
+        if keyword {
+            *form = ObjectSiteForm::TemplateKeyword;
+        } else if *form == ObjectSiteForm::Name {
+            *form = ObjectSiteForm::TemplateId;
+        }
     }
 
     /// Why a specialization can look the first component of a member-access
@@ -489,6 +503,7 @@ impl Sema<'_, '_> {
                 dependent_base: DependentBaseAnswer::Unknown,
             },
             names_type: false,
+            replaceable: true,
         };
         match scope {
             _ if dependent => Some(unknown),
@@ -499,6 +514,7 @@ impl Sema<'_, '_> {
                 Some(DepMemberFirst {
                     object: DefOnlyObject { site, dependent_base },
                     names_type: !self.is_dependent_type(self.tag_type(c)),
+                    replaceable: !self.is_local_class(c),
                 })
             }
             None => None,
@@ -513,6 +529,7 @@ impl Sema<'_, '_> {
             scope: self.templ.member_scope.take(),
             chain: self.templ.member_dependent_chain.take(),
             dependent: std::mem::take(&mut self.written_walk_prov.member_scope_dependent),
+            form: std::mem::take(&mut self.written_walk_prov.member_first_form),
         }
     }
 
@@ -522,6 +539,7 @@ impl Sema<'_, '_> {
         self.templ.member_scope = saved.scope;
         self.templ.member_dependent_chain = saved.chain;
         self.written_walk_prov.member_scope_dependent = saved.dependent;
+        self.written_walk_prov.member_first_form = saved.form;
     }
 
     /// The object's class while the first component of a member access's

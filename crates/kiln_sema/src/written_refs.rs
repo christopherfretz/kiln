@@ -16,8 +16,8 @@ use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AdlReach, AdlSet, DefOnlyObject, DefOnlyRoutes, FOUND_ADL, FOUND_DEPENDENT_BASE,
-    FOUND_UNRESOLVED_USING, FormedType, FoundDecl, PatternNode, QualLink, QualPath, QualStep,
-    REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
+    FOUND_UNRESOLVED_USING, FormedType, FoundDecl, ObjectSite, PatternNode, QualLink, QualPath,
+    QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
     ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark, RefQualifier, RefRole,
     RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
 };
@@ -1389,6 +1389,9 @@ impl Sema<'_, '_> {
         }
         if let Some(first) = nns_dep_member {
             self.written_walk_prov.dep_member_nns_entries.insert(id, first.object);
+            let form = self.written_walk_prov.member_first_form;
+            let site = ObjectSite::new(first.object, first.replaceable, form);
+            self.ast.written_refs.note_object_site(id, site);
         }
         let link = RefQualifier::entry(id);
         let dependent_type = match component {
@@ -7195,6 +7198,7 @@ impl Sema<'_, '_> {
             // (spec/ast.md §18.11.1).
             self.ast.written_refs.set_expr_lo(id, written_lo);
         }
+        self.ast.written_refs.link_object_site(id);
         self.note_specifier_member_routes(id, qualifier, None);
         Some(id)
     }

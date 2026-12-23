@@ -35,6 +35,8 @@ mod made_by;
 mod marks;
 #[path = "written_refs_ns_layout.rs"]
 mod ns_layout;
+#[path = "written_refs_object_lookup.rs"]
+mod object_lookup;
 #[path = "written_refs_outcome.rs"]
 mod outcome;
 #[path = "written_refs_search.rs"]
@@ -64,6 +66,10 @@ pub use marks::{
 };
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
 pub(crate) use ns_layout::{MacroDestination, NsLayout};
+pub use object_lookup::{
+    ObjectLookup, ObjectLookupGaps, ObjectLookupKey, ObjectLookupOutcome, ObjectSite,
+    ObjectSiteForm,
+};
 pub use outcome::{
     KeyOutcomeMembership, OutcomeDecl, OutcomeFail, OutcomeFailHandles, OutcomeFailReason,
     OutcomePos, OutcomeResolution, OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind,
@@ -1794,6 +1800,9 @@ pub struct WrittenRefs {
     /// The definition-only routes of member-access qualifier components
     /// (§18.16.9, WP-5764), apart from every proven route.
     def_only: def_only::DefOnlyTable,
+    /// What instantiations find in the object's class for the first name
+    /// of a member-access qualifier (§18.16.10, WP-5770).
+    object_lookups: object_lookup::ObjectLookupTable,
     /// The using-directive in namespace `.0` that nominates `.1`, once
     /// looked up (§18.7.3).
     udir_cache: HashMap<(DeclId, DeclId), Option<DeclId>>,
@@ -4857,6 +4866,7 @@ impl WrittenRefs {
     /// (its `range` is the class name's, §18.11.2).
     pub fn set_tilde(&mut self, id: WrittenRefId, tilde: Loc) {
         self.set_lead(id, None, Some(tilde), None);
+        self.link_object_site(id);
     }
 
     /// Notes that the `operator` entry `id` (a `[` or `(`) is closed by
@@ -7420,6 +7430,7 @@ impl WrittenRefs {
         self.spec_ord_routes.retain(|(id, _), _| id.index() < n);
         self.udir_candidates.retain(|id, _| id.index() < n);
         self.def_only.retain(|id, _| id.index() < n);
+        self.object_lookups.truncate(n);
         let k = self.found_rows.partition_point(|&(id, _)| id.index() < n);
         self.found_rows.truncate(k);
         self.spec_pending.retain(|_, (id, _)| id.index() < n);
@@ -7802,7 +7813,9 @@ impl WrittenRefs {
             .flat_map(|set| set.routes.iter())
             .map(|r| (size_of::<DefOnlyRoute>() + size_of_val(&*r.steps)) as u64)
             .sum();
+        let (objects_live, objects_reserved) = self.object_lookups.memory();
         let live = cands * cand
+            + objects_live
             + self.def_only.len() as u64 * def_only
             + def_only_lists
             + self.extra.len() as u64 * ext
@@ -7821,6 +7834,7 @@ impl WrittenRefs {
             + qsteps
             + 2 * rlists;
         let reserved = cands_cap * cand
+            + objects_reserved
             + self.def_only.capacity() as u64 * def_only
             + def_only_lists
             + self.extra.capacity() as u64 * ext
@@ -8509,6 +8523,9 @@ impl WrittenRefs {
         }
         if let Some(set) = self.def_only_routes(id) {
             Self::dump_def_only(set, r.qualifier, ast, names, pos, decl, out);
+        }
+        if let Some(site) = self.object_site(id) {
+            Self::dump_object_site(site, ast, out);
         }
     }
 

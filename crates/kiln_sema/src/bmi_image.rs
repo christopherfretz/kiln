@@ -298,7 +298,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
-pub const IMAGE_VERSION: u32 = 238;
+/// Version 302 (WP-5770) carries what instantiations find in the object's
+/// class for the first name of a member-access qualifier (`object_sites`,
+/// after `def_only`) in `refs`.
+pub const IMAGE_VERSION: u32 = 302;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

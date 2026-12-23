@@ -14717,7 +14717,16 @@ After `exp=` (§18.6), in this order and each only when present:
   spelled like the
   value of `routes=` (`incomplete`, `none`, or `ord(...)` / `qual(...)`
   items). No line has both fields, and the field never contains the text
-  `routes=`.
+  `routes=`;
+- `obj-lookup=<site>,base=<answer>,<form>[,replaceable]:<items>` (§18.16.10,
+  WP-5770): what this unit's instantiations found for the name in the
+  object's class. `<site>` and `<answer>` are those of `def-only=`; `<form>`
+  is `name`, `template-id` or `template-kw`. `<items>` is `none` (no
+  evidence) or, joined by `;`, the gaps as `incomplete(<gap>)` with `<gap>`
+  one of `not-known`, `no-specialization`, `no-access` and `not-carried`,
+  then the rows as `{<args>}=<outcome>[(<entity>)]`, sorted by text, a row
+  without a key as `{no-key}=...`. Arguments keep their spaces. Nothing in
+  the field is local to the unit but which specializations it has.
 
 #### 18.7.6 Cost
 
@@ -26366,6 +26375,133 @@ Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
 `def_only_enums_refuse_unknown_values`),
 `crates/kiln_sema/src/bmi_image/refs.rs`
 (`def_only_routes_round_trip_and_validate`).
+
+#### 18.16.10 What instantiations find in the object's class (WP-5770)
+
+A definition-only route (§18.16.9) says what the definition context finds
+for the first name of a member-access qualifier. This record says what the
+object's class has under that name in each specialization the unit
+instantiated:
+
+```cpp
+namespace legacy { struct B { int m(); }; }
+struct OB { int m(); };
+struct H : OB { struct legacy { typedef OB B; }; };
+template <class T> int f(T) { struct L : T, legacy::B {} l; return l.legacy::B::m(); }
+```
+
+`f<H>` finds `H::legacy` ([basic.lookup.qual.general]/2), a specialization
+whose `T` has no `legacy` the namespace. An edit that writes `::legacy::B`
+there, or renames the namespace, is right for the second and wrong for the
+first.
+
+```rust
+pub struct ObjectSite {            // WrittenRefs::object_site(id)
+    pub site: DefOnlySite,         // as in §18.16.9
+    pub object_dependent_base: DependentBaseAnswer,
+    pub replaceable: bool,         // an explicit specialization can replace
+                                   // the object's class
+    pub form: ObjectSiteForm,      // Name, TemplateId, TemplateKeyword
+}                                  // rows(), gaps(), contradicts_definition()
+pub struct ObjectLookup {
+    pub spec: DeclId,              // the specialization
+    pub class: Option<DeclId>,     // the object's class; None: no class
+    pub outcome: ObjectLookupOutcome,
+    pub entity: Option<DeclId>,    // what the found member names
+}
+```
+
+**Sites.** Every unrooted first component of a qualifier after `.` or `->`
+for which one of the three forms of §18.16.9 holds, also where that section
+has no record (a type name on an object of dependent type or of a local or
+member class). `object_site_root(id)` goes from any component, or from the
+member name, to its site. A `::`-rooted qualifier has none.
+
+**Rows.** `NotFound`: the class has no type or namespace of that name, or the
+object is no class. `Same`: it has one that names what the definition
+context found (an injected-class-name, a typedef of the same class).
+`Different`: it names something else, or the definition context found
+nothing. `Ambiguous`: two bases disagree ([class.member.lookup]/6).
+`Undecided`: it has one, and whether that is the definition's is not known
+(the definition's name is a template parameter or a class of the pattern).
+Access is not looked at: a private member counts as found. The answer is the
+one `Sema::lookup_object_class_qualifier` gives after the access is formed
+and its object's class complete. The recorder instantiates and completes
+nothing and changes no binding.
+
+**Gaps.** What the rows do not say is a gap of the site, never `NotFound`:
+`NOT_KNOWN` (the class is incomplete, the object is reached through an
+overloaded `operator->`, or the first component is no plain name),
+`NO_SPECIALIZATION` (the lookup ran for a signature that is being deduced, an
+alias, a default argument or a constraint), `NO_ACCESS` (the member access
+could not be tied to the site) and `NOT_CARRIED` (a module image or its
+importer lacks a declaration of a row). A substitution whose object is still
+dependent records nothing: a later one forms the access again. The row of a
+substitution that failed stays.
+
+**Not covered.** A template-id as first component (`l.X<int>::m()`, with or
+without `template`) is a site, but its name is not looked up: an
+instantiated one has the gap `NOT_KNOWN`. `l.decltype(e)::m()` names nothing
+that could be looked up and is no site.
+
+**Contract.**
+
+- A site with no record is no evidence: no row and no gap means that this
+  unit instantiated nothing there, not that nothing can differ.
+- The record sees only its own unit's specializations. A client that edits
+  shared text joins the records of every unit that reads it: a site is
+  refused if any unit has a row that is not `NotFound` or `Same`, or a gap.
+- Missing data reads as incomplete, never as "not found".
+- Rewriting a qualifier can also introduce such a lookup: the record is
+  about the name that is written, not about one a client proposes.
+
+**Keys.** `Ast::object_lookup_keys(sm, id)` names each row independently of
+the unit: the file and byte offset of the site's name, and the canonical
+template arguments of the specialization and of every specialization around
+it, outermost first, printed with the full scope of each name
+(`<w::Tag><S1>`). A row has no key where another unit could print something
+else the same way: an argument that is or names a closure, an unnamed class
+or an entity of internal linkage, a site in a macro expansion, or two
+specializations of one site that print alike. A row without a key still
+counts for its site.
+
+**The queries.** A site is refused where the definition context's answer is
+not proven: with a dependent object (`DependentMemberQualifier`), and on a
+class of a template (`TemplatedClass`) with a dependent base, or with none
+and a row or gap that contradicts the definition (`ObjectClassLookup`). Only
+an `Ok` is turned into a refusal, so no other reason changes. Rows on the
+current instantiation (`this->`) keep their answers: every compiler keeps the
+definition's name there.
+
+| query | `l.In::IB::m()`, a dependent base, before | after |
+|---|---|---|
+| `projected_ref_owner` | the owner the definition finds | `ObjectClassLookup` |
+| `projected_respell_target` | the same | `ObjectClassLookup` |
+| `respell_admissible`, nothing replaced, unrooted | `Ok([])` | `ObjectClassLookup` |
+| `respell_admissible`, else | `Ok` or a refusal of the spelling | `ObjectClassLookup` for the `Ok` |
+| `respell_admissible_projected` | as `respell_admissible` | as `respell_admissible` |
+| `respell_admissible_written` | as `respell_admissible` | as `respell_admissible` |
+| `requal_admissible` | as `respell_admissible` | as `respell_admissible` |
+
+`projected_respell_target` with a namespace as first component of a
+dependent object is refused as `DependentMemberQualifier`, like the others.
+
+**Carriage.** PCH snapshots carry the sites
+(`WrittenRefsSection::object_sites`, `FORMAT_VERSION` 366) and module
+declaration images do (`object_sites` in `refs`, `IMAGE_VERSION` 302); the
+unit that reads them adds the rows of its own instantiations. A section with
+an entry out of range or out of order, one that is no unrooted qualifier
+component, an unknown word, or a row that is repeated or malformed is
+refused.
+
+**Cost.** Off, one lookup in an empty map per substituted member access. On,
+one class member lookup per instantiated site.
+
+Tests: `crates/kiln_driver/tests/object_lookups.rs`,
+`crates/kiln_ast/src/written_refs_carry.rs`
+(`object_sites_round_trip_and_validate`),
+`crates/kiln_sema/src/bmi_image/refs.rs`
+(`object_lookups_round_trip_and_validate`).
 
 ### 18.17 Lookup-time marks (WP-3918)
 

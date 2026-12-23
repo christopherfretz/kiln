@@ -28,6 +28,8 @@
 //! | `formed.max_decl` | rebuilt from `formed.classes` |
 //! | `udir_candidates`, `token_less_udir_candidates` | state: the candidate routes through using-directives of the ordinary lookups of non-dependent calls, operators and literal operators (§18.16.7, WP-5417); token-less ids follow the compaction |
 //! | `def_only` | state: the definition-only routes of member-access qualifier components (§18.16.9, WP-5764) |
+//! | `object_lookups.sites` (as `object_sites`) | state: what instantiations find in the object's class for the first name of a member-access qualifier (§18.16.10, WP-5770), added to by the consumer |
+//! | `object_lookups.members`, `object_lookups.seen` | rebuilt from the entries and the rows of `object_sites` |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `proto_param_owners` | state: canonical text-owning declarations of function-prototype `ParmVar`s (§18.3.2, WP-4702) |
@@ -54,6 +56,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::formed::FormedTable;
 use super::made_by::MadeBy;
+use super::object_lookup::ObjectLookupTable;
 use super::search::SearchTable;
 use super::template_id::TemplateIdTable;
 use super::{
@@ -61,8 +64,8 @@ use super::{
     DeduceRegions, DeductionExtra, DeductionInput, DeductionInputId, DeductionParamInput,
     DeductionParamKind, DefOnlyRoutes, DelegationRole, ExtentChargeEvent, ExtentDropDeclKind,
     ExtentDropHolder, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach,
-    KeySpelling, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD,
+    KeySpelling, KnownDivergence, ObjectSite, OperSearch, OperSearchId, OuterBoundEntry,
+    PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD,
     REF_DEPENDENT, REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK,
     REF_FOLDED_OPERAND, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE,
     RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind,
@@ -108,6 +111,9 @@ pub struct WrittenRefsSection {
     /// The definition-only routes of member-access qualifier components,
     /// strictly sorted by entry (§18.16.9, WP-5764).
     def_only: Vec<(WrittenRefId, DefOnlyRoutes)>,
+    /// The sites of the object-class lookups and their rows, strictly
+    /// sorted by entry (§18.16.10, WP-5770).
+    object_sites: Vec<(WrittenRefId, ObjectSite)>,
     unrecorded: Vec<Unrecorded>,
     leads: Vec<RefLead>,
     /// Companion destructor `Type` rows linked to their primary destructor
@@ -421,6 +427,7 @@ impl WrittenRefs {
                 v
             },
             def_only: self.def_only_entries().map(|(id, set)| (id, set.clone())).collect(),
+            object_sites: self.object_sites().map(|(id, site)| (id, site.clone())).collect(),
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             dtor_companions: self.dtor_companions.clone(),
@@ -1069,6 +1076,7 @@ impl WrittenRefs {
         let mut t = WrittenRefs { subst, template_ids, ..Self::from_section_main(s, on)? };
         t.restore_made_by(&spec_made_by, &token_less_made_by)?;
         t.spec_nodes = spec_nodes;
+        t.relink_object_sites((0..t.entries.len()).map(WrittenRefId::from_index));
         t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
         Ok(t)
     }
@@ -1251,6 +1259,18 @@ impl WrittenRefs {
         if ok { Ok(()) } else { Err("malformed definition-only routes") }
     }
 
+    /// The sites of the object-class lookups are what the recorder makes
+    /// (§18.16.10, WP-5770).
+    fn validate_object_sites(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let ok = s.object_sites.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.object_sites.iter().all(|(id, site)| {
+                s.entries
+                    .get(id.index())
+                    .is_some_and(|e| WrittenRefs::object_site_well_formed(e, site))
+            });
+        if ok { Ok(()) } else { Err("malformed object-class lookups") }
+    }
+
     /// [`from_section`](Self::from_section) but the keyed table (left
     /// empty).
     #[allow(
@@ -1269,6 +1289,7 @@ impl WrittenRefs {
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
         Self::validate_def_only(&s)?;
+        Self::validate_object_sites(&s)?;
         let formed = FormedTable::from_section(
             std::mem::take(&mut s.formed_rows),
             std::mem::take(&mut s.formed_classes),
@@ -1362,6 +1383,7 @@ impl WrittenRefs {
             udir_candidates: s.udir_candidates.into_iter().collect(),
             token_less_udir_candidates: s.token_less_udir_candidates.into_iter().collect(),
             def_only: s.def_only.into_iter().collect(),
+            object_lookups: ObjectLookupTable::from_sites(s.object_sites),
             found_rows: s.found_rows,
             found_sets: s.found_sets,
             found_decls: s.found_decls,
@@ -1999,8 +2021,9 @@ impl Ast {
 mod tests {
     use super::*;
     use crate::written_refs::{
-        DeductionStep, DefOnlyObject, DefOnlyRoute, DefOnlySite, DependentBaseAnswer, RefLookup,
-        RefQualifier, RefRole, RouteState,
+        DeductionStep, DefOnlyObject, DefOnlyRoute, DefOnlySite, DependentBaseAnswer, ObjectLookup,
+        ObjectLookupGaps, ObjectLookupOutcome, ObjectSiteForm, RefLookup, RefQualifier, RefRole,
+        RouteState,
     };
     use kiln_source::Span;
 
@@ -5123,6 +5146,90 @@ mod tests {
         }
         assert_eq!(DependentBaseAnswer::default(), DependentBaseAnswer::Unknown);
         assert!(DependentBaseAnswer::ALL.is_sorted());
+    }
+
+    /// Object-class lookup sites round-trip with their rows, are found
+    /// again through the member name, and one that no recorder makes is
+    /// refused (§18.16.10, WP-5770).
+    #[test]
+    fn object_sites_round_trip_and_validate() {
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        let at = |n: u32| kiln_source::Span::new(Loc::from_raw(n), Loc::from_raw(n + 1));
+        let nns = WrittenRef { role: RefRole::Nns, range: at(10), ..entry(RefQualifier::NONE) };
+        let object = DefOnlyObject {
+            site: DefOnlySite::TemplatedClass,
+            dependent_base: DependentBaseAnswer::No,
+        };
+        let site = || ObjectSite::new(object, true, ObjectSiteForm::Name);
+        refs.set_on(true);
+        let w = refs.push(nns).unwrap();
+        refs.note_object_site(w, site());
+        assert_eq!(refs.object_site(w).unwrap().gaps(), ObjectLookupGaps::NO_ACCESS);
+        let member = WrittenRef { range: at(20), ..entry(RefQualifier::entry(w)) };
+        let m = refs.push(member).unwrap();
+        refs.link_object_site(m);
+        assert_eq!(refs.object_site_at(Loc::from_raw(20)), Some(w));
+        assert_eq!(refs.object_site_root(m), Some(w));
+        assert!(!refs.object_site(w).unwrap().contradicts_definition());
+        let row = |outcome, entity| ObjectLookup { spec: tu, class: Some(tu), outcome, entity };
+        let not_found = row(ObjectLookupOutcome::NotFound, None);
+        let other = row(ObjectLookupOutcome::Different, Some(tu));
+        refs.note_object_lookup(w, not_found);
+        refs.note_object_lookup(w, not_found);
+        assert!(!refs.object_site(w).unwrap().contradicts_definition());
+        refs.note_object_lookup(w, other);
+        assert_eq!(refs.object_site(w).unwrap().rows(), [not_found, other]);
+        assert!(refs.object_site(w).unwrap().contradicts_definition());
+
+        // A tentative parse that is given up leaves nothing.
+        let mark = refs.mark(ast.decls.len());
+        let refs = &mut ast.written_refs;
+        let gone = refs.push(nns).unwrap();
+        refs.note_object_site(gone, site());
+        refs.truncate(mark);
+        assert!(refs.object_site(gone).is_none());
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        assert_eq!(rd.remaining(), 0);
+        assert_eq!(back.written_refs.object_site(w), ast.written_refs.object_site(w));
+        assert_eq!(back.written_refs.object_site_at(Loc::from_raw(20)), Some(w));
+        back.written_refs.note_object_lookup(w, not_found);
+        assert_eq!(back.written_refs.object_site(w).unwrap().rows().len(), 2);
+
+        // Two sites whose accesses have one location: neither is known.
+        let refs = &mut ast.written_refs;
+        let twin = refs.push(nns).unwrap();
+        refs.note_object_site(twin, site());
+        let member = WrittenRef { range: at(20), ..entry(RefQualifier::entry(twin)) };
+        let m = refs.push(member).unwrap();
+        refs.link_object_site(m);
+        assert_eq!(refs.object_site_at(Loc::from_raw(20)), None);
+        for id in [w, twin] {
+            assert!(refs.object_site(id).unwrap().gaps().contains(ObjectLookupGaps::NO_ACCESS));
+        }
+
+        let refs = &ast.written_refs;
+        let refused = |f: &dyn Fn(&mut WrittenRefsSection)| {
+            let mut bad = refs.section();
+            f(&mut bad);
+            assert!(WrittenRefs::from_section(bad, true).is_err());
+        };
+        refused(&|s| s.object_sites.push((WrittenRefId::from_index(99), site())));
+        refused(&|s| s.object_sites.push((twin, site())));
+        refused(&|s| s.object_sites.push((m, site())));
+        refused(&|s| {
+            let twice = s.object_sites[0].1.clone();
+            s.object_sites[0].1 = twice.with_rows(vec![other, other]);
+        });
+        refused(&|s| {
+            let nothing = row(ObjectLookupOutcome::Different, None);
+            s.object_sites[0].1 = site().with_rows(vec![nothing]);
+        });
     }
 
     /// Recording definition-only routes leaves the ids of the proven

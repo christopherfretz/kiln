@@ -15,6 +15,7 @@ mod decls;
 mod exprs;
 mod lambda;
 mod local;
+mod object_lookup;
 mod shared;
 mod stmts;
 mod types;
@@ -304,6 +305,9 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// being substituted, walked leftward through `RefQualifier` so multi-level
     /// dependent qualifiers attach completion attempts to their exact NNS entry.
     pub(crate) nns_qual_entry: Option<kiln_ast::written_refs::WrittenRefId>,
+    /// The substituted object of the member access being formed, when its
+    /// qualifier starts with an object-class lookup site (WP-5770).
+    pub(crate) site_object: Option<object_lookup::SiteObject>,
 }
 
 /// Bound qualifier state captured on a SFINAE failure inside `nns()` /
@@ -390,6 +394,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             failed_nns: None,
             subst_expr_nns: None,
             nns_qual_entry: None,
+            site_object: None,
         }
     }
 
