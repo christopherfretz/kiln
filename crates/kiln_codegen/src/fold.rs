@@ -193,11 +193,12 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             cover: None,
         };
         c.tu();
-        // Each entity once.
+        // Each entity once. A template's own variable, which shares its
+        // non-dependent initializer with the instantiations, is not emitted.
         let mut seen = FxHashSet::default();
         for vars in c.shared.values_mut() {
             seen.clear();
-            vars.retain(|&d| seen.insert(c.ast.first(d)));
+            vars.retain(|&d| seen.insert(c.ast.first(d)) && !is_pattern_var(c.ast, d));
         }
         (
             c.out,
@@ -390,6 +391,22 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         }
     }
     folds
+}
+
+/// Whether variable `d` is a template's own, or declared inside one: no code
+/// is generated for it.
+fn is_pattern_var(ast: &Ast, d: DeclId) -> bool {
+    ast.described_template(d).is_some()
+        || std::iter::successors(ast.decls.get(d).ctx(), |&c| ast.decls.get(c).ctx()).any(|c| {
+            let n = ast.decls.get(c);
+            n.has(DeclFlags::DEPENDENT_CTX)
+                || ast.described_template(c).is_some()
+                || matches!(
+                    n.kind(),
+                    DeclKind::ClassTemplatePartialSpecialization
+                        | DeclKind::VarTemplatePartialSpecialization
+                )
+        })
 }
 
 /// Whether sema left the initializer of variable `d` to code generation
