@@ -2612,6 +2612,10 @@ impl Oven {
         let r = self.eval_var_init(b, g, d, ty, init, top, hu, true, false);
         self.fold_float_ub = float_ub;
         (self.run.lax, self.mem.lax) = lax;
+        if r.is_err() && std::env::var_os("KILN_WP5804_TRACE").is_some() {
+            let state = b.ast().decls.var(d).map(|v| v.eval.state());
+            eprintln!("WP5804 unsettled d{} {state:?}", b.ast().first(d).index());
+        }
         match r {
             Ok(p) | Err(p) => p,
         }

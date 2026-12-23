@@ -3380,7 +3380,12 @@ impl DeclArena {
     }
 
     /// Sets a variable's initializer (write-once, §2.4).
+    #[track_caller]
     pub fn set_init(&mut self, v: DeclId, init: ExprId) -> Result<(), AlreadySet> {
+        let d = self.var_mut(v);
+        if !matches!(d.eval.state(), VarEvalState::NotEvaluated) || d.spec.is_init_final() {
+            proto_second("init", v, "");
+        }
         let r = set_once(&mut self.var_mut(v).init, init, "VarData.init", RawId::raw);
         if r.is_ok() {
             self.bump_decl_gen();
@@ -3428,7 +3433,12 @@ impl DeclArena {
 
     /// Settles variable `v`'s initialization as dynamic
     /// ([`VarSpec::is_init_final`]).
+    #[track_caller]
     pub fn set_init_final(&mut self, v: DeclId) {
+        let d = self.var_mut(v);
+        if d.spec.is_init_final() || matches!(d.eval.state(), VarEvalState::Value(_)) {
+            proto_second("final", v, &format!("{:?}", d.eval.state()));
+        }
         let d = self.var_mut(v);
         d.spec = d.spec.with_init_final(true);
     }
@@ -3449,7 +3459,13 @@ impl DeclArena {
     /// `NotEvaluated → Evaluating` (§9.2). Returns the current state
     /// unchanged as `Err` if it is not `NotEvaluated` (`Evaluating` there
     /// means a self-referential initializer).
+    #[track_caller]
     pub fn begin_eval(&mut self, v: DeclId) -> Result<(), VarEvalState> {
+        let d = self.var_mut(v);
+        if !matches!(d.eval.state(), VarEvalState::NotEvaluated) || d.spec.is_init_final() {
+            let (state, last) = (d.eval.state(), d.spec.is_init_final());
+            proto_second("begin", v, &format!("{state:?} final={last}"));
+        }
         let d = self.var_mut(v);
         match d.eval.state() {
             VarEvalState::NotEvaluated => {
@@ -8024,6 +8040,17 @@ mod snap_range_tests {
             lhs,
         ));
         decode(&a).expect_err("a BinaryOperator without an opcode decoded");
+    }
+}
+
+
+/// PROTOTYPE (WP-5804): a second write of a variable's verdict, traced.
+#[track_caller]
+fn proto_second(what: &str, v: DeclId, state: &str) {
+    if std::env::var_os("KILN_WP5804_TRACE").is_some() {
+        let at = std::panic::Location::caller();
+        let file = at.file().rsplit("crates/").next().unwrap_or("");
+        eprintln!("WP5804 second {what} {file}:{} d{} {state}", at.line(), v.index());
     }
 }
 
