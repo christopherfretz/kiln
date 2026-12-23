@@ -75,6 +75,9 @@ pub struct Ast {
     pub templates: TemplateTables,
     /// Interned constant values (§9).
     pub consts: ConstStore,
+    /// Where the classes are written that a declaration first declares inside
+    /// it (§6.1 "Lexical lists", WP-5596).
+    pub(crate) lexical_lists: crate::lexical_lists::LexicalLists,
     /// Interned reflections (§10, M6).
     pub reflections: ReflectionTable,
     /// Record layouts (spec/types.md §11).
@@ -678,6 +681,7 @@ impl Ast {
             redecls: RedeclTable::new(),
             templates: TemplateTables::default(),
             consts: ConstStore::default(),
+            lexical_lists: crate::lexical_lists::LexicalLists::default(),
             reflections: ReflectionTable::default(),
             layouts: LayoutCache::default(),
             virtuals: ClassCache::default(),
@@ -3189,6 +3193,7 @@ impl Ast {
         r.extend_prefixed("templates", self.templates.heap_bytes());
         r.extend_prefixed("consts", self.consts.heap_bytes());
         r.extend_prefixed("reflections", self.reflections.heap_bytes());
+        r.extend_prefixed("lexical_lists", self.lexical_lists.mem());
         r.extend_prefixed("layouts", self.layouts.heap_bytes());
         r.extend_prefixed("virtuals", self.virtuals.heap_bytes());
         r.extend_prefixed("vtables", self.vtables.heap_bytes());
@@ -3281,28 +3286,6 @@ impl Ast {
     /// Empty for any non-`StringLiteral`.
     pub fn string_token_locs(&self, e: ExprId) -> crate::expr::StringTokenLocs<'_> {
         self.exprs.string_token_locs(e, &self.lists)
-    }
-    /// Classes and enumerations first declared by an elaborated-type-specifier
-    /// written directly inside statement `s` and not listed by any `DeclStmt`
-    /// or class/namespace member list, in creation order (spec/ast.md, WP-5596).
-    pub fn stmt_declared_classes(
-        &self,
-        s: crate::ids::StmtId,
-    ) -> impl Iterator<Item = DeclId> + '_ {
-        self.lists.iter::<DeclId>(self.stmts.declared_classes(s))
-    }
-
-    /// Every `(StmtId, DeclId)` pair in the unit's cold statement-declared-classes
-    /// table, ordered by `StmtId` and then creation order within each statement
-    /// (spec/ast.md, WP-5596).
-    pub fn all_stmt_declared_classes(
-        &self,
-    ) -> impl Iterator<Item = (crate::ids::StmtId, DeclId)> + '_ {
-        self.stmts
-            .all_declared_classes()
-            .iter()
-            .copied()
-            .flat_map(move |(s, list)| self.lists.iter::<DeclId>(list).map(move |d| (s, d)))
     }
 }
 

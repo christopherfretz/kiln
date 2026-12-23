@@ -213,6 +213,9 @@ pub struct ParseOptions {
     /// (`KILN_DECL_ORDER_VERIFY`, spec/ast.md §4.6); implies
     /// [`Self::decl_extents`].
     pub decl_order_verify: bool,
+    /// Check the lexical lists at the end of the unit
+    /// (`KILN_VERIFY_LEXICAL_LISTS`, spec/ast.md §6.1).
+    pub verify_lexical_lists: bool,
     /// Record the clause-extent table (`-fkiln-clause-extents`; spec/ast.md
     /// §27, WP-3703): off by default.
     pub clause_extents: bool,
@@ -346,6 +349,7 @@ impl Default for ParseOptions {
             odr_uses: false,
             drain_inst_chains: false,
             decl_order_verify: false,
+            verify_lexical_lists: false,
             decl_extents: false,
             ns_layout: true,
             clause_extents: false,
@@ -873,6 +877,9 @@ fn finish_tu<'a, 'sm>(
     }
     if opts.decl_order_verify {
         s.report_decl_order_violations(src.source_manager());
+    }
+    if opts.verify_lexical_lists {
+        s.report_lexical_list_faults();
     }
     if opts.verify_odr_uses {
         s.report_odr_use_faults();

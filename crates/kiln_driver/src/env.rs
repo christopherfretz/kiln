@@ -92,6 +92,14 @@ pub(crate) fn verify_written_refs(env: &Environment) -> bool {
     env.var_os("KILN_VERIFY_WRITTEN_REFS").is_some_and(|v| v == "1")
 }
 
+/// Whether `KILN_VERIFY_LEXICAL_LISTS=1` is set in `env`: at the end of the
+/// unit every declaration is checked to be in one lexical list, or in none for
+/// a reason of the table in spec/ast.md §6.1, a fault being an error
+/// `drv_verify_lexical_lists` (`cargo xtask test` sets it for every compile).
+pub(crate) fn verify_lexical_lists(env: &Environment) -> bool {
+    env.var_os("KILN_VERIFY_LEXICAL_LISTS").is_some_and(|v| v == "1")
+}
+
 /// Whether `KILN_VERIFY_ODR_USES=1` is set in `env`: the odr-use records
 /// are recorded and checked against every definition of the unit (V1)
 /// and, in a compile to code, against the module (V2), a fault being an

@@ -3410,12 +3410,6 @@ fn collect_class_members_named(
         }
         step(1);
         for m in ast.decls.members(cls) {
-            let md = ast.decls.get(m);
-            if matches!(md.kind(), DeclKind::CXXRecord | DeclKind::Enum)
-                && md.ctx().is_none_or(|p| ast.first(p) != ast.first(cls))
-            {
-                continue;
-            }
             let m = ast.described_template(m).unwrap_or(m);
             if ast.decls.get(m).name() == name && !out.contains(&m) {
                 out.push(m);

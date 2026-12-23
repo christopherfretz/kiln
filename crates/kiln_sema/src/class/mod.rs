@@ -892,7 +892,6 @@ impl Sema<'_, '_> {
     pub fn act_on_start_delayed_class(&mut self, r: DeclId) -> DeclId {
         let prev = self.ctx;
         self.scopes.push(Scope::new(ScopeKind::Record, Some(r)));
-        self.delayed_classes.push(r);
         self.ctx = r;
         prev
     }
@@ -900,9 +899,6 @@ impl Sema<'_, '_> {
     /// Leaves the scope entered by [`Sema::act_on_start_delayed_class`],
     /// restoring `prev_ctx`.
     pub fn act_on_finish_delayed_class(&mut self, r: DeclId, prev_ctx: DeclId) {
-        if self.delayed_classes.last() == Some(&r) {
-            self.delayed_classes.pop();
-        }
         if self.scopes.last().is_some_and(|s| s.kind == ScopeKind::Record && s.entity == Some(r)) {
             self.scopes.pop();
         }

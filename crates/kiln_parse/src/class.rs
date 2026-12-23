@@ -739,6 +739,7 @@ impl Parser<'_, '_> {
         // A lead pending outside (a class defined in a template head's
         // default argument) waits for the class's end (spec/ast.md §19.3).
         let outer_lead = self.ext_lead.take();
+        let lexical = self.s.open_lexical_class(r);
         if self.at(Punct::LBrace) {
             let open = self.bump().span.lo;
             let members_mark = self.s.written_ref_len();
@@ -793,6 +794,7 @@ impl Parser<'_, '_> {
                 if then_semi { "semi" } else { "nosemi" }
             )
         });
+        self.s.close_lexical_class(lexical);
         self.s.act_on_finish_record_definition(r, then_semi);
         let class = self.late.pop();
         if let Some(mut class) = class {
@@ -834,6 +836,7 @@ impl Parser<'_, '_> {
         let heads = self.s.act_on_reenter_template_scopes(r);
         self.trace(|p| format!("start_delayed_class({})", p.decl_name(r)));
         let prev_ctx = self.s.act_on_start_delayed_class(r);
+        let lexical = self.s.open_lexical_class(r);
         // Default arguments, exception specifications and default member
         // initializers are parts of the class's declarations: they replay
         // under its re-opened extent; member bodies do not, except the body
@@ -905,6 +908,7 @@ impl Parser<'_, '_> {
             self.s.act_on_finish_late_member_parts(r);
         }
         self.trace(|p| format!("finish_delayed_class({})", p.decl_name(r)));
+        self.s.close_lexical_class(lexical);
         self.s.act_on_finish_delayed_class(r, prev_ctx);
         self.s.act_on_exit_reentered_template_scopes(heads);
     }
@@ -1208,8 +1212,10 @@ impl Parser<'_, '_> {
         let fn_try = self.eat_kw(Kw::Try);
         self.trace(|p| format!("start_function_def({})", p.decl_name(f)));
         self.s.act_on_start_function_def(f);
+        // A constructor's mem-initializers are part of its body
+        // ([dcl.fct.def.general]/1).
+        let lexical = self.s.open_lexical_stmt();
         let had_colon = self.at(Punct::Colon);
-        self.s.push_stmt_tag_frame();
         if had_colon {
             let colon = self.bump().span.lo;
             let mut count = 0usize;
@@ -1276,14 +1282,13 @@ impl Parser<'_, '_> {
             self.trace(|_| "mem_initializers(0)".to_owned());
             self.s.act_on_mem_initializers(f, &[], None);
         }
-        let mem_init_tags = self.s.pop_stmt_tag_frame();
         if !self.at(Punct::LBrace) {
             if !had_colon {
                 self.expected_here("'{'");
             }
             let l = self.loc();
             let body = self.s.act_on_compound(&[], l, l);
-            self.s.prepend_stmt_declared_classes(body, &mem_init_tags);
+            self.s.close_lexical_stmt(lexical, Some(body));
             self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
             self.s.act_on_finish_function_def(f, body, l);
             return;
@@ -1300,7 +1305,7 @@ impl Parser<'_, '_> {
                 }
                 None => (p.s.act_on_compound(&[], try_loc, try_loc), try_loc),
             });
-            self.s.prepend_stmt_declared_classes(body, &mem_init_tags);
+            self.s.close_lexical_stmt(lexical, Some(body));
             self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
             self.sync_attr_macros();
             self.s.act_on_finish_function_def(f, body, end);
@@ -1311,7 +1316,7 @@ impl Parser<'_, '_> {
         }
         let body_wmark = self.s.ast.written_refs.len() as u32;
         let (body, rbrace) = self.fn_body_fp(|p| p.parse_compound(false));
-        self.s.prepend_stmt_declared_classes(body, &mem_init_tags);
+        self.s.close_lexical_stmt(lexical, Some(body));
         self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
         self.sync_attr_macros();
         self.s.act_on_finish_function_def(f, body, rbrace);

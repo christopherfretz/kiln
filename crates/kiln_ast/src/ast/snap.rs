@@ -29,6 +29,7 @@
 //! | `split_greaters` | state | as data (spec/ast.md §21.2) |
 //! | `builtin_literals` | transient | not written; read back empty: a consumer's table holds its own literals only (spec/ast.md §22.4) |
 //! | `odr_uses` | state | as data, its query cache left out: a consumer that records continues the prefix's records, and one that does not drops them; a consumer that records refuses a snapshot made without records (spec/ast.md §29.6.11) |
+//! | `lexical_lists` | state | as data, then checked: the overlay of the lexical lists (spec/ast.md §6.1) |
 
 use std::sync::Arc;
 
@@ -76,17 +77,10 @@ impl Ast {
         self.consts.check_reflections(&self.reflections)?;
         self.decls.check_restored_bases(&self.lists)?;
         self.exprs.check_restored_paths(&self.lists, self.decls.base_spec_count())?;
-        for &(_, list) in self.stmts.all_declared_classes() {
-            for d in self.lists.iter::<DeclId>(list) {
-                let idx = d.index() as usize;
-                if idx == 0 || idx > self.decls.len() {
-                    return Err("statement declared_classes decl out of range");
-                }
-            }
-        }
         if self.tu.index() as usize > self.decls.len() {
             return Err("translation unit declaration out of range");
         }
+        self.lexical_lists.check_restored()?;
         self.decl_extents.check_restored(self.decls.len())?;
         self.clause_extents.check_restored(
             self.decls.len(),
@@ -208,6 +202,7 @@ impl Snap for Ast {
             builtin_literals: _,
             static_init_facts: _,
             odr_uses,
+            lexical_lists,
             availability_target: _,
             eval_rejected,
             dependent_libraries,
@@ -249,6 +244,7 @@ impl Snap for Ast {
         dependent_libraries.put(w);
         inst.put(w);
         odr_uses.put(w);
+        lexical_lists.put(w);
     }
 
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapError> {
@@ -284,6 +280,7 @@ impl Snap for Ast {
         let dependent_libraries = timed(r, "Ast.dependent_libraries")?;
         let inst = timed(r, "Ast.inst")?;
         let odr_uses = timed(r, "Ast.odr_uses")?;
+        let lexical_lists = timed(r, "Ast.lexical_lists")?;
         let restored_decls = u32::try_from(decls.len()).unwrap_or(u32::MAX);
         let ast = Ast {
             types,
@@ -322,6 +319,7 @@ impl Snap for Ast {
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
             odr_uses,
+            lexical_lists,
             availability_target: None,
             eval_rejected,
             dependent_libraries,
@@ -370,6 +368,7 @@ impl Snap for Ast {
         .field::<Vec<crate::ids::StringLitId>>("dependent_libraries")
         .field::<InstantiationMeter>("inst")
         .field::<crate::odr_uses::OdrUses>("odr_uses")
+        .field::<crate::lexical_lists::LexicalLists>("lexical_lists")
         .finish();
     fn schema(s: &mut Schema) {
         let d = Desc::new("root")
@@ -405,7 +404,8 @@ impl Snap for Ast {
             .field::<Option<Box<super::EvalRejected>>>("eval_rejected")
             .field::<Vec<crate::ids::StringLitId>>("dependent_libraries")
             .field::<InstantiationMeter>("inst")
-            .field::<crate::odr_uses::OdrUses>("odr_uses");
+            .field::<crate::odr_uses::OdrUses>("odr_uses")
+            .field::<crate::lexical_lists::LexicalLists>("lexical_lists");
         if s.register::<Self>(d) {
             Arc::<Interner>::schema(s);
             TypeContext::schema(s);
@@ -438,6 +438,7 @@ impl Snap for Ast {
             Vec::<crate::ids::StringLitId>::schema(s);
             InstantiationMeter::schema(s);
             crate::odr_uses::OdrUses::schema(s);
+            crate::lexical_lists::LexicalLists::schema(s);
         }
     }
 }

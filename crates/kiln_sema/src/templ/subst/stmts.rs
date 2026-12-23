@@ -358,18 +358,7 @@ impl Substituter<'_, '_, '_> {
                     return Err(SubstFail);
                 }
                 let mut out = Vec::with_capacity(ds.len());
-                let mut pat_out = Vec::with_capacity(ds.len());
                 for (i, &d) in ds.iter().enumerate() {
-                    // WP-5596: a reference-only elaborated tag listed in a
-                    // pattern `DeclStmt` (`struct Q *p;`, `int n = sizeof(struct Q *);`)
-                    // is lexical metadata on the pattern; skip it here so
-                    // instantiations keep their exact existing types and IR.
-                    if ds.len() > 1
-                        && matches!(self.sema.kind_of(d), DeclKind::CXXRecord | DeclKind::Enum)
-                        && self.sema.ast.definition(d) != Some(d)
-                    {
-                        continue;
-                    }
                     let r = match self.sema.kind_of(d) {
                         // A pack expansion may declare nothing.
                         DeclKind::Using | DeclKind::UnresolvedUsingValue => {
@@ -381,10 +370,7 @@ impl Substituter<'_, '_, '_> {
                         _ => self.local_decl(d).map(Some),
                     };
                     match r {
-                        Ok(Some(x)) => {
-                            out.push(x);
-                            pat_out.push(d);
-                        }
+                        Ok(Some(x)) => out.push(x),
                         Ok(None) => {}
                         Err(f) => {
                             // This declaration and the ones after it are
@@ -409,7 +395,7 @@ impl Substituter<'_, '_, '_> {
                 if out.len() > 1 {
                     // [dcl.spec.auto.general]/8 with the substituted
                     // initializers' deductions.
-                    let items: Vec<_> = pat_out
+                    let items: Vec<_> = ds
                         .iter()
                         .zip(&out)
                         .map(|(&d, &v)| (v, self.sema.group_placeholder(d)))

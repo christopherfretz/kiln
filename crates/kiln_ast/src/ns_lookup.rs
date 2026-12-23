@@ -2724,21 +2724,18 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     /// True when `x` is a class or enumeration declaration of a
-    /// namespace (semantically, an `extern "C++"` or `export` block
-    /// included; lexically it may sit inside a class body when declared
-    /// by an elaborated-type-specifier): not a template's pattern, a
-    /// specialization, a friend tag, or an implicit declaration. An
-    /// elaborated-type-specifier may have declared it
-    /// ([basic.scope.pdecl]/7, [dcl.type.elab]/3).
+    /// namespace (lexically, an `extern "C++"` or `export` block
+    /// included): not a template's pattern, a specialization or an
+    /// implicit declaration. An elaborated-type-specifier may have
+    /// declared it ([basic.scope.pdecl]/7, [dcl.type.elab]/3).
     fn is_tag(&self, x: DeclId) -> bool {
         let ast = self.ast;
         let decl = ast.decls.get(x);
         matches!(decl.kind(), DeclKind::CXXRecord | DeclKind::Enum)
             && !decl.has(DeclFlags::IMPLICIT)
-            && decl.misc().friend() == FriendKind::None
             && ast.described_template(x).is_none()
             && ast.spec_info(x).is_none()
-            && decl.ctx().is_some_and(|c| {
+            && ast.decls.lexical_ctx(x).is_some_and(|c| {
                 matches!(
                     ast.decls.get(c).kind(),
                     DeclKind::Namespace
@@ -2750,11 +2747,11 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     /// The declarations that carry tag declaration `r` ([`View::is_tag`]):
-    /// the members of its enclosing namespace/linkage/export lexical context
-    /// whose declaration as written contains it (`struct C { struct Impl* p; };`
-    /// for `Impl`, `void f(struct E*);` for `E`, `struct G* q;` for `G`,
-    /// `struct S {} s;` for `S`), which a move takes along as text, moving the
-    /// name they declare with them ([basic.scope.pdecl]/7). Empty for a
+    /// the members of its lexical context whose declaration as written
+    /// contains it (`struct C { struct Impl* p; };` for `Impl`,
+    /// `void f(struct E*);` for `E`, `struct G* q;` for `G`, `struct S {}
+    /// s;` for `S`), which a move takes along as text, moving the name
+    /// they declare with them ([basic.scope.pdecl]/7). Empty for a
     /// declaration of its own (`struct T;`). `None` when the
     /// declaration-extent table has no row for `r` (the table was off, a
     /// module image): not known. O(log n) in the context's members after
@@ -2763,21 +2760,7 @@ impl<'a, 'c> View<'a, 'c> {
         let ast = self.ast;
         let own = self.extent_file_range(ast.decl_extent(r)?.own)?;
         let mut out = Vec::new();
-        let mut start_ctx = ast.decls.lexical_ctx(r);
-        for _ in 0..CHAIN_BOUND {
-            let Some(c) = start_ctx else { break };
-            if matches!(
-                ast.decls.get(c).kind(),
-                DeclKind::Namespace
-                    | DeclKind::TranslationUnit
-                    | DeclKind::LinkageSpec
-                    | DeclKind::Export
-            ) {
-                break;
-            }
-            start_ctx = ast.decls.lexical_ctx(c);
-        }
-        let mut ctxs: Vec<DeclId> = start_ctx.into_iter().collect();
+        let mut ctxs: Vec<DeclId> = ast.decls.lexical_ctx(r).into_iter().collect();
         let (lo, hi) = (own.lo.to_raw(), own.hi.to_raw());
         let mut depth = 0;
         while let Some(c) = ctxs.pop() {
@@ -6285,34 +6268,13 @@ impl<'a, 'c> View<'a, 'c> {
         let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
         // The classes its elaborated-type-specifiers declare
         // ([`View::tag_carriers`]): members of its lexical context
-        // written inside it, plus namespace-scope tags lexically listed in
-        // `d`'s own class body (or nested class bodies).
+        // written inside it.
         if let Some(c) = ast.decls.lexical_ctx(d) {
             let spans = self.ctx_spans(c);
             let first = spans.rows.partition_point(|&(l, _, _)| l < lo);
             for &(_, _, m) in spans.rows[first..].iter().take_while(|&&(l, _, _)| l <= hi) {
                 if m != d && self.is_tag(m) {
                     names.push(ast.decls.get(m).name());
-                }
-            }
-        }
-        if matches!(
-            decl.kind(),
-            DeclKind::CXXRecord
-                | DeclKind::ClassTemplate
-                | DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization
-        ) {
-            let mut stack = vec![(d, 0u32)];
-            while let Some((c, depth)) = stack.pop() {
-                if let Some(body) = class_direct_body(ast, c) {
-                    for m in ast.members(body) {
-                        if self.is_tag(m) {
-                            names.push(ast.decls.get(m).name());
-                        } else if depth < NEST_BOUND && class_direct_body(ast, m).is_some() {
-                            stack.push((m, depth + 1));
-                        }
-                    }
                 }
             }
         }
@@ -7131,11 +7093,6 @@ impl<'a, 'c> View<'a, 'c> {
                             step(1);
                             let md = ast.decls.get(m);
                             if md.has(DeclFlags::IMPLICIT) {
-                                continue;
-                            }
-                            if matches!(md.kind(), DeclKind::CXXRecord | DeclKind::Enum)
-                                && md.ctx().is_none_or(|p| ast.first(p) != ast.first(body))
-                            {
                                 continue;
                             }
                             let nested = match md.kind() {
