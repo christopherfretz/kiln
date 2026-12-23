@@ -560,14 +560,14 @@ impl Sema<'_, '_> {
     /// Whether code generation folds initializer `e` of a variable of type
     /// `ty` again when it is not constant: a scalar or an initializer list
     /// (spec/ast.md §25.1).
-    pub(crate) fn folds_again(&self, ty: QualType, e: ExprId) -> bool {
+    fn folds_again(&self, ty: QualType, e: ExprId) -> bool {
         self.is_fold_scalar(ty) || self.ast.exprs.get(e).kind() == ExprKind::InitListExpr
     }
 
     /// Whether code generation folds an initializer of type `ty` again
     /// when it is not constant (`kiln_codegen` `fold::is_scalar`):
     /// arithmetic, enumeration, pointer, pointer to member or vector.
-    pub(crate) fn is_fold_scalar(&self, ty: QualType) -> bool {
+    fn is_fold_scalar(&self, ty: QualType) -> bool {
         matches!(
             self.ast.types.canonical_view(ty),
             TypeView::Builtin(_)
@@ -604,7 +604,7 @@ impl Sema<'_, '_> {
     /// temporary ([class.temporary]/6) that has a non-trivial destructor
     /// and no constant value: its dynamic initialization registers that
     /// destructor (`kiln_codegen` `register_temporary_dtor`).
-    pub(crate) fn extends_destroyed_temporary(&self, e: ExprId) -> bool {
+    fn extends_destroyed_temporary(&self, e: ExprId) -> bool {
         let ast = &self.ast;
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {

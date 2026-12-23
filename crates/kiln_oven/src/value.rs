@@ -2660,7 +2660,7 @@ impl Oven {
         self.mem.ctx = ctx;
         self.mem.heap_allocs = 0;
         self.run.nesting += 1;
-        let steps0 = if charge || self.capped { saved.0.steps } else { 0 };
+        let steps0 = if charge { saved.0.steps } else { 0 };
         self.run.counters = Counters { steps: steps0, ..Counters::default() };
         self.run.depth_base = depth_base;
         if charge {
@@ -2751,9 +2751,6 @@ impl Oven {
             self.mem.peak = self.mem.peak.max(inner_peak);
             self.mem.heap_allocs += inner_heap_allocs;
             self.run.maxd = self.run.maxd.max(inner_maxd);
-        } else if self.capped {
-            self.run.counters.steps = measured.0.steps;
-            self.mem.allocated = inner_allocated;
         }
         let in_sess = sess.is_some();
         if let Some(sv) = sess {

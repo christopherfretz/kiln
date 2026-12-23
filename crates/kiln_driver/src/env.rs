@@ -84,7 +84,7 @@ pub(crate) fn static_init_facts(env: &Environment) -> bool {
 }
 
 /// Whether the start-up summary is computed: always, unless
-/// `KILN_STARTUP_SUMMARY=0` is set in `env` (spec/ast.md §30.6; a switch
+/// `KILN_STARTUP_SUMMARY=0` is set in `env` (spec/ast.md §25.7; a switch
 /// of the tests and of measurements, not a product option).
 pub(crate) fn startup_summary(env: &Environment) -> bool {
     env.var_os("KILN_STARTUP_SUMMARY").is_none_or(|v| v != "0")

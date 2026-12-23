@@ -331,7 +331,7 @@ pub struct FrontEnd<'r, 'sm> {
     /// this unit, not those of a PCH prefix or an imported module file.
     pub token_table: Option<&'r TokenTable>,
     /// What the unit may do at program start-up, in two conservative bits
-    /// ([`ParsedTu::startup_summary`], spec/ast.md §30): computed without
+    /// ([`ParsedTu::startup_summary`], spec/ast.md §25.7): computed without
     /// an option; `None` in C.
     pub startup_summary: Option<StartupSummary>,
     /// Paths the result depends on: every `#embed` read (even when the

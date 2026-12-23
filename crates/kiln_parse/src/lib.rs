@@ -183,7 +183,7 @@ pub struct ParseOptions {
     /// spec/ast.md §25): off by default.
     pub static_init_facts: bool,
     /// Compute the start-up summary ([`ParsedTu::startup_summary`];
-    /// spec/ast.md §30): on by default, in every C++ parse. Off only to
+    /// spec/ast.md §25.7): on by default, in every C++ parse. Off only to
     /// measure or check the computation (`KILN_STARTUP_SUMMARY=0`).
     pub startup_summary: bool,
     /// Record the function-name span table (`-fkiln-fn-names`,
@@ -434,7 +434,7 @@ pub struct ParsedTu {
     /// The AST.
     pub ast: Ast,
     /// What the unit may do at program start-up, in two conservative bits
-    /// (spec/ast.md §30); `None` in C, for a prefix, and when
+    /// (spec/ast.md §25.7); `None` in C, for a prefix, and when
     /// [`ParseOptions::startup_summary`] is off.
     pub startup_summary: Option<kiln_ast::static_init::StartupSummary>,
     /// The TU's constant evaluator.

@@ -966,7 +966,7 @@ pub struct Args {
     /// variable of the main file (spec/ast.md §29.6.8).
     pub dump_odr_uses: bool,
     /// `-fkiln-dump-startup-summary` (`-fsyntax-only` and codegen): print
-    /// the unit's start-up summary, one line (spec/ast.md §30.5).
+    /// the unit's start-up summary, one line (spec/ast.md §25.7).
     pub dump_startup_summary: bool,
     /// A module built in process for an importer: it records no odr-use
     /// records and checks none, whatever the environment says

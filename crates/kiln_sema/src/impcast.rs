@@ -501,6 +501,15 @@ impl Sema<'_, '_> {
         self.emit(d);
     }
 
+    /// Whether `e` is a floating literal, possibly signed, whose value
+    /// truncated toward zero the integer type `to` holds ([conv.fpint]/1).
+    pub(crate) fn float_literal_fits(&self, e: ExprId, to: QualType) -> bool {
+        let Some((kind, bits)) = self.float_literal_value(e) else { return false };
+        let Some(w) = int_width(self, to) else { return false };
+        soft::to_int(kind, bits)
+            .is_some_and(|(neg, mag, _)| representable(neg, mag, w, int_signed(self, to)))
+    }
+
     /// The value of a floating literal, possibly under a unary `+`/`-`
     /// (clang's `IsLiteral` case).
     fn float_literal_value(&self, e: ExprId) -> Option<(FloatKind, u128)> {
