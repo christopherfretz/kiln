@@ -17,6 +17,7 @@ use std::sync::LazyLock;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::lexical_lists::{LexicalList, NotRecorded, Unlisted};
+use kiln_ast::lexical_text::TextSkip;
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::{Ast, DeclId, StmtId};
 use kiln_driver::env::Environment;
@@ -1449,7 +1450,8 @@ fn every_position_in_every_scope_is_in_one_list() {
             .to_vec();
             let rep = run_front_end("kiln++", &args, checked(), |fe| {
                 let mut faults = check_matrix_program(fe.ast, fe.sm, &want);
-                let check = fe.ast.lexical_text_check().unwrap();
+                let mut check = fe.ast.lexical_text_check().unwrap().clone();
+                check.skips.remove(&TextSkip::ExplicitInstantiation);
                 if fe.diags.error_count() == 0
                     && (!check.skips.is_empty() || (check.compared as usize) < want.listers.len())
                 {
@@ -2478,4 +2480,27 @@ fn delayed_attributes_includes_and_fragments_are_compared_with_the_text() {
             assert!(out.contains(&line), "{name}: {line}{out}");
         }
     }
+}
+
+/// An explicit instantiation of a class is counted, each one the text has: the
+/// class has the place of its first mention only. Its members and the
+/// instantiation of a function or variable are not counted.
+#[test]
+fn explicit_instantiations_of_classes_are_counted() {
+    let src = "template<class T> struct A { struct I { struct Q0 *p; }; void f() { } };\n\
+               template<class T> void g() { } template<class T> int v = 0;\n\
+               namespace n { template<class T> struct B { }; }\n\
+               A<int> *a;\n\
+               template struct A<int>;\n\
+               extern template struct A<long>;\n\
+               namespace n { extern template struct B<int>; template struct B<int>; }\n\
+               extern \"C++\" { template struct A<long>; template struct A<char>::I; }\n\
+               template void g<int>(); template int v<int>; template void A<short>::f();\n";
+    parse_cpp("explicit_inst_wp5596", src, &[], |ast| {
+        let check = ast.lexical_text_check().unwrap();
+        // `A`, `I`, `Q0` and `B`.
+        assert_eq!(check.compared, 4);
+        let skips: Vec<_> = check.skips.iter().map(|(&why, &n)| (why, n)).collect();
+        assert_eq!(skips, [(TextSkip::ExplicitInstantiation, 6)]);
+    });
 }

@@ -44,6 +44,9 @@ pub enum TextSkip {
     Restored,
     /// It has no place in a file.
     Unliftable,
+    /// An explicit instantiation of a class, each one written: the class has
+    /// one place, that of its first mention.
+    ExplicitInstantiation,
     /// C: declared in an enumerator, whose enumeration lists it.
     CEnumerator,
     /// The unit has an error.
@@ -108,6 +111,19 @@ impl Ast {
                 continue;
             };
             *skips.entry(why).or_insert(0) += 1;
+        }
+        for (d, written) in self.templates.explicit_inst_qualifiers_iter() {
+            if self.decls.get(d).kind().payload() != PayloadClass::Record {
+                continue;
+            }
+            let why = if !self.has_lexical_lists(d) {
+                TextSkip::Restored
+            } else if text.errors {
+                TextSkip::UnitErrors
+            } else {
+                TextSkip::ExplicitInstantiation
+            };
+            *skips.entry(why).or_insert(0) += written.len() as u32;
         }
         tags.sort();
         let bodies = self.text_bodies(sm, text);

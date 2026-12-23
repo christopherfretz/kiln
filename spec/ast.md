@@ -11731,10 +11731,11 @@ not carry them, and is unchanged. For what an image restored, `lexical_members`,
 scope or statement: a scope the importer's own text opens (its translation
 unit, its own part of a namespace) is recorded, and its list has the
 declarations an image restored into it where `members` has them, each with a
-`NotRecorded` owner; a namespace part the image restored is not recorded. An explicit specialization
-is the declaration its first mention made. If a module mentions `X<int>` and
-the importer defines it (`template<> struct X<int> { ... };`), the class and its
-members are the importer's text and recorded.
+`NotRecorded` owner; a namespace part the image restored is not recorded. An
+explicit specialization is the declaration its first mention made. If a module
+mentions `X<int>` and the importer defines it
+(`template<> struct X<int> { ... };`), the class and its members are the
+importer's text and recorded.
 
 **Verification.** `KILN_VERIFY_LEXICAL_LISTS=1` checks at the end of the unit
 (`Ast::verify_lexical_lists`), over the arenas and not by a walk from the
@@ -11791,6 +11792,7 @@ The comparison with the text leaves out, and counts (`TextSkip`):
 | `BeforeParse` | declared in the precompiled header, which was checked when it was made |
 | `Restored` | restored from a module's declaration image |
 | `Unliftable` | it has no location |
+| `ExplicitInstantiation` | `template struct A<int>;` or `extern template struct A<int>;`, each one written: the class has one location, that of its first mention |
 | `CEnumerator` | C's exception above |
 | `UnitErrors` | the unit has an error |
 
