@@ -5,6 +5,7 @@
 
 mod scratch;
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -1219,7 +1220,8 @@ fn a_partial_specialization_chosen_without_a_token_is_not_certified() {
     ];
     let mut every = "struct X { X(); };\n".to_owned();
     for (i, (clause, ..)) in clauses.iter().enumerate() {
-        every += &format!(
+        write!(
+            every,
             "template<class T> struct Y{i} {{ Y{i}(); }};\n\
              template<class T> struct Z{i} {{}};\n\
              template<class T> requires ({clause}) struct Z{i}<T *> {{}};\n\
@@ -1227,7 +1229,8 @@ fn a_partial_specialization_chosen_without_a_token_is_not_certified() {
              template<class T> requires ({clause}) constexpr int v{i}<T *> = 2;\n\
              Z{i}<X *> a{i}; Z{i}<Y{i}<int> *> b{i};\n\
              int c{i} = v{i}<X *> + v{i}<Y{i}<char> *>;\n"
-        );
+        )
+        .unwrap();
     }
     let dir = scratch("constraint-accounts-chosen-partial");
     std::fs::write(dir.join("a.cpp"), source).unwrap();
@@ -1383,6 +1386,34 @@ fn a_trait_that_converts_to_a_base_counts() {
     trait_cases("converts", types, &cases, None);
 }
 
+/// Known gap, WP-5834: only a trait written in the constraint itself counts.
+/// One behind the name of a variable template or of a class template
+/// completes the same class, and the key is still certified on both sides of
+/// a flip.
+#[test]
+fn a_trait_reached_through_a_name_is_not_counted_yet() {
+    let types = "struct E {}; struct B { int b; }; struct X {};\n\
+        #ifdef FLIP\n\
+        template<class T> struct Tr { using type = E; };\n\
+        #else\n\
+        template<class T> struct Tr { using type = B; };\n\
+        #endif\n\
+        template<class T> struct D : Tr<T>::type {};\n\
+        template<bool b> struct K { static constexpr bool value = b; };\n\
+        template<class T> constexpr bool empty_v = __is_empty(T);\n\
+        template<class T> struct empty : K<__is_empty(T)> {};\n\
+        template<class U, class T> constexpr bool base_v = __is_base_of(U, T);\n\
+        template<class F, class T> constexpr bool conv_v = __is_convertible(F, T);\n";
+    let cases = [
+        ("!empty_v<T>", "D<X>", false, true),
+        ("!empty<T>::value", "D<X>", false, true),
+        ("base_v<B, T>", "D<X>", false, true),
+        ("conv_v<T *, B *>", "D<X>", false, true),
+        ("!empty_v<D<T>>", "X", false, true),
+    ];
+    trait_cases("named", types, &cases, None);
+}
+
 /// Checks each clause with its argument at both levels and with both
 /// definitions of `Tr`: whether the key counts a lookup, and whether the
 /// other definition flips the answer. `partial` names a key of the types.
@@ -1494,10 +1525,12 @@ fn a_type_trait_counts_unless_it_reads_no_function() {
     let asked: Vec<_> = traits().filter(|t| !has(other, t)).collect();
     for (i, name) in asked.iter().enumerate() {
         let operands = if has(binary, name) { "T, T" } else { "T" };
-        source += &format!(
+        write!(
+            source,
             "template<class T> concept C{i}_ = {name}({operands}) == 0 || true;\n\
              static_assert(C{i}_<D> && C{i}_<X<N<{i}> *>> && C{i}_<X<char *>>);\n"
-        );
+        )
+        .unwrap();
     }
     let dir = scratch("constraint-accounts-every-trait");
     std::fs::write(dir.join("a.cpp"), source).unwrap();

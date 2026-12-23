@@ -282,23 +282,7 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
         ExprKind::CStyleCastExpr
         | ExprKind::CXXFunctionalCastExpr
         | ExprKind::CXXStaticCastExpr
-        | ExprKind::CXXUnresolvedConstructExpr => {
-            // A glvalue cast is written with a reference to the type of `e`.
-            let to = ex.cast_written_type(e).unwrap_or(n.ty());
-            let bound = match ast.types.view(to.ty()) {
-                TypeView::LValueRef(t) | TypeView::RValueRef(t) => Some(t),
-                _ => n.value_category().is_glvalue().then_some(to),
-            };
-            let own_type = |x: ExprId| {
-                bound.is_some_and(|t| ast.types.canonical(t) == ast.types.canonical(ex.get(x).ty()))
-            };
-            let least = |t, least| known(ast, t, args) >= least;
-            let operands = ex.children(e, &ast.lists);
-            let built_in = least(to, Known::Number)
-                && operands.iter().all(|&x| least(ex.get(x).ty(), Known::OpenPointer));
-            let binds = operands.len() == 1 && operands.into_iter().all(own_type);
-            !(built_in || binds)
-        }
+        | ExprKind::CXXUnresolvedConstructExpr => cast_can_select(ast, e, args),
         // `x.~T()`: the callee tells.
         ExprKind::CallExpr => {
             let callee = ex.first_child(e, &ast.lists).map(|x| ex.get(x).kind());
@@ -349,6 +333,29 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
         // A form not proven to select nothing, and any kind added later.
         _ => true,
     }
+}
+
+/// Whether cast `e` can call a constructor or a conversion function. One of a
+/// number or a pointer to a number does not, nor one to a reference to the
+/// type of its operand, which binds it.
+fn cast_can_select(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
+    let ex = &ast.exprs;
+    let n = ex.get(e);
+    // A glvalue cast is written with a reference to the type of `e`.
+    let to = ex.cast_written_type(e).unwrap_or(n.ty());
+    let bound = match ast.types.view(to.ty()) {
+        TypeView::LValueRef(t) | TypeView::RValueRef(t) => Some(t),
+        _ => n.value_category().is_glvalue().then_some(to),
+    };
+    let own_type = |x: ExprId| {
+        bound.is_some_and(|t| ast.types.canonical(t) == ast.types.canonical(ex.get(x).ty()))
+    };
+    let least = |t, least| known(ast, t, args) >= least;
+    let operands = ex.children(e, &ast.lists);
+    let built_in = least(to, Known::Number)
+        && operands.iter().all(|&x| least(ex.get(x).ty(), Known::OpenPointer));
+    let binds = operands.len() == 1 && operands.into_iter().all(own_type);
+    !(built_in || binds)
 }
 
 /// Whether `e` is a trait that looks into a type which can be a class made
@@ -443,9 +450,8 @@ impl Behind {
             (true, true) => Known::OpenPointer,
             (true, false) => Known::Pointer,
             (false, true) if self.reference => Known::OpenRef,
-            (false, true) => inner,
             (false, false) if self.array => Known::Finished,
-            (false, false) => inner,
+            (false, _) => inner,
         }
     }
 }

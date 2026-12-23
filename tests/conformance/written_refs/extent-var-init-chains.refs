@@ -660,6 +660,15 @@ keys  key=partial:Pick@22:37<false, Meta, Other> place=unplaced reason=unrecorde
 keys  key=partial:Pick@22:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@22:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@22:37<false, Meta, Other> root[2]=Other
+keys  key=sat:Cm@129:28<D6> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Cm@129:28<D6> place=written:concept@130:39
+keys  key=sat:Cm@129:28<D6> place=written:concept@131:39
+keys  key=sat:Cm@129:28<D6> made=tokenless:129:52  builtin-conversion -> (builtin) in=Cm@129:28 spec=Cm@129:28 how=builtin
+keys  key=sat:Cm@129:28<D6> made=tokenless:129:65  builtin-conversion -> (builtin) in=Cm@129:28 spec=Cm@129:28 how=builtin
+keys  key=sat:Cm@129:28<D6> made=tokenless:129:70  builtin-conversion -> (builtin) in=Cm@129:28 spec=Cm@129:28 how=builtin
+keys  key=sat:Cm@129:28<D6> root[0]=requires (D6 *p) { }
+keys  key=sat:Cm@129:28<D6> root[1]=X((D6 *)nullptr).v == 1
+keys  key=sat:Cm@129:28<D6> unaccounted-misses=1
 token-less  31:53  builtin-conversion -> (builtin) in=S::operator D6 *@31:22 how=builtin
 token-less  32:55  builtin-conversion -> (builtin) in=SC::operator D6C *@32:23 how=builtin
 token-less  41:21  conversion-function -> S::operator D6 *@31:22 in=m@41:15 how=member
