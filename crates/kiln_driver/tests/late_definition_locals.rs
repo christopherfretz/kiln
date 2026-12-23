@@ -348,7 +348,7 @@ fn an_importer_answers_as_the_text() {
             for o in ["-O0", "-O2"] {
                 let flags = ["-std=c++20", compat, o];
                 let run = |how: &str, args: &[&str]| {
-                    ok(&d, &[&flags, &["-o", "a.exe"], args].concat());
+                    ok(&d, &[&flags[..], &["-o", "a.exe"], args].concat());
                     let out = Command::new(d.join("a.exe")).output().unwrap().stdout;
                     let got = String::from_utf8(out).unwrap();
                     let bcp = if o == "-O0" { 55 } else { 30 };
