@@ -15244,20 +15244,34 @@ classification for the supported patterns.
     the class's: the first component's row has `how` `Member`, the class as
     `naming_class`, what the class lookup found, and **no route**. A
     using-declaration that the definition found has no part in it.
-  - The class has another entity by the name, and kiln keeps the
-    definition's: the object is `*this` of a class with a dependent base,
-    whose qualifier is bound at the definition. The rows name the entity
-    bound, without routes.
+  - The class has another entity by the name, or more than one (the
+    definition's can be among them), and kiln keeps the definition's: the
+    object is `*this` of a class with a dependent base, whose qualifier is
+    bound at the definition. The rows name the entity bound, without routes
+    and without `how` `Member` (tests `another_entity_in_the_class`,
+    `an_ambiguous_name_in_the_class`).
 
-  No row for a component whose routes are proven at the definition
-  (`x.::acme::B::f()`), one that names something of the template itself (`U` in
-  `x.U::f()`), a template named first (`x.TB<int>::k()`, which has no
-  definition-only record either), the components behind one of these, or an
-  object of a member or local class of the template. A client that reads which specializations bind
-  a qualifier to `acme` reads the rows: an entry of a dependent access
-  without a row for a specialization is not evidence that the
-  specialization kept the definition's name. Tests:
-  `crates/kiln_driver/tests/member_qualifier_rows.rs`.
+  The contract for a client: A row on a specialization states what that
+  component of the qualifier is bound to in that specialization. Its routes,
+  when present, are proven for that specialization; a row without routes
+  proves none, for example because the object's class has the name itself.
+  A missing row states nothing: it is not evidence that the specialization
+  kept the definition's name. Forms without rows are a qualifier that starts
+  with `::`, names of the template itself, a template named first, an object
+  of a member or local class of the template, and an access whose
+  substitution failed.
+
+  Examples are `x.::acme::B::f()`, whose routes are proven at the definition,
+  `U` in `x.U::f()`, and `x.TB<int>::k()`, which has no definition-only record
+  either. A component behind one of these that the definition bound has no row
+  either.
+  Tests: `crates/kiln_driver/tests/member_qualifier_rows.rs`.
+- **A qualifier before a member template's arguments (WP-5661).** The
+  dependent components of the qualifier in `x.T::X::template f<int>()` have
+  the rows they have in `x.T::X::m()`: what `X` names in each
+  specialization. Only the member had one before, because the access is
+  rebuilt as an overload set, which has no qualifier of its own, before its
+  call selects a member (test `rows_before_member_template_arguments`).
 - **The using-directive.** Ordinary unqualified lookup of a dependent
   name runs at the pattern's definition ([temp.dep.candidate]/1,
   [temp.res.general]/1); only argument-dependent lookup runs at the
@@ -26327,9 +26341,9 @@ object's class is not a dependent type, which is so for the pattern of a
 class template and not for an object of dependent type or a
 member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
 condition of WP-5497, under which such a component had a route until
-WP-5523. On an object of dependent type a type named first (`t.AL::m()`) has a
-record too, although it never had a route (WP-5661): its per-specialization
-rows (§18.9.1) take their routes from it. A template named first there
+WP-5523. A definition-only record now also exists for a type named first on an
+object of dependent type (`x.AL::m()`), which never had a route (WP-5661): its
+per-specialization rows (§18.9.1) take their routes from it. A template named first there
 (`t.TB<int>::k()`) has none. The other ones had no route, with one exception
 that has no record: a class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
 holds a qualified name or a `decltype` had a route, while `t.X<Tag>::k()` had

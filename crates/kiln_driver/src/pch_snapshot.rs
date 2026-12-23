@@ -522,11 +522,13 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
-/// Version 367 (WP-5661) has the bytes of 362 with other rows: proven
+/// Version 367 (WP-5661) writes the fields of 362 with other contents: proven
 /// routes for member qualifiers on objects of a local class, definition-only
 /// routes for a type named first on an object of dependent type, and the
 /// qualifier rows of specializations that keep the definition's names. A
-/// snapshot without them would read as "no such specialization".
+/// snapshot without them would read as "no such specialization". The schema
+/// hash differs by the field `TemplState::member_root`, which is not written
+/// (`#[snap(skip)]`) but has its name and type in the hash.
 pub(crate) const FORMAT_VERSION: u32 = 367;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

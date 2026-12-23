@@ -233,6 +233,23 @@ int u = C<D1>{{}}.g() + C<D2>{{}}.g();
     });
 }
 
+/// `X` of `x.T::X::template f<int>()` has the row it has in `x.T::X::m()`.
+#[test]
+fn rows_before_member_template_arguments() {
+    let src = "\
+struct A { struct X { template <class U> int f() { return 1; } int m() { return 1; } }; };
+struct D : A::X {};
+template <class T> int f(T x) { return x.T::X::template f<int>(); }
+template <class T> int m(T x) { return x.T::X::m(); }
+int u = f(D{}) + m(D{});
+";
+    each_mode("member_rows_member_template", src, |dump, mode| {
+        let rows = nns(dump, 3, true);
+        assert!(rows.len() == 1 && rows[0].starts_with("'X' -> A::X@"), "{mode}: {rows:?}");
+        assert_eq!(rows, nns(dump, 4, true), "{mode}");
+    });
+}
+
 /// Naming the variable template instantiates `g` for a class with a `legacy`
 /// of its own, in the middle of the outer access: both keep their rows.
 #[test]
