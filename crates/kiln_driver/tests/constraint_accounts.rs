@@ -835,7 +835,9 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
         template<class T> struct X<T *> : B { char c[9]; struct M : B {}; };\n\
         template<class T> struct XB {}; struct DX : XB<int> {};\n\
         template<class T> auto local(T) { struct L : B {}; return L(); }\n\
+        template<class T> auto closure(T) { return [] {}; }\n\
         using L = decltype(local(1)); using XA = X<int *>; using XM = X<int>::M;\n\
+        using Z = decltype(closure(1));\n\
         template<class T> using I = T; inline X<char *> done;\n";
     let classes = [
         ("D", false),
@@ -866,6 +868,8 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
         ("template<class T> concept C = sizeof(T) == 8;", "X<int *> *", false),
         ("template<class T> concept C = !__is_empty(T);", "X<int *> *", false),
         ("template<class T> concept C = sizeof(T) > 8;", "X<int *> &", true),
+        // A closure made in a function template: only its context says so.
+        ("template<class T> concept C = sizeof(T) > 0;", "Z", true),
         // The second operand is the one that has to be complete.
         ("template<class T, class U> concept C = !__is_base_of(T, U);", "A, X<int *>", true),
         ("template<class T, class U> concept C = __is_base_of(U, T);", "DX, XB<int>", false),
@@ -927,6 +931,8 @@ fn a_conversion_or_a_destruction_selects_for_a_class_only() {
         ("requires(T t) { bool(t); }", "int", "", false),
         ("requires(T t) { bool(t); }", "P", "", false),
         ("requires(T t) { bool(t); }", "D", "", true),
+        // An array counts, although converting it selects no function.
+        ("requires(T &t) { bool(t); }", "int[2]", "", true),
         ("requires(T t) { T(); }", "int", "", false),
         ("requires(T &&t) { static_cast<T &&>(t); }", "D", "", false),
         ("requires(T &&t) { static_cast<T &&>(t); }", "X<int>", "", false),
