@@ -1064,7 +1064,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         e: ExprId,
         v: DeclId,
         reference: bool,
-    ) -> Option<bool> {
+    ) -> Option<Result<ConstValueId, bool>> {
         if !self.eval_stack_ok(e) {
             return None;
         }

@@ -8155,3 +8155,21 @@ mod tests {
         assert_eq!(DeclMisc(u16::MAX).without_redecl_caches().bits(), 0x3FFF);
     }
 }
+
+/// PROTOTYPE (WP-5804): the value an initializer that is not constant folds
+/// to at its declaration, by first declaration. The implementation keeps it
+/// in the arena.
+pub mod proto_folded {
+    use super::{ConstValueId, DeclId};
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, RwLock};
+    static MAP: LazyLock<RwLock<HashMap<DeclId, ConstValueId>>> = LazyLock::new(RwLock::default);
+    pub fn set(d: DeclId, v: ConstValueId) {
+        if std::env::var_os("KILN_WP5804_NOFOLDED").is_none() {
+            MAP.write().unwrap().entry(d).or_insert(v);
+        }
+    }
+    pub fn get(d: DeclId) -> Option<ConstValueId> {
+        MAP.read().unwrap().get(&d).copied()
+    }
+}

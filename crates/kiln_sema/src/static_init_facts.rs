@@ -289,7 +289,21 @@ impl Sema<'_, '_> {
             return;
         }
         // Refused or cut off, it has no verdict: a read evaluates it.
-        let folds = self.automatic_init_folds(e, v, reference);
+        let folds = match self.automatic_init_folds(e, v, reference) {
+            Some(Ok(c)) => {
+                // Its value too is that of the declaration.
+                let rej = self.last_eval_rejected();
+                if (self.clang_compat < 22 || rej == 0) && self.ast.decls.begin_eval(v).is_ok() {
+                    self.ast.decls.finish_eval(v, Some(c));
+                    self.note_var_eval_rejected(v, rej);
+                } else {
+                    self.proto_none(v, "automatic rejected value");
+                }
+                return;
+            }
+            Some(Err(folds)) => Some(folds),
+            None => None,
+        };
         match folds {
             None => self.proto_none(v, "automatic refused or limit"),
             Some(true) => self.proto_none(v, "automatic folds"),
@@ -345,13 +359,21 @@ impl Sema<'_, '_> {
     /// Settles variable `v`, not constant-initialized and emitted here, as
     /// dynamic when code generation's fallback fold fails here.
     fn settle_dynamic_init(&mut self, v: DeclId, e: ExprId, ty: QualType) {
+        let var = v;
         // A `const` object of any type is read by later folds
         // (spec/oven.md "Lax folds"), so it is final only without a value.
         let folds = if self.ast.types.is_reference(ty) {
             proto_g() && self.folds_reference(e, v)
         } else {
-            (self.folds_again(ty, e) || self.ast.types.effective_quals(ty).is_const())
-                && self.fold_static_fallback(e).is_some()
+            let v = (self.folds_again(ty, e) || self.ast.types.effective_quals(ty).is_const())
+                .then(|| self.fold_static_fallback(e))
+                .flatten();
+            if proto_g()
+                && let Some(v) = v
+            {
+                kiln_ast::decl::proto_folded::set(self.ast.first(var), v);
+            }
+            v.is_some()
         };
         if folds {
             self.proto_none(v, "early static");

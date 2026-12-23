@@ -2223,7 +2223,7 @@ impl Oven {
         e: ExprId,
         var: DeclId,
         reference: bool,
-    ) -> Option<bool> {
+    ) -> Option<Result<ConstValueId, bool>> {
         let refused = std::mem::replace(&mut self.host.refused, false);
         let hits0 = if self.ctx_depth == 0 { 0 } else { self.run.nesting_hits };
         let host = self.host_enter(HostMode::Silent);
@@ -2234,15 +2234,19 @@ impl Oven {
         });
         let cut = limit || self.run.nesting_hits != hits0;
         let folds = match r {
-            Ok(_) => Some(true),
+            Ok(c) => Some(Ok(c)),
             Err(_) if cut || self.host.refused => None,
             Err(_) => {
                 let folds = if reference {
                     self.folds_reference(bridge, e, var)
                 } else {
-                    self.fold_static_fallback(bridge, e).is_some()
+                    let v = self.fold_static_fallback(bridge, e);
+                    if let Some(v) = v {
+                        kiln_ast::decl::proto_folded::set(bridge.ast().first(var), v);
+                    }
+                    v.is_some()
                 };
-                (folds || !self.host.refused).then_some(folds)
+                (folds || !self.host.refused).then_some(Err(folds))
             }
         };
         self.host.refused |= refused;

@@ -2570,6 +2570,9 @@ impl Oven {
                     self.run.nesting_hits += 1;
                     return self.external_slot(g, ty, d);
                 }
+                if let Some(cv) = kiln_ast::decl::proto_folded::get(b.ast().first(d)) {
+                    return self.folded_var(b, g, d, ty, cv, top, hu);
+                }
                 // Automatic non-usable `const` variables (e.g. `const double
                 // x = ...`) are not constant-initialized ([expr.const]/3):
                 // clang's `VarDecl::evaluateValueImpl` evaluates them outside
@@ -2588,6 +2591,26 @@ impl Oven {
                 }
             }
         }
+    }
+
+    /// PROTOTYPE (WP-5804): variable `d` with the value `cv` its initializer
+    /// folded to at the declaration, which only a lax fold reads.
+    #[allow(clippy::too_many_arguments)]
+    fn folded_var(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        g: u32,
+        d: DeclId,
+        ty: OTy,
+        cv: kiln_ast::ids::ConstValueId,
+        top: u32,
+        hu: u16,
+    ) -> u64 {
+        let fl = flags::EXTERNAL | flags::CONST | hu;
+        let p = self.global_obj_for(g, ty, fl, d, crate::mem::LAX_READ);
+        self.globals[g as usize].state = GState::Resolved(p);
+        self.thaw_into(b, cv, p, top);
+        p
     }
 
     /// The object of potentially-constant variable `d` whose constant
@@ -2613,6 +2636,9 @@ impl Oven {
         top: u32,
         hu: u16,
     ) -> u64 {
+        if let Some(cv) = kiln_ast::decl::proto_folded::get(b.ast().first(d)) {
+            return self.folded_var(b, g, d, ty, cv, top, hu);
+        }
         let lax = (self.run.lax, self.mem.lax);
         (self.run.lax, self.mem.lax) = (true, true);
         let float_ub = self.fold_float_ub;
