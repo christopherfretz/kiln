@@ -7,10 +7,12 @@
 //! keys  key=<text> skipped-behind-failure=<n|?> same=<a|?> later=<b|?> pack=<c> kind=<kind> step=<step|-> fail=<reason> cert=<0|1|none> reasons=<word>:<n>,...[ why=<reason>]
 //! keys  key=<text> skipped-behind-rejection=<n|?> kind=deduce step=<step> cert=<0|1|none> reasons=<word>:<n>[ why=<reason>]
 //! keys  key=<text> relies-on-skipped=1 kind=<kind> cert=1
+//! keys  withheld-key=<text> group=<dependent|constant> kind=<kind> reason=<r> unaccounted=<n|none> account=<complete|short> edge=<omitted|kept|-> rows=<all|fields-differ|partial> unmirrored=<n> differ=<n> no-twin=<n> bindings=<n> runs=<n> reader-none=<n> reader=<none|open|both> key-written=<0|1>
+//! keys  withheld-runs=<n> keys=<n> reader-none-keys=<n>
 //! keys  skipped-probe-not-counted=<list>
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use kiln_source::fx::FxHashSet;
@@ -18,13 +20,36 @@ use kiln_source::{Loc, SourceManager};
 
 use super::{
     DeductionStep, FailReason, REF_UNRESOLVED, RegionPart, RegionSpan, SPEC_BUILTIN,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SubstKeyId, SubstKind, SubstOutcome, WrittenRefId,
-    WrittenRefs,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SpecRef, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    WrittenRefId, WrittenRefs,
 };
 use crate::ids::{ArgListId, DeclId};
 
 /// The identity of a key or of a failed attempt without a key.
 pub type ProbeIdentity = (SubstKind, DeclId, ArgListId, u32);
+
+/// A completed run whose key was withheld.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProbeWithheld {
+    /// The arguments are dependent; else the key is a constant evaluation.
+    pub dependent: bool,
+    /// The branch that withheld it.
+    pub reason: &'static str,
+    /// `u16::MAX` when the run has no account.
+    pub unaccounted: u16,
+    /// The caller's edge as this place decides it: `omitted`, `kept`, or
+    /// `-` when no caller waits for this scope's close.
+    pub edge: &'static str,
+    /// The bindings of the lost run.
+    pub lost: Vec<SubstRef>,
+    /// The lost bindings without an ordinary row made beside them in this
+    /// run (what the edge rule of a dependent-argument run asks).
+    pub no_twin: usize,
+    /// The specializations of the ordinary rows made beside the lost rows.
+    pub twins: Vec<DeclId>,
+    /// No key scope was open around the run.
+    pub alone: bool,
+}
 
 /// A failed attempt that committed no key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,6 +89,138 @@ impl WrittenRefs {
         if !entries.is_empty() {
             self.subst.probe_cut.entry(identity).or_insert_with(|| entries.to_vec());
         }
+    }
+
+    /// Notes a completed run whose key was withheld.
+    pub fn probe_note_withheld(&mut self, identity: ProbeIdentity, run: ProbeWithheld) {
+        self.subst.probe_withheld.entry(identity).or_default().push(run);
+    }
+
+    /// The bindings of the lost run that have no live ordinary row for the
+    /// same name, entity and specialization, and those that have one with
+    /// another route, argument-dependent set or naming class only.
+    fn probe_unmirrored(
+        &self,
+        ast: &crate::Ast,
+        (_, template, args, _): ProbeIdentity,
+        run: &ProbeWithheld,
+        live: &HashMap<WrittenRefId, Vec<SpecRef>>,
+    ) -> (usize, usize) {
+        let mask = !(SUBST_DEPENDENT | SUBST_EXPANDED);
+        // The template and the classes around it, as patterns, and the
+        // specializations around a member template of one.
+        let (mut patterns, mut around) = (vec![template], Vec::new());
+        let mut ctx = ast.decls.get(template).ctx();
+        while let Some(c) = ctx {
+            if ast.spec_info(c).is_some() {
+                around.push(c);
+            }
+            patterns.push(ast.first(ast.described_template(c).unwrap_or(c)));
+            ctx = ast.decls.get(c).ctx();
+        }
+        let own = |spec: DeclId| {
+            if run.twins.contains(&spec) || around.contains(&spec) {
+                return true;
+            }
+            let from = match ast.spec_info(spec) {
+                Some((_, info)) => Some(info.template),
+                None => ast.instantiated_from(spec),
+            };
+            if !from.is_some_and(|p| patterns.contains(&ast.first(p))) {
+                return false;
+            }
+            // The arguments of the nearest specialization around the row.
+            let mut cur = Some(spec);
+            while let Some(d) = cur {
+                if let Some((_, info)) = ast.spec_info(d) {
+                    return ast.types.canonical_args(info.args) == args;
+                }
+                cur = ast.decls.get(d).ctx();
+            }
+            false
+        };
+        let (mut none, mut differ) = (0, 0);
+        for r in &run.lost {
+            let same = |o: &&SpecRef| {
+                o.entity == r.entity
+                    && o.found == r.found
+                    && o.how == r.how
+                    && (o.flags ^ r.flags) & SPEC_BUILTIN == 0
+                    && own(o.spec)
+            };
+            let mut rows = live.get(&r.entry).into_iter().flatten().filter(same).peekable();
+            if rows.peek().is_none() {
+                none += 1;
+            } else if !rows.any(|o| {
+                o.adl == r.adl
+                    && o.udir == r.udir
+                    && o.naming_class == r.naming_class
+                    && o.routes == r.routes
+                    && o.flags & mask == r.flags & mask
+            }) {
+                differ += 1;
+            }
+        }
+        (none, differ)
+    }
+
+    /// One line per withheld key, sorted, and the sums.
+    pub(super) fn probe_withheld_lines(
+        &self,
+        ast: &crate::Ast,
+        canon: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+    ) -> Vec<String> {
+        let (mut out, mut runs, mut alone_keys) = (Vec::new(), 0, 0);
+        let mut live: HashMap<WrittenRefId, Vec<SpecRef>> = HashMap::new();
+        for r in self.subst.probe_withheld.values().flatten().flat_map(|w| &w.lost) {
+            live.entry(r.entry).or_default();
+        }
+        for (_, r) in self.specs() {
+            if let Some(v) = live.get_mut(&r.entry) {
+                v.push(*r);
+            }
+        }
+        for (&identity, v) in &self.subst.probe_withheld {
+            let v: Vec<_> = v
+                .iter()
+                .map(|r| {
+                    let n = self.probe_unmirrored(ast, identity, r, &live);
+                    let n = (n.0, n.1, r.no_twin, r.lost.len());
+                    ((r.dependent, r.reason, r.unaccounted, r.edge, n), r.alone)
+                })
+                .collect();
+            let mut kinds: Vec<_> = v.iter().map(|x| x.0).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            runs += v.len();
+            alone_keys += usize::from(v.iter().any(|x| x.1));
+            let mut key = String::new();
+            Self::write_key_identity(identity, ast, canon, pos, &mut key);
+            let (kind, template, args, extra) = identity;
+            for r in kinds {
+                let n = v.iter().filter(|x| x.0 == r).count();
+                let none = v.iter().filter(|x| x.0 == r && x.1).count();
+                let (dependent, reason, unaccounted, edge, n4) = r;
+                let (unmirrored, differ, no_twin, bindings) = n4;
+                out.push(format!(
+                    "keys  withheld-key={key} group={} kind={} reason={reason} unaccounted={} account={} edge={edge} rows={} unmirrored={unmirrored} differ={differ} no-twin={no_twin} bindings={bindings} runs={n} reader-none={none} reader={} key-written={}\n",
+                    if dependent { "dependent" } else { "constant" },
+                    kind.spelling(),
+                    if unaccounted == u16::MAX { "none".to_owned() } else { unaccounted.to_string() },
+                    if unaccounted == 0 { "complete" } else { "short" },
+                    if unmirrored != 0 { "partial" } else if differ != 0 { "fields-differ" } else { "all" },
+                    if none == 0 { "open" } else if none == n { "none" } else { "both" },
+                    u8::from(self.subst_key_of(kind, template, args, extra).is_some()),
+                ));
+            }
+        }
+        out.sort();
+        out.push(format!(
+            "keys  withheld-runs={runs} keys={} reader-none-keys={alone_keys}\n",
+            self.subst.probe_withheld.len()
+        ));
+        out
     }
 
     /// Notes a failed attempt that committed no key.

@@ -19601,6 +19601,7 @@ impl Sema<'_, '_> {
         }
         let shadow_replay = self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent;
         let mut withheld = false;
+        let mut probe_why = ("misses", u16::MAX);
         let mut omit_parent_edge = false;
         let mut key = None;
         if complete {
@@ -19644,10 +19645,34 @@ impl Sema<'_, '_> {
                     });
                     omit_parent_edge =
                         withheld && account.unaccounted == 0 && !drops_unmirrored_bound;
+                    probe_why = (
+                        if account.unaccounted == SUBST_NO_ACCOUNT {
+                            "no-account"
+                        } else if account.silent {
+                            "silent"
+                        } else if account.unaccounted != 0 && s.kind == SubstKind::Alias {
+                            "unaccounted"
+                        } else if unsettled {
+                            "unsettled"
+                        } else {
+                            "inert"
+                        },
+                        account.unaccounted,
+                    );
                 } else if matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
                     && account.unaccounted != 0
                 {
                     withheld = true;
+                    probe_why = (
+                        if account.unaccounted == SUBST_NO_ACCOUNT {
+                            "no-account"
+                        } else if account.silent {
+                            "silent"
+                        } else {
+                            "unaccounted"
+                        },
+                        account.unaccounted,
+                    );
                 }
                 if !withheld && !shadow_replay {
                     key = self.commit_recorded_key(s, outcome, &account, None);
@@ -19670,6 +19695,45 @@ impl Sema<'_, '_> {
             if !shadow_replay {
                 if withheld {
                     refs.note_subst_withheld_run();
+                    if refs.subst_keys_on() {
+                        let lost = s.rows.iter().copied();
+                        let lost: Vec<_> = lost
+                            .filter(|r| r.entity.is_some() || r.flags & SPEC_BUILTIN != 0)
+                            .collect();
+                        let twin = |r: &&SubstRef| {
+                            s.events.iter().any(|e| {
+                                matches!(
+                                    *e,
+                                    ScopeEvent::Twin(id, _) if refs.spec(id).entry == r.entry
+                                )
+                            })
+                        };
+                        let no_twin = lost.iter().filter(|r| !twin(r)).count();
+                        let twins = s.events.iter().filter_map(|e| match *e {
+                            ScopeEvent::Twin(id, _) => Some(refs.spec(id).spec),
+                            _ => None,
+                        });
+                        let twins = twins.collect();
+                        refs.probe_note_withheld(
+                            (s.kind, s.template, s.args, s.extra),
+                            kiln_ast::written_refs::skipped::ProbeWithheld {
+                                dependent: s.dependent_args,
+                                reason: probe_why.0,
+                                unaccounted: probe_why.1,
+                                edge: if omit_parent_edge {
+                                    "omitted"
+                                } else if s.deferred_parent.is_some() {
+                                    "kept"
+                                } else {
+                                    "-"
+                                },
+                                lost,
+                                no_twin,
+                                twins,
+                                alone: self.key_scopes.scopes.is_empty(),
+                            },
+                        );
+                    }
                     if s.kind == SubstKind::DefaultArg {
                         refs.note_subst_withheld_default();
                     }

@@ -929,6 +929,7 @@ impl WrittenRefs {
             deduction_failed_regions: s.subst_deduction_failed_regions.drain(..).collect(),
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
             not_completed: [0; SubstKind::ALL.len()],
+            probe_withheld: HashMap::new(),
             probe_cut: HashMap::new(),
             probe_no_key: Vec::new(),
             probe_early: false,

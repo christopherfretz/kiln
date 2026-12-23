@@ -2168,6 +2168,7 @@ struct SubstTable {
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
     /// Counting probe (WP-5745): see `written_refs_skipped.rs`.
+    probe_withheld: HashMap<skipped::ProbeIdentity, Vec<skipped::ProbeWithheld>>,
     probe_cut: HashMap<skipped::ProbeIdentity, Vec<(WrittenRefId, &'static str)>>,
     probe_no_key: Vec<skipped::ProbeNoKey>,
     probe_early: bool,
