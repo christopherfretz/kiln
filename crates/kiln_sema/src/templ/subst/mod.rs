@@ -555,6 +555,16 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// The lookup of the name written at `at`, which has no entry, failed
+    /// in a failed attempt outside a requirement: the attempt's key counts
+    /// a miss. Skipped during pack-probing sweeps, like
+    /// [`Self::poison_req_key`].
+    pub(crate) fn miss_attempt_key(&mut self, at: Loc) {
+        if self.pack.found.is_none() && self.sema.in_failed_attempt_scope() {
+            self.sema.note_failed_sfinae_lookup_miss(at);
+        }
+    }
+
     /// Remembers the unconverted substituted operands of the pattern
     /// operator expression `pattern` just rebuilt, for
     /// [`Sema::note_written_spec_oper`] (one branch when recording is off).

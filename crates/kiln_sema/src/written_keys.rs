@@ -3229,7 +3229,17 @@ impl Sema<'_, '_> {
     ) -> Option<SubstKeyId> {
         let close = match failure {
             None => CloseKind::Completed(SubstOutcome::Substituted),
-            Some((reason, reached)) => CloseKind::Failed { reason, reached, stable },
+            Some((reason, reached)) => {
+                // A name no row can hold poisoned the rejected match: its
+                // key is committed with a miss counted, so that the match
+                // is not lost (§18.14.12, WP-5613).
+                if let Some(s) = self.key_scopes.scopes.get_mut(id.0 as usize)
+                    && std::mem::take(&mut s.poisoned)
+                {
+                    s.misses = s.misses.saturating_add(1);
+                }
+                CloseKind::Failed { reason, reached, stable }
+            }
         };
         self.close_attempt_key(id, close)
     }
@@ -6877,6 +6887,13 @@ impl Sema<'_, '_> {
             Lookup(WrittenRefId),
             Child(u32),
         }
+        // As for a rejected partial match ([`Self::close_partial_match_key`]):
+        // a name no row can hold poisoned the attempt, so its key counts a
+        // miss for it (§18.14.12, WP-5613).
+        let poisoned = std::mem::take(&mut s.poisoned);
+        if poisoned {
+            s.misses = s.misses.saturating_add(1);
+        }
         let shadow_replay = self.key_scopes.shadow_alias_replays != 0;
         let canonical = self.ast.types.canonical_args(args);
         let memoized = memo_spec.is_some()
@@ -6918,11 +6935,8 @@ impl Sema<'_, '_> {
             .types
             .arg_list_flags(s.args)
             .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
-        let scope_invalid = !stable
-            || dependent
-            || s.poisoned
-            || self.inst.fatal
-            || self.diags.error_count() != s.errors;
+        let scope_invalid =
+            !stable || dependent || self.inst.fatal || self.diags.error_count() != s.errors;
 
         // Cached specialization or memoised signature failure replayed without
         // re-substituting: delegate to the already committed matching key.
@@ -7044,7 +7058,7 @@ impl Sema<'_, '_> {
             let differs = prev.outcome != outcome
                 || !stable
                 || dependent
-                || s.poisoned
+                || (poisoned && s.misses > refs.subst_misses(existing))
                 || self.inst.fatal
                 || self.diags.error_count() != s.errors
                 || rows_differ
@@ -7059,12 +7073,7 @@ impl Sema<'_, '_> {
         if !has_evidence || shadow_replay {
             return None;
         }
-        if s.poisoned
-            || !stable
-            || dependent
-            || self.inst.fatal
-            || self.diags.error_count() != s.errors
-        {
+        if !stable || dependent || self.inst.fatal || self.diags.error_count() != s.errors {
             self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
             return None;
         }
@@ -21648,8 +21657,9 @@ impl Sema<'_, '_> {
                 let partial = s.kind == SubstKind::PartialMatch;
                 s.poisoned = true;
                 if partial {
-                    // A poisoned partial commits no key; mark the attempt so
-                    // a failed match still charges its caller fail-closed.
+                    // A match that completes commits no key, nor does one
+                    // rejected with a new closure; mark the attempt so a
+                    // failed match still charges its caller fail-closed.
                     self.note_attempted_written_miss(Loc::INVALID);
                 }
             }
@@ -25086,9 +25096,57 @@ mod tests {
         });
     }
 
+    /// WP-5613: a poisoned deduction that fails commits its key with one
+    /// miss, so that the attempt is not lost. The same attempt again is the
+    /// same key; one with a miss the key does not count marks it `diverged`.
+    #[test]
+    fn a_failed_poisoned_deduction_commits_a_miss() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{DeductionStep, FailReason};
+
+        with_sema(|s| {
+            let ft = dummy_fn_template(s, 1);
+            let w = entry(s);
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::INT)]);
+            let a_char = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::CHAR)]);
+            let run = |s: &mut Sema<'_, '_>, args, poison, stable| {
+                let id = s.key_scope_open_deduction(ft).unwrap();
+                let _ = s.key_scope_push(sref(s, id.0), row(w, ft));
+                if poison {
+                    s.key_scope_poison(sref(s, id.0));
+                }
+                s.close_deduction_key(
+                    id,
+                    super::DeductionClose::Failed {
+                        args,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: FailReason::MISMATCH,
+                        reached: &[w],
+                        stable,
+                        memo_spec: None,
+                    },
+                )
+            };
+            assert_eq!(run(s, a_int, true, false), None, "a new closure still withholds");
+
+            let k = run(s, a_int, true, true).unwrap();
+            assert_eq!(s.ast.written_refs.subst_misses(k), 1);
+            assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1));
+            assert_eq!(run(s, a_int, true, true), Some(k));
+            assert!(!s.ast.written_refs.subst_diverged(k));
+
+            let clean = run(s, a_char, false, true).unwrap();
+            assert_eq!(s.ast.written_refs.subst_misses(clean), 0);
+            assert_eq!(run(s, a_char, true, true), Some(clean));
+            assert!(s.ast.written_refs.subst_diverged(clean));
+        });
+    }
+
     /// WP-4670 PR4: `Deduction` keys enforce the attempt-key table limit,
     /// repeat comparisons mark `diverged` on any difference, and withholding
-    /// conditions (poison, error, closure, dependent args, depth/abort)
+    /// conditions (error, closure, dependent args, depth/abort)
     /// commit nothing.
     #[test]
     #[allow(
@@ -25112,7 +25170,7 @@ mod tests {
             let r1 = FailReason::diagnostic(DiagId::sema_no_member);
 
             // 1. Withholding cases: dependent args, unstable (!stable closure),
-            //    poisoned scope, diagnosed error, and Aborted (depth limit).
+            //    diagnosed error, and Aborted (depth limit).
             let id = s.key_scope_open_deduction(ft).unwrap();
             s.key_scope_unresolved_or_poison(w1, sref(s, id.0));
             assert_eq!(
@@ -25151,27 +25209,6 @@ mod tests {
                 ),
                 None,
                 "closure created inside attempt withheld"
-            );
-
-            let id = s.key_scope_open_deduction(ft).unwrap();
-            let _ = s.key_scope_push(sref(s, id.0), row(w1, ft));
-            s.key_scope_poison(sref(s, id.0));
-            assert_eq!(
-                s.close_deduction_key(
-                    id,
-                    super::DeductionClose::Failed {
-                        args: a_int,
-                        step: DeductionStep::Signature,
-                        explicit_count: 0,
-                        index: 0,
-                        reason: r1,
-                        reached: &[w1],
-                        stable: true,
-                        memo_spec: None,
-                    },
-                ),
-                None,
-                "poisoned scope withheld"
             );
 
             let id = s.key_scope_open_deduction(ft).unwrap();

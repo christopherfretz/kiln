@@ -1,0 +1,56 @@
+16:29-16:30  type  'T' -> T@16:17 in=P@16:27
+16:49-16:50  nns  'T' -> T@16:17 in=P@16:27
+16:27-16:28  spec-target  'P' -> P@15:41 in=P@16:27
+17:17-17:18  type  'S' -> S@10:8 in=static_assert@17:1 routes=ord(::->S@10:8)
+17:15-17:16  nns  'P' -> P@15:41 in=static_assert@17:1 routes=ord(::->P@15:41)
+17:21-17:22  expr  'v' -> P<S>::v@16:82 q=17:15 in=static_assert@17:1
+18:15-18:16  nns  'P' -> P@15:41 in=static_assert@18:1 routes=ord(::->P@15:41)
+18:23-18:24  expr  'v' -> P<int>::v@15:66 q=18:15 in=static_assert@18:1
+21:36-21:37  type  'T' -> T@21:17 in=V@21:34
+21:65-21:66  nns  'T' -> T@21:17 in=V@21:34
+21:68-21:72  type  'type' -> (dependent) q=21:65 in=V@21:34 dep-lookup=type-member
+21:68-21:72  type  'type' -> (unresolved) key=partial:V@21:34<int, void> failed
+21:68-21:72  type  'type' -> S::type@12:9 key=partial:V@21:34<S, void>
+21:34-21:35  spec-target  'V' -> V@20:48 in=V@21:34
+22:17-22:18  type  'S' -> S@10:8 in=static_assert@22:1 routes=ord(::->S@10:8)
+22:15-22:16  expr  'V' -> V@21:34 found=V@20:48 in=static_assert@22:1 routes=ord(::->V@20:48)
+23:15-23:16  expr  'V' -> V@20:48 found=V@20:48 in=static_assert@23:1 routes=ord(::->V@20:48)
+28:29-28:30  type  'T' -> T@28:17 in=Q@28:27
+28:44-28:45  nns  'T' -> T@28:17 in=Q@28:27
+28:47-28:51  type  'type' -> (dependent) q=28:44 in=Q@28:27 dep-lookup=type-member
+28:47-28:51  type  'type' -> S::type@12:9 key=partial:Q@28:27<S, void> failed
+28:64-28:65  nns  'T' -> T@28:17 in=Q@28:27
+28:32-28:34  template  'vt' -> vt@26:27 in=Q@28:27 routes=ord(::->vt@26:27)
+28:27-28:28  spec-target  'Q' -> Q@27:41 in=Q@28:27
+29:17-29:18  type  'S' -> S@10:8 in=static_assert@29:1 routes=ord(::->S@10:8)
+29:15-29:16  nns  'Q' -> Q@27:41 in=static_assert@29:1 routes=ord(::->Q@27:41)
+29:21-29:22  expr  'v' -> Q<S>::v@27:66 q=29:15 in=static_assert@29:1
+keys  key=partial:P@16:27<S, void> rows=0 unaccounted=1 cert=0
+keys  key=partial:P@16:27<S, void> place=written:nns@17:15
+keys  key=partial:P@16:27<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@16:27<S, void> root[0]=S
+keys  key=partial:P@16:27<S, void> root[1]=decltype((void)...)
+keys  key=partial:P@16:27<S, void> unaccounted-misses=1
+keys  key=partial:P@16:27<int, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:P@16:27<int, void> fail=sema_nested_name_spec_non_tag
+keys  key=partial:P@16:27<int, void> place=written:nns@18:15
+keys  key=partial:P@16:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@16:27<int, void> root[0]=int
+keys  key=partial:P@16:27<int, void> root[1]=failed
+keys  key=partial:P@16:27<int, void> unaccounted-misses=1
+keys  key=partial:Q@28:27<S, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Q@28:27<S, void> fail=sema_no_member
+keys  key=partial:Q@28:27<S, void> place=written:nns@29:15
+keys  key=partial:Q@28:27<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Q@28:27<S, void> root[0]=S
+keys  key=partial:Q@28:27<S, void> root[1]=failed
+keys  key=partial:Q@28:27<S, void> unaccounted-misses=1
+keys  key=partial:V@21:34<S, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:V@21:34<S, void> place=written:expr@22:15
+keys  key=partial:V@21:34<S, void> root[0]=S
+keys  key=partial:V@21:34<S, void> root[1]=decltype((void)...)
+keys  key=partial:V@21:34<int, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:V@21:34<int, void> fail=sema_nested_name_spec_non_tag at=21:68
+keys  key=partial:V@21:34<int, void> place=written:expr@23:15
+keys  key=partial:V@21:34<int, void> root[0]=int
+keys  key=partial:V@21:34<int, void> root[1]=failed

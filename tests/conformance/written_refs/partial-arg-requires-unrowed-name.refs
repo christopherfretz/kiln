@@ -1,0 +1,42 @@
+10:20-10:21  type  'T' -> T@10:17 in=dv@10:22
+11:25-11:26  type  'S' -> S@11:8 in=S::type@11:18 how=injected
+15:12-15:13  type  'T' -> T@14:17 in=yes@15:8
+15:61-15:62  nns  'T' -> T@14:17 in=yes@15:8
+15:64-15:68  type  'type' -> (dependent) q=15:61 in=yes@15:8 dep-lookup=type-member
+15:64-15:68  type  'type' -> S::type@11:18 key=partial:yes@15:8<S, void> failed
+15:73-15:74  type  'T' -> T@14:17 in=yes@15:8
+15:70-15:72  expr  'dv' -> (dependent) in=yes@15:8 held def=1+adl
+15:70-15:72  expr  'dv' def=dv@10:22
+15:70-15:72  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=partial:yes@15:8<S, void> adl-ns= routes=ord(::->dv@10:22) failed
+15:81-15:82  nns  'T' -> T@14:17 in=yes@15:8
+15:84-15:88  type  'nope' -> (dependent) q=15:81 in=yes@15:8 dep-lookup=type-member
+15:84-15:88  type  'nope' -> (unresolved) key=partial:yes@15:8<S, void> failed
+15:91-15:95  type  'nope' -> (dependent) q=15:81 tilde=15:90 in=yes@15:8 dep-lookup=type-member
+15:79-15:81  operator  '->' -> (dependent) in=yes@15:8 search=operator->:per-instantiation(member)
+15:8-15:11  spec-target  'yes' -> yes@13:41 in=yes@15:8
+18:19-18:20  type  'S' -> S@11:8 in=static_assert@18:1 routes=ord(::->S@11:8)
+18:15-18:18  nns  'yes' -> yes@13:41 in=static_assert@18:1 routes=ord(::->yes@13:41)
+18:23-18:24  expr  'v' -> yes<S>::v@13:68 q=18:15 in=static_assert@18:1
+22:11-22:12  type  'T' -> T@21:17 in=no@22:8
+22:61-22:62  nns  'T' -> T@21:17 in=no@22:8
+22:64-22:68  type  'type' -> (dependent) q=22:61 in=no@22:8 dep-lookup=type-member
+22:73-22:74  type  'T' -> T@21:17 in=no@22:8
+22:70-22:72  expr  'dv' -> (dependent) in=no@22:8 held def=1+adl
+22:70-22:72  expr  'dv' def=dv@10:22
+22:81-22:82  nns  'T' -> T@21:17 in=no@22:8
+22:84-22:88  type  'nope' -> (dependent) q=22:81 in=no@22:8 dep-lookup=type-member
+22:91-22:95  type  'nope' -> (dependent) q=22:81 tilde=22:90 in=no@22:8 dep-lookup=type-member
+22:79-22:81  operator  '->' -> (dependent) in=no@22:8 search=operator->:per-instantiation(member)
+22:8-22:10  spec-target  'no' -> no@20:41 in=no@22:8
+25:18-25:19  type  'S' -> S@11:8 in=static_assert@25:1 routes=ord(::->S@11:8)
+25:15-25:17  nns  'no' -> no@20:41 in=static_assert@25:1 routes=ord(::->no@20:41)
+25:22-25:23  expr  'v' -> no<S>::v@23:24 q=25:15 in=static_assert@25:1
+keys  key=partial:yes@15:8<S, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:yes@15:8<S, void> fail=sema_typecheck_negative_array_size
+keys  key=partial:yes@15:8<S, void> not-reached=after-failure at=15:91
+keys  key=partial:yes@15:8<S, void> not-reached=after-failure at=15:79
+keys  key=partial:yes@15:8<S, void> place=written:nns@18:15
+keys  key=partial:yes@15:8<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:yes@15:8<S, void> root[0]=S
+keys  key=partial:yes@15:8<S, void> root[1]=failed
+keys  key=partial:yes@15:8<S, void> unaccounted-misses=1

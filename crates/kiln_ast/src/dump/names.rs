@@ -26,11 +26,18 @@ use crate::types::{
 /// (no stack exhaustion on adversarial input).
 const MAX_DEPTH: u32 = 64;
 
-/// The active function signatures in a substitution-key name.
+/// The declarations whose signature or template arguments a
+/// substitution-key name is printing.
 #[derive(Debug)]
-pub struct SubstFunctionFrame<'a> {
-    function: DeclId,
+pub struct SubstNameFrame<'a> {
+    decl: DeclId,
     parent: Option<&'a Self>,
+}
+
+impl SubstNameFrame<'_> {
+    fn holds(frame: Option<&Self>, decl: DeclId) -> bool {
+        std::iter::successors(frame, |f| f.parent).any(|f| f.decl == decl)
+    }
 }
 
 /// The [`TypeNames`] and [`PrintEnv`] of an [`Ast`], optionally with the
@@ -90,8 +97,9 @@ pub struct AstNames<'a> {
     pub subst_key_args: bool,
     /// The source and owner ordinals shared by substitution-key names.
     pub subst_names: Option<&'a crate::diag_names::SubstKeyNames>,
-    /// Recursion guard for a signature that contains one of its own types.
-    pub subst_function_frame: Option<&'a SubstFunctionFrame<'a>>,
+    /// Recursion guard for a signature or a template argument list that
+    /// contains an entity declared inside it (a closure).
+    pub subst_name_frame: Option<&'a SubstNameFrame<'a>>,
     /// Print template parameters inside a canonical expression profile
     /// by position while keeping the spellings of other names.
     pub positional_template_parms: bool,
@@ -152,7 +160,7 @@ impl<'a> AstNames<'a> {
             key: false,
             subst_key_args: false,
             subst_names: None,
-            subst_function_frame: None,
+            subst_name_frame: None,
             positional_template_parms: false,
             spans: None,
             plain_ast: false,
@@ -179,7 +187,7 @@ impl<'a> AstNames<'a> {
             key: false,
             subst_key_args: false,
             subst_names: None,
-            subst_function_frame: None,
+            subst_name_frame: None,
             positional_template_parms: false,
             spans: None,
             plain_ast: false,
@@ -572,7 +580,7 @@ impl<'a> AstNames<'a> {
             | DeclKind::Enum => {
                 self.write_key_component(c, out);
                 if let Some(args) = self.key_spec_args(c) {
-                    crate::types::write_arg_list_scoped_of(&self.ast.types, self, c, args, out);
+                    self.write_key_scope_args(c, args, out);
                 }
                 out.push_str("::");
             }
@@ -587,15 +595,9 @@ impl<'a> AstNames<'a> {
                 self.write_key_component(c, out);
                 if let Some((_, info)) = self.ast.spec_info(c) {
                     let args = self.ast.types.canonical_args(info.args);
-                    crate::types::write_arg_list_scoped_of(&self.ast.types, self, c, args, out);
+                    self.write_key_scope_args(c, args, out);
                 } else if let Some((_, info)) = self.ast.partial_spec_info(c) {
-                    crate::types::write_arg_list_scoped_of(
-                        &self.ast.types,
-                        self,
-                        c,
-                        info.canonical,
-                        out,
-                    );
+                    self.write_key_scope_args(c, info.canonical, out);
                 }
                 out.push_str("::");
             }
@@ -630,6 +632,27 @@ impl<'a> AstNames<'a> {
         }
     }
 
+    /// The template arguments `args` of `c`, a scope of a key. A closure
+    /// written in the argument list of a partial specialization belongs to
+    /// that partial specialization, so the scope of a name inside it leads
+    /// back to the list being printed ([expr.prim.lambda.closure]/2): the
+    /// inner mention prints a marker, as a function's signature does
+    /// ([`Self::write_key_function`]).
+    fn write_key_scope_args(&self, c: DeclId, args: crate::ids::ArgListId, out: &mut String) {
+        if !self.subst_key_args {
+            crate::types::write_arg_list_scoped_of(&self.ast.types, self, c, args, out);
+            return;
+        }
+        let first = self.ast.first(c);
+        if SubstNameFrame::holds(self.subst_name_frame, first) {
+            out.push_str("<(enclosing arguments)>");
+            return;
+        }
+        let frame = SubstNameFrame { decl: first, parent: self.subst_name_frame };
+        let names = AstNames { subst_name_frame: Some(&frame), ..*self };
+        crate::types::write_arg_list_scoped_of(&self.ast.types, &names, c, args, out);
+    }
+
     /// A template parameter's declaration context is the scope where its
     /// head was parsed. The template supplies its distinct owning scope.
     fn subst_template_parameter_owner(&self, parm: DeclId) -> Option<DeclId> {
@@ -662,17 +685,13 @@ impl<'a> AstNames<'a> {
         }
         let ast = self.ast;
         let c = ast.first(c);
-        let mut parent = self.subst_function_frame;
-        while let Some(frame) = parent {
-            if frame.function == c {
-                out.push_str("(enclosing function)");
-                return;
-            }
-            parent = frame.parent;
+        if SubstNameFrame::holds(self.subst_name_frame, c) {
+            out.push_str("(enclosing function)");
+            return;
         }
-        let frame = SubstFunctionFrame { function: c, parent: self.subst_function_frame };
+        let frame = SubstNameFrame { decl: c, parent: self.subst_name_frame };
         let names = AstNames {
-            subst_function_frame: Some(&frame),
+            subst_name_frame: Some(&frame),
             expr_types: PrintOptions::CANONICAL,
             ..*self
         };
