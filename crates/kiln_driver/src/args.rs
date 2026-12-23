@@ -202,14 +202,22 @@ pub(crate) fn is_compiler_launcher(name: &str) -> bool {
 
 /// The compiler and its arguments when the command is
 /// `<launcher> <compiler> <arguments>`, as compilation databases contain
-/// it (spec/driver.md "Compiler launchers", WP-5681). `None` for any other
+/// it (spec/driver.md "Compiler launchers", WP-5681). The settings of
+/// `ccache KEY=VALUE... <compiler>` are skipped. `None` for any other
 /// program, and for a launcher followed by an option, a response file or
 /// an input file, which names no compiler.
 pub(crate) fn split_launcher<'a>(
     argv0: &str,
     argv: &'a [String],
 ) -> Option<(&'a str, &'a [String])> {
-    let (next, rest) = argv.split_first()?;
+    let launcher = program_basename(argv0);
+    let is_setting = |word: &String| {
+        word.split_once('=').is_some_and(|(key, _)| {
+            !key.is_empty() && key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        })
+    };
+    let settings = argv.iter().take_while(|w| launcher == "ccache" && is_setting(w)).count();
+    let (next, rest) = argv[settings..].split_first()?;
     let input = || {
         AsmKind::of_path(next).is_some()
             || crate::codegen_cmd::is_source_path(next)
@@ -217,7 +225,7 @@ pub(crate) fn split_launcher<'a>(
                 .extension()
                 .is_some_and(|e| e == "o" || e == "a" || e == "so")
     };
-    (is_compiler_launcher(program_basename(argv0))
+    (is_compiler_launcher(launcher)
         && !next.is_empty()
         && !next.starts_with(['-', '@'])
         && !input())

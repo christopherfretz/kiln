@@ -541,9 +541,20 @@ fn launchers_are_skipped() {
     let clang = parse("ccache", &["clang++-19", "a.cpp"]);
     assert_eq!((clang.mode, clang.predef.clang_compat.major()), (DriverMode::Gxx, 19));
 
+    // ccache's own settings come before the compiler; no other launcher
+    // has them.
+    let settings = ["debug=true", "compiler_check=string:a=b", &compiler, "-c", "a.cpp"];
+    let args = parse("/usr/bin/ccache", &settings);
+    assert_eq!((&args.launcher, &args.argv0), (&Some("/usr/bin/ccache".to_owned()), &compiler));
+    assert_eq!(args.argv, ["-c", "a.cpp"]);
+    assert_eq!(parse("ccache", &["/a=b/g++", "a.cpp"]).argv0, "/a=b/g++");
+    assert_eq!(parse("distcc", &["debug=true", "g++"]).argv0, "debug=true");
+
     // No compiler follows, or the program is no known launcher.
     for (program, args) in [
-        ("ccache", &[][..]),
+        ("ccache", &["debug=true"][..]),
+        ("ccache", &["debug=true", "-c", "a.cpp"]),
+        ("ccache", &[]),
         ("ccache", &["-c", "a.cpp"]),
         ("ccache", &["a.cpp"]),
         ("ccache", &["a.o", "b.o"]),

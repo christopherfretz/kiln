@@ -995,8 +995,10 @@ as a compilation database has it when the build runs its compiler through
 a cache, the compiler is the program for every rule of this section and
 for "GCC installation". The launchers are the programs with the file name
 `ccache`, `sccache`, `distcc` or `icecc`. One launcher is skipped, and
-`Args::launcher` holds it as written. The launcher's first argument is the
-compiler unless it is an option, an `@file` or a file with the extension
+`Args::launcher` holds it as written. The settings that ccache takes
+before the compiler (`ccache debug=true g++ ...`: words `<key>=<value>`
+whose key is of lower-case letters and `_`) are skipped with it. The first
+argument after that is the compiler unless it is an option, an `@file` or a file with the extension
 of a source, assembly, object or library file. In that case, and for any
 other program, nothing is skipped.
 
