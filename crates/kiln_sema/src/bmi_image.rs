@@ -292,10 +292,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-/// Version 228 (WP-5603) reads `failed` for every failed root slot of a
+/// Version 242 (WP-5603) reads `failed` for every failed root slot of a
 /// failed partial match, also before an argument slot, and carries the
 /// `->` row of a failed member access. Older images hold the earlier roots.
-pub const IMAGE_VERSION: u32 = 228;
+pub const IMAGE_VERSION: u32 = 242;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

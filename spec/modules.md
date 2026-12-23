@@ -6240,7 +6240,7 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 228 (WP-5603) reads `failed`
+**Versioning and the fingerprint.** Version 242 (WP-5603) reads `failed`
 for every failed root slot of a failed partial match, also before an
 argument slot, and carries the `->` row of a failed member access
 (spec/ast.md §18.14.10 and §18.14.12); an older image holds the earlier

@@ -1965,8 +1965,8 @@ N<Prv> b;\n";
     assert_eq!(keyed(&imported, "m.cppm"), text);
     assert!(text.iter().any(|l| l.ends_with("root[1]=failed")), "{text:#?}");
 
-    // An image of version 225, the last one with the earlier roots, is
-    // refused by its number and the interface is replayed.
+    // An image of version 225 holds the earlier roots: it is refused by its
+    // number and the interface is replayed.
     let mut capsule = bmi::read_file(&dir.join("m.pcm")).unwrap();
     let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
     image.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
