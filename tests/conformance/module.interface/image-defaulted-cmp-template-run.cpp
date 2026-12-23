@@ -2,9 +2,9 @@
 // spec/modules.md §11.11 (WP-5557): an imported module's class templates
 // and local classes compare their members with the operators unqualified
 // lookup found at the `= default` in the module, also in a specialization
-// the module itself made: with a module image these were completed before
-// the lookups were put back, and the global template was selected without a
-// diagnostic.
+// the module itself made: the global template was selected without a
+// diagnostic. Values an importer needs while it still reads a module image
+// are in crates/kiln_driver/tests/image_defaulted_cmp.rs.
 //@ expect: run
 //@ std: c++20
 //@ module: imgdct=Inputs/img-defaulted-cmp-tpl.cppm

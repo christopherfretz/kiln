@@ -7661,8 +7661,8 @@ impl Sema<'_, '_> {
             }
             debug_assert_eq!(ids.len(), i);
             ids.push(d);
-            // WP-5557: before a record that completes a specialization of
-            // its class reads it.
+            // WP-5557: a later record can complete a specialization that
+            // evaluates it.
             self.image_defaulted_cmp(img, i as u32, &ids, main);
             // WP-5134: as sema links it, once declared.
             if let Ok(k) = img.pattern_friend_links.binary_search_by_key(&(i as u32), |&(f, _)| f) {
@@ -7896,6 +7896,7 @@ impl Sema<'_, '_> {
         let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
         let tl_to = self.ast.written_refs.token_less_mark();
         self.image_refs(img, &mut tys, &cx);
+        let tl_units = tl_to..self.ast.written_refs.token_less_mark();
         // A section initializer instantiated while the records were read
         // (a member of placeholder type) came before them: a row of it
         // one of the unit's rows shadows is one replay never records
@@ -7943,6 +7944,10 @@ impl Sema<'_, '_> {
             self.image_source_loc_use(e, at, ctx, location);
         }
         self.image_diagnose_if_rechecks(&built, img.bodies.exprs.len() as u32);
+        // Every specialization the unit completed is complete, and its
+        // defaulted comparisons are checked: the unit's own row for a
+        // member has the routes too (WP-5557).
+        self.drop_repeated_cmp_rows(tl_from, tl_units);
         self.module_owner_changed();
     }
 

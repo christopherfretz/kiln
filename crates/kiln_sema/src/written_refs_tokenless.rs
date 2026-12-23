@@ -18,7 +18,7 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::{DeclId, ExprId, StmtId};
 use kiln_source::Loc;
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 use crate::class::CmpOrdRoutes;
@@ -163,6 +163,53 @@ impl Sema<'_, '_> {
         }
         for id in shadowed {
             self.ast.written_refs.drop_token_less_row(id);
+        }
+    }
+
+    /// Drops the `defaulted-cmp-member` rows recorded since raw mark `from`
+    /// that repeat one of the raw rows `units` in everything but the
+    /// routes, which only that one has. A declaration image's importer
+    /// completes the unit's class specializations, and checks their
+    /// defaulted comparisons again: with the operators the `= default`
+    /// found, but not the routes, which the image carries only on the
+    /// unit's own rows, `units` (spec/modules.md §11.11, WP-5557). Most are
+    /// completed before those are appended, one named before its template
+    /// is defined can come after. The unit's row stands for both. It has no
+    /// cause when the image does not carry the specialization's comparison
+    /// (the unit did not use it) and takes the dropped row's.
+    pub(crate) fn drop_repeated_cmp_rows(&mut self, from: u32, units: std::ops::Range<u32>) {
+        use kiln_ast::written_refs::TokenLessId as Id;
+        let refs = &self.ast.written_refs;
+        let cmp_rows = |rows: std::ops::Range<u32>, complete: bool| {
+            rows.filter_map(|i| refs.token_less_id_at(i as usize)).filter(move |(_, r)| {
+                r.role == TokenLessRole::DefaultedCmpMember
+                    && refs.token_less_routes_complete(r) == complete
+            })
+        };
+        let imported: Vec<(Id, TokenLessSelection)> = cmp_rows(from..units.start, false)
+            .chain(cmp_rows(units.end..refs.token_less_mark(), false))
+            .map(|(id, r)| (id, *r))
+            .collect();
+        if imported.is_empty() {
+            return;
+        }
+        let key = |r: &TokenLessSelection| TokenLessSelection {
+            cause: TokenLessCause::None,
+            routes: None,
+            ..*r
+        };
+        let units: FxHashMap<TokenLessSelection, (Id, TokenLessCause)> =
+            cmp_rows(units, true).map(|(id, r)| (key(r), (id, r.cause))).collect();
+        for (id, r) in imported {
+            let Some(&(unit, cause)) = units.get(&key(&r)) else { continue };
+            if cause != r.cause && cause != TokenLessCause::None {
+                continue;
+            }
+            self.ast.written_refs.drop_token_less_row(id);
+            let unit = self.ast.written_refs.replace_token_less_cause_by_id(unit, r.cause);
+            if let TokenLessCause::Decl(f) = r.cause {
+                self.replace_cmp_member_row(f, id, unit);
+            }
         }
     }
 
