@@ -21,6 +21,7 @@ pub mod mangle_decomp;
 pub mod odr;
 pub mod odr_def;
 pub mod odr_verify;
+pub mod startup;
 mod swift;
 pub mod target;
 pub mod vtable;

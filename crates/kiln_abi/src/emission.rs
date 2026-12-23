@@ -221,6 +221,12 @@ impl<'a> Emit<'a> {
         Self { ast, o }
     }
 
+    /// The tree the rules look at.
+    #[must_use]
+    pub fn ast(&self) -> &'a Ast {
+        self.ast
+    }
+
     // ---- the query -----------------------------------------------------
 
     /// [`EmissionQuery::fn_emission`]: the first matching rule of

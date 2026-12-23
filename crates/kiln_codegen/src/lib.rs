@@ -291,6 +291,11 @@ pub struct CodegenOptions {
     /// Which static and thread-local variables register their
     /// destructors (`-f[no-]c++-static-destructors[=…]`; WP-805).
     pub static_destructors: StaticDestructors,
+    /// Checks the order in which the variables start against the one
+    /// derived from the tree, where sema recorded the facts
+    /// (`KILN_STATIC_INIT_FACTS=1`; spec/ast.md §25.6). Always on in a
+    /// debug build.
+    pub check_start_order: bool,
     /// `-fno-plt`: a function declaration with no definition in the
     /// translation unit is `nonlazybind`, and the module carries
     /// `RtLibUseGOT` (clang `CodeGenOpts.NoPLT`).
@@ -705,20 +710,7 @@ impl FramePointer {
     }
 }
 
-/// Which variables with static or thread storage duration register
-/// their destructors (`-fc++-static-destructors=`; clang
-/// `LangOptions::RegisterStaticDestructorsKind`, `VarDecl::isNoDestroy`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum StaticDestructors {
-    /// All of them (the default).
-    #[default]
-    All,
-    /// Only `thread_local` ones (`=thread-local`, clang 22).
-    ThreadLocal,
-    /// None of them (`-fno-c++-static-destructors`, `=none`), except
-    /// `[[clang::always_destroy]]` ones.
-    None,
-}
+pub use kiln_abi::startup::StaticDestructors;
 
 /// clang's `LangOptions::ComplexRangeKind` (spec/abi.md §8.17): the
 /// algorithm for `_Complex` floating `*` and `/` when both operands are
@@ -866,6 +858,7 @@ impl Default for CodegenOptions {
             common: false,
             gnu89_inline: false,
             static_destructors: StaticDestructors::All,
+            check_start_order: false,
             wrapv: false,
             wrapv_pointer: false,
             trapv: false,

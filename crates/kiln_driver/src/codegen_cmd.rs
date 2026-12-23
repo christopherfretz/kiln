@@ -224,6 +224,7 @@ fn codegen_flag_options(a: &Args, cpu: Option<String>, x86: bool) -> CodegenOpti
         no_plt: f.no_plt,
         common: f.common,
         static_destructors: f.static_destructors,
+        check_start_order: crate::env::static_init_facts(&a.env),
         wrapv: f.wrapv(),
         trapv: f.trapv,
         trapv_handler: f.trapv_handler(),

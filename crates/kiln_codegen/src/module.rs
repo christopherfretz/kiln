@@ -1815,22 +1815,9 @@ impl<'a> Cg<'a> {
         Ok(())
     }
 
-    /// Whether `d` is an internal-linkage variable of a header unit that
-    /// this compilation reached only through an imported named-module unit
-    /// (not directly imported by unit 0 or by another header unit unit 0
-    /// imports, and not merged into unit 0's own text).
+    /// [`Emit::transitive_header_internal_var`] (spec/ast.md §25.7).
     pub(crate) fn imported_transitive_header_internal_var(&self, d: DeclId) -> bool {
-        let mt = &self.ast.modules;
-        if !mt.active || !mangle::is_internal_symbol(self.ast, d) || mt.is_merged_into_main(d) {
-            return false;
-        }
-        let unit = mt.owner(d).unit;
-        unit != 0
-            && mt
-                .units
-                .get(usize::from(unit))
-                .is_some_and(|u| u.kind == kiln_ast::modules::UnitKind::Header)
-            && !self.main_header_units.get(usize::from(unit)).copied().unwrap_or(false)
+        self.em().transitive_header_internal_var(d, &self.main_header_units)
     }
 
     /// The definitions Sema instantiated at the end of the translation
@@ -2108,15 +2095,9 @@ impl<'a> Cg<'a> {
         self.em().discardable_var(d)
     }
 
-    /// Whether member `m` of a class template specialization is an
-    /// explicit specialization (`template<> void X<int>::f() {}`) or a
-    /// user-written out-of-class definition of a member of an instantiated
-    /// class-scope explicit specialization ([temp.expl.spec]/5).
+    /// [`Emit::is_member_explicit_spec`] (spec/ast.md §25.7).
     pub(crate) fn is_member_explicit_spec(&self, m: DeclId) -> bool {
-        let ast = self.ast;
-        let first = ast.first(m);
-        ast.member_spec_info(first).is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
-            || ast.has_written_out_of_class_member_def(first)
+        self.em().is_member_explicit_spec(m)
     }
 
     /// Whether variable or function `first` is under an explicit

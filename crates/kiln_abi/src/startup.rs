@@ -1,0 +1,899 @@
+//! What runs at the start of the program for the variables of one unit
+//! (spec/ast.md §25.7, WP-5687): the static-initialization facts as one
+//! owned answer, with the order in which Kiln starts the variables that
+//! need code.
+//!
+//! The facts are sema's ([`Ast::static_init_fact`]). The order is code
+//! generation's, derived from the finished tree alone: the walk below
+//! hands variables over in the order `kiln_codegen`'s `run_tu` does
+//! (spec/codegen.md §2a, §7e). Code generation checks its own order
+//! against it (spec/ast.md §25.6).
+
+use kiln_ast::attr::AttrKind;
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind, TlsKind, VarStorage};
+use kiln_ast::static_init::{StaticDestruction, StaticInit, StaticInitFact};
+use kiln_ast::templates::SpecKind;
+use kiln_ast::{Ast, DeclId};
+use kiln_source::fx::{FxHashMap, FxHashSet};
+
+use crate::emission::Emit;
+use crate::mangle;
+
+/// The version of [`StaticInitFacts`]. It steps when a list, a field or a
+/// variant is added, or when one changes its meaning.
+pub const STATIC_INIT_FACTS_VERSION: u32 = 1;
+
+/// How the variables of one unit are initialized and destroyed, and in
+/// which order those that need code start (spec/ast.md §25.7). Each list
+/// is complete for the unit.
+///
+/// The answer is owned and [`Send`]: it can leave the front end's thread
+/// and outlive the unit.
+///
+/// Every [`DeclId`] in it existed before the call and is a variable, or a
+/// redeclaration of one, that the tree already showed. The call may define
+/// an implicit destructor; it creates no variable declaration.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StaticInitFacts {
+    /// [`STATIC_INIT_FACTS_VERSION`] of the compiler that answered.
+    pub version: u32,
+    /// One row per variable of static or thread storage duration that has
+    /// a definition, by ascending `decl`. `static` and `thread_local`
+    /// locals of functions have rows too.
+    pub variables: Vec<VariableStartup>,
+    /// The variables that need code at start-up, in the order Kiln starts
+    /// them. A local of a function is never here: it starts when control
+    /// first passes its declaration.
+    ///
+    /// The limits of this list:
+    ///
+    /// 1. Where the standard leaves the order open, this is Kiln's choice,
+    ///    not a property of the program.
+    /// 2. The list is about ONE unit.
+    /// 3. An [`StartPhase::Unordered`] entry is usually in a comdat, so in
+    ///    a program of several units the linker may keep another unit's
+    ///    copy, which then starts with that unit.
+    /// 4. [`StartEmission::IfUsed`]: whether a variable that may be
+    ///    discarded is emitted at all is decided in code generation, by
+    ///    use. The entry carries that mark and never guesses.
+    ///
+    /// And what follows from how code is generated:
+    ///
+    /// 5. Entries of the same priority, and [`StartPhase::PerThread`]
+    ///    entries, are emitted in the order written here only among those
+    ///    that are not discardable. The discardable ones stand after them;
+    ///    code generation emits those in the order it meets their uses.
+    /// 6. The initializers of an imported module run first and are not in
+    ///    the list. Neither are functions with a `constructor` attribute.
+    pub start_order: Vec<StartEntry>,
+}
+
+/// How one variable is initialized and destroyed.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VariableStartup {
+    /// The declaration that holds the initializer, else the definition.
+    pub decl: DeclId,
+    /// How it is initialized.
+    pub init: StaticInit,
+    /// How it is destroyed; `None` when that was not decided.
+    pub destruction: Option<StaticDestruction>,
+}
+
+/// One variable that needs code at start-up.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartEntry {
+    /// The variable, as [`VariableStartup::decl`].
+    pub decl: DeclId,
+    /// The group it starts with.
+    pub phase: StartPhase,
+    /// Whether the unit's object code holds it.
+    pub emission: StartEmission,
+}
+
+/// The group a variable starts with. Groups start in the order of the
+/// list, not of these variants: priorities below 65535, then the
+/// unordered ones, priority 65535, the ordered ones, and last those that
+/// start with a thread. In an importable module unit, whose own
+/// initializer holds every priority, the unordered ones come first.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartPhase {
+    /// `__attribute__((init_priority(n)))`: by ascending `n`.
+    Prioritized(u32),
+    /// Partially ordered or unordered by the standard
+    /// ([basic.start.dynamic]/1): an inline variable, a template's
+    /// instantiation, a `selectany` one. Each has an entry of its own in
+    /// `llvm.global_ctors`.
+    Unordered,
+    /// Ordered by the standard: in the unit's one start-up function, in
+    /// order of definition.
+    Ordered,
+    /// `thread_local`: at the first use in each thread, not at the start
+    /// of the program.
+    PerThread,
+}
+
+impl StartPhase {
+    /// The place of the group in the list, `module_unit` for a unit that
+    /// has an initializer of its own
+    /// ([`Emit::own_module_init_name`]).
+    #[must_use]
+    pub fn rank(self, module_unit: bool) -> (u8, u32) {
+        match self {
+            StartPhase::Prioritized(p) if !module_unit && p < DEFAULT_PRIORITY => (0, p),
+            StartPhase::Unordered => (1, 0),
+            StartPhase::Prioritized(p) => (2, p),
+            StartPhase::Ordered => (3, 0),
+            StartPhase::PerThread => (4, 0),
+        }
+    }
+
+    /// Whether code generation places the discardable entries of the group
+    /// where it meets their first use, not where they were handed over.
+    fn follows_uses(self) -> bool {
+        matches!(self, StartPhase::Prioritized(_) | StartPhase::PerThread)
+    }
+}
+
+/// Whether the unit's object code holds an entry.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartEmission {
+    /// In every compile of this unit.
+    Always,
+    /// Only if the unit's code uses the variable, which code generation
+    /// decides.
+    IfUsed,
+    /// Not decided: the variable's row says
+    /// [`StaticInit::NotEvaluated`], so whether it needs code at all is
+    /// left to code generation.
+    Undecided,
+}
+
+/// Why a unit has no [`StaticInitFacts`]. A refusal is never an empty
+/// list, and an empty list never stands for a refusal.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartupRefusal {
+    /// A C unit: C has no dynamic initialization (C23 6.7.11p4).
+    NotCxx,
+    /// A prefix (a precompiled header): the unit that includes it is the
+    /// one that can answer.
+    Prefix,
+    /// The unit was not read to its end.
+    CutShort,
+    /// The unit has errors, or deciding the facts reported one (too little
+    /// native stack).
+    Errors,
+    /// The state the initializers are evaluated with was not kept.
+    StateGone,
+    /// The unit continues a restored precompiled header, whose state is
+    /// not kept.
+    Restored,
+}
+
+impl std::fmt::Display for StartupRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            StartupRefusal::NotCxx => "the unit is C, which has no dynamic initialization",
+            StartupRefusal::Prefix => "the unit is a prefix, which another unit completes",
+            StartupRefusal::CutShort => "the unit was not read to its end",
+            StartupRefusal::Errors => "the unit has errors",
+            StartupRefusal::StateGone => "the unit's semantic state was not kept",
+            StartupRefusal::Restored => "the unit continues a restored precompiled header",
+        })
+    }
+}
+
+impl std::error::Error for StartupRefusal {}
+
+/// Which variables with static or thread storage duration register
+/// their destructors (`-fc++-static-destructors=`; clang
+/// `LangOptions::RegisterStaticDestructorsKind`, `VarDecl::isNoDestroy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StaticDestructors {
+    /// All of them (the default).
+    #[default]
+    All,
+    /// Only `thread_local` ones (`=thread-local`, clang 22).
+    ThreadLocal,
+    /// None of them (`-fno-c++-static-destructors`, `=none`), except
+    /// `[[clang::always_destroy]]` ones.
+    None,
+}
+
+/// The answer for the unit `em` looks at, whose facts sema has recorded.
+#[must_use]
+pub fn static_init_facts(em: Emit<'_>, dtors: StaticDestructors) -> StaticInitFacts {
+    let ast = em.ast();
+    let variables: Vec<VariableStartup> = ast
+        .decls
+        .ids()
+        .filter_map(|decl| {
+            let StaticInitFact { init, destruction } =
+                ast.decls.var(decl)?.spec.static_init_fact()?;
+            Some(VariableStartup { decl, init, destruction })
+        })
+        .collect();
+    let start_order = start_order(em, dtors, &variables);
+    StaticInitFacts { version: STATIC_INIT_FACTS_VERSION, variables, start_order }
+}
+
+/// One variable met by the walk: its place in the list is decided by its
+/// group.
+struct Start {
+    entry: StartEntry,
+    /// Discardable: code generation emits it at its first use, if at all.
+    late: bool,
+}
+
+/// [`StaticInitFacts::start_order`] from the rows of the unit.
+fn start_order(
+    em: Emit<'_>,
+    dtors: StaticDestructors,
+    variables: &[VariableStartup],
+) -> Vec<StartEntry> {
+    let ast = em.ast();
+    let rows: FxHashMap<DeclId, VariableStartup> = variables
+        .iter()
+        .filter(|v| {
+            (v.init == StaticInit::Dynamic
+                || matches!(v.init, StaticInit::NotEvaluated(_))
+                || registers_destructor(em, dtors, v))
+                && !ast.is_function_local(v.decl)
+                && !ast.is_immediate_var(v.decl)
+        })
+        .map(|&v| (ast.first(v.decl), v))
+        .collect();
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let row = |d: DeclId| rows.get(&ast.first(d));
+    let runs_init = |d: DeclId| row(d).is_some_and(|v| v.init == StaticInit::Dynamic);
+    let runs_dtor = |d: DeclId| row(d).is_some_and(|v| registers_destructor(em, dtors, v));
+    let headers = ast.modules.main_header_units();
+    let mut starts = Vec::with_capacity(rows.len());
+    for d in Walk::run(em) {
+        let Some(row) = row(d) else { continue };
+        let discardable = em.discardable_var(d);
+        let eager = !discardable || em.var_must_emit(d, &runs_init, &runs_dtor);
+        let late = if em.owned_by_imported_unit(d) {
+            // Defined by the imported unit's object file.
+            if !discardable {
+                continue;
+            }
+            !eager || mangle::is_internal_symbol(ast, d) && !ast.modules.is_merged_into_main(d)
+        } else {
+            !eager || em.transitive_header_internal_var(d, &headers)
+        };
+        let emission = if matches!(row.init, StaticInit::NotEvaluated(_)) {
+            StartEmission::Undecided
+        } else if late {
+            StartEmission::IfUsed
+        } else {
+            StartEmission::Always
+        };
+        let entry = StartEntry { decl: row.decl, phase: em.start_phase(d), emission };
+        starts.push(Start { entry, late });
+    }
+    // Stable: within a group the hand-over order stays.
+    let module_unit = em.own_module_init_name().is_some();
+    starts.sort_by_key(|s| {
+        let phase = s.entry.phase;
+        (phase.rank(module_unit), s.late && phase.follows_uses())
+    });
+    starts.into_iter().map(|s| s.entry).collect()
+}
+
+/// The priority of an `llvm.global_ctors` entry without one.
+const DEFAULT_PRIORITY: u32 = 65535;
+
+/// Whether the variable of row `v` registers a destructor of its own.
+fn registers_destructor(em: Emit<'_>, dtors: StaticDestructors, v: &VariableStartup) -> bool {
+    let ast = em.ast();
+    v.destruction == Some(StaticDestruction::Registered)
+        && !ast.decls.get(v.decl).ty().is_some_and(|t| ast.types.is_reference(t))
+        && !em.is_no_destroy(v.decl, dtors)
+}
+
+/// A difference between [`StaticInitFacts::start_order`] and what code
+/// generation emitted ([`check_start_order`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartOrderFault {
+    /// The variable.
+    pub decl: DeclId,
+    /// What is wrong with it.
+    pub what: &'static str,
+}
+
+impl std::fmt::Display for StartOrderFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "variable {:?} {}", self.decl, self.what)
+    }
+}
+
+/// Checks the list `derived` against the variables code generation gave an
+/// initialization function, `emitted`, in the order they start with their
+/// groups (spec/ast.md §25.6). Discardable entries of a group that follows
+/// uses are compared by presence only.
+///
+/// # Errors
+/// The first variable that is in one and not in the other, in another
+/// group, or in another place.
+pub fn check_start_order(
+    ast: &Ast,
+    derived: &[StartEntry],
+    emitted: &[(StartPhase, DeclId)],
+) -> Result<(), StartOrderFault> {
+    let fault = |decl, what| Err(StartOrderFault { decl, what });
+    let by_first: FxHashMap<DeclId, StartEntry> =
+        derived.iter().map(|e| (ast.first(e.decl), *e)).collect();
+    let mut out: FxHashSet<DeclId> = FxHashSet::default();
+    let placed = |e: &StartEntry| !(e.phase.follows_uses() && e.emission != StartEmission::Always);
+    let mut order = Vec::with_capacity(emitted.len());
+    for &(phase, d) in emitted {
+        let Some(e) = by_first.get(&ast.first(d)) else {
+            return fault(d, "is emitted and not in the list");
+        };
+        if e.phase != phase {
+            return fault(d, "is emitted in another group than the list's");
+        }
+        out.insert(ast.first(d));
+        if placed(e) {
+            order.push(e.decl);
+        }
+    }
+    let mut order = order.into_iter();
+    for e in derived {
+        if !out.contains(&ast.first(e.decl)) {
+            if e.emission == StartEmission::Always {
+                return fault(e.decl, "is in the list and not emitted");
+            }
+        } else if placed(e) && order.next() != Some(e.decl) {
+            return fault(e.decl, "is emitted in another place than the list's");
+        }
+    }
+    Ok(())
+}
+
+/// The walk over the finished tree that hands the unit's variables over in
+/// the order `kiln_codegen`'s `run_tu` does, functions left out. Each
+/// method names the method there that it follows.
+struct Walk<'a> {
+    ast: &'a Ast,
+    em: Emit<'a>,
+    /// Handed over where they were instantiated, not where they are listed
+    /// (`Cg::held`).
+    held: FxHashSet<DeclId>,
+    /// `Cg::ref_vars`.
+    ref_vars: FxHashMap<(DeclId, bool), Vec<DeclId>>,
+    /// `Cg::explicit_insts_done`.
+    explicit_done: FxHashSet<DeclId>,
+    /// `Cg::keyed_explicit_members`.
+    keyed: FxHashSet<DeclId>,
+    /// `Cg::parse_time_handed`, classes only.
+    parse_time: FxHashSet<DeclId>,
+    seen: FxHashSet<DeclId>,
+    out: Vec<DeclId>,
+}
+
+fn is_block(k: DeclKind) -> bool {
+    matches!(k, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export)
+}
+
+fn is_class(k: DeclKind) -> bool {
+    matches!(k, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization)
+}
+
+fn is_var(k: DeclKind) -> bool {
+    matches!(k, DeclKind::Var | DeclKind::VarTemplateSpecialization)
+}
+
+impl<'a> Walk<'a> {
+    /// `run_tu`: each variable's definition, once, in hand-over order.
+    fn run(em: Emit<'a>) -> Vec<DeclId> {
+        let ast = em.ast();
+        let t = &ast.templates;
+        let mut ref_vars: FxHashMap<(DeclId, bool), Vec<DeclId>> = FxHashMap::default();
+        for &(anchor, after, v) in t.ref_var_insts() {
+            ref_vars.entry((anchor, after)).or_default().push(ast.first(v));
+        }
+        let refs = t.ref_var_insts().iter().map(|&(_, _, v)| v);
+        let mut w = Walk {
+            ast,
+            em,
+            held: t.end_of_tu_defs().iter().copied().chain(refs).map(|d| ast.first(d)).collect(),
+            ref_vars,
+            explicit_done: FxHashSet::default(),
+            keyed: t.explicit_member_insts_all().map(|m| ast.first(m)).collect(),
+            parse_time: FxHashSet::default(),
+            seen: FxHashSet::default(),
+            out: Vec::new(),
+        };
+        w.members(ast.tu);
+        for &(_, _, v) in t.ref_var_insts() {
+            w.instantiated(ast.first(v));
+        }
+        for &m in t.late_explicit_insts() {
+            w.var(m);
+        }
+        for &d in t.end_of_tu_defs() {
+            w.instantiated(ast.first(d));
+        }
+        w.out
+    }
+
+    /// `emit_global_var`, `emit_global_var_def`.
+    fn var(&mut self, d: DeclId) {
+        let ast = self.ast;
+        let Some(v) = ast.decls.var(d) else { return };
+        if ast.decls.get(d).misc().expl_inst_directive() || ast.weakref_target(d).is_some() {
+            return;
+        }
+        let declares = (v.spec.storage() == VarStorage::Extern
+            || ast.decls.is_single_line_linkage(d))
+            && !ast.has_own_selectany(d);
+        if declares && v.init.is_none()
+            || ast.is_member_spec_declaration(d)
+            || matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
+        {
+            return;
+        }
+        let first = ast.first(d);
+        if self.held.contains(&first)
+            || self.em.elsewhere_reason(first).is_some()
+            || self.em.explicit_def_imported(first) == Some(true)
+        {
+            return;
+        }
+        if self.seen.insert(first) {
+            self.out.push(d);
+        }
+    }
+
+    /// `emit_instantiated_var`.
+    fn instantiated(&mut self, first: DeclId) {
+        let ast = self.ast;
+        if !self.held.remove(&first) || ast.decls.var(first).is_none() {
+            return;
+        }
+        let usable = |r: &DeclId| {
+            let n = ast.decls.get(*r);
+            !n.has(DeclFlags::INVALID)
+                && !n.has(DeclFlags::DEPENDENT_CTX)
+                && ast
+                    .decls
+                    .var(*r)
+                    .is_some_and(|v| !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))))
+        };
+        let def = ast
+            .redecls_of(first)
+            .find(|r| usable(r) && ast.is_var_definition(*r))
+            .or_else(|| ast.redecls_of(first).find(|r| *r != first && usable(r)))
+            .unwrap_or(first);
+        self.var(def);
+    }
+
+    /// `emit_ref_vars`.
+    fn refs(&mut self, anchor: DeclId, after: bool) {
+        if self.ref_vars.is_empty() {
+            return;
+        }
+        for v in self.ref_vars.remove(&(anchor, after)).unwrap_or_default() {
+            self.instantiated(v);
+        }
+    }
+
+    /// `emit_explicit_member_insts`.
+    fn explicit(&mut self, after: DeclId) {
+        let ast = self.ast;
+        let insts = ast.templates.explicit_member_insts_after(after);
+        if insts.is_empty() || !self.explicit_done.insert(after) {
+            return;
+        }
+        for &m in insts {
+            if ast.templates.is_late_explicit_inst(ast.first(m)) {
+                continue;
+            }
+            if is_var(ast.decls.get(m).kind()) {
+                if ast.spec_info(ast.first(m)).is_some() {
+                    self.var(ast.definition(m).unwrap_or(m));
+                } else if let Some(def) = ast.redecls_of(m).find(|&r| ast.is_var_definition(r)) {
+                    self.var(def);
+                }
+                continue;
+            }
+            if let Some(def) = ast.definition(m)
+                && is_class(ast.decls.get(def).kind())
+            {
+                self.class(def, true);
+            }
+        }
+    }
+
+    /// `emit_class_members`; `rooted`: reached from a keyed explicit
+    /// instantiation.
+    fn class(&mut self, d: DeclId, rooted: bool) {
+        let ast = self.ast;
+        if ast.decls.get(d).has(DeclFlags::INVALID) {
+            return;
+        }
+        let explicit = self.em.class_explicit_inst_kind(ast.first(d))
+            == Some(SpecKind::ExplicitInstantiationDefinition);
+        for m in ast.decls.members(d) {
+            let n = ast.decls.get(m);
+            if !(is_var(n.kind()) || is_class(n.kind()))
+                || n.has(DeclFlags::INVALID)
+                || n.has(DeclFlags::DEPENDENT_CTX)
+            {
+                continue;
+            }
+            let explicit_member =
+                explicit || rooted && self.em.is_explicit_inst_definition(ast.first(m));
+            if explicit_member
+                && (self.em.is_member_explicit_spec(m)
+                    || n.misc().friend() != FriendKind::None
+                    || self.keyed.contains(&ast.first(m)))
+            {
+                continue;
+            }
+            if is_class(n.kind()) {
+                self.class(m, rooted);
+            } else if ast.is_var_definition(m) {
+                self.var(m);
+            } else if explicit_member
+                && let Some(def) =
+                    ast.redecls_of(m).find(|&r| r != ast.first(m) && ast.is_var_definition(r))
+            {
+                self.var(def);
+            }
+        }
+    }
+
+    /// `listed_explicit_class`.
+    fn listed_explicit_class(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let n = ast.decls.get(d);
+        is_class(n.kind())
+            && !n.has(DeclFlags::INVALID)
+            && !n.has(DeclFlags::DEPENDENT_CTX)
+            && !ast.templates.is_moved_class_inst(ast.first(d))
+            && ast
+                .spec_info(ast.first(d))
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitInstantiationDefinition)
+    }
+
+    /// `explicit_inst_member_def`.
+    fn explicit_inst_member_def(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        if self.keyed.contains(&ast.first(d)) {
+            return true;
+        }
+        let Some(sem) = ast.decls.get(d).ctx() else { return false };
+        is_class(ast.decls.get(sem).kind())
+            && ast.decls.lexical_ctx(d) != Some(sem)
+            && ast.instantiated_from(ast.first(d)).is_some()
+            && !self.em.is_member_explicit_spec(d)
+            && self.em.class_explicit_inst_kind(ast.first(sem))
+                == Some(SpecKind::ExplicitInstantiationDefinition)
+    }
+
+    /// `emit_parse_time_defs`.
+    fn parse_time_defs(&mut self, ctx: DeclId, depth: usize) {
+        let ast = self.ast;
+        if depth > 256 {
+            return;
+        }
+        self.refs(ctx, true);
+        for d in ast.decls.members(ctx) {
+            self.refs(d, false);
+            let n = ast.decls.get(d);
+            if is_block(n.kind()) && !n.has(DeclFlags::INVALID) {
+                self.parse_time_defs(d, depth + 1);
+            } else if !self.parse_time.contains(&d) && self.listed_explicit_class(d) {
+                self.parse_time.insert(d);
+                self.class(d, false);
+            }
+            self.explicit(d);
+            self.refs(d, true);
+        }
+    }
+
+    /// `emit_members`.
+    fn members(&mut self, ctx: DeclId) {
+        let ast = self.ast;
+        if ctx == ast.tu {
+            self.explicit(ctx);
+        }
+        self.refs(ctx, true);
+        for d in ast.decls.members(ctx) {
+            self.refs(d, false);
+            if !ast.templates.is_late_explicit_inst(ast.first(d)) {
+                self.member(d);
+            }
+            self.explicit(d);
+            self.refs(d, true);
+        }
+    }
+
+    /// `emit_member`.
+    fn member(&mut self, d: DeclId) {
+        let ast = self.ast;
+        let n = ast.decls.get(d);
+        let k = n.kind();
+        if !(is_block(k) || is_class(k) || is_var(k))
+            || n.has(DeclFlags::INVALID)
+            || n.has(DeclFlags::DEPENDENT_CTX)
+            || self.em.is_templated(d)
+        {
+            return;
+        }
+        if is_block(k) {
+            if n.ctx() == Some(ast.tu) || ast.decls.lexical_ctx(d) == Some(ast.tu) {
+                self.parse_time_defs(d, 0);
+            }
+            self.members(d);
+        } else if is_class(k) {
+            if !ast.templates.is_moved_class_inst(ast.first(d)) && !self.parse_time.contains(&d) {
+                self.class(d, false);
+            }
+        } else if !self.explicit_inst_member_def(d) {
+            self.var(d);
+        }
+    }
+}
+
+impl Emit<'_> {
+    /// The group variable `d` (a definition) starts with, when it needs
+    /// code at start-up (clang `EmitCXXGlobalVarDeclInitFunc`).
+    #[must_use]
+    pub fn start_phase(&self, d: DeclId) -> StartPhase {
+        let ast = self.ast();
+        if ast.decls.var(d).is_some_and(|v| v.spec.tls() != TlsKind::None) {
+            return StartPhase::PerThread;
+        }
+        // [basic.start.dynamic]/1 orders initialization within this
+        // translation unit only; across units, `init_priority` orders it
+        // through its own `llvm.global_ctors` priority.
+        if let Some(p) = self.init_priority(d) {
+            return StartPhase::Prioritized(p);
+        }
+        let internal = mangle::is_internal_symbol(ast, d);
+        // clang: a `selectany` variable's initializer is unordered too, in
+        // the variable's comdat.
+        let unordered = self.var_instantiation_linkage(ast.first(d)).is_some()
+            || !internal && (self.var_is_inline(d) || ast.is_selectany(d));
+        if unordered { StartPhase::Unordered } else { StartPhase::Ordered }
+    }
+
+    /// clang `DeclMustBeEmitted` for a discardable variable: it is `used`,
+    /// its destructor is registered (`runs_dtor`), its initializer runs
+    /// (`runs_init`) and may have side effects, or it is a decomposition
+    /// one of whose tuple-like holding variables must be emitted
+    /// ([dcl.struct.bind]/4: an internal `constexpr auto [x, y] = v;` whose
+    /// `get` returns by value is emitted for its external `x`, `y`, which
+    /// do not refer to it).
+    pub fn var_must_emit(
+        &self,
+        d: DeclId,
+        runs_init: &dyn Fn(DeclId) -> bool,
+        runs_dtor: &dyn Fn(DeclId) -> bool,
+    ) -> bool {
+        let ast = self.ast();
+        // An instantiation has its pattern's attributes.
+        if ast.inherited_attr(d, AttrKind::USED).is_some() {
+            return true;
+        }
+        if ast.decls.get(d).ty().is_none() {
+            return false;
+        }
+        if runs_dtor(d) {
+            return true;
+        }
+        if let Some(init) = ast.decls.var(d).and_then(|v| v.init)
+            && runs_init(d)
+            && self.may_have_side_effects(init)
+        {
+            return true;
+        }
+        ast.decls.decomp_bindings(d).is_some_and(|l| {
+            ast.lists
+                .iter::<DeclId>(l)
+                .filter_map(|b| ast.decls.binding_var(b))
+                .any(|h| !self.discardable_var(h) || self.var_must_emit(h, runs_init, runs_dtor))
+        })
+    }
+
+    /// clang `VarDecl::isNoDestroy`: variable `d` has static or thread
+    /// storage duration and its destructor is never registered
+    /// (`[[clang::no_destroy]]`, or `-fc++-static-destructors=` excludes
+    /// it and it is not `[[clang::always_destroy]]`; WP-805).
+    #[must_use]
+    pub fn is_no_destroy(&self, d: DeclId, dtors: StaticDestructors) -> bool {
+        let ast = self.ast();
+        let Some(v) = ast.decls.var(d) else { return false };
+        if ast.is_function_local(d)
+            && !ast.is_static_local(d)
+            && v.spec.storage() != VarStorage::Extern
+        {
+            return false;
+        }
+        if self.has_fn_attr(d, AttrKind::NO_DESTROY) {
+            return true;
+        }
+        if self.has_fn_attr(d, AttrKind::ALWAYS_DESTROY) {
+            return false;
+        }
+        match dtors {
+            StaticDestructors::All => false,
+            StaticDestructors::None => true,
+            StaticDestructors::ThreadLocal => v.spec.tls() == TlsKind::None,
+        }
+    }
+
+    /// Whether `d` is an internal-linkage variable of a header unit that
+    /// this compilation reached only through an imported named-module unit
+    /// (not directly imported by unit 0 or by another header unit unit 0
+    /// imports, and not merged into unit 0's own text). `main_header_units`
+    /// is [`kiln_ast::modules::ModuleTable::main_header_units`].
+    #[must_use]
+    pub fn transitive_header_internal_var(&self, d: DeclId, main_header_units: &[bool]) -> bool {
+        let ast = self.ast();
+        let mt = &ast.modules;
+        if !mt.active || !mangle::is_internal_symbol(ast, d) || mt.is_merged_into_main(d) {
+            return false;
+        }
+        let unit = usize::from(mt.owner(d).unit);
+        unit != 0
+            && mt.units.get(unit).is_some_and(|u| u.kind == kiln_ast::modules::UnitKind::Header)
+            && !main_header_units.get(unit).copied().unwrap_or(false)
+    }
+
+    /// Whether member `m` of a class template specialization is an
+    /// explicit specialization (`template<> void X<int>::f() {}`) or a
+    /// user-written out-of-class definition of a member of an instantiated
+    /// class-scope explicit specialization ([temp.expl.spec]/5).
+    #[must_use]
+    pub fn is_member_explicit_spec(&self, m: DeclId) -> bool {
+        let ast = self.ast();
+        let first = ast.first(m);
+        ast.member_spec_info(first).is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+            || ast.has_written_out_of_class_member_def(first)
+    }
+
+    /// The `init_priority` of variable `d` (clang
+    /// `getAttr<InitPriorityAttr>`):
+    /// - Non-template variables and explicit specializations inherit from the
+    ///   latest preceding redeclaration up to `d` (`self_and_prev`).
+    /// - Non-member variable template instantiations take the attribute solely
+    ///   from the pattern's first declaration (`first(pat)`), matching clang's
+    ///   `BuildVariableInstantiation` + `InstantiateAttrs`.
+    /// - Member variable template instantiations and instantiated static data
+    ///   members of class templates walk the pattern redeclaration chain
+    ///   latest-first before any copied in-class attribute on the
+    ///   instantiation, matching clang's out-of-line definition instantiation
+    ///   and `mergeDeclAttributes`.
+    #[must_use]
+    pub fn init_priority(&self, d: DeclId) -> Option<u32> {
+        let ast = self.ast();
+        let of = |r: DeclId| {
+            ast.lists
+                .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
+                .map(|a| ast.attrs.get(a))
+                .find(|a| a.kind == AttrKind::INIT_PRIORITY)
+                .map(|a| a.a)
+        };
+        let first = ast.first(d);
+
+        // Variable template specializations (including partial specializations
+        // and member variable templates).
+        if let Some((_, info)) = ast.spec_info(first) {
+            if info.kind == SpecKind::ExplicitSpecialization {
+                if let Some(pat) = ast.class_scope_specialization_pattern(first)
+                    && let Some(p) = ast.redecls_of(pat).find_map(of)
+                {
+                    return Some(p);
+                }
+                return ast.self_and_prev(d).find_map(of);
+            }
+            if let Some(pat) = ast.instantiated_from(first).filter(|&p| p != first) {
+                if ast.is_in_class_static(ast.first(pat)) {
+                    return ast.redecls_of(pat).find_map(of);
+                }
+                return of(ast.first(pat));
+            }
+            return ast.self_and_prev(d).find_map(of);
+        }
+
+        // Static data members of class templates.
+        if let Some((_, info)) = ast.member_spec_info(first) {
+            if info.kind == SpecKind::ExplicitSpecialization
+                || ast.has_written_out_of_class_member_def(first)
+            {
+                return ast.self_and_prev(d).find_map(of);
+            }
+            let mut cur = d;
+            for _ in 0..64 {
+                let Some(pat) =
+                    ast.instantiated_from(cur).or_else(|| ast.instantiated_from(ast.first(cur)))
+                else {
+                    break;
+                };
+                if pat == cur {
+                    break;
+                }
+                if let Some(p) = ast.redecls_of(pat).find_map(of) {
+                    return Some(p);
+                }
+                cur = pat;
+            }
+            return ast.self_and_prev(d).find_map(of);
+        }
+
+        ast.self_and_prev(d).find_map(of)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::STATIC_INIT_FACTS_VERSION;
+
+    /// What each version of the answer looks like, version 1 first. A line
+    /// that has been released is never edited: a new list, field or variant
+    /// steps [`STATIC_INIT_FACTS_VERSION`] and adds a line.
+    const SHAPES: &[&str] = &[
+        "pubstructStaticInitFacts{pubversion:u32,pubvariables:Vec<VariableStartup>,pubstart_order:Vec<StartEntry>,}\
+        pubstructVariableStartup{pubdecl:DeclId,pubinit:StaticInit,pubdestruction:Option<StaticDestruction>,}\
+        pubstructStartEntry{pubdecl:DeclId,pubphase:StartPhase,pubemission:StartEmission,}\
+        pubenumStartPhase{Prioritized(u32),Unordered,Ordered,PerThread,}\
+        pubenumStartEmission{Always,IfUsed,Undecided,}\
+        pubenumStartupRefusal{NotCxx,Prefix,CutShort,Errors,StateGone,Restored,}\
+        pubenumStaticInit{Constant,EarlyStatic,Dynamic,NotEvaluated(NotEvaluatedWhy),}\
+        pubenumStaticDestruction{Trivial,Constant,Registered,}\
+        pubenumNotEvaluatedWhy{Invalid=0,InitErrors=1,StepLimit=2,DepthLimit=3,MemoryLimit=4,Stack=5,FlexibleArrayMember=6,FpEnvironment=7,}",
+    ];
+
+    /// The declaration of type `name` in `source`, without comments,
+    /// attributes and spaces.
+    fn shape(source: &str, name: &str) -> String {
+        let at = [format!("pub struct {name} {{"), format!("pub enum {name} {{")]
+            .iter()
+            .find_map(|head| source.find(head.as_str()))
+            .unwrap_or_else(|| panic!("no declaration of {name}"));
+        let body = &source[at..];
+        body[..body.find("\n}").unwrap()]
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with("//") && !l.starts_with("#["))
+            .flat_map(str::chars)
+            .filter(|c| !c.is_whitespace())
+            .chain(['}'])
+            .collect()
+    }
+
+    #[test]
+    fn a_change_of_the_answer_steps_the_version() {
+        let here = include_str!("startup.rs");
+        let facts = include_str!("../../kiln_ast/src/static_init.rs");
+        let shapes: Vec<String> =
+            ["StaticInitFacts", "VariableStartup", "StartEntry", "StartPhase", "StartEmission"]
+                .iter()
+                .chain(&["StartupRefusal"])
+                .map(|n| shape(here, n))
+                .chain(
+                    ["StaticInit", "StaticDestruction", "NotEvaluatedWhy"]
+                        .iter()
+                        .map(|n| shape(facts, n)),
+                )
+                .collect();
+        assert_eq!(STATIC_INIT_FACTS_VERSION as usize, SHAPES.len());
+        assert_eq!(
+            SHAPES.last().copied(),
+            Some(shapes.concat().as_str()),
+            "the answer's types changed: step the version and add a line"
+        );
+    }
+}
