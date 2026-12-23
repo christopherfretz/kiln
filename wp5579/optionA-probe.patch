@@ -1,0 +1,190 @@
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 5fdb34c68..098cb3960 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -736,6 +736,9 @@ impl SyntaxJob<'_> {
+             let mut err = job.stderr.clone();
+             let _ = err.write_all(tu.inst_report.as_bytes());
+         }
++        if std::env::var_os("KILN_5579_DUMP").is_some() {
++            probe_5579_dump(&tu.ast, sm);
++        }
+         if a.memory_report {
+             engine.flush();
+             let mut m = tu.memory();
+@@ -954,3 +957,50 @@ fn quoted_lookup<'a>(dirs: Vec<String>) -> FileLookup<'a> {
+             .and_then(|p| sm.load_file(&p).ok())
+     })
+ }
++
++/// WP-5579 throwaway probe: the side-table values per expression.
++#[allow(clippy::print_stderr, reason = "throwaway probe")]
++fn probe_5579_dump(ast: &kiln_ast::Ast, sm: &kiln_source::SourceManager) {
++    use kiln_ast::expr::ExprKind;
++    use kiln_ast::written_refs::PatternNode;
++    let _ = sm;
++    let t = &ast.templates;
++    let ty = |q: kiln_ast::QualType| format!("{:?} dep={}", ast.types.view(q.ty()), ast.types.is_dependent(q));
++    for i in 1..=u32::try_from(ast.exprs.len()).unwrap_or(0) {
++        let e = <kiln_ast::ExprId as kiln_ast::RawId>::from_raw(i).unwrap();
++        let n = ast.exprs.get(e);
++        match n.kind() {
++            ExprKind::CXXPseudoDestructorExpr => {
++                let (b, _, d) = ast.exprs.pseudo_destructor(e);
++                eprintln!(
++                    "PD e{i} loc={:?} qualified={} obj-dep={} destroyed=[{}] | pseudo_dtor_first={:?} pseudo_dtor_name={:?} expr_nns={:?} expr_begin={:?} member_op_loc={:?} | pattern_entry={:?} expr_row={:?}",
++                    n.loc(),
++                    ast.exprs.pseudo_destructor_qualified(e),
++                    ast.types.is_dependent(ast.exprs.get(b).ty()),
++                    ty(d),
++                    t.pseudo_dtor_first.get(e).map(|f| ty(f.0)),
++                    t.pseudo_dtor_name.get(e),
++                    t.expr_nns.get(e).map(|&q| ast.types.nns_view(q)),
++                    t.expr_begin.get(e),
++                    t.member_op_loc.get(e),
++                    ast.written_refs.pattern_entry(PatternNode::Expr(e)),
++                    ast.written_refs.pattern_entry(PatternNode::ExprRow(e)),
++                );
++            }
++            ExprKind::MemberExpr
++                if ast.decls.get(ast.exprs.decl(e)).kind()
++                    == kiln_ast::decl::DeclKind::CXXDestructor =>
++            {
++                eprintln!(
++                    "ME e{i} loc={:?} qualifier={:?}",
++                    n.loc(),
++                    ast.exprs
++                        .decl_ref_extra(e)
++                        .and_then(|x| x.qualifier)
++                        .map(|q| ast.types.nns_view(q)),
++                );
++            }
++            _ => {}
++        }
++    }
++}
+diff --git a/crates/kiln_parse/src/expr.rs b/crates/kiln_parse/src/expr.rs
+index 00cbd6775..f5469f4eb 100644
+--- a/crates/kiln_parse/src/expr.rs
++++ b/crates/kiln_parse/src/expr.rs
+@@ -2212,15 +2212,21 @@ impl Parser<'_, '_> {
+                 }
+                 self.push_wname_attempts(attempts);
+                 return match res {
+-                    Ok(TemplateIdRef::Type(t)) => Some(self.collect_wname_attempts(|p| {
+-                        p.s.act_on_member_destructor_type_q(e, Some(q), t, tl, nl, loc, arrow)
+-                    })),
++                    Ok(TemplateIdRef::Type(t)) => {
++                        let r = Some(self.collect_wname_attempts(|p| {
++                            p.s.act_on_member_destructor_type_q(e, Some(q), t, tl, nl, loc, arrow)
++                        }));
++                        self.probe_5579_q(r, q);
++                        r
++                    }
+                     _ => None,
+                 };
+             }
+-            return Some(self.collect_wname_attempts(|p| {
++            let r = Some(self.collect_wname_attempts(|p| {
+                 p.s.act_on_member_destructor_q(e, Some(q), None, name, tl, nl, loc, arrow)
+             }));
++            self.probe_5579_q(r, q);
++            return r;
+         }
+         if self.at(Punct::Tilde) {
+             if let Some(tloc) = template_loc {
+@@ -2466,7 +2472,7 @@ impl Parser<'_, '_> {
+             None
+         };
+         if first_ty.is_some() || destroyed.is_some() {
+-            return Some(self.collect_wname_attempts(|p| {
++            let r = Some(self.collect_wname_attempts(|p| {
+                 p.s.act_on_pseudo_destructor_type_q(
+                     e,
+                     qual,
+@@ -2480,10 +2486,70 @@ impl Parser<'_, '_> {
+                     arrow,
+                 )
+             }));
++            self.probe_5579(r, qual, first, fl, first_ty);
++            return r;
+         }
+-        Some(self.collect_wname_attempts(|p| {
++        let r = Some(self.collect_wname_attempts(|p| {
+             p.s.act_on_member_destructor_q(e, qual, Some((first, fl)), name, tl, nl, loc, arrow)
+-        }))
++        }));
++        self.probe_5579(r, qual, first, fl, first_ty);
++        r
++    }
++
++    /// WP-5579 throwaway probe: option A, an ordinary nested-name-specifier.
++    fn probe_5579_q(&mut self, r: PExpr, q: kiln_sema::using::Qualifier) {
++        let mode = std::env::var("KILN_5579").map_or(0u32, |v| v.parse().unwrap_or(0));
++        let Some(e) = r else { return };
++        if mode == 0
++            || self.s.ast.exprs.get(e).kind() != ExprKind::CXXPseudoDestructorExpr
++            || !self.s.ast.exprs.pseudo_destructor_qualified(e)
++        {
++            return;
++        }
++        if mode & 1 != 0
++            && self.s.ast.templates.pseudo_dtor_first.get(e).is_none()
++            && let kiln_ast::types::Nns::Type { ty, .. } = self.s.ast.types.nns_view(q.nns)
++        {
++            let _ = self.s.ast.templates.pseudo_dtor_first.insert(e, (ty, q.loc));
++        }
++        if mode & 2 != 0
++            && self.s.ast.templates.expr_nns.get(e).is_none()
++            && let Some(p) = self.s.ast.types.nns_prefix(q.nns)
++        {
++            let _ = self.s.ast.templates.expr_nns.insert(e, p);
++        }
++    }
++
++    /// WP-5579 throwaway probe: option A.
++    fn probe_5579(
++        &mut self,
++        r: PExpr,
++        qual: Option<kiln_sema::using::Qualifier>,
++        first: kiln_source::symbol::Symbol,
++        fl: Loc,
++        first_ty: Option<QualType>,
++    ) {
++        let mode = std::env::var("KILN_5579").map_or(0u32, |v| v.parse().unwrap_or(0));
++        let Some(e) = r else { return };
++        if mode == 0
++            || self.s.ast.exprs.get(e).kind() != ExprKind::CXXPseudoDestructorExpr
++            || !self.s.ast.exprs.pseudo_destructor_qualified(e)
++        {
++            return;
++        }
++        if mode & 1 != 0
++            && self.s.ast.templates.pseudo_dtor_first.get(e).is_none()
++            && let Some(f) =
++                first_ty.or_else(|| self.s.pseudo_destructor_first_type(qual, first))
++        {
++            let _ = self.s.ast.templates.pseudo_dtor_first.insert(e, (f, fl));
++        }
++        if mode & 2 != 0
++            && self.s.ast.templates.expr_nns.get(e).is_none()
++            && let Some(q) = qual
++        {
++            let _ = self.s.ast.templates.expr_nns.insert(e, q.nns);
++        }
+     }
+ 
+     /// Parses and records the first type-name `F` (possibly a
+@@ -3255,9 +3321,11 @@ impl Parser<'_, '_> {
+             let nl = self.bump().span.lo;
+             self.note_wname_dtor(tl, nl, link);
+             let this = self.s.act_on_implicit_this(begin);
+-            return Some(self.collect_wname_attempts(|p| {
++            let r = Some(self.collect_wname_attempts(|p| {
+                 p.s.act_on_member_destructor_q(this, Some(q), None, name, tl, nl, begin, true)
+             }));
++            self.probe_5579_q(r, q);
++            return r;
+         }
+         let Some(name) = self.ident() else {
+             self.error_here(DiagId::parse_expected_unqualified_id);
