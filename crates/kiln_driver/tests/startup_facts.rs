@@ -427,7 +427,7 @@ fn a_unit_that_cannot_answer_says_why() {
 
 /// Takes the call with too little native stack left for an evaluation.
 fn call_near_the_stack_s_end(unit: ParsedUnit<'_, '_>) -> Result<StaticInitFacts, StartupRefusal> {
-    let frame = std::hint::black_box([0u8; 32 << 10]);
+    let frame = std::hint::black_box([0u8; 16 << 10]);
     let left = StackGuard::current().remaining().expect("the thread has a guard");
     let r = if left < RED_ZONE {
         unit.into_static_init_facts()
