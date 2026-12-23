@@ -1,0 +1,35 @@
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=22 <options> read-none.cpp; exit status per option set: [none]=6 [-w]=6 [-Wall -Wextra]=6 [-Weverything]=6 [-Wno-integer-overflow]=6
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=19 <options> read-none.cpp; exit status per option set: [none]=6 [-w]=6 [-Wall -Wextra]=6 [-Weverything]=6 [-Wno-integer-overflow]=6
+clang++-22 -std=c++20 -O0 <options> read-none.cpp; exit status per option set: [none]=6 [-w]=6 [-Wall -Wextra]=6 [-Weverything]=6 [-Wno-integer-overflow]=6
+clang++-19 -std=c++20 -O0 <options> read-none.cpp; exit status per option set: [none]=6 [-w]=6 [-Wall -Wextra]=6 [-Weverything]=6 [-Wno-integer-overflow]=6
+g++-13 -std=c++20 -O0 <options> read-none.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-14 -std=c++20 -O0 <options> read-none.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-16.1 -std=c++20 -O0 <options> read-none.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=22 <options> read-a.cpp; exit status per option set: [none]=7 [-w]=6 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=6
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=19 <options> read-a.cpp; exit status per option set: [none]=7 [-w]=6 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=6
+clang++-22 -std=c++20 -O0 <options> read-a.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+clang++-19 -std=c++20 -O0 <options> read-a.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+g++-13 -std=c++20 -O0 <options> read-a.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-14 -std=c++20 -O0 <options> read-a.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-16.1 -std=c++20 -O0 <options> read-a.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=22 <options> read-b.cpp; exit status per option set: [none]=7 [-w]=6 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=19 <options> read-b.cpp; exit status per option set: [none]=7 [-w]=6 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+clang++-22 -std=c++20 -O0 <options> read-b.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+clang++-19 -std=c++20 -O0 <options> read-b.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+g++-13 -std=c++20 -O0 <options> read-b.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-14 -std=c++20 -O0 <options> read-b.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-16.1 -std=c++20 -O0 <options> read-b.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=22 <options> read-c.cpp; exit status per option set: [none]=6 [-w]=6 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=6
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=19 <options> read-c.cpp; exit status per option set: [none]=6 [-w]=6 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=6
+clang++-22 -std=c++20 -O0 <options> read-c.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+clang++-19 -std=c++20 -O0 <options> read-c.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+g++-13 -std=c++20 -O0 <options> read-c.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-14 -std=c++20 -O0 <options> read-c.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-16.1 -std=c++20 -O0 <options> read-c.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=22 <options> read-d.cpp; exit status per option set: [none]=6 [-w]=6 [-Wall -Wextra]=6 [-Weverything]=7 [-Wno-integer-overflow]=6
+main-391fc8439 kiln++ -std=c++20 -O0 -fclang-compat=19 <options> read-d.cpp; exit status per option set: [none]=6 [-w]=6 [-Wall -Wextra]=6 [-Weverything]=7 [-Wno-integer-overflow]=6
+clang++-22 -std=c++20 -O0 <options> read-d.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+clang++-19 -std=c++20 -O0 <options> read-d.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7 [-Weverything]=7 [-Wno-integer-overflow]=7
+g++-13 -std=c++20 -O0 <options> read-d.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-14 -std=c++20 -O0 <options> read-d.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
+g++-16.1 -std=c++20 -O0 <options> read-d.cpp; exit status per option set: [none]=7 [-w]=7 [-Wall -Wextra]=7
