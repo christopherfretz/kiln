@@ -2746,6 +2746,7 @@ impl Sema<'_, '_> {
 
     /// The semantic initializer of a new-expression ([expr.new]/23) and,
     /// for `new T[]{...}`, the bound the initializer gives.
+    #[allow(clippy::too_many_lines, reason = "one arm per form of new-initializer")]
     fn new_initializer(
         &mut self,
         elem: QualType,

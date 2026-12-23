@@ -1009,6 +1009,7 @@ impl Collect<'_> {
     }
 
     /// The candidates in `e` (inlined: the walk recurses once per level).
+    #[allow(clippy::inline_always, reason = "a second frame per level costs stack")]
     #[inline(always)]
     fn candidates(&mut self, e: ExprId) {
         let ast = self.ast;
