@@ -7487,18 +7487,24 @@ and braced initialization. The only qualifying uses are the following.
   stream selects the standard non-member template taking
   `std::basic_ostream<char, std::char_traits<char>>&` and `const char*`
   and returning the same stream reference. Every declaration of
-  `operator<<` in the translation unit must come from namespace `std`
-  in a system header, including member declarations and hidden friends.
-  This conservative check can reject unrelated overloads.
+  `operator<<` and every function-targeting `Friend` declaration naming
+  `operator<<` in the translation unit must come from top-level namespace
+  `std` in a system header at both expansion and spelling locations,
+  including member declarations and hidden friends. This conservative
+  check can reject unrelated overloads; a class written in `namespace std`
+  in a system header is trusted like the standard library.
 - **D3**. A diagnostic helper may qualify under D1. A directly constructed
   temporary may also qualify when its non-template class has just one
-  user-declared constructor. That constructor must meet the same function
+  user-declared constructor, with no friend declaration naming the class's
+  constructor (WP-5580). That constructor must meet the same function
   restrictions and take a pointer to const char at this position.
   Implicit converting constructors do not qualify.
 
 There is no attempt to predict overload selection at the new bound.
-All other uses refuse. The caller remains responsible for changes in
-runtime output and computations that examine the message contents.
+All other uses refuse. The certificate is defined only for translation
+units parsed without errors (in an errored unit a friend declaration or
+candidate may be missing from the AST). The caller remains responsible for
+changes in runtime output and computations that examine the message contents.
 
 WP-5503 adds the per-owner query `stringized_literal_kind_in(session, holder, literal)`
 and marks `StringizedKind` `#[non_exhaustive]` with a new variant `Deferred`.
@@ -7978,9 +7984,12 @@ the literal's argument position `i`:
      name, selected or not; a friend whose class is dependent refuses the name
      in every class (WP-5580; the same session-wide friend index also gates
      constructors for `C`'s constructor name, `operator()` on `C` and its bases
-     under R2/R3, and standard stream inserters for any non-system `Friend`
-     naming `operator<<`). Friend declarations naming a member of another class
-     or a namespace-scope function/template do not refuse `C::name`. Because
+     under R2/R3, and standard stream inserters for any `Friend` naming
+     `operator<<` outside top-level `::std` in a system header at both
+     expansion and spelling locations). Friend declarations naming a member of
+     an unrelated class do not refuse `C::name` (a friend inside `C` declaring
+     a namespace-scope function or template of that name refuses, as stated
+     above). Because
      every candidate in `C`'s overload set takes the same non-dependent
      `const char*` at position `i`, carries no viability-altering attribute
      such as `enable_if`, has no explicit specialization, and no friend
@@ -7992,14 +8001,18 @@ the literal's argument position `i`:
      its primary `FunctionTemplate` and pattern, across all redeclarations)
      passes the non-`constexpr`, non-`consteval`, non-immediate, non-deleted,
      and attribute checks above (including refusing any explicit
-     specialization; an explicit instantiation carries no `enable_if` or
-     `diagnose_if` of its own and does not refuse).
+     specialization; an explicit instantiation without any written attribute
+     does not refuse, while an explicit instantiation carrying any written
+     attribute such as `diagnose_if`, `enable_if`, or `noinline` refuses as
+     `Unknown`).
   4. Out of scope (answered `Unknown`): namespace-scope function templates,
      member templates of class templates, non-static member calls with a
      written object, unqualified calls inside `C` or a derived class, calls
      with explicit template arguments, and calls through a base class's
      using-declaration or a derived-class qualifier naming a base member.
-  Tests: `crates/kiln_driver/tests/ns_requal/wp5543.rs`.
+  The certificate is defined only for translation units parsed without errors.
+  Tests: `crates/kiln_driver/tests/ns_requal/wp5543.rs`,
+  `crates/kiln_driver/tests/ns_requal/wp5580.rs`.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members

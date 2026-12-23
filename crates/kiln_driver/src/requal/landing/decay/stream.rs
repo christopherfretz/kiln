@@ -56,10 +56,11 @@ pub(super) fn accepts(session: &RequalSession<'_, '_>, call: ExprId) -> bool {
     // The selected route alone cannot exclude a losing array-reference
     // template. Check a superset of member, ordinary and ADL candidates,
     // including uninstantiated patterns and hidden friends. This may refuse
-    // unrelated overloads elsewhere in the TU. Also refuse when any
-    // non-system `Friend` declaration names `operator<<` (WP-5580).
+    // unrelated overloads elsewhere in the TU. Also refuse when any `Friend`
+    // declaration outside top-level `::std` in a system header (both expansion
+    // and spelling locations) names `operator<<` (WP-5580).
     ast.decls.ids().all(|d| ast.decls.get(d).name() != name || system_std(ast, sm, d, false))
-        && !super::friends::index(session).refuses_non_system_stream(name)
+        && !super::friends::index(session).refuses_non_system_std_stream(name)
 }
 
 fn inserter(ast: &Ast, sm: &SourceManager, function: DeclId, lhs: ExprId, name: DeclName) -> bool {
@@ -136,7 +137,7 @@ fn class_args<'a>(
 
 // The standard signature must be in ::std (or an inline namespace). The
 // overload screen also covers members in classes and implementation namespaces.
-fn system_std(ast: &Ast, sm: &SourceManager, d: DeclId, direct: bool) -> bool {
+pub(super) fn system_std(ast: &Ast, sm: &SourceManager, d: DeclId, direct: bool) -> bool {
     let decl = ast.decls.get(d);
     let loc = decl.loc();
     // Failed substitutions may mark losing library specializations invalid.

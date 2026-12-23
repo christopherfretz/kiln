@@ -1295,3 +1295,265 @@ void run() {
         }
     }
 }
+
+/// Forward-declared and post-redeclared classes must normalize to the same
+/// owner in `FriendIndex::refuses` across static-member, constructor, and
+/// `operator()` gates (kills dropping `ast.first(owner)` in `refuses`).
+#[test]
+fn forward_and_redeclared_class_owner_normalization_refuses() {
+    let cases = [
+        (
+            "static_fwd_decl",
+            format!(
+                r"
+struct S;
+struct S {{ template<class T> static int check(const char* s, T) {{ return 0; }} }};
+template<class U> struct X {{ friend int S::check<int>(const char* s, int) {DIAG_LEN}; }};
+#define M(x) S::check(#x, 1)
+void run() {{ M(abc); }}
+"
+            ),
+        ),
+        (
+            "static_post_redecl",
+            format!(
+                r"
+struct S {{ template<class T> static int check(const char* s, T) {{ return 0; }} }};
+struct S;
+template<class U> struct X {{ friend int S::check<int>(const char* s, int) {DIAG_LEN}; }};
+#define M(x) S::check(#x, 1)
+void run() {{ M(abc); }}
+"
+            ),
+        ),
+        (
+            "ctor_fwd_decl",
+            format!(
+                r"
+struct S;
+struct S {{ S(const char* s, int); }};
+struct X {{ friend S::S(const char* s, int) {DIAG_LEN}; }};
+#define M(x) S(#x, 1)
+void run() {{ M(abc); }}
+"
+            ),
+        ),
+        (
+            "ctor_post_redecl",
+            format!(
+                r"
+struct S {{ S(const char* s, int); }};
+struct S;
+struct X {{ friend S::S(const char* s, int) {DIAG_LEN}; }};
+#define M(x) S(#x, 1)
+void run() {{ M(abc); }}
+"
+            ),
+        ),
+        (
+            "call_op_fwd_decl",
+            format!(
+                r"
+struct F;
+struct F {{ template<class T> int operator()(const char* s, T) const; }};
+struct X {{ friend int F::operator()<int>(const char* s, int) const {DIAG_LEN}; }};
+#define M(x) F{{}}(#x, 1)
+void run() {{ M(abc); }}
+"
+            ),
+        ),
+        (
+            "call_op_post_redecl",
+            format!(
+                r"
+struct F {{ template<class T> int operator()(const char* s, T) const; }};
+struct F;
+struct X {{ friend int F::operator()<int>(const char* s, int) const {DIAG_LEN}; }};
+#define M(x) F{{}}(#x, 1)
+void run() {{ M(abc); }}
+"
+            ),
+        ),
+    ];
+    for (label, src) in cases {
+        assert_verdict_both_compats(label, &src, "abc", StringizedKind::Unknown);
+    }
+}
+
+/// A friend naming `operator<<` in a `-isystem` header outside top-level
+/// `::std` refuses standard stream inserters (kills checking system-header
+/// without `::std`), and a friend expanded in a `-isystem` header inside
+/// `namespace std` whose text or operator name is spelled in a user macro also
+/// refuses (kills dropping the spelling-location check).
+#[test]
+fn stream_friend_isystem_outside_std_and_user_macro_in_std_refuse() {
+    // 1. Vendored `-isystem` header with class at global scope befriending std::operator<<.
+    {
+        let scratch = Scratch::new();
+        let sys_dir = scratch.0.join("sys");
+        std::fs::create_dir_all(&sys_dir).unwrap();
+        std::fs::write(
+            sys_dir.join("vend.h"),
+            format!(
+                "#include <ostream>\n\
+                 struct VX {{ friend std::ostream& std::operator<< <std::char_traits<char>>(std::ostream&, const char* s) {DIAG_LEN}; }};\n"
+            ),
+        )
+        .unwrap();
+        let src = r"
+#include <vend.h>
+#define M(x) (os << #x)
+void run(std::ostream& os) { M(abc); }
+";
+        let isys = sys_dir.to_str().unwrap();
+        assert_verdict_with_args(
+            "vend_isystem_global_friend",
+            false,
+            &["-isystem", isys],
+            false,
+            src,
+            "abc",
+            StringizedKind::Unknown,
+        );
+    }
+
+    // 2. Friend inside `namespace std` in `-isystem` header whose whole text comes from user macro.
+    {
+        let scratch = Scratch::new();
+        let sys_dir = scratch.0.join("sys");
+        std::fs::create_dir_all(&sys_dir).unwrap();
+        std::fs::write(sys_dir.join("v_whole.h"), "namespace std {\nVXDEF\n}\n").unwrap();
+        let src = format!(
+            r"
+#include <ostream>
+#define VXDEF struct VX {{ friend std::ostream& std::operator<< <std::char_traits<char>>(std::ostream&, const char* s) {DIAG_LEN}; }};
+#include <v_whole.h>
+#define M(x) (os << #x)
+void run(std::ostream& os) {{ M(abc); }}
+"
+        );
+        let isys = sys_dir.to_str().unwrap();
+        assert_verdict_with_args(
+            "isystem_std_whole_macro_friend",
+            false,
+            &["-isystem", isys],
+            false,
+            &src,
+            "abc",
+            StringizedKind::Unknown,
+        );
+    }
+
+    // 3. Friend inside `namespace std` in `-isystem` header where ONLY the operator name is a user macro.
+    {
+        let scratch = Scratch::new();
+        let sys_dir = scratch.0.join("sys");
+        std::fs::create_dir_all(&sys_dir).unwrap();
+        std::fs::write(
+            sys_dir.join("v_name.h"),
+            format!(
+                "namespace std {{\n\
+                 struct VX {{ friend std::ostream& std::OPS <std::char_traits<char>>(std::ostream&, const char* s) {DIAG_LEN}; }};\n\
+                 }}\n"
+            ),
+        )
+        .unwrap();
+        let src = r"
+#include <ostream>
+#define OPS operator<<
+#include <v_name.h>
+#define M(x) (os << #x)
+void run(std::ostream& os) { M(abc); }
+";
+        let isys = sys_dir.to_str().unwrap();
+        assert_verdict_with_args(
+            "isystem_std_name_macro_friend",
+            false,
+            &["-isystem", isys],
+            false,
+            src,
+            "abc",
+            StringizedKind::Unknown,
+        );
+    }
+}
+
+/// Explicit instantiations carrying any written attribute (`diagnose_if`,
+/// `enable_if`, `noinline` — both definition and `extern template`) refuse as
+/// `Unknown` (bare explicit instantiations stay `Decays`).
+#[test]
+fn attributed_explicit_instantiations_refuse() {
+    let cases = [
+        (
+            "expl_def_diagnose_if_false",
+            false,
+            r#"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+template __attribute__((diagnose_if(false, "never", "error"))) int S::check<int>(const char* s, int);
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        ),
+        (
+            "expl_def_diagnose_if_true",
+            true,
+            r#"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+template __attribute__((diagnose_if(true, "always", "error"))) int S::check<int>(const char* s, int);
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        ),
+        (
+            "expl_def_noinline",
+            false,
+            r"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+template __attribute__((noinline)) int S::check<int>(const char* s, int);
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+",
+        ),
+        (
+            "extern_expl_diagnose_if_false",
+            false,
+            r#"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+extern template __attribute__((diagnose_if(false, "never", "error"))) int S::check<int>(const char* s, int);
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        ),
+        (
+            "extern_expl_enable_if",
+            false,
+            r#"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+extern template __attribute__((enable_if(true, ""))) int S::check<int>(const char* s, int);
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        ),
+        (
+            "extern_expl_noinline",
+            false,
+            r"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+extern template __attribute__((noinline)) int S::check<int>(const char* s, int);
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+",
+        ),
+    ];
+    for (label, allow_errors, src) in cases {
+        assert_verdict_with_args(
+            label,
+            true,
+            &[],
+            allow_errors,
+            src,
+            "abc",
+            StringizedKind::Unknown,
+        );
+    }
+}

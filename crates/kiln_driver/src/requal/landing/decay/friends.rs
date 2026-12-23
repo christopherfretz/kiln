@@ -38,9 +38,10 @@ pub(in crate::requal::landing) struct FriendIndex {
     recorded: HashSet<(DeclId, DeclName)>,
     /// Normalized class owners with any recorded constructor friend.
     recorded_constructors: HashSet<DeclId>,
-    /// Names carried by any function-targeting `Friend` located outside system
-    /// headers (or at an invalid location), used by `stream::accepts`.
-    non_system_names: HashSet<DeclName>,
+    /// Names carried by any function-targeting `Friend` that does not pass
+    /// `stream::system_std` (system header at both expansion and spelling
+    /// locations, under top-level `::std`), used by `stream::accepts`.
+    non_system_std_names: HashSet<DeclName>,
 }
 
 /// Lazily build and return the session's [`FriendIndex`].
@@ -56,7 +57,7 @@ impl FriendIndex {
             constructors_open: false,
             recorded: HashSet::new(),
             recorded_constructors: HashSet::new(),
-            non_system_names: HashSet::new(),
+            non_system_std_names: HashSet::new(),
         };
         for fd in ast.decls.ids() {
             match ast.decls.get(fd).kind() {
@@ -143,13 +144,9 @@ impl FriendIndex {
             || names.iter().any(|&n| matches!(ast.names.view(n), DeclNameView::Constructor(_)))
             || entities.iter().any(|&e| is_constructor_decl(ast, e));
 
-        let loc = ast.decls.get(fd).loc();
-        let in_system_header = loc.is_valid()
-            && sm.is_in_system_header(loc)
-            && sm.is_in_system_header(sm.spelling_loc(loc));
-        if !in_system_header {
+        if !super::stream::system_std(ast, sm, fd, false) {
             for &n in &names {
-                self.non_system_names.insert(n);
+                self.non_system_std_names.insert(n);
             }
         }
 
@@ -248,11 +245,12 @@ impl FriendIndex {
         self.recorded.contains(&(owner, name))
     }
 
-    /// Whether any non-system `Friend` declaration names `name` (or the index
-    /// saw an unrecognized friend shape). Used by `stream::accepts` for
+    /// Whether any `Friend` declaration outside top-level `::std` in a system
+    /// header (both expansion and spelling locations) names `name`, or the
+    /// index saw an unrecognized friend shape. Used by `stream::accepts` for
     /// `operator<<`.
-    pub(super) fn refuses_non_system_stream(&self, name: DeclName) -> bool {
-        self.unknown > 0 || self.non_system_names.contains(&name)
+    pub(super) fn refuses_non_system_std_stream(&self, name: DeclName) -> bool {
+        self.unknown > 0 || self.non_system_std_names.contains(&name)
     }
 
     #[cfg(test)]
@@ -316,10 +314,12 @@ mod tests {
 
     use kiln_ast::builder::{AstBuilder, DeclHead};
     use kiln_ast::decl::{DeclFlags, DeclKind as D, FnSpec, FriendTarget, TagKind, VarSpec};
-    use kiln_ast::friend_form::{FriendBinding, FriendBindingRule, FriendForm, FriendFormKind};
-    use kiln_ast::names::DeclName;
+    use kiln_ast::friend_form::{
+        FriendBinding, FriendBindingRule, FriendForm, FriendFormFlags, FriendFormKind,
+    };
+    use kiln_ast::names::{DeclName, OverloadedOperator};
     use kiln_ast::types::{ExcSpec, FuncInfo, Nns, TargetTypes, TypeContext};
-    use kiln_ast::{Ast, DeclId, QualType};
+    use kiln_ast::{Ast, DeclId, ExprId, QualType};
     use kiln_source::symbol::Interner;
     use kiln_source::{Loc, SourceManager};
 
@@ -563,7 +563,7 @@ mod tests {
         let idx = FriendIndex::build(&ast, &sm);
         assert_eq!(idx.unknown_count(), 1);
         assert!(idx.refuses(&ast, owner, check));
-        assert!(idx.refuses_non_system_stream(check));
+        assert!(idx.refuses_non_system_std_stream(check));
     }
 
     #[test]
@@ -723,15 +723,19 @@ void host() {
             let idx = FriendIndex::build(fe.ast, fe.sm);
             let total_friends =
                 fe.ast.decls.ids().filter(|&d| fe.ast.decls.get(d).kind() == D::Friend).count();
+            let op_shl = DeclName::operator(OverloadedOperator::LessLess);
+            let non_std_shl = idx.refuses_non_system_std_stream(op_shl);
             eprintln!(
-                "libstdcxx all-headers: decls={} friends={} unknown={} open={}",
+                "libstdcxx all-headers: decls={} friends={} unknown={} open={} non_system_std_shl={}",
                 fe.ast.decls.len(),
                 total_friends,
                 idx.unknown_count(),
-                idx.open_count()
+                idx.open_count(),
+                non_std_shl,
             );
             assert_eq!(idx.unknown_count(), 0, "libstdc++ unknown");
             assert_eq!(idx.open_count(), 0, "libstdc++ open");
+            assert!(!non_std_shl, "libstdc++ must have 0 non-system-std operator<< friends");
         })
         .unwrap();
         assert_eq!(report.errors, 0, "libstdc++: {:?}", report.first_error);
@@ -752,20 +756,233 @@ void host() {
                 let idx = FriendIndex::build(fe.ast, fe.sm);
                 let total_friends =
                     fe.ast.decls.ids().filter(|&d| fe.ast.decls.get(d).kind() == D::Friend).count();
+                let op_shl = DeclName::operator(OverloadedOperator::LessLess);
+                let non_std_shl = idx.refuses_non_system_std_stream(op_shl);
                 eprintln!(
-                    "libcxx all-headers: decls={} friends={} unknown={} open={}",
+                    "libcxx all-headers: decls={} friends={} unknown={} open={} non_system_std_shl={}",
                     fe.ast.decls.len(),
                     total_friends,
                     idx.unknown_count(),
-                    idx.open_count()
+                    idx.open_count(),
+                    non_std_shl,
                 );
                 assert_eq!(idx.unknown_count(), 0, "libc++ unknown");
                 assert_eq!(idx.open_count(), 0, "libc++ open");
+                assert!(!non_std_shl, "libc++ must have 0 non-system-std operator<< friends");
             })
             .unwrap();
             assert_eq!(report.errors, 0, "libc++: {:?}", report.first_error);
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn friend_index_open_every_spec_flag() {
+        let (mut ast, sm) = fresh_ast();
+        let mut b = AstBuilder::new(&mut ast);
+        let tu = b.ast().tu;
+        let (owner, _) = add_class(&mut b, tu, "Owner");
+        let (other, _) = add_class(&mut b, tu, "Other");
+        let (befriender, _) = add_class(&mut b, tu, "X");
+        let check = DeclName::ident(b.ast().symbols().intern("check"));
+        let fty = fn_type(&mut b);
+        let method = b.function(
+            DeclHead::new(owner, check, Loc::INVALID),
+            D::CXXMethod,
+            fty,
+            FnSpec::default(),
+            None,
+        );
+        let fd =
+            b.friend(befriender, Loc::INVALID, FriendTarget::Type { ty: fty, owned_tag: None });
+        b.set_friend_binding(fd, empty_binding(Some(method)));
+        let mut row = FriendForm::new(FriendFormKind::Function, check, Loc::INVALID);
+        row.flags = FriendFormFlags::EVERY_SPEC;
+        b.ast_mut().decls.set_friend_form(fd, row).unwrap();
+
+        let idx = FriendIndex::build(&ast, &sm);
+        assert_eq!(idx.unknown_count(), 0);
+        assert_eq!(idx.open_count(), 1);
+        assert!(idx.refuses(&ast, other, check));
+    }
+
+    #[test]
+    fn friend_index_open_unsupported_flag() {
+        let (mut ast, sm) = fresh_ast();
+        let mut b = AstBuilder::new(&mut ast);
+        let tu = b.ast().tu;
+        let (owner, _) = add_class(&mut b, tu, "Owner");
+        let (other, _) = add_class(&mut b, tu, "Other");
+        let (befriender, _) = add_class(&mut b, tu, "X");
+        let check = DeclName::ident(b.ast().symbols().intern("check"));
+        let fty = fn_type(&mut b);
+        let method = b.function(
+            DeclHead::new(owner, check, Loc::INVALID),
+            D::CXXMethod,
+            fty,
+            FnSpec::default(),
+            None,
+        );
+        let fd =
+            b.friend(befriender, Loc::INVALID, FriendTarget::Type { ty: fty, owned_tag: None });
+        b.set_friend_binding(fd, empty_binding(Some(method)));
+        let mut row = FriendForm::new(FriendFormKind::Function, check, Loc::INVALID);
+        row.flags = FriendFormFlags::UNSUPPORTED;
+        b.ast_mut().decls.set_friend_form(fd, row).unwrap();
+
+        let idx = FriendIndex::build(&ast, &sm);
+        assert_eq!(idx.unknown_count(), 0);
+        assert_eq!(idx.open_count(), 1);
+        assert!(idx.refuses(&ast, other, check));
+    }
+
+    #[test]
+    fn friend_index_open_not_carried_type_target() {
+        let (mut ast, sm) = fresh_ast();
+        let mut b = AstBuilder::new(&mut ast);
+        let tu = b.ast().tu;
+        let (owner, _) = add_class(&mut b, tu, "Owner");
+        let (other, _) = add_class(&mut b, tu, "Other");
+        let (befriender, _) = add_class(&mut b, tu, "X");
+        let check = DeclName::ident(b.ast().symbols().intern("check"));
+        let fty = fn_type(&mut b);
+        let method = b.function(
+            DeclHead::new(owner, check, Loc::INVALID),
+            D::CXXMethod,
+            fty,
+            FnSpec::default(),
+            None,
+        );
+        let fd =
+            b.friend(befriender, Loc::INVALID, FriendTarget::Type { ty: fty, owned_tag: None });
+        b.set_friend_binding(fd, empty_binding(Some(method)));
+        b.ast_mut().decls.set_friend_form_not_carried(fd);
+
+        let idx = FriendIndex::build(&ast, &sm);
+        assert_eq!(idx.unknown_count(), 0);
+        assert_eq!(idx.open_count(), 1);
+        assert!(idx.refuses(&ast, other, check));
+    }
+
+    #[test]
+    fn friend_index_open_type_target_with_no_owner() {
+        let (mut ast, sm) = fresh_ast();
+        let mut b = AstBuilder::new(&mut ast);
+        let tu = b.ast().tu;
+        let (other, _) = add_class(&mut b, tu, "Other");
+        let (befriender, _) = add_class(&mut b, tu, "X");
+        let check = DeclName::ident(b.ast().symbols().intern("check"));
+        let fty = fn_type(&mut b);
+        let fd =
+            b.friend(befriender, Loc::INVALID, FriendTarget::Type { ty: fty, owned_tag: None });
+        b.set_friend_binding(fd, empty_binding(None));
+        let row = FriendForm::new(FriendFormKind::Function, check, Loc::INVALID);
+        b.ast_mut().decls.set_friend_form(fd, row).unwrap();
+
+        let idx = FriendIndex::build(&ast, &sm);
+        assert_eq!(idx.unknown_count(), 0);
+        assert_eq!(idx.open_count(), 1);
+        assert!(idx.refuses(&ast, other, check));
+    }
+
+    #[test]
+    fn friend_index_open_non_class_type_qualifier() {
+        let (mut ast, sm) = fresh_ast();
+        let mut b = AstBuilder::new(&mut ast);
+        let tu = b.ast().tu;
+        let (owner, _) = add_class(&mut b, tu, "Owner");
+        let (other, _) = add_class(&mut b, tu, "Other");
+        let (befriender, _) = add_class(&mut b, tu, "X");
+        let check = DeclName::ident(b.ast().symbols().intern("check"));
+        let fty = fn_type(&mut b);
+        let method = b.function(
+            DeclHead::new(owner, check, Loc::INVALID),
+            D::CXXMethod,
+            fty,
+            FnSpec::default(),
+            None,
+        );
+        let fd =
+            b.friend(befriender, Loc::INVALID, FriendTarget::Type { ty: fty, owned_tag: None });
+        b.set_friend_binding(fd, empty_binding(Some(method)));
+        let q = b.ast_mut().types.nns(Nns::Type {
+            prefix: None,
+            ty: QualType::INT,
+            template_kw: false,
+        });
+        let mut row = FriendForm::new(FriendFormKind::Function, check, Loc::INVALID);
+        row.qualifier = Some(q);
+        b.ast_mut().decls.set_friend_form(fd, row).unwrap();
+
+        let idx = FriendIndex::build(&ast, &sm);
+        assert_eq!(idx.unknown_count(), 0);
+        assert_eq!(idx.open_count(), 1);
+        assert!(idx.refuses(&ast, other, check));
+    }
+
+    #[test]
+    fn friend_index_open_identifier_and_splice_qualifiers() {
+        for use_splice in [false, true] {
+            let (mut ast, sm) = fresh_ast();
+            let mut b = AstBuilder::new(&mut ast);
+            let tu = b.ast().tu;
+            let (owner, _) = add_class(&mut b, tu, "Owner");
+            let (other, _) = add_class(&mut b, tu, "Other");
+            let (befriender, _) = add_class(&mut b, tu, "X");
+            let check = DeclName::ident(b.ast().symbols().intern("check"));
+            let fty = fn_type(&mut b);
+            let method = b.function(
+                DeclHead::new(owner, check, Loc::INVALID),
+                D::CXXMethod,
+                fty,
+                FnSpec::default(),
+                None,
+            );
+            let fd =
+                b.friend(befriender, Loc::INVALID, FriendTarget::Type { ty: fty, owned_tag: None });
+            b.set_friend_binding(fd, empty_binding(Some(method)));
+            let q = if use_splice {
+                b.ast_mut().types.nns(Nns::Splice(ExprId::new(1)))
+            } else {
+                let sym = b.ast().symbols().intern("DepIdent");
+                b.ast_mut().types.nns(Nns::Identifier { prefix: None, name: sym })
+            };
+            let mut row = FriendForm::new(FriendFormKind::Function, check, Loc::INVALID);
+            row.qualifier = Some(q);
+            b.ast_mut().decls.set_friend_form(fd, row).unwrap();
+
+            let idx = FriendIndex::build(&ast, &sm);
+            assert_eq!(idx.unknown_count(), 0, "use_splice={use_splice}");
+            assert_eq!(idx.open_count(), 1, "use_splice={use_splice}");
+            assert!(idx.refuses(&ast, other, check), "use_splice={use_splice}");
+        }
+    }
+
+    #[test]
+    fn friend_index_non_function_type_target_with_non_class_row_kind() {
+        let (mut ast, sm) = fresh_ast();
+        let mut b = AstBuilder::new(&mut ast);
+        let tu = b.ast().tu;
+        let (owner, owner_ty) = add_class(&mut b, tu, "Owner");
+        let (other, _) = add_class(&mut b, tu, "Other");
+        let (befriender, _) = add_class(&mut b, tu, "X");
+        let check = DeclName::ident(b.ast().symbols().intern("check"));
+        let fd = b.friend(
+            befriender,
+            Loc::INVALID,
+            FriendTarget::Type { ty: QualType::INT, owned_tag: None },
+        );
+        b.set_friend_binding(fd, empty_binding(None));
+        let q = b.ast_mut().types.nns(Nns::Type { prefix: None, ty: owner_ty, template_kw: false });
+        let mut row = FriendForm::new(FriendFormKind::Specialization, check, Loc::INVALID);
+        row.qualifier = Some(q);
+        b.ast_mut().decls.set_friend_form(fd, row).unwrap();
+
+        let idx = FriendIndex::build(&ast, &sm);
+        assert_eq!(idx.unknown_count(), 0);
+        assert_eq!(idx.open_count(), 0);
+        assert!(idx.refuses(&ast, owner, check));
+        assert!(!idx.refuses(&ast, other, check));
     }
 }
