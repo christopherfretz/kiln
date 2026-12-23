@@ -1,0 +1,18 @@
+## kiln++ -std=c++20 -fclang-compat=22 -fkiln-written-ref-keys -fkiln-dump-written-refs -fkiln-dump-selection-coverage -fsyntax-only coverage-implicit-eq.cpp
+keys  key=sat:R<Y>::operator<=>@7:71<Y> rows=1 unaccounted=1 cert=0
+keys  key=sat:R<Y>::operator<=>@7:71<Y> unaccounted-silent=7:126 member 't'
+keys  key=sat:U<Y>::operator==@3:71<Y> rows=1 unaccounted=? cert=0
+keys  key=sat:V<Y>::operator==@5:55<Y> rows=1 unaccounted=1 cert=0
+keys  key=sat:V<Y>::operator==@5:55<Y> unaccounted-silent=5:109 member 't'
+coverage  3:130  complete part=Constraint[0] rows=2
+coverage  5:113  incomplete(key-account#82) part=Constraint[0] rows=2
+coverage  7:130  incomplete(key-account#83) part=Constraint[0] rows=2
+## kiln++ -std=c++20 -fclang-compat=19 -fkiln-written-ref-keys -fkiln-dump-written-refs -fkiln-dump-selection-coverage -fsyntax-only coverage-implicit-eq.cpp
+keys  key=sat:R<Y>::operator<=>@7:71<Y> rows=1 unaccounted=1 cert=0
+keys  key=sat:R<Y>::operator<=>@7:71<Y> unaccounted-silent=7:126 member 't'
+keys  key=sat:U<Y>::operator==@3:71<Y> rows=1 unaccounted=? cert=0
+keys  key=sat:V<Y>::operator==@5:55<Y> rows=1 unaccounted=1 cert=0
+keys  key=sat:V<Y>::operator==@5:55<Y> unaccounted-silent=5:109 member 't'
+coverage  3:130  complete part=Constraint[0] rows=2
+coverage  5:113  incomplete(key-account#82) part=Constraint[0] rows=2
+coverage  7:130  incomplete(key-account#83) part=Constraint[0] rows=2
