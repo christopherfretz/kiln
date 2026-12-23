@@ -1214,7 +1214,9 @@ impl Sema<'_, '_> {
     ) -> bool {
         let mut recs = Vec::new();
         self.inst.concepts.nested_locals.push((body, locals));
+        self.push_constant_evaluated();
         let r = self.sat_expr(body, e, levels, &mut recs, &mut None, 0);
+        self.pop_constant_evaluated();
         self.inst.concepts.nested_locals.pop();
         r
     }

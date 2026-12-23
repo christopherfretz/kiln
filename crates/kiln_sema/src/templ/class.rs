@@ -2706,18 +2706,12 @@ impl Sema<'_, '_> {
         // ([stmt.if]/2) odr-uses `v`: only a variable usable in constant
         // expressions is instantiated there (clang `DoMarkVarDeclReferenced`).
         let odr = !self.in_unevaluated() && !self.in_discarded_statement();
-        // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
-        // operand written in the source (`decltype(A<int>::value)`)
-        // outside a constant-evaluated context needs only the declaration
-        // ([temp.inst]/4, /8). The contexts are counters, not a stack, so
-        // an unevaluated operand inside a constant-evaluated one
-        // (`static_assert(sizeof(A<int>::value))`), and any reference
-        // made while instantiating or checking constraints (whose atoms
-        // are constant-evaluated), still instantiates.
-        let decl_only = !odr
-            && self.in_unevaluated()
-            && !self.in_constant_evaluated()
-            && self.inst.stack.frames.is_empty();
+        // [expr.const]/21: `v` is needed for constant evaluation only
+        // where the reference is potentially constant evaluated, which an
+        // unevaluated operand is not whatever encloses it (clang
+        // `isPotentiallyConstantEvaluatedContext`); such a reference needs
+        // only the declaration ([temp.inst]/4, /8).
+        let decl_only = !self.in_potentially_constant_evaluated();
         self.note_var_reference(v, loc, odr, decl_only);
     }
 

@@ -7946,6 +7946,7 @@ the innermost entry only:
 | query | answer |
 |---|---|
 | `in_unevaluated`, `unevaluated_depth` | the unevaluated operands around the expression, up to the innermost context that is evaluated whatever encloses it. A name there is not odr-used |
+| `in_potentially_constant_evaluated` | whether the innermost entry is not `Unevaluated` ([expr.const]/21; clang's `isPotentiallyConstantEvaluatedContext`): a variable usable in constant expressions that is named there is needed for constant evaluation |
 | `in_constant_evaluated` | whether a constant-evaluated context is around the expression, up to the innermost body |
 | `in_template_argument` | whether the innermost constant-evaluated context is a template-argument |
 

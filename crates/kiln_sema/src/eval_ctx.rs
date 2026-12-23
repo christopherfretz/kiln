@@ -152,6 +152,15 @@ impl Sema<'_, '_> {
         self.eval_ctxs.top().unevaluated > 0
     }
 
+    /// Whether the expression being built is potentially constant
+    /// evaluated ([expr.const]/21; clang's
+    /// `isPotentiallyConstantEvaluatedContext`): the innermost context
+    /// alone decides, so a constant-expression in an unevaluated operand
+    /// is, and an unevaluated operand in a constant-expression is not.
+    pub(crate) fn in_potentially_constant_evaluated(&self) -> bool {
+        self.eval_ctxs.top().kind != EvalCtxKind::Unevaluated
+    }
+
     /// The unevaluated operands around the expression being built.
     pub(crate) fn unevaluated_depth(&self) -> u32 {
         self.eval_ctxs.top().unevaluated
