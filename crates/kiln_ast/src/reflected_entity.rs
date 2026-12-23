@@ -156,13 +156,15 @@ impl Ast {
     /// ([`Ast::entity_key`]). A row's raw id may be any of these, or a
     /// later redeclaration, and must not be compared itself. O(1), but for
     /// the walk to an anonymous union's member.
+    ///
+    /// Pass the `entity` or `owner` of an answer through it as well: it is a
+    /// template's pattern when the answer was computed in the template's own
+    /// body from `std::meta::access_context::current()`. No other answer is
+    /// changed.
     pub fn reflected_key(&self, d: DeclId) -> DeclId {
         let d = self.strip_shadow(d);
         let d = self.indirect_field_leaf(d).unwrap_or(d);
-        let template = self
-            .described_template(d)
-            .or_else(|| self.partial_spec_info(d).map(|(_, partial)| partial.template));
-        self.entity_key(template.unwrap_or(d))
+        self.entity_key(self.template_of_pattern(d).unwrap_or(d))
     }
 
     /// The declaration type `q` names, qualifiers ignored: an alias answers
@@ -200,7 +202,20 @@ impl Ast {
         // gives no specialization, non-template class or enumeration
         // another key.
         let d = self.types.as_record(q).or_else(|| self.types.as_enum(q))?;
-        Some(TypeEntity { entity: self.entity_key(d), template: self.template_key_of(d) })
+        // Inside a template, the type of its pattern or partial
+        // specialization (`TO *self;`) has the template as well.
+        let template = self
+            .template_key_of(d)
+            .or_else(|| self.template_of_pattern(d).map(|t| self.entity_key(t)));
+        Some(TypeEntity { entity: self.entity_key(d), template })
+    }
+
+    /// The template whose pattern, or whose partial specialization, `d` is.
+    /// Both sides of the comparison use it, [`Ast::reflected_key`] for a
+    /// row and [`Ast::type_entity`] for a type.
+    fn template_of_pattern(&self, d: DeclId) -> Option<DeclId> {
+        self.described_template(d)
+            .or_else(|| self.partial_spec_info(d).map(|(_, partial)| partial.template))
     }
 
     /// The key of the primary template `d` is a specialization of.

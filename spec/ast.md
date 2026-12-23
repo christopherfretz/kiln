@@ -18441,7 +18441,18 @@ void ft(T) { }`, `template<class T> int S::sv = 0;`, a repeated
 `template<class T> using AT = ...;`) has the template's pattern as its
 entity while the reflection holds the template. Compare through
 `Ast::reflected_key(d)`, which looks through all of these, never the raw
-row id:
+row id.
+
+The `entity` or `owner` of an answer is changed by `reflected_key` in one
+case: an answer computed in a template's own body from a scope that is not
+dependent. `^^x` in a template is dependent and has no value there, but
+`std::meta::access_context::current()` has, and its scope is the pattern:
+in `template<class T> void ft(int p)` the scope's answer is the pattern of
+`ft`, and the first of its `parameters_of` has that pattern as its
+`owner`. It is another reflection than `^^ft`, so the answer keeps the
+pattern. A reader therefore passes `entity` and `owner` through
+`reflected_key` before it compares; below, `entity` and `owner` stand for
+the result:
 
 - `Entity`: `entity == reflected_key(row.entity)`, and with a `template`
   also `template == reflected_key(row.found)`. A row that targets a
@@ -18463,11 +18474,13 @@ row id:
   the qualifiers, are compared through `q`. The injected-class-name inside
   the primary template or a partial specialization (`template<class T>
   struct TO<T &> { TO *self; };`) names the template `TO` in this sense,
-  not which partial specialization;
-- `Param(i)` of `f`: each declaration of a function has its own
+  not which partial specialization. The type of `self` is the pattern's or
+  the partial specialization's own, and `type_entity` gives it that
+  template too, through the same lookup as `reflected_key`;
+- `Param(i)` of `owner`: each declaration of a function has its own
   `ParmVar`s and a row names one of them, so the way is from the row to
   the part: row entity `p` is that parameter when `decls.param(p).index`
-  is `i` and `reflected_key` of its context is `f`. Rows of a template's
+  is `i` and `reflected_key` of its context is `owner`. Rows of a template's
   pattern name the pattern's parameters, which a pack shifts. The other
   parts have no row.
 

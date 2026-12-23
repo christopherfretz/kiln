@@ -52,9 +52,29 @@ fn run<T: Send>(
     let args: Vec<String> =
         FLAGS.iter().chain(&["-fsyntax-only"]).chain(flags).map(|s| (*s).to_owned()).collect();
     let args = [args, vec!["t.cpp".to_owned()]].concat();
-    let r = run_front_end("kiln++", &args, opts, check).unwrap();
+    let scoped = source.contains("access_context::current()");
+    let r = run_front_end("kiln++", &args, opts, |fe| {
+        assert_eq!(answers_that_are_no_keys(fe.ast) != 0, scoped);
+        check(fe)
+    })
+    .unwrap();
     assert_eq!(r.errors != 0, errors, "{:?}", r.first_error);
     r.value.expect("the front end ran")
+}
+
+/// How many reflections of `ast` have an answer whose `entity` or `owner`
+/// [`Ast::reflected_key`] changes: only a template's pattern, which only
+/// `access_context::current()` in a template's body gives.
+fn answers_that_are_no_keys(ast: &Ast) -> usize {
+    let ids = 1..=u32::try_from(ast.reflections.len()).unwrap();
+    let changed =
+        ids.filter(|&raw| match ast.reflected_entity(ReflectionId::from_raw(raw).unwrap()) {
+            ReflectedEntity::Entity { entity: d, .. } | ReflectedEntity::Part { owner: d, .. } => {
+                ast.reflected_key(d) != d
+            }
+            _ => false,
+        });
+    changed.count()
 }
 
 /// Parses `meta.h`, `Gen` and `source`, without errors.
@@ -473,6 +493,97 @@ Gen<^^TO> to; Gen<^^O::M> m; Gen<^^S::sv> sv; Gen<^^TO<int *>> ti; Gen<^^O::M<in
             }
         }
         assert!(rows >= 3, "{rows} rows on `sv`");
+    });
+}
+
+/// The type of the injected name inside a template (`TO *in1;`) is the
+/// pattern's or the partial specialization's own. No `^^` gives it, but
+/// `type_entity` takes any type.
+#[test]
+fn a_patterns_own_type_is_named_by_its_row() {
+    let src =
+        "template<class T> struct TO { TO *in1; }; template<class T> struct TO<T *> { TO *in2; };
+struct O { template<class T> struct M { M *in3; }; };
+template<class A> struct W { template<class T> struct N { N *in4; }; };
+TO<int> c1; O::M<int> c2; W<int>::N<int> c3; Gen<^^TO> to; Gen<^^O::M> m; Gen<^^TO<int>> ti;
+";
+    parse("own-type", src, |u| {
+        let key = |marker, word, role| u.ast.reflected_key(u.row_entity(marker, word, role));
+        // The type of the member `field` of the class its row names.
+        let own = |marker: &str, word, field: &str| {
+            let class = u.row_entity(marker, word, RefRole::Type);
+            let mut fields = u.ast.decls.ids().filter(|&d| {
+                let n = u.ast.decls.get(d);
+                n.kind() == DeclKind::Field
+                    && n.ctx() == Some(class)
+                    && name(u.ast, d).ends_with(field)
+            });
+            let ty = u.ast.decls.get(fields.next().expect("the member")).ty().unwrap();
+            assert_eq!(fields.next(), None, "{field}");
+            let ty = u.ast.types.pointee_sugared(ty).unwrap();
+            (class, u.ast.type_entity(ty).expect("the class"))
+        };
+        let (to, m) = (entity(u.ast, "to").0, entity(u.ast, "m").0);
+        for (marker, word, field, template) in [
+            ("TO *in1", "TO", "in1", Some(to)),
+            ("TO *in2", "TO", "in2", Some(to)),
+            ("M *in3", "M", "in3", Some(m)),
+            ("N *in4", "N", "in4", None),
+        ] {
+            let (class, own) = own(marker, word, field);
+            let row = key(marker, word, RefRole::Type);
+            assert_eq!(own.entity, class, "{field}");
+            assert!(own.is_named_by(row), "{field}: its own row, {own:?}");
+            assert_eq!(own.template, Some(template.unwrap_or(row)), "{field}");
+            assert_eq!(own.is_named_by(to), template == Some(to), "{field}");
+            let c1 = key("TO<int> c1", "TO", RefRole::Template);
+            assert_eq!(own.is_named_by(c1), template == Some(to), "{field}");
+        }
+        assert_eq!(key("M<int> c2", "M", RefRole::Template), m);
+        // `N` of the pattern `W` and `N` of `W<int>` are two templates.
+        let c3 = key("N<int> c3", "N", RefRole::Template);
+        assert_ne!(c3, key("N *in4", "N", RefRole::Type));
+        // The three types of `TO` stay apart.
+        let ids = [own("TO *in1", "TO", "in1").1, own("TO *in2", "TO", "in2").1];
+        assert_ne!(ids[0].entity, ids[1].entity);
+        assert!(!ids.contains(&type_of(u.ast, "ti").unwrap()));
+    });
+}
+
+/// The one way a template's pattern gets into an answer: `^^x` in a
+/// template is dependent, the scope of `access_context::current()` is not.
+/// Such an `entity` or `owner` goes through `reflected_key` as a row does.
+#[test]
+fn a_scope_inside_a_template_is_the_pattern() {
+    let src = "template<class T> void ft(int p) { Gen<access_context::current().scope_()> g1;
+  Gen<parameters_of(access_context::current().scope_())[0]> g2; (void)p; }
+struct O { template<class T> void m(int q) { Gen<access_context::current().scope_()> g3; } };
+template<class T> struct W { Gen<access_context::current().scope_()> g4; };
+template<class T> struct W<T *> { Gen<access_context::current().scope_()> g5; };
+template<class T> [[=1]] void an() { Gen<annotations_of(access_context::current().scope_())[0]> g6; }
+Gen<^^ft> t1; Gen<^^O::m> t3; Gen<^^W> t4; Gen<^^an> t6;
+";
+    parse("scope", src, |u| {
+        assert_eq!(answers_that_are_no_keys(u.ast), 5, "three scopes, a parameter, an annotation");
+        let template = |var| entity(u.ast, var).0;
+        for (var, t) in [("g1", "t1"), ("g3", "t3")] {
+            let (e, _) = entity(u.ast, var);
+            assert_ne!(e, template(t), "{var}: `^^` of the template is another reflection");
+            assert_eq!(u.ast.reflected_key(e), template(t), "{var}");
+        }
+        for var in ["g4", "g5"] {
+            assert!(type_of(u.ast, var).unwrap().is_named_by(template("t4")), "{var}");
+        }
+        for (var, t) in [("g2", "t1"), ("g6", "t6")] {
+            let ReflectedEntity::Part { owner, .. } = of(u.ast, var) else { panic!("{var}") };
+            assert_eq!(u.ast.reflected_key(owner), template(t), "{var}");
+        }
+        let p = u.row_entity("(void)p", "p", RefRole::Expr);
+        let ReflectedEntity::Part { owner, part } = of(u.ast, "g2") else { panic!() };
+        let i = u.ast.decls.param(p).unwrap().index;
+        assert_eq!(part, ReflectedPart::Param(i.into()));
+        let f = u.ast.decls.get(p).ctx().unwrap();
+        assert_eq!(u.ast.reflected_key(f), u.ast.reflected_key(owner));
     });
 }
 
@@ -1055,6 +1166,7 @@ fn restored(dir: &Path, header: &str, check: impl FnOnce(&Ast, &SourceManager)) 
     pp.enter_next_main_file(next).expect("enter main");
     let (tu, _) = kiln_parse::continue_preprocessed(sema, pp, &target, &opts);
     assert_eq!(engine.error_count(), 0);
+    assert_eq!(answers_that_are_no_keys(&tu.ast), 0);
     check(&tu.ast, &sm);
 }
 
