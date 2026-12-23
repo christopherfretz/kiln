@@ -8211,13 +8211,57 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
+        self.act_on_member_in_kw(base, qual, bound_base, pre_found, name, false, loc, op_loc, arrow)
+    }
+
+    /// [`Sema::act_on_member_in`] for a member name written after `template`
+    /// (`template_kw`): after the object half (`member_object`, including
+    /// class completion) and before member lookup (`member_access_in`), a name
+    /// that does not refer to a template is diagnosed via
+    /// [`Sema::diagnose_template_kw_non_template`] (matching clang's
+    /// `LookupMemberExprInRecord`: `RequireCompleteType`, then
+    /// `LookupTemplateName`).
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_member_in_kw(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        pre_found: Option<Found>,
+        name: DeclName,
+        template_kw: bool,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
         if self.is_err_expr(base) {
+            // An erroneous object that still carries a defined class type: at
+            // parse time clang looks the name after `template` up in it (on a
+            // `RecoveryExpr` base); during instantiation, stop at the base.
+            if template_kw
+                && qual.is_none()
+                && pre_found.is_none()
+                && self.inst.stack.is_empty()
+                && let Some(def) = self.erroneous_object_class(base, arrow)
+                && let Some(r) = self.diagnose_template_kw_non_template(base, def, None, name, loc)
+            {
+                return r;
+            }
             return self.recover_err(&[base], loc);
         }
         let base = self.resolve_single_overload_candidate(base);
         if let Some(call) = self.member_base_needs_call(base, arrow) {
-            return self
-                .act_on_member_in(call, qual, bound_base, pre_found, name, loc, op_loc, arrow);
+            return self.act_on_member_in_kw(
+                call,
+                qual,
+                bound_base,
+                pre_found,
+                name,
+                template_kw,
+                loc,
+                op_loc,
+                arrow,
+            );
         }
         // [expr.ref]/7.3.2: a bound member function base (`g.s.x` for a
         // member function `s`) is recovered by calling it, as clang's
@@ -8227,8 +8271,17 @@ impl Sema<'_, '_> {
             if self.is_err_expr(call) {
                 return self.recover_err(&[call], loc);
             }
-            return self
-                .act_on_member_in(call, qual, bound_base, pre_found, name, loc, op_loc, arrow);
+            return self.act_on_member_in_kw(
+                call,
+                qual,
+                bound_base,
+                pre_found,
+                name,
+                template_kw,
+                loc,
+                op_loc,
+                arrow,
+            );
         }
         if let Some(e) = self.try_dependent_member_q_in(
             base,
@@ -8268,7 +8321,35 @@ impl Sema<'_, '_> {
             Ok(x) => x,
             Err(e) => return e,
         };
+        // The object half of the access (base conversions, `operator->`, class
+        // completion with its key links and debuginfo definition bit) has run;
+        // diagnose a non-template name after `template` before member lookup.
+        if template_kw
+            && qual.is_none()
+            && pre_found.is_none()
+            && let Some(r) =
+                self.diagnose_template_kw_non_template(base, def, bound_base, name, loc)
+        {
+            return r;
+        }
         self.member_access_in(base, b, obj_ty, def, arrow, name, qual, bound_base, pre_found, loc)
+    }
+
+    /// The already-defined class of an erroneous object expression `base` in
+    /// `base.m` / `base->m`, when its type is known; nothing is completed.
+    fn erroneous_object_class(&self, base: ExprId, arrow: bool) -> Option<DeclId> {
+        let bt = self.ety(base);
+        let obj_ty = if !arrow {
+            bt
+        } else if self.ast.types.is_pointer(bt) {
+            self.pointee_sugared(bt)?
+        } else if self.ast.types.is_array(bt) {
+            self.ast.types.element(bt)?
+        } else {
+            return None;
+        };
+        let rec = self.ast.types.as_record(obj_ty)?;
+        self.ast.definition(rec)
     }
 
     /// [over.ref]/1: `x->m` on a class `x` is `(x.operator->())->m`;
