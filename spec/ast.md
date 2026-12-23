@@ -18443,16 +18443,15 @@ entity while the reflection holds the template. Compare through
 `Ast::reflected_key(d)`, which looks through all of these, never the raw
 row id.
 
-The `entity` or `owner` of an answer is changed by `reflected_key` in one
-case: an answer computed in a template's own body from a scope that is not
-dependent. `^^x` in a template is dependent and has no value there, but
-`std::meta::access_context::current()` has, and its scope is the pattern:
-in `template<class T> void ft(int p)` the scope's answer is the pattern of
-`ft`, and the first of its `parameters_of` has that pattern as its
-`owner`. It is another reflection than `^^ft`, so the answer keeps the
-pattern. A reader therefore passes `entity` and `owner` through
-`reflected_key` before it compares; below, `entity` and `owner` stand for
-the result:
+The `entity` or `owner` of an answer computed in a template's own body
+from `std::meta::access_context::current()` is the template's pattern;
+pass both through `reflected_key` before comparing. `^^x` in a template is
+dependent and has no value there, but that scope is not dependent: in
+`template<class T> void ft(int p)` it is the pattern of `ft`, and the
+first of its `parameters_of` has that pattern as its `owner`. It is
+another reflection than `^^ft`, so the answer keeps the pattern. No other
+answer is changed by `reflected_key`. Below, `entity` and `owner` stand
+for the result:
 
 - `Entity`: `entity == reflected_key(row.entity)`, and with a `template`
   also `template == reflected_key(row.found)`. A row that targets a
