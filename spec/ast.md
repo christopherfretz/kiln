@@ -14710,9 +14710,11 @@ After `exp=` (§18.6), in this order and each only when present:
   comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
   (a directive chain joined by `>`, §18.16.4, WP-3961),
   `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`;
-- `def-only=<site>:<routes>` (§18.16.9, WP-5764): the entry's
+- `def-only=<site>,base=<answer>:<routes>` (§18.16.9, WP-5764): the entry's
   definition-only routes. `<site>` is `dependent-object`,
-  `templated-class` or `dependent-base`; `<routes>` is spelled like the
+  `templated-class` or `dependent-base`; `<answer>`, whether the object's
+  class has a dependent base, is `yes`, `no` or `unknown`; `<routes>` is
+  spelled like the
   value of `routes=` (`incomplete`, `none`, or `ord(...)` / `qual(...)`
   items). No line has both fields, and the field never contains the text
   `routes=`.
@@ -26243,6 +26245,7 @@ spelling:
 ```rust
 pub struct DefOnlyRoutes {
     pub site: DefOnlySite,           // why the routes are not proven
+    pub object_dependent_base: DependentBaseAnswer, // Unknown, Yes or No
     pub complete: bool,              // else a route could not be computed
     pub ambiguous: bool,
     pub routes: Box<[DefOnlyRoute]>, // in lookup order; empty unless complete
@@ -26293,6 +26296,31 @@ hold, the first in this order is recorded:
 - `DependentBase`: the object's class is the current instantiation and has a
   base of dependent type, itself or through a base (`this->`, `(*this).`).
 
+**Whether the object's class has a dependent base**
+(`object_dependent_base`). `site` does not say it: `TemplatedClass` covers a
+local `struct L : T, legacy::B {}` and a local `struct L : legacy::B {}`. In
+the first one a specialization can find `legacy` in `T`, so `l.legacy::B::m()`
+can call another function than the definition's (clang calls `T`'s, g++ the
+definition's); in the second one it cannot. Only `No` says that no dependent
+base is written, `Unknown` is to be read like `Yes`, and `No` speaks of the
+template's definition: an explicit specialization of a member class
+(`template <> struct A<int>::P { ... };`) can have other bases and members. A
+local class cannot be specialized.
+
+- `Yes`: the class, or a base of it at any depth, has a base of dependent
+  type. The type is read as written: a member or local class of the template
+  is a dependent type ([temp.dep.type]), and `A<T>` in the base clause of
+  `template <class T> struct A<T>::O : A<T>` is one too, so `struct R : P {}`
+  in a class template answers `Yes` also where the member class `P` has no
+  dependent base.
+- `No`: every base at every depth is recorded, and none is of dependent type.
+- `Unknown`: the object's type is dependent (`DependentObject` always), or the
+  class or a base has no definition yet, is still being defined, or is
+  invalid.
+
+The answer is decided with the site form, for the first component, and is the
+same for all components behind it. An incomplete record has it too.
+
 A component that the object's class itself provided (an
 injected-class-name, a member type) has no definition-only routes, like it
 has no routes for a concrete object. A `::`-rooted qualifier, a name inside
@@ -26313,13 +26341,14 @@ row, route and key do not depend on it.
 `FORMAT_VERSION` 362) and module declaration images do (`def_only` in
 `refs`, `IMAGE_VERSION` 238); a replayed module records it again. A
 section with an entry out of range or out of order, an entry that also has
-routes, an unknown site form, or an incomplete record with routes is
+routes, an unknown site form or dependent-base answer, or an incomplete record with routes is
 refused. A record naming a declaration that the image does not carry is
 written as incomplete, and never makes the image unavailable.
 
 Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
 `crates/kiln_ast/src/written_refs_carry.rs`
-(`def_only_routes_stay_apart_and_validate`, `def_only_routes_intern_nothing`),
+(`def_only_routes_stay_apart_and_validate`, `def_only_routes_intern_nothing`,
+`def_only_enums_refuse_unknown_values`),
 `crates/kiln_sema/src/bmi_image/refs.rs`
 (`def_only_routes_round_trip_and_validate`).
 

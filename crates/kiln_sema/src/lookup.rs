@@ -321,17 +321,17 @@ pub(crate) struct WrittenWalkScratch {
     /// trigger invariant P (WP-5497).
     pub non_plain_walk_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
     /// Unrooted first NNS rows after `.`/`->` that a specialization can look
-    /// up again, with the reason; they and any later component rooted at one
+    /// up again, with what is known of the object; they and any later component rooted at one
     /// get definition-only routes instead of routes (WP-5523, WP-5764).
     pub dep_member_nns_entries:
-        FxHashMap<kiln_ast::written_refs::WrittenRefId, kiln_ast::written_refs::DefOnlySite>,
+        FxHashMap<kiln_ast::written_refs::WrittenRefId, kiln_ast::written_refs::DefOnlyObject>,
 }
 
 /// The first component of a member-access qualifier that a specialization
 /// can look up again (WP-5523, WP-5764).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DepMemberFirst {
-    pub site: kiln_ast::written_refs::DefOnlySite,
+    pub object: kiln_ast::written_refs::DefOnlyObject,
     /// A type found here gets definition-only routes too, as a namespace
     /// does: the type of the object's class is not dependent (it is the
     /// pattern of a class template), the condition under which WP-5497

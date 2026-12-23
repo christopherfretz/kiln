@@ -53,7 +53,9 @@ mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
-pub use def_only::{DefOnlyRoute, DefOnlyRoutes, DefOnlySite, RoutePathMark};
+pub use def_only::{
+    DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, RoutePathMark,
+};
 pub use formed::FormedType;
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{

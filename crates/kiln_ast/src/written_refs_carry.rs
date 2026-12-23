@@ -1999,7 +1999,8 @@ impl Ast {
 mod tests {
     use super::*;
     use crate::written_refs::{
-        DeductionStep, DefOnlyRoute, DefOnlySite, RefLookup, RefQualifier, RefRole, RouteState,
+        DeductionStep, DefOnlyObject, DefOnlyRoute, DefOnlySite, DependentBaseAnswer, RefLookup,
+        RefQualifier, RefRole, RouteState,
     };
     use kiln_source::Span;
 
@@ -5057,6 +5058,7 @@ mod tests {
         let route = DefOnlyRoute { found: tu, scope: tu, steps: [QualStep::Udir(tu)].into() };
         let set = DefOnlyRoutes {
             site: DefOnlySite::DependentBase,
+            object_dependent_base: DependentBaseAnswer::Yes,
             complete: true,
             ambiguous: false,
             routes: [route].into(),
@@ -5105,6 +5107,24 @@ mod tests {
         refused(&|s| s.def_only[0].1.complete = false);
     }
 
+    /// A stored site form or dependent-base answer that is none of the
+    /// known ones is refused, and the answer of a record without one is
+    /// `Unknown` (§18.16.9, WP-5764).
+    #[test]
+    fn def_only_enums_refuse_unknown_values() {
+        fn read<T: kiln_snap::Snap>(tag: u8) -> bool {
+            let mut bytes = vec![0; 8];
+            bytes[0] = tag;
+            T::get(&mut Reader::new(&bytes)).is_ok()
+        }
+        for tag in 0..=4 {
+            assert_eq!(read::<DefOnlySite>(tag), tag < 3, "{tag}");
+            assert_eq!(read::<DependentBaseAnswer>(tag), tag < 3, "{tag}");
+        }
+        assert_eq!(DependentBaseAnswer::default(), DependentBaseAnswer::Unknown);
+        assert!(DependentBaseAnswer::ALL.is_sorted());
+    }
+
     /// Recording definition-only routes leaves the ids of the proven
     /// routes' interned paths alone (§18.16.9, WP-5764).
     #[test]
@@ -5125,8 +5145,13 @@ mod tests {
             Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir, path } },
             Route { found: tu, kind: RouteKind::Qualified { ns: tu, path: old } },
         ];
-        refs.record_def_only_routes(w, DefOnlySite::TemplatedClass, mark, &routes, ROUTES_COMPLETE);
+        let object = DefOnlyObject {
+            site: DefOnlySite::TemplatedClass,
+            dependent_base: DependentBaseAnswer::No,
+        };
+        refs.record_def_only_routes(w, object, mark, &routes, ROUTES_COMPLETE);
         let set = refs.def_only_routes(w).unwrap();
+        assert_eq!((set.site, set.object_dependent_base), (object.site, object.dependent_base));
         assert_eq!(*set.routes[0].steps, steps);
         assert_eq!(*set.routes[1].steps, [QualStep::Udir(tu)]);
         assert_eq!((refs.udir_chain_count(), refs.route_set_count()), (0, 0));

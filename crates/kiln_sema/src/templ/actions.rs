@@ -11,7 +11,7 @@ use kiln_ast::templates::{Requirement, TemplateParmInfo};
 use kiln_ast::types::{
     ArgView, Nns, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeKind, TypeView,
 };
-use kiln_ast::written_refs::DefOnlySite;
+use kiln_ast::written_refs::{DefOnlyObject, DefOnlySite, DependentBaseAnswer};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -483,13 +483,23 @@ impl Sema<'_, '_> {
         dependent: bool,
         scope: Option<MemberScope>,
     ) -> Option<DepMemberFirst> {
-        let object = DepMemberFirst { site: DefOnlySite::DependentObject, names_type: false };
+        let unknown = DepMemberFirst {
+            object: DefOnlyObject {
+                site: DefOnlySite::DependentObject,
+                dependent_base: DependentBaseAnswer::Unknown,
+            },
+            names_type: false,
+        };
         match scope {
-            _ if dependent => Some(object),
-            Some(MemberScope::Dependent) => Some(object),
+            _ if dependent => Some(unknown),
+            Some(MemberScope::Dependent) => Some(unknown),
             Some(MemberScope::Class(c)) => {
                 let site = self.member_class_def_only_site(c)?;
-                Some(DepMemberFirst { site, names_type: !self.is_dependent_type(self.tag_type(c)) })
+                let dependent_base = self.dependent_base_answer(c, 0);
+                Some(DepMemberFirst {
+                    object: DefOnlyObject { site, dependent_base },
+                    names_type: !self.is_dependent_type(self.tag_type(c)),
+                })
             }
             None => None,
         }

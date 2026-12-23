@@ -51,7 +51,7 @@ fn name(ast: &Ast, d: DeclId) -> String {
     out
 }
 
-/// `<line> <component> <site>: <scope>[>step...]-><found>, ...` for every
+/// `<line> <component> <site> <dependent base>: <scope>[>step...]-><found>, ...` for every
 /// definition-only entry, in entry order.
 fn def_only(fe: &FrontEnd<'_, '_>) -> Vec<String> {
     let ast = fe.ast;
@@ -81,7 +81,11 @@ fn def_only(fe: &FrontEnd<'_, '_>) -> Vec<String> {
                 (true, true) => format!("ambiguous {}", routes.join(", ")),
                 (true, false) => routes.join(", "),
             };
-            format!("{line} {text} {}: {what}", set.site.name())
+            format!(
+                "{line} {text} {} {}: {what}",
+                set.site.name(),
+                set.object_dependent_base.name()
+            )
         })
         .collect()
 }
@@ -102,6 +106,12 @@ fn expect(label: &str, src: &str, errors: bool, want: &[&str]) {
 
 /// `this->` in a class template with a dependent base, and an object of a
 /// local class of a function template.
+///
+/// A qualified name after `this->` in a class template is found at the
+/// template's definition: no compiler tried (clang 22 and 19, g++ 13, 14 and
+/// 16.1, kiln at levels 22 and 19; C++17, 20 and 23) lets a member of a
+/// dependent base with the same name hide it. After `t.` or `l.` clang finds
+/// the base's.
 #[test]
 fn plain_qualifiers() {
     expect(
@@ -113,7 +123,7 @@ template <class T> struct C : A<T>, legacy::B { int g() { return this->legacy::B
 int main() { return C<int>{}.g(); }
 ",
         false,
-        &["3 legacy dependent-base: ::->legacy", "3 B dependent-base: legacy->legacy::B"],
+        &["3 legacy dependent-base yes: ::->legacy", "3 B dependent-base yes: legacy->legacy::B"],
     );
     expect(
         "def_only_local",
@@ -123,7 +133,7 @@ template <class T> int g(T) { struct L : legacy::B {} l; return l.legacy::B::m()
 int main() { return g(1); }
 ",
         false,
-        &["2 legacy templated-class: ::->legacy", "2 B templated-class: legacy->legacy::B"],
+        &["2 legacy templated-class no: ::->legacy", "2 B templated-class no: legacy->legacy::B"],
     );
 }
 
@@ -169,25 +179,25 @@ fn wider_forms() {
         FORMS,
         false,
         &[
-            "12 AL dependent-base: ::->AL",
-            "12 B dependent-base: legacy->legacy::B",
-            "13 outer dependent-base: ::->outer",
-            "13 B dependent-base: outer>udir legacy->legacy::B",
-            "14 legacy dependent-base: ::->legacy",
-            "14 I dependent-base: legacy>inline legacy::v1->legacy::I",
-            "15 legacy dependent-base: ::->legacy",
-            "15 v1 dependent-base: legacy->legacy::v1",
-            "15 I dependent-base: legacy::v1->legacy::I",
-            "16 legacy dependent-base: ::->legacy",
-            "16 Tm dependent-base: legacy->legacy::Tm",
-            "17 legacy dependent-base: ::->legacy",
-            "17 U dependent-base: legacy>udir legacy::in->legacy::in::U",
-            "18 legacy dependent-base: ::->legacy",
-            "18 B dependent-base: legacy->legacy::B",
-            "21 legacy dependent-base: ::->legacy",
-            "21 B dependent-base: legacy->legacy::B",
-            "22 legacy templated-class: ::->legacy",
-            "22 B templated-class: legacy->legacy::B",
+            "12 AL dependent-base yes: ::->AL",
+            "12 B dependent-base yes: legacy->legacy::B",
+            "13 outer dependent-base yes: ::->outer",
+            "13 B dependent-base yes: outer>udir legacy->legacy::B",
+            "14 legacy dependent-base yes: ::->legacy",
+            "14 I dependent-base yes: legacy>inline legacy::v1->legacy::I",
+            "15 legacy dependent-base yes: ::->legacy",
+            "15 v1 dependent-base yes: legacy->legacy::v1",
+            "15 I dependent-base yes: legacy::v1->legacy::I",
+            "16 legacy dependent-base yes: ::->legacy",
+            "16 Tm dependent-base yes: legacy->legacy::Tm",
+            "17 legacy dependent-base yes: ::->legacy",
+            "17 U dependent-base yes: legacy>udir legacy::in->legacy::in::U",
+            "18 legacy dependent-base yes: ::->legacy",
+            "18 B dependent-base yes: legacy->legacy::B",
+            "21 legacy dependent-base yes: ::->legacy",
+            "21 B dependent-base yes: legacy->legacy::B",
+            "22 legacy templated-class yes: ::->legacy",
+            "22 B templated-class yes: legacy->legacy::B",
         ],
     );
 }
@@ -230,15 +240,15 @@ int main() { return 0; }
 ",
         false,
         &[
-            "7 AL dependent-base: legacy->legacy::AL",
-            "8 AT dependent-base: legacy->legacy::AT",
-            "9 AT dependent-base: legacy->legacy::AT",
-            "15 AL dependent-base: legacy->legacy::AL",
-            "16 AL dependent-base: legacy->legacy::AL",
-            "17 TB dependent-base: legacy->legacy::TB",
-            "17 AT dependent-base: legacy->legacy::AT",
-            "24 AL dependent-base: user->user::AL",
-            "24 AT dependent-base: ::>udir legacy->legacy::AT",
+            "7 AL dependent-base yes: legacy->legacy::AL",
+            "8 AT dependent-base yes: legacy->legacy::AT",
+            "9 AT dependent-base yes: legacy->legacy::AT",
+            "15 AL dependent-base yes: legacy->legacy::AL",
+            "16 AL dependent-base yes: legacy->legacy::AL",
+            "17 TB dependent-base yes: legacy->legacy::TB",
+            "17 AT dependent-base yes: legacy->legacy::AT",
+            "24 AL dependent-base yes: user->user::AL",
+            "24 AT dependent-base yes: ::>udir legacy->legacy::AT",
         ],
     );
 }
@@ -267,10 +277,10 @@ int main() {{ return C<int>{{}}.g(); }}
         ),
         false,
         &[
-            "7 same dependent-base: ::->same",
-            "7 B dependent-base: same>udir l2->l2::B, same>udir l1->l1::B",
-            "8 both dependent-object: ::->both",
-            "8 Only dependent-object: incomplete",
+            "7 same dependent-base yes: ::->same",
+            "7 B dependent-base yes: same>udir l2->l2::B, same>udir l1->l1::B",
+            "8 both dependent-object unknown: ::->both",
+            "8 Only dependent-object unknown: incomplete",
         ],
     );
     // The ambiguous component has no entry at all.
@@ -284,7 +294,7 @@ int main() {{ return 0; }}
 "
         ),
         true,
-        &["7 both dependent-base: ::->both", "8 both dependent-object: ::->both"],
+        &["7 both dependent-base yes: ::->both", "8 both dependent-object unknown: ::->both"],
     );
 }
 
@@ -303,10 +313,10 @@ int main() { D d; return dot(d) + arrow(&d); }
 ",
         false,
         &[
-            "4 legacy dependent-object: ::->legacy",
-            "4 B dependent-object: legacy->legacy::B",
-            "5 AL dependent-object: ::->AL",
-            "5 B dependent-object: legacy->legacy::B",
+            "4 legacy dependent-object unknown: ::->legacy",
+            "4 B dependent-object unknown: legacy->legacy::B",
+            "5 AL dependent-object unknown: ::->AL",
+            "5 B dependent-object unknown: legacy->legacy::B",
         ],
     );
 }
@@ -330,10 +340,10 @@ int main() { return g(1); }
 ",
         false,
         &[
-            "5 legacy dependent-base: ::->legacy",
-            "5 B dependent-base: legacy->legacy::B",
-            "7 legacy templated-class: ::->legacy",
-            "7 B templated-class: legacy->legacy::B",
+            "5 legacy dependent-base yes: ::->legacy",
+            "5 B dependent-base yes: legacy->legacy::B",
+            "7 legacy templated-class yes: ::->legacy",
+            "7 B templated-class yes: legacy->legacy::B",
         ],
     );
     assert!(DefOnlySite::ALL.is_sorted());
@@ -389,26 +399,165 @@ fn fields(dump: &str) -> Vec<String> {
         .collect()
 }
 
+/// The dump lines with a `def-only=` field at both levels, in order.
+fn dump_lines(label: &str, src: &str) -> [Vec<String>; 2] {
+    let dir = scratch(label);
+    std::fs::write(dir.join("t.cpp"), src).unwrap();
+    ["-fclang-compat=19", "-fclang-compat=22"].map(|level| {
+        let args =
+            ["-std=c++20", TARGET, level, "-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"];
+        let out = kiln(&dir, &args).0;
+        out.lines().filter(|l| l.contains(" def-only=")).map(|l| l.trim().to_owned()).collect()
+    })
+}
+
+/// Whether the object's class has a dependent base, apart from the site
+/// form: member classes, local classes, a class with no definition yet, a
+/// base of a base, and a class template that is a base of its own member. A
+/// `this->` row whose class has a dependent base says yes; one whose class
+/// has none keeps its proven routes. No program can ask in the class's own
+/// base clause: clang and g++ reject `((R *)nullptr)->legacy::B::m()` there.
+#[test]
+fn object_dependent_base() {
+    let want = [
+        "9:25-9:31  nns  'legacy' -> legacy@1:11 in=A::n@9:7 def-only=templated-class,base=yes:ord(::->legacy@1:11)",
+        "9:33-9:34  nns  'B' -> legacy::B@1:27 q=9:25 in=A::n@9:7 def-only=templated-class,base=yes:qual(legacy@1:11->legacy::B@1:27)",
+        "10:25-10:31  nns  'legacy' -> legacy@1:11 in=A::p@10:7 def-only=templated-class,base=no:ord(::->legacy@1:11)",
+        "10:33-10:34  nns  'B' -> legacy::B@1:27 q=10:25 in=A::p@10:7 def-only=templated-class,base=no:qual(legacy@1:11->legacy::B@1:27)",
+        "11:25-11:31  nns  'legacy' -> legacy@1:11 in=A::q@11:7 def-only=templated-class,base=yes:ord(::->legacy@1:11)",
+        "11:33-11:34  nns  'B' -> legacy::B@1:27 q=11:25 in=A::q@11:7 def-only=templated-class,base=yes:qual(legacy@1:11->legacy::B@1:27)",
+        "12:25-12:31  nns  'legacy' -> legacy@1:11 in=A::r@12:7 def-only=templated-class,base=yes:ord(::->legacy@1:11)",
+        "12:33-12:34  nns  'B' -> legacy::B@1:27 q=12:25 in=A::r@12:7 def-only=templated-class,base=yes:qual(legacy@1:11->legacy::B@1:27)",
+        "13:27-13:33  nns  'legacy' -> legacy@1:11 in=A::f@13:7 def-only=templated-class,base=unknown:ord(::->legacy@1:11)",
+        "13:35-13:36  nns  'B' -> legacy::B@1:27 q=13:27 in=A::f@13:7 def-only=templated-class,base=unknown:qual(legacy@1:11->legacy::B@1:27)",
+        "16:68-16:74  nns  'legacy' -> legacy@1:11 in=A::O::o@16:48 def-only=dependent-base,base=yes:ord(::->legacy@1:11)",
+        "16:76-16:77  nns  'B' -> legacy::B@1:27 q=16:68 in=A::O::o@16:48 def-only=dependent-base,base=yes:qual(legacy@1:11->legacy::B@1:27)",
+        "17:70-17:76  nns  'legacy' -> legacy@1:11 in=member@17:24 def-only=dependent-object,base=unknown:ord(::->legacy@1:11)",
+        "17:78-17:79  nns  'B' -> legacy::B@1:27 q=17:70 in=member@17:24 def-only=dependent-object,base=unknown:qual(legacy@1:11->legacy::B@1:27)",
+        "17:89-17:95  nns  'legacy' -> legacy@1:11 in=member@17:24 def-only=dependent-object,base=unknown:ord(::->legacy@1:11)",
+        "17:97-17:98  nns  'B' -> legacy::B@1:27 q=17:89 in=member@17:24 def-only=dependent-object,base=unknown:qual(legacy@1:11->legacy::B@1:27)",
+        "20:29-20:35  nns  'legacy' -> legacy@1:11 in=D::self@20:7 def-only=dependent-base,base=yes:ord(::->legacy@1:11)",
+        "20:37-20:38  nns  'B' -> legacy::B@1:27 q=20:29 in=D::self@20:7 def-only=dependent-base,base=yes:qual(legacy@1:11->legacy::B@1:27)",
+        "22:67-22:73  nns  'legacy' -> legacy@1:11 in=D::O::o@22:48 def-only=dependent-base,base=yes:ord(::->legacy@1:11)",
+        "22:75-22:76  nns  'B' -> legacy::B@1:27 q=22:67 in=D::O::o@22:48 def-only=dependent-base,base=yes:qual(legacy@1:11->legacy::B@1:27)",
+        "27:12-27:18  nns  'legacy' -> legacy@1:11 in=local@23:24 def-only=templated-class,base=yes:ord(::->legacy@1:11)",
+        "27:20-27:21  nns  'B' -> legacy::B@1:27 q=27:12 in=local@23:24 def-only=templated-class,base=yes:qual(legacy@1:11->legacy::B@1:27)",
+        "27:31-27:37  nns  'legacy' -> legacy@1:11 in=local@23:24 def-only=templated-class,base=no:ord(::->legacy@1:11)",
+        "27:39-27:40  nns  'B' -> legacy::B@1:27 q=27:31 in=local@23:24 def-only=templated-class,base=no:qual(legacy@1:11->legacy::B@1:27)",
+        "27:50-27:56  nns  'legacy' -> legacy@1:11 in=local@23:24 def-only=templated-class,base=yes:ord(::->legacy@1:11)",
+        "27:58-27:59  nns  'B' -> legacy::B@1:27 q=27:50 in=local@23:24 def-only=templated-class,base=yes:qual(legacy@1:11->legacy::B@1:27)",
+        "27:69-27:75  nns  'legacy' -> legacy@1:11 in=local@23:24 def-only=dependent-object,base=unknown:ord(::->legacy@1:11)",
+        "27:77-27:78  nns  'B' -> legacy::B@1:27 q=27:69 in=local@23:24 def-only=dependent-object,base=unknown:qual(legacy@1:11->legacy::B@1:27)",
+        "29:76-29:82  nns  'legacy' -> legacy@1:11 in=Pk::s@29:57 def-only=dependent-base,base=yes:ord(::->legacy@1:11)",
+        "29:84-29:85  nns  'B' -> legacy::B@1:27 q=29:76 in=Pk::s@29:57 def-only=dependent-base,base=yes:qual(legacy@1:11->legacy::B@1:27)",
+    ];
+    for got in dump_lines("def_only_object_base", OBJECT_BASE) {
+        assert_eq!(got, want);
+    }
+}
+
+const OBJECT_BASE: &str = "\
+namespace legacy { struct B { int m() { return 1; } }; }
+template <class T> struct A : legacy::B {
+  struct N : T, legacy::B {};
+  struct P : legacy::B {};
+  struct Q : N {};
+  struct R : P {};
+  struct F;
+  struct O;
+  int n(N o) { return o.legacy::B::m(); }
+  int p(P o) { return o.legacy::B::m(); }
+  int q(Q o) { return o.legacy::B::m(); }
+  int r(R o) { return o.legacy::B::m(); }
+  int f(F *o) { return o->legacy::B::m(); }
+  int self() { return this->legacy::B::m(); }
+};
+template <class T> struct A<T>::O : A<T> { int o(O *o) { return o->legacy::B::m(); } };
+template <class T> int member(typename A<T>::O o, A<T> a) { return o.legacy::B::m() + a.legacy::B::m(); }
+template <class T> struct D : T, legacy::B {
+  struct O;
+  int self() { return this->legacy::B::m(); }
+};
+template <class T> struct D<T>::O : D<T> { int o() { return this->legacy::B::m(); } };
+template <class T> int local(T t) {
+  struct L : T, legacy::B {} l;
+  struct K : legacy::B {} k;
+  struct M : L {} m;
+  return l.legacy::B::m() + k.legacy::B::m() + m.legacy::B::m() + t.legacy::B::m();
+}
+template <class... T> struct Pk : T..., legacy::B { int s() { return this->legacy::B::m(); } };
+int main() { return 0; }
+";
+
+/// A name that a specialization finds in the dependent base: `l.In::IB` is
+/// `T`'s for clang. The records say that the object's class has a dependent
+/// base, and only the class without one says no.
+#[test]
+fn object_dependent_base_tells_a_hidden_name() {
+    let want = [
+        "3:70-3:72  nns  'In' -> In@1:11 in=base@3:24 def-only=templated-class,base=yes:ord(::->In@1:11)",
+        "3:74-3:76  nns  'IB' -> In::IB@1:23 q=3:70 in=base@3:24 def-only=templated-class,base=yes:qual(In@1:11->In::IB@1:23)",
+        "6:27-6:29  nns  'In' -> In@1:11 in=Nested::f@6:7 def-only=templated-class,base=yes:ord(::->In@1:11)",
+        "6:31-6:33  nns  'IB' -> In::IB@1:23 q=6:27 in=Nested::f@6:7 def-only=templated-class,base=yes:qual(In@1:11->In::IB@1:23)",
+        "8:74-8:80  nns  'legacy' -> legacy@2:11 in=space@8:24 def-only=templated-class,base=yes:ord(::->legacy@2:11)",
+        "8:82-8:83  nns  'B' -> legacy::B@2:27 q=8:74 in=space@8:24 def-only=templated-class,base=yes:qual(legacy@2:11->legacy::B@2:27)",
+        "9:71-9:77  nns  'legacy' -> legacy@2:11 in=right@9:24 def-only=templated-class,base=no:ord(::->legacy@2:11)",
+        "9:79-9:80  nns  'B' -> legacy::B@2:27 q=9:71 in=right@9:24 def-only=templated-class,base=no:qual(legacy@2:11->legacy::B@2:27)",
+    ];
+    for got in dump_lines("def_only_hidden", HIDDEN) {
+        assert_eq!(got, want);
+    }
+}
+
+const HIDDEN: &str = "\
+namespace In { struct IB { int m() { return 4; } }; }
+namespace legacy { struct B { int m() { return 4; } }; }
+template <class T> int base(T) { struct L : T, In::IB {} l; return l.In::IB::m(); }
+template <class T> struct Nested {
+  struct L : T, In::IB {};
+  int f() { L l; return l.In::IB::m(); }
+};
+template <class T> int space(T) { struct L : T, legacy::B {} l; return l.legacy::B::m(); }
+template <class T> int right(T) { struct L : legacy::B {} l; return l.legacy::B::m(); }
+int main() { return 0; }
+";
+
 /// The text, a PCH, a replayed module unit and a module's declaration image
 /// give the same records.
 #[test]
 fn carried_like_the_text() {
-    let dir = scratch("def_only_carried");
+    let use_of = "int use(C<int> c) { return c.dot(); }\n";
     let body = FORMS.split("int main()").next().unwrap();
-    std::fs::write(dir.join("h.h"), body).unwrap();
     let exported = body
         .replace("namespace legacy {", "export namespace legacy {")
         .replacen("template <class T> struct A", "export template <class T> struct A", 1)
         .replacen("template <class T> struct C", "export template <class T> struct C", 1);
+    carried("def_only_carried", body, &exported, use_of, 19);
+}
+
+/// As [`carried_like_the_text`] for every dependent-base answer.
+#[test]
+fn object_dependent_base_is_carried() {
+    let body = OBJECT_BASE.split("int main()").next().unwrap();
+    let mut exported = "export {\n".to_owned();
+    for line in body.lines() {
+        // A member class is not declared at namespace scope.
+        let outside = line.contains(">::O : ");
+        exported += &if outside { format!("}}\n{line}\nexport {{\n") } else { format!("{line}\n") };
+    }
+    let use_of = "int use() { return legacy::B{}.m(); }\n";
+    carried("def_only_carried_base", body, &(exported + "}\n"), use_of, 30);
+}
+
+/// Compares the records of `body` read as text, from a PCH, from a replayed
+/// module unit and from its declaration image.
+fn carried(label: &str, body: &str, exported: &str, use_of: &str, count: usize) {
+    let dir = scratch(label);
+    std::fs::write(dir.join("h.h"), body).unwrap();
     std::fs::write(dir.join("m.cppm"), format!("export module m; {exported}")).unwrap();
-    std::fs::write(
-        dir.join("text.cpp"),
-        "#include \"h.h\"\nint use(C<int> c) { return c.dot(); }\n",
-    )
-    .unwrap();
-    std::fs::write(dir.join("use.cpp"), "int use(C<int> c) { return c.dot(); }\n").unwrap();
-    std::fs::write(dir.join("imp.cpp"), "import m;\nint use(C<int> c) { return c.dot(); }\n")
-        .unwrap();
+    std::fs::write(dir.join("text.cpp"), format!("#include \"h.h\"\n{use_of}")).unwrap();
+    std::fs::write(dir.join("use.cpp"), use_of).unwrap();
+    std::fs::write(dir.join("imp.cpp"), format!("import m;\n{use_of}")).unwrap();
     for level in ["-fclang-compat=19", "-fclang-compat=22"] {
         for keys in [&[][..], &["-fkiln-written-ref-keys"][..]] {
             let base = [&["-std=c++20", TARGET, level, "-fkiln-written-refs"][..], keys].concat();
@@ -420,7 +569,7 @@ fn carried_like_the_text() {
                 fields(&out)
             };
             let text = read(&["text.cpp"], "");
-            assert_eq!(text.len(), 19, "{text:?}");
+            assert_eq!(text.len(), count, "{text:?}");
             run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
             assert_eq!(
                 read(&["-include-pch", "h.pch", "use.cpp"], "snapshot"),

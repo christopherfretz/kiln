@@ -51,8 +51,8 @@ use kiln_ast::written_refs::{
     UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{
-    CallerEvent, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, FormedType, InstReach, LookupMark,
-    MARK_IMPORTED,
+    CallerEvent, DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer,
+    FormedType, InstReach, LookupMark, MARK_IMPORTED,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -114,7 +114,7 @@ const PATTERN_PATH_BYTES: usize = 8 + 1;
 const DECLARED_BYTES: usize = 2 * 4;
 const FORMED_BYTES: usize = 2 * 4 + 1;
 /// The smallest definition-only record and one of its routes.
-const DEF_ONLY_BYTES: usize = 4 + 2 + 4;
+const DEF_ONLY_BYTES: usize = 4 + 3 + 4;
 const DEF_ONLY_ROUTE_BYTES: usize = 3 * 4;
 /// `formed` kinds (spec/ast.md §18.12.10 (b), WP-5450).
 const FORMED_CLASS: u8 = 0;
@@ -169,6 +169,8 @@ pub(super) struct DefOnlyRec {
     entry: u32,
     /// Index in [`DefOnlySite::ALL`].
     site: u8,
+    /// Index in [`DependentBaseAnswer::ALL`].
+    base: u8,
     /// `ROUTES_COMPLETE`, `ROUTES_AMBIGUOUS`.
     flags: u8,
     /// `(found, scope, steps)` declaration words.
@@ -977,13 +979,13 @@ impl Writer<'_, '_, '_> {
                 ))
             })
             .collect();
-        let site = set.site as u8;
+        let (site, base) = (set.site as u8, set.object_dependent_base as u8);
         match routes {
             Some(routes) if set.complete => {
                 let flags = ROUTES_COMPLETE | if set.ambiguous { ROUTES_AMBIGUOUS } else { 0 };
-                DefOnlyRec { entry, site, flags, routes }
+                DefOnlyRec { entry, site, base, flags, routes }
             }
-            _ => DefOnlyRec { entry, site, flags: 0, routes: Vec::new() },
+            _ => DefOnlyRec { entry, site, base, flags: 0, routes: Vec::new() },
         }
     }
 
@@ -2924,6 +2926,7 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     for set in &t.def_only {
         b.u32(set.entry);
         b.u8(set.site);
+        b.u8(set.base);
         b.u8(set.flags);
         b.len(set.routes.len());
         for (found, scope, steps) in &set.routes {
@@ -3596,13 +3599,13 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         t.formed.push((r.u32()?, r.u8()?, r.u32()?));
     }
     for _ in 0..r.count(DEF_ONLY_BYTES)? {
-        let (entry, site, flags) = (r.u32()?, r.u8()?, r.u8()?);
+        let (entry, site, base, flags) = (r.u32()?, r.u8()?, r.u8()?, r.u8()?);
         let n = r.count(DEF_ONLY_ROUTE_BYTES)?;
         let mut routes = Vec::with_capacity(n);
         for _ in 0..n {
             routes.push((r.u32()?, r.u32()?, decode_qual_steps(r)?));
         }
-        t.def_only.push(DefOnlyRec { entry, site, flags, routes });
+        t.def_only.push(DefOnlyRec { entry, site, base, flags, routes });
     }
     for _ in 0..r.count(PROTO_PARAM_BYTES)? {
         t.proto_params.push(ProtoParamRec {
@@ -3977,6 +3980,7 @@ fn def_only_ok(img: &Image, t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool 
         && t.def_only.iter().all(|set| {
             t.entries.get(set.entry as usize).is_some_and(|e| e.words[8] == NONE)
                 && usize::from(set.site) < DefOnlySite::ALL.len()
+                && usize::from(set.base) < DependentBaseAnswer::ALL.len()
                 && set.flags & !(ROUTES_COMPLETE | ROUTES_AMBIGUOUS) == 0
                 && (set.flags & ROUTES_COMPLETE != 0 || (set.flags == 0 && set.routes.is_empty()))
                 && set.routes.iter().all(|(found, scope, steps)| {
@@ -5446,7 +5450,10 @@ impl Sema<'_, '_> {
         dec: &dyn Fn(u32) -> Option<DeclId>,
     ) {
         for rec in &t.def_only {
-            let site = DefOnlySite::ALL[usize::from(rec.site)];
+            let object = DefOnlyObject {
+                site: DefOnlySite::ALL[usize::from(rec.site)],
+                dependent_base: DependentBaseAnswer::ALL[usize::from(rec.base)],
+            };
             let route = |(found, scope, steps): &(u32, u32, Vec<QualStepRec>)| {
                 Some(DefOnlyRoute {
                     found: dec(*found)?,
@@ -5459,12 +5466,13 @@ impl Sema<'_, '_> {
             };
             let set = match rec.routes.iter().map(route).collect::<Option<_>>() {
                 Some(routes) if rec.flags & ROUTES_COMPLETE != 0 => DefOnlyRoutes {
-                    site,
+                    site: object.site,
+                    object_dependent_base: object.dependent_base,
                     complete: true,
                     ambiguous: rec.flags & ROUTES_AMBIGUOUS != 0,
                     routes,
                 },
-                _ => DefOnlyRoutes::incomplete(site),
+                _ => DefOnlyRoutes::incomplete(object),
             };
             self.ast.written_refs.set_def_only_routes(pushed[rec.entry as usize], set);
         }
@@ -7447,7 +7455,7 @@ mod tests {
     }
 
     /// WP-5764: definition-only routes keep their own steps and are refused
-    /// beside routes, with an unknown site form or flag, and when an
+    /// beside routes, with an unknown site form, answer or flag, and when an
     /// incomplete record lists routes.
     #[test]
     fn def_only_routes_round_trip_and_validate() {
@@ -7458,17 +7466,18 @@ mod tests {
         assert_eq!(t.entries[0].words[8], NONE);
         let route = (1, LEX_TU, vec![QualStepRec::Udir(dir)]);
         t.def_only = vec![
-            DefOnlyRec { entry: 0, site: 2, flags: ROUTES_COMPLETE, routes: vec![route] },
-            DefOnlyRec { entry: 3, site: 0, flags: 0, routes: Vec::new() },
+            DefOnlyRec { entry: 0, site: 2, base: 1, flags: ROUTES_COMPLETE, routes: vec![route] },
+            DefOnlyRec { entry: 3, site: 0, base: 0, flags: 0, routes: Vec::new() },
         ];
         t.entries[3].words[8] = NONE;
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
-        let corrupt: [Corrupt; 11] = [
+        let corrupt: [Corrupt; 12] = [
             ("unsorted", |t| t.def_only.swap(0, 1)),
             ("twice", |t| t.def_only[1].entry = 0),
             ("past the entries", |t| t.def_only[1].entry = 4),
             ("beside routes", |t| t.entries[0].words[8] = 0),
             ("unknown site form", |t| t.def_only[0].site = 3),
+            ("unknown dependent-base answer", |t| t.def_only[1].base = 3),
             ("unknown flag", |t| t.def_only[0].flags |= 4),
             ("incomplete with routes", |t| t.def_only[0].flags = 0),
             ("incomplete and ambiguous", |t| t.def_only[1].flags = ROUTES_AMBIGUOUS),

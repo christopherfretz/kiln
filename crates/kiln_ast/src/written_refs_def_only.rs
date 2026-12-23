@@ -48,6 +48,53 @@ impl DefOnlySite {
     }
 }
 
+/// Whether the object's class of a member-access qualifier has a dependent
+/// base ([temp.dep.type]), itself or through a base (spec/ast.md §18.16.9,
+/// WP-5764). Only [`Self::No`] says that no dependent base is written; read
+/// [`Self::Unknown`] like [`Self::Yes`]. `No` speaks of the template's
+/// definition: an explicit specialization of a member class can have other
+/// bases and members.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, kiln_snap::Snap)]
+pub enum DependentBaseAnswer {
+    /// Not known: the object's class is not known (its type is dependent),
+    /// or the class or a base of it is not defined yet, is still being
+    /// defined, or is invalid.
+    #[default]
+    Unknown,
+    /// The class or a base of it has a base of dependent type. A member or
+    /// local class of the template is a dependent type, whatever its bases
+    /// are, and so is the template's own `A<T>` in a base clause.
+    Yes,
+    /// Every base, and every base of a base, is written with a type that is
+    /// not dependent.
+    No,
+}
+
+impl DependentBaseAnswer {
+    /// Every answer, in the order of the stored value.
+    pub const ALL: [Self; 3] = [Self::Unknown, Self::Yes, Self::No];
+
+    /// The answer's name in the dump (§18.7.5).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Yes => "yes",
+            Self::No => "no",
+        }
+    }
+}
+
+/// What is known about the object of a member-access qualifier whose routes
+/// are not proven, decided once for its first component (spec/ast.md
+/// §18.16.9, WP-5764).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DefOnlyObject {
+    /// [`DefOnlyRoutes::site`].
+    pub site: DefOnlySite,
+    /// [`DefOnlyRoutes::object_dependent_base`].
+    pub dependent_base: DependentBaseAnswer,
+}
+
 /// One route by which lookup in the definition context found a name
 /// (spec/ast.md §18.16.9, WP-5764).
 #[derive(Clone, Debug, PartialEq, Eq, kiln_snap::Snap)]
@@ -73,6 +120,10 @@ pub struct DefOnlyRoutes {
     /// Why the routes are not proven, decided for the qualifier's first
     /// component and the same for every component behind it.
     pub site: DefOnlySite,
+    /// Whether the object's class has a dependent base, where a
+    /// specialization can find the first component. Independent of `site`:
+    /// a [`DefOnlySite::TemplatedClass`] can have one or not.
+    pub object_dependent_base: DependentBaseAnswer,
     /// `routes` holds every route of the definition context's lookup. When
     /// false, a route could not be computed exactly and `routes` is empty.
     pub complete: bool,
@@ -84,8 +135,14 @@ pub struct DefOnlyRoutes {
 
 impl DefOnlyRoutes {
     /// The record of a component whose routes could not be computed.
-    pub fn incomplete(site: DefOnlySite) -> Self {
-        Self { site, complete: false, ambiguous: false, routes: Box::default() }
+    pub fn incomplete(object: DefOnlyObject) -> Self {
+        Self {
+            site: object.site,
+            object_dependent_base: object.dependent_base,
+            complete: false,
+            ambiguous: false,
+            routes: Box::default(),
+        }
     }
 }
 
@@ -146,7 +203,7 @@ impl WrittenRefs {
     pub fn record_def_only_routes(
         &mut self,
         id: WrittenRefId,
-        site: DefOnlySite,
+        object: DefOnlyObject,
         mark: RoutePathMark,
         routes: &[Route],
         flags: u8,
@@ -164,13 +221,14 @@ impl WrittenRefs {
             .collect();
         let set = match owned {
             Some(routes) if flags & ROUTES_COMPLETE != 0 => DefOnlyRoutes {
-                site,
+                site: object.site,
+                object_dependent_base: object.dependent_base,
                 complete: true,
                 ambiguous: flags & ROUTES_AMBIGUOUS != 0,
                 routes,
             },
             // A route of another kind has no form here: no list with a gap.
-            _ => DefOnlyRoutes::incomplete(site),
+            _ => DefOnlyRoutes::incomplete(object),
         };
         for path in self.qual_paths.drain(mark.qual_paths..) {
             self.qual_path_index.remove(&path);
@@ -204,6 +262,8 @@ impl WrittenRefs {
         // must not take these for proven routes.
         out.push_str(" def-only=");
         out.push_str(set.site.name());
+        out.push_str(",base=");
+        out.push_str(set.object_dependent_base.name());
         out.push(':');
         if !set.complete {
             out.push_str("incomplete");
