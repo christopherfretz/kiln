@@ -10769,7 +10769,8 @@ struct ExprNode {        // 20 bytes
      initializer, through every accessor, also when read back from a PCH
      and in a module importer. Retired are, of an expansion statement
      (`spec/sema.md` §7.6a): `__end`, whose `end-expr` is therefore not
-     reachable from a declaration; each `__iter` that is no element's;
+     reachable from a declaration but from the statement's `count` list
+     (below); each `__iter` that is no element's;
      and an abandoned structured binding declaration with the `__u`
      variables that held its bindings; and every variable of a statement
      that failed. Retired are also the variables of the body made for the
@@ -10779,6 +10780,40 @@ struct ExprNode {        // 20 bytes
      defaulted comparison built only to compute its exception specification
      (`Sema::resolve_cmp_exc`). The bindings of a retired declaration go
      with it: no statement names them either.
+     **Counting probes.** An expanded iterating expansion statement holds
+     the expressions its count was made of in `ExpansionData::count`, so
+     that a client learns which `end`, `-`, `++` and `!=` the statement
+     selected (`begin` is in the prelude's `__begin`; `+` and unary `*`
+     are in each element). The order of the entries is a contract, and
+     `ExpansionData::count_form` says which form the list has; no client
+     needs its length:
+
+     | entry | `Difference` | `Compared` | `ComparedIter` |
+     |---|---|---|---|
+     | 0 | `end-expr`, the initializer `__end` had | the same | the same |
+     | 1 | `begin - begin` (the operand of the difference type) | the same | the same |
+     | 2 | `++b` (`b` an implicit variable, never declared) | the same | the same |
+     | 3 | `end - begin` | `begin != end` | `begin != end` |
+     | 4 | | `begin + i != end` for `i` = 1; present exactly when the statement has an element (`expansions` is not empty) | `__iter != end` for `i` = 1 |
+     | 5 | | | `begin + N`, the initializer of the `__iter` that is no element's |
+
+     `Difference` is the count of a pointer to object or of a standard
+     library contiguous iterator; `ComparedIter` that of any other
+     `constexpr` statement with an element; `Compared` that of an empty
+     one, of a statement whose for-range-declaration is not `constexpr`,
+     and of one whose elements were built apart. `None` (an empty list)
+     is a pattern, and an enumerating or destructuring statement. In a
+     statement that is not `constexpr`, `begin` and `end` in entries 3 and
+     4 are `begin-expr` and `end-expr` themselves, and the `i` of entry 4
+     may be an implicit variable. Entries 3 to 5 carry the conversion to
+     `bool` or to the type of `__iter`. The list belongs to the expanded
+     statement: each instantiation of a template has its own, naming the
+     functions that instantiation selected. Entries 1 and 2 are
+     unevaluated operands; the others were evaluated while the statement
+     was built. No entry is evaluated again or emitted, and no dump prints
+     them; they are unwritten (§21). A
+     variable they name is retired, `__range` and `__begin` excepted: an
+     entry is the only place that names it.
      **Held variables.** So in a unit without errors every block-scope
      variable that has an initializer is declared by a statement that a
      walk from the roots reaches (a `DeclStmt`, a condition, a
@@ -10786,7 +10821,7 @@ struct ExprNode {        // 20 bytes
      structured binding declaration for the variables of its bindings),
      and no expression, capture, constant or written reference that such a
      walk reaches names a variable that sema made and no statement
-     declares. `Ast::held_var_faults`
+     declares, the entries of a `count` list excepted. `Ast::held_var_faults`
      (`crates/kiln_ast/src/held.rs`) lists the violations;
      `KILN_VERIFY_HELD_VARS=1` in a kiln++'s environment makes each an
      error (`drv_verify_held_vars`), and the conformance harness sets it

@@ -14758,7 +14758,9 @@ template-declaration or explicit instantiation and gets clang's errors
   `__iter` that is no element's, the structured binding declaration of an
   abandoned `expansion_fallback` attempt with the variables holding its
   `__u` ([dcl.struct.bind]/7), and, when the statement fails, everything
-  built for it. So a function's initialized variables are all declared by
+  built for it. What the count called stays with the statement
+  (`ExpansionData::count`, spec/ast.md §5.1 "Counting probes").
+  So a function's initialized variables are all declared by
   its statements. Nothing reads the initializer afterwards: N is a number
   by then, the evaluator's compiled constants hold values, and no
   expression of the statement names the variable. Test:

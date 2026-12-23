@@ -2479,6 +2479,10 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                 for st in lists.iter::<StmtId>(x.expansions) {
                     self.push_stmt(st);
                 }
+                // The statement needs what its count called, `end` too.
+                for e in lists.iter::<ExprId>(x.count) {
+                    self.push_expr(e, eff_loc);
+                }
             }
             StmtKind::ReturnStmt => {
                 if let Some(e) = stmts.return_value(s) {

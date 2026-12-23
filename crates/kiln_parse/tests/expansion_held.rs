@@ -11,7 +11,8 @@ use kiln_ast::builder::AstBuilder;
 use kiln_ast::decl::{DeclKind, VarEvalState};
 use kiln_ast::expr::{ExprFlags, NonOdrUse};
 use kiln_ast::held::HeldVarFault;
-use kiln_ast::ids::DeclId;
+use kiln_ast::ids::{DeclId, ExprId, StmtId};
+use kiln_ast::stmt::{ExpansionCount, StmtKind};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
 use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
@@ -169,4 +170,133 @@ fn the_held_variable_check_reports_both_sides() {
     let begin = ast.decls.var(named(&ast, "__begin")).and_then(|v| v.init).expect("declared");
     ast.decls.set_init(end, begin).expect("retired");
     assert_eq!(ast.held_var_faults(), [HeldVarFault::Unheld(end)]);
+}
+
+/// The function `e` calls as `SCOPE::NAME`, or the kind of a built-in
+/// operator.
+fn selected(ast: &Ast, mut e: ExprId) -> String {
+    use kiln_ast::expr::ExprKind as K;
+    loop {
+        let ex = &ast.exprs;
+        e = match ex.get(e).kind() {
+            K::CallExpr | K::CXXMemberCallExpr | K::CXXOperatorCallExpr => ex.callee(e),
+            K::DeclRefExpr | K::MemberExpr => {
+                let d = ast.decls.get(ex.decl(e));
+                let of = |d: &kiln_ast::decl::DeclNode| match d.name().as_operator() {
+                    Some(o) => format!("{o:?}"),
+                    None => d
+                        .name()
+                        .as_ident()
+                        .map_or(String::new(), |s| ast.symbols().as_str(s).to_owned()),
+                };
+                return format!("{}::{}", of(ast.decls.get(d.ctx().expect("a scope"))), of(d));
+            }
+            k @ (K::BinaryOperator | K::UnaryOperator) => return format!("{k:?}"),
+            _ => {
+                let mut kids = Vec::new();
+                ex.children_into(e, &ast.lists, &mut kids);
+                let k = ex.get(e).kind();
+                *kids.first().unwrap_or_else(|| panic!("an operand of {k:?}"))
+            }
+        };
+    }
+}
+
+/// `FORM[entry, ...]` for each expanded expansion statement, and a check
+/// that the entries are reachable and that a pattern has none.
+fn counts(ast: &Ast) -> Vec<String> {
+    let mut out = Vec::new();
+    let dead = ast.unreachable_exprs();
+    for i in 1..=ast.stmts.len() {
+        let s = StmtId::new(u32::try_from(i).expect("few statements"));
+        if ast.stmts.get(s).kind() != StmtKind::CXXExpansionStmt {
+            continue;
+        }
+        let x = ast.stmts.expansion_data(s);
+        let es: Vec<ExprId> = ast.lists.iter(x.count).collect();
+        assert!(es.iter().all(|e| !dead.contains(e)));
+        assert_eq!(x.count_form == ExpansionCount::None, es.is_empty());
+        if ast.stmts.expansion_expanded(s) {
+            let es: Vec<String> = es.iter().map(|&e| selected(ast, e)).collect();
+            out.push(format!("{:?}[{}]", x.count_form, es.join(", ")));
+        } else {
+            assert_eq!(es, []);
+        }
+    }
+    out
+}
+
+/// Two user ranges, each with functions of its own; the iterator of
+/// `NS::R` is a class, so `end - begin` does not count it.
+fn user_ranges() -> String {
+    ["a", "b"]
+        .map(|ns| {
+            "namespace NS {
+               struct It { const int *p; };
+               template <int N> struct R { int d[2] = {3, 4}; };
+               template <int N> constexpr It begin(const R<N> &r) { return {r.d}; }
+               template <int N> constexpr It end(const R<N> &r) { return {r.d + N}; }
+               constexpr int operator*(It i) { return *i.p; }
+               constexpr It &operator++(It &i) { ++i.p; return i; }
+               constexpr It operator+(It i, long n) { return {i.p + n}; }
+               constexpr long operator-(It i, It j) { return i.p - j.p; }
+               constexpr bool operator!=(It i, It j) { return i.p != j.p; }
+             }\n"
+            .replace("NS", ns)
+        })
+        .concat()
+}
+
+/// The order of the `count` list in each form (spec/ast.md §5.1 "Counting
+/// probes"), and that each instantiation has its own functions.
+#[test]
+fn the_count_list_names_what_the_count_selected() {
+    let f = |decl: &str, args: &str| {
+        let src = format!(
+            "{}template <class T> int f() {{ static constexpr T t{{}}; int r = 0;
+               template for ({decl} v : t) {{ r += v; }} return r; }}
+             int u = {args};",
+            user_ranges()
+        );
+        [22, 19].map(|level| {
+            let (ast, errors) = parse(&src, level);
+            assert!(errors.is_empty(), "{errors:?}");
+            assert_eq!(ast.held_var_faults(), []);
+            counts(&ast)
+        })
+    };
+    let row = |form: &str, ns: &str, last: &[&str]| {
+        let names = ["end", "Minus", "PlusPlus", "ExclaimEqual"];
+        let es: Vec<String> = names.iter().chain(last).map(|n| format!("{ns}::{n}")).collect();
+        format!("{form}[{}]", es.join(", "))
+    };
+    // `i == 1`, then `begin + N`.
+    let last = ["ExclaimEqual", "Plus"];
+    let two = [row("ComparedIter", "a", &last), row("ComparedIter", "b", &last)];
+    assert_eq!(f("constexpr int", "f<a::R<2>>() + f<b::R<2>>()"), [two.clone(), two]);
+    let none = [row("Compared", "a", &[]), row("Compared", "b", &[])];
+    assert_eq!(f("constexpr int", "f<a::R<0>>() + f<b::R<0>>()"), [none.clone(), none.clone()]);
+    assert_eq!(f("auto", "f<a::R<0>>() + f<b::R<0>>()"), [none.clone(), none]);
+    let two = [row("Compared", "a", &last[..1]), row("Compared", "b", &last[..1])];
+    assert_eq!(f("auto", "f<a::R<2>>() + f<b::R<2>>()"), [two.clone(), two]);
+}
+
+#[test]
+fn a_pointer_range_is_counted_by_one_difference() {
+    let (ast, errors) = parse(
+        "struct R { int d[2]; constexpr const int *begin() const { return d; }
+           constexpr const int *end() const { return d + 2; } };
+         constexpr R gr{{3, 4}};
+         struct P { int x, y; };
+         void f() {
+           template for (constexpr int v : gr) {}
+           template for (auto v : gr) {}
+           template for (auto v : {1, 2}) {}
+           template for (auto v : P{1, 2}) {}
+         }",
+        22,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let by = "Difference[R::end, BinaryOperator, UnaryOperator, BinaryOperator]";
+    assert_eq!(counts(&ast), [by, by, "None[]", "None[]"]);
 }

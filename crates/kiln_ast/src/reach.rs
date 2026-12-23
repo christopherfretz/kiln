@@ -23,6 +23,9 @@ use crate::types::{
 /// The walk: what it has marked, and what it has still to visit.
 pub(crate) struct Reach<'a> {
     ast: &'a Ast,
+    /// Whether the counting probes that a finished evaluation left
+    /// ([`crate::stmt::ExpansionData::count`]) are walked.
+    probes: bool,
     exprs: Vec<bool>,
     stmts: Vec<bool>,
     types: Vec<bool>,
@@ -38,6 +41,7 @@ impl<'a> Reach<'a> {
     fn new(ast: &'a Ast) -> Self {
         Reach {
             ast,
+            probes: true,
             exprs: vec![false; ast.exprs.len() + 1],
             stmts: vec![false; ast.stmts.len() + 1],
             types: vec![false; ast.types.len() + 1],
@@ -50,10 +54,12 @@ impl<'a> Reach<'a> {
         }
     }
 
-    /// The finished walk from every root; without the declarations for
-    /// which `apart` holds when given.
+    /// The finished walk from every root; when `apart` is given, without
+    /// the declarations for which it holds and without the counting
+    /// probes.
     pub(crate) fn over(ast: &'a Ast, apart: Option<&dyn Fn(DeclId) -> bool>) -> Self {
         let mut r = Reach::new(ast);
+        r.probes = apart.is_none();
         r.seed_roots(apart);
         r.drain();
         r
@@ -925,6 +931,11 @@ impl<'a> Reach<'a> {
                 }
                 for st in lists.iter::<StmtId>(x.expansions) {
                     self.mark_stmt(st);
+                }
+                if self.probes {
+                    for e in lists.iter::<ExprId>(x.count) {
+                        self.mark_expr(e);
+                    }
                 }
             }
             StmtKind::ReturnStmt => {

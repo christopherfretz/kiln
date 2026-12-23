@@ -952,6 +952,9 @@ impl<'a> AuditWalk<'a> {
                 for st in lists.iter::<StmtId>(x.expansions) {
                     self.mark_stmt_new(st, prov.clone());
                 }
+                for e in lists.iter::<ExprId>(x.count) {
+                    self.mark_expr_new(e, prov.clone());
+                }
             }
             StmtKind::ReturnStmt => {
                 if let Some(e) = stmts.return_value(s) {
