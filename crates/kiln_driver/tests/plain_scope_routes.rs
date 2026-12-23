@@ -2805,7 +2805,7 @@ int main() { S s; return f(&s); }
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "pins WP-5523 current-instantiation context rule, shadow preservation, 66-deep cap, nested/local classes, and decltype inner lookup"
+    reason = "pins WP-5523 current-instantiation context rule, shadow preservation, deep chains, nested/local classes, decltype inner lookup, friends, and concrete bases"
 )]
 fn wp5523_current_inst_context_rule_and_edge_pins() {
     // 1. Forward-declared (undefined) member class `Node`: `head->Base::m()` plus
@@ -2935,8 +2935,10 @@ int main() { O<char> o; O<char>::K k; return o.g(&k) + o.h(k) + k.s(); }
         });
     }
 
-    // 4. Depth cap fail-closed: 66-deep member-class chain (`M0 : T`, ..., `M65 : M64`):
-    //    both `f(M65* k)` and `g(M3* k)` stay `NotInScope`.
+    // 4. 66-deep member-class chain (`M0 : T`, ..., `M65 : M64`): `f(M65* k)` and
+    //    `g(M3* k)` stay `NotInScope` because neither class encloses the point of
+    //    use (clause (ii)). The chain's depth decides neither row: the walk over
+    //    the bases is not reached.
     let mut deep_src = String::from(
         "namespace A {\n\
          struct IB { int m() { return 1; } };\n\
@@ -3117,5 +3119,62 @@ namespace A {
                 );
             },
         );
+    }
+
+    // 7. A friend function defined in the class is no member of it, but its
+    //    definition is inside the class (`in_declarator_scope_of`): `c->AL::m()`
+    //    and `c->In::IB::m()` on the current instantiation without dependent bases
+    //    keep their routes. Without that clause all three rows are `NotInScope`.
+    let friend_src = "\
+namespace A {
+  struct Base { int m() { return 1; } };
+  using AL = Base;
+  namespace In { struct IB { int m() { return 1; } }; }
+  template<class T> struct C : Base, In::IB {
+    friend int fr(C* c) { return c->AL::m() + c->In::IB::m(); }
+  };
+}
+int main() { A::C<int> c; return fr(&c); }
+";
+    for keys in [false, true] {
+        parse_unit("wp5523_friend_in_class", friend_src, "-std=c++20", keys, &[], |fe| {
+            let (ast, sm) = (fe.ast, fe.sm);
+            for (name, found) in [("AL", "A::AL"), ("In", "A::In")] {
+                let id = find_row(ast, sm, 6, RefRole::Nns, name);
+                assert_single_ord_route(ast, id, "A", found, false, &[]);
+            }
+            let ib = find_row(ast, sm, 6, RefRole::Nns, "IB");
+            let refs = &ast.written_refs;
+            assert_eq!(refs.route_state(ib), RouteState::Complete, "friend `IB` (keys={keys})");
+            let routes = refs.routes(ib);
+            assert_eq!(routes.len(), 1, "friend `IB`: {routes:?} (keys={keys})");
+            assert!(
+                matches!(routes[0].kind, RouteKind::Qualified { .. }),
+                "friend `IB`: expected a Qualified route, got {:?} (keys={keys})",
+                routes[0].kind
+            );
+            assert_eq!(decl_name(ast, routes[0].found), "A::In::IB");
+        });
+    }
+
+    // 8. A class template over a chain of 66 concrete classes (`C0 : Base`, ...,
+    //    `C65 : C64`): the first class not declared in a template ends the walk
+    //    over the bases, so its depth cap is not reached and `AL` keeps its route.
+    let mut concrete_src = String::from(
+        "struct Base { int m() { return 1; } }; using AL = Base; struct C0 : Base {};\n",
+    );
+    for i in 1..66 {
+        use std::fmt::Write as _;
+        let _ = writeln!(concrete_src, "struct C{i} : C{} {{}};", i - 1);
+    }
+    concrete_src.push_str(
+        "template<class T> struct K : C65 { int f() { return this->AL::m(); } };\n\
+         int main() { return K<int>().f(); }\n",
+    );
+    for keys in [false, true] {
+        parse_unit("wp5523_deep_concrete_chain", &concrete_src, "-std=c++20", keys, &[], |fe| {
+            let id = find_row(fe.ast, fe.sm, 67, RefRole::Nns, "AL");
+            assert_single_ord_route(fe.ast, id, "::", "AL", false, &[]);
+        });
     }
 }

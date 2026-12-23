@@ -419,8 +419,9 @@ impl Sema<'_, '_> {
     /// A concrete class (not declared in a dependent context) is never
     /// dependent. A templated class `c` is dependent unless all three hold:
     /// (i) `c` has a definition (or is being defined);
-    /// (ii) `c` is the current instantiation by context (the class whose member
-    ///      is being parsed or a class enclosing it), not a sibling, nested, or
+    /// (ii) `c` is the current instantiation by context (the class whose member,
+    ///      or whose friend function defined in the class, is being parsed, or a
+    ///      class enclosing that class), not a sibling, nested, or
     ///      forward-declared member class;
     /// (iii) no base of `c` (directly or transitively) has a dependent type
     ///       (no look-through of member-class bases of the current
