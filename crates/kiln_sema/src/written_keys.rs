@@ -33,9 +33,10 @@ use kiln_ast::written_refs::{
     ExtentDropHolder, FailReason, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete,
     QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart, RootSlot, RouteSetId,
     SPEC_BUILTIN, SPEC_DEAD, SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SkipCommit, SpecMiss,
-    SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId, WrittenRefs,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SkipCommit, SkipReason,
+    SpecMiss, SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation,
+    SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId,
+    WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -48,6 +49,7 @@ use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
 mod late;
+mod skips;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
 
 fn accounts_for_dependent_values(kind: SubstKind) -> bool {
@@ -757,6 +759,23 @@ pub(crate) enum ScopeEvent {
     /// A child substitution at this delegation index failed and committed or
     /// matched a failed attempt key.
     FailedChild(u32),
+    /// The entry of the last `Reach` was carried on still dependent, not
+    /// looked up.
+    Carried(WrittenRefId),
+    /// A place that had its lookup's result found no entry for it (counted
+    /// in the scope's misses).
+    Unrecorded,
+    /// An operand left out, wholly (`true`) or behind the place in it that
+    /// failed (§18.14.15).
+    Skipped(ExprId, SkipReason, bool),
+    /// A place left out that has no operand of its own to name: the pattern
+    /// of a pack expansion with elements left (§18.14.15).
+    SkippedAt(Loc, SkipReason),
+    /// The part of a function's signature whose substitution failed.
+    FailedPart(RegionPart, u16),
+    /// An entry an element of a pack expansion was not substituted for,
+    /// because an earlier place failed (§18.14.15).
+    Cut(WrittenRefId, SkipReason),
 }
 
 /// How an attempt-capable key scope ended.
@@ -1022,6 +1041,8 @@ struct KeyAccount {
     not_reached: Vec<WrittenRefId>,
     reach_short: Vec<WrittenRefId>,
     silent: bool,
+    /// The region entries nothing explains (`unaccounted` counts them).
+    silent_entries: Vec<WrittenRefId>,
     after_failure: Vec<WrittenRefId>,
 }
 
@@ -1130,6 +1151,9 @@ pub(crate) struct KeyScope {
     sig_seen: bool,
     /// Key-scoped concrete resolution misses while this scope recorded (§2.4).
     pub(crate) misses: u16,
+    /// The part of `misses` counted for looked up occurrences without a row
+    /// when the attempt closed.
+    uncovered_misses: u16,
     /// Deduplicated concrete qualifying row writes absorbed by `rows` so Check 5
     /// can count concrete keyed rows directly from the row store (WP-4761 F1).
     pub(crate) concrete_dedup_hits: u32,
@@ -2856,6 +2880,7 @@ impl Sema<'_, '_> {
             serial,
             sig_seen: false,
             misses: 0,
+            uncovered_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -2960,6 +2985,7 @@ impl Sema<'_, '_> {
             serial,
             sig_seen: false,
             misses: 0,
+            uncovered_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -3355,10 +3381,12 @@ impl Sema<'_, '_> {
         if let Some(frame_home) = attached_reach_frame {
             self.flush_nested_frame_share(&s, frame_home);
         }
-        if let Some(parent) = s.deferred_parent
-            && !omit_parent_edge
-        {
-            self.key_scope_delegate_to(parent, s.kind, s.template, s.args, s.extra);
+        if let Some(parent) = s.deferred_parent {
+            if omit_parent_edge {
+                self.pass_skips_to(parent, &s);
+            } else {
+                self.key_scope_delegate_to(parent, s.kind, s.template, s.args, s.extra);
+            }
         }
         if key.is_none()
             && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
@@ -7144,6 +7172,12 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedLookup(_)
                 | ScopeEvent::FailedSite(_)
                 | ScopeEvent::FailedChild(_)
+                | ScopeEvent::Carried(_)
+                | ScopeEvent::Unrecorded
+                | ScopeEvent::Skipped(..)
+                | ScopeEvent::SkippedAt(..)
+                | ScopeEvent::FailedPart(..)
+                | ScopeEvent::Cut(..)
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -7173,7 +7207,8 @@ impl Sema<'_, '_> {
                 ) && reach_short.binary_search(&w).is_err()
             })
             .collect();
-        s.misses = s.misses.saturating_add(u16::try_from(uncovered.len()).unwrap_or(u16::MAX));
+        s.uncovered_misses = u16::try_from(uncovered.len()).unwrap_or(u16::MAX);
+        s.misses = s.misses.saturating_add(s.uncovered_misses);
         if reach_short.is_empty() && pending_left != 0 {
             s.misses = s.misses.saturating_add(u16::try_from(pending_left).unwrap_or(u16::MAX));
         }
@@ -7192,6 +7227,7 @@ impl Sema<'_, '_> {
             not_reached: Vec::new(),
             reach_short,
             silent: false,
+            silent_entries: Vec::new(),
             after_failure: Vec::new(),
         }
     }
@@ -11033,7 +11069,7 @@ impl Sema<'_, '_> {
             return (false, false);
         }
         let refs = &self.ast.written_refs;
-        if refs.subst_key(id).unaccounted() != Some(0) {
+        if refs.subst_key(id).unaccounted() != Some(0) || refs.subst_unrecorded(id) != 0 {
             let _ = self.key_scopes.cert_memo.insert(id, false);
             return (false, true);
         }
@@ -17179,7 +17215,7 @@ impl Sema<'_, '_> {
                 return false;
             };
             let key = ast.written_refs.subst_key(kid);
-            if key.unaccounted() != Some(0)
+            if ast.written_refs.subst_lookup_account(kid) != Some(0)
                 || !matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
             {
                 return false;
@@ -19088,6 +19124,7 @@ impl Sema<'_, '_> {
         }
         let key = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)?;
         let previous = *self.ast.written_refs.subst_key(key);
+        let lookups = self.ast.written_refs.subst_lookup_account(key);
         let partial_deduced_differs = s.kind == SubstKind::PartialMatch
             && matches!(
                 (s.payload, previous.deduced()),
@@ -19124,7 +19161,7 @@ impl Sema<'_, '_> {
                                 }
                             }
                     })
-                    || (previous.unaccounted() == Some(0)
+                    || (lookups == Some(0)
                         && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(key), w)));
                 if changed {
                     refs.mark_subst_diverged(key);
@@ -19204,9 +19241,10 @@ impl Sema<'_, '_> {
             });
             let refs = &mut self.ast.written_refs;
             let previous = *refs.subst_key(existing);
+            let lookups = refs.subst_lookup_account(existing);
             if previous.outcome != SubstOutcome::Failed
                 || binding_differs
-                || (previous.unaccounted() == Some(0)
+                || (lookups == Some(0)
                     && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(existing), w)))
             {
                 refs.mark_subst_diverged(existing);
@@ -19256,7 +19294,8 @@ impl Sema<'_, '_> {
         };
         let uncovered: FxHashSet<_> =
             reached.iter().copied().filter(|&w| !attempt_rows_cover(&s.rows, w)).collect();
-        s.misses = s.misses.saturating_add(u16::try_from(uncovered.len()).unwrap_or(u16::MAX));
+        s.uncovered_misses = u16::try_from(uncovered.len()).unwrap_or(u16::MAX);
+        s.misses = s.misses.saturating_add(s.uncovered_misses);
         if accounts_for_dependent_values(s.kind) {
             self.add_dependent_value_misses(s);
         } else if charges_constant_evaluation(s.kind) {
@@ -19293,6 +19332,12 @@ impl Sema<'_, '_> {
         } else {
             s.extra
         };
+        let skips = self.compute_key_skips(s, outcome, account, failure);
+        let unaccounted = if account.unaccounted == SUBST_NO_ACCOUNT {
+            SUBST_NO_ACCOUNT
+        } else {
+            account.unaccounted.saturating_add(skips.charged).min(SUBST_UNACCOUNTED_MAX)
+        };
         let id = self.ast.written_refs.commit_subst_with_account(
             s.kind,
             outcome,
@@ -19302,7 +19347,7 @@ impl Sema<'_, '_> {
             &s.rows,
             &s.root,
             SubstAccountCommit {
-                unaccounted: account.unaccounted,
+                unaccounted,
                 foreign: account.foreign,
                 misses: s.misses,
                 region_decl: (s.region_decl != s.template).then_some(s.region_decl),
@@ -19313,7 +19358,11 @@ impl Sema<'_, '_> {
                 failure,
                 diverged: false,
                 reach_short: &account.reach_short,
-                skips: SkipCommit::default(),
+                skips: SkipCommit {
+                    names: &skips.names,
+                    unrecorded: skips.unrecorded,
+                    charged: skips.charged,
+                },
             },
         );
         if let Some(key_id) = id {
@@ -19539,7 +19588,7 @@ impl Sema<'_, '_> {
             d.kind == SubstKind::DefaultArg
                 && refs
                     .subst_delegation_key(d)
-                    .is_some_and(|k| refs.subst_key(k).unaccounted().is_some_and(|n| n != 0))
+                    .is_some_and(|k| refs.subst_lookup_account(k).is_some_and(|n| n != 0))
         });
         if charged {
             s.misses = 1;
@@ -19833,6 +19882,12 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedLookup(_)
                 | ScopeEvent::FailedSite(_)
                 | ScopeEvent::FailedChild(_)
+                | ScopeEvent::Carried(_)
+                | ScopeEvent::Unrecorded
+                | ScopeEvent::Skipped(..)
+                | ScopeEvent::SkippedAt(..)
+                | ScopeEvent::FailedPart(..)
+                | ScopeEvent::Cut(..)
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -19864,6 +19919,7 @@ impl Sema<'_, '_> {
             }
         };
         let mut unacc_region = 0usize;
+        let mut silent_entries = Vec::new();
         let mut after_failure = Vec::new();
         let mut nr_out = Vec::new();
         let mut rs_out = Vec::new();
@@ -19879,6 +19935,7 @@ impl Sema<'_, '_> {
             } else if i >= reached_end {
                 after_failure.push(region_entries[i]);
             } else {
+                silent_entries.push(region_entries[i]);
                 unacc_region += 1;
             }
         }
@@ -19902,6 +19959,7 @@ impl Sema<'_, '_> {
             not_reached: nr_out,
             reach_short: rs_out,
             silent,
+            silent_entries,
             after_failure,
         }
     }
@@ -20338,6 +20396,7 @@ impl Sema<'_, '_> {
         let scope = &mut self.key_scopes.scopes[id.0 as usize];
         if scope.mode == KeyMode::Record {
             scope.misses = scope.misses.saturating_add(1);
+            scope.events.push(ScopeEvent::Unrecorded);
             return Some(scope.kind);
         }
         self.ast
@@ -21559,6 +21618,12 @@ impl Sema<'_, '_> {
             | ScopeEvent::FailedLookup(_)
             | ScopeEvent::FailedSite(_)
             | ScopeEvent::FailedChild(_)
+            | ScopeEvent::Carried(_)
+            | ScopeEvent::Unrecorded
+            | ScopeEvent::Skipped(..)
+            | ScopeEvent::SkippedAt(..)
+            | ScopeEvent::FailedPart(..)
+            | ScopeEvent::Cut(..)
             | ScopeEvent::Twin(_, _)
             | ScopeEvent::TokenLessTwin(_, _) => None,
         };
@@ -22509,7 +22574,11 @@ impl Sema<'_, '_> {
         w: WrittenRefId,
         node: Option<PatternNode>,
     ) -> RowKeys {
-        self.written_row_keys_inner(w, node)
+        let keys = self.written_row_keys_inner(w, node);
+        if let Some(k) = keys.key {
+            self.key_scopes.scopes[k.index as usize].events.push(ScopeEvent::Carried(w));
+        }
+        keys
     }
 
     fn written_row_keys_inner(&mut self, w: WrittenRefId, node: Option<PatternNode>) -> RowKeys {

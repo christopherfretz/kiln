@@ -527,8 +527,39 @@ impl WrittenRefs {
         ast: &crate::Ast,
         id: SubstKeyId,
     ) -> impl Iterator<Item = (WrittenRefId, RegionPart, u16)> + '_ {
-        let kind = self.subst_key(id).kind;
-        let decl = self.subst_region_decl(ast, id);
+        self.subst_region_of(ast, self.subst_region_decl(ast, id), self.subst_key(id).kind)
+    }
+
+    /// The entries of the `kind` region of written pattern `decl`, as
+    /// [`Self::subst_region`].
+    pub fn subst_region_of(
+        &self,
+        ast: &crate::Ast,
+        decl: DeclId,
+        kind: SubstKind,
+    ) -> impl Iterator<Item = (WrittenRefId, RegionPart, u16)> + '_ {
+        let entries = &self.entries;
+        self.subst_spans_of(ast, decl, kind).into_iter().flat_map(move |s| {
+            let lo = (s.lo as usize).min(entries.len());
+            let hi = (s.hi as usize).min(entries.len());
+            (lo..hi).filter_map(move |i| {
+                region_entry_needs_account(s.part, &entries[i]).then_some((
+                    WrittenRefId::from_index(i),
+                    s.part,
+                    s.index,
+                ))
+            })
+        })
+    }
+
+    /// The spans of the `kind` region of written pattern `decl`, with those
+    /// [`Self::subst_region`] adds.
+    pub fn subst_spans_of(
+        &self,
+        ast: &crate::Ast,
+        decl: DeclId,
+        kind: SubstKind,
+    ) -> Vec<RegionSpan> {
         let mut extra_defaults: Vec<RegionSpan> = Vec::new();
         if kind == SubstKind::Deduction && ast.latest(decl) != decl {
             let own = self.subst_region_spans(decl);
@@ -552,18 +583,12 @@ impl WrittenRefs {
             }
             extra_defaults.sort_unstable_by_key(|s| (s.index, s.lo, s.hi));
         }
-        let entries = &self.entries;
-        self.subst_region_for(decl, kind).chain(extra_defaults.into_iter().flat_map(move |s| {
-            let lo = (s.lo as usize).min(entries.len());
-            let hi = (s.hi as usize).min(entries.len());
-            (lo..hi).filter_map(move |i| {
-                region_entry_needs_account(s.part, &entries[i]).then_some((
-                    WrittenRefId::from_index(i),
-                    s.part,
-                    s.index,
-                ))
-            })
-        }))
+        self.subst_region_spans(decl)
+            .iter()
+            .copied()
+            .filter(|s| s.part.belongs_to(kind))
+            .chain(extra_defaults)
+            .collect()
     }
 
     /// Records the `outer_bound` entries (with their enclosing class
@@ -3546,7 +3571,8 @@ impl WrittenRefs {
     }
 
     /// The header line of key `id`'s block: `keys  <key> rows=<n>
-    /// unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`.
+    /// unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>][ parameter-only=<p>]
+    /// cert=<0|1>`.
     fn key_header_line(&self, id: SubstKeyId, key: &str, certified: bool) -> String {
         let k = self.subst_key(id);
         let mut l = format!("keys  {key} rows={}", k.rows.1);
@@ -3564,13 +3590,17 @@ impl WrittenRefs {
             l.push_str(" diverged");
         }
         l.push_str(k.outcome.suffix());
+        let plain = self.subst_parameter_only(id);
+        if plain != 0 {
+            let _ = write!(l, " parameter-only={plain}");
+        }
         let _ = write!(l, " cert={}", u8::from(certified));
         l.push('\n');
         l
     }
 
     /// The `keys` block (§18.14.6, WP-4245 §5.5), after the entries: per key
-    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`
+    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>][ parameter-only=<p>] cert=<0|1>`
     /// (`unaccounted=?` when no account is available; `cert` the consumer's
     /// verdict, [`Self::subst_certified`]), then one line per slot
     /// of its root (`root[<i>]=<text>`, as written: [`Self::write_root_slot`]);
@@ -3598,6 +3628,9 @@ impl WrittenRefs {
                 let mut body = String::new();
                 let verdicts = (text_only[id.index()], through[id.index()]);
                 self.dump_skip_lines(ast, id, &key, verdicts, pos, &mut body);
+                if self.subst.entity_dump {
+                    self.dump_entity_line(ast, sm, canon, id, &key, &mut body);
+                }
                 let made = made.get(&id).map_or(&[][..], Vec::as_slice);
                 self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, made, &mut body);
                 let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)
@@ -3662,7 +3695,10 @@ impl WrittenRefs {
                         let _ = writeln!(body, "keys  {key} unaccounted-misses={misses}");
                     }
                     let remainder = usize::from(count).saturating_sub(
-                        named + usize::from(misses) + usize::from(self.subst_diverged(id)),
+                        named
+                            + usize::from(misses)
+                            + usize::from(self.subst_diverged(id))
+                            + usize::from(self.subst_skip_charge(id)),
                     );
                     if remainder != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-other={remainder}");

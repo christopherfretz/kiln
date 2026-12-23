@@ -901,6 +901,10 @@ pub struct Args {
     /// with substitution keys, and each key's spelling lines (spec/ast.md
     /// §18.14.13, WP-5118).
     pub dump_written_ref_spellings: bool,
+    /// `-fkiln-dump-key-entities`: `-fkiln-dump-written-refs` with
+    /// substitution keys, and the files and namespaces of each key with
+    /// skipped places (spec/ast.md §18.14.15, WP-5745).
+    pub dump_key_entities: bool,
     /// `-fkiln-dump-deduction-inputs`: record written references and
     /// substitution keys and dump each live function-template deduction-input
     /// provenance record (spec/ast.md §18.14.12, WP-5232).
@@ -2625,6 +2629,12 @@ impl Args {
                 self.written_ref_keys = true;
                 self.dump_written_refs = true;
                 self.dump_written_ref_spellings = true;
+            }
+            "-fkiln-dump-key-entities" => {
+                self.written_refs = true;
+                self.written_ref_keys = true;
+                self.dump_written_refs = true;
+                self.dump_key_entities = true;
             }
             "-fkiln-dump-deduction-inputs" => {
                 self.written_refs = true;

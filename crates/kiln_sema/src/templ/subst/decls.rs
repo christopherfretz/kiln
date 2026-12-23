@@ -12,6 +12,7 @@ use kiln_ast::decl::{
 use kiln_ast::ids::TemplateParamListId;
 use kiln_ast::names::DeclNameKind;
 use kiln_ast::types::{TagKeyword, TemplateArg, TypeFlags, TypeView};
+use kiln_ast::written_refs::{RegionPart, SkipReason};
 use kiln_ast::{AttrId, DeclHead, DeclId, QualType};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
@@ -733,6 +734,7 @@ impl Substituter<'_, '_, '_> {
         let written = self.signature_source_params(f);
         let mut out = Vec::with_capacity(params.len());
         for (i, (p, ap)) in params.iter().copied().zip(from).enumerate() {
+            self.at_param = u16::try_from(i).ok();
             let an = *self.sema.ast.decls.get(ap);
             let at = an.loc();
             let pd = self.sema.ast.decls.param(p).copied();
@@ -755,6 +757,7 @@ impl Substituter<'_, '_, '_> {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
                 let tys = match self.with_written_expr_scope(scope, |s| {
+                    s.pack.cut_reason = SkipReason::PackElement;
                     s.expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))
                 })? {
                     crate::templ::pack::Expansion::Elements(v) => v,
@@ -1858,10 +1861,21 @@ impl Substituter<'_, '_, '_> {
         let leading_ret = (!ret_trailing).then(|| {
             self.with_written_scope(ret_scope, |s| s.ret_ty(ret_pat, ret_raw, ret_loc_src))
         });
+        self.at_param = None;
         let (params, leading_ret) = match leading_ret {
-            Some(Err(e)) => (Err(e), None),
-            Some(Ok(r)) => (self.param_infos(pat), Some(r)),
-            None => (self.param_infos(pat), None),
+            Some(Err(e)) => {
+                self.sema.note_failed_part(RegionPart::ReturnType, 0);
+                (Err(e), None)
+            }
+            ret => {
+                let params = self.param_infos(pat);
+                if params.is_err()
+                    && let Some(i) = self.at_param
+                {
+                    self.sema.note_failed_part(RegionPart::ParamType, i);
+                }
+                (params, ret.and_then(Result::ok))
+            }
         };
         // [expr.prim.this]/3: no `this` in a static member function's
         // declaration, so an implicit member access in its substituted
@@ -1878,9 +1892,11 @@ impl Substituter<'_, '_, '_> {
         let sig = params.and_then(|params| {
             let ret = match leading_ret {
                 Some(r) => r,
-                None => {
-                    self.with_written_scope(ret_scope, |s| s.ret_ty(ret_pat, ret_raw, ret_loc_src))?
-                }
+                None => self
+                    .with_written_scope(ret_scope, |s| s.ret_ty(ret_pat, ret_raw, ret_loc_src))
+                    .inspect_err(|_| {
+                        self.sema.note_failed_part(RegionPart::ReturnType, 0);
+                    })?,
             };
             self.check_return_type(ret, loc)?;
             let ret_loc = self.sema.type_spec_locs.get(&pat).copied().unwrap_or(loc);

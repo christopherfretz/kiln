@@ -970,6 +970,7 @@ impl WrittenRefs {
             inst_caller_events,
             inst_caller_seen,
             spelling_dump: false,
+            entity_dump: false,
             rejected_attempt_links: Vec::new(),
             misheaded_attempt_links: Vec::new(),
             dangling_handovers: Vec::new(),

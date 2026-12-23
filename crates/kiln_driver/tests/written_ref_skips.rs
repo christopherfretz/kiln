@@ -1,0 +1,934 @@
+//! What a substitution key skipped (spec/ast.md §18.14.15, WP-5745): the
+//! count, the words, and above all where the word `rest-of-declaration` is
+//! NOT given. The word is a claim that every supported compiler leaves the
+//! place alone too, so each pair of a failure kind and a form it is given for
+//! has a program here whose skipped text is a hard error when evaluated.
+
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::process::Command;
+
+use scratch::scratch;
+
+const REST: &str = "rest-of-declaration";
+
+/// `Trap<T>` is a hard error when it is instantiated.
+const COMMON: &str = "\
+template <class T> struct Trap { static_assert(sizeof(T) == 0, \"TRAP\"); using type = int; \
+static constexpr int v = 0; static constexpr bool b = true; };
+template <bool, class T = void> struct ei {};
+template <class T> struct ei<true, T> { using type = T; };
+template <bool B, class T = void> using eit = typename ei<B, T>::type;
+template <class T> struct Box {};
+template <class...> struct List {};
+template <class T> int del(T) = delete;
+template <signed char> struct ic { using type = int; };
+class Closed { using type = int; };
+struct Open {};
+struct Abstract { virtual void g() = 0; };
+struct Incomplete;
+template <class T> struct Hard { static_assert(sizeof(T) == 0, \"TRAP\"); };
+enum Plain {};
+enum class Scoped {};
+template <class T> struct Tag {};
+template <class T, class U> struct As { using type = U; };
+template <class T> using Id = T;
+struct Any { template <class T> operator T(); };
+";
+
+/// The functions every form falls back to.
+const COMMON_OF_KIND: &str = "int f(...);\ntemplate <class...> int f(...);\n";
+
+/// The state of one key as the dump prints it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Key {
+    cert: String,
+    unaccounted: String,
+    /// The places left out that are nothing but a template parameter, from
+    /// the key's first line.
+    parameter_only: u32,
+    skipped: Option<String>,
+    unrecorded: Option<String>,
+    text_only: bool,
+    through: bool,
+    reasons: BTreeMap<String, u32>,
+    at: Vec<(String, String)>,
+}
+
+fn dump(tag: &str, source: &str, std: &str, level: u32) -> String {
+    let (ok, out, err) = run(tag, source, std, level);
+    assert!(ok, "{tag}, C++{std}, level {level}: {err}\n{source}");
+    out
+}
+
+/// Whether the compilation succeeded, the dump and the diagnostics.
+fn run(tag: &str, source: &str, std: &str, level: u32) -> (bool, String, String) {
+    let dir = scratch(tag);
+    let path = dir.join("unit.cpp");
+    fs::write(&path, source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
+        .args(["--driver-mode=g++", "--target=aarch64-unknown-linux-gnu", "-w", "-fsyntax-only"])
+        .args(["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"])
+        .arg(format!("-std=c++{std}"))
+        .arg(format!("-fclang-compat={level}"))
+        .arg(&path)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.success(), String::from_utf8(out.stdout).unwrap(), err)
+}
+
+/// The keys of `dump` by their text, without the location prefix of a
+/// position.
+fn keys(dump: &str) -> BTreeMap<String, Key> {
+    let mut out: BTreeMap<String, Key> = BTreeMap::new();
+    for line in dump.lines() {
+        let Some(line) = line.strip_prefix("keys  key=") else { continue };
+        let word = |name: &str| {
+            line.rsplit_once(&format!(" {name}="))
+                .map(|(_, v)| v.split(' ').next().unwrap().to_owned())
+        };
+        let text = |name: &str| line.split_once(&format!(" {name}=")).map(|(k, _)| k.to_owned());
+        if let Some(k) = text("skipped-reason") {
+            let v = word("skipped-reason").unwrap();
+            let (r, n) = v.rsplit_once(':').unwrap();
+            out.entry(k).or_default().reasons.insert(r.to_owned(), n.parse().unwrap());
+        } else if let Some(k) = text("skipped-at") {
+            let at = word("skipped-at").unwrap();
+            let at = at.rsplit_once('/').map_or(at.as_str(), |x| x.1);
+            out.entry(k).or_default().at.push((at.to_owned(), word("reason").unwrap()));
+        } else if let Some(k) = text("skipped") {
+            let key = out.entry(k).or_default();
+            key.skipped = word("skipped");
+            key.unrecorded = word("unrecorded");
+            key.text_only = word("text-only").as_deref() == Some("1");
+            key.through = word("through").as_deref() == Some("1");
+        } else if let (Some(k), Some(cert)) = (text("rows"), word("cert")) {
+            let key = out.entry(k).or_default();
+            key.cert = cert;
+            key.unaccounted = word("unaccounted").unwrap();
+            key.parameter_only = word("parameter-only").map_or(0, |n| n.parse().unwrap());
+        }
+    }
+    out
+}
+
+/// The one key of `source` whose text holds `mark` and that skipped
+/// something of its own.
+fn skipping_key(tag: &str, source: &str, std: &str, level: u32, mark: &str) -> Key {
+    let dump = dump(tag, source, std, level);
+    let mut found: Vec<(String, Key)> = keys(&dump)
+        .into_iter()
+        .filter(|(k, v)| k.contains(mark) && !v.reasons.is_empty())
+        .collect();
+    assert_eq!(found.len(), 1, "{tag}, C++{std}, level {level}: {found:#?}\n{source}");
+    let (_, key) = found.pop().unwrap();
+    assert_eq!(key.cert, "0", "{tag}: a key that skipped something is not certified");
+    key
+}
+
+/// Whether every skipped place of `key` has the word.
+fn has_word(key: &Key) -> bool {
+    key.reasons.keys().eq([REST])
+}
+
+/// The failure kinds the word is given for, each a type of the failed part:
+/// a missing nested type, the one of a disabled `enable_if`, and one in a
+/// type that is no class.
+const KINDS: [(&str, &str, &str); 19] = [
+    ("enable_if", "typename ei<sizeof(T) == 1>::type", "int"),
+    ("enable_if_alias", "eit<sizeof(T) == 1>", "int"),
+    ("no_member", "typename T::type", "Open"),
+    ("no_member_of_template", "typename Box<T>::type", "int"),
+    ("fundamental", "typename T::type", "int"),
+    ("fundamental_cv", "typename T::type", "const volatile int"),
+    ("void", "typename T::type", "void"),
+    ("nullptr_t", "typename T::type", "decltype(nullptr)"),
+    ("pointer", "typename T::type", "Open *"),
+    ("pointer_cv", "typename T::type", "Open *const"),
+    ("reference", "typename T::type", "Open &"),
+    ("rvalue_reference", "typename T::type", "Open &&"),
+    ("array", "typename T::type", "Open[2]"),
+    ("function", "typename T::type", "Open()"),
+    ("member_pointer", "typename T::type", "int Open::*"),
+    ("member_function_pointer", "typename T::type", "int (Open::*)()"),
+    ("enumeration", "typename T::type", "Plain"),
+    ("scoped_enumeration", "typename T::type", "Scoped"),
+    ("scoped_enumeration_cv", "typename T::type", "const Scoped"),
+];
+
+/// Every form the word is given for: `FAIL` fails for `ARG`, the trap stands
+/// behind it.
+const FORMS: [(&str, &str, &str); 19] = [
+    (
+        "param_param",
+        "17",
+        "template <class T> int f(Tag<T>, FAIL * = 0, typename Trap<T>::type = 0);\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "param_two_params",
+        "17",
+        "template <class T> int f(Tag<T>, FAIL * = 0, int = 0, typename Trap<T>::type = 0, char (*)[Trap<T>::v] = 0);\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "param_sizeof",
+        "17",
+        "template <class T> int f(Tag<T>, FAIL * = 0, char (*)[sizeof(Trap<T>)] = 0);\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "param_pack",
+        "17",
+        "template <class T, class... P> int f(List<T, P...>, FAIL * = 0, typename Trap<P>::type...);\nint x = f(List<ARG, int>(), 0, 1);",
+    ),
+    (
+        "param_trailing_return",
+        "17",
+        "template <class T> auto f(Tag<T>, FAIL * = 0) -> typename Trap<T>::type;\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "return_param",
+        "17",
+        "template <class T> FAIL f(Tag<T>, typename Trap<T>::type * = 0);\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "default_default",
+        "17",
+        "template <class T, class = FAIL, class = typename Trap<T>::type> int f(Tag<T>);\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "default_param",
+        "17",
+        "template <class T, class = FAIL> int f(Tag<T>, typename Trap<T>::type = 0);\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "default_return",
+        "17",
+        "template <class T, class = FAIL> typename Trap<T>::type f(Tag<T>);\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "default_trailing_return",
+        "17",
+        "template <class T, class = FAIL> auto f(Tag<T>) -> typename Trap<T>::type;\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "default_nttp_type",
+        "17",
+        "template <class T, class = FAIL, typename Trap<T>::type = 0> int f(Tag<T>);\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "nttp_type_default",
+        "17",
+        "template <class T, FAIL * = nullptr, class = typename Trap<T>::type> int f(Tag<T>);\nint x = f(Tag<ARG>());",
+    ),
+    (
+        "constructor",
+        "17",
+        "struct R { R(...); template <class T> R(Tag<T>, FAIL * = nullptr, typename Trap<T>::type * = nullptr) {} };\nR r{Tag<ARG>()};",
+    ),
+    (
+        "ctad",
+        "17",
+        "template <class A> struct R { R(A, ...); template <class T> R(A, Tag<T>, FAIL * = nullptr, typename Trap<T>::type * = nullptr) {} };\nR r(1, Tag<ARG>());",
+    ),
+    (
+        "guide",
+        "17",
+        "template <class A> struct R { R(...); }; template <class T> R(Tag<T>, FAIL * = nullptr, typename Trap<T>::type * = nullptr) -> R<T>; R(...) -> R<int>;\nR r{Tag<ARG>()};",
+    ),
+    (
+        "class_member",
+        "17",
+        "template <class S> struct M { template <class T> static int f(Tag<T>, FAIL * = 0, typename Trap<T>::type = 0); static int f(...); };\nint x = M<char>::f(Tag<ARG>());",
+    ),
+    (
+        "generic_lambda",
+        "20",
+        "int x = [](auto g) { return requires { g(Tag<ARG>()); } ? 1 : 2; }([]<class T>(Tag<T>, FAIL * = 0, typename Trap<T>::type = 0) { return 1; });",
+    ),
+    (
+        "conversion",
+        "17",
+        "struct S { operator Tag<ARG> *(); template <class T, class = FAIL, class = typename Trap<T>::type> operator Tag<T> *(); };\nTag<ARG> *p = S();",
+    ),
+    (
+        "box_behind",
+        "17",
+        "template <class T> int f(Tag<T>, FAIL * = 0, Trap<T> * = 0);\nint x = f(Tag<ARG>());",
+    ),
+];
+
+/// Each pair of a form and a kind, one form to a unit, a namespace for each
+/// kind.
+#[test]
+fn rest_of_declaration_forms() {
+    let mut wrong = Vec::new();
+    for (form, std, text) in FORMS {
+        let mut source = COMMON.to_owned();
+        for (i, (_, fail, arg)) in KINDS.iter().enumerate() {
+            let text = text.replace("FAIL", fail).replace("ARG", arg);
+            source += &format!("namespace n{i} {{\n{COMMON_OF_KIND}{text}\n}}\n");
+        }
+        for level in [19, 22] {
+            let tag = format!("skips-{form}-{level}");
+            let dump = dump(&tag, &source, std, level);
+            let found: Vec<(String, Key)> =
+                keys(&dump).into_iter().filter(|(_, v)| !v.reasons.is_empty()).collect();
+            for (k, v) in &found {
+                if v.cert != "0" || !has_word(v) {
+                    wrong.push(format!("{tag}: {k}: {v:?}"));
+                }
+            }
+            for (i, (kind, ..)) in KINDS.iter().enumerate() {
+                let of_kind = format!("n{i}::");
+                if form != "generic_lambda" && !found.iter().any(|(k, _)| k.contains(&of_kind)) {
+                    wrong.push(format!("{tag}: no key for {kind}"));
+                }
+            }
+            if found.len() < KINDS.len() {
+                wrong.push(format!("{tag}: {} keys", found.len()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The kinds and forms without the word: some compiler goes on there, or
+/// nobody showed that none does.
+#[test]
+fn no_word_without_evidence() {
+    let programs = [
+        // Another kind of failure in front of a form that has the word.
+        (
+            "deleted",
+            "17",
+            "template <class T> int f(T t, decltype(del(t)) = 0, typename Box<T>::type * = 0);\nint x = f(1);",
+        ),
+        (
+            "private_type",
+            "17",
+            "template <class T> int f(T, typename T::type = 0, typename Box<T>::type * = 0);\nint x = f(Closed());",
+        ),
+        // The place that failed is where kiln stops; a compiler that narrows
+        // goes on, and kiln too: the first of two failures decides.
+        (
+            "narrowing_argument",
+            "17",
+            "struct Big { static constexpr int n = 1000; };\ntemplate <class T> int f(T, typename ic<T::n>::type = 0, typename Box<T>::type * = 0, typename Box<T>::type = 0);\nint x = f(Big());",
+        ),
+        (
+            "narrowing_braces",
+            "17",
+            "struct Big { static constexpr int n = 1000; };\ntemplate <class T> int f(T, decltype((signed char){T::n}) = 0, typename Box<T>::type * = 0, typename Box<T>::type = 0);\nint x = f(Big());",
+        ),
+        (
+            "deleted_in_default",
+            "17",
+            "template <class T, class = decltype(del(T())), class = typename Box<T>::type> int f(T);\nint x = f(1);",
+        ),
+        // A name that is no type name, in a type that is no class.
+        (
+            "value_of_int",
+            "17",
+            "template <class T> int f(T, char (*)[T::value] = 0, typename Box<T>::type * = 0);\nint x = f(1);",
+        ),
+        (
+            "template_of_int",
+            "17",
+            "template <class T> int f(T, typename T::template X<int> * = 0, typename Box<T>::type * = 0);\nint x = f(1);",
+        ),
+        (
+            "decltype_of_int",
+            "17",
+            "template <class T> int f(T, decltype(T::x) * = 0, typename Box<T>::type * = 0);\nint x = f(1);",
+        ),
+        (
+            "no_member",
+            "17",
+            "template <class T> int f(T, decltype(T().nope) = 0, typename Box<T>::type * = 0);\nint x = f(Open());",
+        ),
+        // The failed parameter is the only one: what is left stands in it.
+        (
+            "same_parameter",
+            "17",
+            "template <class T> int f(T, ei<T::nope && Box<T>::v, typename Box<T>::type> * = 0);\nint x = f(Open());",
+        ),
+        // Not shown yet.
+        (
+            "explicit_arguments",
+            "17",
+            "template <class T> int f(T, typename T::type * = 0, typename Box<T>::type = 0);\nint x = f<Open>(Open());",
+        ),
+        (
+            "pack_behind_default",
+            "17",
+            "template <class T, class... P, class = typename T::type> int f(List<T, P...>, typename Box<P>::type...);\nint x = f(List<Open, int>(), 0);",
+        ),
+        (
+            "constraint_behind_default",
+            "20",
+            "template <class T, class = typename T::type> int f(T) requires (Box<T>::v);\nint x = f(Open());",
+        ),
+    ];
+    for (name, std, text) in programs {
+        for level in [19, 22] {
+            let tag = format!("skips-none-{name}-{level}");
+            let key = skipping_key(
+                &tag,
+                &format!("{COMMON}{COMMON_OF_KIND}{text}\n"),
+                std,
+                level,
+                "deduce:",
+            );
+            assert!(key.reasons.contains_key("unknown"), "{tag}: {key:?}");
+            // Only the pack's program has a place that is told apart.
+            let words = usize::from(name == "pack_behind_default");
+            assert_eq!(key.reasons.len(), 1 + words, "{tag}: {key:?}");
+        }
+    }
+    // Clang 19 checks the constraints behind the signature, the others in
+    // front of it.
+    let source = format!(
+        "{COMMON}{COMMON_OF_KIND}template <class T> int f(T, typename T::type * = 0) requires (Box<T>::v);\n\
+         int x = f(Open());\n"
+    );
+    let key = skipping_key("skips-none-constraint", &source, "20", 19, "deduce:");
+    assert!(!key.reasons.contains_key(REST), "{key:?}");
+}
+
+/// A constructor template of a class template specialization, with a failed
+/// condition in front of one that needs the class's arguments too.
+const FUNCTION_REF: &str = "\
+template <bool, class T = void> struct ei {};
+template <class T> struct ei<true, T> { using type = T; };
+template <bool B, class T = void> using eit = typename ei<B, T>::type;
+template <class A, class B> struct same { static constexpr bool value = false; };
+template <class A> struct same<A, A> { static constexpr bool value = true; };
+template <class T> struct bare { using type = T; };
+template <class T> struct bare<T &> { using type = T; };
+template <class T> struct is_void { static constexpr bool value = false; };
+template <class A, class B> struct both { static constexpr bool value = true; };
+template <class T> T &&dv();
+template <class> struct fref;
+template <class R, class... P> struct fref<R(P...)> {
+  template <class C>
+  fref(C &&,
+       eit<!same<typename bare<C>::type, fref>::value> * = nullptr,
+       CONDITION);
+};
+void take(fref<bool(char)>);
+void go(fref<bool(char)> f) { take(f); }
+";
+
+/// Names that depend on the class's parameters alone were looked up when the
+/// class was instantiated: they have a row for exactly that specialization
+/// and are not skipped. A name that needs both the class's and the function's
+/// arguments was looked up nowhere and stays counted.
+#[test]
+fn names_of_the_enclosing_specialization() {
+    let shapes: [(&str, &str, &[&str]); 3] = [
+        // `is_void<R>::value` is left out; `||`, the call, `P` in it and
+        // `both<..., R>::value` are counted.
+        (
+            "ref",
+            "eit<is_void<R>::value ||\n both<decltype(dv<C>()(dv<P>()...)),\n R>::value> * = nullptr",
+            &["16:30", "17:16", "17:23", "18:6"],
+        ),
+        // `bare<R>::type` is left out, the `value` around it is counted.
+        ("both", "eit<both<C,\n typename bare<R>::type\n >::value> * = nullptr", &["18:5"]),
+        // Only the class's arguments: nothing was left out.
+        ("class", "eit<is_void<R>::value || true> * = nullptr", &[]),
+    ];
+    for (name, condition, places) in shapes {
+        let source = FUNCTION_REF.replace("CONDITION", condition);
+        for level in [19, 22] {
+            let tag = format!("skips-fref-{name}-{level}");
+            let dump = dump(&tag, &source, "17", level);
+            let of = |k: &Key| k.at.iter().map(|(at, _)| at.clone()).collect::<Vec<_>>();
+            let found: Vec<Key> = keys(&dump)
+                .into_iter()
+                .filter(|(k, v)| k.contains("::fref(") && v.cert == "0")
+                .map(|(_, v)| v)
+                .collect();
+            let skipping: Vec<&Key> = found.iter().filter(|k| !k.reasons.is_empty()).collect();
+            if places.is_empty() {
+                assert!(skipping.is_empty(), "{tag}: {found:#?}");
+                continue;
+            }
+            assert_eq!(skipping.len(), 1, "{tag}: {found:#?}");
+            assert_eq!(of(skipping[0]), places, "{tag}");
+            assert_eq!(skipping[0].skipped.as_deref(), Some(places.len().to_string().as_str()));
+            assert!(has_word(skipping[0]), "{tag}: {:?}", skipping[0]);
+        }
+    }
+}
+
+/// `n` programs' texts in one unit, `gN` and `xN` numbered.
+fn numbered(texts: &[String]) -> String {
+    let mut source = format!("{COMMON}{COMMON_OF_KIND}");
+    for (i, text) in texts.iter().enumerate() {
+        source += &format!("{}\n", text.replace("$N", &i.to_string()));
+    }
+    source
+}
+
+/// The key of a failed deduction of `gN` in `keys`.
+fn failed_deduction<'a>(keys: &'a BTreeMap<String, Key>, n: usize, tag: &str) -> &'a Key {
+    let name = format!("deduce:g{n}(");
+    let mut found = keys.iter().filter(|(k, v)| k.starts_with(&name) && !v.cert.is_empty());
+    let key = found.next().unwrap_or_else(|| panic!("{tag}: no key for g{n}"));
+    assert!(found.next().is_none(), "{tag}: two keys for g{n}");
+    key.1
+}
+
+/// A part behind a failure that is nothing but one of the deduction's own
+/// type parameters is listed on the key line and does not count: the key
+/// stays certified. A compiler could need the class complete for a
+/// parameter or a return type passed by value, so each form stands here with
+/// an abstract, an incomplete and an erroring class.
+#[test]
+fn parameter_only_parts() {
+    let plain = ["V", "const V", "volatile V", "V &", "const V &", "V &&", "V *", "V *const *"];
+    let mut texts = Vec::new();
+    for v in plain {
+        for a in ["Abstract", "Incomplete", "Hard<int>", "Open", "void", "int(int)", "int[2]"] {
+            // With the plain and the counted parts left out.
+            for (text, tag, plain, counted) in [
+                (
+                    "template <class T, class V> int g$N(T, Tag<V>, typename T::type * = 0, PLAIN = Any());",
+                    "Tag",
+                    1,
+                    0,
+                ),
+                (
+                    "template <class T, class V, class = typename T::type> PLAIN g$N(T, V *);",
+                    "pointer_to",
+                    3,
+                    0,
+                ),
+                (
+                    "template <class T, class V> auto g$N(T, Tag<V>, typename T::type * = 0) -> PLAIN;",
+                    "Tag",
+                    1,
+                    0,
+                ),
+                (
+                    "template <class T, class... V> typename T::type g$N(T, List<V...>, PLAIN...);",
+                    "List",
+                    2,
+                    1,
+                ),
+            ] {
+                let text = format!(
+                    "{}\nint g$N(...);\nint x$N = sizeof(::g$N(1, {tag}<{a}>()));",
+                    text.replace("PLAIN", v)
+                );
+                texts.push((text, plain, counted));
+            }
+        }
+    }
+    let source = numbered(&texts.iter().map(|t| t.0.clone()).collect::<Vec<_>>());
+    let source = format!("template <class V> V *pointer_to();\n{source}");
+    for std in ["17", "20", "23"] {
+        for level in [19, 22] {
+            let tag = format!("skips-plain-{std}-{level}");
+            let keys = keys(&dump(&tag, &source, std, level));
+            for (n, (text, plain, counted)) in texts.iter().enumerate() {
+                let key = failed_deduction(&keys, n, &tag);
+                let state = (key.cert == "1", key.unaccounted.as_str(), key.parameter_only);
+                let counted_text = counted.to_string();
+                assert_eq!(
+                    state,
+                    (*counted == 0, counted_text.as_str(), *plain),
+                    "{tag}: {key:?}\n{text}"
+                );
+                assert_eq!(key.skipped.is_some(), *counted != 0, "{tag}: {text}");
+                let listed = key.at.iter().filter(|(_, word)| word == "parameter-only").count();
+                assert_eq!(listed, *plain as usize, "{tag}: {text}");
+                assert_eq!(key.at.len(), listed + *counted, "{tag}: {text}");
+            }
+        }
+    }
+}
+
+/// Every other part that names a parameter counts, however little it needs:
+/// the definition of a plain parameter is closed.
+#[test]
+fn counted_parts() {
+    let texts = [
+        // An array, a function type, a pointer to member.
+        "template <class T> int g$N(T, typename T::type * = 0, T (*)[2] = 0);",
+        "template <class T> int g$N(T, typename T::type * = 0, T (*)() = 0);",
+        "template <class T> int g$N(T, typename T::type * = 0, T() = 0);",
+        "template <class T> int g$N(T, typename T::type * = 0, T Open::* = 0);",
+        "template <class T> int g$N(T, typename T::type * = 0, int T::* = 0);",
+        "template <class T> int g$N(T, typename T::type * = 0, T *__restrict = 0);",
+        // An expression.
+        "template <class T> int g$N(T, typename T::type * = 0, char (*)[sizeof(T)] = 0);",
+        "template <class T> int g$N(T t, typename T::type * = 0, decltype(t) = 0);",
+        "template <class T> int g$N(T, typename T::type * = 0, decltype(T()) = 0);",
+        // An alias, an alias template, any template-id.
+        "template <class T> int g$N(T, typename T::type * = 0, Id<T> = 0);",
+        "template <class T> int g$N(T, typename T::type * = 0, Id<T> * = 0);",
+        "template <class T> int g$N(T, typename T::type * = 0, Box<T> * = 0);",
+        // The type of a non-type template parameter, a default argument.
+        "template <class T, class = typename T::type, T * = nullptr> int g$N(T);",
+        "template <class T, class = typename T::type, T = T()> int g$N(T);",
+        "template <class T, class = typename T::type, template <T> class X = Value> int g$N(T);",
+        "template <class T, class = typename T::type, template <Id<T> *> class X = Pointed> int g$N(T);",
+        "template <class T, class = typename T::type, class = T> int g$N(T);",
+        "template <class T, class = typename T::type, class = T *> int g$N(T);",
+        // The return type.
+        "template <class T, class = typename T::type> Id<T> g$N(T);",
+        "template <class T> auto g$N(T, typename T::type * = 0) -> decltype(T());",
+    ]
+    .map(|t| format!("{t}\nint g$N(...);\nint x$N = sizeof(::g$N(1));"));
+    let source = numbered(&texts);
+    let source =
+        format!("template <auto> struct Value;\ntemplate <auto> struct Pointed;\n{source}");
+    for std in ["17", "23"] {
+        for level in [19, 22] {
+            let tag = format!("skips-counted-{std}-{level}");
+            let keys = keys(&dump(&tag, &source, std, level));
+            for (n, text) in texts.iter().enumerate() {
+                let key = failed_deduction(&keys, n, &tag);
+                // The function parameter `T` behind a failed default.
+                let plain = u32::from(text.contains("class = typename"));
+                assert_eq!((key.cert.as_str(), key.parameter_only), ("0", plain), "{tag}: {text}");
+                assert!(key.reasons.values().sum::<u32>() >= 1, "{tag}: {key:?}\n{text}");
+            }
+        }
+    }
+}
+
+/// A part that names only a parameter of a template around it was replaced
+/// when the class was instantiated, like a name that depends on that
+/// parameter alone: it is neither listed nor counted.
+#[test]
+fn parameter_of_the_enclosing_template() {
+    let source = format!(
+        "{COMMON}{COMMON_OF_KIND}\
+         template <class S> struct M {{\n  \
+         template <class T> static int g(T, typename T::type * = 0, S = S(), const S & = S(), typename S::type * = 0);\n  \
+         static int g(...);\n}};\n\
+         struct Typed {{ using type = int; }};\n\
+         int x = M<Typed>::g(1);\n"
+    );
+    for level in [19, 22] {
+        let tag = format!("skips-enclosing-{level}");
+        let keys = keys(&dump(&tag, &source, "17", level));
+        let of: Vec<&Key> =
+            keys.iter().filter(|(k, _)| k.contains("M<Typed>::g(")).map(|(_, v)| v).collect();
+        assert_eq!(of.len(), 1, "{tag}: {of:?}");
+        assert_eq!((of[0].cert.as_str(), of[0].parameter_only), ("1", 0), "{tag}: {of:?}");
+        assert!(of[0].at.is_empty() && of[0].skipped.is_none(), "{tag}: {of:?}");
+    }
+}
+
+/// The same with classes a compiler could not complete, in the forms of
+/// [`parameter_only_parts`]; and a part that also needs the member
+/// template's own parameter is judged like any other.
+#[test]
+fn parameter_of_the_enclosing_template_with_bad_classes() {
+    // With the plain and the counted parts.
+    let forms = [
+        ("template <class T> static int g(T, typename T::type * = 0, S = Any());", 0, 0),
+        ("template <class T> static int g(T, typename T::type * = 0, const S = Any());", 0, 0),
+        ("template <class T> static int g(T, typename T::type * = 0, S * = 0);", 0, 0),
+        ("template <class T> static int g(T, typename T::type * = 0, const S & = Any());", 0, 0),
+        ("template <class T> static auto g(T, typename T::type * = 0) -> S;", 0, 0),
+        ("template <class T, class = typename T::type> static S g(T);", 1, 0),
+        ("template <class T> static int g(T, typename T::type * = 0, As<S, T> * = 0);", 0, 1),
+        ("template <class T> static int g(T, typename T::type * = 0, T (*)(S *) = 0);", 0, 1),
+        (
+            "template <class T> static int g(T, typename T::type * = 0, typename As<S, T>::type * = 0);",
+            0,
+            1,
+        ),
+        ("template <class T> static int g(T, typename T::type * = 0, T * = 0);", 1, 0),
+    ];
+    for (n, class) in ["Abstract", "Incomplete", "Hard<int>"].into_iter().enumerate() {
+        let mut source = format!("{COMMON}{COMMON_OF_KIND}");
+        for (i, (form, ..)) in forms.iter().enumerate() {
+            source += &format!(
+                "template <class S> struct M{i} {{\n  {form}\n  static int g(...);\n}};\n\
+                 int x{i} = sizeof(M{i}<{class}>::g(1));\n"
+            );
+        }
+        for std in ["17", "23"] {
+            for level in [19, 22] {
+                let tag = format!("skips-enclosing-bad-{n}-{std}-{level}");
+                let keys = keys(&dump(&tag, &source, std, level));
+                for (i, (form, plain, counted)) in forms.iter().enumerate() {
+                    let name = format!("deduce:M{i}<");
+                    let of: Vec<&Key> = keys
+                        .iter()
+                        .filter(|(k, v)| k.starts_with(&name) && !v.cert.is_empty())
+                        .map(|(_, v)| v)
+                        .collect();
+                    assert_eq!(of.len(), 1, "{tag}: {form}: {of:?}");
+                    let state = (of[0].cert == "1", of[0].parameter_only, of[0].at.len());
+                    assert_eq!(
+                        state,
+                        (*counted == 0, *plain, *plain as usize + *counted),
+                        "{tag}: {form}: {:?}",
+                        of[0]
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Text that was substituted before the failure is not skipped, wherever it
+/// is written.
+#[test]
+fn substituted_before_the_failure() {
+    // The arguments of a partial specialization come before its constraints.
+    let partial = format!(
+        "{COMMON}template <class T, class U = void> struct S {{ static constexpr int n = 0; }};\n\
+         template <class T> struct No {{ static constexpr bool v = false; using type = void; }};\n\
+         template <class T> requires (No<T>::v) struct S<Box<T>, typename No<T>::type> {{ static constexpr int n = 1; }};\n\
+         int x = S<Box<int>>::n;\n"
+    );
+    // Given arguments are in the whole signature before anything is deduced.
+    let explicit = format!(
+        "{COMMON}template <class T> Box<T> *g(typename As<T, int>::type &, Box<T> * = 0, T * = 0);\n\
+         template <class T> int g(typename As<T, int>::type &&);\n\
+         int x = g<int>(1);\n"
+    );
+    for (name, source, mark) in
+        [("partial", partial, "partial:S"), ("explicit", explicit, "#deduce/e1")]
+    {
+        for level in [19, 22] {
+            let tag = format!("skips-before-{name}-{level}");
+            let keys = keys(&dump(&tag, &source, "20", level));
+            let of: Vec<_> = keys.iter().filter(|(k, _)| k.contains(mark)).collect();
+            assert!(!of.is_empty(), "{tag}: {keys:?}");
+            for (k, v) in of {
+                let state = (v.cert.as_str(), v.unaccounted.as_str(), v.at.len());
+                assert_eq!(state, ("1", "0", 0), "{tag}: {k}: {v:?}");
+            }
+        }
+    }
+}
+
+/// The arguments of a key name an entity at any depth (§18.14.11): each one
+/// here is declared in a file of its own, and the files of the key hold it.
+#[test]
+fn arguments_name_an_entity_at_any_depth() {
+    // The argument of the class template `Of`, by its form.
+    let items = [
+        ("plain", "struct E {};", "Of<n::E>"),
+        ("pointer", "struct E {};", "Of<n::E **>"),
+        ("lvalue-ref", "struct E {};", "Of<n::E &>"),
+        ("rvalue-ref", "struct E {};", "Of<n::E &&>"),
+        ("array", "struct E {};", "Of<n::E[2][3]>"),
+        ("open-array", "struct E {};", "Of<n::E[]>"),
+        ("cv", "struct E {};", "Of<const volatile n::E>"),
+        ("return-type", "struct E {};", "Of<n::E()>"),
+        ("function-param", "struct E {};", "Of<void (*)(int, n::E *)>"),
+        ("member-of", "struct E {};", "Of<int n::E::*>"),
+        ("member-type", "struct E {};", "Of<n::E Mine::*>"),
+        ("enum", "enum E {};", "Of<n::E>"),
+        ("alias", "struct E {}; using A = E;", "Of<n::A>"),
+        ("template-argument", "struct E {};", "Of<Box<Box<n::E *>>>"),
+        ("template", "template <class> struct E {};", "Of<n::E<int>>"),
+        ("template-template", "template <class> struct E {};", "Named<n::E>"),
+        ("pack", "struct E {};", "Of<List<int, n::E>>"),
+        ("nested", "struct O { struct E {}; };", "Of<n::O::E>"),
+        ("function", "void e();", "Val<&n::e>"),
+        ("function-ref", "void e();", "Bound<n::e>"),
+        ("variable", "extern int e;", "Val<&n::e>"),
+        ("variable-ref", "extern int e;", "Bound<n::e>"),
+        ("member-pointer", "struct E { int m; };", "Val<&n::E::m>"),
+        ("member-function", "struct E { void m(); };", "Val<&n::E::m>"),
+        ("enumerator", "enum E { m };", "Val<n::m>"),
+    ];
+    for level in [19, 22] {
+        for (name, text, arg) in items {
+            let tag = format!("skips-depth-{name}-{level}");
+            let dir = scratch(&tag);
+            fs::write(dir.join("item.h"), format!("namespace n {{ {text} }}\n")).unwrap();
+            let source = format!(
+                "#include \"item.h\"\n{COMMON}struct Mine {{}};\n\
+                 template <class T> struct Of {{}};\ntemplate <auto V> struct Val {{}};\n\
+                 template <auto &V> struct Bound {{}};\n\
+                 template <template <class> class X> struct Named {{}};\n\
+                 template <class T> int g(T, typename T::type * = 0, As<T, T> * = 0);\n\
+                 int g(...);\nint x = sizeof(::g({arg}()));\n"
+            );
+            let unit = dir.join("unit.cpp");
+            fs::write(&unit, source).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
+                .args(["--driver-mode=g++", "--target=aarch64-unknown-linux-gnu", "-w"])
+                .args(["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-key-entities"])
+                .args(["-std=c++17", &format!("-fclang-compat={level}")])
+                .arg(&unit)
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{tag}: {err}");
+            let dump = String::from_utf8(out.stdout).unwrap();
+            let lines: Vec<&str> = dump
+                .lines()
+                .filter(|l| l.starts_with("keys  key=deduce:g(") && l.contains(" entities files="))
+                .collect();
+            assert_eq!(lines.len(), 1, "{tag}: {lines:?}");
+            assert!(lines[0].contains("item.h\""), "{tag}: {}", lines[0]);
+        }
+    }
+}
+
+/// `P<T>` reads whether `T` is complete, which nothing records, so `Ic<T>`
+/// is an alias whose key has an open account.
+const OPEN: &str = "\
+template <bool B> struct bc { static constexpr bool value = B; using type = bc; };
+template <class T> struct P : bc<__is_complete_type(T)> {};
+template <class T> using Ic = typename P<T>::type;
+";
+
+/// The one key of `keys` whose text starts with `name`.
+fn only<'a>(keys: &'a BTreeMap<String, Key>, name: &str, tag: &str) -> &'a Key {
+    let of: Vec<&Key> = keys
+        .iter()
+        .filter(|(k, v)| k.starts_with(name) && !v.cert.is_empty())
+        .map(|x| x.1)
+        .collect();
+    assert_eq!(of.len(), 1, "{tag}: {name}: {keys:?}");
+    of[0]
+}
+
+/// `skipped=0` beside `cert=0` does not show that nothing was skipped in what
+/// the key instantiated: each `J` instantiates the deduction of `g`, which
+/// skips `Trap<T>`, and the key of `N` says so only where it has an edge to
+/// that deduction.
+#[test]
+fn nothing_skipped_is_said_of_the_key_alone() {
+    let classes = [
+        ("{ static Sk<T> *f(); using a = int; }", false),
+        ("{ Sk<T> *m; using a = int; }", false),
+        ("{ char m[sizeof(Sk<T>)]; using a = int; }", false),
+        ("{ char m[sizeof(g(T()))]; using a = int; }", true),
+    ];
+    for level in [19, 22] {
+        for (n, (class, edge)) in classes.into_iter().enumerate() {
+            let source = format!(
+                "{COMMON}template <class T, class = typename T::none, \
+                 class = typename Trap<T>::type> int g(T);\nchar g(...);\n\
+                 template <class T> using Sk = char[sizeof(g(T()))];\n\
+                 template <class T> struct J {class};\n\
+                 template <class I> concept N = requires {{ typename I::a; }};\n\
+                 bool x = N<J<Open>>;\n"
+            );
+            let tag = format!("skips-alone-{n}-{level}");
+            let keys = keys(&dump(&tag, &source, "20", level));
+            let inner = only(&keys, "deduce:g(", &tag);
+            assert_eq!(inner.skipped.as_deref(), Some("1"), "{tag}: {inner:?}");
+            let of = only(&keys, "sat:N@", &tag);
+            // No line: nothing skipped, and no relied-on key that did.
+            assert_eq!(of.skipped.as_deref(), edge.then_some("0"), "{tag}: {of:?}");
+            let state = (of.cert.as_str(), of.text_only, of.through);
+            assert_eq!(state, ("0", false, edge), "{tag}: {of:?}");
+        }
+    }
+}
+
+/// What the completion of a class substitutes for the condition of a
+/// `static_assert` can only make the program ill-formed (§18.14.11): the keys
+/// that read the class keep their certificates, and an edit that makes the
+/// assertion fail is diagnosed. A certificate of the compilation that fails
+/// means nothing. The members behind the failed assertion are not there, so
+/// a reader of one has no certificate; a reader of one before it keeps its
+/// own. The key that completed the class is absent.
+#[test]
+fn substituted_for_a_static_assert() {
+    let member = "static constexpr int n = 1;";
+    let assert = "static_assert(P<T>::value, \"ASSERTED\");";
+    for level in [19, 22] {
+        for (fw, ok) in [("struct Fw {};", true), ("struct Fw;", false)] {
+            for before in [false, true] {
+                let body = if before { [member, assert] } else { [assert, member] }.join(" ");
+                let source = format!(
+                    "{OPEN}{fw}\ntemplate <class T> struct SA {{ {body} }};\n\
+                     template <class T> concept First = SA<T>::n == 1;\n\
+                     template <class T> concept Later = requires {{ SA<T>::n; }};\n\
+                     template <class T> using Over = char[SA<T>::n];\n\
+                     bool b = First<Fw>, c = Later<Fw>;\n{}\n",
+                    if ok || before { "Over<Fw> d;" } else { "" }
+                );
+                let tag = format!("skips-assert-{ok}-{before}-{level}");
+                let (status, out, err) = run(&tag, &source, "20", level);
+                assert_eq!((status, err.contains("ASSERTED")), (ok, !ok), "{tag}: {err}");
+                let keys = keys(&out);
+                let certs = |name: &str| -> Vec<&str> {
+                    let of = keys.iter().filter(|(k, _)| k.starts_with(name));
+                    of.map(|(_, v)| v.cert.as_str()).collect()
+                };
+                assert_eq!(certs("base-clause:P@"), ["0"], "{tag}: {keys:?}");
+                let first: &[&str] = if ok { &["1"] } else { &[] };
+                assert_eq!(certs("sat:First@"), first, "{tag}: {keys:?}");
+                let kept = ok || before;
+                assert_eq!(certs("sat:Later@"), [if kept { "1" } else { "0" }], "{tag}: {keys:?}");
+                let over: &[&str] = if kept { &["1"] } else { &[] };
+                assert_eq!(certs("alias:Over@"), over, "{tag}: {keys:?}");
+            }
+        }
+    }
+}
+
+/// What the completion of a class substitutes for a member alias is on the
+/// account of whoever looks the member up (§18.14.11), directly or through
+/// another key; a key that does not look it up keeps its certificate.
+#[test]
+fn substituted_for_an_unread_member() {
+    let members = [
+        ("using x = Ic<T>;", "typename I::x"),
+        ("template <class U> using x = As<U, Ic<T>>;", "typename I::template x<int>"),
+    ];
+    for level in [19, 22] {
+        for (n, (member, read)) in members.into_iter().enumerate() {
+            let source = format!(
+                "{COMMON}{OPEN}template <class T> struct It {{ using a = int; {member} }};\n\
+                 template <class I> concept Other = requires {{ typename I::a; }};\n\
+                 template <class I> concept Reads = requires {{ {read}; }};\n\
+                 template <class I> concept Through = Reads<I>;\n\
+                 bool x[] = {{ Other<It<int>>, Through<It<int>> }};\n"
+            );
+            let tag = format!("skips-unread-{n}-{level}");
+            let keys = keys(&dump(&tag, &source, "20", level));
+            for (name, cert) in [("sat:Other@", "1"), ("sat:Reads@", "0"), ("sat:Through@", "0")] {
+                assert_eq!(only(&keys, name, &tag).cert, cert, "{tag}: {name}: {keys:?}");
+            }
+        }
+    }
+}
+
+/// Given arguments are substituted into the whole signature at once; when
+/// that is what failed, the text behind the place is skipped like any other.
+#[test]
+fn skipped_with_given_arguments() {
+    let forms = [
+        "int g(T, typename T::none *, Trap<T> *)",
+        "int g(T, typename T::none *, Trap<T>)",
+        "int g(T, typename T::none *, typename Trap<T>::type *)",
+        "typename T::none g(T, int *, Trap<T> *)",
+        "auto g(T, typename T::none *, int *) -> Trap<T>",
+    ];
+    for level in [19, 22] {
+        for (n, form) in forms.into_iter().enumerate() {
+            let source = format!(
+                "{COMMON}template <class T> {form};\ntemplate <class T> char g(...);\n\
+                 int x = sizeof(g<Open>(Open(), 0, 0));\n"
+            );
+            let tag = format!("skips-given-{n}-{level}");
+            let keys = keys(&dump(&tag, &source, "17", level));
+            let of = only(&keys, "deduce:g(type-parameter-0-0", &tag);
+            let state = (of.cert.as_str(), of.skipped.as_deref(), of.reasons.get("unknown"));
+            assert_eq!(state, ("0", Some("1"), Some(&1)), "{tag}: {form}: {of:?}");
+        }
+    }
+}

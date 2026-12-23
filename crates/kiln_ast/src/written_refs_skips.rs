@@ -56,11 +56,15 @@ pub enum SkipReason {
     RestOfDeduction = 12,
     /// Later parameters and default template arguments. Reserved.
     RestOfDeclaration = 13,
+    /// A part behind a failure that is nothing but a template parameter with
+    /// `const`, `volatile`, pointers and references around it. It names no
+    /// entity and instantiates nothing, so it is listed and not counted.
+    ParameterOnly = 14,
 }
 
 impl SkipReason {
     /// Every reason, by discriminant.
-    pub const ALL: [SkipReason; 14] = [
+    pub const ALL: [SkipReason; 15] = [
         Self::Unknown,
         Self::PackElement,
         Self::Conjunct,
@@ -75,11 +79,18 @@ impl SkipReason {
         Self::RestOfTrial,
         Self::RestOfDeduction,
         Self::RestOfDeclaration,
+        Self::ParameterOnly,
     ];
 
     /// The reason of discriminant `b`.
     pub fn from_u8(b: u8) -> Option<SkipReason> {
         Self::ALL.get(usize::from(b)).copied()
+    }
+
+    /// Whether a place skipped for this reason counts as skipped: not when
+    /// nothing in it could be looked up or instantiated.
+    pub const fn counts(self) -> bool {
+        !matches!(self, Self::ParameterOnly)
     }
 
     /// The word the dump prints.
@@ -99,6 +110,7 @@ impl SkipReason {
             Self::RestOfTrial => "rest-of-trial",
             Self::RestOfDeduction => "rest-of-deduction",
             Self::RestOfDeclaration => "rest-of-declaration",
+            Self::ParameterOnly => "parameter-only",
         }
     }
 }
@@ -173,6 +185,10 @@ pub struct KeySkips {
     /// The skipped places by reason, in the order of [`SkipReason`]; the
     /// counts add up to `skipped`.
     pub reasons: Vec<(SkipReason, u32)>,
+    /// The places left out that are nothing but a template parameter
+    /// ([`SkipReason::ParameterOnly`]). They are not in `skipped` and do not
+    /// keep a key from being certified.
+    pub parameter_only: u32,
 }
 
 impl WrittenRefs {
@@ -226,6 +242,17 @@ impl WrittenRefs {
         self.subst_delegations(id).iter().filter(absent).count() as u32
     }
 
+    /// The places key `id` itself left out that are nothing but a template
+    /// parameter ([`SkipReason::ParameterOnly`]).
+    pub fn subst_parameter_only(&self, id: SubstKeyId) -> u32 {
+        self.subst_skipped_names(id).len() as u32 - self.subst_counted_skips(id)
+    }
+
+    /// How many of the places key `id` itself skipped count.
+    fn subst_counted_skips(&self, id: SubstKeyId) -> u32 {
+        self.subst_skipped_names(id).iter().filter(|n| n.reason.counts()).count() as u32
+    }
+
     /// What key `id` skipped and what it could not record; `None` when it
     /// looked up and recorded everything itself. A relied-on key that is not
     /// in this unit's table counts as one skipped place of `id` with
@@ -235,7 +262,12 @@ impl WrittenRefs {
     /// the table answers for itself.
     pub fn subst_skips(&self, ast: &crate::Ast, id: SubstKeyId) -> Option<KeySkips> {
         if self.subst_key(id).unaccounted().is_none() {
-            return Some(KeySkips { skipped: None, unrecorded: None, reasons: Vec::new() });
+            return Some(KeySkips {
+                skipped: None,
+                unrecorded: None,
+                reasons: Vec::new(),
+                parameter_only: 0,
+            });
         }
         let names = self.subst_skipped_names(id);
         let mut counts = [0u32; SkipReason::ALL.len()];
@@ -244,22 +276,25 @@ impl WrittenRefs {
         }
         let absent = self.subst_absent_targets(ast, id);
         counts[SkipReason::Unknown as usize] += absent;
-        let skipped = names.len() as u32 + absent;
+        let skipped = self.subst_counted_skips(id) + absent;
+        let parameter_only = self.subst_parameter_only(id);
         let unrecorded = self.subst_unrecorded(id);
-        (skipped != 0 || unrecorded != 0).then(|| KeySkips {
+        (skipped != 0 || unrecorded != 0 || parameter_only != 0).then(|| KeySkips {
             skipped: Some(skipped),
             unrecorded: Some(unrecorded),
             reasons: SkipReason::ALL
                 .into_iter()
-                .filter(|&r| counts[r as usize] != 0)
+                .filter(|&r| r.counts() && counts[r as usize] != 0)
                 .map(|r| (r, counts[r as usize]))
                 .collect(),
+            parameter_only,
         })
     }
 
     /// Per key, whether skipped places are the only thing that keeps it from
     /// being certified ([`Self::subst_certified`]), here and in every key it
-    /// relies on. Never true for a certified key.
+    /// relies on. Never true for a certified key, nor when a relied-on key is
+    /// not in the table: nobody can say what else that one lacks.
     pub fn subst_text_only(&self, ast: &crate::Ast) -> Vec<bool> {
         let certified = self.subst_certified(ast);
         let mut relied_by: Vec<Vec<u32>> = vec![Vec::new(); certified.len()];
@@ -268,11 +303,11 @@ impl WrittenRefs {
             .subst_keys()
             .map(|(id, k)| {
                 k.unaccounted().is_some_and(|n| {
-                    let skipped = self.subst_skipped_names(id).len() as u32
-                        + self.subst_absent_targets(ast, id);
+                    let skipped = self.subst_counted_skips(id);
                     n != SUBST_UNACCOUNTED_MAX
                         && u32::from(n) <= skipped
                         && self.subst_unrecorded(id) == 0
+                        && self.subst_absent_targets(ast, id) == 0
                         && !self.subst_diverged(id)
                 })
             })
@@ -327,20 +362,19 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         let skips = self.subst_skips(ast, id);
-        if skips.is_none() && !through {
-            return;
-        }
         let n = |c: Option<u32>| c.map_or("?".to_owned(), |c| c.to_string());
         let (skipped, unrecorded) =
             skips.as_ref().map_or((Some(0), Some(0)), |s| (s.skipped, s.unrecorded));
-        let _ = writeln!(
-            out,
-            "keys  {key} skipped={} unrecorded={} text-only={} through={}",
-            n(skipped),
-            n(unrecorded),
-            u8::from(text_only),
-            u8::from(through)
-        );
+        if through || (skipped, unrecorded) != (Some(0), Some(0)) {
+            let _ = writeln!(
+                out,
+                "keys  {key} skipped={} unrecorded={} text-only={} through={}",
+                n(skipped),
+                n(unrecorded),
+                u8::from(text_only),
+                u8::from(through)
+            );
+        }
         for (reason, count) in skips.map(|s| s.reasons).unwrap_or_default() {
             let _ = writeln!(out, "keys  {key} skipped-reason={}:{count}", reason.spelling());
         }
@@ -363,7 +397,9 @@ impl WrittenRefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decl::{DeclFlags, DeclKind, DeclMisc, NewDecl, Payload};
     use crate::ids::{ArgListId, DeclId};
+    use crate::names::DeclName;
     use crate::written_refs::{
         REF_DEPENDENT, RefLookup, RefQualifier, RefRole, SubstAccountCommit, SubstKind,
         SubstOutcome, WrittenRef,
@@ -372,7 +408,21 @@ mod tests {
 
     fn ast() -> crate::Ast {
         let interner = std::sync::Arc::new(kiln_source::symbol::Interner::new());
-        crate::Ast::new(interner, crate::types::TypeContext::default())
+        let mut ast = crate::Ast::new(interner, crate::types::TypeContext::default());
+        // `commit` names declaration 7 as the template.
+        while ast.decls.len() < 8 {
+            let head = NewDecl {
+                kind: DeclKind::Empty,
+                flags: DeclFlags::empty(),
+                misc: DeclMisc::new(),
+                name: DeclName::EMPTY,
+                ctx: None,
+                loc: Loc::INVALID,
+                ty: None,
+            };
+            ast.decls.push(head, Payload::None(0));
+        }
+        ast
     }
 
     fn table() -> WrittenRefs {
@@ -465,6 +515,7 @@ mod tests {
                 skipped: Some(2),
                 unrecorded: Some(0),
                 reasons: vec![(SkipReason::Unknown, 1), (SkipReason::Conjunct, 1)],
+                parameter_only: 0,
             })
         );
         assert_eq!(t.subst_skipped_names(skipping), names);
@@ -474,6 +525,70 @@ mod tests {
         assert_eq!((s.skipped, s.unrecorded), (Some(0), Some(1)));
         let s = t.subst_skips(&ast, uncounted).expect("no account");
         assert_eq!((s.skipped, s.unrecorded), (None, None));
+    }
+
+    /// A place that is nothing but a template parameter is listed, and
+    /// neither counts nor denies the certificate.
+    #[test]
+    fn parameter_only_is_listed_and_not_counted() {
+        let ast = ast();
+        let mut t = table();
+        let w = entry(&mut t);
+        let plain = SkippedName::operand(Loc::from_raw(9), SkipReason::ParameterOnly);
+        let both = [SkippedName::entry(w, SkipReason::RestOfDeclaration), plain];
+        let one = SkipCommit { names: &both[1..], unrecorded: 0, charged: 0 };
+        let a = commit(&mut t, 1, &[], 0, one);
+        let edge = t.subst_key(a).delegation();
+        let up = commit(&mut t, 2, &[edge], 0, SkipCommit::default());
+        let two = SkipCommit { names: &both, unrecorded: 0, charged: 1 };
+        let b = commit(&mut t, 3, &[], 1, two);
+        let of = |v: Vec<bool>| [a, up, b].map(|i| v[i.index()]);
+        assert_eq!(of(t.subst_certified(&ast)), [true, true, false]);
+        assert_eq!(of(t.subst_text_only(&ast)), [false, false, true]);
+        assert_eq!(of(t.subst_relies_on_skips(&ast)), [false; 3]);
+        let s = t.subst_skips(&ast, a).expect("a record");
+        assert_eq!((s.skipped, s.reasons.len(), s.parameter_only), (Some(0), 0, 1));
+        assert_eq!(t.subst_skipped_names(a), [plain]);
+        let s = t.subst_skips(&ast, b).expect("a record");
+        assert_eq!(s.skipped, Some(1));
+        assert_eq!(s.reasons, [(SkipReason::RestOfDeclaration, 1)]);
+        assert_eq!(s.parameter_only, 1);
+    }
+
+    /// A relied-on key that is not in the table is one unknown skipped place
+    /// of the reader, and denies the text-only verdict to it and to every
+    /// key that relies on it; committed later, it takes both back.
+    #[test]
+    fn absent_targets() {
+        let ast = ast();
+        let mut t = table();
+        let w = entry(&mut t);
+        let names = [SkippedName::entry(w, SkipReason::Conjunct)];
+        let one = SkipCommit { names: &names, unrecorded: 0, charged: 1 };
+        let edge = SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: DeclId::new(7),
+            args: ArgListId::new(9),
+            extra: 0,
+        };
+        // The absent key is part of the first account, and of neither other:
+        // the second has a plain miss in its place.
+        let a = commit(&mut t, 1, &[edge], 2, one);
+        t.note_subst_unlinked_delegation(a, edge);
+        let b = commit(&mut t, 2, &[edge], 2, one);
+        let up = t.subst_key(a).delegation();
+        let c = commit(&mut t, 3, &[up], 0, SkipCommit::default());
+        let of = |v: Vec<bool>| [a, b, c].map(|i| v[i.index()]);
+        assert_eq!(of(t.subst_text_only(&ast)), [false; 3]);
+        let s = t.subst_skips(&ast, a).expect("a record");
+        assert_eq!(s.skipped, Some(2));
+        assert_eq!(s.reasons, [(SkipReason::Unknown, 1), (SkipReason::Conjunct, 1)]);
+
+        let _ = commit(&mut t, 9, &[], 0, SkipCommit::default());
+        assert_eq!(t.subst_key(a).unaccounted(), Some(1));
+        assert_eq!(t.subst_skips(&ast, a).expect("a record").skipped, Some(1));
+        assert_eq!(of(t.subst_text_only(&ast)), [true, false, true]);
+        assert_eq!(of(t.subst_certified(&ast)), [false; 3]);
     }
 
     /// A rollback that drops a skipped entry drops its key; the record of a

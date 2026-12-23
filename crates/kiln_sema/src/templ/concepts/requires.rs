@@ -10,6 +10,7 @@ use kiln_ast::expr::{ExprDeps, ValueCategory};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{TemplateArg, TypeFlags};
+use kiln_ast::written_refs::SkipReason;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -200,6 +201,8 @@ impl Substituter<'_, '_, '_> {
         // the substituted requirements (clang's `TransformRequiresExpr`).
         let mut dependent = false;
         let mut new_reqs = Vec::with_capacity(items.len());
+        // Whether a requirement stands behind the place that failed.
+        let mut left = !ok && !items.is_empty();
         if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
@@ -208,6 +211,7 @@ impl Substituter<'_, '_, '_> {
                     new_reqs.push(r);
                 } else {
                     ok = false;
+                    left = i + 1 < n;
                     break;
                 }
                 // The first requirement left dependent decides nothing
@@ -256,6 +260,10 @@ impl Substituter<'_, '_, '_> {
                 self.sema.ast.exprs.mark_value_dependent(x);
             }
             return Ok(x);
+        }
+        if !ok {
+            // The requirements behind the failed one are left out.
+            self.sema.note_skipped_operand(e, SkipReason::Unknown, left);
         }
         // An unsatisfied requirement settles the value even when a local
         // parameter's type still names a retained level

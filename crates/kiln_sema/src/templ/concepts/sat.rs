@@ -11,6 +11,7 @@
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeFlags};
+use kiln_ast::written_refs::SkipReason;
 use kiln_ast::written_refs::{
     KeySpelling, RootSlot, SpellingRest, SubstDelegation, SubstKind, SubstOutcome as KeyOutcome,
 };
@@ -519,7 +520,7 @@ impl Sema<'_, '_> {
             let mut ok = true;
             for &e in exprs {
                 if !ok {
-                    s.skip_constraint_roots(e, &mut roots, 0);
+                    s.skip_constraint_roots(e, &mut roots, 0, true);
                 } else if !s.sat_expr(entity, e, levels, &mut records, &mut roots, 0) {
                     ok = false;
                     if roots.is_none() {
@@ -661,14 +662,14 @@ impl Sema<'_, '_> {
                 let [l, r] = self.ast.exprs.operands(e);
                 if self.ast.exprs.binary_op(e) == BinaryOp::LAnd {
                     if !self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1);
+                        self.skip_constraint_roots(r, roots, depth + 1, true);
                         return false;
                     }
                     self.sat_expr(entity, r, levels, recs, roots, depth + 1)
                 } else {
                     let mark = recs.len();
                     if self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1);
+                        self.skip_constraint_roots(r, roots, depth + 1, false);
                         return true;
                     }
                     if self.sat_expr(entity, r, levels, recs, roots, depth + 1) {
@@ -691,22 +692,32 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Reserve the same atom slots as `sat_expr` for a short-circuited arm.
-    fn skip_constraint_roots(&self, e: ExprId, roots: &mut Option<Vec<RootSlot>>, depth: u32) {
-        let Some(saved) = roots.as_mut() else { return };
+    /// Reserve the same atom slots as `sat_expr` for a short-circuited arm:
+    /// the right of an unsatisfied `&&` (`conjunct`) or of a satisfied `||`.
+    fn skip_constraint_roots(
+        &mut self,
+        e: ExprId,
+        roots: &mut Option<Vec<RootSlot>>,
+        depth: u32,
+        conjunct: bool,
+    ) {
+        if roots.is_none() {
+            return;
+        }
         if depth <= 256 {
-            let node = self.ast.exprs.get(e);
+            let node = *self.ast.exprs.get(e);
             match node.kind() {
                 ExprKind::ParenExpr => {
-                    self.skip_constraint_roots(self.ast.exprs.operand(e), roots, depth + 1);
+                    let inner = self.ast.exprs.operand(e);
+                    self.skip_constraint_roots(inner, roots, depth + 1, conjunct);
                     return;
                 }
                 ExprKind::BinaryOperator
                     if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
                 {
                     let [left, right] = self.ast.exprs.operands(e);
-                    self.skip_constraint_roots(left, roots, depth + 1);
-                    self.skip_constraint_roots(right, roots, depth + 1);
+                    self.skip_constraint_roots(left, roots, depth + 1, conjunct);
+                    self.skip_constraint_roots(right, roots, depth + 1, conjunct);
                     return;
                 }
                 ExprKind::ImplicitCastExpr if node.ty() == QualType::BOOL => {
@@ -715,15 +726,18 @@ impl Sema<'_, '_> {
                         self.ast.exprs.get(self.ignore_parens(inner)).kind(),
                         ExprKind::BinaryOperator | ExprKind::ParenExpr
                     ) {
-                        self.skip_constraint_roots(inner, roots, depth + 1);
+                        self.skip_constraint_roots(inner, roots, depth + 1, conjunct);
                         return;
                     }
                 }
                 _ => {}
             }
         }
+        self.note_skipped_arm(e, conjunct);
         let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));
-        saved.push(RootSlot::short_circuited(lookups));
+        if let Some(saved) = roots {
+            saved.push(RootSlot::short_circuited(lookups));
+        }
     }
 
     /// Whether atomic constraint `e` is satisfied
@@ -1121,6 +1135,7 @@ impl Sema<'_, '_> {
                 {
                     return ok;
                 }
+                self.note_skipped_operand(e, SkipReason::Unknown, false);
                 let at = first.as_ref().map_or(loc, Diag::loc);
                 let level = self.diags.clang_compat();
                 let msg = first.map(|d| format!(": {}", d.message_at(level))).unwrap_or_default();

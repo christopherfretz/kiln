@@ -560,6 +560,7 @@ fn excluded(args: &Args) -> Args {
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         dump_written_ref_spellings: d.dump_written_ref_spellings,
+        dump_key_entities: d.dump_key_entities,
         dump_deduction_inputs: d.dump_deduction_inputs,
         dump_selection_coverage: d.dump_selection_coverage,
         // The written-reference table is carried when the producer
