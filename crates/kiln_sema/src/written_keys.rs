@@ -23643,8 +23643,8 @@ mod tests {
     use crate::templ::stack::FrameKind;
     use crate::written_keys::KeyMode;
     use kiln_ast::written_refs::{
-        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SpecMiss, SpecMissFrame,
-        SubstKind, SubstRef, WrittenRef, WrittenRefId,
+        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SkipCommit, SpecMiss,
+        SpecMissFrame, SubstKind, SubstRef, WrittenRef, WrittenRefId,
     };
     use kiln_ast::{ArgListId, DeclId, RawId};
     use kiln_source::{Loc, Span};

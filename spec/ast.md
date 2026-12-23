@@ -20428,7 +20428,8 @@ class's definition, not the class's own declaration alone. A specialization
 whose definition the read needs, formed by the key itself (`__is_empty(P<T>)`)
 or named by the key's arguments (`Y<int>`), is recorded by its name only: its
 instantiation is a substitution, and what that looked up has its own record or
-is counted as unaccounted.
+is counted as unaccounted. `cert=1` does not say the list of places is
+complete; a key with an unplaced place is marked place-incomplete.
 
 Two kinds of substitution made by the completion of a class are exempt, as a
 stated limit: the key that completed the class can keep its certificate

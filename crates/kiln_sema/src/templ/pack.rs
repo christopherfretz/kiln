@@ -368,6 +368,7 @@ impl Substituter<'_, '_, '_> {
         self.expand_pattern_impl(&[PackPattern::Expr(pat)], ellipsis, rewrap_ok, f)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one pass over the elements of an expansion")]
     fn expand_pattern_impl<T>(
         &mut self,
         patterns: &[PackPattern],

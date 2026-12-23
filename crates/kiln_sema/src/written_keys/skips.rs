@@ -19,7 +19,7 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, Span};
 
 use super::{KeyAccount, KeyScope, KeyScopeMark, ScopeEvent, is_qualifying_subst_row};
@@ -331,6 +331,10 @@ impl Sema<'_, '_> {
 
     /// Classifies what key `s` did not look up, or looked up without leaving
     /// a row, and says how much of it `account` does not count yet.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the events and the entries of one key are matched in one pass"
+    )]
     pub(super) fn compute_key_skips(
         &mut self,
         s: &KeyScope,
@@ -356,7 +360,7 @@ impl Sema<'_, '_> {
         }
         self.drop_looked_up_around(s, &mut open);
         let refs = &self.ast.written_refs;
-        let mut seen: kiln_source::fx::FxHashMap<WrittenRefId, Seen> = Default::default();
+        let mut seen: FxHashMap<WrittenRefId, Seen> = FxHashMap::default();
         let mut resolved = 0usize;
         for &ev in &s.events {
             match ev {
@@ -403,7 +407,7 @@ impl Sema<'_, '_> {
                 cuts.entry(w)
                     .and_modify(|x| {
                         if *x != r {
-                            *x = SkipReason::Unknown
+                            *x = SkipReason::Unknown;
                         }
                     })
                     .or_insert(r);

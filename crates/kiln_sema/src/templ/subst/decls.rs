@@ -1841,6 +1841,7 @@ impl Substituter<'_, '_, '_> {
     /// `FinishTemplateArgumentDeduction`): parameters, return type and
     /// exception specification substituted, parameter types adjusted
     /// ([dcl.fct]/5), default arguments substituted.
+    #[expect(clippy::too_many_lines, reason = "one signature, substituted in clang order")]
     pub(crate) fn function_spec_signature(&mut self, pat: DeclId, spec: DeclId) -> SubstResult<()> {
         let loc = self.sema.ast.decls.get(pat).loc();
         let t = self.decl_ty(pat);

@@ -9,6 +9,7 @@
 mod scratch;
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::process::Command;
 
@@ -270,7 +271,7 @@ fn rest_of_declaration_forms() {
         let mut source = COMMON.to_owned();
         for (i, (_, fail, arg)) in KINDS.iter().enumerate() {
             let text = text.replace("FAIL", fail).replace("ARG", arg);
-            source += &format!("namespace n{i} {{\n{COMMON_OF_KIND}{text}\n}}\n");
+            writeln!(source, "namespace n{i} {{\n{COMMON_OF_KIND}{text}\n}}").unwrap();
         }
         for level in [19, 22] {
             let tag = format!("skips-{form}-{level}");
@@ -470,7 +471,7 @@ fn names_of_the_enclosing_specialization() {
 fn numbered(texts: &[String]) -> String {
     let mut source = format!("{COMMON}{COMMON_OF_KIND}");
     for (i, text) in texts.iter().enumerate() {
-        source += &format!("{}\n", text.replace("$N", &i.to_string()));
+        writeln!(source, "{}", text.replace("$N", &i.to_string())).unwrap();
     }
     source
 }
@@ -653,10 +654,12 @@ fn parameter_of_the_enclosing_template_with_bad_classes() {
     for (n, class) in ["Abstract", "Incomplete", "Hard<int>"].into_iter().enumerate() {
         let mut source = format!("{COMMON}{COMMON_OF_KIND}");
         for (i, (form, ..)) in forms.iter().enumerate() {
-            source += &format!(
+            writeln!(
+                source,
                 "template <class S> struct M{i} {{\n  {form}\n  static int g(...);\n}};\n\
-                 int x{i} = sizeof(M{i}<{class}>::g(1));\n"
-            );
+                 int x{i} = sizeof(M{i}<{class}>::g(1));"
+            )
+            .unwrap();
         }
         for std in ["17", "23"] {
             for level in [19, 22] {

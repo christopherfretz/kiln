@@ -227,6 +227,7 @@ impl WrittenRefs {
     /// The line of key `id` with its files and namespaces
     /// (`-fkiln-dump-key-entities`), as JSON strings in the order of their
     /// text. Nothing for a key without skipped places.
+    #[expect(clippy::disallowed_methods, reason = "position: key entities dump output")]
     pub(super) fn dump_entity_line(
         &self,
         ast: &crate::Ast,

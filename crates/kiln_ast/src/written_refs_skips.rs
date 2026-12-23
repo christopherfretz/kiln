@@ -533,9 +533,9 @@ mod tests {
     fn parameter_only_is_listed_and_not_counted() {
         let ast = ast();
         let mut t = table();
-        let w = entry(&mut t);
+        let arm = entry(&mut t);
         let plain = SkippedName::operand(Loc::from_raw(9), SkipReason::ParameterOnly);
-        let both = [SkippedName::entry(w, SkipReason::RestOfDeclaration), plain];
+        let both = [SkippedName::entry(arm, SkipReason::RestOfDeclaration), plain];
         let one = SkipCommit { names: &both[1..], unrecorded: 0, charged: 0 };
         let a = commit(&mut t, 1, &[], 0, one);
         let edge = t.subst_key(a).delegation();
@@ -546,13 +546,13 @@ mod tests {
         assert_eq!(of(t.subst_certified(&ast)), [true, true, false]);
         assert_eq!(of(t.subst_text_only(&ast)), [false, false, true]);
         assert_eq!(of(t.subst_relies_on_skips(&ast)), [false; 3]);
-        let s = t.subst_skips(&ast, a).expect("a record");
-        assert_eq!((s.skipped, s.reasons.len(), s.parameter_only), (Some(0), 0, 1));
+        let got = t.subst_skips(&ast, a).expect("a record");
+        assert_eq!((got.skipped, got.reasons.len(), got.parameter_only), (Some(0), 0, 1));
         assert_eq!(t.subst_skipped_names(a), [plain]);
-        let s = t.subst_skips(&ast, b).expect("a record");
-        assert_eq!(s.skipped, Some(1));
-        assert_eq!(s.reasons, [(SkipReason::RestOfDeclaration, 1)]);
-        assert_eq!(s.parameter_only, 1);
+        let got = t.subst_skips(&ast, b).expect("a record");
+        assert_eq!(got.skipped, Some(1));
+        assert_eq!(got.reasons, [(SkipReason::RestOfDeclaration, 1)]);
+        assert_eq!(got.parameter_only, 1);
     }
 
     /// A relied-on key that is not in the table is one unknown skipped place
@@ -562,8 +562,8 @@ mod tests {
     fn absent_targets() {
         let ast = ast();
         let mut t = table();
-        let w = entry(&mut t);
-        let names = [SkippedName::entry(w, SkipReason::Conjunct)];
+        let arm = entry(&mut t);
+        let names = [SkippedName::entry(arm, SkipReason::Conjunct)];
         let one = SkipCommit { names: &names, unrecorded: 0, charged: 1 };
         let edge = SubstDelegation {
             kind: SubstKind::Satisfaction,
@@ -580,9 +580,9 @@ mod tests {
         let c = commit(&mut t, 3, &[up], 0, SkipCommit::default());
         let of = |v: Vec<bool>| [a, b, c].map(|i| v[i.index()]);
         assert_eq!(of(t.subst_text_only(&ast)), [false; 3]);
-        let s = t.subst_skips(&ast, a).expect("a record");
-        assert_eq!(s.skipped, Some(2));
-        assert_eq!(s.reasons, [(SkipReason::Unknown, 1), (SkipReason::Conjunct, 1)]);
+        let got = t.subst_skips(&ast, a).expect("a record");
+        assert_eq!(got.skipped, Some(2));
+        assert_eq!(got.reasons, [(SkipReason::Unknown, 1), (SkipReason::Conjunct, 1)]);
 
         let _ = commit(&mut t, 9, &[], 0, SkipCommit::default());
         assert_eq!(t.subst_key(a).unaccounted(), Some(1));
