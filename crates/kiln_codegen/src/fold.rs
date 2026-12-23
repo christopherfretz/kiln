@@ -180,8 +180,11 @@ fn proto_check(ast: &mut Ast, oven: &mut Oven, target: &Target) {
     if std::env::var_os("KILN_WP5804_TRACE").is_none() {
         return;
     }
-    let vars: Vec<DeclId> =
-        ast.decls.ids().filter(|&d| ast.decls.var(d).is_some_and(|v| v.spec.is_init_final())).collect();
+    let vars: Vec<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.var(d).is_some_and(|v| v.spec.is_init_final()))
+        .collect();
     for &d in &vars {
         ast.decls.clear_init_final(d);
     }
@@ -199,9 +202,11 @@ fn proto_check(ast: &mut Ast, oven: &mut Oven, target: &Target) {
             fresh.fold_static_fallback(&mut b, e).is_some()
         };
         if folds {
-            let auto = b.ast.decls.var(d).is_some_and(|v| {
-                v.eval.state() == kiln_ast::decl::VarEvalState::NotEvaluated
-            });
+            let auto = b
+                .ast
+                .decls
+                .var(d)
+                .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotEvaluated);
             eprintln!("WP5804 changed d{} auto={auto}", d.index());
         }
     }

@@ -2238,9 +2238,10 @@ impl Oven {
             (Err(EvalFailure::silent(FailKind::NotConstant)), None)
         };
         self.host_leave(host);
-        let limit = std::env::var_os("KILN_WP5804_LIMIT_OPEN").is_some() && r.as_ref().is_err_and(|f| {
-            matches!(f.kind, FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit)
-        });
+        let limit = std::env::var_os("KILN_WP5804_LIMIT_OPEN").is_some()
+            && r.as_ref().is_err_and(|f| {
+                matches!(f.kind, FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit)
+            });
         let cut = limit || self.run.nesting_hits != hits0;
         let folds = match r {
             Ok(c) => Some(Ok(c)),
@@ -2265,12 +2266,7 @@ impl Oven {
     /// Whether the initializer `e` of reference `var`, not a constant
     /// initializer, folds outside a constant context ([`Oven::
     /// fold_static_fallback`] of a glvalue).
-    pub fn folds_reference(
-        &mut self,
-        bridge: &mut dyn SemaBridge,
-        e: ExprId,
-        var: DeclId,
-    ) -> bool {
+    pub fn folds_reference(&mut self, bridge: &mut dyn SemaBridge, e: ExprId, var: DeclId) -> bool {
         let lax = (self.run.lax, self.mem.lax);
         (self.run.lax, self.mem.lax) = (true, true);
         let host = self.host_enter(HostMode::Silent);

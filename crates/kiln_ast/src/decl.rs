@@ -8044,7 +8044,6 @@ mod snap_range_tests {
     }
 }
 
-
 /// PROTOTYPE (WP-5804): a second write of a variable's verdict, traced.
 #[track_caller]
 fn proto_second(what: &str, v: DeclId, state: &str) {
