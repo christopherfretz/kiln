@@ -558,8 +558,8 @@ fn a_scope_inside_a_template_is_the_pattern() {
     let src = "template<class T> void ft(int p) { Gen<access_context::current().scope_()> g1;
   Gen<parameters_of(access_context::current().scope_())[0]> g2; (void)p; }
 struct O { template<class T> void m(int q) { Gen<access_context::current().scope_()> g3; } };
-template<class T> struct W { Gen<access_context::current().scope_()> g4; };
-template<class T> struct W<T *> { Gen<access_context::current().scope_()> g5; };
+template<class T> struct W { static Gen<access_context::current().scope_()> g4; };
+template<class T> struct W<T *> { static Gen<access_context::current().scope_()> g5; };
 template<class T> [[=1]] void an() { Gen<annotations_of(access_context::current().scope_())[0]> g6; }
 Gen<^^ft> t1; Gen<^^O::m> t3; Gen<^^W> t4; Gen<^^an> t6;
 ";
