@@ -105,7 +105,12 @@ impl Sema<'_, '_> {
         self.ast.decls.mark_function(f, FnSpec::new().with_defaulted(Defaulted::Explicit));
         let first = self.ast.first(f);
         let _ = self.special.cmp.default_loc.insert(first, (f, loc));
-        if self.inst.stack.is_empty() {
+        // An instantiation has its pattern's (`cmp_lookups_of`).
+        let from_pattern = self
+            .ast
+            .instantiated_from(first)
+            .is_some_and(|p| self.fn_spec(self.ast.first(p)).defaulted() == Defaulted::Explicit);
+        if self.inst.stack.is_empty() && !from_pattern {
             self.capture_cmp_lookups(f);
         }
         let lex = self.ast.decls.lexical_ctx(f);
@@ -208,6 +213,52 @@ impl Sema<'_, '_> {
             };
             out.push(CmpOrdRoutes { key, udir, complete, routes });
         }
+    }
+
+    /// The operator lookups of defaulted comparison `f` (a first
+    /// declaration): its own, else the ones captured at the `= default`
+    /// of the pattern it is instantiated from (clang copies them,
+    /// `SubstDefaultedFunction`), so they are stored once (WP-5557).
+    pub(crate) fn cmp_lookups_of(&self, f: DeclId) -> Option<&[(DeclId, DeclId)]> {
+        let lookups = &self.special.cmp.lookups;
+        self.cmp_patterns(f).find_map(|d| lookups.get(&d)).map(Vec::as_slice)
+    }
+
+    /// `f` (a first declaration), the pattern it is instantiated from, that
+    /// one's pattern, and so on.
+    fn cmp_patterns(&self, f: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        std::iter::successors(Some(f), |&d| {
+            self.ast.instantiated_from(d).map(|p| self.ast.first(p)).filter(|&p| p != d)
+        })
+    }
+
+    /// The ordinary-lookup routes of defaulted comparison `f` (a first
+    /// declaration): its own, else those of the pattern whose `= default`
+    /// captured them (WP-5557). Only a key can differ: the function a
+    /// block-scope declaration of the pattern became in the instantiation,
+    /// at the same place in both `lookups`.
+    pub(crate) fn cmp_ord_routes_of(&self, f: DeclId) -> Option<Vec<CmpOrdRoutes>> {
+        let cmp = &self.special.cmp;
+        let mut chain = Vec::new();
+        let mut routes = self.cmp_patterns(f).find_map(|d| {
+            chain.push(d);
+            cmp.ord_routes.get(&d).cloned()
+        })?;
+        let key = |d: DeclId| self.ast.first(self.ast.strip_shadow(d));
+        for w in chain.windows(2).rev() {
+            // Only a comparison whose lookups were mapped has its own.
+            let Some(to) = cmp.lookups.get(&w[0]) else { continue };
+            let from = self.cmp_lookups_of(w[1])?;
+            if to.len() != from.len() {
+                return None;
+            }
+            for r in &mut routes {
+                if let Some(i) = from.iter().position(|&(d, _)| key(d) == r.key) {
+                    r.key = key(to[i].0);
+                }
+            }
+        }
+        Some(routes)
     }
 
     /// The return type `f` was declared with (a deduced `auto` keeps its
@@ -706,6 +757,8 @@ impl Sema<'_, '_> {
             let _ = self.special.cmp.default_loc.insert(f, (f, dl));
             self.special.defaulted.push((f, dl));
         }
+        // In a specialization these are only mapped ones; the pattern's
+        // implicit `==`, linked below, has the rest (`cmp_lookups_of`).
         if let Some(l) = self.special.cmp.lookups.get(&sfirst).cloned() {
             let _ = self.special.cmp.lookups.insert(f, l);
         }
