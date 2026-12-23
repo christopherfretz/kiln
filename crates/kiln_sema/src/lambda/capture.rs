@@ -1758,6 +1758,10 @@ impl Sema<'_, '_> {
         };
         self.ast.decls.set_ty(v, ty);
         let _ = self.builder().set_var_init(v, conv);
+        // The initializer is outside the lambda it is a capture of.
+        let own = self.lambdas.pop();
+        self.capture_in_typeid_operand(conv, true);
+        self.lambdas.extend(own);
         let c = LambdaCapture {
             kind,
             var: Some(v),

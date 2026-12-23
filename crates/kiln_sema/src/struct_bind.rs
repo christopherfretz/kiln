@@ -422,7 +422,7 @@ impl Sema<'_, '_> {
         };
         let init = self.act_on_full_expr(init);
         let _ = self.builder().set_var_init(v, init);
-        self.capture_in_typeid_operand(init);
+        self.capture_in_typeid_operand(init, false);
         // P2686R5: a constexpr one is constant-initialized from the array.
         if self.ast.decls.var(v).is_some_and(|x| x.spec.is_constexpr()) && !self.is_err_expr(init) {
             self.check_constexpr_init(v, init);

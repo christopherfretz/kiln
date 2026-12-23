@@ -198,7 +198,8 @@ impl Sema<'_, '_> {
     /// in this context and not in a template definition: the operand of an
     /// evaluated `typeid` ([`Sema::mark_typeid_operand_evaluated`]). Its
     /// names are counted and its failed immediate invocations reported
-    /// already.
+    /// already, and it has its own lambdas, which an instantiation never
+    /// shares: what initializes their captures is used too.
     pub(crate) fn mark_kept_expr_referenced(&mut self, e: ExprId, built: bool) {
         if self.in_template() {
             return;
@@ -249,8 +250,8 @@ impl Sema<'_, '_> {
                 // of lambdas (their own functions).
                 ExprKind::ExpressionTraitExpr
                 | ExprKind::RequiresExpr
-                | ExprKind::ConceptSpecializationExpr
-                | ExprKind::LambdaExpr => continue,
+                | ExprKind::ConceptSpecializationExpr => continue,
+                ExprKind::LambdaExpr if !built => continue,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
                     self.reference_shared_name(x, kind, loc, defer_ule, built, &mut stack);

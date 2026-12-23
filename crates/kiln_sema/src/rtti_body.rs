@@ -19,7 +19,7 @@ use kiln_ast::{AttrId, DeclId, ExprId, QualType, StmtId};
 use crate::Sema;
 use crate::class::{Selected, SpecialKind};
 use crate::eval_ctx::EvalMark;
-use crate::expr::CallOperands;
+use crate::expr::{CallOperands, ConstantCandidates};
 
 /// One part of a statement expression's body, still to be used again.
 enum Part {
@@ -80,7 +80,8 @@ impl Sema<'_, '_> {
     }
 
     /// Captures what the initializer `init` names, that of a variable of a
-    /// statement expression, if it is in the operand of a `typeid`. An expression captures if it is
+    /// statement expression or (`of_lambda`) of an init-capture, if it is
+    /// in the operand of a `typeid`. An expression captures if it is
     /// evaluated when the effect of every `typeid` around it is ignored
     /// ([expr.prim.lambda.capture]/7). For any other name kiln waits, as
     /// clang does, until the operand is known to be evaluated; clang takes
@@ -89,7 +90,7 @@ impl Sema<'_, '_> {
     /// closure is complete before they are known. Nothing is instantiated,
     /// and a name that no lambda can capture is left to the evaluated
     /// operand.
-    pub(crate) fn capture_in_typeid_operand(&mut self, init: ExprId) {
+    pub(crate) fn capture_in_typeid_operand(&mut self, init: ExprId, of_lambda: bool) {
         if self.lambdas.is_empty() || !self.in_unevaluated() || !self.evaluated_but_for_typeid() {
             return;
         }
@@ -106,7 +107,14 @@ impl Sema<'_, '_> {
                 }
                 Part::Full(e) | Part::Discarded(e) => {
                     self.capture_names(e, &mut todo);
-                    self.decide_full_expr_names(e, e, false, &mut CallOperands::new(None));
+                    if of_lambda && self.in_template() {
+                        // The full-expression holds a dependent closure.
+                        let caps = std::mem::take(&mut self.potential_caps);
+                        let none = ConstantCandidates::new(Vec::new());
+                        self.resolve_potential_capture_list(caps, true, &none, None, None);
+                    } else {
+                        self.decide_full_expr_names(e, e, false, &mut CallOperands::new(None));
+                    }
                 }
                 Part::Decl(d) => {
                     todo.extend(self.ast.decls.var(d).and_then(|v| v.init).map(Part::Full));

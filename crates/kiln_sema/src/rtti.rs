@@ -260,8 +260,7 @@ impl Sema<'_, '_> {
                 ExprKind::CXXNoexceptExpr
                 | ExprKind::ExpressionTraitExpr
                 | ExprKind::RequiresExpr
-                | ExprKind::ConceptSpecializationExpr
-                | ExprKind::LambdaExpr => continue,
+                | ExprKind::ConceptSpecializationExpr => continue,
                 ExprKind::CXXTypeidExpr if !self.ast.exprs.typeid_potentially_evaluated(x) => {
                     continue;
                 }

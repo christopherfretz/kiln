@@ -9393,11 +9393,17 @@ an lvalue of type `const std::type_info`.
     (`enter_class_in_typeid`), and the temporaries of a
     for-range-initializer live until the loop ends (`ExtendCollector`).
     A failed immediate invocation is not reported a second time.
+  - The initializers of a lambda's captures are part of the
+    lambda-expression ([intro.execution]/2), so they are used as the rest of
+    the operand; the lambda's body is a function of its own. GCC does the
+    same; clang builds the lambda again with the return type `void` and
+    rejects a call of it that uses its value.
   - A name captures if its expression is evaluated when the effect of every
     `typeid` around it is ignored ([expr.prim.lambda.capture]/7), so also in
     an operand that stays unevaluated. kiln follows clang: a plain name waits
     until the operand is known to be evaluated (GCC captures at once), but the
-    initializer of a variable in a statement expression captures at once (`capture_in_typeid_operand`), in a generic
+    initializer of an init-capture and of a variable in a statement
+    expression captures at once (`capture_in_typeid_operand`), in a generic
     lambda too, whose closure is complete before its operand's type is
     known. Nothing is instantiated for it.
 

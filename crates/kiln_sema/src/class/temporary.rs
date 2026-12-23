@@ -395,7 +395,7 @@ impl Sema<'_, '_> {
     }
 
     /// The cleanups of the temporaries `e` holds, outside a nested
-    /// `ExprWithCleanups`, lambda or unevaluated operand, noted for the
+    /// `ExprWithCleanups`, lambda body or unevaluated operand, noted for the
     /// full-expression being built (for [`Sema::note_shared_temporaries`]
     /// and a constant-expression completed after its parse,
     /// [`Sema::end_constant_operand`]).
@@ -426,10 +426,10 @@ impl Sema<'_, '_> {
                         self.cleanup.side_effects |= self.ast.exprs.cleanups_have_side_effects(d);
                     }
                 }
-                // Unevaluated operands ([expr.context]/1) and lambda
-                // bodies own no temporaries of this full-expression.
+                // Unevaluated operands ([expr.context]/1) own no temporaries
+                // of this full-expression, nor do lambda bodies, which are
+                // not among the children: those initialize the captures.
                 ExprKind::ExprWithCleanups
-                | ExprKind::LambdaExpr
                 | ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
                 | ExprKind::ExpressionTraitExpr
