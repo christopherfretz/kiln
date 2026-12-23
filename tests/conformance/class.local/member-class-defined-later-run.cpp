@@ -6,7 +6,7 @@
 // (basic.lookup.qual.general/p3-member-qualifier-local-class-object-run.cpp);
 // kiln rejected each template.
 //@ expect: run
-//@ stdout: call=3 member=2 dependent_member=6 union=8 in_member_function=10 deleted=7 | plain=3
+//@ stdout: call=3 member=2 dependent_member=6 union=8 in_member_function=10 destroyed=7 | plain=3
 extern "C" int printf(const char *, ...);
 struct B1 { int m() { return 1; } };
 struct B2 { int m() { return 2; } };
@@ -49,10 +49,10 @@ template <class T> struct A {
   }
 };
 int r;
-template <class T> int deleted(T) {
-  struct L { struct F; F *p; ~L() { delete p; } };
+template <class T> int destroyed(T) {
+  struct L { struct F; };
   struct L::F { T a; F(T a) : a(a) {} ~F() { r += a; } };
-  { L l{new typename L::F(7)}; }
+  { typename L::F f(7); }
   return r;
 }
 int plain() {
@@ -65,6 +65,6 @@ int plain() {
 int main() {
   printf("call=%d member=%d", call(0), member(0));
   printf(" dependent_member=%d union=%d", dependent_member(0), union_size(0));
-  printf(" in_member_function=%d deleted=%d", A<int>{}.g(), deleted(0));
+  printf(" in_member_function=%d destroyed=%d", A<int>{}.g(), destroyed(0));
   printf(" | plain=%d\n", plain());
 }

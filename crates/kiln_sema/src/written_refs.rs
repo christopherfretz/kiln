@@ -348,11 +348,36 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.records_pattern_nodes()
             && self.dtor_keeps_qualifier(x)
             && let Some(id) = self.ast.written_refs.last_entry_at(at)
-            && matches!(self.ast.written_refs.get(id).role, RefRole::Type | RefRole::Nns)
+            && self.ast.written_refs.get(id).role == RefRole::Type
         {
             let node = PatternNode::Type(ty.without_quals(), at);
             self.ast.written_refs.note_pattern_node(node, id);
         }
+    }
+
+    /// [`Sema::note_written_dtor_first_node`] for `x.S::F<A>::~Q()`, whose
+    /// `F<A>` was parsed as the last component of the qualifier (`link`),
+    /// where [`crate::templ::subst`] looks for it.
+    pub fn note_written_dtor_qualifier_node(&mut self, x: ExprId, link: RefQualifier) {
+        if self.ast.written_refs.records_pattern_nodes()
+            && self.dtor_keeps_qualifier(x)
+            && let QualLink::Entry(id) = link.link()
+            && let Some(&nns) = self.ast.templates.expr_nns.get(x)
+            && let Nns::Type { ty, .. } = self.ast.types.nns_view(nns)
+        {
+            let at = self.dtor_first_loc(x, nns);
+            let node = PatternNode::Type(ty.without_quals(), at);
+            self.ast.written_refs.note_pattern_node(node, id);
+        }
+    }
+
+    /// Where `F` of the pseudo-destructor `x`, `p->S::F::~Q()` with
+    /// qualifier `nns` (`S::F::`), is written; the qualifier's start if
+    /// that was not recorded.
+    pub(crate) fn dtor_first_loc(&self, x: ExprId, nns: NnsId) -> Loc {
+        let loc = self.ast.exprs.get(x).loc();
+        self.last_written_before(crate::templ::written::WrittenKey::Nns(nns), loc)
+            .unwrap_or_else(|| self.ast.templates.expr_begin.get(x).copied().unwrap_or(loc))
     }
 
     /// Attaches lookup provenance, using-directive paths, overload walks, and

@@ -2213,13 +2213,18 @@ impl Parser<'_, '_> {
                 self.push_wname_attempts(attempts);
                 return match res {
                     Ok(TemplateIdRef::Type(t)) => Some(self.collect_wname_attempts(|p| {
-                        p.s.act_on_member_destructor_type_q(e, Some(q), t, tl, nl, loc, arrow)
+                        let r =
+                            p.s.act_on_member_destructor_type_q(e, Some(q), t, tl, nl, loc, arrow);
+                        p.s.note_written_dtor_qualifier_node(r, link);
+                        r
                     })),
                     _ => None,
                 };
             }
             return Some(self.collect_wname_attempts(|p| {
-                p.s.act_on_member_destructor_q(e, Some(q), None, name, tl, nl, loc, arrow)
+                let r = p.s.act_on_member_destructor_q(e, Some(q), None, name, tl, nl, loc, arrow);
+                p.s.note_written_dtor_qualifier_node(r, link);
+                r
             }));
         }
         if self.at(Punct::Tilde) {

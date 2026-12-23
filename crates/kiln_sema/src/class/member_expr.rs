@@ -1883,13 +1883,17 @@ impl Sema<'_, '_> {
     /// Whether `S` (`nns`) of `x.S::F::~Q` on object `base` can name
     /// something else in the object's class in an instantiation: the class
     /// is not known yet, or is open ([`Sema::object_class_qualifier_open`]).
+    /// The current instantiation written as a specialization (`A<T *>` in a
+    /// partial specialization, a member class template) is known.
     fn dtor_qualifier_open(&self, (base, arrow): (ExprId, bool), nns: kiln_ast::NnsId) -> bool {
         let bt = self.ety(base);
         if self.plain_object_class(bt, arrow).is_some() {
-            self.object_class_qualifier_open(bt, arrow, nns)
-        } else {
-            self.is_dependent_member_object(base, arrow)
+            return self.object_class_qualifier_open(bt, arrow, nns);
         }
+        let t = &self.ast.types;
+        let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) };
+        self.is_dependent_member_object(base, arrow)
+            && obj.is_none_or(|o| self.current_instantiation_record(o).is_none())
     }
 
     /// Keeps the qualifier `S::F::` (`nns`, at `at`) of pseudo-destructor

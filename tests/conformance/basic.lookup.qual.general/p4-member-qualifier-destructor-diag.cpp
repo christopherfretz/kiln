@@ -10,7 +10,7 @@
 //@ diag: 50 error "typename specifier refers to non-type member 'B' in 'Variable::N'"
 //@ diag: 55 error "no member named '~B2' in 'B1'"
 //@ diag: 60 error "'N' (aka 'int') is not a class, namespace, or enumeration"
-//@ diag: 66 error "B' (aka 'int') is not a class, namespace, or enumeration"
+//@ diag: 66 error "'N::B' (aka 'int') is not a class, namespace, or enumeration"
 //@ diag: 72 error "no type named 'Z' in 'Zs::N'"
 struct B1 {};
 struct B2 {};

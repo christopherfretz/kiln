@@ -3893,10 +3893,7 @@ impl Substituter<'_, '_, '_> {
             return Ok(RelookedDtor::Object(base, arrow));
         }
         // Where `F` is written, and its type at the definition.
-        let fl = self
-            .sema
-            .last_written_before(crate::templ::written::WrittenKey::Nns(nns), loc)
-            .unwrap_or(at);
+        let fl = self.sema.dtor_first_loc(e, nns);
         let f = match self.sema.ast.types.nns_view(nns) {
             Nns::Type { ty, .. } => ty,
             _ => return Ok(RelookedDtor::Object(base, arrow)),
