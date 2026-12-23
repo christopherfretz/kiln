@@ -2062,28 +2062,25 @@ impl Sema<'_, '_> {
             // Every constraint of a member's guide, the type-constraints
             // included, is a clause of the new one: the enclosing levels,
             // then the new arguments.
-            let req = match member {
-                Some((pat, outer)) => {
-                    let cs = s.sema.associated_constraints(pat);
-                    let mut lv = outer;
-                    lv.push(sl, g, LevelMode::Substitute);
-                    let locals = s.locals.clone();
-                    let mut s2 = Substituter::for_guide(s.sema, &lv);
-                    s2.locals = locals;
-                    let mut conj: Option<ExprId> = None;
-                    for c in cs {
-                        let e = s2.constraint_expr(c)?;
-                        conj = Some(match conj {
-                            Some(l) => s2.sema.act_on_constraint_binary(BinaryOp::LAnd, l, e, loc),
-                            None => e,
-                        });
-                    }
-                    conj
+            let req = if let Some((pat, outer)) = member {
+                let cs = s.sema.associated_constraints(pat);
+                let mut lv = outer;
+                lv.push(sl, g, LevelMode::Substitute);
+                let locals = s.locals.clone();
+                let mut s2 = Substituter::for_guide(s.sema, &lv);
+                s2.locals = locals;
+                let mut conj: Option<ExprId> = None;
+                for c in cs {
+                    let e = s2.constraint_expr(c)?;
+                    conj = Some(match conj {
+                        Some(l) => s2.sema.act_on_constraint_binary(BinaryOp::LAnd, l, e, loc),
+                        None => e,
+                    });
                 }
-                None => {
-                    let trailing = s.sema.ast.templates.trailing_requires.get(f).copied();
-                    ctad_guide_requires(&mut s, [gl.requires, trailing], loc)?
-                }
+                conj
+            } else {
+                let trailing = s.sema.ast.templates.trailing_requires.get(f).copied();
+                ctad_guide_requires(&mut s, [gl.requires, trailing], loc)?
             };
             Ok::<_, SubstFail>((nf, req, cc.map(|_| nret), explicit, explicit_expr))
         })();
