@@ -302,6 +302,9 @@ pub(crate) struct WrittenWalkScratch {
     /// on a type-dependent object (including `this` inside a class template),
     /// consumed by the first NNS component (WP-5523).
     pub member_scope_dependent: bool,
+    /// The object of the member access whose qualifier's first component
+    /// behind `::` was just resolved (WP-5770), as `nns_dep_member_first`.
+    pub nns_rooted_member: Option<DepMemberFirst>,
     /// How the first component of the qualifier `begin_member_qualifier`
     /// entered is written (WP-5770).
     pub member_first_form: kiln_ast::written_refs::ObjectSiteForm,

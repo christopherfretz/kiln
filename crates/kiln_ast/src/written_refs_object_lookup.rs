@@ -31,11 +31,14 @@ pub enum ObjectSiteForm {
     TemplateId,
     /// A template-id behind `template` (`t.template X<int>::m()`).
     TemplateKeyword,
+    /// Any component behind the leading `::` (`t.::legacy::B::m()`): the
+    /// object's class is recorded, and nothing is looked up in it.
+    Rooted,
 }
 
 impl ObjectSiteForm {
     /// Every form, in the order of the stored value.
-    pub const ALL: [Self; 3] = [Self::Name, Self::TemplateId, Self::TemplateKeyword];
+    pub const ALL: [Self; 4] = [Self::Name, Self::TemplateId, Self::TemplateKeyword, Self::Rooted];
 
     /// The form's name in the dump (§18.7.5).
     pub fn name(self) -> &'static str {
@@ -43,6 +46,7 @@ impl ObjectSiteForm {
             Self::Name => "name",
             Self::TemplateId => "template-id",
             Self::TemplateKeyword => "template-kw",
+            Self::Rooted => "rooted",
         }
     }
 }
@@ -65,12 +69,21 @@ pub enum ObjectLookupOutcome {
     Undecided,
     /// The lookup in the class is ambiguous ([class.member.lookup]/6).
     Ambiguous,
+    /// The qualifier starts with `::` ([`ObjectSiteForm::Rooted`]): nothing
+    /// is looked up in the class.
+    NotLookedUp,
 }
 
 impl ObjectLookupOutcome {
     /// Every outcome, in the order of the stored value.
-    pub const ALL: [Self; 5] =
-        [Self::NotFound, Self::Same, Self::Different, Self::Undecided, Self::Ambiguous];
+    pub const ALL: [Self; 6] = [
+        Self::NotFound,
+        Self::Same,
+        Self::Different,
+        Self::Undecided,
+        Self::Ambiguous,
+        Self::NotLookedUp,
+    ];
 
     /// The outcome's name in the dump (§18.7.5).
     pub fn name(self) -> &'static str {
@@ -80,13 +93,14 @@ impl ObjectLookupOutcome {
             Self::Different => "different",
             Self::Undecided => "undecided",
             Self::Ambiguous => "ambiguous",
+            Self::NotLookedUp => "not-looked-up",
         }
     }
 
     /// Whether the definition context's answer is proven to hold for the
     /// specialization.
     pub fn keeps_definition(self) -> bool {
-        matches!(self, Self::NotFound | Self::Same)
+        matches!(self, Self::NotFound | Self::Same | Self::NotLookedUp)
     }
 }
 
@@ -141,6 +155,20 @@ impl ObjectLookupGaps {
     }
 }
 
+/// The object of a member access whose qualifier's first name was looked up
+/// (spec/ast.md §18.16.10, WP-5770).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub enum ObjectClass {
+    /// Of this class, in which the name was looked up.
+    Known(DeclId),
+    /// Of no class: nothing is looked up in it.
+    NoClass,
+    /// Of a class that a module image does not carry (one declared in a
+    /// function, a member class): what it has under another name is not
+    /// known. A row that knows the class replaces this one.
+    NotCarried,
+}
+
 /// One lookup of a site's name in the object's class (spec/ast.md §18.16.10,
 /// WP-5770). The declaration ids are this unit's: a client that compares
 /// units uses [`Ast::object_lookup_keys`].
@@ -148,9 +176,8 @@ impl ObjectLookupGaps {
 pub struct ObjectLookup {
     /// The specialization the lookup ran for.
     pub spec: DeclId,
-    /// The object's class, `None` for an object that is no class: nothing
-    /// is looked up in it, and the outcome is [`ObjectLookupOutcome::NotFound`].
-    pub class: Option<DeclId>,
+    /// The object's class. For [`ObjectClass::NoClass`] nothing is found.
+    pub class: ObjectClass,
     /// What it found.
     pub outcome: ObjectLookupOutcome,
     /// What the found member names: `None` when nothing was found or the
@@ -162,13 +189,14 @@ impl ObjectLookup {
     fn well_formed(&self) -> bool {
         use ObjectLookupOutcome as O;
         self.entity.is_some() == matches!(self.outcome, O::Same | O::Different | O::Undecided)
-            && (self.class.is_some() || self.outcome == O::NotFound)
+            && (self.class != ObjectClass::NoClass
+                || matches!(self.outcome, O::NotFound | O::NotLookedUp))
     }
 }
 
-/// The unrooted first component of a member-access qualifier that a
-/// specialization can look up in the object's class (spec/ast.md §18.16.10,
-/// WP-5770).
+/// The first component of a member-access qualifier that a specialization
+/// can look up in the object's class (spec/ast.md §18.16.10, WP-5770), or
+/// could without the `::` before it ([`ObjectSiteForm::Rooted`]).
 #[derive(Clone, Debug, PartialEq, Eq, kiln_snap::Snap)]
 pub struct ObjectSite {
     /// Why a specialization can look the name up again.
@@ -230,6 +258,11 @@ impl ObjectSite {
     /// result, or a gap.
     pub fn contradicts_definition(&self) -> bool {
         !self.gaps().is_empty() || self.rows.iter().any(|r| !r.outcome.keeps_definition())
+    }
+
+    /// Whether the site has a row or a gap, so that a dump line names it.
+    fn has_evidence(&self) -> bool {
+        !self.rows.is_empty() || !self.gaps().is_empty()
     }
 }
 
@@ -315,8 +348,7 @@ impl WrittenRefs {
     }
 
     /// The site the qualifier that ends in entry `id` starts with, `id`
-    /// itself included. `None` for a rooted qualifier and for one that is
-    /// no site.
+    /// itself included. `None` for a qualifier that is no site.
     pub fn object_site_root(&self, id: WrittenRefId) -> Option<WrittenRefId> {
         if self.object_lookups.sites.is_empty() {
             return None;
@@ -324,9 +356,9 @@ impl WrittenRefs {
         let mut root = id;
         loop {
             match self.get(root).qualifier.link() {
-                QualLink::None => break,
+                QualLink::None | QualLink::Global => break,
                 QualLink::Entry(q) if q.index() < root.index() => root = q,
-                QualLink::Global | QualLink::Specifier | QualLink::Entry(_) => return None,
+                QualLink::Specifier | QualLink::Entry(_) => return None,
             }
         }
         self.object_lookups.sites.contains_key(&root).then_some(root)
@@ -384,11 +416,20 @@ impl WrittenRefs {
     pub fn note_object_lookup(&mut self, id: WrittenRefId, row: ObjectLookup) {
         debug_assert!(row.well_formed(), "{row:?}");
         let table = &mut self.object_lookups;
-        if self.on
-            && let Some(site) = table.sites.get_mut(&id)
-            && table.seen.insert((id, row))
-        {
-            site.rows.push(row);
+        if !self.on || table.seen.contains(&(id, row)) {
+            return;
+        }
+        let Some(site) = table.sites.get_mut(&id) else { return };
+        table.seen.insert((id, row));
+        let lost = ObjectClass::NotCarried;
+        let same = |r: &&mut ObjectLookup| {
+            (r.class == lost || row.class == lost)
+                && ObjectLookup { class: row.class, ..**r } == row
+        };
+        match site.rows.iter_mut().find(same) {
+            Some(r) if r.class == lost => *r = row,
+            Some(_) => {}
+            None => site.rows.push(row),
         }
     }
 
@@ -401,19 +442,30 @@ impl WrittenRefs {
         }
     }
 
-    /// Whether stored site `id` is one the recorder makes: an unrooted
-    /// component without a prefix, whose rows are well formed and distinct.
+    /// Whether stored site `id` is one the recorder makes: a component
+    /// without another before it, whose rows are well formed and distinct
+    /// and fit its form.
     pub(super) fn object_site_well_formed(entry: &super::WrittenRef, site: &ObjectSite) -> bool {
         let mut seen = FxHashSet::default();
+        let rooted = site.form == ObjectSiteForm::Rooted;
+        let root = if rooted { QualLink::Global } else { QualLink::None };
         entry.role == RefRole::Nns
-            && entry.qualifier.link() == QualLink::None
+            && entry.qualifier.link() == root
             && ObjectLookupGaps::from_bits(site.gaps.0).is_some()
-            && site.rows.iter().all(|r| r.well_formed() && seen.insert(*r))
+            && site.rows.iter().all(|r| {
+                r.well_formed()
+                    && (r.outcome == ObjectLookupOutcome::NotLookedUp) == rooted
+                    && seen.insert(*r)
+            })
     }
 
-    /// The dump's `obj-lookup=` field (§18.7.5): nothing in it depends on
-    /// the unit but which specializations it has.
+    /// The dump's `obj-lookup=` field (§18.7.5), nothing for a site without
+    /// evidence: nothing in it depends on the unit but which
+    /// specializations it has.
     pub(super) fn dump_object_site(site: &ObjectSite, ast: &Ast, out: &mut String) {
+        if !site.has_evidence() {
+            return;
+        }
         out.push_str(" obj-lookup=");
         out.push_str(site.site.name());
         out.push_str(",base=");
@@ -452,9 +504,6 @@ impl WrittenRefs {
         rows.sort();
         rows.dedup();
         items.extend(rows);
-        if items.is_empty() {
-            out.push_str("none");
-        }
         out.push_str(&items.join(";"));
     }
 }

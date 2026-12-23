@@ -67,7 +67,7 @@ pub use marks::{
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
 pub(crate) use ns_layout::{MacroDestination, NsLayout};
 pub use object_lookup::{
-    ObjectLookup, ObjectLookupGaps, ObjectLookupKey, ObjectLookupOutcome, ObjectSite,
+    ObjectClass, ObjectLookup, ObjectLookupGaps, ObjectLookupKey, ObjectLookupOutcome, ObjectSite,
     ObjectSiteForm,
 };
 pub use outcome::{

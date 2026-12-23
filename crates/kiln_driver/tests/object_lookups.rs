@@ -35,6 +35,11 @@ fn each_mode(label: &str, src: &str, check: impl Fn(&FrontEnd<'_, '_>, &str) + S
             let mut opts = FrontEndOptions::default();
             opts.written_refs = true;
             opts.pp_record = true;
+            opts.written_ref_keys = true;
+            opts.decl_extents = true;
+            opts.pp_record_scope = kiln_pp::PpRecordScope::Full;
+            opts.token_table = true;
+            opts.record_lookups = true;
             let report = run_front_end("kiln++", &args, opts, |fe| check(fe, &what)).unwrap();
             assert_eq!(report.errors, 0, "{what}: {:?}", report.first_error);
         }
@@ -76,16 +81,14 @@ fn expect(label: &str, src: &str, want: &[&str]) {
     each_mode(label, src, |fe, what| assert_eq!(sites(fe), want, "{what}"));
 }
 
-/// The entry of the `Nns` component `text` on `line`.
+/// The entry of the last `Nns` component `text` on `line`.
 fn component(fe: &FrontEnd<'_, '_>, line: u32, text: &str) -> WrittenRefId {
-    let mut found = fe.ast.written_refs.iter().filter(|(_, r)| {
+    let found = fe.ast.written_refs.iter().filter(|(_, r)| {
         r.role == RefRole::Nns
             && fe.sm.span_text(r.range) == Some(text)
             && fe.sm.line_col(fe.sm.spelling_loc(r.range.lo)).unwrap().line == line
     });
-    let id = found.next().unwrap_or_else(|| panic!("{line} {text}")).0;
-    assert!(found.next().is_none(), "{line} {text}: written once");
-    id
+    found.last().unwrap_or_else(|| panic!("{line} {text}")).0
 }
 
 /// Every query that can answer `Ok` for component `id`, with its name.
@@ -183,7 +186,7 @@ fn outcomes() {
         OUTCOMES,
         &[
             "13 legacy: <None>=not-found; <Other>=different(Other::legacy)",
-            "14 Base: <None>=not-found; <NoScope>=different(NoScope::Base); \
+            "14 Base: <NoScope>=different(NoScope::Base); <None>=not-found; \
              <SameBase>=same(legacy::B); <Two>=ambiguous",
             "15 legacy: <Derived>=not-found",
         ],
@@ -275,6 +278,193 @@ int main() { return D<Other>{}.f(); }
         assert!(fe.ast.written_refs.object_site(id).is_some(), "{what}");
         assert!(!answers(fe, id).iter().any(|(_, a)| *a == Err(RequalReason::ObjectClassLookup)));
     });
+}
+
+/// Programs `edit` of which moves a call: respelling the first name of the
+/// qualifier, or dropping the `::` before it, makes a specialization look a
+/// name up in the object's class that the written one did not. The runs of
+/// the edited programs are in the comments (before -> after).
+fn first_names(body: &str) -> String {
+    format!(
+        "\
+namespace acme {{ namespace In {{ struct IB {{ int m() {{ return 1; }} }}; }} }}
+namespace In = acme::In; using acme::In::IB;
+struct OB {{ int m() {{ return 2; }} }};
+struct HasIn : OB {{ struct In {{ typedef OB IB; }}; }};
+struct HasAcme : OB {{ struct acme {{ struct In {{ typedef OB IB; }}; }}; }};
+struct None {{}};
+struct Der : acme::In::IB {{}}; struct DerIn : acme::In::IB, HasIn {{}};
+{body}
+"
+    )
+}
+
+/// The answers for component `text` of line 8 with its first `replaced`
+/// components, itself included, replaced by `path`.
+fn respelled(
+    fe: &FrontEnd<'_, '_>,
+    text: &str,
+    replaced: u8,
+    path: &[&str],
+    rooted: bool,
+) -> Result<(), RequalReason> {
+    let ast = fe.ast;
+    let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+    let row = component(fe, 8, text);
+    let entity = ast.written_refs.get(row).entity.unwrap();
+    let target = NsRef::Real(ast.resolve_alias(entity));
+    let path: Vec<_> = path.iter().map(|p| ast.symbols().intern(p)).collect();
+    respell_admissible_written(&session, row, replaced, target, &path, rooted)
+}
+
+/// An edit that makes the object's class be asked for another first name is
+/// refused if one specialization's class has that name, and answered where
+/// none has it.
+#[test]
+fn a_new_first_name_is_looked_up_in_the_rows() {
+    use RequalReason::{NoEvidence, ObjectClassLookup};
+    let member = |of: &str, object: &str, calls: &str| {
+        first_names(&format!(
+            "template <class T> struct S {{ struct L : acme::In::IB {{}}; int f() {{ L l; return l.{object}::IB::m(); }} }};
+template <> struct S<int>::L : acme::In::IB, {of} {{}};
+int main() {{ return {calls}; }}"
+        ))
+    };
+    let local = |object: &str, calls: &str| {
+        first_names(&format!(
+            "template <class T> int f(T) {{ struct L : T, acme::In::IB {{}} l; return l.{object}::IB::m(); }}
+int main() {{ return {calls}; }}"
+        ))
+    };
+    let object = |object: &str, calls: &str| {
+        first_names(&format!(
+            "template <class T> int g(T t) {{ return t.{object}::IB::m(); }}
+int main() {{ return {calls}; }}"
+        ))
+    };
+    let both = "S<char>().f() + S<int>().f()";
+    type Edit<'a> = (&'a str, u8, &'a [&'a str], bool);
+    let cases: [(&str, String, Edit<'_>, Result<(), RequalReason>); 12] = [
+        // `In::` -> `acme::In::`: clang 1 -> 2 for S<int>.
+        (
+            "prefix",
+            member("HasAcme", "In", both),
+            ("In", 1, &["acme", "In"], false),
+            Err(ObjectClassLookup),
+        ),
+        ("prefix_none", member("None", "In", both), ("In", 1, &["acme", "In"], false), Ok(())),
+        ("prefix_rooted", member("HasAcme", "In", both), ("In", 1, &["acme", "In"], true), Ok(())),
+        (
+            "prefix_unused",
+            member("HasAcme", "In", "0"),
+            ("In", 1, &["acme", "In"], false),
+            Err(NoEvidence),
+        ),
+        // `acme::In::` -> `In::`: clang 1 -> 2 for S<int>.
+        (
+            "drop",
+            member("HasIn", "acme::In", both),
+            ("In", 2, &["In"], false),
+            Err(ObjectClassLookup),
+        ),
+        // `::acme::In::` -> `acme::In::`, a member class.
+        (
+            "root",
+            member("HasAcme", "::acme::In", both),
+            ("In", 2, &["acme", "In"], false),
+            Err(ObjectClassLookup),
+        ),
+        (
+            "root_none",
+            member("None", "::acme::In", both),
+            ("In", 2, &["acme", "In"], false),
+            Ok(()),
+        ),
+        (
+            "root_kept",
+            member("HasAcme", "::acme::In", both),
+            ("In", 2, &["acme", "In"], true),
+            Ok(()),
+        ),
+        // The new name comes from the dependent base only.
+        (
+            "base",
+            local("::acme::In", "f(None()) + f(HasAcme())"),
+            ("In", 2, &["acme", "In"], false),
+            Err(ObjectClassLookup),
+        ),
+        ("base_none", local("::acme::In", "f(None())"), ("In", 2, &["acme", "In"], false), Ok(())),
+        // An object of dependent type: clang and kiln 1 -> 2.
+        (
+            "object",
+            object("::acme::In", "g(Der()) + g(DerIn())"),
+            ("In", 2, &["In"], false),
+            Err(ObjectClassLookup),
+        ),
+        ("object_none", object("::acme::In", "g(Der())"), ("In", 2, &["In"], false), Ok(())),
+    ];
+    for (name, src, (text, replaced, path, rooted), want) in &cases {
+        each_mode(&format!("object_lookup_first_{name}"), src, |fe, what| {
+            assert_eq!(respelled(fe, text, *replaced, path, *rooted), *want, "{what}");
+        });
+    }
+}
+
+/// What the first name of the sites on line 8 is in each specialization:
+/// `None` for the definition context's, else the entity (or the outcome) in
+/// the object's class. Panics on a gap or on two rows of one key.
+fn bindings(src: &str, label: &str) -> Vec<(String, Option<String>)> {
+    let out = std::sync::Mutex::new(None);
+    each_mode(label, src, |fe, what| {
+        let ast = fe.ast;
+        let names = kiln_ast::dump::AstNames::new(ast);
+        let mut rows: Vec<(String, Option<String>)> = Vec::new();
+        for (id, site) in ast.written_refs.object_sites() {
+            assert!(site.gaps().is_empty(), "{what}");
+            for (r, key) in site.rows().iter().zip(ast.object_lookup_keys(fe.sm, id)) {
+                let found = r.entity.map_or(r.outcome.name().to_owned(), |d| names.decl_key(d));
+                rows.push((key.unwrap().args, (!r.outcome.keeps_definition()).then_some(found)));
+            }
+        }
+        rows.sort();
+        assert!(rows.windows(2).all(|w| w[0].0 != w[1].0), "{what}: {rows:?}");
+        let mut out = out.lock().unwrap();
+        assert_eq!(*out.get_or_insert_with(|| rows.clone()), rows, "{what}");
+    });
+    out.into_inner().unwrap().unwrap()
+}
+
+/// The records of a program before and after an edit that makes the object's
+/// class be asked for another name differ for exactly the specializations
+/// whose call moves (clang: 1 -> 2 for `<int>`, 1 -> 1 for `<char>`), and a
+/// specialization that is only named (`<long>`) has a row in neither.
+#[test]
+fn an_edit_that_moves_a_call_changes_its_row() {
+    let program = |of: &str, qualifier: &str| {
+        first_names(&format!(
+            "template <class T> struct S {{ struct L : acme::In::IB {{}}; int f() {{ L l; return l.{qualifier}::m(); }} }};
+template <> struct S<int>::L : acme::In::IB, {of};
+typedef S<long> Named; Named *named;
+int main() {{ return S<char>().f() + S<int>().f(); }}"
+        ))
+    };
+    let row = |args: &str, found: Option<&str>| (args.to_owned(), found.map(str::to_owned));
+    let kept = [row("<char>", None), row("<int>", None)];
+    for (label, of, before, after, found) in [
+        ("root", "HasAcme {}", "::acme::In::IB", "acme::In::IB", "HasAcme::acme"),
+        ("name", "HasAcme {}", "In::IB", "acme::In::IB", "HasAcme::acme"),
+        // Here the class of every specialization has the name (the
+        // injected-class-name `IB`), and it is the definition's.
+        ("type", "OB { typedef OB IB; }", "::IB", "IB", "OB"),
+    ] {
+        let label = format!("object_lookup_edit_{label}");
+        assert_eq!(bindings(&program(of, before), &format!("{label}_before")), kept);
+        assert_eq!(
+            bindings(&program(of, after), &format!("{label}_after")),
+            [row("<char>", None), row("<int>", Some(found))],
+            "{label}"
+        );
+    }
 }
 
 /// The key of a row is the same in two units that read the header at
@@ -391,8 +581,9 @@ struct OB { int m() { return 50; } };
 struct None {};
 struct Other : OB { struct legacy { typedef OB B; }; };
 template <class T> int g(T) { struct L : T, legacy::B {} l; return l.legacy::B::m(); }
+template <class T> struct A { struct K : legacy::B {}; int f() { K k; return k.legacy::B::m(); } };
 template <class T> int d(T t) { return t.legacy::B::m(); }
-inline int here() { return g(None{}); }
+inline int here() { return g(None{}) + A<int>{}.f(); }
 ";
     let use_of = "int use() { return g(Other{}) + here(); }\n";
     std::fs::write(dir.join("h.h"), body).unwrap();
@@ -420,7 +611,7 @@ inline int here() { return g(None{}); }
             [
                 "templated-class,base=yes,name:{<None>}=not-found;\
                  {<Other>}=different(Other::legacy)",
-                "dependent-object,base=unknown,name,replaceable:none",
+                "templated-class,base=no,name,replaceable:{<int>}=not-found",
             ],
             "{level}"
         );

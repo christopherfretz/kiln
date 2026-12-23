@@ -326,6 +326,7 @@ impl Sema<'_, '_> {
         self.written_walk_prov.nns_found_shadow = None;
         self.written_walk_prov.nns_member_class_found = false;
         self.written_walk_prov.nns_dep_member_first = None;
+        self.written_walk_prov.nns_rooted_member = None;
         if let Some((p, pn)) = prefix
             && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
@@ -339,6 +340,11 @@ impl Sema<'_, '_> {
         let chain = self.templ.member_dependent_chain.take();
         let dep_member_qual =
             if prefix.is_none() { self.def_only_site(scope_dep, scope) } else { None };
+        if let Some((_, pn)) = prefix
+            && matches!(self.ast.types.nns_view(pn), Nns::Global)
+        {
+            self.written_walk_prov.nns_rooted_member = self.def_only_site(scope_dep, scope);
+        }
         if prefix.is_none()
             && let Some(scope) = scope
             && let Some(r) = self.member_qualifier_first(scope, name, loc)

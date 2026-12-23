@@ -2021,9 +2021,9 @@ impl Ast {
 mod tests {
     use super::*;
     use crate::written_refs::{
-        DeductionStep, DefOnlyObject, DefOnlyRoute, DefOnlySite, DependentBaseAnswer, ObjectLookup,
-        ObjectLookupGaps, ObjectLookupOutcome, ObjectSiteForm, RefLookup, RefQualifier, RefRole,
-        RouteState,
+        DeductionStep, DefOnlyObject, DefOnlyRoute, DefOnlySite, DependentBaseAnswer, ObjectClass,
+        ObjectLookup, ObjectLookupGaps, ObjectLookupOutcome, ObjectSiteForm, RefLookup,
+        RefQualifier, RefRole, RouteState,
     };
     use kiln_source::Span;
 
@@ -5173,7 +5173,8 @@ mod tests {
         assert_eq!(refs.object_site_at(Loc::from_raw(20)), Some(w));
         assert_eq!(refs.object_site_root(m), Some(w));
         assert!(!refs.object_site(w).unwrap().contradicts_definition());
-        let row = |outcome, entity| ObjectLookup { spec: tu, class: Some(tu), outcome, entity };
+        let class = ObjectClass::Known(tu);
+        let row = |outcome, entity| ObjectLookup { spec: tu, class, outcome, entity };
         let not_found = row(ObjectLookupOutcome::NotFound, None);
         let other = row(ObjectLookupOutcome::Different, Some(tu));
         refs.note_object_lookup(w, not_found);
@@ -5200,6 +5201,16 @@ mod tests {
         assert_eq!(back.written_refs.object_site_at(Loc::from_raw(20)), Some(w));
         back.written_refs.note_object_lookup(w, not_found);
         assert_eq!(back.written_refs.object_site(w).unwrap().rows().len(), 2);
+
+        // A class that was not carried: the row that knows it takes over.
+        let lost = ObjectLookup { class: ObjectClass::NotCarried, ..not_found };
+        let refs = &mut back.written_refs;
+        refs.object_lookups.sites.insert(w, site());
+        refs.object_lookups.seen.clear();
+        for r in [lost, not_found, not_found] {
+            refs.note_object_lookup(w, r);
+        }
+        assert_eq!(refs.object_site(w).unwrap().rows(), [not_found]);
 
         // Two sites whose accesses have one location: neither is known.
         let refs = &mut ast.written_refs;

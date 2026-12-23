@@ -11,7 +11,9 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::NnsId;
 use kiln_ast::templates::is_template_kind;
 use kiln_ast::types::Nns;
-use kiln_ast::written_refs::{ObjectLookup, ObjectLookupGaps, ObjectLookupOutcome, WrittenRefId};
+use kiln_ast::written_refs::{
+    ObjectClass, ObjectLookup, ObjectLookupGaps, ObjectLookupOutcome, ObjectSiteForm, WrittenRefId,
+};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
@@ -65,14 +67,24 @@ impl Substituter<'_, '_, '_> {
             // Still dependent: a later instantiation forms the access again.
             return;
         }
+        let rooted = self
+            .sema
+            .ast
+            .written_refs
+            .object_site(site)
+            .is_some_and(|s| s.form == ObjectSiteForm::Rooted);
         // The class of `x->m` through `operator->` is not known here.
         let obj = if object.arrow { t.pointee(bt) } else { Some(bt) };
         let Some(obj) = obj else { return self.note_object_gap(site) };
         let Some(rec) = t.as_record(obj) else {
             // Only a class has members to look the name up in.
-            return self.note_object_row(site, None, O::NotFound, None);
+            let outcome = if rooted { O::NotLookedUp } else { O::NotFound };
+            return self.note_object_row(site, ObjectClass::NoClass, outcome, None);
         };
-        let class = self.sema.ast.definition(rec).unwrap_or(rec);
+        let class = ObjectClass::Known(self.sema.ast.definition(rec).unwrap_or(rec));
+        if rooted {
+            return self.note_object_row(site, class, O::NotLookedUp, None);
+        }
         let Some((root, name)) = self.pattern_first_name(e) else {
             return self.note_object_gap(site);
         };
@@ -84,7 +96,7 @@ impl Substituter<'_, '_, '_> {
             ObjectClassQualifier::Ambiguous(_) => (O::Ambiguous, None),
             ObjectClassQualifier::NotKnown => return self.note_object_gap(site),
         };
-        self.note_object_row(site, Some(class), outcome, entity);
+        self.note_object_row(site, class, outcome, entity);
     }
 
     fn note_object_gap(&mut self, site: WrittenRefId) {
@@ -94,7 +106,7 @@ impl Substituter<'_, '_, '_> {
     fn note_object_row(
         &mut self,
         site: WrittenRefId,
-        class: Option<DeclId>,
+        class: ObjectClass,
         outcome: ObjectLookupOutcome,
         entity: Option<DeclId>,
     ) {

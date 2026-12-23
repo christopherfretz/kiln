@@ -52,7 +52,7 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::written_refs::{
     CallerEvent, DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer,
-    FormedType, InstReach, LookupMark, MARK_IMPORTED, ObjectLookup, ObjectLookupGaps,
+    FormedType, InstReach, LookupMark, MARK_IMPORTED, ObjectClass, ObjectLookup, ObjectLookupGaps,
     ObjectLookupOutcome, ObjectSite, ObjectSiteForm,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
@@ -181,6 +181,9 @@ pub(super) struct DefOnlyRec {
     routes: Vec<(u32, u32, Vec<QualStepRec>)>,
 }
 
+/// The class of an [`ObjectSiteRec`] row is one the image does not carry.
+const CLASS_NOT_CARRIED: u8 = 0x80;
+
 /// What instantiations found in the object's class for the first name of a
 /// member-access qualifier (spec/ast.md §18.16.10, WP-5770).
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -196,7 +199,9 @@ pub(super) struct ObjectSiteRec {
     /// [`ObjectLookupGaps::bits`].
     gaps: u8,
     /// `(spec, class, entity, outcome)`: declaration words, `NONE` for no
-    /// class or entity, and the index in [`ObjectLookupOutcome::ALL`].
+    /// class or entity, and the index in [`ObjectLookupOutcome::ALL`], with
+    /// [`CLASS_NOT_CARRIED`] for a class the image does not carry (then
+    /// `NONE`).
     rows: Vec<(u32, u32, u32, u8)>,
 }
 
@@ -1027,10 +1032,18 @@ impl Writer<'_, '_, '_> {
             let mut gaps = site.gaps().bits();
             let mut rows = Vec::with_capacity(site.rows().len());
             for r in site.rows() {
-                let word = |d: Option<DeclId>| d.map_or(Some(NONE), |d| self.ref_word(d));
-                match (self.ref_word(r.spec), word(r.class), word(r.entity)) {
-                    (Some(spec), Some(class), Some(entity)) => {
-                        rows.push((spec, class, entity, r.outcome as u8));
+                let (class, lost) = match r.class {
+                    ObjectClass::Known(d) => match self.ref_word(d) {
+                        Some(class) => (class, 0),
+                        None => (NONE, CLASS_NOT_CARRIED),
+                    },
+                    ObjectClass::NoClass => (NONE, 0),
+                    ObjectClass::NotCarried => (NONE, CLASS_NOT_CARRIED),
+                };
+                let entity = r.entity.map_or(Some(NONE), |d| self.ref_word(d));
+                match (self.ref_word(r.spec), entity) {
+                    (Some(spec), Some(entity)) => {
+                        rows.push((spec, class, entity, r.outcome as u8 | lost));
                     }
                     _ => gaps |= ObjectLookupGaps::NOT_CARRIED.bits(),
                 }
@@ -4093,20 +4106,29 @@ fn object_sites_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
     t.object_sites.windows(2).all(|w| w[0].entry < w[1].entry)
         && t.object_sites.iter().all(|s| {
             let mut seen = FxHashSet::default();
+            let rooted = s.form == ObjectSiteForm::Rooted as u8;
+            let root = if rooted { Q_GLOBAL } else { NONE };
             t.entries
                 .get(s.entry as usize)
-                .is_some_and(|e| e.role == RefRole::Nns as u8 && e.words[5] == NONE)
+                .is_some_and(|e| e.role == RefRole::Nns as u8 && e.words[5] == root)
                 && usize::from(s.site) < DefOnlySite::ALL.len()
                 && usize::from(s.base) < DependentBaseAnswer::ALL.len()
                 && usize::from(s.form) < ObjectSiteForm::ALL.len()
                 && ObjectLookupGaps::from_bits(s.gaps).is_some()
                 && s.rows.iter().all(|&row| {
                     let (spec, class, entity, outcome) = row;
-                    let Some(&o) = O::ALL.get(usize::from(outcome)) else { return false };
+                    let lost = outcome & CLASS_NOT_CARRIED != 0;
+                    let Some(&o) = O::ALL.get(usize::from(outcome & !CLASS_NOT_CARRIED)) else {
+                        return false;
+                    };
                     seen.insert(row)
+                        && (o == O::NotLookedUp) == rooted
                         && word_ok(spec)
-                        && if class == NONE { o == O::NotFound } else { word_ok(class) }
-                        && if matches!(o, O::NotFound | O::Ambiguous) {
+                        && match class {
+                            NONE => lost || matches!(o, O::NotFound | O::NotLookedUp),
+                            class => !lost && word_ok(class),
+                        }
+                        && if matches!(o, O::NotFound | O::Ambiguous | O::NotLookedUp) {
                             entity == NONE
                         } else {
                             entity != NONE && word_ok(entity)
@@ -5629,11 +5651,16 @@ impl Sema<'_, '_> {
                 refs.note_object_lookup_gap(id, gaps);
             }
             for &(spec, class, entity, outcome) in &rec.rows {
-                match (dec(spec), class == NONE, dec(class), entity == NONE, dec(entity)) {
-                    (Some(spec), no_class, class, no_entity, entity)
-                        if no_class == class.is_none() && no_entity == entity.is_none() =>
-                    {
-                        let outcome = ObjectLookupOutcome::ALL[usize::from(outcome)];
+                let lost = outcome & CLASS_NOT_CARRIED != 0;
+                let class = match dec(class) {
+                    Some(class) => ObjectClass::Known(class),
+                    None if class == NONE && !lost => ObjectClass::NoClass,
+                    None => ObjectClass::NotCarried,
+                };
+                match (dec(spec), entity == NONE, dec(entity)) {
+                    (Some(spec), no_entity, entity) if no_entity == entity.is_none() => {
+                        let outcome = usize::from(outcome & !CLASS_NOT_CARRIED);
+                        let outcome = ObjectLookupOutcome::ALL[outcome];
                         refs.note_object_lookup(id, ObjectLookup { spec, class, outcome, entity });
                     }
                     _ => refs.note_object_lookup_gap(id, ObjectLookupGaps::NOT_CARRIED),
@@ -7630,7 +7657,14 @@ mod tests {
             t.entries[e].role = RefRole::Nns as u8;
             t.entries[e].words[5] = NONE;
         }
-        let rows = vec![(1, 1, 1, 2), (1, 1, NONE, 0), (1, NONE, NONE, 0), (1, 1, NONE, 4)];
+        t.entries[3].words[5] = Q_GLOBAL;
+        let rows = vec![
+            (1, 1, 1, 2),
+            (1, 1, NONE, 0),
+            (1, NONE, NONE, 0),
+            (1, 1, NONE, 4),
+            (1, NONE, 1, 2 | CLASS_NOT_CARRIED),
+        ];
         t.object_sites = vec![
             ObjectSiteRec {
                 site: 1,
@@ -7640,10 +7674,16 @@ mod tests {
                 rows,
                 ..Default::default()
             },
-            ObjectSiteRec { entry: 3, gaps: 9, ..Default::default() },
+            ObjectSiteRec {
+                entry: 3,
+                form: 3,
+                gaps: 9,
+                rows: vec![(1, 1, NONE, 5)],
+                ..Default::default()
+            },
         ];
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
-        let corrupt: [Corrupt; 14] = [
+        let corrupt: [Corrupt; 18] = [
             ("unsorted", |t| t.object_sites.swap(0, 1)),
             ("twice", |t| t.object_sites[1].entry = 0),
             ("past the entries", |t| t.object_sites[1].entry = 4),
@@ -7651,13 +7691,17 @@ mod tests {
             ("rooted", |t| t.entries[0].words[5] = Q_GLOBAL),
             ("unknown site", |t| t.object_sites[0].site = 3),
             ("unknown answer", |t| t.object_sites[0].base = 3),
-            ("unknown form", |t| t.object_sites[0].form = 3),
+            ("unknown form", |t| t.object_sites[0].form = 4),
             ("unknown gap", |t| t.object_sites[0].gaps = 16),
-            ("unknown outcome", |t| t.object_sites[0].rows[0].3 = 5),
+            ("unknown outcome", |t| t.object_sites[0].rows[0].3 = 6),
             ("no entity", |t| t.object_sites[0].rows[0].2 = NONE),
             ("entity of nothing", |t| t.object_sites[0].rows[1].2 = 1),
             ("repeated row", |t| t.object_sites[0].rows[1] = (1, NONE, NONE, 0)),
             ("ambiguous in no class", |t| t.object_sites[0].rows[3].1 = NONE),
+            ("a rooted form without the `::`", |t| t.entries[3].words[5] = NONE),
+            ("a name behind the `::`", |t| t.object_sites[1].form = 0),
+            ("looked up behind the `::`", |t| t.object_sites[0].rows[1].3 = 5),
+            ("a class not carried", |t| t.object_sites[0].rows[4].1 = 1),
         ];
         for (what, mutate) in corrupt {
             let mut bad = img.clone();

@@ -14720,9 +14720,10 @@ After `exp=` (§18.6), in this order and each only when present:
   `routes=`;
 - `obj-lookup=<site>,base=<answer>,<form>[,replaceable]:<items>` (§18.16.10,
   WP-5770): what this unit's instantiations found for the name in the
-  object's class. `<site>` and `<answer>` are those of `def-only=`; `<form>`
-  is `name`, `template-id` or `template-kw`. `<items>` is `none` (no
-  evidence) or, joined by `;`, the gaps as `incomplete(<gap>)` with `<gap>`
+  object's class. Printed only for a site with a row or a gap: a line
+  without the field is no evidence. `<site>` and `<answer>` are those of
+  `def-only=`; `<form>` is `name`, `template-id`, `template-kw` or `rooted`.
+  `<items>` is, joined by `;`, the gaps as `incomplete(<gap>)` with `<gap>`
   one of `not-known`, `no-specialization`, `no-access` and `not-carried`,
   then the rows as `{<args>}=<outcome>[(<entity>)]`, sorted by text, a row
   without a key as `{no-key}=...`. Arguments keep their spaces. Nothing in
@@ -26401,21 +26402,24 @@ pub struct ObjectSite {            // WrittenRefs::object_site(id)
     pub object_dependent_base: DependentBaseAnswer,
     pub replaceable: bool,         // an explicit specialization can replace
                                    // the object's class
-    pub form: ObjectSiteForm,      // Name, TemplateId, TemplateKeyword
+    pub form: ObjectSiteForm,      // Name, TemplateId, TemplateKeyword, Rooted
 }                                  // rows(), gaps(), contradicts_definition()
 pub struct ObjectLookup {
     pub spec: DeclId,              // the specialization
-    pub class: Option<DeclId>,     // the object's class; None: no class
+    pub class: ObjectClass,        // Known(class), NoClass or NotCarried
     pub outcome: ObjectLookupOutcome,
     pub entity: Option<DeclId>,    // what the found member names
 }
 ```
 
-**Sites.** Every unrooted first component of a qualifier after `.` or `->`
+**Sites.** Every first component of a qualifier after `.` or `->`
 for which one of the three forms of §18.16.9 holds, also where that section
 has no record (a type name on an object of dependent type or of a local or
 member class). `object_site_root(id)` goes from any component, or from the
-member name, to its site. A `::`-rooted qualifier has none.
+member name, to its site. Behind a leading `::` (`l.::legacy::B::m()`)
+nothing is looked up in the object's class, but without the `::` it would
+be: such a component is a site of form `Rooted`, and its rows say of which
+class the object is.
 
 **Rows.** `NotFound`: the class has no type or namespace of that name, or the
 object is no class. `Same`: it has one that names what the definition
@@ -26424,10 +26428,13 @@ context found (an injected-class-name, a typedef of the same class).
 nothing. `Ambiguous`: two bases disagree ([class.member.lookup]/6).
 `Undecided`: it has one, and whether that is the definition's is not known
 (the definition's name is a template parameter or a class of the pattern).
+`NotLookedUp`: the site is `Rooted`.
 Access is not looked at: a private member counts as found. The answer is the
 one `Sema::lookup_object_class_qualifier` gives after the access is formed
 and its object's class complete. The recorder instantiates and completes
-nothing and changes no binding.
+nothing and changes no binding. `NotFound`, `Same` and `NotLookedUp` all
+mean that the call uses what the definition context found
+(`ObjectLookupOutcome::keeps_definition`).
 
 **Gaps.** What the rows do not say is a gap of the site, never `NotFound`:
 `NOT_KNOWN` (the class is incomplete, the object is reached through an
@@ -26435,7 +26442,10 @@ overloaded `operator->`, or the first component is no plain name),
 `NO_SPECIALIZATION` (the lookup ran for a signature that is being deduced, an
 alias, a default argument or a constraint), `NO_ACCESS` (the member access
 could not be tied to the site) and `NOT_CARRIED` (a module image or its
-importer lacks a declaration of a row). A substitution whose object is still
+importer lacks the specialization or the entity of a row). An image does not
+carry a class declared in a function template or a member class that nothing
+in it names; the row stays without the class (`ObjectClass::NotCarried`)
+until the importer forms the access itself. A substitution whose object is still
 dependent records nothing: a later one forms the access again. The row of a
 substitution that failed stays.
 
@@ -26452,8 +26462,17 @@ that could be looked up and is no site.
   shared text joins the records of every unit that reads it: a site is
   refused if any unit has a row that is not `NotFound` or `Same`, or a gap.
 - Missing data reads as incomplete, never as "not found".
-- Rewriting a qualifier can also introduce such a lookup: the record is
-  about the name that is written, not about one a client proposes.
+- The printed rows and the keys speak only about the name as written. For an
+  edit that changes the first name or drops the leading `::`, ask the query,
+  in every unit.
+- The rows of a program before and after an edit compare by specialization:
+  a call moved where one of the two does not keep the definition's name, or
+  both name another entity. `NotFound`, `Same` and `NotLookedUp` are equal
+  for this: `l.::B::m()` and `l.B::m()` differ in the word where the class
+  has `B` as its base's injected-class-name, and the call is the same. The
+  offset in the key is the one of the edited text.
+- A specialization that is only named has no row; one whose access was
+  instantiated has a row or its site has a gap.
 
 **Keys.** `Ast::object_lookup_keys(sm, id)` names each row independently of
 the unit: the file and byte offset of the site's name, and the canonical
@@ -26473,6 +26492,24 @@ an `Ok` is turned into a refusal, so no other reason changes. Rows on the
 current instantiation (`this->`) keep their answers: every compiler keeps the
 definition's name there.
 
+A respelling can make the object's class be asked for another name than the
+written one: with another first component (`l.In::` to `l.acme::In::`), or
+without the leading `::`. Then the class of every row is searched for the new
+first name, as a name before `::` ([basic.lookup.qual.general]/1: namespaces,
+types and templates whose specializations are types, bases included). One
+class that has it is enough to refuse (`ObjectClassLookup`); no row, a gap, or
+a class that is incomplete or not carried is refused as `NoEvidence`. The
+search is a pure lookup in finished classes: it completes and instantiates
+nothing. A respelling behind `::` asks nothing of the class.
+
+| edit | rows | answer |
+|---|---|---|
+| `l.::acme::In::` to `l.acme::In::` | no class has `acme` | as before |
+| the same | one class has `acme`, its own or a base's | `ObjectClassLookup` |
+| the same | none, a gap, a class not known | `NoEvidence` |
+| `l.In::` to `l.acme::In::`, `l.acme::In::` to `l.In::` | as above, if the site itself is not refused | as above |
+| `l.::acme::In::` to `l.::other::In::` | any | as before |
+
 | query | `l.In::IB::m()`, a dependent base, before | after |
 |---|---|---|
 | `projected_ref_owner` | the owner the definition finds | `ObjectClassLookup` |
@@ -26490,12 +26527,12 @@ dependent object is refused as `DependentMemberQualifier`, like the others.
 (`WrittenRefsSection::object_sites`, `FORMAT_VERSION` 366) and module
 declaration images do (`object_sites` in `refs`, `IMAGE_VERSION` 302); the
 unit that reads them adds the rows of its own instantiations. A section with
-an entry out of range or out of order, one that is no unrooted qualifier
-component, an unknown word, or a row that is repeated or malformed is
+an entry out of range or out of order, one that is no first qualifier
+component or whose form disagrees with its leading `::`, an unknown word, or a row that is repeated or malformed is
 refused.
 
 **Cost.** Off, one lookup in an empty map per substituted member access. On,
-one class member lookup per instantiated site.
+one class member lookup per instantiated site that is not `Rooted`.
 
 Tests: `crates/kiln_driver/tests/object_lookups.rs`,
 `crates/kiln_ast/src/written_refs_carry.rs`

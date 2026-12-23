@@ -2826,7 +2826,7 @@ fn check_spelling(
     proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
     let path = check_spelling_inner(session, id, replaced, target, rooted, declarative, proposed)?;
-    object_lookup::check(session, id)?;
+    object_lookup::check_spelling(session, id, replaced, &path, rooted)?;
     Ok(path)
 }
 
