@@ -360,6 +360,29 @@ fn version_without_a_stored_one() {
     }
 }
 
+/// Links to a driver that stores no version: the name the links end in
+/// gives it, whatever the invoked name is.
+#[test]
+fn version_and_name_come_from_the_resolved_file() {
+    let (_guard, root) = root("gcc-selection-resolved");
+    let args = ["--target=x86_64-linux-gnu"];
+    let two = root.join("two");
+    let two_gccs = ["13", "14"].map(|v| installation(&two, X86, v, 0));
+    install(&two.join("bin/g++-13"), &gcc_driver("", X86));
+    for name in ["g++", "g++-14", "mycxx"] {
+        link("g++-13", &two.join("bin").join(name));
+        let want = (Some(two_gccs[0].clone()), GccOrigin::Program, None);
+        assert_eq!(Command::new(two.join("bin").join(name), &args, &root).answer(), want, "{name}");
+    }
+
+    // `14` names the directory `14.2.0`, and not `13.3.0`.
+    let full = root.join("full");
+    let full_gccs = ["14.2.0", "15.1.0"].map(|v| installation(&full, X86, v, 0));
+    install(&full.join("bin/g++-14"), &gcc_driver("", X86));
+    let want = (Some(full_gccs[0].clone()), GccOrigin::Program, None);
+    assert_eq!(Command::new(full.join("bin/g++-14"), &args, &root).answer(), want);
+}
+
 /// Every reason, and that `--sysroot` then means what it means for kiln
 /// under its own name.
 #[test]
@@ -386,6 +409,10 @@ fn a_program_that_falls_back() {
     install(&prefix("cross").join("bin/g++"), &gcc_driver("14.2.0", ARM));
     installed("named");
     install(&prefix("named").join("bin/aarch64-linux-gnu-g++-14"), &gcc14);
+    // The triple of the resolved name counts too.
+    installed("renamed");
+    install(&prefix("renamed").join("bin/aarch64-linux-gnu-g++"), &gcc14);
+    link("aarch64-linux-gnu-g++", &prefix("renamed").join("bin/g++"));
     install(&prefix("empty").join("bin/g++"), &gcc14);
     installed("missing");
     install(&prefix("missing").join("bin/g++"), &gcc_driver("15.1.0", X86));
@@ -393,16 +420,15 @@ fn a_program_that_falls_back() {
     install(&prefix("clang").join("bin/clang++"), &other_program());
 
     let source = unit(&root, 12);
+    let other_target = Some(ProgramGccUnused::TripleMismatch { triple: Some(ARM.to_owned()) });
+    let other_target_note = "its target 'aarch64-linux-gnu' is not one kiln searches for";
     for (program, reason, note) in [
         ("script/bin/g++", Some(ProgramGccUnused::NotGcc), "its file is not a GCC driver"),
         ("other/bin/g++", Some(ProgramGccUnused::NotGcc), "its file is not a GCC driver"),
         ("masquerade/bin/g++", Some(ProgramGccUnused::Launcher), "it is a compiler launcher"),
-        ("cross/bin/g++", Some(ProgramGccUnused::TripleMismatch), "it compiles for another target"),
-        (
-            "named/bin/aarch64-linux-gnu-g++-14",
-            Some(ProgramGccUnused::TripleMismatch),
-            "it compiles for another target",
-        ),
+        ("cross/bin/g++", other_target.clone(), other_target_note),
+        ("named/bin/aarch64-linux-gnu-g++-14", other_target.clone(), other_target_note),
+        ("renamed/bin/g++", other_target, other_target_note),
         (
             "empty/bin/g++",
             Some(ProgramGccUnused::NoInstallation { prefix: prefix("empty") }),
@@ -436,6 +462,15 @@ fn a_program_that_falls_back() {
         assert_eq!(command.run(&["-fsyntax-only", &source]).0, 0, "{program}");
     }
     assert!(!ran.exists());
+
+    // A sysroot without a GCC: none is found, and the origin is still the
+    // flag's. `program_unused` tells a client that the program was passed
+    // over.
+    let bare = format!("--sysroot={}", root.join("bare").display());
+    let command = Command::new(root.join("script/bin/g++"), &[args[0], &bare], &root);
+    assert_eq!(command.answer(), (None, GccOrigin::Flag, Some(ProgramGccUnused::NotGcc)));
+    let (selection, _) = command.ask();
+    assert_eq!((selection.libstdcxx_dir, selection.libgcc_dir), (None, None));
 }
 
 /// `--sysroot` alone does not replace the installation of a GCC driver:
@@ -459,6 +494,8 @@ fn sysroot_and_explicit_installations() {
     let program = p.join("bin/g++");
     for (args, installed, origin, mark) in [
         (&[target, &*s][..], &p_gcc, GccOrigin::Program, 16),
+        // `s` has no GCC and `/` can have the host's.
+        (&[target, "--sysroot=/"], &p_gcc, GccOrigin::Program, 16),
         (&[target, &toolchain], &q_gcc, GccOrigin::Flag, 14),
         (&[target, &s, &toolchain], &q_gcc, GccOrigin::Flag, 14),
         (&[target, &s, &install_dir], &q_gcc, GccOrigin::Flag, 14),
@@ -466,6 +503,11 @@ fn sysroot_and_explicit_installations() {
         let command = Command::new(&program, args, &root);
         assert_eq!(command.answer(), (Some(installed.clone()), origin, None), "{args:?}");
         assert_eq!(command.run(&["-fsyntax-only", &unit(&root, mark)]).0, 0, "{args:?}");
+        // Both directories are read back, and both are that installation's.
+        let (selection, _) = command.ask();
+        assert_eq!(selection.libgcc_dir, Some(PathBuf::from(installed)));
+        let headers = fs::read_to_string(selection.libstdcxx_dir.unwrap().join("iostream"));
+        assert_eq!(headers.unwrap(), format!("#define GCC_HEADERS {mark}\n"), "{args:?}");
     }
 
     // The directories the real driver listed, without its own `include`
@@ -526,8 +568,24 @@ fn link_and_probes_use_the_same_installation() {
     let (code, _, err) =
         command.run(&["-c", &source, "-o", &object, "-MJ", fragment.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
-    let fragment = fs::read_to_string(fragment).unwrap();
-    assert!(fragment.contains(&format!("\"{flag}\"")), "{fragment}");
+    let text_of = |path: &Path| fs::read_to_string(path).unwrap();
+    let written = text_of(&fragment);
+    assert!(written.contains(&format!("\"{flag}\"")), "{written}");
+
+    // An explicit `--gcc-toolchain` is in the fragment as written, and the
+    // installation it selects is not added.
+    let q = root.join("q");
+    installation(&q, X86, "14", 14);
+    let toolchain = format!("--gcc-toolchain={}", q.display());
+    for program in [PathBuf::from("kiln++"), root.join("bin/g++")] {
+        let command = Command::new(&program, &["--target=x86_64-linux-gnu", &toolchain], &root);
+        let (code, _, err) =
+            command.run(&["-c", &source, "-o", &object, "-MJ", fragment.to_str().unwrap()]);
+        assert_eq!(code, 0, "{err}");
+        let written = text_of(&fragment);
+        assert!(written.contains(&format!("\"{toolchain}\"")), "{written}");
+        assert!(!written.contains("--gcc-install-dir="), "{written}");
+    }
 }
 
 /// `ccache <compiler> ...`: the compiler is the program, for everything.
@@ -571,6 +629,8 @@ fn launchers_are_skipped() {
         ("ccache", &["-c", "a.cpp"]),
         ("ccache", &["a.cpp"]),
         ("ccache", &["a.o", "b.o"]),
+        ("ccache", &["a.a", "b.so"]),
+        ("ccache", &["b.so", "a.a"]),
         ("ccache", &["a.S"]),
         ("ccache", &["@args"]),
         ("time", &["g++", "a.cpp"]),
@@ -595,21 +655,110 @@ fn scanner_context_hash_covers_the_installation() {
     install(&root.join("empty/bin/g++"), &gcc_driver("14.2.0", X86));
     let source = root.join("x.cpp");
     fs::write(&source, "").unwrap();
-    let hash = |program: &str| {
+    let hash_of = |program: &str, flags: &[&str]| {
         let program = root.join(program);
         let scan = ["-format=experimental-full", "--", program.to_str().unwrap()];
-        let (code, out, err) = Command::new("kiln-scan-deps", &scan, &root).run(&[
-            "--target=x86_64-linux-gnu",
-            "-c",
-            source.to_str().unwrap(),
-        ]);
+        let compile = ["--target=x86_64-linux-gnu", "-c", source.to_str().unwrap()];
+        let (code, out, err) =
+            Command::new("kiln-scan-deps", &scan, &root).run(&[flags, &compile].concat());
         assert_eq!(code, 0, "{err}");
         let line = out.lines().find(|l| l.contains("\"clang-context-hash\"")).unwrap();
         line.trim().to_owned()
     };
+    let hash = |program: &str| hash_of(program, &[]);
     let (a, b, kiln) = (hash("a/bin/g++"), hash("b/bin/g++"), hash("kiln++"));
     assert!(a != b && a != kiln && b != kiln, "{a} {b} {kiln}");
     for program in ["clang++", "empty/bin/g++"] {
         assert_eq!(hash(program), kiln, "{program}");
     }
+
+    // The same arguments with another GCC in the tree they name: the hash
+    // of a command without a program's installation does not change.
+    let tree = root.join("tree");
+    for flag in
+        [format!("--sysroot={}", tree.display()), format!("--gcc-toolchain={}/usr", tree.display())]
+    {
+        let hashes = ["12", "13"].map(|version| {
+            let installed = installation(&tree.join("usr"), X86, version, 0);
+            let args = ["--target=x86_64-linux-gnu", &*flag];
+            let (gcc, origin, _) = Command::new("kiln++", &args, &root).answer();
+            assert_eq!((gcc, origin), (Some(installed), GccOrigin::Flag));
+            let hash = hash_of("kiln++", &[&flag]);
+            fs::remove_dir_all(&tree).unwrap();
+            hash
+        });
+        assert_eq!(hashes[0], hashes[1], "{flag}");
+    }
+}
+
+/// spec/pch.md "Identity": the program and its launcher are compared by
+/// what they decide, not by their spelling.
+#[test]
+fn a_pch_does_not_depend_on_the_programs_spelling() {
+    const USED: &str = "matches; restoring it";
+    let (_guard, root) = root("gcc-selection-pch");
+    for (name, version, dir, mark) in [("a", "13.3.0", "13", 13), ("b", "14.2.0", "14", 14)] {
+        let bin = root.join(name).join("bin");
+        install(&bin.join(format!("g++-{dir}")), &gcc_driver(version, X86));
+        install(&bin.join(format!("gcc-{dir}")), &gcc_driver(version, X86));
+        link(format!("g++-{dir}"), &bin.join("g++"));
+        installation(&root.join(name), X86, dir, mark);
+    }
+    let header = root.join("h.h");
+    fs::write(&header, "#include <iostream>\nconst int mark = GCC_HEADERS;\n").unwrap();
+    let main = root.join("main.cpp");
+    fs::write(&main, "static const int copy = mark;\n").unwrap();
+    let (header, main, pch) = (text(&header), text(&main), text(&root.join("h.pch")));
+
+    let program = |name: &str| text(&root.join(name));
+    let (gxx13, gxx, gcc13) =
+        (program("a/bin/g++-13"), program("a/bin/g++"), program("a/bin/gcc-13"));
+    let gxx14 = program("b/bin/g++");
+    let ccache: &[&str] = &["ccache", &gxx13];
+    let distcc: &[&str] = &["/usr/bin/distcc", &gxx];
+    // The snapshot's note in `-v`, after a run that must succeed.
+    let note = |words: &[&str], more: &[&str]| {
+        let mut args = words[1..].to_vec();
+        args.extend(["--target=x86_64-linux-gnu", "-fkiln-pch-snapshot", "-v"]);
+        let (code, _, err) = Command::new(words[0], &args, &root).run(more);
+        assert_eq!(code, 0, "{words:?} {more:?}: {err}");
+        let notes: Vec<&str> =
+            err.lines().filter_map(|l| Some(l.split_once("': snapshot ")?.1)).collect();
+        assert_eq!(notes.len(), 1, "{err}");
+        assert_eq!(notes[0] != USED && notes[0] != "written", err.contains("warning:"), "{err}");
+        notes[0].to_owned()
+    };
+    let write = |words: &[&str]| {
+        assert_eq!(note(words, &["-x", "c++-header", &header, "-o", &pch]), "written");
+    };
+    let read = |words: &[&str], more: &[&str]| {
+        note(words, &[&["-include-pch", &*pch, "-fsyntax-only"], more].concat())
+    };
+
+    for (writer, readers) in
+        [(ccache, [&[&*gxx13][..], &[&gxx], distcc]), (&[&*gxx13], [ccache, &[&gxx], distcc])]
+    {
+        write(writer);
+        for reader in readers {
+            assert_eq!(read(reader, &[&main]), USED, "{writer:?} {reader:?}");
+        }
+    }
+
+    // What the program decides is still compared: the GCC installation, the
+    // driver mode, and the Clang level of a versioned Clang name.
+    let refused = |words: &[&str], why: &str| {
+        let note = read(words, &[&main]);
+        assert!(note.starts_with(&format!("not used: {why}")), "{words:?}: {note}");
+    };
+    refused(&[&gxx14], "include search path: lookup of <iostream> now finds");
+    refused(&[&gcc13], "options differ at line");
+    let plain = root.join("plain.h");
+    fs::write(&plain, "const int mark = 1;\n").unwrap();
+    let args = ["-x", "c++-header", plain.to_str().unwrap(), "-o", &*pch];
+    assert_eq!(note(&["clang++-19"], &args), "written");
+    assert_eq!(read(&["/opt/llvm/bin/clang++-19"], &[&main]), USED);
+    // Another level refuses the file itself, before its snapshot.
+    let args = ["--target=x86_64-linux-gnu", "-include-pch", &*pch, "-fsyntax-only", &*main];
+    let (code, _, err) = Command::new("clang++-22", &args, &root).run(&[]);
+    assert!(code != 0 && err.contains("PCH file built from a different branch"), "{err}");
 }

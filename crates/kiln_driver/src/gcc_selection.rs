@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::args::{Args, is_compiler_launcher, program_basename};
 use crate::compiler_identity::{CommandProgram, UnknownReason};
-use crate::toolchain::{GccInstall, Target, Toolchain, gcc_version_key, scan_gcc};
+use crate::toolchain::{GccInstall, StdLib, Target, Toolchain, gcc_version_key, scan_gcc};
 
 /// The step that supplied the GCC installation. The steps are tried in
 /// this order, except that `--sysroot` (a [`Self::Flag`]) comes after
@@ -42,8 +42,13 @@ pub enum ProgramGccUnused {
     /// The file is not a GCC driver by its contents: a script, a Clang, or
     /// any other program.
     NotGcc,
-    /// The driver compiles for another target than the command's.
-    TripleMismatch,
+    /// The driver's target is not one that kiln searches for the command's
+    /// target, or a triple in one of its names is not.
+    TripleMismatch {
+        /// That target. `None` when the driver's file holds no Linux
+        /// triple.
+        triple: Option<String>,
+    },
     /// There is no GCC installation below the driver's prefix.
     NoInstallation {
         /// The parent of the directory that holds the driver.
@@ -64,7 +69,12 @@ impl fmt::Display for ProgramGccUnused {
             Self::NotResolved(_) => f.write_str("no such executable file"),
             Self::Launcher => f.write_str("it is a compiler launcher"),
             Self::NotGcc => f.write_str("its file is not a GCC driver"),
-            Self::TripleMismatch => f.write_str("it compiles for another target"),
+            Self::TripleMismatch { triple: Some(triple) } => {
+                write!(f, "its target '{triple}' is not one kiln searches for")
+            }
+            Self::TripleMismatch { triple: None } => {
+                f.write_str("its target is not one kiln searches for")
+            }
             Self::NoInstallation { prefix } => {
                 write!(f, "no GCC installation below '{}'", prefix.display())
             }
@@ -82,6 +92,12 @@ pub struct GccSelection {
     /// The installation, the one of `-v`'s `Selected GCC installation:`
     /// line. `None` when `origin` found none.
     pub gcc: Option<GccInstall>,
+    /// The directory of `gcc`'s C++ headers (libstdc++), as the search list
+    /// spells it. `None` when `gcc` has none. `-stdlib=libc++`,
+    /// `-nostdinc++` and the like do not change it.
+    pub libstdcxx_dir: Option<PathBuf>,
+    /// The directory of `gcc`'s libgcc and `crtbegin.o`.
+    pub libgcc_dir: Option<PathBuf>,
     /// The step that supplied `gcc`, or the last one tried.
     pub origin: GccOrigin,
     /// Why the program's own installation was not used. `None` when it
@@ -99,6 +115,8 @@ impl GccSelection {
     pub(crate) fn of(args: &Args, tc: &Toolchain) -> Self {
         Self {
             gcc: tc.gcc.clone(),
+            libstdcxx_dir: tc.cxx_stdlib_dirs(StdLib::LibStdCxx).into_iter().next(),
+            libgcc_dir: tc.gcc.as_ref().map(|gcc| PathBuf::from(&gcc.path)),
             origin: tc.gcc_origin,
             program_unused: tc.gcc_program_unused.clone(),
             launcher: args.launcher.clone(),
@@ -149,6 +167,14 @@ fn is_version_part(v: &str, full: &str) -> bool {
     full.strip_prefix(v).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
+/// Whether `text`, a string of a driver's file, is a Linux target triple.
+/// The file also holds words such as `core-avx2`, the loader's name
+/// `ld-linux-x86-64.so.2`, and the triple run together with other text.
+fn is_linux_triple(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+        && text.split('-').skip(1).any(|part| part == "linux")
+}
+
 /// The installation of the command's `program`, spelled `argv0`, and the
 /// version directories seen below its prefix. `Ok(None)` when neither the
 /// name nor the file it leads to has a GCC driver's name.
@@ -180,9 +206,12 @@ pub(crate) fn program_gcc(
     let known = |t: &str| target.gcc_triples().contains(&t);
     let triples: Vec<&str> =
         driver.triples.iter().map(String::as_str).filter(|t| known(t)).collect();
-    let named = [invoked, resolved].into_iter().flatten().filter_map(|n| n.triple);
-    if triples.is_empty() || !named.into_iter().all(known) {
-        return Err(ProgramGccUnused::TripleMismatch);
+    let mut named = [invoked, resolved].into_iter().flatten().filter_map(|n| n.triple);
+    let unknown_name = named.find(|t| !known(t));
+    if triples.is_empty() || unknown_name.is_some() {
+        let stored = || driver.triples.iter().map(String::as_str).find(|t| is_linux_triple(t));
+        let triple = unknown_name.or_else(stored).map(str::to_owned);
+        return Err(ProgramGccUnused::TripleMismatch { triple });
     }
 
     let prefix = real.parent().and_then(Path::parent).unwrap_or(Path::new("/"));
@@ -240,10 +269,30 @@ mod tests {
         let of_default = installation(&root.join("d"), X86, "13", 13);
         let of_sysroot = installation(&root.join("s/usr"), X86, "12", 12);
         let of_flag = installation(&root.join("q"), X86, "11", 11);
+        let of_arm = installation(&root.join("arm"), "aarch64-linux-gnu", "13", 13);
         let ran = root.join("ran");
-        let default = root.join("default-gcc");
-        let script = format!("#!/bin/sh\n: > '{}'\necho 'install: {of_default}/'\n", ran.display());
-        install(&default, script.as_bytes());
+        let build_default = |name: &str, installed: &str| {
+            let script =
+                format!("#!/bin/sh\n: > '{}'\necho 'install: {installed}/'\n", ran.display());
+            install(&root.join(name), script.as_bytes());
+            root.join(name)
+        };
+        let default = build_default("default-gcc", &of_default);
+        let arm_default = build_default("arm-default-gcc", &of_arm);
+
+        let select = |program: &str, flag: Option<&String>, default: &Path| {
+            let program = root.join(program).display().to_string();
+            let mut words = vec!["--target=x86_64-linux-gnu".to_owned()];
+            words.extend(flag.cloned());
+            let mut args = Args::parse_as(&program, &words);
+            args.env = Environment::fixed([("PATH", "")]);
+            let sm = SourceManager::new();
+            let sink = crate::SharedWriter::new(std::io::sink());
+            let drv = crate::make_engine(&sm, &DiagOptions::default(), sink, None);
+            let tc =
+                crate::toolchain_with(&args, &CommandProgram::of(&args), default.to_str(), &drv);
+            GccSelection::of(&args, &tc)
+        };
 
         let sysroot = format!("--sysroot={}", root.join("s").display());
         let toolchain = format!("--gcc-toolchain={}", root.join("q").display());
@@ -264,17 +313,7 @@ mod tests {
             ("kiln++", Some(&toolchain), &of_flag, GccOrigin::Flag, None),
             ("kiln++", Some(&install_dir), &of_flag, GccOrigin::Flag, None),
         ] {
-            let program = root.join(program).display().to_string();
-            let mut words = vec!["--target=x86_64-linux-gnu".to_owned()];
-            words.extend(flag.cloned());
-            let mut args = Args::parse_as(&program, &words);
-            args.env = Environment::fixed([("PATH", "")]);
-            let sm = SourceManager::new();
-            let sink = crate::SharedWriter::new(std::io::sink());
-            let drv = crate::make_engine(&sm, &DiagOptions::default(), sink, None);
-            let tc =
-                crate::toolchain_with(&args, &CommandProgram::of(&args), default.to_str(), &drv);
-            let selection = GccSelection::of(&args, &tc);
+            let selection = select(program, flag, &default);
             let what = format!("{program} {flag:?}");
             assert_eq!(selection.gcc.map(|g| g.path).as_ref(), Some(want), "{what}");
             assert_eq!(selection.origin, origin, "{what}");
@@ -283,6 +322,13 @@ mod tests {
             let was_run = std::fs::remove_file(&ran).is_ok();
             assert_eq!(was_run, origin == GccOrigin::BuildDefault, "{what}");
         }
+
+        // A build default for another target is asked and not used: the
+        // search below `/usr` decides.
+        let selection = select("kiln++", None, &arm_default);
+        assert_eq!(selection.origin, GccOrigin::Search);
+        assert_ne!(selection.gcc.map(|g| g.path), Some(of_arm));
+        assert!(ran.exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -314,6 +360,23 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(GccName::parse(text), want, "{text}");
+        }
+    }
+
+    /// Strings of Debian's `g++-14` and of a GCC 16.1, and other triples.
+    #[test]
+    fn linux_triples() {
+        for (text, want) in [
+            ("x86_64-linux-gnu", true),
+            ("x86_64-pc-linux-gnu", true),
+            ("aarch64-linux-musl", true),
+            ("x86_64-linux-gnuCOLLECT_GCC_OPTI", false),
+            ("ld-linux-x86-64.so.2", false),
+            ("core-avx2", false),
+            ("x86-64-v3", false),
+            ("arm-none-eabi", false),
+        ] {
+            assert_eq!(is_linux_triple(text), want, "{text}");
         }
     }
 

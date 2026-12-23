@@ -1389,10 +1389,8 @@ libstdc++ whatever is in `/usr`. The first step that applies decides, for
 each command by itself:
 
 1. `--gcc-install-dir=<dir>`, else `--gcc-toolchain=<dir>`.
-2. The installation of the command's program. As with the real driver,
-   `--sysroot` does not replace it: the C++ headers, `crtbegin.o` and
-   libgcc are that GCC's, and `<sysroot>/usr/include` and the libraries
-   come from the sysroot.
+2. The installation of the command's program, also with `--sysroot`
+   ("With `--sysroot`" below).
 3. With `--sysroot`, the search below `<sysroot>/usr`.
 4. The build default (`KILN_DEFAULT_GCC`). Its driver runs only when this
    step is reached.
@@ -1424,6 +1422,15 @@ holds the resolved file. Below it the search above runs, limited to
   its resolved name ends in, else any (the newest is taken). The directory
   `14` is the installation of 14.2.0. Another version is never taken.
 
+**With `--sysroot`.** That `--sysroot` comes after the command's program,
+and not before it with the other flags, is a deliberate deviation from
+Clang and from kiln before WP-5681, where `P/bin/g++ --sysroot=S` took the
+GCC below `S/usr`. The real driver decides it: `g++ --sysroot=S` keeps its
+own GCC. The C++ headers, `crtbegin.o` and libgcc are that GCC's, and
+`S/usr/include` and the libraries come from the sysroot. The command reads
+as its compiler reads it, also when S holds another GCC or none. To choose
+another GCC, pass `--gcc-toolchain=` or `--gcc-install-dir=`.
+
 **Falling back.** If step 2 finds no installation the later steps run as
 for kiln under its own name, and the reason is kept
 (`gcc_selection::ProgramGccUnused`):
@@ -1433,7 +1440,7 @@ for kiln under its own name, and the reason is kept
 | `NotResolved` | the name leads to no executable file, such as a bare `g++` that is not on `PATH` |
 | `Launcher` | the file is a compiler launcher (`g++ -> ccache`) |
 | `NotGcc` | the file is not a GCC driver by its contents |
-| `TripleMismatch` | the driver compiles for another target (a cross GCC without `--target=`) |
+| `TripleMismatch` | the driver's target, or a triple in one of its names, is not one that kiln searches for the command's target (a cross GCC without `--target=`); it names that triple |
 | `NoInstallation` | there is no installation below the prefix |
 | `VersionMissing` | the driver's version is not installed below the prefix |
 
@@ -1461,11 +1468,15 @@ unit's `gcc_selection::GccSelection`, and
 without compiling, as `search_list(&args)` does for the search list:
 
 - `gcc`: the installation of the `Selected GCC installation:` line;
+- `libstdcxx_dir` and `libgcc_dir`: the directory of its C++ headers and
+  the one of its libgcc and `crtbegin.o`;
 - `origin`: the step that supplied it, `Flag` (steps 1 and 3), `Program`,
-  `BuildDefault` or `Search`;
-- `program_unused`: the reason above. It is `None` when the program's
-  installation was used, when step 1 decided, and when the program has no
-  GCC driver's name;
+  `BuildDefault` or `Search`. A program that falls back under `--sysroot`
+  reads `Flag`, whether `<sysroot>/usr` has a GCC or not;
+- `program_unused`: the reason above. A client that warns about a GCC
+  driver that was not used tests this field, not `origin`. It is `None`
+  when the program's installation was used, when step 1 decided, and when
+  the program has no GCC driver's name;
 - `launcher`: the launcher that was skipped ("Compiler launchers").
 
 Tests: `crates/kiln_driver/tests/gcc_selection.rs`, and

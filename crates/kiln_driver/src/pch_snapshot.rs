@@ -542,6 +542,11 @@ fn excluded(args: &Args) -> Args {
         precompile: d.precompile,
         phase_args: d.phase_args,
         module_output: d.module_output,
+        // By effect: the mode (in `options`), the language, the Clang level
+        // of a versioned name (the predefined macros) and the GCC
+        // installation (the search path) are compared.
+        argv0: d.argv0,
+        launcher: d.launcher,
         program: d.program,
         version: d.version,
         verbose: d.verbose,
