@@ -373,7 +373,7 @@ fn matches_operand_at(ast: &Ast, var: &str, at: &str) {
             assert_eq!((e, template), (entity, row.found.map(|f| ast.reflected_key(f))), "{var}");
         }
         ReflectedEntity::Type(t) => {
-            assert_eq!(ast.type_entity(t).map(|t| t.named()), Some(entity), "{var}");
+            assert_eq!(ast.type_entity(t).map(TypeEntity::named), Some(entity), "{var}");
         }
         other => panic!("{var}: {other:?}"),
     }

@@ -16753,7 +16753,7 @@ names to be carried.
   `type` rows to their primary `member`/`expr` destructor rows, §18.4,
   WP-4721, `IMAGE_VERSION` 172, validated for ordering, range, roles,
   and `tilde` leads on import), and `reflect_operands` (the marks of the
-  `^^` operands' entries, §18.4.1, WP-5560, `IMAGE_VERSION` 229, validated
+  `^^` operands' entries, §18.4.1, WP-5560, `IMAGE_VERSION` 243, validated
   for ordering, range and roles on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
