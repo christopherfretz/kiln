@@ -3117,6 +3117,17 @@ impl Sema<'_, '_> {
     fn befriend_spec(&mut self, record: DeclId, spec: DeclId, loc: Loc) -> DeclId {
         let fd = self.builder().friend(record, loc, FriendTarget::Decl(spec));
         let first = self.ast.first(spec);
+        // Sema retains no redeclaration for a friend naming a function template
+        // specialization, so its written attributes and parameters are not
+        // preserved on the specialization's AST chain. Mark the specialization
+        // unconditionally with `other_written_attrs` so downstream decay proofs
+        // fail closed whenever this specialization is selected (WP-5543).
+        for r in [spec, first] {
+            if let Some(f) = self.ast.decls.function(r) {
+                let updated = f.spec.with_other_written_attrs(true);
+                self.ast.decls.respecify_function(r, updated);
+            }
+        }
         self.push_friend(first);
         fd
     }

@@ -3,14 +3,17 @@
 //! a different overload, or a constant-expression observer.
 use std::collections::{HashMap, HashSet};
 
-use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as D, TemplLinkKind, TlsKind, VarStorage};
+use kiln_ast::decl::{
+    ConstexprKind, DeclFlags, DeclKind as D, FnStorage, ParamData, TemplLinkKind, TlsKind,
+    VarStorage,
+};
 use kiln_ast::expr::{
     BinaryOp, CastKind, ExprKind as E, OffsetofComponent, OffsetofStep, StringKind, TraitKind,
 };
 use kiln_ast::ids::{AttrId, LambdaId, ListId};
 use kiln_ast::stmt::{IfKind, StmtKind as S};
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{BuiltinType, TypeView};
+use kiln_ast::types::{BuiltinType, Nns, Quals, TypeView};
 use kiln_ast::{Ast, DeclId, ExprId, RawId, StmtId};
 use kiln_source::Loc;
 
@@ -119,7 +122,10 @@ fn classify_argument(session: &RequalSession<'_, '_>, call: ExprId, i: usize) ->
         E::CXXOperatorCallExpr => {
             (i == 1 && stream::accepts(ast, sm, call)) || call_op::accepts(session, call, i)
         }
-        E::CallExpr => free_call(ast, call).is_some_and(|d| parameter(ast, d, i, true)),
+        E::CallExpr => {
+            free_call(ast, call).is_some_and(|d| parameter(ast, d, i, true))
+                || static_member_call(ast, call, i)
+        }
         E::CXXTemporaryObjectExpr | E::CXXConstructExpr => {
             constructor(ast, call).is_some_and(|d| parameter(ast, d, i, false))
         }
@@ -1582,8 +1588,266 @@ fn parameter(ast: &Ast, d: DeclId, i: usize, free: bool) -> bool {
         let TypeView::Pointer(pointee) = ast.types.canonical_view(ty) else { return false };
         (ast.types.builtin(pointee) == Some(BuiltinType::Char)
             || free && ast.types.builtin(pointee) == Some(BuiltinType::Void))
-            && ast.types.effective_quals(pointee) == kiln_ast::types::Quals::CONST
+            && ast.types.effective_quals(pointee) == Quals::CONST
     })
+}
+
+/// WP-5543: qualified call to a static member function (or specialization of a
+/// static member function template) of an ordinary non-template class `C` whose
+/// entire overload set for that name in `C` takes exactly `const char*` (non-
+/// dependent, no pack at or before `i`, no explicit object parameter) at
+/// position `i`.
+#[allow(clippy::too_many_lines)]
+fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
+    let x = &ast.exprs;
+    let Some(target) = direct_function(ast, call) else {
+        return false;
+    };
+    let Some(extra) = x.decl_ref_extra(target) else {
+        return false;
+    };
+    let Some(qualifier) = extra.qualifier else {
+        return false;
+    };
+    if extra.template_args.is_some() {
+        return false;
+    }
+    let d = x.decl(target);
+    let decl = ast.decls.get(d);
+    let name = decl.name();
+    if decl.kind() != D::CXXMethod || name.as_ident().is_none() || !ordinary_context(ast, d) {
+        return false;
+    }
+    let Some(f) = ast.decls.function(d) else {
+        return false;
+    };
+    if f.spec.storage() != FnStorage::Static {
+        return false;
+    }
+    let primary = match f.templ.get() {
+        None => None,
+        Some((TemplLinkKind::Specialization, _)) => {
+            let Some((_, spec)) = ast.spec_info(d) else {
+                return false;
+            };
+            if ast.decls.get(spec.template).kind() != D::FunctionTemplate
+                || spec.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+            {
+                return false;
+            }
+            Some(spec.template)
+        }
+        _ => return false,
+    };
+    if let Some(found) = extra.found_decl {
+        let ok = match primary {
+            Some(prim) => {
+                ast.decls.get(found).kind() == D::FunctionTemplate
+                    && ast.first(found) == ast.first(prim)
+            }
+            None => ast.decls.get(found).kind() == D::CXXMethod && ast.first(found) == ast.first(d),
+        };
+        if !ok {
+            return false;
+        }
+    }
+    let Some(class_decl) = decl.ctx() else {
+        return false;
+    };
+    if ast.decls.get(class_decl).kind() != D::CXXRecord {
+        return false;
+    }
+    let Some(def) = ast.definition(class_decl) else {
+        return false;
+    };
+    let Nns::Type { ty: qual_ty, .. } = ast.types.nns_view(qualifier) else {
+        return false;
+    };
+    let TypeView::Record(qual_rec) = ast.types.canonical_view(qual_ty) else {
+        return false;
+    };
+    if ast.first(qual_rec) != ast.first(def) {
+        return false;
+    }
+    if let Some(prim) = primary
+        && ast.decls.get(prim).ctx().is_none_or(|c| ast.first(c) != ast.first(def))
+    {
+        return false;
+    }
+
+    // Condition 2: every member of `C` with this name must be a function or
+    // function template whose declarations all have exact non-dependent
+    // `const char*` at position `i`, no pack at or before `i`, no explicit
+    // object parameter, and pass the attribute checks (so no non-selected
+    // overload can carry `enable_if` or another disallowed/dropped attribute),
+    // and no member template of this name may have any explicit specialization.
+    // A friend declaration in `C` that declares a namespace-scope function or
+    // function template of this name (or any using-declaration/shadow or
+    // non-function member of this name in `C`) refuses; friend declarations
+    // naming another class's member, `C`'s own member, or a specialization of
+    // a namespace-scope template are not members of `C` and do not refuse,
+    // while a friend declaration anywhere naming a specialization of a member
+    // template of this name marks that specialization (`other_written_attrs`)
+    // so it refuses when selected.
+    let mut saw_member = false;
+    for m in ast.members(def) {
+        let m_node = ast.decls.get(m);
+        if m_node.name() != name {
+            continue;
+        }
+        saw_member = true;
+        match m_node.kind() {
+            D::CXXMethod => {
+                if !uniform_exact_const_char_ptr(ast, m, i) || !static_member_attrs_ok(ast, m) {
+                    return false;
+                }
+            }
+            D::FunctionTemplate => {
+                if !template_decl_attrs_ok(ast, m) {
+                    return false;
+                }
+                if ast.templates.specs_of(ast.first(m)).iter().any(|&s| {
+                    ast.spec_info(s).is_none_or(|(_, info)| {
+                        info.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+                    })
+                }) {
+                    return false;
+                }
+                let ok = ast.redecls_of(m).all(|tr| {
+                    let Some(pat) = ast.template_info(tr).and_then(|info| info.pattern) else {
+                        return false;
+                    };
+                    ast.decls.get(pat).kind() == D::CXXMethod
+                        && uniform_exact_const_char_ptr(ast, pat, i)
+                        && static_member_attrs_ok(ast, pat)
+                });
+                if !ok {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    if !saw_member {
+        return false;
+    }
+
+    // Condition 3: selected function (and its template pattern, if specialized)
+    // must pass the constant-evaluation, non-deleted, and attribute checks.
+    if !static_member_eval_and_attrs_ok(ast, d) {
+        return false;
+    }
+    if let Some(prim) = primary {
+        // Defence, cannot change an answer: `prim` is already checked as a
+        // member of `C` in the loop above.
+        if !template_decl_attrs_ok(ast, prim) {
+            return false;
+        }
+        // Defence, cannot change an answer: pattern attributes are already
+        // checked in the loop above and specializations inherit constexpr /
+        // consteval / deleted bits from the pattern.
+        let ok = ast.redecls_of(prim).all(|tr| {
+            let Some(pat) = ast.template_info(tr).and_then(|info| info.pattern) else {
+                return false;
+            };
+            static_member_eval_and_attrs_ok(ast, pat)
+        });
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn uniform_exact_const_char_ptr(ast: &Ast, method: DeclId, i: usize) -> bool {
+    ast.redecls_of(method).all(|r| {
+        let Some(f) = ast.decls.function(r) else {
+            return false;
+        };
+        if f.spec.has_explicit_object() {
+            return false;
+        }
+        let mut target_param = None;
+        for (idx, p) in ast.lists.iter::<DeclId>(f.params).enumerate() {
+            let Some(ty) = ast.decls.get(p).ty() else {
+                return false;
+            };
+            let is_pack = ast.decls.param(p).is_some_and(|pd| pd.flags & ParamData::PACK != 0)
+                || matches!(ast.types.canonical_view(ty), TypeView::PackExpansion { .. });
+            if idx <= i && is_pack {
+                return false;
+            }
+            if idx == i {
+                target_param = Some((p, ty));
+                break;
+            }
+        }
+        let Some((p, ty)) = target_param else {
+            return false;
+        };
+        if ast.types.is_dependent(ty)
+            || ast.decls.param(p).is_some_and(|pd| pd.original_ty.is_some())
+            || !ast.types.effective_quals(ty).is_empty()
+        {
+            return false;
+        }
+        let TypeView::Pointer(pointee) = ast.types.canonical_view(ty) else {
+            return false;
+        };
+        ast.types.builtin(pointee) == Some(BuiltinType::Char)
+            && ast.types.effective_quals(pointee) == Quals::CONST
+    })
+}
+
+fn template_decl_attrs_ok(ast: &Ast, tmpl: DeclId) -> bool {
+    let single = ast.first(tmpl) == ast.latest(tmpl);
+    ast.redecls_of(tmpl).all(|tr| {
+        !ast.decls.get(tr).has(DeclFlags::INVALID)
+            && !ast
+                .lists
+                .iter::<AttrId>(ast.attrs.of_decl(tr))
+                .any(|id| !single || ast.attrs.get(id).kind != kiln_ast::attr::AttrKind::VISIBILITY)
+    })
+}
+
+fn static_member_attrs_ok(ast: &Ast, d: DeclId) -> bool {
+    use kiln_ast::attr::AttrKind;
+    let single = ast.first(d) == ast.latest(d);
+    ast.redecls_of(d).all(|r| {
+        let Some(f) = ast.decls.function(r) else {
+            return false;
+        };
+        if ast.decls.get(r).has(DeclFlags::INVALID)
+            || f.spec.has_other_written_attrs()
+            || (!single && f.spec.has_written_attrs())
+            || ast
+                .lists
+                .iter::<AttrId>(ast.attrs.of_decl(r))
+                .any(|id| !single || ast.attrs.get(id).kind != AttrKind::VISIBILITY)
+            || ast
+                .lists
+                .iter::<DeclId>(f.params)
+                .any(|p| ast.decls.get(p).has(DeclFlags::HAS_ATTRS))
+        {
+            return false;
+        }
+        true
+    })
+}
+
+fn static_member_eval_and_attrs_ok(ast: &Ast, d: DeclId) -> bool {
+    static_member_attrs_ok(ast, d)
+        // Defence, cannot change an answer: redeclarations cannot change
+        // constexpr kind and `= delete` is only valid on the first declaration.
+        && ast.redecls_of(d).all(|r| {
+            let Some(f) = ast.decls.function(r) else {
+                return false;
+            };
+            f.spec.constexpr_kind() == ConstexprKind::None
+                && !f.spec.is_immediate()
+                && !f.spec.immediate_escalating()
+                && !f.spec.is_deleted()
+        })
 }
 
 #[test]

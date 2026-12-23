@@ -7559,13 +7559,15 @@ inputs as `Unknown`.
   instantiation of a function template, class template member, nested class
   member, or member function template; still excluding `constexpr`, `consteval`,
   immediate-escalating, and local-class bodies), `stringized_literal_kind_in`
-  runs the existing D1–D3 proof (keeping D1/D3 callee `ordinary_context` rules
-  unchanged so template callees and template-class constructors still read
-  `Unknown`) and also records `LengthObserved` for a non-decayed literal
+  runs the D1–D3, R1–R3, and WP-5543 qualified-static-member proofs (keeping
+  D1/D3 callee `ordinary_context` rules unchanged so namespace-scope template
+  callees, template-class constructors, and members of class templates still
+  read `Unknown`) and also records `LengthObserved` for a non-decayed literal
   argument of a `CXXMemberCallExpr`. A concrete body's `Unknown` is not a
-  refutation of decay—it means only that the D1–D3 rules did not prove runtime
-  pointer decay for that call shape (for instance, member calls, template
-  callees, overloaded or attributed callees, or converting constructors).
+  refutation of decay—it means only that those proof rules did not prove runtime
+  pointer decay for that call shape (for instance, non-static member calls,
+  namespace-scope template callees, attributed callees, or converting
+  constructors).
 - **Lambdas**. A lambda call operator's implicit `constexpr` ([expr.prim.lambda.closure]/5)
   does not block `Deferred` in a pattern because `Deferred` makes no claim
   about constant evaluation; the `constexpr` and immediate-function gate stays
@@ -7830,10 +7832,12 @@ module image, or AST format change:
   `i - 1` is a fixed, non-dependent `const char*` (so the literal takes no part
   in template argument deduction; a fixed `const char*` before a trailing
   parameter pack qualifies, while a literal in a pack or dependent parameter
-  position refuses). For a class template specialization (such as
-  `G<const char*>`), the pattern is read from the specialization's member
-  template, where class-template parameters are already substituted while
-  member-template parameters remain dependent.
+  position refuses). A friend declaration anywhere that names a specialization
+  of the member-template `operator()` unconditionally marks that specialization
+  with `other_written_attrs`, which refuses when selected (WP-5543). For a
+  class template specialization (such as `G<const char*>`), the pattern is read
+  from the specialization's member template, where class-template parameters
+  are already substituted while member-template parameters remain dependent.
 
 WP-5527 replaces `stringized_literal_holders`'s separate expression allowlist
 with one per-holder total path-coverage rule shared across
@@ -7904,6 +7908,16 @@ module image, or AST format change):
       overload resolution, template deduction, a type, a
       `sizeof`/array-reference binding, or constant-expression evaluation
       anywhere in this translation unit.
+    - *WP-5543 (uniform static member overload set)*: a qualified call with no
+      explicit template arguments to a non-`constexpr` static member function
+      or static member function template of a non-template class whose uniform
+      overload set takes exact non-dependent `const char*` at that position
+      with no explicit specialization of any member template of that name, no
+      disallowed or parameter attributes across the set, and no friend
+      declaration naming the selected specialization. Changing `literal`'s
+      array length cannot alter overload resolution, template deduction, a
+      type, a `sizeof`/array-reference binding, or constant-expression
+      evaluation anywhere in this translation unit.
   - *Templates*: `exact == true` with `verdict == Decays` holds only when
     `holders` is non-empty and every listed holder (including any pattern)
     answers `Decays` (never when any holder is `Deferred`). When
@@ -7923,6 +7937,62 @@ module image, or AST format change):
     landing of a macro argument, use `stringized_argument_certificate` /
     `respell_stringized_argument_admissible`, or check every delivered fate in
     `fates_of_made`); (3) uses in other translation units.
+
+WP-5543 extends the `CallExpr` decay rule (shared across
+`stringized_literal_kind`, `stringized_literal_kind_in`, and
+`stringized_literal_holders`, with no public API or format change) to a
+qualified call to a static member function or static member function template
+specialization of a non-template class `C` whose overload set is uniform at
+the literal's argument position `i`:
+
+- **Qualified static member calls with a uniform `const char*` parameter
+  (WP-5543)**. Direct argument `i` of a `CallExpr` proves `Decays` when all of
+  the following hold:
+  1. The callee is a direct function-to-pointer decay over a `DeclRefExpr`
+     written with a qualifier naming `C` and with no explicit template
+     arguments, denoting a non-builtin static member function or a
+     specialization of a static member function template of `C`, where `C` is
+     a complete, non-template, non-lambda class in an `ordinary_context`
+     namespace/class chain.
+  2. *Uniform overload set*: every member of `C` with the callee's identifier
+     name (functions and function templates, every redeclaration and template
+     pattern, static or non-static, deleted or not) has a fixed parameter at
+     position `i` whose declared type is exact non-dependent `const char*`
+     (canonical `const char*`, unadjusted, no top-level cv-qualifiers such as
+     `const char* const`), with no parameter pack at or before `i` and no
+     explicit object parameter, and passes the attribute checks (`visibility`
+     only on a single declaration; no `format` attribute, no other or dropped
+     written attributes such as `enable_if` or `diagnose_if`, no `INVALID`
+     redeclaration, and no parameter attributes), and no member template of
+     that name in `C` has any explicit specialization (`SpecKind::ExplicitSpecialization`
+     on any specialization of a member template of that name refuses the whole
+     name, selected or not). A friend declaration in `C` that declares a
+     namespace-scope function or function template of that name (as well as any
+     using-declaration, using-shadow, unresolved using-declaration, or
+     non-function member of that name in `C`) refuses; friend declarations
+     naming a member of another class, `C`'s own member, or a specialization of
+     a namespace-scope template are not candidates of `C::name` and do not
+     refuse; and a friend declaration anywhere that names a specialization of a
+     member template of the name unconditionally marks that specialization with
+     `other_written_attrs`, which refuses when selected. Because every
+     candidate in `C`'s overload set takes the same non-dependent `const char*`
+     at position `i`, carries no viability-altering attribute such as
+     `enable_if`, has no explicit specialization, and no befriended
+     specialization is selected, position `i` does not participate in template
+     argument deduction and undergoes the same array-to-pointer conversion for
+     every candidate and every string literal, so changing the literal's bound
+     or content cannot alter overload viability, selection, or deduction.
+  3. The selected function (and, when instantiated from a function template,
+     its primary `FunctionTemplate` and pattern, across all redeclarations)
+     passes the non-`constexpr`, non-`consteval`, non-immediate, non-deleted,
+     and attribute checks above (including refusing any befriended
+     specialization and any explicit specialization).
+  4. Out of scope (answered `Unknown`): namespace-scope function templates,
+     member templates of class templates, non-static member calls with a
+     written object, unqualified calls inside `C` or a derived class, calls
+     with explicit template arguments, and calls through a base class's
+     using-declaration or a derived-class qualifier naming a base member.
+  Tests: `crates/kiln_driver/tests/ns_requal/wp5543.rs`.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members

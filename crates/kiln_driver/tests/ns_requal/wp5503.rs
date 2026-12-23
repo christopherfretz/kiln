@@ -490,7 +490,7 @@ int use_std() {{ return f_shl_std(os_g); }}
             check_single("f_paren", "r1_paren", StringizedKind::Deferred, StringizedKind::Decays);
             check_single("f_concat", "r1_concat", StringizedKind::Deferred, StringizedKind::Decays);
 
-            // f_depscope: 2 insts (Unknown + LengthObserved)
+            // f_depscope: 2 insts (Decays via WP-5543 for WithStatic + LengthObserved for WithStaticArr)
             {
                 let lit = find_literal_containing(fe.ast, "r1_depscope");
                 let (pat, insts) = split_pattern_and_insts(fe.ast, "f_depscope");
@@ -499,7 +499,7 @@ int use_std() {{ return f_shl_std(os_g); }}
                     .iter()
                     .map(|&d| (d, stringized_literal_kind_in(session, d, lit)))
                     .collect();
-                assert_eq!(kinds.iter().filter(|x| x.1 == StringizedKind::Unknown).count(), 1);
+                assert_eq!(kinds.iter().filter(|x| x.1 == StringizedKind::Decays).count(), 1);
                 let bound = kinds.iter().find(|x| x.1 == StringizedKind::LengthObserved).unwrap().0;
                 assert_no_decay_of_literal_in_body(
                     fe.ast,
@@ -569,8 +569,9 @@ int use_std() {{ return f_shl_std(os_g); }}
 
             check_single("f_brace", "r2_brace", StringizedKind::Unknown, StringizedKind::Unknown);
 
-            // Rule 3: static member templates & dependent member calls
-            check_single("run_dec", "r3_sdec", StringizedKind::Deferred, StringizedKind::Unknown);
+            // Rule 3: static member templates & dependent member calls (run_dec
+            // decays via WP-5543)
+            check_single("run_dec", "r3_sdec", StringizedKind::Deferred, StringizedKind::Decays);
             check_single(
                 "run_arr",
                 "r3_sarr",

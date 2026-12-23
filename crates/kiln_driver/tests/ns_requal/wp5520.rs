@@ -1293,3 +1293,57 @@ struct Fn {
         }
     }
 }
+
+/// WP-5543: a friend declaration naming a specialization of a member-template
+/// `operator()` marks the specialization with `other_written_attrs` (since
+/// sema does not retain the friend declaration's attributes or parameters), so
+/// R3 refuses when that specialization is selected — both with `diagnose_if`
+/// and without any written attribute.
+#[test]
+fn r3_befriended_operator_call_specialization_refuses() {
+    let cases = [
+        (
+            "with_diagnose_if",
+            r#"
+struct F { template<class T> int operator()(const char* s, T); };
+struct X {
+  friend int F::operator()<int>(const char* s, int)
+      __attribute__((diagnose_if(__builtin_strlen(s) > 5, "too long", "error")));
+};
+#define M(x) F{}(#x, 1)
+void run() { M(abc); }
+"#,
+        ),
+        (
+            "without_attr",
+            r"
+struct F { template<class T> int operator()(const char* s, T); };
+struct X {
+  friend int F::operator()<int>(const char* s, int);
+};
+#define M(x) F{}(#x, 1)
+void run() { M(abc); }
+",
+        ),
+    ];
+    for (label, src) in cases {
+        for compat in [19u8, 22u8] {
+            parse_std("-std=c++20", src, compat, false, |fe, session| {
+                let lit = find_single_macro_lit(fe.ast);
+                let loc = first_macro_loc(fe.ast, lit);
+                assert_eq!(
+                    stringized_literal_kind(session, loc),
+                    StringizedKind::Unknown,
+                    "{label} compat {compat}: kind(loc)"
+                );
+                let h = stringized_literal_holders(session, lit);
+                assert!(h.exact, "{label} compat {compat}: {h:?}");
+                assert_eq!(
+                    h.verdict,
+                    StringizedKind::Unknown,
+                    "{label} compat {compat}: holders verdict"
+                );
+            });
+        }
+    }
+}
