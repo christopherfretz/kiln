@@ -352,12 +352,87 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9] {
+    for version in [7u32, 8, 9, 10] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
         std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
         ok(&d, args);
+    }
+}
+
+/// [expr.prim.lambda.capture]/7, [expr.typeid]/3, WP-5656. A module file or
+/// declaration image of a kiln that did not capture what the operand of a
+/// `typeid` names has the same layout: its closures have no member and its
+/// constants hold size 1. The source in the file changes after the build so
+/// that the stored answers are the old ones and a replay gives the new ones.
+#[test]
+fn old_typeid_operand_names_replay_capsule() {
+    use kiln_pp::bmi;
+
+    let source = "export module m;\n\
+        namespace std { class type_info { public: virtual ~type_info(); }; }\n\
+        export struct P { virtual ~P(); };\n\
+        export P &g(int);\n\
+        export constexpr int name(int n) {\n\
+        auto l = [&] { (void)typeid(g(n)); }; return sizeof(l); }\n\
+        export constexpr int init(int n) {\n\
+        auto l = [&] { (void)typeid([m = n] { return m; }); }; return sizeof(l); }\n\
+        export constexpr int stmt(int n) {\n\
+        auto l = [&] { (void)typeid(*({ int k = n; &g(k); })); }; return sizeof(l); }\n\
+        export template <class T> constexpr int inst(T n) {\n\
+        auto l = [&] { (void)typeid([m = n] { return m; }); }; return sizeof(l); }\n\
+        export constexpr int k0 = name(0), k1 = init(0), k2 = stmt(0), k3 = inst(0);\n";
+    // What an older kiln did not capture is not named at all.
+    let old_source =
+        source.replace("g(n)", "g(1)").replace("[m = n]", "[m = 1]").replace("k = n;", "k = 1;");
+    assert_ne!(old_source, source);
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [false, true] {
+            let d = scratch(&format!("old-typeid-names-{}-{image}", &compat[15..]));
+            std::fs::write(d.join("m.cppm"), &old_source).unwrap();
+            std::fs::write(
+                d.join("u.cpp"),
+                "import m;\nint a0[k0], a1[k1], a2[k2], a3[k3];\n\
+                int b0[name(0)], b1[init(0)], b2[stmt(0)];\n",
+            )
+            .unwrap();
+            let with = |rest: &[&'static str]| {
+                let mut a = vec!["-std=c++20", "--target=x86_64-unknown-linux-gnu", compat, "-w"];
+                a.extend(image.then_some("-fkiln-bmi-image"));
+                a.extend_from_slice(rest);
+                a
+            };
+            let read = with(&["-S", "-emit-llvm", "-fmodule-file=m=m.pcm", "u.cpp", "-o", "u.ll"]);
+            // The sizes of the constants, and of the closures in the bodies.
+            let sizes = || {
+                ok(&d, &read);
+                let ir = std::fs::read_to_string(d.join("u.ll")).unwrap();
+                ["a0", "a1", "a2", "a3", "b0", "b1", "b2"].map(|v| {
+                    let at = format!("@{v} = dso_local global [");
+                    let rest = ir.split_once(&at).unwrap_or_else(|| panic!("{v}: {ir}")).1;
+                    rest.split_once(' ').unwrap().0.parse::<u32>().unwrap()
+                })
+            };
+            ok(&d, &with(&["--precompile", "m.cppm", "-o", "m.pcm"]));
+            let mut c = bmi::read_file(&d.join("m.pcm")).unwrap();
+            let file = c.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+            assert_eq!(file.text, old_source);
+            file.text = source.to_owned();
+            std::fs::write(d.join("m.pcm"), bmi::write(&c)).unwrap();
+            // The bodies are stored in an image only.
+            let body = if image { 1 } else { 8 };
+            assert_eq!(sizes(), [1, 1, 1, 1, body, body, body], "the file's answers {compat}");
+            for s in &mut c.sections {
+                match s.tag {
+                    bmi::SECTION_CONSTS => s.bytes[4..8].copy_from_slice(&10_u32.to_le_bytes()),
+                    bmi::SECTION_IMAGE => s.bytes[..4].copy_from_slice(&225_u32.to_le_bytes()),
+                    _ => {}
+                }
+            }
+            std::fs::write(d.join("m.pcm"), bmi::write(&c)).unwrap();
+            assert_eq!(sizes(), [8; 7], "{compat} image {image}");
+        }
     }
 }
 
@@ -2113,30 +2188,33 @@ fn kind2_declaration_image_fallback() {
     }
 }
 
-/// The source capsule remains usable when its declaration image is older.
+/// The source capsule remains usable when its declaration image is older,
+/// also 225, the last version of this layout without the names of a `typeid`
+/// operand (WP-5656).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
     let d = setup_im("older-image");
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
-    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    image.bytes[..4].copy_from_slice(&(version - 1).to_le_bytes());
-    std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
-    let o = kiln(
-        &d,
-        &["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"],
-    );
-    assert_eq!(o.code, 0, "{}", o.stderr);
-    assert!(
-        o.stderr.contains(&format!(
-            "replayed 'im': its declaration image version is {}, expected {version}",
-            version - 1
-        )),
-        "{}",
-        o.stderr
-    );
+    for older in [225, version - 1] {
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&older.to_le_bytes());
+        std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
+        let o = kiln(
+            &d,
+            &["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"],
+        );
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(
+            o.stderr.contains(&format!(
+                "replayed 'im': its declaration image version is {older}, expected {version}"
+            )),
+            "{}",
+            o.stderr
+        );
+    }
 }
 
 /// A damaged image section behind a valid checksum is the corrupt-file

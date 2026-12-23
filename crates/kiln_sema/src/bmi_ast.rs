@@ -748,8 +748,10 @@ const VERSIONED: u32 = u32::MAX;
 /// substituted type check for deduced array bounds (WP-4562).
 /// Version 10 also requires lexical namespace lookup for block-scope
 /// using-directives (WP-4655).
-const VERSION: u32 = 10;
-const EVAL_POLICY_VERSION: u32 = 10;
+/// Version 21 also requires the closures and instantiations of what the
+/// operand of a `typeid` names (WP-5656, WP-5658).
+const VERSION: u32 = 21;
+const EVAL_POLICY_VERSION: u32 = 21;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

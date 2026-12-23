@@ -9405,7 +9405,9 @@ an lvalue of type `const std::type_info`.
     initializer of an init-capture and of a variable in a statement
     expression captures at once (`capture_in_typeid_operand`), in a generic
     lambda too, whose closure is complete before its operand's type is
-    known. Nothing is instantiated for it.
+    known. Nothing is instantiated for it. For the variable clang and GCC do
+    the same everywhere; for the init-capture GCC does, and clang only
+    outside an instantiated template (docs/status/deviations.md).
 
   Nothing is repeated when the `typeid` is itself in an unevaluated
   operand (`sizeof(typeid(x))`): its names stay `non_odr_use_unevaluated`,

@@ -84,12 +84,13 @@ impl Sema<'_, '_> {
     /// in the operand of a `typeid`. An expression captures if it is
     /// evaluated when the effect of every `typeid` around it is ignored
     /// ([expr.prim.lambda.capture]/7). For any other name kiln waits, as
-    /// clang does, until the operand is known to be evaluated; clang takes
-    /// these initializers for evaluated from the start, which a generic
-    /// lambda needs: the operand may depend on its parameters, and its
-    /// closure is complete before they are known. Nothing is instantiated,
-    /// and a name that no lambda can capture is left to the evaluated
-    /// operand.
+    /// clang does, until the operand is known to be evaluated; these
+    /// initializers capture at once, which a generic lambda needs: the
+    /// operand may depend on its parameters, and its closure is complete
+    /// before they are known. clang agrees, but for an init-capture in an
+    /// instantiated template (docs/status/deviations.md). Nothing is
+    /// instantiated, and a name that no lambda can capture is left to the
+    /// evaluated operand.
     pub(crate) fn capture_in_typeid_operand(&mut self, init: ExprId, of_lambda: bool) {
         if self.lambdas.is_empty() || !self.in_unevaluated() || !self.evaluated_but_for_typeid() {
             return;

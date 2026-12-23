@@ -788,6 +788,12 @@ const MEMBER_ALIAS_KEY_POLICY: &str = "4";
 const BLOCK_DIRECTIVE_LOOKUP: &str = "block using-directive lookup";
 const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 
+/// The producer instantiated and captured what the operand of a `typeid`
+/// names (WP-5656, WP-5658). The layout is that of a producer that did not:
+/// its closures lack captures, and the values stored from them are wrong.
+const TYPEID_OPERAND_NAMES: &str = "typeid operand names";
+const TYPEID_OPERAND_NAMES_POLICY: &str = "1";
+
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot
 /// without them; one that does not accepts either.
@@ -856,6 +862,7 @@ fn identity_and_list(
         add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
+        add(TYPEID_OPERAND_NAMES, TYPEID_OPERAND_NAMES_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
@@ -1245,6 +1252,7 @@ fn cxx_policy_difference(
                 BLOCK_DIRECTIVE_LOOKUP_POLICY,
                 "block using-directive lookup differs",
             ),
+            (TYPEID_OPERAND_NAMES, TYPEID_OPERAND_NAMES_POLICY, "typeid operand names differ"),
             (
                 DESTRUCTOR_WRITTEN_TYPES,
                 DESTRUCTOR_WRITTEN_TYPES_POLICY,

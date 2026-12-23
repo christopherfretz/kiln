@@ -6,8 +6,8 @@
 // polymorphic class type it is unevaluated ([expr.typeid]/3): what it names is not
 // instantiated. Every definition here is ill-formed once instantiated. A lambda with a
 // capture-default captures it all the same: [expr.prim.lambda.capture]/7 ignores the
-// effect of a `typeid`, but of no other unevaluated operand. clang and GCC agree on
-// that, for these initializers.
+// effect of a `typeid`, but of no other unevaluated operand. GCC agrees, and so
+// does clang outside an instantiated template (docs/status/deviations.md).
 namespace std { class type_info { public: virtual ~type_info(); }; }
 struct P { virtual ~P(); }; struct N { int i; };
 template<class T> struct Never { static_assert(sizeof(T) == 0); static P p; static P &rp; };

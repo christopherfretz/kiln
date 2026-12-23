@@ -445,6 +445,81 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [expr.prim.lambda.capture]/7, [expr.typeid]/3, WP-5656. A snapshot of
+    /// a kiln that did not capture what the operand of a `typeid` names has
+    /// the same layout: its closures have no member and its constants hold
+    /// size 1. The header changes after the build so that the snapshot holds
+    /// the old answers and the replay gives the new ones.
+    #[test]
+    fn old_typeid_operand_names_replay() {
+        let header = "namespace std { class type_info { public: virtual ~type_info(); }; }\n\
+             struct P { virtual ~P(); }; P &g(int);\n\
+             constexpr int name(int n) {\n\
+             auto l = [&] { (void)typeid(g(n)); }; return sizeof(l); }\n\
+             constexpr int init(int n) {\n\
+             auto l = [&] { (void)typeid([m = n] { return m; }); }; return sizeof(l); }\n\
+             constexpr int stmt(int n) {\n\
+             auto l = [&] { (void)typeid(*({ int k = n; &g(k); })); }; return sizeof(l); }\n\
+             template <class T> constexpr int inst(T n) {\n\
+             auto l = [&] { (void)typeid([m = n] { return m; }); }; return sizeof(l); }\n\
+             constexpr int k0 = name(0), k1 = init(0), k2 = stmt(0), k3 = inst(0);\n";
+        // What an older kiln did not capture is not named at all.
+        let old_header = header
+            .replace("g(n)", "g(1)")
+            .replace("[m = n]", "[m = 1]")
+            .replace("k = n;", "k = 1;");
+        assert_ne!(old_header, header);
+        let target = "--target=x86_64-unknown-linux-gnu";
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = scratch(&format!("old-typeid-operand-names-{}", &compat[15..]));
+            std::fs::write(
+                d.join("t.cpp"),
+                "int a0[k0], a1[k1], a2[k2], a3[k3];\n\
+                 int b0[name(0)], b1[init(0)], b2[stmt(0)], b3[inst(0)];\n",
+            )
+            .unwrap();
+            std::fs::write(d.join("h.h"), &old_header).unwrap();
+            let built = std::fs::metadata(d.join("h.h")).unwrap().modified().unwrap();
+            let common = ["-std=c++20", target, compat, "-Wno-unevaluated-expression"];
+            let with = |rest: &[&'static str]| [&common[..], rest].concat();
+            ok(&d, &with(&["-fkiln-pch-snapshot", "-x", "c++-header", "h.h", "-o", "h.pch"]));
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            // With its size and time unchanged the snapshot takes it for the same file.
+            std::fs::write(d.join("h.h"), header).unwrap();
+            let changed = std::fs::File::options().write(true).open(d.join("h.h")).unwrap();
+            changed.set_modified(built).unwrap();
+            let read = with(&[
+                "-include-pch",
+                "h.pch",
+                "-v",
+                "-Xclang",
+                "-fno-validate-pch",
+                "-S",
+                "-emit-llvm",
+                "t.cpp",
+                "-o",
+                "t.ll",
+            ]);
+            // The sizes of the constants, and of the closures in the bodies.
+            let sizes = || {
+                let ir = std::fs::read_to_string(d.join("t.ll")).unwrap();
+                ["a0", "a1", "a2", "a3", "b0", "b1", "b2", "b3"].map(|v| {
+                    let at = format!("@{v} = dso_local global [");
+                    let rest = ir.split_once(&at).unwrap_or_else(|| panic!("{v}: {ir}")).1;
+                    rest.split_once(' ').unwrap().0.parse::<u32>().unwrap()
+                })
+            };
+            assert_eq!(note(&ok(&d, &read)), USED);
+            assert_eq!(sizes(), [1; 8], "the snapshot's answers {compat}");
+            for old in [None, Some("0")] {
+                let old = with_identity_component(&pch, "typeid operand names", old);
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                assert_eq!(note(&ok(&d, &read)), "not used: typeid operand names differ");
+                assert_eq!(sizes(), [8; 8], "{compat}");
+            }
+        }
+    }
+
     /// [namespace.udir]/2, WP-4655. A prefix can carry a call bound using a
     /// semantic namespace even though the directive is written outside it.
     #[test]
