@@ -1748,6 +1748,9 @@ impl Sema<'_, '_> {
         };
         self.ast.decls.set_ty(v, ty);
         let _ = self.builder().set_var_init(v, conv);
+        if by_ref && ellipsis.is_none() && !self.is_dependent_type(ty) {
+            self.fix_ref_init_capture(v);
+        }
         let c = LambdaCapture {
             kind,
             var: Some(v),
@@ -1760,6 +1763,17 @@ impl Sema<'_, '_> {
         self.add_capture(id, c, ty);
         if let Some(s) = self.lambda_scope_mut(id) {
             s.init_caps.push(InitCapture { index, name, var: v });
+        }
+    }
+
+    /// A by-reference init-capture `v` is never usable in constant
+    /// expressions: the lambda's body reads the closure's field (spec/ast.md
+    /// §9.2; clang takes no verdict on it, and neither clang nor GCC
+    /// accepts it in a constant expression of the body).
+    fn fix_ref_init_capture(&mut self, v: DeclId) {
+        if self.ast.decls.begin_eval(v).is_ok() {
+            self.ast.decls.finish_eval(v, None);
+            self.ast.decls.set_init_final(v);
         }
     }
 

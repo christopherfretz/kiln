@@ -12658,6 +12658,12 @@ constexpr int f(int) { return __builtin_is_constant_evaluated() ? 30 : 55; }
   (spec/host-calls.md §4), a step, depth or memory limit was hit, or the
   nesting of initializers was cut. The variable stays `NotEvaluated` and
   each use evaluates, as for a variable no check covers.
+- A by-reference init-capture (`[&r = e]`) is `NotConstant` and final
+  without an evaluation (`Sema::fix_ref_init_capture`): the lambda's body
+  reads the closure's field, `r` is an odr-use there, and a constant
+  expression of the body cannot use it, even when `e` names a static
+  object. Clang takes no verdict on it, with the same result. The
+  evaluation of a call of the closure reads the field as before.
 - Not covered, `NotEvaluated`: a variable that is neither `const` integral
   or enumeration nor a reference, and C, where a `const` object is no
   constant expression (clang `mightBeUsableInConstantExpressions`).

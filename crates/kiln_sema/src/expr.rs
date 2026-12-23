@@ -1327,6 +1327,13 @@ impl Sema<'_, '_> {
             // (`const int& r = 5;`, `const P& r = P{1};`, `int& r = a[1];`
             // at namespace scope; clang marks these `non_odr_use_constant`
             // too, and codegen then reads through them, WP-231).
+            // One decided as not constant (a by-reference init-capture,
+            // even of a static object) stays so.
+            if self.ast.decls.var(holder).is_some_and(|y| {
+                matches!(y.eval.state(), kiln_ast::decl::VarEvalState::NotConstant)
+            }) {
+                return false;
+            }
             if self.is_static_lvalue(init) {
                 return true;
             }
