@@ -24,7 +24,7 @@ pub enum HeldVarFault {
     /// by a reachable expression.
     NamedBy(DeclId, ExprId),
     /// The variable, which sema made and no statement declares, is named
-    /// by a constant or a written-reference record.
+    /// by a constant, a written-reference record or an odr-use record.
     Recorded(DeclId),
 }
 
@@ -144,7 +144,8 @@ impl Ast {
     /// The violations of the held-variable contract (spec/ast.md §5.1), in
     /// declaration order: a block-scope variable with an initializer that
     /// no reachable statement or lambda declares; and a use of a variable
-    /// that sema made and none declares. Meaningful for a unit without
+    /// that sema made and none declares, by an expression, a capture, a
+    /// constant, a written reference or an odr-use record. Meaningful for a unit without
     /// errors: a failed declaration can leave both.
     pub fn held_var_faults(&self) -> Vec<HeldVarFault> {
         let walk = Reach::over(self, None);
@@ -218,6 +219,8 @@ impl Ast {
                 faults.push(HeldVarFault::Recorded(d));
             }
         }
+        let used: HashSet<DeclId> = self.odr_uses.named().filter(|&d| apart(d)).collect();
+        faults.extend(used.into_iter().map(HeldVarFault::Recorded));
     }
 
     /// The object constant `c` points at or refers to, if it is a

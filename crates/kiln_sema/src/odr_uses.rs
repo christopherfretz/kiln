@@ -405,6 +405,29 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Forgets every odr-use of `vars`, local variables sema retires: the
+    /// records made, and the uses queued for the end of a full-expression.
+    /// An expression built to count an expansion statement's elements is no
+    /// full-expression, so the uses in it are queued until the next one.
+    pub(crate) fn forget_odr_uses(&mut self, vars: &[DeclId]) {
+        let exprs = &self.ast.exprs;
+        let (implicit, at_build) = (&mut self.odr_implicit_refs, &mut self.ref_odr_at_build);
+        self.pending_odr.retain(|&r| {
+            let keep = !vars.contains(&exprs.decl(r));
+            if !keep {
+                implicit.remove(&r);
+                at_build.remove(&r);
+            }
+            keep
+        });
+        self.odr_pattern_vars.retain(|q| !vars.contains(&q.d));
+        if self.ast.odr_uses.is_on() {
+            for &v in vars {
+                self.ast.odr_uses.forget(v);
+            }
+        }
+    }
+
     /// Records every variable pattern witness still queued (at the end
     /// of the unit): fail-closed.
     pub(crate) fn flush_odr_pattern_vars(&mut self) {

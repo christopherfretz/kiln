@@ -98,7 +98,7 @@ After a node is created its header and side record are immutable, except:
 |---|---|---|
 | `FunctionData.body` | once (definition parsed or instantiated) | sema |
 | `VarData.init`, `VarData.eval` | init once; eval state machine §9.2 | sema / Oven via bridge |
-| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state and its static-initialization fact: a variable sema made for a computation of its own, which no statement, binding, capture or record names (§5.1; WP-5619). It stays as an implicit variable without an initializer | sema |
+| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state and its static-initialization fact (none is recorded for it later, §25.2): a variable sema made for a computation of its own, which no statement, binding, capture or record names, its odr-use records going with it (§5.1; WP-5619). It stays as a variable without an initializer; `DeclArena::var_is_synthesized` says that sema made it (not every one is implicit) | sema |
 | `RecordData` definition data, `members` | while the class is being defined; frozen at `}` (except `define_aggregate`, §10, and the row below) | sema |
 | `DeclArena::completed_records` | append-only: each class definition at its `}` (`complete_definition`; instantiations included), read as the layout dump's order (spec/abi.md §8.4; WP-324) | sema via builder |
 | `DeclArena::top_level_ends` | append-only: (last member of the TU's member list, class-completion epoch) at the end of each top-level declaration of the TU (`end_top_level_decl`, called by the parser); a TU member belongs to the first end at or after it in the list, the classes complete to codegen there (spec/codegen.md §7z; WP-492) | parser |
@@ -10767,13 +10767,17 @@ struct ExprNode {        // 20 bytes
      loses its initializer once the evaluation is over
      (`DeclArena::retire_init`, §2.4). It stays in the arena without an
      initializer, through every accessor, also when read back from a PCH
-     and in a module importer. Retired are, of an expansion statement
+     and in a module importer; `DeclArena::var_is_synthesized` says that
+     sema made it. It has no odr-use record (`Ast::odr_use` answers as for
+     a variable nothing names, §29.6) and no static-initialization fact
+     (§25.2). Retired are, of an expansion statement
      (`spec/sema.md` §7.6a): `__end`, whose `end-expr` is therefore not
      reachable from a declaration but from the statement's `count` list
      (below); each `__iter` that is no element's;
      and an abandoned structured binding declaration with the `__u`
-     variables that held its bindings; and every variable of a statement
-     that failed. Retired are also the variables of the body made for the
+     variables that held its bindings; and every variable that sema made
+     for a statement that failed (the for-range-declaration, which the
+     source wrote, keeps its initializer). Retired are also the variables of the body made for the
      evaluator when a metafunction iterates a range argument
      (`spec/reflection.md` §3.5): `__kiln_elemsK`, `__kiln_elemK_D`,
      `__rangeN`, `__beginN` and `__endN`, the last three named from the
@@ -10806,28 +10810,34 @@ struct ExprNode {        // 20 bytes
      is a pattern, and an enumerating or destructuring statement. In a
      statement that is not `constexpr`, `begin` and `end` in entries 3 and
      4 are `begin-expr` and `end-expr` themselves, and the `i` of entry 4
-     may be an implicit variable. Entries 3 to 5 carry the conversion to
-     `bool` or to the type of `__iter`. The list belongs to the expanded
+     may be an implicit variable. An entry that is a `!=` test carries its
+     conversion to `bool`, entry 5 that to the type of `__iter`. The list belongs to the expanded
      statement: each instantiation of a template has its own, naming the
      functions that instantiation selected. Entries 1 and 2 are
      unevaluated operands; the others were evaluated while the statement
      was built. No entry is evaluated again or emitted, and no dump prints
-     them; they are unwritten (§21). A
-     variable they name is retired, `__range` and `__begin` excepted: an
-     entry is the only place that names it.
+     them; they are unwritten (§21). An entry may name `__range`,
+     `__begin` and, in entry 4 of `ComparedIter` when the statement has two
+     or more elements, the `__iter` of element 1, which statements declare;
+     every other variable an entry names has no initializer, and the list
+     is the only place that names it.
      **Held variables.** So in a unit without errors every block-scope
      variable that has an initializer is declared by a statement that a
      walk from the roots reaches (a `DeclStmt`, a condition, a
      range-based `for`, a handler, an init-capture, a coroutine body, a
      structured binding declaration for the variables of its bindings),
      and no expression, capture, constant or written reference that such a
-     walk reaches names a variable that sema made and no statement
-     declares, the entries of a `count` list and of the
+     walk reaches and no odr-use record names a variable that sema made and
+     no statement declares, the entries of a `count` list and of the
      `Ast::eval_loops` table excepted. `Ast::held_var_faults`
      (`crates/kiln_ast/src/held.rs`) lists the violations;
      `KILN_VERIFY_HELD_VARS=1` in a kiln++'s environment makes each an
      error (`drv_verify_held_vars`), and the conformance harness sets it
-     for every compile (`spec/harness.md` "The held-variable check").
+     for every compile (`spec/harness.md` "The held-variable check"). The
+     `kiln_sema` feature `held-verify-mutation` (enabled only by
+     `kiln_driver`'s tests) retires no variable of a function named
+     `held_verify_kept`, so that a test sees both commands of the driver
+     report one (`crates/kiln_driver/tests/retired_vars.rs`).
   4. **Folded `NoOp` casts and error recovery** (replacing an inner
      `ImplicitCastExpr <NoOp>` with a combined one under write-once
      immutability, and discarded operands of `RecoveryExpr`).
@@ -29360,7 +29370,10 @@ definition, has static or thread storage duration, a non-dependent type,
 and no template pattern among its contexts: namespace-scope and static
 member variables, instantiated static data members of class templates,
 variable template specializations, static and `thread_local` locals
-(including those of instantiated function templates). Not in C (no
+(including those of instantiated function templates). Not for a retired
+variable (§5.1), which stays as a reference without an initializer and
+is never emitted; an object has its fact, with or without an
+initializer and whoever made it. Not in C (no
 dynamic initialization) and not in a prefix (a precompiled header: the
 unit that includes it records its own). Each entity is decided once,
 on the declaration that holds its initializer (else its definition);
@@ -30278,7 +30291,8 @@ Deduction guides are excluded. Variables include static data members,
 variable template specializations and block-scope variables. Every other
 declaration answers `None`: types, templates as such, non-static data
 members, enumerators, parameters, labels and structured bindings (the
-variable a structured binding is bound to is answered). A templated
+variable a structured binding is bound to is answered). A retired
+variable (§5.1) has no record of any use. A templated
 entity is answered through its specializations (§29.6.5).
 
 #### 29.6.2 The answer

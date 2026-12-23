@@ -14757,13 +14757,16 @@ template-declaration or explicit instantiation and gets clang's errors
   (`DeclArena::retire_init`, spec/ast.md §2.4, §5.1): `__end`, every
   `__iter` that is no element's, the structured binding declaration of an
   abandoned `expansion_fallback` attempt with the variables holding its
-  `__u` ([dcl.struct.bind]/7), and, when the statement fails, everything
-  built for it. What the count called stays with the statement
+  `__u` ([dcl.struct.bind]/7), and, when the statement fails, every
+  variable that sema made for it (the for-range-declaration, which the
+  source wrote, keeps its initializer). Its odr-use records go too, with
+  the uses that wait for the end of a full-expression
+  (`Sema::forget_odr_uses`). What the count called stays with the statement
   (`ExpansionData::count`, spec/ast.md §5.1 "Counting probes").
-  So a function's initialized variables are all declared by
-  its statements. Nothing reads the initializer afterwards: N is a number
-  by then, the evaluator's compiled constants hold values, and no
-  expression of the statement names the variable. Test:
+  So in a unit without errors a function's initialized variables are all
+  declared by its statements. Nothing reads the initializer afterwards: N
+  is a number by then, the evaluator's compiled constants hold values, and
+  of the statement only the `count` list names the variable. Test:
   `crates/kiln_parse/tests/expansion_held.rs`.
 - **Binding a constexpr destructuring range** (`expansion_fallback`,
   `RangeBind`; the iterating form does not use it since WP-1483).

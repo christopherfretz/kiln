@@ -71,6 +71,7 @@ impl Sema<'_, '_> {
             || self.ast.static_init_fact(d).is_some()
             || self.ast.described_template(d).is_some()
             || self.ast.decls.get(d).ty().is_none_or(|t| self.is_dependent_type(t))
+            || self.is_retired_static(d)
         {
             return false;
         }
@@ -92,6 +93,21 @@ impl Sema<'_, '_> {
             c = n.ctx();
         }
         true
+    }
+
+    /// Whether `d`, a definition of static or thread storage duration, is
+    /// retired (spec/ast.md §5.1): a reference that sema made and that has
+    /// no initializer. The only such variables sema retires are the
+    /// `static constexpr auto&&` of an abandoned destructuring and the
+    /// references that hold its bindings; a reference that a statement
+    /// declares always has an initializer ([dcl.init.ref]/3). The type
+    /// keeps every object out, whatever made it and with an initializer or
+    /// not: code generation emits it.
+    fn is_retired_static(&self, d: DeclId) -> bool {
+        let decls = &self.ast.decls;
+        decls.var(d).is_some_and(|v| v.init.is_none())
+            && decls.get(d).ty().is_some_and(|t| self.ast.types.is_reference(t))
+            && decls.var_is_synthesized(d)
     }
 
     /// Records the fact of definition `d` on the declaration holding its

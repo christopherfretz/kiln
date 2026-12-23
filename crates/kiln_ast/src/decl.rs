@@ -3385,7 +3385,10 @@ impl DeclArena {
     /// answers for it as for a variable declared without an initializer
     /// (spec/ast.md §2.4, §5.1; WP-5619). The only way an initializer is
     /// ever cleared. It is for a variable sema made for a computation of
-    /// its own and that no statement, binding, capture or record names.
+    /// its own and that no statement, binding, capture or record names; its
+    /// odr-use records go apart ([`crate::odr_uses::OdrUses::forget`]).
+    /// The variable stays, and [`DeclArena::var_is_synthesized`] says that
+    /// sema made it.
     ///
     /// # Panics
     /// If `v` is not a variable; in debug builds also if it is not
@@ -3400,7 +3403,8 @@ impl DeclArena {
         self.bump_decl_gen();
     }
 
-    /// Whether sema made variable `v`: it is implicit; or it is a local of
+    /// Whether sema made variable `v`, retired ([`DeclArena::retire_init`])
+    /// or not: it is implicit; or it is a local of
     /// a defaulted function, which has none in the source; or it is an
     /// unnamed structured binding declaration whose bindings all stand at
     /// its own location (a written one's stand after its `[`).

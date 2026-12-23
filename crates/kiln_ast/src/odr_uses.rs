@@ -476,6 +476,34 @@ impl OdrUses {
         row.kinds.insert(kind);
     }
 
+    /// Forgets every record of `first`, a variable that sema made for a
+    /// computation of its own and retires
+    /// ([`crate::decl::DeclArena::retire_init`]): the query answers for it
+    /// as for a variable nothing names.
+    pub fn forget(&mut self, first: DeclId) {
+        let Some(row) = self.rows.remove(&first) else { return };
+        self.forget_derived();
+        if row.pattern.is_some() {
+            self.patterns.retain(|p| p.entity != first);
+            self.pattern_seen.retain(|&(e, _)| e != first);
+            self.implicit_sites.retain(|&(e, _)| e != first);
+        }
+    }
+
+    /// The entities the records name, some more than once, in no fixed
+    /// order: those with a record, a mark in a default member initializer
+    /// or a declared-from edge, and the holders.
+    pub(crate) fn named(&self) -> impl Iterator<Item = DeclId> + '_ {
+        let holders = |r: &Row| {
+            [r.witness, r.pattern].into_iter().flatten().filter_map(|w: OdrWitness| w.holder)
+        };
+        self.rows
+            .iter()
+            .flat_map(move |(&d, r)| std::iter::once(d).chain(holders(r)))
+            .chain(self.dmi.iter().map(|m| m.entity))
+            .chain(self.decl_edges.iter().flat_map(|&(i, p)| [i, p]))
+    }
+
     /// Records that the body of `unit` (a pattern function, as the
     /// first declaration at the end of its `instantiated_from` chain) was
     /// instantiated: its pattern witnesses are held (D3).

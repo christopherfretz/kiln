@@ -334,15 +334,36 @@ impl Sema<'_, '_> {
         self.builder().var(h, ty, spec, None)
     }
 
-    /// Retires those of `vars`, variables sema made that no statement
-    /// names, that still have an initializer
-    /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/ast.md §5.1).
+    /// Retires `vars`, variables sema made that no statement names: those
+    /// that still have an initializer lose it
+    /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/ast.md §5.1), and
+    /// the odr-use records of all of them go, with the uses that still
+    /// wait for the end of a full-expression.
     pub(crate) fn retire_vars(&mut self, vars: &[DeclId]) {
+        #[cfg(feature = "held-verify-mutation")]
+        if vars.first().is_some_and(|&v| self.held_mutation_keeps(v)) {
+            return;
+        }
+        self.forget_odr_uses(vars);
         for &v in vars {
             if self.ast.decls.var(v).is_some_and(|x| x.init.is_some()) {
                 self.ast.decls.retire_init(v);
             }
         }
+    }
+
+    /// The mutation of the held-variable check's test (feature
+    /// `held-verify-mutation`, which only `kiln_driver`'s tests enable):
+    /// the variables of a function named `held_verify_kept` are not
+    /// retired, and `KILN_VERIFY_HELD_VARS` must report them.
+    #[cfg(feature = "held-verify-mutation")]
+    fn held_mutation_keeps(&self, v: DeclId) -> bool {
+        self.ast
+            .decls
+            .get(v)
+            .ctx()
+            .and_then(|f| self.ast.decls.get(f).name().as_ident())
+            .is_some_and(|s| self.ast.symbols().as_str(s) == "held_verify_kept")
     }
 
     /// The variables of function `f` declared since `first` (a
@@ -911,6 +932,25 @@ impl Sema<'_, '_> {
         }
         let idx_ty = conv::strip_cv(self, diff);
         let idx_var = self.expansion_var("__idx", idx_ty, RangeBind::Runtime, colon);
+        let r = self.count_by_index(idx_var, (b_step, e_step), c0, diff, colon);
+        self.retire_vars(&[idx_var]);
+        r
+    }
+
+    /// The count from `i == 1` on with one test, `begin-expr + idx_var !=
+    /// end-expr` (`ends`), evaluated for each value of `idx_var`; `c0` is
+    /// the test of `i == 0`.
+    fn count_by_index(
+        &mut self,
+        idx_var: DeclId,
+        ends: (ExprId, ExprId),
+        c0: ExprId,
+        diff: QualType,
+        colon: Loc,
+    ) -> Option<Counted> {
+        let counted = |n, probes| Counted { n, form: ExpansionCount::Compared, probes };
+        let (b_step, e_step) = ends;
+        let idx_ty = conv::strip_cv(self, diff);
         let idx_decl_ref = self.build_decl_ref(idx_var, colon);
         let idx_expr = conv::lvalue_to_rvalue(self, idx_decl_ref);
         let it = self.act_on_binary(BinaryOp::Add, b_step, idx_expr, colon);

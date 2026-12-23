@@ -123,8 +123,11 @@ impl Sema<'_, '_> {
             while st.get(s).kind() == StmtKind::CXXForRangeStmt {
                 let r = st.range_for_data(s);
                 let five = [init(r.begin), init(r.end), r.cond, r.inc, init(Some(r.loop_var))];
-                debug_assert!(five.iter().all(Option::is_some), "a complete range-based for");
-                es.extend(five.iter().flatten());
+                let [Some(begin), Some(end), Some(cond), Some(inc), Some(elem)] = five else {
+                    debug_assert!(false, "a complete range-based for");
+                    return;
+                };
+                es.extend([begin, end, cond, inc, elem]);
                 s = r.body;
             }
         }

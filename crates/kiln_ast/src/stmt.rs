@@ -429,9 +429,12 @@ pub struct ExpansionData {
     /// in the order [`Self::count_form`] gives. They say what `end` and
     /// the count's operators selected, for this instantiation. They are
     /// done with when the statement is built: nothing evaluates or emits
-    /// them again. The variables they name besides `__range` and
-    /// `__begin` are retired
-    /// ([`crate::decl::DeclArena::retire_init`]).
+    /// them again. An entry may name `__range`, `__begin` and, in entry 4
+    /// of [`ExpansionCount::ComparedIter`] when the statement has two or
+    /// more elements, the `__iter` of element 1, which statements declare;
+    /// every other variable an entry names has no initializer
+    /// ([`crate::decl::DeclArena::retire_init`]), and the list is the only
+    /// place that names it.
     pub count: ListId,
     /// Which entries [`Self::count`] has.
     pub count_form: ExpansionCount,
