@@ -19537,9 +19537,8 @@ structured binding make for `begin`, `end` and `get` leave the same
 record. A record is dropped with its instantiation frame, and 32 at least
 are kept in one. Nothing that runs more calls between a resolution and
 its row counts against them: an instantiation has its own frame, the
-definition or analysis of a defaulted function sets the records around it
-aside, and a range-based `for`, whose rows are made after its body, holds
-its own.
+definition of a defaulted function sets the records around it aside, and a
+range-based `for`, whose rows are made after its body, holds its own.
 
 **Dump.** ` cand=` after the `search=` fields, when the set holds a
 candidate other than the selected function or is incomplete:

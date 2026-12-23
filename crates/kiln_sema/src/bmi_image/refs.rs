@@ -8884,6 +8884,104 @@ mod tests {
         assert_eq!(ct.subst_place_incomplete(sibling), None);
     }
 
+    /// spec/ast.md §18.13.11 (WP-5763): a candidate the image does not
+    /// carry, or the importer cannot map, is left out and the set says so;
+    /// the others stay. In the ordinary and the argument-dependent part.
+    #[test]
+    fn a_candidate_without_a_counterpart_marks_its_set() {
+        use kiln_abi::Target;
+        use kiln_ast::written_refs::AdlSet;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("lost.cppm", "struct A; struct U; x\n".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        let kw_loc = sm.loc(main, 0);
+        producer.act_on_module_directive(
+            kw_loc,
+            true,
+            crate::modules::Directive::Module { name: "lost", partition: None, kw_loc },
+        );
+        let [a, uncarried] = [("A", 7), ("U", 17)].map(|(name, off)| {
+            let sym = producer.ast.symbols().intern(name);
+            let loc = sm.loc(main, off);
+            producer.act_on_tag(
+                kiln_ast::types::TagKeyword::Struct,
+                Some((sym, loc)),
+                None,
+                crate::decl::TagUse::Declaration,
+                0,
+                None,
+                loc,
+            )
+        });
+        let tu = producer.ast.tu;
+        let t = &mut producer.ast.written_refs;
+        let entry = t
+            .push(WrittenRef {
+                range: Span::new(sm.loc(main, 20), sm.loc(main, 21)),
+                entity: Some(a),
+                found: None,
+                enclosing: Some(tu),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: 0,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            })
+            .unwrap();
+        let both = [a, uncarried].map(|decl| FoundDecl { decl, found: decl });
+        let ordinary = t.intern_found(&both, RefLookup::Unqualified, 0);
+        t.set_ordinary_candidates(entry, ordinary);
+        let adl = t.intern_found(&both, RefLookup::Adl, 0);
+        t.set_adl(entry, AdlSet::new(&[], &[], &[]).with_found(Some(adl)));
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        writer.one(a, &mut super::super::Pass::default()).unwrap();
+        writer.refs_section().unwrap();
+        for f in &table(&mut writer.img).found_sets {
+            assert_eq!((f.decls.len(), f.flags), (1, FOUND_INCOMPLETE_UNMAPPED));
+        }
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+        let bytes = encode(&writer.img);
+        assert!(decode(&bytes).is_ok());
+
+        let mut consumer = sema();
+        consumer.load_module_image("lost.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        let refs = &consumer.ast.written_refs;
+        let (id, r) = refs.iter().find(|(_, r)| r.role == RefRole::Expr).expect("the call");
+        let c = refs.call_candidates(id).expect("recorded");
+        assert_eq!(c.incomplete(), FOUND_INCOMPLETE_UNMAPPED);
+        assert_eq!(c.ordinary.unwrap().decls.len(), 1);
+        assert_eq!(c.argument_dependent.unwrap().decls.len(), 1);
+        let kept = r.entity.unwrap();
+
+        // The same for a record of the image without a counterpart here.
+        let t = RefsRec {
+            found_sets: vec![FoundRec {
+                how: RefLookup::Unqualified as u8,
+                flags: 0,
+                decls: vec![[1, 1], [2, 2]],
+            }],
+            ..RefsRec::default()
+        };
+        let set = consumer.image_candidates(&t, 0, &|w| (w == 1).then_some(kept), &mut [None]);
+        let set = consumer.ast.written_refs.found_set(set);
+        assert_eq!((set.decls.len(), set.flags), (1, FOUND_INCOMPLETE_UNMAPPED));
+    }
+
     #[test]
     #[allow(
         clippy::too_many_lines,
