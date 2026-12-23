@@ -1,0 +1,614 @@
+diff --git a/crates/kiln_ast/src/consts/mod.rs b/crates/kiln_ast/src/consts/mod.rs
+index d13850533..5bce80db3 100644
+--- a/crates/kiln_ast/src/consts/mod.rs
++++ b/crates/kiln_ast/src/consts/mod.rs
+@@ -189,6 +189,7 @@ pub struct ConstMark {
+     relocs: usize,
+     padding: usize,
+     unions: usize,
++    upaths: usize,
+ }
+ 
+ /// The interned, append-only store of constant values (spec/ast.md §9.1).
+@@ -340,6 +341,7 @@ impl ConstStore {
+             relocs: p.relocs.len(),
+             padding: p.padding.len(),
+             unions: p.unions.len(),
++            upaths: p.upaths.len(),
+         }
+     }
+ 
+@@ -362,7 +364,16 @@ impl ConstStore {
+                 e.remove();
+             }
+         }
++        // A union path's record points into `paths`, cut below.
++        for i in mark.upaths..self.pools.upaths.len() {
++            let id = i as u32 + 1;
++            let h = hash_path(self.pools.upath(id));
++            if let Ok(e) = self.upath_ix.find_entry(h, |&x| x == id) {
++                e.remove();
++            }
++        }
+         let p = &mut self.pools;
++        p.upaths.truncate(mark.upaths);
+         p.nodes.truncate(mark.nodes);
+         p.words.truncate(mark.words);
+         p.paths.truncate(mark.paths);
+diff --git a/crates/kiln_ast/src/decl.rs b/crates/kiln_ast/src/decl.rs
+index 3774ab844..58d8df3b3 100644
+--- a/crates/kiln_ast/src/decl.rs
++++ b/crates/kiln_ast/src/decl.rs
+@@ -3771,6 +3771,12 @@ impl DeclArena {
+         set_once(&mut self.lifetime_extended_mut(d).value, v, "LetData.value", RawId::raw)
+     }
+ 
++    /// Takes back the value of lifetime-extended temporary `d`, which an
++    /// evaluation of the start-up summary set (spec/ast.md §30.3).
++    pub fn clear_lifetime_extended_value(&mut self, d: DeclId) {
++        self.lifetime_extended_mut(d).value = None;
++    }
++
+     /// Sets the ctor-initializers of constructor `ctor` (write-once, with
+     /// the body; spec/sema-class.md §8.2). An empty slice records nothing.
+     pub fn set_ctor_inits(
+diff --git a/crates/kiln_ast/src/static_init.rs b/crates/kiln_ast/src/static_init.rs
+index 95468eb4a..de5540304 100644
+--- a/crates/kiln_ast/src/static_init.rs
++++ b/crates/kiln_ast/src/static_init.rs
+@@ -107,6 +107,75 @@ pub(crate) const FACT_SHIFT: u32 = 16;
+ /// The mask of the fact bits.
+ pub(crate) const FACT_MASK: u32 = 0xff << FACT_SHIFT;
+ 
++/// What a translation unit may do at program start-up, computed at the end
++/// of every C++ parse (spec/ast.md §30). Both bits are conservative:
++/// `true` means "not certainly not".
++#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
++pub struct StartupSummary {
++    /// Some instantiated variable of static or thread storage duration (a
++    /// static data member of a class template specialization, a variable
++    /// template specialization; no explicit specialization, no static
++    /// local) has a start-up that is not certainly empty: a dynamic
++    /// initialization, a registered destruction, or not decided.
++    pub instantiated_startup: bool,
++    /// Two or more variables of the unit, instantiated or not (no static
++    /// local), have a start-up that is not certainly empty.
++    pub two_startup_actions: bool,
++    /// The unit imports a module unit, whose variables are not looked at:
++    /// both bits are `true` for that reason alone. [`Self::counts`] covers
++    /// the unit's own variables.
++    pub forced_by_import: bool,
++    /// The counts behind the bits.
++    pub counts: StartupCounts,
++}
++
++/// Counts of the variables a [`StartupSummary`] looks at: definitions of
++/// static or thread storage duration, one per entity, no static locals.
++#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
++pub struct StartupCounts {
++    /// The variables.
++    pub variables: u32,
++    /// Of those, the instantiated ones.
++    pub instantiated: u32,
++    /// Variables with a start-up action (one with a dynamic
++    /// initialization and a registered destruction counts once).
++    pub actions: u32,
++    /// Of those, the instantiated ones.
++    pub actions_instantiated: u32,
++    /// Variables not decided, for whatever reason.
++    pub undecided: u32,
++    /// Of those, the instantiated ones.
++    pub undecided_instantiated: u32,
++    /// Of [`Self::undecided`], those a cap on the summary's own work left
++    /// so.
++    pub caps: StartupCaps,
++    /// Variables whose initializer the parse had not evaluated.
++    pub unevaluated: u32,
++    /// Variables with an evaluation of the summary's own.
++    pub evaluated: u32,
++}
++
++/// The variables a cap left undecided, by cap (spec/ast.md §30.4).
++#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
++pub struct StartupCaps {
++    /// The steps of one variable.
++    pub steps: u32,
++    /// The memory of one variable: its size, or its evaluation's.
++    pub memory: u32,
++    /// The elements of one initializer list.
++    pub list: u32,
++    /// The work of the unit.
++    pub work: u32,
++}
++
++impl StartupCaps {
++    /// The variables a cap left undecided.
++    #[must_use]
++    pub fn total(self) -> u32 {
++        self.steps + self.memory + self.list + self.work
++    }
++}
++
+ impl NotEvaluatedWhy {
+     const ALL: [NotEvaluatedWhy; 8] = [
+         NotEvaluatedWhy::Invalid,
+diff --git a/crates/kiln_driver/src/args.rs b/crates/kiln_driver/src/args.rs
+index ce982d1c9..33020206c 100644
+--- a/crates/kiln_driver/src/args.rs
++++ b/crates/kiln_driver/src/args.rs
+@@ -965,6 +965,9 @@ pub struct Args {
+     /// odr-use records and print the answer for every function and
+     /// variable of the main file (spec/ast.md §29.6.8).
+     pub dump_odr_uses: bool,
++    /// `-fkiln-dump-startup-summary` (`-fsyntax-only` and codegen): print
++    /// the unit's start-up summary, one line (spec/ast.md §30.5).
++    pub dump_startup_summary: bool,
+     /// A module built in process for an importer: it records no odr-use
+     /// records and checks none, whatever the environment says
+     /// (spec/ast.md §29.6.6). Not a command-line option.
+@@ -2643,6 +2646,7 @@ impl Args {
+             "-fkiln-static-init-facts" => self.static_init_facts = true,
+             "-fkiln-fn-names" => self.fn_names = true,
+             "-fkiln-odr-uses" => self.odr_uses = true,
++            "-fkiln-dump-startup-summary" => self.dump_startup_summary = true,
+             "-fkiln-dump-odr-uses" => {
+                 self.odr_uses = true;
+                 self.dump_odr_uses = true;
+diff --git a/crates/kiln_driver/src/codegen_cmd.rs b/crates/kiln_driver/src/codegen_cmd.rs
+index 5d55f41d9..1d4949c6e 100644
+--- a/crates/kiln_driver/src/codegen_cmd.rs
++++ b/crates/kiln_driver/src/codegen_cmd.rs
+@@ -473,6 +473,7 @@ impl CodegenJob<'_> {
+             written_ref_marks: a.written_ref_marks,
+             discard_check: a.discard_check.clone(),
+             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
++            startup_summary: crate::env::startup_summary(&a.env),
+             fn_names: a.fn_names,
+             odr_uses: a.records_odr_uses(),
+             drain_inst_chains: a.drain_inst_chains,
+@@ -608,6 +609,9 @@ impl CodegenJob<'_> {
+         if a.dump_used_but_undefined {
+             crate::used_undefined::dump(&tu.ast, sm, &mut out.dumps);
+         }
++        if a.dump_startup_summary {
++            out.dumps.push_str(&crate::startup::line(tu.startup_summary));
++        }
+         if a.dump_odr_uses {
+             out.dumps.push_str(&kiln_ast::odr_uses::dump(&tu.ast, sm, main_id));
+         }
+diff --git a/crates/kiln_driver/src/env.rs b/crates/kiln_driver/src/env.rs
+index 3a8753234..17863aa55 100644
+--- a/crates/kiln_driver/src/env.rs
++++ b/crates/kiln_driver/src/env.rs
+@@ -83,6 +83,13 @@ pub(crate) fn static_init_facts(env: &Environment) -> bool {
+     env.var_os("KILN_STATIC_INIT_FACTS").is_some_and(|v| v == "1")
+ }
+ 
++/// Whether the start-up summary is computed: always, unless
++/// `KILN_STARTUP_SUMMARY=0` is set in `env` (spec/ast.md §30.6; a switch
++/// of the tests and of measurements, not a product option).
++pub(crate) fn startup_summary(env: &Environment) -> bool {
++    env.var_os("KILN_STARTUP_SUMMARY").is_none_or(|v| v != "0")
++}
++
+ /// Whether `KILN_VERIFY_WRITTEN_REFS=1` is set in `env`: the
+ /// written-reference table records, and at the end of the unit every
+ /// entry's range is checked against the range contract, a fault being an
+diff --git a/crates/kiln_driver/src/front_end.rs b/crates/kiln_driver/src/front_end.rs
+index e7e861933..db476cd4a 100644
+--- a/crates/kiln_driver/src/front_end.rs
++++ b/crates/kiln_driver/src/front_end.rs
+@@ -22,6 +22,7 @@ pub use kiln_diag::{
+     Physical, PhysicalLoc, PrimaryRange, RecordLocation, SiteLoc, Spelling, Subject, SubjectRole,
+     SubjectSite, TokenSite,
+ };
++use kiln_ast::static_init::StartupSummary;
+ use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
+ use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
+ pub use kiln_pp::{
+@@ -329,6 +330,10 @@ pub struct FrontEnd<'r, 'sm> {
+     /// ([`ParsedTu::token_table`], spec/parse.md §2.6): the tokens of
+     /// this unit, not those of a PCH prefix or an imported module file.
+     pub token_table: Option<&'r TokenTable>,
++    /// What the unit may do at program start-up, in two conservative bits
++    /// ([`ParsedTu::startup_summary`], spec/ast.md §30): computed without
++    /// an option; `None` in C.
++    pub startup_summary: Option<StartupSummary>,
+     /// Paths the result depends on: every `#embed` read (even when the
+     /// preprocessor also entered the file) and every `__has_include` /
+     /// `__has_embed` hit of a file the preprocessor did not enter, in the
+@@ -1173,6 +1178,7 @@ impl Hooks<'_> {
+             main_file: unit.main,
+             tokens: unit.tu.tokens,
+             token_table: unit.tu.token_table.as_ref(),
++            startup_summary: unit.tu.startup_summary,
+             consulted: &consulted,
+             lookups: lookups.as_ref(),
+             ambient_log: &unit.tu.ambient_log,
+diff --git a/crates/kiln_driver/src/lib.rs b/crates/kiln_driver/src/lib.rs
+index b43ba93a5..9628fdcb0 100644
+--- a/crates/kiln_driver/src/lib.rs
++++ b/crates/kiln_driver/src/lib.rs
+@@ -131,6 +131,7 @@ pub mod session;
+ #[cfg(test)]
+ mod snap_tests;
+ pub mod stats;
++mod startup;
+ mod stay_declarations;
+ pub use stay_declarations::{
+     FirstStayDeclaration, StayDeclaration, StayNominee, StayPosition, StaySet, StayUnknown,
+diff --git a/crates/kiln_driver/src/pch_snapshot.rs b/crates/kiln_driver/src/pch_snapshot.rs
+index 03929adcc..1332ac8de 100644
+--- a/crates/kiln_driver/src/pch_snapshot.rs
++++ b/crates/kiln_driver/src/pch_snapshot.rs
+@@ -579,6 +579,7 @@ fn excluded(args: &Args) -> Args {
+         dump_fn_names: d.dump_fn_names,
+         odr_uses: d.odr_uses,
+         dump_odr_uses: d.dump_odr_uses,
++        dump_startup_summary: d.dump_startup_summary,
+         odr_uses_off: d.odr_uses_off,
+         dump_decl_extents: d.dump_decl_extents,
+         dump_expr_extents: d.dump_expr_extents,
+@@ -1968,6 +1969,7 @@ pub(crate) fn single_pass_blocker(
+         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
+         (args.dump_fn_names, "-fkiln-dump-fn-names"),
+         (args.dump_odr_uses, "-fkiln-dump-odr-uses"),
++        (args.dump_startup_summary, "-fkiln-dump-startup-summary"),
+         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),
+         (args.dump_stmt_extents, "-fkiln-dump-stmt-extents"),
+         (args.dump_friend_forms, "-fkiln-dump-friend-forms"),
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 5fdb34c68..c367451c5 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -383,6 +383,7 @@ impl SyntaxJob<'_> {
+             written_ref_marks: a.written_ref_marks,
+             discard_check: a.discard_check.clone(),
+             static_init_facts: a.static_init_facts,
++            startup_summary: crate::env::startup_summary(&a.env),
+             fn_names: a.fn_names,
+             odr_uses: a.records_odr_uses(),
+             drain_inst_chains: a.drain_inst_chains,
+@@ -751,6 +752,9 @@ impl SyntaxJob<'_> {
+         if a.dump_used_but_undefined {
+             crate::used_undefined::dump(&tu.ast, sm, &mut result.output);
+         }
++        if a.dump_startup_summary {
++            result.output.push_str(&crate::startup::line(tu.startup_summary));
++        }
+         if a.dump_odr_uses {
+             result.output.push_str(&kiln_ast::odr_uses::dump(&tu.ast, sm, main_id));
+         }
+diff --git a/crates/kiln_oven/src/lib.rs b/crates/kiln_oven/src/lib.rs
+index a8ecd88e7..cc879d198 100644
+--- a/crates/kiln_oven/src/lib.rs
++++ b/crates/kiln_oven/src/lib.rs
+@@ -249,7 +249,7 @@ pub use session::{
+     CANCEL_INTERVAL, CancelToken, NestedCost, RELEASE_FLOOR, ResultReadError, RunBudget, RunFault,
+     RunOutcome, RunRaw, SessUnit, UNCAUGHT_SCALARS,
+ };
+-pub use stats::{EvalRecord, EvalStats, EvalTotals, JobTotals};
++pub use stats::{EvalRecord, EvalStats, EvalTotals, JobTotals, Work};
+ 
+ /// Whether this build checks every trial-fold walk against the full path
+ /// (the `leaf-check` feature; then the walk saves no thunk compile).
+@@ -1062,6 +1062,13 @@ pub struct Oven {
+     pub(crate) step_stop: u64,
+     /// The open evaluation session, if any (spec/eval-session.md).
+     pub(crate) sess: Option<Box<session::SessionState>>,
++    /// Whether [`Oven::set_caps`] was called: the initializers an
++    /// evaluation reads are charged to it.
++    pub(crate) capped: bool,
++    /// The work since [`Oven::take_work`].
++    pub(crate) work: Work,
++    /// Bytecode words and static bytes at the last [`Oven::take_work`].
++    made_mark: u64,
+ }
+ 
+ /// The inclusive cost of the nested evaluations run so far by the running
+@@ -1161,6 +1168,9 @@ impl Oven {
+             hooks: hooks::Hooks::default(),
+             step_stop: budget.steps,
+             sess: None,
++            capped: false,
++            work: Work::default(),
++            made_mark: 0,
+         }
+     }
+ 
+@@ -1329,6 +1339,30 @@ impl Oven {
+         self.budget
+     }
+ 
++    /// Lowers the limits of the evaluations that follow to `steps` steps
++    /// and `bytes` bytes of abstract memory, for a caller that bounds its
++    /// own work (the start-up summary, spec/ast.md §30): a variable's
++    /// initializer that an evaluation reads counts against that
++    /// evaluation's steps, not against a budget of its own. Call it
++    /// between evaluations.
++    pub fn set_caps(&mut self, steps: u64, bytes: u64) {
++        debug_assert_eq!(self.ctx_depth, 0);
++        self.capped = true;
++        self.budget.steps = steps;
++        self.step_stop = steps;
++        self.budget.bytes = bytes;
++        self.mem.limit = bytes;
++    }
++
++    /// The work of the evaluations since the last call.
++    pub fn take_work(&mut self) -> Work {
++        let mut w = std::mem::take(&mut self.work);
++        let made = self.code.len() as u64 + self.mem.static_peak();
++        w.made = made.saturating_sub(self.made_mark);
++        self.made_mark = made;
++        w
++    }
++
+     /// Marks the running evaluation impure (not memoized) from the
+     /// bridge: a `Stable` reflection op whose answer for these operands
+     /// can still change later in the TU, as a `PointDependent` op's can
+@@ -2770,6 +2804,8 @@ impl Oven {
+         c.arena = self.mem.arena_peak;
+         c.allocs = self.mem.heap_allocs;
+         c.reclaimed = self.mem.allocated.saturating_sub(self.mem.held());
++        self.work.steps += c.steps;
++        self.work.bytes += c.bytes;
+         self.stats.note_static_peak(self.mem.static_peak());
+         self.mem.reset();
+         self.stack.clear();
+diff --git a/crates/kiln_oven/src/snap.rs b/crates/kiln_oven/src/snap.rs
+index 64b350f0a..6b91b1fdb 100644
+--- a/crates/kiln_oven/src/snap.rs
++++ b/crates/kiln_oven/src/snap.rs
+@@ -327,6 +327,9 @@ impl Oven {
+             hooks: _,
+             step_stop: _,
+             sess: _,
++            capped: _,
++            work: _,
++            made_mark: _,
+         } = self;
+         macro_rules! put {
+             ($($f:ident),*) => {$(
+diff --git a/crates/kiln_oven/src/stats.rs b/crates/kiln_oven/src/stats.rs
+index 00aef4d61..e1fe1ecbd 100644
+--- a/crates/kiln_oven/src/stats.rs
++++ b/crates/kiln_oven/src/stats.rs
+@@ -104,6 +104,27 @@ pub struct JobTotals {
+     pub wall_us: u64,
+ }
+ 
++/// What the evaluations of an Oven with work caps cost ([`Oven::set_caps`],
++/// [`Oven::take_work`]; spec/oven.md "Work caps").
++///
++/// [`Oven::set_caps`]: crate::Oven::set_caps
++/// [`Oven::take_work`]: crate::Oven::take_work
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Work {
++    /// Steps, those of the variable initializers an evaluation reads
++    /// included.
++    pub steps: u64,
++    /// Bytes of abstract memory allocated.
++    pub bytes: u64,
++    /// Words of bytecode compiled and bytes of static objects made.
++    pub made: u64,
++    /// Whether any evaluation, nested ones and those whose failure another
++    /// evaluation absorbs included, ran into the step or the memory cap.
++    /// What the Oven then answered, and what it remembers, may differ from
++    /// what it would without the caps.
++    pub limited: bool,
++}
++
+ /// Every top-level evaluation of a translation unit, in finishing order.
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+ pub struct EvalStats {
+diff --git a/crates/kiln_oven/src/value.rs b/crates/kiln_oven/src/value.rs
+index dce3d933d..6a9b102f0 100644
+--- a/crates/kiln_oven/src/value.rs
++++ b/crates/kiln_oven/src/value.rs
+@@ -2647,7 +2647,7 @@ impl Oven {
+         self.mem.ctx = ctx;
+         self.mem.heap_allocs = 0;
+         self.run.nesting += 1;
+-        let steps0 = if charge { saved.0.steps } else { 0 };
++        let steps0 = if charge || self.capped { saved.0.steps } else { 0 };
+         self.run.counters = Counters { steps: steps0, ..Counters::default() };
+         self.run.depth_base = depth_base;
+         if charge {
+@@ -2738,6 +2738,9 @@ impl Oven {
+             self.mem.peak = self.mem.peak.max(inner_peak);
+             self.mem.heap_allocs += inner_heap_allocs;
+             self.run.maxd = self.run.maxd.max(inner_maxd);
++        } else if self.capped {
++            self.run.counters.steps = measured.0.steps;
++            self.mem.allocated = inner_allocated;
+         }
+         let in_sess = sess.is_some();
+         if let Some(sv) = sess {
+diff --git a/crates/kiln_oven/src/vm.rs b/crates/kiln_oven/src/vm.rs
+index 6378f4435..69652ceba 100644
+--- a/crates/kiln_oven/src/vm.rs
++++ b/crates/kiln_oven/src/vm.rs
+@@ -796,6 +796,7 @@ impl Oven {
+                     self.session_note_fault(b, &fault);
+                 }
+                 let kind = fault.kind();
++                self.work.limited |= matches!(kind, FailKind::StepLimit | FailKind::MemoryLimit);
+                 let f = if self.run.silent || self.frame_unknown_read(&*b, &fault) {
+                     EvalFailure::silent(kind)
+                 } else {
+@@ -3291,7 +3292,7 @@ impl Oven {
+     /// checked in clang's order ([expr.new]/8): negative, too large for the
+     /// address space, beyond the step limit, smaller than the explicit
+     /// initializers.
+-    fn new_bound(&self, v: u128, aux: u32, elem: OTy, k: u64) -> Result<u64, Fault> {
++    fn new_bound(&mut self, v: u128, aux: u32, elem: OTy, k: u64) -> Result<u64, Fault> {
+         let signed = aux & new_aux::SIGNED != 0;
+         let bad = |err| Fault::NewBound { err, v, signed, k };
+         if signed && (v as i128) < 0 {
+@@ -3304,6 +3305,7 @@ impl Oven {
+             return Err(bad(BoundErr::TooLarge));
+         }
+         if v > u128::from(self.budget.steps) {
++            self.work.limited = true;
+             return Err(bad(BoundErr::Limit));
+         }
+         if v < u128::from(k) {
+diff --git a/crates/kiln_parse/src/designator.rs b/crates/kiln_parse/src/designator.rs
+index ebf842cca..eb11438fe 100644
+--- a/crates/kiln_parse/src/designator.rs
++++ b/crates/kiln_parse/src/designator.rs
+@@ -172,6 +172,7 @@ pub fn with_designator_session<R>(
+         written_ref_marks: false,
+         verify_written_refs: false,
+         verify_odr_uses: false,
++        startup_summary: false,
+         decl_extents: false,
+         clause_extents: false,
+         decl_order_verify: false,
+diff --git a/crates/kiln_parse/src/lib.rs b/crates/kiln_parse/src/lib.rs
+index f7a04eb46..57adedd18 100644
+--- a/crates/kiln_parse/src/lib.rs
++++ b/crates/kiln_parse/src/lib.rs
+@@ -182,6 +182,10 @@ pub struct ParseOptions {
+     /// Record the static-initialization facts (`-fkiln-static-init-facts`;
+     /// spec/ast.md §25): off by default.
+     pub static_init_facts: bool,
++    /// Compute the start-up summary ([`ParsedTu::startup_summary`];
++    /// spec/ast.md §30): on by default, in every C++ parse. Off only to
++    /// measure or check the computation (`KILN_STARTUP_SUMMARY=0`).
++    pub startup_summary: bool,
+     /// Record the function-name span table (`-fkiln-fn-names`,
+     /// `-fkiln-dump-fn-names`; spec/ast.md §24): off by default.
+     pub fn_names: bool,
+@@ -341,6 +345,7 @@ impl Default for ParseOptions {
+             written_ref_marks: false,
+             discard_check: kiln_sema::DiscardCheck::Marks,
+             static_init_facts: false,
++            startup_summary: true,
+             fn_names: false,
+             fn_names_verify: false,
+             odr_uses: false,
+@@ -428,6 +433,10 @@ impl Default for ConstexprLimits {
+ pub struct ParsedTu {
+     /// The AST.
+     pub ast: Ast,
++    /// What the unit may do at program start-up, in two conservative bits
++    /// (spec/ast.md §30); `None` in C, for a prefix, and when
++    /// [`ParseOptions::startup_summary`] is off.
++    pub startup_summary: Option<kiln_ast::static_init::StartupSummary>,
+     /// The TU's constant evaluator.
+     pub oven: Oven,
+     /// The template instantiation report (spec/sema-templates.md
+@@ -891,6 +900,7 @@ fn finish_tu<'a, 'sm>(
+     let image_census = if opts.image_census { s.image_census() } else { None };
+     let carried_hits = s.carried_hits();
+     let shadow_failed_repeat_mismatches = s.take_shadow_failed_repeat_mismatches();
++    let startup_summary = if opts.startup_summary { s.startup_summary() } else { None };
+     let (mut ast, oven) = if let Some(out) = keep_state {
+         let (ast, oven, state) = s.into_parts_with_state();
+         *out = state;
+@@ -934,6 +944,7 @@ fn finish_tu<'a, 'sm>(
+     });
+     let tu = ParsedTu {
+         ast,
++        startup_summary,
+         oven,
+         inst_report,
+         cfg_dump,
+diff --git a/crates/kiln_sema/src/class/mod.rs b/crates/kiln_sema/src/class/mod.rs
+index 2db87b5ce..dcfc0d9c8 100644
+--- a/crates/kiln_sema/src/class/mod.rs
++++ b/crates/kiln_sema/src/class/mod.rs
+@@ -181,7 +181,9 @@ pub(crate) use special::{
+ // WP-074: the builtin type traits select special members.
+ pub(crate) use access::AccessScope;
+ pub(crate) use special::{Selected, SpecialKind};
+-pub(crate) use r#virtual::{AbstractUse, VirtualSite, ensure_virtuals, is_virtual};
++pub(crate) use r#virtual::{
++    AbstractUse, VirtualSite, compute_virtuals, ensure_virtuals, is_virtual,
++};
+ 
+ /// Bits of [`Sema`]'s `implicit_declared` map: which implicit special
+ /// members of a class have been declared (spec/sema-class.md §4.1).
+diff --git a/crates/kiln_sema/src/class/virtual/mod.rs b/crates/kiln_sema/src/class/virtual/mod.rs
+index 666dbaa53..5b63e91db 100644
+--- a/crates/kiln_sema/src/class/virtual/mod.rs
++++ b/crates/kiln_sema/src/class/virtual/mod.rs
+@@ -32,7 +32,7 @@ use crate::declspec::{DeclSpec, Declarator};
+ use crate::type_diff::DiffArgs as _;
+ 
+ pub(crate) use abstract_::AbstractUse;
+-pub(crate) use graph::ensure_virtuals;
++pub(crate) use graph::{compute_virtuals, ensure_virtuals};
+ pub(crate) use graph::{is_method_kind, is_pure, is_virtual, overridden};
+ pub(crate) use used::VtableUse;
+ 
+diff --git a/crates/kiln_sema/src/lib.rs b/crates/kiln_sema/src/lib.rs
+index a983d44cc..5c83d324b 100644
+--- a/crates/kiln_sema/src/lib.rs
++++ b/crates/kiln_sema/src/lib.rs
+@@ -155,6 +155,7 @@ mod splice;
+ mod splice_local;
+ mod splice_object;
+ pub mod stack_guard;
++mod startup_summary;
+ mod static_init_facts;
+ mod static_tls;
+ pub mod stmt;
+diff --git a/crates/kiln_sema/src/static_init_facts.rs b/crates/kiln_sema/src/static_init_facts.rs
+index e4f736fc0..ba8981ff2 100644
+--- a/crates/kiln_sema/src/static_init_facts.rs
++++ b/crates/kiln_sema/src/static_init_facts.rs
+@@ -65,10 +65,14 @@ impl Sema<'_, '_> {
+     /// storage duration outside any dependent context, with a
+     /// non-dependent type, that has no fact yet.
+     fn static_init_eligible(&self, d: DeclId) -> bool {
++        self.ast.static_init_fact(d).is_none() && self.static_init_variable(d)
++    }
++
++    /// [`Self::static_init_eligible`], whether or not `d` has a fact.
++    pub(crate) fn static_init_variable(&self, d: DeclId) -> bool {
+         let Some(v) = self.ast.decls.var(d) else { return false };
+         if !(self.has_static_storage(d) || v.spec.tls() != TlsKind::None)
+             || !self.ast.is_var_definition(d)
+-            || self.ast.static_init_fact(d).is_some()
+             || self.ast.described_template(d).is_some()
+             || self.ast.decls.get(d).ty().is_none_or(|t| self.is_dependent_type(t))
+         {
+@@ -242,7 +246,7 @@ impl Sema<'_, '_> {
+     }
+ 
+     /// Whether `d` is declared in a function body (a static local).
+-    fn is_local_var(&self, d: DeclId) -> bool {
++    pub(crate) fn is_local_var(&self, d: DeclId) -> bool {
+         let mut c = self.ast.decls.get(d).ctx();
+         while let Some(x) = c {
+             match self.ast.decls.get(x).kind() {
+@@ -257,7 +261,7 @@ impl Sema<'_, '_> {
+     /// Whether code generation folds an initializer of type `ty` again
+     /// when it is not constant (`kiln_codegen` `fold::is_scalar`):
+     /// arithmetic, enumeration, pointer, pointer to member or vector.
+-    fn is_fold_scalar(&self, ty: QualType) -> bool {
++    pub(crate) fn is_fold_scalar(&self, ty: QualType) -> bool {
+         matches!(
+             self.ast.types.canonical_view(ty),
+             TypeView::Builtin(_)
+@@ -272,7 +276,7 @@ impl Sema<'_, '_> {
+     /// GNU: whether initializer list `e` of a variable of class type `ty`
+     /// may give its flexible array member elements (code generation folds
+     /// those apart from the object).
+-    fn has_flexible_array_elements(&self, ty: QualType, e: ExprId) -> bool {
++    pub(crate) fn has_flexible_array_elements(&self, ty: QualType, e: ExprId) -> bool {
+         if self.ast.exprs.get(e).kind() != ExprKind::InitListExpr {
+             return false;
+         }
+@@ -294,7 +298,7 @@ impl Sema<'_, '_> {
+     /// temporary ([class.temporary]/6) that has a non-trivial destructor
+     /// and no constant value: its dynamic initialization registers that
+     /// destructor (`kiln_codegen` `register_temporary_dtor`).
+-    fn extends_destroyed_temporary(&self, e: ExprId) -> bool {
++    pub(crate) fn extends_destroyed_temporary(&self, e: ExprId) -> bool {
+         let ast = &self.ast;
+         let mut stack = vec![e];
+         while let Some(x) = stack.pop() {

@@ -1,0 +1,26 @@
+## nb off-exit differences
+none
+## nb failed checks/crashes now
+## nb records on differs from off now
+## nb2 off-exit differences
+0a1,6
+> deep120 L19 off rc=1
+> deep120 L22 off rc=1
+> deep20 L19 off rc=1
+> deep20 L22 off rc=1
+> deep60 L19 off rc=1
+> deep60 L22 off rc=1
+## nb2 failed checks/crashes now
+## nb2 records on differs from off now
+## nb3 off-exit differences
+none
+## nb3 failed checks/crashes now
+## nb3 records on differs from off now
+## nb4 off-exit differences
+none
+## nb4 failed checks/crashes now
+## nb4 records on differs from off now
+## nb5 off-exit differences
+none
+## nb5 failed checks/crashes now
+## nb5 records on differs from off now

@@ -1,0 +1,1 @@
+constexpr int f(int); template<class T> auto g(){ const int v=f(0); return +v; } int x=sizeof(g<int>()); constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g<int>(); }

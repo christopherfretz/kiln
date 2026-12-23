@@ -1,0 +1,2 @@
+P=$B/wp-5656-probes; cd $B/worktrees/wp-5656; ulimit -v 8388608
+for f in redecl-chain-65536.cpp using-virtual-lattice-deep.cpp; do for b in rel rel2; do ( nice -n 15 timeout 1500 $P/bin-$b/kiln++ -fclang-compat=22 --target=x86_64-unknown-linux-gnu -std=c++26 -S -emit-llvm -o - tests/stress/$f 2>&1 | md5sum > $P/miss-$f-$b.txt; echo "rc ${PIPESTATUS[0]}" >> $P/miss-$f-$b.txt ) & done; done; wait; touch $P/miss.done

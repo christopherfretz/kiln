@@ -1,0 +1,16 @@
+tests/conformance/dcl.attr.annotation/lambda-call-operator.cpp
+tests/conformance/expr.reflect/computed-scope-special-names.cpp
+tests/conformance/expr.reflect/dependent-qualified-names.cpp
+tests/conformance/expr.reflect/destructor-names.cpp
+tests/conformance/expr.reflect/member-access.cpp
+tests/conformance/expr.reflect/operator-function-names.cpp
+tests/conformance/expr.reflect/operator-template-ids-kiln.cpp
+tests/conformance/expr.reflect/operator-template-ids.cpp
+tests/conformance/expr.reflect/p5-qualified-names.cpp
+tests/conformance/expr.reflect/pack-index-scope.cpp
+tests/conformance/expr.reflect/template-id-signature-collide-run.cpp
+tests/conformance/expr.reflect/template-id-signature-distinct-run.cpp
+tests/conformance/expr.reflect/template-id-signature-mangle-divergent-run.cpp
+tests/conformance/expr.reflect/template-id-signature-mangle-kiln-run.cpp
+tests/conformance/expr.reflect/template-id-signature-mangle-run.cpp
+tests/conformance/expr.reflect/template-keyword-dependent-reflection-name.cpp

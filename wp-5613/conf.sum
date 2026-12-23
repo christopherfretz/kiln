@@ -1,0 +1,7 @@
+oracle22 rc=0 | test result: ok. 691 passed; 0 failed; 0 xfail; 0 xpass; 0 skipped; 0 errors; 0 killed; 691 tests in 3.03s
+oracle19 rc=0 | test result: ok. 691 passed; 0 failed; 0 xfail; 0 xpass; 0 skipped; 0 errors; 0 killed; 691 tests in 2.69s
+bmi1 rc=0 | test result: ok. 51 passed; 0 failed; 0 xfail; 0 xpass; 1 skipped; 0 errors; 0 killed; 52 tests in 0.45s
+bmi2 rc=0 | test result: ok. 52 passed; 0 failed; 0 xfail; 0 xpass; 0 skipped; 0 errors; 0 killed; 52 tests in 0.47s
+new-clang22 rc=0 | test result: ok. 0 passed; 0 failed; 0 xfail; 0 xpass; 8 skipped; 0 errors; 0 killed; 8 tests in 0.14s
+new-clang19 rc=0 | test result: ok. 0 passed; 0 failed; 0 xfail; 0 xpass; 8 skipped; 0 errors; 0 killed; 8 tests in 0.15s
+ALLDONE

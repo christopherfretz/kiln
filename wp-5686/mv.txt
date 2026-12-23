@@ -1,0 +1,12 @@
+===== main
+fnreq C-auto-ref rc 1 1
+fntrail C-auto-ref rc 1 1
+clsreq C-auto-ref rc 1 1
+aliasreq C-auto-ref rc 1 1
+concept C-auto-ref rc 1 1
+===== new
+fnreq C-auto-ref rc 1 1
+fntrail C-auto-ref rc 1 1
+clsreq C-auto-ref rc 1 1
+aliasreq C-auto-ref rc 1 1
+concept C-auto-ref rc 1 1

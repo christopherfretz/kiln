@@ -1,0 +1,11 @@
+unit	spec	instr(M)	dI%	wall_s	dW%	user_s	RSS_MiB	dRSS_MiB	rc
+allstd-23-libstdc++	off	10873.5	+0.000	3.288	+0.00	3.095	104.3	+0.0	[0]
+allstd-23-libstdc++	opt	10882.7	+0.085	3.068	-6.67	2.833	104.3	-0.1	[0]
+allstd-23-libc++	off	10160.7	+0.000	2.975	+0.00	2.706	109.4	+0.0	[0]
+allstd-23-libc++	opt	10166.7	+0.059	2.885	-3.02	2.605	109.7	+0.3	[0]
+3p-gtest-all	off	8783.9	+0.000	2.986	+0.00	2.476	90.4	+0.0	[0]
+3p-gtest-all	opt	8793.9	+0.114	2.758	-7.64	2.565	90.8	+0.4	[0]
+FileCheck-FileCheck	off	6518.0	+0.000	2.208	+0.00	2.066	75.9	+0.0	[0]
+FileCheck-FileCheck	opt	6528.1	+0.156	2.181	-1.22	1.996	76.1	+0.2	[0]
+VirtualFileSystem	off	6536.2	+0.000	2.174	+0.00	1.996	76.9	+0.0	[0]
+VirtualFileSystem	opt	6545.5	+0.142	2.120	-2.48	1.972	76.9	+0.0	[0]

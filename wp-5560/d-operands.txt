@@ -1,0 +1,142 @@
+41a42,43
+>       3:55-3:56  expr  'a' -> (dependent) q=3:45 in=a2@3:38 dep-lookup=type-member
+>       3:55-3:56  expr  'a' -> S::a@5:16 spec=a2<S>@3:38 routes=member(S@5:8->S::a@5:16)
+65a68
+>       3:58-3:60  template  'TT' -> TT@3:32 in=a1@3:51
+81a85
+>       3:25-3:26  expr  'p' -> p@2:11 in=a1@3:18
+85a90
+>       6:25-6:28  expr  'loc' -> loc@5:7 in=a2@6:18
+92a98
+>       9:25-9:26  expr  'x' -> x@8:9 in=a3@9:18
+103a110
+>       3:26-3:28  expr  'me' -> S::me@2:66 q=3:23 in=a1@3:16
+107a115
+>       4:26-4:28  expr  'mt' -> S::mt@2:98 q=4:23 in=a2@4:16
+112a121
+>       5:26-5:28  expr  'mt' -> S::mt<int>@2:98 found=S::mt@2:98 q=5:23 in=a3@5:16
+116a126
+>       6:26-6:28  expr  'vt' -> S::vt@2:133 q=6:23 in=a4@6:16
+120a131
+>       7:26-7:28  expr  'vt' -> S::vt@2:133 found=S::vt@2:133 q=7:23 in=a5@7:16
+122a134
+>       8:26-8:28  template  'MC' -> S::MC@2:162 q=8:23 in=a6@8:16
+129a142
+>       10:26-10:28  template  'MA' -> S::MA@2:194 q=10:23 in=a8@10:16
+133a147
+>       11:26-11:27  expr  'u' -> S::u@2:225 q=11:23 in=a9@11:16
+138a153
+>       12:26-12:27  expr  'b' -> S::b@2:206 q=12:23 in=b1@12:16
+143a159
+>       13:26-13:28  expr  'sg' -> S::sg@2:53 q=13:23 in=b2@13:16
+150a167
+>       3:41-3:42  expr  'a' -> S::a@2:16 in=S::a1@3:25
+151a169
+>       4:41-4:42  expr  's' -> S::s@2:30 in=S::a2@4:25
+152a171
+>       5:41-5:42  expr  'g' -> S::g@2:37 in=S::a3@5:25 routes=none
+153a173
+>       6:41-6:43  expr  'sg' -> S::sg@2:53 in=S::a4@6:25 routes=none
+178a199
+>       6:23-6:32  expr  'operator+' -> operator+@3:3 in=a1@6:16 routes=ord(::->operator+@3:3)
+184a206
+>       7:26-7:36  expr  'operator()' -> S::operator()@2:57 q=7:23 in=a2@7:16
+188a211
+>       8:23-8:35  expr  'operator""_x' -> operator""_x@4:5 in=a4@8:16 routes=ord(::->operator""_x@4:5)
+191a215
+>       9:26-9:35  expr  'operator-' -> q::operator-@5:31 q=9:23 in=a5@9:16 routes=qual(q@5:11->q::operator-@5:31)
+201a226
+>       10:26-10:36  expr  'operator==' -> S::operator==@2:79 q=10:23 in=a6@10:16
+207a233
+>       11:26-11:38  expr  'operator""_y' -> q::operator""_y@5:52 q=11:23 in=a7@11:16 routes=qual(q@5:11->q::operator""_y@5:52)
+210a237
+>       12:25-12:34  expr  'operator+' -> operator+@3:3 q=::12:23 in=a8@12:16 routes=qual(::->operator+@3:3)
+221a249
+>       3:26-3:38  expr  'operator int' -> S::operator int@2:31 q=3:23 in=a3@3:16
+228a257
+>       5:26-5:36  expr  'operator I' -> S::operator int@2:31 q=5:23 in=a4@5:16
+238a268,269
+>       3:27-3:28  expr  'S' -> S::~S@2:12 q=3:23 tilde=3:26 in=a1@3:16
+>       3:27-3:28  type  'S' -> S@2:8 q=3:23 tilde=3:26 dtor-of=expr@3:27 in=a1@3:16 how=injected
+266a298
+>       6:23-6:25  expr  'vt' -> vt@3:98 found=vt@3:98 in=a2@6:16 routes=ord(::->vt@3:98)
+270a303
+>       7:23-7:25  expr  'gt' -> gt<S>@4:23 found=gt@4:23 in=a3@7:16 routes=ord(::->gt@4:23)
+273a307
+>       8:23-8:32  expr  'operator+' -> operator+<int>@4:85 found=operator+@4:85 in=a4@8:16 routes=ord(::->operator+@4:85)
+278a313
+>       9:25-9:27  expr  'gt' -> gt<S>@4:23 found=gt@4:23 q=::9:23 in=a5@9:16 routes=qual(::->gt@4:23)
+287a323
+>       4:23-4:24  concept  'C' -> C@3:27 in=a1@4:16 routes=ord(::->C@3:27)
+295a332
+>       3:23-3:25  expr  'ov' -> (unresolved) in=a1@3:16
+306a344
+>       3:23-3:25  expr  'ft' -> (unresolved) in=a1@3:16
+313a352
+>       3:23-3:25  expr  'ft' -> (unresolved) in=a1@3:16
+322a362
+>       3:31-3:32  expr  'g' -> (unresolved) q=3:23 in=a1@3:16
+332a373
+>       3:31-3:32  expr  'h' -> (unresolved) q=3:23 in=a1@3:16
+341a383
+>       3:26-3:27  expr  'S' -> (unresolved) q=3:23 in=a1@3:16
+345a388
+>       2:39-2:40  expr  'N' -> N@2:14 in=a1@2:32
+351a395
+>       2:23-2:27  expr  'nope' -> (unresolved) in=a1@2:16
+356a401
+>       5:26-5:30  expr  'nope' -> (unresolved) q=5:23 in=a2@5:16 routes=incomplete
+362a408
+>       8:26-8:30  expr  'nope' -> (unresolved) q=8:23 in=a3@8:16
+375a422
+>       4:23-4:24  expr  'f' -> n::f@2:19 found=f@3:10 in=a1@4:16 routes=ord(::->f@3:10)
+376a424
+>       5:23-5:24  type  'T' -> n::T@2:31 found=T@3:22 in=a2@5:16 routes=ord(::->T@3:22)
+386a435
+>       4:23-4:24  expr  'f' -> n::f@2:19 in=a1@4:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::f@2:19)
+388a438
+>       5:23-5:24  expr  'v' -> n::v@2:28 in=a2@5:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::v@2:28)
+393a444
+>       7:23-7:25  nns  'in' -> n::in@2:55 in=a4@7:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::in@2:55)
+396a448
+>       8:23-8:25  template  'CT' -> n::CT@2:94 in=a5@8:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::CT@2:94)
+398a451
+>       9:23-9:24  concept  'C' -> n::C@2:128 in=a6@9:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::C@2:128)
+400a454
+>       10:23-10:24  expr  'e' -> n::e@2:145 in=a7@10:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::e@2:145)
+402a457
+>       11:23-11:24  expr  'g' -> n::g@2:175 in=a8@11:16 udir=n@3:1 routes=ord(::,udir=n@3:1,steps=udir:n@3:1>inline:n::i@2:167->n::g@2:175)
+405a461
+>       12:26-12:27  expr  'g' -> n::g@2:175 q=12:23 in=a9@12:16 routes=qual(n@2:11,steps=inline:n::i@2:167->n::g@2:175)
+415a472
+>       4:23-4:24  expr  'a' -> n::E::a@2:30 found=a@3:15 in=a1@4:16
+423a481
+>       3:49-3:50  expr  'n' -> q::n@3:19 in=q::a1@3:42 routes=ord(q@3:11->q::n@3:19)
+426a485
+>       3:104-3:105  nns  'n' -> n@2:11 q=::3:102 in=static_assert@3:80 routes=qual(::->n@2:11)
+431a491
+>       3:49-3:50  expr  'S' -> q::S@3:19 in=q::a1@3:42 routes=ord(q@3:11->q::S@3:19)
+455a516
+>       3:24-3:25  expr  'f' -> f@2:5 in=a1@3:16 routes=ord(::->f@2:5)
+456a518,519
+>       4:23-4:24  expr  'f' -> f@2:5 in=a2@4:16 routes=ord(::->f@2:5)
+>       4:30-4:31  expr  'f' -> f@2:5 in=a2@4:16 routes=ord(::->f@2:5)
+457a521,522
+>       5:27-5:28  expr  'f' -> f@2:5 in=a3@5:16 routes=ord(::->f@2:5)
+>       5:34-5:35  expr  'f' -> f@2:5 q=::5:32 in=a3@5:16 routes=qual(::->f@2:5)
+463a529
+>       4:11-4:12  expr  'f' -> f@2:5 in=a2@7:16 exp=7:23 routes=ord(::->f@2:5)
+465a532
+>       5:11-5:12  nns  'n' -> n@2:20 in=a4@9:16 exp=9:23 routes=ord(::->n@2:20)
+467a535
+>       6:23-6:24  expr  'f' -> f@2:5 in=a1@6:16 exp=6:21 routes=ord(::->f@2:5)
+471a540
+>       8:26-8:27  expr  'g' -> n::g@2:28 q=8:23 in=a3@8:16 exp=8:21 routes=qual(n@2:20->n::g@2:28)
+479a549
+>       4:23-4:24  expr  'h' -> (anonymous namespace)::h@2:17 in=a1@4:16 udir=@2:1 routes=ord(::,udir=@2:1->(anonymous namespace)::h@2:17)
+481a552
+>       5:23-5:27  nns  'deep' -> (anonymous namespace)::deep@2:32 in=a2@5:16 udir=@2:1 routes=ord(::,udir=@2:1->(anonymous namespace)::deep@2:32)
+484a556
+>       6:23-6:25  expr  'au' -> au@3:20 in=a3@6:16
+489a562
+>       2:23-2:36  expr  '__builtin_abs' -> (unresolved) in=a1@2:16

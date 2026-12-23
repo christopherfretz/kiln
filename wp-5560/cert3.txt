@@ -1,0 +1,6 @@
+files 10488 keys 779653 cert changed []
+place changed
+('tests/conformance/meta.reflection.names/display-string-of-gcc-requires.cpp', 'sat:demo::Q<int>::m@90:53<int>', 'unplaced', 'written:expr@181:23(exp=181:1)')
+('tests/conformance/meta.reflection.names/display-string-of-gcc-requires.cpp', 'sat:demo::g@78:25<int>', 'unplaced', 'written:expr@166:15(exp=166:1)')
+('tests/conformance/meta.reflection.names/display-string-of-gcc-requires.cpp', 'sat:demo::f@77:56<int>', 'unplaced', 'written:expr@164:15(exp=164:1)')
+('tests/conformance/meta.reflection.names/display-string-of-gcc-requires.cpp', 'sat:demo::E<int>::n@87:27<int>', 'unplaced', 'written:expr@176:23(exp=176:1)')

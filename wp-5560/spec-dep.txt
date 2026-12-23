@@ -1,0 +1,127 @@
+## dep-in-class
+struct S { int a; static int s; int g(); static int sg(); enum { me }; struct M { }; template<class T> int mt();
+  static consteval info a1() { return ^^a; }
+  static consteval info a2() { return ^^s; }
+  static consteval info a3() { return ^^g; }
+  static consteval info a4() { return ^^sg; }
+  static consteval info a5() { return ^^me; }
+  static consteval info a6() { return ^^M; }
+  static consteval info a7() { return ^^mt; }
+  static consteval info a8() { return ^^S; }
+  int c1() { return a; } int c2() { return s; } int c3() { return g(); } int c4() { return sg(); } int c5() { return me; } M c6(); int c7() { return mt<int>(); }
+};
+## dep-injected
+template<class T> struct CT { static consteval info r() { return ^^CT; } CT* c(); int a; static consteval info ra() { return ^^CT::a; } static consteval info rb() { return ^^a; } int cb() { return a; } int CT::* cc() { return &CT::a; } };
+struct D : CT<int> { static consteval info r() { return ^^CT; } CT* c(); };
+constexpr info u1 = CT<int>::r(), u2 = D::r(), u3 = CT<int>::ra(), u4 = CT<int>::rb();
+template struct CT<long>;
+## dep-qualified
+template<class T> consteval info a1() { return ^^T::a; }
+template<class T> consteval info a2() { return ^^T::s; }
+template<class T> consteval info a3() { return ^^T::g; }
+template<class T> consteval info a4() { return ^^typename T::M; }
+template<class T> consteval info a5() { return ^^T::template mt<int>; }
+template<class T> consteval info a6() { return ^^T::template MC; }
+template<class T> consteval info a7() { return ^^T::operator(); }
+template<class T> consteval info a8() { return ^^T::me; }
+template<class T> consteval info a9() { return ^^T::~T; }
+template<class T> auto c1() { return &T::a; }
+template<class T> auto c3() { return &T::g; }
+template<class T> typename T::M c4();
+template<class T> auto c5() { return &T::template mt<int>; }
+template<class T> auto c7() { return &T::operator(); }
+template<class T> int c8() { return T::me; }
+struct S { int a; static int s; int g(); struct M { }; template<class U> int mt(); template<class U> struct MC { }; int operator()(int); enum { me }; };
+constexpr info u[] = { a1<S>(), a2<S>(), a3<S>(), a4<S>(), a5<S>(), a6<S>(), a7<S>(), a8<S>(), a9<S>() };
+auto z1 = c1<S>(); auto z3 = c3<S>(); auto z5 = c5<S>(); auto z7 = c7<S>(); auto z8 = c8<S>();
+## dep-two-specs
+template<class T> consteval info a1() { return ^^T::a; }
+template<class T> auto c1() { return &T::a; }
+struct S { int a; }; struct R { int a; }; struct B { int a; }; struct D : B { };
+constexpr info u[] = { a1<S>(), a1<R>(), a1<D>() };
+auto z1 = c1<S>(); auto z2 = c1<R>(); auto z3 = c1<D>();
+## dep-ctq
+template<class T> struct CT { int a; static int s; int g(); };
+template<class T> consteval info a1() { return ^^CT<T>::a; }
+template<class T> auto c1() { return &CT<T>::a; }
+constexpr info u = a1<int>();
+auto z = c1<int>();
+## dep-nondep-in-template
+int f(); extern int v; namespace n { int x(); } template<class T> struct CT { }; template<class T> int ft(); template<class T> constexpr int vt = 1; template<class T> concept C = true; struct S { int a; };
+template<class T> consteval info a1() { return ^^f; }
+template<class T> consteval info a2() { return ^^v; }
+template<class T> consteval info a3() { return ^^n; }
+template<class T> consteval info a4() { return ^^CT; }
+template<class T> consteval info a5() { return ^^ft; }
+template<class T> consteval info a6() { return ^^C; }
+template<class T> consteval info a7() { return ^^S::a; }
+template<class T> consteval info a8() { return ^^n::x; }
+template<class T> int c1() { return f() + v + n::x() + ft<int>(); }
+template<class T> auto c7() { return &S::a; }
+constexpr info u[] = { a1<int>(), a2<int>(), a3<int>(), a4<int>(), a5<int>(), a6<int>(), a7<int>(), a8<int>() };
+int z = c1<int>(); auto z7 = c7<int>();
+## dep-template-ids
+template<class T> struct CT { }; template<class T> int ft(); template<class T> constexpr int vt = 1; template<class T> using AT = CT<T>; namespace n { template<class T> int gt(); }
+template<class T> consteval info a1() { return ^^CT<T>; }
+template<class T> consteval info a2() { return ^^ft<T>; }
+template<class T> consteval info a3() { return ^^vt<T>; }
+template<class T> consteval info a4() { return ^^AT<T>; }
+template<class T> consteval info a5() { return ^^n::gt<T>; }
+template<class T> auto c2() { return &ft<T>; }
+template<class T> int c3() { return vt<T>; }
+template<class T> auto c5() { return &n::gt<T>; }
+constexpr info u[] = { a1<int>(), a2<int>(), a3<int>(), a4<int>(), a5<int>() };
+auto z2 = c2<int>(); auto z3 = c3<int>(); auto z5 = c5<int>();
+## dep-locals
+template<class T> consteval bool a(T p) { int loc = 0; T dl = p; struct L { int m; }; auto [x, y] = L2{1, 2}; return ^^p != ^^loc && ^^dl != ^^x && ^^L::m != ^^p; }
+## dep-locals2
+struct L2 { int i, j; };
+template<class T> consteval bool a(T p) { int loc = 0; T dl = p; struct L { int m; }; auto [x, y] = L2{1, 2};
+  constexpr info r1 = ^^p;
+  constexpr info r2 = ^^loc;
+  constexpr info r3 = ^^dl;
+  constexpr info r4 = ^^x;
+  constexpr info r5 = ^^L::m;
+  constexpr info r6 = ^^L;
+  int c1 = p, c2 = loc, c3 = dl, c4 = x; auto c5 = &L::m; L c6;
+  return r1 != r2 && r3 != r4 && r5 != r6; }
+static_assert(a<int>(1));
+## dep-class-template-member
+template<class T> struct X { int a; void g(); struct I { int k; }; static consteval info r1() { return ^^X::a; } static consteval info r2() { return ^^X<T>::g; } static consteval info r3() { return ^^I::k; } static consteval info r4() { return ^^I; }
+  auto c1() { return &X::a; } auto c3() { return &I::k; } };
+constexpr info u[] = { X<int>::r1(), X<int>::r2(), X<int>::r3(), X<int>::r4() };
+auto z1 = X<int>().c1(); auto z3 = X<int>().c3();
+## dep-base
+template<class T> struct B { int a; int g(); };
+template<class T> struct D : B<T> { static consteval info r1() { return ^^D::a; } auto c1() { return &D::a; } };
+constexpr info u = D<int>::r1();
+auto z = D<int>().c1();
+## dep-default-arg
+int f(); struct S { int a; };
+template<info R = ^^f> struct G { };
+G<> g1;
+template<class T, info R = ^^T::a> struct H { };
+H<S> h1;
+template<auto P = &f> struct GC { }; GC<> c1;
+template<class T, auto P = &T::a> struct HC { }; HC<S> h2;
+consteval int fn(info r = ^^f) { return 1; }
+constexpr int z = fn();
+## dep-requires
+struct S { int a; }; template<info R> struct G { };
+template<class T> concept Q = requires { typename G<^^T::a>; };
+template<class T> concept QC = requires { &T::a; };
+static_assert(Q<S> && !Q<int>);
+static_assert(QC<S> && !QC<int>);
+template<class T> requires (^^T::a != ^^int) int k(T); 
+int z = sizeof(k(S{}));
+## dep-generic-lambda
+int f();
+auto l = [](auto x) consteval { return ^^x != ^^f; };
+static_assert(l(1));
+auto lc = [](auto x) { return x; };
+int z = lc(1);
+## dep-explicit-spec
+int f();
+template<class T> consteval info a() { return ^^f; }
+template<> consteval info a<int>() { return ^^f; }
+constexpr info u = a<int>(), w = a<long>();

@@ -1,0 +1,6 @@
+conf22 test result: FAILED. 10279 passed; 2 failed; 39 xfail; 0 xpass; 201 skipped; 0 errors; 0 killed; 505 compared with gcc; 1 advisory; 10521 tests in 400.57s rc=1
+conf19 test result: FAILED. 10072 passed; 6 failed; 39 xfail; 0 xpass; 400 skipped; 4 errors; 0 killed; 505 compared with gcc; 1 advisory; 10521 tests in 367.25s rc=1
+wr22 test result: ok. 683 passed; 0 failed; 0 xfail; 0 xpass; 0 skipped; 0 errors; 0 killed; 1 compared with gcc; 683 tests in 3.80s rc=0
+wr19 test result: ok. 683 passed; 0 failed; 0 xfail; 0 xpass; 0 skipped; 0 errors; 0 killed; 1 compared with gcc; 683 tests in 3.68s rc=0
+sweep test result: ok. 9838 passed; 0 failed; 0 xfail; 0 xpass; 683 skipped; 0 errors; 0 killed; 10521 tests in 468.30s rc=0
+done

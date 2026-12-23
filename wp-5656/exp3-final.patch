@@ -1,0 +1,178 @@
+diff --git a/crates/kiln_sema/src/rtti.rs b/crates/kiln_sema/src/rtti.rs
+index d51204919..60666ea4d 100644
+--- a/crates/kiln_sema/src/rtti.rs
++++ b/crates/kiln_sema/src/rtti.rs
+@@ -164,8 +164,8 @@ impl Sema<'_, '_> {
+         if let Ok(e) = operand
+             && evaluated
+         {
+-            self.check_typeid_side_effects(e);
+             self.mark_typeid_operand_evaluated(e);
++            self.check_typeid_side_effects(e);
+         }
+         let operand = match operand {
+             Ok(e) if !self.ast.types.effective_quals(written).is_empty() => {
+@@ -234,6 +234,12 @@ impl Sema<'_, '_> {
+     /// unevaluated operand only the flags change (WP-1322: a member
+     /// `operator*` used in `typeid(*p)` was never instantiated).
+     fn mark_typeid_operand_evaluated(&mut self, e: ExprId) {
++        if self.unevaluated > 0 {
++            self.mark_shared_expr_referenced(e);
++            self.note_shared_temporaries(e);
++            return;
++        }
++        let mut names = Vec::new();
+         let mut stack = self.take_walk_stack(e);
+         while let Some(x) = stack.pop() {
+             match self.ast.exprs.get(x).kind() {
+@@ -247,17 +253,57 @@ impl Sema<'_, '_> {
+                     continue;
+                 }
+                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+-                    self.ast.exprs.clear_unevaluated_non_odr_use(x);
++                    if self.ast.exprs.clear_unevaluated_non_odr_use(x) {
++                        names.push(x);
++                    }
+                 }
++                ExprKind::CXXThisExpr => names.push(x),
+                 _ => {}
+             }
++            let base = stack.len();
+             self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
++            stack[base..].reverse();
+         }
+         self.put_walk_stack(stack);
++        for x in names {
++            self.name_in_evaluated_typeid(x);
++        }
+         self.mark_shared_expr_referenced(e);
+         self.note_shared_temporaries(e);
+     }
+ 
++    /// EXPERIMENT (WP-5656).
++    fn name_in_evaluated_typeid(&mut self, x: ExprId) {
++        use kiln_ast::decl::DeclKind;
++        let loc = self.eloc(x);
++        let kind = self.ast.exprs.get(x).kind();
++        if kind == ExprKind::CXXThisExpr {
++            self.note_this_use(loc);
++            return;
++        }
++        let d = self.ast.exprs.decl(x);
++        let dk = self.kind_of(d);
++        if dk == DeclKind::Var {
++            let declared = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
++            let missing = self.odr_ref_initializer_missing(d, declared);
++            if self.might_be_constant_var(d) || !(self.in_template() || self.in_default_arg_uses())
++            {
++                self.note_var_referenced(d, loc);
++            }
++            if missing && self.var_has_init(d) {
++                self.ref_odr_at_build.insert(x);
++            }
++        }
++        if kind == ExprKind::DeclRefExpr
++            && matches!(dk, DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
++        {
++            let _ = self.capture_at_decl_ref(d, loc);
++            if self.in_template() && self.unevaluated == 0 {
++                self.note_potential_capture(x, d);
++            }
++        }
++    }
++
+     /// Whether `e` is a glvalue of (possibly cv-qualified) polymorphic
+     /// class type: the operand of `typeid` that is evaluated
+     /// ([expr.typeid]/3).
+diff --git a/crates/kiln_sema/src/templ/class.rs b/crates/kiln_sema/src/templ/class.rs
+index 97f042a21..aa8e3d620 100644
+--- a/crates/kiln_sema/src/templ/class.rs
++++ b/crates/kiln_sema/src/templ/class.rs
+@@ -37,6 +37,7 @@ struct SavedState {
+     unevaluated: u32,
+     decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
+     immediate: u32,
++    default_arg_uses: Option<super::DefaultArgUses>,
+     pending_odr: Vec<kiln_ast::ExprId>,
+     potential_caps: Vec<kiln_ast::ExprId>,
+     defining: Vec<DeclId>,
+@@ -180,6 +181,7 @@ impl Sema<'_, '_> {
+             unevaluated: std::mem::take(&mut self.unevaluated),
+             decltype_calls: std::mem::take(&mut self.decltype_calls),
+             immediate: std::mem::take(&mut self.immediate),
++            default_arg_uses: self.inst.default_arg_uses.take(),
+             pending_odr: std::mem::take(&mut self.pending_odr),
+             potential_caps: std::mem::take(&mut self.potential_caps),
+             defining: self.suspend_defining(),
+@@ -235,6 +237,7 @@ impl Sema<'_, '_> {
+         self.unevaluated = saved.unevaluated;
+         self.decltype_calls = saved.decltype_calls;
+         self.immediate = saved.immediate;
++        self.inst.default_arg_uses = saved.default_arg_uses;
+         self.pending_odr = saved.pending_odr;
+         self.potential_caps = saved.potential_caps;
+         self.restore_immediate_state(saved.imm);
+@@ -3506,6 +3509,17 @@ impl Sema<'_, '_> {
+         false
+     }
+ 
++    /// EXPERIMENT (WP-5656)
++    pub(crate) fn in_default_arg_uses(&self) -> bool {
++        let cur = self.func.as_ref().map(|s| s.decl);
++        self.inst.default_arg_uses.as_ref().is_some_and(|(at, _)| *at == cur)
++    }
++
++    /// EXPERIMENT (WP-5656)
++    pub(crate) fn var_def_pending(&self, v: DeclId) -> bool {
++        self.inst.deferred_inits.contains(&v) || self.inst.member_defs.contains(&v)
++    }
++
+     /// Begins a potentially evaluated default argument. References in
+     /// the argument itself are replayed only when a call uses it.
+     pub fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
+@@ -3582,6 +3596,9 @@ impl Sema<'_, '_> {
+         };
+         for (f, at) in uses {
+             self.mark_used_as(f, Some(at), kind);
++            if self.var_def_pending(f) {
++                self.note_var_rereferenced(f, at, true);
++            }
+             self.note_used_for_instantiation(f, at);
+             self.note_undefined_use(f, at);
+         }
+diff --git a/crates/kiln_sema/src/templ/subst/shared.rs b/crates/kiln_sema/src/templ/subst/shared.rs
+index 3ab243c1a..ab4071b57 100644
+--- a/crates/kiln_sema/src/templ/subst/shared.rs
++++ b/crates/kiln_sema/src/templ/subst/shared.rs
+@@ -198,6 +198,7 @@ impl Sema<'_, '_> {
+         let rewarn = self.null_deref_rewarn_active();
+         let track_imm = !self.immediate_exempt();
+         let mut derefs = Vec::new();
++        let mut late_vars: Vec<(DeclId, Loc)> = Vec::new();
+         let mut varargs = Vec::new();
+         let mut diagnose_ifs = Vec::new();
+         // The callees of direct calls (not address-taking references).
+@@ -241,6 +242,10 @@ impl Sema<'_, '_> {
+                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
+                     self.reference_shared_name(x, kind, loc, defer_ule, &mut stack);
++                    let d = self.ast.exprs.decl(x);
++                    if self.var_def_pending(d) {
++                        late_vars.push((d, loc));
++                    }
+                     if track_imm
+                         && kind == ExprKind::DeclRefExpr
+                         && !in_imm_ctx
+@@ -298,6 +303,12 @@ impl Sema<'_, '_> {
+             );
+         }
+         self.put_walk_stack(stack);
++        // EXPERIMENT (WP-5656)
++        if !self.in_default_arg_uses() {
++            for (d, loc) in late_vars.into_iter().rev() {
++                self.note_var_referenced(d, loc);
++            }
++        }
+         self.recheck_shared_calls(&shared_calls);
+         self.flush_shared_rechecks(&derefs, &compares, &varargs, &diagnose_ifs);
+     }

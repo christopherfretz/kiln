@@ -1,0 +1,2 @@
+rest rc=0 554s: 137 binaries, 2273 passed, 0 failed, 11 ignored
+rest (24708af3f): 137 binaries, 2273 passed, 0 failed, 11 ignored

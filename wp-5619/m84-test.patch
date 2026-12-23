@@ -1,0 +1,14 @@
+diff --git a/crates/kiln_driver/tests/retired_vars.rs b/crates/kiln_driver/tests/retired_vars.rs
+index dbdde58fd..bebb557b8 100644
+--- a/crates/kiln_driver/tests/retired_vars.rs
++++ b/crates/kiln_driver/tests/retired_vars.rs
+@@ -538,6 +538,9 @@ fn a_retired_variable_has_no_static_initialization_fact() {
+         assert_eq!(names, ["[]", "[]", "[]", "__u", "__u", "__u", "__u"]);
+         for d in gone {
+             assert_eq!(ast.static_init_fact(d), None, "{}", var_name(ast, d));
++            let spec = ast.decls.var(d).expect("a variable").spec;
++            let settled = (spec.is_init_final(), spec.is_dtor_final());
++            assert_eq!(settled, (false, false), "{}", var_name(ast, d));
+         }
+         for name in ["sz", "sn", "stl"] {
+             let d = ast.decls.ids().find(|&d| var_name(ast, d) == name).expect(name);

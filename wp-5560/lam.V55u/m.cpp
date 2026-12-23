@@ -1,0 +1,18 @@
+template <class U> struct Box { using type = U; };
+struct S { static constexpr auto lam = [](int v) { return v + 1; };
+  static constexpr int one = 1; static int ff(int); enum E { x }; };
+template <unsigned long R> struct P {};
+template <class T> using A1 = P<sizeof(^^S::lam)>;
+template <class T> using A2 = P<sizeof(S::lam)>;
+template <class T> using B1 = P<sizeof(^^S::one)>;
+template <class T> using B2 = P<sizeof(S::one)>;
+template <class T> struct X { template <class V> using G1 = P<sizeof(^^T::lam)>; template<class V> using G2 = P<sizeof(T::lam)>;
+ template <class V> using H1 = P<sizeof(^^T::one)>; template<class V> using H2 = P<sizeof(T::one)>; };
+template <class T> constexpr int J1 = sizeof(^^T::lam);
+template <class T> constexpr int J2 = sizeof(T::lam);
+template <class T> constexpr int K1 = sizeof(^^T::one);
+template <class T> constexpr int K2 = sizeof(T::one);
+template <class T> using j1 = P<J1<T>>; template <class T> using j2 = P<J2<T>>; template <class T> using k1 = P<K1<T>>; template <class T> using k2 = P<K2<T>>;
+A1<S> a1; A2<S> a2; B1<S> b1; B2<S> b2; 
+X<S>::G1<int> g1; X<S>::G2<int> g2; X<S>::H1<int> h1; X<S>::H2<int> h2;
+j1<S> v1; j2<S> v2; k1<S> v3; k2<S> v4;

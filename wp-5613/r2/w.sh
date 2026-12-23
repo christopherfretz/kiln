@@ -1,0 +1,2 @@
+# w.sh: wait up to 172 s for a new gate line, then one-line status
+cd $B/wp-5613-probes; n=$(wc -l < gates/summary); for i in $(seq 17); do sleep 10; [ $(wc -l < gates/summary) -ge $((n+${1:-3})) ] && break; done; date +%T; grep at r2/ddFinal/result.txt | tail -1; grep -c DIFF r2/ddFinal/result.txt; grep MISSING r2/ddFinal/result.txt | head -3; tail -n +$n gates/summary | cut -d'|' -f1,2; tail -1 r2/finalruns/summary

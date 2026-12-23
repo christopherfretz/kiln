@@ -1,0 +1,21 @@
+3733504 python3 caretsweep.py $B/wp-5560-probes/bin/final/kiln++ corpus/fix-1 1 
+15656 $B/wp-5560-probes/bin/final/kiln++ --target=x86_64-unknown-linux-gnu -fsyntax-only -w -fclang-compat=22 -fkiln-writt
+153443 $B/wp-5560-probes/bin/final/kiln++ --target=x86_64-unknown-linux-gnu -fsyntax-only -w -fclang-compat=22 -fkiln-writt
+162595 $B/wp-5560-probes/bin/final/kiln++ --target=x86_64-unknown-linux-gnu -fsyntax-only -w -fclang-compat=22 -fkiln-writt
+215870 $B/wp-5560-probes/bin/final/kiln++ --target=x86_64-unknown-linux-gnu -fsyntax-only -w -fclang-compat=22 -fkiln-writt
+216633 $B/wp-5560-probes/bin/final/kiln++ --target=x86_64-unknown-linux-gnu -fsyntax-only -w -fclang-compat=22 -fkiln-writt
+253243 $B/wp-5560-probes/bin/final/kiln++ --target=x86_64-unknown-linux-gnu -fsyntax-only -w -fclang-compat=22 -fkiln-writt
+302503 $B/wp-5560-probes/bin/final/kiln++ --target=x86_64-unknown-linux-gnu -fsyntax-only -w -fclang-compat=22 -fkiln-writt
+303589 $B/wp-5560-probes/bin/final/kiln++ --target=x86_64-unknown-linux-gnu -fsyntax-only -w -fclang-compat=22 -fkiln-writt
+3931889 /bin/bash $B/wp-5560-probes/b.sh fin/rel.log build --release -p kiln_driver --bins 
+3931951 $B/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/cargo build --release -p kiln_driver --bins 
+250823 $B/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc --crate-name kiln_driver --edition=2024 crates/kiln_d
+4130063 $B/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc --crate-name kiln_sema --edition=2024 crates/kiln_sem
+3931951 $B/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/cargo build --release -p kiln_driver --bins 
+250823 $B/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc --crate-name kiln_driver --edition=2024 crates/kiln_d
+4130063 $B/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc --crate-name kiln_sema --edition=2024 crates/kiln_sem
+4046052 /bin/bash $B/wp-5560-probes/relq.sh 3931889 
+326540 sleep 3 
+4037200 /bin/bash $B/wp-5560-probes/fin.sh 
+4037208 /bin/bash $B/wp-5560-probes/b.sh fin/lints.log xtask ci --step lints 
+4037286 bash $LEAD/scripts/cargo-lane.sh xtask ci --step lints 

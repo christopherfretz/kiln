@@ -1,0 +1,438 @@
+=== dep-in-class
+  2 | struct S { int a; static int s; int g(); static int sg(); enum { me }; struct M { }; template<class T> int mt();
+  3 |   static consteval info a1() { return ^^a; }
+  4 |   static consteval info a2() { return ^^s; }
+  5 |   static consteval info a3() { return ^^g; }
+  6 |   static consteval info a4() { return ^^sg; }
+  7 |   static consteval info a5() { return ^^me; }
+  8 |   static consteval info a6() { return ^^M; }
+      8:41-8:42  type  'M' -> S::M@2:79 in=S::a6@8:25
+  9 |   static consteval info a7() { return ^^mt; }
+ 10 |   static consteval info a8() { return ^^S; }
+      10:41-10:42  type  'S' -> S@2:8 in=S::a8@10:25 how=injected
+ 11 |   int c1() { return a; } int c2() { return s; } int c3() { return g(); } int c4() { return sg(); } int c5() { return me; } M c6(); int c7() { return mt<int>(); }
+      11:124-11:125  type  'M' -> S::M@2:79 in=S::c6@11:126
+      11:21-11:22  expr  'a' -> S::a@2:16 in=S::c1@11:7
+      11:44-11:45  expr  's' -> S::s@2:30 in=S::c2@11:30
+      11:67-11:68  expr  'g' -> S::g@2:37 in=S::c3@11:53 routes=none
+      11:92-11:94  expr  'sg' -> S::sg@2:53 in=S::c4@11:78 routes=none
+      11:118-11:120  expr  'me' -> S::me@2:66 in=S::c5@11:104
+      11:150-11:152  expr  'mt' -> S::mt<int>@2:108 found=S::mt@2:108 in=S::c7@11:136 routes=none
+ 12 | };
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-injected
+  2 | template<class T> struct CT { static consteval info r() { return ^^CT; } CT* c(); int a; static consteval info ra() { return ^^CT::a; } static consteval info rb() { return ^^a; } int cb() { return a; } int CT::* cc() { return &CT::a; } };
+      2:74-2:76  type  'CT' -> CT@2:26 in=CT::c@2:78 how=injected
+      2:207-2:209  nns  'CT' -> CT@2:26 in=CT::cc@2:213 how=injected
+      2:68-2:70  type  'CT' -> CT@2:26 in=CT::r@2:53 how=injected
+      2:128-2:130  nns  'CT' -> CT@2:26 in=CT::ra@2:112 how=injected
+      2:198-2:199  expr  'a' -> CT::a@2:87 in=CT::cb@2:184 would-be-dep
+      2:228-2:230  nns  'CT' -> CT@2:26 in=CT::cc@2:213 how=injected
+      2:232-2:233  expr  'a' -> CT::a@2:87 q=2:228 in=CT::cc@2:213 would-be-dep
+  3 | struct D : CT<int> { static consteval info r() { return ^^CT; } CT* c(); };
+      3:12-3:14  base  'CT' -> CT@2:26 in=D@3:8 routes=ord(::->CT@2:26)
+      3:65-3:67  type  'CT' -> CT@2:26 found=CT@2:26 in=D::c@3:69 how=injected
+      3:59-3:61  type  'CT' -> CT@2:26 found=CT@2:26 in=D::r@3:44 how=injected
+  4 | constexpr info u1 = CT<int>::r(), u2 = D::r(), u3 = CT<int>::ra(), u4 = CT<int>::rb();
+      4:21-4:23  nns  'CT' -> CT@2:26 in=u1@4:16 routes=ord(::->CT@2:26)
+      4:30-4:31  expr  'r' -> CT<int>::r@2:53 q=4:21 in=u1@4:16
+      4:40-4:41  nns  'D' -> D@3:8 in=u2@4:35 routes=ord(::->D@3:8)
+      4:43-4:44  expr  'r' -> D::r@3:44 q=4:40 in=u2@4:35
+      4:53-4:55  nns  'CT' -> CT@2:26 in=u3@4:48 routes=ord(::->CT@2:26)
+      4:62-4:64  expr  'ra' -> CT<int>::ra@2:112 q=4:53 in=u3@4:48
+      4:73-4:75  nns  'CT' -> CT@2:26 in=u4@4:68 routes=ord(::->CT@2:26)
+      4:82-4:84  expr  'rb' -> CT<int>::rb@2:159 q=4:73 in=u4@4:68
+  5 | template struct CT<long>;
+      5:17-5:19  spec-target  'CT' -> CT@2:26 in=CT@5:17
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-qualified
+  2 | template<class T> consteval info a1() { return ^^T::a; }
+      2:50-2:51  nns  'T' -> T@2:16 in=a1@2:34
+  3 | template<class T> consteval info a2() { return ^^T::s; }
+      3:50-3:51  nns  'T' -> T@3:16 in=a2@3:34
+  4 | template<class T> consteval info a3() { return ^^T::g; }
+      4:50-4:51  nns  'T' -> T@4:16 in=a3@4:34
+  5 | template<class T> consteval info a4() { return ^^typename T::M; }
+      5:59-5:60  nns  'T' -> T@5:16 in=a4@5:34
+      5:62-5:63  type  'M' -> (dependent) q=5:59 in=a4@5:34 dep-lookup=type-member
+      5:62-5:63  type  'M' -> S::M@17:49 spec=a4<S>@5:34
+  6 | template<class T> consteval info a5() { return ^^T::template mt<int>; }
+      6:50-6:51  nns  'T' -> T@6:16 in=a5@6:34
+  7 | template<class T> consteval info a6() { return ^^T::template MC; }
+      7:50-7:51  nns  'T' -> T@7:16 in=a6@7:34
+  8 | template<class T> consteval info a7() { return ^^T::operator(); }
+      8:50-8:51  nns  'T' -> T@8:16 in=a7@8:34
+  9 | template<class T> consteval info a8() { return ^^T::me; }
+      9:50-9:51  nns  'T' -> T@9:16 in=a8@9:34
+ 10 | template<class T> consteval info a9() { return ^^T::~T; }
+      10:50-10:51  nns  'T' -> T@10:16 in=a9@10:34
+ 11 | template<class T> auto c1() { return &T::a; }
+      11:39-11:40  nns  'T' -> T@11:16 in=c1@11:24
+      11:42-11:43  expr  'a' -> (dependent) q=11:39 in=c1@11:24 dep-lookup=type-member
+      11:42-11:43  expr  'a' -> S::a@17:16 spec=c1<S>@11:24
+      11:38-11:39  operator  '&' -> (dependent) in=c1@11:24 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      11:38-11:39  operator  '&' -> (builtin) spec=c1<S>@11:24 how=builtin
+ 12 | template<class T> auto c3() { return &T::g; }
+      12:39-12:40  nns  'T' -> T@12:16 in=c3@12:24
+      12:42-12:43  expr  'g' -> (dependent) q=12:39 in=c3@12:24 dep-lookup=type-member
+      12:42-12:43  expr  'g' -> S::g@17:37 spec=c3<S>@12:24
+      12:38-12:39  operator  '&' -> (dependent) in=c3@12:24 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      12:38-12:39  operator  '&' -> (builtin) spec=c3<S>@12:24 how=builtin
+ 13 | template<class T> typename T::M c4();
+      13:28-13:29  nns  'T' -> T@13:16 in=c4@13:33
+      13:31-13:32  type  'M' -> (dependent) q=13:28 in=c4@13:33 dep-lookup=type-member
+ 14 | template<class T> auto c5() { return &T::template mt<int>; }
+      14:39-14:40  nns  'T' -> T@14:16 in=c5@14:24
+      14:51-14:53  expr  'mt' -> (dependent) q=14:39 in=c5@14:24 dep-lookup=type-member
+      14:51-14:53  expr  'mt' -> S::mt<int>@17:78 found=S::mt@17:78 spec=c5<S>@14:24
+      14:38-14:39  operator  '&' -> (dependent) in=c5@14:24 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      14:38-14:39  operator  '&' -> (builtin) spec=c5<S>@14:24 how=builtin
+ 15 | template<class T> auto c7() { return &T::operator(); }
+      15:39-15:40  nns  'T' -> T@15:16 in=c7@15:24
+      15:42-15:52  expr  'operator()' -> (dependent) q=15:39 in=c7@15:24 dep-lookup=type-member
+      15:42-15:52  expr  'operator()' -> S::operator()@17:121 spec=c7<S>@15:24
+      15:38-15:39  operator  '&' -> (dependent) in=c7@15:24 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      15:38-15:39  operator  '&' -> (builtin) spec=c7<S>@15:24 how=builtin
+ 16 | template<class T> int c8() { return T::me; }
+      16:37-16:38  nns  'T' -> T@16:16 in=c8@16:23
+      16:40-16:42  expr  'me' -> (dependent) q=16:37 in=c8@16:23 dep-lookup=type-member
+      16:40-16:42  expr  'me' -> S::me@17:145 spec=c8<S>@16:23 naming=S@17:8
+ 17 | struct S { int a; static int s; int g(); struct M { }; template<class U> int mt(); template<class U> struct MC { }; int operator()(int); enum { me }; };
+ 18 | constexpr info u[] = { a1<S>(), a2<S>(), a3<S>(), a4<S>(), a5<S>(), a6<S>(), a7<S>(), a8<S>(), a9<S>() };
+      18:27-18:28  type  'S' -> S@17:8 in=u@18:16 routes=ord(::->S@17:8)
+      18:24-18:26  expr  'a1' -> a1<S>@2:34 found=a1@2:34 in=u@18:16 adl-ns= routes=ord(::->a1@2:34)
+      18:36-18:37  type  'S' -> S@17:8 in=u@18:16 routes=ord(::->S@17:8)
+      18:33-18:35  expr  'a2' -> a2<S>@3:34 found=a2@3:34 in=u@18:16 adl-ns= routes=ord(::->a2@3:34)
+      18:45-18:46  type  'S' -> S@17:8 in=u@18:16 routes=ord(::->S@17:8)
+      18:42-18:44  expr  'a3' -> a3<S>@4:34 found=a3@4:34 in=u@18:16 adl-ns= routes=ord(::->a3@4:34)
+      18:54-18:55  type  'S' -> S@17:8 in=u@18:16 routes=ord(::->S@17:8)
+      18:51-18:53  expr  'a4' -> a4<S>@5:34 found=a4@5:34 in=u@18:16 adl-ns= routes=ord(::->a4@5:34)
+      18:63-18:64  type  'S' -> S@17:8 in=u@18:16 routes=ord(::->S@17:8)
+      18:60-18:62  expr  'a5' -> a5<S>@6:34 found=a5@6:34 in=u@18:16 adl-ns= routes=ord(::->a5@6:34)
+      18:72-18:73  type  'S' -> S@17:8 in=u@18:16 routes=ord(::->S@17:8)
+      18:69-18:71  expr  'a6' -> a6<S>@7:34 found=a6@7:34 in=u@18:16 adl-ns= routes=ord(::->a6@7:34)
+      18:81-18:82  type  'S' -> S@17:8 in=u@18:16 routes=ord(::->S@17:8)
+      18:78-18:80  expr  'a7' -> a7<S>@8:34 found=a7@8:34 in=u@18:16 adl-ns= routes=ord(::->a7@8:34)
+      18:90-18:91  type  'S' -> S@17:8 in=u@18:16 routes=ord(::->S@17:8)
+      18:87-18:89  expr  'a8' -> a8<S>@9:34 found=a8@9:34 in=u@18:16 adl-ns= routes=ord(::->a8@9:34)
+      18:99-18:100  type  'S' -> S@17:8 in=u@18:16 routes=ord(::->S@17:8)
+      18:96-18:98  expr  'a9' -> a9<S>@10:34 found=a9@10:34 in=u@18:16 adl-ns= routes=ord(::->a9@10:34)
+ 19 | auto z1 = c1<S>(); auto z3 = c3<S>(); auto z5 = c5<S>(); auto z7 = c7<S>(); auto z8 = c8<S>();
+      19:14-19:15  type  'S' -> S@17:8 in=z1@19:6 routes=ord(::->S@17:8)
+      19:11-19:13  expr  'c1' -> c1<S>@11:24 found=c1@11:24 in=z1@19:6 adl-ns= routes=ord(::->c1@11:24)
+      19:33-19:34  type  'S' -> S@17:8 in=z3@19:25 routes=ord(::->S@17:8)
+      19:30-19:32  expr  'c3' -> c3<S>@12:24 found=c3@12:24 in=z3@19:25 adl-ns= routes=ord(::->c3@12:24)
+      19:52-19:53  type  'S' -> S@17:8 in=z5@19:44 routes=ord(::->S@17:8)
+      19:49-19:51  expr  'c5' -> c5<S>@14:24 found=c5@14:24 in=z5@19:44 adl-ns= routes=ord(::->c5@14:24)
+      19:71-19:72  type  'S' -> S@17:8 in=z7@19:63 routes=ord(::->S@17:8)
+      19:68-19:70  expr  'c7' -> c7<S>@15:24 found=c7@15:24 in=z7@19:63 adl-ns= routes=ord(::->c7@15:24)
+      19:90-19:91  type  'S' -> S@17:8 in=z8@19:82 routes=ord(::->S@17:8)
+      19:87-19:89  expr  'c8' -> c8<S>@16:23 found=c8@16:23 in=z8@19:82 adl-ns= routes=ord(::->c8@16:23)
+  kiln rc=0 
+  gcc  rc=1 dep-qualified.cpp:6:62: error: ‘mt’ was not declared in this scope ;; dep-qualified.cpp:7:50: error: dependent-name ‘T::MC’ is parsed as a non-type, but instantiation yields a type
+=== dep-two-specs
+  2 | template<class T> consteval info a1() { return ^^T::a; }
+      2:50-2:51  nns  'T' -> T@2:16 in=a1@2:34
+  3 | template<class T> auto c1() { return &T::a; }
+      3:39-3:40  nns  'T' -> T@3:16 in=c1@3:24
+      3:42-3:43  expr  'a' -> (dependent) q=3:39 in=c1@3:24 dep-lookup=type-member
+      3:42-3:43  expr  'a' -> B::a@4:58 spec=c1<D>@3:24 naming=D@4:71
+      3:42-3:43  expr  'a' -> R::a@4:37 spec=c1<R>@3:24
+      3:42-3:43  expr  'a' -> S::a@4:16 spec=c1<S>@3:24
+      3:38-3:39  operator  '&' -> (dependent) in=c1@3:24 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      3:38-3:39  operator  '&' -> (builtin) spec=c1<D>@3:24 how=builtin
+      3:38-3:39  operator  '&' -> (builtin) spec=c1<R>@3:24 how=builtin
+      3:38-3:39  operator  '&' -> (builtin) spec=c1<S>@3:24 how=builtin
+  4 | struct S { int a; }; struct R { int a; }; struct B { int a; }; struct D : B { };
+      4:75-4:76  base  'B' -> B@4:50 in=D@4:71 routes=ord(::->B@4:50)
+  5 | constexpr info u[] = { a1<S>(), a1<R>(), a1<D>() };
+      5:27-5:28  type  'S' -> S@4:8 in=u@5:16 routes=ord(::->S@4:8)
+      5:24-5:26  expr  'a1' -> a1<S>@2:34 found=a1@2:34 in=u@5:16 adl-ns= routes=ord(::->a1@2:34)
+      5:36-5:37  type  'R' -> R@4:29 in=u@5:16 routes=ord(::->R@4:29)
+      5:33-5:35  expr  'a1' -> a1<R>@2:34 found=a1@2:34 in=u@5:16 adl-ns= routes=ord(::->a1@2:34)
+      5:45-5:46  type  'D' -> D@4:71 in=u@5:16 routes=ord(::->D@4:71)
+      5:42-5:44  expr  'a1' -> a1<D>@2:34 found=a1@2:34 in=u@5:16 adl-ns= routes=ord(::->a1@2:34)
+  6 | auto z1 = c1<S>(); auto z2 = c1<R>(); auto z3 = c1<D>();
+      6:14-6:15  type  'S' -> S@4:8 in=z1@6:6 routes=ord(::->S@4:8)
+      6:11-6:13  expr  'c1' -> c1<S>@3:24 found=c1@3:24 in=z1@6:6 adl-ns= routes=ord(::->c1@3:24)
+      6:33-6:34  type  'R' -> R@4:29 in=z2@6:25 routes=ord(::->R@4:29)
+      6:30-6:32  expr  'c1' -> c1<R>@3:24 found=c1@3:24 in=z2@6:25 adl-ns= routes=ord(::->c1@3:24)
+      6:52-6:53  type  'D' -> D@4:71 in=z3@6:44 routes=ord(::->D@4:71)
+      6:49-6:51  expr  'c1' -> c1<D>@3:24 found=c1@3:24 in=z3@6:44 adl-ns= routes=ord(::->c1@3:24)
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-ctq
+  2 | template<class T> struct CT { int a; static int s; int g(); };
+  3 | template<class T> consteval info a1() { return ^^CT<T>::a; }
+      3:53-3:54  type  'T' -> T@3:16 in=a1@3:34
+      3:50-3:52  nns  'CT' -> CT@2:26 in=a1@3:34 routes=ord(::->CT@2:26)
+  4 | template<class T> auto c1() { return &CT<T>::a; }
+      4:42-4:43  type  'T' -> T@4:16 in=c1@4:24
+      4:39-4:41  nns  'CT' -> CT@2:26 in=c1@4:24 routes=ord(::->CT@2:26)
+      4:46-4:47  expr  'a' -> (dependent) q=4:39 in=c1@4:24 dep-lookup=type-member
+      4:46-4:47  expr  'a' -> CT<int>::a@2:35 spec=c1<int>@4:24
+      4:38-4:39  operator  '&' -> (dependent) in=c1@4:24 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      4:38-4:39  operator  '&' -> (builtin) spec=c1<int>@4:24 how=builtin
+  5 | constexpr info u = a1<int>();
+      5:20-5:22  expr  'a1' -> a1<int>@3:34 found=a1@3:34 in=u@5:16 adl-ns= routes=ord(::->a1@3:34)
+  6 | auto z = c1<int>();
+      6:10-6:12  expr  'c1' -> c1<int>@4:24 found=c1@4:24 in=z@6:6 adl-ns= routes=ord(::->c1@4:24)
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-nondep-in-template
+  2 | int f(); extern int v; namespace n { int x(); } template<class T> struct CT { }; template<class T> int ft(); template<class T> constexpr int vt = 1; template<class T> concept C = true; struct S { int a; };
+  3 | template<class T> consteval info a1() { return ^^f; }
+  4 | template<class T> consteval info a2() { return ^^v; }
+  5 | template<class T> consteval info a3() { return ^^n; }
+  6 | template<class T> consteval info a4() { return ^^CT; }
+  7 | template<class T> consteval info a5() { return ^^ft; }
+  8 | template<class T> consteval info a6() { return ^^C; }
+  9 | template<class T> consteval info a7() { return ^^S::a; }
+      9:50-9:51  nns  'S' -> S@2:193 in=a7@9:34 routes=ord(::->S@2:193)
+ 10 | template<class T> consteval info a8() { return ^^n::x; }
+      10:50-10:51  nns  'n' -> n@2:34 in=a8@10:34 routes=ord(::->n@2:34)
+ 11 | template<class T> int c1() { return f() + v + n::x() + ft<int>(); }
+      11:37-11:38  expr  'f' -> f@2:5 in=c1@11:23 adl-ns= routes=ord(::->f@2:5)
+      11:43-11:44  expr  'v' -> v@2:21 in=c1@11:23 routes=ord(::->v@2:21)
+      11:47-11:48  nns  'n' -> n@2:34 in=c1@11:23 routes=ord(::->n@2:34)
+      11:50-11:51  expr  'x' -> n::x@2:42 q=11:47 in=c1@11:23 routes=qual(n@2:34->n::x@2:42)
+      11:56-11:58  expr  'ft' -> ft<int>@2:104 found=ft@2:104 in=c1@11:23 adl-ns= routes=ord(::->ft@2:104)
+ 12 | template<class T> auto c7() { return &S::a; }
+      12:39-12:40  nns  'S' -> S@2:193 in=c7@12:24 routes=ord(::->S@2:193)
+      12:42-12:43  expr  'a' -> S::a@2:201 q=12:39 in=c7@12:24
+ 13 | constexpr info u[] = { a1<int>(), a2<int>(), a3<int>(), a4<int>(), a5<int>(), a6<int>(), a7<int>(), a8<int>() };
+      13:24-13:26  expr  'a1' -> a1<int>@3:34 found=a1@3:34 in=u@13:16 adl-ns= routes=ord(::->a1@3:34)
+      13:35-13:37  expr  'a2' -> a2<int>@4:34 found=a2@4:34 in=u@13:16 adl-ns= routes=ord(::->a2@4:34)
+      13:46-13:48  expr  'a3' -> a3<int>@5:34 found=a3@5:34 in=u@13:16 adl-ns= routes=ord(::->a3@5:34)
+      13:57-13:59  expr  'a4' -> a4<int>@6:34 found=a4@6:34 in=u@13:16 adl-ns= routes=ord(::->a4@6:34)
+      13:68-13:70  expr  'a5' -> a5<int>@7:34 found=a5@7:34 in=u@13:16 adl-ns= routes=ord(::->a5@7:34)
+      13:79-13:81  expr  'a6' -> a6<int>@8:34 found=a6@8:34 in=u@13:16 adl-ns= routes=ord(::->a6@8:34)
+      13:90-13:92  expr  'a7' -> a7<int>@9:34 found=a7@9:34 in=u@13:16 adl-ns= routes=ord(::->a7@9:34)
+      13:101-13:103  expr  'a8' -> a8<int>@10:34 found=a8@10:34 in=u@13:16 adl-ns= routes=ord(::->a8@10:34)
+ 14 | int z = c1<int>(); auto z7 = c7<int>();
+      14:9-14:11  expr  'c1' -> c1<int>@11:23 found=c1@11:23 in=z@14:5 adl-ns= routes=ord(::->c1@11:23)
+      14:30-14:32  expr  'c7' -> c7<int>@12:24 found=c7@12:24 in=z7@14:25 adl-ns= routes=ord(::->c7@12:24)
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-template-ids
+  2 | template<class T> struct CT { }; template<class T> int ft(); template<class T> constexpr int vt = 1; template<class T> using AT = CT<T>; namespace n { template<class T> int gt(); }
+      2:134-2:135  type  'T' -> T@2:117 in=AT@2:126
+      2:131-2:133  template  'CT' -> CT@2:26 in=AT@2:126 routes=ord(::->CT@2:26)
+  3 | template<class T> consteval info a1() { return ^^CT<T>; }
+      3:53-3:54  type  'T' -> T@3:16 in=a1@3:34
+      3:50-3:52  template  'CT' -> CT@2:26 in=a1@3:34 routes=ord(::->CT@2:26)
+  4 | template<class T> consteval info a2() { return ^^ft<T>; }
+      4:53-4:54  type  'T' -> T@4:16 in=a2@4:34
+  5 | template<class T> consteval info a3() { return ^^vt<T>; }
+      5:53-5:54  type  'T' -> T@5:16 in=a3@5:34
+  6 | template<class T> consteval info a4() { return ^^AT<T>; }
+      6:53-6:54  type  'T' -> T@6:16 in=a4@6:34
+      6:50-6:52  template  'AT' -> AT@2:126 in=a4@6:34 routes=ord(::->AT@2:126)
+  7 | template<class T> consteval info a5() { return ^^n::gt<T>; }
+      7:50-7:51  nns  'n' -> n@2:148 in=a5@7:34 routes=ord(::->n@2:148)
+      7:56-7:57  type  'T' -> T@7:16 in=a5@7:34
+  8 | template<class T> auto c2() { return &ft<T>; }
+      8:42-8:43  type  'T' -> T@8:16 in=c2@8:24
+      8:39-8:41  expr  'ft' -> (dependent) in=c2@8:24 def=1
+      8:39-8:41  expr  'ft' def=ft@2:56
+      8:39-8:41  expr  'ft' -> ft<int>@2:56 found=ft@2:56 spec=c2<int>@8:24 routes=ord(::->ft@2:56)
+      8:38-8:39  operator  '&' -> (dependent) in=c2@8:24 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      8:38-8:39  operator  '&' -> (builtin) spec=c2<int>@8:24 how=builtin routes=none
+  9 | template<class T> int c3() { return vt<T>; }
+      9:40-9:41  type  'T' -> T@9:16 in=c3@9:23
+      9:37-9:39  expr  'vt' -> vt@2:94 in=c3@9:23 routes=ord(::->vt@2:94)
+ 10 | template<class T> auto c5() { return &n::gt<T>; }
+      10:39-10:40  nns  'n' -> n@2:148 in=c5@10:24 routes=ord(::->n@2:148)
+      10:45-10:46  type  'T' -> T@10:16 in=c5@10:24
+      10:42-10:44  expr  'gt' -> (dependent) q=10:39 in=c5@10:24 routes=qual(n@2:148->n::gt@2:174) def=1
+      10:42-10:44  expr  'gt' def=n::gt@2:174
+      10:42-10:44  expr  'gt' -> n::gt<int>@2:174 found=n::gt@2:174 spec=c5<int>@10:24 routes=qual(n@2:148->n::gt@2:174)
+      10:38-10:39  operator  '&' -> (dependent) in=c5@10:24 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      10:38-10:39  operator  '&' -> (builtin) spec=c5<int>@10:24 how=builtin routes=none
+ 11 | constexpr info u[] = { a1<int>(), a2<int>(), a3<int>(), a4<int>(), a5<int>() };
+      11:24-11:26  expr  'a1' -> a1<int>@3:34 found=a1@3:34 in=u@11:16 adl-ns= routes=ord(::->a1@3:34)
+      11:35-11:37  expr  'a2' -> a2<int>@4:34 found=a2@4:34 in=u@11:16 adl-ns= routes=ord(::->a2@4:34)
+      11:46-11:48  expr  'a3' -> a3<int>@5:34 found=a3@5:34 in=u@11:16 adl-ns= routes=ord(::->a3@5:34)
+      11:57-11:59  expr  'a4' -> a4<int>@6:34 found=a4@6:34 in=u@11:16 adl-ns= routes=ord(::->a4@6:34)
+      11:68-11:70  expr  'a5' -> a5<int>@7:34 found=a5@7:34 in=u@11:16 adl-ns= routes=ord(::->a5@7:34)
+ 12 | auto z2 = c2<int>(); auto z3 = c3<int>(); auto z5 = c5<int>();
+      12:11-12:13  expr  'c2' -> c2<int>@8:24 found=c2@8:24 in=z2@12:6 adl-ns= routes=ord(::->c2@8:24)
+      12:32-12:34  expr  'c3' -> c3<int>@9:23 found=c3@9:23 in=z3@12:27 adl-ns= routes=ord(::->c3@9:23)
+      12:53-12:55  expr  'c5' -> c5<int>@10:24 found=c5@10:24 in=z5@12:48 adl-ns= routes=ord(::->c5@10:24)
+  ?? spec-miss  4:50 spec=a2<int>@4:34 frame=instantiation
+  ?? spec-miss  7:53 spec=a5<int>@7:34 frame=instantiation
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-locals
+  2 | template<class T> consteval bool a(T p) { int loc = 0; T dl = p; struct L { int m; }; auto [x, y] = L2{1, 2}; return ^^p != ^^loc && ^^dl != ^^x && ^^L::m != ^^p; }
+      2:36-2:37  type  'T' -> T@2:16 in=p@2:38
+      2:56-2:57  type  'T' -> T@2:16 in=dl@2:58
+      2:63-2:64  expr  'p' -> p@2:38 in=dl@2:58
+      2:101-2:103  expr  'L2' -> (unresolved) in=(anonymous)@2:92
+      2:151-2:152  nns  'L' -> L@2:73 in=a@2:34
+  kiln rc=1 dep-locals.cpp:2:101: error: use of undeclared identifier 'L2'
+  gcc  rc=1 dep-locals.cpp:2:101: error: ‘L2’ was not declared in this scope; did you mean ‘L’? [-Wtemplate-body] ;; dep-locals.cpp:2:103: error: expected ‘;’ before ‘{’ token [-Wtemplate-body]
+=== dep-locals2
+  2 | struct L2 { int i, j; };
+  3 | template<class T> consteval bool a(T p) { int loc = 0; T dl = p; struct L { int m; }; auto [x, y] = L2{1, 2};
+      3:36-3:37  type  'T' -> T@3:16 in=p@3:38
+      3:56-3:57  type  'T' -> T@3:16 in=dl@3:58
+      3:63-3:64  expr  'p' -> p@3:38 in=dl@3:58
+      3:101-3:103  type  'L2' -> L2@2:8 in=(anonymous)@3:92 routes=ord(::->L2@2:8)
+      token-less  3:92  get[0] -> (builtin) in=(anonymous)@3:92 how=builtin routes=none
+      token-less  3:92  get[1] -> (builtin) in=(anonymous)@3:92 how=builtin routes=none
+  4 |   constexpr info r1 = ^^p;
+  5 |   constexpr info r2 = ^^loc;
+  6 |   constexpr info r3 = ^^dl;
+  7 |   constexpr info r4 = ^^x;
+  8 |   constexpr info r5 = ^^L::m;
+      8:25-8:26  nns  'L' -> L@3:73 in=r5@8:18
+  9 |   constexpr info r6 = ^^L;
+      9:25-9:26  type  'L' -> L@3:73 in=r6@9:18
+ 10 |   int c1 = p, c2 = loc, c3 = dl, c4 = x; auto c5 = &L::m; L c6;
+      10:12-10:13  expr  'p' -> p@3:38 in=c1@10:7
+      10:20-10:23  expr  'loc' -> loc@3:47 in=c2@10:15
+      10:30-10:32  expr  'dl' -> dl@3:58 in=c3@10:25
+      10:39-10:40  expr  'x' -> x@3:93 in=c4@10:34
+      10:53-10:54  nns  'L' -> L@3:73 in=c5@10:47
+      10:56-10:57  expr  'm' -> L::m@3:81 q=10:53 in=c5@10:47 would-be-dep
+      10:59-10:60  type  'L' -> L@3:73 in=c6@10:61
+ 11 |   return r1 != r2 && r3 != r4 && r5 != r6; }
+      11:10-11:12  expr  'r1' -> r1@4:18 in=a@3:34
+      11:16-11:18  expr  'r2' -> r2@5:18 in=a@3:34
+      11:22-11:24  expr  'r3' -> r3@6:18 in=a@3:34
+      11:28-11:30  expr  'r4' -> r4@7:18 in=a@3:34
+      11:34-11:36  expr  'r5' -> r5@8:18 in=a@3:34
+      11:40-11:42  expr  'r6' -> r6@9:18 in=a@3:34
+ 12 | static_assert(a<int>(1));
+      12:15-12:16  expr  'a' -> a<int>@3:34 found=a@3:34 in=static_assert@12:1 adl-ns= routes=ord(::->a@3:34)
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-class-template-member
+  2 | template<class T> struct X { int a; void g(); struct I { int k; }; static consteval info r1() { return ^^X::a; } static consteval info r2() { return ^^X<T>::g; } static consteval info r3() { return ^^I::k; } static consteval info r4() { return ^^I; }
+      2:106-2:107  nns  'X' -> X@2:26 in=X::r1@2:90 how=injected
+      2:154-2:155  type  'T' -> T@2:16 in=X::r2@2:136
+      2:152-2:153  nns  'X' -> X@2:26 in=X::r2@2:136 how=injected
+      2:201-2:202  nns  'I' -> X::I@2:54 in=X::r3@2:185
+      2:247-2:248  type  'I' -> X::I@2:54 in=X::r4@2:231
+  3 |   auto c1() { return &X::a; } auto c3() { return &I::k; } };
+      3:23-3:24  nns  'X' -> X@2:26 in=X::c1@3:8 how=injected
+      3:26-3:27  expr  'a' -> X::a@2:34 q=3:23 in=X::c1@3:8 would-be-dep
+      3:51-3:52  nns  'I' -> X::I@2:54 in=X::c3@3:36
+      3:54-3:55  expr  'k' -> (dependent) q=3:51 in=X::c3@3:36 dep-lookup=type-member
+      3:54-3:55  expr  'k' -> X<int>::I::k@2:62 spec=X<int>::c3@3:36
+      3:50-3:51  operator  '&' -> (dependent) in=X::c3@3:36 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      3:50-3:51  operator  '&' -> (builtin) spec=X<int>::c3@3:36 how=builtin
+  4 | constexpr info u[] = { X<int>::r1(), X<int>::r2(), X<int>::r3(), X<int>::r4() };
+      4:24-4:25  nns  'X' -> X@2:26 in=u@4:16 routes=ord(::->X@2:26)
+      4:32-4:34  expr  'r1' -> X<int>::r1@2:90 q=4:24 in=u@4:16
+      4:38-4:39  nns  'X' -> X@2:26 in=u@4:16 routes=ord(::->X@2:26)
+      4:46-4:48  expr  'r2' -> X<int>::r2@2:136 q=4:38 in=u@4:16
+      4:52-4:53  nns  'X' -> X@2:26 in=u@4:16 routes=ord(::->X@2:26)
+      4:60-4:62  expr  'r3' -> X<int>::r3@2:185 q=4:52 in=u@4:16
+      4:66-4:67  nns  'X' -> X@2:26 in=u@4:16 routes=ord(::->X@2:26)
+      4:74-4:76  expr  'r4' -> X<int>::r4@2:231 q=4:66 in=u@4:16
+  5 | auto z1 = X<int>().c1(); auto z3 = X<int>().c3();
+      5:11-5:12  template  'X' -> X@2:26 in=z1@5:6 routes=ord(::->X@2:26)
+      5:20-5:22  member  'c1' -> X<int>::c1@3:8 in=z1@5:6
+      5:36-5:37  template  'X' -> X@2:26 in=z3@5:31 routes=ord(::->X@2:26)
+      5:45-5:47  member  'c3' -> X<int>::c3@3:36 in=z3@5:31
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-base
+  2 | template<class T> struct B { int a; int g(); };
+  3 | template<class T> struct D : B<T> { static consteval info r1() { return ^^D::a; } auto c1() { return &D::a; } };
+      3:32-3:33  type  'T' -> T@3:16 in=D@3:26
+      3:30-3:31  base  'B' -> B@2:26 in=D@3:26 routes=ord(::->B@2:26)
+      3:75-3:76  nns  'D' -> D@3:26 in=D::r1@3:59 how=injected
+      3:103-3:104  nns  'D' -> D@3:26 in=D::c1@3:88 how=injected
+      3:106-3:107  expr  'a' -> (dependent) q=3:103 in=D::c1@3:88 dep-lookup=type-member
+      3:106-3:107  expr  'a' -> B<int>::a@2:34 spec=D<int>::c1@3:88 naming=D<int>@3:26
+      3:102-3:103  operator  '&' -> (dependent) in=D::c1@3:88 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      3:102-3:103  operator  '&' -> (builtin) spec=D<int>::c1@3:88 how=builtin
+  4 | constexpr info u = D<int>::r1();
+      4:20-4:21  nns  'D' -> D@3:26 in=u@4:16 routes=ord(::->D@3:26)
+      4:28-4:30  expr  'r1' -> D<int>::r1@3:59 q=4:20 in=u@4:16
+  5 | auto z = D<int>().c1();
+      5:10-5:11  template  'D' -> D@3:26 in=z@5:6 routes=ord(::->D@3:26)
+      5:19-5:21  member  'c1' -> D<int>::c1@3:88 in=z@5:6
+  kiln rc=1 dep-base.cpp:3:78: error: no member named 'a' in 'D<T>' ;; dep-base.cpp:4:16: error: constexpr variable 'u' must be initialized by a constant expression ;; dep-base.cpp:4:20: error: call to consteval function 'D<int>::r1' is not a constant expression
+  gcc  rc=0 
+=== dep-default-arg
+  2 | int f(); struct S { int a; };
+  3 | template<info R = ^^f> struct G { };
+  4 | G<> g1;
+      4:1-4:2  template  'G' -> G@3:31 in=g1@4:5 routes=ord(::->G@3:31)
+  5 | template<class T, info R = ^^T::a> struct H { };
+      5:30-5:31  nns  'T' -> T@5:16 in=H@5:43
+  6 | H<S> h1;
+      6:3-6:4  type  'S' -> S@2:17 in=h1@6:6 routes=ord(::->S@2:17)
+      6:1-6:2  template  'H' -> H@5:43 in=h1@6:6 routes=ord(::->H@5:43)
+  7 | template<auto P = &f> struct GC { }; GC<> c1;
+      7:20-7:21  expr  'f' -> f@2:5 in=GC@7:30 routes=ord(::->f@2:5)
+      7:38-7:40  template  'GC' -> GC@7:30 in=c1@7:43 routes=ord(::->GC@7:30)
+  8 | template<class T, auto P = &T::a> struct HC { }; HC<S> h2;
+      8:29-8:30  nns  'T' -> T@8:16 in=HC@8:42
+      8:32-8:33  expr  'a' -> (dependent) q=8:29 in=HC@8:42 dep-lookup=type-member
+      8:32-8:33  expr  'a' -> S::a@2:25 spec=HC@8:42
+      8:28-8:29  operator  '&' -> (dependent) in=HC@8:42 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      8:28-8:29  operator  '&' -> (builtin) spec=HC@8:42 how=builtin
+      8:53-8:54  type  'S' -> S@2:17 in=h2@8:56 routes=ord(::->S@2:17)
+      8:50-8:52  template  'HC' -> HC@8:42 in=h2@8:56 routes=ord(::->HC@8:42)
+  9 | consteval int fn(info r = ^^f) { return 1; }
+ 10 | constexpr int z = fn();
+      10:19-10:21  expr  'fn' -> fn@9:15 in=z@10:15 adl-ns= routes=ord(::->fn@9:15)
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-requires
+  2 | struct S { int a; }; template<info R> struct G { };
+  3 | template<class T> concept Q = requires { typename G<^^T::a>; };
+      3:55-3:56  nns  'T' -> T@3:16 in=Q@3:27
+      3:51-3:52  template  'G' -> G@2:46 in=Q@3:27 routes=ord(::->G@2:46)
+  4 | template<class T> concept QC = requires { &T::a; };
+      4:44-4:45  nns  'T' -> T@4:16 in=QC@4:27
+      4:47-4:48  expr  'a' -> (dependent) q=4:44 in=QC@4:27 dep-lookup=type-member
+      4:47-4:48  expr  'a' -> S::a@2:16 spec=QC@4:27
+      4:43-4:44  operator  '&' -> (dependent) in=QC@4:27 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      4:43-4:44  operator  '&' -> (builtin) spec=QC@4:27 how=builtin
+  5 | static_assert(Q<S> && !Q<int>);
+      5:17-5:18  type  'S' -> S@2:8 in=static_assert@5:1 routes=ord(::->S@2:8)
+      5:15-5:16  concept  'Q' -> Q@3:27 in=static_assert@5:1 routes=ord(::->Q@3:27)
+      5:24-5:25  concept  'Q' -> Q@3:27 in=static_assert@5:1 routes=ord(::->Q@3:27)
+  6 | static_assert(QC<S> && !QC<int>);
+      6:18-6:19  type  'S' -> S@2:8 in=static_assert@6:1 routes=ord(::->S@2:8)
+      6:15-6:17  concept  'QC' -> QC@4:27 in=static_assert@6:1 routes=ord(::->QC@4:27)
+      6:25-6:27  concept  'QC' -> QC@4:27 in=static_assert@6:1 routes=ord(::->QC@4:27)
+  7 | template<class T> requires (^^T::a != ^^int) int k(T); 
+      7:31-7:32  nns  'T' -> T@7:16 in=k@7:50
+      7:52-7:53  type  'T' -> T@7:16 in=(anonymous)@7:53
+  8 | int z = sizeof(k(S{}));
+      8:16-8:17  expr  'k' -> k<S>@7:50 found=k@7:50 in=z@8:5 how=both adl-ns=:: adl-cls=S@2:8 adl-bring=::<-S@2:8 routes=ord(::->k@7:50),adl-ns(::->k@7:50)
+      8:18-8:19  type  'S' -> S@2:8 in=z@8:5 routes=ord(::->S@2:8)
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-generic-lambda
+  2 | int f();
+  3 | auto l = [](auto x) consteval { return ^^x != ^^f; };
+  4 | static_assert(l(1));
+      4:15-4:16  expr  'l' -> l@3:6 in=static_assert@4:1 routes=ord(::->l@3:6)
+      4:16-4:17  operator  '(' -> (lambda)::operator()<int>@3:10 found=(lambda)::operator()@3:10 close=4:18 in=static_assert@4:1 how=member routes=none search=operator():member+conversions
+  5 | auto lc = [](auto x) { return x; };
+      5:31-5:32  expr  'x' -> x@5:19 in=(lambda)::operator()@5:11
+  6 | int z = lc(1);
+      6:9-6:11  expr  'lc' -> lc@5:6 in=z@6:5 routes=ord(::->lc@5:6)
+      6:11-6:12  operator  '(' -> (lambda)::operator()<int>@5:11 found=(lambda)::operator()@5:11 close=6:13 in=z@6:5 how=member routes=none search=operator():member+conversions
+  kiln rc=0 
+  gcc  rc=0 
+=== dep-explicit-spec
+  2 | int f();
+  3 | template<class T> consteval info a() { return ^^f; }
+  4 | template<> consteval info a<int>() { return ^^f; }
+      4:27-4:28  spec-target  'a' -> a@3:34 in=a<int>@4:27
+  5 | constexpr info u = a<int>(), w = a<long>();
+      5:20-5:21  expr  'a' -> a<int>@4:27 found=a@3:34 in=u@5:16 adl-ns= routes=ord(::->a@3:34)
+      5:34-5:35  expr  'a' -> a<long>@3:34 found=a@3:34 in=w@5:30 adl-ns= routes=ord(::->a@3:34)
+  kiln rc=0 
+  gcc  rc=0 

@@ -1,0 +1,66 @@
+reflect_operand_mod.cppm:8:48-8:52  type  'info' -> info@reflect_operand_mod.cppm:5:14 in=n::inner@reflect_operand_mod.cppm:8:53 routes=ord(::->info@reflect_operand_mod.cppm:5:14)
+reflect_operand_mod.cppm:8:63-8:69  expr  'hidden' -> n::hidden@reflect_operand_mod.cppm:8:28 op=^^ in=n::inner@reflect_operand_mod.cppm:8:53 routes=ord(n@reflect_operand_mod.cppm:8:11->n::hidden@reflect_operand_mod.cppm:8:28)
+reflect_operand_mod.cppm:11:18-11:22  type  'info' -> info@reflect_operand_mod.cppm:5:14 in=hf@reflect_operand_mod.cppm:11:23 shared=hv@reflect_operand_mod.cppm:11:33,hn@reflect_operand_mod.cppm:11:43,ha@reflect_operand_mod.cppm:11:53,hs@reflect_operand_mod.cppm:11:66,ht@reflect_operand_mod.cppm:11:76,hc@reflect_operand_mod.cppm:11:87,hq@reflect_operand_mod.cppm:11:97 routes=ord(::->info@reflect_operand_mod.cppm:5:14)
+reflect_operand_mod.cppm:11:30-11:31  expr  'f' -> f@reflect_operand_mod.cppm:7:5 op=^^ in=hf@reflect_operand_mod.cppm:11:23 routes=ord(::->f@reflect_operand_mod.cppm:7:5)
+reflect_operand_mod.cppm:11:40-11:41  expr  'v' -> v@reflect_operand_mod.cppm:7:21 op=^^ in=hv@reflect_operand_mod.cppm:11:33 routes=ord(::->v@reflect_operand_mod.cppm:7:21)
+reflect_operand_mod.cppm:11:50-11:51  nns  'n' -> n@reflect_operand_mod.cppm:8:11 op=^^ in=hn@reflect_operand_mod.cppm:11:43 routes=ord(::->n@reflect_operand_mod.cppm:8:11)
+reflect_operand_mod.cppm:11:60-11:61  nns  'S' -> S@reflect_operand_mod.cppm:9:8 in=ha@reflect_operand_mod.cppm:11:53 routes=ord(::->S@reflect_operand_mod.cppm:9:8)
+reflect_operand_mod.cppm:11:63-11:64  expr  'a' -> S::a@reflect_operand_mod.cppm:9:16 q=reflect_operand_mod.cppm:11:60 op=^^ in=ha@reflect_operand_mod.cppm:11:53
+reflect_operand_mod.cppm:11:73-11:74  type  'S' -> S@reflect_operand_mod.cppm:9:8 op=^^ in=hs@reflect_operand_mod.cppm:11:66 routes=ord(::->S@reflect_operand_mod.cppm:9:8)
+reflect_operand_mod.cppm:11:83-11:85  template  'CT' -> CT@reflect_operand_mod.cppm:9:54 op=^^ in=ht@reflect_operand_mod.cppm:11:76 routes=ord(::->CT@reflect_operand_mod.cppm:9:54)
+reflect_operand_mod.cppm:11:94-11:95  concept  'C' -> C@reflect_operand_mod.cppm:9:89 op=^^ in=hc@reflect_operand_mod.cppm:11:87 routes=ord(::->C@reflect_operand_mod.cppm:9:89)
+reflect_operand_mod.cppm:11:104-11:105  nns  'n' -> n@reflect_operand_mod.cppm:8:11 in=hq@reflect_operand_mod.cppm:11:97 routes=ord(::->n@reflect_operand_mod.cppm:8:11)
+reflect_operand_mod.cppm:11:107-11:108  expr  'x' -> n::x@reflect_operand_mod.cppm:8:19 q=reflect_operand_mod.cppm:11:104 op=^^ in=hq@reflect_operand_mod.cppm:11:97 routes=qual(n@reflect_operand_mod.cppm:8:11->n::x@reflect_operand_mod.cppm:8:19)
+reflect_operand_mod.cppm:12:30-12:34  type  'info' -> info@reflect_operand_mod.cppm:5:14 in=pa@reflect_operand_mod.cppm:12:35 routes=ord(::->info@reflect_operand_mod.cppm:5:14)
+reflect_operand_mod.cppm:12:42-12:43  nns  'T' -> T@reflect_operand_mod.cppm:12:17 in=pa@reflect_operand_mod.cppm:12:35
+reflect_operand_mod.cppm:12:45-12:46  expr  'a' -> (dependent) q=reflect_operand_mod.cppm:12:42 op=^^ in=pa@reflect_operand_mod.cppm:12:35 dep-lookup=type-member
+reflect_operand_mod.cppm:12:45-12:46  expr  'a' -> S::a@reflect_operand_mod.cppm:9:16 spec=pa<S>@reflect_operand_mod.cppm:12:35
+reflect_operand_mod.cppm:13:30-13:34  type  'info' -> info@reflect_operand_mod.cppm:5:14 in=pf@reflect_operand_mod.cppm:13:35 routes=ord(::->info@reflect_operand_mod.cppm:5:14)
+reflect_operand_mod.cppm:13:45-13:46  type  'T' -> T@reflect_operand_mod.cppm:13:17 in=pf@reflect_operand_mod.cppm:13:35
+reflect_operand_mod.cppm:13:42-13:44  expr  'ft' -> (dependent) op=^^ in=pf@reflect_operand_mod.cppm:13:35 def=1
+reflect_operand_mod.cppm:13:42-13:44  expr  'ft' def=ft@reflect_operand_mod.cppm:10:24
+reflect_operand_mod.cppm:13:42-13:44  expr  'ft' -> ft<S>@reflect_operand_mod.cppm:10:24 found=ft@reflect_operand_mod.cppm:10:24 spec=pf<S>@reflect_operand_mod.cppm:13:35 routes=ord(::->ft@reflect_operand_mod.cppm:10:24)
+reflect_operand_mod.cppm:14:30-14:34  type  'info' -> info@reflect_operand_mod.cppm:5:14 in=pd@reflect_operand_mod.cppm:14:35 routes=ord(::->info@reflect_operand_mod.cppm:5:14)
+reflect_operand_mod.cppm:14:42-14:43  nns  'T' -> T@reflect_operand_mod.cppm:14:17 in=pd@reflect_operand_mod.cppm:14:35
+reflect_operand_mod.cppm:14:46-14:47  expr  'T' -> (dependent) q=reflect_operand_mod.cppm:14:42 tilde=reflect_operand_mod.cppm:14:45 op=^^ in=pd@reflect_operand_mod.cppm:14:35 dep-lookup=type-member
+reflect_operand_mod.cppm:14:46-14:47  expr  'T' -> S::~S@reflect_operand_mod.cppm:9:19 spec=pd<S>@reflect_operand_mod.cppm:14:35
+reflect_operand_mod.cppm:14:46-14:47  type  'T' -> T@reflect_operand_mod.cppm:14:17 tilde=reflect_operand_mod.cppm:14:45 dtor-of=expr@reflect_operand_mod.cppm:14:46 in=pd@reflect_operand_mod.cppm:14:35
+reflect_operand_mod.cppm:15:30-15:34  type  'info' -> info@reflect_operand_mod.cppm:5:14 in=pn@reflect_operand_mod.cppm:15:35 routes=ord(::->info@reflect_operand_mod.cppm:5:14)
+reflect_operand_mod.cppm:15:42-15:43  expr  'f' -> f@reflect_operand_mod.cppm:7:5 op=^^ in=pn@reflect_operand_mod.cppm:15:35 routes=ord(::->f@reflect_operand_mod.cppm:7:5)
+12:11-12:15  type  'info' -> info@reflect_operand_mod.cppm:5:14 in=mf@12:16 shared=mv@12:26,mn@12:36,ma@12:46,ms@12:59,mt@12:69,mc@12:80,mq@12:90 routes=ord(::->info@reflect_operand_mod.cppm:5:14)
+12:23-12:24  expr  'f' -> f@reflect_operand_mod.cppm:7:5 op=^^ in=mf@12:16 routes=ord(::->f@reflect_operand_mod.cppm:7:5)
+12:33-12:34  expr  'v' -> v@reflect_operand_mod.cppm:7:21 op=^^ in=mv@12:26 routes=ord(::->v@reflect_operand_mod.cppm:7:21)
+12:43-12:44  nns  'n' -> n@reflect_operand_mod.cppm:8:11 op=^^ in=mn@12:36 routes=ord(::->n@reflect_operand_mod.cppm:8:11)
+12:53-12:54  nns  'S' -> S@reflect_operand_mod.cppm:9:8 in=ma@12:46 routes=ord(::->S@reflect_operand_mod.cppm:9:8)
+12:56-12:57  expr  'a' -> S::a@reflect_operand_mod.cppm:9:16 q=12:53 op=^^ in=ma@12:46
+12:66-12:67  type  'S' -> S@reflect_operand_mod.cppm:9:8 op=^^ in=ms@12:59 routes=ord(::->S@reflect_operand_mod.cppm:9:8)
+12:76-12:78  template  'CT' -> CT@reflect_operand_mod.cppm:9:54 op=^^ in=mt@12:69 routes=ord(::->CT@reflect_operand_mod.cppm:9:54)
+12:87-12:88  concept  'C' -> C@reflect_operand_mod.cppm:9:89 op=^^ in=mc@12:80 routes=ord(::->C@reflect_operand_mod.cppm:9:89)
+12:97-12:98  nns  'n' -> n@reflect_operand_mod.cppm:8:11 in=mq@12:90 routes=ord(::->n@reflect_operand_mod.cppm:8:11)
+12:100-12:101  expr  'x' -> n::x@reflect_operand_mod.cppm:8:19 q=12:97 op=^^ in=mq@12:90 routes=qual(n@reflect_operand_mod.cppm:8:11->n::x@reflect_operand_mod.cppm:8:19)
+13:11-13:12  type  'S' -> S@reflect_operand_mod.cppm:9:8 in=values@13:41 routes=ord(::->S@reflect_operand_mod.cppm:9:8)
+13:8-13:10  expr  'pa' -> pa@reflect_operand_mod.cppm:12:35 found=pa@reflect_operand_mod.cppm:12:35 in=values@13:41 routes=ord(::->pa@reflect_operand_mod.cppm:12:35)
+13:18-13:19  type  'S' -> S@reflect_operand_mod.cppm:9:8 in=values@13:41 routes=ord(::->S@reflect_operand_mod.cppm:9:8)
+13:15-13:17  expr  'pf' -> pf@reflect_operand_mod.cppm:13:35 found=pf@reflect_operand_mod.cppm:13:35 in=values@13:41 routes=ord(::->pf@reflect_operand_mod.cppm:13:35)
+13:25-13:26  type  'S' -> S@reflect_operand_mod.cppm:9:8 in=values@13:41 routes=ord(::->S@reflect_operand_mod.cppm:9:8)
+13:22-13:24  expr  'pd' -> pd@reflect_operand_mod.cppm:14:35 found=pd@reflect_operand_mod.cppm:14:35 in=values@13:41 routes=ord(::->pd@reflect_operand_mod.cppm:14:35)
+13:32-13:33  type  'S' -> S@reflect_operand_mod.cppm:9:8 in=values@13:41 routes=ord(::->S@reflect_operand_mod.cppm:9:8)
+13:29-13:31  expr  'pn' -> pn@reflect_operand_mod.cppm:15:35 found=pn@reflect_operand_mod.cppm:15:35 in=values@13:41 routes=ord(::->pn@reflect_operand_mod.cppm:15:35)
+13:38-13:39  expr  'f' -> f@reflect_operand_mod.cppm:7:5 op=^^ in=values@13:41 routes=ord(::->f@reflect_operand_mod.cppm:7:5)
+13:1-13:7  template  'Values' -> Values@reflect_operand_mod.cppm:16:27 in=values@13:41 routes=ord(::->Values@reflect_operand_mod.cppm:16:27)
+14:15-14:17  expr  'mf' -> mf@12:16 in=static_assert@14:1 routes=ord(::->mf@12:16)
+14:21-14:23  expr  'hf' -> hf@reflect_operand_mod.cppm:11:23 in=static_assert@14:1 routes=ord(::->hf@reflect_operand_mod.cppm:11:23)
+14:27-14:29  expr  'mv' -> mv@12:26 in=static_assert@14:1 routes=ord(::->mv@12:26)
+14:33-14:35  expr  'hv' -> hv@reflect_operand_mod.cppm:11:33 in=static_assert@14:1 routes=ord(::->hv@reflect_operand_mod.cppm:11:33)
+14:39-14:41  expr  'mn' -> mn@12:36 in=static_assert@14:1 routes=ord(::->mn@12:36)
+14:45-14:47  expr  'hn' -> hn@reflect_operand_mod.cppm:11:43 in=static_assert@14:1 routes=ord(::->hn@reflect_operand_mod.cppm:11:43)
+14:51-14:53  expr  'ma' -> ma@12:46 in=static_assert@14:1 routes=ord(::->ma@12:46)
+14:57-14:59  expr  'ha' -> ha@reflect_operand_mod.cppm:11:53 in=static_assert@14:1 routes=ord(::->ha@reflect_operand_mod.cppm:11:53)
+14:63-14:65  expr  'ms' -> ms@12:59 in=static_assert@14:1 routes=ord(::->ms@12:59)
+14:69-14:71  expr  'hs' -> hs@reflect_operand_mod.cppm:11:66 in=static_assert@14:1 routes=ord(::->hs@reflect_operand_mod.cppm:11:66)
+14:75-14:77  expr  'mt' -> mt@12:69 in=static_assert@14:1 routes=ord(::->mt@12:69)
+14:81-14:83  expr  'ht' -> ht@reflect_operand_mod.cppm:11:76 in=static_assert@14:1 routes=ord(::->ht@reflect_operand_mod.cppm:11:76)
+14:87-14:89  expr  'mc' -> mc@12:80 in=static_assert@14:1 routes=ord(::->mc@12:80)
+14:93-14:95  expr  'hc' -> hc@reflect_operand_mod.cppm:11:87 in=static_assert@14:1 routes=ord(::->hc@reflect_operand_mod.cppm:11:87)
+14:99-14:101  expr  'mq' -> mq@12:90 in=static_assert@14:1 routes=ord(::->mq@12:90)
+14:105-14:107  expr  'hq' -> hq@reflect_operand_mod.cppm:11:97 in=static_assert@14:1 routes=ord(::->hq@reflect_operand_mod.cppm:11:97)

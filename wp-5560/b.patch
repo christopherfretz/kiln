@@ -1,0 +1,1670 @@
+diff -ruN a-src/changelog.d/wp-5560.md b-src/changelog.d/wp-5560.md
+--- a-src/changelog.d/wp-5560.md	2026-12-23 09:29:55.080055244 -0500
++++ b-src/changelog.d/wp-5560.md	2026-12-23 09:34:58.109747115 -0500
+@@ -7,6 +7,21 @@
+   specialization for a dependent operand; until now only a type-id operand had
+   one. An operand that makes the program ill-formed has the entity when lookup
+   finds exactly one, else an `(unresolved)` entry (`spec/ast.md` §18.4.1).
++- Mark the entry that names a reflection operand
++  (`WrittenRefs::is_reflect_operand`, `reflect_operands`, ` op=^^` in
++  `-fkiln-dump-written-refs`). Role, entity and routes stay those of the
++  name without `^^`. PCH format 359 and declaration image version 229.
++
++### Changed (WP-5560)
++
++- The requalification queries look a marked namespace operand up as `^^`
++  does (a function or variable hides the namespace, another alias is
++  another reflection) and refuse a respelling that reaches a marked name
++  through a using-declaration.
++- `respell_out_of_line_in_place` and `respell_namespace_declarator_in_place`
++  refuse (`QualifierUnstable`) when code outside the moved openings splices
++  the split namespace itself (`[: ^^legacy::detail :]::x`). Before, the
++  operand had no entry and the query did not see the use.
+ 
+ ### Fixed (WP-5560)
+ 
+diff -ruN a-src/crates/kiln_ast/src/written_refs.rs b-src/crates/kiln_ast/src/written_refs.rs
+--- a-src/crates/kiln_ast/src/written_refs.rs	2026-12-23 08:52:34.319546357 -0500
++++ b-src/crates/kiln_ast/src/written_refs.rs	2026-12-23 08:53:27.236660576 -0500
+@@ -230,6 +230,15 @@
+         matches!(self, Self::Member | Self::Expr)
+     }
+ 
++    /// Whether this role can name the operand of a `^^` (spec/ast.md
++    /// §18.4.1, WP-5560).
++    pub const fn names_reflect_operand(self) -> bool {
++        matches!(
++            self,
++            Self::Expr | Self::Type | Self::Template | Self::Nns | Self::Concept | Self::Elaborated
++        )
++    }
++
+     /// The role as the dump spells it.
+     pub const fn spelling(self) -> &'static str {
+         match self {
+@@ -1879,6 +1888,10 @@
+     /// (spec/ast.md §18.4, WP-4721). Empty (0 bytes) when recording is off or
+     /// no class destructor call has a companion type row.
+     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
++    /// The entries that name the operand of a `^^` ([`Self::is_reflect_operand`],
++    /// spec/ast.md §18.4.1, WP-5560), strictly ascending. Empty (0 bytes)
++    /// when recording is off or the unit has no `^^`.
++    reflect_operands: Vec<WrittenRefId>,
+     /// The location of every leading `::` handed out as a link
+     /// ([`global_link`](Self::global_link)): scratch of the parse, never
+     /// carried (no link outlives the name it qualifies).
+@@ -4570,6 +4583,38 @@
+         }
+     }
+ 
++    /// True when entry `id` names the operand of a `^^`: its last name, or
++    /// the name of its type-specifier when the operand is a type-id
++    /// (spec/ast.md §18.4.1, WP-5560). The role, entity and routes of the
++    /// entry are those of the name without the `^^`; its lookup is that of
++    /// [expr.reflect]: a function or variable hides a namespace, and a
++    /// using-declaration is not reflected. An entry per specialization has
++    /// the mark of its pattern's entry ([`SpecRef::entry`]).
++    #[inline]
++    pub fn is_reflect_operand(&self, id: WrittenRefId) -> bool {
++        self.reflect_operands.binary_search(&id).is_ok()
++    }
++
++    /// Every entry that names the operand of a `^^`, ascending.
++    pub fn reflect_operands(&self) -> &[WrittenRefId] {
++        &self.reflect_operands
++    }
++
++    /// Marks `id` as the name of a `^^` operand. No-op when recording is off
++    /// or the entry's role names no operand ([`RefRole::names_reflect_operand`]).
++    pub fn set_reflect_operand(&mut self, id: WrittenRefId) {
++        let valid =
++            self.entries.get(id.index()).is_some_and(|r| r.role.names_reflect_operand());
++        if !self.on || !valid {
++            return;
++        }
++        if self.reflect_operands.last().is_none_or(|&l| l < id) {
++            self.reflect_operands.push(id);
++        } else if let Err(at) = self.reflect_operands.binary_search(&id) {
++            self.reflect_operands.insert(at, id);
++        }
++    }
++
+     /// Whether `kind` can be a canonical text owner of a function-prototype
+     /// `ParmVar` (spec/ast.md §18.3.2, WP-4702): a real declaration, never a
+     /// `ParmVar` and never a non-owning lexical scope (`TranslationUnit`,
+@@ -7393,6 +7438,8 @@
+             let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
+             self.dtor_companions.truncate(k);
+         }
++        let k = self.reflect_operands.partition_point(|id| id.index() < n);
++        self.reflect_operands.truncate(k);
+         self.pending.retain(|_, id| id.index() < n);
+         self.extra.retain(|id, _| id.index() < n);
+         self.failed_unqual_member_calls.retain(|id| id.index() < n);
+@@ -7657,6 +7704,7 @@
+                 + self.designators.len() as u64 * desig
+                 + self.leads.len() as u64 * lead
+                 + self.dtor_companions.len() as u64 * dtor_comp
++                + self.reflect_operands.len() as u64 * size_of::<WrittenRefId>() as u64
+                 + self.colons.len() as u64 * colon
+                 + (self.specifier_namespaces.len() + self.specifier_classes.len()) as u64 * spec_ns
+                 + self.dependent_type_qualifiers.len() as u64 * type_qual
+@@ -7677,6 +7725,7 @@
+                 + self.designators.capacity() as u64 * desig
+                 + self.leads.capacity() as u64 * lead
+                 + self.dtor_companions.capacity() as u64 * dtor_comp
++                + self.reflect_operands.capacity() as u64 * size_of::<WrittenRefId>() as u64
+                 + self.colons.capacity() as u64 * colon
+                 + (self.specifier_namespaces.capacity() + self.specifier_classes.capacity()) as u64
+                     * spec_ns
+@@ -7927,6 +7976,9 @@
+             out.push('@');
+             out.push_str(&pos(p.range.lo));
+         }
++        if self.is_reflect_operand(id) {
++            out.push_str(" op=^^");
++        }
+         if let Some(e) = self.expr_lo(id) {
+             out.push_str(" expr=");
+             out.push_str(&pos(e));
+@@ -9995,6 +10047,28 @@
+     }
+ 
+     #[test]
++    fn reflect_operand_marks_and_truncate() {
++        let mut t = WrittenRefs::default();
++        t.set_on(true);
++        let mk = |role: RefRole| WrittenRef { role, ..entry(None) };
++        let roles = [RefRole::Nns, RefRole::Member, RefRole::Type, RefRole::Expr];
++        let [nns, member, ty, expr] = roles.map(|r| t.push(mk(r)).unwrap());
++        // A type-id's name is marked after the names of its arguments.
++        for id in [nns, expr, ty, member, ty] {
++            t.set_reflect_operand(id);
++        }
++        t.set_reflect_operand(WrittenRefId::from_index(99));
++        assert_eq!(t.reflect_operands(), &[nns, ty, expr]);
++        assert!(t.is_reflect_operand(ty) && !t.is_reflect_operand(member));
++        let m = t.mark(0);
++        let last = t.push(mk(RefRole::Concept)).unwrap();
++        t.set_reflect_operand(last);
++        assert_eq!(t.reflect_operands(), &[nns, ty, expr, last]);
++        t.truncate(m);
++        assert_eq!(t.reflect_operands(), &[nns, ty, expr]);
++    }
++
++    #[test]
+     fn dtor_companion_links_and_truncate() {
+         let mut t = WrittenRefs::default();
+         t.set_on(true);
+diff -ruN a-src/crates/kiln_ast/src/written_refs_carry.rs b-src/crates/kiln_ast/src/written_refs_carry.rs
+--- a-src/crates/kiln_ast/src/written_refs_carry.rs	2026-12-23 08:52:34.319546357 -0500
++++ b-src/crates/kiln_ast/src/written_refs_carry.rs	2026-12-23 08:53:27.242660589 -0500
+@@ -23,6 +23,7 @@
+ //! | `selection.unit_errors` | transient: set when the consumer's unit is finished (§18.19) |
+ //! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
+ //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
++//! | `reflect_operands` | state: the entries that name the operand of a `^^` (§18.4.1, WP-5560) |
+ //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
+ //! | `formed.rows`, `formed.classes`, `formed.reasons` (as `formed_rows`, `formed_classes`, `formed_reasons`) | state: what each class or alias template-id row formed (§18.12.10 (b), WP-5450) |
+ //! | `formed.max_decl` | rebuilt from `formed.classes` |
+@@ -109,6 +110,7 @@
+     /// `Member`/`Expr` rows, strictly sorted by `(companion, primary)` with
+     /// `primary < companion` (§18.4, WP-4721).
+     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
++    reflect_operands: Vec<WrittenRefId>,
+     /// The class or alias template-id rows, one bit per row (bit `i` of
+     /// word `i / 64`, no trailing zero word; §18.12.10 (b), WP-5450).
+     formed_rows: Vec<u64>,
+@@ -418,6 +420,7 @@
+             unrecorded: self.unrecorded.clone(),
+             leads: self.leads.clone(),
+             dtor_companions: self.dtor_companions.clone(),
++            reflect_operands: self.reflect_operands.clone(),
+             formed_rows: self.formed.rows.clone(),
+             formed_classes: self.formed.classes.clone(),
+             formed_reasons: self.formed.reasons.clone(),
+@@ -1228,6 +1231,19 @@
+         Ok(())
+     }
+ 
++    fn validate_reflect_operands(s: &WrittenRefsSection) -> Result<(), &'static str> {
++        let ok = s.reflect_operands.windows(2).all(|w| w[0] < w[1])
++            && s.reflect_operands.iter().all(|id| {
++                s.entries.get(id.index()).is_some_and(|r| r.role.names_reflect_operand())
++            });
++        if !ok {
++            return Err(
++                "a reflection-operand mark out of order, out of range, or on an invalid written reference",
++            );
++        }
++        Ok(())
++    }
++
+     /// [`from_section`](Self::from_section) but the keyed table (left
+     /// empty).
+     #[allow(
+@@ -1245,6 +1261,7 @@
+         Self::validate_leads(&s)?;
+         Self::validate_declared(&s)?;
+         Self::validate_dtor_companions(&s)?;
++        Self::validate_reflect_operands(&s)?;
+         let formed = FormedTable::from_section(
+             std::mem::take(&mut s.formed_rows),
+             std::mem::take(&mut s.formed_classes),
+@@ -1348,6 +1365,7 @@
+             unrecorded: s.unrecorded,
+             leads: s.leads,
+             dtor_companions: s.dtor_companions,
++            reflect_operands: s.reflect_operands,
+             formed,
+             groups: s.groups,
+             group_decls: s.group_decls,
+@@ -4188,6 +4206,32 @@
+     }
+ 
+     #[test]
++    fn reflect_operands_round_trip_and_validate() {
++        let mut t = WrittenRefs::default();
++        t.set_on(true);
++        let mk = |role: RefRole| WrittenRef { role, ..entry(RefQualifier::NONE) };
++        let member = t.push(mk(RefRole::Member)).unwrap();
++        let nns = t.push(mk(RefRole::Nns)).unwrap();
++        let expr = t.push(mk(RefRole::Expr)).unwrap();
++        t.set_reflect_operand(nns);
++        t.set_reflect_operand(expr);
++        let section = t.section();
++        let restored = WrittenRefs::from_section(section.clone(), true).unwrap();
++        assert_eq!(restored.reflect_operands(), &[nns, expr]);
++        let oob = WrittenRefId::from_index(99);
++        for (why, marks) in [
++            ("out of order", vec![expr, nns]),
++            ("twice", vec![nns, nns]),
++            ("out of range", vec![nns, oob]),
++            ("role", vec![member]),
++        ] {
++            let mut bad = section.clone();
++            bad.reflect_operands = marks;
++            assert!(WrittenRefs::from_section(bad, true).is_err(), "accepted: {why}");
++        }
++    }
++
++    #[test]
+     fn dtor_companions_round_trip_and_validate() {
+         let mut t = WrittenRefs::default();
+         t.set_on(true);
+diff -ruN a-src/crates/kiln_driver/src/pch_snapshot.rs b-src/crates/kiln_driver/src/pch_snapshot.rs
+--- a-src/crates/kiln_driver/src/pch_snapshot.rs	2026-12-23 08:52:34.329546379 -0500
++++ b-src/crates/kiln_driver/src/pch_snapshot.rs	2026-12-23 08:53:27.250660606 -0500
+@@ -519,7 +519,9 @@
+ /// Version 351 (WP-5450) carries the formed-type record of class and
+ /// alias template-id rows (`WrittenRefsSection::formed_rows`,
+ /// `formed_classes`, `formed_reasons`).
+-pub(crate) const FORMAT_VERSION: u32 = 353;
++/// Version 359 (WP-5560) carries the marks of the entries that name a
++/// `^^` operand (`WrittenRefsSection::reflect_operands`).
++pub(crate) const FORMAT_VERSION: u32 = 359;
+ /// The length of the magic and the format version.
+ pub(crate) const HEADER_LEN: usize = 12;
+ 
+diff -ruN a-src/crates/kiln_driver/src/requal/in_place.rs b-src/crates/kiln_driver/src/requal/in_place.rs
+--- a-src/crates/kiln_driver/src/requal/in_place.rs	2026-12-23 08:52:34.331546383 -0500
++++ b-src/crates/kiln_driver/src/requal/in_place.rs	2026-12-23 08:56:36.622067243 -0500
+@@ -39,7 +39,8 @@
+     FoundKey, MemberDeclaratorEdit, MemberDeclaratorForm, RequalReason, RequalSession, WrittenName,
+     check_edit_site_with_boundary, check_namespace_token, check_original_namespace_found,
+     check_spelling, found_set, is_local_var_or_param, lex_written_name, lookup_kind,
+-    lookup_refusal, original_found_set, positioned_found_set, written_builtin_conversion_type,
++    lookup_refusal, original_found_set, positioned_found_set, reflects_type_id,
++    written_builtin_conversion_type,
+     written_name,
+ };
+ 
+@@ -1622,7 +1623,12 @@
+             let row_moves_with_opening =
+                 side == ScopeSide::Selected && !self.row_qual_starts_outside_moved_scope(id);
+             if let QualLink::Entry(q) = row.qualifier.link() {
+-                nns_consumed.insert(q);
++                // The operand of a `^^` that is no type-id leaves its
++                // qualifier unconsumed: which declarations are read of the
++                // reflected entity, no entry says (§18.4.1, WP-5560).
++                if !refs.is_reflect_operand(id) || reflects_type_id(self.session, row) {
++                    nns_consumed.insert(q);
++                }
+                 if !row_moves_with_opening
+                     && (is_dependent_or_uncertain(row)
+                         || row.entity.is_none()
+@@ -4786,10 +4792,9 @@
+     /// `RetainedUseChecker::check_all_written_refs`. Source-level C++26
+     /// reflection operands (`^^legacy::detail::anchor` and the reflection
+     /// operand `^^legacy::detail::sub` inside `[: ^^legacy::detail::sub :]::x`)
+-    /// leave the `detail` `RefRole::Nns` row unconsumed and are covered in
+-    /// `ns_requal_in_place::wp4800` (plain `[: ^^legacy::detail :]::x` records
+-    /// only a `legacy` `RefRole::Nns` row with `detail` as the terminal
+-    /// reflection operand and certifies when `x` stays in `legacy::detail`);
++    /// leave the `detail` `RefRole::Nns` row unconsumed, as `detail` itself
++    /// is in `[: ^^legacy::detail :]::x`, and are covered in
++    /// `ns_requal_in_place::wp4800`;
+     /// this unit test directly injects an unconsumed non-moved `RefRole::Nns`
+     /// row targeting `legacy::detail` onto a certifying C++20 TU and verifies
+     /// that in-place admission flips from `Ok` to
+diff -ruN a-src/crates/kiln_driver/src/requal.rs b-src/crates/kiln_driver/src/requal.rs
+--- a-src/crates/kiln_driver/src/requal.rs	2026-12-23 08:52:34.331546383 -0500
++++ b-src/crates/kiln_driver/src/requal.rs	2026-12-23 08:55:49.843967066 -0500
+@@ -3408,6 +3408,17 @@
+             &expected,
+             ownership,
+         )?;
++        if refs.is_reflect_operand(id) {
++            check_reflect_operand(
++                session.ast,
++                lookup,
++                row,
++                (original.start, enclosing),
++                (&qualifier, rooted, name),
++                !original.qualifier.is_empty() && !qualifier.is_empty() && !rooted,
++                &after,
++            )?;
++        }
+     }
+     lookup.check_added_conflicts().map_err(lookup_refusal)?;
+     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
+@@ -3646,6 +3657,61 @@
+     )
+ }
+ 
++/// The operand of `^^` has the entry of the name without it, but its
++/// lookup is that of [expr.reflect] (spec/ast.md §18.4.1, WP-5560):
++///
++/// - a using-declaration is not reflected (/5), so a name that reaches the
++///   entity through a synthesized one does not compile there;
++/// - lookup of a namespace operand is not restricted to namespaces, classes
++///   and enumerations as that of a qualifier is: a function or variable of
++///   that name is found first (`namespace q { namespace n { } int n(); }`:
++///   `^^q::n` is the function, `q::n::x` names the namespace);
++/// - a namespace alias is another reflection than its namespace.
++fn check_reflect_operand(
++    ast: &Ast,
++    lookup: &NamespaceLookupAt<'_, '_>,
++    row: &WrittenRef,
++    (at, enclosing): (Loc, DeclId),
++    (qualifier, rooted, name): (&[Symbol], bool, DeclName),
++    allow_block_directives: bool,
++    after: &PositionedLookup,
++) -> Result<(), RequalReason> {
++    use RequalReason as R;
++    if !after.forwarded.is_empty() {
++        return Err(R::QualifierUnstable);
++    }
++    if row.role != RefRole::Nns {
++        return Ok(());
++    }
++    let entity = row.entity.ok_or(R::NoEvidence)?;
++    let is_alias = |d: DeclId| ast.decls.get(d).kind() == DeclKind::NamespaceAlias;
++    let kind = LookupKind::Ordinary;
++    let ordinary = if allow_block_directives {
++        lookup.lookup_with_block_directives(at, enclosing, qualifier, false, name, kind)
++    } else {
++        lookup.lookup(at, enclosing, qualifier, rooted, name, kind)
++    }
++    .map_err(lookup_refusal)?
++    .ok_or(R::QualifierUnstable)?;
++    for positioned in [after, &ordinary] {
++        let same_kind = match &positioned.found {
++            NsLookupResult::Ambiguous(_) => false,
++            NsLookupResult::NotFound => !positioned.new_namespaces.is_empty() && !is_alias(entity),
++            NsLookupResult::Found(entries) => entries.iter().all(|e| {
++                if is_alias(entity) {
++                    ast.first(e.found) == ast.first(entity)
++                } else {
++                    ast.decls.get(e.found).kind() == DeclKind::Namespace
++                }
++            }),
++        };
++        if !same_kind {
++            return Err(R::QualifierUnstable);
++        }
++    }
++    Ok(())
++}
++
+ /// Checks that `after` matches `expected` (or satisfies
+ /// `selected ⊆ after ⊆ expected` for a direct non-UDL call callee,
+ /// WP-5199 / WP-5202, or drops only distinct sibling namespace-scope functions
+@@ -5633,6 +5699,27 @@
+         && can_activate_adl(session, row.range.hi)
+ }
+ 
++/// Whether the `^^` operand that `row` names is read as a type-id. A bare
++/// template name is not ([expr.reflect]/6); one in a macro body, whose next
++/// token is not looked for, is taken to be bare.
++fn reflects_type_id(session: &RequalSession<'_, '_>, row: &WrittenRef) -> bool {
++    match row.role {
++        RefRole::Type | RefRole::Elaborated => true,
++        RefRole::Template => {
++            let end = row.range.hi;
++            let Some((file, lo)) = session.sm.offset_of(end) else { return false };
++            let Some(hi) = session.sm.file_len(file) else { return false };
++            let Some(opts) = session.ast.placement_lex_options else { return false };
++            let base = Loc::from_raw(end.to_raw() - lo);
++            Lexer::new_in_range(session.sm, session.ast.symbols(), file, lo..hi, base, opts)
++                .next()
++                .kind
++                == TokKind::Punct(Punct::Less)
++        }
++        _ => false,
++    }
++}
++
+ fn can_activate_adl(session: &RequalSession<'_, '_>, end: Loc) -> bool {
+     let Some((file, lo)) = session.sm.offset_of(end) else { return true };
+     let Some(hi) = session.sm.file_len(file) else { return true };
+diff -ruN a-src/crates/kiln_driver/tests/ns_requal/wp5560.rs b-src/crates/kiln_driver/tests/ns_requal/wp5560.rs
+--- a-src/crates/kiln_driver/tests/ns_requal/wp5560.rs	1969-12-31 19:00:00.000000000 -0500
++++ b-src/crates/kiln_driver/tests/ns_requal/wp5560.rs	2026-12-23 08:56:36.651067305 -0500
+@@ -0,0 +1,229 @@
++//! WP-5560: respelling the operand of a `^^`. The operand has the entry of
++//! the same name without `^^`, marked; the queries read the mark, since
++//! `^^` looks a name up otherwise than a nested-name-specifier does and
++//! does not see through a using-declaration ([expr.reflect]/5).
++
++use kiln_ast::DeclId;
++use kiln_ast::ns_lookup::{NsCounterfactual, NsRef, SyntheticUsing};
++use kiln_ast::written_refs::RefRole;
++use kiln_driver::front_end::{FrontEnd, run_front_end};
++use kiln_driver::{RequalReason, RequalSession, respell_admissible};
++use kiln_source::symbol::Symbol;
++
++use super::{Scratch, lookup, ns, options, row, spell};
++
++/// Parses `src` as C++26 with reflection; `Err` is its first error.
++fn reflect<T: Send>(
++    src: &str,
++    check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
++) -> Result<T, String> {
++    let scratch = Scratch::new();
++    let path = scratch.write("test.cpp", src);
++    let args = ["-std=c++26", "-freflection", "-fsyntax-only", path.to_str().unwrap()]
++        .map(str::to_owned);
++    let report = run_front_end("kiln++", &args, options(), check).unwrap();
++    if report.errors > 0 {
++        return Err(format!("{:?}", report.first_error));
++    }
++    Ok(report.value.expect("no translation unit"))
++}
++
++fn accepts(src: &str) -> bool {
++    reflect(src, |_| {}).is_ok()
++}
++
++/// Asks to replace the one-component qualifier of the name at `at` (an
++/// offset in `src`) with `target`; the answer is the spelled qualifier.
++fn requalify(
++    src: &str,
++    at: usize,
++    role: RefRole,
++    target: &[&str],
++) -> Result<String, RequalReason> {
++    reflect(src, |fe| {
++        let session =
++            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
++        let target = NsRef::Real(ns(fe.ast, target));
++        respell_admissible(&session, row(fe, at, role), 1, target, true)
++            .map(|path| spell(fe.ast, &path, true))
++    })
++    .unwrap()
++}
++
++/// The offset of the name after `q::` in the one `lead` + `q::`.
++fn after_q(src: &str, lead: &str) -> usize {
++    let lead = format!("{lead}q::");
++    assert_eq!(src.matches(&lead).count(), 1, "{lead}");
++    src.find(&lead).unwrap() + lead.len()
++}
++
++/// Asks about `^^q::name` and about `control` + `q::name`, both in `decls`,
++/// respelled into `p`, and compiles both edits: with `name` the same
++/// reflection before and after when `same` holds.
++#[track_caller]
++fn check(decls: &str, name: &str, role: RefRole, control: &str, want: (bool, bool)) {
++    let src = format!("{decls}constexpr auto r = ^^q::{name};\n{control}q::{name};\n");
++    let edit = |lead: &str| {
++        let answer = requalify(&src, after_q(&src, lead), role, &["p"]);
++        if let Ok(path) = &answer {
++            assert_eq!(path, "::p::");
++        }
++        answer.is_ok()
++    };
++    assert_eq!((edit("^^"), edit(control)), want, "{src}");
++    // The certificate is right: the edited operand is the same reflection.
++    let same = format!("{decls}static_assert(^^q::{name} == ^^::p::{name});\n");
++    if want.0 {
++        assert!(accepts(&same), "{same}");
++    }
++    if want.1 {
++        let edited = src.replace(&format!("{control}q::"), &format!("{control}::p::"));
++        assert!(accepts(&edited), "{edited}");
++    }
++}
++
++#[test]
++fn an_operand_reached_through_a_directive_certifies_beside_its_control() {
++    let q = "namespace q { int f(); int v; namespace n { int x; } struct S {}; \
++             template<class T> struct C {}; template<class T> concept K = true; }\n\
++             namespace p { using namespace q; }\n";
++    check(q, "f", RefRole::Expr, "int (*c)() = ", (true, true));
++    check(q, "v", RefRole::Expr, "int &c = ", (true, true));
++    check(q, "n", RefRole::Nns, "namespace c = ", (true, true));
++    check(q, "S", RefRole::Type, "using c = ", (true, true));
++    check(q, "K", RefRole::Concept, "template<class T> requires ", (true, true));
++}
++
++/// `namespace q { namespace n {} int n(); }`-style hiding: a qualifier is
++/// looked up among namespaces only, a `^^` operand is not.
++#[test]
++fn a_function_hides_the_namespace_of_an_operand_only() {
++    let hidden = "namespace q { namespace n { int x; } }\n\
++                  namespace p { using namespace q; int n(); }\n";
++    check(hidden, "n", RefRole::Nns, "namespace c = ", (false, true));
++    let variable = "namespace q { namespace n { int x; } }\n\
++                    namespace p { using namespace q; int n; }\n";
++    check(variable, "n", RefRole::Nns, "namespace c = ", (false, true));
++    // What the naive edit does.
++    assert!(accepts(&format!("{hidden}static_assert(^^q::n != ^^p::n);\n")));
++}
++
++/// Two aliases of one namespace are the same qualifier and two reflections.
++#[test]
++fn another_alias_is_another_reflection() {
++    let aliases = "namespace m { int x; }\nnamespace q { namespace a = ::m; }\n\
++                   namespace p { namespace a = ::m; }\n";
++    check(aliases, "a", RefRole::Nns, "namespace c = ", (false, true));
++    assert!(accepts(&format!("{aliases}static_assert(^^q::a != ^^p::a);\n")));
++    let one = "namespace m { int x; }\nnamespace q { namespace a = ::m; }\n\
++               namespace p { using namespace q; }\n";
++    check(one, "a", RefRole::Nns, "namespace c = ", (true, true));
++}
++
++/// [expr.reflect]/5: an id-expression that finds a using-declaration is
++/// ill-formed after `^^`.
++#[test]
++fn a_using_declaration_is_not_reflected() {
++    let using = "namespace q { int f(); int v; }\nnamespace p { using q::f; using q::v; }\n";
++    let src = format!("{using}constexpr auto r = ^^q::f;\nconstexpr auto s = ^^q::v;\n");
++    for name in ["f", "v"] {
++        let at = after_q(&src, if name == "f" { "r = ^^" } else { "s = ^^" });
++        assert_eq!(
++            requalify(&src, at, RefRole::Expr, &["p"]),
++            Err(RequalReason::QualifierUnstable),
++            "{name}"
++        );
++        assert!(!accepts(&format!("{using}constexpr auto r = ^^p::{name};\n")), "{name}");
++    }
++}
++
++/// The same with a using-declaration that the edit itself leaves behind:
++/// the control keeps compiling, the operand does not.
++#[test]
++fn a_forwarder_left_behind_does_not_serve_an_operand() {
++    let src = "namespace q { int f(); }\nnamespace p { /*insert*/ }\n\
++               constexpr auto r = ^^q::f;\nint (*c)() = &q::f;\n";
++    let edited = src.replace("/*insert*/", "using ::q::f;");
++    assert!(accepts(&edited.replace("&q::f", "&::p::f")));
++    assert!(!accepts(&edited.replace("^^q::f", "^^::p::f")));
++    reflect(src, |fe| {
++        let path: [Symbol; 1] = [fe.ast.symbols().intern("q")];
++        let p: DeclId = ns(fe.ast, &["p"]);
++        let forwarder = SyntheticUsing {
++            file: fe.main_file.unwrap(),
++            offset: u32::try_from(src.find("/*insert*/").unwrap()).unwrap(),
++            scope: NsRef::Real(p),
++            qualifier: &path,
++            name: super::name(fe.ast, "f"),
++        };
++        let cf = NsCounterfactual { synthetic: &[forwarder], ..NsCounterfactual::NONE };
++        let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
++        let ask = |lead: &str| {
++            let r = row(fe, after_q(src, lead), RefRole::Expr);
++            respell_admissible(&session, r, 1, NsRef::Real(p), true)
++        };
++        assert!(ask("&").is_ok(), "{:?}", ask("&"));
++        assert_eq!(ask("^^"), Err(RequalReason::QualifierUnstable));
++    })
++    .unwrap();
++}
++
++/// `^^` names one function: another overload at the new spelling makes the
++/// edited operand ill-formed.
++#[test]
++fn an_added_overload_refuses() {
++    let src = "namespace q { int f(); }\nnamespace p { using namespace q; }\n\
++               namespace o { int f(long); }\nnamespace p { using namespace o; }\n\
++               constexpr auto r = ^^q::f;\n";
++    let at = after_q(src, "^^");
++    assert!(requalify(src, at, RefRole::Expr, &["p"]).is_err());
++    assert!(!accepts(&src.replace("^^q::f", "^^::p::f")));
++}
++
++/// A class member's operand answers as the member's name does without `^^`.
++#[test]
++fn a_member_operand_answers_as_its_control() {
++    let src = "namespace q { struct S { int m; void g(); }; }\n\
++               constexpr auto r = ^^q::S::m;\nint q::S::*c = &q::S::m;\n";
++    reflect(src, |fe| {
++        let session =
++            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
++        let q = NsRef::Real(ns(fe.ast, &["q"]));
++        let ask = |lead: &str| {
++            let at = src.find(lead).unwrap() + lead.len();
++            let r = row(fe, at, RefRole::Expr);
++            [0, 1, 2].map(|n| respell_admissible(&session, r, n, q, true))
++        };
++        assert_eq!(ask("^^q::S::"), ask("&q::S::"));
++    })
++    .unwrap();
++}
++
++/// Every marked entry is the operand's own name: neither its qualifier nor
++/// a template argument, nor the same name without `^^`, is marked.
++#[test]
++fn the_mark_is_on_the_operands_name_alone() {
++    let src = "namespace q { int f(); struct S {}; template<class T> struct C { int m; }; \
++               namespace n { int x; } namespace a = n; }\n\
++               constexpr auto r1 = ^^q::f; constexpr auto r2 = ^^q::S;\n\
++               constexpr auto r3 = ^^q::C<q::S>; constexpr auto r4 = ^^q::C<q::S>::m;\n\
++               constexpr auto r5 = ^^q::n; constexpr auto r6 = ^^q::a;\n\
++               constexpr auto r7 = ^^q::S const *; constexpr auto r8 = ^^q::C;\n\
++               int (*c)() = &q::f; q::S s; namespace c1 = q::n;\n";
++    let marked = reflect(src, |fe| {
++        assert!(lookup(fe.ast, fe.ast.tu, "r1").index() > 0);
++        let refs = &fe.ast.written_refs;
++        let mut names = Vec::new();
++        for &id in refs.reflect_operands() {
++            let (_, at) = fe.sm.offset_of(refs.get(id).range.lo).unwrap();
++            let line = src[..at as usize].rsplit("^^").next().unwrap();
++            names.push(format!("{line}{}", fe.sm.span_text(refs.get(id).range).unwrap()));
++        }
++        names
++    })
++    .unwrap();
++    assert_eq!(
++        marked,
++        ["q::f", "q::S", "q::C", "q::C<q::S>::m", "q::n", "q::a", "q::S", "q::C"]
++    );
++}
+diff -ruN a-src/crates/kiln_driver/tests/ns_requal.rs b-src/crates/kiln_driver/tests/ns_requal.rs
+--- a-src/crates/kiln_driver/tests/ns_requal.rs	2026-12-23 08:52:34.339546400 -0500
++++ b-src/crates/kiln_driver/tests/ns_requal.rs	2026-12-23 08:56:36.652067307 -0500
+@@ -3974,5 +3974,8 @@
+ #[path = "ns_requal/wp5543.rs"]
+ mod wp5543;
+ 
++#[path = "ns_requal/wp5560.rs"]
++mod wp5560;
++
+ #[path = "ns_requal/wp5580.rs"]
+ mod wp5580;
+diff -ruN a-src/crates/kiln_driver/tests/ns_requal_in_place/wp4800.rs b-src/crates/kiln_driver/tests/ns_requal_in_place/wp4800.rs
+--- a-src/crates/kiln_driver/tests/ns_requal_in_place/wp4800.rs	2026-12-23 08:52:34.342546407 -0500
++++ b-src/crates/kiln_driver/tests/ns_requal_in_place/wp4800.rs	2026-12-23 08:56:36.650067303 -0500
+@@ -890,11 +890,9 @@
+         oracle: None,
+         std_args: STD_CXX20,
+     },
+-    // Both C++26 reflection rows refuse because their reflection operand
++    // The C++26 reflection rows refuse because their reflection operand
+     // (`^^legacy::detail::sub` / `^^legacy::detail::anchor`) leaves the
+-    // `detail` `RefRole::Nns` row unconsumed; plain `[: ^^legacy::detail :]::x`
+-    // records only a `legacy` `RefRole::Nns` row (with `detail` as the terminal
+-    // reflection operand) and certifies when `x` stays in `legacy::detail`.
++    // `detail` `RefRole::Nns` row unconsumed.
+     NegativeRefusalCase {
+         label: "unconsumed-nns-reflection-splice-scope-old-root-refuses",
+         source: "\
+@@ -909,6 +907,56 @@
+         oracle: None,
+         std_args: STD_CXX26_REFL,
+     },
++    // `[: ^^legacy::detail :]::x` certified before WP-5560 only because the
++    // operand `detail` had no row: the checker never saw that the unmoved
++    // code reads the split namespace. Its row is an unconsumed
++    // `RefRole::Nns` row now. (`x` stays, so this one edit is harmless; the
++    // twin below, with the moved name in place of `x`, is not, and no row
++    // of the splice says which of the two is written.)
++    NegativeRefusalCase {
++        label: "reflected-split-namespace-splice-scope-old-root-refuses",
++        source: "\
++namespace other_ns { int helper(long) { return 0; } }
++namespace legacy::detail { int x = 1; }
++namespace legacy::detail { using other_ns::helper; int anchor(); }
++int legacy::detail::anchor() { return 0; }
++int use_splice() { return [: ^^legacy::detail :]::x; }
++",
++        anchor: "legacy::detail::anchor",
++        sel_indices: &[1],
++        oracle: None,
++        std_args: STD_CXX26_REFL,
++    },
++    NegativeRefusalCase {
++        label: "reflected-split-namespace-splices-the-moved-using",
++        source: "\
++namespace other_ns { int helper(long) { return 0; } }
++namespace legacy::detail { int helper(int) { return 1; } }
++namespace legacy::detail { using other_ns::helper; int anchor(); }
++int legacy::detail::anchor() { return 0; }
++int use_splice() { return [: ^^legacy::detail :]::helper(42L); }
++",
++        anchor: "legacy::detail::anchor",
++        sel_indices: &[1],
++        oracle: None,
++        std_args: STD_CXX26_REFL,
++    },
++    // A bare template name (`^^legacy::detail::C`) keeps the refusal it had
++    // without a row; `^^legacy::detail::C<int>` is a type-id.
++    NegativeRefusalCase {
++        label: "unconsumed-nns-reflected-template-old-root-refuses",
++        source: "\
++namespace other_ns { int helper(long) { return 0; } }
++namespace legacy::detail { template<class T> struct C {}; }
++namespace legacy::detail { using other_ns::helper; int anchor(); }
++int legacy::detail::anchor() { return 0; }
++constexpr auto r = ^^legacy::detail::C;
++",
++        anchor: "legacy::detail::anchor",
++        sel_indices: &[1],
++        oracle: None,
++        std_args: STD_CXX26_REFL,
++    },
+     NegativeRefusalCase {
+         label: "unconsumed-nns-reflection-operand-old-root-refuses",
+         source: "\
+@@ -997,4 +1045,35 @@
+             });
+         }
+     }
++}
++
++/// The twins of the reflection refusals above whose operand is a type-id:
++/// they had an entry before WP-5560, and its mark changes no answer.
++#[test]
++fn wp5560_reflected_types_of_a_split_namespace_still_certify() {
++    for operand in ["S", "C<int>", "C<5>"] {
++        let param = if operand == "C<5>" { "int" } else { "class" };
++        let source = format!(
++            "\
++namespace other_ns {{ int helper(long) {{ return 0; }} }}
++namespace legacy::detail {{ struct S {{}}; template<{param} T> struct C {{}}; }}
++namespace legacy::detail {{ using other_ns::helper; int anchor(); }}
++int legacy::detail::anchor() {{ return 0; }}
++constexpr auto r = ^^legacy::detail::{operand};
++"
++        );
++        let sources = Sources::new("", &source);
++        for compat in ["19", "22"] {
++            sources.check_with_args(compat, STD_CXX26_REFL, |fe| {
++                let ast = fe.ast;
++                let pp = fe.pp.record().unwrap();
++                let session = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
++                let chosen = [opening_nth(fe, "detail", 1)];
++                let acme = ast.symbols().intern("acme");
++                let terminal = redecl_row(fe, &source, "legacy::detail::anchor");
++                let answer = respell_out_of_line_in_place(&session, terminal, &chosen, acme);
++                assert!(answer.is_ok(), "{operand} c{compat}: {answer:?}");
++            });
++        }
++    }
+ }
+diff -ruN a-src/crates/kiln_parse/src/reflect.rs b-src/crates/kiln_parse/src/reflect.rs
+--- a-src/crates/kiln_parse/src/reflect.rs	2026-12-23 08:52:34.347546418 -0500
++++ b-src/crates/kiln_parse/src/reflect.rs	2026-12-23 08:53:48.894707241 -0500
+@@ -13,11 +13,20 @@
+ use kiln_diag::DiagId;
+ use kiln_sema::DeclSite;
+ use kiln_sema::ReflectName;
++use kiln_sema::performer::{TypeHead, TypeHeadRow};
+ use kiln_sema::templ::actions::TemplateIdRef;
+ use kiln_sema::using::Qualifier;
+ use kiln_source::Loc;
+ 
+ impl Parser<'_, '_> {
++    /// Marks the entry of the type-specifier `head` names as the name of a
++    /// `^^` operand (spec/ast.md §18.4.1).
++    fn mark_reflect_type_name(&mut self, head: Option<TypeHead>) {
++        if let Some(TypeHeadRow::Written(id)) = head.map(|h| h.row) {
++            self.s.mark_reflect_operand(Some(id));
++        }
++    }
++
+     /// `^^ ::` / `^^ type-id` / `^^ reflection-name` / `^^ id-expression`
+     /// ([expr.reflect]/1), at `^^`. A type-id wins when the operand can be
+     /// one ([expr.reflect]/6); a template-name not followed by `<` names
+@@ -44,7 +53,8 @@
+             && !self.reflect_computed_scope_special_name()
+             && self.is_cxx_type_id_at(self.pos(), TypeIdContext::InTrailingReturnType).0
+         {
+-            let ty = self.parse_type_id_into(None, DeclSite::Reflect)?;
++            let (ty, head) = self.parse_type_id_into_headed(None, DeclSite::Reflect)?;
++            self.mark_reflect_type_name(head);
+             let end = self.prev_end();
+             return Some(self.s.act_on_reflect_type(ty, loc, end));
+         }
+@@ -142,7 +152,9 @@
+                     }
+                     TemplateIdRef::Type(t) if written.is_some() => {
+                         let at = self.token_span_at(name_loc);
+-                        self.note_type_name(at, link, Some(t), None, RefRole::Template);
++                        let head =
++                            self.note_type_name(at, link, Some(t), None, RefRole::Template);
++                        self.mark_reflect_type_name(head);
+                     }
+                     TemplateIdRef::Type(_) => {}
+                 }
+diff -ruN a-src/crates/kiln_parse/tests/ns_qual_lookup/rename_rewrites.rs b-src/crates/kiln_parse/tests/ns_qual_lookup/rename_rewrites.rs
+--- a-src/crates/kiln_parse/tests/ns_qual_lookup/rename_rewrites.rs	2026-12-23 08:52:34.349546422 -0500
++++ b-src/crates/kiln_parse/tests/ns_qual_lookup/rename_rewrites.rs	2026-12-23 09:02:47.610857323 -0500
+@@ -7,7 +7,9 @@
+ use kiln_ast::ns_lookup::{NsTokenAction, NsTokenRewrites, rename_rewrites};
+ use kiln_parse::{ConstexprLimits, continue_preprocessed, new_sema, parse_prefix, parse_tu};
+ use kiln_pp::{PpOptions, Preprocessor};
++use kiln_source::Loc;
+ use kiln_source::symbol::Symbol;
++use std::collections::HashSet;
+ 
+ struct ParsedRun {
+     ast: Ast,
+@@ -854,6 +856,56 @@
+     );
+ }
+ 
++/// The entries of the `^^` operands (spec/ast.md §18.4.1, WP-5560) and the
++/// search of the written `^^` expressions name the same tokens, and
++/// `rename_rewrites` reads both: a site that one of them missed would
++/// show here.
++#[test]
++fn reflection_operand_entries_and_the_expression_search_agree() {
++    let src = "\
++namespace llvm { constexpr int x = 42; namespace yaml { constexpr int y = 7; } }
++namespace L = llvm;
++constexpr auto r1 = ^^llvm; constexpr auto r2 = ^^::llvm; constexpr auto r3 = ^^llvm::x;
++constexpr auto r4 = ^^L; constexpr auto r5 = ^^llvm::yaml; constexpr auto r6 = ^^ :: llvm :: yaml;
++static_assert([:^^llvm:]::x == 42 && [:^^llvm::yaml:]::y == 7);
++namespace spliced_use { using namespace [:^^llvm:]; constexpr int z = x; }
++template <decltype(^^int) R> constexpr int g() { return [:R:]::x; }
++template <class T> constexpr auto h() { return ^^llvm; }
++constexpr int z1 = g<r1>() + g<^^llvm>(); constexpr auto z2 = h<int>();
++";
++    for (root, count) in [("llvm", 6), ("llvm::yaml", 3)] {
++        let mut u = run_parse(src, Arch::X86_64, true, false, None);
++        assert!(u.errors.is_empty(), "{:?}", u.errors);
++        let ns = find_ns(&u.ast, &u.i, root);
++        let entries: HashSet<Loc> = u
++            .ast
++            .written_refs
++            .reflect_operands()
++            .iter()
++            .map(|&id| u.ast.written_refs.get(id))
++            .filter(|r| r.entity.is_some_and(|d| u.ast.first(d) == ns))
++            .map(|r| r.range.lo)
++            .collect();
++        let path: Vec<Symbol> = root.split("::").chain(["w"]).map(|s| u.i.intern(s)).collect();
++        let renames = [(ns, path.as_slice())];
++        let cf = NsCounterfactual { rename_ns: &renames, ..Default::default() };
++        // Without a written reference only the openings and the search are
++        // left.
++        u.ast.written_refs = kiln_ast::written_refs::WrittenRefs::default();
++        u.ast.written_refs.set_on(true);
++        let openings: HashSet<Loc> =
++            u.ast.decl_extents.iter().map(|(_, e)| e.name.lo).collect();
++        let searched: HashSet<Loc> = rename_rewrites(&u.ast, &u.sm, &cf)
++            .expect(root)
++            .iter()
++            .map(|(at, _)| at)
++            .filter(|at| !openings.contains(at))
++            .collect();
++        assert_eq!(entries, searched, "{root}");
++        assert_eq!(entries.len(), count, "{root}");
++    }
++}
++
+ #[test]
+ fn directive_scanner_comments_and_non_raw_string_prefixes() {
+     // Multi-line block comment containing a line starting with `#` must not
+diff -ruN a-src/crates/kiln_parse/tests/reflect_operand_refs.rs b-src/crates/kiln_parse/tests/reflect_operand_refs.rs
+--- a-src/crates/kiln_parse/tests/reflect_operand_refs.rs	2026-12-23 08:52:34.348546420 -0500
++++ b-src/crates/kiln_parse/tests/reflect_operand_refs.rs	2026-12-23 09:02:40.926843141 -0500
+@@ -531,6 +531,56 @@
+     assert!(wrong.is_empty(), "{wrong}");
+ }
+ 
++/// A rename of the function `q::old` to `new` that edits its declaration and
++/// the entries that name it, and nothing else, in a program of the pair.
++fn rename_by_rows(program: &str, old: &str, new: &str) -> String {
++    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reflect_operand_refs");
++    let src = std::fs::read_to_string(dir.join(program)).expect("a program");
++    let (mut sites, errors) = parse(&src, |ast, sm, _| {
++        let offset = |lo| sm.offset_of(lo).expect("a file location").1 as usize;
++        let named = |d| ast.symbols().as_str(ast.decls.get(d).name().as_ident().unwrap()) == old;
++        let q = ast
++            .decls
++            .ids()
++            .find(|&d| {
++                ast.decls.get(d).kind() == DeclKind::Function
++                    && ast.decls.get(d).ctx() != Some(ast.tu)
++                    && named(d)
++            })
++            .expect("q's function");
++        let refs = ast.written_refs.iter().filter(|(_, r)| r.entity == Some(q));
++        let mut sites: Vec<usize> = refs.map(|(_, r)| offset(r.range.lo)).collect();
++        sites.push(offset(ast.decls.get(q).loc()));
++        sites
++    });
++    assert!(errors.is_empty(), "{program}: {errors:?}");
++    sites.sort_unstable();
++    assert_eq!(sites.len(), 3, "{program}: the declaration, `^^{old}` and the call");
++    let mut out = src;
++    for at in sites.into_iter().rev() {
++        assert_eq!(&out[at..at + old.len()], old);
++        out.replace_range(at..at + old.len(), new);
++    }
++    out
++}
++
++/// The two rename pairs: a rename edited at the entries alone compiles and
++/// keeps the reflected function. Without an entry for `^^old` the first
++/// left an undeclared name behind and the second reflected `::f`.
++#[test]
++fn a_rename_at_the_entries_keeps_the_reflection() {
++    for (program, old, new) in
++        [("rename-before.cpp", "old", "f"), ("rename-before-hidden.cpp", "f", "fresh")]
++    {
++        let edited = rename_by_rows(program, old, new);
++        // The programs assert that `q::r` is not `^^::f`.
++        assert!(edited.contains("static_assert(q::r != ^^::f);"), "{edited}");
++        let same = format!("{edited}\nstatic_assert(q::r == ^^q::{new});\n");
++        let (_, errors) = dump(&same);
++        assert!(errors.is_empty(), "{program}: {errors:?}\n{same}");
++    }
++}
++
+ /// Whole programs (`reflect_operand_refs/*.cpp`), each an operand beside
+ /// its control: every entry is in `rows.txt` (`KILN_BLESS=1` writes it),
+ /// and the last names of the two have one entity and equal routes.
+diff -ruN a-src/crates/kiln_parse/tests/written_refs_accounting.rs b-src/crates/kiln_parse/tests/written_refs_accounting.rs
+--- a-src/crates/kiln_parse/tests/written_refs_accounting.rs	2026-12-23 09:12:10.049482443 -0500
++++ b-src/crates/kiln_parse/tests/written_refs_accounting.rs	2026-12-23 09:12:10.044482430 -0500
+@@ -206,6 +206,18 @@
+     }
+ }
+ 
++/// [`parse_options`] for the source `src`: with `-freflection` when its
++/// `//@ args:` line has it, since `^^` is one token only then (WP-5560).
++fn parse_options_of(src: &str, host: Option<&Host>) -> ParseOptions {
++    let defaults = parse_options(host);
++    let reflection = defaults.reflection
++        || src.lines().any(|line| {
++            line.strip_prefix("//@ args:")
++                .is_some_and(|args| args.split_whitespace().any(|flag| flag == "-freflection"))
++        });
++    ParseOptions { reflection, ..defaults }
++}
++
+ /// The predefined macros of `kiln -std=c++26 --target=x86_64-linux-gnu`
+ /// for `opts`, so `__SIZE_TYPE__` and the others are defined as on the
+ /// command line (without them a corpus file's `using size_t =
+@@ -308,6 +320,13 @@
+             {
+                 self.attr = Some((0, 0));
+             }
++            // `[[=e]]`: the names of an annotation's expression are names.
++            Punct::Equal
++                if self.attr == Some((0, 0))
++                    && matches!(prev, Some(TokKind::Punct(Punct::LSquare | Punct::Comma))) =>
++            {
++                self.attr = None;
++            }
+             Punct::RSquare
+                 if self.attr == Some((0, 0)) && prev == Some(TokKind::Punct(Punct::RSquare)) =>
+             {
+@@ -379,9 +398,10 @@
+     main: FileId,
+     scope: Scope,
+     host: Option<&Host>,
++    opts: &ParseOptions,
+ ) -> Vec<Ident> {
+     let engine = DiagEngine::new(sm, &DiagOptions::default(), MemorySink::new());
+-    let mut pp = preprocessor(sm, &engine, interner, main, host);
++    let mut pp = preprocessor_with_options(sm, &engine, interner, main, host, opts);
+     // `__attribute` is GCC's other spelling of `__attribute__`.
+     let attributes = [interner.intern("__attribute__"), interner.intern("__attribute")];
+     let declspec = interner.intern("__declspec");
+@@ -525,10 +545,10 @@
+     let interner = Arc::new(Interner::new());
+     let sink = MemorySink::new();
+     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+-    let opts = parse_options(host);
++    let opts = parse_options_of(src, host);
+     // Not `parse_tu`: it preprocesses with no predefined macros, and the
+     // test's preprocessor has the target's, as the command line.
+-    let pp = preprocessor(&sm, &engine, &interner, main, host);
++    let pp = preprocessor_with_options(&sm, &engine, &interner, main, host, &opts);
+     let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
+     let limits = ConstexprLimits::default();
+     let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
+@@ -541,7 +561,7 @@
+         }
+         return Report { seen: 0, left: Vec::new(), skipped: true };
+     }
+-    let ids = idents(&sm, &interner, main, scope, host);
++    let ids = idents(&sm, &interner, main, scope, host, &opts);
+     let unknown = unknown_attributes(&sink, &sm, scope);
+     let cov = covered(&sm, scope, &tu, &ids);
+     let label_defs = label_def_locs(&sm, scope, &tu);
+@@ -752,8 +772,13 @@
+     "templates",
+ ];
+ 
++/// The `tests/conformance` directories of the reflection and splice
++/// syntax, accounted for as the [`PINNED`] ones (WP-5560).
++const REFLECTION: &[&str] =
++    &["expr.reflect", "basic.splice", "dcl.type.splice", "expr.prim.splice"];
++
+ /// Every identifier of the written-reference corpus, and of the pinned
+-/// conformance directories, is accounted for.
++/// and the reflection directories, is accounted for.
+ #[test]
+ fn every_identifier_is_accounted_for() {
+     let dir = conformance().join("written_refs");
+@@ -761,7 +786,7 @@
+     assert!(counted >= 20, "the corpus parses ({counted} files)");
+     assert!(seen > 1000, "the corpus has identifiers ({seen})");
+     let (mut pinned_counted, mut pinned_seen) = (0, 0);
+-    for d in PINNED {
++    for d in PINNED.iter().chain(REFLECTION) {
+         let (c, _, s, l) = run(&conformance().join(d));
+         assert!(c > 0, "{d}: no file without errors");
+         pinned_counted += c;
+@@ -864,8 +889,8 @@
+     let main = sm.add_virtual(name, src.to_owned()).expect("location space");
+     let interner = Arc::new(Interner::new());
+     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+-    let opts = parse_options(None);
+-    let pp = preprocessor(&sm, &engine, &interner, main, None);
++    let opts = parse_options_of(src, None);
++    let pp = preprocessor_with_options(&sm, &engine, &interner, main, None, &opts);
+     let target = Target::for_arch(Arch::X86_64);
+     let limits = ConstexprLimits::default();
+     let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
+@@ -898,6 +923,10 @@
+         if !udl && implicit_name(ast, &parent, e, src, a.1) {
+             continue;
+         }
++        // `[: r :]` names what `r` reflects and writes no name for it.
++        if splice_at(src, a.1) {
++            continue;
++        }
+         checked += 1;
+         let ids = at.get(&loc).map_or(&[][..], Vec::as_slice);
+         let ok: Vec<_> = ids
+@@ -949,7 +978,8 @@
+     let (n, b) = join_allocs(ast, &sm, main, &allocs);
+     opers += n;
+     oper_bad.extend(b);
+-    Some(JoinReport { names: checked, bad, opers, oper_bad })
++    let (reflects, reflect_bad) = join_reflects(ast, &sm, main, src, &walk.reflects);
++    Some(JoinReport { names: checked, bad, opers, oper_bad, reflects, reflect_bad })
+ }
+ 
+ /// The expressions of the code as written that [`join`] checks.
+@@ -958,6 +988,8 @@
+     names: Vec<kiln_ast::ExprId>,
+     /// `CXXOperatorCallExpr`s.
+     opers: Vec<kiln_ast::ExprId>,
++    /// `CXXReflectExpr`s.
++    reflects: Vec<kiln_ast::ExprId>,
+     /// `CXXNewExpr`s and `CXXDeleteExpr`s.
+     allocs: Vec<kiln_ast::ExprId>,
+     /// The locations of the rewritten comparisons.
+@@ -977,6 +1009,7 @@
+     let mut found = WrittenExprs {
+         names: Vec::new(),
+         opers: Vec::new(),
++        reflects: Vec::new(),
+         allocs: Vec::new(),
+         rewritten: HashSet::new(),
+         parent: std::collections::HashMap::new(),
+@@ -988,6 +1021,7 @@
+         match ast.exprs.get(e).kind() {
+             ExprKind::DeclRefExpr | ExprKind::MemberExpr => found.names.push(e),
+             ExprKind::CXXOperatorCallExpr => found.opers.push(e),
++            ExprKind::CXXReflectExpr => found.reflects.push(e),
+             ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => found.allocs.push(e),
+             ExprKind::CXXRewrittenBinaryOperator => {
+                 found.rewritten.insert(ast.exprs.get(e).loc());
+@@ -995,7 +1029,7 @@
+             _ => {}
+         }
+     });
+-    for v in [&mut found.names, &mut found.opers, &mut found.allocs] {
++    for v in [&mut found.names, &mut found.opers, &mut found.reflects, &mut found.allocs] {
+         v.sort_unstable();
+         v.dedup();
+     }
+@@ -1119,6 +1153,118 @@
+     bad: Vec<(String, String)>,
+     opers: usize,
+     oper_bad: Vec<(String, String)>,
++    reflects: usize,
++    reflect_bad: Vec<(String, String)>,
++}
++
++/// Which half of [`join`]'s report [`run_join`] gives.
++#[derive(Clone, Copy)]
++enum JoinHalf {
++    Names,
++    Operators,
++    Reflections,
++}
++
++/// Whether a splice-specifier begins at offset `at` of `src`.
++fn splice_at(src: &str, at: u32) -> bool {
++    let s = &src[at as usize..];
++    let s = s.strip_prefix("template").or_else(|| s.strip_prefix("typename")).unwrap_or(s);
++    s.trim_start().starts_with("[:")
++}
++
++/// The reflection half of [`join`] (§18.4.1, WP-5560): each written `^^`
++/// in `reflects` that reflects a named declaration, or a dependent name,
++/// has exactly one entry marked as its operand's name, which is at the
++/// operand and names that declaration; every marked entry is the operand
++/// of a written `^^`. An operand is found from its entry: the token before
++/// the first of its qualifier is the `^^` (a type-id can have other
++/// specifiers first, so a type has only the second half). The number
++/// checked and the mismatches.
++fn join_reflects(
++    ast: &kiln_ast::Ast,
++    sm: &SourceManager,
++    main: FileId,
++    src: &str,
++    reflects: &[kiln_ast::ExprId],
++) -> (usize, Vec<(String, String)>) {
++    use kiln_ast::reflect::Reflectee;
++    use kiln_ast::written_refs::{QualLink, REF_DEPENDENT};
++    let refs = &ast.written_refs;
++    let scope = Scope::Main(main);
++    // The `^^` before each marked entry, by its offset.
++    let mut marked: std::collections::HashMap<u32, Vec<kiln_ast::written_refs::WrittenRefId>> =
++        std::collections::HashMap::new();
++    let mut loose = Vec::new();
++    for &id in refs.reflect_operands() {
++        let mut first = id;
++        let lo = loop {
++            match refs.get(first).qualifier.link() {
++                QualLink::Entry(q) => first = q,
++                QualLink::Global => break refs.global_colon(first),
++                QualLink::Specifier => break refs.specifier_lo(first),
++                QualLink::None => break Some(refs.get(first).range.lo),
++            }
++        };
++        let Some(a) = lo.and_then(|lo| spelled(sm, scope, lo)) else { continue };
++        let before = src[..a.1 as usize].trim_end();
++        let before = before.strip_suffix('~').unwrap_or(before).trim_end();
++        if before.ends_with("^^") {
++            marked.entry(before.len() as u32 - 2).or_default().push(id);
++        } else {
++            loose.push((a, id));
++        }
++    }
++    let mut bad = Vec::new();
++    let mut checked = 0;
++    let mut hats = HashSet::new();
++    for &e in reflects {
++        let Some(a) = spelled(sm, scope, ast.exprs.get(e).loc()) else { continue };
++        hats.insert(a.1);
++        let dependent = ast.exprs.reflect_dependent_name(e).is_some();
++        let want = match ast.reflect_operand(e) {
++            _ if dependent => None,
++            Reflectee::Decl(d) | Reflectee::NamespaceAlias(d) => Some(d),
++            Reflectee::Namespace(d) if d != ast.tu => Some(d),
++            Reflectee::Template(t) => match ast.types.template_decl(t) {
++                Some(d) => Some(d),
++                None => continue,
++            },
++            _ => continue,
++        };
++        checked += 1;
++        let ids = marked.get(&a.1).map_or(&[][..], Vec::as_slice);
++        let what = match ids {
++            [id] => {
++                let r = refs.get(*id);
++                match (want, r.entity) {
++                    (None, None) if r.flags & REF_DEPENDENT != 0 => continue,
++                    (Some(d), Some(x)) if ast.first(ast.strip_shadow(x)) == ast.first(d) => {
++                        continue;
++                    }
++                    (_, x) => format!(
++                        "`^^` of {:?}: the entry names {:?}",
++                        want.map(|d| ast.decls.get(d).kind()),
++                        x.map(|x| ast.decls.get(x).kind()),
++                    ),
++                }
++            }
++            _ => format!("`^^`: {} entries", ids.len()),
++        };
++        bad.push((line_col(sm, scope, a), what));
++    }
++    for at in marked.keys().filter(|at| !hats.contains(at)) {
++        let main_at = (main, *at);
++        bad.push((line_col(sm, scope, main_at), "a marked entry of no written `^^`".into()));
++    }
++    for (a, id) in loose {
++        let role = refs.get(id).role;
++        if !matches!(role, kiln_ast::written_refs::RefRole::Type)
++            && !matches!(role, kiln_ast::written_refs::RefRole::Template)
++        {
++            bad.push((line_col(sm, scope, a), "a marked entry after no `^^`".into()));
++        }
++    }
++    (checked, bad)
+ }
+ 
+ /// The first ancestor of `e` that is not an implicit wrapper, with the
+@@ -1227,9 +1373,8 @@
+ }
+ 
+ /// [`join`] over every `.cpp` file of `dir`: `(files, names, mismatches
+-/// as (file, line:col, what))`, of the name join or, with `opers`, of the
+-/// operator join.
+-fn run_join(dir: &Path, opers: bool) -> (usize, usize, Vec<(String, String, String)>) {
++/// as (file, line:col, what))`, of the join `half`.
++fn run_join(dir: &Path, half: JoinHalf) -> (usize, usize, Vec<(String, String, String)>) {
+     let files = cpp_files(dir);
+     let base = dir.to_path_buf();
+     let worker = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+@@ -1244,7 +1389,11 @@
+                 continue;
+             };
+             let Some(r) = r else { continue };
+-            let (n, b) = if opers { (r.opers, r.oper_bad) } else { (r.names, r.bad) };
++            let (n, b) = match half {
++                JoinHalf::Names => (r.names, r.bad),
++                JoinHalf::Operators => (r.opers, r.oper_bad),
++                JoinHalf::Reflections => (r.reflects, r.reflect_bad),
++            };
+             counted += 1;
+             names += n;
+             bad.extend(b.into_iter().map(|(at, w)| (shown.clone(), at, w)));
+@@ -1254,14 +1403,34 @@
+     worker.expect("a thread").join().expect("no panic")
+ }
+ 
+-/// The join over the written-reference corpus and the pinned directories.
++/// The reflection join (§18.4.1) over the written-reference corpus and the
++/// reflection directories: every `^^` has its operand's entry, marked.
++#[test]
++fn every_reflection_joins_its_operands_entry() {
++    let mut dirs = vec!["written_refs"];
++    dirs.extend_from_slice(REFLECTION);
++    let (mut files, mut reflects, mut bad) = (0, 0, Vec::new());
++    for d in dirs {
++        let (c, n, b) = run_join(&conformance().join(d), JoinHalf::Reflections);
++        files += c;
++        reflects += n;
++        bad.extend(b.into_iter().map(|(f, at, w)| format!("{d}/{f}:{at}: {w}")));
++    }
++    eprintln!("reflection join: {files} files, {reflects} reflections, {} mismatches", bad.len());
++    assert!(reflects > 100, "the corpus has reflections of names ({reflects})");
++    assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad.join("\n"));
++}
++
++/// The join over the written-reference corpus, the pinned and the
++/// reflection directories.
+ #[test]
+ fn every_name_expression_joins_its_entry() {
+     let mut dirs = vec!["written_refs"];
+     dirs.extend_from_slice(PINNED);
++    dirs.extend_from_slice(REFLECTION);
+     let (mut files, mut names, mut bad) = (0, 0, Vec::new());
+     for d in dirs {
+-        let (c, n, b) = run_join(&conformance().join(d), false);
++        let (c, n, b) = run_join(&conformance().join(d), JoinHalf::Names);
+         files += c;
+         names += n;
+         bad.extend(b.into_iter().map(|(f, at, w)| format!("{d}/{f}:{at}: {w}")));
+@@ -1276,7 +1445,7 @@
+ #[ignore = "set KILN_REFS_DIR to a directory of sources"]
+ fn every_name_expression_joins_its_entry_in_a_directory() {
+     let Ok(dir) = std::env::var("KILN_REFS_DIR") else { return };
+-    let (files, names, bad) = run_join(Path::new(&dir), false);
++    let (files, names, bad) = run_join(Path::new(&dir), JoinHalf::Names);
+     eprintln!("join: {files} files, {names} name expressions, {} mismatches", bad.len());
+     for (f, at, w) in &bad {
+         eprintln!("{f}:{at}: {w}");
+@@ -1294,7 +1463,7 @@
+     dirs.extend_from_slice(PINNED);
+     let (mut files, mut opers, mut bad) = (0, 0, Vec::new());
+     for d in dirs {
+-        let (c, n, b) = run_join(&conformance().join(d), true);
++        let (c, n, b) = run_join(&conformance().join(d), JoinHalf::Operators);
+         files += c;
+         opers += n;
+         bad.extend(b.into_iter().map(|(f, at, w)| format!("{d}/{f}:{at}: {w}")));
+@@ -1497,7 +1666,7 @@
+         ConstexprLimits::default(),
+     );
+     assert_eq!(engine.error_count(), 0);
+-    let ids = idents(&sm, &interner, main, Scope::Main(main), None);
++    let ids = idents(&sm, &interner, main, Scope::Main(main), None, &opts);
+     let defs = label_def_locs(&sm, Scope::Main(main), &tu);
+     let mut excused: Vec<&str> =
+         ids.iter().filter(|i| defs.contains(&i.at)).map(|i| interner.as_str(i.sym)).collect();
+@@ -2241,13 +2410,7 @@
+     let main = sm.add_virtual(&name, src.to_owned()).expect("location space");
+     let interner = Arc::new(Interner::new());
+     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+-    let defaults = parse_options(host);
+-    let reflection = defaults.reflection
+-        || src.lines().any(|line| {
+-            line.strip_prefix("//@ args:")
+-                .is_some_and(|args| args.split_whitespace().any(|flag| flag == "-freflection"))
+-        });
+-    let opts = ParseOptions { written_ref_keys: true, reflection, ..defaults };
++    let opts = ParseOptions { written_ref_keys: true, ..parse_options_of(src, host) };
+     let pp = preprocessor_with_options(&sm, &engine, &interner, main, host, &opts);
+     let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
+     let limits = ConstexprLimits::default();
+@@ -3428,7 +3591,8 @@
+ /// corpus and the pinned conformance directories.
+ #[test]
+ fn routes_and_bringers_satisfy_invariants() {
+-    let mut dirs = vec!["written_refs", "basic.splice"];
++    let mut dirs = vec!["written_refs"];
++    dirs.extend_from_slice(REFLECTION);
+     dirs.extend_from_slice(PINNED);
+     let mut total_tus = 0usize;
+     let mut total_adl = 0usize;
+diff -ruN a-src/crates/kiln_sema/src/bmi_image/refs.rs b-src/crates/kiln_sema/src/bmi_image/refs.rs
+--- a-src/crates/kiln_sema/src/bmi_image/refs.rs	2026-12-23 08:52:34.365546456 -0500
++++ b-src/crates/kiln_sema/src/bmi_image/refs.rs	2026-12-23 08:53:27.245660595 -0500
+@@ -407,6 +407,9 @@
+     /// `Member`/`Expr` rows (`[companion, primary]`, strictly sorted in both
+     /// columns with `primary < companion`; spec/ast.md §18.4, WP-4721).
+     dtor_companions: Vec<[u32; 2]>,
++    /// The entries that name the operand of a `^^`, strictly ascending
++    /// (spec/ast.md §18.4.1, WP-5560).
++    reflect_operands: Vec<u32>,
+     /// Dependent range-for ordinary lookup routes (`[stmt_word, cand_word, route_set_idx]`,
+     /// sorted; spec/ast.md §18.15.2, WP-4786).
+     stmt_ord_routes: Vec<[u32; 3]>,
+@@ -1198,6 +1201,8 @@
+                 _ => return Err("a written destructor companion crossing the preamble boundary"),
+             }
+         }
++        out.reflect_operands
++            .extend(t.reflect_operands().iter().map(|id| map[id.index()]).filter(|&id| id != NONE));
+         for &(head, lo, hi) in t.arg_lists() {
+             let mut img_lo = NONE;
+             let mut img_hi = 0u32;
+@@ -2881,6 +2886,10 @@
+         b.u32(companion);
+         b.u32(primary);
+     }
++    b.len(t.reflect_operands.len());
++    for &id in &t.reflect_operands {
++        b.u32(id);
++    }
+     b.len(t.stmt_ord_routes.len());
+     for &[stmt, cand, rs] in &t.stmt_ord_routes {
+         b.u32(stmt);
+@@ -3535,6 +3544,9 @@
+     for _ in 0..r.count(DTOR_COMPANION_BYTES)? {
+         t.dtor_companions.push([r.u32()?, r.u32()?]);
+     }
++    for _ in 0..r.count(size_of::<u32>())? {
++        t.reflect_operands.push(r.u32()?);
++    }
+     for _ in 0..r.count(STMT_ORD_ROUTE_BYTES)? {
+         t.stmt_ord_routes.push([r.u32()?, r.u32()?, r.u32()?]);
+     }
+@@ -4214,6 +4226,13 @@
+                     && has_tilde(companion)
+                     && has_tilde(primary)
+             });
++    let ok_reflect_operands = t.reflect_operands.windows(2).all(|w| w[0] < w[1])
++        && t.reflect_operands.iter().all(|&id| {
++            t.entries
++                .get(id as usize)
++                .and_then(|e| RefRole::from_u8(e.role))
++                .is_some_and(RefRole::names_reflect_operand)
++        });
+     let place_produced: u8 = 0x80;
+     let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
+         && t.place_attempts.windows(2).all(|w| {
+@@ -4369,6 +4388,7 @@
+         && ok_declared
+         && ok_formed
+         && ok_dtor_companions
++        && ok_reflect_operands
+         && ok_place_attempts
+         && ok_deduction_inputs
+         && ok_place_incomplete
+@@ -5042,6 +5062,9 @@
+                 .written_refs
+                 .set_dtor_companion(pushed[companion as usize], pushed[primary as usize]);
+         }
++        for &id in &t.reflect_operands {
++            self.ast.written_refs.set_reflect_operand(pushed[id as usize]);
++        }
+         let mut found_ids = vec![None; t.found_sets.len()];
+         self.image_found(t, &pushed, &dec, &mut found_ids);
+         self.image_search(t, &pushed, &spec_ids, (&dec, &set, &route_ids), &mut found_ids);
+@@ -7301,6 +7324,29 @@
+             assert!(decode_with(&bytes, false).is_ok());
+         }
+     }
++
++    #[test]
++    fn reflect_operands_round_trip_and_validate() {
++        let mut img = with_table();
++        let t = table(&mut img);
++        t.entries[1].role = RefRole::Nns as u8;
++        t.entries[2].role = RefRole::Type as u8;
++        t.entries[3].role = RefRole::Member as u8;
++        t.reflect_operands = vec![1, 2];
++        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
++        for (why, marks) in [
++            ("out of order", vec![2, 1]),
++            ("twice", vec![1, 1]),
++            ("out of range", vec![1, 4]),
++            ("role", vec![3]),
++        ] {
++            let mut bad = img.clone();
++            table(&mut bad).reflect_operands = marks;
++            let bytes = encode(&bad);
++            assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
++            assert!(decode_with(&bytes, false).is_ok());
++        }
++    }
+ 
+     #[test]
+     fn dtor_companions_round_trip_and_validate() {
+diff -ruN a-src/crates/kiln_sema/src/bmi_image.rs b-src/crates/kiln_sema/src/bmi_image.rs
+--- a-src/crates/kiln_sema/src/bmi_image.rs	2026-12-23 08:52:34.364546454 -0500
++++ b-src/crates/kiln_sema/src/bmi_image.rs	2026-12-23 08:53:27.248660602 -0500
+@@ -292,7 +292,10 @@
+ /// establish the absence of attributes on redeclarations.
+ /// Version 224 (WP-5450) carries the formed-type record of class and alias
+ /// template-id rows (`formed`, after `declared`) in `refs`.
+-pub const IMAGE_VERSION: u32 = 225;
++/// Version 229 (WP-5560) carries the entries of `^^` operands and their
++/// marks (`reflect_operands`, after `dtor_companions`) in `refs`. An older
++/// image has neither: its importer would read a name after `^^` as absent.
++pub const IMAGE_VERSION: u32 = 229;
+ 
+ /// "None" in an index or offset field.
+ const NONE: u32 = u32::MAX;
+diff -ruN a-src/crates/kiln_sema/src/written_refs/reflect.rs b-src/crates/kiln_sema/src/written_refs/reflect.rs
+--- a-src/crates/kiln_sema/src/written_refs/reflect.rs	2026-12-23 08:52:34.378546485 -0500
++++ b-src/crates/kiln_sema/src/written_refs/reflect.rs	2026-12-23 08:53:42.293693023 -0500
+@@ -50,6 +50,12 @@
+         }
+     }
+ 
++    /// Marks entry `id` as the name of a `^^` operand (spec/ast.md §18.4.1).
++    pub fn mark_reflect_operand(&mut self, id: Option<WrittenRefId>) -> Option<WrittenRefId> {
++        self.ast.written_refs.set_reflect_operand(id?);
++        id
++    }
++
+     /// Records the operand name `written` of the reflection `r`, which
+     /// names `target`; `walk` is the walk of the lookup that found it.
+     pub(crate) fn note_written_reflect_target(
+@@ -60,6 +66,18 @@
+         walk: Option<WalkProvenance>,
+         nns: Option<NnsId>,
+     ) -> Option<WrittenRefId> {
++        let id = self.push_written_reflect_target(r, written, target, walk, nns);
++        self.mark_reflect_operand(id)
++    }
++
++    fn push_written_reflect_target(
++        &mut self,
++        r: ExprId,
++        written: Option<ReflectName>,
++        target: Target,
++        walk: Option<WalkProvenance>,
++        nns: Option<NnsId>,
++    ) -> Option<WrittenRefId> {
+         let ReflectName { at, q } = written?;
+         if !self.records_written_refs() || !self.inst.stack.is_empty() {
+             return None;
+@@ -132,7 +150,8 @@
+         tid: Option<TemplateIdRecognitionId>,
+     ) {
+         let Some(ReflectName { at, q }) = written else { return };
+-        if let Some(id) = self.note_written_name(Some(e), at, RefRole::Expr, q, false) {
++        let id = self.note_written_name(Some(e), at, RefRole::Expr, q, false);
++        if let Some(id) = self.mark_reflect_operand(id) {
+             self.link_template_id_expr_entry(tid, id, Some(e));
+         }
+     }
+@@ -141,7 +160,8 @@
+     /// (`^^S::S`): the entry is unresolved.
+     pub fn note_written_reflect_unresolved(&mut self, written: Option<ReflectName>) {
+         if let Some(ReflectName { at, q }) = written {
+-            self.note_written_decl_name_at(at, None, RefRole::Expr, q, false);
++            let id = self.note_written_decl_name_at(at, None, RefRole::Expr, q, false);
++            self.mark_reflect_operand(id);
+         }
+     }
+ 
+diff -ruN a-src/scripts/gen-reflect-operands.py b-src/scripts/gen-reflect-operands.py
+--- a-src/scripts/gen-reflect-operands.py	1969-12-31 19:00:00.000000000 -0500
++++ b-src/scripts/gen-reflect-operands.py	2026-12-23 09:02:56.713876635 -0500
+@@ -0,0 +1,29 @@
++#!/usr/bin/env python3
++"""Prints a translation unit with many reflection operands (WP-5560).
++
++    scripts/gen-reflect-operands.py [N] [--control] > operands.cpp
++
++N functions `f<i>`, each reflected once (`^^f<i>`), and N classes `S<i>`,
++each reflecting its member through one variable template (`^^T::a`): N
++entries for the operands and N per specialization (spec/ast.md §18.4.1).
++`--control` prints the same names behind `&` instead of `^^`. The
++reflection shapes of bench/reflect reflect types, whose entries are older,
++so they cannot show what these entries cost. Compile with
++
++    kiln++ -std=c++26 -freflection -fsyntax-only [-fkiln-written-refs] operands.cpp
++"""
++
++import sys
++
++
++def main() -> None:
++    args = [a for a in sys.argv[1:] if a != "--control"]
++    n = int(args[0]) if args else 20000
++    op = "&" if "--control" in sys.argv else "^^"
++    print(f"template<class T> constexpr auto member = {op}T::a;")
++    for i in range(n):
++        print(f"int f{i}(); constexpr auto r{i} = {op}f{i};")
++        print(f"struct S{i} {{ int a; }}; constexpr auto m{i} = member<S{i}>;")
++
++
++main()
+diff -ruN a-src/spec/ast.md b-src/spec/ast.md
+--- a-src/spec/ast.md	2026-12-23 08:52:34.381546491 -0500
++++ b-src/spec/ast.md	2026-12-23 08:57:10.628139972 -0500
+@@ -14316,6 +14316,43 @@
+ `using enum [: ^^E :];` has no `using-decl` entry, since no name is
+ written there but the operand's.
+ 
++**The mark.** The entry that names the operand is marked:
++`WrittenRefs::is_reflect_operand(id)`, `reflect_operands()`, ` op=^^` in
++the dump. It is a flag beside the entry and not a role, so a reader that
++looks at the role, entity and routes alone reads the entry as its
++control's. The marked entry is the operand's last name, or for a type-id
++the name of its type-specifier (`S` in `^^S const *`, and in
++`^^int (S)` none). Not marked are a qualifier's components, template
++arguments, a destructor's companion `type` entry, and names in the
++operand of a splice other than an operand's own. A per-specialization
++entry has the mark of its pattern's (`SpecRef::entry`).
++
++The reason is that lookup differs with the mark, the entry being
++otherwise the same:
++
++```cpp
++namespace q { namespace n { int x; } int n(); }
++int &a = q::n::x;          // `n` before `::`: the namespace
++constexpr auto r = ^^q::n; // the function
++```
++
++A nested-name-specifier and the target of a namespace alias consider
++only the declarations that can stand there ([basic.lookup.qual.general]/1,
++[basic.lookup.udir]/1); `^^` finds what an expression would, so a function or a
++variable hides the namespace. Nor does `^^` see through a using-declaration
++([expr.reflect]/5), and a namespace alias and its namespace are two
++reflections. The requalification queries read the mark:
++
++- a namespace operand is looked up a second time as `^^` does; any
++  result but namespaces refuses, and for an alias any result but the
++  same alias;
++- a respelling that reaches the entity through a using-declaration, be it
++  written or left behind by the edit itself, refuses;
++- the in-place queries take the qualifier of a marked entry as read by
++  code they cannot see, unless the operand is a type-id: a retained
++  `[: ^^legacy::detail :]::x` or `^^legacy::detail::f` refuses the split of
++  `legacy::detail`.
++
+ ### 18.5 Speculation, macros, templates, PCH
+ 
+ - **Speculation.** kiln's parser never re-parses consumed tokens:
+@@ -14440,7 +14477,7 @@
+ prints, after diagnostics' end of the TU, one line per entry:
+ 
+ ```
+-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [dtor-of=<role>@<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
++<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [dtor-of=<role>@<line>:<col>] [op=^^] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+ ```
+ 
+ Positions are the spelling locations of `lo` and `hi` (the end column
+@@ -14460,7 +14497,8 @@
+ and `tilde=` gives the `~` of a destructor name; `dtor-of=<role>@<pos>`
+ links a companion destructor `type` row to its primary `member` or
+ `expr` destructor row (absent on genuine pseudo-destructors, §18.4,
+-WP-4721); `expr=` the
++WP-4721); `op=^^` marks the name of a reflection operand (§18.4.1);
++`expr=` the
+ expression's location of an entry whose range was mapped into one
+ location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
+ of a subscript or call operator entry, `would-be-dep` an entry carrying
+@@ -16705,7 +16743,9 @@
+   (sorted `[companion, primary]` pairs linking companion destructor
+   `type` rows to their primary `member`/`expr` destructor rows, §18.4,
+   WP-4721, `IMAGE_VERSION` 172, validated for ordering, range, roles,
+-  and `tilde` leads on import). The
++  and `tilde` leads on import), and `reflect_operands` (the marks of the
++  `^^` operands' entries, §18.4.1, WP-5560, `IMAGE_VERSION` 229, validated
++  for ordering, range and roles on import). The
+   preamble's names (the
+   module declaration, the imports, and with them the names the imported
+   units' replays recorded) are not carried: the importer replays the
+diff -ruN a-src/spec/modules.md b-src/spec/modules.md
+--- a-src/spec/modules.md	2026-12-23 08:52:34.390546510 -0500
++++ b-src/spec/modules.md	2026-12-23 08:57:06.314130750 -0500
+@@ -5415,7 +5415,9 @@
+            declared:n (entry:u32 declaration:u32)*
+            formed:n (entry:u32 kind:u8 decl:u32)*                since WP-5450 (IMAGE_VERSION 224)
+            proto_params:n (ctx owner loc name: u32*4, ty:qref, index:u16 flags:u16)*  since WP-4702 (IMAGE_VERSION 170)
+-           (dtor_companions, stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
++           (dtor_companions)
++           reflect_operands:n entry:u32*                        since WP-5560 (IMAGE_VERSION 229)
++           (stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
+            place_attempts:n (place_kind:u8, place_idx:u32, [spec:u32 if kind==4], key_idx:u32)*  since WP-4790 (IMAGE_VERSION 188; any key kind since 190)
+            place_incomplete:n (key_idx:u32, reason:u8)*         since WP-4790 (IMAGE_VERSION 188; any key kind and tag 8 since 190)
+            inst_caller_events:n (entity:u32 reach:u8 events:n (0xFF:u8 | kind:u8 template:u32 args extra:u32)*)*  since WP-4987 (IMAGE_VERSION 192)
+@@ -6240,7 +6242,11 @@
+ refused top-level declaration in source order, "refused: <example>:
+ <reason>", for per-header tables.
+ 
+-**Versioning and the fingerprint.** Version 224 (WP-5450) carries the
++**Versioning and the fingerprint.** Version 229 (WP-5560) carries the
++marks of the entries that name the operand of a `^^` (`reflect_operands`,
++after `dtor_companions`) in `refs` (spec/ast.md §18.4.1). A previous image
++has neither the marks nor the entries of operands that are no type-id.
++Version 224 (WP-5450) carries the
+ formed-type record of class and alias template-id rows (`formed`, after
+ `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
+ written-attribute flags in bits 26 (`written_attrs`) and 27
+diff -ruN a-src/spec/pch.md b-src/spec/pch.md
+--- a-src/spec/pch.md	2026-12-23 08:52:34.390546510 -0500
++++ b-src/spec/pch.md	2026-12-23 08:57:06.290130699 -0500
+@@ -567,6 +567,11 @@
+ `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
+ §18.12.10).
+ 
++Version 359 (WP-5560) carries `WrittenRefsSection::reflect_operands`, the
++marks of the entries that name the operand of a `^^` (spec/ast.md
++§18.4.1), validated on restore: strictly ascending, in range, each on an
++entry whose role can name an operand.
++
+ ### SCHEMA_HASH and SHAPE_HASH
+ 
+ `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

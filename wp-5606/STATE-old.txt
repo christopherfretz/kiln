@@ -1,0 +1,163 @@
+13:xx HEAD 4b2add41f = merge of 5493cb8a3. WP-5584 PCH+image give old values -> steps.py <worktree> <number> applies identity line + IMAGE_VERSION + tests + spec (tried on steps-try/, not compiled). Waiting for the NUMBER from the lead. Then: apply, fmt, driver-lib + pch_snapshot + late tests, commit, build-h.sh, stale/run.sh with main and stale/w5584, final.sh + final-corpus.sh, gates6.sh.
+btw/run.py: the 28 new programs of WP-5584 (7083bc482) hold with bin/gpp/kiln++ (050458de7). Final run after the merge: final.sh > logs/final.out, final-corpus.sh > logs/final-corpus.out (KILN binary: rebuild bin/kiln-g only if crates/*/src differ), then gates6.sh.
+mrg2 DONE 12:06 on 050458de7 (all fine; PR cost table updated from cost2-*). NEXT: wait for the sha of the WP-5584 head (7083bc482 seen at 12:02), merge, git diff --stat for crates src, all gates once.
+RUNNING mrg2.sh (mrg2.pid, logs/mrg2.out) on the merge of 83f6c2f1c: build bin/g, cost2, programs, hdrsup, irs2. THEN wait for WP-5584 head (~14:00), merge, all cargo/corpus gates once.
+=== 2026-12-23 11:10 PARKED, waiting for WP-5584's next head (14:00-15:00 local; changes kiln_codegen/src/fold.rs + maybe one shared answer per pattern variable). Nothing of mine queued.
+HEAD e97119795 (contains f1f6d25a8). On the sha: git merge --no-ff; set W=<its new binary> in after-f.sh, rerun-sweeps.sh, hdrsup.sh; rm nothing else. Then start, each with setsid + pid file:
+ chain.sh (build, programs, gates1, gates4) ; after-f.sh (cost, corpus gates, gates3b; its irsweep.py lines -> use rerun-sweeps.sh/irsweep2.py) ; hdrsup.sh ; entry.sh ; gates7.sh ; census.sh ; gates6.sh (LAST: patches the worktree).
+ Empty logs/chain.out, logs/gates1.sum gates2.sum gates4.sum gates7.sum before the start (scripts wait on markers in them). late/shr/*.cpp: t<int> 55 / t<long> 30 for auto stat stat2 sref must hold after the merge.
+ Every gate once on the merge; then PR body Gates section (the numbers there are from the first commit), report.
+gates7.sh (after entry.sh) -> logs/gates7.sum: whole kiln_ast, kiln_oven, kiln_abi, kiln_driver.
+entry.sh (after chain) -> logs/entry.out: cargo test -p kiln_entry_cost. WP-5584 will get one more tests-only commit on f1f6d25a8: merge before head.
+OOM kills 10:24:10 10:27:14 10:29:16 local: irsweep 19, stderrcmp and hdrsup overlapped and recorded no exit codes -> rerun with ulimit/nice/rc: rerun-sweeps.sh (logs/rerun.out), hdrsup.sh (logs/hdrsup.out, hdrsup2.txt). conf22 covered 10:29:16: xtask runner has its own 8 GB limit and reports signals.
+RUNNING (10:12): HEAD e97119795 = merge f1f6d25a8 (2dd075936) + level test. chain.sh (chain.pid, logs/chain.out: build, programs, gates1, gates4) and after-f.sh (after-f.pid, logs/after-f.out: cost, irsweep vs WP-5584 c2m, irdiff, corpus gates, keys sweep side B). THEN gates6.sh, sweeps of Support/headers, PR body PENDINGs, report.
+ub probe (late/ub/gen.py): 0 of 880 differ on the 28553f892 merge build; rerun by chain on the final binary.
+HEAD is now the test fix on top of d37105096; late 8 passed, late_definition_init 7, ir_vs_clang 10. No job running.
+NOW (d37105096 = merge 42e6fc33a + tests): waits for the sha of WP-5584's LAST commit (enum conversion, + spec up to adc2ed033). On its sha: git merge --no-ff, then chain.sh -> logs/chain.out (all gates), then sweeps (sweeps-mg.sh with bin/f, W = WP-5584's final binary if one exists), cost vs main and vs its release binary, gates3b side B, gates6, PR body PENDINGs.
+Done on d37105096: ptab 528/528 (524 oracle), ice, irdiff 152 same, enum automatics 0 differ (late/enum/gen.py).
+JOBS: after-mg.sh (pid in after-mg.pid) -> logs/after-mg.out
+CURRENT: merging WP-5584 28553f892 (uncommitted, conflicts resolved: its settle step kept, my settle_local_init calls settle_dynamic_init).
+Build: build-mg.sh -> bin/kiln-mg, bin/mg/kiln++. NEXT: ptab, late_definition_init test, commit merge, cost, gates, PR body.
+Ruling: importer stays (55); value checked by late/mrg/ice.sh; tests added: importer test (text/pch/importer, 22/19, O0/O2, static too), codegen file namespace u_bound. REPORT facts: clang pch bcp also 30 at O0; array gap only when the later array definition has an initializer (main folds only then).
+
+# CURRENT (after merge ab178499d, base WP-5584 commit 1 ffe6d8a2e)
+- Final design: automatic NotConstant local whose fallback fold also fails at the declaration gets `is_init_final` (bit 24),
+  whether or not the function is deferred. value.rs back to ffe6d8a2e's. kiln-m3 = this design.
+- kiln-m3 results: ptab "528 runs 528 as wanted 504 == oracle"; corpus sweep at 22 and 19 vs main: rc/IR differ only in
+  static_init_late_definition.cpp (WP-5584's) and the two late-definition-local tests; stderr all same after normalizing.
+- **FOR THE PARENT / WP-5584 (not ours, commit 1)**: `emitted_where_declared` ignores namespaces. Clang emits nothing in a
+  namespace or linkage specification until the outermost one closes, so `namespace n { constexpr int f(int); extern const int v;
+  ... const int v = f(0); <f defined> }` is folded to 55 by clang 22 and 19; commit 1 makes it dynamic. OBSERVABLE:
+  late/ns/order_ns.cpp exits 55 with clang 22/19, 0 with ffe6d8a2e, 30 with main. order_top.cpp (no namespace): 0 in both.
+- Committed 99aec10e3 (settle design, 132 programs, importer test, tests/codegen/late_definition_locals.cpp). Gates: gates1.sh (cargo,
+  logs/gates1.sum), gates2.sh (corpus with bin/xtask + kiln-m3, logs/gates2.sum), gates3b.sh (whole-corpus census main vs this side; gates3.sh was killed by a sibling after side A started).
+- conf22: only the 2 lto lld tests fail (no lld on this host; main fails them too). Headers and 137 Support files: IR same as main.
+- KEYS-SWEEP CEILINGS (parent's extra gate): none needed. late-definition-local-run: place-incomplete none; -errors: compile-fail, no
+  census row; control alg.min.max/scalars 93 with main and with this side.
+- Whole-corpus census (gates3b): both sides "9808 passed; 0 failed", census lines same as main. Cost (logs/cost-r.txt, release): within 0.06 % instructions,
+  0.41 % RSS; heavy initializers in logs/heavy.txt. gates1 all rc=0 but `late` (importer test wrong, fixed in the working tree, rerun as late2).
+- HEAD 522aaaf0585ed16fd786d818ce773857b45f8f4b, tree clean, nothing pushed. gates4/gates5 all rc=0 (late2 8 passed, lints2, codegen 188, sema 412,
+  parse 1641). Exposure (gates6.sh, late/cnt.summary): 0 of 25358 settled variables fold at the end of the unit; 24 MOVED lines are final=false
+  constexpr PATTERN variables (libc++ sort.h __limit, __ninther_threshold), late/pat2.cpp shows no instance is affected.
+  target-wp-5606/harness/kiln still holds the counter build: rebuild before use (source is restored). Use bin/kiln-m3 or bin/kiln-r.
+- NEXT: parent sends WP-5584's FINAL head -> `git merge --no-ff <sha>` (expect a conflict in static_init_facts.rs settle_static_init / settle_init;
+  keep settle_local_init) -> mkprograms.py exceptions o_s o_tl t_s t_tl t_lam should go away (ptab.py) -> rerun gates1, gates2, gates4, gates6,
+  cost.py cost-all.units and br.units (reflection-mangle must be under 1 %) -> fill the 2 PENDING in pr-body.md.
+- RESOLVED by WP-5584's commit 2 (binaries c2c..c2g run read-only): order_ns 55, order_top 0, as clang. No action.
+- Commit 522aaaf05 (importer test + spec). Bench: wall noisy (load 37), instructions over all 49 entries (logs/bench-insn.txt, br.tsv): all within
+  0.4 % but frontend/reflection-mangle +1.0 % (-S, 9 runs). Attribution (rm-*.tsv): own part alone +0.07 %, comes with WP-5584 commit 1;
+  its notes name the cause (shared static initializer folded per instantiation) and a fix (no_verdict). REMEASURE after merging its final head.
+- Its commit 2 also edits static_init_facts.rs settle_static_init: expect a conflict with settle_init there.
+- Automatics in a namespace: only IR differs (call vs stored 55), same run value; in spec 9.2.
+
+# WP-5606 STEP 2 STATE (2026-12-23, second agent) - this block is current, the one below it is history
+Worktree $B/worktrees/wp-5606, base 15068a2d8. Rules/brief as listed below. WP-5584 commit 1: NOT merged yet, the parent sends the sha
+(then `git merge --no-ff <sha>`). Nothing is pushed.
+## Written since (uncommitted until the first green build)
+- oven value.rs: BUG fixed in resolve_var_in's new arm (external_slot left globals[g].state = the evaluated object, later folds would have read it):
+  now the evaluated object itself is made external in place; helper is `eval_var_init_as_declared`.
+- oven lib.rs: DeclaredInit moved above StaticInitEval. sema tests/eval_answer_compile_fail.rs lists DeclaredInit. Tags 0x17-0x19 were free.
+- Tests: crates/kiln_driver/tests/late_definition_locals.rs + late_definition_locals/programs.txt (123 programs, made by mkprograms.py here; a
+  ` kiln N WP` suffix = today's other answer; REGENERATE/adjust the exceptions after merging WP-5584),
+  tests/conformance/expr.const/late-definition-local-{errors,run}.cpp (oracles checked),
+  tests/codegen/late_definition_locals.cpp: draft in confprobe/, to be cut to the programs whose IR is equal (irdiff.sh with the new binary).
+- Spec: ast.md 9.2 + 29.8, ast-dump.md, driver.md, host-calls.md, oven.md, sema.md. changelog.d/wp-5606.md.
+- ptab.py <kiln++>: runs programs.txt at 22/19 x O0/O2 against wanted and oracle answers.
+## Needs WP-5584 (per-variable fold): shared_order2, shared_ptr, conformance run test's `shared<long>`, everything that goes through prepass.
+## Checked with bin/kiln-b (harness build of the own part, base 15068a2d8; logs/build2.log rc=0)
+- REGRESSION found and fixed: the verdict of a tuple-like binding's holding variable ran before `set_binding`, so a prvalue get<i>
+  (CWG 3135, Ast::holding_object) read as not constant. It now runs after it (struct_bind.rs).
+- irsweep (11269 corpus files) at 22 and 19 vs main: rc and IR differ only in the two new late-definition-local tests; stderr: 158 / 165
+  files differ raw, all equal after normalizing binary name + worktree path (stderrcmp.py).
+- ptab.py: 274 of 492 as wanted; every WRONG goes through the prepass arm that WP-5584 owns.
+- COST: NOT KNOWN. A first table said +17..20 %, invalid: main's binary is `release`, bin/kiln-b `harness`; the control (C, -E) moves
+  +12..20 % too. cost.py needs a `release` build of this side (cost.units, ctl.units = control).
+## 06:50: own work COMMITTED (052be6c40 code, 4ac163c8d tests, 69cfd3aeb spec) and WP-5584 commit 1 = ffe6d8a2e MERGED (--no-ff, clean).
+WP-5584 commit 2 is still coming (static_init_facts.rs, fold.rs, spec/ast.md 25.1): keep edits there small, merge its FINAL head before this goes out. No push.
+Merged binaries: bin/kiln-m (harness), bin/kiln-mr (release, for cost.py).
+## Next
+build log logs/build1.log -> ptab.py -> dbg tests -> commit -> merge -> gates (common.md + brief end) -> cost, exposure recount, pr-body.md.
+
+---- older ----
+# WP-5606 STEP 2 STATE (2026-12-23 05:15 EST), written for a stranger
+
+Read first: $B/subagent-briefs/common.md, $B/subagent-briefs/wp-5606.md (brief + binding rulings at the end),
+REPORT.md here (step 1, accepted), $B/wp-5584-probes/REPORT.md sections 2 and (i).
+GO for step 2 is given. The parent also asked: the PR body needs a copyable list of which stored words / key bytes change
+for an EXISTING unit, per kind of variable, and any PCH / image version step. None is expected; IF ONE IS NEEDED, STOP AND
+REPORT, the parent asks for a number. Nothing is pushed by the subagent. Return: head sha + base, each condition with its
+result copied from output, what was not run, pr-body.md.
+
+## Done
+- Base 15068a2d8 (= origin/main). NO commit made. 11 modified files + 1 new file, all uncommitted.
+- **NOTHING HAS BEEN COMPILED.** The first build waited for a cargo lane and was stopped before it started (logs/build1.log is
+  empty, $B/target-wp-5606 does not exist). Expect compile errors. No step-2 test or probe of the new code has run.
+- Copy of the edits: step2-wip.patch and step2-wip-init_verdict.rs (safety copy; the worktree is the original).
+
+## Uncommitted edits (worktree $B/worktrees/wp-5606), none compiled
+- kiln_oven/src/lib.rs: `pub enum DeclaredInit {Constant, NotConstant, Undecided}`; `Oven::declared_init` (+ `_full`), next to
+  `fold_constant_init` / the static-init entry: same evaluation, host calls refused silently, leaf fast path, limits / nesting
+  cutoff / host refusal = Undecided. TIDY: the enum was inserted between two `pub use` lines; move it below them.
+  CHECK: `eval_ctx` argument order and `host_enter/host_leave` types; `hits0` logic at ctx_depth 0.
+- kiln_oven/src/host.rs, vm/host.rs: `Host.refused`, set where `HostMode::Silent` refuses a call.
+- kiln_oven/src/value.rs: `resolve_var_in`, new arm before `VarEvalState::NotConstant => match info.init`; helpers `settled_local`,
+  `initializer_is_constant_now`. The match inside has two arms giving external_slot: merge them. The nesting-limit case and
+  `var_limit` handling must be compared with the arm below it (`refold_var_init`), which returns early on a limit.
+- kiln_sema/src/decl.rs: `fix_const_int_init` split: statics as before; automatic -> `fix_local_init`; helpers `is_const_int_var`,
+  `init_verdict_possible`, `finish_init_verdict`. Imports ConstValueId, DeclaredInit added.
+- kiln_sema/src/oven_bridge.rs: `Sema::declared_init` (root `EvalRoot::Continuation`: no written-key charge) and the sealed
+  `EvalAnswer` impl for DeclaredInit (tags 0x17-0x19). CHECK 0x17-0x19 are free (0x10-0x16 are used there) and whether
+  crates/kiln_sema/tests/eval_answer_compile_fail.rs (.stderr) lists the implementors.
+- kiln_sema/src/struct_bind.rs: `fix_local_init(hv, init)` for the holding variable of a tuple-like binding.
+- kiln_ast/src/init_verdict.rs (new), lib.rs: `InitVerdict {Pattern, None, NotConstant, Constant}`, `Ast::init_verdict(d)`,
+  `Ast::is_in_template_pattern(d)`. The accessor the ruling asks for; separate from WP-5584's constant-VALUE accessor.
+- kiln_ast/src/dump/mod.rs: `DumpOptions::verdicts`, prints ` init-verdict=<pattern|none|not-constant|constant>` on a VarDecl with an
+  initializer; kiln_driver/src/syntax_cmd.rs + help.rs: `-fdump-ast=verdicts`. Default dumps unchanged by construction (untested).
+  CHECK struct literals of DumpOptions without `..default()`: kiln_driver/src/snap_tests.rs:99, tests/front_end_overlay.rs:96.
+
+## Design decisions and why
+- Verdict stored in the existing `VarData.eval`; no new bit, so no format step expected.
+- "No later re-evaluation" is stateless: a NotConstant automatic local whose initializer evaluates constant NOW was refused because of
+  something defined later -> treat as unknown; if it still fails -> today's lazy refold (needed: `is_ce() ? x : 9` gives 9 in clang and kiln;
+  defer/ir_isce.cpp). The check runs with code generation's fold modes off, so a float-UB failure is not taken for such a case.
+  Known corner: `is_ce() ? bad : f(0)`.
+- clang (defer/*.cpp, probed on 22 and 19): a READ local is never revised, in ordinary, inline, static, template, lambda and member functions
+  (all five bcp_* give 55 in clang 22/19/g++, 30 in kiln main). An ADDRESS-only local in an inline function is folded at emission
+  (ir_inline.cpp stores 55): same value, IR differs. With i_ifce it goes on the list of known IR-only differences.
+- C is left unrecorded. Statics are WP-5584's: do not touch the last arm of `fold::prepass`, the fold per variable, or static/thread storage.
+
+## Tried, did not work / dropped
+- A stored "settled" bit (VarEval sentinel or VarSpec bit 24): risks a format step and is lost in module images.
+- Step 1: the switches without the static part broke o_sc, t_sc, m_static (55 -> 30). They must stay 55.
+- Changing the wrapper `EvalRoot::Expr`: it would charge written keys, hence Continuation.
+
+## Waits for WP-5584 (branch ext/wp-5584; still at 15068a2d8 with no commit at 05:12 EST)
+- Its code generation part (prepass honours NotConstant; fold per variable). Then `git merge --no-ff ext/wp-5584`, and again at its final
+  head (sha from the parent). Automatic programs that go through the prepass, and dup/order2.cpp + dup/ptr.cpp (61, kiln 36), count only on top of it.
+- In the prepass a NotConstant automatic's fallback fold must also be dropped when the initializer is constant only now; offer an Oven helper and
+  align it with their mechanism.
+
+## Results so far
+- Step 1 tables: main.tsv, ir/, units/, REPORT.md. Step 2: only defer/*.cpp (above). Expected end state: the 55 + 9 correct; the other 7
+  (o_s o_tl t_s t_tl t_lam r_static_const_ptr = WP-5584, x_bcp = WP-5620) named.
+
+## Exact next step
+1. `./cargo.sh build1.log build --profile harness -p kiln_driver --bin kiln --message-format short` in the background (cargo.sh wraps cargo-lane.sh);
+   fix compile errors, first in kiln_oven/src/lib.rs `declared_init_full`. Binary: $B/target-wp-5606/harness/kiln (needs a kiln++ link).
+2. `./run.sh <kiln++> after.tsv` (109 programs, 22 and 19), `./irdiff.sh <kiln++> after`, defer/ and dup/ programs; compare with main.tsv.
+3. Not started: tests (run, IR parity, conformance for m_sassert m_targ m_case m_constexpr m_nocap m_localclass m_narrow m_cap m_ref, accessor,
+   dump, host call, PCH/module replay), spec (ast.md 9.2 and new 29.8, oven.md, ast-dump.md 1, driver.md:123, host-calls.md 4), changelog.d/wp-5606.md,
+   exposure recount (instrument.patch, count.sh), corpus IR identity, cost, all gates, pr-body.md.
+   Stored words expected to change (unproved): `VarData.eval` of automatic const int/enum locals and automatic references; ConstStore growth;
+   `LetData.value` of a temporary bound to a never-read reference; exact-path answer digests.
+
+## Open questions
+- None that needs a ruling now. If a format step or a written-key change shows up: stop and report.
+
+---- step 1 state (old) ----
+# WP-5606 step 1 state: DONE
+- REPORT.md = the report (built by mkreport.py from report.in + result files)
+- instrument.patch = final throwaway instrumentation against 15068a2d8 (new file crates/kiln_ast/src/wp5606.rs included); switches KILN_WP5606 letters documented in it
+- kiln-instr4 = binary of that patch; k4++ links to it. count.sh/sum.py = exposure count (count2 = final, count2e = counting off, count2fix = switches on)
+- p/ programs, dup/ shared-initializer programs, client/ + coord/ client pairs, corpus.txt = tests corpus on/off comparison
+- worktree clean at 15068a2d8

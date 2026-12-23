@@ -1,0 +1,41 @@
+steps
+constexpr: evaluations count=30008 failed=0 immediate=0 wall-us=360128
+constexpr: steps count=120019
+constexpr: trials count=0 failed=0 steps=0 wall-us=0
+constexpr: evaluations count=30008 failed=0 immediate=0 wall-us=7285584
+constexpr: steps count=120019
+constexpr: trials count=0 failed=0 steps=0 wall-us=0
+differs: 20-local-constexpr-tuple.cpp level=22
+5c5
+< constexpr: interned frozen-bytes=160 refl-bytes=0 static-bytes=128
+---
+> constexpr: interned frozen-bytes=160 refl-bytes=0 static-bytes=112
+7c7
+< constexpr: trials count=4 failed=4 steps=8
+---
+> constexpr: trials count=2 failed=2 steps=4
+differs: 20-local-constexpr-tuple.cpp level=19
+5c5
+< constexpr: interned frozen-bytes=160 refl-bytes=0 static-bytes=128
+---
+> constexpr: interned frozen-bytes=160 refl-bytes=0 static-bytes=112
+7c7
+< constexpr: trials count=4 failed=4 steps=8
+---
+> constexpr: trials count=2 failed=2 steps=4
+runs=50
+rc=0
+ir expansion
+x86_64-unknown-linux-gnu level=22 files=126 with-IR=87 ir-differ=1 diag-differ=1
+DIAG $B/worktrees/wp-5619/tests/conformance/stmt.expand/iterating-large.cpp
+IR $B/worktrees/wp-5619/tests/conformance/stmt.expand/iterating-large.cpp
+x86_64-unknown-linux-gnu level=19 files=126 with-IR=87 ir-differ=0 diag-differ=0
+aarch64-unknown-linux-gnu level=22 files=126 with-IR=62 ir-differ=0 diag-differ=0
+aarch64-unknown-linux-gnu level=19 files=126 with-IR=62 ir-differ=0 diag-differ=0
+rc=1
+ir comparisons
+x86_64-unknown-linux-gnu level=22 files=85 with-IR=53 ir-differ=0 diag-differ=0
+x86_64-unknown-linux-gnu level=19 files=85 with-IR=53 ir-differ=0 diag-differ=0
+aarch64-unknown-linux-gnu level=22 files=85 with-IR=40 ir-differ=0 diag-differ=0
+aarch64-unknown-linux-gnu level=19 files=85 with-IR=40 ir-differ=0 diag-differ=0
+rc=0

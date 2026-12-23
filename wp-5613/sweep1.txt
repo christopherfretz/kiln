@@ -1,0 +1,6 @@
+partial-arg-closure-key-name written-ref-keys-sweep census (files=1): place-incomplete: unrecorded-selection 4  written-rows-under-declared-performer=0
+partial-arg-offsetof written-ref-keys-sweep census (files=1): place-incomplete: unrecorded-selection 2  written-rows-under-declared-performer=0
+partial-arg-reflect-name written-ref-keys-sweep census (files=1): place-incomplete: unrecorded-selection 3  written-rows-under-declared-performer=0
+partial-arg-requires-unrowed-name written-ref-keys-sweep census (files=1): place-incomplete: unrecorded-selection 1  written-rows-under-declared-performer=0
+deduction-requires-unrowed-name written-ref-keys-sweep census (files=1): place-incomplete: none  written-rows-under-declared-performer=0
+subst-partial-requires-false written-ref-keys-sweep census (files=1): place-incomplete: unrecorded-selection 54  written-rows-under-declared-performer=0

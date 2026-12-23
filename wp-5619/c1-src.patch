@@ -1,0 +1,337 @@
+diff --git a/crates/kiln_ast/src/decl.rs b/crates/kiln_ast/src/decl.rs
+index 3774ab844..8d9f30710 100644
+--- a/crates/kiln_ast/src/decl.rs
++++ b/crates/kiln_ast/src/decl.rs
+@@ -3374,6 +3374,50 @@ impl DeclArena {
+         r
+     }
+ 
++    /// Retires variable `v`: its initializer, `constexpr`, evaluation
++    /// state and static-initialization fact are gone, so every accessor
++    /// answers for it as for a variable declared without an initializer
++    /// (spec/ast.md §2.4, §5.1; WP-5619). The only way an initializer is
++    /// ever cleared. It is for a variable sema made for a computation of
++    /// its own and that no statement, binding, capture or record names.
++    ///
++    /// # Panics
++    /// If `v` is not a variable; in debug builds also if it is not
++    /// [`DeclArena::var_is_synthesized`] or has no initializer.
++    pub fn retire_init(&mut self, v: DeclId) {
++        debug_assert!(self.var_is_synthesized(v), "{v:?} is written in the source");
++        let d = self.var_mut(v);
++        debug_assert!(d.init.is_some(), "{v:?} has no initializer to retire");
++        d.init = None;
++        d.spec =
++            VarSpec(d.spec.with_constexpr(false).0 & !crate::static_init::FACT_MASK);
++        d.eval = VarEval::default();
++        self.bump_decl_gen();
++    }
++
++    /// Whether sema made variable `v`: it is implicit; or it is a local of
++    /// a defaulted function, which has none in the source; or it is an
++    /// unnamed structured binding declaration whose bindings all stand at
++    /// its own location (a written one's stand after its `[`).
++    pub fn var_is_synthesized(&self, v: DeclId) -> bool {
++        let n = self.get(v);
++        if n.kind() != DeclKind::Var {
++            return false;
++        }
++        n.has(DeclFlags::IMPLICIT)
++            || n.ctx()
++                .and_then(|c| self.function(c))
++                .is_some_and(|f| f.spec.defaulted() != Defaulted::No)
++            || n.name() == DeclName::EMPTY
++                && self.decomp_bindings(v).is_some()
++                && self
++                    .cold
++                    .binding_decomp
++                    .iter()
++                    .filter(|&(_, &d)| d == v)
++                    .all(|(b, _)| self.get(b).loc() == n.loc())
++    }
++
+     /// Records the block-scope local object index (`Ast::local_index`,
+     /// spec/ast.md §4.2; WP-4833) on variable `v`.
+     pub fn set_local_index(&mut self, v: DeclId, index: u32) {
+diff --git a/crates/kiln_sema/src/expansion.rs b/crates/kiln_sema/src/expansion.rs
+index 51b0e8cd9..58e799bcc 100644
+--- a/crates/kiln_sema/src/expansion.rs
++++ b/crates/kiln_sema/src/expansion.rs
+@@ -319,6 +319,28 @@ impl Sema<'_, '_> {
+         self.builder().var(h, ty, spec, None)
+     }
+ 
++    /// Retires those of `vars`, variables of an expansion statement that no
++    /// statement names, that still have an initializer
++    /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/sema.md §7.6a).
++    fn retire_expansion_vars(&mut self, vars: &[DeclId]) {
++        for &v in vars {
++            if self.ast.decls.var(v).is_some_and(|x| x.init.is_some()) {
++                self.ast.decls.retire_init(v);
++            }
++        }
++    }
++
++    /// Retires the structured binding declaration `v` of an abandoned
++    /// destructuring and the variables that hold its bindings
++    /// ([dcl.struct.bind]/7).
++    fn retire_decomposition(&mut self, v: DeclId) {
++        let mut vars = vec![v];
++        for b in self.decomp_binding_list(v) {
++            vars.extend(self.ast.decls.binding_var(b));
++        }
++        self.retire_expansion_vars(&vars);
++    }
++
+     /// Whether `d` is the error of a use of an enclosing function's
+     /// local that cannot be captured (`err_lambda_impcap` and kin).
+     fn is_capture_error(d: &kiln_diag::Diag) -> bool {
+@@ -364,7 +386,8 @@ impl Sema<'_, '_> {
+ 
+     /// The `constexpr` declaration of a destructuring expansion
+     /// statement over `e`, built by `f(bind)` (spec/sema.md "Expansion
+-    /// statements"), always by reference ([stmt.expand]/5.3 declares
++    /// statements"; the declaration made goes to its last argument, and an
++    /// abandoned attempt's is retired), always by reference ([stmt.expand]/5.3 declares
+     /// `constexpr auto&& [u...] = e`): a prvalue's temporary is bound by
+     /// the automatic `constexpr` reference ([`RangeBind::Automatic`], in
+     /// every mode; a reference to an automatic temporary is a constant
+@@ -378,14 +401,18 @@ impl Sema<'_, '_> {
+     fn expansion_fallback<T>(
+         &mut self,
+         e: ExprId,
+-        f: impl Fn(&mut Self, RangeBind) -> Option<T>,
++        f: impl Fn(&mut Self, RangeBind, &mut Option<DeclId>) -> Option<T>,
+     ) -> Option<T> {
+         let attempt = |s: &mut Self, bind: RangeBind| {
+             let tl = s.token_less_rollback_mark();
+-            let (r, stash) = s.capturing(|s| f(s, bind));
++            let mut made = None;
++            let (r, stash) = s.capturing(|s| f(s, bind, &mut made));
+             let r = r.filter(|_| !stash.has_error());
+             if r.is_none() {
+                 s.rollback_token_less(tl);
++                if let Some(v) = made {
++                    s.retire_decomposition(v);
++                }
+             }
+             (r, stash)
+         };
+@@ -428,8 +455,9 @@ impl Sema<'_, '_> {
+     /// `*iter`. N is counted on `begin-expr` and `end-expr` as a constant
+     /// expression: on the `constexpr` variables `__begin` and `__end`
+     /// when they are (`__end` is not part of the rewrite: it is built
+-    /// only to count, and never declared in the prelude), else on their
+-    /// initializers ([`Sema::expansion_runtime_size`]). These implicit
++    /// only to count, never declared in the prelude, and retired once N is
++    /// known), else on their initializers
++    /// ([`Sema::expansion_runtime_size`]). These implicit
+     /// variables follow C++26 in every mode (`Sema::expansion_vars`). The
+     /// prelude and the elements.
+     fn expansion_iterating(
+@@ -516,6 +544,7 @@ impl Sema<'_, '_> {
+             n
+         } else {
+             if let Some(one) = self.expansion_count_elements(begin, end, bind, diff, colon) {
++                self.retire_expansion_vars(&[end]);
+                 return match one {
+                     OnePass::Elements(elems) => {
+                         self.expansion_increment_constant(inc, elems.len() as u64, colon)?;
+@@ -526,6 +555,7 @@ impl Sema<'_, '_> {
+             }
+             self.expansion_size(begin, end, diff, colon)?
+         };
++        self.retire_expansion_vars(&[end]);
+         self.expansion_increment_constant(inc, n, colon)?;
+         let mut elems = Vec::new();
+         for i in 0..n {
+@@ -680,8 +710,9 @@ impl Sema<'_, '_> {
+     /// evaluated once per element rather than once for the count and
+     /// once for the element (`begin != end` for `i == 0`, as
+     /// [`Sema::expansion_size`]; the `__iter` built for `i == N` is
+-    /// dropped). `None` when anything fails, with nothing diagnosed: the
+-    /// separate count and elements then run and diagnose.
++    /// retired). `None` when anything fails, with nothing diagnosed and
++    /// every `__iter` built here retired: the separate count and elements
++    /// then run and diagnose.
+     /// [`OnePass::Capped`] after the 2^20 element limit is diagnosed.
+     fn expansion_count_elements(
+         &mut self,
+@@ -692,6 +723,7 @@ impl Sema<'_, '_> {
+         colon: Loc,
+     ) -> Option<OnePass> {
+         let tl = self.token_less_rollback_mark();
++        let made = self.expansion_vars.len();
+         let (r, stash) = self.capturing(|s| {
+             if !s.expansion_more(begin, end, colon)? {
+                 return Some(OnePass::Elements(Vec::new()));
+@@ -700,6 +732,7 @@ impl Sema<'_, '_> {
+             for i in 0..MAX_ITERATING {
+                 let iter = s.expansion_iter(begin, i, bind, diff, colon)?;
+                 if i > 0 && !s.expansion_more(iter, end, colon)? {
++                    s.retire_expansion_vars(&[iter]);
+                     return Some(OnePass::Elements(elems));
+                 }
+                 let ds = s.act_on_decl_stmt(&[iter], colon);
+@@ -709,6 +742,8 @@ impl Sema<'_, '_> {
+         });
+         if r.is_none() || stash.has_error() {
+             self.rollback_token_less(tl);
++            let made = self.expansion_vars.split_off(made);
++            self.retire_expansion_vars(&made);
+             return None;
+         }
+         self.release(stash, Vec::new());
+@@ -1044,14 +1079,19 @@ impl Sema<'_, '_> {
+     ) -> Option<(Vec<StmtId>, Vec<Element>)> {
+         let (v, prelude, elems) = if constexpr {
+             // Each attempt's bindings stay out of the enclosing scope.
+-            self.expansion_fallback(e, |s, bind| {
++            self.expansion_fallback(e, |s, bind, made| {
+                 s.push_scope(ScopeKind::Block);
+-                let r = s.expansion_decomp(e, Some(bind), colon);
++                let r = s.expansion_decomp(e, Some(bind), colon, made);
+                 s.pop_scope();
+                 r
+             })?
+         } else {
+-            self.expansion_decomp(e, None, colon)?
++            let mut made = None;
++            let r = self.expansion_decomp(e, None, colon, &mut made);
++            if let (None, Some(v)) = (&r, made) {
++                self.retire_decomposition(v);
++            }
++            r?
+         };
+         // [class.temporary]/9 (CWG3043): the expansion-initializer's
+         // temporaries persist for the lifetime of the reference (an
+@@ -1065,12 +1105,14 @@ impl Sema<'_, '_> {
+ 
+     /// `auto&& [__u...] = e;`, or for a `constexpr` one (`bind` given)
+     /// `[static] constexpr auto&& [__u...] = e;` as `bind` says: the
+-    /// decomposition, its declaration and its bindings.
++    /// decomposition, its declaration and its bindings. `made` gets the
++    /// decomposition even when it fails.
+     fn expansion_decomp(
+         &mut self,
+         e: ExprId,
+         bind: Option<RangeBind>,
+         colon: Loc,
++        made: &mut Option<DeclId>,
+     ) -> Option<(DeclId, Vec<StmtId>, Vec<Element>)> {
+         let mut ds = DeclSpec::new(colon);
+         let _ = ds.set_base(TypeSpecKind::Auto, None, colon);
+@@ -1094,6 +1136,7 @@ impl Sema<'_, '_> {
+         let auto = self.type_from_declspec_at(&ds, colon);
+         let ty = self.ast.types.rvalue_ref_to(auto);
+         let v = self.declare_decomposition(&ds, ty, &d, &dc, false);
++        *made = Some(v);
+         // `e` was parsed (or substituted) long before this declaration,
+         // whose full-expression it ends: its temporaries are this
+         // initializer's cleanups, as for a shared subexpression.
+@@ -1281,7 +1324,11 @@ impl Substituter<'_, '_, '_> {
+         // statements nested in its elements) are known while it expands.
+         let mark = self.sema.expansion_vars.len();
+         let r = self.expand_expansion_in(init, src, data, depth, loc);
+-        self.sema.expansion_vars.truncate(mark);
++        let vars = self.sema.expansion_vars.split_off(mark);
++        if r.is_err() {
++            // There is no statement: nothing names what was built for it.
++            self.sema.retire_expansion_vars(&vars);
++        }
+         r
+     }
+ 
+diff --git a/spec/ast.md b/spec/ast.md
+index 8d04cffae..564c7631f 100644
+--- a/spec/ast.md
++++ b/spec/ast.md
+@@ -98,6 +98,7 @@ After a node is created its header and side record are immutable, except:
+ |---|---|---|
+ | `FunctionData.body` | once (definition parsed or instantiated) | sema |
+ | `VarData.init`, `VarData.eval` | init once; eval state machine §9.2 | sema / Oven via bridge |
++| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state and its static-initialization fact: a variable sema made for a computation of its own, which no statement, binding, capture or record names (§5.1; WP-5619). It stays as an implicit variable without an initializer | sema |
+ | `RecordData` definition data, `members` | while the class is being defined; frozen at `}` (except `define_aggregate`, §10, and the row below) | sema |
+ | `DeclArena::completed_records` | append-only: each class definition at its `}` (`complete_definition`; instantiations included), read as the layout dump's order (spec/abi.md §8.4; WP-324) | sema via builder |
+ | `DeclArena::top_level_ends` | append-only: (last member of the TU's member list, class-completion epoch) at the end of each top-level declaration of the TU (`end_top_level_decl`, called by the parser); a TU member belongs to the first end at or after it in the list, the classes complete to codegen there (spec/codegen.md §7z; WP-492) | parser |
+@@ -10760,6 +10761,19 @@ struct ExprNode {        // 20 bytes
+      difference-type counting literals, and `expansion_more`'s per-element
+      `!=` probes in `expansion_count_elements` — and attribute argument
+      expressions whose evaluated value is stored on the `AttrNode`).
++     **Initializers of retired variables** (WP-5619): a variable that
++     sema made only for such an evaluation, or in an attempt it
++     abandoned, and that no statement, binding, capture or record names,
++     loses its initializer once the evaluation is over
++     (`DeclArena::retire_init`, §2.4). It stays in the arena without an
++     initializer, through every accessor, also when read back from a PCH
++     and in a module importer. Retired are, of an expansion statement
++     (`spec/sema.md` §7.6a): `__end`, whose `end-expr` is therefore not
++     reachable from a declaration; each `__iter` that is no element's;
++     and an abandoned structured binding declaration with the `__u`
++     variables that held its bindings; and every variable of a statement
++     that failed. The bindings of a retired declaration go with it: no
++     statement names them either.
+   4. **Folded `NoOp` casts and error recovery** (replacing an inner
+      `ImplicitCastExpr <NoOp>` with a combined one under write-once
+      immutability, and discarded operands of `RecoveryExpr`).
+@@ -10843,7 +10857,8 @@ struct ExprNode {        // 20 bytes
+     `hunt_pch_snapshot_and_module_image`,
+     `pattern_node_error_expr_repro_and_variants`,
+     `sweep_conformance_error_reachability`).
+-  Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
++  Tests: `crates/kiln_parse/tests/expansion_held.rs` (retired variables),
++  `crates/kiln_parse/tests/orphan_exprs.rs`
+   (`repro_constexpr_unsigned_gt_zero`, `repro_non_constexpr_binary_lvalues`,
+   `repro_ordinary_call_callee_no_orphan_casts`,
+   `c_mode_ordinary_call_has_zero_orphans`, `binary_arithmetic_mixed_signedness`,
+diff --git a/spec/sema.md b/spec/sema.md
+index fcce685f2..40e1078db 100644
+--- a/spec/sema.md
++++ b/spec/sema.md
+@@ -14593,8 +14593,9 @@ template-declaration or explicit instantiation and gets clang's errors
+     is "invalid operands to binary expression" at the range, and an index
+     whose type is not `std::ptrdiff_t` is the braced cast
+     `D{i}` (`expansion_index`). `__end` is built for counting only (the
+-    draft's consteval lambda declares its own `e`) and is not in the
+-    prelude. A `__range` or `begin`/`end` call that fails stops the
++    draft's consteval lambda declares its own `e`), is not in the
++    prelude, and is retired once N is known (*Retired variables*, below).
++    A `__range` or `begin`/`end` call that fails stops the
+     statement (captured, `stash_has_error`), so no element is built
+     after the first error. *Implicit variables in constant evaluation*:
+     `__range`, `__begin`, `__end` and `__iter` (`Sema::expansion_vars`,
+@@ -14701,12 +14702,13 @@ template-declaration or explicit instantiation and gets clang's errors
+     first and the count tests `__iter != __end` (i = 0 tests `__begin !=
+     __end`, so an empty range never builds `__begin + 0`), so `__begin + i`
+     is resolved and evaluated once per element, not once for the count and
+-    again for the element; the `__iter` built for i = N is dropped. The
++    again for the element; the `__iter` built for i = N is retired. The
+     left operand of `!=` is then a `const` lvalue, as the wording's `i !=
+     end` names a variable, rather than the prvalue `__begin + i`. The pass
+     runs with its diagnostics captured; on any error (or a non-constant
+-    test) it is discarded and the separate count and element loop above
+-    run and diagnose, so diagnostics are unchanged. Per element it still
++    test) it is discarded, every `__iter` it built is retired, and the
++    separate count and element loop above run and diagnose, so
++    diagnostics are unchanged. Per element it still
+     resolves `+`, `!=` and unary `*` and evaluates `__iter`, the test and
+     the element (docs/status/perf-history.md "WP-467";
+     `tests/stress/expansion-iterating-user-iterator.cpp` budgets the
+@@ -14750,6 +14752,17 @@ template-declaration or explicit instantiation and gets clang's errors
+     copy. A dependent temporary is rebuilt per instantiation
+     (`shared-pattern-temporaries-run.cpp`, GCC oracle, run time and
+     constant evaluation).
++- **Retired variables** (WP-5619). A variable that the statement does not
++  declare keeps no initializer once it has served
++  (`DeclArena::retire_init`, spec/ast.md §2.4, §5.1): `__end`, every
++  `__iter` that is no element's, the structured binding declaration of an
++  abandoned `expansion_fallback` attempt with the variables holding its
++  `__u` ([dcl.struct.bind]/7), and, when the statement fails, everything
++  built for it. So a function's initialized variables are all declared by
++  its statements. Nothing reads the initializer afterwards: N is a number
++  by then, the evaluator's compiled constants hold values, and no
++  expression of the statement names the variable. Test:
++  `crates/kiln_parse/tests/expansion_held.rs`.
+ - **Binding a constexpr destructuring range** (`expansion_fallback`,
+   `RangeBind`; the iterating form does not use it since WP-1483).
+   The range is never copied. A prvalue initializer is bound as the

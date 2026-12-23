@@ -1,0 +1,35 @@
+bitfield plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 4 vo/poly/tmpl_never vo/mono/tmpl_never so/poly/tmpl_never so/mono/tmpl_never
+bound plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+cap/decltype_bound plain c22:no Z<16 c19:no Z<16 k22:no Z<1 k19:no Z<1 base:no Z<1 main:no Z<1 :: 2 ref/poly/plain/[=]/fn obj/poly/plain/[=]/fn
+cap/decltype_bound plain c22:no Z<4 c19:no Z<4 k22:no Z<1 k19:no Z<1 base:no Z<1 main:no Z<1 :: 4 call/poly/plain/[=]/fn call/mono/plain/[=]/fn ref/mono/plain/[=]/fn obj/mono/plain/[=]/fn
+cap/decltype_bound plain c22:no Z<8 c19:no Z<8 k22:no Z<1 k19:no Z<1 base:no Z<1 main:no Z<1 :: 24 call/poly/plain/[&]/fn call/poly/plain/[&](auto)/fn call/mono/plain/[&]/fn call/mono/plain/[&](auto)/fn
+cap/decltype_bound typeid c22:no Z<16 c19:no Z<16 k22:no Z<1 k19:no Z<1 base:no Z<1 main:no Z<1 :: 2 ref/poly/typeid/[=]/fn obj/poly/typeid/[=]/fn
+cap/decltype_bound typeid c22:no Z<4 c19:no Z<4 k22:no Z<1 k19:no Z<1 base:no Z<1 main:no Z<1 :: 1 call/poly/typeid/[=]/fn
+cap/decltype_bound typeid c22:no Z<8 c19:no Z<8 k22:no Z<1 k19:no Z<1 base:no Z<1 main:no Z<1 :: 12 call/poly/typeid/[&]/fn call/poly/typeid/[&](auto)/fn ref/poly/typeid/[&]/fn ref/poly/typeid/[&](auto)/fn
+cast_noexc plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+decltype_bound plain c22:INST c19:INST k22:no k19:no base:no main:no :: 4 vo/poly/ns vo/mono/ns so/poly/ns so/mono/ns
+decltype_bound typeid c22:INST c19:INST k22:no k19:no base:no main:INST :: 9 vr/poly/ns vr/poly/tmpl vr/poly/tmpl_never ce/poly/ns
+decltype_bound typeid c22:INST c19:INST k22:no k19:no base:no main:no :: 2 vo/poly/ns so/poly/ns
+decltype_bound typeid_g c22:INST c19:INST k22:no k19:no base:no main:INST :: 9 vr/poly/ns vr/poly/tmpl vr/poly/tmpl_never ce/poly/ns
+decltype_bound typeid_g c22:INST c19:INST k22:no k19:no base:no main:no :: 2 vo/poly/ns so/poly/ns
+decltype_new plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+decltype_targ plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+enum plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 4 vo/poly/tmpl_never vo/mono/tmpl_never so/poly/tmpl_never so/mono/tmpl_never
+noexcept_bound plain c22:INST c19:INST k22:no k19:no base:no main:no :: 4 vo/poly/ns vo/mono/ns so/poly/ns so/mono/ns
+noexcept_bound typeid c22:INST c19:INST k22:no k19:no base:no main:INST :: 9 vr/poly/ns vr/poly/tmpl vr/poly/tmpl_never ce/poly/ns
+noexcept_bound typeid c22:INST c19:INST k22:no k19:no base:no main:no :: 2 vo/poly/ns so/poly/ns
+noexcept_bound typeid_g c22:INST c19:INST k22:no k19:no base:no main:INST :: 9 vr/poly/ns vr/poly/tmpl vr/poly/tmpl_never ce/poly/ns
+noexcept_bound typeid_g c22:INST c19:INST k22:no k19:no base:no main:no :: 2 vo/poly/ns so/poly/ns
+noexcept_spec plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 4 vo/poly/tmpl_never vo/mono/tmpl_never so/poly/tmpl_never so/mono/tmpl_never
+noexcept_spec typeid c22:INST c19:INST k22:no k19:no base:no main:no :: 2 vo/poly/tmpl so/poly/tmpl
+noexcept_spec typeid_g c22:INST c19:INST k22:no k19:no base:no main:no :: 2 vo/poly/tmpl so/poly/tmpl
+sizeof_alias plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+sizeof_bound plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+sizeof_boundlist plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+sizeof_list typeid c22:INST c19:INST k22:no k19:no base:no main:no :: 3 vr/poly/tmpl ce/poly/tmpl sr/poly/tmpl
+sizeof_list typeid_g c22:INST c19:INST k22:no k19:no base:no main:no :: 3 vr/poly/tmpl ce/poly/tmpl sr/poly/tmpl
+sizeof_targ plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+static_assert plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 4 vo/poly/tmpl_never vo/mono/tmpl_never so/poly/tmpl_never so/mono/tmpl_never
+targ plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+typeid_bound plain c22:no c19:no k22:INST k19:INST base:INST main:INST :: 8 vo/poly/tmpl vo/poly/tmpl_never vo/mono/tmpl vo/mono/tmpl_never
+203 of 3090 rows differ from clang

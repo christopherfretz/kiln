@@ -1,0 +1,460 @@
+=== sp-client-using-enum
+  2 | template<int N> struct Bq { enum E { E1 = 1 }; };
+  3 | template<class T> int g(T t) { using enum [: ^^Bq<sizeof(t)>::E :]; return E1; }
+      3:25-3:26  type  'T' -> T@3:16 in=t@3:27
+      3:58-3:59  expr  't' -> t@3:27 in=g@3:23
+      3:48-3:50  nns  'Bq' -> Bq@2:24 in=g@3:23 routes=ord(::->Bq@2:24)
+      3:76-3:78  expr  'E1' -> (unresolved) in=g@3:23
+  4 | int z = g(1);
+      4:9-4:10  expr  'g' -> g<int>@3:23 found=g@3:23 in=z@4:5 adl-ns= routes=ord(::->g@3:23)
+  kiln rc=1 sp-client-using-enum.cpp:3:43: error: '[:...:]' is not an enumerated type ;; sp-client-using-enum.cpp:3:76: error: use of undeclared identifier 'E1'
+  gcc  rc=1 sp-client-using-enum.cpp:3:43: error: ‘using enum’ of dependent type ‘[: ^^Bq<sizeof (t)>::E :]’ [-Wtemplate-body] ;; sp-client-using-enum.cpp:3:76: error: ‘E1’ was not declared in this scope [-Wtemplate-body]
+=== sp-client-using-enum-twin
+  2 | template<int N> struct Bq { enum E { E1 = 1 }; };
+  3 | template<class T> int g(T t) { using enum Bq<sizeof(t)>::E; return E1; }
+      3:25-3:26  type  'T' -> T@3:16 in=t@3:27
+      3:53-3:54  expr  't' -> t@3:27 in=g@3:23
+      3:43-3:45  nns  'Bq' -> Bq@2:24 in=g@3:23 routes=ord(::->Bq@2:24)
+      3:58-3:59  using-decl  'E' -> (dependent) q=3:43 in=g@3:23 dep-lookup=type-member
+      3:68-3:70  expr  'E1' -> (unresolved) in=g@3:23
+  4 | int z = g(1);
+      4:9-4:10  expr  'g' -> g<int>@3:23 found=g@3:23 in=z@4:5 adl-ns= routes=ord(::->g@3:23)
+  kiln rc=1 sp-client-using-enum-twin.cpp:3:58: error: 'Bq<sizeof (t)>::E' is not an enumerated type ;; sp-client-using-enum-twin.cpp:3:68: error: use of undeclared identifier 'E1'
+  gcc  rc=1 sp-client-using-enum-twin.cpp:3:43: error: ‘using enum’ of dependent type ‘typename Bq<sizeof (t)>::E’ [-Wtemplate-body] ;; sp-client-using-enum-twin.cpp:3:68: error: ‘E1’ was not declared in this scope [-Wtemplate-body]
+=== sp-client-using-enum-typename
+  2 | template<int N> struct Bq { enum E { E1 = 1 }; };
+  3 | template<class T> int g(T t) { using enum [: ^^typename Bq<sizeof(t)>::E :]; return E1; }
+      3:25-3:26  type  'T' -> T@3:16 in=t@3:27
+      3:67-3:68  expr  't' -> t@3:27 in=g@3:23
+      3:57-3:59  nns  'Bq' -> Bq@2:24 in=g@3:23 routes=ord(::->Bq@2:24)
+      3:72-3:73  type  'E' -> (dependent) q=3:57 in=g@3:23 dep-lookup=type-member
+      3:85-3:87  expr  'E1' -> (unresolved) in=g@3:23
+  4 | int z = g(1);
+      4:9-4:10  expr  'g' -> g<int>@3:23 found=g@3:23 in=z@4:5 adl-ns= routes=ord(::->g@3:23)
+  kiln rc=1 sp-client-using-enum-typename.cpp:3:43: error: '[:...:]' is not an enumerated type ;; sp-client-using-enum-typename.cpp:3:85: error: use of undeclared identifier 'E1'
+  gcc  rc=1 sp-client-using-enum-typename.cpp:3:43: error: ‘using enum’ of dependent type ‘[: ^^typename Bq<sizeof (t)>::E :]’ [-Wtemplate-body] ;; sp-client-using-enum-typename.cpp:3:85: error: ‘E1’ was not declared in this scope [-Wtemplate-body]
+=== sp-client-using-enum-dep
+  2 | struct S { enum E { E1 = 1 }; }; struct R { enum E { E0, E1 }; };
+  3 | template<class T> int g(T t) { using enum [: ^^typename T::E :]; return E1; }
+      3:25-3:26  type  'T' -> T@3:16 in=t@3:27
+      3:57-3:58  nns  'T' -> T@3:16 in=g@3:23
+      3:60-3:61  type  'E' -> (dependent) q=3:57 in=g@3:23 dep-lookup=type-member
+      3:73-3:75  expr  'E1' -> (unresolved) in=g@3:23
+  4 | template<class T> int h(T t) { using enum T::E; return E1; }
+      4:25-4:26  type  'T' -> T@4:16 in=t@4:27
+      4:43-4:44  nns  'T' -> T@4:16 in=h@4:23
+      4:46-4:47  using-decl  'E' -> (dependent) q=4:43 in=h@4:23 dep-lookup=type-member
+      4:56-4:58  expr  'E1' -> (unresolved) in=h@4:23
+  5 | int z = g(S{}) + g(R{}) + h(S{}) + h(R{});
+      5:9-5:10  expr  'g' -> g<S>@3:23 found=g@3:23 in=z@5:5 how=both adl-ns=:: adl-cls=S@2:8 adl-bring=::<-S@2:8 routes=ord(::->g@3:23),adl-ns(::->g@3:23)
+      5:11-5:12  type  'S' -> S@2:8 in=z@5:5 routes=ord(::->S@2:8)
+      5:18-5:19  expr  'g' -> g<R>@3:23 found=g@3:23 in=z@5:5 how=both adl-ns=:: adl-cls=R@2:41 adl-bring=::<-R@2:41 routes=ord(::->g@3:23),adl-ns(::->g@3:23)
+      5:20-5:21  type  'R' -> R@2:41 in=z@5:5 routes=ord(::->R@2:41)
+      5:27-5:28  expr  'h' -> h<S>@4:23 found=h@4:23 in=z@5:5 how=both adl-ns=:: adl-cls=S@2:8 adl-bring=::<-S@2:8 routes=ord(::->h@4:23),adl-ns(::->h@4:23)
+      5:29-5:30  type  'S' -> S@2:8 in=z@5:5 routes=ord(::->S@2:8)
+      5:36-5:37  expr  'h' -> h<R>@4:23 found=h@4:23 in=z@5:5 how=both adl-ns=:: adl-cls=R@2:41 adl-bring=::<-R@2:41 routes=ord(::->h@4:23),adl-ns(::->h@4:23)
+      5:38-5:39  type  'R' -> R@2:41 in=z@5:5 routes=ord(::->R@2:41)
+  kiln rc=1 sp-client-using-enum-dep.cpp:3:43: error: '[:...:]' is not an enumerated type ;; sp-client-using-enum-dep.cpp:3:73: error: use of undeclared identifier 'E1' ;; sp-client-using-enum-dep.cpp:4:46: error: unknown type name E ;; sp-client-using-enum-dep.cpp:4:56: error: use of undeclared identifier 'E1'
+  gcc  rc=1 sp-client-using-enum-dep.cpp:3:43: error: ‘using enum’ of dependent type ‘[: ^^typename T::E :]’ [-Wtemplate-body] ;; sp-client-using-enum-dep.cpp:3:73: error: ‘E1’ was not declared in this scope [-Wtemplate-body] ;; sp-client-using-enum-dep.cpp:4:43: error: ‘using enum’ of dependent type ‘typename T::E’ [-Wtemplate-body] ;; sp-client-using-enum-dep.cpp:4:56: error: ‘E1’ was not declared in this scope [-Wtemplate-body]
+=== sp-using-enum-nondep
+  2 | namespace n { enum class E { a }; struct S { enum F { b }; }; }
+  3 | int c1() { using enum n::E; return (int)a; }
+      3:23-3:24  nns  'n' -> n@2:11 in=E@3:26 routes=ord(::->n@2:11)
+      3:26-3:27  using-decl  'E' -> n::E@2:26 q=3:23 in=E@3:26 routes=qual(n@2:11->n::E@2:26)
+      3:41-3:42  expr  'a' -> n::E::a@2:30 found=a@3:26 in=c1@3:5
+  4 | int c2() { using enum [: ^^n::E :]; return (int)a; }
+      4:28-4:29  nns  'n' -> n@2:11 in=E@4:23 routes=ord(::->n@2:11)
+      4:31-4:32  type  'E' -> n::E@2:26 q=4:28 in=E@4:23 routes=qual(n@2:11->n::E@2:26)
+      4:49-4:50  expr  'a' -> n::E::a@2:30 found=a@4:23 in=c2@4:5
+  5 | int c3() { using enum [: ^^n::S::F :]; return (int)b; }
+      5:28-5:29  nns  'n' -> n@2:11 in=F@5:23 routes=ord(::->n@2:11)
+      5:31-5:32  nns  'S' -> n::S@2:42 q=5:28 in=F@5:23 routes=qual(n@2:11->n::S@2:42)
+      5:34-5:35  type  'F' -> n::S::F@2:51 q=5:31 in=F@5:23
+      5:52-5:53  expr  'b' -> n::S::b@2:55 found=b@5:23 in=c3@5:5
+  6 | template<class T> int c4() { using enum [: ^^n::E :]; return (int)a; }
+      6:46-6:47  nns  'n' -> n@2:11 in=E@6:41 routes=ord(::->n@2:11)
+      6:49-6:50  type  'E' -> n::E@2:26 q=6:46 in=E@6:41 routes=qual(n@2:11->n::E@2:26)
+      6:67-6:68  expr  'a' -> n::E::a@2:30 found=a@6:41 in=c4@6:23
+  7 | int z = c4<int>();
+      7:9-7:11  expr  'c4' -> c4<int>@6:23 found=c4@6:23 in=z@7:5 adl-ns= routes=ord(::->c4@6:23)
+  kiln rc=0 
+  gcc  rc=0 
+=== sp-expr
+  2 | int f(); extern int v; struct S { int a; static int s; int g(); }; enum { e }; template<class T> int ft(); template<class T> constexpr int vt = 1;
+  3 | int a1() { return [: ^^f :](); }        int c1() { return f(); }
+      3:59-3:60  expr  'f' -> f@2:5 in=c1@3:45 adl-ns= routes=ord(::->f@2:5)
+  4 | int a2() { return [: ^^v :]; }          int c2() { return v; }
+      4:59-4:60  expr  'v' -> v@2:21 in=c2@4:45 routes=ord(::->v@2:21)
+  5 | int a3() { return [: ^^e :]; }          int c3() { return e; }
+      5:59-5:60  expr  'e' -> e@2:75 in=c3@5:45 routes=ord(::->e@2:75)
+  6 | int a4() { return [: ^^S::s :]; }       int c4() { return S::s; }
+      6:24-6:25  nns  'S' -> S@2:31 in=a4@6:5 routes=ord(::->S@2:31)
+      6:59-6:60  nns  'S' -> S@2:31 in=c4@6:45 routes=ord(::->S@2:31)
+      6:62-6:63  expr  's' -> S::s@2:53 q=6:59 in=c4@6:45
+  7 | auto a5 = &[: ^^S::a :];                auto c5 = &S::a;
+      7:17-7:18  nns  'S' -> S@2:31 in=a5@7:6 routes=ord(::->S@2:31)
+      7:52-7:53  nns  'S' -> S@2:31 in=c5@7:46 routes=ord(::->S@2:31)
+      7:55-7:56  expr  'a' -> S::a@2:39 q=7:52 in=c5@7:46
+  8 | auto a6 = &[: ^^S::g :];                auto c6 = &S::g;
+      8:17-8:18  nns  'S' -> S@2:31 in=a6@8:6 routes=ord(::->S@2:31)
+      8:52-8:53  nns  'S' -> S@2:31 in=c6@8:46 routes=ord(::->S@2:31)
+      8:55-8:56  expr  'g' -> S::g@2:60 q=8:52 in=c6@8:46
+  9 | int a7() { return template [: ^^ft :]<int>(); }  int c7() { return ft<int>(); }
+      9:68-9:70  expr  'ft' -> ft<int>@2:102 found=ft@2:102 in=c7@9:54 adl-ns= routes=ord(::->ft@2:102)
+ 10 | int a8() { return template [: ^^vt :]<int>; }    int c8() { return vt<int>; }
+      10:68-10:70  expr  'vt' -> vt@2:140 found=vt@2:140 in=c8@10:54 routes=ord(::->vt@2:140)
+ 11 | int a9() { return [: ^^ft<int> :](); }
+  kiln rc=0 
+  gcc  rc=0 
+=== sp-member
+  2 | struct S { int a; static int s; int g(); template<class T> int mt(); };
+  3 | int f(S o, S* p) { return o.[: ^^S::a :] + p->[: ^^S::a :] + o.[: ^^S::g :]() + o.[: ^^S::s :] + o.template [: ^^S::mt :]<int>(); }
+      3:7-3:8  type  'S' -> S@2:8 in=o@3:9 routes=ord(::->S@2:8)
+      3:12-3:13  type  'S' -> S@2:8 in=p@3:15 routes=ord(::->S@2:8)
+      3:27-3:28  expr  'o' -> o@3:9 in=f@3:5
+      3:34-3:35  nns  'S' -> S@2:8 in=f@3:5 routes=ord(::->S@2:8)
+      3:44-3:45  expr  'p' -> p@3:15 in=f@3:5
+      3:52-3:53  nns  'S' -> S@2:8 in=f@3:5 routes=ord(::->S@2:8)
+      3:62-3:63  expr  'o' -> o@3:9 in=f@3:5
+      3:69-3:70  nns  'S' -> S@2:8 in=f@3:5 routes=ord(::->S@2:8)
+      3:81-3:82  expr  'o' -> o@3:9 in=f@3:5
+      3:88-3:89  nns  'S' -> S@2:8 in=f@3:5 routes=ord(::->S@2:8)
+      3:98-3:99  expr  'o' -> o@3:9 in=f@3:5
+      3:114-3:115  nns  'S' -> S@2:8 in=f@3:5 routes=ord(::->S@2:8)
+  4 | int c(S o, S* p) { return o.S::a + p->S::a + o.S::g() + o.S::s + o.S::mt<int>(); }
+      4:7-4:8  type  'S' -> S@2:8 in=o@4:9 routes=ord(::->S@2:8)
+      4:12-4:13  type  'S' -> S@2:8 in=p@4:15 routes=ord(::->S@2:8)
+      4:27-4:28  expr  'o' -> o@4:9 in=c@4:5
+      4:29-4:30  nns  'S' -> S@2:8 in=c@4:5
+      4:32-4:33  member  'a' -> S::a@2:16 q=4:29 in=c@4:5
+      4:36-4:37  expr  'p' -> p@4:15 in=c@4:5
+      4:39-4:40  nns  'S' -> S@2:8 in=c@4:5
+      4:42-4:43  member  'a' -> S::a@2:16 q=4:39 in=c@4:5
+      4:46-4:47  expr  'o' -> o@4:9 in=c@4:5
+      4:48-4:49  nns  'S' -> S@2:8 in=c@4:5
+      4:51-4:52  member  'g' -> S::g@2:37 q=4:48 in=c@4:5
+      4:57-4:58  expr  'o' -> o@4:9 in=c@4:5
+      4:59-4:60  nns  'S' -> S@2:8 in=c@4:5
+      4:62-4:63  member  's' -> S::s@2:30 q=4:59 in=c@4:5
+      4:66-4:67  expr  'o' -> o@4:9 in=c@4:5
+      4:68-4:69  nns  'S' -> S@2:8 in=c@4:5
+      4:71-4:73  member  'mt' -> S::mt<int>@2:64 found=S::mt@2:64 q=4:68 in=c@4:5
+  kiln rc=0 
+  gcc  rc=0 
+=== sp-type
+  2 | struct S { struct M { int k; }; static int s; }; template<class T> struct CT { static int s; struct M { }; }; template<class T> using AT = T;
+      2:140-2:141  type  'T' -> T@2:126 in=AT@2:135
+  3 | typename [: ^^S :] a1;                  S c1;
+      3:15-3:16  type  'S' -> S@2:8 in=a1@3:20 routes=ord(::->S@2:8)
+      3:41-3:42  type  'S' -> S@2:8 in=c1@3:43 routes=ord(::->S@2:8)
+  4 | typename [: ^^S::M :] a2;               S::M c2;
+      4:15-4:16  nns  'S' -> S@2:8 in=a2@4:23 routes=ord(::->S@2:8)
+      4:18-4:19  type  'M' -> S::M@2:19 q=4:15 in=a2@4:23
+      4:41-4:42  nns  'S' -> S@2:8 in=c2@4:46 routes=ord(::->S@2:8)
+      4:44-4:45  type  'M' -> S::M@2:19 q=4:41 in=c2@4:46
+  5 | typename [: ^^CT :]<int> a3;            CT<int> c3;
+      5:41-5:43  template  'CT' -> CT@2:75 in=c3@5:49 routes=ord(::->CT@2:75)
+  6 | typename [: ^^AT :]<int> a4;            AT<int> c4;
+      6:41-6:43  template  'AT' -> AT@2:135 in=c4@6:49 routes=ord(::->AT@2:135)
+  7 | typename [: ^^CT<int> :] a5;            
+      7:15-7:17  template  'CT' -> CT@2:75 in=a5@7:26 routes=ord(::->CT@2:75)
+  8 | using a6 = [: ^^S :];                   using c6 = S;
+      8:17-8:18  type  'S' -> S@2:8 in=a6@8:7 routes=ord(::->S@2:8)
+      8:52-8:53  type  'S' -> S@2:8 in=c6@8:47 routes=ord(::->S@2:8)
+  9 | int a7 = [: ^^S :]::s;                  int c7 = S::s;
+      9:15-9:16  type  'S' -> S@2:8 in=a7@9:5 routes=ord(::->S@2:8)
+      9:21-9:22  expr  's' -> S::s@2:44 q=specifier:9:10 in=a7@9:5 routes=member(S@2:8->S::s@2:44)
+      9:50-9:51  nns  'S' -> S@2:8 in=c7@9:45 routes=ord(::->S@2:8)
+      9:53-9:54  expr  's' -> S::s@2:44 q=9:50 in=c7@9:45
+ 10 | typename [: ^^S :]::M a8;               S::M c8;
+      10:15-10:16  type  'S' -> S@2:8 in=a8@10:23 routes=ord(::->S@2:8)
+      10:21-10:22  type  'M' -> S::M@2:19 q=specifier:10:10 in=a8@10:23 routes=member(S@2:8->S::M@2:19)
+      10:41-10:42  nns  'S' -> S@2:8 in=c8@10:46 routes=ord(::->S@2:8)
+      10:44-10:45  type  'M' -> S::M@2:19 q=10:41 in=c8@10:46
+ 11 | int a9 = template [: ^^CT :]<int>::s;   int c9 = CT<int>::s;
+      11:36-11:37  expr  's' -> CT<int>::s@2:91 q=specifier:11:10 in=a9@11:5 routes=member(CT<int>@2:75->CT<int>::s@2:91)
+      11:50-11:52  nns  'CT' -> CT@2:75 in=c9@11:45 routes=ord(::->CT@2:75)
+      11:59-11:60  expr  's' -> CT<int>::s@2:91 q=11:50 in=c9@11:45
+ 12 | typename [: ^^CT :]<int>::M b1;         CT<int>::M d1;
+      12:27-12:28  type  'M' -> CT<int>::M@2:101 q=specifier:12:10 in=b1@12:29 routes=member(CT<int>@2:75->CT<int>::M@2:101)
+      12:41-12:43  nns  'CT' -> CT@2:75 in=d1@12:52 routes=ord(::->CT@2:75)
+      12:50-12:51  type  'M' -> CT<int>::M@2:101 q=12:41 in=d1@12:52
+  kiln rc=0 sp-type.cpp:11:36: warning: instantiation of variable 'CT<int>::s' required here, but no definition is available [-Wundefined-var-template]
+  gcc  rc=0 
+=== sp-base
+  2 | struct S { }; template<class T> struct CT { };
+  3 | struct A1 : [: ^^S :] { };              struct C1 : S { };
+      3:18-3:19  type  'S' -> S@2:8 in=A1@3:8 routes=ord(::->S@2:8)
+      3:53-3:54  base  'S' -> S@2:8 in=C1@3:48 routes=ord(::->S@2:8)
+  4 | struct A2 : [: ^^CT<int> :] { };        struct C2 : CT<int> { };
+      4:18-4:20  template  'CT' -> CT@2:40 in=A2@4:8 routes=ord(::->CT@2:40)
+      4:53-4:55  base  'CT' -> CT@2:40 in=C2@4:48 routes=ord(::->CT@2:40)
+  5 | struct A3 : [: ^^CT :]<int> { };
+  kiln rc=0 
+  gcc  rc=0 
+=== sp-base2
+  2 | struct S { }; template<class T> struct CT { };
+  3 | struct A3 : typename [: ^^CT :]<int> { };
+  kiln rc=0 
+  gcc  rc=0 
+=== sp-base3
+  2 | struct S { }; template<class T> struct CT { };
+  3 | struct A3 : template [: ^^CT :]<int> { };
+  kiln rc=1 sp-base3.cpp:3:13: error: expected class name
+  gcc  rc=1 sp-base3.cpp:3:13: error: expected class-name before ‘template’ ;; sp-base3.cpp:3:13: error: expected ‘{’ before ‘template’ ;; sp-base3.cpp:3:13: error: expected unqualified-id before ‘template’
+=== sp-namespace
+  2 | namespace q { namespace n { int x(); int y(); struct T { }; } namespace na = n; }
+      2:78-2:79  ns-alias  'n' -> q::n@2:25 in=q::na@2:73 routes=ord(q@2:11->q::n@2:25)
+  3 | int a1() { return [: ^^q::n :]::x(); }  int c1() { return q::n::x(); }
+      3:24-3:25  nns  'q' -> q@2:11 in=a1@3:5 routes=ord(::->q@2:11)
+      3:33-3:34  expr  'x' -> q::n::x@2:33 q=specifier:3:19 in=a1@3:5 routes=qual(q::n@2:25->q::n::x@2:33)
+      3:59-3:60  nns  'q' -> q@2:11 in=c1@3:45 routes=ord(::->q@2:11)
+      3:62-3:63  nns  'n' -> q::n@2:25 q=3:59 in=c1@3:45 routes=qual(q@2:11->q::n@2:25)
+      3:65-3:66  expr  'x' -> q::n::x@2:33 q=3:62 in=c1@3:45 routes=qual(q::n@2:25->q::n::x@2:33)
+  4 | int a2() { return [: ^^q::na :]::x(); } int c2() { return q::na::x(); }
+      4:24-4:25  nns  'q' -> q@2:11 in=a2@4:5 routes=ord(::->q@2:11)
+      4:34-4:35  expr  'x' -> q::n::x@2:33 q=specifier:4:19 in=a2@4:5 routes=qual(q::n@2:25->q::n::x@2:33)
+      4:59-4:60  nns  'q' -> q@2:11 in=c2@4:45 routes=ord(::->q@2:11)
+      4:62-4:64  nns  'na' -> q::na@2:73 q=4:59 in=c2@4:45 routes=qual(q@2:11->q::na@2:73)
+      4:66-4:67  expr  'x' -> q::n::x@2:33 q=4:62 in=c2@4:45 routes=qual(q::n@2:25->q::n::x@2:33)
+  5 | int a3() { return [: ^^:: :]::q::n::x(); }
+      5:31-5:32  nns  'q' -> q@2:11 q=specifier:5:19 in=a3@5:5 routes=qual(::->q@2:11)
+      5:34-5:35  nns  'n' -> q::n@2:25 q=5:31 in=a3@5:5 routes=qual(q@2:11->q::n@2:25)
+      5:37-5:38  expr  'x' -> q::n::x@2:33 q=5:34 in=a3@5:5 routes=qual(q::n@2:25->q::n::x@2:33)
+  6 | namespace b1 = [: ^^q::n :];            namespace d1 = q::n;
+      6:21-6:22  nns  'q' -> q@2:11 in=(tu) routes=ord(::->q@2:11)
+      6:56-6:57  nns  'q' -> q@2:11 in=d1@6:51 routes=ord(::->q@2:11)
+      6:59-6:60  ns-alias  'n' -> q::n@2:25 q=6:56 in=d1@6:51 routes=qual(q@2:11->q::n@2:25)
+  7 | namespace b2 = [: ^^q::na :];           namespace d2 = q::na;
+      7:21-7:22  nns  'q' -> q@2:11 in=(tu) routes=ord(::->q@2:11)
+      7:56-7:57  nns  'q' -> q@2:11 in=d2@7:51 routes=ord(::->q@2:11)
+      7:59-7:61  ns-alias  'na' -> q::na@2:73 q=7:56 in=d2@7:51 routes=qual(q@2:11->q::na@2:73)
+  8 | int a4() { using namespace [: ^^q::n :]; return x(); }  int c4() { using namespace q::n; return x(); }
+      8:33-8:34  nns  'q' -> q@2:11 in=a4@8:5 routes=ord(::->q@2:11)
+      8:49-8:50  expr  'x' -> q::n::x@2:33 in=a4@8:5 udir=q::n@8:12 adl-ns= routes=ord(::,udir=q::n@8:12->q::n::x@2:33)
+      8:84-8:85  nns  'q' -> q@2:11 in=using-directive@8:68 routes=ord(::->q@2:11)
+      8:87-8:88  using-directive  'n' -> q::n@2:25 q=8:84 in=using-directive@8:68 routes=qual(q@2:11->q::n@2:25)
+      8:97-8:98  expr  'x' -> q::n::x@2:33 in=c4@8:61 udir=q::n@8:68 adl-ns= routes=ord(::,udir=q::n@8:68->q::n::x@2:33)
+  9 | int a5() { using [: ^^q::n :]::y; return y(); }         int c5() { using q::n::y; return y(); }
+      9:23-9:24  nns  'q' -> q@2:11 in=y@9:32 routes=ord(::->q@2:11)
+      9:32-9:33  using-decl  'y' -> q::n::y@2:42 q=specifier:9:18 in=y@9:32 routes=qual(q::n@2:25->q::n::y@2:42)
+      9:42-9:43  expr  'y' -> q::n::y@2:42 found=y@9:32 in=a5@9:5 adl-ns= routes=ord(a5@9:5->y@9:32)
+      9:74-9:75  nns  'q' -> q@2:11 in=y@9:80 routes=ord(::->q@2:11)
+      9:77-9:78  nns  'n' -> q::n@2:25 q=9:74 in=y@9:80 routes=qual(q@2:11->q::n@2:25)
+      9:80-9:81  using-decl  'y' -> q::n::y@2:42 q=9:77 in=y@9:80 routes=qual(q::n@2:25->q::n::y@2:42)
+      9:90-9:91  expr  'y' -> q::n::y@2:42 found=y@9:80 in=c5@9:61 adl-ns= routes=ord(c5@9:61->y@9:80)
+ 10 | [: ^^q::n :]::T a6;                     q::n::T c6;
+      10:6-10:7  nns  'q' -> q@2:11 in=a6@10:17 routes=ord(::->q@2:11)
+      10:15-10:16  type  'T' -> q::n::T@2:54 q=specifier:10:1 in=a6@10:17 routes=qual(q::n@2:25->q::n::T@2:54)
+      10:41-10:42  nns  'q' -> q@2:11 in=c6@10:49 routes=ord(::->q@2:11)
+      10:44-10:45  nns  'n' -> q::n@2:25 q=10:41 in=c6@10:49 routes=qual(q@2:11->q::n@2:25)
+      10:47-10:48  type  'T' -> q::n::T@2:54 q=10:44 in=c6@10:49 routes=qual(q::n@2:25->q::n::T@2:54)
+  kiln rc=0 
+  gcc  rc=0 
+=== sp-targ
+  2 | int f(); extern int v; namespace n { } struct S { int a; }; template<class T> struct CT { };
+  3 | template<info R> struct G { }; template<auto V> struct H { }; template<class T> struct I { }; template<template<class> class T> struct J { };
+  4 | G<^^f> a1; G<^^v> a2; G<^^n> a3; G<^^S::a> a4; G<^^CT> a5; G<^^S> a6; G<^^CT<int>> a7;
+      4:1-4:2  template  'G' -> G@3:25 in=a1@4:8 routes=ord(::->G@3:25)
+      4:12-4:13  template  'G' -> G@3:25 in=a2@4:19 routes=ord(::->G@3:25)
+      4:23-4:24  template  'G' -> G@3:25 in=a3@4:30 routes=ord(::->G@3:25)
+      4:38-4:39  nns  'S' -> S@2:47 in=a4@4:44 routes=ord(::->S@2:47)
+      4:34-4:35  template  'G' -> G@3:25 in=a4@4:44 routes=ord(::->G@3:25)
+      4:48-4:49  template  'G' -> G@3:25 in=a5@4:56 routes=ord(::->G@3:25)
+      4:64-4:65  type  'S' -> S@2:47 in=a6@4:67 routes=ord(::->S@2:47)
+      4:60-4:61  template  'G' -> G@3:25 in=a6@4:67 routes=ord(::->G@3:25)
+      4:75-4:77  template  'CT' -> CT@2:86 in=a7@4:84 routes=ord(::->CT@2:86)
+      4:71-4:72  template  'G' -> G@3:25 in=a7@4:84 routes=ord(::->G@3:25)
+  5 | H<&f> c1; H<&v> c2; H<&S::a> c4; J<CT> c5; I<S> c6;
+      5:4-5:5  expr  'f' -> f@2:5 in=c1@5:7 routes=ord(::->f@2:5)
+      5:1-5:2  template  'H' -> H@3:56 in=c1@5:7 routes=ord(::->H@3:56)
+      5:14-5:15  expr  'v' -> v@2:21 in=c2@5:17 routes=ord(::->v@2:21)
+      5:11-5:12  template  'H' -> H@3:56 in=c2@5:17 routes=ord(::->H@3:56)
+      5:24-5:25  nns  'S' -> S@2:47 in=c4@5:30 routes=ord(::->S@2:47)
+      5:27-5:28  expr  'a' -> S::a@2:55 q=5:24 in=c4@5:30
+      5:21-5:22  template  'H' -> H@3:56 in=c4@5:30 routes=ord(::->H@3:56)
+      5:36-5:38  template  'CT' -> CT@2:86 in=c5@5:40 routes=ord(::->CT@2:86)
+      5:34-5:35  template  'J' -> J@3:136 in=c5@5:40 routes=ord(::->J@3:136)
+      5:46-5:47  type  'S' -> S@2:47 in=c6@5:49 routes=ord(::->S@2:47)
+      5:44-5:45  template  'I' -> I@3:88 in=c6@5:49 routes=ord(::->I@3:88)
+  6 | H<&[: ^^f :]> b1; I<typename [: ^^S :]> b2; I<typename [: ^^CT :]<int>> b4;
+      6:1-6:2  template  'H' -> H@3:56 in=b1@6:15 routes=ord(::->H@3:56)
+      6:35-6:36  type  'S' -> S@2:47 in=b2@6:41 routes=ord(::->S@2:47)
+      6:19-6:20  template  'I' -> I@3:88 in=b2@6:41 routes=ord(::->I@3:88)
+      6:45-6:46  template  'I' -> I@3:88 in=b4@6:73 routes=ord(::->I@3:88)
+  kiln rc=0 
+  gcc  rc=0 
+=== sp-targ-bad
+  2 | struct S { }; template<class T> struct I { };
+  3 | I<[: ^^S :]> b2;
+      3:1-3:2  template  'I' -> I@2:40 in=b2@3:14 routes=ord(::->I@2:40)
+  kiln rc=1 sp-targ-bad.cpp:3:3: error: unparenthesized splice expression cannot be used as a template argument
+  gcc  rc=1 sp-targ-bad.cpp:3:6: error: expected a reflection of an expression ;; sp-targ-bad.cpp:3:12: error: template argument 1 is invalid
+=== sp-targ-bad2
+  2 | template<class T> struct CT { }; template<template<class> class T> struct J { };
+  3 | J<template [: ^^CT :]> b3;
+      3:1-3:2  template  'J' -> J@2:75 in=b3@3:24 routes=ord(::->J@2:75)
+  kiln rc=1 sp-targ-bad2.cpp:3:15: error: splice after 'template' without a template argument list does not designate a function template
+  gcc  rc=1 sp-targ-bad2.cpp:3:15: error: expected a reflection of a function template ;; sp-targ-bad2.cpp:3:22: error: template argument 1 is invalid
+=== sp-nested
+  2 | int f(); struct S { int a; };
+  3 | constexpr info r = ^^f;
+  4 | constexpr info a1 = ^^[: r :];
+  5 | constexpr info a2 = ^^[: ^^f :];
+  6 | constexpr info a3 = ^^[: ^^S :]::a;
+      6:28-6:29  type  'S' -> S@2:17 in=a3@6:16 routes=ord(::->S@2:17)
+  7 | constexpr info a4 = ^^typename [: ^^S :];
+      7:37-7:38  type  'S' -> S@2:17 in=a4@7:16 routes=ord(::->S@2:17)
+  kiln rc=1 sp-nested.cpp:4:23: error: '^^' cannot be applied to this operand ;; sp-nested.cpp:4:23: error: expected ';' after top level declarator ;; sp-nested.cpp:5:23: error: '^^' cannot be applied to this operand ;; sp-nested.cpp:5:23: error: expected ';' after top level declarator
+  gcc  rc=1 sp-nested.cpp:4:23: error: ‘^^’ cannot be applied to this operand ;; sp-nested.cpp:5:23: error: ‘^^’ cannot be applied to this operand
+=== sp-dep
+  2 | template<class T> int a1(T o) { return o.[: ^^T::a :]; }
+      2:26-2:27  type  'T' -> T@2:16 in=o@2:28
+      2:40-2:41  expr  'o' -> o@2:28 in=a1@2:23
+      2:47-2:48  nns  'T' -> T@2:16 in=a1@2:23
+  3 | template<class T> int a2() { return [: ^^T::s :]; }
+      3:42-3:43  nns  'T' -> T@3:16 in=a2@3:23
+  4 | template<class T> auto a3() { return typename [: ^^typename T::M :]{}; }
+      4:61-4:62  nns  'T' -> T@4:16 in=a3@4:24
+      4:64-4:65  type  'M' -> (dependent) q=4:61 in=a3@4:24 dep-lookup=type-member
+      4:64-4:65  type  'M' -> S::M@8:40 spec=a3<S>@4:24
+  5 | template<class T> int a4() { return [: ^^T :]::s; }
+      5:42-5:43  type  'T' -> T@5:16 in=a4@5:23
+      5:48-5:49  expr  's' -> (dependent) q=specifier:5:37 in=a4@5:23 dep-lookup=type-member
+      5:48-5:49  expr  's' -> S::s@8:30 spec=a4<S>@5:23 routes=member(S@8:8->S::s@8:30)
+  6 | template<class T> int c1(T o) { return o.T::a; }
+      6:26-6:27  type  'T' -> T@6:16 in=o@6:28
+      6:40-6:41  expr  'o' -> o@6:28 in=c1@6:23
+      6:42-6:43  nns  'T' -> T@6:16 in=c1@6:23
+      6:45-6:46  member  'a' -> (dependent) q=6:42 in=c1@6:23 dep-lookup=type-member
+      6:45-6:46  member  'a' -> S::a@8:16 spec=c1<S>@6:23
+  7 | template<class T> int c2() { return T::s; }
+      7:37-7:38  nns  'T' -> T@7:16 in=c2@7:23
+      7:40-7:41  expr  's' -> (dependent) q=7:37 in=c2@7:23 dep-lookup=type-member
+      7:40-7:41  expr  's' -> S::s@8:30 spec=c2<S>@7:23
+  8 | struct S { int a; static int s; struct M { }; };
+  9 | int z1 = a1(S{}) + a2<S>() + a4<S>() + c1(S{}) + c2<S>(); auto z3 = a3<S>();
+      9:10-9:12  expr  'a1' -> a1<S>@2:23 found=a1@2:23 in=z1@9:5 how=both adl-ns=:: adl-cls=S@8:8 adl-bring=::<-S@8:8 routes=ord(::->a1@2:23),adl-ns(::->a1@2:23)
+      9:13-9:14  type  'S' -> S@8:8 in=z1@9:5 routes=ord(::->S@8:8)
+      9:23-9:24  type  'S' -> S@8:8 in=z1@9:5 routes=ord(::->S@8:8)
+      9:20-9:22  expr  'a2' -> a2<S>@3:23 found=a2@3:23 in=z1@9:5 adl-ns= routes=ord(::->a2@3:23)
+      9:33-9:34  type  'S' -> S@8:8 in=z1@9:5 routes=ord(::->S@8:8)
+      9:30-9:32  expr  'a4' -> a4<S>@5:23 found=a4@5:23 in=z1@9:5 adl-ns= routes=ord(::->a4@5:23)
+      9:40-9:42  expr  'c1' -> c1<S>@6:23 found=c1@6:23 in=z1@9:5 how=both adl-ns=:: adl-cls=S@8:8 adl-bring=::<-S@8:8 routes=ord(::->c1@6:23),adl-ns(::->c1@6:23)
+      9:43-9:44  type  'S' -> S@8:8 in=z1@9:5 routes=ord(::->S@8:8)
+      9:53-9:54  type  'S' -> S@8:8 in=z1@9:5 routes=ord(::->S@8:8)
+      9:50-9:52  expr  'c2' -> c2<S>@7:23 found=c2@7:23 in=z1@9:5 adl-ns= routes=ord(::->c2@7:23)
+      9:72-9:73  type  'S' -> S@8:8 in=z3@9:64 routes=ord(::->S@8:8)
+      9:69-9:71  expr  'a3' -> a3<S>@4:24 found=a3@4:24 in=z3@9:64 adl-ns= routes=ord(::->a3@4:24)
+  kiln rc=0 
+  gcc  rc=0 
+=== sp-dep-base
+  2 | struct S { }; template<class T> struct D : [: ^^T :] { }; template<class T> struct C : T { }; D<S> z; C<S> y;
+      2:49-2:50  type  'T' -> T@2:30 in=D@2:40
+      2:88-2:89  base  'T' -> T@2:74 in=C@2:84
+      2:97-2:98  type  'S' -> S@2:8 in=z@2:100 routes=ord(::->S@2:8)
+      2:95-2:96  template  'D' -> D@2:40 in=z@2:100 routes=ord(::->D@2:40)
+      2:105-2:106  type  'S' -> S@2:8 in=y@2:108 routes=ord(::->S@2:8)
+      2:103-2:104  template  'C' -> C@2:84 in=y@2:108 routes=ord(::->C@2:84)
+  3 | template<class T> struct D2 : [: ^^typename T::M :] { }; template<class T> struct C2 : T::M { }; struct R { struct M { }; }; D2<R> z2; C2<R> y2;
+      3:45-3:46  nns  'T' -> T@3:16 in=D2@3:26
+      3:48-3:49  type  'M' -> (dependent) q=3:45 in=D2@3:26 dep-lookup=type-member
+      3:48-3:49  type  'M' -> R::M@3:116 spec=D2<R>@3:26
+      3:88-3:89  nns  'T' -> T@3:73 in=C2@3:83
+      3:91-3:92  base  'M' -> (dependent) q=3:88 in=C2@3:83 dep-lookup=type-member
+      3:91-3:92  base  'M' -> R::M@3:116 spec=C2<R>@3:83
+      3:129-3:130  type  'R' -> R@3:105 in=z2@3:132 routes=ord(::->R@3:105)
+      3:126-3:128  template  'D2' -> D2@3:26 in=z2@3:132 routes=ord(::->D2@3:26)
+      3:139-3:140  type  'R' -> R@3:105 in=y2@3:142 routes=ord(::->R@3:105)
+      3:136-3:138  template  'C2' -> C2@3:83 in=y2@3:142 routes=ord(::->C2@3:83)
+  kiln rc=0 
+  gcc  rc=0 
+=== sp-named
+  2 | int f(); namespace n { int x(); } struct S { int a; }; template<class T> struct CT { };
+  3 | constexpr info rf = ^^f, rn = ^^n, rs = ^^S, ra = ^^S::a, rt = ^^CT;
+      3:43-3:44  type  'S' -> S@2:42 in=rs@3:36 routes=ord(::->S@2:42)
+      3:53-3:54  nns  'S' -> S@2:42 in=ra@3:46 routes=ord(::->S@2:42)
+  4 | int a1() { return [: rf :]() + [: rn :]::x() + S{}.[: ra :]; }
+      4:22-4:24  expr  'rf' -> rf@3:16 in=a1@4:5 routes=ord(::->rf@3:16)
+      4:35-4:37  expr  'rn' -> rn@3:26 in=a1@4:5 routes=ord(::->rn@3:26)
+      4:42-4:43  expr  'x' -> n::x@2:28 q=specifier:4:32 in=a1@4:5 routes=qual(n@2:20->n::x@2:28)
+      4:48-4:49  type  'S' -> S@2:42 in=a1@4:5 routes=ord(::->S@2:42)
+      4:55-4:57  expr  'ra' -> ra@3:46 in=a1@4:5 routes=ord(::->ra@3:46)
+  5 | typename [: rs :] a2; typename [: rt :]<int> a3; struct A4 : [: rs :] { }; namespace al = [: rn :];
+      5:13-5:15  expr  'rs' -> rs@3:36 in=a2@5:19 routes=ord(::->rs@3:36)
+      5:35-5:37  expr  'rt' -> rt@3:59 in=a3@5:46 routes=ord(::->rt@3:59)
+      5:65-5:67  expr  'rs' -> rs@3:36 in=A4@5:57 routes=ord(::->rs@3:36)
+      5:94-5:96  expr  'rn' -> rn@3:26 in=(tu) routes=ord(::->rn@3:26)
+  6 | int a5() { using namespace [: rn :]; return x(); }
+      6:31-6:33  expr  'rn' -> rn@3:26 in=a5@6:5 routes=ord(::->rn@3:26)
+      6:45-6:46  expr  'x' -> n::x@2:28 in=a5@6:5 udir=n@6:12 adl-ns= routes=ord(::,udir=n@6:12->n::x@2:28)
+  kiln rc=0 
+  gcc  rc=0 
+=== ann-1
+  2 | struct A { int v; }; constexpr int k = 1; consteval int fn(info) { return 2; } int f(); struct S { int a; };
+  3 | [[=k]] int a1; [[=A{k}]] int a2; [[=fn(^^f)]] int a3; [[=^^f]] int a4; [[=^^S::a, =^^S]] void a5(); struct [[=^^f]] a6 { [[=^^S::a]] int m; }; enum class [[=^^f]] a7 { x [[=^^f]] };
+      3:4-3:5  expr  'k' -> k@2:36 in=a1@3:12 routes=ord(::->k@2:36)
+      3:19-3:20  type  'A' -> A@2:8 in=a2@3:30 routes=ord(::->A@2:8)
+      3:21-3:22  expr  'k' -> k@2:36 in=a2@3:30 routes=ord(::->k@2:36)
+      3:37-3:39  expr  'fn' -> fn@2:57 in=a3@3:51 adl-ns= routes=ord(::->fn@2:57)
+      3:77-3:78  nns  'S' -> S@2:96 in=a5@3:95 routes=ord(::->S@2:96)
+      3:86-3:87  type  'S' -> S@2:96 in=a5@3:95 routes=ord(::->S@2:96)
+      3:127-3:128  nns  'S' -> S@2:96 in=a6::m@3:138 routes=ord(::->S@2:96)
+  4 | int c1 = k; A c2{k};
+      4:10-4:11  expr  'k' -> k@2:36 in=c1@4:5 routes=ord(::->k@2:36)
+      4:13-4:14  type  'A' -> A@2:8 in=c2@4:15 routes=ord(::->A@2:8)
+      4:18-4:19  expr  'k' -> k@2:36 in=c2@4:15 routes=ord(::->k@2:36)
+  5 | void a8([[=^^f]] int p);
+  6 | namespace [[=^^f]] a9 { }
+  kiln rc=0 
+  gcc  rc=0 
+=== ann-dep
+  2 | template<class T> struct X { [[=^^T::a]] int m; [[=T::k]] int n; };
+      2:35-2:36  nns  'T' -> T@2:16 in=X::m@2:46
+      2:52-2:53  nns  'T' -> T@2:16 in=X::n@2:63
+      2:55-2:56  expr  'k' -> (dependent) q=2:52 in=X::n@2:63 dep-lookup=type-member
+      2:55-2:56  expr  'k' -> S::k@3:40 spec=X<S>@2:26
+  3 | struct S { int a; static constexpr int k = 1; };
+  4 | X<S> x;
+      4:3-4:4  type  'S' -> S@3:8 in=x@4:6 routes=ord(::->S@3:8)
+      4:1-4:2  template  'X' -> X@2:26 in=x@4:6 routes=ord(::->X@2:26)
+  5 | template<class T> [[=^^T::a]] void g(); void h() { g<S>(); }
+      5:24-5:25  nns  'T' -> T@5:16 in=g@5:36
+      5:54-5:55  type  'S' -> S@3:8 in=h@5:46 routes=ord(::->S@3:8)
+      5:52-5:53  expr  'g' -> g<S>@5:36 found=g@5:36 in=h@5:46 adl-ns= routes=ord(::->g@5:36)
+  kiln rc=0 
+  gcc  rc=0 
+=== ceb-1
+  2 | int f(); extern int v; struct S { int a; }; namespace n { } consteval void use(info) { }
+  3 | consteval { use(^^f); use(^^v); use(^^S::a); use(^^n); use(^^S); (void)f; }
+      3:13-3:16  expr  'use' -> use@2:76 in=(lambda)::operator()@3:1 adl-ns= routes=ord(::->use@2:76)
+      3:23-3:26  expr  'use' -> use@2:76 in=(lambda)::operator()@3:1 adl-ns= routes=ord(::->use@2:76)
+      3:33-3:36  expr  'use' -> use@2:76 in=(lambda)::operator()@3:1 adl-ns= routes=ord(::->use@2:76)
+      3:39-3:40  nns  'S' -> S@2:31 in=(lambda)::operator()@3:1 routes=ord(::->S@2:31)
+      3:46-3:49  expr  'use' -> use@2:76 in=(lambda)::operator()@3:1 adl-ns= routes=ord(::->use@2:76)
+      3:56-3:59  expr  'use' -> use@2:76 in=(lambda)::operator()@3:1 adl-ns= routes=ord(::->use@2:76)
+      3:62-3:63  type  'S' -> S@2:31 in=(lambda)::operator()@3:1 routes=ord(::->S@2:31)
+      3:72-3:73  expr  'f' -> f@2:5 in=(lambda)::operator()@3:1 routes=ord(::->f@2:5)
+  4 | struct Q { int b; consteval { use(^^b); use(^^f); use(^^Q::b); } };
+      4:31-4:34  expr  'use' -> use@2:76 in=Q::(lambda)::operator()@4:19 adl-ns= routes=ord(::->use@2:76)
+      4:41-4:44  expr  'use' -> use@2:76 in=Q::(lambda)::operator()@4:19 adl-ns= routes=ord(::->use@2:76)
+      4:51-4:54  expr  'use' -> use@2:76 in=Q::(lambda)::operator()@4:19 adl-ns= routes=ord(::->use@2:76)
+      4:57-4:58  nns  'Q' -> Q@4:8 in=Q::(lambda)::operator()@4:19 how=injected
+  5 | template<class T> struct X { int b; consteval { use(^^T::a); use(^^b); use(^^f); } };
+      5:49-5:52  expr  'use' -> use@2:76 in=X::(lambda)::operator()@5:37 adl-ns= routes=ord(::->use@2:76)
+      5:55-5:56  nns  'T' -> T@5:16 in=X::(lambda)::operator()@5:37
+      5:62-5:65  expr  'use' -> use@2:76 in=X::(lambda)::operator()@5:37 adl-ns= routes=ord(::->use@2:76)
+      5:72-5:75  expr  'use' -> use@2:76 in=X::(lambda)::operator()@5:37 adl-ns= routes=ord(::->use@2:76)
+  6 | X<S> x;
+      6:3-6:4  type  'S' -> S@2:31 in=x@6:6 routes=ord(::->S@2:31)
+      6:1-6:2  template  'X' -> X@5:26 in=x@6:6 routes=ord(::->X@5:26)
+  7 | template<class T> void g() { consteval { use(^^T::a); use(^^f); } } void h() { g<S>(); }
+      7:42-7:45  expr  'use' -> use@2:76 in=g()::(lambda)::operator()@7:30 adl-ns= routes=ord(::->use@2:76)
+      7:48-7:49  nns  'T' -> T@7:16 in=g()::(lambda)::operator()@7:30
+      7:55-7:58  expr  'use' -> use@2:76 in=g()::(lambda)::operator()@7:30 adl-ns= routes=ord(::->use@2:76)
+      7:82-7:83  type  'S' -> S@2:31 in=h@7:74 routes=ord(::->S@2:31)
+      7:80-7:81  expr  'g' -> g<S>@7:24 found=g@7:24 in=h@7:74 adl-ns= routes=ord(::->g@7:24)
+  ?? spec-miss  5:82 spec=X<S>@5:26 frame=instantiation
+  ?? spec-miss  7:65 spec=g<S>@7:24 frame=instantiation
+  kiln rc=0 
+  gcc  rc=0 

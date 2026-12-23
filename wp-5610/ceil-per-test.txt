@@ -1,0 +1,27 @@
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.default/defaulted-function-not-a-candidate.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/friend-not-equal-no-warning.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/friend-not-equal-run.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/requires-expression-run.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/selected-operator-ir-aarch64.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/selected-operator-ir.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/selected-operator-ordinary-run-cxx23.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/selected-operator-ordinary-run.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/selected-operator-run-cxx23.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/selected-operator-run.cpp
+ok. 1 passed; 0 failed   class.compare.secondary/three-way-result.cpp
+ok. 1 passed; 0 failed   class.compare.secondary/validity-ge-cxx23.cpp
+ok. 1 passed; 0 failed   class.compare.secondary/validity-ge.cpp
+ok. 1 passed; 0 failed   class.compare.secondary/validity-lt-cxx23.cpp
+ok. 1 passed; 0 failed   class.compare.secondary/validity-lt.cpp
+ok. 1 passed; 0 failed   class.compare.secondary/validity-ne-cxx23.cpp
+ok. 1 passed; 0 failed   class.compare.secondary/validity-ne.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/validity-text.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     cpp.include/pch-defaulted-secondary-cmp-run.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     module.interface/image-defaulted-secondary-cmp-run.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     over.match.call/multiversion-skipped-version-ast.cpp
+ok. 1 passed; 0 failed   over.match.oper/invalid-template-skipped.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     over.match.oper/multiversion-skipped-version.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     written_refs/multiversion-skipped-version-routes.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     written_refs/token-less-cmp-secondary.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: none     class.compare.secondary/template-ordinary-lookup-nonmember-eq-19.cpp
+ok. 1 passed; 0 failed (files=1): place-incomplete: unrecorded-selection 29     class.compare.default/first-required-in-template-run.cpp

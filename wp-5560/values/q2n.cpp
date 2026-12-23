@@ -1,0 +1,27 @@
+#include <meta>
+using std::meta::info;
+constexpr auto uc = std::meta::access_context::unchecked();
+namespace newer1 {
+  struct [[=9]] Other { };
+  struct T { int m; void mf(int p); void mf(long p); };
+  struct D : T { };
+  struct [[=42]] An { };
+  inline int var = 0;
+  void on_open();
+}
+consteval info other() { return data_member_spec(^^char, {.name = "o"}); }
+template<info R> concept NotNull = R != info{};
+template<info R> requires NotNull<R> void hits() { }
+consteval info fpi(int i) { return parameters_of(members_of(^^newer1::T, uc)[i])[0]; }
+void use() {
+  hits<bases_of(^^newer1::D, uc)[0]>();
+  hits<fpi(1)>();
+  hits<fpi(2)>();
+  hits<annotations_of(^^newer1::An)[0]>();
+  hits<data_member_spec(^^newer1::T, {.name = "x"})>();
+  hits<data_member_spec(^^newer1::T, {.name = "y"})>();
+  hits<std::meta::reflect_constant(42)>();
+  hits<std::meta::reflect_constant(&newer1::var)>();
+  hits<std::meta::reflect_object(newer1::var)>();
+  hits<std::meta::reflect_constant(^^newer1::T)>();
+}

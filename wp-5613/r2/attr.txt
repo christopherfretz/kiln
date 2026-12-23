@@ -1,0 +1,55 @@
+alias  keys: 2023 -> 2024 (+1) {'completed-unrowed-name': 1} 
+alias  rows: 1601 -> 1603 (+2) {'completed-unrowed-name': 2} 
+alias unaccounted by reason miss: 1161 -> 1162 (+1) {'completed-unrowed-name': 1} 
+alias unaccounted by reason silent: 0 -> 2 (+2) {'completed-unrowed-name': 2} 
+alias unaccounted by role operator: 0 -> 1 (+1) {'completed-unrowed-name': 1} 
+alias unaccounted by role type: 0 -> 1 (+1) {'completed-unrowed-name': 1} 
+deduce  certified: 240 -> 252 (+12) {'partial-arg-closure-key-name': 7, 'failed-deduction-shared-key': 5} 
+deduce  complete: 240 -> 252 (+12) {'partial-arg-closure-key-name': 7, 'failed-deduction-shared-key': 5} 
+deduce  failed: 382 -> 399 (+17) {'partial-arg-closure-key-name': 7, 'partial-arg-reflect-name': 1, 'deduction-requires-unrowed-name': 2, 'failed-deduction-shared-key': 7} 
+deduce  keys: 389 -> 406 (+17) {'partial-arg-closure-key-name': 7, 'partial-arg-reflect-name': 1, 'deduction-requires-unrowed-name': 2, 'failed-deduction-shared-key': 7} 
+deduce  rows: 509 -> 531 (+22) {'partial-arg-closure-key-name': 7, 'deduction-requires-unrowed-name': 6, 'failed-deduction-shared-key': 9} 
+deduce unaccounted by reason miss: 74 -> 79 (+5) {'partial-arg-reflect-name': 1, 'deduction-requires-unrowed-name': 2, 'failed-deduction-shared-key': 2} 
+deduce unaccounted by reason reach-short: 5 -> 6 (+1) {'partial-arg-reflect-name': 1} 
+deduce unaccounted by role expr: 3 -> 4 (+1) {'partial-arg-reflect-name': 1} 
+default  keys: 471 -> 472 (+1) {'completed-unrowed-name': 1} 
+default  rows: 510 -> 512 (+2) {'completed-unrowed-name': 2} 
+default unaccounted by reason miss: 175 -> 176 (+1) {'completed-unrowed-name': 1} 
+default unaccounted by reason silent: 1 -> 3 (+2) {'completed-unrowed-name': 2} 
+default unaccounted by role operator: 0 -> 1 (+1) {'completed-unrowed-name': 1} 
+default unaccounted by role type: 1 -> 2 (+1) {'completed-unrowed-name': 1} 
+discarded-only keys: 494 -> 508 (+14) {'partial-arg-closure-key-name': 4, 'partial-arg-reflect-name': 1, 'deduction-requires-unrowed-name': 2, 'failed-deduction-shared-key': 7} 
+discarded-only roots: 740 -> 760 (+20) {'partial-arg-closure-key-name': 4, 'partial-arg-reflect-name': 1, 'deduction-requires-unrowed-name': 3, 'failed-deduction-shared-key': 12} 
+extent-charges a: 337 -> 351 (+14) {'partial-arg-reflect-name': 2, 'partial-arg-requires-unrowed-name': 2, 'deduction-requires-unrowed-name': 4, 'completed-unrowed-name': 3, 'failed-deduction-shared-key': 3} 
+extent-charges f: 13 -> 16 (+3) {'partial-arg-closure-key-name': 1, 'reflect-name-counts-once': 2} 
+extent-charges g: 3538 -> 3547 (+9) {'reflect-name-counts-once': 6, 'failed-deduction-shared-key': 3} 
+extent-charges h: 43 -> 45 (+2) {'partial-arg-reflect-name': 1, 'partial-arg-requires-unrowed-name': 1} 
+extent-charges i: 1317 -> 1337 (+20) {'partial-arg-closure-key-name': 2, 'partial-arg-offsetof': 2, 'partial-arg-reflect-name': 7, 'partial-arg-requires-unrowed-name': 1, 'reflect-name-counts-once': 2, 'completed-unrowed-name': 6} 
+extent-drops none: 1891 -> 1935 (+44) {'partial-arg-closure-key-name': 4, 'partial-arg-offsetof': 3, 'partial-arg-reflect-name': 14, 'partial-arg-requires-unrowed-name': 4, 'deduction-requires-unrowed-name': 3, 'reflect-name-counts-once': 6, 'completed-unrowed-name': 7, 'failed-deduction-shared-key': 3} 
+extent-drops ns: 1849 -> 1893 (+44) {'partial-arg-closure-key-name': 4, 'partial-arg-offsetof': 3, 'partial-arg-reflect-name': 14, 'partial-arg-requires-unrowed-name': 4, 'deduction-requires-unrowed-name': 3, 'reflect-name-counts-once': 6, 'completed-unrowed-name': 7, 'failed-deduction-shared-key': 3} 
+files: 567 -> 575 (+8) {'partial-arg-closure-key-name': 1, 'partial-arg-offsetof': 1, 'partial-arg-reflect-name': 1, 'partial-arg-requires-unrowed-name': 1, 'deduction-requires-unrowed-name': 1, 'reflect-name-counts-once': 1, 'completed-unrowed-name': 1, 'failed-deduction-shared-key': 1} 
+nested-place construct: 648 -> 651 (+3) {'partial-arg-closure-key-name': 2, 'failed-deduction-shared-key': 1} 
+nttp-type  keys: 91 -> 92 (+1) {'completed-unrowed-name': 1} 
+nttp-type  rows: 111 -> 113 (+2) {'completed-unrowed-name': 2} 
+nttp-type unaccounted by reason miss: 25 -> 26 (+1) {'completed-unrowed-name': 1} 
+nttp-type unaccounted by reason nttp-type: 0 -> 2 (+2) {'completed-unrowed-name': 2} 
+nttp-type unaccounted by role operator: 0 -> 1 (+1) {'completed-unrowed-name': 1} 
+nttp-type unaccounted by role type: 0 -> 1 (+1) {'completed-unrowed-name': 1} 
+operand-rows made: 3068 -> 3071 (+3) {'completed-unrowed-name': 3} 
+partial  certified: 608 -> 615 (+7) {'partial-arg-closure-key-name': 4, 'partial-arg-offsetof': 1, 'partial-arg-reflect-name': 2} 
+partial  complete: 752 -> 760 (+8) {'partial-arg-closure-key-name': 4, 'partial-arg-offsetof': 1, 'partial-arg-reflect-name': 2, 'completed-unrowed-name': 1} 
+partial  failed: 362 -> 369 (+7) {'partial-arg-closure-key-name': 1, 'partial-arg-reflect-name': 5, 'partial-arg-requires-unrowed-name': 1} 
+partial  keys: 907 -> 927 (+20) {'partial-arg-closure-key-name': 6, 'partial-arg-offsetof': 3, 'partial-arg-reflect-name': 9, 'partial-arg-requires-unrowed-name': 1, 'completed-unrowed-name': 1} 
+partial  rows: 831 -> 853 (+22) {'partial-arg-closure-key-name': 16, 'partial-arg-reflect-name': 3, 'partial-arg-requires-unrowed-name': 3} 
+partial not-reached by reason after-failure: 25 -> 27 (+2) {'partial-arg-requires-unrowed-name': 2} 
+partial unaccounted by reason miss: 154 -> 162 (+8) {'partial-arg-reflect-name': 7, 'partial-arg-requires-unrowed-name': 1} 
+partial unaccounted by reason silent: 48 -> 53 (+5) {'partial-arg-closure-key-name': 2, 'partial-arg-offsetof': 3} 
+partial unaccounted by role designator: 0 -> 3 (+3) {'partial-arg-offsetof': 3} 
+partial unaccounted by role member: 1 -> 3 (+2) {'partial-arg-closure-key-name': 2} 
+place-incomplete unrecorded-selection: 513 -> 531 (+18) {'partial-arg-closure-key-name': 7, 'partial-arg-offsetof': 2, 'partial-arg-reflect-name': 7, 'partial-arg-requires-unrowed-name': 1, 'completed-unrowed-name': 1} 
+sat  keys: 693 -> 695 (+2) {'reflect-name-counts-once': 2} 
+sat unaccounted by reason miss: 227 -> 229 (+2) {'reflect-name-counts-once': 2} 
+spec-misses: 28 -> 52 (+24) {'partial-arg-closure-key-name': 8, 'partial-arg-reflect-name': 2, 'reflect-name-counts-once': 7, 'failed-deduction-shared-key': 7} 
+spec-misses by frame discarded-no-key: 12 -> 29 (+17) {'partial-arg-closure-key-name': 8, 'partial-arg-reflect-name': 2, 'failed-deduction-shared-key': 7} 
+spec-misses by frame instantiation: 3 -> 10 (+7) {'reflect-name-counts-once': 7} 
+withheld-run: 928 -> 932 (+4) {'partial-arg-reflect-name': 1, 'completed-unrowed-name': 3} 

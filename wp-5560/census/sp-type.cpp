@@ -1,0 +1,12 @@
+using info = decltype(^^int);
+struct S { struct M { int k; }; static int s; }; template<class T> struct CT { static int s; struct M { }; }; template<class T> using AT = T;
+typename [: ^^S :] a1;                  S c1;
+typename [: ^^S::M :] a2;               S::M c2;
+typename [: ^^CT :]<int> a3;            CT<int> c3;
+typename [: ^^AT :]<int> a4;            AT<int> c4;
+typename [: ^^CT<int> :] a5;            
+using a6 = [: ^^S :];                   using c6 = S;
+int a7 = [: ^^S :]::s;                  int c7 = S::s;
+typename [: ^^S :]::M a8;               S::M c8;
+int a9 = template [: ^^CT :]<int>::s;   int c9 = CT<int>::s;
+typename [: ^^CT :]<int>::M b1;         CT<int>::M d1;

@@ -1,0 +1,78 @@
+L19 c++20 19 rc=1 lines=0 keys=0
+L19 c++20 22 rc=1 lines=0 keys=0
+L19 c++23 19 rc=1 lines=0 keys=0
+L19 c++23 22 rc=1 lines=0 keys=0
+L22 c++20 19 rc=1 lines=0 keys=0
+L22 c++20 22 rc=1 lines=0 keys=0
+L22 c++23 19 rc=1 lines=0 keys=0
+L22 c++23 22 rc=1 lines=0 keys=0
+gnu14 c++20 19 rc=0 lines=459878 keys=9700
+gnu14 c++20 22 rc=0 lines=451003 keys=8815
+gnu14 c++23 19 rc=0 lines=508872 keys=11070
+gnu14 c++23 22 rc=0 lines=498869 keys=10105
+-- units, base vs new
+DIFF units/L19.c++20.19.new.dump
+{'changed files': 1, 'key gone': 6004, 'spec-miss gone': 1, 'row gone': 365938, 'keys line gone': 40715}
+DIFF units/L19.c++20.22.new.dump
+{'changed files': 1, 'key gone': 4810, 'row gone': 364459, 'keys line gone': 31208}
+DIFF units/L19.c++23.19.new.dump
+{'changed files': 1, 'key gone': 6799, 'spec-miss gone': 1, 'row gone': 385303, 'keys line gone': 47177}
+DIFF units/L19.c++23.22.new.dump
+{'changed files': 1, 'key gone': 5427, 'row gone': 383681, 'keys line gone': 35210}
+DIFF units/L22.c++20.19.new.dump
+{'changed files': 1, 'key gone': 5283, 'row gone': 346936, 'keys line gone': 35250}
+DIFF units/L22.c++20.22.new.dump
+{'changed files': 1, 'key gone': 4057, 'row gone': 344801, 'keys line gone': 25420}
+DIFF units/L22.c++23.19.new.dump
+{'changed files': 1, 'key gone': 6715, 'row gone': 375771, 'keys line gone': 45768}
+DIFF units/L22.c++23.22.new.dump
+{'changed files': 1, 'key gone': 5196, 'row gone': 373124, 'keys line gone': 32881}
+same gnu14.c++20.19.new.dump
+same gnu14.c++20.22.new.dump
+same gnu14.c++23.19.new.dump
+same gnu14.c++23.22.new.dump
+-- c22
+{'same': 10554}
+err differs tests/conformance/cstdarg.syn/va-start-extra-arguments-cxx26-run.cpp
+err differs tests/conformance/cstdarg.syn/va-start-one-argument-cxx26-run.cpp
+err differs tests/conformance/dcl.attr.cconv/va-start-ms-abi.cpp
+err differs tests/conformance/driver.crash/ice-no-crash-diagnostics.cpp
+err differs tests/conformance/driver.crash/ice-oven.cpp
+err differs tests/conformance/driver.crash/ice-parse.cpp
+err differs tests/conformance/driver.crash/ice-preprocess.cpp
+err differs tests/conformance/driver.crash/ice-sema.cpp
+err differs tests/conformance/target.acle/ms-barrier-builtins-acle.cpp
+err differs tests/conformance/target.neon/bfdot-without-feature.cpp
+err differs tests/conformance/target.neon/dotprod-target-attribute-arch-run.cpp
+err differs tests/conformance/target.neon/header-only.cpp
+err differs tests/conformance/target.neon/image-codec-forms-run.cpp
+err differs tests/conformance/target.neon/ir-compare-19.cpp
+err differs tests/conformance/target.neon/ir-crypto-sha3-fml-19.cpp
+err differs tests/conformance/target.neon/ir-cvt-19.cpp
+err differs tests/conformance/target.neon/ir-image-codec-forms-19.cpp
+err differs tests/conformance/target.neon/ir-lane-permute-19.cpp
+err differs tests/conformance/target.neon/ir-ld-st-multi-19.cpp
+err differs tests/conformance/target.neon/ir-ld2-widen-19.cpp
+err differs tests/conformance/target.neon/ir-ld34-cvt-qshrn-tbl-19.cpp
+err differs tests/conformance/target.neon/ir-ldn-stn-sli-19.cpp
+err differs tests/conformance/target.neon/ir-load-store-19.cpp
+err differs tests/conformance/target.neon/ir-mull-19.cpp
+err differs tests/conformance/target.neon/ir-paddl-qdmulh-19.cpp
+err differs tests/conformance/target.neon/ir-sisd-19.cpp
+err differs tests/conformance/target.neon/ir-tbl-tbx-family-19.cpp
+err differs tests/conformance/target.neon/ir-vector-misc-19.cpp
+err differs tests/conformance/target.neon/lane-permute-run.cpp
+err differs tests/conformance/target.neon/ld2-st2-widen-run.cpp
+err differs tests/conformance/target.neon/ld34-cvt-qshrn-tbl-run.cpp
+err differs tests/conformance/target.neon/ldn-stn-sli-run.cpp
+err differs tests/conformance/target.neon/load-store-run.cpp
+err differs tests/conformance/target.neon/mull-run.cpp
+err differs tests/conformance/target.neon/plain-intrinsic.cpp
+err differs tests/conformance/target.neon/shadow-nested-intrinsic-macros.cpp
+err differs tests/conformance/target.neon/sisd-compare-cvt-run.cpp
+err differs tests/conformance/target.neon/tbl-tbx-family-run.cpp
+-- wr19
+{'same': 681}
+-- wrarm
+{'same': 681}
+ALLDONE

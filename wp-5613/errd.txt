@@ -1,0 +1,5 @@
+42eda4aec0d17b28 tests/conformance/driver.crash/ice-no-crash-diagnostics.cpp
+859255f4f63db5f1 tests/conformance/driver.crash/ice-oven.cpp
+a2d30c02418a155e tests/conformance/driver.crash/ice-parse.cpp
+192037143544cb18 tests/conformance/driver.crash/ice-preprocess.cpp
+012aabd99b5084d7 tests/conformance/driver.crash/ice-sema.cpp

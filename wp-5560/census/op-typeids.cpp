@@ -1,0 +1,13 @@
+using info = decltype(^^int);
+struct S { struct M { }; int a; };
+extern S v;
+constexpr info a1 = ^^const S;
+constexpr info a2 = ^^S*;
+constexpr info a3 = ^^S(&)(S::M, int);
+constexpr info a4 = ^^decltype(v);
+constexpr info a5 = ^^S[3];
+constexpr info a6 = ^^typename S::M;
+constexpr info a7 = ^^struct S;
+constexpr info a8 = ^^unsigned int;
+constexpr info a9 = ^^decltype(v)::M;
+using c1 = const S; using c2 = S*; using c4 = decltype(v); using c6 = typename S::M; struct S* c7; using c9 = decltype(v)::M;

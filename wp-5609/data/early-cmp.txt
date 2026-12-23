@@ -1,0 +1,174 @@
+## w1/frontend n=20  ins: sum -85.2% gmean -44.1%  rss: sum +8.0% gmean +12.9%  live: sum +3.4% gmean +3.0%  resv: sum +3.4% gmean +2.7%
+  w1/frontend/templates_wide                 ins     3159M->    4610M  +45.9% | rss   68.7->  81.4MB  +18.4% | live  35.90-> 38.42MB   +7.0% resv   +6.2% 
+  w1/frontend/reflection-mangle              ins      733M->    1055M  +44.0% | rss   31.2->  38.5MB  +23.2% | live   2.37->  2.44MB   +3.1% resv   +2.5% 
+  w1/frontend/templates-wide-g               ins     5072M->    6601M  +30.1% | rss  124.4-> 134.6MB   +8.2% | live  36.70-> 39.22MB   +6.9% resv   +6.1% 
+  w1/frontend/simd-generate                  ins     6566M->    8212M  +25.1% | rss   68.9->  78.8MB  +14.3% | live  36.39-> 37.53MB   +3.1% resv   +4.9% static_bytes:155544->80672
+  w1/frontend/templates_deep                 ins      771M->     908M  +17.7% | rss   48.4->  57.8MB  +19.3% | live   1.01->  1.11MB   +9.2% resv   +6.5% 
+  w1/frontend/templates                      ins     2766M->    3237M  +17.0% | rss   52.7->  61.2MB  +16.2% | live  23.08-> 23.68MB   +2.6% resv   +1.6% evaluations:7543->7542 static_bytes:7816->4752
+  w1/frontend/nested-template-ids-dup        ins     1654M->    1896M  +14.6% | rss   20.2->  26.2MB  +29.6% | live   0.94->  0.95MB   +0.9% resv   +1.0% 
+  w1/frontend/nested-template-ids            ins     3812M->    4331M  +13.6% | rss   26.8->  34.7MB  +29.5% | live   0.54->  0.54MB   +0.0% resv   +0.0% 
+  w1/frontend/trial-folds                    ins    10771M->   12001M  +11.4% | rss  119.0-> 133.7MB  +12.3% | live  59.28-> 60.85MB   +2.6% resv   +2.9% static_bytes:96008->96000
+  w1/frontend/virtual-lattice-emit           ins      746M->     824M  +10.5% | rss   34.3->  40.6MB  +18.1% | live   0.20->  0.20MB   +2.6% resv   +2.9% static_bytes:16->8
+  w1/frontend/format-like-g                  ins     8752M->    9475M   +8.3% | rss   98.3->  98.3MB   -0.0% | live  22.62-> 23.31MB   +3.0% resv   +2.8% steps:471447->471411 bytes:548176->541696 calls:128784->128769 evaluations:15029->15020 static_bytes:100760->71464
+  w1/frontend/constant-table-emit            ins     9829M->   10627M   +8.1% | rss  130.9-> 137.6MB   +5.2% | live  57.02-> 55.74MB   -2.2% resv   -2.0% static_bytes:2561536->1281024
+  w1/frontend/accessor-wide-emit             ins    16691M->   18031M   +8.0% | rss  120.4-> 120.4MB   -0.0% | live  28.55-> 30.84MB   +8.0% resv   +6.8% evaluations:5146->7562 static_bytes:10688->7400
+  w1/frontend/expansion-giant-obj            ins    10110M->   10715M   +6.0% | rss   78.6->  78.6MB   +0.0% | live  20.53-> 21.22MB   +3.3% resv   +3.9% steps:2056->2036 calls:445->435 evaluations:12023->12124 static_bytes:88360->61896
+  w1/frontend/virtual-lattice                ins      150M->     155M   +3.5% | rss   19.0->  25.5MB  +34.2% | live   0.23->  0.23MB   +0.4% resv   +0.7% static_bytes:16->8
+  w1/frontend/expansion-outline-obj          ins    14250M->   14601M   +2.5% | rss   88.3->  88.0MB   -0.3% | live  10.44-> 10.82MB   +3.6% resv   +3.0% steps:5287->5284 calls:2053->2052 evaluations:3895->3772 static_bytes:50512->34256
+  w1/frontend/registration-wide-obj          ins    65532M->   66593M   +1.6% | rss  243.6-> 243.8MB   +0.1% | live  27.73-> 29.18MB   +5.2% resv   +3.5% 
+  w1/frontend/virtual-dtor-chain             ins     3242M->    3268M   +0.8% | rss   28.8->  34.8MB  +20.9% | live   7.13->  7.13MB   +0.0% resv   +0.0% 
+  w1/frontend/member-call-chain              ins    14686M->     333M  -97.7% | rss   18.0->  22.5MB  +25.0% | live   1.16->  1.16MB   +0.0% resv   +0.0% 
+  w1/frontend/using-virtual-lattice          ins  1022611M->      37M -100.0% | rss   24.7->  23.8MB   -3.8% | live   0.10->  0.10MB   +1.1% resv   +1.0% 
+## w1/frontend@19 n=20  ins: sum -85.3% gmean -45.0%  rss: sum +8.1% gmean +13.0%  live: sum +3.5% gmean +3.1%  resv: sum +3.8% gmean +2.9%
+  w1/frontend/templates_wide@19              ins     3147M->    4576M  +45.4% | rss   69.0->  82.0MB  +18.8% | live  35.90-> 38.42MB   +7.0% resv   +6.2% 
+  w1/frontend/reflection-mangle@19           ins      729M->    1053M  +44.4% | rss   31.2->  38.8MB  +24.0% | live   2.37->  2.44MB   +3.1% resv   +2.5% 
+  w1/frontend/templates-wide-g@19            ins     5059M->    6572M  +29.9% | rss  124.4-> 134.3MB   +8.0% | live  36.70-> 39.22MB   +6.9% resv   +6.1% 
+  w1/frontend/simd-generate@19               ins     6515M->    8134M  +24.8% | rss   68.6->  78.8MB  +14.8% | live  36.30-> 37.45MB   +3.2% resv   +4.9% static_bytes:155544->80672
+  w1/frontend/templates_deep@19              ins      770M->     905M  +17.5% | rss   47.9->  58.0MB  +21.1% | live   1.01->  1.11MB   +9.2% resv   +6.5% 
+  w1/frontend/templates@19                   ins     2817M->    3253M  +15.5% | rss   53.0->  62.2MB  +17.3% | live  23.56-> 24.15MB   +2.5% resv   +1.5% evaluations:9113->9112 static_bytes:7776->4712
+  w1/frontend/nested-template-ids-dup@19     ins     1653M->    1894M  +14.6% | rss   20.2->  26.5MB  +30.9% | live   0.94->  0.95MB   +0.9% resv   +1.0% 
+  w1/frontend/nested-template-ids@19         ins     3811M->    4327M  +13.5% | rss   26.8->  34.7MB  +29.5% | live   0.54->  0.54MB   +0.0% resv   +0.0% 
+  w1/frontend/trial-folds@19                 ins    10814M->   12045M  +11.4% | rss  119.3-> 133.9MB  +12.3% | live  59.28-> 60.85MB   +2.6% resv   +2.9% static_bytes:96008->96000
+  w1/frontend/virtual-lattice-emit@19        ins      740M->     815M  +10.2% | rss   34.3->  40.7MB  +18.7% | live   0.20->  0.20MB   +2.6% resv   +2.9% static_bytes:16->8
+  w1/frontend/format-like-g@19               ins     8829M->    9590M   +8.6% | rss   98.0->  97.9MB   -0.1% | live  22.45-> 23.18MB   +3.2% resv   +7.0% steps:471513->471477 bytes:548176->541696 calls:128806->128791 evaluations:16113->16192 static_bytes:102392->72272
+  w1/frontend/constant-table-emit@19         ins     9837M->   10634M   +8.1% | rss  131.2-> 137.4MB   +4.7% | live  57.02-> 55.74MB   -2.2% resv   -2.0% static_bytes:2561536->1281024
+  w1/frontend/accessor-wide-emit@19          ins    16624M->   17902M   +7.7% | rss  120.5-> 120.5MB   +0.0% | live  28.73-> 31.13MB   +8.4% resv   +9.7% evaluations:7342->9974 static_bytes:13840->8976
+  w1/frontend/expansion-giant-obj@19         ins    10191M->   10847M   +6.4% | rss   78.5->  78.6MB   +0.2% | live  20.34-> 21.07MB   +3.6% resv   +4.0% steps:2062->2042 calls:447->437 evaluations:12861->13060 static_bytes:89528->62472
+  w1/frontend/virtual-lattice@19             ins      150M->     154M   +3.1% | rss   19.0->  25.2MB  +32.9% | live   0.23->  0.23MB   +0.4% resv   +0.7% static_bytes:16->8
+  w1/frontend/expansion-outline-obj@19       ins    14257M->   14634M   +2.6% | rss   88.4->  88.7MB   +0.2% | live  10.86-> 11.32MB   +4.2% resv   +0.8% evaluations:5482->5475 static_bytes:53232->35792
+  w1/frontend/registration-wide-obj@19       ins    65414M->   66456M   +1.6% | rss  246.6-> 247.1MB   +0.2% | live  27.73-> 29.18MB   +5.2% resv   +3.5% 
+  w1/frontend/virtual-dtor-chain@19          ins     3238M->    3267M   +0.9% | rss   29.0->  35.0MB  +20.7% | live   7.13->  7.13MB   +0.0% resv   +0.0% 
+  w1/frontend/member-call-chain@19           ins    20385M->     333M  -98.4% | rss   18.2->  22.2MB  +21.9% | live   1.16->  1.16MB   +0.0% resv   +0.0% 
+  w1/frontend/using-virtual-lattice@19       ins  1022611M->      37M -100.0% | rss   24.7->  23.5MB   -4.9% | live   0.10->  0.10MB   +1.1% resv   +1.0% 
+## w1/oven n=29  ins: sum +2.3% gmean +3.7%  rss: sum +24.9% gmean +25.4%  live: sum +1.8% gmean +0.9%  resv: sum +2.2% gmean +1.0%
+  w1/oven/sieve                              ins      782M->     896M  +14.6% | rss   26.8->  34.2MB  +28.0% | live   3.84->  3.94MB   +2.5% resv   +3.6% static_bytes:2080->1984
+  w1/oven/string                             ins     2046M->    2286M  +11.7% | rss   32.2->  40.2MB  +24.8% | live   6.87->  7.07MB   +3.0% resv   +2.6% steps:1932371->1926269 bytes:738544->652104 calls:697749->691709 evaluations:1888->1944 static_bytes:4120->3336
+  w1/oven/sort                               ins     1996M->    2209M  +10.7% | rss   34.0->  42.5MB  +25.0% | live   6.77->  6.94MB   +2.6% resv   +2.2% bytes:653400->299208 evaluations:1110->1114 static_bytes:35376->19216
+  w1/oven/wide-struct-store                  ins     1718M->    1897M  +10.4% | rss   37.1->  44.6MB  +20.0% | live   8.54->  8.64MB   +1.2% resv   +1.3% static_bytes:16->8
+  w1/oven/inplace-alloc                      ins     2120M->    2313M   +9.1% | rss   28.5->  36.2MB  +27.2% | live   4.76->  4.89MB   +2.9% resv   +5.1% static_bytes:2624->2472
+  w1/oven/inplace-union                      ins     2276M->    2460M   +8.1% | rss   28.8->  36.2MB  +26.1% | live   3.43->  3.56MB   +3.9% resv   +3.1% static_bytes:2536->2424
+  w1/oven/table                              ins     1419M->    1525M   +7.5% | rss   29.5->  37.0MB  +25.4% | live   5.08->  5.11MB   +0.5% resv   +0.1% static_bytes:200784->101352
+  w1/oven/fib                                ins        7M->       8M   +5.9% | rss   18.2->  22.2MB  +21.9% | live   1.37->  1.37MB   +0.0% resv   +0.0% 
+  w1/oven/switch-dense                       ins     4906M->    5130M   +4.6% | rss   18.2->  22.8MB  +24.7% | live   1.38->  1.38MB   +0.0% resv   -0.2% 
+  w1/oven/vector-alloc                       ins     7120M->    7439M   +4.5% | rss   42.2->  50.5MB  +19.5% | live  11.77-> 12.14MB   +3.1% resv   +3.1% steps:12387868->12387690 bytes:9062528->9061664 calls:4087977->4087870 evaluations:3780->3896 static_bytes:17464->14864
+  w1/oven/sieve-nohdr                        ins      157M->     163M   +3.8% | rss   18.2->  22.8MB  +24.7% | live   1.42->  1.42MB   +0.0% resv   -0.1% 
+  w1/oven/wide-struct-read                   ins     6773M->    7030M   +3.8% | rss   33.8->  40.8MB  +20.6% | live   6.73->  6.64MB   -1.5% resv   +1.5% static_bytes:16->8
+  w1/oven/table-nohdr                        ins      869M->     902M   +3.8% | rss   18.2->  23.5MB  +28.8% | live   1.46->  1.46MB   +0.0% resv   +0.1% 
+  w1/oven/churn-mixed                        ins       79M->      81M   +3.3% | rss   18.2->  22.8MB  +24.7% | live   0.04->  0.04MB   +0.8% resv   +1.1% 
+  w1/oven/churn-vector                       ins    13514M->   13959M   +3.3% | rss   18.2->  23.8MB  +30.1% | live   0.56->  0.56MB   +0.0% resv   +0.1% 
+  w1/oven/trial-rollback                     ins      753M->     776M   +3.1% | rss   18.2->  22.8MB  +24.7% | live   0.03->  0.03MB   +0.5% resv   +1.0% 
+  w1/oven/builtins-popcount                  ins     1341M->    1376M   +2.6% | rss   18.2->  22.2MB  +21.9% | live   1.38->  1.38MB   +0.0% resv   +0.0% 
+  w1/oven/churn-list                         ins      386M->     395M   +2.5% | rss   18.2->  23.2MB  +27.4% | live   0.03->  0.03MB   +0.5% resv   +0.8% 
+  w1/oven/churn-string                       ins    10717M->   10982M   +2.5% | rss   18.2->  23.8MB  +30.1% | live   0.30->  0.30MB   -0.0% resv   -1.5% 
+  w1/oven/builtins-memcpy                    ins       59M->      60M   +1.6% | rss   18.5->  22.8MB  +23.0% | live   1.41->  1.41MB   +0.0% resv   -0.2% 
+  w1/oven/builtins-strlen                    ins       88M->      89M   +1.3% | rss   18.5->  23.0MB  +24.3% | live   1.38->  1.38MB   +0.0% resv   +0.0% static_bytes:264->256
+  w1/oven/class-churn                        ins     3292M->    3333M   +1.2% | rss   20.0->  25.5MB  +27.5% | live   0.96->  0.97MB   +0.1% resv   +0.1% 
+  w1/oven/time-trace                         ins     8021M->    8093M   +0.9% | rss   18.8->  24.8MB  +32.0% | live   1.37->  1.37MB   +0.0% resv   +0.1% 
+  w1/oven/string-view-pairs                  ins     9183M->    9212M   +0.3% | rss   33.8->  41.5MB  +23.0% | live   9.41->  9.66MB   +2.7% resv   +2.1% steps:13275413->12458145 bytes:22804752->22804208 calls:3517156->3108522 evaluations:3001->3005 static_bytes:6224->4208
+  w1/oven/sort-nohdr                         ins      427M->     428M   +0.2% | rss   18.2->  22.8MB  +24.7% | live   1.41->  1.41MB   +0.2% resv   +0.2% 
+  w1/oven/churn-tree                         ins      476M->     475M   -0.2% | rss   18.5->  23.8MB  +28.4% | live   0.13->  0.13MB   +0.1% resv   +0.2% 
+  w1/oven/virtual-dispatch                   ins      270M->     269M   -0.4% | rss   18.0->  23.5MB  +30.6% | live   1.41->  1.41MB   +0.0% resv   +0.1% 
+  w1/oven/soa                                ins     1281M->    1251M   -2.3% | rss   18.5->  23.5MB  +27.0% | live   1.48->  1.48MB   +0.1% resv   +0.1% static_bytes:16->8
+  w1/oven/string-view-find-if                ins    10193M->    9311M   -8.7% | rss   35.5->  43.5MB  +22.5% | live   9.91-> 10.20MB   +2.9% resv   +3.3% steps:14479696->13197876 bytes:40767320->31768856 calls:5636731->4995821 evaluations:2554->2509 static_bytes:6544->4760
+## w1/oven@19 n=29  ins: sum +2.4% gmean +3.6%  rss: sum +24.7% gmean +25.3%  live: sum +1.8% gmean +0.9%  resv: sum +2.3% gmean +1.2%
+  w1/oven/sieve@19                           ins      780M->     886M  +13.7% | rss   26.8->  34.5MB  +29.0% | live   3.79->  3.87MB   +2.3% resv   +3.9% static_bytes:2040->1944
+  w1/oven/string@19                          ins     2102M->    2359M  +12.2% | rss   33.2->  41.2MB  +24.1% | live   7.31->  7.54MB   +3.2% resv   +1.7% steps:1932371->1926269 bytes:738544->652104 calls:697749->691709 evaluations:3067->3143 static_bytes:7256->4880
+  w1/oven/wide-struct-store@19               ins     1718M->    1898M  +10.5% | rss   37.1->  44.8MB  +20.7% | live   8.54->  8.64MB   +1.2% resv   +1.3% static_bytes:16->8
+  w1/oven/sort@19                            ins     1964M->    2168M  +10.4% | rss   34.0->  42.0MB  +23.5% | live   6.53->  6.69MB   +2.5% resv   +2.2% bytes:653400->299208 evaluations:1110->1114 static_bytes:35336->19176
+  w1/oven/inplace-alloc@19                   ins     2109M->    2295M   +8.9% | rss   28.8->  36.2MB  +26.1% | live   4.63->  4.76MB   +2.8% resv   +1.4% static_bytes:2584->2432
+  w1/oven/inplace-union@19                   ins     2264M->    2442M   +7.9% | rss   28.8->  36.2MB  +26.1% | live   3.31->  3.43MB   +3.8% resv   +5.9% static_bytes:2496->2384
+  w1/oven/table@19                           ins     1415M->    1513M   +7.0% | rss   29.0->  36.5MB  +25.9% | live   5.02->  5.04MB   +0.4% resv   +0.0% static_bytes:200744->101312
+  w1/oven/vector-alloc@19                    ins     7110M->    7494M   +5.4% | rss   43.0->  51.2MB  +19.2% | live  12.03-> 12.41MB   +3.2% resv   +3.0% steps:12387868->12387690 bytes:9062528->9061664 calls:4087977->4087870 evaluations:4933->5062 static_bytes:20336->16280
+  w1/oven/switch-dense@19                    ins     4906M->    5130M   +4.6% | rss   18.2->  22.5MB  +23.3% | live   1.38->  1.38MB   +0.0% resv   -0.2% 
+  w1/oven/fib@19                             ins        7M->       8M   +4.3% | rss   18.2->  22.5MB  +23.3% | live   1.37->  1.37MB   +0.0% resv   +0.0% 
+  w1/oven/sieve-nohdr@19                     ins      157M->     163M   +3.8% | rss   18.2->  22.5MB  +23.3% | live   1.42->  1.42MB   +0.0% resv   -0.1% 
+  w1/oven/wide-struct-read@19                ins     6773M->    7029M   +3.8% | rss   33.6->  41.0MB  +22.2% | live   6.73->  6.64MB   -1.5% resv   +1.5% static_bytes:16->8
+  w1/oven/table-nohdr@19                     ins      869M->     902M   +3.8% | rss   18.2->  23.5MB  +28.8% | live   1.46->  1.46MB   +0.0% resv   +0.1% 
+  w1/oven/churn-mixed@19                     ins       79M->      81M   +3.3% | rss   18.2->  23.2MB  +27.4% | live   0.04->  0.04MB   +0.8% resv   +4.6% 
+  w1/oven/churn-vector@19                    ins    13514M->   13959M   +3.3% | rss   18.2->  23.5MB  +28.8% | live   0.56->  0.56MB   +0.0% resv   +0.1% 
+  w1/oven/trial-rollback@19                  ins      752M->     775M   +3.1% | rss   18.2->  22.8MB  +24.7% | live   0.03->  0.03MB   +0.5% resv   +1.0% 
+  w1/oven/builtins-popcount@19               ins     1341M->    1376M   +2.6% | rss   18.5->  22.5MB  +21.6% | live   1.38->  1.38MB   +0.0% resv   +0.0% 
+  w1/oven/churn-list@19                      ins      386M->     395M   +2.5% | rss   18.2->  23.0MB  +26.0% | live   0.03->  0.03MB   +0.5% resv   +0.8% 
+  w1/oven/churn-string@19                    ins    10717M->   10981M   +2.5% | rss   18.0->  23.8MB  +31.9% | live   0.30->  0.30MB   -0.0% resv   -1.5% 
+  w1/oven/builtins-memcpy@19                 ins       59M->      60M   +1.6% | rss   18.2->  22.5MB  +23.3% | live   1.41->  1.41MB   +0.0% resv   -0.2% 
+  w1/oven/builtins-strlen@19                 ins       88M->      89M   +1.3% | rss   18.2->  23.0MB  +26.0% | live   1.38->  1.38MB   +0.0% resv   +0.0% static_bytes:264->256
+  w1/oven/class-churn@19                     ins     3292M->    3333M   +1.2% | rss   19.8->  25.5MB  +29.1% | live   0.96->  0.97MB   +0.1% resv   +0.1% 
+  w1/oven/string-view-pairs@19               ins     9196M->    9283M   +0.9% | rss   35.0->  42.5MB  +21.4% | live   9.85-> 10.13MB   +2.8% resv   +5.4% steps:13275431->12458163 bytes:22804752->22804208 calls:3517162->3108528 evaluations:4681->4685 static_bytes:9232->5712
+  w1/oven/time-trace@19                      ins     8021M->    8093M   +0.9% | rss   19.0->  25.0MB  +31.6% | live   1.37->  1.37MB   +0.0% resv   +0.1% 
+  w1/oven/sort-nohdr@19                      ins      427M->     428M   +0.2% | rss   18.5->  22.8MB  +23.0% | live   1.41->  1.41MB   +0.2% resv   +0.2% 
+  w1/oven/churn-tree@19                      ins      476M->     475M   -0.2% | rss   18.2->  23.8MB  +30.1% | live   0.13->  0.13MB   +0.1% resv   +0.2% 
+  w1/oven/virtual-dispatch@19                ins      270M->     269M   -0.4% | rss   18.5->  23.2MB  +25.7% | live   1.41->  1.41MB   +0.0% resv   +0.1% 
+  w1/oven/soa@19                             ins     1280M->    1251M   -2.3% | rss   18.2->  23.2MB  +27.4% | live   1.48->  1.48MB   +0.1% resv   +0.1% static_bytes:16->8
+  w1/oven/string-view-find-if@19             ins    10201M->    9349M   -8.3% | rss   36.8->  44.2MB  +20.4% | live  10.16-> 10.47MB   +3.0% resv   +2.5% steps:14479714->13197894 bytes:40767320->31768856 calls:5636737->4995827 evaluations:4161->4116 static_bytes:9712->6344
+## w1/overload n=4  ins: sum +24.0% gmean +22.9%  rss: sum +15.1% gmean +20.6%  live: sum +0.1% gmean +0.7%  resv: sum +0.4% gmean +2.1%
+  w1/overload/ctors                          ins    10931M->   14690M  +34.4% | rss   21.0->  26.8MB  +27.4% | live   1.88->  1.87MB   -0.6% resv   +4.9% 
+  w1/overload/calls                          ins    14390M->   18740M  +30.2% | rss   22.2->  28.0MB  +25.8% | live   3.70->  3.74MB   +1.2% resv   +1.5% 
+  w1/overload/less-10k                       ins    36949M->   45606M  +23.4% | rss   26.2->  32.5MB  +23.8% | live   3.84->  3.93MB   +2.2% resv   +2.1% 
+  w1/overload/arrow-chain                    ins     9957M->   10515M   +5.6% | rss   84.5->  90.0MB   +6.5% | live  68.63-> 68.56MB   -0.1% resv   +0.1% 
+## w1/overload@19 n=4  ins: sum +23.9% gmean +22.8%  rss: sum +14.7% gmean +19.9%  live: sum +0.1% gmean +0.7%  resv: sum +0.4% gmean +2.1%
+  w1/overload/ctors@19                       ins    10934M->   14695M  +34.4% | rss   21.0->  26.8MB  +27.4% | live   1.88->  1.87MB   -0.6% resv   +4.9% 
+  w1/overload/calls@19                       ins    14395M->   18738M  +30.2% | rss   22.2->  28.0MB  +25.8% | live   3.70->  3.74MB   +1.2% resv   +1.5% 
+  w1/overload/less-10k@19                    ins    36961M->   45613M  +23.4% | rss   26.8->  32.2MB  +20.6% | live   3.84->  3.93MB   +2.2% resv   +2.1% 
+  w1/overload/arrow-chain@19                 ins     9996M->   10518M   +5.2% | rss   84.5->  90.2MB   +6.8% | live  68.63-> 68.56MB   -0.1% resv   +0.1% 
+## w1/pp n=3  ins: sum +8.2% gmean +7.9%  rss: sum +1.2% gmean +1.7%
+  w1/pp/headers                              ins    12331M->   13490M   +9.4% | rss  106.0-> 110.2MB   +3.9%
+  w1/pp/xmacro                               ins    13102M->   14191M   +8.3% | rss  302.0-> 303.5MB   +0.5%
+  w1/pp/repetition                           ins     7643M->    8098M   +6.0% | rss  238.8-> 240.8MB   +0.8%
+## w1/pp@19 n=3  ins: sum +8.2% gmean +7.9%  rss: sum +1.2% gmean +1.8%
+  w1/pp/headers@19                           ins    12296M->   13455M   +9.4% | rss  106.0-> 110.2MB   +3.9%
+  w1/pp/xmacro@19                            ins    13088M->   14177M   +8.3% | rss  301.8-> 303.5MB   +0.6%
+  w1/pp/repetition@19                        ins     7642M->    8097M   +6.0% | rss  238.8-> 240.8MB   +0.8%
+## w1/reflect n=10  ins: sum +14.4% gmean +16.0%  rss: sum +19.3% gmean +20.2%  live: sum +5.9% gmean +4.7%  resv: sum +5.6% gmean +4.6%
+  w1/reflect/s9                              ins      311M->     401M  +29.0% | rss   24.0->  30.2MB  +26.0% | live   1.33->  1.36MB   +2.3% resv   +2.3% 
+  w1/reflect/s8                              ins     5769M->    6971M  +20.8% | rss   71.1->  82.2MB  +15.6% | live  36.41-> 38.02MB   +4.4% resv   +4.6% steps:47433->46913 calls:8683->8493 evaluations:16762->17468 static_bytes:39848->27704
+  w1/reflect/s10                             ins      405M->     488M  +20.7% | rss   23.9->  30.0MB  +25.5% | live   1.09->  1.10MB   +1.0% resv   +1.0% 
+  w1/reflect/s1                              ins     3415M->    3940M  +15.4% | rss   51.2->  62.5MB  +22.0% | live  21.56-> 24.56MB  +13.9% resv  +24.8% evaluations:12023->12006 static_bytes:75200->70168
+  w1/reflect/s5                              ins     2150M->    2467M  +14.7% | rss   41.7->  49.5MB  +18.7% | live  13.31-> 13.62MB   +2.3% resv   +1.1% evaluations:7559->7548 static_bytes:32376->20168
+  w1/reflect/s4                              ins     3120M->    3579M  +14.7% | rss   50.0->  59.0MB  +18.1% | live  19.70-> 21.01MB   +6.6% resv   +1.8% evaluations:13226->13209 static_bytes:74960->69928
+  w1/reflect/s3                              ins     2580M->    2923M  +13.3% | rss   41.5->  49.8MB  +19.9% | live  13.46-> 13.87MB   +3.1% resv   +2.4% steps:596829->594519 bytes:623616->604816 calls:230655->229500 evaluations:7955->7933 static_bytes:28744->22472
+  w1/reflect/s6                              ins     2348M->    2630M  +12.0% | rss   37.8->  46.2MB  +22.5% | live  10.90-> 11.20MB   +2.7% resv   +5.3% evaluations:5329->5321 static_bytes:15656->11800
+  w1/reflect/s2                              ins     5861M->    6557M  +11.9% | rss   59.2->  68.7MB  +16.1% | live  25.54-> 27.21MB   +6.5% resv   +2.3% steps:100995->98505 calls:35813->34568 evaluations:19773->19756 static_bytes:117432->112408
+  w1/reflect/s7                              ins     4887M->    5338M   +9.2% | rss   46.7->  55.0MB  +17.8% | live  17.15-> 17.94MB   +4.7% resv   +2.0% steps:3133301->3015995 bytes:1675224->770280 calls:911655->853700 evaluations:11969->12561 static_bytes:68256->62776
+## w1/reflect@19 n=10  ins: sum +14.2% gmean +15.9%  rss: sum +19.0% gmean +20.0%  live: sum +6.3% gmean +5.0%  resv: sum +6.0% gmean +4.8%
+  w1/reflect/s9@19                           ins      310M->     400M  +29.0% | rss   24.0->  30.5MB  +27.0% | live   1.33->  1.36MB   +2.3% resv   +2.3% 
+  w1/reflect/s8@19                           ins     5850M->    7095M  +21.3% | rss   69.8->  80.6MB  +15.4% | live  36.08-> 37.99MB   +5.3% resv   +4.9% steps:47436->46916 calls:8684->8494 evaluations:18020->19441 static_bytes:40416->27992
+  w1/reflect/s10@19                          ins      402M->     486M  +20.8% | rss   23.6->  30.2MB  +28.0% | live   1.09->  1.10MB   +1.0% resv   +1.0% 
+  w1/reflect/s1@19                           ins     3704M->    4250M  +14.7% | rss   50.8->  62.0MB  +22.2% | live  21.18-> 24.28MB  +14.6% resv  +26.3% evaluations:12261->12262 static_bytes:75400->70272
+  w1/reflect/s5@19                           ins     2146M->    2456M  +14.4% | rss   42.0->  49.8MB  +18.5% | live  13.10-> 13.42MB   +2.5% resv   +2.5% evaluations:7922->7928 static_bytes:32944->20456
+  w1/reflect/s4@19                           ins     3392M->    3871M  +14.1% | rss   49.5->  58.8MB  +18.7% | live  19.38-> 20.72MB   +6.9% resv   +3.0% evaluations:13464->13465 static_bytes:75160->70032
+  w1/reflect/s3@19                           ins     2566M->    2901M  +13.0% | rss   41.5->  49.0MB  +18.1% | live  13.11-> 13.54MB   +3.3% resv   +2.5% steps:596829->594519 bytes:623616->604816 calls:230655->229500 evaluations:8180->8176 static_bytes:28880->22544
+  w1/reflect/s6@19                           ins     2339M->    2616M  +11.9% | rss   37.8->  45.5MB  +20.5% | live  10.70-> 11.01MB   +2.9% resv   +3.3% evaluations:5692->5701 static_bytes:16224->12088
+  w1/reflect/s2@19                           ins     6835M->    7610M  +11.3% | rss   58.5->  67.8MB  +15.8% | live  25.25-> 26.93MB   +6.7% resv   +2.3% steps:100995->98505 calls:35813->34568 evaluations:20011->20012 static_bytes:117632->112512
+  w1/reflect/s7@19                           ins     4998M->    5462M   +9.3% | rss   47.0->  54.7MB  +16.5% | live  16.85-> 17.68MB   +5.0% resv   +2.1% steps:3133301->3015995 bytes:1675224->770280 calls:911655->853700 evaluations:12226->12912 static_bytes:68456->62880
+## w2/libcxx/emit n=3  ins: sum +26.0% gmean +26.0%  rss: sum +15.0% gmean +15.1%  live: sum +3.1% gmean +3.1%  resv: sum +2.6% gmean +2.6%
+  w2/libcxx/cxx20/emit                       ins     4094M->    5183M  +26.6% | rss   68.5->  77.8MB  +13.5% | live  17.87-> 18.43MB   +3.1% resv   +2.7% steps:111->113 calls:53->54 evaluations:6975->7075 static_bytes:19224->14720
+  w2/libcxx/cxx17/emit                       ins     3140M->    3959M  +26.1% | rss   53.8->  62.3MB  +15.9% | live  13.78-> 14.15MB   +2.7% resv   +2.4% evaluations:5079->5174 static_bytes:12632->10240
+  w2/libcxx/cxx23/emit                       ins     3639M->    4554M  +25.2% | rss   56.3->  65.3MB  +16.1% | live  16.49-> 17.06MB   +3.5% resv   +2.7% steps:128->130 calls:52->53 evaluations:4646->4752 static_bytes:23088->19632
+## w2/libcxx/emit@19 n=3  ins: sum +25.5% gmean +25.5%  rss: sum +14.5% gmean +14.6%  live: sum +3.2% gmean +3.1%  resv: sum +2.8% gmean +2.8%
+  w2/libcxx/cxx20/emit@19                    ins     4155M->    5238M  +26.1% | rss   68.9->  77.9MB  +13.1% | live  17.86-> 18.43MB   +3.2% resv   +2.7% steps:111->113 calls:53->54 evaluations:8242->8362 static_bytes:21952->16096
+  w2/libcxx/cxx17/emit@19                    ins     3158M->    3977M  +25.9% | rss   53.7->  62.1MB  +15.6% | live  13.56-> 13.91MB   +2.6% resv   +2.8% evaluations:5023->5118 static_bytes:12800->10336
+  w2/libcxx/cxx23/emit@19                    ins     3657M->    4547M  +24.3% | rss   56.5->  65.1MB  +15.2% | live  16.15-> 16.73MB   +3.6% resv   +2.8% steps:128->130 calls:52->53 evaluations:5677->5800 static_bytes:25640->20880
+## w2/libcxx/syntax n=3  ins: sum +26.6% gmean +26.6%  rss: sum +15.3% gmean +15.4%  live: sum +3.3% gmean +3.3%  resv: sum +2.7% gmean +2.7%
+  w2/libcxx/cxx20/syntax                     ins     3812M->    4855M  +27.4% | rss   67.5->  76.8MB  +13.7% | live  17.60-> 18.20MB   +3.4% resv   +2.5% steps:111->113 calls:53->54 evaluations:6975->7075 static_bytes:14864->10952
+  w2/libcxx/cxx17/syntax                     ins     2955M->    3747M  +26.8% | rss   52.8->  61.0MB  +15.6% | live  13.56-> 13.98MB   +3.1% resv   +3.0% evaluations:5079->5174 static_bytes:8768->6800
+  w2/libcxx/cxx23/syntax                     ins     3397M->    4269M  +25.7% | rss   55.5->  64.9MB  +16.9% | live  16.30-> 16.88MB   +3.5% resv   +2.7% steps:128->130 calls:52->53 evaluations:4646->4752 static_bytes:19952->16864
+## w2/libcxx/syntax@19 n=3  ins: sum +26.1% gmean +26.1%  rss: sum +13.7% gmean +13.9%  live: sum +3.4% gmean +3.4%  resv: sum +2.8% gmean +2.8%
+  w2/libcxx/cxx20/syntax@19                  ins     3871M->    4908M  +26.8% | rss   68.2->  76.5MB  +12.2% | live  17.60-> 18.20MB   +3.4% resv   +2.7% steps:111->113 calls:53->54 evaluations:8242->8362 static_bytes:17584->12328
+  w2/libcxx/cxx17/syntax@19                  ins     2973M->    3765M  +26.6% | rss   53.0->  60.8MB  +14.7% | live  13.34-> 13.74MB   +3.0% resv   +2.9% evaluations:5023->5118 static_bytes:8928->6896
+  w2/libcxx/cxx23/syntax@19                  ins     3414M->    4259M  +24.8% | rss   56.0->  64.2MB  +14.7% | live  15.97-> 16.55MB   +3.6% resv   +2.8% steps:128->130 calls:52->53 evaluations:5677->5800 static_bytes:22504->18120
+## w2/libstdcxx/emit n=3  ins: sum +14.2% gmean +14.1%  rss: sum +10.1% gmean +10.2%  live: sum +3.3% gmean +3.3%  resv: sum +3.8% gmean +3.6%
+  w2/libstdcxx/cxx23/emit                    ins     9610M->   10992M  +14.4% | rss   94.2-> 103.2MB   +9.5% | live  43.59-> 45.04MB   +3.3% resv   +4.4% steps:4304->4250 bytes:19304->19176 calls:1329->1302 evaluations:23364->23286 static_bytes:75688->55496
+  w2/libstdcxx/cxx20/emit                    ins     8742M->    9986M  +14.2% | rss   87.1->  95.8MB  +10.0% | live  39.56-> 40.89MB   +3.4% resv   +3.9% steps:3555->3505 bytes:18224->18096 calls:1056->1031 evaluations:21235->21165 static_bytes:70680->52144
+  w2/libstdcxx/cxx17/emit                    ins     5698M->    6479M  +13.7% | rss   69.0->  76.6MB  +11.1% | live  26.20-> 27.04MB   +3.2% resv   +2.6% steps:1643->1611 bytes:4448->4320 calls:798->782 evaluations:9558->9522 static_bytes:26584->20880
+## w2/libstdcxx/emit@19 n=3  ins: sum +14.9% gmean +14.8%  rss: sum +9.4% gmean +9.5%  live: sum +3.7% gmean +3.7%  resv: sum +4.5% gmean +4.3%
+  w2/libstdcxx/cxx23/emit@19                 ins     9882M->   11370M  +15.1% | rss   92.9-> 101.4MB   +9.2% | live  42.87-> 44.45MB   +3.7% resv   +3.6% steps:4482->4428 bytes:19592->19464 calls:1395->1368 evaluations:25008->25241 static_bytes:76888->56080
+  w2/libstdcxx/cxx20/emit@19                 ins     9155M->   10524M  +14.9% | rss   87.8->  95.7MB   +9.0% | live  39.13-> 40.60MB   +3.7% resv   +6.7% steps:3697->3647 bytes:18512->18384 calls:1110->1085 evaluations:22991->23228 static_bytes:71856->52728
+  w2/libstdcxx/cxx17/emit@19                 ins     5836M->    6681M  +14.5% | rss   69.4->  76.6MB  +10.4% | live  26.19-> 27.16MB   +3.7% resv   +2.7% steps:1973->1941 bytes:4864->4736 calls:963->947 evaluations:10600->10781 static_bytes:26640->20904
+## w2/libstdcxx/syntax n=3  ins: sum +14.2% gmean +14.2%  rss: sum +10.8% gmean +11.0%  live: sum +3.5% gmean +3.5%  resv: sum +4.1% gmean +4.0%
+  w2/libstdcxx/cxx23/syntax                  ins     9281M->   10619M  +14.4% | rss   92.6-> 101.7MB   +9.8% | live  42.28-> 43.83MB   +3.7% resv   +4.7% steps:4304->4250 bytes:19304->19176 calls:1329->1302 evaluations:23364->23286 static_bytes:50200->36144
+  w2/libstdcxx/cxx20/syntax                  ins     8440M->    9644M  +14.3% | rss   85.3->  94.5MB  +10.8% | live  38.35-> 39.65MB   +3.4% resv   +4.1% steps:3555->3505 bytes:18224->18096 calls:1056->1031 evaluations:21235->21165 static_bytes:45680->33224
+  w2/libstdcxx/cxx17/syntax                  ins     5512M->    6271M  +13.8% | rss   66.9->  75.2MB  +12.3% | live  25.44-> 26.34MB   +3.6% resv   +3.2% steps:1643->1611 bytes:4448->4320 calls:798->782 evaluations:9558->9522 static_bytes:9456->7920
+## w2/libstdcxx/syntax@19 n=3  ins: sum +15.0% gmean +14.9%  rss: sum +10.4% gmean +10.6%  live: sum +4.0% gmean +4.0%  resv: sum +5.2% gmean +4.9%
+  w2/libstdcxx/cxx23/syntax@19               ins     9551M->   10999M  +15.2% | rss   90.9->  98.9MB   +8.8% | live  41.56-> 43.24MB   +4.0% resv   +4.7% steps:4482->4428 bytes:19592->19464 calls:1395->1368 evaluations:25008->25241 static_bytes:51424->36752
+  w2/libstdcxx/cxx20/syntax@19               ins     8852M->   10182M  +15.0% | rss   85.2->  94.5MB  +10.9% | live  37.98-> 39.42MB   +3.8% resv   +6.8% steps:3697->3647 bytes:18512->18384 calls:1110->1085 evaluations:22991->23228 static_bytes:46856->33808
+  w2/libstdcxx/cxx17/syntax@19               ins     5650M->    6474M  +14.6% | rss   67.3->  75.4MB  +12.1% | live  25.43-> 26.46MB   +4.1% resv   +3.3% steps:1973->1941 bytes:4864->4736 calls:963->947 evaluations:10600->10781 static_bytes:9512->7944

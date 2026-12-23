@@ -1,0 +1,2 @@
+programs 1512 runs 12096 reported 0
+{'rejected': 528, 'dump differs from main both': 1428, 'cert=1 keys': 1480, 'cert=0 keys': 3722, 'dump differs from main verify': 1428, 'ok': 2496, 'main bad both': 340, 'main bad verify': 340, 'dump differs from main dump': 504}

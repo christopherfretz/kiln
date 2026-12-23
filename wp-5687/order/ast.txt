@@ -1,0 +1,86 @@
+TranslationUnitDecl
+|-VarDecl used n 'int' inline cinit static-init=constant static-destroy=trivial
+| `-IntegerLiteral 'int' 7
+|-ClassTemplateDecl St
+| |-TemplateTypeParmDecl class depth 0 index 0 T
+| |-CXXRecordDecl struct St definition
+| | `-VarDecl v 'int' static
+| |-ClassTemplateSpecializationDecl struct St definition implicit_instantiation
+| | |-TemplateArgument type 'int'
+| | `-VarDecl used v 'int' static
+| `-ClassTemplateSpecializationDecl struct St definition implicit_instantiation
+|   |-TemplateArgument type 'long'
+|   `-VarDecl used v 'int' static
+|-VarDecl parent v 'int' cinit
+| `-ImplicitCastExpr 'int' <LValueToRValue>
+|   `-ParenExpr 'int' lvalue
+|     `-BinaryOperator 'int' lvalue '='
+|       |-DeclRefExpr 'int' lvalue Var 'n' 'int'
+|       `-ConditionalOperator 'int'
+|         |-BinaryOperator 'bool' '=='
+|         | |-UnaryExprOrTypeTraitExpr 'unsigned long' sizeof 'T'
+|         | `-ImplicitCastExpr 'unsigned long' <IntegralCast>
+|         |   `-IntegerLiteral 'int' 4
+|         |-IntegerLiteral 'int' 7
+|         `-IntegerLiteral 'int' 50
+|-ClassTemplateDecl K
+| |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+| |-CXXRecordDecl struct K definition
+| | `-FieldDecl c 'char[&St<T>::v ? 1 : 2]'
+| `-ClassTemplateSpecializationDecl struct K definition implicit_instantiation
+|   |-TemplateArgument type 'int'
+|   `-FieldDecl c 'char[1]'
+|-FunctionDecl referenced touch 'int (...)'
+|-NamespaceDecl acme
+| `-FunctionDecl touch 'int (const K<int> &)'
+|   `-ParmVarDecl 'const K<int> &'
+|-NamespaceDecl acme original Namespace 'acme'
+| `-CXXRecordDecl referenced struct E definition
+|   `-FieldDecl v 'int'
+|-StaticAssertDecl
+| `-BinaryOperator 'bool' '=='
+|   |-UnaryExprOrTypeTraitExpr 'unsigned long' sizeof
+|   | `-ParenExpr 'int'
+|   |   `-CallExpr 'int'
+|   |     |-ImplicitCastExpr 'int (*)(...)' <FunctionToPointerDecay>
+|   |     | `-DeclRefExpr 'int (...)' lvalue Function 'touch' 'int (...)' non_odr_use_unevaluated
+|   |     `-CXXFunctionalCastExpr 'acme::E' functional cast to acme::E <NoOp>
+|   |       `-InitListExpr 'acme::E'
+|   |         `-ImplicitValueInitExpr 'int'
+|   `-ImplicitCastExpr 'unsigned long' <IntegralCast>
+|     `-IntegerLiteral 'int' 4
+|-VarDecl b 'int *' cinit static-init=constant static-destroy=trivial
+| `-UnaryOperator 'int *' prefix '&' cannot overflow
+|   `-DeclRefExpr 'int' lvalue Var 'v' 'int'
+|-VarDecl a 'int *' cinit static-init=constant static-destroy=trivial
+| `-UnaryOperator 'int *' prefix '&' cannot overflow
+|   `-DeclRefExpr 'int' lvalue Var 'v' 'int'
+|-FunctionDecl main 'int ()'
+| `-CompoundStmt
+|   `-ReturnStmt
+|     `-ImplicitCastExpr 'int' <LValueToRValue>
+|       `-DeclRefExpr 'int' lvalue Var 'n' 'int'
+|-VarDecl parent used v 'int' cinit static-init=dynamic static-destroy=trivial
+| `-ImplicitCastExpr 'int' <LValueToRValue>
+|   `-ParenExpr 'int' lvalue
+|     `-BinaryOperator 'int' lvalue '='
+|       |-DeclRefExpr 'int' lvalue Var 'n' 'int'
+|       `-ConditionalOperator 'int'
+|         |-BinaryOperator 'bool' '=='
+|         | |-UnaryExprOrTypeTraitExpr 'unsigned long' sizeof 'int'
+|         | `-ImplicitCastExpr 'unsigned long' <IntegralCast>
+|         |   `-IntegerLiteral 'int' 4
+|         |-IntegerLiteral 'int' 7
+|         `-IntegerLiteral 'int' 50
+`-VarDecl parent used v 'int' cinit static-init=dynamic static-destroy=trivial
+  `-ImplicitCastExpr 'int' <LValueToRValue>
+    `-ParenExpr 'int' lvalue
+      `-BinaryOperator 'int' lvalue '='
+        |-DeclRefExpr 'int' lvalue Var 'n' 'int'
+        `-ConditionalOperator 'int'
+          |-BinaryOperator 'bool' '=='
+          | |-UnaryExprOrTypeTraitExpr 'unsigned long' sizeof 'long'
+          | `-ImplicitCastExpr 'unsigned long' <IntegralCast>
+          |   `-IntegerLiteral 'int' 4
+          |-IntegerLiteral 'int' 7
+          `-IntegerLiteral 'int' 50

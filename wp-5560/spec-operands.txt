@@ -1,0 +1,189 @@
+## op-typeids
+struct S { struct M { }; int a; };
+extern S v;
+constexpr info a1 = ^^const S;
+constexpr info a2 = ^^S*;
+constexpr info a3 = ^^S(&)(S::M, int);
+constexpr info a4 = ^^decltype(v);
+constexpr info a5 = ^^S[3];
+constexpr info a6 = ^^typename S::M;
+constexpr info a7 = ^^struct S;
+constexpr info a8 = ^^unsigned int;
+constexpr info a9 = ^^decltype(v)::M;
+using c1 = const S; using c2 = S*; using c4 = decltype(v); using c6 = typename S::M; struct S* c7; using c9 = decltype(v)::M;
+## op-packindex
+template<class... Ts> constexpr info a1 = ^^Ts...[0];
+template<class... Ts> constexpr info a2 = ^^Ts...[0]::a;
+template<class... Ts> constexpr auto c2 = &Ts...[0]::a;
+struct S { int a; };
+constexpr info u1 = a1<S>, u2 = a2<S>;
+constexpr auto u3 = c2<S>;
+## op-global-ns
+constexpr info a = ^^::;
+## op-ttp
+template<class T> struct CT { };
+template<template<class> class TT> constexpr info a1 = ^^TT;
+template<template<class> class TT> struct U { };
+template<template<class> class TT> U<TT> c1;
+template<template<class> class TT> constexpr info a2 = ^^TT<int>;
+constexpr info u1 = a1<CT>, u2 = a2<CT>;
+## op-param
+int f(int p, int (&arr)[2]) {
+  constexpr info a1 = ^^p;
+  int c1 = p;
+  int loc = 0;
+  constexpr info a2 = ^^loc;
+  int c2 = loc;
+  auto [x, y] = arr;
+  constexpr info a3 = ^^x;
+  int c3 = x;
+  return 0;
+}
+## op-member-kinds
+struct S { int a; static int s; int g(); static int sg(); enum { me = 3 }; template<class T> int mt(); template<class T> static int vt; template<class T> struct MC { }; template<class T> using MA = T; int b : 3; union { int u; }; };
+constexpr info a1 = ^^S::me;    int c1 = S::me;
+constexpr info a2 = ^^S::mt;    int c2(S s) { return s.mt<int>(); }
+constexpr info a3 = ^^S::mt<int>; auto c3 = &S::mt<int>;
+constexpr info a4 = ^^S::vt;    int c4() { return S::vt<int>; }
+constexpr info a5 = ^^S::vt<int>;
+constexpr info a6 = ^^S::MC;    S::MC<int> c6;
+constexpr info a7 = ^^S::MC<int>;
+constexpr info a8 = ^^S::MA;    S::MA<int> c8;
+constexpr info a9 = ^^S::u;     int S::* c9 = &S::u;
+constexpr info b1 = ^^S::b;     int c10(S s) { return s.b; }
+constexpr info b2 = ^^S::sg;    int c11() { return S::sg(); }
+## op-in-class
+struct S { int a; static int s; int g(); static int sg();
+  static constexpr info a1() { return ^^a; }
+  static constexpr info a2() { return ^^s; }
+  static constexpr info a3() { return ^^g; }
+  static constexpr info a4() { return ^^sg; }
+  int c1() { return a; }
+  int c2() { return s; }
+  int c3() { return g(); }
+  int c4() { return sg(); }
+};
+## op-operator-ids
+struct S { S& operator=(int); operator int() const; int operator()(int); bool operator==(const S&) const; };
+S operator+(S, S);
+int operator""_x(unsigned long long);
+namespace q { struct Q { }; Q operator-(Q, Q); int operator""_y(unsigned long long); }
+constexpr info a1 = ^^operator+;       S (*c1)(S, S) = &operator+;
+constexpr info a2 = ^^S::operator();   int (S::*c2)(int) = &S::operator();
+constexpr info a4 = ^^operator""_x;    int (*c4)(unsigned long long) = &operator""_x;
+constexpr info a5 = ^^q::operator-;    q::Q (*c5)(q::Q, q::Q) = &q::operator-;
+constexpr info a6 = ^^S::operator==;   bool (S::*c6)(const S&) const = &S::operator==;
+constexpr info a7 = ^^q::operator""_y; int (*c7)(unsigned long long) = &q::operator""_y;
+constexpr info a8 = ^^::operator+;     S (*c8)(S, S) = &::operator+;
+## op-operator-ids2
+struct S { S& operator=(int); operator int() const; };
+constexpr info a3 = ^^S::operator int; int (S::*c3)() const = &S::operator int;
+using I = int;
+constexpr info a4 = ^^S::operator I; int (S::*c4)() const = &S::operator I;
+## op-dtor
+struct S { ~S(); };
+constexpr info a1 = ^^S::~S;
+void c1(S* p) { p->S::~S(); p->~S(); }
+## op-template-ids
+struct S { };
+template<class T> struct CT { }; template<class T> using AT = T; template<class T> constexpr int vt = 1; template<class T> int ft(T); template<class T> int ft(T*);
+template<class T> int gt(); template<class T> concept C = true; template<class T> S operator+(S, T);
+constexpr info a1 = ^^AT<S>;      AT<S> c1;
+constexpr info a2 = ^^vt<S>;      int c2 = vt<S>;
+constexpr info a3 = ^^gt<S>;      auto c3 = &gt<S>;
+constexpr info a4 = ^^operator+<int>; S (*c4)(S, int) = &operator+<int>;
+constexpr info a5 = ^^::gt<S>;    auto c5 = &::gt<S>;
+## op-concept-id
+struct S { };
+template<class T> concept C = true;
+constexpr info a1 = ^^C<S>;
+constexpr bool c1 = C<S>;
+## op-overload-set
+int ov(int); int ov(long);
+constexpr info a1 = ^^ov;
+int c1 = ov(1);
+int (*c2)(long) = &ov;
+## op-overload-template-id
+template<class T> int ft(T); template<class T> int ft(T*);
+constexpr info a1 = ^^ft<int>;
+## op-overload-template-set
+template<class T> int ft(T); template<class T> int ft(T*);
+constexpr info a1 = ^^ft;
+## op-overload-constrained
+template<class T> struct X { static int g() requires (sizeof(T) > 1); static int g() requires (sizeof(T) == 1); static int h(); static int h() requires (sizeof(T) > 1); };
+constexpr info a1 = ^^X<int>::g;
+int (*c1)() = &X<int>::g;
+## op-overload-more-constrained
+template<class T> struct X { static int h(); static int h() requires (sizeof(T) > 1); };
+constexpr info a1 = ^^X<int>::h;
+int (*c1)() = &X<int>::h;
+## op-ctor
+struct S { S(); };
+constexpr info a1 = ^^S::S;
+## op-nttp
+template<int N> constexpr info a1 = ^^N;
+constexpr info u = a1<1>;
+## op-undeclared
+constexpr info a1 = ^^nope;
+constexpr int c1 = nope;
+namespace q { }
+constexpr info a2 = ^^q::nope;
+constexpr int c2 = q::nope;
+struct S { };
+constexpr info a3 = ^^S::nope;
+constexpr int c3 = S::nope;
+## op-using-declarator
+namespace n { int f(); struct T { }; }
+using n::f; using n::T;
+constexpr info a1 = ^^f;
+constexpr info a2 = ^^T;
+int c1 = f(); T c2;
+## op-using-directive
+namespace n { int f(); int v; struct T { }; namespace in { int k; } template<class T> struct CT { }; template<class T> concept C = true; enum { e }; inline namespace i { int g(); } }
+using namespace n;
+constexpr info a1 = ^^f;     int c1 = f();
+constexpr info a2 = ^^v;     int c2 = v;
+constexpr info a3 = ^^T;     T c3;
+constexpr info a4 = ^^in;    int c4 = in::k;
+constexpr info a5 = ^^CT;    CT<int> c5;
+constexpr info a6 = ^^C;     bool c6 = C<int>;
+constexpr info a7 = ^^e;     int c7 = e;
+constexpr info a8 = ^^g;     int c8 = g();
+constexpr info a9 = ^^n::g;  int c9 = n::g();
+## op-using-enum
+namespace n { enum class E { a, b }; } 
+using enum n::E;
+constexpr info a1 = ^^a;     n::E c1 = a;
+## op-hidden-namespace
+namespace n { int x(); }
+namespace q { int n(int); constexpr info a1 = ^^n; int c1() { return n::x(); } static_assert(a1 != ^^::n); }
+## op-hidden-class
+struct S { static int x(); };
+namespace q { int S(int); constexpr info a1 = ^^S; int c1() { return S::x(); } static_assert(a1 != ^^::S); }
+## op-injected
+template<class T> struct CT { constexpr static info r() { return ^^CT; } CT* c(); };
+struct D : CT<int> { constexpr static info r() { return ^^CT; } CT* c(); };
+constexpr info u1 = CT<int>::r(), u2 = D::r();
+## op-parens
+int f();
+constexpr info a1 = (^^f);
+constexpr bool a2 = ^^f == ^^f;
+constexpr info a3[] = { ^^f, ^^::f };
+## op-macro
+int f(); namespace n { int g(); }
+#define R(x) ^^x
+#define F f
+#define N n
+constexpr info a1 = R(f);   int c0 = f();
+constexpr info a2 = ^^F;    int c1 = F();
+constexpr info a3 = R(n::g);
+constexpr info a4 = ^^N;    int c2 = N::g();
+## op-extern-anon
+namespace { int h(); namespace deep { int d(); } }
+static union { int au; };
+constexpr info a1 = ^^h;  int c1 = h();
+constexpr info a2 = ^^deep; int c2 = deep::d();
+constexpr info a3 = ^^au; int c3 = au;
+## op-builtin
+constexpr info a1 = ^^__builtin_abs;
+int c1 = __builtin_abs(1);

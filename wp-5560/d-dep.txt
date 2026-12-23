@@ -1,0 +1,123 @@
+3a4
+>       3:41-3:42  expr  'a' -> S::a@2:16 in=S::a1@3:25
+4a6
+>       4:41-4:42  expr  's' -> S::s@2:30 in=S::a2@4:25
+5a8
+>       5:41-5:42  expr  'g' -> S::g@2:37 in=S::a3@5:25 routes=none
+6a10
+>       6:41-6:43  expr  'sg' -> S::sg@2:53 in=S::a4@6:25 routes=none
+7a12
+>       7:41-7:43  expr  'me' -> S::me@2:66 in=S::a5@7:25
+10a16
+>       9:41-9:43  expr  'mt' -> S::mt@2:108 in=S::a7@9:25 routes=none
+29a36,37
+>       2:132-2:133  expr  'a' -> CT::a@2:87 q=2:128 in=CT::ra@2:112 would-be-dep
+>       2:175-2:176  expr  'a' -> CT::a@2:87 in=CT::rb@2:159 would-be-dep
+52a61,62
+>       2:53-2:54  expr  'a' -> (dependent) q=2:50 in=a1@2:34 dep-lookup=type-member
+>       2:53-2:54  expr  'a' -> S::a@17:16 spec=a1<S>@2:34
+54a65,66
+>       3:53-3:54  expr  's' -> (dependent) q=3:50 in=a2@3:34 dep-lookup=type-member
+>       3:53-3:54  expr  's' -> S::s@17:30 spec=a2<S>@3:34
+56a69,70
+>       4:53-4:54  expr  'g' -> (dependent) q=4:50 in=a3@4:34 dep-lookup=type-member
+>       4:53-4:54  expr  'g' -> S::g@17:37 spec=a3<S>@4:34
+62a77,78
+>       6:62-6:64  expr  'mt' -> (dependent) q=6:50 in=a5@6:34 dep-lookup=type-member
+>       6:62-6:64  expr  'mt' -> S::mt<int>@17:78 found=S::mt@17:78 spec=a5<S>@6:34
+64a81,82
+>       7:62-7:64  expr  'MC' -> (dependent) q=7:50 in=a6@7:34 dep-lookup=type-member
+>       7:62-7:64  expr  'MC' -> S::MC@17:109 spec=a6<S>@7:34
+66a85,86
+>       8:53-8:63  expr  'operator()' -> (dependent) q=8:50 in=a7@8:34 dep-lookup=type-member
+>       8:53-8:63  expr  'operator()' -> S::operator()@17:121 spec=a7<S>@8:34
+68a89,90
+>       9:53-9:55  expr  'me' -> (dependent) q=9:50 in=a8@9:34 dep-lookup=type-member
+>       9:53-9:55  expr  'me' -> S::me@17:145 spec=a8<S>@9:34 naming=S@17:8
+70a93,95
+>       10:54-10:55  expr  'T' -> (dependent) q=10:50 tilde=10:53 in=a9@10:34 dep-lookup=type-member
+>       10:54-10:55  expr  'T' -> S::~S@17:8 spec=a9<S>@10:34
+>       10:54-10:55  type  'T' -> T@10:16 tilde=10:53 dtor-of=expr@10:54 in=a9@10:34
+137a163,166
+>       2:53-2:54  expr  'a' -> (dependent) q=2:50 in=a1@2:34 dep-lookup=type-member
+>       2:53-2:54  expr  'a' -> B::a@4:58 spec=a1<D>@2:34 naming=D@4:71
+>       2:53-2:54  expr  'a' -> R::a@4:37 spec=a1<R>@2:34
+>       2:53-2:54  expr  'a' -> S::a@4:16 spec=a1<S>@2:34
+170a200,201
+>       3:57-3:58  expr  'a' -> (dependent) q=3:50 in=a1@3:34 dep-lookup=type-member
+>       3:57-3:58  expr  'a' -> CT<int>::a@2:35 spec=a1<int>@3:34
+186a218
+>       3:50-3:51  expr  'f' -> f@2:5 in=a1@3:34 routes=ord(::->f@2:5)
+187a220
+>       4:50-4:51  expr  'v' -> v@2:21 in=a2@4:34 routes=ord(::->v@2:21)
+188a222
+>       5:50-5:51  nns  'n' -> n@2:34 in=a3@5:34 routes=ord(::->n@2:34)
+189a224
+>       6:50-6:52  template  'CT' -> CT@2:74 in=a4@6:34 routes=ord(::->CT@2:74)
+190a226
+>       7:50-7:52  expr  'ft' -> ft@2:104 in=a5@7:34 routes=ord(::->ft@2:104)
+191a228
+>       8:50-8:51  concept  'C' -> C@2:176 in=a6@8:34 routes=ord(::->C@2:176)
+193a231
+>       9:53-9:54  expr  'a' -> S::a@2:201 q=9:50 in=a7@9:34
+195a234
+>       10:53-10:54  expr  'x' -> n::x@2:42 q=10:50 in=a8@10:34 routes=qual(n@2:34->n::x@2:42)
+227a267,269
+>       4:50-4:52  expr  'ft' -> (dependent) in=a2@4:34 def=1
+>       4:50-4:52  expr  'ft' def=ft@2:56
+>       4:50-4:52  expr  'ft' -> ft<int>@2:56 found=ft@2:56 spec=a2<int>@4:34 routes=ord(::->ft@2:56)
+229a272
+>       5:50-5:52  expr  'vt' -> vt@2:94 in=a3@5:34 routes=ord(::->vt@2:94)
+235a279,281
+>       7:53-7:55  expr  'gt' -> (dependent) q=7:50 in=a5@7:34 routes=qual(n@2:148->n::gt@2:174) def=1
+>       7:53-7:55  expr  'gt' def=n::gt@2:174
+>       7:53-7:55  expr  'gt' -> n::gt<int>@2:174 found=n::gt@2:174 spec=a5<int>@7:34 routes=qual(n@2:148->n::gt@2:174)
+264,265d309
+<   ?? spec-miss  4:50 spec=a2<int>@4:34 frame=instantiation
+<   ?? spec-miss  7:53 spec=a5<int>@7:34 frame=instantiation
+273a318,321
+>       2:120-2:121  expr  'p' -> p@2:38 in=a@2:34
+>       2:127-2:130  expr  'loc' -> loc@2:47 in=a@2:34
+>       2:136-2:138  expr  'dl' -> dl@2:58 in=a@2:34
+>       2:144-2:145  expr  'x' -> x@2:93 in=a@2:34
+274a323,324
+>       2:154-2:155  expr  'm' -> L::m@2:81 q=2:151 in=a@2:34 would-be-dep
+>       2:161-2:162  expr  'p' -> p@2:38 in=a@2:34
+286a337
+>       4:25-4:26  expr  'p' -> p@3:38 in=r1@4:18
+287a339
+>       5:25-5:28  expr  'loc' -> loc@3:47 in=r2@5:18
+288a341
+>       6:25-6:27  expr  'dl' -> dl@3:58 in=r3@6:18
+289a343
+>       7:25-7:26  expr  'x' -> x@3:93 in=r4@7:18
+291a346
+>       8:28-8:29  expr  'm' -> L::m@3:81 q=8:25 in=r5@8:18 would-be-dep
+315a371
+>       2:109-2:110  expr  'a' -> X::a@2:34 q=2:106 in=X::r1@2:90 would-be-dep
+317a374
+>       2:158-2:159  expr  'g' -> X::g@2:42 q=2:152 in=X::r2@2:136 would-be-dep
+318a376
+>       2:204-2:205  expr  'k' -> X::I::k@2:62 q=2:201 in=X::r3@2:185 would-be-dep
+349a408
+>       3:78-3:79  expr  'a' -> (unresolved) q=3:75 in=D::r1@3:59
+365a425
+>       3:21-3:22  expr  'f' -> f@2:5 in=G@3:31 routes=ord(::->f@2:5)
+369a430,431
+>       5:33-5:34  expr  'a' -> (dependent) q=5:30 in=H@5:43 dep-lookup=type-member
+>       5:33-5:34  expr  'a' -> S::a@2:25 spec=H@5:43
+384a447
+>       9:29-9:30  expr  'f' -> f@2:5 in=r@9:23 routes=ord(::->f@2:5)
+392a456,457
+>       3:58-3:59  expr  'a' -> (dependent) q=3:55 in=Q@3:27 dep-lookup=type-member
+>       3:58-3:59  expr  'a' -> S::a@2:16 spec=Q@3:27
+409a475,476
+>       7:34-7:35  expr  'a' -> (dependent) q=7:31 in=k@7:50 dep-lookup=type-member
+>       7:34-7:35  expr  'a' -> S::a@2:16 spec=k@7:50
+418a486,487
+>       3:42-3:43  expr  'x' -> x@3:18 in=(lambda)::operator()@3:10
+>       3:49-3:50  expr  'f' -> f@2:5 in=(lambda)::operator()@3:10 routes=ord(::->f@2:5)
+431a501
+>       3:49-3:50  expr  'f' -> f@2:5 in=a@3:34 routes=ord(::->f@2:5)
+433a504
+>       4:47-4:48  expr  'f' -> f@2:5 in=a<int>@4:27 routes=ord(::->f@2:5)

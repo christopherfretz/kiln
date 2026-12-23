@@ -1,0 +1,31 @@
+NEW tests/conformance/written_refs/reflect-operand-dependent.cpp
+    census-spec-misses 1
+    census-spec-miss-frame instantiation 1
+    census-spec-miss count=1 frame=instantiation template=Y
+    census-leaf kind=default unaccounted=1 no_account=0 template=Q
+    census-extent-drops none=5 blocked=43 repeat=0  by-decl: ns=5 class=0 class-tmpl=0 fn=1 fn-tmpl=0 var=42 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0
+NEW tests/conformance/written_refs/reflect-operand-invalid.cpp
+    census-spec-misses 0
+    census-extent-drops none=0 blocked=1 repeat=0  by-decl: ns=0 class=0 class-tmpl=0 fn=0 fn-tmpl=0 var=1 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0
+NEW tests/conformance/written_refs/reflect-operand-module-image.cpp
+    census-spec-misses 0
+    census-extent-drops none=0 blocked=0 repeat=0  by-decl: ns=0 class=0 class-tmpl=0 fn=0 fn-tmpl=0 var=0 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0
+NEW tests/conformance/written_refs/reflect-operand-module-replay.cpp
+    census-spec-misses 0
+    census-extent-drops none=0 blocked=0 repeat=0  by-decl: ns=0 class=0 class-tmpl=0 fn=0 fn-tmpl=0 var=0 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0
+NEW tests/conformance/written_refs/reflect-operand-pch-include.cpp
+    census-spec-misses 0
+    census-extent-drops none=1 blocked=3 repeat=0  by-decl: ns=1 class=0 class-tmpl=0 fn=0 fn-tmpl=0 var=3 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0
+NEW tests/conformance/written_refs/reflect-operand-pch.cpp
+    census-spec-misses 0
+    census-extent-drops none=0 blocked=0 repeat=0  by-decl: ns=0 class=0 class-tmpl=0 fn=0 fn-tmpl=0 var=0 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0
+NEW tests/conformance/written_refs/reflect-operand-splice.cpp
+    census-spec-misses 0
+    census-extent-drops none=4 blocked=0 repeat=0  by-decl: ns=4 class=0 class-tmpl=0 fn=0 fn-tmpl=0 var=0 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0
+NEW tests/conformance/written_refs/reflect-operand-using-enum.cpp
+    census-spec-misses 0
+    census-extent-drops none=0 blocked=0 repeat=0  by-decl: ns=0 class=0 class-tmpl=0 fn=0 fn-tmpl=0 var=0 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0
+NEW tests/conformance/written_refs/reflect-operand.cpp
+    census-spec-misses 0
+    census-extent-drops none=1 blocked=0 repeat=0  by-decl: ns=1 class=0 class-tmpl=0 fn=0 fn-tmpl=0 var=0 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0
+690 files 0 changed

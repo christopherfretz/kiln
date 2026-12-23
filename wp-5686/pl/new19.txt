@@ -1,0 +1,248 @@
+gen   alias                 MOVES   ?       sat:al::(lambda #2)::operator()<S>
+gen   alias-in-alias        MOVES   ?       sat:al0::(lambda #3)::operator()<S>
+gen   alias-param           MOVES   ?       sat:al::(lambda #3)::operator()<S>
+gen   alias-requires        MOVES   ?       sat:al::(lambda #2)::operator()<S>
+gen   type-default-fn       MOVES   ?       sat:d(int) -> int template<type-parameter-0-0, type-parameter-0-1>::type-parameter-0-1::(lambda #2)::operator()<S>
+gen   type-default-class    MOVES   ?       sat:d::type-parameter-0-1::(lambda #2)::operator()<S>
+gen   type-default-alias    MOVES   ?       sat:d::type-parameter-0-1::(lambda #2)::operator()<S>
+gen   type-default-var      MOVES   ?       sat:d::type-parameter-0-1::(lambda #2)::operator()<S>
+gen   nttp-default-fn       MOVES   ?       sat:d(int) -> int template<type-parameter-0-0, (int)value-parameter-0-1>::(int)value-parameter-0-1::(lambda #2)::operator()<S>
+gen   nttp-default-class    MOVES   ?       sat:d::(int)value-parameter-0-1::(lambda #2)::operator()<S>
+gen   nttp-type             no key         rej clang=00 kiln=-6-6 
+gen   fn-default            STABLE  0       sat:d<S>(type-parameter-0-0 *, int) -> int template<type-parameter-0-0>::function-parameter-0-1::(lambda #1)::operator()<S>
+gen   fn-default-member     STABLE  0       sat:M<S>::d(int)::function-parameter-0-0::(lambda #1)::operator()<S>
+gen   return-type           STABLE  ?       sat:d<S>(type-parameter-0-0 *) -> decltype(d(type-parameter-0-0 *) -> decltype((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr)) templ
+gen   param-type            STABLE  ?       sat:d<S>(type-parameter-0-0 *, decltype(d(type-parameter-0-0 *, decltype((enclosing function)::function-parameter-0-1::(lambda #1)((type-parameter-0-0
+gen   noexcept              STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S>
+gen   explicit              no key         rej clang=11 kiln=11 
+gen   requires-fn           MOVES   ?       sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> requires(((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))::(la
+gen   requires-fn-head      MOVES   ?       sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> head requires(((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))
+gen   requires-class        MOVES   ?       sat:d::(lambda #2)::operator()<S>
+gen   requires-expr         MOVES   ?       sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> requires(requires { (enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr); 
+gen   concept               MOVES   ?       sat:D::(lambda #2)::operator()<S>
+gen   body                  STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S>
+gen   body-auto             STABLE  0       sat:d<S>(type-parameter-0-0 *) -> auto template<type-parameter-0-0>::(lambda #1)::operator()<S>
+gen   body-static-assert    STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S>
+gen   body-alias            STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S>
+gen   member-body           STABLE  0       sat:M<S>::d()::(lambda #1)::operator()<S>
+gen   member-alias          STABLE  ?       sat:M<S>::A::(lambda #1)::operator()<S>
+gen   member-alias-tmpl     no key         rej clang=00 kiln=11 
+gen   member-ret            STABLE  ?       sat:M<S>::d()::(lambda #1)::operator()<S>
+gen   member-tmpl-ret       no key         rej clang=11 kiln=11 
+gen   dmi                   STABLE  0       sat:M<S>::v::(lambda #1)::operator()<S>
+gen   static-member         STABLE  0       sat:M<S>::v::(lambda #1)::operator()<S>
+gen   enum                  STABLE  ?       sat:M<S>::(lambda #1)::operator()<S>
+gen   base                  STABLE  0       sat:M<S>::(lambda #1)::operator()<S>
+gen   class-static-assert   STABLE  0       sat:M<S>::(lambda #1)::operator()<S>
+gen   var                   STABLE  0       sat:d<S>::(lambda #1)::operator()<S>
+gen   var-type              MOVES   ?       sat:d::(lambda #2)::operator()<S>
+gen   partial-class         no key         rej clang=11 kiln=-6-6 
+gen   partial-requires      MOVES   ?       sat:M<type-parameter-0-0>::(lambda #2)::operator()<S>
+gen   guide                 STABLE  ?       sat:<deduction guide for M><S>(type-parameter-0-0 *) -> M<decltype(<deduction guide for M>(type-parameter-0-0 *) -> M<decltype((enclosing function)::(
+gen   guide-requires        MOVES   ?       sat:<deduction guide for M>(type-parameter-0-0 *) -> M<type-parameter-0-0> template<type-parameter-0-0> head requires(((enclosing function)::(lambda #
+gen   ctor-guide            no key         rej clang=00 kiln=11 
+gen   ctor-guide-alias      no key         rej clang=00 kiln=11 
+gen   ctor-explicit         MOVES   ?       sat:M::M(type-parameter-0-0 *)::(lambda #2)::operator()<S>
+gen   ctor-noexcept         STABLE  0       sat:M<S>::M(S *)::(lambda #1)::operator()<S>
+gen   ctor-requires         MOVES   0,?    rej clang=11 kiln=00 sat:<deduction guide for M>(type-parameter-0-0 *) -> M<type-parameter-0-0> template<type-parameter-0-0> requires((M::M(type-parameter-0-0 *) requires(
+gen   aggregate-guide       MOVES   ?       sat:M::x::(lambda #2)::operator()<S>
+gen   aggregate-guide-alias MOVES   ?       sat:M::A::(lambda #2)::operator()<S>
+gen   member-requires       STABLE  0       sat:M<S>::d() requires((M::d() requires((M::(enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))::(lambda #1)((type-parameter-0-0 *
+gen   member-class          STABLE  ?       sat:M<S>::N::A::(lambda #1)::operator()<S>
+gen   member-class-tmpl     STABLE  ?       sat:M<S>::N<int>::A::(lambda #1)::operator()<S>
+gen   local-class           STABLE  ?       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::L::A::(lambda #1)::operator()<S>
+gen   field-type            STABLE  ?       sat:M<S>::x::(lambda #1)::operator()<S>
+gen   static-type           STABLE  ?       sat:M<S>::x::(lambda #1)::operator()<S>
+gen   init-capture          STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S>
+gen   nested-lambda         STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<int>(type-parameter-0-0) const -> auto template<type-param
+gen   lambda-default        STABLE  0      rej clang=01 kiln=00 sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()(int) const::function-parameter-0-0::(lambda #1)::operator(
+gen   conversion-op         STABLE  ?       sat:M<S>::operator int()::(lambda #1)::operator()<S>
+gen   friend                STABLE  0       sat:M<S>::d(M<S>, int)::function-parameter-0-1::(lambda #1)::operator()<S>
+gen   tmpl-arg-in-body      STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S>
+gen   contextual-if-constexprSTABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S>
+cauto alias                 MOVES   ?       sat:al::(lambda #2)::operator()<S *>
+cauto alias-in-alias        MOVES   ?       sat:al0::(lambda #3)::operator()<S *>
+cauto alias-param           MOVES   ?       sat:al::(lambda #3)::operator()<S *>
+cauto alias-requires        MOVES   ?       sat:al::(lambda #2)::operator()<S *>
+cauto type-default-fn       MOVES   ?       sat:d(int) -> int template<type-parameter-0-0, type-parameter-0-1>::type-parameter-0-1::(lambda #2)::operator()<S *>
+cauto type-default-class    MOVES   ?       sat:d::type-parameter-0-1::(lambda #2)::operator()<S *>
+cauto type-default-alias    MOVES   ?       sat:d::type-parameter-0-1::(lambda #2)::operator()<S *>
+cauto type-default-var      MOVES   ?       sat:d::type-parameter-0-1::(lambda #2)::operator()<S *>
+cauto nttp-default-fn       MOVES   ?       sat:d(int) -> int template<type-parameter-0-0, (int)value-parameter-0-1>::(int)value-parameter-0-1::(lambda #2)::operator()<S *>
+cauto nttp-default-class    MOVES   ?       sat:d::(int)value-parameter-0-1::(lambda #2)::operator()<S *>
+cauto nttp-type             no key         rej clang=00 kiln=-6-6 
+cauto fn-default            STABLE  0       sat:d<S>(type-parameter-0-0 *, int) -> int template<type-parameter-0-0>::function-parameter-0-1::(lambda #1)::operator()<S *>
+cauto fn-default-member     STABLE  0       sat:M<S>::d(int)::function-parameter-0-0::(lambda #1)::operator()<S *>
+cauto return-type           STABLE  ?       sat:d<S>(type-parameter-0-0 *) -> decltype(d(type-parameter-0-0 *) -> decltype((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr)) templ
+cauto param-type            STABLE  ?       sat:d<S>(type-parameter-0-0 *, decltype(d(type-parameter-0-0 *, decltype((enclosing function)::function-parameter-0-1::(lambda #1)((type-parameter-0-0
+cauto noexcept              STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+cauto explicit              no key         rej clang=11 kiln=11 
+cauto requires-fn           MOVES   ?       sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> requires(((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))::(la
+cauto requires-fn-head      MOVES   ?       sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> head requires(((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))
+cauto requires-class        MOVES   ?       sat:d::(lambda #2)::operator()<S *>
+cauto requires-expr         MOVES   ?       sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> requires(requires { (enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr); 
+cauto concept               MOVES   ?       sat:D::(lambda #2)::operator()<S *>
+cauto body                  STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+cauto body-auto             STABLE  0       sat:d<S>(type-parameter-0-0 *) -> auto template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+cauto body-static-assert    STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+cauto body-alias            STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+cauto member-body           STABLE  0       sat:M<S>::d()::(lambda #1)::operator()<S *>
+cauto member-alias          STABLE  ?       sat:M<S>::A::(lambda #1)::operator()<S *>
+cauto member-alias-tmpl     no key         rej clang=00 kiln=11 
+cauto member-ret            STABLE  ?       sat:M<S>::d()::(lambda #1)::operator()<S *>
+cauto member-tmpl-ret       no key         rej clang=11 kiln=11 
+cauto dmi                   STABLE  0       sat:M<S>::v::(lambda #1)::operator()<S *>
+cauto static-member         STABLE  0       sat:M<S>::v::(lambda #1)::operator()<S *>
+cauto enum                  STABLE  ?       sat:M<S>::(lambda #1)::operator()<S *>
+cauto base                  STABLE  0       sat:M<S>::(lambda #1)::operator()<S *>
+cauto class-static-assert   STABLE  0       sat:M<S>::(lambda #1)::operator()<S *>
+cauto var                   STABLE  0       sat:d<S>::(lambda #1)::operator()<S *>
+cauto var-type              MOVES   ?       sat:d::(lambda #2)::operator()<S *>
+cauto partial-class         no key         rej clang=11 kiln=-6-6 
+cauto partial-requires      MOVES   ?       sat:M<type-parameter-0-0>::(lambda #2)::operator()<S *>
+cauto guide                 STABLE  ?       sat:<deduction guide for M><S>(type-parameter-0-0 *) -> M<decltype(<deduction guide for M>(type-parameter-0-0 *) -> M<decltype((enclosing function)::(
+cauto guide-requires        MOVES   ?       sat:<deduction guide for M>(type-parameter-0-0 *) -> M<type-parameter-0-0> template<type-parameter-0-0> head requires(((enclosing function)::(lambda #
+cauto ctor-guide            no key         rej clang=00 kiln=11 
+cauto ctor-guide-alias      no key         rej clang=00 kiln=11 
+cauto ctor-explicit         MOVES   ?       sat:M::M(type-parameter-0-0 *)::(lambda #2)::operator()<S *>
+cauto ctor-noexcept         STABLE  0       sat:M<S>::M(S *)::(lambda #1)::operator()<S *>
+cauto ctor-requires         MOVES   0,?    rej clang=11 kiln=00 sat:<deduction guide for M>(type-parameter-0-0 *) -> M<type-parameter-0-0> template<type-parameter-0-0> requires((M::M(type-parameter-0-0 *) requires(
+cauto aggregate-guide       MOVES   ?       sat:M::x::(lambda #2)::operator()<S *>
+cauto aggregate-guide-alias MOVES   ?       sat:M::A::(lambda #2)::operator()<S *>
+cauto member-requires       STABLE  0       sat:M<S>::d() requires((M::d() requires((M::(enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))::(lambda #1)((type-parameter-0-0 *
+cauto member-class          STABLE  ?       sat:M<S>::N::A::(lambda #1)::operator()<S *>
+cauto member-class-tmpl     STABLE  ?       sat:M<S>::N<int>::A::(lambda #1)::operator()<S *>
+cauto local-class           STABLE  ?       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::L::A::(lambda #1)::operator()<S *>
+cauto field-type            STABLE  ?       sat:M<S>::x::(lambda #1)::operator()<S *>
+cauto static-type           STABLE  ?       sat:M<S>::x::(lambda #1)::operator()<S *>
+cauto init-capture          STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+cauto nested-lambda         STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<int>(type-parameter-0-0) const -> auto template<type-param
+cauto lambda-default        STABLE  0      rej clang=01 kiln=00 sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()(int) const::function-parameter-0-0::(lambda #1)::operator(
+cauto conversion-op         STABLE  ?       sat:M<S>::operator int()::(lambda #1)::operator()<S *>
+cauto friend                STABLE  0       sat:M<S>::d(M<S>, int)::function-parameter-0-1::(lambda #1)::operator()<S *>
+cauto tmpl-arg-in-body      STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+cauto contextual-if-constexprSTABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+non   alias                 MOVES   ?       sat:al::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   alias-in-alias        MOVES   ?       sat:al0::(lambda #3)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   alias-param           MOVES   ?       sat:al::(lambda #3)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   alias-requires        MOVES   ?       sat:al::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   type-default-fn       MOVES   ?       sat:d(int) -> int template<type-parameter-0-0, type-parameter-0-1>::type-parameter-0-1::(lambda #2)::operator int (*)(S *)() const requires(C<type-par
+non   type-default-class    MOVES   ?       sat:d::type-parameter-0-1::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   type-default-alias    MOVES   ?       sat:d::type-parameter-0-1::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   type-default-var      MOVES   ?       sat:d::type-parameter-0-1::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   nttp-default-fn       MOVES   ?       sat:d(int) -> int template<type-parameter-0-0, (int)value-parameter-0-1>::(int)value-parameter-0-1::(lambda #2)::operator int (*)(S *)() const require
+non   nttp-default-class    MOVES   ?       sat:d::(int)value-parameter-0-1::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   nttp-type             no key         rej clang=00 kiln=-6-6 
+non   fn-default            STABLE  0       sat:d<S>(type-parameter-0-0 *, int) -> int template<type-parameter-0-0>::function-parameter-0-1::(lambda #1)::operator int (*)(S *)() const requires(C
+non   fn-default-member     STABLE  0       sat:M<S>::d(int)::function-parameter-0-0::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   return-type           STABLE  ?       sat:d<S>(type-parameter-0-0 *) -> decltype(d(type-parameter-0-0 *) -> decltype((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr)) templ
+non   param-type            STABLE  ?       sat:d<S>(type-parameter-0-0 *, decltype(d(type-parameter-0-0 *, decltype((enclosing function)::function-parameter-0-1::(lambda #1)((type-parameter-0-0
+non   noexcept              STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   explicit              MOVES   ?       sat:M::M(type-parameter-1-0) -> void template<type-parameter-1-0>::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<int>
+non   requires-fn           no key          
+non   requires-fn-head      no key          
+non   requires-class        MOVES   ?       sat:d::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   requires-expr         no key          
+non   concept               MOVES   ?       sat:D::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   body                  STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   body-auto             STABLE  0       sat:d<S>(type-parameter-0-0 *) -> auto template<type-parameter-0-0>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   body-static-assert    STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   body-alias            STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   member-body           STABLE  0       sat:M<S>::d()::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   member-alias          STABLE  ?       sat:M<S>::A::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   member-alias-tmpl     STABLE  ?       sat:M<S>::A::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   member-ret            STABLE  ?       sat:M<S>::d()::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   member-tmpl-ret       STABLE  ?       sat:M<S>::d(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   dmi                   STABLE  0       sat:M<S>::v::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   static-member         STABLE  0       sat:M<S>::v::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   enum                  STABLE  ?       sat:M<S>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   base                  STABLE  0       sat:M<S>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   class-static-assert   STABLE  0       sat:M<S>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   var                   STABLE  0       sat:d<S>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   var-type              MOVES   ?       sat:d::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   partial-class         no key         rej clang=11 kiln=-6-6 
+non   partial-requires      MOVES   ?       sat:M<type-parameter-0-0>::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   guide                 STABLE  ?       sat:<deduction guide for M><S>(type-parameter-0-0 *) -> M<decltype(<deduction guide for M>(type-parameter-0-0 *) -> M<decltype((enclosing function)::(
+non   guide-requires        no key          
+non   ctor-guide            no key         rej clang=00 kiln=11 
+non   ctor-guide-alias      no key         rej clang=00 kiln=11 
+non   ctor-explicit         MOVES   ?       sat:M::M(type-parameter-0-0 *)::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   ctor-noexcept         STABLE  0       sat:M<S>::M(S *)::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   ctor-requires         STABLE  0       sat:M<S>::M(S *) requires((M::M(type-parameter-0-0 *) requires((M::(enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))::(lambda #1
+non   aggregate-guide       MOVES   ?       sat:M::x::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   aggregate-guide-alias MOVES   ?       sat:M::A::(lambda #2)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   member-requires       STABLE  0       sat:M<S>::d() requires((M::d() requires((M::(enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))::(lambda #1)((type-parameter-0-0 *
+non   member-class          STABLE  ?       sat:M<S>::N::A::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   member-class-tmpl     STABLE  ?       sat:M<S>::N<int>::A::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<int>
+non   local-class           STABLE  ?       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::L::A::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)
+non   field-type            STABLE  ?       sat:M<S>::x::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   static-type           STABLE  ?       sat:M<S>::x::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   init-capture          STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   nested-lambda         STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<int>(type-parameter-0-0) const -> auto template<type-param
+non   lambda-default        STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()(int) const::function-parameter-0-0::(lambda #1)::operator 
+non   conversion-op         STABLE  ?       sat:M<S>::operator int()::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   friend                STABLE  0       sat:M<S>::d(M<S>, int)::function-parameter-0-1::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   tmpl-arg-in-body      STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+non   contextual-if-constexprSTABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(S *)() const requires(C<type-parameter-0-0 *>)<S>
+head  alias                 MOVES   ?       sat:al::(lambda #2)::operator()<S *>
+head  alias-in-alias        MOVES   ?       sat:al0::(lambda #3)::operator()<S *>
+head  alias-param           MOVES   ?       sat:al::(lambda #3)::operator()<S *>
+head  alias-requires        MOVES   ?      rej clang=11 kiln=00 sat:al::(lambda #2)::operator()<S *>
+head  type-default-fn       MOVES   ?      rej clang=11 kiln=00 sat:d(int) -> int template<type-parameter-0-0, type-parameter-0-1>::type-parameter-0-1::(lambda #2)::operator()<S *>
+head  type-default-class    MOVES   ?      rej clang=11 kiln=00 sat:d::type-parameter-0-1::(lambda #2)::operator()<S *>
+head  type-default-alias    MOVES   ?      rej clang=11 kiln=00 sat:d::type-parameter-0-1::(lambda #2)::operator()<S *>
+head  type-default-var      MOVES   ?      rej clang=11 kiln=00 sat:d::type-parameter-0-1::(lambda #2)::operator()<S *>
+head  nttp-default-fn       MOVES   ?      rej clang=11 kiln=00 sat:d(int) -> int template<type-parameter-0-0, (int)value-parameter-0-1>::(int)value-parameter-0-1::(lambda #2)::operator()<S *>
+head  nttp-default-class    MOVES   ?      rej clang=11 kiln=00 sat:d::(int)value-parameter-0-1::(lambda #2)::operator()<S *>
+head  nttp-type             no key         rej clang=11 kiln=-6-6 
+head  fn-default            STABLE  0       sat:d<S>(type-parameter-0-0 *, int) -> int template<type-parameter-0-0>::function-parameter-0-1::(lambda #1)::operator()<S *>
+head  fn-default-member     STABLE  0       sat:M<S>::d(int)::function-parameter-0-0::(lambda #1)::operator()<S *>
+head  return-type           STABLE  ?      rej clang=11 kiln=00 sat:d<S>(type-parameter-0-0 *) -> decltype(d(type-parameter-0-0 *) -> decltype((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr)) templ
+head  param-type            STABLE  ?      rej clang=11 kiln=00 sat:d<S>(type-parameter-0-0 *, decltype(d(type-parameter-0-0 *, decltype((enclosing function)::function-parameter-0-1::(lambda #1)((type-parameter-0-0
+head  noexcept              STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+head  explicit              no key         rej clang=11 kiln=11 
+head  requires-fn           MOVES   ?       sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> requires(((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))::(la
+head  requires-fn-head      MOVES   ?       sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> head requires(((enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))
+head  requires-class        MOVES   ?      rej clang=11 kiln=00 sat:d::(lambda #2)::operator()<S *>
+head  requires-expr         MOVES   ?       sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> requires(requires { (enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr); 
+head  concept               MOVES   ?       sat:D::(lambda #2)::operator()<S *>
+head  body                  STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+head  body-auto             STABLE  0       sat:d<S>(type-parameter-0-0 *) -> auto template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+head  body-static-assert    STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+head  body-alias            STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+head  member-body           STABLE  0       sat:M<S>::d()::(lambda #1)::operator()<S *>
+head  member-alias          STABLE  ?       sat:M<S>::A::(lambda #1)::operator()<S *>
+head  member-alias-tmpl     no key         rej clang=00 kiln=11 
+head  member-ret            STABLE  ?       sat:M<S>::d()::(lambda #1)::operator()<S *>
+head  member-tmpl-ret       no key         rej clang=11 kiln=11 
+head  dmi                   STABLE  0       sat:M<S>::v::(lambda #1)::operator()<S *>
+head  static-member         STABLE  0       sat:M<S>::v::(lambda #1)::operator()<S *>
+head  enum                  STABLE  ?       sat:M<S>::(lambda #1)::operator()<S *>
+head  base                  STABLE  0       sat:M<S>::(lambda #1)::operator()<S *>
+head  class-static-assert   STABLE  0       sat:M<S>::(lambda #1)::operator()<S *>
+head  var                   STABLE  0       sat:d<S>::(lambda #1)::operator()<S *>
+head  var-type              MOVES   ?      rej clang=11 kiln=00 sat:d::(lambda #2)::operator()<S *>
+head  partial-class         no key         rej clang=11 kiln=-6-6 
+head  partial-requires      MOVES   ?       sat:M<type-parameter-0-0>::(lambda #2)::operator()<S *>
+head  guide                 STABLE  ?       sat:<deduction guide for M><S>(type-parameter-0-0 *) -> M<decltype(<deduction guide for M>(type-parameter-0-0 *) -> M<decltype((enclosing function)::(
+head  guide-requires        MOVES   ?       sat:<deduction guide for M>(type-parameter-0-0 *) -> M<type-parameter-0-0> template<type-parameter-0-0> head requires(((enclosing function)::(lambda #
+head  ctor-guide            no key         rej clang=11 kiln=11 
+head  ctor-guide-alias      no key         rej clang=11 kiln=11 
+head  ctor-explicit         MOVES   ?      rej clang=11 kiln=00 sat:M::M(type-parameter-0-0 *)::(lambda #2)::operator()<S *>
+head  ctor-noexcept         STABLE  0       sat:M<S>::M(S *)::(lambda #1)::operator()<S *>
+head  ctor-requires         MOVES   0,?    rej clang=11 kiln=00 sat:<deduction guide for M>(type-parameter-0-0 *) -> M<type-parameter-0-0> template<type-parameter-0-0> requires((M::M(type-parameter-0-0 *) requires(
+head  aggregate-guide       MOVES   ?      rej clang=11 kiln=00 sat:M::x::(lambda #2)::operator()<S *>
+head  aggregate-guide-alias MOVES   ?       sat:M::A::(lambda #2)::operator()<S *>
+head  member-requires       STABLE  0       sat:M<S>::d() requires((M::d() requires((M::(enclosing function)::(lambda #1)((type-parameter-0-0 *)nullptr) == 1))::(lambda #1)((type-parameter-0-0 *
+head  member-class          STABLE  ?       sat:M<S>::N::A::(lambda #1)::operator()<S *>
+head  member-class-tmpl     STABLE  ?       sat:M<S>::N<int>::A::(lambda #1)::operator()<S *>
+head  local-class           STABLE  ?       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::L::A::(lambda #1)::operator()<S *>
+head  field-type            STABLE  ?       sat:M<S>::x::(lambda #1)::operator()<S *>
+head  static-type           STABLE  ?       sat:M<S>::x::(lambda #1)::operator()<S *>
+head  init-capture          STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>
+head  nested-lambda         STABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<int>(type-parameter-0-0) const -> auto template<type-param
+head  lambda-default        STABLE  0      rej clang=10 kiln=00 sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()(int) const::function-parameter-0-0::(lambda #1)::operator(
+head  conversion-op         STABLE  ?       sat:M<S>::operator int()::(lambda #1)::operator()<S *>
+head  friend                STABLE  0       sat:M<S>::d(M<S>, int)::function-parameter-0-1::(lambda #1)::operator()<S *>
+head  tmpl-arg-in-body      no key         rej clang=00 kiln=11 
+head  contextual-if-constexprSTABLE  0       sat:d<S>(type-parameter-0-0 *) -> int template<type-parameter-0-0>::(lambda #1)::operator()<S *>

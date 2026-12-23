@@ -1,0 +1,12 @@
+L19 c++20 19 rc=0 lines=406654 keys=6004
+L19 c++20 22 rc=0 lines=395667 keys=4810
+L19 c++23 19 rc=0 lines=432481 keys=6799
+L19 c++23 22 rc=0 lines=418891 keys=5427
+L22 c++20 19 rc=0 lines=382186 keys=5283
+L22 c++20 22 rc=0 lines=370221 keys=4057
+L22 c++23 19 rc=0 lines=421539 keys=6715
+L22 c++23 22 rc=0 lines=406005 keys=5196
+gnu14 c++20 19 rc=0 lines=459878 keys=9700
+gnu14 c++20 22 rc=0 lines=451003 keys=8815
+gnu14 c++23 19 rc=0 lines=508872 keys=11070
+gnu14 c++23 22 rc=0 lines=498869 keys=10105

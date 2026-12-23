@@ -1,0 +1,127 @@
+## sp-client-using-enum
+template<int N> struct Bq { enum E { E1 = 1 }; };
+template<class T> int g(T t) { using enum [: ^^Bq<sizeof(t)>::E :]; return E1; }
+int z = g(1);
+## sp-client-using-enum-twin
+template<int N> struct Bq { enum E { E1 = 1 }; };
+template<class T> int g(T t) { using enum Bq<sizeof(t)>::E; return E1; }
+int z = g(1);
+## sp-client-using-enum-typename
+template<int N> struct Bq { enum E { E1 = 1 }; };
+template<class T> int g(T t) { using enum [: ^^typename Bq<sizeof(t)>::E :]; return E1; }
+int z = g(1);
+## sp-client-using-enum-dep
+struct S { enum E { E1 = 1 }; }; struct R { enum E { E0, E1 }; };
+template<class T> int g(T t) { using enum [: ^^typename T::E :]; return E1; }
+template<class T> int h(T t) { using enum T::E; return E1; }
+int z = g(S{}) + g(R{}) + h(S{}) + h(R{});
+## sp-using-enum-nondep
+namespace n { enum class E { a }; struct S { enum F { b }; }; }
+int c1() { using enum n::E; return (int)a; }
+int c2() { using enum [: ^^n::E :]; return (int)a; }
+int c3() { using enum [: ^^n::S::F :]; return (int)b; }
+template<class T> int c4() { using enum [: ^^n::E :]; return (int)a; }
+int z = c4<int>();
+## sp-expr
+int f(); extern int v; struct S { int a; static int s; int g(); }; enum { e }; template<class T> int ft(); template<class T> constexpr int vt = 1;
+int a1() { return [: ^^f :](); }        int c1() { return f(); }
+int a2() { return [: ^^v :]; }          int c2() { return v; }
+int a3() { return [: ^^e :]; }          int c3() { return e; }
+int a4() { return [: ^^S::s :]; }       int c4() { return S::s; }
+auto a5 = &[: ^^S::a :];                auto c5 = &S::a;
+auto a6 = &[: ^^S::g :];                auto c6 = &S::g;
+int a7() { return template [: ^^ft :]<int>(); }  int c7() { return ft<int>(); }
+int a8() { return template [: ^^vt :]<int>; }    int c8() { return vt<int>; }
+int a9() { return [: ^^ft<int> :](); }
+## sp-member
+struct S { int a; static int s; int g(); template<class T> int mt(); };
+int f(S o, S* p) { return o.[: ^^S::a :] + p->[: ^^S::a :] + o.[: ^^S::g :]() + o.[: ^^S::s :] + o.template [: ^^S::mt :]<int>(); }
+int c(S o, S* p) { return o.S::a + p->S::a + o.S::g() + o.S::s + o.S::mt<int>(); }
+## sp-type
+struct S { struct M { int k; }; static int s; }; template<class T> struct CT { static int s; struct M { }; }; template<class T> using AT = T;
+typename [: ^^S :] a1;                  S c1;
+typename [: ^^S::M :] a2;               S::M c2;
+typename [: ^^CT :]<int> a3;            CT<int> c3;
+typename [: ^^AT :]<int> a4;            AT<int> c4;
+typename [: ^^CT<int> :] a5;            
+using a6 = [: ^^S :];                   using c6 = S;
+int a7 = [: ^^S :]::s;                  int c7 = S::s;
+typename [: ^^S :]::M a8;               S::M c8;
+int a9 = template [: ^^CT :]<int>::s;   int c9 = CT<int>::s;
+typename [: ^^CT :]<int>::M b1;         CT<int>::M d1;
+## sp-base
+struct S { }; template<class T> struct CT { };
+struct A1 : [: ^^S :] { };              struct C1 : S { };
+struct A2 : [: ^^CT<int> :] { };        struct C2 : CT<int> { };
+struct A3 : [: ^^CT :]<int> { };
+## sp-base2
+struct S { }; template<class T> struct CT { };
+struct A3 : typename [: ^^CT :]<int> { };
+## sp-base3
+struct S { }; template<class T> struct CT { };
+struct A3 : template [: ^^CT :]<int> { };
+## sp-namespace
+namespace q { namespace n { int x(); int y(); struct T { }; } namespace na = n; }
+int a1() { return [: ^^q::n :]::x(); }  int c1() { return q::n::x(); }
+int a2() { return [: ^^q::na :]::x(); } int c2() { return q::na::x(); }
+int a3() { return [: ^^:: :]::q::n::x(); }
+namespace b1 = [: ^^q::n :];            namespace d1 = q::n;
+namespace b2 = [: ^^q::na :];           namespace d2 = q::na;
+int a4() { using namespace [: ^^q::n :]; return x(); }  int c4() { using namespace q::n; return x(); }
+int a5() { using [: ^^q::n :]::y; return y(); }         int c5() { using q::n::y; return y(); }
+[: ^^q::n :]::T a6;                     q::n::T c6;
+## sp-targ
+int f(); extern int v; namespace n { } struct S { int a; }; template<class T> struct CT { };
+template<info R> struct G { }; template<auto V> struct H { }; template<class T> struct I { }; template<template<class> class T> struct J { };
+G<^^f> a1; G<^^v> a2; G<^^n> a3; G<^^S::a> a4; G<^^CT> a5; G<^^S> a6; G<^^CT<int>> a7;
+H<&f> c1; H<&v> c2; H<&S::a> c4; J<CT> c5; I<S> c6;
+H<&[: ^^f :]> b1; I<typename [: ^^S :]> b2; I<typename [: ^^CT :]<int>> b4;
+## sp-targ-bad
+struct S { }; template<class T> struct I { };
+I<[: ^^S :]> b2;
+## sp-targ-bad2
+template<class T> struct CT { }; template<template<class> class T> struct J { };
+J<template [: ^^CT :]> b3;
+## sp-nested
+int f(); struct S { int a; };
+constexpr info r = ^^f;
+constexpr info a1 = ^^[: r :];
+constexpr info a2 = ^^[: ^^f :];
+constexpr info a3 = ^^[: ^^S :]::a;
+constexpr info a4 = ^^typename [: ^^S :];
+## sp-dep
+template<class T> int a1(T o) { return o.[: ^^T::a :]; }
+template<class T> int a2() { return [: ^^T::s :]; }
+template<class T> auto a3() { return typename [: ^^typename T::M :]{}; }
+template<class T> int a4() { return [: ^^T :]::s; }
+template<class T> int c1(T o) { return o.T::a; }
+template<class T> int c2() { return T::s; }
+struct S { int a; static int s; struct M { }; };
+int z1 = a1(S{}) + a2<S>() + a4<S>() + c1(S{}) + c2<S>(); auto z3 = a3<S>();
+## sp-dep-base
+struct S { }; template<class T> struct D : [: ^^T :] { }; template<class T> struct C : T { }; D<S> z; C<S> y;
+template<class T> struct D2 : [: ^^typename T::M :] { }; template<class T> struct C2 : T::M { }; struct R { struct M { }; }; D2<R> z2; C2<R> y2;
+## sp-named
+int f(); namespace n { int x(); } struct S { int a; }; template<class T> struct CT { };
+constexpr info rf = ^^f, rn = ^^n, rs = ^^S, ra = ^^S::a, rt = ^^CT;
+int a1() { return [: rf :]() + [: rn :]::x() + S{}.[: ra :]; }
+typename [: rs :] a2; typename [: rt :]<int> a3; struct A4 : [: rs :] { }; namespace al = [: rn :];
+int a5() { using namespace [: rn :]; return x(); }
+## ann-1
+struct A { int v; }; constexpr int k = 1; consteval int fn(info) { return 2; } int f(); struct S { int a; };
+[[=k]] int a1; [[=A{k}]] int a2; [[=fn(^^f)]] int a3; [[=^^f]] int a4; [[=^^S::a, =^^S]] void a5(); struct [[=^^f]] a6 { [[=^^S::a]] int m; }; enum class [[=^^f]] a7 { x [[=^^f]] };
+int c1 = k; A c2{k};
+void a8([[=^^f]] int p);
+namespace [[=^^f]] a9 { }
+## ann-dep
+template<class T> struct X { [[=^^T::a]] int m; [[=T::k]] int n; };
+struct S { int a; static constexpr int k = 1; };
+X<S> x;
+template<class T> [[=^^T::a]] void g(); void h() { g<S>(); }
+## ceb-1
+int f(); extern int v; struct S { int a; }; namespace n { } consteval void use(info) { }
+consteval { use(^^f); use(^^v); use(^^S::a); use(^^n); use(^^S); (void)f; }
+struct Q { int b; consteval { use(^^b); use(^^f); use(^^Q::b); } };
+template<class T> struct X { int b; consteval { use(^^T::a); use(^^b); use(^^f); } };
+X<S> x;
+template<class T> void g() { consteval { use(^^T::a); use(^^f); } } void h() { g<S>(); }

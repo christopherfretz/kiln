@@ -1,0 +1,14 @@
+at 0 of 144
+DIFF tests/conformance/temp.constr.atomic/p2-dependent-reflection-identity-neg.cpp 22 dump
+DIFF tests/conformance/temp.constr.atomic/p2-dependent-reflection-identity-neg.cpp 22 both
+DIFF tests/conformance/temp.constr.atomic/p2-dependent-reflection-identity-neg.cpp 19 dump
+DIFF tests/conformance/temp.constr.atomic/p2-dependent-reflection-identity-neg.cpp 19 both
+DIFF tests/conformance/temp.constr.atomic/p2-dependent-reflection-identity.cpp 22 dump
+DIFF tests/conformance/temp.constr.atomic/p2-dependent-reflection-identity.cpp 22 both
+DIFF tests/conformance/temp.constr.atomic/p2-dependent-reflection-identity.cpp 19 dump
+DIFF tests/conformance/temp.constr.atomic/p2-dependent-reflection-identity.cpp 19 both
+both 19: 36 compared, 2 different, 17 exit non-zero with A, 36 with output, 0 without a result (killed or timed out)
+both 22: 36 compared, 2 different, 17 exit non-zero with A, 36 with output, 0 without a result (killed or timed out)
+dump 19: 36 compared, 2 different, 17 exit non-zero with A, 36 with output, 0 without a result (killed or timed out)
+dump 22: 36 compared, 2 different, 17 exit non-zero with A, 36 with output, 0 without a result (killed or timed out)
+DUMPSDONE

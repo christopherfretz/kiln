@@ -1,0 +1,435 @@
+diff --git a/crates/kiln_ast/src/lib.rs b/crates/kiln_ast/src/lib.rs
+index 35df7752b..72ed64102 100644
+--- a/crates/kiln_ast/src/lib.rs
++++ b/crates/kiln_ast/src/lib.rs
+@@ -71,6 +71,7 @@ pub mod templates;
+ #[cfg(debug_assertions)]
+ pub mod trait_read_audit;
+ pub mod types;
++pub mod wp5606;
+ mod var_def;
+ pub mod visibility;
+ pub mod written_ref_coverage;
+diff --git a/crates/kiln_ast/src/wp5606.rs b/crates/kiln_ast/src/wp5606.rs
+new file mode 100644
+index 000000000..6385ced6a
+--- /dev/null
++++ b/crates/kiln_ast/src/wp5606.rs
+@@ -0,0 +1,49 @@
++//! THROWAWAY (WP-5606 step 1): counts const locals whose verdict moves.
++#![allow(clippy::all, clippy::pedantic, missing_docs)]
++use crate::{DeclId, ExprId};
++use std::collections::HashMap;
++use std::sync::{Mutex, OnceLock};
++
++#[derive(Clone, Debug)]
++pub struct Row {
++    pub kind: &'static str,
++    pub decl_const: bool,
++    pub refold: bool,
++    pub fe_const: bool,
++    pub at: String,
++    pub name: String,
++}
++pub static ROWS: Mutex<Option<HashMap<ExprId, Row>>> = Mutex::new(None);
++pub static NOFOLD: Mutex<Vec<DeclId>> = Mutex::new(Vec::new());
++/// KILN_WP5606: letters. c = count (evaluate at the declaration), e = log the end verdicts,
++/// d = record the verdict of automatic const int locals (sema), r = of references too,
++/// p = prepass honours NotConstant of automatic locals, s = of static ones,
++/// l = a NotConstant variable that did not refold at its declaration is not refolded later.
++pub fn on(c: char) -> bool {
++    static F: OnceLock<String> = OnceLock::new();
++    F.get_or_init(|| std::env::var("KILN_WP5606").unwrap_or_default()).contains(c)
++}
++pub fn put(e: ExprId, r: Row) {
++    // Several variables (a template's pattern, its instantiations) can share
++    // one initializer expression: not constant for one is not constant here.
++    let mut g = ROWS.lock().unwrap();
++    let m = g.get_or_insert_with(HashMap::new);
++    match m.get_mut(&e) {
++        Some(o) if o.decl_const != r.decl_const => {
++            o.decl_const = false;
++            o.name = format!("{}[verdicts-differ]", r.name);
++        }
++        Some(_) => {}
++        None => {
++            m.insert(e, r);
++        }
++    }
++}
++pub fn get(e: ExprId) -> Option<Row> {
++    ROWS.lock().unwrap().as_ref()?.get(&e).cloned()
++}
++pub fn fe_const(e: ExprId) {
++    if let Some(r) = ROWS.lock().unwrap().as_mut().and_then(|m| m.get_mut(&e)) {
++        r.fe_const = true;
++    }
++}
+diff --git a/crates/kiln_codegen/src/fold.rs b/crates/kiln_codegen/src/fold.rs
+index e55d900f3..29e2ea15e 100644
+--- a/crates/kiln_codegen/src/fold.rs
++++ b/crates/kiln_codegen/src/fold.rs
+@@ -232,6 +232,17 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds
+             // type_of(R) == ^^int;`, spec/reflection.md §8.3; `static
+             // constexpr auto s = std::define_static_array(r);`, WP-479).
+             (Some(&var), _) if let Some(v) = sema_any_value(b.ast, var) => Some(v),
++            (Some(&var), _)
++                if kiln_ast::wp5606::on(if is_local(b.ast, var) && !is_static_local(b.ast, var) {
++                    'p'
++                } else {
++                    's'
++                }) && b.ast.decls.var(var).is_some_and(|v| {
++                    matches!(v.eval.state(), kiln_ast::decl::VarEvalState::NotConstant)
++                }) =>
++            {
++                None
++            }
+             (Some(&var), _) => match oven.fold_constant_init(&mut b, e, var) {
+                 // clang `ConstantEmitter::tryEmitPrivateForVarInit`: an
+                 // initializer that is not constant is folded again outside
+@@ -293,6 +304,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds
+         }
+     }
+     array_lists(&mut b, oven, &mut folds, &tried, arr_lists);
++    wp5606_report(b.ast, &folds, &tried);
+     for (e, init) in statics {
+         if let Some(v) = folds.get(init).filter(|_| !refolded.contains(&init)) {
+             folds.expr.entry(e).or_insert(v);
+@@ -358,6 +370,71 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds
+     folds
+ }
+ 
++/// THROWAWAY WP-5606: one line per automatic local the prepass folded an
++/// initializer of, and the totals.
++fn wp5606_report(ast: &Ast, folds: &Folds, tried: &FxHashSet<ExprId>) {
++    use kiln_ast::wp5606 as w;
++    if !w::on('e') {
++        return;
++    }
++    let mut n = std::collections::BTreeMap::<String, u32>::new();
++    let mut seen = FxHashSet::default();
++    for d in ast.decls.ids() {
++        if ast.decls.get(d).kind() != DeclKind::Var || !is_local(ast, d) || is_static_local(ast, d) {
++            continue;
++        }
++        let Some(v) = ast.decls.var(d) else { continue };
++        let Some(e) = v.init.filter(|e| tried.contains(e) && seen.insert(*e)) else { continue };
++        if v.spec.is_constexpr() || v.spec.storage() == VarStorage::Extern {
++            continue;
++        }
++        let end = folds.get(e).is_some();
++        let (kind, dc, extra, at) = match w::get(e) {
++            Some(r) => (
++                r.kind,
++                if r.decl_const { "C" } else { "N" },
++                format!("refold={} fe={}", r.refold, r.fe_const),
++                format!("{} {}", r.at, r.name),
++            ),
++            None => {
++                let x = ast.exprs.get(e);
++                let dep = x.is_type_dependent()
++                    || x.is_value_dependent()
++                    || ast.decls.get(d).ty().is_none_or(|t| ast.types.is_dependent(t));
++                let q = ast.decls.get(d).ty().map(|t| ast.types.effective_quals(t).is_const());
++                let r = ast.decls.get(d).ty().is_some_and(|t| ast.types.is_reference(t));
++                (
++                    if dep { "nohook-dependent" } else { "nohook" },
++                    "?",
++                    String::new(),
++                    format!("{d:?} const={q:?} ref={r} name={:?}", ast.decls.get(d).name()),
++                )
++            }
++        };
++        let key = format!("{kind} decl={dc} end={}", if end { "C" } else { "N" });
++        if w::on('c') && ((dc == "C") != end || kind == "nohook") {
++            eprintln!("WP5606-MOVED {key} {extra} {at}");
++        }
++        if extra.starts_with("refold=true") {
++            *n.entry(format!("{key} refold-at-decl")).or_default() += 1;
++        }
++        *n.entry(key).or_default() += 1;
++    }
++    if let Some(m) = w::ROWS.lock().unwrap().as_ref() {
++        for (e, r) in m {
++            if !seen.contains(e) && (r.kind == "int" || r.kind == "ref" || r.kind == "constagg") {
++                eprintln!(
++                    "WP5606-UNSEEN {} decl_const={} fe={} tried={} {} {}",
++                    r.kind, r.decl_const, r.fe_const, tried.contains(e), r.at, r.name
++                );
++            }
++        }
++    }
++    for (k, c) in n {
++        eprintln!("WP5606-TOTAL {c} {k}");
++    }
++}
++
+ /// clang `AggExprEmitter::EmitArrayInit` (WP-1008): an array
+ /// initializer list of trivially copyable elements whose explicit
+ /// elements take more than 16 bytes is copied from a private `constinit`
+diff --git a/crates/kiln_oven/src/value.rs b/crates/kiln_oven/src/value.rs
+index dce3d933d..091555b16 100644
+--- a/crates/kiln_oven/src/value.rs
++++ b/crates/kiln_oven/src/value.rs
+@@ -2501,6 +2501,12 @@ impl Oven {
+                 self.thaw_into(b, cv, p, top);
+                 p
+             }
++            VarEvalState::NotConstant
++                if kiln_ast::wp5606::on('l')
++                    && kiln_ast::wp5606::NOFOLD.lock().unwrap().contains(&b.ast().first(d)) =>
++            {
++                self.external(b, ty, d)
++            }
+             VarEvalState::NotConstant => match info.init {
+                 // Not constant-initialized: a fold reads the value of its
+                 // initializer evaluated non-manifestly (below).
+diff --git a/crates/kiln_parse/src/decl.rs b/crates/kiln_parse/src/decl.rs
+index 3a198e9d9..77c521170 100644
+--- a/crates/kiln_parse/src/decl.rs
++++ b/crates/kiln_parse/src/decl.rs
+@@ -221,6 +221,33 @@ impl Parser<'_, '_> {
+         // Opt-in: every static variable's initialization and destruction
+         // kinds, once nothing more is instantiated (spec/ast.md §25).
+         self.s.record_static_init_facts();
++        if kiln_ast::wp5606::on('b') {
++            let c = &self.s.ast.consts;
++            eprintln!("WP5606-CONSTS values={} content_bytes={}", c.len(), c.content_bytes());
++            let mut n = [0u32; 4];
++            for d in self.s.ast.decls.ids() {
++                if let Some(v) = self.s.ast.decls.var(d)
++                    && !v.spec.is_constexpr()
++                    && v.init.is_some()
++                {
++                    let st = v.eval.state();
++                    n[match st {
++                        kiln_ast::decl::VarEvalState::NotEvaluated => 0,
++                        kiln_ast::decl::VarEvalState::Evaluating => 1,
++                        kiln_ast::decl::VarEvalState::NotConstant => 2,
++                        kiln_ast::decl::VarEvalState::Value(_) => 3,
++                    }] += 1;
++                    if kiln_ast::wp5606::on('v') {
++                        let nm = self.s.ast.decls.get(d).name();
++                        eprintln!("WP5606-STATE {d:?} {nm:?} {st:?}");
++                    }
++                }
++            }
++            eprintln!(
++                "WP5606-STATES not-evaluated={} evaluating={} not-constant={} value={} var-data-bytes={}",
++                n[0], n[1], n[2], n[3], size_of::<kiln_ast::decl::VarData>()
++            );
++        }
+         // The written-ref keys that wait on a late charge are settled
+         // once nothing more is parsed or instantiated (spec/ast.md
+         // §18.14.11, WP-5121).
+diff --git a/crates/kiln_sema/src/class/special/uses.rs b/crates/kiln_sema/src/class/special/uses.rs
+index de8bcd3f0..917e05fb1 100644
+--- a/crates/kiln_sema/src/class/special/uses.rs
++++ b/crates/kiln_sema/src/class/special/uses.rs
+@@ -459,6 +459,7 @@ impl Sema<'_, '_> {
+                 if self.ast.decls.var(v).is_some_and(|x| x.init.is_none()) {
+                     let _ = self.builder().set_var_init(v, e);
+                     self.ast.decls.mark_var(v, VarSpec::new().with_init_style(InitStyle::Call));
++                    self.wp5606_decl(v, e);
+                 }
+             } else {
+                 // clang `ActOnUninitializedDecl`: a failed default
+diff --git a/crates/kiln_sema/src/decl.rs b/crates/kiln_sema/src/decl.rs
+index b0a887a24..5b7862bae 100644
+--- a/crates/kiln_sema/src/decl.rs
++++ b/crates/kiln_sema/src/decl.rs
+@@ -10654,6 +10654,7 @@ impl Sema<'_, '_> {
+         } else {
+             self.fix_const_int_init(v, e);
+         }
++        self.wp5606_decl(v, e);
+         self.warn_constant_evaluated_init(v, e);
+         self.check_contract_init(v, e);
+     }
+@@ -11010,7 +11011,7 @@ impl Sema<'_, '_> {
+             || q.is_volatile()
+             || !(self.ast.types.is_integral(c) || self.ast.types.as_enum(c).is_some())
+             || vn.has(DeclFlags::INVALID)
+-            || !self.has_static_storage(v)
++            || !(self.has_static_storage(v) || kiln_ast::wp5606::on('d'))
+             || self.is_dependent_type(ty)
+             || self.has_errors_in(e)
+             || self.expr_is_value_dependent(e)
+@@ -11042,6 +11043,87 @@ impl Sema<'_, '_> {
+         }
+     }
+ 
++    /// THROWAWAY WP-5606.
++    pub(crate) fn wp5606_decl(&mut self, v: DeclId, e: ExprId) {
++        use kiln_ast::wp5606 as w;
++        if !(w::on('c') || w::on('r') || w::on('l')) {
++            return;
++        }
++        let vn = *self.ast.decls.get(v);
++        let Some(ty) = vn.ty() else { return };
++        if vn.has(DeclFlags::INVALID)
++            || self.is_dependent_type(ty)
++            || self.has_errors_in(e)
++            || self.expr_is_value_dependent(e)
++        {
++            return;
++        }
++        let q = self.ast.types.effective_quals(ty);
++        let c = self.ast.types.canonical(ty);
++        let is_ref = self.ast.types.is_reference(ty);
++        let int = q.is_const()
++            && !q.is_volatile()
++            && (self.ast.types.is_integral(c) || self.ast.types.as_enum(c).is_some());
++        let stat = self.has_static_storage(v);
++        let cx = self.ast.decls.var(v).is_some_and(|x| x.spec.is_constexpr());
++        if w::on('r') && is_ref && !stat && !cx && self.ast.decls.begin_eval(v).is_ok() {
++            let r = self.fold_constant_init(e, v);
++            self.ast.decls.finish_eval(v, r);
++        }
++        if w::on('l')
++            && (is_ref || int)
++            && !cx
++            && self.ast.decls.var(v).is_some_and(|x| {
++                matches!(x.eval.state(), kiln_ast::decl::VarEvalState::NotConstant)
++            })
++            && self.wp5606_fold(e, None).is_none()
++        {
++            let f = self.ast.first(v);
++            w::NOFOLD.lock().unwrap().push(f);
++        }
++        if w::on('c') && !stat && !cx && self.ast.is_function_local(v) {
++            let kind = if is_ref {
++                "ref"
++            } else if int {
++                "int"
++            } else if q.is_const() {
++                "constagg"
++            } else {
++                "agg"
++            };
++            let decl_const = if kind.ends_with("agg") {
++                self.wp5606_fold(e, None).is_some()
++            } else {
++                self.wp5606_fold(e, Some(v)).is_some()
++            };
++            let refold = !decl_const && !kind.ends_with("agg") && self.wp5606_fold(e, None).is_some();
++            let at = self
++                .diags
++                .sm()
++                .presumed_line_col(vn.loc())
++                .map(|p| format!("{}:{}", self.diags.sm().presumed_file_name(&p, vn.loc()), p.line))
++                .unwrap_or_default();
++            let name = self.decl_name(v);
++            w::put(e, w::Row { kind, decl_const, refold, fe_const: false, at, name });
++        }
++    }
++
++    /// THROWAWAY WP-5606: the prepass's own fold, now.
++    fn wp5606_fold(&mut self, e: ExprId, v: Option<DeclId>) -> Option<kiln_ast::ConstValueId> {
++        self.wp5606_with(e, |oven, b| {
++            oven.set_fold_float_ub(true);
++            oven.set_fold_leaks(true);
++            let r = match v {
++                Some(v) => oven.fold_constant_init(b, e, v),
++                None => oven.fold_rvalue(b, e),
++            };
++            oven.set_fold_float_ub(false);
++            oven.set_fold_leaks(false);
++            r
++        })
++        .filter(|&x| kiln_oven::automatic_referent(&self.ast, x).is_none())
++    }
++
+     /// Remembers where `constinit` was written on `v`.
+     pub(crate) fn record_constinit(&mut self, v: DeclId, ds: &DeclSpec) {
+         if let Some(at) = ds.constinit
+@@ -11457,6 +11539,7 @@ impl Sema<'_, '_> {
+     fn default_init_info_var(&mut self, v: DeclId, ty: QualType, constexpr: bool) {
+         let init = self.builder().implicit_value_init(ty);
+         let _ = self.builder().set_var_init(v, init);
++        self.wp5606_decl(v, init);
+         if constexpr {
+             self.check_constexpr_init(v, init);
+         }
+diff --git a/crates/kiln_sema/src/expr.rs b/crates/kiln_sema/src/expr.rs
+index a61196c02..c0f1fa5d3 100644
+--- a/crates/kiln_sema/src/expr.rs
++++ b/crates/kiln_sema/src/expr.rs
+@@ -1340,6 +1340,9 @@ impl Sema<'_, '_> {
+                 return false;
+             }
+             let u = self.is_constant_initialized(holder);
++            if u {
++                kiln_ast::wp5606::fe_const(init);
++            }
+             self.ref_usable.insert(holder, u);
+             return u && self.representable_here(holder);
+         }
+@@ -1349,7 +1352,11 @@ impl Sema<'_, '_> {
+                 && !q.is_volatile()
+                 && self.is_integral_or_enum(ty)
+                 && !self.ast.types.is_reference(ty));
+-        ok && self.is_constant_initialized(holder) && self.representable_here(holder)
++        let ok = ok && self.is_constant_initialized(holder);
++        if ok {
++            kiln_ast::wp5606::fe_const(init);
++        }
++        ok && self.representable_here(holder)
+     }
+ 
+     /// P2686R5 [expr.const]/8-9: a variable whose value refers to an
+diff --git a/crates/kiln_sema/src/oven_bridge.rs b/crates/kiln_sema/src/oven_bridge.rs
+index bf6402061..4ace5a573 100644
+--- a/crates/kiln_sema/src/oven_bridge.rs
++++ b/crates/kiln_sema/src/oven_bridge.rs
+@@ -690,6 +690,18 @@ impl<'a, 'sm> Sema<'a, 'sm> {
+         r
+     }
+ 
++    /// THROWAWAY WP-5606.
++    pub(crate) fn wp5606_with(
++        &mut self,
++        e: ExprId,
++        f: impl FnOnce(&mut Oven, &mut dyn kiln_oven::SemaBridge) -> Option<ConstValueId>,
++    ) -> Option<ConstValueId> {
++        if !self.eval_stack_ok(e) {
++            return None;
++        }
++        self.with_oven(None, EvalRoot::Expr(e), |oven, b| f(oven, b))
++    }
++
+     /// The body of `f`'s definition, if it has one.
+     pub(crate) fn defined_body(&self, f: DeclId) -> Option<StmtId> {
+         let d = self.ast.definition(f)?;
+diff --git a/crates/kiln_sema/src/struct_bind.rs b/crates/kiln_sema/src/struct_bind.rs
+index 34f829353..1bd9a1226 100644
+--- a/crates/kiln_sema/src/struct_bind.rs
++++ b/crates/kiln_sema/src/struct_bind.rs
+@@ -422,6 +422,7 @@ impl Sema<'_, '_> {
+         };
+         let init = self.act_on_full_expr(init);
+         let _ = self.builder().set_var_init(v, init);
++        self.wp5606_decl(v, init);
+         // P2686R5: a constexpr one is constant-initialized from the array.
+         if self.ast.decls.var(v).is_some_and(|x| x.spec.is_constexpr()) && !self.is_err_expr(init) {
+             self.check_constexpr_init(v, init);
+@@ -1204,6 +1205,7 @@ impl Sema<'_, '_> {
+         // [dcl.struct.bind]/4: the holding variable is checked as any
+         // reference variable (clang's implicit `-Wdangling` wording).
+         self.check_var_lifetime(hv, init);
++        self.wp5606_decl(hv, init);
+         // P2686R5 [dcl.struct.bind]/1, /7: the holding variable is
+         // declared with the declaration's constexpr or constinit, so it
+         // is constant-initialized from `get<i>`: a `get` that is not
+diff --git a/crates/kiln_sema/src/try_stmt.rs b/crates/kiln_sema/src/try_stmt.rs
+index 91d10ebb9..64ebccfee 100644
+--- a/crates/kiln_sema/src/try_stmt.rs
++++ b/crates/kiln_sema/src/try_stmt.rs
+@@ -206,6 +206,7 @@ impl Sema<'_, '_> {
+             let init = self.finish_cleanups(init);
+             let _ = self.builder().set_var_init(v, init);
+             self.ast.decls.mark_var(v, VarSpec::new().with_init_style(InitStyle::C));
++            self.wp5606_decl(v, init);
+         }
+         self.check_var_destructor(v, ty, loc);
+     }

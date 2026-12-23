@@ -1,0 +1,4 @@
+CURRENT: merging WP-5584 28553f892 (uncommitted, conflicts resolved: its settle step kept, my settle_local_init calls settle_dynamic_init).
+Build: build-mg.sh -> bin/kiln-mg, bin/mg/kiln++. NEXT: ptab, late_definition_init test, commit merge, cost, gates, PR body.
+Asked parent: importer (__builtin_constant_p at -O0: mine 55, clang and WP-5584 30). Default: keep 55.
+

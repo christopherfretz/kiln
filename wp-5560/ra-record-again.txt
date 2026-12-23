@@ -1,0 +1,56 @@
+$B/wp-5560-probes/ra.cpp:8:369: error: no member named 'operator=' in 'C<T>'
+    8 |   void body() { constexpr auto q1 = ^^g; constexpr auto q2 = ^^n; constexpr auto q3 = ^^gt; constexpr auto q4 = ^^gt<T>; constexpr auto q5 = ^^C::a; int l; constexpr auto q6 = ^^l; constexpr auto q7 = ^^T; constexpr auto q8 = ^^C; constexpr auto q9 = ^^n::v; constexpr auto q10 = ^^b; constexpr auto q11= ^^s; constexpr auto q12 = ^^gt<int>; constexpr auto q13 = ^^C::operator=; constexpr auto q14 = ^^C::~C; }
+      |                                                                                                                                                                                                                                                                                                                                                                                 ^
+$B/wp-5560-probes/ra.cpp:8:407: error: '^^' cannot be applied to this operand
+    8 |   void body() { constexpr auto q1 = ^^g; constexpr auto q2 = ^^n; constexpr auto q3 = ^^gt; constexpr auto q4 = ^^gt<T>; constexpr auto q5 = ^^C::a; int l; constexpr auto q6 = ^^l; constexpr auto q7 = ^^T; constexpr auto q8 = ^^C; constexpr auto q9 = ^^n::v; constexpr auto q10 = ^^b; constexpr auto q11= ^^s; constexpr auto q12 = ^^gt<int>; constexpr auto q13 = ^^C::operator=; constexpr auto q14 = ^^C::~C; }
+      |                                                                                                                                                                                                                                                                                                                                                                                                                       ^
+2 errors generated.
+1:38-1:39  type  'T' -> T@1:28 in=(anonymous)@1:39
+4:30-4:31  base  'B' -> B@3:8 in=C@4:26 routes=ord(::->B@3:8)
+4:104-4:105  type  'T' -> T@4:16 in=C::X@4:100
+5:32-5:33  nns  'C' -> C@4:26 in=C::r1@5:25 how=injected
+5:35-5:36  expr  'a' -> C::a@4:38 q=5:32 op=^^ in=C::r1@5:25 would-be-dep
+5:67-5:68  expr  'a' -> C::a@4:38 op=^^ in=C::r2@5:60 would-be-dep
+5:99-5:100  nns  'C' -> C@4:26 in=C::r3@5:92 how=injected
+5:102-5:103  expr  'm' -> C::m@4:60 q=5:99 op=^^ in=C::r3@5:92 would-be-dep
+5:134-5:135  nns  'C' -> C@4:26 in=C::r4@5:127 how=injected
+5:137-5:139  expr  'mt' -> C::mt@4:88 q=5:134 op=^^ in=C::r4@5:127 would-be-dep
+5:170-5:171  nns  'C' -> C@4:26 in=C::r5@5:163 how=injected
+5:173-5:174  expr  'b' -> B::b@3:16 q=5:170 op=^^ in=C::r5@5:163 would-be-dep
+6:32-6:33  nns  'C' -> C@4:26 in=C::r6@6:25 how=injected
+6:35-6:36  type  'N' -> C::N@4:114 q=6:32 op=^^ in=C::r6@6:25
+6:67-6:69  expr  'e1' -> C::e1@4:129 op=^^ in=C::r7@6:60 would-be-dep
+6:100-6:101  nns  'C' -> C@4:26 in=C::r8@6:93 how=injected
+6:103-6:105  expr  'mt' -> (dependent) q=6:100 op=^^ in=C::r8@6:93 def=1
+6:103-6:105  expr  'mt' def=C::mt@4:88
+6:103-6:105  expr  'mt' -> C<char>::mt<int>@4:88 found=C<char>::mt@4:88 spec=C<char>::r8@6:93
+6:103-6:105  expr  'mt' -> C<int>::mt<int>@4:88 found=C<int>::mt@4:88 spec=C<int>::r8@6:93
+7:31-7:32  nns  'C' -> C@4:26 in=C::c1@7:25 how=injected
+7:34-7:35  expr  'a' -> C::a@4:38 q=7:31 in=C::c1@7:25 would-be-dep
+7:65-7:66  nns  'C' -> C@4:26 in=C::c3@7:59 how=injected
+7:68-7:69  expr  'm' -> C::m@4:60 q=7:65 in=C::c3@7:59 would-be-dep
+8:39-8:40  expr  'g' -> g@1:5 op=^^ in=C::q1@8:32 routes=ord(::->g@1:5)
+8:64-8:65  nns  'n' -> n@2:11 op=^^ in=C::q2@8:57 routes=ord(::->n@2:11)
+8:89-8:91  expr  'gt' -> gt@1:35 op=^^ in=C::q3@8:82 routes=ord(::->gt@1:35)
+8:118-8:119  type  'T' -> T@4:16 in=C::q4@8:108
+8:115-8:117  expr  'gt' -> (dependent) op=^^ in=C::q4@8:108 def=1
+8:115-8:117  expr  'gt' def=gt@1:35
+8:115-8:117  expr  'gt' -> gt<char>@1:35 found=gt@1:35 spec=C<char>::body@8:8 routes=ord(::->gt@1:35)
+8:115-8:117  expr  'gt' -> gt<int>@1:35 found=gt@1:35 spec=C<int>::body@8:8 routes=ord(::->gt@1:35)
+8:144-8:145  nns  'C' -> C@4:26 in=C::q5@8:137 how=injected
+8:147-8:148  expr  'a' -> C::a@4:38 q=8:144 op=^^ in=C::q5@8:137 would-be-dep
+8:179-8:180  expr  'l' -> C::l@8:154 op=^^ in=C::q6@8:172
+8:204-8:205  type  'T' -> T@4:16 op=^^ in=C::q7@8:197
+8:229-8:230  type  'C' -> C@4:26 op=^^ in=C::q8@8:222 how=injected
+8:254-8:255  nns  'n' -> n@2:11 in=C::q9@8:247 routes=ord(::->n@2:11)
+8:257-8:258  expr  'v' -> n::v@2:19 q=8:254 op=^^ in=C::q9@8:247 routes=qual(n@2:11->n::v@2:19)
+8:283-8:284  expr  'b' -> B::b@3:16 op=^^ in=C::q10@8:275 would-be-dep
+8:308-8:309  expr  's' -> C::s@4:52 op=^^ in=C::q11@8:301 would-be-dep
+8:334-8:336  expr  'gt' -> gt<int>@1:35 found=gt@1:35 op=^^ in=C::q12@8:326 routes=ord(::->gt@1:35)
+8:366-8:367  nns  'C' -> C@4:26 in=C::q13@8:358 how=injected
+8:369-8:378  expr  'operator=' -> (unresolved) q=8:366 op=^^ in=C::q13@8:358
+8:403-8:404  nns  'C' -> C@4:26 in=C::q14@8:395 how=injected
+8:407-8:408  expr  'C' -> (unresolved) q=8:403 tilde=8:406 op=^^ in=C::q14@8:395
+8:407-8:408  type  'C' -> C@4:26 q=8:403 tilde=8:406 dtor-of=expr@8:407 in=C::q14@8:395 how=injected
+10:17-10:18  spec-target  'C' -> C@4:26 in=C@10:17
+10:41-10:42  spec-target  'C' -> C@4:26 in=C@10:41

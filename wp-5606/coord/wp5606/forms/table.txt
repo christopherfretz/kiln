@@ -1,0 +1,12 @@
+o_ac: clang++-19=55 clang++-22=55 g++=55 kiln++=30
+o_s: clang++-19=55 clang++-22=55 g++=55 kiln++=30
+o_sc: clang++-19=55 clang++-22=55 g++=55 kiln++=55
+o_tl: clang++-19=55 clang++-22=55 g++=55 kiln++=30
+t_s: clang++-19=55 clang++-22=55 g++=55 kiln++=30
+t_sc: clang++-19=55 clang++-22=55 g++=55 kiln++=55
+t_ac: clang++-19=55 clang++-22=55 g++=55 kiln++=30
+t_tl: clang++-19=55 clang++-22=55 g++=55 kiln++=30
+t_lam: clang++-19=55 clang++-22=55 g++=55 kiln++=30
+t_lac: clang++-19=55 clang++-22=55 g++=55 kiln++=30
+t_ref: clang++-19=55 clang++-22=55 g++=55 kiln++=55
+t_late: clang++-19=30 clang++-22=30 g++=30 kiln++=30

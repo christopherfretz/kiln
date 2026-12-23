@@ -1,0 +1,109 @@
+o_ac | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 int decl=N end=C;
+t_ac | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 int decl=N end=C;TOTAL 1 nohook-dependent decl=? end=N;
+t_lac | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;TOTAL 1 nohook-dependent decl=? end=N;
+t_ref | TOTAL 1 nohook-dependent decl=? end=N;TOTAL 1 ref decl=N end=N;
+o_sc | 
+t_sc | 
+o_s | 
+o_tl | 
+t_s | 
+t_tl | 
+t_lam | TOTAL 1 agg decl=C end=C;
+t_late | 
+r_plain | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+r_ptr | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+r_ref | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 ref decl=N end=N;
+r_chain | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=N;
+r_nonconst | 
+r_volatile | 
+r_double | 
+r_ptrconst | 
+r_refstatic | MOVED ref decl=N end=C refold=false fe=false :3 v;TOTAL 1 ref decl=N end=C;
+r_enum | MOVED int decl=N end=C refold=false fe=false :3 v;TOTAL 1 int decl=N end=C;
+r_bool | MOVED int decl=N end=C refold=false fe=false :3 v;TOTAL 1 int decl=N end=C;
+r_cond | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+r_for | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+r_static_const_ptr | 
+r_agg | MOVED constagg decl=N end=C refold=false fe=false :3 v;TOTAL 1 constagg decl=N end=C;
+r_agg_list | MOVED constagg decl=N end=C refold=false fe=false :3 v;TOTAL 1 constagg decl=N end=C;
+r_agg_nc | MOVED agg decl=N end=C refold=false fe=false :3 v;TOTAL 1 agg decl=N end=C;
+r_arr | MOVED constagg decl=N end=C refold=false fe=false :2 v;TOTAL 1 constagg decl=N end=C;
+r_sb | MOVED constagg decl=N end=C refold=false fe=false :3 [a];TOTAL 1 constagg decl=N end=C;
+r_sb_arr | MOVED constagg decl=N end=C refold=false fe=false :2 s;TOTAL 1 constagg decl=N end=C;TOTAL 1 constagg decl=N end=N;
+r_inline | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+r_inline_agg | MOVED constagg decl=N end=C refold=false fe=false :3 v;TOTAL 1 constagg decl=N end=C;
+r_cxfn | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+c_cap | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+c_capref | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+c_nocap | 
+c_localclass | 
+c_gen | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+u_vla | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+u_sassert | 
+u_targ | 
+u_case | 
+u_enumtor | 
+u_bcp | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+u_constexpr | 
+ut_vla | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 nohook-dependent decl=? end=N;
+ut_sassert | 
+u_cxvar | 
+m_read | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_vla | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_sassert | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_targ | MOVED int decl=N end=C refold=false fe=true :4 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_case | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_constexpr | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_cap | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_nocap | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 2 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_localclass | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_narrow | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_bcp | MOVED int decl=N end=C refold=false fe=true :3 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+m_ref | MOVED ref decl=N end=C refold=false fe=true :7 v;TOTAL 1 agg decl=C end=C;TOTAL 1 ref decl=N end=C;
+m_static | TOTAL 1 agg decl=C end=C;
+m_after | TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=C end=C;
+m_narrow_now | 
+e_var | MOVED int decl=N end=C refold=true fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=C refold-at-decl;
+e_var_cx | MOVED int decl=N end=C refold=true fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=C refold-at-decl;
+e_sdm | MOVED int decl=N end=C refold=true fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=C refold-at-decl;
+e_sdm_t | MOVED int decl=N end=C refold=true fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=C refold-at-decl;
+e_vt | MOVED int decl=N end=C refold=true fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=C refold-at-decl;
+e_vt_now | TOTAL 1 int decl=C end=C;
+e_cxobj | MOVED int decl=N end=C refold=true fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=C refold-at-decl;
+e_class | TOTAL 1 int decl=C end=C;
+e_class_now | TOTAL 1 int decl=C end=C;
+e_friend | MOVED int decl=N end=C refold=false fe=false :3 v;TOTAL 1 int decl=N end=C;
+e_ctor | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+e_method | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+e_fnt | MOVED int decl=N end=C refold=false fe=false :2 v;TOTAL 1 int decl=N end=C;
+e_trans | MOVED int decl=N end=C refold=false fe=false :3 v;TOTAL 1 int decl=N end=C;
+e_inclass | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 int decl=N end=C;
+e_inclass_before | TOTAL 1 int decl=C end=C;
+e_inclass_t | TOTAL 1 int decl=C end=C;TOTAL 1 nohook-dependent decl=? end=N;
+e_inclass_sassert | 
+e_inclass_ctor | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 int decl=N end=C;
+e_fn_template_ord | TOTAL 1 int decl=C end=C;TOTAL 1 nohook-dependent decl=? end=N;
+e_cxlambda | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 int decl=N end=C;
+n_char | 
+nt_char | 
+nt_char_late | 
+n_constchar | 
+n_friend | 
+i_bi | TOTAL 1 int decl=C end=C;
+i_std | TOTAL 1 int decl=C end=C;
+i_nonconst | MOVED int decl=N end=C refold=true fe=false :1 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=C refold-at-decl;
+i_std_f | MOVED int decl=N end=C refold=true fe=false :3 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=C refold-at-decl;
+i_ifce | MOVED int decl=N end=C refold=true fe=false :2 v;TOTAL 1 int decl=N end=C;TOTAL 1 int decl=N end=C refold-at-decl;
+x_bcp | 
+x_if | 
+r_sb_tuple | MOVED ref decl=N end=C refold=false fe=false :6 a;TOTAL 1 constagg decl=C end=C;TOTAL 1 ref decl=N end=C;
+r_ref_member | MOVED ref decl=N end=C refold=false fe=false :2 v;TOTAL 1 ref decl=N end=C;
+c_init | 
+e_spec | 
+e_lambda_late | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 agg decl=C end=C;TOTAL 1 int decl=N end=C;
+e_friend_inclass | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 int decl=N end=C;
+e_inclass_sdm | TOTAL 1 int decl=C end=C;
+e_inclass_dflt | TOTAL 1 int decl=C end=C;
+e_inclass_bits | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 int decl=N end=C;
+e_defctor | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 int decl=N end=C;
+e_member_later_ool | MOVED int decl=N end=C refold=false fe=false :1 v;TOTAL 1 int decl=N end=C;

@@ -1,0 +1,14 @@
+constexpr auto lam = [](int v) { return v + 1; };
+struct S { static const int m; static const int n; };
+const int S::m = lam(1);
+const int S::n = 1;
+template <unsigned long R> struct P {};
+template <class T> using A1 = P<sizeof(^^T::m)>;
+template <class T> using A2 = P<sizeof(&T::m)>;
+template <class T> using B1 = P<sizeof(^^T::n)>;
+template <class T> using B2 = P<sizeof(&T::n)>;
+template <class T> using C1 = P<sizeof(^^S::m)>;
+template <class T> using C2 = P<sizeof(&S::m)>;
+template <class T> using D1 = P<sizeof(^^S::n)>;
+template <class T> using D2 = P<sizeof(&S::n)>;
+A1<S> a1; A2<S> a2; B1<S> b1; B2<S> b2; C1<S> c1; C2<S> c2; D1<S> d1; D2<S> d2;

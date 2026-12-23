@@ -1,0 +1,56 @@
+row                               cl22   cl19    gcc main22 main19  f1_22  f1_19  f2_22  f2_19  text  ops
+d01_none_in                        REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d01_none_friend                    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  DIFFERS ne lt ge
+d01_none_out                       REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d01_none_nonmem                    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d02_samename_nonmember             REJ    REJ     ok    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d02_samename_only                  REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d02_samename_after_primary         REJ    REJ     ok    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d03_ambig_member_nonmember         REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d03_ambig_member_friend            REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  DIFFERS ne lt ge
+d04_ambig_two_ns                   REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d05_private_base                   REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d05_protected_base                  ok     ok     ok     ok     ok     ok     ok     ok     ok  same    ne lt ge
+d05_private_base_nonmember_too     okw    okw    REJ    REJ    REJ    okw    okw    okw    okw  same    ne lt ge
+d06_deleted_nonmember              REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d06_deleted_hidden                 REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  DIFFERS ne lt ge
+d06_deleted_member                 REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  DIFFERS ne lt ge
+d07_int_nonmember                  okw    okw     ok    REJ    REJ    okw    okw    okw    okw  same    ne
+d07_int_nonmember                   ok     ok     ok    REJ    REJ     ok     ok     ok     ok  same    lt ge
+d07_int_member                     okw    okw     ok    REJ    REJ    okw    okw    okw    okw  same    ne
+d07_int_member                      ok     ok     ok    REJ    REJ     ok     ok     ok     ok  same    lt ge
+d07_struct_nonmember               REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne
+d07_struct_nonmember               REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  DIFFERS lt ge
+d07_booltype_nonmember             REJ    REJ     ok    REJ    REJ    REJ    REJ    REJ    REJ  same    ne
+d07_booltype_nonmember             okw    okw     ok    REJ    REJ     ok     ok     ok     ok  DIFFERS lt ge
+d07_void_nonmember                 REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne
+d07_void_nonmember                 REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  DIFFERS lt ge
+d09_wrong_return                   REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d10_conversion_only                REJ    REJ     ok    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d10_conversion_and_nonmember        ok     ok     ok    REJ    REJ     ok     ok     ok     ok  same    ne lt ge
+d11_constexpr_from_nonconstexpr    REJ    REJ    okw    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge   [C++23: ok ok ok REJ REJ ok ok ok ok]
+d12_nonconst_params_only           REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d13_declared_after                 REJ    REJ     ok    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d14_heterogeneous_ambig            okw    okw    REJ    REJ    REJ    okw    okw    okw    okw  same    ne lt ge
+d15_constraint_fails               REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d16_worse_samename_base             ok     ok     ok    REJ    REJ     ok     ok     ok     ok  same    ne lt ge
+d17_better_samename                REJ    REJ     ok    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d18_hidden_by_inner_ns             REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d19_unused                          ok     ok     ok    okw    okw     ok     ok     ok     ok  same    ne lt ge
+d19_unused_friend_member            ok     ok     ok    okw    okw     ok     ok     ok     ok  same    ne lt ge
+d19_unused_none                    okw    okw     ok    okw    okw    okw    okw    okw    okw  same    ne lt ge
+d20_byvalue_nonconst_member         ok     ok     ok    REJ    REJ     ok     ok     ok     ok  same    ne lt ge
+d21_noexcept                        ok     ok     ok    REJ    REJ     ok     ok     ok     ok  same    ne lt ge
+d22_constexpr                      REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d23_ct_none                        REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d23_ct_ambig                        ok     ok     ok    REJ    REJ     ok     ok     ok     ok  same    ne lt ge
+d23_ct_deleted                     REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  DIFFERS ne lt ge
+d23_ct_samename                    REJ    REJ     ok    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d24_local_none                     REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+d24_local_ambig                    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ    REJ  same    ne lt ge
+w01_friend_ne_member_eq             ok     ok     ok    okw    okw     ok     ok     ok     ok  same    -
+w02_friend_ne_fwd_eq                ok     ok     ok    okw    okw     ok     ok     ok     ok  same    -
+w03_friend_ne_defaulted_member_eq    ok     ok     ok    okw    okw     ok     ok     ok     ok  same    -
+w04_friend_ne_hidden_eq             ok     ok     ok     ok     ok     ok     ok     ok     ok  same    -
+w05_friend_lt_member_ss             ok     ok     ok    okw    okw     ok     ok     ok     ok  same    -
+w06_friend_ne_implicit_eq           ok     ok     ok    okw    okw     ok     ok     ok     ok  same    -

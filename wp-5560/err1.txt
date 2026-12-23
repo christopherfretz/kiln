@@ -1,0 +1,49 @@
+tests/conformance/dcl.attr.cconv/va-start-ms-abi.cpp  2
+   -$B/worktrees/wp-5587/resource/include/__stdarg_va_arg.h:19:3: note: expanded from macro 'va_start'
+   +$B/worktrees/wp-5560/resource/include/__stdarg_va_arg.h:19:3: note: expanded from macro 'va_start'
+tests/conformance/driver.crash/ice-no-crash-diagnostics.cpp  2
+   -kiln 1.4.0 (20ed56e4cd65)
+   +kiln 1.4.0 (709aabbbf505)
+tests/conformance/driver.crash/ice-oven.cpp  6
+   -kiln 1.4.0 (20ed56e4cd65)
+   +kiln 1.4.0 (709aabbbf505)
+   -kiln++: note: diagnostic msg: $T/ice-oven-e2a548.ii
+   -kiln++: note: diagnostic msg: $T/ice-oven-e2a548.sh
+   +kiln++: note: diagnostic msg: $T/ice-oven-f9f48d.ii
+   +kiln++: note: diagnostic msg: $T/ice-oven-f9f48d.sh
+tests/conformance/driver.crash/ice-parse.cpp  6
+   -kiln 1.4.0 (20ed56e4cd65)
+   +kiln 1.4.0 (709aabbbf505)
+   -kiln++: note: diagnostic msg: $T/ice-parse-22fe92.ii
+   -kiln++: note: diagnostic msg: $T/ice-parse-22fe92.sh
+   +kiln++: note: diagnostic msg: $T/ice-parse-d846da.ii
+   +kiln++: note: diagnostic msg: $T/ice-parse-d846da.sh
+tests/conformance/driver.crash/ice-preprocess.cpp  4
+   -kiln 1.4.0 (20ed56e4cd65)
+   +kiln 1.4.0 (709aabbbf505)
+   -kiln++: note: diagnostic msg: $T/ice-preprocess-98d38b.sh
+   +kiln++: note: diagnostic msg: $T/ice-preprocess-482364.sh
+tests/conformance/driver.crash/ice-sema.cpp  6
+   -kiln 1.4.0 (20ed56e4cd65)
+   +kiln 1.4.0 (709aabbbf505)
+   -kiln++: note: diagnostic msg: $T/ice-sema-4fd9eb.ii
+   -kiln++: note: diagnostic msg: $T/ice-sema-4fd9eb.sh
+   +kiln++: note: diagnostic msg: $T/ice-sema-fad820.ii
+   +kiln++: note: diagnostic msg: $T/ice-sema-fad820.sh
+tests/conformance/meta.reflection.extract/pointer-variable-closure-pointer.cpp 3 4
+   +tests/conformance/meta.reflection.extract/pointer-variable-closure-pointer.cpp:34:59: error: kiln internal check failed (written-reference ranges): named entity with extent bit reached row funnel without probe: 'lam'
+   +   34 | static_assert(throws([] { return extract<int (*)(long)>(^^lam); }));
+   +      |                                                           ^
+   +1 error generated.
+tests/conformance/target.acle/ms-barrier-builtins-acle.cpp  38
+   -$B/worktrees/wp-5587/resource/include/arm_acle.h:21:2: error: "ACLE intrinsics support not enabled."
+   +$B/worktrees/wp-5560/resource/include/arm_acle.h:21:2: error: "ACLE intrinsics support not enabled."
+   -$B/worktrees/wp-5587/resource/include/arm_acle.h:46:3: error: use of undeclared identifier '__builtin_arm_wfi'
+   +$B/worktrees/wp-5560/resource/include/arm_acle.h:46:3: error: use of undeclared identifier '__builtin_arm_wfi'
+   -$B/worktrees/wp-5587/resource/include/arm_acle.h:52:3: error: use of undeclared identifier '__builtin_arm_wfe'
+   +$B/worktrees/wp-5560/resource/include/arm_acle.h:52:3: error: use of undeclared identifier '__builtin_arm_wfe'
+tests/conformance/target.neon/bfdot-without-feature.cpp  2
+   -$B/worktrees/wp-5587/resource/include/arm_neon.h:28:2: error: "NEON intrinsics not available with the soft-float ABI. Please use -mfloat-abi=softfp or -mfloat-abi=hard"
+   +$B/worktrees/wp-5560/resource/include/arm_neon.h:28:2: error: "NEON intrinsics not available with the soft-float ABI. Please use -mfloat-abi=softfp or -mfloat-abi=hard"
+37 groups [29, 1, 1, 1, 1, 1, 1, 1, 1]
+done

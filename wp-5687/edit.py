@@ -1,0 +1,5 @@
+p='$B/wp-5687-probes/sweep.py'; s=open(p).read()
+s=s.replace("('inplace','ineot','copy','trace')","MODES").replace("LIM=int","MODES=os.environ.get('MODES','trace copy').split()\nLIM=int")
+s=s.replace("if ok2 and b2!=b and m in('inplace','copy')","if ok2 and b2!=b")
+s=s.replace("    if r['rc']==0 and 'errors=0' in h:","    if os.environ.get('CG') and r['rc']==0 and 'errors=0' in h:")
+open(p,'w').write(s)

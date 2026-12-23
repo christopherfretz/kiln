@@ -1,0 +1,515 @@
+diff --git a/crates/kiln_ast/src/dump/mod.rs b/crates/kiln_ast/src/dump/mod.rs
+index 16e4a74e5..cdbf5ceed 100644
+--- a/crates/kiln_ast/src/dump/mod.rs
++++ b/crates/kiln_ast/src/dump/mod.rs
+@@ -80,6 +80,9 @@ pub struct DumpOptions<'a> {
+     pub implicit: bool,
+     /// Include top-level declarations of files other than `main_file`.
+     pub all_files: bool,
++    /// Print ` init-verdict=<word>` on each variable declaration that has
++    /// an initializer ([`Ast::init_verdict`], spec/ast.md §29.8).
++    pub verdicts: bool,
+     /// Print only the matching declarations, each as its own tree.
+     pub filter: Option<Filter>,
+     /// The source manager the AST's locations refer to. Without it no
+@@ -102,6 +105,7 @@ impl std::fmt::Debug for DumpOptions<'_> {
+             .field("canonical_types", &self.canonical_types)
+             .field("implicit", &self.implicit)
+             .field("all_files", &self.all_files)
++            .field("verdicts", &self.verdicts)
+             .field("filter", &self.filter)
+             .field("sources", &self.sources.is_some())
+             .field("main_file", &self.main_file)
+@@ -1696,6 +1700,13 @@ impl<'a, W: io::Write> Dumper<'a, W> {
+                     self.line.push_str(x.name());
+                 }
+             }
++            if self.opts.verdicts
++                && v.init.is_some()
++                && let Some(w) = ast.init_verdict(d)
++            {
++                self.line.push_str(" init-verdict=");
++                self.line.push_str(w.name());
++            }
+         } else if let Some(p) = decls.param(d) {
+             let p = *p;
+             self.name(d);
+diff --git a/crates/kiln_ast/src/lib.rs b/crates/kiln_ast/src/lib.rs
+index 35df7752b..99b2f4d9a 100644
+--- a/crates/kiln_ast/src/lib.rs
++++ b/crates/kiln_ast/src/lib.rs
+@@ -37,6 +37,7 @@ pub mod fp;
+ pub mod friend_form;
+ pub mod friend_view;
+ pub mod ids;
++pub mod init_verdict;
+ pub mod journal;
+ pub mod lambda;
+ mod layout_sugar;
+diff --git a/crates/kiln_driver/src/help.rs b/crates/kiln_driver/src/help.rs
+index 5501dfe17..aeb0ad6f9 100644
+--- a/crates/kiln_driver/src/help.rs
++++ b/crates/kiln_driver/src/help.rs
+@@ -326,7 +326,7 @@ COMPILE-TIME EVALUATION:
+ 
+ KILN DEVELOPMENT:
+   -fdump-ast[=<options>]  With -fsyntax-only: dump the AST (options: ids,
+-                          locs, canonical, implicit, all-files)
++                          locs, canonical, implicit, all-files, verdicts)
+   -fdump-ast-filter=<text>
+                           Dump only the declarations whose qualified name
+                           contains <text>
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 5fdb34c68..403f97337 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -28,7 +28,7 @@ use crate::{SharedWriter, make_engine};
+ pub struct SyntaxJob<'j>(pub Job<'j>);
+ 
+ /// The dump options of `-fdump-ast=<opts>` (`ids`, `locs`, `canonical`,
+-/// `implicit`, `all-files`), or the unknown option.
++/// `implicit`, `all-files`, `verdicts`), or the unknown option.
+ pub fn dump_options<'a>(
+     opts: &str,
+     filter: Option<String>,
+@@ -48,6 +48,7 @@ pub fn dump_options<'a>(
+             "canonical" => d.canonical_types = true,
+             "implicit" => d.implicit = true,
+             "all-files" => d.all_files = true,
++            "verdicts" => d.verdicts = true,
+             _ => return Err(o.to_owned()),
+         }
+     }
+diff --git a/crates/kiln_oven/src/host.rs b/crates/kiln_oven/src/host.rs
+index b8f73c64b..ce700b377 100644
+--- a/crates/kiln_oven/src/host.rs
++++ b/crates/kiln_oven/src/host.rs
+@@ -140,6 +140,10 @@ pub(crate) struct Host {
+     /// handler's `Err`, results over a capacity) since the flag was last
+     /// cleared ([`Oven::clear_host_failed`]).
+     pub(crate) failed: bool,
++    /// A call was refused silently ([`HostMode::Silent`]) since
++    /// [`Oven::declared_init`] last cleared the flag: what the evaluation
++    /// answered is not the initializer's own answer.
++    pub(crate) refused: bool,
+     /// The arguments read and the results written, reused across calls.
+     pub(crate) ints_in: Vec<u64>,
+     pub(crate) bytes_in: Vec<u8>,
+@@ -154,6 +158,7 @@ impl Default for Host {
+             mode: HostMode::Silent,
+             calls: 0,
+             failed: false,
++            refused: false,
+             ints_in: Vec::new(),
+             bytes_in: Vec::new(),
+             ints_out: Vec::new(),
+diff --git a/crates/kiln_oven/src/lib.rs b/crates/kiln_oven/src/lib.rs
+index a8ecd88e7..3928c0636 100644
+--- a/crates/kiln_oven/src/lib.rs
++++ b/crates/kiln_oven/src/lib.rs
+@@ -232,6 +232,18 @@ pub enum StaticInitEval {
+     /// Neither: why the constant initialization failed.
+     NotConstant(FailKind),
+ }
++
++/// The result of [`Oven::declared_init`].
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum DeclaredInit {
++    /// A constant initializer, with its value.
++    Constant(ConstValueId),
++    /// Not a constant initializer.
++    NotConstant,
++    /// No verdict: a host call was refused, or a resource or nesting limit
++    /// ended the evaluation. Whoever asks later evaluates again.
++    Undecided,
++}
+ pub use frame::{FrameEval, FrameObject};
+ use host::HostMode;
+ pub use host::{HostCalls, HostError, HostOut};
+@@ -2132,6 +2144,92 @@ impl Oven {
+         r
+     }
+ 
++    /// [`Oven::fold_constant_init`] of an automatic variable, at its
++    /// declaration (spec/ast.md §9.2): the same evaluation, but a host call
++    /// is refused silently, as when a use of the variable is classified
++    /// (spec/host-calls.md §4: a function definition never calls the
++    /// handler), and an evaluation that ended for a reason that is not the
++    /// initializer's own gives no verdict.
++    pub fn declared_init(
++        &mut self,
++        bridge: &mut dyn SemaBridge,
++        e: ExprId,
++        var: DeclId,
++    ) -> DeclaredInit {
++        #[cfg(feature = "op-stats")]
++        let trial = trial_stats::begin(bridge.ast(), Some(e), self.memo.hits);
++        self.last_rejected = FoldFlags::NONE;
++        // As in `fold_constant_init`: below compat 22 the flags of the
++        // variables read are inherited, which only a checked run does.
++        let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
++        let is_ref =
++            bridge.ast().decls.get(var).ty().is_none_or(|t| bridge.ast().types.is_reference(t));
++        let r = match (!track_c19 && !is_ref)
++            .then(|| self.leaf_fold(bridge, e, Some(var)))
++            .flatten()
++        {
++            Some(r) => r.map_or(DeclaredInit::NotConstant, DeclaredInit::Constant),
++            None => self.declared_init_full(bridge, e, var, track_c19),
++        };
++        #[cfg(feature = "op-stats")]
++        trial_stats::end(
++            trial,
++            "declared_init",
++            matches!(r, DeclaredInit::Constant(_)),
++            self.memo.hits,
++        );
++        r
++    }
++
++    /// [`Oven::declared_init`] by the full path.
++    fn declared_init_full(
++        &mut self,
++        bridge: &mut dyn SemaBridge,
++        e: ExprId,
++        var: DeclId,
++        track_c19: bool,
++    ) -> DeclaredInit {
++        let saved_checking = if track_c19 {
++            if self.has_unverified_vars {
++                let base = self.nested_frame_base();
++                self.verify_unchecked_vars(bridge, base);
++            }
++            Some(std::mem::replace(&mut self.checking_next, true))
++        } else {
++            None
++        };
++        let mark = self.trial_mark();
++        // An outermost evaluation counts its nesting cutoffs from zero, a
++        // nested one goes on counting the enclosing evaluation's.
++        let hits0 = if self.ctx_depth == 0 { 0 } else { self.run.nesting_hits };
++        let host = self.host_enter(HostMode::Silent);
++        let refused = std::mem::replace(&mut self.host.refused, false);
++        let (r, c) = self.eval_ctx(bridge, e, Some(var), true, false, true);
++        let host_refused = self.host.refused;
++        // An enclosing evaluation that asks too sees a refusal in here.
++        self.host.refused |= refused;
++        self.host_leave(host);
++        if let Some(prev) = saved_checking {
++            self.checking_next = prev;
++        }
++        self.last_rejected = c.rejected;
++        if host_refused || self.run.nesting_hits != hits0 {
++            return DeclaredInit::Undecided;
++        }
++        match r {
++            Ok(v) => DeclaredInit::Constant(v),
++            Err(f) => {
++                self.reclaim_failed(mark);
++                match f.kind {
++                    FailKind::NotConstant | FailKind::Destruction => DeclaredInit::NotConstant,
++                    FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit => {
++                        DeclaredInit::Undecided
++                    }
++                }
++            }
++        }
++    }
++
+     /// How the initializer `e` of variable `var`, of static or thread
+     /// storage duration, initializes it, as code generation decides
+     /// (spec/ast.md §25, `kiln_codegen` `fold::prepass`): in the modes of
+diff --git a/crates/kiln_oven/src/value.rs b/crates/kiln_oven/src/value.rs
+index dce3d933d..059b38e56 100644
+--- a/crates/kiln_oven/src/value.rs
++++ b/crates/kiln_oven/src/value.rs
+@@ -2501,6 +2501,23 @@ impl Oven {
+                 self.thaw_into(b, cv, p, top);
+                 p
+             }
++            // Decided at its declaration, now constant: something its
++            // initializer needs was defined or completed later. The
++            // verdict stands and later folds do not read the variable.
++            VarEvalState::NotConstant
++                if let Some(init) = info.init
++                    && self.settled_local(b, d)
++                    && self.run.nesting < MAX_NESTING =>
++            {
++                let hits0 = self.run.nesting_hits;
++                match self.initializer_is_constant_now(b, g, d, ty, init, top, hu) {
++                    _ if self.run.var_limit.is_some() || self.run.nesting_hits != hits0 => {
++                        self.external_slot(g, ty, d)
++                    }
++                    true => self.external_slot(g, ty, d),
++                    false => self.refold_var_init(b, g, d, ty, init, top, hu),
++                }
++            }
+             VarEvalState::NotConstant => match info.init {
+                 // Not constant-initialized: a fold reads the value of its
+                 // initializer evaluated non-manifestly (below).
+@@ -2557,6 +2574,36 @@ impl Oven {
+         }
+     }
+ 
++    /// Whether `d` is an automatic variable whose verdict was taken at its
++    /// declaration (sema's `fix_const_int_init`, spec/ast.md §9.2). A
++    /// `constexpr` one that failed is an error of its own.
++    fn settled_local(&self, b: &mut dyn SemaBridge, d: DeclId) -> bool {
++        is_local_var(b.ast(), d) && !is_constexpr_var(b.ast(), d)
++    }
++
++    /// Whether the initializer `init` of variable `d` (global `g`), not
++    /// constant at its declaration, is a constant initializer with what is
++    /// defined now. Decided as sema decided it, without the modes of code
++    /// generation's folds.
++    #[allow(clippy::too_many_arguments)]
++    fn initializer_is_constant_now(
++        &mut self,
++        b: &mut dyn SemaBridge,
++        g: u32,
++        d: DeclId,
++        ty: OTy,
++        init: ExprId,
++        top: u32,
++        hu: u16,
++    ) -> bool {
++        let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_c_static);
++        (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_c_static) =
++            (false, false, false, false);
++        let r = self.eval_var_init(b, g, d, ty, init, top, hu, false, true).is_ok();
++        (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_c_static) = modes;
++        r
++    }
++
+     /// The object of potentially-constant variable `d` whose constant
+     /// initialization failed: clang `VarDecl::evaluateValue` then
+     /// evaluates its initializer `init` non-manifestly
+diff --git a/crates/kiln_oven/src/vm/host.rs b/crates/kiln_oven/src/vm/host.rs
+index 8b5068af2..00cef95e3 100644
+--- a/crates/kiln_oven/src/vm/host.rs
++++ b/crates/kiln_oven/src/vm/host.rs
+@@ -47,7 +47,10 @@ impl Oven {
+         // it is memoized (§5).
+         self.run.impure += 1;
+         let speculative = match self.host.mode {
+-            HostMode::Silent => return Err(Fault::Quiet),
++            HostMode::Silent => {
++                self.host.refused = true;
++                return Err(Fault::Quiet);
++            }
+             HostMode::Speculative => true,
+             HostMode::Allowed => {
+                 self.run.is_fold()
+diff --git a/crates/kiln_sema/src/decl.rs b/crates/kiln_sema/src/decl.rs
+index b0a887a24..ebe820feb 100644
+--- a/crates/kiln_sema/src/decl.rs
++++ b/crates/kiln_sema/src/decl.rs
+@@ -17,7 +17,7 @@ use kiln_ast::types::{
+     AutoKeyword, BuiltinType, ExcSpec, FuncInfo, ParamAbi, Quals, RefQual, TagKeyword, TypeFlags,
+     TypeView,
+ };
+-use kiln_ast::{AttrId, DeclHead, DeclId, ExprId, QualType, StmtId, StringLitId};
++use kiln_ast::{AttrId, ConstValueId, DeclHead, DeclId, ExprId, QualType, StmtId, StringLitId};
+ use kiln_diag::{DiagId, FixIt};
+ use kiln_source::symbol::Symbol;
+ use kiln_source::{Loc, Span};
+@@ -42,7 +42,7 @@ use crate::vector::VectorAttrPos;
+ use crate::{Sema, target};
+ use kiln_ast::templates::is_template_kind;
+ use kiln_ast::written_refs::{ElaboratedOutcome, ElaboratedUse, REF_DEPENDENT, RefUdirPath};
+-use kiln_oven::{EvalContext, EvalKind};
++use kiln_oven::{DeclaredInit, EvalContext, EvalKind};
+ 
+ /// Result of rebuilding a nested-name-specifier in the current instantiation
+ /// ([`Sema::rebuild_ci_nns_info`]).
+@@ -10994,52 +10994,93 @@ impl Sema<'_, '_> {
+ 
+     /// [expr.const]/2: a potentially-constant variable is usable in
+     /// constant expressions only from its initializing declaration on, so
+-    /// the value of a namespace-scope `const` integral or enumeration
+-    /// variable is fixed where its initializer is: one that reads a
+-    /// variable whose initializer is not yet seen (`extern const int a;
+-    /// const int b = a; const int a = 1;`) stays not constant, rather than
+-    /// being folded from a later definition at the point of use. Silent
+-    /// (the variable may never be used in a constant expression); clang's
++    /// the value of a `const` integral or enumeration variable, or of an
++    /// automatic reference, is fixed where its initializer is: one that
++    /// reads a variable whose initializer is not yet seen (`extern const
++    /// int a; const int b = a; const int a = 1;`) or calls a function not
++    /// yet defined stays not constant, rather than being folded from a
++    /// later definition at the point of use. Silent (the variable may
++    /// never be used in a constant expression); clang's
+     /// `CheckCompleteVariableDeclaration` caches the same evaluation.
+     fn fix_const_int_init(&mut self, v: DeclId, e: ExprId) {
+-        let vn = *self.ast.decls.get(v);
+-        let Some(ty) = vn.ty() else { return };
+-        let q = self.ast.types.effective_quals(ty);
+-        let c = self.ast.types.canonical(ty);
+-        if !q.is_const()
+-            || q.is_volatile()
+-            || !(self.ast.types.is_integral(c) || self.ast.types.as_enum(c).is_some())
+-            || vn.has(DeclFlags::INVALID)
+-            || !self.has_static_storage(v)
+-            || self.is_dependent_type(ty)
+-            || self.has_errors_in(e)
+-            || self.expr_is_value_dependent(e)
++        if !self.has_static_storage(v) {
++            self.fix_local_init(v, e);
++            return;
++        }
++        if !self.is_const_int_var(v)
++            || !self.init_verdict_possible(v, e)
+             || self.ast.decls.begin_eval(v).is_err()
+         {
+             return;
+         }
+-        match self.fold_constant_init(e, v) {
+-            Some(cv) => {
+-                let rej = self.last_eval_rejected();
+-                if rej == 0 {
+-                    self.ast.decls.finish_eval(v, Some(cv));
+-                } else if self.clang_compat >= 22 {
+-                    // At compat >= 22, an initializer that relied on rejected
+-                    // behaviour (e.g. out-of-range unscoped enum conversion) is
+-                    // NOT a constant initializer (clang 22
+-                    // `CheckCompleteVariableDeclaration`, WP-3787): record
+-                    // `NotConstant` so `static_assert` rejects it.
+-                    self.ast.decls.finish_eval(v, None);
+-                } else {
+-                    // At compat < 22, keep the constant value (matching clang 19)
+-                    // and record its reliance bits on the AST for checked silent
+-                    // folds.
+-                    self.ast.decls.finish_eval(v, Some(cv));
+-                    self.note_var_eval_rejected(v, rej);
+-                }
+-            }
+-            None => self.ast.decls.finish_eval(v, None),
++        let value = self.fold_constant_init(e, v);
++        self.finish_init_verdict(v, value);
++    }
++
++    /// The verdict of an automatic `const` integral or enumeration
++    /// variable or reference `v` initialized by `e`, taken at its
++    /// declaration (spec/ast.md §9.2; for a specialization, when its body
++    /// is instantiated) and never revised. A variable that already has one
++    /// (`constexpr`) keeps it; C has no such variables (clang
++    /// `mightBeUsableInConstantExpressions`). An evaluation that gives no
++    /// verdict (a host call, a resource limit) leaves the variable
++    /// `NotEvaluated`: each use then decides, as before.
++    pub(crate) fn fix_local_init(&mut self, v: DeclId, e: ExprId) {
++        let Some(ty) = self.ast.decls.get(v).ty() else { return };
++        if self.is_c()
++            || self.has_static_storage(v)
++            || !self.has_automatic_storage(v)
++            || !(self.ast.types.is_reference(ty) || self.is_const_int_var(v))
++            || !self.init_verdict_possible(v, e)
++            || self.ast.decls.begin_eval(v).is_err()
++        {
++            return;
++        }
++        match self.declared_init(e, v) {
++            DeclaredInit::Constant(c) => self.finish_init_verdict(v, Some(c)),
++            DeclaredInit::NotConstant => self.finish_init_verdict(v, None),
++            DeclaredInit::Undecided => self.ast.decls.abort_eval(v),
++        }
++    }
++
++    /// Whether `v` is a `const` non-volatile variable of integral or
++    /// enumeration type.
++    fn is_const_int_var(&self, v: DeclId) -> bool {
++        let Some(ty) = self.ast.decls.get(v).ty() else { return false };
++        let q = self.ast.types.effective_quals(ty);
++        let c = self.ast.types.canonical(ty);
++        q.is_const()
++            && !q.is_volatile()
++            && (self.ast.types.is_integral(c) || self.ast.types.as_enum(c).is_some())
++    }
++
++    /// Whether the initializer `e` of `v` can be evaluated at the
++    /// declaration: valid, and not dependent.
++    fn init_verdict_possible(&mut self, v: DeclId, e: ExprId) -> bool {
++        let vn = *self.ast.decls.get(v);
++        !vn.has(DeclFlags::INVALID)
++            && vn.ty().is_some_and(|ty| !self.is_dependent_type(ty))
++            && !self.has_errors_in(e)
++            && !self.expr_is_value_dependent(e)
++    }
++
++    /// Records the verdict on `v` (`Evaluating`): the value `value` of its
++    /// initializer, or not constant.
++    fn finish_init_verdict(&mut self, v: DeclId, value: Option<ConstValueId>) {
++        let rej = if value.is_some() { self.last_eval_rejected() } else { 0 };
++        if rej != 0 && self.clang_compat >= 22 {
++            // At compat >= 22, an initializer that relied on rejected
++            // behaviour (e.g. out-of-range unscoped enum conversion) is
++            // NOT a constant initializer (clang 22
++            // `CheckCompleteVariableDeclaration`, WP-3787): record
++            // `NotConstant` so `static_assert` rejects it.
++            self.ast.decls.finish_eval(v, None);
++            return;
+         }
++        self.ast.decls.finish_eval(v, value);
++        // At compat < 22, keep the constant value (matching clang 19) and
++        // record its reliance bits on the AST for checked silent folds.
++        self.note_var_eval_rejected(v, rej);
+     }
+ 
+     /// Remembers where `constinit` was written on `v`.
+diff --git a/crates/kiln_sema/src/oven_bridge.rs b/crates/kiln_sema/src/oven_bridge.rs
+index bf6402061..0f000aff2 100644
+--- a/crates/kiln_sema/src/oven_bridge.rs
++++ b/crates/kiln_sema/src/oven_bridge.rs
+@@ -140,6 +140,21 @@ impl EvalAnswer for kiln_oven::StaticInitEval {
+     }
+ }
+ 
++impl sealed::Sealed for kiln_oven::DeclaredInit {}
++impl EvalAnswer for kiln_oven::DeclaredInit {
++    #[inline]
++    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
++        match *self {
++            Self::Constant(v) => {
++                out.mix_val_tag(0x17);
++                v.record_eval_answer(out);
++            }
++            Self::NotConstant => out.mix_val_tag(0x18),
++            Self::Undecided => out.mix_val_tag(0x19),
++        }
++    }
++}
++
+ impl sealed::Sealed for kiln_oven::Overflow {}
+ impl EvalAnswer for kiln_oven::Overflow {
+     #[inline]
+@@ -1024,6 +1039,18 @@ impl<'a, 'sm> Sema<'a, 'sm> {
+         self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_constant_init(b, e, var))
+     }
+ 
++    /// Whether the initializer `e` of automatic variable `var` is constant
++    /// at its declaration ([`Oven::declared_init`]; spec/ast.md §9.2).
++    /// Silent. The written-reference keys of the code around `var` are not
++    /// charged: what asks about `var` later charges its own read.
++    pub(crate) fn declared_init(&mut self, e: ExprId, var: DeclId) -> kiln_oven::DeclaredInit {
++        self.clear_last_eval_rejected();
++        if !self.eval_stack_ok(e) {
++            return kiln_oven::DeclaredInit::Undecided;
++        }
++        self.with_oven(None, EvalRoot::Continuation, |oven, b| oven.declared_init(b, e, var))
++    }
++
+     /// How the initializer `e` of variable `var` of static or thread
+     /// storage duration initializes it, as code generation decides
+     /// ([`Oven::static_init`]; spec/ast.md §25). Silent.
+diff --git a/crates/kiln_sema/src/struct_bind.rs b/crates/kiln_sema/src/struct_bind.rs
+index 34f829353..e5793d888 100644
+--- a/crates/kiln_sema/src/struct_bind.rs
++++ b/crates/kiln_sema/src/struct_bind.rs
+@@ -1223,6 +1223,8 @@ impl Sema<'_, '_> {
+         {
+             self.constinit_locs.insert(hv, at);
+             self.check_constinit(hv);
++        } else if !vspec.is_constexpr() {
++            self.fix_local_init(hv, init);
+         }
+         let r = self.build_decl_ref(hv, loc);
+         self.ast.decls.set_ty(b, t);

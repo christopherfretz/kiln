@@ -1,0 +1,1 @@
+{'nothing-emitted': 4, 'cmp': 1, 'unit order ok': 1, 'vars emitted': 25, 'vars missing': 0, 'derived but not emitted': 0, 'emitted though fact says static': 0, 'units with 2+ in one group': 1}

@@ -1,0 +1,2 @@
+cd $B/wp-5656-probes/ord
+for x in 'h(g<1>(A<1>::o),g<2>(A<2>::r))' 'h(A<1>::r,A<2>::r)' 'h(vr<1>,vr<2>)' 'h(v<1>,v<2>)' 'h(A<1>::ir,A<2>::ir)' 'g<1>(A<1>::o)' 'h(g<1>(p),g<2>(p))'; do for k in ${KS:-$B/bin/main-301d44dbb/kiln++ clang++-22}; do printf "%-30s %-8s " "$x" "$(basename $k)"; $k -std=c++20 "-DX=$x" -S -emit-llvm o1.cpp -o - 2>&1 | grep -oE '^(@(_ZN1A|_Z1v|_Z2vr)[A-Za-z0-9]*|define[^@]*@[A-Za-z0-9_]*|.*error.*)' | sed -E 's/define.*@/F:/' | tr '\n' ' '; echo;  done; done

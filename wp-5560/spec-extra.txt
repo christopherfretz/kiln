@@ -1,0 +1,88 @@
+## ex-template-kw
+struct S { template<class U> int mt(); template<class U> struct MC { }; };
+constexpr info a1 = ^^S::template mt<int>;  auto c1 = &S::template mt<int>;
+constexpr info a2 = ^^S::template MC<int>;  S::template MC<int> c2;
+## ex-template-kw-bare
+struct S { template<class U> int mt(); template<class U> struct MC { }; };
+constexpr info a1 = ^^S::template mt;
+constexpr info a2 = ^^S::template MC;
+## ex-dep-mt
+struct S { template<class U> int mt(); };
+template<class T> consteval info a5() { return ^^T::template mt<int>; }
+constexpr info u = a5<S>();
+## ex-dep-mc
+struct S { template<class U> struct MC { }; };
+template<class T> consteval info a6() { return ^^T::template MC; }
+constexpr info u = a6<S>();
+## ex-dep-mc-id
+struct S { template<class U> struct MC { }; };
+template<class T> consteval info a6() { return ^^typename T::template MC<int>; }
+template<class T> typename T::template MC<int> c6();
+constexpr info u = a6<S>();
+auto z = &c6<S>;
+## ex-dep-rest
+struct S { int a; static int s; int g(); struct M { }; int operator()(int); enum { me }; };
+template<class T> consteval info a7() { return ^^T::operator(); }
+template<class T> consteval info a9() { return ^^T::~T; }
+template<class T> consteval info a1() { return ^^T::a; }
+constexpr info u[] = { a7<S>(), a9<S>(), a1<S>() };
+## ex-dep-type-found
+struct S { struct M { }; };
+template<class T> consteval info a1() { return ^^T::M; }
+constexpr info u = a1<S>();
+## ex-base-member
+template<class T> struct B { int a; };
+template<class T> struct D : B<T> { static consteval info r() { return ^^D::a; } };
+constexpr info u = D<int>::r();
+## ex-base-member-this
+template<class T> struct B { int a; };
+template<class T> struct D : B<T> { static consteval info r() { return ^^D<T>::a; } };
+constexpr info u = D<int>::r();
+## ex-block
+int f(); namespace n { int g(); namespace m { } }
+void h() {
+  using namespace n;
+  static int sl; extern int be; int lf();
+  constexpr info a1 = ^^g;  int c1 = g();
+  constexpr info a2 = ^^sl; int c2 = sl;
+  constexpr info a3 = ^^be; int c3 = be;
+  constexpr info a4 = ^^lf; int c4 = lf();
+  namespace la = n::m;
+  constexpr info a5 = ^^la;
+  constexpr info a6 = ^^m;
+  enum { le }; constexpr info a7 = ^^le; int c7 = le;
+}
+## ex-inline-ns
+inline namespace i { int f(); extern int v; } namespace o { inline namespace j { int w(); } }
+constexpr info a1 = ^^f; int c1 = f();
+constexpr info a2 = ^^o::w; int c2 = o::w();
+constexpr info a3 = ^^o::j; int c3 = o::j::w();
+## ex-alias-to-alias
+namespace a { namespace b { int x(); } } namespace c = a::b; namespace d { namespace e = a::b; }
+constexpr info a1 = ^^c, a2 = ^^d::e; int c1 = c::x(), c2 = d::e::x();
+namespace g = c; using namespace c;
+static_assert(^^c != ^^a::b);
+## ex-splice-scope
+int f(); struct S { int a; static int s; }; namespace n { int x(); }
+constexpr info a1 = ^^[: ^^S :]::a;   auto c1 = &[: ^^S :]::a;
+constexpr info a2 = ^^[: ^^n :]::x;   auto c2 = &[: ^^n :]::x;
+constexpr info a3 = ^^decltype(S())::s;   int* c3 = &decltype(S())::s;
+## ex-inherited
+struct B { int a; static int s; int g(); }; struct D : B { }; struct P : private B { using B::g; };
+constexpr info a1 = ^^D::a;  auto c1 = &D::a;
+constexpr info a2 = ^^D::s;  int* c2 = &D::s;
+constexpr info a3 = ^^D::g;  auto c3 = &D::g;
+## ex-inherited-using
+struct B { int g(); }; struct P : private B { using B::g; };
+constexpr info a3 = ^^P::g;
+## ex-private
+class C { int a; };
+constexpr info a1 = ^^C::a;
+int C::* c1 = &C::a;
+## ex-requires-param
+template<class T> concept C = requires(T t) { ^^t; };
+constexpr bool b = C<int>;
+## ex-typedef-hidden
+struct stat { int a; }; int stat(int);
+constexpr info a1 = ^^stat; constexpr info a2 = ^^struct stat; int c1 = stat(1); struct stat c2;
+static_assert(a1 != a2);

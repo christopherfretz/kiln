@@ -1,0 +1,90 @@
+HEAD-BAD E-fn-tthead-head.c++20.cpp L22 both rc=1 E-fn-tthead-head.c++20.cpp:7:39: error: kiln internal check failed (written-reference ranges): selection attempt link (Some(Spec(SpecRefId(2))), key 0) rejected by sink for owner Entity { entity: DeclId(68), synth_class:
+HEAD-BAD E-fn-tthead-head.c++20.cpp L22 verify rc=1 E-fn-tthead-head.c++20.cpp:7:39: error: kiln internal check failed (written-reference ranges): selection attempt link (Some(Spec(SpecRefId(2))), key 0) rejected by sink for owner Entity { entity: DeclId(68), synth_class:
+HEAD-BAD E-fn-tthead-head.c++20.cpp L19 both rc=1 E-fn-tthead-head.c++20.cpp:7:39: error: kiln internal check failed (written-reference ranges): selection attempt link (Some(Spec(SpecRefId(2))), key 0) rejected by sink for owner Entity { entity: DeclId(68), synth_class:
+HEAD-BAD E-fn-tthead-head.c++20.cpp L19 verify rc=1 E-fn-tthead-head.c++20.cpp:7:39: error: kiln internal check failed (written-reference ranges): selection attempt link (Some(Spec(SpecRefId(2))), key 0) rejected by sink for owner Entity { entity: DeclId(68), synth_class:
+HEAD-BAD E-fn-tthead-name.c++20.cpp L22 both rc=1 E-fn-tthead-name.c++20.cpp:7:39: error: kiln internal check failed (written-reference ranges): selection attempt link (Some(Spec(SpecRefId(2))), key 0) rejected by sink for owner Entity { entity: DeclId(61), synth_class:
+HEAD-BAD E-fn-tthead-name.c++20.cpp L22 verify rc=1 E-fn-tthead-name.c++20.cpp:7:39: error: kiln internal check failed (written-reference ranges): selection attempt link (Some(Spec(SpecRefId(2))), key 0) rejected by sink for owner Entity { entity: DeclId(61), synth_class:
+HEAD-BAD E-fn-tthead-name.c++20.cpp L19 both rc=1 E-fn-tthead-name.c++20.cpp:7:39: error: kiln internal check failed (written-reference ranges): selection attempt link (Some(Spec(SpecRefId(2))), key 0) rejected by sink for owner Entity { entity: DeclId(61), synth_class:
+HEAD-BAD E-fn-tthead-name.c++20.cpp L19 verify rc=1 E-fn-tthead-name.c++20.cpp:7:39: error: kiln internal check failed (written-reference ranges): selection attempt link (Some(Spec(SpecRefId(2))), key 0) rejected by sink for owner Entity { entity: DeclId(61), synth_class:
+HEAD-BAD L-alias-attr-gen.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-attr-gen.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-attr-head.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-attr-head.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-attr-name.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-attr-name.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-attr-plain.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-attr-plain.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-con-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 3 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-con-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 3 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-con.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 3 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-con.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 3 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-gen.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-gen.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-head-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-head-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-head.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-head.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-name-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-name-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-name.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-name.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-plain.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-base-plain.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-body-con-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-body-con-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-body-con.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-body-con.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-con-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 3 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-con-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 3 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-con.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 3 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-con.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 3 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-gen.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-gen.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-head-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-head-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-head.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-head.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-name-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-name-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-name.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-name.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-plain.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-localret-plain.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 2 instantiation(s) or cache fill(s) with recording suspended
+HEAD-VERDICT L-alias-noexc-con-S.c++20.cpp L22 keys rc=1 off=1 L-alias-noexc-con-S.c++20.cpp:7:102: error: kiln: internal error: atomic constraint 'Has<decltype(q)>' is still value-dependent after substitution with concrete arguments
+L-alias-noexc-con-S.c++20.cpp
+HEAD-VERDICT L-alias-noexc-con-S.c++20.cpp L22 both rc=1 off=1 L-alias-noexc-con-S.c++20.cpp:7:102: error: kiln: internal error: atomic constraint 'Has<decltype(q)>' is still value-dependent after substitution with concrete arguments
+L-alias-noexc-con-S.c++20.cpp
+HEAD-VERDICT L-alias-noexc-con-S.c++20.cpp L22 verify rc=1 off=1 L-alias-noexc-con-S.c++20.cpp:7:102: error: kiln: internal error: atomic constraint 'Has<decltype(q)>' is still value-dependent after substitution with concrete arguments
+L-alias-noexc-con-S.c++20.cpp
+HEAD-VERDICT L-alias-noexc-con.c++20.cpp L22 keys rc=1 off=1 L-alias-noexc-con.c++20.cpp:7:102: error: kiln: internal error: atomic constraint 'Has<decltype(q)>' is still value-dependent after substitution with concrete arguments
+L-alias-noexc-con.c++20.cpp:7:8
+HEAD-VERDICT L-alias-noexc-con.c++20.cpp L22 both rc=1 off=1 L-alias-noexc-con.c++20.cpp:7:102: error: kiln: internal error: atomic constraint 'Has<decltype(q)>' is still value-dependent after substitution with concrete arguments
+L-alias-noexc-con.c++20.cpp:7:8
+HEAD-VERDICT L-alias-noexc-con.c++20.cpp L22 verify rc=1 off=1 L-alias-noexc-con.c++20.cpp:7:102: error: kiln: internal error: atomic constraint 'Has<decltype(q)>' is still value-dependent after substitution with concrete arguments
+L-alias-noexc-con.c++20.cpp:7:8
+HEAD-BAD L-alias-param-gen.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-param-gen.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-param-head.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-param-head.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-param-name.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-param-name.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-param-plain.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-param-plain.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-con-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-con-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-con.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-con.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-gen.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-gen.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-head-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-head-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-head.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-head.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-name-S.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-name-S.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-name.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-name.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-plain.c++20.cpp L22 both rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+HEAD-BAD L-alias-pardef-plain.c++20.cpp L22 verify rc=1 error: kiln internal check failed (written-reference ranges): 1 instantiation(s) or cache fill(s) with recording suspended
+programs 1170 runs 9360 reported 82
+{'ok': 2072, 'cert=1 keys': 1413, 'cert=0 keys': 2238, 'main bad both': 279, 'main bad verify': 279, 'rejected': 268, 'dump differs from main both': 2, 'dump differs from main verify': 2}

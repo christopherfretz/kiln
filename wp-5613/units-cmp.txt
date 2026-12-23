@@ -1,0 +1,12 @@
+same L19.c++20.19.new.dump
+same L19.c++20.22.new.dump
+same L19.c++23.19.new.dump
+same L19.c++23.22.new.dump
+same L22.c++20.19.new.dump
+same L22.c++20.22.new.dump
+same L22.c++23.19.new.dump
+same L22.c++23.22.new.dump
+same gnu14.c++20.19.new.dump
+same gnu14.c++20.22.new.dump
+same gnu14.c++23.19.new.dump
+same gnu14.c++23.22.new.dump

@@ -1,0 +1,566 @@
+=== op-typeids
+  2 | struct S { struct M { }; int a; };
+  3 | extern S v;
+      3:8-3:9  type  'S' -> S@2:8 in=v@3:10 routes=ord(::->S@2:8)
+  4 | constexpr info a1 = ^^const S;
+      4:29-4:30  type  'S' -> S@2:8 in=a1@4:16 routes=ord(::->S@2:8)
+  5 | constexpr info a2 = ^^S*;
+      5:23-5:24  type  'S' -> S@2:8 in=a2@5:16 routes=ord(::->S@2:8)
+  6 | constexpr info a3 = ^^S(&)(S::M, int);
+      6:23-6:24  type  'S' -> S@2:8 in=a3@6:16 routes=ord(::->S@2:8)
+      6:28-6:29  nns  'S' -> S@2:8 in=(anonymous)@6:32 routes=ord(::->S@2:8)
+      6:31-6:32  type  'M' -> S::M@2:19 q=6:28 in=(anonymous)@6:32
+  7 | constexpr info a4 = ^^decltype(v);
+      7:32-7:33  expr  'v' -> v@3:10 in=a4@7:16 routes=ord(::->v@3:10)
+  8 | constexpr info a5 = ^^S[3];
+      8:23-8:24  type  'S' -> S@2:8 in=a5@8:16 routes=ord(::->S@2:8)
+  9 | constexpr info a6 = ^^typename S::M;
+      9:32-9:33  nns  'S' -> S@2:8 in=a6@9:16 routes=ord(::->S@2:8)
+      9:35-9:36  type  'M' -> S::M@2:19 q=9:32 in=a6@9:16
+ 10 | constexpr info a7 = ^^struct S;
+      10:30-10:31  type  'S' -> S@2:8 in=a7@10:16
+ 11 | constexpr info a8 = ^^unsigned int;
+ 12 | constexpr info a9 = ^^decltype(v)::M;
+      12:32-12:33  expr  'v' -> v@3:10 in=a9@12:16 routes=ord(::->v@3:10)
+      12:36-12:37  type  'M' -> S::M@2:19 q=specifier:12:23 in=a9@12:16 routes=member(S@2:8->S::M@2:19)
+ 13 | using c1 = const S; using c2 = S*; using c4 = decltype(v); using c6 = typename S::M; struct S* c7; using c9 = decltype(v)::M;
+      13:18-13:19  type  'S' -> S@2:8 in=c1@13:7 routes=ord(::->S@2:8)
+      13:32-13:33  type  'S' -> S@2:8 in=c2@13:27 routes=ord(::->S@2:8)
+      13:56-13:57  expr  'v' -> v@3:10 in=c4@13:42 routes=ord(::->v@3:10)
+      13:80-13:81  nns  'S' -> S@2:8 in=c6@13:66 routes=ord(::->S@2:8)
+      13:83-13:84  type  'M' -> S::M@2:19 q=13:80 in=c6@13:66
+      13:93-13:94  type  'S' -> S@2:8 in=c7@13:96
+      13:120-13:121  expr  'v' -> v@3:10 in=c9@13:106 routes=ord(::->v@3:10)
+      13:124-13:125  type  'M' -> S::M@2:19 q=specifier:13:111 in=c9@13:106 routes=member(S@2:8->S::M@2:19)
+  kiln rc=0 
+  gcc  rc=0 
+=== op-packindex
+  2 | template<class... Ts> constexpr info a1 = ^^Ts...[0];
+      2:45-2:47  type  'Ts' -> Ts@2:19 in=a1@2:38
+  3 | template<class... Ts> constexpr info a2 = ^^Ts...[0]::a;
+      3:45-3:47  nns  'Ts' -> Ts@3:19 in=a2@3:38
+      3:55-3:56  expr  'a' -> (dependent) q=3:45 in=a2@3:38 dep-lookup=type-member
+      3:55-3:56  expr  'a' -> S::a@5:16 spec=a2<S>@3:38 routes=member(S@5:8->S::a@5:16)
+  4 | template<class... Ts> constexpr auto c2 = &Ts...[0]::a;
+      4:44-4:46  nns  'Ts' -> Ts@4:19 in=c2@4:38
+      4:54-4:55  expr  'a' -> (dependent) q=4:44 in=c2@4:38 dep-lookup=type-member
+      4:54-4:55  expr  'a' -> S::a@5:16 spec=c2<S>@4:38 routes=member(S@5:8->S::a@5:16)
+      4:43-4:44  operator  '&' -> (dependent) in=c2@4:38 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+      4:43-4:44  operator  '&' -> (builtin) spec=c2<S>@4:38 how=builtin
+  5 | struct S { int a; };
+  6 | constexpr info u1 = a1<S>, u2 = a2<S>;
+      6:24-6:25  type  'S' -> S@5:8 in=u1@6:16 routes=ord(::->S@5:8)
+      6:21-6:23  expr  'a1' -> a1@2:38 found=a1@2:38 in=u1@6:16 routes=ord(::->a1@2:38)
+      6:36-6:37  type  'S' -> S@5:8 in=u2@6:28 routes=ord(::->S@5:8)
+      6:33-6:35  expr  'a2' -> a2@3:38 found=a2@3:38 in=u2@6:28 routes=ord(::->a2@3:38)
+  7 | constexpr auto u3 = c2<S>;
+      7:24-7:25  type  'S' -> S@5:8 in=u3@7:16 routes=ord(::->S@5:8)
+      7:21-7:23  expr  'c2' -> c2@4:38 found=c2@4:38 in=u3@7:16 routes=ord(::->c2@4:38)
+  kiln rc=0 
+  gcc  rc=1 op-packindex.cpp:2:45: error: ‘^^’ cannot be applied to a pack index
+=== op-global-ns
+  2 | constexpr info a = ^^::;
+  kiln rc=0 
+  gcc  rc=0 
+=== op-ttp
+  2 | template<class T> struct CT { };
+  3 | template<template<class> class TT> constexpr info a1 = ^^TT;
+      3:58-3:60  template  'TT' -> TT@3:32 in=a1@3:51
+  4 | template<template<class> class TT> struct U { };
+  5 | template<template<class> class TT> U<TT> c1;
+      5:38-5:40  template  'TT' -> TT@5:32 in=c1@5:42
+      5:36-5:37  template  'U' -> U@4:43 in=c1@5:42 routes=ord(::->U@4:43)
+  6 | template<template<class> class TT> constexpr info a2 = ^^TT<int>;
+      6:58-6:60  template  'TT' -> TT@6:32 in=a2@6:51
+  7 | constexpr info u1 = a1<CT>, u2 = a2<CT>;
+      7:24-7:26  template  'CT' -> CT@2:26 in=u1@7:16 routes=ord(::->CT@2:26)
+      7:21-7:23  expr  'a1' -> a1@3:51 found=a1@3:51 in=u1@7:16 routes=ord(::->a1@3:51)
+      7:37-7:39  template  'CT' -> CT@2:26 in=u2@7:29 routes=ord(::->CT@2:26)
+      7:34-7:36  expr  'a2' -> a2@6:51 found=a2@6:51 in=u2@7:29 routes=ord(::->a2@6:51)
+  kiln rc=0 
+  gcc  rc=0 
+=== op-param
+  2 | int f(int p, int (&arr)[2]) {
+  3 |   constexpr info a1 = ^^p;
+      3:25-3:26  expr  'p' -> p@2:11 in=a1@3:18
+  4 |   int c1 = p;
+      4:12-4:13  expr  'p' -> p@2:11 in=c1@4:7
+  5 |   int loc = 0;
+  6 |   constexpr info a2 = ^^loc;
+      6:25-6:28  expr  'loc' -> loc@5:7 in=a2@6:18
+  7 |   int c2 = loc;
+      7:12-7:15  expr  'loc' -> loc@5:7 in=c2@7:7
+  8 |   auto [x, y] = arr;
+      8:17-8:20  expr  'arr' -> arr@2:20 in=(anonymous)@8:8
+      token-less  8:8  get[0] -> (builtin) in=(anonymous)@8:8 how=builtin routes=none
+      token-less  8:8  get[1] -> (builtin) in=(anonymous)@8:8 how=builtin routes=none
+  9 |   constexpr info a3 = ^^x;
+      9:25-9:26  expr  'x' -> x@8:9 in=a3@9:18
+ 10 |   int c3 = x;
+      10:12-10:13  expr  'x' -> x@8:9 in=c3@10:7
+ 11 |   return 0;
+ 12 | }
+  kiln rc=0 
+  gcc  rc=0 
+=== op-member-kinds
+  2 | struct S { int a; static int s; int g(); static int sg(); enum { me = 3 }; template<class T> int mt(); template<class T> static int vt; template<class T> struct MC { }; template<class T> using MA = T; int b : 3; union { int u; }; };
+      2:199-2:200  type  'T' -> T@2:185 in=S::MA@2:194
+  3 | constexpr info a1 = ^^S::me;    int c1 = S::me;
+      3:23-3:24  nns  'S' -> S@2:8 in=a1@3:16 routes=ord(::->S@2:8)
+      3:26-3:28  expr  'me' -> S::me@2:66 q=3:23 in=a1@3:16
+      3:42-3:43  nns  'S' -> S@2:8 in=c1@3:37 routes=ord(::->S@2:8)
+      3:45-3:47  expr  'me' -> S::me@2:66 q=3:42 in=c1@3:37
+  4 | constexpr info a2 = ^^S::mt;    int c2(S s) { return s.mt<int>(); }
+      4:23-4:24  nns  'S' -> S@2:8 in=a2@4:16 routes=ord(::->S@2:8)
+      4:26-4:28  expr  'mt' -> S::mt@2:98 q=4:23 in=a2@4:16
+      4:40-4:41  type  'S' -> S@2:8 in=s@4:42 routes=ord(::->S@2:8)
+      4:54-4:55  expr  's' -> s@4:42 in=c2@4:37
+      4:56-4:58  member  'mt' -> S::mt<int>@2:98 found=S::mt@2:98 in=c2@4:37
+  5 | constexpr info a3 = ^^S::mt<int>; auto c3 = &S::mt<int>;
+      5:23-5:24  nns  'S' -> S@2:8 in=a3@5:16 routes=ord(::->S@2:8)
+      5:26-5:28  expr  'mt' -> S::mt<int>@2:98 found=S::mt@2:98 q=5:23 in=a3@5:16
+      5:46-5:47  nns  'S' -> S@2:8 in=c3@5:40 routes=ord(::->S@2:8)
+      5:49-5:51  expr  'mt' -> S::mt<int>@2:98 found=S::mt@2:98 q=5:46 in=c3@5:40
+  6 | constexpr info a4 = ^^S::vt;    int c4() { return S::vt<int>; }
+      6:23-6:24  nns  'S' -> S@2:8 in=a4@6:16 routes=ord(::->S@2:8)
+      6:26-6:28  expr  'vt' -> S::vt@2:133 q=6:23 in=a4@6:16
+      6:51-6:52  nns  'S' -> S@2:8 in=c4@6:37 routes=ord(::->S@2:8)
+      6:54-6:56  expr  'vt' -> S::vt@2:133 found=S::vt@2:133 q=6:51 in=c4@6:37
+  7 | constexpr info a5 = ^^S::vt<int>;
+      7:23-7:24  nns  'S' -> S@2:8 in=a5@7:16 routes=ord(::->S@2:8)
+      7:26-7:28  expr  'vt' -> S::vt@2:133 found=S::vt@2:133 q=7:23 in=a5@7:16
+  8 | constexpr info a6 = ^^S::MC;    S::MC<int> c6;
+      8:23-8:24  nns  'S' -> S@2:8 in=a6@8:16 routes=ord(::->S@2:8)
+      8:26-8:28  template  'MC' -> S::MC@2:162 q=8:23 in=a6@8:16
+      8:33-8:34  nns  'S' -> S@2:8 in=c6@8:44 routes=ord(::->S@2:8)
+      8:36-8:38  template  'MC' -> S::MC@2:162 q=8:33 in=c6@8:44
+  9 | constexpr info a7 = ^^S::MC<int>;
+      9:23-9:24  nns  'S' -> S@2:8 in=a7@9:16 routes=ord(::->S@2:8)
+      9:26-9:28  template  'MC' -> S::MC@2:162 q=9:23 in=a7@9:16
+ 10 | constexpr info a8 = ^^S::MA;    S::MA<int> c8;
+      10:23-10:24  nns  'S' -> S@2:8 in=a8@10:16 routes=ord(::->S@2:8)
+      10:26-10:28  template  'MA' -> S::MA@2:194 q=10:23 in=a8@10:16
+      10:33-10:34  nns  'S' -> S@2:8 in=c8@10:44 routes=ord(::->S@2:8)
+      10:36-10:38  template  'MA' -> S::MA@2:194 q=10:33 in=c8@10:44
+ 11 | constexpr info a9 = ^^S::u;     int S::* c9 = &S::u;
+      11:23-11:24  nns  'S' -> S@2:8 in=a9@11:16 routes=ord(::->S@2:8)
+      11:26-11:27  expr  'u' -> S::u@2:225 q=11:23 in=a9@11:16
+      11:37-11:38  nns  'S' -> S@2:8 in=c9@11:42 routes=ord(::->S@2:8)
+      11:48-11:49  nns  'S' -> S@2:8 in=c9@11:42 routes=ord(::->S@2:8)
+      11:51-11:52  expr  'u' -> S::u@2:225 q=11:48 in=c9@11:42
+ 12 | constexpr info b1 = ^^S::b;     int c10(S s) { return s.b; }
+      12:23-12:24  nns  'S' -> S@2:8 in=b1@12:16 routes=ord(::->S@2:8)
+      12:26-12:27  expr  'b' -> S::b@2:206 q=12:23 in=b1@12:16
+      12:41-12:42  type  'S' -> S@2:8 in=s@12:43 routes=ord(::->S@2:8)
+      12:55-12:56  expr  's' -> s@12:43 in=c10@12:37
+      12:57-12:58  member  'b' -> S::b@2:206 in=c10@12:37
+ 13 | constexpr info b2 = ^^S::sg;    int c11() { return S::sg(); }
+      13:23-13:24  nns  'S' -> S@2:8 in=b2@13:16 routes=ord(::->S@2:8)
+      13:26-13:28  expr  'sg' -> S::sg@2:53 q=13:23 in=b2@13:16
+      13:52-13:53  nns  'S' -> S@2:8 in=c11@13:37 routes=ord(::->S@2:8)
+      13:55-13:57  expr  'sg' -> S::sg@2:53 q=13:52 in=c11@13:37
+  kiln rc=0 op-member-kinds.cpp:6:54: warning: instantiation of variable 'S::vt<int>' required here, but no definition is available [-Wundefined-var-template] ;; op-member-kinds.cpp:6:54: warning: instantiation of variable 'S::vt<int>' required here, but no definition is available [-Wundefined-var-template]
+  gcc  rc=0 
+=== op-in-class
+  2 | struct S { int a; static int s; int g(); static int sg();
+  3 |   static constexpr info a1() { return ^^a; }
+      3:41-3:42  expr  'a' -> S::a@2:16 in=S::a1@3:25
+  4 |   static constexpr info a2() { return ^^s; }
+      4:41-4:42  expr  's' -> S::s@2:30 in=S::a2@4:25
+  5 |   static constexpr info a3() { return ^^g; }
+      5:41-5:42  expr  'g' -> S::g@2:37 in=S::a3@5:25 routes=none
+  6 |   static constexpr info a4() { return ^^sg; }
+      6:41-6:43  expr  'sg' -> S::sg@2:53 in=S::a4@6:25 routes=none
+  7 |   int c1() { return a; }
+      7:21-7:22  expr  'a' -> S::a@2:16 in=S::c1@7:7
+  8 |   int c2() { return s; }
+      8:21-8:22  expr  's' -> S::s@2:30 in=S::c2@8:7
+  9 |   int c3() { return g(); }
+      9:21-9:22  expr  'g' -> S::g@2:37 in=S::c3@9:7 routes=none
+ 10 |   int c4() { return sg(); }
+      10:21-10:23  expr  'sg' -> S::sg@2:53 in=S::c4@10:7 routes=none
+ 11 | };
+  kiln rc=1 op-in-class.cpp:3:39: error: consteval-only value outside an immediate function context ;; op-in-class.cpp:4:39: error: consteval-only value outside an immediate function context ;; op-in-class.cpp:5:39: error: consteval-only value outside an immediate function context ;; op-in-class.cpp:6:39: error: consteval-only value outside an immediate function context
+  gcc  rc=1 op-in-class.cpp:3:25: error: function of consteval-only type must be declared ‘consteval’ ;; op-in-class.cpp:4:25: error: function of consteval-only type must be declared ‘consteval’ ;; op-in-class.cpp:5:25: error: function of consteval-only type must be declared ‘consteval’ ;; op-in-class.cpp:6:25: error: function of consteval-only type must be declared ‘consteval’ ;; op-in-class.cpp:3:41: error: consteval-only expressions are only allowed in a constant-evaluated context ;; op-in-class.cpp:4:41: error: consteval-only expressions are only allowed in a constant-evaluated context ;; op-in-class.cpp:5:41: error: consteval-only expressions are only allowed in a constant-evaluated context ;; op-in-class.cpp:6:41: error: consteval-only expressions are only allowed in a constant-evaluated context
+=== op-operator-ids
+  2 | struct S { S& operator=(int); operator int() const; int operator()(int); bool operator==(const S&) const; };
+      2:12-2:13  type  'S' -> S@2:8 in=S::operator=@2:15 how=injected
+      2:96-2:97  type  'S' -> S@2:8 in=(anonymous)@2:98 how=injected
+  3 | S operator+(S, S);
+      3:1-3:2  type  'S' -> S@2:8 in=operator+@3:3 routes=ord(::->S@2:8)
+      3:13-3:14  type  'S' -> S@2:8 in=(anonymous)@3:14 routes=ord(::->S@2:8)
+      3:16-3:17  type  'S' -> S@2:8 in=(anonymous)@3:17 routes=ord(::->S@2:8)
+  4 | int operator""_x(unsigned long long);
+  5 | namespace q { struct Q { }; Q operator-(Q, Q); int operator""_y(unsigned long long); }
+      5:29-5:30  type  'Q' -> q::Q@5:22 in=q::operator-@5:31 routes=ord(q@5:11->q::Q@5:22)
+      5:41-5:42  type  'Q' -> q::Q@5:22 in=(anonymous)@5:42 routes=ord(q@5:11->q::Q@5:22)
+      5:44-5:45  type  'Q' -> q::Q@5:22 in=(anonymous)@5:45 routes=ord(q@5:11->q::Q@5:22)
+  6 | constexpr info a1 = ^^operator+;       S (*c1)(S, S) = &operator+;
+      6:23-6:32  expr  'operator+' -> operator+@3:3 in=a1@6:16 routes=ord(::->operator+@3:3)
+      6:40-6:41  type  'S' -> S@2:8 in=c1@6:44 routes=ord(::->S@2:8)
+      6:48-6:49  type  'S' -> S@2:8 in=(anonymous)@6:49 routes=ord(::->S@2:8)
+      6:51-6:52  type  'S' -> S@2:8 in=(anonymous)@6:52 routes=ord(::->S@2:8)
+      6:57-6:66  expr  'operator+' -> operator+@3:3 in=c1@6:44 routes=ord(::->operator+@3:3)
+  7 | constexpr info a2 = ^^S::operator();   int (S::*c2)(int) = &S::operator();
+      7:23-7:24  nns  'S' -> S@2:8 in=a2@7:16 routes=ord(::->S@2:8)
+      7:26-7:36  expr  'operator()' -> S::operator()@2:57 q=7:23 in=a2@7:16
+      7:45-7:46  nns  'S' -> S@2:8 in=c2@7:49 routes=ord(::->S@2:8)
+      7:61-7:62  nns  'S' -> S@2:8 in=c2@7:49 routes=ord(::->S@2:8)
+      7:64-7:74  expr  'operator()' -> S::operator()@2:57 q=7:61 in=c2@7:49
+  8 | constexpr info a4 = ^^operator""_x;    int (*c4)(unsigned long long) = &operator""_x;
+      8:23-8:35  expr  'operator""_x' -> operator""_x@4:5 in=a4@8:16 routes=ord(::->operator""_x@4:5)
+      8:73-8:85  expr  'operator""_x' -> operator""_x@4:5 in=c4@8:46 routes=ord(::->operator""_x@4:5)
+  9 | constexpr info a5 = ^^q::operator-;    q::Q (*c5)(q::Q, q::Q) = &q::operator-;
+      9:23-9:24  nns  'q' -> q@5:11 in=a5@9:16 routes=ord(::->q@5:11)
+      9:26-9:35  expr  'operator-' -> q::operator-@5:31 q=9:23 in=a5@9:16 routes=qual(q@5:11->q::operator-@5:31)
+      9:40-9:41  nns  'q' -> q@5:11 in=c5@9:47 routes=ord(::->q@5:11)
+      9:43-9:44  type  'Q' -> q::Q@5:22 q=9:40 in=c5@9:47 routes=qual(q@5:11->q::Q@5:22)
+      9:51-9:52  nns  'q' -> q@5:11 in=(anonymous)@9:55 routes=ord(::->q@5:11)
+      9:54-9:55  type  'Q' -> q::Q@5:22 q=9:51 in=(anonymous)@9:55 routes=qual(q@5:11->q::Q@5:22)
+      9:57-9:58  nns  'q' -> q@5:11 in=(anonymous)@9:61 routes=ord(::->q@5:11)
+      9:60-9:61  type  'Q' -> q::Q@5:22 q=9:57 in=(anonymous)@9:61 routes=qual(q@5:11->q::Q@5:22)
+      9:66-9:67  nns  'q' -> q@5:11 in=c5@9:47 routes=ord(::->q@5:11)
+      9:69-9:78  expr  'operator-' -> q::operator-@5:31 q=9:66 in=c5@9:47 routes=qual(q@5:11->q::operator-@5:31)
+ 10 | constexpr info a6 = ^^S::operator==;   bool (S::*c6)(const S&) const = &S::operator==;
+      10:23-10:24  nns  'S' -> S@2:8 in=a6@10:16 routes=ord(::->S@2:8)
+      10:26-10:36  expr  'operator==' -> S::operator==@2:79 q=10:23 in=a6@10:16
+      10:46-10:47  nns  'S' -> S@2:8 in=c6@10:50 routes=ord(::->S@2:8)
+      10:60-10:61  type  'S' -> S@2:8 in=(anonymous)@10:62 routes=ord(::->S@2:8)
+      10:73-10:74  nns  'S' -> S@2:8 in=c6@10:50 routes=ord(::->S@2:8)
+      10:76-10:86  expr  'operator==' -> S::operator==@2:79 q=10:73 in=c6@10:50
+ 11 | constexpr info a7 = ^^q::operator""_y; int (*c7)(unsigned long long) = &q::operator""_y;
+      11:23-11:24  nns  'q' -> q@5:11 in=a7@11:16 routes=ord(::->q@5:11)
+      11:26-11:38  expr  'operator""_y' -> q::operator""_y@5:52 q=11:23 in=a7@11:16 routes=qual(q@5:11->q::operator""_y@5:52)
+      11:73-11:74  nns  'q' -> q@5:11 in=c7@11:46 routes=ord(::->q@5:11)
+      11:76-11:88  expr  'operator""_y' -> q::operator""_y@5:52 q=11:73 in=c7@11:46 routes=qual(q@5:11->q::operator""_y@5:52)
+ 12 | constexpr info a8 = ^^::operator+;     S (*c8)(S, S) = &::operator+;
+      12:25-12:34  expr  'operator+' -> operator+@3:3 q=::12:23 in=a8@12:16 routes=qual(::->operator+@3:3)
+      12:40-12:41  type  'S' -> S@2:8 in=c8@12:44 routes=ord(::->S@2:8)
+      12:48-12:49  type  'S' -> S@2:8 in=(anonymous)@12:49 routes=ord(::->S@2:8)
+      12:51-12:52  type  'S' -> S@2:8 in=(anonymous)@12:52 routes=ord(::->S@2:8)
+      12:59-12:68  expr  'operator+' -> operator+@3:3 q=::12:57 in=c8@12:44 routes=qual(::->operator+@3:3)
+  kiln rc=0 
+  gcc  rc=0 
+=== op-operator-ids2
+  2 | struct S { S& operator=(int); operator int() const; };
+      2:12-2:13  type  'S' -> S@2:8 in=S::operator=@2:15 how=injected
+  3 | constexpr info a3 = ^^S::operator int; int (S::*c3)() const = &S::operator int;
+      3:23-3:24  nns  'S' -> S@2:8 in=a3@3:16 routes=ord(::->S@2:8)
+      3:26-3:38  expr  'operator int' -> S::operator int@2:31 q=3:23 in=a3@3:16
+      3:45-3:46  nns  'S' -> S@2:8 in=c3@3:49 routes=ord(::->S@2:8)
+      3:64-3:65  nns  'S' -> S@2:8 in=c3@3:49 routes=ord(::->S@2:8)
+      3:67-3:79  expr  'operator int' -> S::operator int@2:31 q=3:64 in=c3@3:49
+  4 | using I = int;
+  5 | constexpr info a4 = ^^S::operator I; int (S::*c4)() const = &S::operator I;
+      5:23-5:24  nns  'S' -> S@2:8 in=a4@5:16 routes=ord(::->S@2:8)
+      5:35-5:36  type  'I' -> I@4:7 in=a4@5:16 routes=ord(::->I@4:7)
+      5:26-5:36  expr  'operator I' -> S::operator int@2:31 q=5:23 in=a4@5:16
+      5:43-5:44  nns  'S' -> S@2:8 in=c4@5:47 routes=ord(::->S@2:8)
+      5:62-5:63  nns  'S' -> S@2:8 in=c4@5:47 routes=ord(::->S@2:8)
+      5:74-5:75  type  'I' -> I@4:7 in=c4@5:47 routes=ord(::->I@4:7)
+      5:65-5:75  expr  'operator I' -> S::operator int@2:31 q=5:62 in=c4@5:47
+  kiln rc=0 
+  gcc  rc=0 
+=== op-dtor
+  2 | struct S { ~S(); };
+  3 | constexpr info a1 = ^^S::~S;
+      3:23-3:24  nns  'S' -> S@2:8 in=a1@3:16 routes=ord(::->S@2:8)
+      3:27-3:28  expr  'S' -> S::~S@2:12 q=3:23 tilde=3:26 in=a1@3:16
+      3:27-3:28  type  'S' -> S@2:8 q=3:23 tilde=3:26 dtor-of=expr@3:27 in=a1@3:16 how=injected
+  4 | void c1(S* p) { p->S::~S(); p->~S(); }
+      4:9-4:10  type  'S' -> S@2:8 in=p@4:12 routes=ord(::->S@2:8)
+      4:17-4:18  expr  'p' -> p@4:12 in=c1@4:6
+      4:20-4:21  nns  'S' -> S@2:8 in=c1@4:6
+      4:24-4:25  member  'S' -> S::~S@2:12 q=4:20 tilde=4:23 in=c1@4:6
+      4:24-4:25  type  'S' -> S@2:8 q=4:20 tilde=4:23 dtor-of=member@4:24 in=c1@4:6 how=injected
+      4:29-4:30  expr  'p' -> p@4:12 in=c1@4:6
+      4:33-4:34  member  'S' -> S::~S@2:12 tilde=4:32 in=c1@4:6
+      4:33-4:34  type  'S' -> S@2:8 tilde=4:32 dtor-of=member@4:33 in=c1@4:6
+  kiln rc=0 
+  gcc  rc=0 
+=== op-template-ids
+  2 | struct S { };
+  3 | template<class T> struct CT { }; template<class T> using AT = T; template<class T> constexpr int vt = 1; template<class T> int ft(T); template<class T> int ft(T*);
+      3:63-3:64  type  'T' -> T@3:49 in=AT@3:58
+      3:131-3:132  type  'T' -> T@3:121 in=(anonymous)@3:132
+      3:160-3:161  type  'T' -> T@3:150 in=(anonymous)@3:162
+  4 | template<class T> int gt(); template<class T> concept C = true; template<class T> S operator+(S, T);
+      4:83-4:84  type  'S' -> S@2:8 in=operator+@4:85 routes=ord(::->S@2:8)
+      4:95-4:96  type  'S' -> S@2:8 in=(anonymous)@4:96 routes=ord(::->S@2:8)
+      4:98-4:99  type  'T' -> T@4:80 in=(anonymous)@4:99
+  5 | constexpr info a1 = ^^AT<S>;      AT<S> c1;
+      5:26-5:27  type  'S' -> S@2:8 in=a1@5:16 routes=ord(::->S@2:8)
+      5:23-5:25  template  'AT' -> AT@3:58 in=a1@5:16 routes=ord(::->AT@3:58)
+      5:38-5:39  type  'S' -> S@2:8 in=c1@5:41 routes=ord(::->S@2:8)
+      5:35-5:37  template  'AT' -> AT@3:58 in=c1@5:41 routes=ord(::->AT@3:58)
+  6 | constexpr info a2 = ^^vt<S>;      int c2 = vt<S>;
+      6:26-6:27  type  'S' -> S@2:8 in=a2@6:16 routes=ord(::->S@2:8)
+      6:23-6:25  expr  'vt' -> vt@3:98 found=vt@3:98 in=a2@6:16 routes=ord(::->vt@3:98)
+      6:47-6:48  type  'S' -> S@2:8 in=c2@6:39 routes=ord(::->S@2:8)
+      6:44-6:46  expr  'vt' -> vt@3:98 found=vt@3:98 in=c2@6:39 routes=ord(::->vt@3:98)
+  7 | constexpr info a3 = ^^gt<S>;      auto c3 = &gt<S>;
+      7:26-7:27  type  'S' -> S@2:8 in=a3@7:16 routes=ord(::->S@2:8)
+      7:23-7:25  expr  'gt' -> gt<S>@4:23 found=gt@4:23 in=a3@7:16 routes=ord(::->gt@4:23)
+      7:49-7:50  type  'S' -> S@2:8 in=c3@7:40 routes=ord(::->S@2:8)
+      7:46-7:48  expr  'gt' -> gt<S>@4:23 found=gt@4:23 in=c3@7:40 routes=ord(::->gt@4:23)
+  8 | constexpr info a4 = ^^operator+<int>; S (*c4)(S, int) = &operator+<int>;
+      8:23-8:32  expr  'operator+' -> operator+<int>@4:85 found=operator+@4:85 in=a4@8:16 routes=ord(::->operator+@4:85)
+      8:39-8:40  type  'S' -> S@2:8 in=c4@8:43 routes=ord(::->S@2:8)
+      8:47-8:48  type  'S' -> S@2:8 in=(anonymous)@8:48 routes=ord(::->S@2:8)
+      8:58-8:67  expr  'operator+' -> operator+<int>@4:85 found=operator+@4:85 in=c4@8:43 routes=ord(::->operator+@4:85)
+  9 | constexpr info a5 = ^^::gt<S>;    auto c5 = &::gt<S>;
+      9:28-9:29  type  'S' -> S@2:8 in=a5@9:16 routes=ord(::->S@2:8)
+      9:25-9:27  expr  'gt' -> gt<S>@4:23 found=gt@4:23 q=::9:23 in=a5@9:16 routes=qual(::->gt@4:23)
+      9:51-9:52  type  'S' -> S@2:8 in=c5@9:40 routes=ord(::->S@2:8)
+      9:48-9:50  expr  'gt' -> gt<S>@4:23 found=gt@4:23 q=::9:46 in=c5@9:40 routes=qual(::->gt@4:23)
+  kiln rc=0 
+  gcc  rc=0 
+=== op-concept-id
+  2 | struct S { };
+  3 | template<class T> concept C = true;
+  4 | constexpr info a1 = ^^C<S>;
+      4:25-4:26  type  'S' -> S@2:8 in=a1@4:16 routes=ord(::->S@2:8)
+      4:23-4:24  concept  'C' -> C@3:27 in=a1@4:16 routes=ord(::->C@3:27)
+  5 | constexpr bool c1 = C<S>;
+      5:23-5:24  type  'S' -> S@2:8 in=c1@5:16 routes=ord(::->S@2:8)
+      5:21-5:22  concept  'C' -> C@3:27 in=c1@5:16 routes=ord(::->C@3:27)
+  kiln rc=1 op-concept-id.cpp:4:23: error: '^^' cannot be applied to this operand
+  gcc  rc=1 op-concept-id.cpp:4:23: error: ‘^^’ cannot be applied to a concept check
+=== op-overload-set
+  2 | int ov(int); int ov(long);
+  3 | constexpr info a1 = ^^ov;
+      3:23-3:25  expr  'ov' -> (unresolved) in=a1@3:16
+  4 | int c1 = ov(1);
+      4:10-4:12  expr  'ov' -> ov@2:5 in=c1@4:5 adl-ns= routes=ord(::->ov@2:5)
+  5 | int (*c2)(long) = &ov;
+      5:20-5:22  expr  'ov' -> ov@2:18 in=c2@5:7 routes=ord(::->ov@2:18)
+  kiln rc=1 op-overload-set.cpp:3:23: error: cannot take the reflection of an overload set
+  gcc  rc=1 op-overload-set.cpp:3:23: error: cannot take the reflection of an overload set
+=== op-overload-template-id
+  2 | template<class T> int ft(T); template<class T> int ft(T*);
+      2:26-2:27  type  'T' -> T@2:16 in=(anonymous)@2:27
+      2:55-2:56  type  'T' -> T@2:45 in=(anonymous)@2:57
+  3 | constexpr info a1 = ^^ft<int>;
+      3:23-3:25  expr  'ft' -> (unresolved) in=a1@3:16
+  kiln rc=1 op-overload-template-id.cpp:3:23: error: cannot take the reflection of an overload set
+  gcc  rc=1 op-overload-template-id.cpp:3:23: error: insufficient contextual information to determine type
+=== op-overload-template-set
+  2 | template<class T> int ft(T); template<class T> int ft(T*);
+      2:26-2:27  type  'T' -> T@2:16 in=(anonymous)@2:27
+      2:55-2:56  type  'T' -> T@2:45 in=(anonymous)@2:57
+  3 | constexpr info a1 = ^^ft;
+      3:23-3:25  expr  'ft' -> (unresolved) in=a1@3:16
+  kiln rc=1 op-overload-template-set.cpp:3:23: error: cannot take the reflection of an overload set
+  gcc  rc=1 op-overload-template-set.cpp:3:23: error: cannot take the reflection of an overload set
+=== op-overload-constrained
+  2 | template<class T> struct X { static int g() requires (sizeof(T) > 1); static int g() requires (sizeof(T) == 1); static int h(); static int h() requires (sizeof(T) > 1); };
+      2:62-2:63  type  'T' -> T@2:16 in=X::g@2:41
+      2:103-2:104  type  'T' -> T@2:16 in=X::g@2:82
+      2:161-2:162  type  'T' -> T@2:16 in=X::h@2:140
+  3 | constexpr info a1 = ^^X<int>::g;
+      3:23-3:24  nns  'X' -> X@2:26 in=a1@3:16 routes=ord(::->X@2:26)
+      3:31-3:32  expr  'g' -> (unresolved) q=3:23 in=a1@3:16
+  4 | int (*c1)() = &X<int>::g;
+      4:16-4:17  nns  'X' -> X@2:26 in=c1@4:7 routes=ord(::->X@2:26)
+      4:24-4:25  expr  'g' -> X<int>::g@2:41 q=4:16 in=c1@4:7
+  kiln rc=1 op-overload-constrained.cpp:3:31: error: cannot take the reflection of an overload set
+  gcc  rc=1 op-overload-constrained.cpp:3:23: error: cannot take the reflection of an overload set
+=== op-overload-more-constrained
+  2 | template<class T> struct X { static int h(); static int h() requires (sizeof(T) > 1); };
+      2:78-2:79  type  'T' -> T@2:16 in=X::h@2:57
+  3 | constexpr info a1 = ^^X<int>::h;
+      3:23-3:24  nns  'X' -> X@2:26 in=a1@3:16 routes=ord(::->X@2:26)
+      3:31-3:32  expr  'h' -> (unresolved) q=3:23 in=a1@3:16
+  4 | int (*c1)() = &X<int>::h;
+      4:16-4:17  nns  'X' -> X@2:26 in=c1@4:7 routes=ord(::->X@2:26)
+      4:24-4:25  expr  'h' -> X<int>::h@2:57 q=4:16 in=c1@4:7
+  kiln rc=1 op-overload-more-constrained.cpp:3:31: error: cannot take the reflection of an overload set
+  gcc  rc=1 op-overload-more-constrained.cpp:3:23: error: cannot take the reflection of an overload set
+=== op-ctor
+  2 | struct S { S(); };
+  3 | constexpr info a1 = ^^S::S;
+      3:23-3:24  nns  'S' -> S@2:8 in=a1@3:16 routes=ord(::->S@2:8)
+      3:26-3:27  expr  'S' -> (unresolved) q=3:23 in=a1@3:16
+  kiln rc=1 op-ctor.cpp:3:26: error: cannot take the reflection of an overload set
+  gcc  rc=1 op-ctor.cpp:3:23: error: cannot take the reflection of an overload set
+=== op-nttp
+  2 | template<int N> constexpr info a1 = ^^N;
+      2:39-2:40  expr  'N' -> N@2:14 in=a1@2:32
+  3 | constexpr info u = a1<1>;
+      3:20-3:22  expr  'a1' -> a1@2:32 found=a1@2:32 in=u@3:16 routes=ord(::->a1@2:32)
+  kiln rc=1 op-nttp.cpp:2:39: error: '^^' cannot be applied to a non-type template parameter 'N'
+  gcc  rc=1 op-nttp.cpp:2:39: error: ‘^^’ cannot be applied to a non-type template parameter ‘N’
+=== op-undeclared
+  2 | constexpr info a1 = ^^nope;
+      2:23-2:27  expr  'nope' -> (unresolved) in=a1@2:16
+  3 | constexpr int c1 = nope;
+      3:20-3:24  expr  'nope' -> (unresolved) in=c1@3:15
+  4 | namespace q { }
+  5 | constexpr info a2 = ^^q::nope;
+      5:23-5:24  nns  'q' -> q@4:11 in=a2@5:16 routes=ord(::->q@4:11)
+      5:26-5:30  expr  'nope' -> (unresolved) q=5:23 in=a2@5:16 routes=incomplete
+  6 | constexpr int c2 = q::nope;
+      6:20-6:21  nns  'q' -> q@4:11 in=c2@6:15 routes=ord(::->q@4:11)
+      6:23-6:27  expr  'nope' -> (unresolved) q=6:20 in=c2@6:15 routes=none
+  7 | struct S { };
+  8 | constexpr info a3 = ^^S::nope;
+      8:23-8:24  nns  'S' -> S@7:8 in=a3@8:16 routes=ord(::->S@7:8)
+      8:26-8:30  expr  'nope' -> (unresolved) q=8:23 in=a3@8:16
+  9 | constexpr int c3 = S::nope;
+      9:20-9:21  nns  'S' -> S@7:8 in=c3@9:15 routes=ord(::->S@7:8)
+      9:23-9:27  expr  'nope' -> (unresolved) q=9:20 in=c3@9:15
+  kiln rc=1 op-undeclared.cpp:2:23: error: use of undeclared identifier 'nope' ;; op-undeclared.cpp:3:20: error: use of undeclared identifier 'nope' ;; op-undeclared.cpp:5:26: error: no member named 'nope' in namespace 'q' ;; op-undeclared.cpp:6:23: error: no member named 'nope' in namespace 'q' ;; op-undeclared.cpp:8:26: error: no member named 'nope' in 'S' ;; op-undeclared.cpp:9:23: error: no member named 'nope' in 'S'
+  gcc  rc=1 op-undeclared.cpp:2:23: error: ‘nope’ has not been declared ;; op-undeclared.cpp:3:20: error: ‘nope’ was not declared in this scope ;; op-undeclared.cpp:5:26: error: ‘q::nope’ has not been declared ;; op-undeclared.cpp:6:23: error: ‘nope’ is not a member of ‘q’ ;; op-undeclared.cpp:8:26: error: ‘S::nope’ has not been declared ;; op-undeclared.cpp:9:23: error: ‘nope’ is not a member of ‘S’
+=== op-using-declarator
+  2 | namespace n { int f(); struct T { }; }
+  3 | using n::f; using n::T;
+      3:7-3:8  nns  'n' -> n@2:11 in=f@3:10 routes=ord(::->n@2:11)
+      3:10-3:11  using-decl  'f' -> n::f@2:19 q=3:7 in=f@3:10 routes=qual(n@2:11->n::f@2:19)
+      3:19-3:20  nns  'n' -> n@2:11 in=T@3:22 routes=ord(::->n@2:11)
+      3:22-3:23  using-decl  'T' -> n::T@2:31 q=3:19 in=T@3:22 routes=qual(n@2:11->n::T@2:31)
+  4 | constexpr info a1 = ^^f;
+      4:23-4:24  expr  'f' -> n::f@2:19 found=f@3:10 in=a1@4:16 routes=ord(::->f@3:10)
+  5 | constexpr info a2 = ^^T;
+      5:23-5:24  type  'T' -> n::T@2:31 found=T@3:22 in=a2@5:16 routes=ord(::->T@3:22)
+  6 | int c1 = f(); T c2;
+      6:10-6:11  expr  'f' -> n::f@2:19 found=f@3:10 in=c1@6:5 adl-ns= routes=ord(::->f@3:10)
+      6:15-6:16  type  'T' -> n::T@2:31 found=T@3:22 in=c2@6:17 routes=ord(::->T@3:22)
+  kiln rc=1 op-using-declarator.cpp:4:23: error: cannot take the reflection of 'f', which names a declaration introduced by a using-declaration ;; op-using-declarator.cpp:5:23: error: cannot take the reflection of 'T', which names a declaration introduced by a using-declaration
+  gcc  rc=1 op-using-declarator.cpp:5:23: error: ‘^^’ cannot be applied to a using-declaration
+=== op-using-directive
+  2 | namespace n { int f(); int v; struct T { }; namespace in { int k; } template<class T> struct CT { }; template<class T> concept C = true; enum { e }; inline namespace i { int g(); } }
+  3 | using namespace n;
+      3:17-3:18  using-directive  'n' -> n@2:11 in=using-directive@3:1 routes=ord(::->n@2:11)
+  4 | constexpr info a1 = ^^f;     int c1 = f();
+      4:23-4:24  expr  'f' -> n::f@2:19 in=a1@4:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::f@2:19)
+      4:39-4:40  expr  'f' -> n::f@2:19 in=c1@4:34 udir=n@3:1 adl-ns= routes=ord(::,udir=n@3:1->n::f@2:19)
+  5 | constexpr info a2 = ^^v;     int c2 = v;
+      5:23-5:24  expr  'v' -> n::v@2:28 in=a2@5:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::v@2:28)
+      5:39-5:40  expr  'v' -> n::v@2:28 in=c2@5:34 udir=n@3:1 routes=ord(::,udir=n@3:1->n::v@2:28)
+  6 | constexpr info a3 = ^^T;     T c3;
+      6:23-6:24  type  'T' -> n::T@2:38 in=a3@6:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::T@2:38)
+      6:30-6:31  type  'T' -> n::T@2:38 in=c3@6:32 udir=n@3:1 routes=ord(::,udir=n@3:1->n::T@2:38)
+  7 | constexpr info a4 = ^^in;    int c4 = in::k;
+      7:23-7:25  nns  'in' -> n::in@2:55 in=a4@7:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::in@2:55)
+      7:39-7:41  nns  'in' -> n::in@2:55 in=c4@7:34 udir=n@3:1 routes=ord(::,udir=n@3:1->n::in@2:55)
+      7:43-7:44  expr  'k' -> n::in::k@2:64 q=7:39 in=c4@7:34 routes=qual(n::in@2:55->n::in::k@2:64)
+  8 | constexpr info a5 = ^^CT;    CT<int> c5;
+      8:23-8:25  template  'CT' -> n::CT@2:94 in=a5@8:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::CT@2:94)
+      8:30-8:32  template  'CT' -> n::CT@2:94 in=c5@8:38 udir=n@3:1 routes=ord(::,udir=n@3:1->n::CT@2:94)
+  9 | constexpr info a6 = ^^C;     bool c6 = C<int>;
+      9:23-9:24  concept  'C' -> n::C@2:128 in=a6@9:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::C@2:128)
+      9:40-9:41  concept  'C' -> n::C@2:128 in=c6@9:35 udir=n@3:1 routes=ord(::,udir=n@3:1->n::C@2:128)
+ 10 | constexpr info a7 = ^^e;     int c7 = e;
+      10:23-10:24  expr  'e' -> n::e@2:145 in=a7@10:16 udir=n@3:1 routes=ord(::,udir=n@3:1->n::e@2:145)
+      10:39-10:40  expr  'e' -> n::e@2:145 in=c7@10:34 udir=n@3:1 routes=ord(::,udir=n@3:1->n::e@2:145)
+ 11 | constexpr info a8 = ^^g;     int c8 = g();
+      11:23-11:24  expr  'g' -> n::g@2:175 in=a8@11:16 udir=n@3:1 routes=ord(::,udir=n@3:1,steps=udir:n@3:1>inline:n::i@2:167->n::g@2:175)
+      11:39-11:40  expr  'g' -> n::g@2:175 in=c8@11:34 udir=n@3:1 adl-ns= routes=ord(::,udir=n@3:1,steps=udir:n@3:1>inline:n::i@2:167->n::g@2:175)
+ 12 | constexpr info a9 = ^^n::g;  int c9 = n::g();
+      12:23-12:24  nns  'n' -> n@2:11 in=a9@12:16 routes=ord(::->n@2:11)
+      12:26-12:27  expr  'g' -> n::g@2:175 q=12:23 in=a9@12:16 routes=qual(n@2:11,steps=inline:n::i@2:167->n::g@2:175)
+      12:39-12:40  nns  'n' -> n@2:11 in=c9@12:34 routes=ord(::->n@2:11)
+      12:42-12:43  expr  'g' -> n::g@2:175 q=12:39 in=c9@12:34 routes=qual(n@2:11,steps=inline:n::i@2:167->n::g@2:175)
+  kiln rc=0 
+  gcc  rc=0 
+=== op-using-enum
+  2 | namespace n { enum class E { a, b }; } 
+  3 | using enum n::E;
+      3:12-3:13  nns  'n' -> n@2:11 in=E@3:15 routes=ord(::->n@2:11)
+      3:15-3:16  using-decl  'E' -> n::E@2:26 q=3:12 in=E@3:15 routes=qual(n@2:11->n::E@2:26)
+  4 | constexpr info a1 = ^^a;     n::E c1 = a;
+      4:23-4:24  expr  'a' -> n::E::a@2:30 found=a@3:15 in=a1@4:16
+      4:30-4:31  nns  'n' -> n@2:11 in=c1@4:35 routes=ord(::->n@2:11)
+      4:33-4:34  type  'E' -> n::E@2:26 q=4:30 in=c1@4:35 routes=qual(n@2:11->n::E@2:26)
+      4:40-4:41  expr  'a' -> n::E::a@2:30 found=a@3:15 in=c1@4:35
+  kiln rc=1 op-using-enum.cpp:4:23: error: cannot take the reflection of 'a', which names a declaration introduced by a using-declaration
+  gcc  rc=1 op-using-enum.cpp:4:23: error: ‘^^’ cannot be applied to a using-declaration
+=== op-hidden-namespace
+  2 | namespace n { int x(); }
+  3 | namespace q { int n(int); constexpr info a1 = ^^n; int c1() { return n::x(); } static_assert(a1 != ^^::n); }
+      3:49-3:50  expr  'n' -> q::n@3:19 in=q::a1@3:42 routes=ord(q@3:11->q::n@3:19)
+      3:70-3:71  nns  'n' -> n@2:11 in=q::c1@3:56 routes=ord(::->n@2:11)
+      3:73-3:74  expr  'x' -> n::x@2:19 q=3:70 in=q::c1@3:56 routes=qual(n@2:11->n::x@2:19)
+      3:94-3:96  expr  'a1' -> q::a1@3:42 in=static_assert@3:80 routes=ord(q@3:11->q::a1@3:42)
+      3:104-3:105  nns  'n' -> n@2:11 q=::3:102 in=static_assert@3:80 routes=qual(::->n@2:11)
+  kiln rc=0 
+  gcc  rc=0 
+=== op-hidden-class
+  2 | struct S { static int x(); };
+  3 | namespace q { int S(int); constexpr info a1 = ^^S; int c1() { return S::x(); } static_assert(a1 != ^^::S); }
+      3:49-3:50  expr  'S' -> q::S@3:19 in=q::a1@3:42 routes=ord(q@3:11->q::S@3:19)
+      3:70-3:71  nns  'S' -> S@2:8 in=q::c1@3:56 routes=ord(::->S@2:8)
+      3:73-3:74  expr  'x' -> S::x@2:23 q=3:70 in=q::c1@3:56
+      3:94-3:96  expr  'a1' -> q::a1@3:42 in=static_assert@3:80 routes=ord(q@3:11->q::a1@3:42)
+      3:104-3:105  type  'S' -> S@2:8 q=::3:102 in=static_assert@3:80 routes=qual(::->S@2:8)
+  kiln rc=0 
+  gcc  rc=0 
+=== op-injected
+  2 | template<class T> struct CT { constexpr static info r() { return ^^CT; } CT* c(); };
+      2:74-2:76  type  'CT' -> CT@2:26 in=CT::c@2:78 how=injected
+      2:68-2:70  type  'CT' -> CT@2:26 in=CT::r@2:53 how=injected
+  3 | struct D : CT<int> { constexpr static info r() { return ^^CT; } CT* c(); };
+      3:12-3:14  base  'CT' -> CT@2:26 in=D@3:8 routes=ord(::->CT@2:26)
+      3:65-3:67  type  'CT' -> CT@2:26 found=CT@2:26 in=D::c@3:69 how=injected
+      3:59-3:61  type  'CT' -> CT@2:26 found=CT@2:26 in=D::r@3:44 how=injected
+  4 | constexpr info u1 = CT<int>::r(), u2 = D::r();
+      4:21-4:23  nns  'CT' -> CT@2:26 in=u1@4:16 routes=ord(::->CT@2:26)
+      4:30-4:31  expr  'r' -> CT<int>::r@2:53 q=4:21 in=u1@4:16
+      4:40-4:41  nns  'D' -> D@3:8 in=u2@4:35 routes=ord(::->D@3:8)
+      4:43-4:44  expr  'r' -> D::r@3:44 q=4:40 in=u2@4:35
+  kiln rc=1 op-injected.cpp:3:57: error: consteval-only value outside an immediate function context
+  gcc  rc=1 op-injected.cpp:2:53: error: function of consteval-only type must be declared ‘consteval’ [-Wtemplate-body] ;; op-injected.cpp:3:44: error: function of consteval-only type must be declared ‘consteval’ ;; op-injected.cpp:3:59: error: consteval-only expressions are only allowed in a constant-evaluated context
+=== op-parens
+  2 | int f();
+  3 | constexpr info a1 = (^^f);
+      3:24-3:25  expr  'f' -> f@2:5 in=a1@3:16 routes=ord(::->f@2:5)
+  4 | constexpr bool a2 = ^^f == ^^f;
+      4:23-4:24  expr  'f' -> f@2:5 in=a2@4:16 routes=ord(::->f@2:5)
+      4:30-4:31  expr  'f' -> f@2:5 in=a2@4:16 routes=ord(::->f@2:5)
+  5 | constexpr info a3[] = { ^^f, ^^::f };
+      5:27-5:28  expr  'f' -> f@2:5 in=a3@5:16 routes=ord(::->f@2:5)
+      5:34-5:35  expr  'f' -> f@2:5 q=::5:32 in=a3@5:16 routes=qual(::->f@2:5)
+  kiln rc=0 
+  gcc  rc=0 
+=== op-macro
+  2 | int f(); namespace n { int g(); }
+  3 | #define R(x) ^^x
+  4 | #define F f
+      4:11-4:12  expr  'f' -> f@2:5 in=a2@7:16 exp=7:23 routes=ord(::->f@2:5)
+      4:11-4:12  expr  'f' -> f@2:5 in=c1@7:33 exp=7:38 adl-ns= routes=ord(::->f@2:5)
+  5 | #define N n
+      5:11-5:12  nns  'n' -> n@2:20 in=a4@9:16 exp=9:23 routes=ord(::->n@2:20)
+      5:11-5:12  nns  'n' -> n@2:20 in=c2@9:33 exp=9:38 routes=ord(::->n@2:20)
+  6 | constexpr info a1 = R(f);   int c0 = f();
+      6:23-6:24  expr  'f' -> f@2:5 in=a1@6:16 exp=6:21 routes=ord(::->f@2:5)
+      6:38-6:39  expr  'f' -> f@2:5 in=c0@6:33 adl-ns= routes=ord(::->f@2:5)
+  7 | constexpr info a2 = ^^F;    int c1 = F();
+  8 | constexpr info a3 = R(n::g);
+      8:23-8:24  nns  'n' -> n@2:20 in=a3@8:16 exp=8:21 routes=ord(::->n@2:20)
+      8:26-8:27  expr  'g' -> n::g@2:28 q=8:23 in=a3@8:16 exp=8:21 routes=qual(n@2:20->n::g@2:28)
+  9 | constexpr info a4 = ^^N;    int c2 = N::g();
+      9:41-9:42  expr  'g' -> n::g@2:28 q=5:11 in=c2@9:33 routes=qual(n@2:20->n::g@2:28)
+  kiln rc=0 
+  gcc  rc=0 
+=== op-extern-anon
+  2 | namespace { int h(); namespace deep { int d(); } }
+  3 | static union { int au; };
+  4 | constexpr info a1 = ^^h;  int c1 = h();
+      4:23-4:24  expr  'h' -> (anonymous namespace)::h@2:17 in=a1@4:16 udir=@2:1 routes=ord(::,udir=@2:1->(anonymous namespace)::h@2:17)
+      4:36-4:37  expr  'h' -> (anonymous namespace)::h@2:17 in=c1@4:31 udir=@2:1 adl-ns= routes=ord(::,udir=@2:1->(anonymous namespace)::h@2:17)
+  5 | constexpr info a2 = ^^deep; int c2 = deep::d();
+      5:23-5:27  nns  'deep' -> (anonymous namespace)::deep@2:32 in=a2@5:16 udir=@2:1 routes=ord(::,udir=@2:1->(anonymous namespace)::deep@2:32)
+      5:38-5:42  nns  'deep' -> (anonymous namespace)::deep@2:32 in=c2@5:33 udir=@2:1 routes=ord(::,udir=@2:1->(anonymous namespace)::deep@2:32)
+      5:44-5:45  expr  'd' -> (anonymous namespace)::deep::d@2:43 q=5:38 in=c2@5:33 routes=qual((anonymous namespace)::deep@2:32->(anonymous namespace)::deep::d@2:43)
+  6 | constexpr info a3 = ^^au; int c3 = au;
+      6:23-6:25  expr  'au' -> au@3:20 in=a3@6:16
+      6:36-6:38  expr  'au' -> (anonymous union at op-extern-anon.cpp:3:8)::au@3:20 in=c3@6:31 routes=ord(::,steps=anon:union@3:8->(anonymous union at op-extern-anon.cpp:3:8)::au@3:20)
+  kiln rc=0 op-extern-anon.cpp:2:17: warning: function '(anonymous namespace)::h' has internal linkage but is not defined [-Wundefined-internal] ;; op-extern-anon.cpp:2:43: warning: function '(anonymous namespace)::deep::d' has internal linkage but is not defined [-Wundefined-internal]
+  gcc  rc=0 
+=== op-builtin
+  2 | constexpr info a1 = ^^__builtin_abs;
+      2:23-2:36  expr  '__builtin_abs' -> (unresolved) in=a1@2:16
+  3 | int c1 = __builtin_abs(1);
+      3:10-3:23  expr  '__builtin_abs' -> __builtin_abs@3:10 in=c1@3:5 how=builtin routes=none
+  kiln rc=1 op-builtin.cpp:2:23: error: use of undeclared identifier '__builtin_abs'
+  gcc  rc=0 

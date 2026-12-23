@@ -1,0 +1,7 @@
+h(g<1>(A<1>::o),g<2>(A<2>::r)) clang++-22 @_ZN1AILi2EE1rE @_ZN1AILi1EE1oE F:_Z1hR1PS0_ F:__cxx_global_var_init F:_ZN1QC2Ev F:_Z1fv F:_Z1gILi1EER1PS1_ F:_Z1gILi2EER1PS1_ F:__cxx_global_var_init F:_ZN1PC2Ev F:_ZN1PD2Ev F:_ZN1QD2Ev F:_ZN1QD0Ev F:_ZN1PD0Ev 
+h(A<1>::r,A<2>::r)             clang++-22 @_ZN1AILi1EE1rE @_ZN1AILi2EE1rE F:_Z1hR1PS0_ F:__cxx_global_var_init F:_ZN1QC2Ev F:__cxx_global_var_init F:_Z1fv F:_ZN1PC2Ev F:_ZN1QD2Ev F:_ZN1QD0Ev F:_ZN1PD2Ev F:_ZN1PD0Ev 
+h(vr<1>,vr<2>)                 clang++-22 @_Z2vrILi1EE @_Z2vrILi2EE F:_Z1hR1PS0_ F:__cxx_global_var_init F:_ZN1QC2Ev F:__cxx_global_var_init F:_Z1fv F:_ZN1PC2Ev F:_ZN1QD2Ev F:_ZN1QD0Ev F:_ZN1PD2Ev F:_ZN1PD0Ev 
+h(v<1>,v<2>)                   clang++-22 @_Z1vILi1EE @_Z1vILi2EE F:_Z1hR1PS0_ F:_Z1fv F:__cxx_global_var_init F:_ZN1QC2Ev F:_ZN1PC2ERKS_ F:_ZN1QD2Ev F:_ZN1PD2Ev F:__cxx_global_var_init F:_ZN1PC2Ev F:_ZN1QD0Ev F:_ZN1PD0Ev 
+h(A<1>::ir,A<2>::ir)           clang++-22 @_ZN1AILi1EE2irE @_ZN1AILi2EE2irE F:_Z1hR1PS0_ F:__cxx_global_var_init F:_Z1gILi1EER1PS1_ F:_ZN1QC2Ev F:__cxx_global_var_init F:_Z1gILi2EER1PS1_ F:_Z1fv F:_ZN1PC2Ev F:_ZN1QD2Ev F:_ZN1QD0Ev F:_ZN1PD2Ev F:_ZN1PD0Ev 
+g<1>(A<1>::o)                  clang++-22 @_ZN1AILi1EE1oE F:_Z1hR1PS0_ F:_Z1fv F:_Z1gILi1EER1PS1_ F:__cxx_global_var_init F:_ZN1PC2Ev F:_ZN1PD2Ev F:_ZN1PD0Ev 
+h(g<1>(p),g<2>(p))             clang++-22 F:_Z1hR1PS0_ F:_Z1fv F:_Z1gILi1EER1PS1_ F:_Z1gILi2EER1PS1_ 

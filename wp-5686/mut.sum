@@ -1,0 +1,14 @@
+none:  27 passed; 0 failed; 0 ignored; 0 measu | 
+nongeneric:  25 passed; 2 failed; 0 ignored; 0 measu | conversion_functions_of_lambdas_account_the_call_operators_constraints lambdas_in_templates_account_as_members result: 
+conversion:  26 passed; 1 failed; 0 ignored; 0 measu | conversion_functions_of_lambdas_account_the_call_operators_constraints result: 
+pattern:  24 passed; 3 failed; 0 ignored; 0 measu | conversion_functions_of_lambdas_account_the_call_operators_constraints a_closure_of_a_specialization_is_accounted lambdas_in_templates_account_as_members result: 
+guard:  25 passed; 2 failed; 0 ignored; 0 measu | a_closure_whose_ordinal_counts_substitutions_has_no_account closures_with_an_unstable_name_have_no_account result: 
+parm:  25 passed; 2 failed; 0 ignored; 0 measu | closures_with_an_unstable_name_have_no_account a_closure_whose_ordinal_counts_substitutions_has_no_account result: 
+described:  25 passed; 2 failed; 0 ignored; 0 measu | a_closure_whose_ordinal_counts_substitutions_has_no_account closures_with_an_unstable_name_have_no_account result: 
+partial:  26 passed; 1 failed; 0 ignored; 0 measu | a_closure_whose_ordinal_counts_substitutions_has_no_account result: 
+concept:  26 passed; 1 failed; 0 ignored; 0 measu | a_closure_whose_ordinal_counts_substitutions_has_no_account result: 
+var:  26 passed; 1 failed; 0 ignored; 0 measu | a_closure_whose_ordinal_counts_substitutions_has_no_account result: 
+varspec:  26 passed; 1 failed; 0 ignored; 0 measu | a_closure_of_a_specialization_is_accounted result: 
+outer:  25 passed; 2 failed; 0 ignored; 0 measu | a_closure_whose_ordinal_counts_substitutions_has_no_account closures_with_an_unstable_name_have_no_account result: 
+equality:  26 passed; 1 failed; 0 ignored; 0 measu | implicit_equality_accounts_the_clause_of_the_three_way_comparison result: 
+verify:  27 passed; 0 failed; 0 ignored; 0 measu | 

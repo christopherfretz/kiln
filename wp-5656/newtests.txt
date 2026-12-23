@@ -1,0 +1,16 @@
+tests/conformance/ast/expr.typeid/unevaluated-typeid.cpp
+tests/conformance/dcl.fct.default/variable-template-initializer-uses-run.cpp
+tests/conformance/expr.prim.lambda.capture/typeid-operand-diagnostic-order.cpp
+tests/conformance/expr.prim.lambda.capture/typeid-operand-ir.cpp
+tests/conformance/expr.prim.lambda.capture/typeid-operand-not-capturable.cpp
+tests/conformance/expr.prim.lambda.capture/typeid-operand-run.cpp
+tests/conformance/expr.typeid/variable-definition-default-arg-run.cpp
+tests/conformance/expr.typeid/variable-definition-in-template-run.cpp
+tests/conformance/expr.typeid/variable-definition-ir.cpp
+tests/conformance/expr.typeid/variable-definition-module-run.cpp
+tests/conformance/expr.typeid/variable-definition-order-run.cpp
+tests/conformance/expr.typeid/variable-definition-pch-run.cpp
+tests/conformance/expr.typeid/variable-definition-run.cpp
+tests/conformance/expr.typeid/variable-discarded-run.cpp
+tests/conformance/expr.typeid/variable-ill-formed-initializer.cpp
+tests/conformance/expr.typeid/variable-not-instantiated.cpp

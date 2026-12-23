@@ -1,0 +1,18 @@
+500 programs c++20
+main no IR 2 variables 149 programs with an empty copy 44
+base no IR 2 variables 124 programs with an empty copy 44
+head no IR 2 variables 212 programs with an empty copy 20
+c22 no IR 2 variables 176 programs with an empty copy 0
+c19 no IR 2 variables 176 programs with an empty copy 0
+empty copy in head, not in main: 0 {}
+variable emitted in head, not in main: 88 {'arrow': 5, 'defarg': 6, 'deref': 6, 'direct': 6, 'dmi': 6, 'genlambda': 6, 'globalvar': 6, 'lambda': 6, 'member': 5, 'paren': 6, 'sub': 6, 'tnondep': 6, 'tnondep_twice': 6, 'defarg_uncalled': 4, 'discarded': 4, 'tnondep_uncalled': 4}
+empty copy in head, not in base: 0 {}
+variable emitted in head, not in base: 88 {'arrow': 5, 'defarg': 6, 'deref': 6, 'direct': 6, 'dmi': 6, 'genlambda': 6, 'globalvar': 6, 'lambda': 6, 'member': 5, 'paren': 6, 'sub': 6, 'tnondep': 6, 'tnondep_twice': 6, 'defarg_uncalled': 4, 'discarded': 4, 'tnondep_uncalled': 4}
+empty copy in main, not in head: 24 {'arrow': 1, 'defarg': 2, 'deref': 2, 'direct': 2, 'dmi': 2, 'genlambda': 2, 'globalvar': 2, 'lambda': 2, 'member': 1, 'paren': 2, 'sub': 2, 'tnondep': 2, 'tnondep_twice': 2}
+variable emitted in main, not in head: 25 {'sa_noexcept': 8, 'sa_sizeof': 8, 'tdep': 3, 'tdep_sizeof': 6}
+empty copy in base, not in head: 24 {'arrow': 1, 'defarg': 2, 'deref': 2, 'direct': 2, 'dmi': 2, 'genlambda': 2, 'globalvar': 2, 'lambda': 2, 'member': 1, 'paren': 2, 'sub': 2, 'tnondep': 2, 'tnondep_twice': 2}
+variable emitted in base, not in head: 0 {}
+empty copy in head, not in c22: 20 {'decltype': 2, 'defarg_uncalled': 2, 'discarded': 2, 'noexcept': 2, 'plain_discarded': 2, 'sa_noexcept': 2, 'sa_sizeof': 2, 'sizeof': 2, 'tdep_sizeof': 2, 'tnondep_uncalled': 2}
+variable emitted in head, not in c22: 36 {'plain_defarg_uncalled': 8, 'plain_tnondep_uncalled': 8, 'decltype': 2, 'defarg_uncalled': 2, 'discarded': 2, 'noexcept': 2, 'plain_discarded': 2, 'sa_noexcept': 2, 'sa_sizeof': 2, 'sizeof': 2, 'tdep_sizeof': 2, 'tnondep_uncalled': 2}
+empty copy in c22, not in head: 0 {}
+variable emitted in c22, not in head: 0 {}

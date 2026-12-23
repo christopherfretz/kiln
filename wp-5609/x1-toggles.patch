@@ -1,0 +1,266 @@
+diff --git a/crates/kiln_ast/src/slot.rs b/crates/kiln_ast/src/slot.rs
+index 6da7bda53..a170a0c51 100644
+--- a/crates/kiln_ast/src/slot.rs
++++ b/crates/kiln_ast/src/slot.rs
+@@ -51,12 +51,13 @@ pub(crate) fn set_once<T: Copy>(
+ pub struct ColdMap<K, V> {
+     name: &'static str,
+     map: FxHashMap<K, V>,
++    xoff: bool,
+ }
+ 
+ impl<K: Copy + Eq + Hash, V> ColdMap<K, V> {
+     /// An empty map whose writes report `name` on conflicts.
+     pub fn new(name: &'static str) -> Self {
+-        Self { name, map: FxHashMap::default() }
++        Self { name, map: FxHashMap::default(), xoff: kiln_source::xk::cold_off(name) }
+     }
+ 
+     /// The value for `k`.
+@@ -71,6 +72,9 @@ impl<K: Copy + Eq + Hash, V> ColdMap<K, V> {
+ 
+     /// Stores `v` for `k`; refuses if `k` already has a value.
+     pub fn insert(&mut self, k: K, v: V) -> Result<(), AlreadySet> {
++        if self.xoff {
++            return Ok(());
++        }
+         match self.map.entry(k) {
+             Entry::Occupied(_) => Err(AlreadySet { slot: self.name, existing: 0 }),
+             Entry::Vacant(e) => {
+@@ -237,7 +241,7 @@ where
+     FxHashMap<K, V>: kiln_snap::Snap,
+ {
+     fn put(&self, w: &mut kiln_snap::Writer) {
+-        let ColdMap { name, map } = self;
++        let ColdMap { name, map, .. } = self;
+         w.str(name);
+         map.put(w);
+     }
+@@ -249,7 +253,7 @@ where
+             return Err(r.invalid::<Self>(why));
+         };
+         let map = r.get().map_err(|e| e.within("ColdMap.map"))?;
+-        Ok(ColdMap { name, map })
++        Ok(ColdMap { name, map, xoff: false })
+     }
+ 
+     const SCHEMA_HASH: u64 = kiln_snap::SchemaHash::new("root", "ColdMap")
+diff --git a/crates/kiln_ast/src/stmt.rs b/crates/kiln_ast/src/stmt.rs
+index db2d6852d..385c6f50d 100644
+--- a/crates/kiln_ast/src/stmt.rs
++++ b/crates/kiln_ast/src/stmt.rs
+@@ -951,7 +951,7 @@ impl StmtArena {
+     /// Records the written end token `end` of statement `s` (spec/ast.md §26,
+     /// WP-3702). Ignores invalid locations.
+     pub fn set_end_loc(&mut self, s: StmtId, end: Loc) {
+-        if !end.is_valid() {
++        if !end.is_valid() || kiln_source::xk::on(16) {
+             return;
+         }
+         if self.end_locs.last().is_none_or(|&(id, _)| id < s) {
+diff --git a/crates/kiln_ast/src/types/context.rs b/crates/kiln_ast/src/types/context.rs
+index 24f870c63..efedaf766 100644
+--- a/crates/kiln_ast/src/types/context.rs
++++ b/crates/kiln_ast/src/types/context.rs
+@@ -1690,6 +1690,9 @@ impl TypeContext {
+         converted: ArgListId,
+         written_count: usize,
+     ) {
++        if kiln_source::xk::on(256) {
++            return;
++        }
+         let len = self.args(converted).len();
+         let written_u16 = u16::try_from(written_count.min(len)).unwrap_or(u16::MAX);
+         if self.canonical_args(written) != converted || usize::from(written_u16) < len {
+diff --git a/crates/kiln_driver/src/main.rs b/crates/kiln_driver/src/main.rs
+index c37c1507c..02c73cbef 100644
+--- a/crates/kiln_driver/src/main.rs
++++ b/crates/kiln_driver/src/main.rs
+@@ -5,5 +5,6 @@
+ #![forbid(unsafe_code)]
+ 
+ fn main() {
++    kiln_source::xk::init();
+     kiln_driver::entry::main()
+ }
+diff --git a/crates/kiln_sema/src/templ/subst/exprs.rs b/crates/kiln_sema/src/templ/subst/exprs.rs
+index d98469a37..781201574 100644
+--- a/crates/kiln_sema/src/templ/subst/exprs.rs
++++ b/crates/kiln_sema/src/templ/subst/exprs.rs
+@@ -6145,6 +6145,9 @@ impl Substituter<'_, '_, '_> {
+         f: impl FnOnce(&mut Self) -> T,
+     ) -> T {
+         use crate::templ::written::{WrittenScope, WrittenSide};
++        if kiln_source::xk::on(1024) {
++            return f(self);
++        }
+         let limit = self.sema.ast.exprs.end_loc(e).unwrap_or(Loc::INVALID);
+         let scope = WrittenScope {
+             anchor,
+diff --git a/crates/kiln_sema/src/templ/subst/mod.rs b/crates/kiln_sema/src/templ/subst/mod.rs
+index 253f47634..add241c1b 100644
+--- a/crates/kiln_sema/src/templ/subst/mod.rs
++++ b/crates/kiln_sema/src/templ/subst/mod.rs
+@@ -615,6 +615,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
+         {
+             self.sweep_unclaimed_extent(scope);
+         }
++        if kiln_source::xk::on(2) {
++            self.written_scope = saved;
++            self.leading_occurrences = leading;
++            let _ = self.written_used.replace(used);
++            return r;
++        }
+         // A nested expression (such as sizeof) consumes its own type
+         // occurrences. Those proven to belong to the enclosing partial
+         // head must also advance that head's cursor.
+@@ -1389,6 +1395,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
+     /// §18.9.4).
+     fn occurrence(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
+         use crate::templ::written::WrittenSide;
++        if kiln_source::xk::on(4) {
++            return self.sema.written_loc(key, loc);
++        }
+         if self.written_scope.is_some_and(|scope| {
+             // Expansion and Extent scopes compare positions independently of raw locations.
+             !matches!(scope.side, WrittenSide::Expansion { .. } | WrittenSide::Extent { .. })
+@@ -2769,7 +2778,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
+     /// (such as a local class of a generic lambda) finds the same qualifier
+     /// start (§5.8).
+     fn rebuilt_still_dependent_nns(&mut self, orig: NnsId, loc: Loc, rebuilt: NnsId) -> NnsId {
+-        if rebuilt == orig
++        if kiln_source::xk::on(8)
++            || rebuilt == orig
+             || !self.nns_still_dependent(rebuilt)
+             || !self.sema.templ.written_locs.contains_key(&WrittenKey::Nns(orig))
+         {
+diff --git a/crates/kiln_sema/src/templ/written.rs b/crates/kiln_sema/src/templ/written.rs
+index 76397af46..20a54a8ea 100644
+--- a/crates/kiln_sema/src/templ/written.rs
++++ b/crates/kiln_sema/src/templ/written.rs
+@@ -247,7 +247,7 @@ impl Sema<'_, '_> {
+     /// Keeps the partial's written template-id separate from its body.
+     /// Substitution uses this bound to pick instantiation sites in all modes.
+     pub(crate) fn note_partial_arg_range(&mut self, partial: DeclId, range: Span) {
+-        if range.hi <= range.lo {
++        if range.hi <= range.lo || kiln_source::xk::on(32) {
+             return;
+         }
+         let end = Loc::from_raw(range.hi.to_raw() - 1);
+@@ -422,7 +422,8 @@ impl Sema<'_, '_> {
+         decl_begin: Loc,
+         decl_end: Loc,
+     ) {
+-        if spec_begin.is_valid()
++        if !kiln_source::xk::on(64)
++            && spec_begin.is_valid()
+             && spec_end.is_valid()
+             && decl_begin.is_valid()
+             && decl_end.is_valid()
+diff --git a/crates/kiln_source/src/lib.rs b/crates/kiln_source/src/lib.rs
+index 23f401f93..4b49f13f6 100644
+--- a/crates/kiln_source/src/lib.rs
++++ b/crates/kiln_source/src/lib.rs
+@@ -30,6 +30,25 @@
+ //!   events in clang's format).
+ #![forbid(unsafe_code)]
+ 
++/// WP-5609 throwaway experiment knobs (never lands).
++#[allow(missing_docs)]
++pub mod xk {
++    use std::sync::atomic::{AtomicU32, Ordering};
++    static X: AtomicU32 = AtomicU32::new(0);
++    static C: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    pub fn init() {
++        let v = std::env::var("KILN_X").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
++        X.store(v, Ordering::Relaxed);
++        let _ = C.set(std::env::var("KILN_XC").unwrap_or_default());
++    }
++    #[inline(always)]
++    pub fn on(b: u32) -> bool {
++        X.load(Ordering::Relaxed) & b != 0
++    }
++    pub fn cold_off(name: &str) -> bool {
++        C.get().is_some_and(|c| c.split(',').any(|n| n == name))
++    }
++}
+ pub mod activity;
+ mod arena;
+ mod editable;
+diff --git a/crates/kiln_source/src/manager.rs b/crates/kiln_source/src/manager.rs
+index 0823de959..08218a222 100644
+--- a/crates/kiln_source/src/manager.rs
++++ b/crates/kiln_source/src/manager.rs
+@@ -766,6 +766,7 @@ struct RangeBoundaryIndex {
+     cross_macro_starts: Vec<u32>,
+     /// Sorted raw file `Loc`s of cross-file macro invocation ends (`hi`).
+     cross_macro_ends: Vec<u32>,
++    embeds_scanned: u32,
+ }
+ 
+ /// Owns every buffer of a translation unit and maps [`Loc`]s back to
+@@ -3250,6 +3251,48 @@ impl SourceManager {
+         loc
+     }
+ 
++    fn refresh_inclusions_only(&self) -> std::sync::RwLockReadGuard<'_, RangeBoundaryIndex> {
++        let nr = self.ranges.len();
++        let ne = self.expansions.len();
++        {
++            let guard = self.range_boundaries.read().unwrap_or_else(PoisonError::into_inner);
++            if guard.ranges_scanned == nr && guard.embeds_scanned == ne {
++                return guard;
++            }
++        }
++        {
++            let mut idx = self.range_boundaries.write().unwrap_or_else(PoisonError::into_inner);
++            let mut dirty = false;
++            for i in idx.ranges_scanned..nr {
++                let Some(r) = self.ranges.get(i) else { break };
++                if r.included_from.is_valid() {
++                    let at = self.expansion_loc(r.included_from);
++                    if at.is_file() {
++                        idx.inclusions_and_embeds.push(at.0);
++                        dirty = true;
++                    }
++                }
++            }
++            idx.ranges_scanned = nr;
++            for i in idx.embeds_scanned..ne {
++                let Some(e) = self.expansions.get(i) else { break };
++                if e.is_embed_kind() {
++                    let at = self.expansion_loc(e.expansion.lo);
++                    if at.is_file() {
++                        idx.inclusions_and_embeds.push(at.0);
++                        dirty = true;
++                    }
++                }
++            }
++            idx.embeds_scanned = ne;
++            if dirty {
++                idx.inclusions_and_embeds.sort_unstable();
++                idx.inclusions_and_embeds.dedup();
++            }
++        }
++        self.range_boundaries.read().unwrap_or_else(PoisonError::into_inner)
++    }
++
+     /// Ensures `range_boundaries` covers every range and expansion entry
+     /// recorded so far, returning a read guard to the sorted index.
+     fn refresh_range_boundaries(&self) -> std::sync::RwLockReadGuard<'_, RangeBoundaryIndex> {
+@@ -3350,7 +3393,14 @@ impl SourceManager {
+         if !lo.is_file() || !hi.is_file() || lo >= hi {
+             return false;
+         }
+-        let idx = self.refresh_range_boundaries();
++        if crate::xk::on(128) {
++            return false;
++        }
++        let idx = if crate::xk::on(1) {
++            self.refresh_inclusions_only()
++        } else {
++            self.refresh_range_boundaries()
++        };
+         let i = idx.inclusions_and_embeds.partition_point(|&x| x < lo.0);
+         idx.inclusions_and_embeds.get(i).is_some_and(|&x| x < hi.0)
+     }

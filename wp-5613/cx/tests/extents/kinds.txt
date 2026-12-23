@@ -1,0 +1,166 @@
+# How kiln's expression kinds meet clang's in `cargo xtask extents`
+# (spec/harness.md "Expression extents").
+#
+#   map <KilnKind> <ClangKind>[,<ClangKind>...]  clang's kinds a kiln node of the kind
+#                                                also matches (besides its own name);
+#                                                `*` is any kind
+#   none <KilnKind> <reason>                     kiln never gives the kind an extent
+#   opaque <ClangKind> <reason>                  clang's dump leaves out operands of the kind:
+#                                                kiln's nodes inside one are compared only
+#                                                where clang has a node at the same begin
+#   quirk <file>:<begin> <reason>                clang's range at the place is wrong: kiln's
+#                                                nodes beginning there are not compared
+#   skip <KilnKind> <reason>                     not compared; followed by one to three
+#                                                indented lines of a source on which the
+#                                                two front ends build different nodes
+#
+# A clang kind is read when it ends in Expr, Operator, Literal or Stmt, or is on a map line.
+
+# An implicit wrapper has the extent of the written node inside it
+# (spec/ast.md §21.2), whatever clang wraps there: in a template clang
+# builds the wrappers only when it instantiates.
+map ImplicitCastExpr *
+map MaterializeTemporaryExpr *
+map CXXBindTemporaryExpr *
+map ExprWithCleanups *
+map ConstantExpr *
+# In a template, clang builds an operator call when unqualified lookup
+# found an operator function, kiln the built-in node until instantiation.
+map BinaryOperator CXXOperatorCallExpr
+map UnaryOperator CXXOperatorCallExpr
+map CompoundAssignOperator CXXOperatorCallExpr
+# A member of an overload set, or of a dependent object. An explicit
+# destructor call on the result of a member call of the current
+# instantiation (`get()->~Alias()` in a template) is resolved in kiln's
+# pattern (a member access and a member call); clang keeps the object
+# type-dependent and builds a pseudo-destructor in a plain call there.
+# A qualified inherited member accessed via implicit `this` in a class with
+# a dependent base (`Small::field`, `Small::mf()`) resolves to a `MemberExpr`
+# in kiln's pattern ([temp.dep.type]/5.4), while clang builds a
+# `DependentScopeDeclRefExpr`.
+map MemberExpr UnresolvedMemberExpr,CXXDependentScopeMemberExpr,CXXPseudoDestructorExpr,DependentScopeDeclRefExpr
+map CXXMemberCallExpr CallExpr
+# A name of a dependent scope or an overload set kiln has resolved.
+map DeclRefExpr DependentScopeDeclRefExpr,UnresolvedLookupExpr
+# The other way: kiln keeps a name unresolved in a template where clang
+# has resolved it, to a local function, a member (through an implicit
+# `this`) or a member of the current instantiation. A member named by a
+# dependent using-declarator is an implicit `this->name` with no object
+# in kiln, also in a static member function, where clang keeps the
+# lookup (an `UnresolvedLookupExpr` over the using-declarator). A
+# qualified member template of the current instantiation that lookup
+# finds in a non-dependent base while another base is dependent
+# (`WithBase<T>::template f<T>`) is an overload set in kiln; clang keeps
+# the name dependent.
+map UnresolvedLookupExpr DeclRefExpr,UnresolvedMemberExpr,MemberExpr,CXXDependentScopeMemberExpr,DependentScopeDeclRefExpr
+map CXXDependentScopeMemberExpr MemberExpr,UnresolvedMemberExpr,UnresolvedLookupExpr
+map DependentScopeDeclRefExpr DeclRefExpr
+# A user-defined literal is a call in kiln; so is a call of a lambda
+# in a template, which clang builds as an operator call.
+map CallExpr UserDefinedLiteral,CXXOperatorCallExpr
+# A construction in functional notation: clang and kiln build a
+# temporary object, a functional cast or a compound literal (GNU, of
+# class type) for one another, and a value-initialization in a template
+# as an unresolved construction.
+map CXXTemporaryObjectExpr CXXFunctionalCastExpr,CompoundLiteralExpr
+map CXXFunctionalCastExpr CXXTemporaryObjectExpr
+map CXXScalarValueInitExpr CXXUnresolvedConstructExpr
+# A coroutine template pattern keeps its `co_await` dependent in kiln
+# until instantiation (spec/sema.md coroutines); clang builds the full
+# operator when the promise type is not dependent (a non-member function
+# template whose signature names no template parameter).
+map DependentCoawaitExpr CoawaitExpr
+
+# Clang has no ExprStmt wrapper: an expression-statement is the expression
+# node itself, without its terminating `;` (spec/ast.md §26.2).
+map ExprStmt *
+
+none CXXDefaultArgExpr nothing is written: the argument is the parameter's default
+none CXXDefaultInitExpr nothing is written: the initializer is the member's default
+none CoroutineBodyStmt nothing is written: compiler-synthesized coroutine body wrapper
+
+opaque ExpressionTraitExpr clang's node has no children: the operand is not dumped
+opaque UnresolvedMemberExpr clang's dump leaves out the explicit template arguments (and an implicit object)
+opaque CXXDependentScopeMemberExpr clang's dump leaves out the explicit template arguments
+
+# `S(S())` with -fno-elide-constructors: clang 19 gives the inner `S()`
+# the end of the outer cast's `)`.
+quirk tests/conformance/class.copy.elision/no-elide-constructors-run.cpp:1315 clang's inner temporary ends at the outer `)`
+# A base initializer `B{...}` that picks an initializer-list constructor:
+# clang 19 gives the construction the range of the type name alone.
+quirk tests/conformance/templates/ctad/over.match.class.deduct-init-list.cpp:1067 clang's initializer-list construction of a base ends at its name
+# A dependent-scope operator or conversion-function-id name (`X::operator()`,
+# `Base::operator=`, `S::operator ptr<X>`): clang 19 and 22 end the
+# DependentScopeDeclRefExpr (and enclosing `&` / `return` nodes) at the
+# `operator` keyword, not at the name's last token (spec/ast.md §21.1 keeps
+# kiln's full written extent through the operator tokens / conversion-type-id).
+quirk tests/conformance/expr.prim.req.general/address-of-overload-requirement.cpp:509 clang's `&X::operator()` ends at `operator`
+quirk tests/conformance/expr.prim.req.general/address-of-overload-requirement.cpp:510 clang's dependent `X::operator()` ends at `operator`
+quirk tests/conformance/namespace.udecl/hide-member-template-chain.cpp:1074 clang's dependent `Base::operator=` ends at `operator`
+quirk tests/conformance/namespace.udecl/hide-member-template-chain.cpp:1335 clang's dependent `Base::operator=` ends at `operator`
+quirk tests/conformance/namespace.udecl/hide-member-template-chain.cpp:1432 clang's dependent `Base::operator=` ends at `operator`
+quirk tests/conformance/namespace.udecl/hide-member-template-instantiated.cpp:829 clang's dependent `Base::operator=` ends at `operator`
+quirk tests/conformance/temp.over.link/dependent-conversion-id-redecl-run.cpp:1244 clang's `return &S::operator ptr<X>;` ends at `operator`
+quirk tests/conformance/temp.over.link/dependent-conversion-id-redecl-run.cpp:1251 clang's `&S::operator ptr<X>` ends at `operator`
+quirk tests/conformance/temp.over.link/dependent-conversion-id-redecl-run.cpp:1252 clang's dependent `S::operator ptr<X>` ends at `operator`
+# C++23 explicit-object member calls (WP-3691): clang 19's CallExpr::getBeginLoc
+# predates usesMemberSyntax(), so clang 19 starts the call (and any outer
+# expression starting with it) at the callee name instead of the object
+# argument. All 29 `.` calls match clang 22; the two `p->` calls in
+# explicit-object-call.cpp also begin at `p` in kiln where clang 22's
+# implicit `*` carries an invalid source location.
+quirk tests/conformance/basic.scope.scope/explicit-object-overloads.cpp:496 clang 19 omits the object of explicit-object call `s.f5()`
+quirk tests/conformance/cpp.include/pch-decl-forms-run.cpp:860 clang 19 omits the object of explicit-object call `x.ref()`
+quirk tests/conformance/cpp.include/pch-decl-forms-run.cpp:1116 clang 19 omits the object of explicit-object call `x.get()`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:760 clang 19 omits the object of explicit-object call `s.get()`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:1083 clang 19 omits the object of explicit-object call `s.get()`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:1093 clang 19 omits the object of explicit-object call `cs.get()`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:1104 clang omits the object of explicit-object call `p->add(2)`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:1116 clang 19 omits the object of explicit-object call `s.fwd()`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:1126 clang 19 omits the object of explicit-object call `S{}.fwd()`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:1138 clang 19 omits the object of explicit-object call `s.base()`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:1149 clang omits the object of explicit-object call `p->tw()`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:1200 clang 19 omits the object of explicit-object call `V<int>{3}.visit(Id{})`
+quirk tests/conformance/dcl.fct/explicit-object-call.cpp:1329 clang 19 omits the object of explicit-object call `v.visit(Id{})`
+quirk tests/conformance/expr.call/infinite-recursion-negative.cpp:1243 clang 19 omits the object of explicit-object call `d.g()`
+quirk tests/conformance/expr.call/infinite-recursion.cpp:2967 clang 19 omits the object of explicit-object call `self.x()`
+quirk tests/conformance/over.load/ref-qualifier-ok.cpp:985 clang 19 omits the object of explicit-object call `s.e()`
+quirk tests/conformance/temp.func.order/p3-explicit-object-parameter.cpp:898 clang 19 omits the object of explicit-object call `D{}.g<int>()`
+quirk tests/conformance/temp.func.order/p3-explicit-object-parameter.cpp:978 clang 19 omits the object of explicit-object call `d.k(p)`
+quirk tests/conformance/temp.func.order/p3-explicit-object-parameter.cpp:1288 clang 19 omits the object of explicit-object call `E{}.operator()<int>()`
+quirk tests/conformance/temp.func.order/p3-explicit-object-parameter.cpp:1534 clang 19 omits the object of explicit-object call `s.operator()<int>()`
+quirk tests/conformance/temp.func.order/p3-explicit-object-parameter.cpp:1650 clang 19 omits the object of explicit-object call `r.operator()<int>()`
+quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3051 clang 19 omits the object of explicit-object call `a.g(0)`
+quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3071 clang 19 omits the object of explicit-object call `b.g(0)`
+quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3091 clang 19 omits the object of explicit-object call `d.g(0)`
+quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3113 clang 19 omits the object of explicit-object call `k.g(0)`
+quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3135 clang 19 omits the object of explicit-object call `K{}.g(0)`
+quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3158 clang 19 omits the object of explicit-object call `ck.g(0)`
+quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3183 clang 19 omits the object of explicit-object call `R{}.g(0)`
+quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3207 clang 19 omits the object of explicit-object call `Q{}.g(0)`
+quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3231 clang 19 omits the object of explicit-object call `P{}.g(0)`
+quirk tests/conformance/temp.names/operator-template-id.cpp:1407 clang 19 omits the object of explicit-object call `fib.operator()<10>()`
+# C++23 P2360 alias-declaration init-statements (WP-3702): clang 19 gives
+# `DeclStmt` in `for (using T = ...; ...)` an end one token past `;` (onto the
+# next token of the loop header), and gives `DeclStmt` in `if`/`switch`
+# `(using T = ...; ...)` an invalid empty `end: {}`.
+quirk tests/conformance/stmt.pre/p2360-for-alias-cxx20.cpp:343 clang 19 ends `for (using T = int; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:389 clang 19 ends `for (using T = int; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:504 clang 19 ends `for (using A = int[2]; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:665 clang 19 ends `for (using V = ...; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:919 clang 19 ends `for (using T = const char*; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-probe.cpp:261 clang 19 ends `for (using T = int; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-probe.cpp:283 clang 19 gives `if (using U = long; ...)` DeclStmt an invalid end
+quirk tests/conformance/stmt.pre/p2360-probe.cpp:334 clang 19 gives `switch (using V = int; ...)` DeclStmt an invalid end
+# A direct-initialization `Res v(0, rm())` / `Res v{0, rm()}` in a class
+# template whose argument calls a member of the current instantiation
+# through an implicit `this`: kiln binds the constructor at definition
+# (the call is not type-dependent, [temp.dep.expr]/5) and its
+# CXXConstructExpr begins at the variable's name, as clang's does once
+# resolved; clang 19 and 22 take the call as type-dependent and keep an
+# unresolved ParenListExpr / InitListExpr beginning at the `(` / `{`.
+quirk tests/conformance/temp.res/nondependent-init-overload-bound-at-definition-run.cpp:1205 clang keeps `v(0, rm())` unresolved (a dependent implicit-`this` call)
+quirk tests/conformance/temp.res/nondependent-init-overload-bound-at-definition-run.cpp:1395 clang keeps `v{0, rm()}` unresolved (a dependent implicit-`this` call)
+# A `~decltype(...)` destructor name: clang 19 ends the member access
+# at the `~`.
+quirk tests/conformance/written_refs/destructor-written-types.cpp:1917 clang 19 ends `iv.~decltype (iv)` at the `~`

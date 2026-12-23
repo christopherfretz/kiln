@@ -1,0 +1,6 @@
+MISSING ir rc (0, 'timeout') tests/stress/redecl-chain-65536.cpp
+MISSING ir rc ('timeout', 'timeout') tests/stress/using-virtual-lattice-deep.cpp
+37 files level 22
+ir fails same 3
+ir missing 2
+ir ok same 32

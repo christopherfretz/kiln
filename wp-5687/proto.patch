@@ -1,0 +1,692 @@
+diff --git a/crates/kiln_codegen/src/global_init.rs b/crates/kiln_codegen/src/global_init.rs
+index 9572f62d8..b7112d4a6 100644
+--- a/crates/kiln_codegen/src/global_init.rs
++++ b/crates/kiln_codegen/src/global_init.rs
+@@ -43,6 +43,8 @@ pub(crate) struct GlobalInits {
+     /// clang `DelayedCXXInitPosition`: first declaration → its reserved
+     /// slot in `ordered`, or [`DONE`].
+     delayed: FxHashMap<DeclId, u32>,
++    /// PROTO: (class, key, definition)
++    proto: Vec<(char, u32, DeclId)>,
+     /// clang `PrioritizedCXXGlobalInits`: the initializers of the
+     /// `init_priority` variables, (priority, function) in emission order.
+     prioritized: Vec<(u32, FuncId)>,
+@@ -318,6 +320,7 @@ impl Cg<'_> {
+         if self.var_is_tls(d) {
+             // Run from `__tls_init` (or, for an instantiation, its own
+             // `_ZTH`) in each thread instead (`emit_tls_trailer`).
++            self.gi.proto.push(('T', 0, d));
+             self.gi.tls_inits.push((f, d));
+             self.gi.delayed.insert(first, DONE);
+             return Ok(());
+@@ -326,6 +329,7 @@ impl Cg<'_> {
+             // [basic.start.dynamic]/1 orders initialization within this
+             // translation unit only; across units, `init_priority` orders
+             // it through its own `llvm.global_ctors` priority.
++            self.gi.proto.push(('P', p, d));
+             self.gi.prioritized.push((p, f));
+             self.gi.delayed.insert(first, DONE);
+             return Ok(());
+@@ -344,6 +348,7 @@ impl Cg<'_> {
+                 Some(&p) => p,
+                 None => u32::try_from(self.gi.ordered.len()).expect("initializer count"),
+             };
++            self.gi.proto.push(('U', lex, d));
+             self.gi.ctors.push((lex, 65535, f, key));
+             if let Some(k) = key {
+                 self.gi.used.push(gval(k));
+@@ -353,8 +358,14 @@ impl Cg<'_> {
+             }
+         } else {
+             match self.gi.delayed.get(&first) {
+-                None => self.gi.ordered.push(Some(f)),
+-                Some(&p) => self.gi.ordered[p as usize] = Some(f),
++                None => {
++                    self.gi.proto.push(('O', u32::try_from(self.gi.ordered.len()).unwrap_or(0), d));
++                    self.gi.ordered.push(Some(f));
++                }
++                Some(&p) => {
++                    self.gi.proto.push(('O', p, d));
++                    self.gi.ordered[p as usize] = Some(f);
++                }
+             }
+         }
+         self.gi.delayed.insert(first, DONE);
+@@ -1038,6 +1049,17 @@ impl Cg<'_> {
+     /// `_GLOBAL__sub_I_<file>` function running the ordered initializers,
+     /// `@llvm.global_ctors` and `@llvm.used`.
+     pub(crate) fn emit_global_init_trailer(&mut self) -> R<()> {
++        if let Ok(path) = std::env::var("KILN_PROTO_CG") {
++            let mut v = std::mem::take(&mut self.gi.proto);
++            v.sort_by_key(|&(k, at, _)| (k, at));
++            let mut anon = mangle::AnonIds::default();
++            let mut o = String::new();
++            for (k, at, d) in v {
++                let n = mangle::mangle_decl(self.ast, &mut anon, d);
++                o.push_str(&format!("{k} {at} {} {n}\n", self.ast.first(d).index()));
++            }
++            let _ = std::fs::write(path, o);
++        }
+         while matches!(self.gi.ordered.last(), Some(None)) {
+             self.gi.ordered.pop();
+         }
+diff --git a/crates/kiln_driver/src/lib.rs b/crates/kiln_driver/src/lib.rs
+index b43ba93a5..03ef3d777 100644
+--- a/crates/kiln_driver/src/lib.rs
++++ b/crates/kiln_driver/src/lib.rs
+@@ -135,6 +135,7 @@ mod stay_declarations;
+ pub use stay_declarations::{
+     FirstStayDeclaration, StayDeclaration, StayNominee, StayPosition, StaySet, StayUnknown,
+ };
++mod proto_order;
+ pub mod syntax_cmd;
+ pub mod templ_opts;
+ pub mod time;
+diff --git a/crates/kiln_driver/src/proto_order.rs b/crates/kiln_driver/src/proto_order.rs
+new file mode 100644
+index 000000000..856b9643e
+--- /dev/null
++++ b/crates/kiln_driver/src/proto_order.rs
+@@ -0,0 +1,277 @@
++//! THROWAWAY prototype: the hand-over order of variables from the Ast.
++use kiln_abi::emission::{Emit, EmissionOpts};
++use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind, TlsKind, VarStorage};
++use kiln_ast::templates::SpecKind;
++use kiln_ast::{Ast, DeclId};
++use std::collections::{HashMap, HashSet};
++
++struct W<'a> {
++    ast: &'a Ast,
++    em: Emit<'a>,
++    held: HashSet<DeclId>,
++    refv: HashMap<(DeclId, bool), Vec<DeclId>>,
++    done: HashSet<DeclId>,
++    exp_done: HashSet<DeclId>,
++    keyed: HashSet<DeclId>,
++    pt: HashSet<DeclId>,
++    out: Vec<DeclId>,
++    seen: HashSet<DeclId>,
++}
++
++fn is_block(k: DeclKind) -> bool {
++    matches!(k, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export)
++}
++fn is_class(k: DeclKind) -> bool {
++    matches!(k, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization)
++}
++
++impl W<'_> {
++    fn member_expl_spec(&self, m: DeclId) -> bool {
++        let first = self.ast.first(m);
++        self.ast.member_spec_info(first).is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
++            || self.ast.has_written_out_of_class_member_def(first)
++    }
++    fn var(&mut self, d: DeclId) {
++        let ast = self.ast;
++        if ast.decls.get(d).misc().expl_inst_directive() || ast.weakref_target(d).is_some() {
++            return;
++        }
++        let Some(v) = ast.decls.var(d) else { return };
++        let ext = (v.spec.storage() == VarStorage::Extern || ast.decls.is_single_line_linkage(d))
++            && !ast.has_own_selectany(d);
++        if ext && v.init.is_none() || ast.is_member_spec_declaration(d) {
++            return;
++        }
++        if matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))) || ast.lang_c && v.init.is_none() {
++            return;
++        }
++        let first = ast.first(d);
++        if self.em.elsewhere_reason(first).is_some()
++            || self.em.explicit_def_imported(first) == Some(true)
++            || self.held.contains(&first)
++            || self.em.owned_by_imported_unit(d)
++        {
++            return;
++        }
++        if self.seen.insert(first) {
++            self.out.push(d);
++        }
++    }
++    fn held_var(&mut self, first: DeclId) {
++        let ast = self.ast;
++        if !self.held.remove(&first) || ast.decls.var(first).is_none() {
++            return;
++        }
++        let def = ast
++            .redecls_of(first)
++            .find(|&r| {
++                let n = ast.decls.get(r);
++                !n.has(DeclFlags::INVALID) && !n.has(DeclFlags::DEPENDENT_CTX) && ast.is_var_definition(r)
++            })
++            .or_else(|| ast.redecls_of(first).filter(|&r| r != first).find(|&r| !ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX)))
++            .unwrap_or(first);
++        self.var(def);
++    }
++    fn refs(&mut self, a: DeclId, after: bool) {
++        for v in self.refv.remove(&(a, after)).unwrap_or_default() {
++            self.held_var(v);
++        }
++    }
++    fn explicit(&mut self, after: DeclId) {
++        let ast = self.ast;
++        let insts = ast.templates.explicit_member_insts_after(after);
++        if insts.is_empty() || !self.exp_done.insert(after) {
++            return;
++        }
++        for &m in insts {
++            if ast.templates.is_late_explicit_inst(ast.first(m)) {
++                continue;
++            }
++            if ast.decls.get(m).kind() == DeclKind::Var
++                || ast.decls.get(m).kind() == DeclKind::VarTemplateSpecialization
++            {
++                if ast.spec_info(ast.first(m)).is_some() {
++                    self.var(ast.definition(m).unwrap_or(m));
++                } else if let Some(def) = ast.redecls_of(m).find(|&r| ast.is_var_definition(r)) {
++                    self.var(def);
++                }
++                continue;
++            }
++            let Some(def) = ast.definition(m) else { continue };
++            if is_class(ast.decls.get(def).kind()) {
++                self.class(def, Some(ast.first(m)));
++            }
++        }
++    }
++    fn class(&mut self, d: DeclId, root: Option<DeclId>) {
++        let ast = self.ast;
++        if ast.decls.get(d).has(DeclFlags::INVALID) {
++            return;
++        }
++        let explicit = self.em.class_explicit_inst_kind(ast.first(d))
++            == Some(SpecKind::ExplicitInstantiationDefinition);
++        for m in ast.decls.members(d).collect::<Vec<_>>() {
++            let n = ast.decls.get(m);
++            if n.has(DeclFlags::INVALID) || n.has(DeclFlags::DEPENDENT_CTX) {
++                continue;
++            }
++            let em = explicit || root.is_some() && self.em.is_explicit_inst_definition(ast.first(m));
++            if em
++                && (self.member_expl_spec(m)
++                    || n.misc().friend() != FriendKind::None
++                    || self.keyed.contains(&ast.first(m)))
++            {
++                continue;
++            }
++            if ast.decls.var(m).is_some() && !matches!(n.kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
++                continue;
++            }
++            match n.kind() {
++                DeclKind::Var if em && !ast.is_var_definition(m) => {
++                    if let Some(def) =
++                        ast.redecls_of(m).find(|&r| r != ast.first(m) && ast.is_var_definition(r))
++                    {
++                        self.var(def);
++                    }
++                }
++                DeclKind::Var if ast.is_var_definition(m) => self.var(m),
++                k if is_class(k) => self.class(m, root),
++                _ => {}
++            }
++        }
++    }
++    fn listed_class(&self, d: DeclId) -> bool {
++        let ast = self.ast;
++        let n = ast.decls.get(d);
++        is_class(n.kind())
++            && !n.has(DeclFlags::INVALID)
++            && !n.has(DeclFlags::DEPENDENT_CTX)
++            && !ast.templates.is_moved_class_inst(ast.first(d))
++            && ast
++                .spec_info(ast.first(d))
++                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitInstantiationDefinition)
++    }
++    fn expl_member_def(&self, d: DeclId) -> bool {
++        let ast = self.ast;
++        if self.keyed.contains(&ast.first(d)) {
++            return true;
++        }
++        let Some(sem) = ast.decls.get(d).ctx() else { return false };
++        if !is_class(ast.decls.get(sem).kind())
++            || ast.decls.lexical_ctx(d) == Some(sem)
++            || ast.instantiated_from(ast.first(d)).is_none()
++            || self.member_expl_spec(d)
++        {
++            return false;
++        }
++        self.em.class_explicit_inst_kind(ast.first(sem))
++            == Some(SpecKind::ExplicitInstantiationDefinition)
++    }
++    fn parse_time(&mut self, ctx: DeclId, depth: usize) {
++        let ast = self.ast;
++        if depth > 256 {
++            return;
++        }
++        self.refs(ctx, true);
++        for d in ast.decls.members(ctx).collect::<Vec<_>>() {
++            self.refs(d, false);
++            let n = ast.decls.get(d);
++            if is_block(n.kind()) && !n.has(DeclFlags::INVALID) {
++                self.parse_time(d, depth + 1);
++            } else if !self.pt.contains(&d) && self.listed_class(d) {
++                self.pt.insert(d);
++                self.class(d, None);
++            }
++            self.explicit(d);
++            self.refs(d, true);
++        }
++    }
++    fn members(&mut self, ctx: DeclId) {
++        let ast = self.ast;
++        if ctx == ast.tu {
++            self.explicit(ctx);
++        }
++        self.refs(ctx, true);
++        for d in ast.decls.members(ctx).collect::<Vec<_>>() {
++            self.refs(d, false);
++            if !ast.templates.is_late_explicit_inst(ast.first(d)) {
++                self.member(d);
++            }
++            self.explicit(d);
++            self.refs(d, true);
++        }
++    }
++    fn member(&mut self, d: DeclId) {
++        let ast = self.ast;
++        let n = ast.decls.get(d);
++        if n.has(DeclFlags::INVALID) || n.has(DeclFlags::DEPENDENT_CTX) || self.em.is_templated(d) {
++            return;
++        }
++        match n.kind() {
++            k if is_block(k) => {
++                if n.ctx() == Some(ast.tu) || ast.decls.lexical_ctx(d) == Some(ast.tu) {
++                    self.parse_time(d, 0);
++                }
++                self.members(d);
++            }
++            DeclKind::Var if self.expl_member_def(d) => {}
++            DeclKind::Var | DeclKind::VarTemplateSpecialization => self.var(d),
++            k if is_class(k) => {
++                if !ast.templates.is_moved_class_inst(ast.first(d)) && !self.pt.contains(&d) {
++                    self.class(d, None);
++                }
++            }
++            _ => {}
++        }
++    }
++}
++
++/// The variables of the unit in hand-over order (their definitions).
++pub(crate) fn order(ast: &Ast, c: bool, compat: u32) -> Vec<(DeclId, char)> {
++    let t = &ast.templates;
++    let mut w = W {
++        ast,
++        em: Emit::new(ast, EmissionOpts { c, gnu89_inline: false, clang_compat: compat }),
++        held: t.end_of_tu_defs().iter().chain(t.ref_var_insts().iter().map(|(_, _, v)| v)).map(|&d| ast.first(d)).collect(),
++        refv: HashMap::new(),
++        done: HashSet::new(),
++        exp_done: HashSet::new(),
++        keyed: t.explicit_member_insts_all().map(|m| ast.first(m)).collect(),
++        pt: HashSet::new(),
++        out: Vec::new(),
++        seen: HashSet::new(),
++    };
++    let _ = &w.done;
++    for &(a, after, v) in t.ref_var_insts() {
++        w.refv.entry((a, after)).or_default().push(ast.first(v));
++    }
++    w.members(ast.tu);
++    for (_, _, v) in t.ref_var_insts() {
++        w.held_var(ast.first(*v));
++    }
++    for &m in t.late_explicit_insts() {
++        w.var(m);
++    }
++    for &d in t.end_of_tu_defs() {
++        w.held_var(ast.first(d));
++    }
++    let out = std::mem::take(&mut w.out);
++    out.into_iter()
++        .map(|d| {
++            let first = ast.first(d);
++            let internal = kiln_abi::mangle::is_internal_symbol(ast, d);
++            let tls = ast.redecls_of(d).any(|r| ast.decls.var(r).is_some_and(|v| v.spec.tls() != TlsKind::None));
++            let k = if tls {
++                'T'
++            } else if w.em.var_instantiation_linkage(first).is_some()
++                || w.em.var_is_inline(d) && !internal
++                || !internal && ast.is_selectany(d)
++            {
++                'U'
++            } else {
++                'O'
++            };
++            (d, k)
++        })
++        .collect()
++}
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 5fdb34c68..a132c3a8e 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -592,8 +592,11 @@ impl SyntaxJob<'_> {
+             &popts,
+             limits,
+             crate::host_test::handler(a),
+-            hooks.is_some(),
++            hooks.is_some() || std::env::var_os("KILN_PROTO").is_some(),
+         );
++        let mut sema = sema;
++        let mut tu = tu;
++        proto(sm, engine, &mut tu, sema.as_mut(), &target, &popts, limits, main_id);
+         let fin = Finish {
+             interner,
+             popts: &popts,
+@@ -954,3 +957,183 @@ fn quoted_lookup<'a>(dirs: Vec<String>) -> FileLookup<'a> {
+             .and_then(|p| sm.load_file(&p).ok())
+     })
+ }
++
++/// PROTOTYPE (never committed).
++#[allow(clippy::too_many_arguments, clippy::cast_possible_truncation)]
++fn proto(
++    sm: &SourceManager,
++    engine: &DiagEngine<'_>,
++    tu: &mut kiln_parse::ParsedTu,
++    sema: Option<&mut kiln_sema::FinishedSema<'_, '_>>,
++    target: &Target,
++    popts: &ParseOptions,
++    limits: kiln_parse::ConstexprLimits,
++    main_id: Option<FileId>,
++) {
++    use std::fmt::Write as _;
++    let Ok(mode) = std::env::var("KILN_PROTO") else { return };
++    let Ok(path) = std::env::var("KILN_PROTO_OUT") else { return };
++    let list = |ast: &kiln_ast::Ast| {
++        let mut o = String::new();
++        for d in ast.decls.ids() {
++            if let Some(f) = ast.decls.var(d).and_then(|v| v.spec.static_init_fact()) {
++                let name = ast.decls.get(d).name().as_ident().map_or("", |s| ast.symbols().as_str(s));
++                let _ = writeln!(o, "{} {name} {:?} {:?}", d.index(), f.init, f.destruction);
++            }
++        }
++        o
++    };
++    let sizes = |tu: &kiln_parse::ParsedTu| {
++        format!(
++            "decls={} exprs={} stmts={} lists={} types={} consts={}",
++            tu.ast.decls.len(), tu.ast.exprs.len(), tu.ast.stmts.len(), tu.ast.lists.count(),
++            tu.ast.types.len(), tu.ast.consts.len(),
++        )
++    };
++    let dumps = |tu: &kiln_parse::ParsedTu| {
++        let opts = DumpOptions { sources: Some(sm), main_file: main_id, all_files: true, ids: true, implicit: true, ..DumpOptions::default() };
++        let mut out = Vec::new();
++        let _ = dump(&tu.ast, &opts, &mut out);
++        let mut o = tu.ast.written_refs.dump(&tu.ast, sm, main_id);
++        o.push_str("=== census\n");
++        o.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
++        o.push_str("=== coverage\n");
++        o.push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
++        o.push_str("=== extents\n");
++        o.push_str(&tu.ast.decl_extents.dump(&tu.ast, sm, main_id));
++        o.push_str("=== odr\n");
++        o.push_str(&kiln_ast::odr_uses::dump(&tu.ast, sm, main_id));
++        (String::from_utf8_lossy(&out).into_owned(), o)
++    };
++    let mut dumped = None;
++    let mut head = format!(
++        "ready={} why={} errors={} warnings={}\n",
++        sema.is_some(),
++        kiln_sema::PROTO_WHY.with(|w| w.borrow().clone()),
++        engine.error_count(),
++        engine.warning_count(),
++    );
++    let mut body = String::new();
++    let before = sizes(tu);
++    match (mode.as_str(), sema) {
++        ("retain", _) => {}
++        ("opt", s) => {
++            if let Some(s) = s {
++                let _ = writeln!(head, "state {}", s.proto_state());
++            }
++            body = list(&tu.ast);
++        }
++        ("inplace" | "ineot" | "trace", Some(s)) => {
++            if mode == "trace" {
++                dumped = Some(dumps(tu));
++            }
++            let _ = writeln!(head, "state {}", s.proto_state());
++            let t = std::time::Instant::now();
++            s.proto_record_facts(&mut tu.ast, &mut tu.oven, mode != "ineot");
++            let dt = t.elapsed();
++            body = list(&tu.ast);
++            let all = t.elapsed();
++            if std::env::var_os("KILN_PROTO_ONCE").is_some() {
++                let _ = std::fs::write(&path, format!("{head}---\n{body}"));
++                return;
++            }
++            let t = std::time::Instant::now();
++            s.proto_record_facts(&mut tu.ast, &mut tu.oven, mode != "ineot");
++            let _ = writeln!(head, "us record={} list={} second={}", dt.as_micros(), (all - dt).as_micros(), t.elapsed().as_micros());
++            let _ = writeln!(head, "second-same={}", body == list(&tu.ast));
++            let _ = writeln!(head, "state {}", s.proto_state());
++            if mode == "trace" {
++                let (a, b) = dumps(tu);
++                if let Some((a0, b0)) = &dumped {
++                    let _ = writeln!(head, "ast-dump-same={} tables-same={}", a == *a0, b == *b0);
++                    for (same, x, y, k) in [(a == *a0, a0, &a, "ast"), (b == *b0, b0, &b, "tables")] {
++                        if !same {
++                            let _ = std::fs::write(format!("{path}.before.{k}"), x);
++                            let _ = std::fs::write(format!("{path}.after.{k}"), y);
++                        }
++                    }
++                }
++            }
++        }
++        ("copy", Some(s)) => {
++            let t = std::time::Instant::now();
++            let r = kiln_parse::proto_facts_by_copy(&tu.ast, &tu.oven, s, sm, target, popts, limits, |ast| {
++                body = list(ast);
++            });
++            let _ = writeln!(head, "copy {r:?} us={}", t.elapsed().as_micros());
++        }
++        _ => head.push_str("NOSEMA\n"),
++    }
++    let _ = writeln!(head, "sizes {before} -> {}", sizes(tu));
++    if let Ok(p) = std::env::var("KILN_PROTO_ORDER") {
++        let t = std::time::Instant::now();
++        let v = crate::proto_order::order(&tu.ast, tu.ast.lang_c, 22);
++        let _ = writeln!(head, "us order={} vars={}", t.elapsed().as_micros(), v.len());
++        let ast = &tu.ast;
++        let mut anon = kiln_abi::mangle::AnonIds::default();
++        let mut o = String::new();
++        for (d, k) in v {
++            let f = ast.redecls_of(d).find_map(|r| ast.decls.var(r).and_then(|v| v.spec.static_init_fact()));
++            let w = f.map_or("none".to_owned(), |f| format!("{:?}/{:?}", f.init, f.destruction).replace(' ', ""));
++            let _ = writeln!(o, "{k} {} {} {w}", ast.first(d).index(), kiln_abi::mangle::mangle_decl(ast, &mut anon, d));
++        }
++        let _ = std::fs::write(p, o);
++        // Specializations and what is known of their first instantiation.
++        if let Ok(p) = std::env::var("KILN_PROTO_SPECS") {
++            let mut o = String::new();
++            let done: std::collections::HashMap<kiln_ast::DeclId, usize> =
++                ast.decls.completed_records().iter().enumerate().map(|(i, &d)| (ast.first(d), i)).collect();
++            for d in ast.decls.ids() {
++                if ast.first(d) != d || ast.decls.function(d).is_some() {
++                    continue;
++                }
++                let Some((_, s)) = ast.spec_info(d) else { continue };
++                let l = sm.line_col(s.point_of_instantiation).map_or((0, 0), |p| (p.line, p.col));
++                let m = ast.definition(d).and_then(|x| ast.decls.members(x).map(|m| m.index()).max());
++                let _ = writeln!(o, "{} {:?} poi={l:?} completed={:?} last-member={m:?} {}", d.index(), s.kind, done.get(&d), { let mut n = String::new(); kiln_ast::dump::AstNames::new(ast).write_qualified_spec_name(d, &mut n); n });
++            }
++            let _ = std::fs::write(p, o);
++        }
++        let (mut cls, mut poi, mut vars, mut fns, mut undecl, mut mem, mut mpoi, mut expl) = (0, 0, 0, 0, 0, 0, 0, 0);
++        let mut empty = 0;
++        for d in ast.decls.ids() {
++            if ast.first(d) != d {
++                continue;
++            }
++            if let Some((_, s)) = ast.spec_info(d) {
++                use kiln_ast::templates::SpecKind as S;
++                if ast.decls.function(d).is_some() {
++                    fns += 1;
++                    continue;
++                }
++                match s.kind {
++                    S::Undeclared => undecl += 1,
++                    S::ExplicitSpecialization => expl += 1,
++                    _ => {
++                        if ast.decls.var(d).is_some() {
++                            vars += 1;
++                        } else {
++                            cls += 1;
++                            if ast.definition(d).is_none_or(|x| ast.decls.members(x).next().is_none()) {
++                                empty += 1;
++                            }
++                        }
++                        if s.point_of_instantiation != Loc::INVALID {
++                            poi += 1;
++                        }
++                    }
++                }
++            } else if let Some((_, m)) = ast.member_spec_info(d)
++                && ast.decls.function(d).is_none()
++            {
++                mem += 1;
++                if m.point_of_instantiation != Loc::INVALID {
++                    mpoi += 1;
++                }
++            }
++        }
++        let _ = writeln!(head, "specs class={cls} var={vars} with-poi={poi} fn={fns} undeclared={undecl} explicit={expl} class-without-members={empty} member-class-or-var={mem} with-poi={mpoi} completed-records={} end-of-tu={} ref-var={} fn-def-insts={}", ast.decls.completed_records().len(), ast.templates.end_of_tu_defs().len(), ast.templates.ref_var_insts().len(), ast.decls.fn_def_insts().len());
++    }
++    let _ = writeln!(head, "after errors={} warnings={}", engine.error_count(), engine.warning_count());
++    let _ = std::fs::write(&path, format!("{head}---\n{body}"));
++}
+diff --git a/crates/kiln_parse/src/designator.rs b/crates/kiln_parse/src/designator.rs
+index ebf842cca..bc5e33e52 100644
+--- a/crates/kiln_parse/src/designator.rs
++++ b/crates/kiln_parse/src/designator.rs
+@@ -294,3 +294,35 @@ impl Parser<'_, '_> {
+         Ok(arguments)
+     }
+ }
++
++/// PROTOTYPE (never committed): the facts by a private copy of the unit.
++#[allow(missing_docs, clippy::too_many_arguments)]
++pub fn proto_facts_by_copy(
++    ast: &kiln_ast::Ast,
++    oven: &Oven,
++    sema: &FinishedSema<'_, '_>,
++    sm: &SourceManager,
++    target: &Target,
++    opts: &ParseOptions,
++    limits: ConstexprLimits,
++    mut f: impl FnMut(&kiln_ast::Ast),
++) -> Result<usize, String> {
++    let mut writer = Writer::new();
++    writer.put(sm);
++    writer.put(&ast.symbols_arc());
++    sema.snap_put(ast, oven, &mut writer)?;
++    let bytes = writer.into_bytes();
++    let mut reader = Reader::new(&bytes);
++    let sm: SourceManager = reader.get().map_err(|e| format!("{e:?}"))?;
++    let symbols: Arc<Interner> = reader.get().map_err(|e| format!("{e:?}"))?;
++    let diag_options =
++        DiagOptions { clang_compat: opts.clang_compat, error_limit: 0, ..Default::default() };
++    let diags = DiagEngine::new(&sm, &diag_options, MemorySink::new());
++    let opts = ParseOptions { static_init_facts: true, ..opts.clone() };
++    let mut sema = new_sema(Arc::clone(&symbols), &diags, target.clone(), &opts, limits);
++    sema.snap_restore(&mut reader).map_err(|e| format!("{e:?}"))?;
++    sema.ast.static_init_facts = true;
++    sema.record_static_init_facts();
++    f(&sema.ast);
++    Ok(bytes.len())
++}
+diff --git a/crates/kiln_parse/src/lib.rs b/crates/kiln_parse/src/lib.rs
+index f7a04eb46..b5a693558 100644
+--- a/crates/kiln_parse/src/lib.rs
++++ b/crates/kiln_parse/src/lib.rs
+@@ -52,7 +52,7 @@ use kiln_source::symbol::Interner;
+ use kiln_source::{FileId, Loc, SourceManager};
+ 
+ pub use designator::{
+-    DesignatorError, DesignatorOptions, DesignatorSession, with_designator_session,
++    DesignatorError, DesignatorOptions, DesignatorSession, proto_facts_by_copy, with_designator_session,
+ };
+ pub use expr_extents::ExprExtents;
+ pub use kiln_ast::assoc::{
+diff --git a/crates/kiln_sema/src/lib.rs b/crates/kiln_sema/src/lib.rs
+index a983d44cc..70404acfc 100644
+--- a/crates/kiln_sema/src/lib.rs
++++ b/crates/kiln_sema/src/lib.rs
+@@ -151,6 +151,7 @@ mod side_effects;
+ mod sme;
+ mod snap;
+ pub use snap::FinishedSema;
++pub use oven_bridge::PROTO_WHY;
+ mod splice;
+ mod splice_local;
+ mod splice_object;
+diff --git a/crates/kiln_sema/src/oven_bridge.rs b/crates/kiln_sema/src/oven_bridge.rs
+index bf6402061..f3325b30b 100644
+--- a/crates/kiln_sema/src/oven_bridge.rs
++++ b/crates/kiln_sema/src/oven_bridge.rs
+@@ -1745,7 +1745,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
+         // Queries run as ordinary lookups after the end-of-unit drain.
+         self.inst.at_end_of_tu = false;
+         self.inst.stack.drain_phase = false;
+-        let ready = self.snapshot_ready().is_ok();
++        let ready = self.snapshot_ready();
++        if let Err(w) = &ready && std::env::var_os("KILN_PROTO").is_some() {
++            PROTO_WHY.with(|c| w.clone_into(&mut c.borrow_mut()));
++        }
++        let ready = ready.is_ok() || std::env::var_os("KILN_PROTO_ALWAYS").is_some();
+         let oven = self.finalize_parts();
+         if !ready {
+             return (self.ast, oven, None);
+@@ -1767,3 +1771,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
+         *oven
+     }
+ }
++
++thread_local! {
++    /// PROTOTYPE
++    pub static PROTO_WHY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
++}
+diff --git a/crates/kiln_sema/src/snap.rs b/crates/kiln_sema/src/snap.rs
+index 9fd512c9d..7fb89d7ff 100644
+--- a/crates/kiln_sema/src/snap.rs
++++ b/crates/kiln_sema/src/snap.rs
+@@ -132,6 +132,28 @@ impl std::fmt::Debug for FinishedSema<'_, '_> {
+ }
+ 
+ impl FinishedSema<'_, '_> {
++    /// PROTOTYPE (never committed): records the facts in place.
++    pub fn proto_record_facts(&mut self, ast: &mut Ast, oven: &mut kiln_oven::Oven, eot: bool) {
++        let s = &mut self.0;
++        std::mem::swap(&mut s.ast, ast);
++        let hole = kiln_oven::Oven::new(oven.budget());
++        s.oven = Some(Box::new(std::mem::replace(oven, hole)));
++        let (on, end) = (s.ast.static_init_facts, s.inst.at_end_of_tu);
++        s.ast.static_init_facts = true;
++        s.inst.at_end_of_tu = eot;
++        s.record_static_init_facts();
++        s.ast.static_init_facts = on;
++        s.inst.at_end_of_tu = end;
++        std::mem::swap(&mut s.ast, ast);
++        if let Some(o) = s.oven.take() {
++            *oven = *o;
++        }
++    }
++    /// PROTOTYPE: what is queued.
++    pub fn proto_state(&self) -> String {
++        let s = &self.0;
++        format!("pending={} vtable_uses={} undefined_used={}", s.inst.pending.len(), s.vtable_uses.len(), s.undefined_used.len())
++    }
+     /// Writes a snapshot of this state with the AST and Oven taken from it.
+     ///
+     /// # Errors

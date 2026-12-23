@@ -1,0 +1,6 @@
+at 0 of 64
+both 19: 16 compared, 0 different, 0 exit non-zero with A, 16 with output, 0 without a result (killed or timed out)
+both 22: 16 compared, 0 different, 0 exit non-zero with A, 16 with output, 0 without a result (killed or timed out)
+dump 19: 16 compared, 0 different, 0 exit non-zero with A, 16 with output, 0 without a result (killed or timed out)
+dump 22: 16 compared, 0 different, 0 exit non-zero with A, 16 with output, 0 without a result (killed or timed out)
+DUMPSDONE

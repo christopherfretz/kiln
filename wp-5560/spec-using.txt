@@ -1,0 +1,31 @@
+## u-T
+namespace n { struct T { }; template<class U> struct C { }; }
+using n::T; using n::C;
+constexpr info a = ^^const T;
+constexpr info b = ^^T *;
+constexpr info c = ^^struct T;
+constexpr info d = ^^T(T);
+constexpr info e = ^^C<int> *;
+constexpr info f = ^^const C<int>;
+## u-T1
+namespace n { struct T { }; template<class U> struct C { }; }
+using n::T; using n::C;
+constexpr info f = ^^C<int>;
+## u-T2
+namespace n { struct T { }; template<class U> struct C { }; }
+using n::T; using n::C;
+constexpr info f = ^^T;
+## u-T3
+namespace n { struct T { }; template<class U> struct C { }; }
+using n::T; using n::C;
+constexpr info f = ^^C;
+## u-T4
+namespace n { struct T { struct M { }; int a; }; template<class U> struct C { }; namespace k { } int f(); }
+using n::T; using n::C; namespace m { using n::T; using n::f; }
+constexpr info f = ^^T::M;
+constexpr info g = ^^m::T::a;
+## u-T5
+namespace n { int f(); template<class T> int ft(); template<class T> constexpr int vt = 1; }
+using n::f; using n::ft; using n::vt;
+constexpr info f1 = ^^ft<int>;
+constexpr info f2 = ^^vt<int>;

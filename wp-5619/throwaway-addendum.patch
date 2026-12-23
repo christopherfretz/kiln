@@ -1,0 +1,603 @@
+diff --git a/crates/kiln_ast/src/decl.rs b/crates/kiln_ast/src/decl.rs
+index 3774ab844..29491d116 100644
+--- a/crates/kiln_ast/src/decl.rs
++++ b/crates/kiln_ast/src/decl.rs
+@@ -1931,6 +1931,8 @@ pub struct ColdDeclData {
+     pub record_pack: ColdMap<DeclId, u16>,
+     /// Contract assertions (P2900): `ListId` of contract-spec indices.
+     pub contracts: ColdMap<DeclId, ListId>,
++    /// THROWAWAY WP-5619: the evaluation body of an intrinsic's specialization.
++    pub eval_bodies: ColdMap<DeclId, ListId>,
+     /// `asm("label")`.
+     pub asm_label: ColdMap<DeclId, StringLitId>,
+     /// Alignment overrides (`alignas`).
+@@ -2102,6 +2104,7 @@ impl Default for ColdDeclData {
+             dtor_delete_this: ColdMap::new("dtor_delete_this"),
+             record_pack: ColdMap::new("record_pack"),
+             contracts: ColdMap::new("contracts"),
++            eval_bodies: ColdMap::new("eval_bodies"),
+             asm_label: ColdMap::new("asm_label"),
+             alignment: ColdMap::new("alignment"),
+             deprecation: ColdMap::new("deprecation"),
+@@ -3374,6 +3377,15 @@ impl DeclArena {
+         r
+     }
+ 
++    /// THROWAWAY WP-5619.
++    pub fn retire_init(&mut self, v: DeclId) {
++        let d = self.var_mut(v);
++        d.init = None;
++        d.spec = d.spec.with_constexpr(false);
++        d.eval = VarEval::default();
++        self.bump_decl_gen();
++    }
++
+     /// Records the block-scope local object index (`Ast::local_index`,
+     /// spec/ast.md §4.2; WP-4833) on variable `v`.
+     pub fn set_local_index(&mut self, v: DeclId, index: u32) {
+diff --git a/crates/kiln_ast/src/lib.rs b/crates/kiln_ast/src/lib.rs
+index 35df7752b..0824d8922 100644
+--- a/crates/kiln_ast/src/lib.rs
++++ b/crates/kiln_ast/src/lib.rs
+@@ -70,6 +70,8 @@ mod sve_checks;
+ pub mod templates;
+ #[cfg(debug_assertions)]
+ pub mod trait_read_audit;
++#[doc(hidden)]
++pub mod unheld;
+ pub mod types;
+ mod var_def;
+ pub mod visibility;
+diff --git a/crates/kiln_ast/src/reach.rs b/crates/kiln_ast/src/reach.rs
+index 294679baf..7bce55007 100644
+--- a/crates/kiln_ast/src/reach.rs
++++ b/crates/kiln_ast/src/reach.rs
+@@ -886,6 +886,9 @@ impl<'a> Reach<'a> {
+                 if let Some(e) = x.range_init {
+                     self.mark_expr(e);
+                 }
++                for e in lists.iter::<ExprId>(x.count) {
++                    self.mark_expr(e);
++                }
+                 self.mark_stmt(x.body);
+                 for st in lists.iter::<StmtId>(x.prelude) {
+                     self.mark_stmt(st);
+diff --git a/crates/kiln_ast/src/roles.rs b/crates/kiln_ast/src/roles.rs
+index bab07b2c9..88f685a77 100644
+--- a/crates/kiln_ast/src/roles.rs
++++ b/crates/kiln_ast/src/roles.rs
+@@ -1291,6 +1291,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
+     cold("ColdDeclData", "key_function", D, D),
+     cold("ColdDeclData", "dtor_delete", D, D),
+     cold("ColdDeclData", "dtor_delete_this", D, E),
++    cold("ColdDeclData", "eval_bodies", D, L),
+     cold("ColdDeclData", "record_pack", D, v("#pragma pack value")),
+     cold("ColdDeclData", "contracts", D, SL),
+     cold("ColdDeclData", "asm_label", D, Role::StringLit),
+diff --git a/crates/kiln_ast/src/slot.rs b/crates/kiln_ast/src/slot.rs
+index 6da7bda53..82cd09c8a 100644
+--- a/crates/kiln_ast/src/slot.rs
++++ b/crates/kiln_ast/src/slot.rs
+@@ -166,6 +166,7 @@ const COLD_MAP_NAMES: &[&str] = &[
+     "dtor_delete_this",
+     "dtor_written_type",
+     "end_loc",
++    "eval_bodies",
+     "explicit_expr",
+     "expr_begin",
+     "expr_nns",
+diff --git a/crates/kiln_ast/src/stmt.rs b/crates/kiln_ast/src/stmt.rs
+index db2d6852d..66db3e8af 100644
+--- a/crates/kiln_ast/src/stmt.rs
++++ b/crates/kiln_ast/src/stmt.rs
+@@ -402,6 +402,9 @@ pub struct ExpansionData {
+     /// Expanded: one `CompoundStmt` per element, `{ decl = element;
+     /// body }` (a list of `StmtId`).
+     pub expansions: ListId,
++    /// THROWAWAY WP-5619: iterating, expanded: the counting probes
++    /// (a list of `ExprId`: `end-expr`, then as built).
++    pub count: ListId,
+     /// The `:`.
+     pub colon: Loc,
+ }
+@@ -564,6 +567,7 @@ impl Default for StmtArena {
+                 body: ds,
+                 prelude: ListId::EMPTY,
+                 expansions: ListId::EMPTY,
++                count: ListId::EMPTY,
+                 colon: Loc::INVALID,
+             }],
+             asms: vec![AsmData {
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 5fdb34c68..16f9cf3da 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -748,6 +748,13 @@ impl SyntaxJob<'_> {
+             return;
+         }
+         result.output.push_str(&tu.cfg_dump);
++        if let Ok(to) = std::env::var("KILN_UNHELD") {
++            use std::io::Write as _;
++            let t = kiln_ast::unheld::report(&tu.ast, sm, engine.error_count() > 0);
++            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to) {
++                let _ = f.write_all(t.as_bytes());
++            }
++        }
+         if a.dump_used_but_undefined {
+             crate::used_undefined::dump(&tu.ast, sm, &mut result.output);
+         }
+diff --git a/crates/kiln_oven/src/compile.rs b/crates/kiln_oven/src/compile.rs
+index 801c9f329..7b6e232dd 100644
+--- a/crates/kiln_oven/src/compile.rs
++++ b/crates/kiln_oven/src/compile.rs
+@@ -1367,6 +1367,7 @@ impl Oven {
+             && !memo
+             && f.decl.is_some()
+             && crate::kbc::inline::inlinable(&self.code, entry as usize, end).is_ok();
++        b.body_compiled(d);
+     }
+ }
+ 
+diff --git a/crates/kiln_oven/src/lib.rs b/crates/kiln_oven/src/lib.rs
+index a8ecd88e7..7e39314b4 100644
+--- a/crates/kiln_oven/src/lib.rs
++++ b/crates/kiln_oven/src/lib.rs
+@@ -432,6 +432,8 @@ pub trait SemaBridge {
+     /// evaluate nested constant expressions with `oven` meanwhile
+     /// (R-OVEN-1: spec/oven.md "Nested evaluation").
+     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>;
++    /// THROWAWAY WP-5619: the body of `f` was compiled.
++    fn body_compiled(&mut self, _f: DeclId) {}
+     /// A function-pointer call resolved to `f` in a run that records
+     /// indirect body reads.
+     fn observe_indirect_call(&mut self, _f: DeclId) {}
+diff --git a/crates/kiln_sema/src/expansion.rs b/crates/kiln_sema/src/expansion.rs
+index 51b0e8cd9..d6e1d6d06 100644
+--- a/crates/kiln_sema/src/expansion.rs
++++ b/crates/kiln_sema/src/expansion.rs
+@@ -16,7 +16,7 @@ use kiln_ast::ids::ArgListId;
+ use kiln_ast::names::DeclName;
+ use kiln_ast::stmt::{ExpansionData, ExpansionForm, StmtKind};
+ use kiln_ast::types::{AutoKeyword, Quals};
+-use kiln_ast::{DeclHead, DeclId, ExprId, ListId, QualType, StmtId};
++use kiln_ast::{RawId, DeclHead, DeclId, ExprId, ListId, QualType, StmtId};
+ use kiln_diag::{DiagClass, DiagId};
+ use kiln_oven::{EvalContext, EvalKind};
+ use kiln_source::Loc;
+@@ -37,6 +37,35 @@ use crate::templ::subst::{SubstFail, SubstResult, Substituter};
+ /// size is counted by evaluating `begin + i != end` for each `i`.
+ const MAX_ITERATING: u64 = 1 << 20;
+ 
++/// THROWAWAY WP-5619: "" (main), "a" (`__end` in the prelude, the extra
++/// iter retired), "c" (both retired), "t" (two passes: no extra iter).
++pub(crate) fn x5619() -> &'static str {
++    static X: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    X.get_or_init(|| std::env::var("KILN_X5619").unwrap_or_default())
++}
++
++thread_local! {
++    /// THROWAWAY WP-5619: the counting probes of the statements being expanded.
++    static X5619_COUNT: std::cell::RefCell<Vec<Vec<ExprId>>> = const { std::cell::RefCell::new(Vec::new()) };
++}
++fn x5619_note(e: ExprId) {
++    X5619_COUNT.with(|c| {
++        if let Some(f) = c.borrow_mut().last_mut() {
++            f.push(e);
++        }
++    });
++}
++fn x5619_len() -> usize {
++    X5619_COUNT.with(|c| c.borrow().last().map_or(0, Vec::len))
++}
++fn x5619_cut(n: usize) {
++    X5619_COUNT.with(|c| {
++        if let Some(f) = c.borrow_mut().last_mut() {
++            f.truncate(n);
++        }
++    });
++}
++
+ /// The outcome of [`Sema::expansion_count_elements`] when it does not
+ /// fall back.
+ enum OnePass {
+@@ -279,6 +308,7 @@ impl Sema<'_, '_> {
+             body,
+             prelude: ListId::EMPTY,
+             expansions: ListId::EMPTY,
++            count: ListId::EMPTY,
+             colon: h.colon,
+         };
+         if self.in_template() {
+@@ -319,6 +349,25 @@ impl Sema<'_, '_> {
+         self.builder().var(h, ty, spec, None)
+     }
+ 
++    /// THROWAWAY WP-5619: every variable of the current function declared
++    /// since `first` loses its initializer.
++    fn x5619_retire_since(&mut self, first: DeclId) {
++        self.x5619_retire_in(first, self.ctx);
++    }
++
++    /// THROWAWAY WP-5619: those of function `ctx`.
++    pub(crate) fn x5619_retire_in(&mut self, first: DeclId, ctx: DeclId) {
++        for i in first.raw()..self.ast.decls.next_id().raw() {
++            let d = DeclId::new(i);
++            if self.kind_of(d) == DeclKind::Var
++                && self.ast.decls.get(d).ctx() == Some(ctx)
++                && self.ast.decls.var(d).is_some_and(|v| v.init.is_some())
++            {
++                self.ast.decls.retire_init(d);
++            }
++        }
++    }
++
+     /// Whether `d` is the error of a use of an enclosing function's
+     /// local that cannot be captured (`err_lambda_impcap` and kin).
+     fn is_capture_error(d: &kiln_diag::Diag) -> bool {
+@@ -382,9 +431,13 @@ impl Sema<'_, '_> {
+     ) -> Option<T> {
+         let attempt = |s: &mut Self, bind: RangeBind| {
+             let tl = s.token_less_rollback_mark();
++            let first = s.ast.decls.next_id();
+             let (r, stash) = s.capturing(|s| f(s, bind));
+             let r = r.filter(|_| !stash.has_error());
+             if r.is_none() {
++                if !x5619().is_empty() {
++                    s.x5619_retire_since(first);
++                }
+                 s.rollback_token_less(tl);
+             }
+             (r, stash)
+@@ -504,18 +557,44 @@ impl Sema<'_, '_> {
+         if !ok || [begin, end].iter().any(|&v| self.ast.decls.get(v).has(DeclFlags::INVALID)) {
+             return None;
+         }
++        if let Some(e) = self.ast.decls.var(end).and_then(|x| x.init) {
++            x5619_note(e);
++        }
+         let diff = self.expansion_difference_type(begin, colon)?;
+         let inc = self.expansion_increment(begin, colon).ok()?;
+-        let prelude = vec![
++        let mut prelude = vec![
+             self.act_on_decl_stmt(&[range], range_loc),
+             self.act_on_decl_stmt(&[begin], colon),
+         ];
++        if x5619() == "a" {
++            prelude.push(self.act_on_decl_stmt(&[end], colon));
++        }
++        let r = self.expansion_iterating_rest(prelude, begin, end, bind, diff, inc, colon);
++        if matches!(x5619(), "c" | "t" | "k") {
++            self.ast.decls.retire_init(end);
++        }
++        r
++    }
++
++    #[allow(clippy::too_many_arguments, reason = "throwaway")]
++    fn expansion_iterating_rest(
++        &mut self,
++        prelude: Vec<StmtId>,
++        begin: DeclId,
++        end: DeclId,
++        bind: RangeBind,
++        diff: QualType,
++        inc: Option<DeclId>,
++        colon: Loc,
++    ) -> Option<(Vec<StmtId>, Vec<Element>)> {
+         let n = if bind == RangeBind::Runtime {
+             self.expansion_runtime_size(begin, end, diff, colon)?
+         } else if let Some(n) = self.expansion_size_difference(begin, end, colon) {
+             n
+         } else {
+-            if let Some(one) = self.expansion_count_elements(begin, end, bind, diff, colon) {
++            if x5619() != "t"
++                && let Some(one) = self.expansion_count_elements(begin, end, bind, diff, colon)
++            {
+                 return match one {
+                     OnePass::Elements(elems) => {
+                         self.expansion_increment_constant(inc, elems.len() as u64, colon)?;
+@@ -582,6 +661,7 @@ impl Sema<'_, '_> {
+         if self.is_err_expr(d) {
+             return None;
+         }
++        x5619_note(d);
+         let t = self.ety(d);
+         let t = if self.ast.exprs.get(d).value_category().is_glvalue() {
+             self.ast.types.lvalue_ref_to(t)
+@@ -610,6 +690,7 @@ impl Sema<'_, '_> {
+         if self.is_err_expr(inc) {
+             return Err(());
+         }
++        x5619_note(inc);
+         if self.ast.exprs.get(inc).kind() != ExprKind::CXXOperatorCallExpr {
+             return Ok(None);
+         }
+@@ -692,6 +773,8 @@ impl Sema<'_, '_> {
+         colon: Loc,
+     ) -> Option<OnePass> {
+         let tl = self.token_less_rollback_mark();
++        let probes = x5619_len();
++        let mut made: Vec<DeclId> = Vec::new();
+         let (r, stash) = self.capturing(|s| {
+             if !s.expansion_more(begin, end, colon)? {
+                 return Some(OnePass::Elements(Vec::new()));
+@@ -699,7 +782,21 @@ impl Sema<'_, '_> {
+             let mut elems = Vec::new();
+             for i in 0..MAX_ITERATING {
+                 let iter = s.expansion_iter(begin, i, bind, diff, colon)?;
+-                if i > 0 && !s.expansion_more(iter, end, colon)? {
++                made.push(iter);
++                let cut = x5619_len();
++                let more = i == 0 || s.expansion_more(iter, end, colon)?;
++                if i > 1 {
++                    x5619_cut(cut);
++                }
++                if !more {
++                    if x5619() == "k"
++                        && let Some(e) = s.ast.decls.var(iter).and_then(|v| v.init)
++                    {
++                        x5619_note(e);
++                    }
++                    if !x5619().is_empty() {
++                        s.ast.decls.retire_init(iter);
++                    }
+                     return Some(OnePass::Elements(elems));
+                 }
+                 let ds = s.act_on_decl_stmt(&[iter], colon);
+@@ -709,6 +806,12 @@ impl Sema<'_, '_> {
+         });
+         if r.is_none() || stash.has_error() {
+             self.rollback_token_less(tl);
++            x5619_cut(probes);
++            if !x5619().is_empty() {
++                for v in made {
++                    self.ast.decls.retire_init(v);
++                }
++            }
+             return None;
+         }
+         self.release(stash, Vec::new());
+@@ -729,6 +832,7 @@ impl Sema<'_, '_> {
+             return None;
+         }
+         let c = conv::contextually_convert_to_bool(self, ne).ok()?;
++        x5619_note(c);
+         let v = self.eval_int(c, EvalContext::new(EvalKind::Other, colon)).ok()?;
+         Some(v != 0)
+     }
+@@ -787,6 +891,7 @@ impl Sema<'_, '_> {
+                 return None;
+             }
+         };
++        x5619_note(c0);
+         match self.eval_int(c0, EvalContext::new(EvalKind::Other, colon)) {
+             Ok(0) => return Some(0),
+             Ok(_) => {}
+@@ -808,7 +913,12 @@ impl Sema<'_, '_> {
+             // memory-backed `WideInt` objects rather than `u128` scalars;
+             // keep the literal path for them.
+             for i in 1..MAX_ITERATING {
+-                if !self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)? {
++                let cut = x5619_len();
++                let more = self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)?;
++                if i > 1 {
++                    x5619_cut(cut);
++                }
++                if !more {
+                     return Some(i);
+                 }
+             }
+@@ -831,6 +941,7 @@ impl Sema<'_, '_> {
+                 return None;
+             }
+         };
++        x5619_note(c);
+         let Some(func) = self.prepare_int_eval(c, idx_var) else {
+             self.error(DiagId::sema_expansion_size_not_constant, colon);
+             return None;
+@@ -839,7 +950,10 @@ impl Sema<'_, '_> {
+             if !self.int_fits(idx_ty, i128::from(i)) {
+                 // `i` overflows a narrow integral `diff`: let `expansion_index`
+                 // emit the narrowing diagnostic on this step.
+-                if !self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)? {
++                let cut = x5619_len();
++                let more = self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)?;
++                x5619_cut(cut);
++                if !more {
+                     return Some(i);
+                 }
+                 continue;
+@@ -888,6 +1002,7 @@ impl Sema<'_, '_> {
+                 return None;
+             }
+         };
++        x5619_note(c);
+         match self.eval_int(c, EvalContext::new(EvalKind::Other, colon)) {
+             Ok(0) => Some(false),
+             Ok(_) => Some(true),
+@@ -944,7 +1059,11 @@ impl Sema<'_, '_> {
+             return None;
+         }
+         let n = self.eval_int(d, EvalContext::new(EvalKind::Other, colon)).ok()?;
+-        u64::try_from(n).ok()
++        let n = u64::try_from(n).ok();
++        if n.is_some() {
++            x5619_note(d);
++        }
++        n
+     }
+ 
+     /// N of the iterating form with a for-range-declaration that is not
+@@ -985,7 +1104,11 @@ impl Sema<'_, '_> {
+                     return None;
+                 }
+                 let n = s.eval_int(d, EvalContext::new(EvalKind::Other, colon)).ok()?;
+-                u64::try_from(n).ok()
++                let n = u64::try_from(n).ok();
++                if n.is_some() {
++                    x5619_note(d);
++                }
++                n
+             });
+             if r.is_some() && !stash.has_error() {
+                 self.release(stash, Vec::new());
+@@ -1295,6 +1418,7 @@ impl Substituter<'_, '_, '_> {
+         loc: Loc,
+     ) -> SubstResult<StmtId> {
+         let colon = data.colon;
++        let mut count: Vec<ExprId> = Vec::new();
+         let (form, prelude, elems) = match src {
+             ExpansionSource::List(es) => (
+                 ExpansionForm::Enumerating,
+@@ -1309,6 +1433,7 @@ impl Substituter<'_, '_, '_> {
+                     self.sema.ast.decls.var(data.decl).is_some_and(|v| v.spec.is_constexpr());
+                 let collecting =
+                     !self.sema.has_local_attempt_sink() && self.sema.push_attempt_collector();
++                X5619_COUNT.with(|c| c.borrow_mut().push(Vec::new()));
+                 let res = if self.sema.expansion_iterable(e, colon) {
+                     self.sema
+                         .expansion_iterating(e, constexpr, colon)
+@@ -1318,6 +1443,7 @@ impl Substituter<'_, '_, '_> {
+                         .expansion_destructuring(e, constexpr, colon)
+                         .map(|(p, el)| (ExpansionForm::Destructuring, p, el))
+                 };
++                count = X5619_COUNT.with(|c| c.borrow_mut().pop()).unwrap_or_default();
+                 if collecting {
+                     let attempts = self.sema.pop_attempt_collector();
+                     self.sema.finish_decl_init_attempts(Some(data.decl), colon, attempts);
+@@ -1331,7 +1457,8 @@ impl Substituter<'_, '_, '_> {
+         }
+         let prelude = self.sema.ast.lists.push(&prelude);
+         let expansions = self.sema.ast.lists.push(&out);
+-        let x = ExpansionData { init, prelude, expansions, ..*data };
++        let count = if x5619() == "k" { self.sema.ast.lists.push(&count) } else { ListId::EMPTY };
++        let x = ExpansionData { init, prelude, expansions, count, ..*data };
+         Ok(self.sema.builder().cxx_expansion_stmt(x, form, true, depth, loc))
+     }
+ 
+diff --git a/crates/kiln_sema/src/meta/iterate.rs b/crates/kiln_sema/src/meta/iterate.rs
+index d5a0e8502..7b07f76f7 100644
+--- a/crates/kiln_sema/src/meta/iterate.rs
++++ b/crates/kiln_sema/src/meta/iterate.rs
+@@ -11,7 +11,7 @@
+ use kiln_ast::decl::{DeclFlags, DeclKind, VarSpec};
+ use kiln_ast::names::DeclName;
+ use kiln_ast::types::{ArgView, AutoKeyword, BuiltinType, TemplateArg};
+-use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId};
++use kiln_ast::{RawId, DeclHead, DeclId, ExprId, QualType, StmtId};
+ use kiln_oven::{MetaOp, Shape};
+ use kiln_source::Loc;
+ 
+@@ -21,6 +21,22 @@ use crate::range_for::RangeInit;
+ use crate::scope::{Scope, ScopeKind};
+ use crate::templ::actions::TemplateIdRef;
+ 
++thread_local! {
++    /// THROWAWAY WP-5619: the thunks built and not compiled yet.
++    pub(crate) static X5619_THUNK: std::cell::RefCell<Vec<(DeclId, DeclId)>> =
++        const { std::cell::RefCell::new(Vec::new()) };
++}
++
++/// THROWAWAY WP-5619.
++fn x5619_log(m: &str) {
++    use std::io::Write as _;
++    if let Ok(to) = std::env::var("KILN_X5619T")
++        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to)
++    {
++        let _ = writeln!(f, "{m}");
++    }
++}
++
+ impl Sema<'_, '_> {
+     /// Whether a range argument of type `q` is read by its layout
+     /// (§3.5): a non-class, or one of the standard contiguous classes
+@@ -88,6 +104,8 @@ impl Sema<'_, '_> {
+         };
+         let loc = n.loc();
+         let tl = self.token_less_rollback_mark();
++        let first = self.ast.decls.next_id();
++        let (d0, s0, e0) = (first.raw(), self.ast.stmts.len(), self.ast.exprs.len());
+         let (body, stash) = self.in_inst_context(ctx, |s| {
+             s.capturing(|s| {
+                 s.scopes.push(Scope::new(ScopeKind::Function, Some(f)));
+@@ -98,8 +116,43 @@ impl Sema<'_, '_> {
+         });
+         if stash.has_error() || body.is_none() {
+             self.rollback_token_less(tl);
++            x5619_log(&format!("THUNK-FAILED f={f:?} op={op:?}"));
++            if !crate::expansion::x5619().is_empty() {
++                self.x5619_retire_in(first, f);
++            }
+             return Some(Err(()));
+         }
++        x5619_log(&format!(
++            "THUNK-BUILD f={f:?} op={op:?} decls=+{} stmts=+{} exprs=+{}",
++            self.ast.decls.next_id().raw() - d0,
++            self.ast.stmts.len() - s0,
++            self.ast.exprs.len() - e0
++        ));
++        X5619_THUNK.with(|t| t.borrow_mut().push((f, first)));
++        if crate::expansion::x5619() == "k" {
++            let mut out: Vec<ExprId> = Vec::new();
++            let top: Vec<StmtId> =
++                self.ast.lists.iter(self.ast.stmts.compound_body(body.expect("checked above"))).collect();
++            for mut st in top {
++                while self.ast.stmts.get(st).kind() == kiln_ast::stmt::StmtKind::CXXForRangeStmt {
++                    let r = *self.ast.stmts.range_for_data(st);
++                    let init = |v: Option<DeclId>| {
++                        v.and_then(|v| self.ast.decls.var(v)).and_then(|v| v.init)
++                    };
++                    out.extend(
++                        [init(r.begin), init(r.end), r.cond, r.inc, init(Some(r.loop_var))]
++                            .into_iter()
++                            .flatten(),
++                    );
++                    st = r.body;
++                }
++            }
++            let l = self.ast.lists.push(&out);
++            let _ = self.ast.decls.cold.eval_bodies.insert(f, l);
++        }
++        if crate::expansion::x5619() == "h" {
++            let _ = self.ast.decls.set_body(f, body.expect("checked above"));
++        }
+         Some(Ok(body.expect("checked above")))
+     }
+ 
+diff --git a/crates/kiln_sema/src/meta/mod.rs b/crates/kiln_sema/src/meta/mod.rs
+index 9e0c4a851..5dc69c14c 100644
+--- a/crates/kiln_sema/src/meta/mod.rs
++++ b/crates/kiln_sema/src/meta/mod.rs
+@@ -9,7 +9,7 @@ mod annot;
+ mod define;
+ mod ext;
+ mod gcc_names;
+-mod iterate;
++pub(crate) mod iterate;
+ mod key;
+ pub(crate) mod member;
+ pub(crate) mod names;
+diff --git a/crates/kiln_sema/src/oven_bridge.rs b/crates/kiln_sema/src/oven_bridge.rs
+index bf6402061..99acdb4e0 100644
+--- a/crates/kiln_sema/src/oven_bridge.rs
++++ b/crates/kiln_sema/src/oven_bridge.rs
+@@ -374,6 +374,20 @@ impl SemaBridge for Bridge<'_, '_, '_> {
+         self.sema.instantiate_for_oven(f, oven)
+     }
+ 
++    fn body_compiled(&mut self, f: DeclId) {
++        let x = crate::expansion::x5619();
++        if x.is_empty() || x == "h" {
++            return;
++        }
++        let hit = crate::meta::iterate::X5619_THUNK.with(|t| {
++            let mut t = t.borrow_mut();
++            t.iter().position(|&(g, _)| g == f).map(|i| t.remove(i))
++        });
++        if let Some((g, first)) = hit {
++            self.sema.x5619_retire_in(first, g);
++        }
++    }
++
+     fn observe_indirect_call(&mut self, f: DeclId) {
+         self.sema.note_indirect_lambda_call(f, self.required_eval);
+     }

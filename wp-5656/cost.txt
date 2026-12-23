@@ -1,0 +1,55 @@
+frontend/accessor-wide-emit.cpp          rc 0/0 instr 6.403G -> 6.403G (-0.000%)  RSS 67.6 -> 67.4 MiB (-0.19%)  user 2.80 -> 2.56 s
+frontend/constant-table-emit.cpp         rc 0/0 instr 8.991G -> 8.991G (+0.004%)  RSS 122.5 -> 122.9 MiB (+0.33%)  user 1.03 -> 1.05 s
+frontend/expansion-giant-obj.cpp         rc 0/0 instr 2.178G -> 2.179G (+0.021%)  RSS 43.2 -> 43.5 MiB (+0.58%)  user 0.68 -> 0.57 s
+frontend/expansion-outline-obj.cpp       rc 0/0 instr 1.925G -> 1.928G (+0.138%)  RSS 40.2 -> 40.2 MiB (+0.00%)  user 0.50 -> 0.50 s
+frontend/format-like-g.cpp               rc 0/0 instr 4.810G -> 4.812G (+0.027%)  RSS 61.0 -> 61.2 MiB (+0.41%)  user 1.34 -> 1.39 s
+frontend/member-call-chain.cpp           rc 0/0 instr 0.007G -> 0.007G (+0.017%)  RSS 15.0 -> 14.5 MiB (-3.33%)  user 0.00 -> 0.00 s
+frontend/nested-template-ids-dup.cpp     rc 0/0 instr 0.007G -> 0.007G (+0.017%)  RSS 15.0 -> 15.0 MiB (+0.00%)  user 0.00 -> 0.00 s
+frontend/nested-template-ids.cpp         rc 0/0 instr 4.327G -> 4.327G (-0.000%)  RSS 34.1 -> 34.1 MiB (-0.07%)  user 1.03 -> 1.09 s
+frontend/reflection-mangle.cpp           rc 1/1 instr 0.093G -> 0.093G (-0.002%)  RSS 25.0 -> 25.2 MiB (+1.00%)  user 0.01 -> 0.01 s
+frontend/registration-wide-obj.cpp       rc 0/0 instr 5.377G -> 5.381G (+0.078%)  RSS 56.8 -> 56.8 MiB (+0.00%)  user 0.95 -> 0.91 s
+frontend/simd-generate.cpp               rc 0/0 instr 8.112G -> 8.107G (-0.064%)  RSS 76.3 -> 77.3 MiB (+1.29%)  user 1.88 -> 1.87 s
+frontend/templates-wide-g.cpp            rc 0/0 instr 4.603G -> 4.605G (+0.036%)  RSS 81.8 -> 81.6 MiB (-0.21%)  user 0.91 -> 0.86 s
+frontend/templates.cpp                   rc 0/0 instr 3.596G -> 3.596G (+0.006%)  RSS 67.7 -> 67.7 MiB (+0.05%)  user 0.64 -> 0.66 s
+frontend/templates_deep.cpp              rc 0/0 instr 0.907G -> 0.907G (+0.001%)  RSS 57.8 -> 57.2 MiB (-0.87%)  user 0.08 -> 0.08 s
+frontend/templates_wide.cpp              rc 0/0 instr 4.595G -> 4.599G (+0.104%)  RSS 81.2 -> 82.0 MiB (+0.98%)  user 0.92 -> 0.87 s
+frontend/trial-folds.cpp                 rc 0/0 instr 11.374G -> 11.374G (-0.001%)  RSS 132.6 -> 132.9 MiB (+0.17%)  user 2.51 -> 2.82 s
+frontend/using-virtual-lattice.cpp       rc 0/0 instr 0.037G -> 0.037G (+0.179%)  RSS 23.8 -> 23.2 MiB (-2.11%)  user 0.00 -> 0.00 s
+frontend/virtual-dtor-chain.cpp          rc 0/0 instr 3.259G -> 3.260G (+0.022%)  RSS 33.8 -> 34.0 MiB (+0.74%)  user 0.35 -> 0.32 s
+frontend/virtual-lattice-emit.cpp        rc 0/0 instr 0.110G -> 0.110G (-0.090%)  RSS 24.8 -> 25.2 MiB (+2.02%)  user 0.01 -> 0.01 s
+frontend/virtual-lattice.cpp             rc 0/0 instr 0.154G -> 0.154G (-0.020%)  RSS 24.8 -> 24.5 MiB (-1.01%)  user 0.01 -> 0.01 s
+oven/builtins-memcpy.cpp                 rc 0/0 instr 0.066G -> 0.066G (+0.003%)  RSS 23.0 -> 22.8 MiB (-1.09%)  user 0.00 -> 0.00 s
+oven/builtins-popcount.cpp               rc 0/0 instr 1.376G -> 1.376G (+0.000%)  RSS 22.5 -> 22.5 MiB (+0.00%)  user 0.07 -> 0.07 s
+oven/builtins-strlen.cpp                 rc 0/0 instr 0.092G -> 0.092G (+0.002%)  RSS 22.8 -> 22.8 MiB (+0.00%)  user 0.00 -> 0.01 s
+oven/churn-list.cpp                      rc 0/0 instr 0.396G -> 0.396G (+0.000%)  RSS 23.0 -> 23.0 MiB (+0.00%)  user 0.02 -> 0.02 s
+oven/churn-mixed.cpp                     rc 0/0 instr 0.082G -> 0.082G (+0.001%)  RSS 22.2 -> 22.5 MiB (+1.12%)  user 0.00 -> 0.00 s
+oven/churn-string.cpp                    rc 0/0 instr 10.982G -> 10.982G (-0.000%)  RSS 23.2 -> 23.5 MiB (+1.08%)  user 0.61 -> 0.58 s
+oven/churn-tree.cpp                      rc 0/0 instr 0.475G -> 0.475G (+0.000%)  RSS 23.8 -> 24.0 MiB (+1.05%)  user 0.03 -> 0.03 s
+oven/churn-vector.cpp                    rc 0/0 instr 13.959G -> 13.959G (+0.000%)  RSS 23.0 -> 23.8 MiB (+3.26%)  user 0.75 -> 0.75 s
+oven/class-churn.cpp                     rc 0/0 instr 3.333G -> 3.333G (+0.000%)  RSS 25.2 -> 25.2 MiB (+0.00%)  user 0.24 -> 0.24 s
+oven/fib.cpp                             rc 0/0 instr 0.008G -> 0.008G (+0.010%)  RSS 22.0 -> 22.0 MiB (+0.00%)  user 0.00 -> 0.00 s
+oven/inplace-alloc.cpp                   rc 0/0 instr 3.485G -> 3.485G (+0.002%)  RSS 51.8 -> 52.0 MiB (+0.48%)  user 0.63 -> 0.60 s
+oven/inplace-union.cpp                   rc 1/1 instr 2.102G -> 2.102G (-0.003%)  RSS 51.2 -> 51.8 MiB (+0.98%)  user 0.55 -> 0.54 s
+oven/sieve-nohdr.cpp                     rc 0/0 instr 0.163G -> 0.163G (+0.002%)  RSS 22.8 -> 22.8 MiB (+0.00%)  user 0.01 -> 0.01 s
+oven/sieve.cpp                           rc 0/0 instr 3.065G -> 3.065G (+0.015%)  RSS 56.0 -> 56.5 MiB (+0.89%)  user 0.78 -> 0.61 s
+oven/soa.cpp                             rc 0/0 instr 1.252G -> 1.252G (+0.004%)  RSS 23.2 -> 23.5 MiB (+1.08%)  user 0.07 -> 0.07 s
+oven/sort-nohdr.cpp                      rc 0/0 instr 0.429G -> 0.429G (+0.000%)  RSS 23.0 -> 22.0 MiB (-4.35%)  user 0.02 -> 0.02 s
+oven/sort.cpp                            rc 0/0 instr 3.571G -> 3.571G (+0.003%)  RSS 56.2 -> 56.2 MiB (+0.00%)  user 0.75 -> 0.76 s
+oven/string-view-find-if.cpp             rc 0/0 instr 9.066G -> 9.066G (+0.002%)  RSS 41.5 -> 42.0 MiB (+1.23%)  user 0.91 -> 0.84 s
+oven/string-view-pairs.cpp               rc 0/0 instr 9.013G -> 9.014G (+0.004%)  RSS 39.8 -> 39.8 MiB (+0.00%)  user 0.93 -> 0.87 s
+oven/string.cpp                          rc 0/0 instr 4.237G -> 4.237G (-0.001%)  RSS 58.8 -> 59.7 MiB (+1.59%)  user 0.84 -> 0.71 s
+oven/switch-dense.cpp                    rc 0/0 instr 5.130G -> 5.130G (+0.000%)  RSS 22.5 -> 22.8 MiB (+1.11%)  user 0.30 -> 0.29 s
+oven/table-nohdr.cpp                     rc 0/0 instr 0.910G -> 0.910G (+0.000%)  RSS 22.8 -> 23.2 MiB (+2.20%)  user 0.05 -> 0.05 s
+oven/table.cpp                           rc 0/0 instr 3.642G -> 3.642G (+0.004%)  RSS 57.0 -> 57.2 MiB (+0.44%)  user 0.69 -> 0.74 s
+oven/time-trace.cpp                      rc 0/0 instr 4.649G -> 4.649G (+0.000%)  RSS 22.2 -> 22.5 MiB (+1.12%)  user 0.25 -> 0.24 s
+oven/trial-rollback.cpp                  rc 0/0 instr 0.776G -> 0.776G (+0.000%)  RSS 22.5 -> 22.5 MiB (+0.00%)  user 0.04 -> 0.05 s
+oven/vector-alloc.cpp                    rc 0/0 instr 9.206G -> 9.207G (+0.007%)  RSS 65.0 -> 65.2 MiB (+0.40%)  user 1.30 -> 1.24 s
+oven/virtual-dispatch.cpp                rc 0/0 instr 0.269G -> 0.269G (+0.001%)  RSS 23.8 -> 23.0 MiB (-3.16%)  user 0.01 -> 0.01 s
+oven/wide-struct-read.cpp                rc 0/0 instr 6.928G -> 6.928G (+0.000%)  RSS 41.0 -> 41.2 MiB (+0.50%)  user 0.46 -> 0.45 s
+oven/wide-struct-store.cpp               rc 0/0 instr 1.810G -> 1.810G (-0.000%)  RSS 44.8 -> 44.7 MiB (-0.02%)  user 0.16 -> 0.22 s
+all-headers libstdc++ 17                 rc 0/0 instr 6.628G -> 6.628G (-0.000%)  RSS 76.3 -> 77.4 MiB (+1.43%)  user 1.55 -> 1.29 s
+all-headers libstdc++ 20                 rc 0/0 instr 9.955G -> 9.955G (+0.006%)  RSS 99.9 -> 99.4 MiB (-0.40%)  user 2.49 -> 2.51 s
+all-headers libstdc++ 23                 rc 0/0 instr 10.877G -> 10.880G (+0.020%)  RSS 103.9 -> 104.1 MiB (+0.22%)  user 2.96 -> 3.13 s
+all-headers libc++ 17                    rc 0/0 instr 6.682G -> 6.683G (+0.011%)  RSS 85.2 -> 85.3 MiB (+0.17%)  user 1.65 -> 1.77 s
+all-headers libc++ 20                    rc 0/0 instr 9.092G -> 9.093G (+0.005%)  RSS 98.1 -> 98.1 MiB (-0.07%)  user 2.63 -> 2.70 s
+all-headers libc++ 23                    rc 0/0 instr 10.163G -> 10.163G (+0.003%)  RSS 109.2 -> 109.3 MiB (+0.18%)  user 2.92 -> 2.70 s

@@ -1,0 +1,5 @@
+# WP-5686 state
+- Worktree $B/worktrees/wp-5685-mut, branch ext/wp-5686 = c2593ca13 (merged with WP-5685 accf41615). h1/kiln++ = optimised build of the product code (before 7bedbc7eb, which only removes verifier lines).
+- mut.sum: 12 mutants killed, `verify` survived -> lines removed (probe.txt: never reached in 341 files, nor over a PCH).
+- kd/h1-22.sum: 270 ?->number (238 cert=1, 32 >0), 4 lost keys (sizeof clauses, no lookup), 0 number->?, 0 cert fall, 0 rows fall, exit codes equal. 8 coverage points complete -> incomplete(key-account): lambdas requires-enclosing-local:49:44,57 (complete on main too; key misses `HE`), init-capture-requires-clause-odr-used:15:72,74, init-capture-pack-requires-clause:8:72,74, p5-generic-lambda-requirement-order:58:61,82 (these 6 incomplete(uncovered) on main; member template control on main reads the same key-account). 10 points -> complete.
+- dig.py: 72/72 digest inputs same. post6w.sh runs: kd/h1-19, tab6-h1.txt, kd/rc-h1-*, kd/ir-h1-*. g1.sh: gates (ws-results.txt).
