@@ -1110,7 +1110,11 @@ pays nothing for it.
   after noting "initializer of 'cx' is not a constant expression". So
   `const int cx = __builtin_is_constant_evaluated() ? x : 9;` reads 9 in
   a fold (`int a[cx]` is folded to a constant array, `__builtin_constant_p(cx)`
-  is true) while a strict read still faults with that note; an
+  is true) while a strict read still faults with that note. That value is
+  computed once, at the declaration (`Sema::settle_static_init`, spec/ast.md
+  §25.1), and thawed from `VarEval::folded` (`Oven::folded_var`): a later read
+  evaluates no initializer of a variable that has a verdict, so what is
+  defined in between changes nothing (WP-5804). An
   initializer that does not fold either (`const int cy = x;`) leaves an
   external object. `__builtin_constant_p`'s speculation is itself a lax
   fold (`RunState::lax` and `Memory::lax` set for its region, as clang's
@@ -1125,6 +1129,11 @@ pays nothing for it.
   so every read faults in either mode; a global met mid-initialization
   (`VarEvalState::Evaluating`) is resolved provisionally, for that
   evaluation only.
+  An automatic variable has the same verdict (`Oven::automatic_init_folds`,
+  WP-5804): constant, not constant with a folded value, or neither. A trial
+  that ended because a host call was refused, or because evaluations were
+  nested too deeply for the native stack, has none, and the variable is
+  resolved for that evaluation only.
   A genuinely non-constant bound (a pointer to a non-`const` variable, or
   any function-scope bound, which clang does not fold) stays a variable
   length array (tests `expr.const/lax-fold-through-pointer.cpp`,

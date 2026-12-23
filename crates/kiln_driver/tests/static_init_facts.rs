@@ -326,21 +326,19 @@ fn inline_and_variable_templates() {
     );
 }
 
-/// An evaluation that hits a budget gives no verdict: not evaluated, and
-/// why; code generation then decides on its own.
+/// An evaluation that stops at a limit is a verdict (WP-5804): the variable is
+/// initialized at start-up.
 #[test]
-fn failed_evaluation_is_not_evaluated() {
-    let not_evaluated = |why| StaticInitFact { init: NotEvaluated(why), destruction: None };
+fn a_limit_is_a_verdict() {
     let deep = "constexpr int g(int n) { return n ? g(n - 1) : 0; }\n\
                 int deep = g(100000);\n";
-    check(deep, &[], &[("deep", not_evaluated(NotEvaluatedWhy::DepthLimit))]);
+    check(deep, &[], &[("deep", fact(Dynamic, Trivial))]);
     let steps = "constexpr int loop(int n) { int s = 0; for (int i = 0; i < n; ++i) s += i; return s; }\n\
                  int steps = loop(1000000);\n";
-    check(
-        steps,
-        &["-fconstexpr-steps=1000"],
-        &[("steps", not_evaluated(NotEvaluatedWhy::StepLimit))],
-    );
+    check(steps, &["-fconstexpr-steps=1000"], &[("steps", fact(Dynamic, Trivial))]);
+    let memory = "constexpr int f(int n) { int *p = new int[n]{}; delete[] p; return 3; }\n\
+                  int memory = f(4000);\n";
+    check(memory, &["-fconstexpr-memory=4k"], &[("memory", fact(Dynamic, Trivial))]);
 }
 
 /// An initializer with errors is not evaluated.

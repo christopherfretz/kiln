@@ -302,6 +302,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// declaration, so a variable whose initializer uses something defined later
 /// in the unit is not constant-initialized; an older image holds the value
 /// computed at the end of the unit, which an importer would emit.
+/// Version 305 (WP-5804) carries that verdict: the evaluation word says of a
+/// variable that is not constant whether it is final and names the value it
+/// folds to at its declaration. An importer of an older image would evaluate
+/// the initializer again.
 pub const IMAGE_VERSION: u32 = 305;
 
 /// "None" in an index or offset field.

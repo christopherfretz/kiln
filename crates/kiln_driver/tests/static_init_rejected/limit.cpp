@@ -1,6 +1,6 @@
 // Known difference (WP-5683, spec/ast.md 25.1): a class object initialized
 // through a constructor and a reference keep the constant evaluation's value
-// (1005), where clang folds again (5005; `object_enum` 1005 at 19) and
+// (1005; `object_enum` 5005 at 22), where clang folds again (5005; `object_enum` 1005 at 19) and
 // initializes `reference` dynamically. An object with an initializer
 // list is right.
 extern "C" int printf(const char *, ...);

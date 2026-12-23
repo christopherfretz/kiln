@@ -161,8 +161,13 @@ and is evaluated once where the program says. Kiln's entry points
   definition (`try_fold`, `fold_rvalue`, `fold_manifest`,
   `fold_object_size`, `fold_for_overflow`, `warn_constant_evaluated`,
   `check_contract_init`, `evaluate_call`, `evaluate_potential`,
-  `has_constant_destruction`). Such a fold is "not constant", as for
-  any other effect it cannot have.
+  `has_constant_destruction`, `automatic_init_folds`). Such a fold is "not
+  constant", as for any other effect it cannot have. It is no verdict on a
+  variable, though (WP-5804): when it stopped because a host call was refused
+  (`Host::refused`), nothing is recorded, and the evaluation that must be
+  constant runs the initializer and the call. Every other reason a trial
+  stops for, a step, depth or memory limit included, is a verdict and final
+  (spec/ast.md §25.1).
 - **Speculative: an error.** An evaluation that asks whether something
   is a constant expression to decide what the program means is refused
   with the error `host call during speculative evaluation` at the call,

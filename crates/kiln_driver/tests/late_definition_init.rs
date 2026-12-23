@@ -317,34 +317,29 @@ fn module_value(src: &Path, text: &str, flags: &[&str]) -> (String, String) {
     (got.clone(), v.rsplit(' ').next().unwrap().to_owned())
 }
 
-/// In a unit of a named module clang emits the variables that must be
-/// emitted at the end of the unit, where the later definition is seen (55).
-/// One emitted only for its initializer's side effects (internal or inline
-/// linkage) and a static local are dynamic (0) at level 22; an interface
-/// unit has none at level 19. A static local in an `export` block waits for
-/// the end of the block.
+/// A named module does not differ from another unit: `v` is started, whether
+/// clang emits it at the end of the unit, where it sees the later definition
+/// and has 55 as data, or not (WP-5804).
 #[test]
 fn module_units() {
     let dir = scratch::scratch("late_definition_init_module");
     let late = "constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }";
-    for (name, form, use_, at_22) in [
-        ("ext-const", "extern const int v; const int v=f(0);", "&v", 55),
-        ("ext", "int v=f(0);", "&v", 55),
-        ("internal-const", "static const int v=f(0);", "&v", 0),
-        ("internal", "static int v=f(0);", "&v", 0),
-        ("inline-const", "inline const int v=f(0);", "&v", 0),
-        ("inline", "inline int v=f(0);", "&v", 0),
-        ("tls", "thread_local int v=f(0);", "&v", 55),
-        ("static-tls", "static thread_local int v=f(0);", "&v", 0),
-        ("member-const", "struct S{ static const int v; }; const int S::v=f(0);", "&S::v", 55),
-        ("member", "struct S{ static int v; }; int S::v=f(0);", "&S::v", 55),
-        ("member-inline", "struct S{ static inline int v=f(0); };", "&S::v", 0),
-        ("local-const", "const int*g(){ static const int v=f(0); return &v; }", "g()", 0),
-        ("local", "int*g(){ static int v=f(0); return &v; }", "g()", 0),
-        ("local-inline", "inline int*g(){ static int v=f(0); return &v; }", "g()", 55),
+    for (name, form, use_) in [
+        ("ext-const", "extern const int v; const int v=f(0);", "&v"),
+        ("ext", "int v=f(0);", "&v"),
+        ("internal-const", "static const int v=f(0);", "&v"),
+        ("internal", "static int v=f(0);", "&v"),
+        ("inline-const", "inline const int v=f(0);", "&v"),
+        ("inline", "inline int v=f(0);", "&v"),
+        ("tls", "thread_local int v=f(0);", "&v"),
+        ("static-tls", "static thread_local int v=f(0);", "&v"),
+        ("member-const", "struct S{ static const int v; }; const int S::v=f(0);", "&S::v"),
+        ("member", "struct S{ static int v; }; int S::v=f(0);", "&S::v"),
+        ("member-inline", "struct S{ static inline int v=f(0); };", "&S::v"),
+        ("local-const", "const int*g(){ static const int v=f(0); return &v; }", "g()"),
+        ("local", "int*g(){ static int v=f(0); return &v; }", "g()"),
+        ("local-inline", "inline int*g(){ static int v=f(0); return &v; }", "g()"),
     ] {
-        // Not `*&v`: clang evaluates `v` for such a read and keeps the
-        // failure (spec/ast.md §25.1, the known differences).
         let decl = format!("constexpr int f(int); {form}");
         let use_ = format!("int use(){{ const int*p={use_}; return *p; }}");
         for (unit, text) in [
@@ -358,30 +353,32 @@ fn module_units() {
             ),
         ] {
             let src = dir.join(format!("{name}-{unit}.cppm"));
-            for (level, want) in [("-fclang-compat=22", at_22), ("-fclang-compat=19", 55)] {
+            for level in ["-fclang-compat=22", "-fclang-compat=19"] {
                 let (all, got) = module_value(&src, &text, &[level]);
-                assert_eq!(got, want.to_string(), "{name} {unit} {level}: {all}");
+                assert_eq!(got, "0", "{name} {unit} {level}: {all}");
+                assert!(all.contains("init 1") || all.contains("guard 1"), "{name} {unit}: {all}");
             }
         }
     }
     let local = "int*g(){ static int v=f(0); return &v; }";
-    for (name, text, at_22) in [
-        ("export", format!("constexpr int f(int);\nexport {local}\n{late}\n"), 0),
-        ("block", format!("export {{ constexpr int f(int);\n{local} }}\n{late}\n"), 0),
-        ("block-late", format!("export {{ constexpr int f(int);\n{local}\n{late} }}\n"), 55),
+    for (name, text) in [
+        ("export", format!("constexpr int f(int);\nexport {local}\n{late}\n")),
+        ("block", format!("export {{ constexpr int f(int);\n{local} }}\n{late}\n")),
+        ("block-late", format!("export {{ constexpr int f(int);\n{local}\n{late} }}\n")),
     ] {
         let src = dir.join(format!("{name}.cppm"));
-        for (level, want) in [("-fclang-compat=22", at_22), ("-fclang-compat=19", 55)] {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
             let (all, got) = module_value(&src, &format!("export module A;\n{text}"), &[level]);
-            assert_eq!(got, want.to_string(), "{name} {level}: {all}");
+            assert_eq!(got, "0", "{name} {level}: {all}");
+            assert!(all.contains("guard 1"), "{name} {level}: {all}");
         }
     }
 }
 
-/// An importer emits an inline variable of the module with clang's value,
-/// from the module's declaration image and from its text: the failed
-/// evaluation of the module unit is not carried, and the importer folds the
-/// initializer at the end of its unit.
+/// An importer has the verdict the module unit took on an inline variable,
+/// from the module's declaration image and from its text: it starts it (55),
+/// as g++. clang folds the initializer again at the end of the importer's
+/// unit and has 55 as data (WP-5804).
 #[test]
 fn imported_inline_variable() {
     let dir = scratch::scratch("late_definition_init_import");
@@ -401,7 +398,8 @@ fn imported_inline_variable() {
             output(&[TRIPLE, image, "-x", "c++-module", "--precompile", &interface, "-o", &pcm]);
             let text = "import M;\nint main() { const int *p = &v; return *p; }\n";
             let (all, got) = module_value(Path::new(&main), text, &[image, &import]);
-            assert_eq!(got, "55", "{ty} {image}: {all}");
+            assert_eq!(got, "0", "{ty} {image}: {all}");
+            assert!(all.contains("guard 1"), "{ty} {image}: {all}");
         }
     }
 }
@@ -432,7 +430,7 @@ fn image_from_before_the_verdict_is_refused() {
     let text = "import M;\nint main() { const int *p = &v; return *p; }\n";
     let import = format!("-fmodule-file=M={pcm}");
     let (all, got) = module_value(Path::new(&main), text, &[image, &import]);
-    assert_eq!(got, "55", "{all}");
+    assert_eq!(got, "0", "{all}");
     let o = kiln(&[TRIPLE, image, "-v", "-fsyntax-only", &import, &main]).output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.success(), "{err}");

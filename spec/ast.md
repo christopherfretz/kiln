@@ -29384,18 +29384,36 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     namespace-scope or static member variable, ordered or unordered per
     [basic.start.dynamic]), on first use (a static local, guarded), or
     per thread (`thread_local`).
-- **The verdict is taken at `v`'s declaration, once** (WP-5584). Whether
-  `e` is a constant initializer is evaluated where sema completes `v`'s
-  definition (`Sema::settle_static_init`) and written to `VarData.eval`
-  (§9.2), for every variable of static or thread storage, `const` or not.
-  An entity defined after `v` (a `constexpr` function, a `const` object,
-  a friend defined by a later instantiation) does not make `e` constant.
+- **The verdict is taken at `v`'s declaration, once, and is final** (WP-5584,
+  WP-5804). Whether `e` is a constant initializer is evaluated where sema
+  completes `v`'s definition (`Sema::settle_static_init`; for an
+  instantiation, where its initializer is instantiated) and written to
+  `VarData.eval` (§9.2), for every variable of static or thread storage,
+  `const` or not, and for every automatic `const` object and reference, whose
+  value a later evaluation can ask for. An entity defined after `v` (a
+  `constexpr` function, a `const` object, a friend defined by a later
+  instantiation) does not make `e` constant.
+  A variable that is not constant there is never usable in constant
+  expressions later, and nothing evaluates its initializer again: after
+  `extern const int v; static const int m = v + 1; extern const int v = 4;`
+  the variable `m` is initialized at start-up, `__builtin_constant_p(m)` is
+  false and `int a[m];` at namespace scope is an error, in every compile. The
+  answer does not depend on what read `m` before `v` was defined, on a warning
+  option, `-w` or a system header, or on the order of evaluations. (Before
+  WP-5804 it did: a warning analysis that evaluated `m` early kept the
+  failure, and without one a later read tried again and succeeded.)
   The verdict is `v`'s own: the instantiations of a template that share
   one non-dependent initializer can differ (`kiln_codegen`
   `Folds::get_var`). `fold::prepass` evaluates in C++ only a variable
   sema left `NotEvaluated`: a scalar literal, signed or converted, is not
   evaluated at the declaration, as nothing declared later changes its
   answer.
+- **What is no verdict.** An evaluation that stops at a step, depth or memory
+  limit is one: not constant. So the limits are part of what a stored verdict
+  depends on (§25.5). Two reasons are none, and a later read evaluates the
+  initializer: a host call that a silent evaluation refuses
+  (spec/host-calls.md §4), as it says nothing about the program, and an
+  initializer nested too deeply for the native stack left where it is checked.
 - **A constant whose template gets its definition later.** The verdict
   needs the value of the constants that `e` reads. An instantiation that
   shares the non-dependent `e` with its pattern names them again
@@ -29429,69 +29447,37 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   int x = X<int>::m;` with `f` defined last is *constant* in kiln and
   clang, dynamic in g++. The fact does not say so. A reason on
   *constant* is reserved for it (§25.3).
-- **Where the fold outside a constant context runs.** clang emits a
-  variable that must be emitted (one whose linkage is not discardable,
-  or that is `used`, or whose destruction is not constant) at its
-  declaration, or, inside a namespace, a braced linkage specification or
-  an `export` block, at the end of the outermost of these; an
-  instantiation is always emitted at its declaration. A static local is
-  emitted there when every function around it is (not an inline,
-  internal or implicitly instantiated one, unless `used` or a
-  constructor function). A variable that must be emitted only because
-  its initializer may have side effects (any call has) keeps the failed
-  evaluation of its declaration, except an aggregate with an initializer
-  list, which clang folds element by element where it emits the
-  variable. When the fold fails at that place sema marks the variable
-  (`VarSpec::is_init_final`, bit 24, `Ast::is_init_final`): it is
-  *dynamic*, code generation does not fold it again and no read of it
-  evaluates the initializer again. So with `constexpr int f(); int v =
-  f();` and `f` defined after it, `v` is *dynamic* at file scope and
-  *early static* when a namespace holds all three. Any other variable is
-  emitted at the end of the unit, and the fold there sees the later
-  definitions: `template <class T> int t() { static const int v = f();
-  return v; }` with `t<int>` instantiated before `f` is defined is
-  *early static*.
-- **Named modules.** In the purview of a named module the variables that
-  must be emitted wait for the end of the unit (static locals do not), an
-  explicitly instantiated static data member included (known difference
-  5). An
-  interface unit at `-fclang-compat=19` marks none. The global module
-  fragment of an implementation unit is treated at that level as that of
-  an interface unit (the kind of the unit is not known yet). A variable
-  read back from an imported unit is never marked, whether the importer
-  reads the module's image or its text.
-- **Known differences from clang.** (1) clang keeps a failed evaluation
-  that anything asked for between the declaration and the emission, so
-  that `template <class T> int t() { static const int v = f(); return v;
-  }`, whose `return` reads `v`, is dynamic with a guard; kiln folds it
-  (*early static*). The value is the same, but not when it is set: after
-  `extern const int k; static const int v = k + 1; int q = v;` with `k`
-  defined next, clang runs an initializer for `v` where kiln emits its
-  value, so a tool that needs every start-up initializer clang runs must
-  not trust *early static* (WP-5804). *Constant* for a variable defined
-  after a const variable that was not constant at its own definition is
-  unproven: it depends on which analyses happen to read the variable
-  first (warning options, system headers, order, the form of the read);
-  known difference, WP-5804.
-  With `int h() { return v + 1; }` in place of `q`, `int w =
-  __builtin_constant_p(v) ? 6 : run();` after `k` is *dynamic* as in
-  clang, but with `-w`, or with `v` and `h` in a system header,
-  *constant* with 6, where clang and g++ start it and get what `run()`
-  returns: the flag changes what the program computes. With `if (v) g();`
-  as the read, only `-Weverything` makes it *dynamic*. In an inline or
-  `static` function an earlier evaluation of an expression that names
-  `v` asks so too, for example an operand of arithmetic or
-  `__builtin_constant_p(v)` as a condition (`?:`, `if`; the latter in
-  clang only without `-w`, as a warning evaluates it): the builtin is
-  then false in clang and true in kiln. In a named module's purview
-  clang 22 does so for an external `const` or `thread_local` variable
-  read before the end of the unit when it compiles the interface in one
-  step, not when it compiles its `.pcm`. (2) The fold outside a constant
+- **Where the fold outside a constant context runs.** At the declaration too,
+  once: the value `e` folds to there is written with the verdict
+  (`VarEval::folded`), and code generation emits it and every later fold reads
+  it. One that does not fold marks the variable (`VarSpec::is_init_final`, bit
+  24, `Ast::is_init_final`): it is *dynamic*. A fold that reads another
+  variable without a value fails, so *early static* means that nothing defined
+  later was needed. The unit's kind, the enclosing namespace and linkage make
+  no difference, nor does where the variable is emitted. An importer takes the
+  verdict from the module file or takes it again at the declaration in the
+  replayed text (§25.5).
+- **Known differences from clang.** (1) In clang the verdict is not taken at
+  the declaration alone. Its evaluator caches the result of the first
+  evaluation that anything asks for, and tries a variable without one again.
+  Of a variable of static storage nothing asks at the declaration of a `const`
+  integer whose initializer names something not yet defined, so in the program
+  above clang finds `m` constant (5) if nothing read it before `v` was defined
+  and not constant if something did, a warning included. And the fold outside
+  a constant context runs where clang emits the variable: at the end of the
+  outermost namespace, linkage specification or `export` block, or of the
+  unit for an inline or internal one that is not used before, the static local
+  of an inline function or of a template and what a named module declares. So
+  `namespace N { constexpr int f(); int v = f(); constexpr int f() { return 1;
+  } }` starts with `v` 1 in clang and at start-up in kiln. The value is the
+  same when the program does not look before `v` is initialized. kiln follows
+  the text ([expr.const]: usable in constant expressions is decided by the
+  initializing declaration) and g++, which starts each of these variables
+  (docs/status/deviations.md; `crates/kiln_driver/tests/late_definition_init`
+  has a row for each form). (2) The fold outside a constant
   context runs in kiln for the types and forms named above; clang folds
   any initializer, so `static P v = P{f(), 2};` in a function template
-  is *dynamic* in kiln (the same value). An unused internal or inline
-  aggregate that folds at the end of its namespace is not emitted; clang
-  emits it. (3) An index before the start of an array of unknown bound
+  is *dynamic* in kiln (the same value). (3) An index before the start of an array of unknown bound
   (`&a[-1] - a`) does not fold in kiln, nor does one past the bound of a
   completed array, which clang folds too: *dynamic* (WP-4443). (4) A
   variable that is neither of a type named above nor initialized by an
@@ -29503,16 +29489,7 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   evaluation: clang calls it not constant and folds it again, where
   `__builtin_is_constant_evaluated()` is false. The storage is static in
   both for an object; clang initializes such a reference dynamically
-  (WP-5683, the second fold for every type). (5) A static data member of
-  a class template that is explicitly instantiated in a named module's
-  unit, in its purview or its global module fragment, before something
-  its initializer needs is defined waits in kiln for the end of the
-  unit, where it is *early static*. clang emits it at the instantiation,
-  so it is dynamic, at 19 in an implementation unit, at 22 also in an
-  interface unit compiled in one step (not when clang compiles the
-  `.pcm`, nor an interface unit at 19). A static local of the purview is
-  dynamic in kiln at 22 as in clang's one-step compile; when clang
-  compiles the `.pcm` it folds it at the end of the unit (WP-5723).
+  (WP-5683, the second fold for every type).
 - C has no dynamic initialization, no verdict here and no mark.
 - **Destruction** ([basic.start.term]):
   - a trivially destructible type, or a reference: *trivial*, except a
@@ -29548,11 +29525,11 @@ on the declaration that holds its initializer (else its definition);
 
 Each variable is evaluated at most once for the verdict, at its
 declaration (§25.1), which writes `VarData.eval` (`Value(id)` or
-`NotConstant`; a resource limit writes nothing), as clang's
+`NotConstant`, a resource limit included), as clang's
 `CheckCompleteVariableDeclaration` caches it. One still `NotEvaluated`
 at the end of the unit (a scalar literal, a variable read back from an
-imported unit's image, one whose evaluation hit a limit) is evaluated and
-written then. Code
+imported unit's image, one whose evaluation was refused a host call) is
+evaluated and written then. Code
 generation emits a *constant* variable's value from `eval`, and reruns
 only the early-static fold (the same `Oven::fold_static_fallback` the
 decision ran).
@@ -29564,12 +29541,13 @@ variable that is only zero-initialized.
 
 Not decided, `NotEvaluated(why)` (code generation then decides on its
 own as before): `invalid` (an invalid declaration), `init-errors` (an
-initializer with errors), `step-limit`, `depth-limit`, `memory-limit`
-(the evaluation hit a budget), `stack` (too little native stack, or a
+initializer with errors), `stack` (too little native stack, or a
 variable caught mid-evaluation), `flexible-array-member` (a GNU flexible
 array member given elements: folded apart from the object),
 `fp-environment` (a static local whose initializer is not constant, in a
-unit with an environment-dependent floating-point state). A
+unit with an environment-dependent floating-point state). `step-limit`,
+`depth-limit` and `memory-limit` keep their numbers and are no longer
+recorded: an evaluation that stops at a limit is a verdict (WP-5804). A
 value-dependent initializer has no fact.
 
 ### 25.3 Storage

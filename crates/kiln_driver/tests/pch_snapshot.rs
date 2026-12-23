@@ -464,7 +464,7 @@ static_assert(alignof(typename [: saved :]) == 16);
 
     /// WP-5584: a snapshot without the verdicts taken at the declarations of
     /// the prefix's variables would give them the answer of the end of the
-    /// unit: it is refused, and the variables get clang's. So is one of the
+    /// unit: it is refused and the header replayed. So is one of the
     /// policies 1 and 2, whose evaluation words do not hold a final verdict
     /// nor the value of a fold at the declaration (WP-5804).
     #[test]

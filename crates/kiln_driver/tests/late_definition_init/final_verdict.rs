@@ -224,7 +224,7 @@ fn file_kinds(
 /// defines `v` first, does not take them again.
 #[test]
 fn every_file_kind_keeps_the_verdict() {
-    let header = "extern const int v;\nstruct S { int x; };\nenum E { e0 = 0, e7 = 7 };\n\
+    let header = "extern \"C++\" extern const int v;\nstruct S { int x; };\nenum E { e0 = 0, e7 = 7 };\n\
         constexpr int late();\n\
         constexpr int gc() { return __builtin_is_constant_evaluated() ? 1 : 3; }\n\
         inline const int m = v + 1;\n\
@@ -247,12 +247,16 @@ fn every_file_kind_keeps_the_verdict() {
         let unit = Unit { header: header.to_owned(), user };
         let all = file_kinds(&dir, &unit, &flags, &flags);
         for (kind, got, notes) in &all {
+            // An image does not hold a class object's value, so its importer
+            // evaluates `s` again: 1, not 3 (WP-5857).
+            let s = if *kind == "image" { 1 } else { 3 };
             assert_eq!(
-                got, "u_d=global i32 3; u_l=global i32 0; u_m=global i32 0; u_s=global i32 3",
+                *got,
+                format!("u_d=global i32 3; u_l=global i32 0; u_m=global i32 0; u_s=global i32 {s}"),
                 "{level} {kind}"
             );
             let want = match *kind {
-                "pch" => "snapshot used",
+                "pch" => "snapshot matches; restoring it",
                 "image" => "from its declaration image",
                 _ => "",
             };
@@ -284,7 +288,7 @@ fn a_file_written_under_other_limits() {
                     u_late=global i32 0; u_start=global i32 0";
     for (name, function, low, n) in LIMITS {
         let header = format!(
-            "{function}\nextern const int v;\nstruct P {{ int x, y; }};\n\
+            "{function}\nextern \"C++\" extern const int v;\nstruct P {{ int x, y; }};\n\
              inline const int m = f({n});\n\
              constexpr int bound = __builtin_constant_p(m) ? 6 : 7;\n\
              inline const int n = v + 1;\n\
@@ -307,7 +311,11 @@ fn a_file_written_under_other_limits() {
                     assert_eq!(got, want, "{at}\n{notes}");
                     let replayed = "replayed 'm': it was evaluated with '-fconstexpr-steps=";
                     match kind {
-                        "pch" => assert_eq!(notes.contains("snapshot used"), same, "{at}: {notes}"),
+                        "pch" => assert_eq!(
+                            notes.contains("snapshot matches; restoring it"),
+                            same,
+                            "{at}: {notes}"
+                        ),
                         "module" => assert_eq!(notes.contains(replayed), !same, "{at}: {notes}"),
                         "image" => {
                             assert_eq!(notes.contains(replayed), !same, "{at}: {notes}");
@@ -372,8 +380,9 @@ fn structured_bindings() {
         (array, "static const auto &", all),
     ] {
         for (use_, want) in uses.into_iter().zip(want) {
-            let text =
-                format!("{prelude}{constant}\nvoid f() {{\n  {decl} [c, d] = {value};\n  {use_}\n}}\n");
+            let text = format!(
+                "{prelude}{constant}\nvoid f() {{\n  {decl} [c, d] = {value};\n  {use_}\n}}\n"
+            );
             std::fs::write(dir.join("a.cpp"), text).unwrap();
             for level in LEVELS {
                 let got = ["-std=c++17", "-std=c++20", "-std=c++23", "-std=c++26"].map(|std| {

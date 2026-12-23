@@ -144,15 +144,21 @@ fn stored() {
     }
 }
 
-/// Today's answer, not clang's (WP-5683).
+/// Today's answer, not clang's (WP-5683). The out-of-range enumeration value
+/// is not constant at level 22 (WP-5804), so `object_enum` has clang's there.
 #[test]
 fn limit() {
     for level in LEVELS {
-        assert_eq!(output("limit.cpp", level), "1005 1005 1005 1005 1005 5005 5005 5005");
+        let at_22 = level == LEVELS[0];
+        let object_enum = if at_22 { "5005" } else { "1005" };
+        let want = format!("1005 {object_enum} 1005 1005 1005 5005 5005 5005");
+        assert_eq!(output("limit.cpp", level), want);
         let w = words("limit.cpp", level);
-        for name in ["object", "object_enum", "reference", "member", "dflt"] {
+        for name in ["object", "reference", "member", "dflt"] {
             assert_eq!(w[name], StaticInit::Constant, "{level} {name}");
         }
+        let word = if at_22 { StaticInit::EarlyStatic } else { StaticInit::Constant };
+        assert_eq!(w["object_enum"], word, "{level}");
         for name in ["list", "nested", "array"] {
             assert_eq!(w[name], StaticInit::EarlyStatic, "{level} {name}");
         }

@@ -1,8 +1,8 @@
 //! How often the initializer of a variable of static storage is evaluated
 //! (spec/ast.md §25.1, WP-5584): once, at the declaration, when it is
 //! constant; twice when it is not, the second time by the fold outside a
-//! constant context where the variable is emitted (WP-5712). Code generation
-//! reads the first answer instead of evaluating again.
+//! constant context (WP-5712), at the declaration too (WP-5804). Code
+//! generation reads the first answer instead of evaluating again.
 //!
 //! `-fconstexpr-stats` counts the steps of all evaluations: a call of `work`
 //! dominates them.
@@ -109,33 +109,31 @@ fn aggregate_element_once_more() {
 /// instantiation can change it (`late_definition_init/btw_*.cpp`). So the
 /// evaluations grow with the instantiations, constant or not. WP-5712 is to
 /// lower these numbers where nothing can have changed. The template's own
-/// variable is not evaluated. A static local whose function is instantiated
-/// implicitly is folded the second time by code generation only.
+/// variable is not evaluated.
 #[test]
 fn once_per_instantiation() {
     let forms = [
-        ("template <class T, int N> long f() { static long a = @; return a; }", "f<int, #>()", 1),
+        ("template <class T, int N> long f() { static long a = @; return a; }", "f<int, #>()"),
         (
             "template <class T, int N> struct X { static long m; };\n\
              template <class T, int N> long X<T, N>::m = @;",
             "X<int, #>::m",
-            2,
         ),
-        ("template <class T, int N> long v = @;", "v<int, #>", 2),
+        ("template <class T, int N> long v = @;", "v<int, #>"),
     ];
     let mut programs = Vec::new();
-    for (template, use_, dynamic_syntax) in forms {
+    for (template, use_) in forms {
         for n in [1, 5, 20] {
             let uses: Vec<_> = (0..n).map(|i| use_.replace('#', &i.to_string())).collect();
-            for (init, syntax, emit) in [("work(N0)", 1, 1), ("work(N0) + rt", dynamic_syntax, 2)] {
+            for (init, times) in [("work(N0)", 1), ("work(N0) + rt", 2)] {
                 programs.push((
                     format!(
                         "constexpr long N0 = N;\n{}\nlong u() {{ return {}; }}",
                         template.replace('@', init),
                         uses.join(" + ")
                     ),
-                    syntax * n,
-                    emit * n,
+                    times * n,
+                    times * n,
                 ));
             }
         }
