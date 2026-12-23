@@ -20447,8 +20447,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   `Constraint` spans of those declarations, and only those, so it has no
   `Deduction` region (WP-5685); without the spans of a constrained one it
   gets none and its key reads `unaccounted=?`. The outcome of the key is the
-  one of the guide's own satisfaction check. The selection-coverage index
-  (§18.19) does not take the region of a declaration that no one wrote.
+  one of the guide's own satisfaction check, which runs as for a function
+  template with the constructor's requires-clause as its trailing one: at
+  level 22 a parameter type that fails before that clause is checked makes
+  the key unsatisfied and leaves its names counted. The selection-coverage
+  index (§18.19) does not take the region of a declaration that no one wrote.
   A satisfaction check can still lack a region for a nongeneric lambda, a
   lambda written in a template, a deduction guide formed for an alias
   template or from an inherited constructor, the implicit `operator==`

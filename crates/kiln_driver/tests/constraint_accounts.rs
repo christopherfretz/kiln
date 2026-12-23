@@ -545,6 +545,41 @@ fn an_implicit_guides_key_names_the_constraint_that_failed() {
     );
 }
 
+/// At level 22 a trailing requires-clause is checked after the parameter
+/// types are substituted, by the same key. A name that fails there makes the
+/// key unsatisfied, with every name of the constraints counted: a guide of a
+/// constructor with a clause reads as a function template with one.
+#[test]
+fn an_implicit_guides_failed_signature_leaves_its_constraints_open() {
+    let last =
+        "template<class T> constexpr bool q = requires(T t) { G(t, 1, 1); };\nbool r = q<Y>;\n";
+    let form = format!(
+        "{GUIDES}template<class T> requires (T::v) struct G {{\n\
+         G(T, typename T::x, typename T::q) requires (T::w) {{}} G(...); }};\n{last}"
+    );
+    let control = format!(
+        "{GUIDES}template<class T> requires (T::v)\n\
+         void G(T, typename T::x, typename T::q) requires (T::w);\n{last}"
+    );
+    for (name, of, place, source) in
+        [("guide", "deduction guide", "template", form), ("function", "G", "expr", control)]
+    {
+        let dir = scratch(&format!("constraint-accounts-signature-{name}"));
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        assert_eq!(
+            keys(&dump(&dir, "c++20", "22", &[], "a.cpp"), of),
+            [format!(
+                "<Y> rows=2 unaccounted=2 foreign=2 unsatisfied cert=0; made=type 'x' -> Y::x; \
+                 place=spec-entry:{place}; root[0]=failed; root[1]=-; \
+                 unaccounted-silent=expr 'v'; unaccounted-silent=expr 'w'"
+            )],
+            "{name}"
+        );
+        let text = dump(&dir, "c++20", "19", &[], "a.cpp");
+        assert_eq!(keys(&text, of), [""; 0], "{name}");
+    }
+}
+
 /// The guides of a member template of a specialization are formed with the
 /// enclosing arguments already substituted into the constructor's
 /// constraints. A name of those has no row on the guide's key and is counted.

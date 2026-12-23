@@ -5520,6 +5520,24 @@ mod tests {
         assert!(t.subst_region_spans(ft).is_empty());
     }
 
+    /// The region of an implicit declaration, `Constraint` spans only, is one
+    /// of a `Satisfaction` key: a `Deduction` key also relies on names of the
+    /// parameter types, which it would leave out of the account (WP-5685).
+    #[test]
+    fn constraint_spans_alone_are_no_deduction_region() {
+        let mut t = table(true);
+        let _ = [dep_entry(&mut t), dep_entry(&mut t)];
+        let guide = DeclId::new(2);
+        let constraint = RegionSpan { lo: 0, hi: 1, part: RegionPart::Constraint, index: 0 };
+        t.set_subst_region(guide, &[constraint]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Satisfaction));
+        assert!(!t.has_subst_region_for(guide, SubstKind::Deduction));
+        let ret = RegionSpan { lo: 1, hi: 2, part: RegionPart::ReturnType, index: 0 };
+        t.set_subst_region(guide, &[constraint, ret]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Deduction));
+        assert_eq!(t.subst_region_for(guide, SubstKind::Deduction).count(), 2);
+    }
+
     #[test]
     #[allow(
         clippy::too_many_lines,
