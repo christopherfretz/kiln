@@ -39,6 +39,7 @@ impl Sema<'_, '_> {
         kind: ExprKind,
         loc: Loc,
         defer_ule: Option<ExprId>,
+        built: bool,
     ) {
         let d = self.ast.exprs.decl(x);
         // clang `TransformDeclRefExpr` marks a kept node
@@ -46,6 +47,7 @@ impl Sema<'_, '_> {
         // `-Wunused-but-set-variable` against the discarded
         // assignments the instantiated statements subtract.
         if kind == ExprKind::DeclRefExpr
+            && !built
             && matches!(self.ast.decls.get(d).kind(), DeclKind::Var | DeclKind::ParmVar)
         {
             self.count_var_ref(d);
@@ -97,9 +99,10 @@ impl Sema<'_, '_> {
         kind: ExprKind,
         loc: Loc,
         defer_ule: Option<ExprId>,
+        built: bool,
         stack: &mut Vec<ExprId>,
     ) {
-        self.reference_shared_decl(x, kind, loc, defer_ule);
+        self.reference_shared_decl(x, kind, loc, defer_ule, built);
         let Some(l) = self.ast.exprs.decl_ref_extra(x).and_then(|r| r.template_args) else {
             return;
         };
@@ -117,7 +120,7 @@ impl Sema<'_, '_> {
                         if ik == ExprKind::DeclRefExpr {
                             self.recheck_shared_ref(inner);
                         }
-                        self.reference_shared_name(inner, ik, self.eloc(expr), None, stack);
+                        self.reference_shared_name(inner, ik, self.eloc(expr), None, built, stack);
                         continue;
                     }
                 }
@@ -188,6 +191,15 @@ impl Sema<'_, '_> {
     /// and checks the variadic arguments of its calls that the template
     /// definition recorded ([`Sema::check_variadic_args`]).
     pub(crate) fn mark_shared_expr_referenced(&mut self, e: ExprId) {
+        self.mark_kept_expr_referenced(e, false);
+    }
+
+    /// [`Sema::mark_shared_expr_referenced`]; with `built`, `e` was built
+    /// in this context and not in a template definition: the operand of an
+    /// evaluated `typeid` ([`Sema::mark_typeid_operand_evaluated`]). Its
+    /// names are counted and its failed immediate invocations reported
+    /// already.
+    pub(crate) fn mark_kept_expr_referenced(&mut self, e: ExprId, built: bool) {
         if self.in_template() {
             return;
         }
@@ -241,7 +253,7 @@ impl Sema<'_, '_> {
                 | ExprKind::LambdaExpr => continue,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
-                    self.reference_shared_name(x, kind, loc, defer_ule, &mut stack);
+                    self.reference_shared_name(x, kind, loc, defer_ule, built, &mut stack);
                     pending_vars.extend(self.pending_var_at(x, loc));
                     if track_imm
                         && kind == ExprKind::DeclRefExpr
@@ -279,10 +291,13 @@ impl Sema<'_, '_> {
                 | ExprKind::CXXBindTemporaryExpr
                 | ExprKind::CXXNewExpr
                 | ExprKind::CXXDeleteExpr => self.reference_shared_special(x, kind, loc),
+                ExprKind::CXXThrowExpr => self.reference_thrown_dtor(x),
                 ExprKind::UnaryOperator if rewarn => derefs.push(x),
                 // A failed immediate invocation is reported again.
                 ExprKind::ConstantExpr => {
-                    self.recheck_shared_invocation(x);
+                    if !built {
+                        self.recheck_shared_invocation(x);
+                    }
                     imm_ctx_below.push(stack.len());
                 }
                 _ => {}

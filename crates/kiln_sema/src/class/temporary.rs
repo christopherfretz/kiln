@@ -49,10 +49,10 @@ impl Sema<'_, '_> {
         );
         // P2718: a temporary of a for-range-initializer is extended to
         // `__range` (spec/sema-class.md §5.4).
-        if !self.in_unevaluated()
+        if self.collects_temporaries()
             && let Some(c) = self.extend_collector.as_mut()
         {
-            c.push(m);
+            c.temps.push(m);
         }
         m
     }
@@ -74,7 +74,7 @@ impl Sema<'_, '_> {
     pub(crate) fn materialize_discarded(&mut self, e: ExprId) -> ExprId {
         // Before C++17 only `-frange-for-ext-temps` collects, and
         // GCC 16.1 extends the discarded temporary there too.
-        if self.extend_collector.is_none() || self.in_unevaluated() {
+        if !self.collects_temporaries() {
             return e;
         }
         let n = *self.ast.exprs.get(e);
@@ -830,7 +830,7 @@ impl Sema<'_, '_> {
     /// any depth is copied (WP-3292: it stopped below 256 levels, whose
     /// temporaries stayed shared).
     pub(crate) fn unshare_temporaries(&mut self, e: ExprId) -> Option<ExprId> {
-        let collect = self.extend_collector.is_some() && !self.in_unevaluated();
+        let collect = self.collects_temporaries();
         if self.ast.exprs.get(e).kind() == ExprKind::ExprWithCleanups {
             let o = self.ast.exprs.operand(e);
             let r = self.unshare_walk(o, collect)?;
@@ -954,7 +954,7 @@ impl Sema<'_, '_> {
         }
         let m = self.ast.exprs.clone_unextended(e, inner.unwrap_or(o));
         if let Some(c) = self.extend_collector.as_mut().filter(|_| collect) {
-            c.push(m);
+            c.temps.push(m);
         }
         Some(m)
     }

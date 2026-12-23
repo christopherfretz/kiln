@@ -1327,6 +1327,7 @@ impl Substituter<'_, '_, '_> {
                         Ok(self.sema.act_on_typeid_with_place(Err(t_sub), loc, end, place))
                     }
                     TypeidOperand::Expr(o) => {
+                        let labels = self.sema.func.as_ref().map_or(0, |f| f.labels.len());
                         self.sema.enter_typeid_operand();
                         let u = self.expr(o);
                         self.sema.exit_typeid_operand();
@@ -1334,11 +1335,14 @@ impl Substituter<'_, '_, '_> {
                         let operand = if self.sema.is_polymorphic_glvalue(u) {
                             // The unevaluated form is discarded.
                             self.sema.drop_typeid_invocations(u);
-                            Ok(self.expr(o)?)
+                            if let Some(f) = self.sema.func.as_mut() {
+                                f.labels.truncate(labels);
+                            }
+                            self.expr(o)?
                         } else {
-                            Ok(u)
+                            u
                         };
-                        Ok(self.sema.act_on_typeid(operand, loc, end))
+                        Ok(self.sema.act_on_typeid(Ok(operand), loc, end))
                     }
                 }
             }

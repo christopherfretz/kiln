@@ -3275,8 +3275,9 @@ impl Sema<'_, '_> {
     }
 
     /// Replays an element destructor's use after substitution shares a
-    /// new- or delete-expression whose access checks ran in the pattern.
-    fn mark_replayed_element_dtor(&mut self, elem: QualType, loc: Loc) {
+    /// new-, delete- or throw-expression whose access checks ran in the
+    /// pattern.
+    pub(crate) fn mark_replayed_element_dtor(&mut self, elem: QualType, loc: Loc) {
         let Some(def) = self.element_class(elem) else { return };
         let trivial = self
             .ast

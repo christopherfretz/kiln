@@ -9383,6 +9383,23 @@ an lvalue of type `const std::type_info`.
   - Enclosing lambdas capture the variable, structured binding or `this`
     ([expr.prim.lambda.capture]/7-8), an object too whose `typeid` is then
     a constant, so the closure has clang's layout.
+  - A statement expression (GNU) in the operand is evaluated with it
+    (`rtti_body.rs`): each full-expression, variable and destructor of its
+    body is used again and decided by itself, in the order they are built;
+    an `if constexpr` condition, a discarded statement and a case label
+    use nothing. The bounds of a variable length array written in the
+    operand (`sizeof(int[n])`) are used too. The members of a local class
+    are functions of their own, evaluated from the start
+    (`enter_class_in_typeid`), and the temporaries of a
+    for-range-initializer live until the loop ends (`ExtendCollector`).
+    A failed immediate invocation is not reported a second time.
+  - A name captures if its expression is evaluated when the effect of every
+    `typeid` around it is ignored ([expr.prim.lambda.capture]/7), so also in
+    an operand that stays unevaluated. kiln follows clang: a plain name waits
+    until the operand is known to be evaluated (GCC captures at once), but the
+    initializer of a variable in a statement expression captures at once (`capture_in_typeid_operand`), in a generic
+    lambda too, whose closure is complete before its operand's type is
+    known. Nothing is instantiated for it.
 
   Nothing is repeated when the `typeid` is itself in an unevaluated
   operand (`sizeof(typeid(x))`): its names stay `non_odr_use_unevaluated`,

@@ -833,6 +833,16 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether the lambdas between here and the scope of `d` can capture
+    /// it, and at least one would.
+    pub(crate) fn can_capture_var(&mut self, d: DeclId, loc: Loc) -> bool {
+        self.may_need_capture(d)
+            && matches!(
+                self.try_capture_var(d, loc, TryCapture::Implicit, None, Loc::INVALID, false),
+                Captured::Yes(_)
+            )
+    }
+
     /// At the end of a full-expression: a use of `d` at `loc` that is an
     /// odr-use captures it, if it might be usable in constant expressions
     /// (any other was captured when named).

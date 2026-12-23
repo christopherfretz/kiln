@@ -63,8 +63,7 @@ impl Sema<'_, '_> {
         rparen: Loc,
         performer: Option<crate::performer::Performer>,
     ) -> ExprId {
-        let expr_form = operand.is_ok();
-        if !expr_form && performer.is_some() {
+        if operand.is_err() && performer.is_some() {
             return self.with_collected_selection_place(performer, |s| {
                 s.build_typeid(operand, loc, rparen)
             });
@@ -235,23 +234,30 @@ impl Sema<'_, '_> {
     /// `typeid(*p)` was never instantiated). A `typeid` that is itself in
     /// an unevaluated operand evaluates nothing: its names keep the flag,
     /// for the `typeid` around it that turns out to be evaluated.
-    fn mark_typeid_operand_evaluated(&mut self, e: ExprId) {
+    ///
+    /// A statement expression in the operand holds full-expressions of its
+    /// own, each used again and decided by itself
+    /// ([`Sema::evaluate_stmt_expr_again`]). An operand that template
+    /// instantiation has built again, evaluated, may still share parts
+    /// with the unevaluated operand of the template definition; doing the
+    /// rest twice changes nothing.
+    pub(crate) fn mark_typeid_operand_evaluated(&mut self, e: ExprId) {
         if !self.in_unevaluated() {
             self.name_typeid_operand_again(e);
         }
-        self.mark_shared_expr_referenced(e);
+        self.mark_kept_expr_referenced(e, true);
         self.note_shared_temporaries(e);
     }
 
     /// Names again, in the order written, what the operand `e` of an
-    /// evaluated `typeid` named while it was unevaluated.
+    /// evaluated `typeid` named while it was unevaluated, and uses again
+    /// the bodies of its statement expressions.
     fn name_typeid_operand_again(&mut self, e: ExprId) {
         let mut names = Vec::new();
         let mut stack = self.take_walk_stack(e);
         while let Some(x) = stack.pop() {
             match self.ast.exprs.get(x).kind() {
-                ExprKind::UnaryExprOrTypeTraitExpr
-                | ExprKind::CXXNoexceptExpr
+                ExprKind::CXXNoexceptExpr
                 | ExprKind::ExpressionTraitExpr
                 | ExprKind::RequiresExpr
                 | ExprKind::ConceptSpecializationExpr
@@ -265,6 +271,12 @@ impl Sema<'_, '_> {
                     }
                 }
                 ExprKind::CXXThisExpr => names.push(x),
+                ExprKind::StmtExpr => names.push(x),
+                ExprKind::UnaryExprOrTypeTraitExpr => {
+                    names.push(x);
+                    continue;
+                }
+                k if k.is_explicit_cast() => names.push(x),
                 _ => {}
             }
             // Pushed last to first, to visit the operand left to right.
@@ -274,7 +286,16 @@ impl Sema<'_, '_> {
         }
         self.put_walk_stack(stack);
         for x in names {
-            self.name_in_evaluated_typeid(x);
+            match self.ast.exprs.get(x).kind() {
+                ExprKind::StmtExpr => {
+                    self.evaluate_stmt_expr_again(self.ast.exprs.stmt_expr_body(x));
+                }
+                ExprKind::UnaryExprOrTypeTraitExpr => self.evaluate_vla_sizeof_again(x),
+                k if k.is_explicit_cast() => {
+                    self.evaluate_written_vla_again(self.ast.exprs.get(x).ty());
+                }
+                _ => self.name_in_evaluated_typeid(x),
+            }
         }
     }
 

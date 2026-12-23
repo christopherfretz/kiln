@@ -36,7 +36,18 @@ pub enum RangeInit {
 /// a for-range-initializer is parsed ([`Sema::begin_for_range_init`]).
 #[must_use]
 #[derive(Debug)]
-pub struct RangeCollect(Option<Vec<ExprId>>);
+pub struct RangeCollect(Option<ExtendCollector>);
+
+/// The temporaries of a for-range-initializer being built, for the
+/// extension of P2718R0.
+#[derive(Debug, Default)]
+pub(crate) struct ExtendCollector {
+    pub(crate) temps: Vec<ExprId>,
+    /// The unevaluated operands around the initializer: 0, or `typeid`
+    /// operands, whose statement expression may turn out to be evaluated
+    /// (`rtti_body.rs`).
+    depth: u32,
+}
 
 /// A range-based `for` whose head was analysed; the body completes it
 /// ([`Sema::act_on_finish_for_range`]).
@@ -135,13 +146,21 @@ impl Sema<'_, '_> {
     /// P2718R0) every temporary materialized in it is collected for
     /// extension to `__range` (clang `InLifetimeExtendingContext`).
     pub fn begin_for_range_init(&mut self, extend: bool) -> RangeCollect {
-        RangeCollect(std::mem::replace(&mut self.extend_collector, extend.then(Vec::new)))
+        let depth = if self.evaluated_but_for_typeid() { self.unevaluated_depth() } else { 0 };
+        let new = extend.then(|| ExtendCollector { temps: Vec::new(), depth });
+        RangeCollect(std::mem::replace(&mut self.extend_collector, new))
+    }
+
+    /// Whether a temporary materialized here is collected: not one in an
+    /// unevaluated operand of the initializer.
+    pub(crate) fn collects_temporaries(&self) -> bool {
+        self.extend_collector.as_ref().is_some_and(|c| self.unevaluated_depth() == c.depth)
     }
 
     /// Ends a for-range-initializer: the temporaries collected since the
     /// matching [`Sema::begin_for_range_init`].
     pub fn end_for_range_init(&mut self, saved: RangeCollect) -> Vec<ExprId> {
-        std::mem::replace(&mut self.extend_collector, saved.0).unwrap_or_default()
+        std::mem::replace(&mut self.extend_collector, saved.0).map_or_else(Vec::new, |c| c.temps)
     }
 
     // -- diagnostics capture ----------------------------------------------------

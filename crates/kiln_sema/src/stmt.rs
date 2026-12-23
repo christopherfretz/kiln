@@ -57,6 +57,22 @@ impl LabelTable {
         self.list.push(l);
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// Forgets the labels after the first `n`: those of a statement
+    /// expression that is built again (`templ/subst/exprs.rs`,
+    /// `CXXTypeidExpr`).
+    pub(crate) fn truncate(&mut self, n: usize) {
+        for l in self.list.drain(n.min(self.list.len())..) {
+            self.by_decl.remove(&l.decl);
+            if self.by_name.get(&l.name).is_some_and(|&i| i as usize >= n) {
+                self.by_name.remove(&l.name);
+            }
+        }
+    }
+
     fn get(&self, d: DeclId) -> Option<&LabelInfo> {
         kiln_ast::expr::note_search_steps(1);
         self.by_decl.get(&d).and_then(|&i| self.list.get(i as usize))
@@ -619,7 +635,7 @@ impl Sema<'_, '_> {
     /// unless it is volatile and so read ([expr.context]/2). clang 22
     /// odr-uses (and captures) a class-type or discarded scalar operand;
     /// GCC 16.1 follows the text (docs/status/deviations.md).
-    fn discarded_non_odr_uses(&mut self, e: ExprId) {
+    pub(crate) fn discarded_non_odr_uses(&mut self, e: ExprId) {
         if self.pending_odr.is_empty() || !self.ast.exprs.get(e).value_category().is_glvalue() {
             return;
         }

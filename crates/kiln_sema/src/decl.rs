@@ -10367,6 +10367,7 @@ impl Sema<'_, '_> {
     fn set_dependent_var_init(&mut self, v: DeclId, e: ExprId) {
         let e = self.act_on_full_expr(e);
         let _ = self.builder().set_var_init(v, e);
+        self.capture_in_typeid_operand(e);
     }
 
     /// clang `AddInitializerToDecl`: a declaration that was not a
@@ -10626,6 +10627,7 @@ impl Sema<'_, '_> {
         let name_loc = self.ast.decls.get(v).loc();
         let e = self.act_on_full_expr_at(e, name_loc);
         let _ = self.builder().set_var_init(v, e);
+        self.capture_in_typeid_operand(e);
         if !self.is_err_expr(e) {
             self.check_var_lifetime(v, e);
             // [class.dtor]/15 (spec/sema-class.md §4.8).

@@ -2391,7 +2391,7 @@ and its `-constexpr` twin).
 extended to `__range` (clang 19 dump: `MaterializeTemporaryExpr 'S' xvalue
 extended by Var '__range1'`). Sema collects every full-expression-duration
 `MaterializeTemporaryExpr` created while parsing the range-initializer
-(`Sema.extend_collector: Option<Vec<ExprId>>`, clang
+(`Sema.extend_collector: Option<ExtendCollector>`, clang
 `InLifetimeExtendingContext`), including those in default arguments of calls in
 it, and extends them all to `__range`.
 
@@ -2403,7 +2403,10 @@ the innermost open `extend_collector`. GCC's `-f[no-]range-for-ext-temps`
 (spec/driver.md) overrides the C++23 default in either direction
 (`ParseOptions.range_for_ext_temps`); before C++17 a discarded class prvalue is
 then materialized too, as GCC 16.1 does (`stmt.ranged/p2718-flag{,-cxx11}-run.cpp`,
-`p2718-no-flag-run.cpp`). Temporaries already bound to a reference
+`p2718-no-flag-run.cpp`). A collection opened inside a
+statement expression in a `typeid` operand takes the temporaries at its own
+depth of unevaluated operands, because the operand may turn out to be evaluated
+(WP-5656, `expr.typeid/statement-expression-range-for-temporaries-run.cpp`). Temporaries already bound to a reference
 inside the initializer are left alone. After `__range` is initialized each
 collected temporary still of full-expression duration is extended to
 `__range` (`extend_temporary`, so it gets the `extended by Var '__range1'`
@@ -2759,7 +2762,8 @@ clang's; once it is known to be a polymorphic glvalue (per instantiation,
 when its type is dependent) it is made potentially evaluated (clang's
 `TransformToPotentiallyEvaluated`): its names outside nested unevaluated
 operands and lambda bodies lose `non_odr_use_unevaluated`, the variables
-and `this` they name are instantiated and captured as in an evaluated operand
+and `this` they name are instantiated and captured as in an evaluated operand,
+also in statement expressions
 (sema.md §5.6; WP-5656, WP-5658), the functions it
 calls (members of class template specializations, inline functions,
 conversion functions, lambda call operators, implicit special members,
@@ -3011,7 +3015,7 @@ below (§10).
 | `implicit_declared: FxHashMap<DeclId, u8>` | which implicit members exist (§4.1) |
 | `delayed_access: Vec<AccessCheck>` + depth stack | §2.4 |
 | `cleanup: CleanupState` | §5.3 |
-| `extend_collector: Option<Vec<ExprId>>` | §5.4 P2718 |
+| `extend_collector: Option<ExtendCollector>` | §5.4 P2718 |
 | `unparsed_exc: FxHashSet<DeclId>` | §2.7 |
 | `uninstantiated_exc: FxHashMap<DeclId, DeclId>` (WP-112) | members, friends and function template specializations whose dependent `noexcept(expr)` is instantiated when needed: first decl → pattern (sema.md §4.7) |
 | `delayed_exc_equiv: Vec<(DeclId, DeclId)>` (WP-269) | redeclarations whose spec was unknown when declared, paired with the previous declaration (sema.md §4.7) |

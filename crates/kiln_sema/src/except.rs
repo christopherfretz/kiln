@@ -1298,6 +1298,16 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The destructor of the object that `x`, a throw-expression used
+    /// again, throws is odr-used ([except.throw]/5). Its access was
+    /// checked where `x` was built (`build_throw_inner`).
+    pub(crate) fn reference_thrown_dtor(&mut self, x: ExprId) {
+        if let Some(e) = self.ast.exprs.throw_operand(x) {
+            let (ty, loc) = (self.ety(e), self.expr_loc(e));
+            self.mark_replayed_element_dtor(ty, loc);
+        }
+    }
+
     /// `throw` / `throw e` ([expr.throw]): a prvalue of type `void`. The
     /// exception object's type is `e`'s with arrays and functions decayed
     /// and top-level cv removed ([expr.throw]/3); it must not be (a

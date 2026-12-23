@@ -919,8 +919,25 @@ impl Sema<'_, '_> {
         // destroyed at its end (spec/sema-class.md §5.3).
         let e = self.finish_cleanups(e);
         self.check_finished_full_expr(e);
+        self.decide_full_expr_names(e, orig_e, deferred_ret_l2r, &mut by_call);
+        e
+    }
+
+    /// The end of full-expression `e` for the names it holds: which of the
+    /// pending ones are odr-uses ([basic.def.odr]/5) and what the lambdas
+    /// around it capture ([expr.prim.lambda.capture]/7-8). `orig_e` is
+    /// `e` before its cleanups; `deferred_ret_l2r` as in
+    /// [`Sema::act_on_full_expr_in`]; `by_call` holds the names a call
+    /// reads through ([`Sema::closure_copy_reads_variable`]).
+    pub(crate) fn decide_full_expr_names(
+        &mut self,
+        e: ExprId,
+        orig_e: ExprId,
+        deferred_ret_l2r: bool,
+        by_call: &mut CallOperands,
+    ) {
         if self.pending_odr.is_empty() && self.potential_caps.is_empty() {
-            return e;
+            return;
         }
         let mut constant = Vec::new();
         let mut stack = vec![e];
@@ -954,7 +971,7 @@ impl Sema<'_, '_> {
             } else {
                 None
             };
-            self.resolve_potential_captures(e, &constant, deferred_l2r.as_ref(), &mut by_call);
+            self.resolve_potential_captures(e, &constant, deferred_l2r.as_ref(), by_call);
         }
         let pending = std::mem::take(&mut self.pending_odr);
         for r in pending {
@@ -963,7 +980,7 @@ impl Sema<'_, '_> {
             // A structured binding named through a by-copy capture
             // (pushed by `build_decl_ref`; already odr-used).
             if self.ast.decls.get(d).kind() == DeclKind::Binding {
-                if !self.closure_copy_reads_variable(e, r, &constant, &mut by_call) {
+                if !self.closure_copy_reads_variable(e, r, &constant, by_call) {
                     self.ast.exprs.mark_names_closure_copy(r);
                 }
                 continue;
@@ -991,12 +1008,11 @@ impl Sema<'_, '_> {
             if self.ast.exprs.get(r).has(ExprFlags::REFERS_TO_ENCLOSING)
                 && !self.capture_reads_variable
                 && self.odr_use_names_closure_copy(d)
-                && !self.closure_copy_reads_variable(e, r, &constant, &mut by_call)
+                && !self.closure_copy_reads_variable(e, r, &constant, by_call)
             {
                 self.ast.exprs.mark_names_closure_copy(r);
             }
         }
-        e
     }
 
     /// Whether `r`, an odr-use of a by-copy capture in full-expression

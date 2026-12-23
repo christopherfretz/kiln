@@ -244,7 +244,7 @@ pub(crate) struct LambdaScope {
     saved_decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     saved_immediate: u32,
     saved_imm: crate::consteval::SavedImm,
-    saved_extend: Option<Vec<ExprId>>,
+    saved_extend: Option<crate::range_for::ExtendCollector>,
     saved_ctor_entity: Option<(crate::class::InitEntity, kiln_ast::expr::ConstructionKind)>,
     /// The enclosing [`ManglingState`] numbering site: `var`,
     /// `default_arg`, `template_default`.

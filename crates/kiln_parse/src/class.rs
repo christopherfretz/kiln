@@ -703,6 +703,7 @@ impl Parser<'_, '_> {
     }
 
     fn parse_record_body_in(&mut self, r: DeclId, final_loc: Option<Loc>, in_type_id: bool) {
+        let eval = self.s.enter_class_in_typeid();
         // `-ftime-trace` (spec/driver.md "Time trace"): clang's
         // `ParseClass`, the late-parsed member bodies included.
         let _trace = trace::Scope::with_detail("ParseClass", || self.decl_name(r));
@@ -818,6 +819,7 @@ impl Parser<'_, '_> {
         }
         self.late_fn = saved;
         self.ext_lead = outer_lead;
+        self.s.exit_class_in_typeid(eval);
     }
 
     /// Replays the items of phase `ph` of `class` and its nested classes,

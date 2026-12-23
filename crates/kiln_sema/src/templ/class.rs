@@ -52,7 +52,7 @@ struct SavedState {
     deferred_call_refs: Vec<(kiln_ast::ExprId, DeclId)>,
     pending_tid_uses: Vec<crate::class::PendingTidUse>,
     cleanup: crate::class::CleanupState,
-    extend_collector: Option<Vec<kiln_ast::ExprId>>,
+    extend_collector: Option<crate::range_for::ExtendCollector>,
     /// `nsdmi_this` and `this_watch` ([`Sema::take_this_state`]).
     this_state: (Vec<(DeclId, QualType)>, crate::class::ThisWatch),
     contract_ctx: Vec<crate::contracts::ContractCtx>,

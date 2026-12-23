@@ -141,6 +141,7 @@ mod reflect;
 mod reflect_limit;
 mod reflect_operand;
 mod rtti;
+mod rtti_body;
 pub mod scope;
 pub mod section;
 mod selectany;
@@ -1439,7 +1440,7 @@ pub struct Sema<'a, 'sm> {
     pub(crate) mem_inits: class::MemInitState,
     /// Materialized temporaries collected for P2718 range-for lifetime
     /// extension (spec/sema-class.md §5.4).
-    pub(crate) extend_collector: Option<Vec<ExprId>>,
+    pub(crate) extend_collector: Option<range_for::ExtendCollector>,
     /// Diagnostics held back while a range-based `for` step runs, so
     /// clang's trailing notes (`when looking up 'begin' function...`)
     /// can be attached to the last of them (`range_for.rs`). The `usize`
