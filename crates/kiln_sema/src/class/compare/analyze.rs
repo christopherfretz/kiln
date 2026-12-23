@@ -82,11 +82,10 @@ struct Cx {
     k: CmpKind,
     rd: DeclId,
     from: DeclId,
-    /// The rewritten candidate's result is checked too
-    /// ([`Sema::unusable_result`]).
-    result: bool,
-    /// Rows and attempts of the selections are recorded.
-    record: bool,
+    /// What it is for. The rewritten candidate's result is checked too
+    /// ([`Sema::unusable_result`]) unless [`CmpPass::Declared`]; rows and
+    /// attempts of the selections are recorded unless [`CmpPass::Used`].
+    pass: CmpPass,
     diagnose: bool,
     /// clang's `ExplainConstexpr`: the notes for the first callee that is
     /// not `constexpr` (and no deletion notes).
@@ -128,8 +127,7 @@ impl Sema<'_, '_> {
             k,
             rd,
             from,
-            result: pass != CmpPass::Declared,
-            record: pass != CmpPass::Used,
+            pass,
             diagnose,
             explain_constexpr: false,
             notes: Vec::new(),
@@ -145,7 +143,7 @@ impl Sema<'_, '_> {
         if r.deleted && !diagnose && cx.looked_up && self.records_written_refs() {
             self.note_token_less_cmp_lookups(f);
         }
-        if !r.deleted && cx.record && !diagnose && self.records_written_refs() {
+        if !r.deleted && pass != CmpPass::Used && !diagnose && self.records_written_refs() {
             for row in cx.recorded {
                 let row_idx = row.index;
                 if let Some(tl_id) = self.ast.written_refs.push_token_less(row) {
@@ -154,7 +152,7 @@ impl Sema<'_, '_> {
             }
         }
         for (idx, attempts) in cx.attempts {
-            if cx.record || r.deleted {
+            if pass != CmpPass::Used || r.deleted {
                 self.attach_cmp_attempts(f, Some(idx), attempts);
             } else {
                 // The body, built next, makes the same selections.
@@ -184,8 +182,7 @@ impl Sema<'_, '_> {
             k,
             rd,
             from,
-            result: false,
-            record: true,
+            pass: CmpPass::Declared,
             diagnose: false,
             explain_constexpr: true,
             notes: Vec::new(),
@@ -464,7 +461,7 @@ impl Sema<'_, '_> {
                         return CmpAnalysis::DELETED;
                     }
                 }
-                if cx.result
+                if cx.pass != CmpPass::Declared
                     && secondary
                     && let Some(fd) = cand.decl
                     && let Some((text, why)) =
