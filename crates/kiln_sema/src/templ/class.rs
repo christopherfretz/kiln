@@ -2664,9 +2664,6 @@ impl Sema<'_, '_> {
                 .get(&pfirst)
                 .map_or_else(|| self.ast.decls.get(def).loc(), |&(_, l)| l);
             let _ = self.special.cmp.default_loc.insert(first, (f, dl));
-            if let Some(lookups) = self.special.cmp.lookups.get(&pfirst).cloned() {
-                let _ = self.special.cmp.lookups.insert(first, lookups);
-            }
             let from = self.ast.decls.get(def).ctx().unwrap_or(self.ctx);
             // Its deletedness is a lazy member fact (spec/ast.md §18.14.11,
             // WP-5033 M3): a miss charges its readers (`add_candidate`).

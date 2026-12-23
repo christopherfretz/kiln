@@ -15,8 +15,8 @@
 //! The importer puts both back before anything can use the operator;
 //! a use then defines the body exactly as after a replay
 //! (`define_cmp_on_use`, the Oven's on-demand definition), and a class
-//! template's instantiation copies both from the pattern as it does
-//! after a replay.
+//! template's instantiation reads the pattern's lookups as it does after
+//! a replay (`Sema::cmp_lookups_of`).
 //!
 //! Not carried (the declaration falls back with its own reason): an
 //! invalid one, one with a deduced return type (`auto operator<=>`,
