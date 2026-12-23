@@ -33,9 +33,9 @@ use kiln_ast::written_refs::{
     ExtentDropHolder, FailReason, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete,
     QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart, RootSlot, RouteSetId,
     SPEC_BUILTIN, SPEC_DEAD, SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
-    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId, WrittenRefs,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SkipCommit, SpecMiss,
+    SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -19313,6 +19313,7 @@ impl Sema<'_, '_> {
                 failure,
                 diverged: false,
                 reach_short: &account.reach_short,
+                skips: SkipCommit::default(),
             },
         );
         if let Some(key_id) = id {
@@ -26003,6 +26004,7 @@ mod tests {
                         failure: None,
                         diverged: false,
                         reach_short: &[],
+                        skips: SkipCommit::default(),
                     },
                 )
                 .expect("Substituted target commits");
@@ -26035,6 +26037,7 @@ mod tests {
                         }),
                         diverged: false,
                         reach_short: &[],
+                        skips: SkipCommit::default(),
                     },
                 )
                 .expect("Alias target commits");

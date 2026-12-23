@@ -928,6 +928,8 @@ impl WrittenRefs {
             deduction_passed: s.subst_deduction_passed.drain(..).collect(),
             deduction_failed_regions: s.subst_deduction_failed_regions.drain(..).collect(),
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
+            key_skips: FxHashMap::default(),
+            skipped_names: Vec::new(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
             withheld_runs: 0,
@@ -3277,6 +3279,7 @@ mod tests {
                     failure: None,
                     diverged: false,
                     reach_short: &[e0],
+                    skips: crate::written_refs::SkipCommit::default(),
                 },
             )
             .unwrap();

@@ -44,6 +44,8 @@ pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,
 };
+#[path = "written_refs_skips.rs"]
+mod skips;
 #[path = "written_refs_spelling.rs"]
 mod spelling;
 #[path = "written_refs_subst.rs"]
@@ -70,6 +72,7 @@ pub use search::{
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
 };
+pub use skips::{KeySkips, SkipCommit, SkipReason, SkippedName};
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };
@@ -2160,6 +2163,11 @@ struct SubstTable {
     key_reach_short_spans: HashMap<SubstKeyId, (u32, u32)>,
     /// Entry pool for `key_reach_short_spans`.
     key_reach_short: Vec<WrittenRefId>,
+    /// What each key skipped or could not record (§18.14.15, WP-5745), stored
+    /// only when there is something to say.
+    key_skips: FxHashMap<SubstKeyId, skips::KeySkipRec>,
+    /// The skipped places, one contiguous run per key of `key_skips`.
+    skipped_names: Vec<SkippedName>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
@@ -3987,6 +3995,9 @@ pub struct SubstAccountCommit<'a> {
     pub diverged: bool,
     /// Multi-reach region entries whose qualifying rows fell short of reaches.
     pub reach_short: &'a [WrittenRefId],
+    /// What the substitution skipped; its `charged` count is already part of
+    /// `unaccounted`.
+    pub skips: SkipCommit<'a>,
 }
 
 impl Default for SubstAccountCommit<'_> {
@@ -4003,6 +4014,7 @@ impl Default for SubstAccountCommit<'_> {
             failure: None,
             diverged: false,
             reach_short: &[],
+            skips: SkipCommit::default(),
         }
     }
 }

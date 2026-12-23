@@ -188,6 +188,10 @@ impl WrittenRefs {
             self.subst.key_reach_short.extend_from_slice(account.reach_short);
             self.subst.key_reach_short_spans.insert(id, (lo, n));
         }
+        if account.unaccounted != super::SUBST_NO_ACCOUNT {
+            debug_assert!(account.unaccounted >= account.skips.charged);
+            self.set_subst_skips(id, account.skips);
+        }
         self.subst.index.insert(identity, id);
         if is_attempt {
             self.subst.attempt_keys = self.subst.attempt_keys.saturating_add(1);
@@ -196,7 +200,7 @@ impl WrittenRefs {
             && let Some(waiters) = self.subst.unlinked_waiters.remove(&identity)
         {
             for caller in waiters {
-                let min = u16::from(self.subst.key_diverged.contains(&caller));
+                let min = self.min_unaccounted(caller);
                 sub_unaccounted(&mut self.subst.keys[caller.index()], min, 1);
             }
             self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
@@ -207,6 +211,12 @@ impl WrittenRefs {
             self.mark_subst_diverged(id);
         }
         Some(id)
+    }
+
+    /// The part of key `id`'s account that linking a delegation can never
+    /// take back: its divergence and its skipped places.
+    fn min_unaccounted(&self, id: SubstKeyId) -> u16 {
+        u16::from(self.subst.key_diverged.contains(&id)).saturating_add(self.subst_skip_charge(id))
     }
 
     fn push_subst_delegations(
@@ -784,11 +794,11 @@ impl WrittenRefs {
     }
 
     /// Adjusts key `id`'s numeric unaccounted count by `delta`, clamped to
-    /// `[min, SUBST_UNACCOUNTED_MAX]` where `min` is 1 for a diverged key and
-    /// 0 otherwise. No-op when `id` has no numeric account.
+    /// `[min, SUBST_UNACCOUNTED_MAX]` where `min` counts a divergence and the
+    /// skipped places. No-op when `id` has no numeric account.
     #[doc(hidden)]
     pub fn adjust_subst_unaccounted(&mut self, id: SubstKeyId, delta: i32) {
-        let min = i32::from(u16::from(self.subst.key_diverged.contains(&id)));
+        let min = i32::from(self.min_unaccounted(id));
         let key = &mut self.subst.keys[id.index()];
         if let Some(count) = key.unaccounted() {
             let next = (i32::from(count) + delta).clamp(min, i32::from(SUBST_UNACCOUNTED_MAX));
@@ -1038,7 +1048,8 @@ impl WrittenRefs {
 
     /// The consumer's verdict on every committed key, indexed by
     /// [`SubstKeyId::index`] (spec/ast.md §18.14.11 "Certified"). A key is
-    /// certified when its own account is zero, every delegation it records
+    /// certified when its own account is zero (so it skipped nothing) and
+    /// every name it looked up left a row, every delegation it records
     /// has a certified target (a delegation with no committed target only
     /// when [`Self::is_delegation_trivial`]), and every key attempted at its
     /// own selection place (`SelectionPlace::Subst`) is certified.
@@ -1064,8 +1075,9 @@ impl WrittenRefs {
     }
 
     /// The reliance graph [`Self::subst_certified`] propagates over: each
-    /// committed key's own verdict (its account is zero and every
-    /// delegation with no committed target is trivial), indexed by
+    /// committed key's own verdict (its account is zero, no looked up name is
+    /// without a row, and every delegation with no committed target is
+    /// trivial), indexed by
     /// [`SubstKeyId::index`], with `relies(r, t)` called for every key `r`
     /// that relies on key `t` (a delegation, or an attempt at its
     /// selection place). A key is certified when no key it reaches,
@@ -1078,7 +1090,7 @@ impl WrittenRefs {
         let mut own = vec![false; self.subst.keys.len()];
         for (id, k) in self.subst_keys() {
             let i = id.index();
-            let mut ok = k.unaccounted() == Some(0);
+            let mut ok = k.unaccounted() == Some(0) && self.subst_unrecorded(id) == 0;
             for &d in self.subst_delegations(id) {
                 match self.subst_delegation_key(d) {
                     Some(t) => relies(i, t.index()),
@@ -2566,6 +2578,13 @@ impl WrittenRefs {
             {
                 return true;
             }
+            if let Some(r) = t.key_skips.get(&id)
+                && t.skipped_names[r.lo as usize..(r.lo + r.len) as usize]
+                    .iter()
+                    .any(|s| s.entry.is_some_and(|e| e.index() >= n))
+            {
+                return true;
+            }
             false
         };
         let mut key_remap: Option<Vec<Option<SubstKeyId>>> = None;
@@ -2594,6 +2613,8 @@ impl WrittenRefs {
             let mut key_not_reached = Vec::new();
             let mut key_reach_short_spans = HashMap::new();
             let mut key_reach_short = Vec::new();
+            let mut key_skips = FxHashMap::default();
+            let mut skipped_names = Vec::new();
             let mut key_place_incomplete = FxHashMap::default();
             let mut lost_waiters: Vec<(SubstIdentity, SubstKeyId)> = Vec::new();
             // Per old key, how many keys before it are kept: a spelling's
@@ -2671,6 +2692,13 @@ impl WrittenRefs {
                     );
                     key_reach_short_spans.insert(new_id, (s, rs_len));
                 }
+                if let Some(&rec) = t.key_skips.get(&old_id) {
+                    let lo = skipped_names.len() as u32;
+                    skipped_names.extend_from_slice(
+                        &t.skipped_names[rec.lo as usize..(rec.lo + rec.len) as usize],
+                    );
+                    key_skips.insert(new_id, super::skips::KeySkipRec { lo, ..rec });
+                }
                 if let Some(&pi) = t.key_place_incomplete.get(&old_id) {
                     key_place_incomplete.insert(new_id, pi);
                 }
@@ -2714,6 +2742,8 @@ impl WrittenRefs {
             t.key_not_reached = key_not_reached;
             t.key_reach_short_spans = key_reach_short_spans;
             t.key_reach_short = key_reach_short;
+            t.key_skips = key_skips;
+            t.skipped_names = skipped_names;
             t.key_place_incomplete = key_place_incomplete;
             t.attempt_keys = u32::try_from(
                 t.keys
@@ -2946,6 +2976,8 @@ impl WrittenRefs {
         let kfail = (size_of::<(SubstKeyId, SubstFail)>() as u64) * 2;
         let kafter = (size_of::<(SubstKeyId, u32)>() as u64) * 2;
         let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
+        let kskips = (size_of::<(SubstKeyId, super::skips::KeySkipRec)>() as u64) * 2;
+        let skipped = size_of::<super::SkippedName>() as u64;
         let by_place_slot = (size_of::<(SelectionPlace, SmallIds<SubstKeyId>)>() as u64) * 2;
         let by_attempt_slot = (size_of::<(SubstKeyId, SmallIds<SelectionPlace>)>() as u64) * 2;
         let prod_place_slot = (size_of::<(SelectionPlace, SubstKeyId)>() as u64) * 2;
@@ -3001,6 +3033,8 @@ impl WrittenRefs {
             + t.key_failures.len() as u64 * kfail
             + t.key_after_failure.len() as u64 * kafter
             + t.key_diverged.len() as u64 * kdiverged
+            + t.key_skips.len() as u64 * kskips
+            + t.skipped_names.len() as u64 * skipped
             + t.deduction_passed.len() as u64 * deleg * 2
             + t.deduction_failed_regions.len() as u64 * deleg * 2
             + t.attempts_by_place.len() as u64 * by_place_slot
@@ -3038,6 +3072,8 @@ impl WrittenRefs {
             + t.key_failures.capacity() as u64 * kfail
             + t.key_after_failure.capacity() as u64 * kafter
             + t.key_diverged.capacity() as u64 * kdiverged
+            + t.key_skips.capacity() as u64 * kskips
+            + t.skipped_names.capacity() as u64 * skipped
             + t.deduction_passed.capacity() as u64 * deleg * 2
             + t.deduction_failed_regions.capacity() as u64 * deleg * 2
             + t.attempts_by_place.capacity() as u64 * by_place_slot
@@ -3552,12 +3588,16 @@ impl WrittenRefs {
         let dependent_args = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
         let dependent_alias_names = written.for_dependent_alias_root();
         let certified = self.subst_certified(ast);
+        let text_only = self.subst_text_only(ast);
+        let through = self.subst_relies_on_skips(ast);
         let mut blocks: Vec<(String, String)> = self
             .subst_keys()
             .map(|(id, k)| {
                 let key = format!("key={}", headers[id.index()]);
                 let l = self.key_header_line(id, &key, certified[id.index()]);
                 let mut body = String::new();
+                let verdicts = (text_only[id.index()], through[id.index()]);
+                self.dump_skip_lines(ast, id, &key, verdicts, pos, &mut body);
                 let made = made.get(&id).map_or(&[][..], Vec::as_slice);
                 self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, made, &mut body);
                 let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)

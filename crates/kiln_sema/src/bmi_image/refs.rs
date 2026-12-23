@@ -44,11 +44,12 @@ use kiln_ast::written_refs::{
     ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
     RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
     SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
-    SUBST_NO_ACCOUNT, SelectionPlace, SpecMissFrame, SpecRef, SpecRefId, SubstAccountCommit,
-    SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TID_FLAGS_MASK,
-    TOKEN_LESS_DEPENDENT, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,
-    TemplateIdRecognitionBasis, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
-    UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
+    SUBST_NO_ACCOUNT, SelectionPlace, SkipCommit, SpecMissFrame, SpecRef, SpecRefId,
+    SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    TID_FLAGS_MASK, TOKEN_LESS_DEPENDENT, TemplateDeclKind, TemplateIdContext,
+    TemplateIdRecognition, TemplateIdRecognitionBasis, TokenLessCause, TokenLessId, TokenLessRole,
+    TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names,
+    search_reversible,
 };
 use kiln_ast::written_refs::{CallerEvent, FormedType, InstReach, LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
@@ -6038,6 +6039,7 @@ impl Sema<'_, '_> {
                         failure,
                         diverged: k.diverged,
                         reach_short: &reach_short,
+                        skips: SkipCommit::default(),
                     },
                 );
                 if let (Some(id), Some(sp)) = (id, &k.spelling) {
