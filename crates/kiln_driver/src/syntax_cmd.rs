@@ -383,6 +383,7 @@ impl SyntaxJob<'_> {
             written_ref_marks: a.written_ref_marks,
             discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts,
+            startup_summary: crate::env::startup_summary(&a.env),
             fn_names: a.fn_names,
             odr_uses: a.records_odr_uses(),
             drain_inst_chains: a.drain_inst_chains,
@@ -750,6 +751,9 @@ impl SyntaxJob<'_> {
         result.output.push_str(&tu.cfg_dump);
         if a.dump_used_but_undefined {
             crate::used_undefined::dump(&tu.ast, sm, &mut result.output);
+        }
+        if a.dump_startup_summary {
+            result.output.push_str(&crate::startup::line(tu.startup_summary));
         }
         if a.dump_odr_uses {
             result.output.push_str(&kiln_ast::odr_uses::dump(&tu.ast, sm, main_id));

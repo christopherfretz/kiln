@@ -83,6 +83,13 @@ pub(crate) fn static_init_facts(env: &Environment) -> bool {
     env.var_os("KILN_STATIC_INIT_FACTS").is_some_and(|v| v == "1")
 }
 
+/// Whether the start-up summary is computed: always, unless
+/// `KILN_STARTUP_SUMMARY=0` is set in `env` (spec/ast.md §30.6; a switch
+/// of the tests and of measurements, not a product option).
+pub(crate) fn startup_summary(env: &Environment) -> bool {
+    env.var_os("KILN_STARTUP_SUMMARY").is_none_or(|v| v != "0")
+}
+
 /// Whether `KILN_VERIFY_WRITTEN_REFS=1` is set in `env`: the
 /// written-reference table records, and at the end of the unit every
 /// entry's range is checked against the range contract, a fault being an

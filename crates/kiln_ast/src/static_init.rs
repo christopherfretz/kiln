@@ -107,6 +107,75 @@ pub(crate) const FACT_SHIFT: u32 = 16;
 /// The mask of the fact bits.
 pub(crate) const FACT_MASK: u32 = 0xff << FACT_SHIFT;
 
+/// What a translation unit may do at program start-up, computed at the end
+/// of every C++ parse (spec/ast.md §30). Both bits are conservative:
+/// `true` means "not certainly not".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StartupSummary {
+    /// Some instantiated variable of static or thread storage duration (a
+    /// static data member of a class template specialization, a variable
+    /// template specialization; no explicit specialization, no static
+    /// local) has a start-up that is not certainly empty: a dynamic
+    /// initialization, a registered destruction, or not decided.
+    pub instantiated_startup: bool,
+    /// Two or more variables of the unit, instantiated or not (no static
+    /// local), have a start-up that is not certainly empty.
+    pub two_startup_actions: bool,
+    /// The unit imports a module unit, whose variables are not looked at:
+    /// both bits are `true` for that reason alone. [`Self::counts`] covers
+    /// the unit's own variables.
+    pub forced_by_import: bool,
+    /// The counts behind the bits.
+    pub counts: StartupCounts,
+}
+
+/// Counts of the variables a [`StartupSummary`] looks at: definitions of
+/// static or thread storage duration, one per entity, no static locals.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StartupCounts {
+    /// The variables.
+    pub variables: u32,
+    /// Of those, the instantiated ones.
+    pub instantiated: u32,
+    /// Variables with a start-up action (one with a dynamic
+    /// initialization and a registered destruction counts once).
+    pub actions: u32,
+    /// Of those, the instantiated ones.
+    pub actions_instantiated: u32,
+    /// Variables not decided, for whatever reason.
+    pub undecided: u32,
+    /// Of those, the instantiated ones.
+    pub undecided_instantiated: u32,
+    /// Of [`Self::undecided`], those a cap on the summary's own work left
+    /// so.
+    pub caps: StartupCaps,
+    /// Variables whose initializer the parse had not evaluated.
+    pub unevaluated: u32,
+    /// Variables with an evaluation of the summary's own.
+    pub evaluated: u32,
+}
+
+/// The variables a cap left undecided, by cap (spec/ast.md §30.4).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StartupCaps {
+    /// The steps of one variable.
+    pub steps: u32,
+    /// The memory of one variable: its size, or its evaluation's.
+    pub memory: u32,
+    /// The elements of one initializer list.
+    pub list: u32,
+    /// The work of the unit.
+    pub work: u32,
+}
+
+impl StartupCaps {
+    /// The variables a cap left undecided.
+    #[must_use]
+    pub fn total(self) -> u32 {
+        self.steps + self.memory + self.list + self.work
+    }
+}
+
 impl NotEvaluatedWhy {
     const ALL: [NotEvaluatedWhy; 8] = [
         NotEvaluatedWhy::Invalid,

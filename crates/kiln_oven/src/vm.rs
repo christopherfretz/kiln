@@ -796,6 +796,7 @@ impl Oven {
                     self.session_note_fault(b, &fault);
                 }
                 let kind = fault.kind();
+                self.work.limited |= matches!(kind, FailKind::StepLimit | FailKind::MemoryLimit);
                 let f = if self.run.silent || self.frame_unknown_read(&*b, &fault) {
                     EvalFailure::silent(kind)
                 } else {
@@ -3291,7 +3292,7 @@ impl Oven {
     /// checked in clang's order ([expr.new]/8): negative, too large for the
     /// address space, beyond the step limit, smaller than the explicit
     /// initializers.
-    fn new_bound(&self, v: u128, aux: u32, elem: OTy, k: u64) -> Result<u64, Fault> {
+    fn new_bound(&mut self, v: u128, aux: u32, elem: OTy, k: u64) -> Result<u64, Fault> {
         let signed = aux & new_aux::SIGNED != 0;
         let bad = |err| Fault::NewBound { err, v, signed, k };
         if signed && (v as i128) < 0 {
@@ -3304,6 +3305,7 @@ impl Oven {
             return Err(bad(BoundErr::TooLarge));
         }
         if v > u128::from(self.budget.steps) {
+            self.work.limited = true;
             return Err(bad(BoundErr::Limit));
         }
         if v < u128::from(k) {

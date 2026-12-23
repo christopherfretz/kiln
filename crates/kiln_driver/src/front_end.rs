@@ -22,6 +22,7 @@ pub use kiln_diag::{
     Physical, PhysicalLoc, PrimaryRange, RecordLocation, SiteLoc, Spelling, Subject, SubjectRole,
     SubjectSite, TokenSite,
 };
+use kiln_ast::static_init::StartupSummary;
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
 pub use kiln_pp::{
@@ -329,6 +330,10 @@ pub struct FrontEnd<'r, 'sm> {
     /// ([`ParsedTu::token_table`], spec/parse.md §2.6): the tokens of
     /// this unit, not those of a PCH prefix or an imported module file.
     pub token_table: Option<&'r TokenTable>,
+    /// What the unit may do at program start-up, in two conservative bits
+    /// ([`ParsedTu::startup_summary`], spec/ast.md §30): computed without
+    /// an option; `None` in C.
+    pub startup_summary: Option<StartupSummary>,
     /// Paths the result depends on: every `#embed` read (even when the
     /// preprocessor also entered the file) and every `__has_include` /
     /// `__has_embed` hit of a file the preprocessor did not enter, in the
@@ -1173,6 +1178,7 @@ impl Hooks<'_> {
             main_file: unit.main,
             tokens: unit.tu.tokens,
             token_table: unit.tu.token_table.as_ref(),
+            startup_summary: unit.tu.startup_summary,
             consulted: &consulted,
             lookups: lookups.as_ref(),
             ambient_log: &unit.tu.ambient_log,

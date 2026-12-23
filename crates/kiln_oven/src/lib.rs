@@ -249,7 +249,7 @@ pub use session::{
     CANCEL_INTERVAL, CancelToken, NestedCost, RELEASE_FLOOR, ResultReadError, RunBudget, RunFault,
     RunOutcome, RunRaw, SessUnit, UNCAUGHT_SCALARS,
 };
-pub use stats::{EvalRecord, EvalStats, EvalTotals, JobTotals};
+pub use stats::{EvalRecord, EvalStats, EvalTotals, JobTotals, Work};
 
 /// Whether this build checks every trial-fold walk against the full path
 /// (the `leaf-check` feature; then the walk saves no thunk compile).
@@ -1062,6 +1062,13 @@ pub struct Oven {
     pub(crate) step_stop: u64,
     /// The open evaluation session, if any (spec/eval-session.md).
     pub(crate) sess: Option<Box<session::SessionState>>,
+    /// Whether [`Oven::set_caps`] was called: the initializers an
+    /// evaluation reads are charged to it.
+    pub(crate) capped: bool,
+    /// The work since [`Oven::take_work`].
+    pub(crate) work: Work,
+    /// Bytecode words and static bytes at the last [`Oven::take_work`].
+    made_mark: u64,
 }
 
 /// The inclusive cost of the nested evaluations run so far by the running
@@ -1161,6 +1168,9 @@ impl Oven {
             hooks: hooks::Hooks::default(),
             step_stop: budget.steps,
             sess: None,
+            capped: false,
+            work: Work::default(),
+            made_mark: 0,
         }
     }
 
@@ -1327,6 +1337,30 @@ impl Oven {
     /// The limits.
     pub fn budget(&self) -> Budget {
         self.budget
+    }
+
+    /// Lowers the limits of the evaluations that follow to `steps` steps
+    /// and `bytes` bytes of abstract memory, for a caller that bounds its
+    /// own work (the start-up summary, spec/ast.md §30): a variable's
+    /// initializer that an evaluation reads counts against that
+    /// evaluation's steps, not against a budget of its own. Call it
+    /// between evaluations.
+    pub fn set_caps(&mut self, steps: u64, bytes: u64) {
+        debug_assert_eq!(self.ctx_depth, 0);
+        self.capped = true;
+        self.budget.steps = steps;
+        self.step_stop = steps;
+        self.budget.bytes = bytes;
+        self.mem.limit = bytes;
+    }
+
+    /// The work of the evaluations since the last call.
+    pub fn take_work(&mut self) -> Work {
+        let mut w = std::mem::take(&mut self.work);
+        let made = self.code.len() as u64 + self.mem.static_peak();
+        w.made = made.saturating_sub(self.made_mark);
+        self.made_mark = made;
+        w
     }
 
     /// Marks the running evaluation impure (not memoized) from the
@@ -2770,6 +2804,8 @@ impl Oven {
         c.arena = self.mem.arena_peak;
         c.allocs = self.mem.heap_allocs;
         c.reclaimed = self.mem.allocated.saturating_sub(self.mem.held());
+        self.work.steps += c.steps;
+        self.work.bytes += c.bytes;
         self.stats.note_static_peak(self.mem.static_peak());
         self.mem.reset();
         self.stack.clear();

@@ -104,6 +104,27 @@ pub struct JobTotals {
     pub wall_us: u64,
 }
 
+/// What the evaluations of an Oven with work caps cost ([`Oven::set_caps`],
+/// [`Oven::take_work`]; spec/oven.md "Work caps").
+///
+/// [`Oven::set_caps`]: crate::Oven::set_caps
+/// [`Oven::take_work`]: crate::Oven::take_work
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    /// Steps, those of the variable initializers an evaluation reads
+    /// included.
+    pub steps: u64,
+    /// Bytes of abstract memory allocated.
+    pub bytes: u64,
+    /// Words of bytecode compiled and bytes of static objects made.
+    pub made: u64,
+    /// Whether any evaluation, nested ones and those whose failure another
+    /// evaluation absorbs included, ran into the step or the memory cap.
+    /// What the Oven then answered, and what it remembers, may differ from
+    /// what it would without the caps.
+    pub limited: bool,
+}
+
 /// Every top-level evaluation of a translation unit, in finishing order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EvalStats {

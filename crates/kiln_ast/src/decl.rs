@@ -3771,6 +3771,12 @@ impl DeclArena {
         set_once(&mut self.lifetime_extended_mut(d).value, v, "LetData.value", RawId::raw)
     }
 
+    /// Takes back the value of lifetime-extended temporary `d`, which an
+    /// evaluation of the start-up summary set (spec/ast.md §30.3).
+    pub fn clear_lifetime_extended_value(&mut self, d: DeclId) {
+        self.lifetime_extended_mut(d).value = None;
+    }
+
     /// Sets the ctor-initializers of constructor `ctor` (write-once, with
     /// the body; spec/sema-class.md §8.2). An empty slice records nothing.
     pub fn set_ctor_inits(

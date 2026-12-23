@@ -182,6 +182,10 @@ pub struct ParseOptions {
     /// Record the static-initialization facts (`-fkiln-static-init-facts`;
     /// spec/ast.md §25): off by default.
     pub static_init_facts: bool,
+    /// Compute the start-up summary ([`ParsedTu::startup_summary`];
+    /// spec/ast.md §30): on by default, in every C++ parse. Off only to
+    /// measure or check the computation (`KILN_STARTUP_SUMMARY=0`).
+    pub startup_summary: bool,
     /// Record the function-name span table (`-fkiln-fn-names`,
     /// `-fkiln-dump-fn-names`; spec/ast.md §24): off by default.
     pub fn_names: bool,
@@ -341,6 +345,7 @@ impl Default for ParseOptions {
             written_ref_marks: false,
             discard_check: kiln_sema::DiscardCheck::Marks,
             static_init_facts: false,
+            startup_summary: true,
             fn_names: false,
             fn_names_verify: false,
             odr_uses: false,
@@ -428,6 +433,10 @@ impl Default for ConstexprLimits {
 pub struct ParsedTu {
     /// The AST.
     pub ast: Ast,
+    /// What the unit may do at program start-up, in two conservative bits
+    /// (spec/ast.md §30); `None` in C, for a prefix, and when
+    /// [`ParseOptions::startup_summary`] is off.
+    pub startup_summary: Option<kiln_ast::static_init::StartupSummary>,
     /// The TU's constant evaluator.
     pub oven: Oven,
     /// The template instantiation report (spec/sema-templates.md
@@ -891,6 +900,7 @@ fn finish_tu<'a, 'sm>(
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
     let shadow_failed_repeat_mismatches = s.take_shadow_failed_repeat_mismatches();
+    let startup_summary = if opts.startup_summary { s.startup_summary() } else { None };
     let (mut ast, oven) = if let Some(out) = keep_state {
         let (ast, oven, state) = s.into_parts_with_state();
         *out = state;
@@ -934,6 +944,7 @@ fn finish_tu<'a, 'sm>(
     });
     let tu = ParsedTu {
         ast,
+        startup_summary,
         oven,
         inst_report,
         cfg_dump,

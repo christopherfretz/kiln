@@ -327,6 +327,9 @@ impl Oven {
             hooks: _,
             step_stop: _,
             sess: _,
+            capped: _,
+            work: _,
+            made_mark: _,
         } = self;
         macro_rules! put {
             ($($f:ident),*) => {$(

@@ -181,7 +181,9 @@ pub(crate) use special::{
 // WP-074: the builtin type traits select special members.
 pub(crate) use access::AccessScope;
 pub(crate) use special::{Selected, SpecialKind};
-pub(crate) use r#virtual::{AbstractUse, VirtualSite, ensure_virtuals, is_virtual};
+pub(crate) use r#virtual::{
+    AbstractUse, VirtualSite, compute_virtuals, ensure_virtuals, is_virtual,
+};
 
 /// Bits of [`Sema`]'s `implicit_declared` map: which implicit special
 /// members of a class have been declared (spec/sema-class.md §4.1).
