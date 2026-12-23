@@ -1,0 +1,7 @@
+Two pairs for WP-5599 part B (reduced from real code). Build each side with
+  <compiler> -std=c++17 -w -Idep pre/*.cpp && ./a.out; echo $?     (then post/)
+Exit before -> after:
+  fold_sizeof_var    g++ 14: 30 -> 30   clang 19: 57 -> 57   clang 22: 57 -> 57   kiln (both compat levels): 57 -> 54
+  fold_sizeof_const  g++ 14: 30 -> 30   clang 19: 57 -> 57   clang 22: 57 -> 57   kiln (both compat levels): 57 -> 54
+Reading: only kiln's start-up order changes; it seems to define a const variable that is merely
+named in an unevaluated operand of a default template argument of a candidate that loses.
