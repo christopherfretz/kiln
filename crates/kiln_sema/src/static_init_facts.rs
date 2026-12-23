@@ -28,6 +28,20 @@ use kiln_source::fx::FxHashSet;
 use crate::Sema;
 use crate::modules::ModulePhase;
 
+/// PROTOTYPE (WP-5804): the verdict at the declaration is final.
+pub(crate) fn proto_g() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("KILN_WP5804_OFF").is_none());
+    *ON
+}
+
+/// PROTOTYPE (WP-5804): one line per settled variable.
+fn proto_trace() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("KILN_WP5804_TRACE").is_some());
+    *ON
+}
+
 /// Where clang emits a variable ([`Sema::emission`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Emission {
@@ -147,6 +161,14 @@ impl Sema<'_, '_> {
         let Some(d) = self.ast.decls.var(v) else { return };
         let Some(e) = d.init else { return };
         let state = d.eval.state();
+        if proto_g()
+            && state == VarEvalState::NotEvaluated
+            && !self.has_static_storage(v)
+            && d.spec.tls() == TlsKind::None
+        {
+            self.settle_automatic(v, e);
+            return;
+        }
         if !matches!(state, VarEvalState::NotEvaluated | VarEvalState::NotConstant)
             || !(self.has_static_storage(v) || d.spec.tls() != TlsKind::None)
         {
@@ -191,6 +213,10 @@ impl Sema<'_, '_> {
         if !self.ast.decls.var(v).is_some_and(|x| x.eval.state() == VarEvalState::NotConstant) {
             return;
         }
+        if proto_g() {
+            self.settle_dynamic_init(v, e, ty);
+            return;
+        }
         match self.emission(v, e, ty) {
             Emission::Declaration => {}
             Emission::BlockEnd if self.vis_namespaces.blocks == 0 => {}
@@ -201,6 +227,45 @@ impl Sema<'_, '_> {
             Emission::UnitEnd => return,
         }
         self.settle_dynamic_init(v, e, ty);
+    }
+
+    fn proto_name(&self, v: DeclId) -> String {
+        format!("{} at {:?}", self.name_for_diagnostic(v), self.ast.decls.get(v).loc())
+    }
+
+    /// [`Self::settle_static_init`] of an automatic variable that a fold
+    /// reads through its initializer: one that does not fold here is never
+    /// read so later.
+    fn settle_automatic(&mut self, v: DeclId, e: ExprId) {
+        let n = self.ast.decls.get(v);
+        let Some(ty) = n.ty() else { return };
+        let q = self.ast.types.effective_quals(ty);
+        let reference = self.ast.types.is_reference(ty);
+        if n.has(DeclFlags::INVALID)
+            || n.has(DeclFlags::DEPENDENT_CTX)
+            || !(reference || q.is_const() && !q.is_volatile())
+            || self.is_dependent_type(ty)
+            || self.expr_is_value_dependent(e)
+            || self.has_errors_in(e)
+            || self.is_literal_initializer(e)
+            || !self.static_init_stack_ok(e)
+            || self.in_template_pattern(v)
+        {
+            return;
+        }
+        let folds = if self.fold_constant_init(e, v).is_some() {
+            true
+        } else if reference {
+            self.folds_reference(e, v)
+        } else {
+            self.fold_static_fallback(e).is_some()
+        };
+        if !folds {
+            if proto_trace() {
+                eprintln!("WP5804 final {} Automatic", self.proto_name(v));
+            }
+            self.ast.decls.set_init_final(v);
+        }
     }
 
     /// Whether `e` is a scalar literal, signed or converted: nothing
@@ -247,8 +312,17 @@ impl Sema<'_, '_> {
     fn settle_dynamic_init(&mut self, v: DeclId, e: ExprId, ty: QualType) {
         // A `const` object of any type is read by later folds
         // (spec/oven.md "Lax folds"), so it is final only without a value.
-        let foldable = self.folds_again(ty, e) || self.ast.types.effective_quals(ty).is_const();
-        if !foldable || self.fold_static_fallback(e).is_none() && !self.awaits_array_bound(e) {
+        let folds = if self.ast.types.is_reference(ty) {
+            proto_g() && self.folds_reference(e, v)
+        } else {
+            (self.folds_again(ty, e) || self.ast.types.effective_quals(ty).is_const())
+                && self.fold_static_fallback(e).is_some()
+        };
+        if !folds && !self.awaits_array_bound(e) {
+            if proto_trace() {
+                let at = self.emission(v, e, ty);
+                eprintln!("WP5804 final {} {at:?}", self.proto_name(v));
+            }
             self.ast.decls.set_init_final(v);
         }
     }

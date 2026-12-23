@@ -1058,6 +1058,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_fallback(b, e))
     }
 
+    /// [`Oven::folds_reference`].
+    pub(crate) fn folds_reference(&mut self, e: ExprId, v: DeclId) -> bool {
+        self.eval_stack_ok(e)
+            && self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.folds_reference(b, e, v))
+    }
+
     /// Whether the native stack allows evaluating `e` (without the
     /// guard's diagnostic when it does).
     pub(crate) fn static_init_stack_ok(&self, e: ExprId) -> bool {

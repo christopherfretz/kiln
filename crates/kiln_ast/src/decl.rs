@@ -1219,8 +1219,6 @@ impl VarSpec {
     #[must_use]
     pub const fn without_static_init_fact(self) -> Self {
         VarSpec(self.0 & !crate::static_init::FACT_MASK)
-            .with_init_final(false)
-            .with_dtor_final(false)
     }
 }
 
@@ -3433,6 +3431,12 @@ impl DeclArena {
     pub fn set_init_final(&mut self, v: DeclId) {
         let d = self.var_mut(v);
         d.spec = d.spec.with_init_final(true);
+    }
+
+    /// PROTOTYPE (WP-5804).
+    pub fn clear_init_final(&mut self, v: DeclId) {
+        let d = self.var_mut(v);
+        d.spec = d.spec.with_init_final(false);
     }
 
     /// Settles variable `v`'s destruction as registered

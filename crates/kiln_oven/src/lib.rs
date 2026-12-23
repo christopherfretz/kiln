@@ -2212,6 +2212,24 @@ impl Oven {
         v.filter(|&v| automatic_referent(bridge.ast(), v).is_none())
     }
 
+    /// Whether the initializer `e` of reference `var`, not a constant
+    /// initializer, folds outside a constant context ([`Oven::
+    /// fold_static_fallback`] of a glvalue).
+    pub fn folds_reference(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        var: DeclId,
+    ) -> bool {
+        let lax = (self.run.lax, self.mem.lax);
+        (self.run.lax, self.mem.lax) = (true, true);
+        let host = self.host_enter(HostMode::Silent);
+        let (r, _) = self.eval_ctx(bridge, e, Some(var), true, false, false);
+        self.host_leave(host);
+        (self.run.lax, self.mem.lax) = lax;
+        r.is_ok()
+    }
+
     /// clang's `-Wconstant-evaluated` of a variable's initializer `e`
     /// that is not checked as `constexpr` or `constinit`: clang's
     /// `CheckCompleteVariableDeclaration` evaluates the initializer of

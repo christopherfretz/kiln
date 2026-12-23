@@ -71,6 +71,15 @@ fn is_constexpr_var(ast: &Ast, d: DeclId) -> bool {
     ast.redecls_of(d).any(|r| ast.decls.var(r).is_some_and(|v| v.spec.is_constexpr()))
 }
 
+/// PROTOTYPE (WP-5804): one line per read that is refused the retry.
+fn proto_read(ast: &Ast, d: DeclId) {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("KILN_WP5804_TRACE").is_some());
+    if *ON {
+        eprintln!("WP5804 read d{} at {:?}", ast.first(d).index(), ast.decls.get(d).loc());
+    }
+}
+
 pub(crate) fn var_info(ast: &Ast, d: DeclId) -> VarInfo {
     let mut info = VarInfo {
         usable: false,
@@ -2519,8 +2528,17 @@ impl Oven {
                         self.external_slot(g, ty, d)
                     }
                 }
-                _ => self.external(b, ty, d),
+                _ => {
+                    if info.init_final && (info.usable || info.lax) {
+                        proto_read(b.ast(), d);
+                    }
+                    self.external(b, ty, d)
+                }
             },
+            VarEvalState::NotEvaluated if info.init_final => {
+                proto_read(b.ast(), d);
+                self.external(b, ty, d)
+            }
             VarEvalState::Evaluating => {
                 // Mid-initialization: kept for this evaluation only (an
                 // automatic variable has no `eval_inner` placeholder to
