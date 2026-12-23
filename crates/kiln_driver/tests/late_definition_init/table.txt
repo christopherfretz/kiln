@@ -180,6 +180,37 @@ sb09_tmpl_local | 61 | _ZZ1tIiEDavEDC1x1yE=global %struct.P { i32 55, i32 2 }; _
 sb09_tmpl_local ! _ZZ1tIiEDavEDC1x1yE=global %struct.P zeroinitializer; _ZZ1tIlEDavEDC1x1yE=global %struct.P { i32 30, i32 2 }; early=global i32 4; init 0; guard 1 ! kiln folds again only a scalar or an initializer list, clang any initializer
 ub01_plus | 3 | arr=global [3 x i32] [i32 1, i32 2, i32 3]; q=global ptr getelementptr (i8, ptr @arr, i64 8); init 0; guard 0 | q early-static/trivial, arr constant/trivial
 ub02_subscript | 3 | arr=global [3 x i32] [i32 1, i32 2, i32 3]; q=global ptr getelementptr (i8, ptr @arr, i64 8); init 0; guard 0 | q early-static/trivial, arr constant/trivial
+# A constant initializer that asks about a function defined through a friend: decided at the declaration.
+# main before WP-5584 gave 50 for both programs, with `_ZL2pf=constant ptr @_Z5fiftyv`.
+adl_completes_class_after | 7 | _ZL2pf=constant ptr @_Z5sevenv; address=global ptr @_ZL2pf; z=global i32 1; init 0; guard 0 | pf constant/trivial, z constant/trivial, address constant/trivial
+adl_completes_class_before | 50 | _ZL2pf=constant ptr @_Z5fiftyv; address=global ptr @_ZL2pf; z=global i32 1; init 0; guard 0 | pf constant/trivial, z constant/trivial, address constant/trivial
+# Two instantiations that share a non-dependent initializer, with something defined between them.
+btw_member | 115 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=global i32 30; init 1; guard 1 | m dynamic/trivial, m constant/trivial
+btw_member_rev | 140 | _ZN1XIiE1mE=global i32 30; _ZN1XIlE1mE=global i32 0; init 1; guard 1 | m dynamic/trivial, m constant/trivial
+btw_var | 115 | _Z1vIiE=global i32 0; _Z1vIlE=global i32 30; init 1; guard 1 | v dynamic/trivial, v constant/trivial
+btw_var_rev | 140 | _Z1vIiE=global i32 30; _Z1vIlE=global i32 0; init 1; guard 1 | v dynamic/trivial, v constant/trivial
+btw_local | 115 | _ZZ1gIiEivE1a=global i32 0; _ZZ1gIlEivE1a=global i32 30; init 0; guard 1 | a dynamic/trivial, a constant/trivial
+btw_local_rev | 140 | _ZZ1gIiEivE1a=global i32 30; _ZZ1gIlEivE1a=global i32 0; init 0; guard 1 | a dynamic/trivial, a constant/trivial
+btw_ctor | 115 | _Z1vIiE=global %struct.S zeroinitializer; _Z1vIlE=global %struct.S { i32 30 }; _ZN1SD1Ev=; init 2; guard 2 | v dynamic/registered, v constant/registered
+btw_ctor_rev | 140 | _Z1vIiE=global %struct.S { i32 30 }; _Z1vIlE=global %struct.S zeroinitializer; _ZN1SD1Ev=; init 2; guard 2 | v dynamic/registered, v constant/registered
+btw_const | 130 | _Z1vIiE=global i32 0; _Z1vIlE=global i32 35; n=constant i32 5; z=global i32 0; init 1; guard 1 | z constant/trivial, v dynamic/trivial, n constant/trivial, v constant/trivial
+btw_const_rev | 155 | _Z1vIiE=global i32 35; _Z1vIlE=global i32 0; n=constant i32 5; z=global i32 0; init 1; guard 1 | z constant/trivial, v dynamic/trivial, n constant/trivial, v constant/trivial
+btw_ref | 2 | _Z1vIiE=global ptr null; _Z1vIlE=global ptr @z; r=constant ptr @z; z=global i32 7; init 1; guard 1 | z constant/trivial, v dynamic/trivial, r constant/trivial, v constant/trivial
+btw_ref_rev | 1 | _Z1vIiE=global ptr @z; _Z1vIlE=global ptr null; r=constant ptr @z; z=global i32 7; init 1; guard 1 | z constant/trivial, v dynamic/trivial, r constant/trivial, v constant/trivial
+btw_lambda | 115 | _Z1vIiE=global i32 0; _Z1vIlE=global i32 30; init 1; guard 1 | v dynamic/trivial, v constant/trivial
+btw_lambda_rev | 140 | _Z1vIiE=global i32 30; _Z1vIlE=global i32 0; init 1; guard 1 | v dynamic/trivial, v constant/trivial
+btw_constant_p | 6 | _Z1vIiE=global i32 2; _Z1vIlE=global i32 1; init 0; guard 0 | v constant/trivial, v constant/trivial
+btw_constant_p_rev | 9 | _Z1vIiE=global i32 1; _Z1vIlE=global i32 2; init 0; guard 0 | v constant/trivial, v constant/trivial
+btw_class | 83 | _Z1vIiE=global i32 0; _Z1vIlE=global i32 40; init 1; guard 1 | v dynamic/trivial, v constant/trivial
+btw_class_rev | 46 | _Z1vIiE=global i32 40; _Z1vIlE=global i32 0; init 1; guard 1 | v dynamic/trivial, v constant/trivial
+btw_inline_const | 115 | _Z1cIiE=global i32 0; r1=global i32 0; r2=global i32 30; init 2; guard 1 | c dynamic/trivial, c constant/trivial, r1 dynamic/trivial, c dynamic/trivial, r2 constant/trivial, c constant/trivial
+btw_inline_const_rev | 140 | _Z1cIlE=global i32 0; r1=global i32 0; r2=global i32 30; init 2; guard 1 | c dynamic/trivial, c constant/trivial, r1 dynamic/trivial, c dynamic/trivial, r2 constant/trivial, c constant/trivial
+btw_explicit_spec | 100 | _Z1vIPiE=global i32 30; _Z1vIcE=global i32 0; _Z1vIiE=global i32 0; _Z1vIlE=global i32 30; _Z1vIsE=global i32 30; init 2; guard 1 | v dynamic/trivial, v dynamic/trivial, v constant/trivial, v constant/trivial, v constant/trivial
+btw_own_type | 89 | _ZN1XI1KE1mE=global %struct.K { i32 31 }; _ZN1XI1RE1mE=global %struct.R zeroinitializer; _ZN1XIaE1mE=global i8 1; _ZN1XIiE1mE=global i32 1; init 1; guard 1 | m dynamic/trivial, m constant/trivial, m constant/trivial, m constant/trivial
+btw_current | 97 | _ZN1XIcE1pE=global i32 78; _ZN1XIcE1qE=constant i32 77; _ZN1XIiE1mE=global i32 5; _ZN1XIiE1pE=global i32 5; _ZN1XIlE1pE=global i32 9; init 0; guard 0 | k constant/trivial, q constant/trivial, m constant/trivial, p constant/trivial, q constant/trivial, p constant/trivial, q constant/trivial, p constant/trivial
+btw_auto_const | 0 | _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; init 0; guard 0 | v early-static/trivial, v constant/trivial
+btw_auto_plain | 0 | _ZZ1tIiEDavE1v=global i32 55; _ZZ1tIlEDavE1v=global i32 30; init 0; guard 0 | v early-static/trivial, v constant/trivial
+btw_auto_ref | 0 | _ZGRZ1tIiEDavE1v_=global i32 55; _ZGRZ1tIlEDavE1v_=global i32 30; _ZZ1tIiEDavE1v=global ptr null; _ZZ1tIlEDavE1v=constant ptr @_ZGRZ1tIlEDavE1v_; init 0; guard 1 | v dynamic/trivial, v constant/trivial
 # The limit of spec/ast.md 25.1: the verdict of a variable instantiated at the end of the unit is taken there.
 # Its first point of instantiation gives another one (not constant: 55), which g++ takes for the members and the variable templates.
 h15_tmpl_int_ret | 30 | _ZZ2slIiEivE1v=global i32 30; x=global i32 0; init 1; guard 0 | v constant/trivial, x dynamic/trivial
