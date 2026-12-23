@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655. The importer validates older constant sections
+/// WP-4563, WP-4655, WP-5557 (10 and 11). The importer validates older constant sections
 /// and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
@@ -352,7 +352,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10] {
+    for version in [7u32, 8, 9, 10, 11, 12] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -2113,36 +2113,40 @@ fn kind2_declaration_image_fallback() {
     }
 }
 
-/// The source capsule remains usable when its declaration image is older.
+/// The source capsule remains usable when its declaration image is older:
+/// also the version 225 of a kiln that had the same layout and another
+/// lookup for a template's defaulted comparison (WP-5557).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
     let d = setup_im("older-image");
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
-    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    image.bytes[..4].copy_from_slice(&(version - 1).to_le_bytes());
-    std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
-    let o = kiln(
-        &d,
-        &["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"],
-    );
-    assert_eq!(o.code, 0, "{}", o.stderr);
-    assert!(
-        o.stderr.contains(&format!(
-            "replayed 'im': its declaration image version is {}, expected {version}",
-            version - 1
-        )),
-        "{}",
-        o.stderr
-    );
+    for older in [225, 231, version - 1] {
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&older.to_le_bytes());
+        std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
+        let o = kiln(
+            &d,
+            &["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"],
+        );
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(
+            o.stderr.contains(&format!(
+                "replayed 'im': its declaration image version is {older}, expected {version}"
+            )),
+            "{}",
+            o.stderr
+        );
+    }
 }
 
 /// WP-5674: files of an earlier build hold the bound 1 for `M::a<int>`, as
-/// constants (section version 10) and in the declaration image (version
-/// 225). Both are refused and the source is read again. The source in the
-/// file is changed to another bound, so each answer shows where it is from.
+/// constants (section versions 10 and 12) and in the declaration image
+/// (versions 225 and 231). Both are refused and the source is read again.
+/// The source in the file is changed to another bound, so each answer shows
+/// where it is from.
 #[test]
 fn old_late_bounds_are_recomputed() {
     use kiln_pp::bmi;
@@ -2179,16 +2183,21 @@ fn old_late_bounds_are_recomputed() {
     read(&[], "-DN=3", "constant.cpp");
     let used = read(image, "-DN=3", "type.cpp");
     assert!(used.contains("imported 'm' from its declaration image"), "{used}");
-    for (tag, at, version) in [(bmi::SECTION_CONSTS, 4, 10u32), (bmi::SECTION_IMAGE, 0, 225)] {
-        let section = capsule.sections.iter_mut().find(|s| s.tag == tag).unwrap();
-        section.bytes[at..at + 4].copy_from_slice(&version.to_le_bytes());
-    }
-    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
-    read(&[], "-DN=4", "constant.cpp");
-    for unit in ["constant.cpp", "type.cpp"] {
-        let replayed = read(image, "-DN=4", unit);
-        let why = "replayed 'm': its declaration image version is 225, expected ";
-        assert!(replayed.contains(why), "{replayed}");
+    for (constants, declarations) in [(10u32, 225u32), (12, 231)] {
+        for (tag, at, version) in
+            [(bmi::SECTION_CONSTS, 4, constants), (bmi::SECTION_IMAGE, 0, declarations)]
+        {
+            let section = capsule.sections.iter_mut().find(|s| s.tag == tag).unwrap();
+            section.bytes[at..at + 4].copy_from_slice(&version.to_le_bytes());
+        }
+        std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+        read(&[], "-DN=4", "constant.cpp");
+        for unit in ["constant.cpp", "type.cpp"] {
+            let replayed = read(image, "-DN=4", unit);
+            let why =
+                format!("replayed 'm': its declaration image version is {declarations}, expected ");
+            assert!(replayed.contains(&why), "{replayed}");
+        }
     }
 }
 

@@ -747,9 +747,11 @@ const VERSIONED: u32 = u32::MAX;
 /// specialization matching (WP-4563). Version 9 also requires the
 /// substituted type check for deduced array bounds (WP-4562).
 /// Version 10 also requires lexical namespace lookup for block-scope
-/// using-directives (WP-4655). Version 15 also requires the bound of a
-/// static data member template's later definition for an array declared
-/// with an unknown one and used before it (WP-5674).
+/// using-directives (WP-4655).
+/// Version 11 is WP-5556's. Version 12 also requires the unqualified
+/// lookup of a template's defaulted comparison (WP-5557). Version 15 also
+/// requires the bound of a static data member template's later definition
+/// for an array declared with an unknown one and used before it (WP-5674).
 const VERSION: u32 = 15;
 const EVAL_POLICY_VERSION: u32 = 15;
 
