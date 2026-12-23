@@ -1737,7 +1737,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     }
 
     /// Separates the finished TU's roots and retains its semantic side
-    /// tables for lazy query snapshots when the state is at rest.
+    /// tables, for lazy query snapshots when the state is at rest
+    /// ([`crate::FinishedSema::is_at_rest`]) and for the start-up facts
+    /// ([`crate::FinishedSema::record_static_init_facts`]); after a fatal
+    /// error nothing is retained.
     pub fn into_parts_with_state(mut self) -> (Ast, Oven, Option<crate::FinishedSema<'a, 'sm>>) {
         // The end-of-unit drain can substitute closures after the last
         // top-level declaration has closed. No parser claim remains open.
@@ -1745,14 +1748,14 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // Queries run as ordinary lookups after the end-of-unit drain.
         self.inst.at_end_of_tu = false;
         self.inst.stack.drain_phase = false;
-        let ready = self.snapshot_ready().is_ok();
+        let at_rest = self.snapshot_ready().is_ok();
         let oven = self.finalize_parts();
-        if !ready {
+        if self.diags.has_fatal() {
             return (self.ast, oven, None);
         }
         let empty = Ast::new(self.ast.symbols_arc(), kiln_ast::types::TypeContext::default());
         let ast = std::mem::replace(&mut self.ast, empty);
-        (ast, oven, Some(crate::FinishedSema(self)))
+        (ast, oven, Some(crate::FinishedSema { sema: self, at_rest }))
     }
 
     fn finalize_parts(&mut self) -> Oven {

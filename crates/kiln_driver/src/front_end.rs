@@ -15,6 +15,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
+pub use kiln_abi::startup::{
+    STATIC_INIT_FACTS_VERSION, StartEmission, StartEntry, StartPhase, StartupRefusal,
+    StaticInitFacts, VariableStartup,
+};
 use kiln_ast::Ast;
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, DiagSink, Diagnostic, Level};
 pub use kiln_diag::{
@@ -40,6 +44,9 @@ use crate::pp_cmd::Job;
 use crate::syntax_cmd::SyntaxJob;
 use crate::toolchain::LangStd;
 use crate::{Engines, EntryRules, SharedWriter};
+
+mod parsed_unit;
+pub use parsed_unit::ParsedUnit;
 
 /// How one run behaves. `Default` is: diagnostics discarded, no lookup
 /// log, a thread of its own, the PCH probe on, the process environment,
@@ -885,11 +892,32 @@ impl std::error::Error for FrontEndError {
 pub fn run_front_end<R: Send>(
     argv0: &str,
     command_line: &[String],
-    mut options: FrontEndOptions,
+    options: FrontEndOptions,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
+    run_front_end_unit(argv0, command_line, options, |unit| f(&unit.front_end()))
+}
+
+/// [`run_front_end`] with the unit itself instead of a view of it: `f`
+/// takes the [`ParsedUnit`] by value, reads it through
+/// [`ParsedUnit::front_end`], and can end with a call that uses it up
+/// ([`ParsedUnit::into_static_init_facts`]).
+///
+/// # Errors
+///
+/// [`run_front_end`]'s.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "the options belong to the call (the entry's signature): they own the overlay"
+)]
+pub fn run_front_end_unit<R: Send>(
+    argv0: &str,
+    command_line: &[String],
+    mut options: FrontEndOptions,
+    f: impl FnOnce(ParsedUnit<'_, '_>) -> R + Send,
+) -> Result<FrontEndReport<R>, FrontEndError> {
     let (base, command_line) = prepare_entry_command_line(argv0, command_line, &mut options)?;
-    run_front_end_with_fixed_clock(argv0, &command_line, options, &base, None, f)
+    run_unit_with_fixed_clock(argv0, &command_line, options, &base, None, f)
 }
 
 /// Resolves the base working directory and expands GNU `@file` response files
@@ -924,6 +952,21 @@ pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
     base: &WorkDir,
     fixed_date_time: Option<(String, String)>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
+) -> Result<FrontEndReport<R>, FrontEndError> {
+    run_unit_with_fixed_clock(argv0, command_line, options, base, fixed_date_time, |unit| {
+        f(&unit.front_end())
+    })
+}
+
+/// [`run_front_end_with_fixed_clock`] for [`run_front_end_unit`].
+#[allow(clippy::needless_pass_by_value, reason = "matches run_front_end: options own the overlay")]
+fn run_unit_with_fixed_clock<R: Send>(
+    argv0: &str,
+    command_line: &[String],
+    options: FrontEndOptions,
+    base: &WorkDir,
+    fixed_date_time: Option<(String, String)>,
+    f: impl FnOnce(ParsedUnit<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
     run_on_worker(command_line, options.own_thread, || {
         run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f)
@@ -1109,8 +1152,10 @@ pub(crate) struct Unit<'u, 'sm> {
     pub(crate) sm: &'sm SourceManager,
     pub(crate) interner: &'u Arc<Interner>,
     pub(crate) engine: &'u DiagEngine<'sm>,
-    pub(crate) tu: &'u ParsedTu,
-    pub(crate) sema: Option<&'u kiln_sema::FinishedSema<'u, 'sm>>,
+    pub(crate) tu: &'u mut ParsedTu,
+    pub(crate) sema: Option<kiln_sema::FinishedSema<'u, 'sm>>,
+    /// The unit continues a restored precompiled header.
+    pub(crate) restored: bool,
     pub(crate) target: &'u Target,
     pub(crate) lang: &'u LangStd,
     pub(crate) popts: &'u ParseOptions,
@@ -1133,14 +1178,14 @@ pub(crate) struct Hooks<'h> {
     /// Set when the unit is parsed: how far it got, with the overlay
     /// loaders that failed by then (`FrontEndReport::unit_end`, WP-5444).
     unit_end: Option<UnitEnd>,
-    see: &'h mut dyn FnMut(&FrontEnd<'_, '_>),
+    see: &'h mut dyn FnMut(ParsedUnit<'_, '_>),
 }
 
 impl Hooks<'_> {
     /// Calls the closure on `unit` and `pp`, the lookup log taken from
     /// `pp` when one was asked for; on a unit that is not
     /// [`UnitEnd::Complete`], only with `call_on_cut_short` (WP-5444).
-    pub(crate) fn see<'sm>(&mut self, unit: &Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
+    pub(crate) fn see<'sm>(&mut self, unit: Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
         let parsed = parsed_unit_end(unit.sm, unit.engine, unit.tu.stop);
         let end = self.unit_end.insert(unit_end(Some(parsed), &unit.sm.overlay_failures().list()));
         if !end.is_complete() && !self.call_on_cut_short {
@@ -1159,33 +1204,25 @@ impl Hooks<'_> {
         let lookups = if self.pp.record_lookups { pp.take_lookup_log() } else { None };
         let consulted = consulted(unit.sm, pp, &self.pp.events.borrow(), self.pp.consulted_bytes);
         let error_diags = self.error_diags.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let fe = FrontEnd {
+        (self.see)(ParsedUnit {
             sm: unit.sm,
             interner: unit.interner,
-            diags: unit.engine,
-            ast: &unit.tu.ast,
+            engine: unit.engine,
+            tu: unit.tu,
             sema: unit.sema,
-            oven: &unit.tu.oven,
+            restored: unit.restored,
             pp,
             target: unit.target,
             lang: unit.lang,
-            parse_options: unit.popts,
-            main_file: unit.main,
-            tokens: unit.tu.tokens,
-            token_table: unit.tu.token_table.as_ref(),
+            popts: unit.popts,
+            main: unit.main,
             consulted: &consulted,
             lookups: lookups.as_ref(),
-            ambient_log: &unit.tu.ambient_log,
-            ambient_in_inst_reads: unit.tu.ambient_in_inst_reads,
-            pos_reads: &unit.tu.pos_reads,
-            answers: &unit.tu.answers,
-            ordered_pragmas: &unit.tu.ordered_pragmas,
             error_diags: &error_diags,
             args: unit.args,
             search_identity: unit.search_identity,
-            unit_end: &end,
-        };
-        (self.see)(&fe);
+            end: &end,
+        });
     }
 }
 
@@ -1626,7 +1663,7 @@ fn run_here<R>(
     options: &FrontEndOptions,
     base: &WorkDir,
     fixed_date_time: Option<&(String, String)>,
-    f: impl FnOnce(&FrontEnd<'_, '_>) -> R,
+    f: impl FnOnce(ParsedUnit<'_, '_>) -> R,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
     let mut args =
         entry_args(argv0, command_line, &options.environment, base, options.response_files);
@@ -1656,9 +1693,9 @@ fn run_here<R>(
     let host = Host::new(options.stderr.clone());
     let mut f = Some(f);
     let mut value = None;
-    let mut see = |fe: &FrontEnd<'_, '_>| {
+    let mut see = |unit: ParsedUnit<'_, '_>| {
         if let Some(f) = f.take() {
-            value = Some(f(fe));
+            value = Some(f(unit));
         }
     };
     let stderr = options.stderr.clone().unwrap_or_else(|| SharedWriter::new(std::io::sink()));

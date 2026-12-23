@@ -122,8 +122,12 @@ use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
 use crate::Sema;
 
 /// A finished semantic state whose AST and Oven have been taken separately.
-/// It can encode the same roots and side tables as a PCH snapshot.
-pub struct FinishedSema<'a, 'sm>(pub(crate) Sema<'a, 'sm>);
+/// At rest, it can encode the same roots and side tables as a PCH snapshot.
+pub struct FinishedSema<'a, 'sm> {
+    pub(crate) sema: Sema<'a, 'sm>,
+    /// [`Sema::snapshot_ready`] before the AST and the Oven were taken.
+    pub(crate) at_rest: bool,
+}
 
 impl std::fmt::Debug for FinishedSema<'_, '_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -132,6 +136,33 @@ impl std::fmt::Debug for FinishedSema<'_, '_> {
 }
 
 impl FinishedSema<'_, '_> {
+    /// Whether [`Self::snap_put`] can write this state: nothing in it was
+    /// pending when the unit ended ([`Sema::snapshot_ready`]).
+    #[must_use]
+    pub fn is_at_rest(&self) -> bool {
+        self.at_rest
+    }
+
+    /// Records the static-initialization facts of `ast`, the finished unit
+    /// this state was taken from, with its evaluator `oven`: the recording
+    /// the end of the unit runs when the option is on (spec/ast.md §25.2),
+    /// on the same state. The state is used up; `ast.static_init_facts` is
+    /// on afterwards.
+    pub fn record_static_init_facts(self, ast: &mut Ast, oven: &mut kiln_oven::Oven) {
+        let mut s = self.sema;
+        std::mem::swap(&mut s.ast, ast);
+        let hole = kiln_oven::Oven::new(oven.budget());
+        s.oven = Some(Box::new(std::mem::replace(oven, hole)));
+        s.ast.static_init_facts = true;
+        // As at the end of the unit, after its last instantiation.
+        s.inst.at_end_of_tu = true;
+        s.record_static_init_facts();
+        std::mem::swap(&mut s.ast, ast);
+        if let Some(o) = s.oven.take() {
+            *oven = *o;
+        }
+    }
+
     /// Writes a snapshot of this state with the AST and Oven taken from it.
     ///
     /// # Errors
@@ -142,7 +173,7 @@ impl FinishedSema<'_, '_> {
         oven: &kiln_oven::Oven,
         w: &mut Writer,
     ) -> Result<(), String> {
-        self.0.put_snapshot(ast, oven, w, false)
+        self.sema.put_snapshot(ast, oven, w, false)
     }
 }
 

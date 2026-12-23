@@ -2275,7 +2275,8 @@ spec/parse.md §2.6; `front_end.rs` test `token_table_of_two_files`).
 `-fkiln-static-init-facts`) records each static or thread variable's
 static-initialization fact at the end of the unit, read as
 `fe.ast.static_init_fact(d)` (spec/ast.md §25;
-`static_init_facts.rs` tests). `consulted_bytes` (default off; WP-3692;
+`static_init_facts.rs` tests; without the option, "Start-up facts of the
+parsed unit" below). `consulted_bytes` (default off; WP-3692;
 no command-line flag) attaches the shared `Arc<[u8]>` read buffer to
 each `Consulted::bytes` — byte-identical to the bytes read (no BOM
 stripping, no newline normalisation, replacements restored from the load
@@ -2303,7 +2304,7 @@ driver's environment (`Args::env`: the process's for the executable,
 | `KILN_VERIFY_ODR_USES` | the odr-use check (`env::verify_odr_uses`, read through `Args::verify_odr_uses`) | routed: `1` turns the odr-use records on (as `-fkiln-odr-uses`, also for a PCH producer) and checks them at the end of the unit against its definitions (V1) and, in a compile to code, against the module (V2); each fault is the error `drv_verify_odr_uses` (spec/ast.md §29.6.10, WP-5141). A module built in process for an importer is not checked |
 | `KILN_VERIFY_WRITTEN_REFS` | the written-reference range check (`env::verify_written_refs`, read where the parser's options are made) | routed: `1` turns the table on and makes every entry whose range breaks the range contract an error at the end of the unit (spec/ast.md §18.2.1, WP-3866); it turns the table on for a PCH producer too, so `tests/conformance/written_refs/pch-off.cpp`, whose premise is a producer without the table, fails under it (expected: no other test changes) |
 | `KILN_FN_NAMES_VERIFY` | the function-name span table's self-check (`env::fn_names_verify`, read where the parser's options are made) | routed: `1` turns the table on and makes a failed self-check an error (spec/ast.md §24.7) |
-| `KILN_STATIC_INIT_FACTS` | the static-initialization facts' self-check (`env::static_init_facts`, read where code generation's parser options are made) | routed: `1` turns `-fkiln-static-init-facts` on for a compile to code; the IR must not change (spec/ast.md §25.6) |
+| `KILN_STATIC_INIT_FACTS` | the static-initialization facts' self-check (`env::static_init_facts`, read where code generation's parser options are made) | routed: `1` turns `-fkiln-static-init-facts` on for a compile to code; the IR must not change, and the start order must be the one derived from the tree, else an error (spec/ast.md §25.6) |
 | `KILN_STATS_LOG` | the statistics log (`stats::log_path`) | routed; the entry writes no log either way |
 | `KILN_HOD_STRICT` | hod's failure handling (`hod::strict`) | routed; code generation only |
 | `KILN_PCH_SNAPSHOT_PASSES` | the PCH snapshot producer (`single_pass_blocker`) | routed; the producer never runs in the entry |
@@ -2563,6 +2564,35 @@ an existing directory, it returns `Err(FrontEndError::WorkingDirectory { .. })`
 as `run_front_end` does (WP-3699; `std_config_bad_working_directory_is_an_error`).
 `Args::complex_promoted()` is `-fcomplex-arithmetic=promoted`
 as the parser options take it.
+
+#### Start-up facts of the parsed unit (WP-5687)
+
+`front_end::run_front_end_unit(argv0, command_line, options, f)` is
+`run_front_end` with a closure that takes the unit by value:
+`f: FnOnce(ParsedUnit<'_, '_>) -> R + Send`. The same job, options,
+report and errors; `run_front_end` calls it with
+`|unit| f(&unit.front_end())`.
+
+- `ParsedUnit::front_end(&self)` is the view `run_front_end` gives.
+- `ParsedUnit::into_static_init_facts(self)` decides how every variable of
+  static or thread storage duration is initialized and destroyed and in
+  which order those that need code start, or says why the unit has no such
+  answer (spec/ast.md §25.7: the answer, its limits, the refusals). It
+  needs no option set before the parse; with `static_init_facts` on it
+  evaluates nothing again.
+
+**Digest the tree before the call.** It uses the unit up, so a read after
+it, or a view kept across it, does not compile. It can add to the unit:
+
+- constants in the table of values (`Ast::consts`);
+- the static-initialization facts and evaluated values of variables;
+- implicit special members nothing had asked for, a destructor for
+  example, with what their definition needs.
+
+The report `run_front_end_unit` returns is finished after the closure. A
+diagnostic of the call (only that the native stack is exhausted) is in it,
+after the diagnostics of the parse, and the memory report of
+`-fkiln-memory-report` includes what the call allocated.
 
 #### Preprocessing library entry (WP-5469)
 
