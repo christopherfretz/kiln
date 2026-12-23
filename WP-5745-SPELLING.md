@@ -5,7 +5,7 @@ One "key" is one substitution of a template with fixed arguments. This page fixe
 ## 1. Two sentences
 
 - **`skipped=<n>`:** the number of written names and operators in the template that depend on its parameters and that kiln never looked up for this key, plus those for which kiln cannot tell. A written place counts once, however many pack elements it stands for. A skipped operand that has no such name of its own (`B<T>` in `A<T> || B<T>`) counts as 1, so `skipped=0` means that nothing was skipped.
-- **`cert=1`:** kiln skipped nothing: it looked up every such name for these arguments, and the same holds for every key this one relies on. It does not say that every result has a row: a name that was looked up and left none is counted in `unrecorded`, which can be above 0 beside `cert=1`, as today.
+- **`cert=1`:** kiln looked up every such name for these arguments, recorded each result and skipped nothing, and the same holds for every key this one relies on. So `unrecorded` is 0 beside `cert=1`.
 
 `unrecorded=<n>` counts names that WERE looked up but left no row. It is never part of `skipped`, and it changes no certificate compared with today. A pack with no elements has nothing to look up, so it is not a skip.
 
