@@ -462,6 +462,24 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [class.compare.default]/1, WP-5557. A prefix can carry the value of a
+    /// template's defaulted comparison, evaluated with the operators
+    /// argument-dependent lookup alone finds.
+    #[test]
+    fn old_defaulted_comparison_lookup_replays() {
+        let d = built("old-defaulted-comparison-lookup", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "defaulted comparison lookup", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            assert_eq!(note(&ok(&d, &args)), "not used: defaulted comparison lookup differs");
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.
