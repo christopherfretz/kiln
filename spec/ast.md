@@ -12582,13 +12582,15 @@ are a `constexpr` (or `constexpr` structured binding's) initializer
 (`check_constexpr_init`), an in-class initializer of a non-inline
 `const` integral or enumeration static data member
 (`check_in_class_static_init`: `struct S { static const int x = 1; };`),
-and a `const` non-volatile integral or enumeration variable with static
+a `const` non-volatile integral or enumeration variable with static
 storage (`fix_const_int_init`: a namespace-scope one, an out-of-line
-static data member definition, `const int S::y = 2;`). The check runs
+static data member definition, `const int S::y = 2;`), and an automatic
+one, or an automatic reference (`fix_local_init`, below). The check runs
 where the initializer is: at the declaration, or, for a member of a
 class template specialization or a variable template specialization,
 when the initializer is instantiated (at its first use, at the end of
-the translation unit, or by an evaluation session's on-demand read). So
+the translation unit, or by an evaluation session's on-demand read), with
+only what is defined and complete there. So
 the two forms of a `const` static data member agree: each has its value
 from its check (before WP-2504 the in-class form was evaluated by its
 check but the value dropped). A dependent initializer (a template's
@@ -12601,6 +12603,67 @@ object, which that Oven keeps, and leaves `eval` as it is. A module or
 precompiled header image carries `eval` as written
 (`crates/kiln_parse/tests/eval_session_results.rs`
 `evaluated_values_are_written_when_checked`).
+
+**Automatic variables** (WP-5606; [expr.const]/2, /3; clang
+`Sema::CheckCompleteVariableDeclaration`, `VarDecl::evaluateValue`). The
+initializer of an automatic `const` non-volatile integral or enumeration
+variable, or of an automatic reference (the holding variable of a
+tuple-like structured binding included), is evaluated once at the
+declaration; in a template, at that place of the instantiation. The
+answer decides every later question about the variable: whether it is
+usable in constant expressions (a `static_assert`, a template argument, a
+`case` label, an array bound, narrowing), whether naming it is an odr-use
+(so whether a lambda captures it), and whether code generation stores a
+constant. A definition that comes later (of a function, a constructor, a
+friend by an instantiation in between, a variable, a static data member,
+a specialization) never revises it:
+
+```cpp
+constexpr int f(int);
+int g() { const int v = f(0); return v; }   // NotConstant: 55
+constexpr int f(int) { return __builtin_is_constant_evaluated() ? 30 : 55; }
+```
+
+- `NotConstant` stands for later folds too. A fold that names the
+  variable evaluates its initializer again to tell why it was not
+  constant: if it is constant with what is defined now, the variable has
+  no value for the fold; if it still is not, the fold reads the value of
+  the non-manifest evaluation as before (spec/oven.md "Lax folds"), which
+  clang reads too (`const int v = __builtin_is_constant_evaluated() ? x :
+  9;` folds to 9).
+- No verdict: the evaluation is silent, and one that ended for a reason
+  that is not the initializer's own writes nothing. A host call is refused
+  (spec/host-calls.md §4), a step, depth or memory limit was hit, or the
+  nesting of initializers was cut. The variable stays `NotEvaluated` and
+  each use evaluates, as for a variable no check covers.
+- Not covered, `NotEvaluated`: a variable that is neither `const` integral
+  or enumeration nor a reference, and C, where a `const` object is no
+  constant expression (clang `mightBeUsableInConstantExpressions`).
+
+**Known differences from clang in the IR, not in the program's
+behaviour.** Clang takes no verdict at the declaration for these and
+folds them when it emits the function; kiln folds them after the whole
+unit is parsed, so a later definition can make kiln store a constant where
+clang calls the function. The value stored is that of the run-time call
+(the fold is not manifestly constant-evaluated). With `f` as above:
+
+- a `const` aggregate or array: `const A v{f(0)};`;
+- a `const` floating-point variable: `const double v = f(0);`;
+- a `const` pointer: `const int *const v = f2(0);`;
+- an expression with no variable: `if (f(0) == 55)`.
+
+Clang alone folds, when it emits an inline function later than the
+definition, the initializer of a local whose address is taken (`inline int
+g() { const int v = f(0); const int *p = &v; return *p; }` stores 55), and
+the call of a lambda that has become foldable (`const int v = [] { if
+(__builtin_is_constant_evaluated()) return f(0); return 55; }();`); kiln
+calls. `__builtin_constant_p(f(0))` with no variable is still answered
+with the later definition (WP-5620).
+
+Tests: `crates/kiln_driver/tests/late_definition_locals.rs` (the programs,
+at `-fclang-compat=22` and `19`, `-O0` and `-O2`),
+`tests/conformance/expr.const/late-definition-local-{errors,run}.cpp`,
+`tests/codegen/late_definition_locals.cpp`.
 
 ### 9.3 Printing values
 `ConstStore::print(id, &StringPool, &dyn PrintEnv, &PrintOptions, &mut
@@ -30833,3 +30896,53 @@ file kinds 1 and 2, the latter replayed and from a declaration image);
 `crates/kiln_driver/tests/pch_snapshot.rs`
 `pch_snapshot_preserves_out_of_line_static_member_inline_constexpr`;
 `tests/codegen/static_member_out_of_line_inline_constexpr.cpp`.
+
+### 29.8 Is a variable's initializer a constant one ([expr.const]/2; WP-5606)
+
+`Ast::init_verdict(d) -> Option<InitVerdict>`
+(`crates/kiln_ast/src/init_verdict.rs`) reads what sema decided about the
+initializer of variable `d`, from any of its declarations. It is the
+verdict the compiler itself acts on (`VarData.eval`, §9.2), not a second
+evaluation.
+
+**When it is decided.** At the declaration that has the initializer, with
+only what is defined and complete there; for an instantiated variable,
+where its initializer is instantiated. A later definition never revises
+it.
+
+| answer | meaning |
+|---|---|
+| `Constant` | the initializer was a constant one at the declaration |
+| `NotConstant` | it was not, whatever is defined later in the unit |
+| `Pattern` | the variable is a template's pattern, or is declared in one (a function or class template, a partial specialization, a member of one, a generic lambda), at any depth. It has no verdict and its answer stands for no instantiation: ask each instantiation, whose answers can differ even when they share one non-dependent initializer (one instantiated before a definition the initializer needs, one after) |
+| `None` | nothing was decided: no initializer, a kind no verdict is taken for (not `const`, `const` of a class, array, floating-point or pointer type and not `constexpr`), C, or an evaluation without a verdict (§9.2) |
+
+No answer at all (`Option::None`) when `d` is not a variable: a parameter,
+or a structured binding, whose holding variable or decomposition is asked
+instead.
+
+What it answers for:
+
+- **a reference**: whether the initializer that binds it was constant, not
+  whether the object it is bound to has a constant value (`int &r = x;` of
+  a static `x` is `Constant`);
+- **a `static` or `thread_local` local, or a variable of namespace
+  scope**: the same question of its initializer, for a `const` integral or
+  enumeration one, `constexpr` and `constinit`. How such a variable is
+  initialized (static, early static, dynamic) is another question, which
+  §25 answers;
+- **a variable read only through a pointer or a reference to it**: the
+  same as for one that is named. The verdict belongs to the declaration,
+  so it does not depend on whether or how the variable is used, unlike the
+  `non_odr_use_constant` mark of a read (spec/ast-dump.md).
+
+The dump prints the answer with `-fdump-ast=verdicts` (spec/ast-dump.md
+§1). The default dump does not have it. Precompiled headers and module
+images carry the verdict in `VarData.eval` as before; there is no new
+field and no format change.
+
+Tests: `crates/kiln_driver/tests/late_definition_locals.rs`
+`verdict_of_each_kind_of_variable`,
+`verdict_of_a_pattern_and_of_each_instantiation`, `dump_words`,
+`a_precompiled_header_carries_the_verdict`,
+`a_module_carries_the_verdict`, `no_verdict_from_a_host_call_or_a_limit`.

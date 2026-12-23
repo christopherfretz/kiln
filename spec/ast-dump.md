@@ -18,6 +18,8 @@ kiln++ -fsyntax-only -fdump-ast[=<opt>,...] [-fdump-ast-filter=<substr>] t.cpp  
         canonical  always print 'sugared':'canonical' pairs
         implicit   include implicit decls (implicit typedefs, injected class names, implicit members)
         all-files  include top-level decls from included files (default: main file only)
+        verdicts   end the line of a variable that has an initializer in
+                   ' init-verdict=<constant|not-constant|pattern|none>' (ast.md §29.8)
 ```
 Default output is the TU's top-level decls located in the main file
 (minus implicit ones). With a filter, every named decl whose qualified

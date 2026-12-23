@@ -15824,10 +15824,10 @@ Test: `tests/conformance/target.x86/general-regs-only-long-double.cpp`.
   - template arguments (`EvalKind::TemplateArg`)
   - constant-initialization of `constinit` variables
   - constant-initialization checks of non-`constexpr` variables with
-    static storage and of local `const` integral variables
-    ([basic.start.static]/2): codegen folds them with
-    `fold_constant_init` (spec/oven.md), but Sema does not evaluate
-    them, so `-Wconstant-evaluated` is not reported in their
+    static storage ([basic.start.static]/2): codegen folds them with
+    `fold_constant_init` (spec/oven.md). Sema evaluates the `const`
+    integral and enumeration ones, and the automatic ones and references
+    (spec/ast.md §9.2), silently, so `-Wconstant-evaluated` is not reported in their
     initializers as clang reports it
   - Sema still rejects some M2 constructs before evaluation: a
     reference bound to a temporary, a cast to a reference type,

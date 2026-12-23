@@ -171,7 +171,8 @@ and is evaluated once where the program says. Kiln's entry points
     constant-initialized (`fold_constant_init`, `is_constant_initialized`):
     a namespace-scope `const unsigned long long g =
     __builtin_kiln_host_call(…);`. For a block-scope variable the same
-    question, which sema asks as it classifies a use of the variable, is
+    question, which sema asks at the variable's declaration
+    (`declared_init`) and as it classifies a use of it, is
     refused silently: the variable is not usable in constant expressions
     and is read from its frame when the function runs;
   - a nested evaluation of a variable's initializer for a read

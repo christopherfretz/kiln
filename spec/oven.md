@@ -1037,6 +1037,11 @@ pays nothing for it.
   ([basic.start.static]/2): manifestly constant-evaluated, but silent and
   not recorded, like `try_fold`. Codegen uses it for the initializers it
   emits as constants (spec/codegen.md).
+- `Oven::declared_init(bridge, e, var) -> DeclaredInit` (WP-5606): the same
+  evaluation for an automatic variable, asked by sema at its declaration
+  (spec/ast.md §9.2): `Constant(value)`, `NotConstant`, or `Undecided` when
+  a host call was refused (silently, spec/host-calls.md §4) or a limit
+  ended it, so the answer is not the initializer's own.
 - `Oven::has_constant_destruction(bridge, var, value, const_context) ->
   bool` (WP-294, [expr.const]/7, clang `Sema::FinalizeVarWithDestructor`
   + `VarDecl::evaluateDestruction`): true when destroying `var` (a
@@ -1112,7 +1117,10 @@ pays nothing for it.
   a fold (`int a[cx]` is folded to a constant array, `__builtin_constant_p(cx)`
   is true) while a strict read still faults with that note; an
   initializer that does not fold either (`const int cy = x;`) leaves an
-  external object. `__builtin_constant_p`'s speculation is itself a lax
+  external object. For an automatic variable the constant initialization is
+  tried once more first (WP-5606, `Oven::eval_var_init_as_declared`): if it
+  succeeds now, something defined after the declaration made it succeed,
+  the verdict of the declaration stands and the object is external. `__builtin_constant_p`'s speculation is itself a lax
   fold (`RunState::lax` and `Memory::lax` set for its region, as clang's
   `EvaluateBuiltinConstantP` folds): `__builtin_constant_p(d)` of
   `const double d = 2.5;` is true. Validation:
@@ -6027,6 +6035,7 @@ impl Oven {
     pub fn try_fold(&mut self, bridge: &mut dyn SemaBridge, e: ExprId) -> Option<ConstValueId>;
     pub fn is_constant_initialized(&mut self, bridge: &mut dyn SemaBridge, var: DeclId) -> bool;
     pub fn fold_constant_init(&mut self, bridge: &mut dyn SemaBridge, e: ExprId, var: DeclId) -> Option<ConstValueId>;
+    pub fn declared_init(&mut self, bridge: &mut dyn SemaBridge, e: ExprId, var: DeclId) -> DeclaredInit;
     pub fn has_constant_destruction(&mut self, bridge: &mut dyn SemaBridge, var: DeclId, value: Option<ConstValueId>, const_context: bool) -> bool;
     pub fn fold_rvalue(&mut self, bridge: &mut dyn SemaBridge, e: ExprId) -> Option<ConstValueId>;
     pub fn stats(&self) -> &EvalStats;
