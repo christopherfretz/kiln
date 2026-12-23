@@ -3492,17 +3492,27 @@ carries what sema keeps beside it: the `default` keyword's location
 (`special.cmp.default_loc`, where the synthesized body goes and its
 notes point) and the unqualified operator lookups captured at the
 `= default` (`special.cmp.lookups`, records; `NONE` when the unit
-captured none). The importer puts both back after the records and
-before the explicit instantiations, so a use defines the body as after
-a replay, an instantiation copies them from its pattern, and a
-deferred exception specification resolves the same way. Falls back:
+captured none). The importer puts both back as soon as the comparison's
+record is declared, so a use defines the body as after a replay, and a
+deferred exception specification resolves the same way. An
+instantiation copies the lookups from its pattern, and a later record
+can already complete one: a specialization the unit itself used, a
+variable of its type (WP-5557; restored after all the records, such a
+specialization kept none and found operators by argument-dependent
+lookup only). Every record a lookup names therefore comes before the
+comparison's; the decoder rejects an image where one does not, as it
+does entries that are not in ascending order
+(`validate_defaulted_cmps`). The bytes of the section are unchanged.
+Falls back:
 an invalid one, a deduced return type ("a defaulted comparison with a
 deduced return type"), a `<=>` that declared an implicit `operator==`,
 and a captured lookup through a using-declaration or of a declaration
 outside the image. The old reason "a defaulted comparison or an
 out-of-line defaulted function" is now "an out-of-line defaulted
 function". Tests: `pch-defaulted-cmp-*.cpp`,
-`image-defaulted-cmp-run.cpp`.
+`image-defaulted-cmp-run.cpp`,
+`image-defaulted-cmp-template-{run,replay-run}.cpp`, and
+`defcmp::tests` for damaged sections.
 
 Tests: `pch-local-static-assert-*.cpp`, `pch-local-typedef-*.cpp`,
 `pch-member-names-*.cpp`, `image-member-names-run.cpp`,

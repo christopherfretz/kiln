@@ -7661,6 +7661,9 @@ impl Sema<'_, '_> {
             }
             debug_assert_eq!(ids.len(), i);
             ids.push(d);
+            // WP-5557: before a record that completes a specialization of
+            // its class copies it.
+            self.image_defaulted_cmp(img, i as u32, &ids, main);
             // WP-5134: as sema links it, once declared.
             if let Ok(k) = img.pattern_friend_links.binary_search_by_key(&(i as u32), |&(f, _)| f) {
                 let p = ids[img.pattern_friend_links[k].1 as usize];
@@ -7899,7 +7902,6 @@ impl Sema<'_, '_> {
         // (WP-5042; WP-5041 row 16).
         self.drop_shadowed_token_less(tl_from, tl_to);
         self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
-        self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
         self.image_mark_specs(img, &ids, main);
         self.image_fn_spec_uses(img, &ids, main);
