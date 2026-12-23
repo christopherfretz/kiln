@@ -754,8 +754,10 @@ macro_rules! root_impl {
                 let mut h = SchemaHash::new("configured root", "Sema")
                     .field::<Ast>("ast")
                     // Earlier snapshots can hold complete partial match accounts
-                    // whose roots still omit the non-type parameter types (WP-4246).
-                    .root_field("written refs with NTTP type roots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
+                    // whose roots still omit the non-type parameter types (WP-4246),
+                    // and failed ones whose roots keep the tree of a failed slot
+                    // (WP-5603).
+                    .root_field("written refs with failed root slots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
                     .root_field("oven", kiln_oven::Oven::SNAP_SCHEMA_HASH);
                 $( h = reg_hash(h, stringify!($s), |x| &x.$s); )*
                 $( h = h.skip(stringify!($c), "()"); )*
@@ -772,7 +774,7 @@ macro_rules! root_impl {
                 let mut d = Desc::new("configured root")
                     .hash(Self::SNAP_SCHEMA_HASH)
                     .field::<Ast>("ast")
-                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with NTTP type roots")
+                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with failed root slots")
                     .field::<kiln_oven::Oven>("oven");
                 $( d = reg(d, stringify!($s), |x| &x.$s); )*
                 $( d = d.skip::<()>(stringify!($c)); )*

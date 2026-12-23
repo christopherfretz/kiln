@@ -519,7 +519,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
-pub(crate) const FORMAT_VERSION: u32 = 353;
+/// Version 358 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Earlier snapshots hold the old roots.
+pub(crate) const FORMAT_VERSION: u32 = 358;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

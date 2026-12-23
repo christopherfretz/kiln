@@ -1906,6 +1906,8 @@ static_assert(__is_same(P<S>::Result, int));\n";
 /// loaded lines are the textual ones.
 #[test]
 fn a_failed_slot_before_an_argument_slot_survives_a_pch_and_a_module_image() {
+    use kiln_pp::bmi;
+
     let dir = scratch("failed-slot-carry");
     let body = "\
 struct Pub { using type = void; };\n\
@@ -1961,6 +1963,23 @@ N<Prv> b;\n";
     );
     assert_eq!(keyed(&imported, "m.cppm"), text);
     assert!(text.iter().any(|l| l.ends_with("root[1]=failed")), "{text:#?}");
+
+    // An image of version 225, the last one with the earlier roots, is
+    // refused by its number and the interface is replayed.
+    let mut capsule = bmi::read_file(&dir.join("m.pcm")).unwrap();
+    let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+    image.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
+    std::fs::write(dir.join("v225.pcm"), bmi::write(&capsule)).unwrap();
+    let replayed = compile(
+        &[&dump[..], &["-fkiln-bmi-image", "-fmodule-file=m=v225.pcm", "import.cpp"]].concat(),
+    );
+    let note = format!(
+        "replayed 'm': its declaration image version is 225, expected {}",
+        kiln_sema::MODULE_IMAGE_VERSION
+    );
+    assert!(replayed.stderr.contains(&note), "{}", replayed.stderr);
+    assert!(!replayed.stderr.contains("corrupt"), "{}", replayed.stderr);
+    assert_eq!(keyed(&replayed, "m.cppm"), text);
 }
 
 /// spec/ast.md §18.14.5: a module unit compiled with the table but

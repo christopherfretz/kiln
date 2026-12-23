@@ -5168,9 +5168,8 @@ two words, the keys left out and their rows. A key is carried whole or
 left out and counted, never failing the image. The validator checks
 kinds and outcomes (`Unsatisfied` on a satisfaction key only), the
 template and parameter words, every argument, every root slot (a known
-tag, its expression, type and arguments in range, on a `PartialMatch` key
-no `Args` slot after a `Type` or `NotReached` slot and `Failed` slots only
-when the match failed, anywhere in the root), that the row counts sum
+tag, its expression, type and arguments in range, and on a `PartialMatch`
+key the slot order of spec/ast.md §18.14.5), that the row counts sum
 to the rows, that every row's entry is a dependent entry of the section,
 and that a unit without keys carries no key and no count. An importer
 that records keys commits each key it can map (an identity it has is
@@ -6241,7 +6240,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 224 (WP-5450) carries the
+**Versioning and the fingerprint.** Version 228 (WP-5603) reads `failed`
+for every failed root slot of a failed partial match, also before an
+argument slot, and carries the `->` row of a failed member access
+(spec/ast.md §18.14.10 and §18.14.12); an older image holds the earlier
+roots, so its interface is replayed. Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27
