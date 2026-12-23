@@ -1575,7 +1575,7 @@ impl Sema<'_, '_> {
     /// class `c` (its lexical parents reach `c`): an out-of-line member
     /// definition (including its parameter list while `declarator_records`
     /// temporarily sets `self.ctx` to `c`) is not.
-    fn lexically_within(&self, c: DeclId) -> bool {
+    pub(crate) fn lexically_within(&self, c: DeclId) -> bool {
         let mut cur = Some(self.declarator_records.first().map_or(self.ctx, |r| r.saved_ctx));
         let mut n = 0;
         while let Some(x) = cur

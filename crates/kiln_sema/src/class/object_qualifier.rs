@@ -4,7 +4,7 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::ids::NnsId;
-use kiln_ast::types::TypeView;
+use kiln_ast::types::{Nns, TypeView};
 use kiln_ast::{DeclId, QualType};
 use kiln_source::symbol::Symbol;
 
@@ -120,13 +120,61 @@ impl Sema<'_, '_> {
         qual: NnsId,
     ) -> bool {
         let Some(c) = self.plain_object_class(bt, arrow) else { return false };
+        let root = self.nns_root(qual);
+        // `::N::m`, `TB<int>::m`, `decltype(e)::m`: no name that the class is
+        // searched for again.
+        self.nns_component_decl(root).is_some_and(|n| self.is_open_object_class(c, Some(n)))
+    }
+
+    /// Whether the first name `N` of the qualifier `qual` of the member
+    /// access `x.N::m` (`arrow`: `x->N::m`) written here, with `x` of type
+    /// `bt`, is bound now: the object's class is known (a member of the
+    /// current instantiation, or no dependent type) and no specialization
+    /// can find another `N` in it ([`Sema::is_open_object_class`]). An
+    /// instantiation then keeps what the definition found, in the class or
+    /// here ([`kiln_ast::expr::ExprFlags::QUALIFIER_BOUND`]). Asked at the
+    /// definition, where `self.ctx` is the context the access is written in.
+    pub(crate) fn object_class_qualifier_bound(
+        &self,
+        bt: QualType,
+        arrow: bool,
+        qual: NnsId,
+    ) -> bool {
+        let t = &self.ast.types;
+        let Some(obj) = self.member_access_object(bt, arrow) else { return !t.is_dependent(bt) };
+        let Some(c) = self.current_instantiation_record(obj) else {
+            return !t.is_dependent(obj);
+        };
+        let root = self.nns_root(qual);
+        // `x.N::m` with `N` found nowhere: a member of an unknown
+        // specialization ([temp.dep.type]/6).
+        if matches!(t.nns_view(root), Nns::Identifier { .. }) {
+            return false;
+        }
+        !self.nns_component_decl(root).is_some_and(|n| self.is_open_object_class(c, Some(n)))
+    }
+
+    /// The type of the object of `x.m` (`arrow`: `x->m`) with `x` of type
+    /// `bt`, sugar kept (the injected-class-name of a partial specialization
+    /// is known only by it). `None` for `->` on anything but a pointer or an
+    /// array.
+    pub(crate) fn member_access_object(&self, bt: QualType, arrow: bool) -> Option<QualType> {
+        if !arrow {
+            Some(bt)
+        } else if self.ast.types.is_pointer(bt) {
+            self.pointee_sugared(bt)
+        } else {
+            self.ast.types.element(bt).filter(|_| self.ast.types.is_array(bt))
+        }
+    }
+
+    /// The first component of `qual`.
+    fn nns_root(&self, qual: NnsId) -> NnsId {
         let mut root = qual;
         while let Some(p) = self.ast.types.nns_prefix(root) {
             root = p;
         }
-        // `::N::m`, `TB<int>::m`, `decltype(e)::m`: no name that the class is
-        // searched for again.
-        self.nns_component_decl(root).is_some_and(|n| self.is_open_object_class(c, Some(n)))
+        root
     }
 
     /// The class an object of type `bt` (its pointee for `arrow`) has, when

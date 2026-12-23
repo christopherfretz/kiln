@@ -86,11 +86,10 @@ impl Sema<'_, '_> {
         let m = self.ovl.members.remove(&x)?;
         let loc = self.ast.exprs.get(x).loc();
         let base = if m.arrow { self.arrow_chain_object(m.base) } else { m.base };
-        let r = self.builder().dependent_member(
+        let r = self.bound_dependent_member(
             Some(base),
             m.arrow,
             m.name,
-            false,
             m.nns,
             m.targs,
             loc,
@@ -98,6 +97,27 @@ impl Sema<'_, '_> {
         self.retarget_written_ref(x, r);
         self.keep_template_id_end(x, r);
         Some(r)
+    }
+
+    /// The dependent access `base.nns::name<targs>` of a member that was
+    /// looked up here: an overload set of a known class, or a member of the
+    /// implicit `this`, whose qualifier is not one of a member access. Its
+    /// qualifier's first name is not looked up again
+    /// ([`kiln_ast::expr::ExprFlags::QUALIFIER_BOUND`]).
+    pub(crate) fn bound_dependent_member(
+        &mut self,
+        base: Option<ExprId>,
+        arrow: bool,
+        name: kiln_ast::names::DeclName,
+        nns: Option<kiln_ast::NnsId>,
+        targs: Option<kiln_ast::ids::ArgListId>,
+        loc: Loc,
+    ) -> ExprId {
+        let e = self.builder().dependent_member(base, arrow, name, false, nns, targs, loc);
+        if nns.is_some() {
+            self.ast.exprs.set_qualifier_bound(e);
+        }
+        e
     }
 
     /// The overloaded member access `e` names (through parentheses).
@@ -267,15 +287,7 @@ impl Sema<'_, '_> {
             }
             let this = self.builder().this_expr(this_ty, true, loc);
             let b = crate::conv::decay_dependent(self, this);
-            return Some(self.builder().dependent_member(
-                Some(b),
-                true,
-                name,
-                false,
-                nns,
-                targs,
-                loc,
-            ));
+            return Some(self.bound_dependent_member(Some(b), true, name, nns, targs, loc));
         };
         let (this_ty, _) = self.this_class()?;
         let obj_ty = self.ast.types.pointee(this_ty).unwrap_or(QualType::ERROR);
@@ -288,7 +300,7 @@ impl Sema<'_, '_> {
             // [temp.dep.type]: bind unqualified members found in a
             // non-dependent base to that base at definition time (WP-4802).
             let b = crate::conv::decay_dependent(self, this);
-            let e = self.builder().dependent_member(Some(b), true, name, false, nns, targs, loc);
+            let e = self.bound_dependent_member(Some(b), true, name, nns, targs, loc);
             let via: Vec<DeclId> = cands.iter().map(|&(_, f)| f).collect();
             if nns.is_none()
                 && let Some(owner) = self.bound_non_dependent_base_owner(class, &via)

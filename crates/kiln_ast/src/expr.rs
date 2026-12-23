@@ -318,6 +318,12 @@ impl ExprFlags {
     /// ([expr.ref]/7): it designates its member, so substitution maps the
     /// member and never looks its name up again.
     pub const SPLICED: ExprFlags = ExprFlags(1 << 5);
+    /// `CXXDependentScopeMemberExpr` with a qualifier `N::...::`: `N` names
+    /// what the template's definition found, in the object's class or where
+    /// the access is written, and no instantiation looks it up again
+    /// (spec/sema-templates.md "The first name of a member access's
+    /// qualifier", WP-5595).
+    pub const QUALIFIER_BOUND: ExprFlags = ExprFlags(1 << 4);
     /// `DeclRefExpr` / `MemberExpr` / `CXXConstructExpr` /
     /// `CXXTemporaryObjectExpr`: overload resolution chose among several
     /// candidates.
@@ -2507,6 +2513,21 @@ impl ExprArena {
         let n = &mut self.nodes[e.index() as usize];
         assert!(n.kind == ExprKind::MemberExpr, "expected a member access, found {:?}", n.kind);
         n.bits |= ExprFlags::SPLICED.0;
+    }
+
+    /// Marks the qualifier of the dependent member access `e` as bound at
+    /// the template's definition ([`ExprFlags::QUALIFIER_BOUND`]).
+    ///
+    /// # Panics
+    /// If `e` is not a `CXXDependentScopeMemberExpr`.
+    pub fn set_qualifier_bound(&mut self, e: ExprId) {
+        let n = &mut self.nodes[e.index() as usize];
+        assert!(
+            n.kind == ExprKind::CXXDependentScopeMemberExpr,
+            "expected a dependent member access, found {:?}",
+            n.kind
+        );
+        n.bits |= ExprFlags::QUALIFIER_BOUND.0;
     }
 
     /// Marks the brace-less list `e` as opened by a designator

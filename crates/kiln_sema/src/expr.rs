@@ -3019,7 +3019,7 @@ impl Sema<'_, '_> {
             // base class binds to that base at definition time and must not
             // re-lookup into dependent bases at instantiation (WP-4802).
             let b = conv::decay_dependent(self, this);
-            let e = self.builder().dependent_member(Some(b), true, name, false, nns, None, loc);
+            let e = self.bound_dependent_member(Some(b), true, name, nns, None, loc);
             if nns.is_none()
                 && let Some(owner) = self.bound_non_dependent_base_owner(class, &via)
             {

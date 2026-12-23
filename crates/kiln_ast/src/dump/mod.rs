@@ -2961,6 +2961,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 let mut t = String::new();
                 AstNames::new(ast).write_decl_name_value(ast.dependent_member_name(e), &mut t);
                 self.line.push_str(&t);
+                if n.has(ExprFlags::QUALIFIER_BOUND) {
+                    self.line.push_str(" bound_qualifier");
+                }
             }
             ExprKind::UnresolvedLookupExpr => {
                 self.line.push_str(if n.aux() != 0 { " (ADL) = '" } else { " (no ADL) = '" });

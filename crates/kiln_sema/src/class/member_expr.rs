@@ -257,7 +257,7 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let this = self.build_this(this_ty, true, loc);
         let b = conv::decay_dependent(self, this);
-        self.builder().dependent_member(Some(b), true, name, false, nns, None, loc)
+        self.bound_dependent_member(Some(b), true, name, nns, None, loc)
     }
 
     /// An id-expression naming the non-static member `d`
@@ -903,11 +903,10 @@ impl Sema<'_, '_> {
             self.discard_resolved_nttp_exprs(&written);
             let args = self.by_address_written_list(targs);
             let base = if m.arrow { self.arrow_chain_object(m.base) } else { m.base };
-            return self.builder().dependent_member(
+            return self.bound_dependent_member(
                 Some(base),
                 m.arrow,
                 m.name,
-                false,
                 m.nns,
                 Some(args),
                 loc,
@@ -1856,15 +1855,11 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `S` (`nns`) of `x.S::F::~Q` on object `base` can name
-    /// something else in the object's class in an instantiation: the class
-    /// is not known yet, or is open ([`Sema::object_class_qualifier_open`]).
+    /// something else in the object's class in an instantiation
+    /// ([`Sema::object_class_qualifier_bound`]).
     fn dtor_qualifier_open(&self, (base, arrow): (ExprId, bool), nns: kiln_ast::NnsId) -> bool {
-        let bt = self.ety(base);
-        if self.plain_object_class(bt, arrow).is_some() {
-            self.object_class_qualifier_open(bt, arrow, nns)
-        } else {
-            self.is_dependent_member_object(base, arrow)
-        }
+        self.is_dependent_member_object(base, arrow)
+            && !self.object_class_qualifier_bound(self.ety(base), arrow, nns)
     }
 
     /// Keeps the qualifier `S::F::` (`nns`, at `at`) of pseudo-destructor

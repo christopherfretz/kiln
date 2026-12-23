@@ -3006,7 +3006,11 @@ impl Sema<'_, '_> {
         let op = self.ast.templates.member_op_loc.get(e).copied();
         let nns = self.ast.templates.expr_nns.get(e).copied();
         let begin = self.ast.templates.expr_begin.get(e).copied();
+        let bound = n.has(kiln_ast::expr::ExprFlags::QUALIFIER_BOUND);
         let x = self.builder().dependent_member(base, arrow, name, false, nns, Some(targs), loc);
+        if bound {
+            self.ast.exprs.set_qualifier_bound(x);
+        }
         if let Some(op) = op {
             let _ = self.ast.templates.member_op_loc.insert(x, op);
         }
@@ -3072,14 +3076,6 @@ impl Sema<'_, '_> {
         // is looked up in `Base`, not in the object's class, which may
         // declare a non-template `g` of its own ([basic.lookup.qual]/1;
         // lld's `ObjFile<ELFT>::getObj`).
-        self.builder().dependent_member(
-            Some(m.base),
-            m.arrow,
-            m.name,
-            false,
-            m.nns,
-            Some(targs),
-            loc,
-        )
+        self.bound_dependent_member(Some(m.base), m.arrow, m.name, m.nns, Some(targs), loc)
     }
 }

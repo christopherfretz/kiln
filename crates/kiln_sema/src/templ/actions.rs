@@ -470,18 +470,9 @@ impl Sema<'_, '_> {
         let bt = self.ety(base);
         let obj = if self.is_err_expr(base) {
             None
-        } else if arrow {
-            if self.ast.types.is_pointer(bt) {
-                self.pointee_sugared(bt)
-            } else if self.ast.types.is_array(bt) {
-                self.ast.types.element(bt)
-            } else if self.ast.types.is_dependent(bt) {
-                Some(QualType::DEPENDENT)
-            } else {
-                None
-            }
         } else {
-            Some(bt)
+            self.member_access_object(bt, arrow)
+                .or_else(|| self.ast.types.is_dependent(bt).then_some(QualType::DEPENDENT))
         };
         self.templ.member_dependent_chain = None;
         self.templ.member_scope = obj.and_then(|o| {
@@ -798,6 +789,8 @@ impl Sema<'_, '_> {
         };
         if !self.templ.entering_context
             && !self.encloses(pat, self.ctx)
+            // A friend function defined in `X`.
+            && !self.lexically_within(self.ast.first(pat))
             && !self.in_declarator_scope_of(pat)
         {
             // `X<P...>` outside `X` (an alias template's or another
@@ -3314,6 +3307,9 @@ impl Sema<'_, '_> {
         };
         let nns = qual.map(|q| q.nns);
         let e = self.builder().dependent_member(Some(b), arrow, name, template_kw, nns, targs, loc);
+        if nns.is_some_and(|n| self.object_class_qualifier_bound(bt, arrow, n)) {
+            self.ast.exprs.set_qualifier_bound(e);
+        }
         if let Some(via) = dep_found {
             self.ast.note_dependent_member_found(e, &via);
         }

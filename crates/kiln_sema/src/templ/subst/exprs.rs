@@ -2158,14 +2158,16 @@ impl Substituter<'_, '_, '_> {
             return self.implicit_dependent_member(e, loc);
         };
         let mut arrow = n.aux() & 1 != 0;
-        let relook = self.pattern_object_dependent(orig_base, arrow);
+        let bound = n.has(ExprFlags::QUALIFIER_BOUND);
         let (mut base, this_at) = self.member_base_deferred(orig_base)?;
         let orig_q = self.sema.ast.templates.expr_nns.get(e).copied();
         let qual = match orig_q {
             Some(q) => {
                 let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                 let saved_nns = self.take_failed_nns();
-                let relooked = if self.relook_applies(relook, base, arrow) {
+                let relooked = if bound {
+                    None
+                } else {
                     match self.member_object_for_qualifier(e, base, arrow, loc) {
                         Ok(v) => (base, arrow) = v,
                         Err(r) => {
@@ -2183,8 +2185,6 @@ impl Substituter<'_, '_, '_> {
                             return Err(err);
                         }
                     }
-                } else {
-                    None
                 };
                 let res = match relooked {
                     Some((ctx, nns)) => Ok(crate::using::Qualifier { ctx, nns, loc: at }),
@@ -2323,6 +2323,12 @@ impl Substituter<'_, '_, '_> {
         };
         if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(r) {
             self.sema.note_written_expr_attempt_failure(e);
+        }
+        // Still dependent (in a member template, a generic lambda).
+        if bound
+            && self.sema.ast.exprs.get(r).kind() == ExprKind::CXXDependentScopeMemberExpr
+        {
+            self.sema.ast.exprs.set_qualifier_bound(r);
         }
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
@@ -3171,84 +3177,6 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    /// Whether the first component of the qualifier of a member access on
-    /// pattern object `base` (`arrow`: `base->`) is looked up in the
-    /// object's class again ([`Self::relook_member_root`]): the object is
-    /// type-dependent and no class was known at the definition
-    /// ([`Sema::begin_member_qualifier`]'s `MemberScope::Dependent`).
-    /// [`PatternObject::OwnArgs`] when the object is `t<P...>`, the current
-    /// instantiation if the instantiated function is a member of the
-    /// specialization the object becomes (`this->acme::B::f()`, `p->...`
-    /// with `p` an `S*` in `S`: the class was known at the definition,
-    /// looked up there, and its qualifier stands, as clang's
-    /// `BuildCXXNestedNameSpecifier` with the current instantiation as
-    /// the lookup context).
-    fn pattern_object_dependent(&self, base: ExprId, arrow: bool) -> PatternObject {
-        let t = &self.sema.ast.types;
-        let bt = self.sema.ety(base);
-        let obj = if !arrow {
-            bt
-        } else if let Some(p) = t.pointee(bt).filter(|_| t.is_pointer(bt)) {
-            p
-        } else {
-            return if t.is_dependent(bt) {
-                PatternObject::Dependent
-            } else {
-                PatternObject::Known
-            };
-        };
-        if !t.is_dependent(obj) {
-            return PatternObject::Known;
-        }
-        if t.as_record(obj).is_some() {
-            // `this` is of the current instantiation.
-            let this = self.sema.ast.exprs.get(self.sema.ignore_paren_casts(base)).kind()
-                == ExprKind::CXXThisExpr;
-            return if this || self.sema.plain_object_class(bt, arrow).is_none() {
-                PatternObject::Known
-            } else {
-                PatternObject::Class
-            };
-        }
-        let canon = t.canonical(obj);
-        for ty in [obj, canon] {
-            if let kiln_ast::types::TypeView::TemplateSpecialization { name, args, .. } =
-                t.view(ty.ty())
-                && let Some(td) = t.template_decl(name)
-                && self.sema.kind_of(td) == DeclKind::ClassTemplate
-                && self.sema.names_own_args(td, args)
-            {
-                return PatternObject::OwnArgs(td);
-            }
-        }
-        PatternObject::Dependent
-    }
-
-    /// Whether the qualifier of a member access whose pattern object was
-    /// `relook` is looked up again on substituted object `base`: not for
-    /// a known class, nor for `own<P...>` when `base` is the specialization
-    /// of `own` that encloses the function being instantiated (the
-    /// pattern's object was the current instantiation).
-    fn relook_applies(&self, relook: PatternObject, base: ExprId, arrow: bool) -> bool {
-        let own = match relook {
-            PatternObject::Known => return false,
-            PatternObject::Dependent => return true,
-            PatternObject::Class => None,
-            PatternObject::OwnArgs(t) => Some(t),
-        };
-        let t = &self.sema.ast.types;
-        let bt = self.sema.ety(base);
-        let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) };
-        let Some(rec) = obj.and_then(|o| t.as_record(o)) else { return true };
-        let rec = self.sema.ast.definition(rec).unwrap_or(rec);
-        let Some(own) = own else { return !self.sema.encloses(rec, self.sema.ctx) };
-        let ast = &self.sema.ast;
-        let from =
-            ast.spec_info(rec).or_else(|| ast.spec_info(ast.first(rec))).map(|(_, i)| i.template);
-        !(from.is_some_and(|f| self.sema.ast.first(f) == self.sema.ast.first(own))
-            && self.sema.encloses(rec, self.sema.ctx))
-    }
-
     /// The object of member access `e`, substituted as `base`, before the
     /// access's qualifier is looked up in its class (clang
     /// `ActOnStartCXXMemberReference`): the `operator->` calls of `x->N::m`
@@ -3285,9 +3213,9 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The qualifier `N::...::` of a member access on substituted object
-    /// `base` whose pattern object was type-dependent
-    /// ([`Self::pattern_object_dependent`]) and whose first component `N`
-    /// the definition context found: `N` is looked up in the object's
+    /// `base` whose first component `N` the definition did not bind
+    /// ([`kiln_ast::expr::ExprFlags::QUALIFIER_BOUND`]) and the definition
+    /// context found: `N` is looked up in the object's
     /// class first, the definition's `N` used only if nothing is found
     /// there ([basic.lookup.qual.general]/2; clang's
     /// `FirstQualifierInScope`). When the class has an `N` naming
@@ -3848,11 +3776,7 @@ impl Substituter<'_, '_, '_> {
         let kept = Ok(RelookedDtor::Object(base, arrow));
         let Some(nns) = self.sema.ast.templates.expr_nns.get(e).copied() else { return kept };
         let Some(scope) = self.sema.ast.types.nns_prefix(nns) else { return kept };
-        let (orig_base, _, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
-        let relook = self.pattern_object_dependent(orig_base, arrow);
-        if !self.relook_applies(relook, base, arrow) {
-            return kept;
-        }
+        let (_, _, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
         let (base, arrow) = match self.member_object_for_qualifier(e, base, arrow, loc) {
             Ok(v) => v,
             Err(r) => return Ok(RelookedDtor::Done(r)),
@@ -6358,20 +6282,4 @@ enum RelookedDtor {
     /// The definition's names stand; the object, with any `operator->`
     /// applied, and whether the access is an arrow.
     Object(ExprId, bool),
-}
-
-/// The object of a member access in a template's pattern, for the lookup
-/// of its qualifier's first component (`Substituter::pattern_object_dependent`).
-#[derive(Clone, Copy)]
-enum PatternObject {
-    /// A class known at the definition (looked up there), or not dependent.
-    Known,
-    /// Type-dependent, no class known.
-    Dependent,
-    /// A member or local class of the template: known, but another one in a
-    /// specialization ([`Sema::is_open_object_class`]).
-    Class,
-    /// `t<P...>` with class template `t`'s own parameters: the current
-    /// instantiation inside `t`.
-    OwnArgs(DeclId),
 }
