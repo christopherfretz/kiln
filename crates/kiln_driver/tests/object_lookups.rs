@@ -19,11 +19,21 @@ const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
 
 /// Parses `src` at both compatibility levels, in C++17, 20 and 23.
 fn each_mode(label: &str, src: &str, check: impl Fn(&FrontEnd<'_, '_>, &str) + Sync) {
+    each_mode_of(&["17", "20", "23"], label, src, check);
+}
+
+/// [`each_mode`] in the standards `stds`.
+fn each_mode_of(
+    stds: &[&str],
+    label: &str,
+    src: &str,
+    check: impl Fn(&FrontEnd<'_, '_>, &str) + Sync,
+) {
     let dir = scratch(label);
     let main = dir.join("t.cpp");
     std::fs::write(&main, src).unwrap();
     for level in ["19", "22"] {
-        for std in ["17", "20", "23"] {
+        for std in stds {
             let what = format!("{label}, level {level}, C++{std}");
             let args = [
                 format!("-std=c++{std}"),
@@ -415,6 +425,24 @@ int main() { return g(Der()); }",
     }
 }
 
+/// The respelling of the first name on an object of a local class that no
+/// instantiation of this unit forms: no row is `NoEvidence`, because only a
+/// row says of which class the object is. Behind `::` the class is not asked.
+#[test]
+fn a_new_first_name_without_a_row_is_no_evidence() {
+    let src = first_names(
+        "template <class T> int f(T) { struct L : acme::In::IB {} l; return l.In::IB::m(); }
+int main() { return 0; }",
+    );
+    each_mode("object_lookup_no_row", &src, |fe, what| {
+        let site = fe.ast.written_refs.object_site(component(fe, 8, "In")).unwrap();
+        assert!(site.rows().is_empty() && site.gaps().is_empty(), "{what}");
+        let edit = |rooted| respelled(fe, "In", 1, &["acme", "In"], rooted);
+        assert_eq!(edit(false), Err(RequalReason::NoEvidence), "{what}");
+        assert_eq!(edit(true), Ok(()), "{what}");
+    });
+}
+
 /// A new first name that the object's class has is refused also where it is
 /// the entity the edit means: `l.::v1::IB::m()` to `l.IB::m()` finds the
 /// injected-class-name of the same `IB`, and the call stays. The answer is
@@ -594,6 +622,87 @@ struct U : acme::In::IB, HasAcme { int h(); }; X x, xs[1]; X &r = x; Y y; P p; X
             assert_eq!(edit(false), *want, "{what}");
             assert_eq!(edit(true), Ok(()), "{what}");
         });
+    }
+}
+
+/// `->` before a trailing return type and the `template` of an explicit
+/// instantiation start no member access: the qualifier keeps its answer.
+#[test]
+fn an_arrow_or_template_without_an_object() {
+    for (label, code) in [
+        ("trailing", "auto f() -> In::IB;"),
+        ("trailing_template", "template <class T> auto f(T) -> In::IB { return {}; }"),
+        ("lambda", "auto l = []() -> In::IB { return {}; };"),
+        ("guide", "template <class T> struct G { G(T); }; G(int) -> G<In::IB>;"),
+        (
+            "instantiation",
+            "template <class T> In::IB f(T) { return {}; } template In::IB f<int>(int);",
+        ),
+    ] {
+        let label = format!("object_lookup_no_object_{label}");
+        each_mode(&label, &first_names(code), |fe, what| {
+            assert_eq!(respelled(fe, "In", 1, &["acme", "In"], false), Ok(()), "{what}");
+        });
+    }
+}
+
+/// The `.` before the qualifier is not the token before it in the file: it
+/// comes from a macro, or a macro that expands to nothing or a directive is
+/// between them. In every context that evaluates or instantiates nothing the
+/// access has its expression, whose class is asked.
+#[test]
+fn an_access_that_a_macro_hides() {
+    let accesses = [
+        ("object", "#define OBJ(x) x.", "OBJ($O) In::IB::m()"),
+        ("empty", "#define NOTHING", "$O. NOTHING In::IB::m()"),
+        ("directive", "", "$O\n#if 1\n.\n#endif\nIn::IB::m()"),
+    ];
+    let contexts = [
+        ("plain", "int f() { return $E; }"),
+        ("discarded", "int f() { if constexpr (false) { return $E; } return 0; }"),
+        (
+            "discarded_template",
+            "template <class T> int f() { if constexpr (sizeof(T) == 0) { return $E; } else return 0; } int g() { return f<int>(); }",
+        ),
+        ("operand", "using Q = decltype($E);"),
+        ("default_argument", "int f(int a = $E);"),
+        ("template_default_argument", "template <class T> int f(T t, int a = $E);"),
+        (
+            "failed",
+            "template <class T, class = decltype(T::none, $E)> int f(T); int f(...); int g() { return f(0); }",
+        ),
+        (
+            "requires",
+            "template <class T> concept C = requires(T t) { t.none(); $E; }; constexpr bool b = C<int>;",
+        ),
+    ];
+    for (access, define, code) in accesses {
+        for (context, body) in contexts {
+            for (object, want) in [("x", Err(RequalReason::ObjectClassLookup)), ("y", Ok(()))] {
+                let expr = code.replace("$O", object);
+                let src = first_names(&format!(
+                    "struct X : acme::In::IB, HasAcme {{}}; struct Y : acme::In::IB {{}}; X x; Y y;\n{define}\n{}",
+                    body.replace("$E", &expr)
+                ));
+                let line = if access == "directive" { 14 } else { 10 };
+                let label = format!("object_lookup_macro_{access}_{context}_{object}");
+                each_mode_of(&["20", "23"], &label, &src, |fe, what| {
+                    let ast = fe.ast;
+                    let session = RequalSession::new(
+                        ast,
+                        fe.sm,
+                        fe.pp.record().unwrap(),
+                        &NsCounterfactual::NONE,
+                    );
+                    let row = component(fe, line, "In");
+                    let target = ast.resolve_alias(ast.written_refs.get(row).entity.unwrap());
+                    let path = ["acme", "In"].map(|p| ast.symbols().intern(p));
+                    let target = NsRef::Real(target);
+                    let got = respell_admissible_written(&session, row, 1, target, &path, false);
+                    assert_eq!(got, want, "{what}");
+                });
+            }
+        }
     }
 }
 

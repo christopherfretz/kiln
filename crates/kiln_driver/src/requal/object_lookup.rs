@@ -5,9 +5,9 @@
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
 use kiln_ast::lookup::{ClassLookupOptions, LookupKind};
 use kiln_ast::names::DeclName;
-use kiln_ast::written_refs::QualLink;
 use kiln_ast::written_refs::{
-    DefOnlySite, DependentBaseAnswer, ObjectClass, ObjectSite, ObjectSiteForm, WrittenRefId,
+    DefOnlySite, DependentBaseAnswer, ObjectClass, ObjectSite, ObjectSiteForm, QualLink, RefRole,
+    WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId};
 use kiln_lex::{Punct, TokKind};
@@ -164,9 +164,9 @@ fn lacks_name(
     Ok(!found.unknown_base && !found.cut)
 }
 
-/// The member accesses whose qualified name `row` is part of, `None` if it
-/// follows no `.` or `->`. Empty if it does and the access has no expression,
-/// so that nothing is known of its class.
+/// The member accesses whose qualified name `row` is part of, `None` if it is
+/// no part of one. Empty if it is and the access has no expression, so that
+/// nothing is known of its class.
 fn member_access(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Option<Vec<ExprId>> {
     let refs = &session.ast.written_refs;
     let mut root = row;
@@ -178,20 +178,28 @@ fn member_access(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Option<V
             QualLink::Specifier | QualLink::Entry(_) => return None,
         }
     };
-    let prev = written_token_neighbors(session, start).ok().and_then(|(_, prev)| prev);
-    let after_access = prev.map(|t| match t.kind {
-        TokKind::Punct(Punct::Period | Punct::Arrow) => true,
-        // `x.template C<int>::m()`: before a first name only there.
-        TokKind::Identifier(word) => word.as_str(session.ast.symbols()) == "template",
-        _ => false,
-    });
-    if after_access == Some(false) {
-        return None;
-    }
     let names = access_names(session, row);
     let accesses: Vec<_> = names.iter().flat_map(|&name| accesses_at(session, name)).collect();
-    // The token before is not known in a macro or behind a directive.
-    (after_access == Some(true) || !accesses.is_empty()).then_some(accesses)
+    if !accesses.is_empty() || refs.get(session.written_terminal(row)).role == RefRole::Member {
+        return Some(accesses);
+    }
+    // The access has no expression and no member row: a destructor in a program
+    // with errors. The tokens say so only where they are in the file.
+    let before = |loc| written_token_neighbors(session, loc).ok().and_then(|(_, prev)| prev);
+    let mut prev = before(start)?;
+    if matches!(prev.kind, TokKind::Identifier(w) if w.as_str(session.ast.symbols()) == "template")
+    {
+        // `x.template C<int>::m()`, or the start of an explicit instantiation.
+        prev = before(prev.span.lo)?;
+    }
+    let after_access = match prev.kind {
+        TokKind::Punct(Punct::Period) => true,
+        // Also before a trailing return type, which names no destructor.
+        TokKind::Punct(Punct::Arrow) => before(refs.get(session.written_terminal(row)).range.lo)
+            .is_some_and(|t| t.kind == TokKind::Punct(Punct::Tilde)),
+        _ => false,
+    };
+    after_access.then_some(accesses)
 }
 
 /// Where the member access that `row` qualifies can have its location: at the
@@ -209,6 +217,7 @@ fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Vec<Loc> 
     let dtor = refs
         .iter()
         .skip(terminal.index() + 1)
+        .take(4)
         .take_while(|(_, next)| next.enclosing == refs.get(terminal).enclosing)
         .find_map(|(id, next)| Some((refs.tilde(id)?, next.range.lo)));
     if let Some((tilde, name)) = dtor
