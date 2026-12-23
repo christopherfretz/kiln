@@ -400,6 +400,7 @@ impl Sema<'_, '_> {
     /// record keyed written-reference rows through the ordinary substitution
     /// path. Records the substituted type before parameter adjustment, or
     /// `Failed` when its substitution trapped an error (WP-5603).
+    #[allow(clippy::too_many_lines, reason = "one parameter's checks in order")]
     fn check_deduced_partial_nttp_types(
         &mut self,
         partial: DeclId,
