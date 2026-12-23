@@ -2069,6 +2069,13 @@ impl Ast {
         self.redecls_of(d).find_map(|r| self.decls.var(r)?.spec.static_init_fact())
     }
 
+    /// Whether variable `d`'s initialization was settled as dynamic at its
+    /// declaration ([`crate::decl::VarSpec::is_init_final`], on the
+    /// declaration holding the initializer; §25.1).
+    pub fn is_init_final(&self, d: DeclId) -> bool {
+        self.redecls_of(d).any(|r| self.decls.var(r).is_some_and(|v| v.spec.is_init_final()))
+    }
+
     /// The previous declaration of `d`'s entity (a template's follows its
     /// pattern's, as for [`Ast::first`] and [`Ast::latest`]).
     pub fn prev(&self, d: DeclId) -> Option<DeclId> {

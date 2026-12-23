@@ -13,8 +13,11 @@
 //! its evaluated value (spec/ast.md §9.2), as clang's
 //! `CheckCompleteVariableDeclaration` caches it.
 
+use kiln_abi::emission::{EmissionOpts, Emit};
+use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{ExprKind, StorageDuration};
+use kiln_ast::modules::UnitKind;
 use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
 use kiln_ast::types::TypeView;
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
@@ -22,6 +25,7 @@ use kiln_oven::{FailKind, StaticInitEval};
 use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
+use crate::modules::ModulePhase;
 
 impl Sema<'_, '_> {
     /// Records the static-initialization fact of every eligible variable
@@ -74,8 +78,13 @@ impl Sema<'_, '_> {
         {
             return false;
         }
-        // Not inside a template pattern (a static data member of a class
-        // template, a static local of a function template).
+        !self.in_template_pattern(d)
+    }
+
+    /// Whether variable `d` is declared inside a template pattern (a
+    /// static data member of a class template, a static local of a
+    /// function template).
+    fn in_template_pattern(&self, d: DeclId) -> bool {
         let mut c = self.ast.decls.get(d).ctx();
         while let Some(x) = c {
             let n = self.ast.decls.get(x);
@@ -87,11 +96,100 @@ impl Sema<'_, '_> {
                         | DeclKind::VarTemplatePartialSpecialization
                 )
             {
-                return false;
+                return true;
             }
             c = n.ctx();
         }
-        true
+        false
+    }
+
+    /// Settles the initialization of static or thread storage variable
+    /// `v`, whose initializer is complete, as dynamic
+    /// ([`kiln_ast::decl::VarSpec::is_init_final`], spec/ast.md §25.1) when
+    /// it was found not to be a constant initializer, `v` is emitted here,
+    /// and code generation's fallback fold fails here: a definition seen
+    /// later does not change it (clang: `VarDecl::evaluateValue` is cached
+    /// by `CheckCompleteVariableDeclaration`, and `EmitGlobal` emits the
+    /// initializer at once).
+    pub(crate) fn settle_static_init(&mut self, v: DeclId) {
+        // C has no dynamic initialization (C23 6.7.11p4).
+        if self.ast.lang_c {
+            return;
+        }
+        let Some(d) = self.ast.decls.var(v) else { return };
+        let Some(e) = d.init else { return };
+        if d.eval.state() != VarEvalState::NotConstant
+            || !(self.has_static_storage(v) || d.spec.tls() != TlsKind::None)
+        {
+            return;
+        }
+        let n = self.ast.decls.get(v);
+        let Some(ty) = n.ty() else { return };
+        if n.has(DeclFlags::INVALID)
+            || n.has(DeclFlags::DEPENDENT_CTX)
+            || self.is_dependent_type(ty)
+            || self.expr_is_value_dependent(e)
+            || self.has_errors_in(e)
+            || self.ast.described_template(v).is_some()
+            || self.in_template_pattern(v)
+            || !self.emitted_where_declared(v, e, ty)
+        {
+            return;
+        }
+        let foldable =
+            self.is_fold_scalar(ty) || self.ast.exprs.get(e).kind() == ExprKind::InitListExpr;
+        if !foldable || self.fold_static_fallback(e).is_none() {
+            self.ast.decls.set_init_final(v);
+        }
+    }
+
+    /// Whether clang emits static or thread storage variable `v`, whose
+    /// initializer `e` is not constant, where it is declared
+    /// (`CodeGenModule::EmitGlobal`: `DeclMustBeEmitted` and
+    /// `MayBeEmittedEagerly`) rather than at the end of the unit, if
+    /// something uses it: a static local where every function around it is.
+    fn emitted_where_declared(&mut self, v: DeclId, e: ExprId, ty: QualType) -> bool {
+        let clang_compat = self.clang_compat;
+        let em = Emit::new(&self.ast, EmissionOpts { clang_compat, ..EmissionOpts::default() });
+        // A named module unit's variables wait for the end of the unit.
+        // The failed evaluation is all the same kept for one whose
+        // initializer clang looks at before (internal or inline linkage, a
+        // static local); an interface unit of clang 19 reads its
+        // declarations back from the module image, which has none. In a
+        // global module fragment the kind of the unit is not known yet.
+        let named = self.ambient().module_ambient.phase() != ModulePhase::Start;
+        if named {
+            let unit = self.ast.modules.units.first().map(|u| u.kind);
+            if clang_compat < 22 && unit != Some(UnitKind::Implementation) {
+                return false;
+            }
+        }
+        if self.is_local_var(v) {
+            let mut c = self.ast.decls.get(v).ctx();
+            while let Some(x) = c {
+                let n = self.ast.decls.get(x);
+                if n.kind().is_function()
+                    && em.discardable_fn(x)
+                    && (em.is_implicit_instantiation(x) || !em.retained(x))
+                {
+                    return false;
+                }
+                if named && n.kind().is_function() && self.ast.modules.owner(x).exported {
+                    return false;
+                }
+                c = n.ctx();
+            }
+            return true;
+        }
+        if named {
+            return em.discardable_var(v) && em.may_have_side_effects(e);
+        }
+        !em.discardable_var(v)
+            || self.ast.inherited_attr(v, AttrKind::USED).is_some()
+            || em.may_have_side_effects(e)
+            || (!self.ast.types.is_reference(ty)
+                && self.ast.needs_destruction(ty)
+                && !self.has_constant_destruction(v, None, false))
     }
 
     /// Records the fact of definition `d` on the declaration holding its
@@ -157,11 +255,12 @@ impl Sema<'_, '_> {
             // Constant, but with no constant form: dynamic, as codegen
             // (no fallback fold).
             Some(VarEvalState::Value(_)) => StaticInitEval::NotConstant(FailKind::NotConstant),
+            // A variable settled as dynamic at its declaration has no
+            // fallback fold here ([`Self::settle_static_init`]).
             Some(VarEvalState::NotConstant) => {
-                match (fallback && !(static_local && fp_env))
-                    .then(|| self.fold_static_fallback(e))
-                    .flatten()
-                {
+                let fallback =
+                    fallback && !(static_local && fp_env) && !self.ast.is_init_final(holder);
+                match fallback.then(|| self.fold_static_fallback(e)).flatten() {
                     Some(v) => StaticInitEval::Folded(v),
                     None => StaticInitEval::NotConstant(FailKind::NotConstant),
                 }

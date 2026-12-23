@@ -10238,6 +10238,7 @@ impl Sema<'_, '_> {
         self.check_cleanup_deduced(v);
         self.check_static_tls(v, paren);
         self.check_c_static_init(v);
+        self.settle_static_init(v);
         let constinit_ok = self.check_constinit(v);
         self.report_deferred_immediates(v, constinit_ok);
         self.clang_section_var(v);
