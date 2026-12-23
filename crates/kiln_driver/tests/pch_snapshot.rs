@@ -445,6 +445,43 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5674: the producer's record of the variable template definitions
+    /// to instantiate decides what a consumer defines. An older one missed
+    /// `M::m<int *>` here: a restored snapshot left it undefined.
+    #[test]
+    fn old_variable_template_definitions_replay() {
+        let d = scratch("old-variable-template-definitions");
+        std::fs::write(
+            d.join("h.h"),
+            "struct M { template<class T> static T m; template<class T> static T m<T *>; };\n\
+             struct D { int id; D() : id(7) {} };\n\
+             template<class T> T M::m<T *>;\n\
+             inline int in_header() { return M::m<D *>.id; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("use.cpp"), "int use() { return in_header(); }\n").unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "variable template definitions", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let base = ["-std=c++20", "-v", "-S", "-emit-llvm", "-include-pch", "h.pch", "use.cpp"];
+            let args = [&base[..], flags, &["-o", "-"]].concat();
+            std::fs::write(&path, &pch).unwrap();
+            let restored = ok(&d, &args);
+            assert_eq!(note(&restored), USED);
+            assert!(restored.stdout.contains("@_ZN1M1mIP1DEE = linkonce_odr"));
+            for old in &old {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: variable template definitions differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+                assert_eq!(replay.stdout, restored.stdout);
+            }
+        }
+    }
+
     /// [namespace.udir]/2, WP-4655. A prefix can carry a call bound using a
     /// semantic namespace even though the directive is written outside it.
     #[test]
