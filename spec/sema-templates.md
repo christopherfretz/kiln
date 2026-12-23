@@ -3776,7 +3776,9 @@ reports a dropped statement, part or declaration lookup.
     substituted `decltype` in a signature);
   - a constant-expression nested in an unevaluated operand is: a template
     argument (`decltype(B<A<int>::value>{})`), an array bound
-    (`sizeof(int[v<int>])`), a nested requirement;
+    (`sizeof(int[v<int>])`), a nested requirement; so is an element of a
+    braced-init-list (`sizeof(char{v<int>})`), where a constexpr function
+    is instantiated too (spec/sema.md §5.1);
   - what is instantiated for the operand (a body or initializer whose type
     is deduced, a class, a default argument) has a context of its own, and
     its names are referenced as they would be anywhere else.

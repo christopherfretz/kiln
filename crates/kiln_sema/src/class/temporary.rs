@@ -144,12 +144,19 @@ impl Sema<'_, '_> {
         if matches!(
             n.kind(),
             ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
-        ) && self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated_depth())
+        ) && self.decltype_calls.last().is_some_and(|x| self.directly_in_operand(x.0))
         {
             return e;
         }
         let loc = self.begin_loc(e);
-        let Some(dtor) = self.check_temporary_dtor(class, n.ty(), loc) else { return e };
+        // The destructor of an aggregate initialized from a list is
+        // referenced in the evaluation context of the list, as clang does.
+        let dtor = if n.kind() == ExprKind::InitListExpr {
+            self.in_init_list(|s| s.check_temporary_dtor(class, n.ty(), loc))
+        } else {
+            self.check_temporary_dtor(class, n.ty(), loc)
+        };
+        let Some(dtor) = dtor else { return e };
         // clang's `DiagnoseUseOfDecl` of a deleted destructor makes the
         // expression an error, so nothing initialized from it is checked
         // again (`auto l = [x = B()] {};`, WP-834).
@@ -235,6 +242,10 @@ impl Sema<'_, '_> {
     /// record its mark makes.
     pub(crate) fn mark_function_referenced_as(&mut self, f: DeclId, loc: Loc, kind: OdrUseKind) {
         self.note_function_reference(f, loc);
+        if self.in_unevaluated_list() {
+            self.define_for_constant_evaluation(f, loc);
+            return;
+        }
         if self.in_unevaluated() {
             return;
         }
@@ -291,6 +302,41 @@ impl Sema<'_, '_> {
         self.mark_used_at(f, loc, kind);
     }
 
+    /// Function `f` is named at `loc` by an element of a braced-init-list
+    /// in an unevaluated operand: not an odr-use, but a constexpr function
+    /// is needed for constant evaluation ([expr.const]/21-22), so its
+    /// definition is instantiated or, for a defaulted special member,
+    /// inheriting constructor or closure conversion, made
+    /// ([temp.inst]/5, clang's `NeededForConstantEvaluation`). In a
+    /// template definition too: the narrowing check of a list that is not
+    /// dependent is done there.
+    fn define_for_constant_evaluation(&mut self, f: DeclId, loc: Loc) {
+        let first = self.ast.first(f);
+        if !self.declared_constexpr(first)
+            || self.func.as_ref().is_some_and(|s| self.ast.first(s.decl) == first)
+        {
+            return;
+        }
+        if self.in_template() {
+            self.define_constexpr_special_in_template(f, loc);
+        } else if self.inherited_ctor_base(first).is_some() {
+            self.define_inheriting_ctor(first, loc);
+        } else if let Some(kind) = self.special_kind_of(first) {
+            let spec = self.ast.decls.function(first).map(|x| x.spec).unwrap_or_default();
+            if spec.defaulted() != Defaulted::No && !spec.is_deleted() {
+                if kind == SpecialKind::Dtor && spec.is_trivial() {
+                    return;
+                }
+                self.define_implicit_special(first, kind, loc);
+                if self.ast.definition(first).is_some() && !self.defer_default_use(f, loc) {
+                    self.mark_used_as(f, Some(loc), OdrUseKind::ConstEvalDefinition);
+                }
+            }
+        }
+        self.define_lambda_conversion(first, loc);
+        self.note_used_for_instantiation(f, loc);
+    }
+
     /// Defines and marks a constexpr defaulted special member of a
     /// nondependent class at its use in a template. Constant evaluation
     /// can need it while parsing the pattern (clang's
@@ -317,7 +363,7 @@ impl Sema<'_, '_> {
 
     /// Whether some declaration of function `f` is `constexpr` or
     /// `consteval`.
-    fn declared_constexpr(&self, f: DeclId) -> bool {
+    pub(crate) fn declared_constexpr(&self, f: DeclId) -> bool {
         self.ast.redecls_of(f).any(|r| self.fn_spec(r).constexpr_kind() != ConstexprKind::None)
     }
 

@@ -3414,6 +3414,9 @@ impl Sema<'_, '_> {
                     self.defer_template_def_id_use(ule, e, d, at, true);
                 }
             } else {
+                if self.in_unevaluated_list() {
+                    self.mark_function_named(d, at);
+                }
                 self.note_immediate_ref(e, d);
             }
         } else if !self.in_unevaluated()
@@ -8029,10 +8032,8 @@ impl Sema<'_, '_> {
         };
         if vk == ValueCategory::PRValue && self.ast.types.as_record(ty).is_some() {
             let call = crate::deduce::DeferredCall { loc, ty, callee, at };
-            let unevaluated = self.unevaluated_depth();
-            if let Some((depth, calls)) = self.decltype_calls.last_mut()
-                && *depth == unevaluated
-            {
+            let direct = self.decltype_calls.last().is_some_and(|x| self.directly_in_operand(x.0));
+            if direct && let Some((_, calls)) = self.decltype_calls.last_mut() {
                 calls.push(call);
             } else if !self.check_call_return(call) {
                 // An invalid call (clang's `ExprError`): no follow-on

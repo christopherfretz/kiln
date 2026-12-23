@@ -17679,7 +17679,7 @@ template<class T, class = void> struct InnerTrait { static constexpr int v = 1; 
 template<class T> struct InnerTrait<T, typename T::no_such_type> { static constexpr int v = 2; };
 
 template<class T> struct CachedBox {
-    static constexpr int v = sizeof(inner_probe(declval<T>())) + InnerTrait<T>::v;
+    static int v[sizeof(inner_probe(declval<T>())) + InnerTrait<T>::v];
 };
 
 template<class T> using OuterFail = decltype(CachedBox<T>::v, missing_fn(declval<T>()));

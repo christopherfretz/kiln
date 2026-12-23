@@ -20,6 +20,10 @@ pub(crate) enum EvalCtxKind {
     ConstantEvaluated,
     /// An unevaluated operand ([expr.context]/1).
     Unevaluated,
+    /// The elements of a braced-init-list in an unevaluated operand: not
+    /// evaluated, but potentially constant evaluated, as the narrowing
+    /// check of the list may need their values ([expr.const]/21).
+    UnevaluatedList,
 }
 
 /// One entry of [`EvalStack`], with what the enclosing entries add to it.
@@ -88,6 +92,26 @@ impl Sema<'_, '_> {
     /// Leaves a context entered with [`Sema::push_unevaluated`].
     pub(crate) fn pop_unevaluated(&mut self) {
         self.eval_ctxs.pop(EvalCtxKind::Unevaluated);
+    }
+
+    /// Enters the elements of a braced-init-list. Only one written
+    /// directly in an unevaluated operand (or in another list there) has a
+    /// context of its own: elsewhere the elements are evaluated as what
+    /// encloses the list is, and before C++11 there is no such list
+    /// (clang's `EnterExpressionEvaluationContext::InitList`). An element
+    /// is as many unevaluated operands deep as its list.
+    pub fn enter_init_list(&mut self) -> Option<EvalMark> {
+        let t = self.eval_ctxs.top();
+        let unevaluated = matches!(t.kind, EvalCtxKind::Unevaluated | EvalCtxKind::UnevaluatedList);
+        (unevaluated && !self.is_c() && self.std >= kiln_lex::Std::Cxx11)
+            .then(|| self.eval_ctxs.push(EvalCtx { kind: EvalCtxKind::UnevaluatedList, ..t }))
+    }
+
+    /// Leaves a context entered with [`Sema::enter_init_list`].
+    pub fn exit_init_list(&mut self, mark: Option<EvalMark>) {
+        if let Some(mark) = mark {
+            self.pop_eval_context(mark);
+        }
     }
 
     /// Enters a constant-evaluated context whose names stay unevaluated
@@ -159,6 +183,21 @@ impl Sema<'_, '_> {
     /// is, and an unevaluated operand in a constant-expression is not.
     pub(crate) fn in_potentially_constant_evaluated(&self) -> bool {
         self.eval_ctxs.top().kind != EvalCtxKind::Unevaluated
+    }
+
+    /// Whether the expression being built is an element of a
+    /// braced-init-list in an unevaluated operand: nothing it names is
+    /// odr-used, but a constexpr function or a variable usable in constant
+    /// expressions is needed for constant evaluation there.
+    pub(crate) fn in_unevaluated_list(&self) -> bool {
+        self.eval_ctxs.top().kind == EvalCtxKind::UnevaluatedList
+    }
+
+    /// Whether the expression being built is directly in the operand of
+    /// the innermost `decltype` or `noexcept`, `depth` unevaluated operands
+    /// deep, and not in a braced-init-list there.
+    pub(crate) fn directly_in_operand(&self, depth: u32) -> bool {
+        self.unevaluated_depth() == depth && !self.in_unevaluated_list()
     }
 
     /// The unevaluated operands around the expression being built.

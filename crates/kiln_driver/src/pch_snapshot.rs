@@ -519,7 +519,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
-pub(crate) const FORMAT_VERSION: u32 = 353;
+/// Version 355 (WP-5599) replaces the skipped counter `Sema::unevaluated`
+/// (and what `Sema::immediate` counted of constant evaluation) by the
+/// skipped stack `Sema::eval_ctxs`, at its base when a snapshot is taken.
+pub(crate) const FORMAT_VERSION: u32 = 355;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

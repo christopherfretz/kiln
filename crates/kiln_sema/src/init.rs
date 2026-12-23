@@ -1440,6 +1440,17 @@ impl Sema<'_, '_> {
         at: Loc,
         param: Option<Diag>,
     ) -> Option<ExprId> {
+        self.in_init_list(|s| s.class_element_list_init_in(ty, l, ctx, at, param))
+    }
+
+    fn class_element_list_init_in(
+        &mut self,
+        ty: QualType,
+        l: &InitList,
+        ctx: ConvCtx,
+        at: Loc,
+        param: Option<Diag>,
+    ) -> Option<ExprId> {
         use kiln_ast::types::BuiltinType;
         let [InitItem { value: InitValue::Expr(e), designator }] = l.items.as_slice() else {
             return None;
@@ -2259,12 +2270,13 @@ impl Sema<'_, '_> {
                 self.emit(self.incomplete_note(msg, ty));
                 return self.recover(ty, &[], l.lbrace);
             }
-            return self.aggregate_list_init(ty, l);
+            return self.in_init_list(|s| s.aggregate_list_init(ty, l));
         }
         if self.is_vector_type(ty) {
-            return self.vector_list_init(ty, l, entity.unwrap_or(l.lbrace));
+            let at = entity.unwrap_or(l.lbrace);
+            return self.in_init_list(|s| s.vector_list_init(ty, l, at));
         }
-        if let Some(e) = self.complex_list_init(ty, l) {
+        if let Some(e) = self.in_init_list(|s| s.complex_list_init(ty, l)) {
             return e;
         }
         if let Some(e) =
@@ -2284,8 +2296,26 @@ impl Sema<'_, '_> {
         if let Some(e) = self.class_element_list_init(ty, l, ConvCtx::Initialization, at, None) {
             return e;
         }
+        self.in_init_list(|s| s.scalar_list_init(ty, l, entity))
+    }
+
+    /// Runs `f`, the check of a list whose elements initialize the
+    /// elements of an aggregate, a vector or a scalar, in the evaluation
+    /// context of the list ([`Sema::enter_init_list`]): what the element
+    /// conversions and the fillers call is needed for constant evaluation
+    /// there. A constructor called with the elements is not (clang's
+    /// `InitListChecker` against `PerformConstructorInitialization`).
+    pub(crate) fn in_init_list<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let mark = self.enter_init_list();
+        let r = f(self);
+        self.exit_init_list(mark);
+        r
+    }
+
+    /// List-initialization of the scalar `ty` ([dcl.init.list]/3.9-10)
+    /// from a list with no designator.
+    fn scalar_list_init(&mut self, ty: QualType, l: &InitList, entity: Option<Loc>) -> ExprId {
         let mut inits = Vec::new();
-        // (A designated list was rejected above.)
         match l.items.first() {
             Some(InitItem { value: InitValue::Expr(e), designator }) if designator.is_empty() => {
                 inits.push(self.scalar_list_element(*e, ty));

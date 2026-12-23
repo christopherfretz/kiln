@@ -7937,6 +7937,7 @@ a PCH snapshot is taken only then. Each entry has a kind:
 | kind | pushed by |
 |---|---|
 | `Unevaluated` | `enter_unevaluated`: the operand of `sizeof`, `alignof`, `noexcept`, `decltype`, `typeof` and `typeid`, a requires-expression's body, an expression trait, the constraint-expression of a concept; their substitution |
+| `UnevaluatedList` | `enter_init_list`: the elements of a non-empty braced-init-list directly in an `Unevaluated` or `UnevaluatedList` context (C++11 and later), parsed or substituted, and the checks and fillers of a list that initializes an aggregate, an array, a vector or a scalar (clang's `UnevaluatedList`). A constructor called with the elements and the conversions of its arguments are outside it |
 | `ConstantEvaluated` | `enter_constant_expression`, `enter_template_argument`: a constant-expression, potentially evaluated even inside an unevaluated operand; `enter_constant_evaluated`: one whose names stay not odr-used inside an unevaluated operand |
 | `PotentiallyEvaluated` | `push_body_context`: a lambda body, an implicit definition, and every instantiation that goes through `in_inst_context`; nothing around it reaches in. `push_evaluated`: the implicit parts of a coroutine, a use through reflection, a shared operand evaluated at its use; still inside the constant-evaluated contexts around it |
 
@@ -7946,9 +7947,21 @@ the innermost entry only:
 | query | answer |
 |---|---|
 | `in_unevaluated`, `unevaluated_depth` | the unevaluated operands around the expression, up to the innermost context that is evaluated whatever encloses it. A name there is not odr-used |
+| `in_unevaluated_list` | whether the innermost entry is an `UnevaluatedList`. It adds no unevaluated operand: `in_unevaluated` still holds and nothing there is odr-used |
+| `directly_in_operand` | whether the expression is directly in the innermost `decltype` or `noexcept` operand, not in a list there: only such a call is the operand's own ([dcl.type.decltype]/2) |
 | `in_potentially_constant_evaluated` | whether the innermost entry is not `Unevaluated` ([expr.const]/21; clang's `isPotentiallyConstantEvaluatedContext`): a variable usable in constant expressions that is named there is needed for constant evaluation |
 | `in_constant_evaluated` | whether a constant-evaluated context is around the expression, up to the innermost body |
 | `in_template_argument` | whether the innermost constant-evaluated context is a template-argument |
+
+In an `UnevaluatedList` a constexpr function that is named or called
+implicitly is needed for constant evaluation ([expr.const]/21-22;
+`define_for_constant_evaluation`, clang's `NeededForConstantEvaluation` in
+`MarkFunctionReferenced`): its definition is instantiated or, if it is
+defaulted, made, so the narrowing check of the list ([dcl.init.list]/7)
+sees the value. A function that is not constexpr is not instantiated, and
+no function becomes used, so none is emitted for it. The instantiation
+does not depend on whether the list narrows. Tests:
+tests/conformance/dcl.init.list/unevaluated-*.cpp.
 
 The immediate function context (`immediate`, §5.10) and discarded
 statements (`FnState::discarded`) are tracked on their own.

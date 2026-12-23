@@ -72,9 +72,12 @@ impl Sema<'_, '_> {
     /// its exception specification is resolved from the body (clang
     /// `MarkFunctionReferenced` → `DefineDefaultedComparison`;
     /// spec/sema-class.md §8.3). Not in an unevaluated operand, a template,
-    /// or `f`'s own body.
+    /// or `f`'s own body; a constexpr one also in a braced-init-list in an
+    /// unevaluated operand, where it is needed for constant evaluation.
     pub(crate) fn define_cmp_on_use(&mut self, f: DeclId, loc: Loc) {
-        if !self.in_unevaluated()
+        let needed =
+            !self.in_unevaluated() || self.in_unevaluated_list() && self.declared_constexpr(f);
+        if needed
             && !self.in_template()
             && self.is_defaulted_cmp(f)
             && self.func.as_ref().is_none_or(|s| self.ast.first(s.decl) != self.ast.first(f))

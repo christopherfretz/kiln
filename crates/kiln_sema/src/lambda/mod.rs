@@ -1701,8 +1701,7 @@ impl Sema<'_, '_> {
         }
         // clang `MaybeBindToTemporary` marks even a trivial destructor
         // referenced, outside a decltype operand.
-        let in_decltype =
-            self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated_depth());
+        let in_decltype = self.decltype_calls.last().is_some_and(|x| self.directly_in_operand(x.0));
         if !in_decltype
             && let crate::class::Selected::Found(dtor) = self.select_special(
                 closure,

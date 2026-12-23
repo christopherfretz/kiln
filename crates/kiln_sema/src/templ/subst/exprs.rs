@@ -5401,6 +5401,13 @@ impl Substituter<'_, '_, '_> {
     /// The initializer-clauses `items` of a braced list, pack expansions
     /// expanded ([temp.variadic]/5).
     fn init_items(&mut self, items: &[ExprId]) -> SubstResult<Vec<InitItem>> {
+        let mark = self.sema.enter_init_list();
+        let r = self.init_items_in_list(items);
+        self.sema.exit_init_list(mark);
+        r
+    }
+
+    fn init_items_in_list(&mut self, items: &[ExprId]) -> SubstResult<Vec<InitItem>> {
         let mut out = Vec::with_capacity(items.len());
         for &x in items {
             match crate::templ::pack::expr_pattern(self.sema, x) {
