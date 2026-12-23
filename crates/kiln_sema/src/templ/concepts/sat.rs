@@ -19,7 +19,7 @@ use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
 use kiln_source::Loc;
 
-use super::{AtomKey, SatId, SatRecord, Satisfaction};
+use super::{AtomKey, ClauseCheck, SatId, SatRecord, Satisfaction};
 use crate::Sema;
 use crate::templ::args::{LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
@@ -242,36 +242,70 @@ impl Sema<'_, '_> {
 
     /// The satisfaction of the trailing requires-clause of non-template
     /// function `f` ([over.match.viable]/3), when `f` is a member of a
-    /// class template specialization redeclared from a constrained
-    /// member of the pattern, or a non-templated function whose clause
-    /// was diagnosed but is still checked with no arguments, as in clang
-    /// ([dcl.decl.general]/5; else `None`: nothing to check, or the
-    /// arguments are dependent).
-    pub(crate) fn check_function_constraints(&mut self, f: DeclId, loc: Loc) -> Option<SatId> {
-        let &r = self.ast.templates.trailing_requires.get(f)?;
+    /// class template specialization or a lambda's or local class's
+    /// member redeclared from a constrained one of the pattern, or a
+    /// non-templated function whose clause was diagnosed but is still
+    /// checked with no arguments, as in clang ([dcl.decl.general]/5).
+    pub(crate) fn check_function_constraints(&mut self, f: DeclId, loc: Loc) -> ClauseCheck {
+        let Some(&r) = self.ast.templates.trailing_requires.get(f) else {
+            return ClauseCheck::Satisfied;
+        };
         if self.inst.concepts.untemplated_requires.contains(&f) {
             let none = MultiLevelArgs::new();
-            return Some(self.check_constraints(f, &[r], &none, ArgListId::EMPTY, loc));
+            let sat = self.check_constraints(f, &[r], &none, ArgListId::EMPTY, loc);
+            return self.clause_checked(sat);
         }
-        let (_, outer) = self.inst.concepts.member_constraints.get(&f)?;
-        if self.levels_dependent(outer) {
-            return None;
-        }
-        // A function in a dependent context (a member of a local class in
-        // a generic lambda's pattern, rebuilt when the enclosing template
-        // was instantiated) is checked when that context is instantiated,
-        // as clang's `CheckFunctionConstraints` does.
-        let mut c = self.ast.decls.get(f).ctx();
-        while let Some(d) = c {
-            if self.is_dependent_decl_context(d) {
-                return None;
-            }
-            c = self.ast.decls.get(d).ctx();
+        // A pattern's own function has no arguments to check with.
+        let Some((_, outer)) = self.inst.concepts.member_constraints.get(&f) else {
+            return self.clause_not_checked();
+        };
+        if self.levels_dependent(outer) || self.in_dependent_context(f) {
+            return self.clause_not_checked();
         }
         let outer = outer.clone();
         let shown = outer.levels.last().map_or(ArgListId::EMPTY, |l| l.args);
         let sp = Self::sat_spelling_of(shown, 0, false, SpellingRest::Specialization);
-        Some(self.with_sat_spelling(sp, |s| s.check_constraints(f, &[r], &outer, shown, loc)))
+        let sat = self.with_sat_spelling(sp, |s| s.check_constraints(f, &[r], &outer, shown, loc));
+        self.clause_checked(sat)
+    }
+
+    /// The outcome for a function of a pattern. Outside patterns nothing
+    /// would check the clause later, and a caller's "viable until then"
+    /// would choose a function whose constraints nobody looked at.
+    fn clause_not_checked(&self) -> ClauseCheck {
+        debug_assert!(
+            self.ast.templates.dependent_depth > 0,
+            "a requires-clause is not checked outside a pattern"
+        );
+        ClauseCheck::NotChecked
+    }
+
+    /// The outcome of a trailing requires-clause whose check gave `sat`.
+    fn clause_checked(&self, sat: SatId) -> ClauseCheck {
+        if self.sat_ok(sat) { ClauseCheck::Satisfied } else { ClauseCheck::Unsatisfied(sat) }
+    }
+
+    /// Whether function `f` is in a dependent context (a member of a
+    /// local class in a generic lambda's pattern, rebuilt when the
+    /// enclosing template was instantiated): it is redeclared, and its
+    /// constraints are checked, when that context is instantiated, as in
+    /// clang's `CheckFunctionConstraints`. A closure type decides for
+    /// what is in it (clang `DeclContext::isDependentContext`): a lambda
+    /// substituted in a constraint or a requirement is in the template
+    /// whose constraint it is, but its closure type is not dependent and
+    /// nothing instantiates it again (WP-5796).
+    fn in_dependent_context(&self, f: DeclId) -> bool {
+        let mut c = self.ast.decls.get(f).ctx();
+        while let Some(d) = c {
+            if self.is_dependent_decl_context(d) {
+                return true;
+            }
+            if self.ast.closure_lambda(d).is_some() {
+                return false;
+            }
+            c = self.ast.decls.get(d).ctx();
+        }
+        false
     }
 
     /// A reference to non-template function `f` outside overload
@@ -283,10 +317,12 @@ impl Sema<'_, '_> {
         if self.ast.templates.trailing_requires.get(f).is_none() {
             return false;
         }
-        let Some(sat) = self.check_function_constraints(f, loc) else { return false };
-        if self.sat_ok(sat) {
-            return false;
-        }
+        let sat = match self.check_function_constraints(f, loc) {
+            ClauseCheck::Unsatisfied(sat) => sat,
+            // Not checked: a use in a pattern, diagnosed when that is
+            // instantiated and the reference is formed again.
+            ClauseCheck::Satisfied | ClauseCheck::NotChecked => return false,
+        };
         // The check itself was ill-formed (a hard error, already
         // diagnosed): clang's `CheckFunctionConstraints` fails and the
         // use is not diagnosed again (WP-1448).

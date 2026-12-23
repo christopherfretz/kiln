@@ -20,6 +20,7 @@ use kiln_diag::DiagId;
 use crate::Sema;
 use crate::declspec::{DeclSpec, Declarator, DeclaratorContext, DefaultArg};
 use crate::templ::args::ConvertedArgs;
+use crate::templ::concepts::ClauseCheck;
 use crate::templ::ctad::GuideOrigin;
 use crate::templ::subst::Substituter;
 use crate::type_diff::DiffArgs as _;
@@ -2006,9 +2007,15 @@ impl Sema<'_, '_> {
     }
 
     /// Member `c` of a class template specialization has a trailing
-    /// requires-clause its arguments do not satisfy.
+    /// requires-clause its arguments do not satisfy. (An explicit
+    /// instantiation's or specialization's arguments are not dependent, so
+    /// the clause is always checked; one that is not does not reject the
+    /// declaration.)
     fn spec_unsatisfied(&mut self, c: DeclId, loc: Loc) -> bool {
-        self.check_function_constraints(c, loc).is_some_and(|sat| !self.sat_ok(sat))
+        match self.check_function_constraints(c, loc) {
+            ClauseCheck::Unsatisfied(_) => true,
+            ClauseCheck::Satisfied | ClauseCheck::NotChecked => false,
+        }
     }
 
     /// clang 22 (`-fclang-compat=22`): an explicit instantiation whose
@@ -2053,10 +2060,10 @@ impl Sema<'_, '_> {
             if !same(self, c) || viable.iter().any(|v| v.0 == f) {
                 continue;
             }
-            if let Some(sat) = self.check_function_constraints(f, loc)
-                && !self.sat_ok(sat)
-            {
-                continue;
+            match self.check_function_constraints(f, loc) {
+                ClauseCheck::Unsatisfied(_) => continue,
+                // Always checked, as in `spec_unsatisfied`.
+                ClauseCheck::Satisfied | ClauseCheck::NotChecked => {}
             }
             let r = self.ast.templates.trailing_requires.get(f).copied();
             viable.push((f, r.into_iter().collect()));
@@ -2076,10 +2083,11 @@ impl Sema<'_, '_> {
 
     fn explicit_inst_unsatisfied(&mut self, c: DeclId, d: &Declarator, name: DeclName) -> bool {
         let loc = d.name_loc();
-        let Some(sat) = self.check_function_constraints(c, loc) else { return false };
-        if self.sat_ok(sat) {
-            return false;
-        }
+        let sat = match self.check_function_constraints(c, loc) {
+            ClauseCheck::Unsatisfied(sat) => sat,
+            // Always checked, as in `spec_unsatisfied`.
+            ClauseCheck::Satisfied | ClauseCheck::NotChecked => return false,
+        };
         if self.sat_hard_error_diagnosed(sat) {
             return true;
         }

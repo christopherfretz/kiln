@@ -12,6 +12,7 @@ use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
 
 use crate::Sema;
+use crate::templ::concepts::ClauseCheck;
 use crate::type_diff::DiffArgs as _;
 
 type CandRange = Option<(usize, u32, usize, usize)>;
@@ -160,8 +161,10 @@ impl Sema<'_, '_> {
             for (d, f) in direct {
                 let mark = self.collector_attempt_mark();
                 let ok = match self.check_function_constraints(d, loc) {
-                    Some(sat) => self.sat_ok(sat),
-                    None => true,
+                    ClauseCheck::Unsatisfied(_) => false,
+                    // Not checked: an address taken in a pattern, whose
+                    // set is resolved again at the instantiation.
+                    ClauseCheck::Satisfied | ClauseCheck::NotChecked => true,
                 };
                 if ok {
                     let range = self.end_collector_range(mark);
@@ -210,12 +213,14 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the constraints of non-template function `f` are
-    /// satisfied (none counts as satisfied).
+    /// satisfied (none counts as satisfied, and so does a clause that is
+    /// not checked, of a name in a pattern: the placeholder is deduced
+    /// again at the instantiation).
     pub(crate) fn function_constraints_satisfied(&mut self, f: DeclId, loc: Loc) -> bool {
         let mark = self.collector_attempt_mark();
         let ok = match self.check_function_constraints(f, loc) {
-            Some(sat) => self.sat_ok(sat),
-            None => true,
+            ClauseCheck::Unsatisfied(_) => false,
+            ClauseCheck::Satisfied | ClauseCheck::NotChecked => true,
         };
         self.end_collector_attempt_mark(mark, ok);
         ok

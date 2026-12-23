@@ -789,7 +789,15 @@ registers enclosing class pairs in `Substituter::pairs`, maps enclosing
 function parameters (handling a pack in any position, multiple packs,
 and retained packs) and lambda init-captures (`map_init_captures_pair`,
 first mapping wins so inner bindings stay), and records enclosing
-`(pattern_fn, inst_fn, target_child)` triples lazily in `enclosing_fns`.
+`(pattern_fn, inst_fn, target_child)` triples lazily in `enclosing_fns`,
+and the bodies of the requires-expressions on the way in
+`enclosing_requires`. A rebuilt requires-expression shares its pattern's
+body and keeps no record of its new parameters, so a constraint that
+names a pattern's parameter (`requires(T t) { [](T *) requires
+(decltype(t)::v) {}(p); }`) gets a new one with the substituted type on
+first use (`Substituter::map_requires_param`, WP-5796; a parameter can only
+be named in an unevaluated operand there, where its type is all that
+counts; tests `expr.prim.req.general/param-in-lambda-constraint{,-gcc}.cpp`).
 `map_enclosing_locals` expands those triples on demand by `(kind, name,
 loc)` with ambiguity rejection, reading `InstFrame::subst_locals` while
 instantiating and walking the attached body along the lexical scope path
@@ -1321,7 +1329,15 @@ at `act_on_lambda_end`/`act_on_lambda_error`), so its members and call
 operator are ordinary (an `auto` return type is deduced). With
 `-fclang-compat>=22` a context whose parent is a generic lambda's closure
 is excluded (clang 22 adds `!(isa<CXXRecordDecl>(DC->getParent()) &&
-isGenericLambda())`). Its call operator's own template parameters keep
+isGenericLambda())`). At every level it is excluded for a non-generic
+lambda whose requires-clause names a template parameter of that generic
+lambda (`Sema::clause_names_generic_lambda`; WP-5796): `[](auto t) {
+return requires { [](int) requires (decltype(t)::v) {}(0); }; }(T{})` in a
+constraint has a clause without a value until the generic lambda is
+called. Clang 19 checks it at once and reports "substitution into
+constraint expression resulted in a non-constant expression"
+(docs/status/deviations.md; `tests/conformance/over.match.viable/
+lambda-clause-in-generic-lambda.cpp`). Its call operator's own template parameters keep
 their depth in the <lambda-sig>, `UlTL0__E_` (clang
 `mangleTemplateParameter`). A lambda's dependence comes from its closure
 type alone (clang `computeDependence(LambdaExpr *)`): an init-capture

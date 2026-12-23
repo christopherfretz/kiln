@@ -21,6 +21,7 @@ use super::fail;
 use crate::Sema;
 use crate::class::{AccessScope, SpecialKind};
 use crate::conv::bases::{is_derived_from, same_class};
+use crate::templ::concepts::ClauseCheck;
 
 /// The member queries' state: the cache and the access scope last
 /// checked from.
@@ -486,11 +487,15 @@ impl Sema<'_, '_> {
     }
 
     /// Whether member function `m` has a trailing requires-clause that is
-    /// not satisfied here.
+    /// not satisfied here. One that cannot be checked (a member of a
+    /// pattern) does not fail: [meta.reflection.member.queries] leaves out
+    /// only members whose constraints are not satisfied, and a query on a
+    /// dependent class is evaluated at the instantiation.
     fn constraints_fail(&mut self, m: DeclId, oven: &mut Oven, loc: Loc) -> bool {
         self.ast.templates.trailing_requires.get(m).is_some()
-            && self.lend_oven(oven, |s| {
-                s.check_function_constraints(m, loc).is_some_and(|sat| !s.sat_ok(sat))
+            && self.lend_oven(oven, |s| match s.check_function_constraints(m, loc) {
+                ClauseCheck::Unsatisfied(_) => true,
+                ClauseCheck::Satisfied | ClauseCheck::NotChecked => false,
             })
     }
 

@@ -11,6 +11,7 @@ use super::{
 };
 use crate::Sema;
 use crate::conv::IcsCompare;
+use crate::templ::concepts::ClauseCheck;
 
 impl Sema<'_, '_> {
     /// Whether `f` is a defaulted move constructor or move assignment
@@ -128,6 +129,14 @@ impl Sema<'_, '_> {
         }
         let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
         cand.ics = start..start;
+        let unsatisfied = |s: &mut Self| match s.check_function_constraints(f, set.loc) {
+            ClauseCheck::Unsatisfied(sat) => Some(sat),
+            // Not checked: a call in a pattern (a member of the current
+            // instantiation, a local class of a generic lambda), resolved
+            // again at the instantiation ([temp.dep.candidate]); viable
+            // until then, as in clang.
+            ClauseCheck::Satisfied | ClauseCheck::NotChecked => None,
+        };
         if nargs > nparams && !variadic {
             cand.viable = false;
             cand.failure =
@@ -136,9 +145,7 @@ impl Sema<'_, '_> {
             cand.viable = false;
             cand.failure =
                 CandidateFailure::TooFewArgs { min: u16::try_from(min).unwrap_or(u16::MAX) };
-        } else if let Some(sat) =
-            self.check_function_constraints(f, set.loc).filter(|&s| !self.sat_ok(s))
-        {
+        } else if let Some(sat) = unsatisfied(self) {
             // [over.match.viable]/3: the trailing requires-clause, after
             // the arity check (clang `AddOverloadCandidate`).
             cand.viable = false;

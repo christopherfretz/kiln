@@ -23,6 +23,7 @@ use kiln_diag::DiagId;
 use super::SpecialKind;
 use crate::Sema;
 use crate::overload::{CandidateKind, IcsOptions, OvlOutcome, SetKind};
+use crate::templ::concepts::ClauseCheck;
 
 impl Sema<'_, '_> {
     /// Selects the destructor of class `r` at its `}` among its
@@ -117,8 +118,14 @@ impl Sema<'_, '_> {
         let satisfied: Vec<bool> = cands
             .iter()
             .map(|&(m, _, req)| {
+                // Not checked (a local class of a pattern): eligible, as
+                // every member of a pattern is; the class is made again
+                // at the instantiation.
                 req.is_none()
-                    || self.check_function_constraints(m, loc).is_none_or(|s| self.sat_ok(s))
+                    || match self.check_function_constraints(m, loc) {
+                        ClauseCheck::Satisfied | ClauseCheck::NotChecked => true,
+                        ClauseCheck::Unsatisfied(_) => false,
+                    }
             })
             .collect();
         let mut ineligible = Vec::new();

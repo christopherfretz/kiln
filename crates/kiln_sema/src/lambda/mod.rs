@@ -581,9 +581,12 @@ impl Sema<'_, '_> {
     /// that closure type is not dependent although `U` is open, and
     /// `decltype` of it is the closure type ([temp.dep.expr]/3,
     /// [expr.prim.lambda.closure]/2). Clang 22 also excludes a context
-    /// in a generic lambda's closure. A lambda that is always dependent
+    /// in a generic lambda's closure; so does kiln at every level for a
+    /// lambda whose requires-clause names that generic lambda
+    /// ([`Sema::clause_names_generic_lambda`], `pattern_op` its call
+    /// operator in the pattern). A lambda that is always dependent
     /// ([`Sema::substituted_lambda_always_dependent`]) is not one.
-    pub(crate) fn substituted_lambda_never_dependent(&self) -> bool {
+    pub(crate) fn substituted_lambda_never_dependent(&mut self, pattern_op: DeclId) -> bool {
         if self.unevaluated == 0
             && (self.templ.member_head_default || !self.in_constant_evaluated())
         {
@@ -610,16 +613,44 @@ impl Sema<'_, '_> {
             return true;
         }
         let Some(parent) = self.ast.decls.get(dc).ctx() else { return true };
-        if self.clang_compat >= 22
-            && self
-                .ast
-                .closure_lambda(parent)
-                .and_then(|l| self.ast.exprs.lambdas.get(l).call_op)
-                .is_some_and(|op| self.ast.described_template(op).is_some())
+        if self
+            .ast
+            .closure_lambda(parent)
+            .and_then(|l| self.ast.exprs.lambdas.get(l).call_op)
+            .is_some_and(|op| self.ast.described_template(op).is_some())
+            && (self.clang_compat >= 22 || self.clause_names_generic_lambda(pattern_op))
         {
             return false;
         }
         !self.is_dependent_decl_context(parent)
+    }
+
+    /// Whether the requires-clause of the non-generic lambda with call
+    /// operator `op` names a template parameter (the type of an `auto`
+    /// parameter included) of the generic lambda directly around it:
+    /// `[](auto t) { return requires { []() requires (decltype(t)::v) {}();
+    /// }; }`. Such a clause has no value before the generic lambda is
+    /// called. Clang 19 gives the inner lambda a closure type that is not
+    /// dependent all the same, checks the clause at once and reports "a
+    /// non-constant expression"; kiln keeps the closure type dependent, as
+    /// clang 22 does, and checks it at the call (WP-5796).
+    fn clause_names_generic_lambda(&mut self, op: DeclId) -> bool {
+        // A rebuilt lambda keeps the clause as written, with the levels of
+        // the lambda it was first rebuilt from.
+        let op = self.inst.concepts.member_constraints.get(&op).map_or(op, |m| m.0);
+        if self.ast.described_template(op).is_some() {
+            return false;
+        }
+        let Some(&clause) = self.ast.templates.trailing_requires.get(op) else { return false };
+        let mut around = self.ast.decls.get(op).ctx().and_then(|c| self.ast.decls.get(c).ctx());
+        while let Some(d) = around
+            && self.kind_of(d) == DeclKind::RequiresExprBody
+        {
+            around = self.ast.decls.get(d).ctx();
+        }
+        let Some(tmpl) = around.and_then(|d| self.ast.described_template(d)) else { return false };
+        let level = self.template_param_depth(tmpl);
+        self.used_template_params(clause, level) != Some(0)
     }
 
     /// Whether declaration context `d` is dependent (clang

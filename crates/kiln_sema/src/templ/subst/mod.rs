@@ -3012,14 +3012,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let pack = pd.flags & kiln_ast::decl::ParamData::PACK != 0;
         let make = |s: &mut Self, ty: QualType, flags| {
             if let Some(body) = body {
-                return s.sema.builder().param(
-                    body,
-                    node.name(),
-                    node.loc(),
-                    ty,
-                    pd.index,
-                    flags,
-                );
+                return s.sema.builder().param(body, node.name(), node.loc(), ty, pd.index, flags);
             }
             let ctx = s.sema.ctx;
             let np =

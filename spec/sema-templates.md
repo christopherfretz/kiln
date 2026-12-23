@@ -586,7 +586,9 @@ In a lambda's declarator ([temp.variadic]/5, WP-776; clang's
   parameter pack 'Us'" at the clause's begin, and in a template
   parameter's default argument "default argument contains ...";
 - an enclosing template's pack named there (`[]<class U>() requires
-  C<U, Ts> {}...`) makes the lambda-expression contain it, so a pack
+  C<U, Ts> {}...`), also only in the qualifier or the template arguments
+  of a dependent name (`Ts::v`, WP-5796), makes the lambda-expression
+  contain it, so a pack
   expansion around the lambda expands it, and without one it is
   diagnosed at the enclosing full-expression or initializer. The
   lambda's constraints, checked when its call operator is used, see the
@@ -594,7 +596,9 @@ In a lambda's declarator ([temp.variadic]/5, WP-776; clang's
 Tests `temp.variadic/p5-lambda-requires-clause-outer-pack.cpp`,
 `p5-lambda-requires-clause-outer-pack-unsatisfied.cpp`,
 `p5-lambda-template-head-requires-outer-pack.cpp` (`requires: clang<22`:
-clang 22 mis-evaluates the template-head form), and
+clang 22 mis-evaluates the template-head form),
+`pack-in-qualifier-of-lambda-constraint.cpp`,
+`pack-in-qualifier-unexpanded-neg.cpp`, and
 `p12-unexpanded-lambda-declarator.cpp`.
 
 **Feature macro.** `__cpp_template_parameters` is 202502L at `-std=c++26`
@@ -9285,7 +9289,15 @@ whose head the notes name. It evaluates:
     dependent context (a local class of the generic lambda's pattern,
     rebuilt with the template) is not checked when named there, as
     clang's `CheckFunctionConstraints` skips a dependent context
-    (`check_function_constraints`). A constraint naming a parameter of
+    (`check_function_constraints`). A closure type decides for the
+    members in it whether they are in a dependent context, as in clang's
+    `DeclContext::isDependentContext`: a lambda in the constraints of a
+    function template is substituted from the pattern and stays in its
+    context, but its closure type is not dependent and nothing
+    instantiates it again, so its clause is checked at the call (WP-5796;
+    before, the call was taken for viable whatever the clause said).
+    Tests: `over.match.viable/lambda-clause-in-constraint{,-gcc,-neg}.cpp`,
+    `lambda-clause-in-generic-lambda.cpp`. A constraint naming a parameter of
     an enclosing generic lambda in an unevaluated operand (`[](auto v) {
     return []() requires C<decltype(v)> {}; }` inside another generic
     lambda or a template) names the enclosing specialization's
@@ -11994,7 +12006,12 @@ explicit specialization errors remain. The blockers are:
     (outer and member-template parameters), a member typedef, a static
     data member, and a class-scope static member template shadowing a
     namespace function.
-  - `Sema::check_function_constraints(f, loc) -> Option<SatId>`; a
+  - `Sema::check_function_constraints(f, loc) -> ClauseCheck`:
+    `Satisfied` (also without a clause), `Unsatisfied(SatId)`, or
+    `NotChecked` for a function of a pattern, whose arguments are not
+    known. Each caller names what it does with `NotChecked` (WP-5796):
+    a use in a pattern keeps the function, because the expression is
+    formed again, and the clause checked, at the instantiation. A
     non-templated function's clause (already an error, `non-templated
     function cannot have a requires clause`) is still checked, with no
     template arguments, as clang does (`ConceptState::

@@ -22,6 +22,26 @@ pub use normal::{NormId, NormNode, NormTable};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct SatId(u32);
 
+/// What checking the trailing requires-clause of a non-template function
+/// gave (`Sema::check_function_constraints`). A clause that was not checked
+/// is an outcome of its own: it says nothing about the program, and each
+/// caller decides what to do until the pattern is instantiated.
+#[must_use]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ClauseCheck {
+    /// Satisfied, or the function has no such clause.
+    Satisfied,
+    /// Not satisfied, for the recorded reason, or ill-formed
+    /// (`Sema::sat_hard_error_diagnosed`).
+    Unsatisfied(SatId),
+    /// The function belongs to a pattern: its arguments are not known.
+    /// Only while a pattern is parsed or rebuilt (asserted), so the use is
+    /// formed and checked again at the instantiation. Most of them are
+    /// references (`Sema::diagnose_unsatisfied_use`): overload resolution
+    /// is put off for a dependent call.
+    NotChecked,
+}
+
 /// The result of checking a constraint (§8.3): `records` explain a
 /// failure, in clang's note order.
 #[derive(Clone, Debug, Default, kiln_snap::Snap)]

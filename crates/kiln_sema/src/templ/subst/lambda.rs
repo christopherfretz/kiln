@@ -111,7 +111,7 @@ impl Substituter<'_, '_, '_> {
             pat_caps.as_ref().map(|p| &*p.items),
             &mut cap_items,
         )?;
-        let never_dependent = self.sema.substituted_lambda_never_dependent();
+        let never_dependent = self.sema.substituted_lambda_never_dependent(call_op);
         let always_dependent = self.sema.substituted_lambda_always_dependent();
         let lexical_ctx = self.exception_requirement_context();
         let lambda = self.sema.act_on_lambda_start_in(

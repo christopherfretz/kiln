@@ -26,6 +26,7 @@ use crate::Sema;
 use crate::decl::TagUse;
 use crate::declspec::{DeclSpec, Declarator};
 use crate::templ::args::ConvertedArgs;
+use crate::templ::concepts::ClauseCheck;
 use crate::templ::deduce::{DeducedArgs, Tdk};
 
 /// A declarator-id `v<args>` naming variable template `template` after a
@@ -2089,13 +2090,15 @@ impl Sema<'_, '_> {
                     // that diagnostic (clang `InstantiateClassMembers`:
                     // `CheckFunctionConstraints(..) || !IsSatisfied`, with
                     // no usage location: a note names the member's).
-                    if !declaration
-                        && self.ast.templates.trailing_requires.get(m).is_some()
-                        && self
-                            .check_function_constraints(m, n.loc())
-                            .is_some_and(|s| !self.sat_ok(s))
-                    {
-                        continue;
+                    if !declaration && self.ast.templates.trailing_requires.get(m).is_some() {
+                        match self.check_function_constraints(m, n.loc()) {
+                            ClauseCheck::Unsatisfied(_) => continue,
+                            // Not checked does not occur: an explicit
+                            // instantiation is at namespace scope and its
+                            // arguments are not dependent. Skipping the
+                            // member would lose a definition silently.
+                            ClauseCheck::Satisfied | ClauseCheck::NotChecked => {}
+                        }
                     }
                     let has_def = !declaration && self.member_function_has_pattern_def(m);
                     if self.apply_enclosing_explicit_inst(m, first, declaration, has_def, loc) {

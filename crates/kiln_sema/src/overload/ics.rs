@@ -20,6 +20,7 @@ use crate::conv::{
     standard_conversion_from,
 };
 use crate::init::{InitItem, InitList, InitValue};
+use crate::templ::concepts::ClauseCheck;
 
 /// One argument of a candidate set: what an implicit conversion sequence
 /// is computed from.
@@ -2086,12 +2087,17 @@ impl Sema<'_, '_> {
             set.ics.truncate(start as usize);
             return;
         }
-        if let Some(sat) = self.check_function_constraints(f, set.loc).filter(|&s| !self.sat_ok(s))
-        {
+        match self.check_function_constraints(f, set.loc) {
             // [over.match.viable]/3: a conversion function whose trailing
             // requires-clause is not satisfied is not viable, after the
             // object argument (clang `AddConversionCandidate`).
-            return set.push_non_viable(cand, CandidateFailure::ConstraintsNotSatisfied { sat });
+            ClauseCheck::Unsatisfied(sat) => {
+                return set
+                    .push_non_viable(cand, CandidateFailure::ConstraintsNotSatisfied { sat });
+            }
+            // Not checked: a conversion in a pattern, viable until it is
+            // converted again at the instantiation.
+            ClauseCheck::Satisfied | ClauseCheck::NotChecked => {}
         }
         if explicit && !opts.contains(IcsOptions::ALLOW_EXPLICIT) {
             return set.push_non_viable(cand, CandidateFailure::Explicit);

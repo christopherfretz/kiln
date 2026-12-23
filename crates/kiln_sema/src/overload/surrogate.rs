@@ -14,6 +14,7 @@ use super::ics::{UdcVia, UserConv};
 use super::{CandidateFailure, CandidateKind, Ics, IcsOptions, OverloadCandidateSet};
 use crate::Sema;
 use crate::conv::StandardConversion;
+use crate::templ::concepts::ClauseCheck;
 
 impl Sema<'_, '_> {
     /// The function type a surrogate for conversion function `conv`
@@ -80,7 +81,12 @@ impl Sema<'_, '_> {
         // has its call operator's, [expr.prim.lambda.closure]/9) yields
         // no surrogate (clang `AddSurrogateCandidate`).
         let unsat = if cand.viable {
-            self.check_function_constraints(f, set.loc).filter(|&s| !self.sat_ok(s))
+            match self.check_function_constraints(f, set.loc) {
+                ClauseCheck::Unsatisfied(sat) => Some(sat),
+                // Not checked: a call in a pattern, viable until it is
+                // resolved again at the instantiation.
+                ClauseCheck::Satisfied | ClauseCheck::NotChecked => None,
+            }
         } else {
             None
         };

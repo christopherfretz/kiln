@@ -23,6 +23,7 @@ use crate::declspec::{Chunk, DeclSpec, Declarator};
 use crate::init::{InitList, InitValue, Initializer};
 use crate::overload::alloc::{AllocFns, DeallocWant};
 use crate::switch_conv::ContextualConv;
+use crate::templ::concepts::ClauseCheck;
 use crate::templ::ctad::CtadInit;
 use crate::{EvalContext, Sema};
 
@@ -2361,8 +2362,11 @@ impl Sema<'_, '_> {
                 selected.sort_by_key(|s| s.0);
             }
             if selected.len() > 1 {
-                selected.retain(|&(_, f)| {
-                    self.check_function_constraints(f, loc).is_none_or(|sat| self.sat_ok(sat))
+                // Not checked (a delete-expression in a pattern): kept, the
+                // selection is made again at the instantiation.
+                selected.retain(|&(_, f)| match self.check_function_constraints(f, loc) {
+                    ClauseCheck::Satisfied | ClauseCheck::NotChecked => true,
+                    ClauseCheck::Unsatisfied(_) => false,
                 });
             }
             if selected.is_empty() && new_typed {
