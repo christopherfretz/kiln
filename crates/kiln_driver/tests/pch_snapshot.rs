@@ -525,7 +525,11 @@ static_assert(alignof(typename [: saved :]) == 16);
             ];
             ok(&d, &write);
             let pch = std::fs::read(d.join("h.pch")).unwrap();
+            // The same size and time: the snapshot's file check sees no change.
+            let time = std::fs::metadata(d.join("h.h")).unwrap().modified().unwrap();
             std::fs::write(d.join("h.h"), header).unwrap();
+            let h = std::fs::File::options().write(true).open(d.join("h.h")).unwrap();
+            h.set_modified(time).unwrap();
             let read = [
                 "-std=c++20",
                 compat,
