@@ -198,7 +198,7 @@ impl Sema<'_, '_> {
         let rewarn = self.null_deref_rewarn_active();
         let track_imm = !self.immediate_exempt();
         let mut derefs = Vec::new();
-        let mut pending_vars: Vec<(DeclId, Loc)> = Vec::new();
+        let mut pending_vars = Vec::new();
         let mut varargs = Vec::new();
         let mut diagnose_ifs = Vec::new();
         // The callees of direct calls (not address-taking references).
@@ -242,10 +242,7 @@ impl Sema<'_, '_> {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
                     self.reference_shared_name(x, kind, loc, defer_ule, &mut stack);
-                    let d = self.ast.exprs.decl(x);
-                    if self.var_def_pending(d) {
-                        pending_vars.push((d, loc));
-                    }
+                    pending_vars.extend(self.pending_var_at(x, loc));
                     if track_imm
                         && kind == ExprKind::DeclRefExpr
                         && !in_imm_ctx
@@ -303,16 +300,29 @@ impl Sema<'_, '_> {
             );
         }
         self.put_walk_stack(stack);
-        // A variable the template definition left to its instantiations
-        // (`Sema::name_in_evaluated_typeid`), in the order written: the
-        // walk visits an expression right to left.
-        if !self.in_default_arg_uses() {
-            for (d, loc) in pending_vars.into_iter().rev() {
-                self.note_var_referenced(d, loc);
-            }
-        }
+        self.reference_pending_vars(pending_vars);
         self.recheck_shared_calls(&shared_calls);
         self.flush_shared_rechecks(&derefs, &compares, &varargs, &diagnose_ifs);
+    }
+
+    /// The variable the name `x` refers to, with the location of the use,
+    /// if its definition is still to be instantiated.
+    fn pending_var_at(&self, x: ExprId, loc: Loc) -> Option<(DeclId, Loc)> {
+        let d = self.ast.exprs.decl(x);
+        self.var_def_pending(d).then_some((d, loc))
+    }
+
+    /// Instantiates the variables a template definition left to its
+    /// instantiations ([`Sema::name_in_evaluated_typeid`]). `vars` comes
+    /// from a walk that visits an expression right to left; they are
+    /// referenced in the order written.
+    fn reference_pending_vars(&mut self, vars: Vec<(DeclId, Loc)>) {
+        if self.in_default_arg_uses() {
+            return;
+        }
+        for (d, loc) in vars.into_iter().rev() {
+            self.note_var_referenced(d, loc);
+        }
     }
 
     /// Marks the constructor, bound destructor, or allocation/deallocation
