@@ -455,6 +455,241 @@ int a = L()(Y(), 1);
     );
 }
 
+/// A lambda written in a template ([expr.prim.lambda.closure]/3-4) is checked
+/// with its pattern's constraints and accounted as a class's member function.
+#[test]
+fn lambdas_in_templates_account_as_members() {
+    same_keys(
+        "lambda-not-generic",
+        "operator()",
+        &[CONCEPT, CONCEPT2],
+        "template<class T> int w(T t) { return [](T) requires (T::v) { return 7; }(t); }
+int a = w(Y());
+",
+        "template<class T> struct L { int operator()(T) const requires (T::v) { return 7; } };
+template<class T> int w(T t) { return L<T>()(t); }
+int a = w(Y());
+",
+        &[
+            "<Y> rows=1 unaccounted=0 cert=1; made=expr 'v' -> Y::v; place=spec:operator; root[0]=Y::v",
+        ],
+    );
+    same_keys(
+        "lambda-capture",
+        "operator()",
+        &[CONCEPT, CONCEPT2],
+        "template<class T> int w(T t) { return [t](T) requires (T::v) && D<int, typename T::x> { return 7; }(t); }
+int a = w(Y());
+",
+        "template<class T> struct L { int operator()(T) const requires (T::v) && D<int, typename T::x> { return 7; } };
+template<class T> int w(T t) { return L<T>()(t); }
+int a = w(Y());
+",
+        &[
+            "<Y> rows=2 unaccounted=0 cert=1; made=expr 'v' -> Y::v; made=type 'x' -> Y::x; place=spec:operator; root[0]=Y::v; root[1]=D<int, typename Y::x>",
+        ],
+    );
+    same_keys(
+        "lambda-generic-in-template",
+        "operator()",
+        &[CONCEPT, CONCEPT2],
+        "template<class T> int w(T t) { return [](T, D<typename T::x> auto) requires (T::v) { return 7; }(t, 1); }
+int a = w(Y());
+",
+        "template<class T> struct L { template<D<typename T::x> U> int operator()(T, U) const requires (T::v) { return 7; } };
+template<class T> int w(T t) { return L<T>()(t, 1); }
+int a = w(Y());
+",
+        &[
+            "<int> rows=2 unaccounted=0 cert=1; made=expr 'v' -> Y::v; made=type 'x' -> Y::x; place=spec:operator; root[0]=D<int, typename Y::x>; root[1]=Y::v",
+        ],
+    );
+    same_keys(
+        "lambda-unsatisfied",
+        "operator()",
+        &[CONCEPT, CONCEPT2],
+        "template<class T> constexpr bool w(T t) { auto l = [](T) requires (T::v) && D<T, int> && C<T> { return 7; }; return requires { l(t); }; }
+static_assert(!w(Y()));
+",
+        "template<class T> struct L { int operator()(T) const requires (T::v) && D<T, int> && C<T> { return 7; } };
+template<class T> constexpr bool w(T t) { L<T> l; return requires { l(t); }; }
+static_assert(!w(Y()));
+",
+        &[
+            "<Y> rows=1 unaccounted=0 unsatisfied cert=1; made=expr 'v' -> Y::v; place=spec-entry:operator; root[0]=Y::v; root[1]=D<Y, int>; root[2]=-",
+        ],
+    );
+}
+
+/// The conversion function of a lambda has its call operator's associated
+/// constraints ([expr.prim.lambda.closure]/9), and its key their names.
+#[test]
+fn conversion_functions_of_lambdas_account_the_call_operators_constraints() {
+    let written = format!("{CONCEPT}{CONCEPT2}");
+    let value = "<Y> rows=1 unaccounted=0 cert=1; made=expr 'v' -> Y::v; ";
+    has_keys(
+        "conversion-not-generic",
+        "operator int",
+        &format!(
+            "{written}template<class T> int w(T t) {{ int (*p)(T) = [](T) requires (T::v) {{ return 7; }}; return p(t); }}\n\
+             int a = w(Y());\n"
+        ),
+        &[&format!("{value}place=tokenless:conversion-function; root[0]=Y::v")],
+    );
+    let type_name = "<Y, int> rows=1 unaccounted=0 cert=1; made=type 'x' -> Y::x; ";
+    has_keys(
+        "conversion-generic",
+        "operator auto",
+        &format!(
+            "{written}int (*p)(Y, int) = [](auto y, D<typename decltype(y)::x> auto) {{ return 7; }};\n"
+        ),
+        &[&format!(
+            "{type_name}place=tokenless:conversion-function; root[0]=D<int, typename decltype(y)::x>"
+        )],
+    );
+}
+
+/// The `Satisfaction` keys of the closures in the instantiations for `S` of
+/// `place`, a template with `LAMBDA` where a lambda-expression is called and
+/// then `|` and a use of it for `TYPE`: once alone, and once after uses for
+/// other types. A key is `<name><args> rows=...`.
+fn closure_keys(name: &str, level: &str, place: &str) -> [Vec<String>; 2] {
+    let (template, usage) = place.split_once('|').unwrap();
+    let template = template
+        .replace("LAMBDA", "[](auto *p) requires C<decltype(p)> { return 1; }((T *)nullptr)");
+    let using =
+        |ty: &str, n: &str| usage.replace("TYPE", ty).replace("NAME", &format!("u{n}")) + "\n";
+    let once = using("S", "1");
+    let after = using("Y", "2") + &using("Y", "3") + &using("Z", "4") + &once;
+    let dir = scratch(&format!("constraint-accounts-{name}-{level}"));
+    [once, after].map(|uses| {
+        let source =
+            format!("{CONCEPT}struct S {{}}; struct Y {{}}; struct Z {{}};\n{template}\n{uses}");
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        let text = dump(&dir, "c++20", level, &[], "a.cpp");
+        let mut keys: Vec<String> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("keys")?.trim_start().strip_prefix("key=sat:"))
+            .filter(|l| l.contains("(lambda #") && l.contains(" rows="))
+            .map(unplaced)
+            .filter(|l| l.contains("<S> rows=") || l.contains("<int> rows="))
+            .collect();
+        keys.sort();
+        assert!(!keys.is_empty(), "{name}, level {level}: no key\n{text}");
+        keys
+    })
+}
+
+/// A closure in a template itself, not in a specialization, has no account.
+///
+/// Its key must not read a number: the ordinal in the key's name counts
+/// the substitutions into the template before it. `(lambda #2)` of `al<S>` is
+/// `(lambda #5)` when `al<Y>` was used before, so the account of one program
+/// could be taken for another closure's in the next. When the names are
+/// fixed (WP-5677), both checks fail together and the exclusion can go.
+#[test]
+fn a_closure_whose_ordinal_counts_substitutions_has_no_account() {
+    let places = [
+        ("alias", "template<class T> using al = decltype(LAMBDA);|al<TYPE> NAME;"),
+        (
+            "alias-parameter",
+            "template<class T> using al = decltype(LAMBDA);\n\
+             template<class T> constexpr int f(al<T> *) { return 1; }|int NAME = f<TYPE>(nullptr);",
+        ),
+        (
+            "default-type",
+            "template<class T, class V = decltype(LAMBDA)> int d(int) { return 1; }|int NAME = d<TYPE>(0);",
+        ),
+        (
+            "default-type-class",
+            "template<class T, class V = decltype(LAMBDA)> struct d {};|d<TYPE> NAME;",
+        ),
+        (
+            "default-value",
+            "template<class T, int V = LAMBDA> int d(int) { return 1; }|int NAME = d<TYPE>(0);",
+        ),
+        ("default-value-class", "template<class T, int V = LAMBDA> struct d {};|d<TYPE> NAME;"),
+        ("concept", "template<class T> concept E = (LAMBDA == 1);|bool NAME = E<TYPE>;"),
+        ("class-clause", "template<class T> requires (LAMBDA == 1) struct d {};|d<TYPE> NAME;"),
+        ("alias-clause", "template<class T> requires (LAMBDA == 1) using d = T;|d<TYPE> NAME;"),
+        (
+            "function-clause",
+            "template<class T> int d(T *) requires (LAMBDA == 1) { return 1; }|int NAME = d((TYPE *)nullptr);",
+        ),
+        (
+            "guide-clause",
+            "template<class T> struct M { M(T *) {} };\n\
+             template<class T> requires (LAMBDA == 1) M(T *) -> M<T>;|M NAME((TYPE *)nullptr);",
+        ),
+        (
+            "partial-clause",
+            "template<class T> struct M {};\n\
+             template<class T> requires (LAMBDA == 1) struct M<T> { int z; };|M<TYPE> NAME;",
+        ),
+        (
+            "variable-type",
+            "template<class T> constexpr decltype(LAMBDA) d = 1;|int NAME = d<TYPE>;",
+        ),
+    ];
+    for (name, place) in places {
+        for level in ["22", "19"] {
+            let [once, after] = closure_keys(&format!("ordinal-{name}"), level, place);
+            for key in once.iter().chain(&after) {
+                assert!(key.contains(" unaccounted=? cert=0"), "{name}, level {level}: {key}");
+            }
+            assert_ne!(once, after, "{name}, level {level}: the ordinal is stable now");
+        }
+    }
+}
+
+/// A closure in a specialization has one name whatever was substituted
+/// before, and its key an account.
+#[test]
+fn a_closure_of_a_specialization_is_accounted() {
+    let places = [
+        ("body", "template<class T> int d(T *) { return LAMBDA; }|int NAME = d((TYPE *)nullptr);"),
+        (
+            "body-alias",
+            "template<class T> int d(T *) { using A = decltype(LAMBDA); return A(); }|int NAME = d((TYPE *)nullptr);",
+        ),
+        (
+            "nested",
+            "template<class T> int d(T *) { return [](auto) { return LAMBDA; }(1); }|int NAME = d((TYPE *)nullptr);",
+        ),
+        (
+            "init-capture",
+            "template<class T> int d(T *) { return [v = LAMBDA] { return v; }(); }|int NAME = d((TYPE *)nullptr);",
+        ),
+        (
+            "function-default",
+            "template<class T> int d(T *, int v = LAMBDA) { return v; }|int NAME = d((TYPE *)nullptr);",
+        ),
+        (
+            "noexcept",
+            "template<class T> int d(T *) noexcept(LAMBDA == 1) { return 1; }|bool NAME = noexcept(d((TYPE *)nullptr));",
+        ),
+        (
+            "member-body",
+            "template<class T> struct M { int d() { return LAMBDA; } };|int NAME = M<TYPE>().d();",
+        ),
+        ("member-initializer", "template<class T> struct M { int v = LAMBDA; };|M<TYPE> NAME;"),
+        (
+            "base",
+            "template<int> struct B {}; template<class T> struct M : B<LAMBDA> {};|M<TYPE> NAME;",
+        ),
+        ("variable", "template<class T> constexpr int d = LAMBDA;|int NAME = d<TYPE>;"),
+    ];
+    for (name, place) in places {
+        for level in ["22", "19"] {
+            let [once, after] = closure_keys(&format!("closure-{name}"), level, place);
+            assert_eq!(once, after, "{name}, level {level}");
+            for key in &once {
+                assert!(key.contains(" unaccounted=0 cert=1"), "{name}, level {level}: {key}");
+            }
+        }
+    }
+}
+
 /// A constrained `auto` that is no parameter's ([dcl.spec.auto]) makes no
 /// template: its check is a key of the concept, with the concept's account.
 #[test]

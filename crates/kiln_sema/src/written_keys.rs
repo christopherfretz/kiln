@@ -2594,6 +2594,90 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The declaration whose region a `Satisfaction` key of `entity`
+    /// accounts: `entity`, or for a declaration rebuilt from a pattern (a
+    /// lambda's call operator or conversion function in a template) the
+    /// one whose constraints are checked
+    /// (`ConceptState::member_constraints`). A closure that counts the
+    /// substitutions before it keeps its key without an account
+    /// ([`Self::closure_counts_substitutions`]).
+    pub(crate) fn constraint_region_decl(&self, entity: DeclId) -> DeclId {
+        let has = |d| self.written_key_pattern_region(d, SubstKind::Satisfaction).is_some();
+        match self.inst.concepts.member_constraints.get(&entity) {
+            Some(&(pattern, _))
+                if !has(entity)
+                    && has(pattern)
+                    && !self.closure_counts_substitutions(entity, pattern) =>
+            {
+                pattern
+            }
+            _ => entity,
+        }
+    }
+
+    /// Whether the closure type that `entity`, rebuilt from `pattern`, is a
+    /// member of, or one around it, belongs to a template itself and not to
+    /// a specialization (`Ast::closure_owner`): it was rebuilt from a lambda
+    /// in an alias template, a default template argument, a constraint, the
+    /// type of a variable template, or a declaration that no specialization
+    /// has claimed yet. Every substitution into the template adds such a
+    /// closure, so the number in its name, and in the key's, depends on the
+    /// substitutions before it: an account under that name could be read as
+    /// another closure's (WP-5677).
+    fn closure_counts_substitutions(&self, entity: DeclId, pattern: DeclId) -> bool {
+        let of_template = |d| {
+            self.ast.template_parm(d).is_some()
+                || self.ast.described_template(d).is_some()
+                || self.ast.partial_spec_info(d).is_some()
+                || self.kind_of(d) == DeclKind::Concept
+        };
+        let outer = |d| self.ast.closure_owner(d).or_else(|| self.ast.decls.get(d).ctx());
+        let mut at = self.ast.decls.get(entity).ctx();
+        let mut from = self.ast.decls.get(pattern).ctx();
+        while let Some(d) = at {
+            // A closure in the type of a variable template is rebuilt with
+            // the variable whose initializer first uses the template as its
+            // owner.
+            if of_template(d)
+                || (self.kind_of(d) == DeclKind::Var
+                    && from.is_some_and(|p| p != d && of_template(p)))
+            {
+                return true;
+            }
+            at = outer(d);
+            from = from.and_then(outer);
+        }
+        false
+    }
+
+    /// Gives `to`, a declaration no one wrote, the constraint region of the
+    /// declarations `from` whose associated constraints it has (its
+    /// `Constraint` spans only). Without the region of one of them it gets
+    /// none: its keys would claim a complete account over the others.
+    pub(crate) fn repeat_constraint_region(&mut self, to: DeclId, from: &[DeclId]) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let mut spans = Vec::new();
+        for &d in from {
+            let constrained = if self.ast.template_info(d).is_some() {
+                !self.associated_constraints(d).is_empty()
+            } else {
+                self.ast.templates.trailing_requires.get(d).is_some()
+            };
+            if !constrained {
+                continue;
+            }
+            let region = self.written_key_pattern_region(d, SubstKind::Satisfaction);
+            let Some(region) = region else { return };
+            let written = self.ast.written_refs.subst_region_spans(region);
+            spans.extend(written.iter().filter(|s| s.part.belongs_to(SubstKind::Satisfaction)));
+        }
+        if !spans.is_empty() {
+            self.ast.written_refs.set_subst_region(to, &spans);
+        }
+    }
+
     /// Counts dependent written lookups in a skipped atom for the census.
     /// Count only a direct, single-buffer range, so an expansion's source
     /// spelling cannot turn an unrelated entry into a short-circuited one.

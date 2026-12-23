@@ -846,6 +846,9 @@ impl Sema<'_, '_> {
         self.act_on_call_operator_attrs(f, attrs);
         if let Some(r) = d.trailing_requires {
             self.act_on_trailing_requires(f, r);
+            if call_template.is_none() {
+                self.note_trailing_constraint_region(f, &d);
+            }
         }
         let explicit_result = self.note_lambda_trailing_arrow(f, &d);
         {
@@ -2025,6 +2028,8 @@ impl Sema<'_, '_> {
             if let Some(ct) = self.ast.described_template(call_op) {
                 if let Some(m) = self.inst.concepts.member_constraints.get(&ct).cloned() {
                     self.inst.concepts.member_constraints.insert(tt, m);
+                } else {
+                    self.repeat_constraint_region(tt, &[ct]);
                 }
                 if let Some(ls) = self.open_fn_constraint_locals(ct) {
                     self.insert_open_fn_constraint_locals(tt, ls);

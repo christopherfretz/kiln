@@ -505,7 +505,8 @@ impl Sema<'_, '_> {
                 let committed = refs.subst_key_of(d.kind, d.template, d.args, 0).is_some();
                 (committed || !s.delegation_trivial(d))
                     .then(|| {
-                        s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
+                        let region = s.constraint_region_decl(entity);
+                        s.key_scope_open_with_region(d.kind, d.template, region, d.args, 0, None)
                     })
                     .flatten()
             });
