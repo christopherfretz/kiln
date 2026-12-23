@@ -21,12 +21,13 @@ use crate::kbc::{
     ptr_add_aux,
 };
 use crate::mem::{
-    Alloc, DynKind, MemFault, NOWHERE, Origin, Ptr, Sp, TrialMode, UNION_ENDED, flags, synth_idx,
+    Alloc, DynKind, MemFault, Memory, NOWHERE, Origin, Ptr, Sp, TrialMode, UNION_ENDED, flags,
+    synth_idx,
 };
 use crate::memo::{MAX_ARGS, MemoKey, MemoVal};
 use crate::softfloat::{self, Rm};
 use crate::split::{self, Phase};
-use crate::ty::{Hop, OTy, TyKind, Walk, alt_members};
+use crate::ty::{Hop, OTy, TyKind, Types, Walk, alt_members};
 use crate::{Oven, SemaBridge};
 
 mod bitcast;
@@ -454,6 +455,13 @@ pub(crate) enum Fault {
         p: u64,
         pointee: OTy,
     },
+    /// `==`/`!=` of pointers to different objects one of which is an array
+    /// of unknown bound (clang `note_constexpr_pointer_comparison_zero_sized`).
+    PtrZeroCmp {
+        p: u64,
+        q: u64,
+        pointee: OTy,
+    },
     LiteralCmp,
     /// `==`/`!=` of pointers to different objects, `p` the address of a
     /// weak declaration ([`kiln_ast::Ast::is_weak`]), which may be
@@ -712,6 +720,113 @@ fn compare(c: u32, o: Ordering) -> bool {
         cmp::GT => o == Ordering::Greater,
         _ => o != Ordering::Less,
     }
+}
+
+/// The array extent `(start, n, index)` a pointer to `elem` lies in when its
+/// complete object is an array whose bound is not known here (`extern int
+/// a[];`): `n` is `None` for an element of that array, and a subobject of an
+/// element has the extent it has in the element.
+#[cold]
+#[inline(never)]
+fn unsized_extent(
+    types: &mut Types,
+    mem: &Memory,
+    b: &mut dyn SemaBridge,
+    raw: u64,
+    elem: OTy,
+) -> Option<(u64, Option<u64>, u64)> {
+    let p = Ptr::decode(raw);
+    let root = mem.alloc_any(p)?.ty;
+    if types.kind(root) != TyKind::Opaque {
+        return None;
+    }
+    let kiln_ast::types::TypeView::IncompleteArray(q) =
+        b.ast().types.canonical_view(types.info(root).q)
+    else {
+        return None;
+    };
+    let e = types.intern(b, q);
+    let (es, size) = (types.size(e), types.size(elem));
+    if es == 0 || size == 0 {
+        return None;
+    }
+    let off = u64::from(p.off);
+    if types.alike(e, elem) {
+        return Some((0, None, off / es));
+    }
+    let base = off.checked_sub(u64::from(p.past))? / es * es;
+    let (start, n, _) = types.extent(e, off - base, p.past, elem)?;
+    Some((base + start, Some(n), (off - base - start) / size))
+}
+
+/// The `PtrAdd` op by `i` within an array whose bound is not known here, which
+/// [`Oven::ptr_add_op`] refused: no constant expression, but a fold goes on,
+/// trusting the index (clang `LValueDesignator::adjustIndex`, the `CCEDiag`
+/// `note_constexpr_unsized_array_indexed`). An access through the result still
+/// fails. Not memoized: the bound may come later.
+#[cold]
+#[inline(never)]
+fn unsized_add(
+    types: &mut Types,
+    mem: &Memory,
+    run: &mut RunState,
+    b: &mut dyn SemaBridge,
+    raw: u64,
+    i: i128,
+    elem: OTy,
+) -> Option<u64> {
+    if run.fold == 0 {
+        return None;
+    }
+    let (start, n, cur) = unsized_extent(types, mem, b, raw, elem)?;
+    let new = u64::try_from(i128::from(cur).checked_add(i)?).ok()?;
+    if n.is_some_and(|n| new > n) {
+        return None;
+    }
+    let off = new.checked_mul(types.size(elem))?.checked_add(start)?;
+    let off = u32::try_from(off).ok()?;
+    run.impure += 1;
+    if run.fold == 1 {
+        run.rejected |= crate::FoldFlags::NON_CONSTANT_OP;
+    }
+    Some(Ptr::with_off(raw, u64::from(off), n == Some(new)))
+}
+
+/// The `PtrSub` op of two pointers into one array whose bound is not known
+/// here, which [`Oven::ptr_sub_desig`] refused.
+#[cold]
+#[inline(never)]
+fn unsized_sub(
+    types: &mut Types,
+    mem: &Memory,
+    b: &mut dyn SemaBridge,
+    p: u64,
+    q: u64,
+    elem: OTy,
+) -> Option<i64> {
+    if p == 0 || q == 0 || Ptr::alloc_key(p) != Ptr::alloc_key(q) {
+        return None;
+    }
+    let (sp, _, ip) = unsized_extent(types, mem, b, p, elem)?;
+    let (sq, _, iq) = unsized_extent(types, mem, b, q, elem)?;
+    (sp == sq).then_some(ip as i64 - iq as i64)
+}
+
+/// `bi::OBJECT_SIZE` of type 1 or 3 for a pointer to a subobject `elem` of an
+/// element of an array whose bound is not known here, which
+/// [`Oven::bi_object_size`] refused: the rest of the array the subobject is
+/// an element of, or of itself.
+#[cold]
+#[inline(never)]
+fn unsized_object_size(
+    types: &mut Types,
+    mem: &Memory,
+    b: &mut dyn SemaBridge,
+    raw: u64,
+    elem: OTy,
+) -> Option<u64> {
+    let (_, n, i) = unsized_extent(types, mem, b, raw, elem)?;
+    Some(n?.checked_sub(i)? * types.size(elem))
 }
 
 impl Oven {
@@ -1006,6 +1121,13 @@ impl Oven {
         } else if aux & 0xff == crate::kbc::bi::LIFETIME {
             let r = self.builtin(b.ast(), aux, a, bb, c, t1, t2)?;
             Ok(if r != 0 && self.not_yet_begun(pc, a as u64, t1) { 0 } else { r })
+        } else if aux & 0xff == crate::kbc::bi::OBJECT_SIZE {
+            let r = self.builtin(b.ast(), aux, a, bb, c, t1, t2);
+            if r.is_err() && c != 0 && bb & 1 != 0 && a as u64 != 0 && t1 != crate::kbc::bi::DYN {
+                let size = unsized_object_size(&mut self.types, &self.mem, b, a as u64, OTy(t1));
+                return size.map(u128::from).ok_or(Fault::Invalid);
+            }
+            r
         } else {
             self.builtin(b.ast(), aux, a, bb, c, t1, t2)
         }
@@ -1565,7 +1687,18 @@ impl Oven {
                                 match self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(reg!(1)))
                                 {
                                     Ok(p) => p,
-                                    Err(f) => fail!(f),
+                                    Err(f) => match unsized_add(
+                                        &mut self.types,
+                                        &self.mem,
+                                        &mut self.run,
+                                        b,
+                                        raw,
+                                        Self::ptr_add_index(v, aux),
+                                        elem,
+                                    ) {
+                                        Some(p) => p,
+                                        None => fail!(f),
+                                    },
                                 }
                             }
                         },
@@ -1589,14 +1722,17 @@ impl Oven {
                     }
                     match self.ptr_sub_desig(p, q, elem, dp, dq) {
                         Ok(d) => reg!(0) = d as u128,
-                        Err(f) => fail!(f),
+                        Err(f) => match unsized_sub(&mut self.types, &self.mem, b, p, q, elem) {
+                            Some(d) => reg!(0) = d as u128,
+                            None => fail!(f),
+                        },
                     }
                     pc += 5;
                 }
                 Op::PtrCmp => {
                     let (p, q) = (reg!(1) as u64, reg!(2) as u64);
                     let weak = (self.is_weak_ptr(b, p), self.is_weak_ptr(b, q));
-                    match self.ptr_cmp(p, q, OTy(arg!(3) as u32), aux, weak) {
+                    match self.ptr_cmp(b.ast(), p, q, OTy(arg!(3) as u32), aux, weak) {
                         Ok(r) => reg!(0) = u128::from(r),
                         Err(f) => fail!(f),
                     }
@@ -3521,15 +3657,17 @@ impl Oven {
     #[cold]
     #[inline(never)]
     fn ptr_add_op(&self, raw: u64, v: u128, aux: u32, elem: OTy, desig: u32) -> Result<u64, Fault> {
-        let mut i = if aux >> 8 & 1 != 0 || (aux & 0xFF) < 128 {
+        self.ptr_add_desig(raw, Self::ptr_add_index(v, aux), elem, desig)
+    }
+
+    /// The index a `PtrAdd` op with `aux` reads from the value `v`.
+    fn ptr_add_index(v: u128, aux: u32) -> i128 {
+        let i = if aux >> 8 & 1 != 0 || (aux & 0xFF) < 128 {
             v as i128
         } else {
             i128::try_from(v).unwrap_or(i128::MAX)
         };
-        if aux >> 9 & 1 != 0 {
-            i = i.saturating_neg();
-        }
-        self.ptr_add_desig(raw, i, elem, desig)
+        if aux >> 9 & 1 != 0 { i.saturating_neg() } else { i }
     }
 
     /// [`Oven::ptr_add`] of `i`, negated when `neg`, in the common case,
@@ -4018,6 +4156,17 @@ impl Oven {
                 .is_some_and(|a| matches!(a.origin, Origin::Unknown(_)))
     }
 
+    /// A pointer into a variable that is an array of unknown bound here.
+    fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
+        self.alloc_any(Ptr::decode(raw)).is_some_and(|a| {
+            self.types.kind(a.ty) == TyKind::Opaque
+                && matches!(
+                    ast.types.canonical_view(self.types.info(a.ty).q),
+                    kiln_ast::types::TypeView::IncompleteArray(_)
+                )
+        })
+    }
+
     /// One past the end of a complete object.
     fn past_complete(&self, raw: u64) -> bool {
         let p = Ptr::decode(raw);
@@ -4057,6 +4206,7 @@ impl Oven {
     /// ([`Self::is_weak_ptr`]).
     fn ptr_cmp(
         &self,
+        ast: &kiln_ast::Ast,
         p: u64,
         q: u64,
         pointee: OTy,
@@ -4069,6 +4219,17 @@ impl Oven {
             (p == 0 && q == 0) || (p != 0 && q != 0 && Ptr::alloc_key(p) == Ptr::alloc_key(q));
         if same {
             let (a, b) = (Ptr::decode(p), Ptr::decode(q));
+            // clang orders pointers only within the size of their object,
+            // which an array of unknown bound does not have
+            // ([`unsized_add`]).
+            if !eq
+                && a.off | b.off != 0
+                && self.alloc_any(a).is_some_and(|x| {
+                    self.types.kind(x.ty) == TyKind::Opaque && self.types.size(x.ty) == 0
+                })
+            {
+                return Err(Fault::PtrCmp { p, q, pointee });
+            }
             return Ok(compare(c, a.off.cmp(&b.off)));
         }
         // clang: whether weak symbols end up at one address (or null) is
@@ -4109,6 +4270,11 @@ impl Oven {
             if Ptr::decode(q).off == 0 && !Ptr::decode(q).is_fn() && self.past_complete(p) {
                 return Err(Fault::PtrPastCmp { p, pointee });
             }
+        }
+        // clang: an array of unknown bound may have no elements, and then
+        // be at the address of any other object.
+        if p != 0 && q != 0 && (self.is_unsized_array(ast, p) || self.is_unsized_array(ast, q)) {
+            return Err(Fault::PtrZeroCmp { p, q, pointee });
         }
         // clang: an object of unknown identity may be any other object.
         if self.is_unknown(p) || self.is_unknown(q) {

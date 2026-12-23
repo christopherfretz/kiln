@@ -248,7 +248,7 @@ impl Sema<'_, '_> {
         // A `const` object of any type is read by later folds
         // (spec/oven.md "Lax folds"), so it is final only without a value.
         let foldable = self.folds_again(ty, e) || self.ast.types.effective_quals(ty).is_const();
-        if !foldable || self.fold_static_fallback(e).is_none() && !self.awaits_array_bound(e) {
+        if !foldable || self.fold_static_fallback(e).is_none() {
             self.ast.decls.set_init_final(v);
         }
     }
@@ -275,33 +275,6 @@ impl Sema<'_, '_> {
         if !self.has_constant_destruction(v, value, value.is_some()) {
             self.ast.decls.set_dtor_final(v);
         }
-    }
-
-    /// Whether initializer `e`, which makes no call, names an array still of
-    /// unknown bound. clang folds arithmetic on such an array; kiln only
-    /// where its definition is seen (WP-4443), so the fold at the end of
-    /// the unit decides.
-    fn awaits_array_bound(&self, e: ExprId) -> bool {
-        let ast = &self.ast;
-        let (mut stack, mut found) = (vec![e], false);
-        while let Some(x) = stack.pop() {
-            let n = ast.exprs.get(x);
-            match n.kind() {
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr
-                | ExprKind::CXXConstructExpr
-                | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::LambdaExpr => return false,
-                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    found |=
-                        matches!(ast.types.canonical_view(n.ty()), TypeView::IncompleteArray(_));
-                }
-                _ => {}
-            }
-            ast.exprs.children_into(x, &ast.lists, &mut stack);
-        }
-        found
     }
 
     /// Records `eval`, the constant-initialization result of variable `v`,

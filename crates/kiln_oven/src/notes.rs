@@ -579,6 +579,14 @@ impl Oven {
                     self.ptr_string(ast, q, pointee)
                 ),
             ),
+            Fault::PtrZeroCmp { p, q, pointee } => (
+                site.loc,
+                format!(
+                    "comparison of pointers '{}' and '{}' to unrelated zero-sized objects",
+                    self.ptr_string(ast, p, pointee),
+                    self.ptr_string(ast, q, pointee)
+                ),
+            ),
             Fault::PtrPastCmp { p, pointee } => (
                 site.loc,
                 format!(
