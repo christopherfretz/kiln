@@ -7701,12 +7701,14 @@ specialization's levels outside the guide's own
 (`Sema::member_guide_constraints`: a `member_constraints` entry of the
 guide naming the original member template or, for a constructor with a
 requires-clause of its own, the guide of that constructor in the original
-member template, `pattern_ctor_guide`). An atom the enclosing arguments
-make invalid (`O::nope || T::v`) is unsatisfied, and the constraints of an
-implicit and a written guide have the same atoms, so that they are ordered
-by subsumption. An alias guide's are substituted when it is formed, with
-the enclosing arguments: such an atom becomes `false` when the alias
-guide comes from an implicit one (`Substituter::constraint_of`; a
+member template, `pattern_ctor_guide`). An atom the enclosing arguments make
+invalid (`O::nope || T::v`) is unsatisfied, one after an unsatisfied operand
+of `&&` is not substituted ([temp.constr.op]/2,
+`.../p1-guide-constructor-later-atom-hard-error-run.cpp`), and the
+constraints of an implicit and a written guide have the same atoms, so that
+they are ordered by subsumption. An alias guide's are substituted when it is
+formed, with the enclosing arguments: such an atom becomes `false` when the
+alias guide comes from an implicit one (`Substituter::constraint_of`; a
 concept-id that does not substitute is first replaced by its concept's
 constraint, [temp.constr.normal]/1.4, whose atoms need not name the
 invalid argument), and drops the alias guide when it comes from a written
@@ -9536,7 +9538,8 @@ a pack expansion). Tests:
 `.../p5-requirement-order-partial-substitution-run.cpp` (the places that
 defer), `over.match.class.deduct/{p1,p3-alias,p2582}-guide-requires-expression-order*.cpp`,
 `.../p1-guide-parameter-requirement-hard-error.cpp`,
-`.../p3-alias-guide-later-requirement-wp5702.cpp`.
+`.../p3-alias-guide-later-requirement-wp5702.cpp`,
+`.../p3-alias-guide-later-atom-hard-error-wp5702.cpp`.
 WP-1531, WP-5676. The copy keeps the pattern's requirements, so its
 identity ([temp.over.link]) is the pattern's whatever the saved levels
 are: WP-5701, pinned by `.../p5-requirement-order-alias-identity-wp5701.cpp`.

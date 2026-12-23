@@ -4363,6 +4363,70 @@ fn with_keys_in_compat(
     check(&tu.ast, &sm);
 }
 
+/// Two constrained guides of one alias template, both checked in one
+/// deduction: two keys of different guides with the same arguments. The dump
+/// prints both at the alias template, so its check stops. The stop is
+/// WP-5740's defect: its fix must turn the second half of this test into a
+/// dump that passes. `O::nope` is invalid for `Z`; before WP-5676 no guide of
+/// the alias template was formed here.
+#[test]
+fn two_guides_of_one_alias_template_share_a_key_header() {
+    use kiln_ast::written_refs::SubstKind;
+    let source = "struct W { static constexpr bool v = true; }; struct Z {};\n\
+        template<class O> struct M {\n\
+          template<class T> struct G {\n\
+            G(T, int) requires (O::nope || T::v) {} G(T, long) requires (O::nope || T::v) {}\n\
+          };\n\
+          template<class T> using A = G<T>;\n\
+        };\n\
+        template<class O> auto f(int) -> decltype(typename M<O>::A{W{}, 1}, 1) { return 7; }\n\
+        template<class O> int f(long) { return 50; }\n\
+        int x = f<Z>(0);\n";
+    let header = |file| format!("sat:M<Z>::<deduction guide for A>@{file}6:25<W>");
+    for clang_compat in [19, 22] {
+        with_keys_in_compat(source, clang_compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            // The other two are the constructors' of `G<W>`.
+            let guides: Vec<_> = refs
+                .subst_keys()
+                .filter(|(_, k)| k.kind == SubstKind::Satisfaction)
+                .map(|(_, k)| {
+                    let d = ast.decls.get(k.template);
+                    let at = sm.line_col(sm.spelling_loc(d.loc())).expect("a location");
+                    (k.template, k.args, d.kind(), at.line, at.col)
+                })
+                .collect();
+            let alias: Vec<_> = guides.iter().filter(|g| (g.3, g.4) == (6, 25)).collect();
+            let [(g1, a1, ..), (g2, a2, ..)] = alias[..] else { panic!("{guides:?}") };
+            assert!(g1 != g2 && a1 == a2, "{guides:?}");
+            let dup = refs.duplicate_subst_headers(ast, sm, None);
+            assert_eq!(dup.iter().map(|(_, h)| h.as_str()).collect::<Vec<_>>(), [header("t.cpp:")]);
+        });
+
+        // As `-fkiln-dump-written-refs` runs it.
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", source.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let _ast =
+            parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let errors: Vec<_> = sink.take().into_iter().map(|d| d.message).collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let text = format!("distinct substitution keys share the header '{}'", header(""));
+        assert!(errors[0].contains(&text), "{errors:?}");
+    }
+}
+
 /// The declaration whose location is `at` (`line:col`) and that is no
 /// class's injected name.
 fn decl_at(ast: &kiln_ast::Ast, sm: &SourceManager, at: (u32, u32)) -> kiln_ast::DeclId {
