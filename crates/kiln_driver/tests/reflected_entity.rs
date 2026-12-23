@@ -19,7 +19,7 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
 use kiln_ast::ids::{QualType, RawId, ReflectionId};
 use kiln_ast::reflected_entity::{AnnotatedPlace, ReflectedEntity, ReflectedPart, TypeEntity};
-use kiln_ast::types::{ArgView, PrintOptions, print_type};
+use kiln_ast::types::{ArgView, PrintOptions, TypeView, print_type};
 use kiln_ast::written_refs::{RefRole, WrittenRef};
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
@@ -268,21 +268,23 @@ fn type_entity_looks_through_written_sugar() {
     let src = "namespace n { struct S { }; using A = S; template<class T> using AT = T; }
 using n::S; using n::A;
 n::S v1; S v2; struct S v3; const S v4{}; n::A v5; A v6; const A v7{}; n::AT<S> v8; S (v9);
+n::A (*p1); __attribute__((address_space(1))) n::A *p2; template<class T> struct W { T sub; }; W<S> w;
 ";
     parse("sugar", src, |u| {
         let of = |var: &str| {
-            let d = u
-                .ast
-                .decls
-                .ids()
-                .find(|&d| u.ast.decls.get(d).kind() == DeclKind::Var && name(u.ast, d) == var);
-            let t = u.ast.type_entity(u.ast.decls.get(d.unwrap()).ty().unwrap()).unwrap();
-            name(u.ast, t.named())
+            let names = |&d: &DeclId| name(u.ast, d) == var;
+            let d = u.ast.decls.ids().find(names).unwrap_or_else(|| panic!("{var}"));
+            let mut t = u.ast.decls.get(d).ty().unwrap();
+            if let TypeView::Pointer(p) = u.ast.types.view(t.ty()) {
+                assert_eq!(u.ast.type_entity(t), None, "{var}");
+                t = p;
+            }
+            name(u.ast, u.ast.type_entity(t).unwrap().named())
         };
-        for v in ["v1", "v2", "v3", "v4", "v9"] {
+        for v in ["v1", "v2", "v3", "v4", "v9", "W<S>::sub"] {
             assert_eq!(of(v), "n::S", "{v}");
         }
-        for v in ["v5", "v6", "v7"] {
+        for v in ["v5", "v6", "v7", "p1", "p2"] {
             assert_eq!(of(v), "n::A", "{v}");
         }
         assert_eq!(of("v8"), "n::AT");
@@ -439,6 +441,42 @@ void w(int b) { constexpr info r = variable_of(parameters_of(^^w)[0]); Gen<r> va
         let b = u.row_entity("par; (void)b;", "b", RefRole::Expr);
         assert_eq!(entity(ast, "var"), (b, None));
         assert_eq!(part(ast, "par").1, ReflectedPart::Param(0));
+    });
+}
+
+/// The owner of a part is keyed as an entity is: here a friend of a class
+/// template declared the function first.
+#[test]
+fn the_owner_of_a_part_is_an_entity_key() {
+    let src = "template<class T> struct X { friend void ff(int); };
+void ff([[=1]] int);
+Gen<^^ff> f; Gen<parameters_of(^^ff)[0]> p; Gen<annotations_of(parameters_of(^^ff)[0])[0]> a;
+void control() { ff(1); }
+";
+    parse("owner", src, |u| {
+        let f = entity(u.ast, "f").0;
+        let row = u.row_entity("ff(1)", "ff", RefRole::Expr);
+        assert_ne!(f, u.ast.first(row), "the key is not the first declaration of the chain");
+        assert_eq!(part(u.ast, "p"), (f, ReflectedPart::Param(0)));
+        let on = AnnotatedPlace::Param(0);
+        assert_eq!(part(u.ast, "a"), (f, ReflectedPart::Annotation { on, ordinal: Some(0) }));
+    });
+}
+
+#[test]
+fn bases() {
+    let src = "struct A { }; struct B { }; struct D; struct D : A, virtual B { };
+template<class... Ts> struct P : Ts... { }; struct Q : D { };
+Gen<bases_of(^^D, uc)[0]> d0; Gen<bases_of(^^D, uc)[1]> d1; Gen<bases_of(^^P<A, B>, uc)[1]> p1;
+Gen<bases_of(^^Q, uc)[0]> q0; Gen<^^D> d; Gen<^^P<A, B>> p;
+";
+    parse("bases", src, |u| {
+        let class = |var| type_of(u.ast, var).unwrap().entity;
+        assert_eq!(part(u.ast, "d0"), (class("d"), ReflectedPart::Base(0)));
+        assert_eq!(part(u.ast, "d1"), (class("d"), ReflectedPart::Base(1)));
+        assert_eq!(part(u.ast, "p1"), (class("p"), ReflectedPart::Base(1)));
+        assert_eq!(part(u.ast, "q0").1, ReflectedPart::Base(0));
+        assert_ne!(part(u.ast, "q0"), part(u.ast, "d0"));
     });
 }
 
