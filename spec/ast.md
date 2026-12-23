@@ -20431,16 +20431,17 @@ instantiation is a substitution, and what that looked up has its own record or
 is counted as unaccounted.
 
 Two kinds of substitution made by the completion of a class are exempt, as a
-stated limit: the key that completed the class keeps its certificate although
-an account they opened stays open.
+stated limit: the key that completed the class can keep its certificate
+although an account they opened stays open.
 
 - **The condition of a `static_assert`** in the body of the class being
   completed. Its failure is a hard error of the program, never a soft failure
   in an immediate context that selects something else, so the only effect it
   can have is ill-formedness. After an edit that makes the assertion fail, the
-  diagnostic is there. In the compilation that fails, a key that completed the
-  class or read it later is absent or reads `cert=0`, except that an alias
-  over it can keep `cert=1`.
+  diagnostic is there. A certificate of the compilation that fails means
+  nothing: the key that completed the class is absent, a later reader of a
+  member written behind the assertion is absent or reads `cert=0`, and a later
+  reader of a member written before it keeps `cert=1`.
 - **A member the key does not read** (the type of a member alias or member
   alias template). It is exempt only while no row and no reached key under the
   certified key names that member. Once the key, or anything it reaches, looks
