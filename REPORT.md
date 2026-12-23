@@ -326,7 +326,7 @@ Throwaway:
 - The answer is the same from a PCH, a replayed module and a declaration image as in one file. `mE` follows the text (reachable, not only visible): g++ 16.1 rejects both forms, clang 19 the template form; clang 22 and g++ 14 accept both.
 - `mB`: main rejects already (declarations of one name attached to two modules); the throwaway adds the default-argument error to it. Step 2 should leave main's single error alone there.
 - The same header class completed in two global module fragments and in the importer (4 import forms, replay and image): accepted, as by clang 22 and main (programs: probe directory, mod/gmf).
-- **Older files** (a file written by main, read by the throwaway under the same path; `stale-files.sh`, both levels): module and image give the new error. A **PCH** in which main already completed `K<int>` is read in silence: the old answer stays until
+- **Older files** (a file written by main, read by the throwaway under the same path; `stale-files.sh`, both levels): module and image give the new error **(corrected 2026-12-23: true for the friend template; for the friend FUNCTION an image is read in silence like a PCH, and main's value of a constant comes through both: see README.md)**. A **PCH** in which main already completed `K<int>` is read in silence: the old answer stays until
   the PCH is rebuilt. If the class is not completed in the PCH, no difference. By the present rule: no guard, one line in the PR body, landing after WP-5749. No format number is needed (no new stored field).
 
 ## 7. Where the check is, and why the instantiation misses it (main 301d44dbb, crates/kiln_sema/src)
