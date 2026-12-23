@@ -1,0 +1,64 @@
+10:44-10:45  type  'T' -> T@5:17 in=C::both@10:73
+10:42-10:43  nns  'C' -> C@5:27 in=C::both@10:73 how=injected
+10:48-10:52  type  'Type' -> C::Type@6:9 q=10:42 in=C::both@10:73
+15:45-15:46  type  'T' -> T@15:17 in=C::align@15:72
+15:43-15:44  nns  'C' -> C@5:27 in=C::align@15:72 routes=ord(::->C@5:27)
+15:49-15:57  expr  'Boundary' -> (dependent) q=15:43 in=C::align@15:72 dep-lookup=type-member
+15:49-15:57  expr  'Boundary' -> C<int>::Boundary@7:24 spec=C<int>@5:27
+15:68-15:69  type  'T' -> T@15:17 in=C::align@15:72
+15:66-15:67  nns  'C' -> C@5:27 in=C::align@15:72 routes=ord(::->C@5:27)
+15:72-15:77  redecl  'align' -> C::align@8:15 q=15:66 in=C::align@15:72
+16:61-16:62  type  'T' -> T@16:17 in=C::operand@16:131
+16:59-16:60  nns  'C' -> C@5:27 in=C::operand@16:131 routes=ord(::->C@5:27)
+16:65-16:69  type  'Type' -> (dependent) q=16:59 in=C::operand@16:131 dep-lookup=type-member
+16:65-16:69  type  'Type' -> C<int>::Type@6:9 spec=C<int>@5:27
+16:103-16:104  type  'T' -> T@16:17 in=C::operand@16:131
+16:101-16:102  nns  'C' -> C@5:27 in=C::operand@16:131 routes=ord(::->C@5:27)
+16:107-16:111  type  'Type' -> (dependent) q=16:101 in=C::operand@16:131 dep-lookup=type-member
+16:107-16:111  type  'Type' -> C<int>::Type@6:9 spec=C<int>@5:27
+16:127-16:128  type  'T' -> T@16:17 in=C::operand@16:131
+16:125-16:126  nns  'C' -> C@5:27 in=C::operand@16:131 routes=ord(::->C@5:27)
+16:131-16:138  redecl  'operand' -> C::operand@9:15 q=16:125 in=C::operand@16:131
+17:45-17:46  type  'T' -> T@17:17 in=C::both@17:72
+17:43-17:44  nns  'C' -> C@5:27 in=C::both@17:72 routes=ord(::->C@5:27)
+17:49-17:57  expr  'Boundary' -> (dependent) q=17:43 in=C::both@17:72 dep-lookup=type-member
+17:49-17:57  expr  'Boundary' -> C<int>::Boundary@7:24 spec=C<int>@5:27
+17:68-17:69  type  'T' -> T@17:17 in=C::both@17:72
+17:66-17:67  nns  'C' -> C@5:27 in=C::both@17:72 routes=ord(::->C@5:27)
+17:72-17:76  redecl  'both' -> C::both@10:73 q=17:66 in=C::both@17:72
+18:51-18:52  type  'T' -> T@18:17 in=C::note@18:78
+18:49-18:50  nns  'C' -> C@5:27 in=C::note@18:78 routes=ord(::->C@5:27)
+18:55-18:63  expr  'Boundary' -> (dependent) q=18:49 in=C::note@18:78 dep-lookup=type-member
+18:55-18:63  expr  'Boundary' -> C<int>::Boundary@7:24 spec=C<int>@5:27
+18:74-18:75  type  'T' -> T@18:17 in=C::note@18:78
+18:72-18:73  nns  'C' -> C@5:27 in=C::note@18:78 routes=ord(::->C@5:27)
+18:78-18:82  redecl  'note' -> C::note@11:15 q=18:72 in=C::note@18:78
+19:49-19:50  type  'T' -> T@19:17 in=C::when@19:101
+19:47-19:48  nns  'C' -> C@5:27 in=C::when@19:101 routes=ord(::->C@5:27)
+19:53-19:61  expr  'Boundary' -> (dependent) q=19:47 in=C::when@19:101 dep-lookup=type-member
+19:53-19:61  expr  'Boundary' -> C<int>::Boundary@7:24 spec=C<int>@5:27
+19:62-19:64  operator  '==' -> (dependent) in=C::when@19:101 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+19:62-19:64  operator  '==' -> (builtin) spec=C<int>@5:27 how=builtin routes=none
+19:97-19:98  type  'T' -> T@19:17 in=C::when@19:101
+19:95-19:96  nns  'C' -> C@5:27 in=C::when@19:101 routes=ord(::->C@5:27)
+19:101-19:105  redecl  'when' -> C::when@12:15 q=19:95 in=C::when@19:101
+20:67-20:68  type  'T' -> T@20:17 in=C::same@20:90
+20:65-20:66  nns  'C' -> C@5:27 in=C::same@20:90 routes=ord(::->C@5:27)
+20:71-20:75  type  'Type' -> (dependent) q=20:65 in=C::same@20:90 dep-lookup=type-member
+20:71-20:75  type  'Type' -> C<int>::Type@6:9 spec=C<int>::same@13:14
+20:86-20:87  type  'T' -> T@20:17 in=C::same@20:90
+20:84-20:85  nns  'C' -> C@5:27 in=C::same@20:90 routes=ord(::->C@5:27)
+20:90-20:94  redecl  'same' -> C::same@13:14 q=20:84 in=C::same@20:90
+21:13-21:14  nns  'C' -> C@5:27 in=use@21:5 routes=ord(::->C@5:27)
+21:21-21:26  expr  'align' -> C<int>::align@15:72 q=21:13 in=use@21:5
+21:30-21:31  nns  'C' -> C@5:27 in=use@21:5 routes=ord(::->C@5:27)
+21:38-21:45  expr  'operand' -> C<int>::operand@16:131 q=21:30 in=use@21:5
+21:49-21:50  nns  'C' -> C@5:27 in=use@21:5 routes=ord(::->C@5:27)
+21:57-21:61  expr  'both' -> C<int>::both@17:72 q=21:49 in=use@21:5
+21:65-21:66  nns  'C' -> C@5:27 in=use@21:5 routes=ord(::->C@5:27)
+21:73-21:77  expr  'note' -> C<int>::note@18:78 q=21:65 in=use@21:5
+21:88-21:89  nns  'C' -> C@5:27 in=use@21:5 routes=ord(::->C@5:27)
+21:96-21:100  expr  'same' -> C<int>::same@13:14 q=21:88 in=use@21:5
+token-less  10:56  builtin-conversion -> (builtin) in=C::both@10:73 how=builtin
+token-less  16:73  builtin-conversion -> (builtin) in=C::operand@16:131 how=builtin
+token-less  16:115  builtin-conversion -> (builtin) in=C::operand@16:131 how=builtin

@@ -289,7 +289,6 @@ impl Substituter<'_, '_, '_> {
                         // clang `mergeAlignedAttrs` merges none when one is
                         // dependent.
                         AttrKind::ALIGNED => !dependent_alignment,
-                        AttrKind::NO_BUILTIN => false,
                         AttrKind::NONNULL
                         | AttrKind::FORMAT
                         | AttrKind::ENABLE_IF

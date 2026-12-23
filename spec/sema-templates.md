@@ -5830,7 +5830,6 @@ substituted. Refinements (`Substituter::merged_redecl_attrs`):
   same attribute with the same operands; `annotate`: each with another
   string (clang `DeclHasAttr`).
 - `availability`: the chain's effective set, per platform (WP-4468).
-- Not taken from an earlier declaration: `no_builtin`.
 - **Not taken by an instantiation at all:** `visibility` and
   `type_visibility` (clang does not clone them; codegen reads the
   pattern's, spec/codegen.md "Symbol visibility"), and `mode` (it is
