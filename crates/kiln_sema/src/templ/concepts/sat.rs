@@ -10,6 +10,7 @@
 
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::ids::{ArgListId, RawId};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeFlags};
 use kiln_ast::written_refs::{
     KeySpelling, RootSlot, SpellingRest, SubstDelegation, SubstKind, SubstOutcome as KeyOutcome,
@@ -549,6 +550,12 @@ impl Sema<'_, '_> {
                 let written = usize::from(sp.written);
                 s.key_scope_set_spelling(id, sp.args, written, sp.formed, sp.rest);
             }
+            if key.is_some_and(|id| s.key_scope_records(id))
+                && s.sat_key_omits_arguments(entity, levels)
+            {
+                // The name of the key is not the check's alone: not certified.
+                s.note_key_scope_miss();
+            }
             let errors = s.errors_so_far();
             let mut roots = key.filter(|&id| s.key_scope_records(id)).map(|_| Vec::new());
             let mut records = Vec::new();
@@ -643,6 +650,41 @@ impl Sema<'_, '_> {
         let r = f(self);
         self.templ.sat_spelling = saved;
         r
+    }
+
+    /// Whether the name of `entity`'s satisfaction key leaves out a level of
+    /// `levels` because `entity` is a member of a local class in a generic
+    /// lambda in the constraint of a function template: `L::f` in
+    /// `template<class T> void g(T) requires ([](auto) { struct L { static
+    /// bool f() requires (T::v); }; ... }(0))`. The name has the innermost
+    /// level's arguments, here the generic lambda's, and those of the
+    /// specializations around the entity. The lambda is in the pattern, so
+    /// `T` is in neither: the checks for two `T` have one name and can
+    /// differ.
+    fn sat_key_omits_arguments(&self, entity: DeclId, levels: &MultiLevelArgs) -> bool {
+        if levels.substituted() < 2 {
+            return false;
+        }
+        let mut inner = self.ast.template_info(entity).is_some();
+        let mut named = usize::from(inner);
+        let (mut in_closure, mut in_pattern) = (false, false);
+        let mut ctx = self.ast.decls.get(entity).ctx();
+        while let Some(d) = ctx {
+            in_closure |= self.ast.closure_lambda(d).is_some();
+            let pattern = self.ast.described_template(d).is_some();
+            in_pattern |= pattern && self.kind_of(d).is_function();
+            let spec = self
+                .ast
+                .spec_info(d)
+                .is_some_and(|(_, i)| i.kind != SpecKind::ExplicitSpecialization);
+            // The innermost template's own arguments are the ones shown.
+            if spec || (pattern && !inner) {
+                named += 1;
+                inner = true;
+            }
+            ctx = self.ast.decls.get(d).ctx();
+        }
+        in_closure && in_pattern && named < levels.substituted()
     }
 
     fn satisfaction_key(

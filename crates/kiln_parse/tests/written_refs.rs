@@ -48956,3 +48956,78 @@ template int use_dep<S>(int);
         }
     }
 }
+
+/// WP-5796: two files, one with `T = S` and one with `T = N`. The constraint
+/// of a member of a local class in a generic lambda in a function's
+/// constraint has the same key name in both and another outcome, so neither
+/// key is certified. Where the name has `T` (a body, a lambda that is not
+/// generic, a member of a class template), the names differ and the keys are
+/// certified.
+#[test]
+fn satisfaction_key_without_the_outer_arguments_is_not_certified() {
+    const LOCAL: &str = "{ struct L { static constexpr bool f(int) requires (T::v) { return true; } \
+                         static constexpr bool f(...) { return false; } }; return L::f(0); }";
+    let shared = [
+        ("trailing", "template<class T> int d(T *) requires ([](auto) LOCAL(0));"),
+        ("head", "template<class T> requires ([](auto) LOCAL(0)) int d(T *);"),
+        (
+            "member template",
+            "template<class X> struct M { template<class T> static int g(T *) requires ([](auto) LOCAL(0)); };\n\
+             template<class T> auto d(T *p) -> decltype(M<int>::g(p));",
+        ),
+    ];
+    let named = [
+        ("body", "template<class T> constexpr bool d(T *) { return [](auto) LOCAL(0); }"),
+        ("lambda", "template<class T> int d(T *) requires ([] LOCAL());"),
+        (
+            "member",
+            "template<class T> struct M { static int g(int) requires ([](auto) LOCAL(0)); static char g(...); };\n\
+             template<class T> auto d(T *) -> decltype(M<T>::g(0));",
+        ),
+        (
+            "friend body",
+            "template<class T> struct M { friend constexpr bool g(M) { return [](auto) LOCAL(0); } };\n\
+             template<class T> constexpr bool d(T *) { return g(M<T>()); }",
+        ),
+        (
+            "variable template",
+            "template<class T> constexpr bool vt = [](auto) LOCAL(0);\n\
+             template<class T> constexpr bool d(T *) { return vt<T>; }",
+        ),
+    ];
+    let run = |decl: &str, arg: &str, compat: u32| {
+        let src = format!(
+            "struct S {{ static constexpr bool v = true; }}; struct N {{ static constexpr bool v = false; }};\n\
+             {}\ntemplate<class T> char d(const T *);\nconstexpr int n = sizeof(d(({arg} *)nullptr));\n\
+             void use() {{ d(({arg} *)nullptr); }}\n",
+            decl.replace("LOCAL", LOCAL)
+        );
+        let (_, dump) = wp5109_parse(&src, compat, true);
+        dump.lines()
+            .filter_map(|l| l.strip_prefix("keys  key=sat:"))
+            .filter(|l| l.contains("::L::f(int)"))
+            .filter_map(|l| l.split_once(" rows="))
+            .map(|(k, rest)| {
+                (k.to_owned(), rest.contains(" unsatisfied"), rest.ends_with(" cert=1"))
+            })
+            .collect::<Vec<_>>()
+    };
+    for compat in [19, 22] {
+        for (what, decl) in shared {
+            let (s, n) = (run(decl, "S", compat), run(decl, "N", compat));
+            let at = format!("{what} compat {compat}: {s:?} {n:?}");
+            let ([s], [n]) = (&s[..], &n[..]) else { panic!("{at}") };
+            assert_eq!(s.0, n.0, "{at}");
+            assert_eq!((s.1, n.1), (false, true), "{at}");
+            assert_eq!((s.2, n.2), (false, false), "{at}");
+        }
+        for (what, decl) in named {
+            let (s, n) = (run(decl, "S", compat), run(decl, "N", compat));
+            let at = format!("{what} compat {compat}: {s:?} {n:?}");
+            let ([s], [n]) = (&s[..], &n[..]) else { panic!("{at}") };
+            assert_ne!(s.0, n.0, "{at}");
+            assert_eq!((s.1, n.1), (false, true), "{at}");
+            assert_eq!((s.2, n.2), (true, true), "{at}");
+        }
+    }
+}

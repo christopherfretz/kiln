@@ -567,6 +567,11 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
+`SATISFACTION_KEY_POLICY` `"17"` (WP-5796, no new format version): a
+function's constraint now has satisfaction keys for the members of a local
+class in a generic lambda, each charged a miss (spec/ast.md §18.14.11). A
+snapshot of an older policy is replayed.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

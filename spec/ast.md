@@ -21835,6 +21835,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   non-dependent operands the root walk proves, leaves the bit clear, and its readers keep their
   certificates. Conservative: an operand that no satisfaction check evaluates (the second operand of a
   conjunction whose first is false) still sets the bit.
+  **A satisfaction key whose name leaves out arguments** (WP-5796). The name of a satisfaction key has
+  the arguments of the innermost template level and of the specializations around the entity. In the
+  constraint of a function template, `template<class T> void g(T) requires ([](auto) { struct L {
+  static bool f() requires (T::v); }; ... }(0))`, the generic lambda is in the pattern, so the key of
+  `L::f` has the generic lambda's arguments and not `T`: two checks with different `T` have the same
+  name and can have different outcomes. The key opens charged one miss (`Sema::sat_key_omits_arguments`:
+  the entity is in a closure type in a function template's pattern, and fewer levels are named than
+  substituted), so neither is certified, nor is a key that delegates to it. In a function body and in
+  a member of a class template the specialization around the lambda is in the name, and in a lambda
+  that is not generic the arguments shown are `T`: no charge. The same shape in a concept, a class,
+  alias or partial specialization's constraint, a default template argument or a non-template
+  friend's constraint is not charged yet (WP-5849). Test
+  `satisfaction_key_without_the_outer_arguments_is_not_certified` (`kiln_parse/tests/written_refs.rs`).
   **Template-pattern bits** (WP-5095). The same mechanism extends to the remaining template-pattern
   clauses using the existing carried sets (`extent_miss`, `exc_spec_miss`, `body_miss`,
   `member_extent_miss`; no PCH or module image format change):
