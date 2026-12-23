@@ -9915,15 +9915,39 @@ Ownership projection fails closed:
   `respell_admissible_projected`, including `RefRole::Nns` prefix rows
   delegating to their member step), when a `RouteKind::Qualified` or
   `RouteKind::Ordinary` route (or a `closed_qualified_call` element) finds a
-  namespace-scope `UsingShadow` whose owning `Using` or `UsingEnum` declaration
-  moves with a renamed, re-homed, or split namespace in the session (including
-  inside an inline or nested namespace of a renamed, re-homed, or split
-  namespace), ownership follows that `using`-declaration's projected semantic
-  namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
-  `[namespace.def]/inline`, WP-5242), while still failing closed if the
-  underlying target entity itself is split or unanswerable, if the
-  `using`-declaration's owning namespace does not move, or if the shadow is
-  class-scope (including inherited constructors `ConstructorUsingShadow`) or
+  namespace-scope or translation-unit-scope `UsingShadow` whose target is an
+  enumerator that is not a namespace member in the original program (scoped or
+  class-scope enumerator, including under `-std=c++17` extensions; WP-5578),
+  the answer is the namespace in which the `using`-declarations of that name
+  and enumerator written in the found shadow's namespace are placed in the
+  edited view (after rename and re-home; in an opening split, the namespace of
+  each one's segment): one namespace answers it, more than one refuses with
+  `QualifierUnstable`. In a session with any `NsCounterfactual::remove` or
+  `add` entry such a row refuses with `NotNamespaceMember`: removal and
+  addition are not modelled for these names. The answer states membership at
+  the end of the unit, not visibility at the row. Shadows of namespace members
+  keep the moved-shadow rule of WP-5242: when the owning `Using` or `UsingEnum`
+  declaration moves with a renamed, re-homed, or split namespace in the session
+  (including inside an inline or nested namespace of a renamed, re-homed, or
+  split namespace), ownership follows that `using`-declaration's projected
+  semantic namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
+  `[namespace.def]/inline`), and otherwise follows the target entity. In
+  sessions without `remove` / `add`, a chained own `RefRole::UsingDecl` row
+  (`using p::a;` where `p::a` targets a non-namespace-member enumerator)
+  likewise follows `p`'s projected namespace (along with its `RefRole::Nns`
+  prefix row when delegated). When distinct routes find shadows whose own
+  namespace is the answer (moved, or targeting a non-namespace-member
+  enumerator) in different namespaces, `projected_ref_owner` refuses with
+  `QualifierUnstable` (two routes through unmoved shadows naming a namespace
+  member keep that member's namespace); for a chained `RefRole::UsingDecl` row
+  whose route finds a namespace-scope shadow targeting a non-namespace-member
+  enumerator, every shadow introduced by that `Using` declaration must target a
+  non-namespace-member enumerator through a namespace-scope `using`-declaration.
+  It continues to fail closed if the underlying target entity itself is split
+  or unanswerable, if the shadow's target is already a namespace member in the
+  original program and the owning namespace does not move (preserving the
+  target's owner or its removal refusal unchanged), or if the route-found shadow
+  is class-scope (including inherited constructors `ConstructorUsingShadow`) or
   block-scope.
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
