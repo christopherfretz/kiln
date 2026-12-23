@@ -560,15 +560,15 @@ struct L { int a; }; Gen<reflect_constant(L{3})> l; Gen<reflect_object(arr[1])> 
 ";
     parse("values", src, |u| {
         let ast = u.ast;
-        let (o, p, d) = (of(ast, "o"), of(ast, "p"), of(ast, "d"));
-        assert!(o != p && o != d && p != d, "{o:?} {p:?} {d:?}");
-        let v = entity(ast, "d").0;
-        let ReflectedEntity::Object(c) = o else { panic!("{o:?}") };
+        let [object, value, var] = ["o", "p", "d"].map(|x| of(ast, x));
+        assert!(object != value && object != var && value != var, "{object:?} {value:?} {var:?}");
+        let var = entity(ast, "d").0;
+        let ReflectedEntity::Object(c) = object else { panic!("{object:?}") };
         let Some(Scalar::Pointer { base, offset: 0, .. }) = ast.consts.scalar(c) else {
             panic!("a pointer")
         };
-        assert_eq!(base, PtrBase::Decl(v));
-        assert!(matches!(p, ReflectedEntity::Value(_)), "{p:?}");
+        assert_eq!(base, PtrBase::Decl(var));
+        assert!(matches!(value, ReflectedEntity::Value(_)), "{value:?}");
         let ReflectedEntity::Value(seven) = of(ast, "seven") else { panic!("a value") };
         assert!(matches!(ast.consts.scalar(seven), Some(Scalar::Int { .. })));
         // A class value is its template parameter object, whose content is
