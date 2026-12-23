@@ -5,8 +5,8 @@
 // pattern that depends on no template parameter (`Drop<P>`, CWG1391).
 // `Hard` would be an error outside the immediate context, so each call below
 // is valid only because the type is not formed. clang 19 and 22 agree. g++
-// rejects them, except the calls that leave the pack no argument and those
-// that deduce no `P` at all.
+// rejects them, except the calls that leave the pack no argument, those
+// that deduce no `P` at all and those of `direct`.
 //@ std: c++20
 template <int N> struct R { char c[N]; };
 template <class...> struct List {};
@@ -30,6 +30,16 @@ static_assert(sizeof(box(List<E<2>>(), &d, &d)) == 2);
 static_assert(sizeof(box(List<E<3>, int>(), nullptr)) == 2);
 static_assert(sizeof(box(List<E<4>>())) == 2);
 static_assert(sizeof(box(List<>(), nullptr)) == 2);
+
+// The arguments deduce every element, and another length than the list.
+template <class... P> typename Hard<List<P...>>::type direct(List<P...>, P *...);
+R<2> direct(...);
+extern E<27> *e27;
+extern E<28> *e28;
+extern int *ip;
+static_assert(sizeof(direct(List<E<27>>(), e27, ip)) == 2);
+static_assert(sizeof(direct(List<E<28>, int>(), e28)) == 2);
+static_assert(sizeof(direct(List<E<29>>())) == 2);
 
 template <class... P> typename Hard<List<P...>>::type only(typename Box<P>::type *...);
 template <class...> R<2> only(...);
@@ -55,6 +65,16 @@ static_assert(sizeof(drop(List<E<17>>())) == 2);
 template <class... P> typename Hard<List<P...>>::type dronly(int, Drop<P>...);
 R<2> dronly(...);
 static_assert(sizeof(dronly(1, nullptr)) == 2);
+
+// Also for the elements of an explicitly given pack if the pattern names
+// another pack too.
+template <class, class> using Drop2 = int *;
+template <class... P, class... Q> typename Hard<List<Q...>>::type both(List<Q...>, Drop2<P, Q>...);
+template <class...> R<2> both(...);
+static_assert(sizeof(both<int>(List<E<31>>(), 1)) == 2);
+static_assert(sizeof(both<int, int>(List<E<32>, int>(), 1, nullptr)) == 2);
+static_assert(sizeof(both<int, int>(List<E<33>, int>(), nullptr, 1)) == 2);
+static_assert(sizeof(both<int>(List<E<34>, int>(), 1, nullptr)) == 2);
 
 // Nor are the associated constraints checked.
 template <class... P>
