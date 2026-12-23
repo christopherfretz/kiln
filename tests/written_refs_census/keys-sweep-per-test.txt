@@ -695,6 +695,10 @@ tests/conformance/written_refs/lambda-param-partial-place.cpp unrecorded-selecti
 tests/conformance/written_refs/late-charge-selection.cpp unrecorded-selection=4
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
 tests/conformance/written_refs/operators-udir-class.cpp unrecorded-selection=1
+tests/conformance/written_refs/partial-arg-closure-key-name.cpp unrecorded-selection=4
+tests/conformance/written_refs/partial-arg-offsetof.cpp unrecorded-selection=2
+tests/conformance/written_refs/partial-arg-reflect-name.cpp unrecorded-selection=3
+tests/conformance/written_refs/partial-arg-requires-unrowed-name.cpp unrecorded-selection=1
 tests/conformance/written_refs/pseudo-dtor-late-and-arrow-attempt.cpp unrecorded-selection=29
 tests/conformance/written_refs/pseudo-dtor-void-t-attempt.cpp unrecorded-selection=23
 tests/conformance/written_refs/qualified-dependent-id-enclosing.cpp unrecorded-selection=1
