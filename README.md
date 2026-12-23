@@ -75,3 +75,63 @@ coord/ (second set; clang 19 = clang 22 first, then g++ 14, then kiln at main):
           clang a=1 c=2 n=2 (never initialized)     g++ a=1 c=4 n=4     kiln a=3 c=4 n=4
   ei.cpp  explicit instantiation between ordinary variables: clang and kiln a=2 m=1 c=3, g++ a=1 m=2 c=3;
           -DEARLY (an earlier implicit requirement): all a=2 m=1 c=3  (first requirement wins)
+
+client3/<name>/{pre,post}/m.cpp with dep/d.h: third set (exit codes pre -> post below). iu_*: a variable
+with a start-up moment is required only THROUGH the initializer of a variable first required in a default
+argument / default member initializer (plain: that variable has dynamic initialization; const: it is
+constant-initialized): the entry of the inner variable must carry IF_USED too (inherited at any depth
+and through the queue). cc_*: the same exchange of two functions for a variable template, a member
+variable template, a class template member and a constexpr one. Same acceptance as client2.
+  iu_plain_V_defarg          clang 7->7     g++ 50->7   
+  iu_plain_V_nsdmi           clang 7->7     g++ 50->7   
+  iu_plain_N_defarg          clang 7->7     g++ 50->7   
+  iu_plain_N_nsdmi           clang 7->7     g++ 50->7   
+  iu_plain_O_defarg          clang 7->7     g++ 50->7   
+  iu_plain_O_nsdmi           clang 7->7     g++ 50->7   
+  iu_const_V_defarg          clang 7->7     g++ 50->7   
+  iu_const_V_nsdmi           clang 7->7     g++ 50->7   
+  iu_const_N_defarg          clang 7->7     g++ 50->7   
+  iu_const_N_nsdmi           clang 7->7     g++ 50->7   
+  iu_const_O_defarg          clang 7->7     g++ 50->7   
+  iu_const_O_nsdmi           clang 7->7     g++ 50->7   
+  iu_plain_V_memdefarg       clang 7->7     g++ 50->7   
+  iu_plain_V_lam             clang 7->7     g++ 50->7   
+  iu_plain_V_local           clang 7->7     g++ 50->7   
+  iu_plain_V_nested          clang 7->7     g++ 50->7   
+  iu_plain_V_arg             clang 7->7     g++ 50->7   
+  iu_plain_V_defarg_call     clang 7->7     g++ 50->7   
+  iu_plain_V_defarg_size     clang 7->7     g++ 50->7   
+  iu_plain_V_defarg_member   clang 7->7     g++ 50->7   
+  iu_plain_V_defarg_base     clang 7->7     g++ 50->7   
+  iu_const_V_memdefarg       clang 7->7     g++ 50->7   
+  iu_const_V_lam             clang 7->7     g++ 50->7   
+  iu_const_V_local           clang 7->7     g++ 50->7   
+  iu_const_V_nested          clang 7->7     g++ 50->7   
+  iu_const_V_arg             clang 7->7     g++ 50->7   
+  iu_const_V_defarg_call     clang 7->7     g++ 50->7   
+  iu_const_V_defarg_size     clang 7->7     g++ 50->7   
+  iu_const_V_defarg_member   clang 7->7     g++ 50->7   
+  iu_const_V_defarg_base     clang 7->7     g++ 50->7   
+  iu_late_const              clang 50->7    g++ 50->7   
+  iu_late_plain              clang 7->7     g++ 50->7   
+  iu_right_gap               clang 7->7     g++ 7->7    
+  iu_right_hidden            clang 7->7     g++ 7->7    
+  cc_vt_defarg               clang 18->33   g++ 18->18  
+  cc_vt_nsdmi                clang 18->33   g++ 18->18  
+  cc_vt_none                 clang 18->33   g++ 18->33  
+  cc_vt_cross                clang 33->33   g++ 33->18  
+  cc_wt_defarg               clang 18->33   g++ 18->18  
+  cc_wt_nsdmi                clang 18->33   g++ 18->18  
+  cc_wt_none                 clang 18->33   g++ 18->33  
+  cc_wt_cross                clang 33->33   g++ 33->18  
+  cc_ct_defarg               clang 18->33   g++ 18->18  
+  cc_ct_nsdmi                clang 18->33   g++ 18->18  
+  cc_ct_none                 clang 18->33   g++ 18->33  
+  cc_ct_cross                clang 33->33   g++ 33->18  
+  cc_zt_defarg               clang 18->33   g++ 18->18  
+  cc_zt_nsdmi                clang 18->33   g++ 18->18  
+  cc_zt_none                 clang 18->33   g++ 18->33  
+  cc_zt_cross                clang 33->33   g++ 33->18  
+
+coord/iu.cpp: N<1>::m required through vt<1> named in a default argument; h uses vt<1>, f uses N<2>::m:
+          clang N1=1 N2=2 (-DSWAP: N1=2 N2=1)   g++ N1=1 N2=2 in both   kiln at main N1=2 N2=1 in both
