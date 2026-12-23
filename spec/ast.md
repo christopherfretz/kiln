@@ -29469,7 +29469,10 @@ is refused by the `static initialization verdicts` component
 (`FORMAT_VERSION` unchanged). A module image carries `eval` as §9.2 says
 and never the facts or bits 24 and 25: its writer masks them
 (`VarSpec::without_static_init_fact`), and an importer's own definitions
-get its own facts.
+get its own facts. An image written before WP-5584 can hold a value of an
+inline variable that its declaration does not give, so it is refused by its
+version (`IMAGE_VERSION` 234) and the module's source is replayed
+(spec/modules.md §11.11).
 
 ### 25.6 Self-check
 

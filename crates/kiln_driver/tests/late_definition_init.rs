@@ -387,3 +387,40 @@ fn imported_inline_variable() {
         }
     }
 }
+
+/// A module file whose declaration image has version 225, the last one before
+/// variables got their verdict at the declaration: such an image can hold 30
+/// for `v`, so an importer refuses it and replays the source the file holds.
+/// The number is written out so that the test fails if the version goes back.
+#[test]
+fn image_from_before_the_verdict_is_refused() {
+    use kiln_pp::bmi;
+    let dir = scratch::scratch("late_definition_init_old_image");
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let (interface, pcm, main) = (file("M.cppm"), file("M.pcm"), file("main.cpp"));
+    std::fs::write(
+        &interface,
+        "export module M;\nconstexpr int f();\nexport inline int v = f();\n\
+         constexpr int f() { return __builtin_is_constant_evaluated() ? 30 : 55; }\n",
+    )
+    .unwrap();
+    let image = "-fkiln-bmi-image";
+    output(&[TRIPLE, image, "-x", "c++-module", "--precompile", &interface, "-o", &pcm]);
+    let mut capsule = bmi::read_file(Path::new(&pcm)).unwrap();
+    let section = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+    section.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
+    std::fs::write(&pcm, bmi::write(&capsule)).unwrap();
+
+    let text = "import M;\nint main() { const int *p = &v; return *p; }\n";
+    let import = format!("-fmodule-file=M={pcm}");
+    let (all, got) = module_value(Path::new(&main), text, &[image, &import]);
+    assert_eq!(got, "55", "{all}");
+    let o = kiln(&[TRIPLE, image, "-v", "-fsyntax-only", &import, &main]).output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    let want = format!(
+        "replayed 'M': its declaration image version is 225, expected {}",
+        kiln_sema::MODULE_IMAGE_VERSION
+    );
+    assert!(err.contains(&want), "{err}");
+}
