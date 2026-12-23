@@ -737,6 +737,8 @@ impl Sema<'_, '_> {
         // implicit declaration; spec/sema-class.md §4.12).
         if let Some(pe) = pattern_eq {
             self.builder().member_of_spec(r, f, pe);
+        } else {
+            self.repeat_constraint_region(f, &[s]);
         }
         let _ = self.special.cmp.implicit_eq.insert(s, f);
         f

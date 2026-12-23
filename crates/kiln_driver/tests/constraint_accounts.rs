@@ -1423,3 +1423,65 @@ fn guides_account_over_a_pch_and_a_module() {
         assert!(key.contains(" unaccounted=? ") && key.contains(" cert=0"), "{key}");
     }
 }
+
+const ORDERING: &str = "namespace std { struct strong_ordering { int v;\n\
+    static const strong_ordering equal, less, greater;\n\
+    friend constexpr bool operator==(strong_ordering, int) { return true; }\n\
+    friend constexpr bool operator<(strong_ordering, int) { return false; } };\n\
+    inline constexpr strong_ordering strong_ordering::equal{0}, strong_ordering::less{-1}, strong_ordering::greater{1}; }\n";
+
+/// Checks that the `operator==` implicitly declared for a defaulted
+/// `operator<=>` ([class.compare.default]/5) has the key of the same
+/// `operator==` written: `class` has `OP` where the function's type and name
+/// belong.
+fn same_equality(name: &str, class: &str, expected: &str) {
+    let program = |op: &str| {
+        format!(
+            "{ORDERING}{CONCEPT2}struct N {{ static constexpr bool w = false; }};\n{}",
+            class.replace("OP", op)
+        )
+    };
+    let form = program("std::strong_ordering operator<=>");
+    same_keys(name, "operator==", &[], &form, &program("bool operator=="), &[expected]);
+}
+
+/// The implicit `operator==` is declared with the trailing requires-clause of
+/// the `operator<=>`, so its key accounts the names of that clause.
+#[test]
+fn implicit_equality_accounts_the_clause_of_the_three_way_comparison() {
+    let value = "rows=1 unaccounted=0 cert=1; made=expr 'v' -> Y::v; ";
+    let spec = format!("<Y> {value}place=written:operator; root[0]=Y::v");
+    same_equality(
+        "equality-member",
+        "template<class T> struct W { int v; OP(const W&) const requires (T::v) = default; };\n\
+         bool e = W<Y>{1} == W<Y>{1};\n",
+        &spec,
+    );
+    same_equality(
+        "equality-friend",
+        "template<class T> struct W { int v; friend OP(const W&, const W&) requires (T::v) = default; };\n\
+         bool e = W<Y>{1} == W<Y>{1};\n",
+        &spec,
+    );
+    same_equality(
+        "equality-local-class",
+        "template<class T> int f(T) { struct W { int v; OP(const W&) const requires (T::v) = default; };\n\
+         return W{1} == W{1}; }\nint a = f(Y());\n",
+        &spec.replace("written:", "spec:"),
+    );
+    same_equality(
+        "equality-member-template",
+        "template<class T> struct M { template<class U> struct W { int v;\n\
+         OP(const W&) const requires (T::v && U::w) = default; }; };\n\
+         bool e = M<Y>::W<Y>{1} == M<Y>::W<Y>{1};\n",
+        "<Y> rows=2 unaccounted=0 cert=1; made=expr 'v' -> Y::v; made=expr 'w' -> Y::w; \
+         place=written:operator; root[0]=Y::v; root[1]=Y::w",
+    );
+    same_equality(
+        "equality-unsatisfied",
+        "template<class T> struct W { int v; OP(const W&) const requires (T::w) = default; };\n\
+         template<class T> constexpr bool q = requires(W<T> z) { z == z; };\nstatic_assert(!q<N>);\n",
+        "<N> rows=1 unaccounted=0 unsatisfied cert=1; made=expr 'w' -> N::w; \
+         place=spec-entry:operator; root[0]=N::w",
+    );
+}

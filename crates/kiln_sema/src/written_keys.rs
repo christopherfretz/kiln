@@ -2640,7 +2640,8 @@ impl Sema<'_, '_> {
             // owner.
             if of_template(d)
                 || (self.kind_of(d) == DeclKind::Var
-                    && from.is_some_and(|p| p != d && of_template(p)))
+                    && self.ast.spec_info(d).is_none()
+                    && from.is_some_and(of_template))
             {
                 return true;
             }
