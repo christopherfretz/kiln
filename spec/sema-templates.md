@@ -7709,10 +7709,19 @@ the enclosing arguments: such an atom becomes `false` when the alias
 guide comes from an implicit one (`Substituter::constraint_of`; a
 concept-id that does not substitute is first replaced by its concept's
 constraint, [temp.constr.normal]/1.4, whose atoms need not name the
-invalid argument), and
-drops the alias guide when it comes from a written one (WP-5730 is to
-decide that form, pinned by
-`.../p3-alias-guide-written-guide-atom-wp5730.cpp`). clang 19 and 22
+invalid argument), and drops the alias guide when it comes from a written
+one (WP-5730 is to decide that form, pinned by
+`.../p3-alias-guide-written-guide-atom-wp5730.cpp`). That a failing atom is
+not a failed substitution of [over.match.class.deduct]/4 is a reading: it
+follows from [temp.inst] (a requires-clause is not instantiated along) and
+[temp.constr.atomic]/3, /4 does not say it. Known gap (WP-5702): every such `false`,
+and every atom of an expanded concept-id, is a node of its own, so two
+guides that share `C<typename O::x>` no longer share an atomic constraint
+([temp.constr.atomic]/2) and are ambiguous through the alias template where
+`M<Z>::G` takes the more constrained one, as with clang 19 and 22
+(`alias_guides_do_not_share_an_unsatisfied_atom` in
+`crates/kiln_parse/tests/templ.rs`, the rest of the ordering in
+`guide_order_with_unsatisfied_atoms`). clang 19 and 22
 report an error for the class template's clause and keep a constructor's
 lazy. clang 19 leaves a constructor's trailing
 requires-clause out of the implicit guide, of any class template; kiln

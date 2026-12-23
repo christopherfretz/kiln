@@ -10,6 +10,7 @@ template <class X> concept Any = true;
 template <class O> struct M {
   template <class T> requires(O::nope || T::v) struct G { G(T, O) {} };
   template <class T> using A = G<T>;
+  template <class T> using A2 = G<T>;
   template <class T> requires(T::v || O::nope) struct H { T t; O o; };
   template <class T> using B = H<T>;
   template <class T> struct K { K(T, O) requires(O::nope || T::v) {} };
@@ -23,7 +24,7 @@ template <class O> struct M {
 };
 M<Z>::G g{Y(), Z()};
 M<Z>::A a{Y(), Z()};
-M<Z>::A a2 = a;
+M<Z>::A2 a2 = a;
 M<Z>::B b{Y(), Z()};
 M<Z>::C c{Y(), Z()};
 M<Z>::E e{Y(), Z()};

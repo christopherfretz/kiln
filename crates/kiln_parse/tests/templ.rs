@@ -3,7 +3,8 @@
 
 mod common;
 
-use common::parse;
+use common::{opts19, parse, parse_with};
+use kiln_parse::ParseOptions;
 
 /// §2.1: each rule of the kind decision, one parameter per rule, in a list
 /// whose defaulted parameters come last so no ordering rule fires.
@@ -171,4 +172,100 @@ fn explicit_instantiation_typo_declares_nothing() {
         p.dump.lines().filter(|l| l.contains("-ClassTemplateSpecializationDecl ")).filter(is_v);
     assert_eq!(specs.count(), 4, "{}", p.dump);
     assert!(!p.diags.iter().any(|d| d.contains("ambiguous")), "{}", p.diags.join("\n"));
+}
+
+/// [temp.constr.order]: deduction guides whose constraints hold an atomic
+/// constraint the enclosing argument makes invalid, through `M<Z>::G` and
+/// through the alias template `M<Z>::A` (`spec/sema-templates.md` §6.6). The
+/// same concept over the same argument is one atom and orders them; two
+/// failing atoms are never equal. Here and not in the conformance corpus: two
+/// constrained guides of one alias template share a written-reference key
+/// header (WP-5740), which stops the corpus's keys sweep.
+#[test]
+fn guide_order_with_unsatisfied_atoms() {
+    let src = r"
+struct Y { static constexpr bool v = true, w = true; };
+struct Z { static constexpr bool v = false, w = true; };
+template <class X> concept Has = X::v;
+template <class X> concept No = X::nope;
+template <class X> concept Size = sizeof(X) == 4;
+template <class X> concept C1 = X::w;
+template <class X> concept C2 = C1<X> && X::v;
+
+#define GUIDES(Name, First, Second) \
+  template <class O> struct Name { \
+    template <class T> struct G { \
+      int r; \
+      template <class Q> requires First constexpr G(T, Q) : r(1) {} \
+      template <class Q> requires Second constexpr G(T, Q) : r(2) {} \
+    }; \
+    template <class T> using A = G<T>; \
+  }; \
+  template <class T> \
+  constexpr auto g##Name(int) -> decltype(typename Name<Z>::G(T{}, 1), 1) { \
+    return typename Name<Z>::G(T{}, 1).r; \
+  } \
+  template <class T> constexpr int g##Name(long) { return 0; } \
+  template <class T> \
+  constexpr auto a##Name(int) -> decltype(typename Name<Z>::A(T{}, 1), 1) { \
+    return typename Name<Z>::A(T{}, 1).r; \
+  } \
+  template <class T> constexpr int a##Name(long) { return 0; }
+
+// One atom: the second is more constrained.
+GUIDES(Shared, (Has<typename O::x> || C1<T>), (Has<typename O::x> || C2<T>))
+static_assert(gShared<Y>(0) == 2);
+GUIDES(Kept, (No<O> || C1<T>), (No<O> || C2<T>))
+static_assert(gKept<Y>(0) == 2 && aKept<Y>(0) == 2);
+
+// Two expressions, two concepts or two arguments are two atoms: ambiguous,
+// the fallback.
+GUIDES(Plain, (O::a || C1<T>), (O::b || C2<T>))
+static_assert(gPlain<Y>(0) == 0 && aPlain<Y>(0) == 0);
+static_assert(gPlain<Z>(0) == 1 && aPlain<Z>(0) == 1);
+GUIDES(Mapping, (Size<typename O::x> || C1<T>), (Size<typename O::y> || C2<T>))
+static_assert(gMapping<Y>(0) == 0 && aMapping<Y>(0) == 0);
+static_assert(gMapping<Z>(0) == 1 && aMapping<Z>(0) == 1);
+GUIDES(Rest, (O::a || C1<T>), (O::b || C1<T>))
+static_assert(gRest<Y>(0) == 0 && aRest<Y>(0) == 0);
+
+// A failing atom in the more constrained one only.
+GUIDES(Extra, (C1<T>), (C1<T> && (Size<typename O::x> || C2<T>)))
+static_assert(gExtra<Y>(0) == 2 && aExtra<Y>(0) == 2);
+static_assert(gExtra<Z>(0) == 1 && aExtra<Z>(0) == 1);
+";
+    parse_with(src, &opts19()).assert_clean();
+    parse_with(src, &ParseOptions { clang_compat: 22, ..opts19() }).assert_clean();
+}
+
+/// [temp.constr.atomic]/2: `Has<typename O::x>` in both clauses is one atomic
+/// constraint, not satisfied for `Z`, so the second constructor is the more
+/// constrained one, and `M<Z>::A` below should be accepted. Through an alias
+/// template each guide gets a `false` of its own for the atom, so the two are
+/// ambiguous, as with clang 19 and 22. This pins a rejection kiln should not
+/// give; WP-5702 corrects it.
+#[test]
+fn alias_guides_do_not_share_an_unsatisfied_atom() {
+    let src = r"
+struct Y { static constexpr bool v = true, w = true; };
+struct Z { static constexpr bool v = false; };
+template <class X> concept Has = X::v;
+template <class X> concept C1 = X::v;
+template <class X> concept C2 = C1<X> && X::w;
+template <class O> struct M {
+  template <class T> struct G {
+    constexpr G(T, int) requires(Has<typename O::x> || C1<T>) {}
+    constexpr G(T, int) requires(Has<typename O::x> || C2<T>) {}
+  };
+  template <class T> using A = G<T>;
+};
+constexpr M<Z>::A a{Y{}, 1};
+";
+    for p in [
+        parse_with(src, &opts19()),
+        parse_with(src, &ParseOptions { clang_compat: 22, ..opts19() }),
+    ] {
+        p.assert_diag("error: ambiguous deduction for template arguments of 'M<Z>::A'");
+        assert_eq!(p.problems().len(), 1, "{:?}", p.problems());
+    }
 }
