@@ -23,3 +23,12 @@ namespace acme { struct L { L(E); }; int touch(L); int operator+(L, L); }
 int f2 = f(acme::E{});
 int g2 = g(acme::E{});
 D<acme::E> d2;
+
+// No candidate fits: the row has what the lookups found all the same. Its
+// routes name them, so the dump prints the set only for its `incomplete`.
+namespace acme { int miss(E, int); template <class T> int miss(T *, int); }
+template <class T> struct K {};
+template <class T> int tf(int);
+template <class T> auto h(T t) -> decltype(miss(t, &tf<K<int>>));
+int h(...);
+int h1 = h(acme::E{});

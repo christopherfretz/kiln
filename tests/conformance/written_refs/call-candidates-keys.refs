@@ -45,6 +45,17 @@
 25:3-25:7  nns  'acme' -> acme@8:11 in=d2@25:12 routes=ord(::->acme@22:11)
 25:9-25:10  type  'E' -> acme::E@8:25 q=25:3 in=d2@25:12 routes=qual(acme@8:11->acme::E@8:25)
 25:1-25:2  template  'D' -> D@19:59 in=d2@25:12 routes=ord(::->D@19:59)
+29:27-29:28  type  'E' -> acme::E@8:25 in=(anonymous)@29:28 routes=ord(acme@8:11->acme::E@8:25)
+29:64-29:65  type  'T' -> T@29:52 in=(anonymous)@29:67
+32:27-32:28  type  'T' -> T@32:17 in=t@32:29
+32:44-32:48  expr  'miss' -> (dependent) in=h@32:25 held def=0+adl
+32:44-32:48  expr  'miss' -> (unresolved) key=deduce:h(type-parameter-0-0) -> decltype(miss(function-parameter-0-0:type-parameter-0-0, &tf<K<int>>(int) -> int template<type-parameter-0-0>)) template<type-parameter-0-0><acme::E>#signature/e0 how=adl adl-ns=acme@8:11 adl-cls=acme::E@8:25 adl-bring=acme@8:11<-acme::E@8:25 routes=adl-ns(acme@8:11->acme::miss@29:22),adl-ns(acme@8:11->acme::miss@29:59) cand=adl(acme::miss@29:22,acme::miss@29:59)+incomplete:template-id failed
+32:49-32:50  expr  't' -> t@32:29 in=h@32:25
+32:56-32:57  template  'K' -> K@30:27 in=h@32:25 routes=ord(::->K@30:27)
+32:53-32:55  expr  'tf' -> tf<K<int>>@31:24 found=tf@31:24 in=h@32:25 routes=ord(::->tf@31:24)
+34:10-34:11  expr  'h' -> h@33:5 in=h1@34:5 adl-ns=acme@8:11 adl-cls=acme::E@8:25 adl-bring=acme@8:11<-acme::E@8:25 routes=ord(::->h@33:5) cand=ord(h@32:25,h@33:5)+adl()
+34:12-34:16  nns  'acme' -> acme@8:11 in=h1@34:5 routes=ord(::->acme@29:11)
+34:18-34:19  type  'E' -> acme::E@8:25 q=34:12 in=h1@34:5 routes=qual(acme@8:11->acme::E@8:25)
 keys  key=deduce:f(type-parameter-0-0) -> decltype(touch(function-parameter-0-0:type-parameter-0-0) , typename type-parameter-0-0::none()) template<type-parameter-0-0><acme::E>#signature/e0 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:f(type-parameter-0-0) -> decltype(touch(function-parameter-0-0:type-parameter-0-0) , typename type-parameter-0-0::none()) template<type-parameter-0-0><acme::E>#signature/e0 fail=sema_typename_nested_not_found at=11:66
 keys  key=deduce:f(type-parameter-0-0) -> decltype(touch(function-parameter-0-0:type-parameter-0-0) , typename type-parameter-0-0::none()) template<type-parameter-0-0><acme::E>#signature/e0 place=written:expr@15:10
@@ -57,6 +68,10 @@ keys  key=deduce:g(type-parameter-0-0) -> decltype(function-parameter-0-0:type-p
 keys  key=deduce:g(type-parameter-0-0) -> decltype(function-parameter-0-0:type-parameter-0-0 + function-parameter-0-0:type-parameter-0-0 , typename type-parameter-0-0::none()) template<type-parameter-0-0><acme::E>#signature/e0 place=written:expr@24:10
 keys  key=deduce:g(type-parameter-0-0) -> decltype(function-parameter-0-0:type-parameter-0-0 + function-parameter-0-0:type-parameter-0-0 , typename type-parameter-0-0::none()) template<type-parameter-0-0><acme::E>#signature/e0 discarded-only=candidate:g(type-parameter-0-0) -> decltype(function-parameter-0-0:type-parameter-0-0 + function-parameter-0-0:type-parameter-0-0 , typename type-parameter-0-0::none()) template<type-parameter-0-0>@12:25 for=written:expr@16:10@16:10
 keys  key=deduce:g(type-parameter-0-0) -> decltype(function-parameter-0-0:type-parameter-0-0 + function-parameter-0-0:type-parameter-0-0 , typename type-parameter-0-0::none()) template<type-parameter-0-0><acme::E>#signature/e0 discarded-only=candidate:g(type-parameter-0-0) -> decltype(function-parameter-0-0:type-parameter-0-0 + function-parameter-0-0:type-parameter-0-0 , typename type-parameter-0-0::none()) template<type-parameter-0-0>@12:25 for=written:expr@24:10@24:10
+keys  key=deduce:h(type-parameter-0-0) -> decltype(miss(function-parameter-0-0:type-parameter-0-0, &tf<K<int>>(int) -> int template<type-parameter-0-0>)) template<type-parameter-0-0><acme::E>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:h(type-parameter-0-0) -> decltype(miss(function-parameter-0-0:type-parameter-0-0, &tf<K<int>>(int) -> int template<type-parameter-0-0>)) template<type-parameter-0-0><acme::E>#signature/e0 fail=sema_ovl_no_viable_function_in_call at=32:44
+keys  key=deduce:h(type-parameter-0-0) -> decltype(miss(function-parameter-0-0:type-parameter-0-0, &tf<K<int>>(int) -> int template<type-parameter-0-0>)) template<type-parameter-0-0><acme::E>#signature/e0 place=written:expr@34:10
+keys  key=deduce:h(type-parameter-0-0) -> decltype(miss(function-parameter-0-0:type-parameter-0-0, &tf<K<int>>(int) -> int template<type-parameter-0-0>)) template<type-parameter-0-0><acme::E>#signature/e0 discarded-only=candidate:h(type-parameter-0-0) -> decltype(miss(function-parameter-0-0:type-parameter-0-0, &tf<K<int>>(int) -> int template<type-parameter-0-0>)) template<type-parameter-0-0>@32:25 for=written:expr@34:10@34:10
 keys  key=default:D@19:59<acme::E>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:D@19:59<acme::E>#1 place=written:template@20:1
 keys  key=default:D@19:59<acme::E>#1 place=written:template@25:1
