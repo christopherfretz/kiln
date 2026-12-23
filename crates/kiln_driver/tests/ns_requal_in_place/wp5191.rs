@@ -1639,6 +1639,17 @@ template<class T> int call_tb(T& r) { return r.TB<int>::k(); }\n\
 template<class T> int call_tb_kw(T* p) { return p->template TB<int>::k(); }\n\
 template<class T> void call_dtor_unqual(T* p) { p->~Base(); }\n\
 template<class T> void call_dtor_qual(T* p) { p->Base::~Base(); }\n\
+template<class T> int call_rooted(T* p) { return p->::legacy::Base::m(); }\n\
+namespace In { struct IBase { int m() { return 4; } }; }\n\
+template<class U> using AT = TB<U>;\n\
+struct Conc : Base, In::IBase, TB<int> {};\n\
+template<class T> int call_nsq(T* p) { return p->In::IBase::m(); }\n\
+template<class T> int call_tb_nsarg(T* p) { return p->TB<In::IBase>::k(); }\n\
+template<class T> struct DB : T { int g() { return this->Base::m(); } };\n\
+template<class T> struct NDB : Conc {\n\
+  int zj() { return this->In::IBase::m(); }\n\
+  int zt() { return this->AT<T>::k(); }\n\
+};\n\
 inline int call_concrete(Der* p) { return p->legacy::Base::m(); }\n\
 }\n";
 
@@ -1698,6 +1709,14 @@ fn dependent_member_access_qualifier_refuses_with_named_reason() {
                 row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->~Base();", 4, RefRole::Type);
             let dtor_qual_first =
                 row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->Base::~Base();", 3, RefRole::Type);
+            let nsq_in =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->In::IBase::m();", 3, RefRole::Nns);
+            let nsq_ibase =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->In::IBase::m();", 7, RefRole::Nns);
+            let tb_nsarg_tb =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->TB<In::IBase>::k();", 3, RefRole::Nns);
+            let this_base =
+                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->Base::m();", 6, RefRole::Nns);
 
             for (label, id) in [
                 ("p->Base::m()", base_nns),
@@ -1706,11 +1725,20 @@ fn dependent_member_access_qualifier_refuses_with_named_reason() {
                 ("p->template TB<int>::k()", tb_kw_nns),
                 ("p->~Base()", dtor_unqual),
                 ("p->Base::~Base()", dtor_qual_first),
+                ("p->In::IBase::m() [In]", nsq_in),
+                ("p->In::IBase::m() [IBase]", nsq_ibase),
+                ("p->TB<In::IBase>::k() [TB]", tb_nsarg_tb),
+                ("this->Base::m()", this_base),
             ] {
                 assert_eq!(
                     fe.ast.written_refs.route_state(id),
                     kiln_ast::written_refs::RouteState::NotInScope,
                     "{compat}, {label}: must stay NotInScope"
+                );
+                assert_eq!(
+                    session.projected_ref_owner(id),
+                    Err(R::DependentMemberQualifier),
+                    "{compat}, {label}: projected_ref_owner must refuse with DependentMemberQualifier"
                 );
                 assert_eq!(
                     respell_admissible_projected(&session, id, 0, true),
@@ -1724,20 +1752,113 @@ fn dependent_member_access_qualifier_refuses_with_named_reason() {
                 );
             }
 
-            // Control: non-dependent object qualifier (`p->legacy::Base::m()` on concrete `Der*`)
-            // is unaffected and still certifies.
-            let concrete_ns =
-                row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->legacy::Base::m();", 3, RefRole::Nns);
-            assert_eq!(
-                respell_admissible_projected(&session, concrete_ns, 1, true),
-                Ok(acme.clone()),
-                "{compat}, concrete object qualifier rooted must still certify"
-            );
-            assert_eq!(
-                respell_admissible_projected(&session, concrete_ns, 1, false),
-                Ok(acme),
-                "{compat}, concrete object qualifier unrooted must still certify"
-            );
+            check_dep_member_qual_controls(fe, hdr, &session, compat, &acme);
         });
     }
+}
+
+fn check_dep_member_qual_controls(
+    fe: &FrontEnd<'_, '_>,
+    hdr: Loc,
+    session: &RequalSession<'_, '_>,
+    compat: &str,
+    acme: &[Symbol],
+) {
+    // Rooted dependent original `p->::legacy::Base::m()`: looked up
+    // from global scope only, so it keeps its routes and stays
+    // certifiable via in-place `respell_admissible` (WP-5523).
+    let rooted_legacy =
+        row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->::legacy::Base::m();", 5, RefRole::Nns);
+    let rooted_base =
+        row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->::legacy::Base::m();", 13, RefRole::Nns);
+    assert_eq!(
+        fe.ast.written_refs.route_state(rooted_legacy),
+        kiln_ast::written_refs::RouteState::Complete,
+        "{compat}, p->::legacy::Base::m() `legacy` must stay Complete"
+    );
+    assert_eq!(
+        fe.ast.written_refs.route_state(rooted_base),
+        kiln_ast::written_refs::RouteState::Complete,
+        "{compat}, p->::legacy::Base::m() `Base` must stay Complete"
+    );
+    let in_place =
+        RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+    assert_eq!(
+        respell_admissible(&in_place, rooted_legacy, 0, NsRef::Real(fe.ast.tu), false),
+        Ok(vec![]),
+        "{compat}, rooted dependent original `p->::legacy::Base::m()` must stay Ok([])"
+    );
+    assert_eq!(
+        respell_admissible_projected(session, rooted_legacy, 1, true),
+        Ok(acme.to_vec()),
+        "{compat}, rooted dependent `p->::legacy::Base::m()` must certify in split session"
+    );
+
+    // Control: non-dependent object qualifier (`p->legacy::Base::m()` on concrete `Der*`)
+    // is unaffected and still certifies.
+    let concrete_ns =
+        row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->legacy::Base::m();", 3, RefRole::Nns);
+    assert_eq!(
+        respell_admissible_projected(session, concrete_ns, 1, true),
+        Ok(acme.to_vec()),
+        "{compat}, concrete object qualifier rooted must still certify"
+    );
+    assert_eq!(
+        respell_admissible_projected(session, concrete_ns, 1, false),
+        Ok(acme.to_vec()),
+        "{compat}, concrete object qualifier unrooted must still certify"
+    );
+
+    // Template-argument names inside `p->TB<In::IBase>::k()` keep Complete routes
+    // and certify in requalification (only `TB` is member-qualified; WP-5523).
+    let targ_in =
+        row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->TB<In::IBase>::k();", 6, RefRole::Nns);
+    let targ_ibase =
+        row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "p->TB<In::IBase>::k();", 10, RefRole::Type);
+    for (label, id) in [("TB<In::IBase> In", targ_in), ("TB<In::IBase> IBase", targ_ibase)] {
+        assert_eq!(
+            fe.ast.written_refs.route_state(id),
+            kiln_ast::written_refs::RouteState::Complete,
+            "{compat}, {label} must keep Complete route"
+        );
+        assert!(
+            session.projected_ref_owner(id).is_ok(),
+            "{compat}, {label} projected_ref_owner must stay Ok"
+        );
+    }
+
+    // Current-instantiation `this->In::IBase::m()` without dependent bases (`NDB`)
+    // keeps Complete routes and certifies in requalification; `this->AT<T>::k()`
+    // also keeps Complete routes, while requalification refuses with
+    // `DependentMemberQualifier` because the access itself stays dependent (WP-5523).
+    let ndb_in = row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->In::IBase::m();", 6, RefRole::Nns);
+    let ndb_ibase =
+        row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->In::IBase::m();", 10, RefRole::Nns);
+    for (label, id) in [("NDB this->In", ndb_in), ("NDB this->IBase", ndb_ibase)] {
+        assert_eq!(
+            fe.ast.written_refs.route_state(id),
+            kiln_ast::written_refs::RouteState::Complete,
+            "{compat}, {label} must keep Complete route"
+        );
+        assert!(
+            session.projected_ref_owner(id).is_ok(),
+            "{compat}, {label} projected_ref_owner must stay Ok"
+        );
+    }
+    let ndb_at = row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->AT<T>::k();", 6, RefRole::Nns);
+    assert_eq!(
+        fe.ast.written_refs.route_state(ndb_at),
+        kiln_ast::written_refs::RouteState::Complete,
+        "{compat}, NDB this->AT<T>::k() `AT` keeps Complete route"
+    );
+    assert_eq!(
+        session.projected_ref_owner(ndb_at),
+        Err(R::DependentMemberQualifier),
+        "{compat}, NDB this->AT<T>::k() `AT` projected_ref_owner refuses"
+    );
+    assert_eq!(
+        respell_admissible_projected(session, ndb_at, 0, true),
+        Err(R::DependentMemberQualifier),
+        "{compat}, NDB this->AT<T>::k() `AT` requal refuses"
+    );
 }

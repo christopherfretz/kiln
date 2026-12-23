@@ -2015,3 +2015,87 @@ int use() { return int(legacy::a); }
         });
     }
 }
+
+#[test]
+fn wp5578_three_openings_group_split() {
+    let src = "\
+namespace ext { enum class E { a = 4 }; }
+namespace legacy { int f(); }
+namespace legacy { using ext::E::a; }
+namespace legacy { using ext::E::a; }
+int use() { return int(legacy::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let (ast, pp) = (fe.ast, fe.pp.record().unwrap());
+            let ops = openings(fe, "main.cpp", "legacy");
+            assert_eq!(ops.len(), 3);
+            let mason = ast.symbols().intern("mason");
+            let row = ref_in(fe, src, "legacy::a", "legacy::", RefRole::Expr);
+            for i in [1usize, 2] {
+                let s =
+                    RequalSession::with_retained_openings(ast, fe.sm, pp, &[ops[i]], mason, &[])
+                        .unwrap();
+                assert_eq!(
+                    s.projected_ref_owner(row),
+                    Err(R::QualifierUnstable),
+                    "c{compat} three openings move[{i}] -> QualifierUnstable"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn wp5578_export_block_module_group_split() {
+    let src = "\
+export module m;
+export namespace ext { enum class E { a = 4 }; }
+namespace legacy { export using ext::E::a; }
+namespace legacy { using ext::E::a; }
+int use() { return int(legacy::a); }
+";
+    let mod_args = ["-std=c++20", "--target=x86_64-unknown-linux-gnu", "-xc++-module"];
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_args(compat, &mod_args, |fe| {
+            let (ast, pp) = (fe.ast, fe.pp.record().unwrap());
+            let ops = openings(fe, "main.cpp", "legacy");
+            assert_eq!(ops.len(), 2);
+            let mason = ast.symbols().intern("mason");
+            let row = ref_in(fe, src, "legacy::a", "legacy::", RefRole::Expr);
+            let s = RequalSession::with_retained_openings(ast, fe.sm, pp, &[ops[0]], mason, &[])
+                .unwrap();
+            assert_eq!(
+                s.projected_ref_owner(row),
+                Err(R::QualifierUnstable),
+                "c{compat} export block split move[0] -> QualifierUnstable"
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5578_rename_merge_owner_primary_id() {
+    let src = "\
+namespace ext { enum class E { a = 4 }; }
+namespace p { using ext::E::a; }
+namespace q { using p::a; }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let (ast, pp) = (fe.ast, fe.pp.record().unwrap());
+            let p_primary = ns_primary(fe, "p");
+            let q_primary = ns_primary(fe, "q");
+            let q_path = [ast.symbols().intern("q")];
+            let ren = [(p_primary, q_path.as_slice())];
+            let cf = NsCounterfactual { rename_ns: &ren, ..NsCounterfactual::NONE };
+            let sess = RequalSession::new(ast, fe.sm, pp, &cf);
+            let own_row = ref_in(fe, src, "using p::a;", "using p::", RefRole::UsingDecl);
+            assert_eq!(
+                sess.projected_ref_owner(own_row),
+                Ok(NsRef::Real(q_primary)),
+                "c{compat} rename p->q merge answers primary of q"
+            );
+        });
+    }
+}

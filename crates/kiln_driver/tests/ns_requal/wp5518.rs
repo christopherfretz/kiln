@@ -94,6 +94,11 @@ fn parse_pinned<T: Send>(
             &[],
         )
         .unwrap();
+        super::assert_all_holders_agree_with_kind_in(
+            fe.ast,
+            &session,
+            &format!("wp5518 parse_pinned compat {compat} keys {keys}"),
+        );
         check(fe, &session)
     })
     .unwrap();
@@ -302,6 +307,11 @@ fn pch_restore_snaps(
         &[],
     )
     .unwrap();
+    super::assert_all_holders_agree_with_kind_in(
+        &tu.ast,
+        &session,
+        &format!("wp5518 pch compat {compat} keys {keys}"),
+    );
     needles
         .iter()
         .map(|&needle| {
@@ -348,6 +358,11 @@ fn direct_include_snaps(
             &[],
         )
         .unwrap();
+        super::assert_all_holders_agree_with_kind_in(
+            fe.ast,
+            &session,
+            &format!("wp5518 direct compat {compat} keys {keys}"),
+        );
         needles
             .iter()
             .map(|&needle| {
@@ -1209,6 +1224,11 @@ int run_hu() { return hu_fn(1); }
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(
+                    fe.ast,
+                    &session,
+                    &format!("wp5518 {ctx} iface"),
+                );
                 let lit_dep = find_macro_literal_containing(fe.ast, "hw<T>(lib::S(\"mod_123\"))");
                 assert_holders_eq(
                     fe.ast,
@@ -1262,6 +1282,11 @@ int run_hu() { return hu_fn(1); }
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(
+                    fe.ast,
+                    &session,
+                    &format!("wp5518 {ctx} mod consumer"),
+                );
                 let lit_dep = find_macro_literal_containing(fe.ast, "hw<T>(lib::S(\"mod_123\"))");
                 assert_holders_eq(
                     fe.ast,
@@ -1335,6 +1360,11 @@ int run_hu() { return hu_fn(1); }
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(
+                    fe.ast,
+                    &session,
+                    &format!("wp5518 {ctx} hu consumer"),
+                );
                 let lit = find_macro_literal_containing(fe.ast, "hu_arg");
                 assert_holders_eq(fe.ast, &session, lit, &exp_hu, &format!("{ctx} hu"));
             })
@@ -1689,6 +1719,11 @@ int run_edge_cases() {
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(
+                    fe.ast,
+                    &session,
+                    &format!("wp5518 {ctx} imported explicit spec"),
+                );
                 let lit = find_macro_literal_containing(fe.ast, "me_arg");
                 assert_holders_eq(
                     fe.ast,
@@ -1914,6 +1949,7 @@ int run() {
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(fe.ast, &session, &ctx);
                 let lit_me = find_macro_literal_eq(fe.ast, "me_arg");
                 assert_holders_eq(
                     fe.ast,
@@ -2016,6 +2052,7 @@ int use_g2() { return g2(1) + g2(2L); }
                     &[],
                 )
                 .unwrap();
+                super::assert_all_holders_agree_with_kind_in(fe.ast, &session, &ctx);
                 let lit = find_macro_literal_eq(fe.ast, "pg2_v");
                 assert_holders_eq(fe.ast, &session, lit, &expected_lam, &ctx);
             })

@@ -139,6 +139,37 @@ fn check_constant(src: &str, value: u8) {
     parse(&check, |_, _, _| {});
 }
 
+/// Shared agreement invariant (WP-5527 / WP-5534): on every reachable
+/// macro-delivered `StringLiteral` in `ast`, every holder `h` returned by
+/// `stringized_literal_holders` agrees identically with
+/// `stringized_literal_kind_in(session, h.holder, lit)`.
+fn assert_all_holders_agree_with_kind_in(ast: &Ast, session: &RequalSession<'_, '_>, ctx: &str) {
+    let names = kiln_ast::dump::AstNames::new(ast);
+    let reachable = ast.reachable_exprs();
+    for (idx, &is_reach) in reachable.iter().enumerate().take(ast.exprs.len() + 1).skip(1) {
+        if !is_reach {
+            continue;
+        }
+        let lit = kiln_ast::ExprId::new(u32::try_from(idx).unwrap());
+        if ast.exprs.get(lit).kind() != kiln_ast::expr::ExprKind::StringLiteral
+            || !ast.string_token_locs(lit).any(|l| l.is_valid() && !l.is_file())
+        {
+            continue;
+        }
+        let res = kiln_driver::stringized_literal_holders(session, lit);
+        for h in &res.holders {
+            let kind_in = kiln_driver::stringized_literal_kind_in(session, h.holder, lit);
+            assert_eq!(
+                h.kind,
+                kind_in,
+                "{ctx}: stringized_literal_holders disagrees with stringized_literal_kind_in for holder {} ({:?}) on {lit:?}",
+                names.decl_key(h.holder),
+                h.holder,
+            );
+        }
+    }
+}
+
 #[test]
 fn respelling_uses_the_renamed_descendant_path() {
     let src = concat!(
@@ -3942,3 +3973,6 @@ mod wp5527;
 
 #[path = "ns_requal/wp5543.rs"]
 mod wp5543;
+
+#[path = "ns_requal/wp5580.rs"]
+mod wp5580;

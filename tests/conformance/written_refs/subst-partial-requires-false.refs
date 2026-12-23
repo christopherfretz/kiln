@@ -389,8 +389,8 @@
 385:20-385:21  type  'T' -> T@384:17 in=PRelookFail@385:8
 385:32-385:33  type  'T' -> T@384:17 in=PRelookFail@385:8
 385:39-385:40  expr  't' -> t@385:34 in=PRelookFail@385:8
-385:41-385:48  nns  'RelookA' -> RelookA@371:11 in=PRelookFail@385:8 routes=ord(::->RelookA@371:11)
-385:50-385:55  nns  'Other' -> RelookA::Other@372:8 q=385:41 in=PRelookFail@385:8 routes=qual(RelookA@371:11->RelookA::Other@372:8)
+385:41-385:48  nns  'RelookA' -> RelookA@371:11 in=PRelookFail@385:8
+385:50-385:55  nns  'Other' -> RelookA::Other@372:8 q=385:41 in=PRelookFail@385:8
 385:57-385:58  member  'm' -> (dependent) q=385:50 in=PRelookFail@385:8
 385:8-385:19  spec-target  'PRelookFail' -> PRelookFail@381:35 in=PRelookFail@385:8
 400:19-400:20  type  'T' -> T@399:17 in=PH5MemRoot@400:8

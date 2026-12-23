@@ -19,9 +19,11 @@ use kiln_source::Loc;
 
 use super::RequalSession;
 mod call_op;
+mod friends;
 mod holders;
 mod stream;
 pub(super) use call_op::CallOpFound;
+pub(super) use friends::FriendIndex;
 pub(super) use holders::LiteralHoldersIndex;
 pub use holders::{
     HoldersInexactReason, StringizedHolder, StringizedHolders, stringized_literal_holders,
@@ -117,17 +119,16 @@ pub fn stringized_literal_kind_in(
 
 fn classify_argument(session: &RequalSession<'_, '_>, call: ExprId, i: usize) -> StringizedKind {
     let ast = session.ast;
-    let sm = session.sm;
     let ok = match ast.exprs.get(call).kind() {
         E::CXXOperatorCallExpr => {
-            (i == 1 && stream::accepts(ast, sm, call)) || call_op::accepts(session, call, i)
+            (i == 1 && stream::accepts(session, call)) || call_op::accepts(session, call, i)
         }
         E::CallExpr => {
             free_call(ast, call).is_some_and(|d| parameter(ast, d, i, true))
-                || static_member_call(ast, call, i)
+                || static_member_call(session, call, i)
         }
         E::CXXTemporaryObjectExpr | E::CXXConstructExpr => {
-            constructor(ast, call).is_some_and(|d| parameter(ast, d, i, false))
+            constructor(session, call).is_some_and(|d| parameter(ast, d, i, false))
         }
         _ => false,
     };
@@ -586,6 +587,10 @@ fn check_body_coverage(
                     if let Some(st) = i.init {
                         stmt_stack.push((st, branch_outside));
                     }
+                    // Defence in depth: walkers never enter non-R1 initializers, and
+                    // `is_r1_local_var` is fixed per VarDecl, so no program's answer
+                    // depends on this outside-eval mark today; one representative mark
+                    // per group is pinned by hand-built AST unit test.
                     if let Some(cv) = i.cond_var
                         && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
                     {
@@ -614,6 +619,11 @@ fn check_body_coverage(
                     expr_stack.push((w.cond, outside_eval, None));
                     stmt_stack.push((w.body, outside_eval));
                 }
+                // Defence in depth: `statements_for_holder` and `statements` never enter
+                // case labels, labels, attributed/range-for/expansion/try/asm/coroutine
+                // statements, and each position is fixed by syntax, so no program's answer
+                // depends on these outside-eval marks today; one representative mark per
+                // group is pinned by hand-built AST unit test.
                 S::CaseStmt => {
                     let c = *stmts.case_data(s);
                     expr_stack.push((c.lhs, true, None));
@@ -770,6 +780,11 @@ fn check_body_coverage(
             }
             match n.kind() {
                 E::CXXDefaultArgExpr | E::CXXDefaultInitExpr => continue,
+                // Defence in depth: `inspect` and `HolderWalker::inspect` never enter
+                // lambda bodies or unevaluated expression operands, and each position is
+                // fixed by syntax, so no program's answer depends on these outside-eval
+                // marks today; one representative mark per group is pinned by hand-built
+                // AST unit test.
                 E::LambdaExpr
                 | E::CXXNoexceptExpr
                 | E::CXXTypeidExpr
@@ -1508,26 +1523,26 @@ fn plain_argument(ast: &Ast, mut a: ExprId) -> bool {
 
 // [over.match.ctor]. A direct temporary only. An implicit conversion of
 // an argument into a class would leave the enclosing call unproved.
-fn constructor(ast: &Ast, call: ExprId) -> Option<DeclId> {
+fn constructor(session: &RequalSession<'_, '_>, call: ExprId) -> Option<DeclId> {
+    let ast = session.ast;
     let d = ast.exprs.constructor(call);
     let owner = ast.definition(ast.decls.get(d).ctx()?)?;
     if !ordinary_context(ast, d) || ast.decls.get(d).has(DeclFlags::IMPLICIT) {
         return None;
     }
-    ast.members(owner)
-        .all(|m| {
-            let decl = ast.decls.get(m);
-            match decl.kind() {
-                D::CXXConstructor => decl.has(DeclFlags::IMPLICIT) || ast.first(m) == ast.first(d),
-                D::ConstructorUsingShadow | D::FunctionTemplate
-                    if decl.name() == ast.decls.get(d).name() =>
-                {
-                    false
-                }
-                _ => true,
+    let ok = ast.members(owner).all(|m| {
+        let decl = ast.decls.get(m);
+        match decl.kind() {
+            D::CXXConstructor => decl.has(DeclFlags::IMPLICIT) || ast.first(m) == ast.first(d),
+            D::ConstructorUsingShadow | D::FunctionTemplate
+                if decl.name() == ast.decls.get(d).name() =>
+            {
+                false
             }
-        })
-        .then_some(d)
+            _ => true,
+        }
+    });
+    (ok && !friends::index(session).refuses(ast, owner, ast.decls.get(d).name())).then_some(d)
 }
 
 fn parameter(ast: &Ast, d: DeclId, i: usize, free: bool) -> bool {
@@ -1584,7 +1599,8 @@ fn parameter(ast: &Ast, d: DeclId, i: usize, free: bool) -> bool {
 /// dependent, no pack at or before `i`, no explicit object parameter) at
 /// position `i`.
 #[allow(clippy::too_many_lines)]
-fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
+fn static_member_call(session: &RequalSession<'_, '_>, call: ExprId, i: usize) -> bool {
+    let ast = session.ast;
     let x = &ast.exprs;
     let Some(target) = direct_function(ast, call) else {
         return false;
@@ -1669,12 +1685,10 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
     // and no member template of this name may have any explicit specialization.
     // A friend declaration in `C` that declares a namespace-scope function or
     // function template of this name (or any using-declaration/shadow or
-    // non-function member of this name in `C`) refuses; friend declarations
-    // naming another class's member, `C`'s own member, or a specialization of
-    // a namespace-scope template are not members of `C` and do not refuse,
-    // while a friend declaration anywhere naming a specialization of a member
-    // template of this name marks that specialization (`other_written_attrs`)
-    // so it refuses when selected.
+    // non-function member of this name in `C`) refuses; any function-targeting
+    // friend declaration anywhere in the unit that names `C::name` (or has a
+    // dependent/unresolvable qualifier) refuses the whole name via
+    // `friends::index` at the end of this function (WP-5580).
     let mut saw_member = false;
     for m in ast.members(def) {
         let m_node = ast.decls.get(m);
@@ -1742,7 +1756,7 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
             return false;
         }
     }
-    true
+    !friends::index(session).refuses(ast, def, name)
 }
 
 fn uniform_exact_const_char_ptr(ast: &Ast, method: DeclId, i: usize) -> bool {
@@ -2049,4 +2063,324 @@ fn ordinary_index_merges_bound_and_ambiguates_duplicate_uses() {
     inspect(&ast, sz, &mut u, &mut pairs, &mut nodes, &mut work);
     inspect(&ast, call, &mut u, &mut pairs, &mut nodes, &mut work);
     assert!(matches!(u[&lit_e], Use::Bound), "inspect must preserve Bound over later Argument");
+}
+
+#[test]
+fn ordinary_index_new_merges_uses_across_functions() {
+    use std::sync::Arc;
+
+    use kiln_ast::QualType;
+    use kiln_ast::builder::{AstBuilder, DeclHead};
+    use kiln_ast::decl::FnSpec;
+    use kiln_ast::expr::{ExprFlags, NonOdrUse, ValueCategory};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::strings::StringEncoding;
+    use kiln_ast::types::TypeContext;
+    use kiln_source::symbol::Interner;
+
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    let rep_sym = ast.symbols().intern("rep_idx");
+    let first_fn_sym = ast.symbols().intern("fn_a");
+    let second_fn_sym = ast.symbols().intern("fn_b");
+    let s1 = ast.strings.intern(StringEncoding::Ordinary, b"b");
+    let s2 = ast.strings.intern(StringEncoding::Ordinary, b"d");
+    let tu = ast.tu;
+    let loc_bound = Loc::from_raw(1 << 31);
+    let loc_dup = Loc::from_raw((1 << 31) | 1);
+
+    let mut b = AstBuilder::new(&mut ast);
+    let rep_fn = b.function(
+        DeclHead::new(tu, DeclName::ident(rep_sym), Loc::INVALID),
+        D::Function,
+        QualType::INT,
+        FnSpec::default(),
+        None,
+    );
+    let lit_bound = b.string_literal(QualType::INT, StringKind::Ordinary, s1, loc_bound);
+    let lit_dup = b.string_literal(QualType::INT, StringKind::Ordinary, s2, loc_dup);
+
+    let make_call = |b: &mut AstBuilder<'_>, lit: ExprId| {
+        let dref =
+            b.decl_ref(rep_fn, QualType::INT, Loc::INVALID, None, NonOdrUse::None, ExprFlags::NONE);
+        let fn_ptr = b.implicit_cast(
+            CastKind::FunctionToPointerDecay,
+            dref,
+            QualType::INT,
+            ValueCategory::PRValue,
+        );
+        let decayed = b.implicit_cast(
+            CastKind::ArrayToPointerDecay,
+            lit,
+            QualType::INT,
+            ValueCategory::PRValue,
+        );
+        b.call(
+            fn_ptr,
+            &[decayed],
+            QualType::INT,
+            ValueCategory::PRValue,
+            Loc::INVALID,
+            Loc::INVALID,
+            ExprFlags::NONE,
+        )
+    };
+
+    // fn_a records Bound for lit_bound and Argument for lit_dup.
+    let first_fn = b.function(
+        DeclHead::new(tu, DeclName::ident(first_fn_sym), Loc::INVALID),
+        D::Function,
+        QualType::INT,
+        FnSpec::default(),
+        None,
+    );
+    let sz = b.trait_of_expr(TraitKind::SizeOf, lit_bound, QualType::INT, Loc::INVALID);
+    let first_dup_call = make_call(&mut b, lit_dup);
+    let first_stmt = b.expr_stmt(sz);
+    let first_dup_stmt = b.expr_stmt(first_dup_call);
+    let body_first = b.compound(&[first_stmt, first_dup_stmt], Loc::INVALID, Loc::INVALID);
+    b.set_body(first_fn, body_first).unwrap();
+
+    // fn_b records Argument for both lit_bound and lit_dup (sharing ExprIds).
+    let second_fn = b.function(
+        DeclHead::new(tu, DeclName::ident(second_fn_sym), Loc::INVALID),
+        D::Function,
+        QualType::INT,
+        FnSpec::default(),
+        None,
+    );
+    let second_bound_call = make_call(&mut b, lit_bound);
+    let second_dup_call = make_call(&mut b, lit_dup);
+    let second_bound_stmt = b.expr_stmt(second_bound_call);
+    let second_dup_stmt = b.expr_stmt(second_dup_call);
+    let body_second = b.compound(&[second_bound_stmt, second_dup_stmt], Loc::INVALID, Loc::INVALID);
+    b.set_body(second_fn, body_second).unwrap();
+
+    let index = Index::new(&ast);
+    assert!(
+        matches!(index.sites.get(&loc_bound), Some(Some(Use::Bound))),
+        "Index::new drain must preserve Bound when a later function records Argument"
+    );
+    assert!(
+        matches!(index.sites.get(&loc_dup), Some(Some(Use::Ambiguous))),
+        "Index::new drain must ambiguate when two functions record Argument for the same literal"
+    );
+}
+
+#[test]
+fn ordinary_index_new_runs_coverage_pass() {
+    use std::sync::Arc;
+
+    use kiln_ast::QualType;
+    use kiln_ast::builder::{AstBuilder, DeclHead};
+    use kiln_ast::decl::FnSpec;
+    use kiln_ast::expr::{ExprFlags, NonOdrUse, ValueCategory};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::strings::StringEncoding;
+    use kiln_ast::types::TypeContext;
+    use kiln_source::symbol::Interner;
+
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    let rep_sym = ast.symbols().intern("rep_cov");
+    let fn_sym = ast.symbols().intern("fn_cov");
+    let s = ast.strings.intern(StringEncoding::Ordinary, b"u");
+    let tu = ast.tu;
+    let loc = Loc::from_raw(1 << 31);
+
+    let mut b = AstBuilder::new(&mut ast);
+    let rep_fn = b.function(
+        DeclHead::new(tu, DeclName::ident(rep_sym), Loc::INVALID),
+        D::Function,
+        QualType::INT,
+        FnSpec::default(),
+        None,
+    );
+    let lit = b.string_literal(QualType::INT, StringKind::Ordinary, s, loc);
+    let dref =
+        b.decl_ref(rep_fn, QualType::INT, Loc::INVALID, None, NonOdrUse::None, ExprFlags::NONE);
+    let fn_ptr = b.implicit_cast(
+        CastKind::FunctionToPointerDecay,
+        dref,
+        QualType::INT,
+        ValueCategory::PRValue,
+    );
+    let decayed =
+        b.implicit_cast(CastKind::ArrayToPointerDecay, lit, QualType::INT, ValueCategory::PRValue);
+    let call = b.call(
+        fn_ptr,
+        &[decayed],
+        QualType::INT,
+        ValueCategory::PRValue,
+        Loc::INVALID,
+        Loc::INVALID,
+        ExprFlags::NONE,
+    );
+    // Uncovered second path to the same `lit` inside the same ordinary function.
+    let cast = b.cast(
+        E::CStyleCastExpr,
+        CastKind::NoOp,
+        lit,
+        QualType::INT,
+        ValueCategory::PRValue,
+        None,
+        Loc::INVALID,
+        ExprFlags::NONE,
+    );
+    let f = b.function(
+        DeclHead::new(tu, DeclName::ident(fn_sym), Loc::INVALID),
+        D::Function,
+        QualType::INT,
+        FnSpec::default(),
+        None,
+    );
+    let s1 = b.expr_stmt(call);
+    let s2 = b.expr_stmt(cast);
+    let body = b.compound(&[s1, s2], Loc::INVALID, Loc::INVALID);
+    b.set_body(f, body).unwrap();
+
+    let index = Index::new(&ast);
+    assert!(
+        matches!(index.sites.get(&loc), Some(Some(Use::Ambiguous))),
+        "Index::new coverage pass must downgrade an ordinary literal with an uncovered second path"
+    );
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins all three defence-in-depth outside_eval marks on hand-built ASTs"
+)]
+#[test]
+fn coverage_outside_eval_marks_skipped_stmt_non_r1_init_and_unevaluated_expr() {
+    use std::sync::Arc;
+
+    use kiln_ast::QualType;
+    use kiln_ast::builder::{AstBuilder, DeclHead};
+    use kiln_ast::decl::VarSpec;
+    use kiln_ast::expr::{ExprFlags, ValueCategory};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::strings::StringEncoding;
+    use kiln_ast::types::TypeContext;
+    use kiln_source::symbol::Interner;
+
+    // 1. Skipped statement position (CXXTryStmt) sharing a classified call.
+    {
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let s = ast.strings.intern(StringEncoding::Ordinary, b"t");
+        let mut b = AstBuilder::new(&mut ast);
+        let lit = b.string_literal(QualType::INT, StringKind::Ordinary, s, Loc::INVALID);
+        let decayed = b.implicit_cast(
+            CastKind::ArrayToPointerDecay,
+            lit,
+            QualType::INT,
+            ValueCategory::PRValue,
+        );
+        let callee = b.bool_literal(QualType::BOOL, true, Loc::INVALID);
+        let call = b.call(
+            callee,
+            &[decayed],
+            QualType::INT,
+            ValueCategory::PRValue,
+            Loc::INVALID,
+            Loc::INVALID,
+            ExprFlags::NONE,
+        );
+        let eval_stmt = b.expr_stmt(call);
+        let try_inner = b.expr_stmt(call);
+        let try_block = b.compound(&[try_inner], Loc::INVALID, Loc::INVALID);
+        let try_stmt = b.try_stmt(try_block, &[], Loc::INVALID);
+        let body = b.compound(&[eval_stmt, try_stmt], Loc::INVALID, Loc::INVALID);
+
+        let pairs = HashSet::from([(call, lit)]);
+        let nodes = HashSet::from([call]);
+        let mut uncovered = Vec::new();
+        check_body_coverage(&ast, body, &pairs, &nodes, |l| uncovered.push(l));
+        assert_eq!(
+            uncovered,
+            vec![lit],
+            "skipped statement position (CXXTryStmt) must mark shared call outside_eval"
+        );
+    }
+
+    // 2. Non-R1 initializer (static local DeclStmt) sharing a classified call.
+    {
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let var_sym = ast.symbols().intern("static_v");
+        let s = ast.strings.intern(StringEncoding::Ordinary, b"s");
+        let tu = ast.tu;
+        let mut b = AstBuilder::new(&mut ast);
+        let lit = b.string_literal(QualType::INT, StringKind::Ordinary, s, Loc::INVALID);
+        let decayed = b.implicit_cast(
+            CastKind::ArrayToPointerDecay,
+            lit,
+            QualType::INT,
+            ValueCategory::PRValue,
+        );
+        let callee = b.bool_literal(QualType::BOOL, true, Loc::INVALID);
+        let call = b.call(
+            callee,
+            &[decayed],
+            QualType::INT,
+            ValueCategory::PRValue,
+            Loc::INVALID,
+            Loc::INVALID,
+            ExprFlags::NONE,
+        );
+        let eval_stmt = b.expr_stmt(call);
+        let static_var = b.var(
+            DeclHead::new(tu, DeclName::ident(var_sym), Loc::INVALID),
+            QualType::INT,
+            VarSpec::new().with_storage(VarStorage::Static),
+            None,
+        );
+        b.set_var_init(static_var, call).unwrap();
+        let decl_stmt = b.decl_stmt(&[static_var], Loc::INVALID);
+        let body = b.compound(&[eval_stmt, decl_stmt], Loc::INVALID, Loc::INVALID);
+
+        let pairs = HashSet::from([(call, lit)]);
+        let nodes = HashSet::from([call]);
+        let mut uncovered = Vec::new();
+        check_body_coverage(&ast, body, &pairs, &nodes, |l| uncovered.push(l));
+        assert_eq!(
+            uncovered,
+            vec![lit],
+            "non-R1 local initializer must mark shared call outside_eval"
+        );
+    }
+
+    // 3. Unevaluated expression position (CXXNoexceptExpr) sharing a classified call.
+    {
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let s = ast.strings.intern(StringEncoding::Ordinary, b"e");
+        let mut b = AstBuilder::new(&mut ast);
+        let lit = b.string_literal(QualType::INT, StringKind::Ordinary, s, Loc::INVALID);
+        let decayed = b.implicit_cast(
+            CastKind::ArrayToPointerDecay,
+            lit,
+            QualType::INT,
+            ValueCategory::PRValue,
+        );
+        let callee = b.bool_literal(QualType::BOOL, true, Loc::INVALID);
+        let call = b.call(
+            callee,
+            &[decayed],
+            QualType::INT,
+            ValueCategory::PRValue,
+            Loc::INVALID,
+            Loc::INVALID,
+            ExprFlags::NONE,
+        );
+        let eval_stmt = b.expr_stmt(call);
+        let noex = b.noexcept_expr(call, true, QualType::BOOL, Loc::INVALID, Loc::INVALID);
+        let noex_stmt = b.expr_stmt(noex);
+        let body = b.compound(&[eval_stmt, noex_stmt], Loc::INVALID, Loc::INVALID);
+
+        let pairs = HashSet::from([(call, lit)]);
+        let nodes = HashSet::from([call]);
+        let mut uncovered = Vec::new();
+        check_body_coverage(&ast, body, &pairs, &nodes, |l| uncovered.push(l));
+        assert_eq!(
+            uncovered,
+            vec![lit],
+            "unevaluated expression position (CXXNoexceptExpr) must mark shared call outside_eval"
+        );
+    }
 }

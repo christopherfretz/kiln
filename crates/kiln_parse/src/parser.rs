@@ -3533,7 +3533,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.nns_last_loc = Loc::INVALID;
         self.promote_annotated_scope_here();
         if self.decltype_scope_end(self.pos).is_some() {
+            let saved = self.s.suspend_member_qualifier();
             self.annotate_decltype_scope();
+            self.s.restore_member_qualifier(saved);
         }
         if let Some(d) = self.decltype_scope_at(self.pos) {
             self.bump();
@@ -3703,7 +3705,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 None
             };
             let args_lo = partial_args.as_ref().map(|_| self.s.written_ref_len());
-            let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
+            let saved_mq = self.s.suspend_member_qualifier();
+            let parsed_args = self.parse_template_arg_list();
+            self.s.restore_member_qualifier(saved_mq);
+            let Some((args, langle, rangle)) = parsed_args else {
                 return Err(());
             };
             let args_span = args_lo.map(|lo| (lo, self.s.written_ref_len()));

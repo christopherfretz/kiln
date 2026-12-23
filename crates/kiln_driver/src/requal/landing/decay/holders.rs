@@ -58,14 +58,17 @@ pub enum HoldersInexactReason {
     DuplicateDeliveredLoc,
     /// The literal occurs directly inside a function-like definition refused by
     /// `classify_holder` (`constexpr`/`consteval`/immediate, `INVALID`, local
-    /// class member, lambda in a `requires`-expression, or lambda with a
-    /// disallowed owner).
+    /// class member, lambda in a `requires`-expression, lambda with a
+    /// disallowed owner, or a lambda in an expression form or statement
+    /// position not walked for child-lambda discovery).
     DisallowedHolder,
     /// The literal occurs outside any function-like definition's direct body
-    /// (variable or static-member initializer, default argument, default member
-    /// initializer, constructor mem-initializer, `noexcept`/`explicit`/`requires`
-    /// clause, template argument, `static_assert`, attribute, annotation,
-    /// array bound, or other non-body AST root).
+    /// (variable or static-member initializer, range-for range initializer
+    /// belonging to the implicit `__range` variable, default argument, default
+    /// member initializer, constructor mem-initializer,
+    /// `noexcept`/`explicit`/`requires` clause, template argument,
+    /// `static_assert`, attribute, annotation, array bound, or other non-body
+    /// AST root).
     NonBodyOccurrence,
 }
 
@@ -80,16 +83,75 @@ pub enum HoldersInexactReason {
 ///   with a unique delivered token location in this unit, not from an imported
 ///   unit, with no disallowed holder and no non-body occurrence, and that every
 ///   path from `fn`'s direct body to `literal` is covered by a single proven
-///   decaying runtime argument use of a non-`constexpr`, non-overloaded,
-///   non-format-position callee taking `const char*` (or `const void*`/variadic
-///   for free calls). Changing the literal's array length cannot change overload
-///   resolution, deduction, a type, a `sizeof`/array-reference binding, or
-///   constant-expression evaluation anywhere in this translation unit.
+///   decaying runtime argument use under one of:
+///   - *D1 / D3 / R2 / R3 (non-overloaded callees)*: a non-`constexpr`,
+///     non-format-position, non-overloaded callee — specifically a sole free
+///     function of that name in the unit taking `const char*` / `const void*`
+///     or a variadic `...` position (D1, requiring plain arguments when
+///     unqualified), a sole user-declared constructor on a direct temporary
+///     taking `const char*` with no friend declaration naming the class's
+///     constructor (D3), or a sole canonical `operator()` across a complete
+///     non-dependent non-lambda class hierarchy with no surrogate conversion
+///     functions or conversion templates and no friend declaration naming
+///     `operator()` on the class or any base (R2 non-template taking
+///     `const char*`, or R3 unconstrained member template taking a fixed
+///     non-dependent `const char*` parameter with no explicit template
+///     arguments). Because no competing overload or literal-deduced template
+///     parameter exists, changing `literal`'s array length cannot alter overload
+///     resolution, deduction, a type, a `sizeof`/array-reference binding, or
+///     constant-expression evaluation anywhere in this translation unit.
+///   - *D2 (standard narrow stream inserter, overloaded `operator<<`)*: an infix
+///     `<<` on a `std::basic_ostream<char, std::char_traits<char>>` lvalue (with
+///     at most one `DerivedToBase` implicit cast) whose right operand decays
+///     directly (`ArrayToPointerDecay` on `StringLiteral`) to `const char*` for
+///     a non-`constexpr` specialization of a system-header `::std::operator<<`
+///     function template that is not an explicit specialization
+///     (`SpecKind != ExplicitSpecialization`, allowing implicit instantiations
+///     and explicit instantiation declarations), taking
+///     `basic_ostream<char, char_traits<char>>&` and `const char*`, AND every
+///     `operator<<` declaration and every function-targeting `Friend`
+///     declaration naming `operator<<` anywhere in the translation unit resides
+///     under top-level `::std` in a system header at both expansion and spelling
+///     locations (excluding all user-defined `operator<<` overloads, templates,
+///     hidden friends, and non-`std` or user-macro-spelled friend declarations).
+///     A friend is trusted like the standard library, whatever attributes it
+///     carries, when its class is enclosed at any depth by top-level namespace
+///     `std` (a member of `std` or of an inline or nested namespace of it, a
+///     nested class, a local class of a function there, or a specialization,
+///     also when defined from outside `namespace std { }`) and its befriended
+///     name lies in a system header at both its expansion and its spelling
+///     location.
+///     Although `[ostream.rvalue]` (`operator<<(Ostream&&, const T&)`) passes
+///     the all-in-`::std` screen and deduces `T = char[N]`, D2 checks that the
+///     stream operand is an lvalue (`ValueCategory::LValue`), for which
+///     `Ostream` deduces to an lvalue reference and fails its rvalue-stream
+///     constraint regardless of `N`, so `[ostream.rvalue]` is never viable for
+///     an lvalue stream whatever the literal's bound is, while
+///     `[ostream.inserters.character]` inserters take `const char*`. Therefore
+///     changing `literal`'s array length cannot alter overload resolution,
+///     template deduction, a type, a `sizeof`/array-reference binding, or
+///     constant-expression evaluation anywhere in this translation unit.
+///   - *WP-5543 (uniform static member overload set)*: a qualified call with no
+///     explicit template arguments to a non-`constexpr` static member function
+///     or static member function template of a non-template class whose uniform
+///     overload set takes exact non-dependent `const char*` at that position
+///     with no explicit specialization of any member template of that name, no
+///     disallowed or parameter attributes across the set, and no function friend
+///     declaration anywhere in the unit naming that class's member (whole name,
+///     selected or not; or with a dependent/unresolvable class qualifier).
+///     Changing `literal`'s array length cannot alter overload resolution,
+///     template deduction, a type, a `sizeof`/array-reference binding, or
+///     constant-expression evaluation anywhere in this translation unit.
 /// - **Templates**: `verdict == Decays` with `exact == true` occurs only when
-///   every listed holder (including any pattern) answers `Decays` (never when a
-///   pattern is `Deferred`). When `exact == true` and `verdict == Deferred`,
-///   every instantiation present in this unit decays and the pattern holds no
-///   direct observer, but unseen instantiations in other units are not checked.
+///   `holders` is non-empty and every listed holder (including any pattern)
+///   answers `Decays` (never when any holder is `Deferred`). When
+///   `exact == true` and `verdict == Deferred`, `holders` is non-empty and every
+///   listed holder answers `Decays` or `Deferred` with at least one `Deferred`
+///   (for example, a template pattern or an uncalled generic lambda inside an
+///   instantiated template — even when no holder decays in this unit), and no
+///   holder observes the array bound or answers `Unknown`; unseen instantiations
+///   in other translation units and uncalled generic-lambda specializations are
+///   not checked.
 /// - **What this does NOT prove**: (1) runtime inspection of the literal's
 ///   characters/content through the decayed `const char*` pointer; (2) other
 ///   macro landings of the same source edit (e.g. a macro expanding `#x` twice
@@ -98,7 +160,9 @@ pub enum HoldersInexactReason {
 ///   another landing uses `x` outside `literal`) — use
 ///   [`crate::stringized_argument_certificate`] (or check all `fates_of_made`)
 ///   to certify an edit across every landing; (3) uses in other translation
-///   units.
+///   units; (4) units parsed with errors — the certificate is defined only for
+///   translation units parsed without errors (in an errored unit a friend
+///   declaration or overload candidate may be missing from the AST).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StringizedHolders {
     /// Direct function-like definitions accepted by `classify_holder` whose own
