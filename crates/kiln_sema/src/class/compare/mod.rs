@@ -486,12 +486,15 @@ pub(crate) struct CompareState {
     /// The unqualified operator lookups captured at each defaulted
     /// comparison's `= default` (clang's `UnresolvedSet` of
     /// `DefaultedOrDeletedFunctionInfo`), keyed by its first declaration:
-    /// `(target decl, found decl)` pairs.
+    /// `(target decl, found decl)` pairs. A template instantiation reads
+    /// its pattern's (`Sema::cmp_lookups_of`); it has its own only when
+    /// they name a block-scope declaration of the pattern.
     pub lookups: FxHashMap<DeclId, Vec<(DeclId, DeclId)>>,
     /// The ordinary-lookup routes of each non-member function in
     /// `lookups`, computed from the same walk at the `= default` while
     /// written references are recorded (spec/ast.md §18.16.4, WP-3957),
-    /// keyed like `lookups`. Empty when written references are off.
+    /// keyed like `lookups`, but not repeated for an instantiation
+    /// (`Sema::cmp_ord_routes_of`). Empty when written references are off.
     pub ord_routes: FxHashMap<DeclId, Vec<CmpOrdRoutes>>,
     /// Where each defaulted comparison's `= default` was written, keyed by
     /// its first declaration: the declaration defaulted there and the
@@ -538,6 +541,22 @@ impl Sema<'_, '_> {
         let list = self.special.cmp.member_rows.entry(first).or_default();
         if !list.contains(&(index, id)) {
             list.push((index, id));
+        }
+    }
+
+    /// Row `from` of defaulted comparison `f` was dropped for `to`, which
+    /// says the same with its routes (WP-5557): later attempts go there.
+    pub(crate) fn replace_cmp_member_row(
+        &mut self,
+        f: DeclId,
+        from: kiln_ast::written_refs::TokenLessId,
+        to: kiln_ast::written_refs::TokenLessId,
+    ) {
+        let first = self.ast.first(f);
+        for (_, id) in self.special.cmp.member_rows.get_mut(&first).into_iter().flatten() {
+            if *id == from {
+                *id = to;
+            }
         }
     }
 
