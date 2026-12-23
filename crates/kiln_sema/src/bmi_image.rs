@@ -1381,7 +1381,11 @@ fn var_spec(bits: u32) -> Option<VarSpec> {
             1 => VarPlaceholder::Auto,
             2 => VarPlaceholder::DecltypeAuto,
             _ => VarPlaceholder::GnuAutoType,
-        });
+        })
+        // The verdicts taken at the declaration (WP-5804): the importer
+        // does not take them again.
+        .with_init_final(bit(24))
+        .with_dtor_final(bit(25));
     (spec.bits() == bits & !specinit::INIT_SECT).then_some(spec)
 }
 

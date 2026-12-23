@@ -1213,9 +1213,10 @@ impl VarSpec {
         crate::static_init::StaticInitFact::decode(self.0)
     }
 
-    /// The specifiers without a static-initialization fact,
-    /// [`Self::is_init_final`] and [`Self::is_dtor_final`]: what a module
-    /// image carries (the importer records its own).
+    /// The specifiers without a static-initialization fact: what a module
+    /// image carries (an importer that records facts records its own; the
+    /// verdicts [`Self::is_init_final`] and [`Self::is_dtor_final`] are
+    /// carried).
     #[must_use]
     pub const fn without_static_init_fact(self) -> Self {
         VarSpec(self.0 & !crate::static_init::FACT_MASK)
