@@ -13464,12 +13464,11 @@ impl Sema<'_, '_> {
             self.check_forward_ref_enum(prev, nloc);
         }
         let d = self.new_tag_decl(h, keyword, (scoped, fixed), prev, plain_ref);
-        // The compiler's lists hold these where they are written, but at
-        // block scope.
-        if qualifier.is_some() || self.is_c() {
+        // C's lists hold a tag where it is written, but at block scope.
+        if self.is_c() {
             self.collect_stmt_tag(d, self.ctx);
         } else {
-            self.place_tag(d, ctx, use_ == TagUse::Reference);
+            self.place_written_tag(d);
         }
         if plain_ref
             && !conflict
@@ -15558,6 +15557,7 @@ impl Sema<'_, '_> {
         scope.first_decl = ns.index() + 1;
         self.scopes.push(scope);
         self.ctx = ns;
+        self.open_lexical_block(ns);
         ns
     }
 
@@ -15589,6 +15589,7 @@ impl Sema<'_, '_> {
     /// `}` of a namespace.
     pub fn act_on_finish_namespace(&mut self, ns: DeclId) {
         self.pop_namespace_visibility(ns, Loc::INVALID);
+        self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.lexical_ctx(ns).unwrap_or(self.ast.tu);
     }
@@ -15617,6 +15618,7 @@ impl Sema<'_, '_> {
         let ls = self.builder().linkage_spec(ctx, l, loc);
         self.scopes.push(Scope::new(ScopeKind::LinkageSpec, Some(ls)));
         self.ctx = ls;
+        self.open_lexical_block(ls);
         Some(ls)
     }
 
@@ -15628,6 +15630,7 @@ impl Sema<'_, '_> {
 
     /// The end of a linkage specification.
     pub fn act_on_finish_linkage_spec(&mut self, ls: DeclId) {
+        self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.get(ls).ctx().unwrap_or(self.ast.tu);
     }

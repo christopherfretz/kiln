@@ -712,24 +712,9 @@ fn an_erroneous_unit_has_single_lists_too() {
     assert_eq!(no_body, ["CompoundStmt Q"], "the initializers of a constructor without a body");
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn pch_snapshot_preserves_stmt_declared_classes_and_lists() {
-    let hdr = r"
-namespace legacy { struct A { struct N; }; }
-struct legacy::A::N { struct Y *p; };
-inline int h_fn(void *v) {
-    struct Q *q;
-    if (struct I *i = static_cast<struct I *>(v)) return (struct R *)0 == 0;
-    return 0;
-}
-";
-    let body = "int main() { return h_fn(nullptr); }\n";
-    let d = scratch::scratch("pch_wp5596");
-    std::fs::write(d.join("h.h"), hdr).unwrap();
-    std::fs::write(d.join("t.cpp"), body).unwrap();
-    std::fs::write(d.join("textual.cpp"), format!("#include \"h.h\"\n{body}")).unwrap();
-
+/// Precompiles `h.h` of `d`, restores its snapshot, parses `body` after it and
+/// runs `f` on the result.
+fn after_pch<T>(d: &Path, body: &str, f: impl FnOnce(&Ast) -> T) -> T {
     let pre_args = vec![
         "--target=x86_64-unknown-linux-gnu".to_owned(),
         "-std=c++23".to_owned(),
@@ -749,6 +734,58 @@ inline int h_fn(void *v) {
         },
     );
     assert_eq!(code, 0, "pch build failed");
+
+    let pch_bytes = std::fs::read(d.join("h.pch")).unwrap();
+    let lay = kiln_driver::pch_fuzz::layout(&pch_bytes).expect("pch layout");
+    let section = &pch_bytes[lay.snapshot().expect("snapshot section")];
+    let roots_start =
+        kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
+    let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
+    let sm: kiln_source::SourceManager = reader.get().expect("SourceManager");
+    let interner: std::sync::Arc<kiln_source::symbol::Interner> = reader.get().expect("Interner");
+    let mut engine = kiln_diag::DiagEngine::new(
+        &sm,
+        &kiln_diag::DiagOptions::default(),
+        kiln_diag::MemorySink::new(),
+    );
+    engine.snap_restore(&mut reader).expect("DiagEngine");
+    let pp_opts = kiln_pp::PpOptions::new(kiln_lex::Std::Cxx23);
+    let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.snap_restore(&mut reader).expect("Preprocessor");
+    let popts = kiln_parse::ParseOptions { std: kiln_lex::Std::Cxx23, ..Default::default() };
+    let target = kiln_sema::target::Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+    let mut sema = kiln_parse::new_sema(
+        std::sync::Arc::clone(&interner),
+        &engine,
+        target.clone(),
+        &popts,
+        kiln_parse::ConstexprLimits::default(),
+    );
+    sema.snap_restore(&mut reader).expect("Sema");
+    let main_id = sm.add_virtual(&d.join("t.cpp").to_string_lossy(), body.to_owned()).unwrap();
+    pp.enter_next_main_file(main_id).unwrap();
+    let (tu, _) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+    assert_eq!(engine.error_count(), 0, "pch restored errors");
+    f(&tu.ast)
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pch_snapshot_preserves_stmt_declared_classes_and_lists() {
+    let hdr = r"
+namespace legacy { struct A { struct N; }; }
+struct legacy::A::N { struct Y *p; };
+inline int h_fn(void *v) {
+    struct Q *q;
+    if (struct I *i = static_cast<struct I *>(v)) return (struct R *)0 == 0;
+    return 0;
+}
+";
+    let body = "int main() { return h_fn(nullptr); }\n";
+    let d = scratch::scratch("pch_wp5596");
+    std::fs::write(d.join("h.h"), hdr).unwrap();
+    std::fs::write(d.join("t.cpp"), body).unwrap();
+    std::fs::write(d.join("textual.cpp"), format!("#include \"h.h\"\n{body}")).unwrap();
 
     let summarize = |ast: &Ast| -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
         let viols = check_single_lexical_list(ast);
@@ -783,38 +820,7 @@ inline int h_fn(void *v) {
         (class_m, decl_s, side, owners)
     };
 
-    let pch_bytes = std::fs::read(d.join("h.pch")).unwrap();
-    let lay = kiln_driver::pch_fuzz::layout(&pch_bytes).expect("pch layout");
-    let section = &pch_bytes[lay.snapshot().expect("snapshot section")];
-    let roots_start =
-        kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
-    let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
-    let sm: kiln_source::SourceManager = reader.get().expect("SourceManager");
-    let interner: std::sync::Arc<kiln_source::symbol::Interner> = reader.get().expect("Interner");
-    let mut engine = kiln_diag::DiagEngine::new(
-        &sm,
-        &kiln_diag::DiagOptions::default(),
-        kiln_diag::MemorySink::new(),
-    );
-    engine.snap_restore(&mut reader).expect("DiagEngine");
-    let pp_opts = kiln_pp::PpOptions::new(kiln_lex::Std::Cxx23);
-    let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, pp_opts);
-    pp.snap_restore(&mut reader).expect("Preprocessor");
-    let popts = kiln_parse::ParseOptions { std: kiln_lex::Std::Cxx23, ..Default::default() };
-    let target = kiln_sema::target::Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
-    let mut sema = kiln_parse::new_sema(
-        std::sync::Arc::clone(&interner),
-        &engine,
-        target.clone(),
-        &popts,
-        kiln_parse::ConstexprLimits::default(),
-    );
-    sema.snap_restore(&mut reader).expect("Sema");
-    let main_id = sm.add_virtual(&d.join("t.cpp").to_string_lossy(), body.to_owned()).unwrap();
-    pp.enter_next_main_file(main_id).unwrap();
-    let (tu, _) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
-    assert_eq!(engine.error_count(), 0, "pch restored errors");
-    let r_restored = summarize(&tu.ast);
+    let r_restored = after_pch(&d, body, summarize);
 
     let textual_args = vec![
         "--target=x86_64-unknown-linux-gnu".to_owned(),
@@ -1727,4 +1733,133 @@ fn a_module_image_carries_a_unit_with_a_placed_class() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     assert!(err.contains("3 top-level declarations, 3 carried, 0 not"), "{err}");
+}
+
+/// How a unit gets the declarations it continues.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Before {
+    Text,
+    Pch,
+    /// `import`, the module's text replayed.
+    Replay,
+    /// `import`, the module built from its declaration image.
+    Image,
+    /// An implementation unit of the module, each way.
+    ReplayImpl,
+    ImageImpl,
+}
+
+const BEFORE: [Before; 6] = [
+    Before::Text,
+    Before::Pch,
+    Before::Replay,
+    Before::Image,
+    Before::ReplayImpl,
+    Before::ImageImpl,
+];
+
+/// Parses `body` after `head`, checks the lists and runs `f`.
+fn after<T: Send>(
+    name: &str,
+    how: Before,
+    head: &str,
+    body: &str,
+    f: impl FnOnce(&Ast) -> T + Send,
+) -> T {
+    let checked = |ast: &Ast| {
+        assert_eq!(check_single_lexical_list(ast), Vec::<String>::new(), "{how:?}: {body}");
+        f(ast)
+    };
+    let d = scratch::scratch(name);
+    let image = match how {
+        Before::Text => {
+            return parse_cpp(&format!("{name}_text"), &format!("{head}{body}"), &[], checked);
+        }
+        Before::Pch => {
+            std::fs::write(d.join("h.h"), head).unwrap();
+            return after_pch(&d, body, checked);
+        }
+        Before::Replay | Before::ReplayImpl => "-fno-kiln-bmi-image",
+        Before::Image | Before::ImageImpl => "-fkiln-bmi-image",
+    };
+    // The names of a module's own units are attached to it, those another
+    // unit redeclares are not.
+    let (open, close, unit) = match how {
+        Before::ReplayImpl | Before::ImageImpl => ("export {", "}", "module m;"),
+        _ => ("export extern \"C++\" {", "}", "import m;"),
+    };
+    std::fs::write(d.join("m.cppm"), format!("export module m;\n{open}\n{head}{close}\n")).unwrap();
+    std::fs::write(d.join("u.cpp"), format!("{unit}\n{body}")).unwrap();
+    let common = ["--target=x86_64-unknown-linux-gnu", "-std=c++23", "-w"];
+    let out = kilnpp()
+        .args(common)
+        .args(["-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"])
+        .current_dir(&d)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && err.contains("with a declaration image of"), "{err}");
+    let path = |f: &str| d.join(f).to_str().unwrap().to_owned();
+    let mut args = common.map(str::to_owned).to_vec();
+    args.extend([
+        image.to_owned(),
+        format!("-fmodule-file=m={}", path("m.pcm")),
+        "-fsyntax-only".to_owned(),
+        path("u.cpp"),
+    ]);
+    let rep =
+        run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| checked(fe.ast)).unwrap();
+    assert_eq!(rep.errors, 0, "{how:?}: {:?}", rep.first_error);
+    rep.value.unwrap()
+}
+
+/// The `n`th declaration from the end of the namespace `name`.
+fn block_from_end(ast: &Ast, name: &str, n: usize) -> DeclId {
+    let is_block =
+        |&d: &DeclId| ast.decls.get(d).kind() == DeclKind::Namespace && name_of(ast, d) == name;
+    ast.decls.ids().filter(is_block).collect::<Vec<_>>().into_iter().rev().nth(n).unwrap()
+}
+
+const OUT_OF_LINE_HEAD: &str = "template<class T> struct Box { };\n\
+    namespace n { struct S { struct I; static int x; enum E2 : int; \
+    void f() noexcept(sizeof(int *) == 8); }; }\n";
+
+/// The parts of an out-of-line declaration after the name it declares, where
+/// lookup is in the member's scope and the text is not: an initializer, a base
+/// clause, an enumerator and a `noexcept`.
+const OUT_OF_LINE: &str = "int @S::x = sizeof(struct Q0 *);\n\
+    struct @S::I : Box<struct Q1 *> { };\n\
+    enum @S::E2 : int { e2 = sizeof(struct Q2 *) };\n\
+    void @S::f() noexcept(sizeof(struct Q3 *) == 8) { }\n";
+
+/// A class first declared in an out-of-line declaration is in the list of the
+/// block the declaration is written in, with the namespace from this text, a
+/// precompiled header, a replayed module and a declaration image, and in a
+/// second block of the namespace.
+#[test]
+fn an_out_of_line_declaration_lists_its_classes_where_it_is_written() {
+    let again = "namespace pad { int k; }\nnamespace n { struct Q4 *p4; void g(struct Q5 *); }\n";
+    let names = ["Q0", "Q1", "Q2", "Q3", "Q4", "Q5", "x", "I", "E2", "f", "p4", "g"];
+    for how in BEFORE {
+        for second_block in [false, true] {
+            let (open, qual, close) =
+                if second_block { ("namespace n {\n", "", "}\n") } else { ("", "n::", "") };
+            let body = format!("{open}{}{close}{again}", OUT_OF_LINE.replace('@', qual));
+            after("out_of_line_wp5596", how, OUT_OF_LINE_HEAD, &body, |ast| {
+                let at = if second_block { block_from_end(ast, "n", 1) } else { ast.tu };
+                let last = block_from_end(ast, "n", 0);
+                let list = |c| {
+                    let mut l = names_of(ast, lexical(ast, c));
+                    l.retain(|n| names.contains(&n.as_str()));
+                    l
+                };
+                assert_eq!(list(at), ["x", "Q0", "I", "Q1", "E2", "Q2", "Q3", "f"], "{how:?}");
+                assert_eq!(list(last), ["Q4", "p4", "Q5", "g"], "{how:?}");
+                for (q, c) in [("Q0", at), ("Q1", at), ("Q2", at), ("Q3", at), ("Q4", last)] {
+                    let d = find_decl(ast, DeclKind::CXXRecord, q);
+                    assert_eq!(ast.lexical_owner(d), Ok(Some(c)), "{how:?}: {q}");
+                }
+            });
+        }
+    }
 }

@@ -4,16 +4,17 @@
 //! A class first declared by an elaborated-type-specifier inside another
 //! declaration (`struct Q *p;`) has the nearest namespace or function as its
 //! semantic context ([dcl.type.elab]/3), whatever it is written in. The parser
-//! says what that is: it keeps a stack of the open class bodies and
-//! statements, and a new tag joins the innermost one when it is declared, so
-//! every list is in the order of the points of declaration. No position is
-//! special: a contract, a requires-expression, an attribute argument or a
-//! delayed member part is in the class or the statement that is open around it.
+//! says what that is: `Sema::lexical_owners` has the containers open around the
+//! token it is at, innermost last: namespace blocks, linkage-specifications,
+//! `export` declarations, class bodies and statements. With none open it is at
+//! the translation unit. A new tag joins the innermost one when it is declared,
+//! so every list is in the order of the points of declaration. Nothing else is
+//! read, the semantic context least of all: it is another block for a class
+//! written in `int n::S::x = sizeof(struct Q *);`.
 //!
 //! The place goes into the overlay [`kiln_ast::lexical_lists`]; the member
 //! lists and `DeclStmt`s are not touched.
 
-use kiln_ast::decl::DeclKind;
 use kiln_ast::{DeclId, StmtId};
 use kiln_diag::DiagId;
 
@@ -24,6 +25,8 @@ use crate::Sema;
 pub(crate) enum LexicalOwner {
     /// The body of a class, or the replay of its delayed member parts.
     Class(DeclId),
+    /// A namespace block, linkage-specification or `export` declaration.
+    Block(DeclId),
     /// A statement; its tags are those of `Sema::stmt_tags` from `start` on.
     Stmt {
         /// The number of tags collected when it was opened.
@@ -45,6 +48,17 @@ impl Sema<'_, '_> {
     pub fn open_lexical_class(&mut self, c: DeclId) -> LexicalMark {
         self.lexical_owners.push(LexicalOwner::Class(c));
         LexicalMark(self.lexical_owners.len() - 1)
+    }
+
+    /// Opens block `b`, which has just become the current context.
+    pub(crate) fn open_lexical_block(&mut self, b: DeclId) {
+        self.lexical_owners.push(LexicalOwner::Block(b));
+    }
+
+    /// Closes the innermost block.
+    pub(crate) fn close_lexical_block(&mut self) {
+        let owner = self.lexical_owners.pop();
+        debug_assert!(matches!(owner, Some(LexicalOwner::Block(_))), "{owner:?} is open");
     }
 
     /// Hides the open containers from a tag no text declares.
@@ -81,45 +95,20 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The context that lists a new tag of semantic context `ctx`, which an
-    /// elaborated-type-specifier declares if `reference`.
-    fn lexical_tag_context(&self, ctx: DeclId, reference: bool) -> DeclId {
-        if !reference && self.ast.decls.member_list(ctx).is_some() {
-            return ctx;
-        }
-        match self.lexical_owners.last() {
-            Some(&LexicalOwner::Class(c)) => c,
-            Some(LexicalOwner::Stmt { .. } | LexicalOwner::None) => ctx,
-            None => self.enclosing_block(ctx),
-        }
-    }
-
-    /// `ctx`, or the innermost namespace, linkage-specification or `export`
-    /// block around it if it owns no member list (a function whose contract is
-    /// written at namespace scope).
-    fn enclosing_block(&self, ctx: DeclId) -> DeclId {
-        let mut c = ctx;
-        while !matches!(
-            self.kind_of(c),
-            DeclKind::TranslationUnit
-                | DeclKind::Namespace
-                | DeclKind::LinkageSpec
-                | DeclKind::Export
-        ) {
-            let Some(up) = self.ast.decls.lexical_ctx(c) else { return ctx };
-            c = up;
-        }
-        c
-    }
-
-    /// Lists `d`, a new tag of semantic context `ctx` that `reference` says an
-    /// elaborated-type-specifier declares, where it is written.
-    pub(crate) fn place_tag(&mut self, d: DeclId, ctx: DeclId, reference: bool) {
-        let owner = self.lexical_tag_context(ctx, reference);
-        if owner == ctx {
-            self.collect_stmt_tag(d, ctx);
-        } else {
-            self.ast.place_tag_in_scope(owner, d);
+    /// Lists `d`, a tag of C++ text just declared, in the innermost open
+    /// container.
+    pub(crate) fn place_written_tag(&mut self, d: DeclId) {
+        let tu = self.ast.tu;
+        // Where the compiler's lists have it.
+        let listed = self.ast.decls.lexical_ctx(d).unwrap_or(tu);
+        let scope = match self.lexical_owners.last() {
+            Some(LexicalOwner::None) => return,
+            Some(LexicalOwner::Stmt { .. }) => return self.collect_stmt_tag(d, listed),
+            Some(&(LexicalOwner::Class(c) | LexicalOwner::Block(c))) => c,
+            None => tu,
+        };
+        if scope != listed {
+            self.ast.place_tag_in_scope(scope, d);
         }
     }
 

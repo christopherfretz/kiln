@@ -840,8 +840,8 @@ pub struct Sema<'a, 'sm> {
     /// one's scopes end at, the context to restore, and any prototype
     /// parameters created while the scope was active.
     pub(crate) declarator_records: Vec<decl::DeclaratorScope>,
-    /// The class bodies and statements open around the parse position,
-    /// innermost last ([`lexical_owner`], WP-5596).
+    /// The blocks, class bodies and statements open around the parse
+    /// position, innermost last; empty at the translation unit ([`lexical_owner`], WP-5596).
     pub(crate) lexical_owners: Vec<lexical_owner::LexicalOwner>,
     /// The classes and enumerations the open statements collected, in
     /// creation order ([`lexical_owner`], WP-5596).
