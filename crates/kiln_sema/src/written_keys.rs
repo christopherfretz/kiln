@@ -1000,8 +1000,9 @@ enum ExtentHolder {
     None,
     /// The bit of a variable of dependent type, for the walk of the bodies
     /// its initialization calls (WP-5824, [`Sema::end_var_init_reads`]):
-    /// never the holder of an evaluation. It records no edge, so a key
-    /// accounts for a part only when its certificate is final.
+    /// never the holder of an evaluation. A key accounts for a part when it
+    /// is certified, and the bit then waits on it
+    /// ([`Sema::late_collect_begin`]).
     VarBit,
 }
 
@@ -2150,6 +2151,9 @@ pub(crate) struct KeyScopes {
     /// Reads of pending bits not yet applied ([`Sema::late_read`],
     /// WP-5121). Transient.
     late_reads: std::cell::RefCell<Vec<late::LateRead>>,
+    /// What the variable whose initializer is being walked relies on
+    /// ([`Sema::late_collect_begin`], WP-5824). Transient.
+    late_collect: std::cell::RefCell<Option<Vec<late::LateSource>>>,
     /// Whether `TemplState::late` has a pending body bit: 0 not known yet
     /// (scanned at the first read), 1 none, 2 some ([`Sema::no_body_bits`],
     /// WP-5131). Pending bits are never dropped (but a cached
@@ -9213,6 +9217,7 @@ impl Sema<'_, '_> {
     /// every read of the value consults the bit. The reads stay noted
     /// for an enclosing scope.
     pub fn end_var_init_reads(&mut self, r: Option<VarInitReads>, var: DeclId) {
+        let mut waits = Vec::new();
         let missed = self.finish_read_scope(r, |s| {
             let Some(init) = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init) else {
                 return false;
@@ -9222,8 +9227,19 @@ impl Sema<'_, '_> {
             // run), so the answer must not follow what the unit read before.
             let dependent = s.var_pattern_type_dependent(var);
             let mut callees = VarInitCallees::default();
-            s.var_init_expr_charges(var, init, dependent, &mut callees)
-                || (dependent && s.var_init_callees_charge(var, callees))
+            if !dependent {
+                return s.var_init_expr_charges(var, init, false, &mut callees);
+            }
+            // The bit waits on what the walks read as clear or certified:
+            // the variable's readers do not see those parts themselves.
+            let outer = s.late_collect_begin();
+            let charges = s.var_init_expr_charges(var, init, true, &mut callees)
+                || s.var_init_callees_charge(var, callees);
+            match s.late_collect_end(outer) {
+                Some(edges) => waits = edges,
+                None => return true,
+            }
+            charges
         });
         if missed {
             let _ = self.insert_var_init_miss(self.ast.first(var));
@@ -9238,6 +9254,11 @@ impl Sema<'_, '_> {
                 let s = &mut self.key_scopes.scopes[id.0 as usize];
                 s.misses = s.misses.saturating_add(1);
             }
+        } else if !waits.is_empty() {
+            let bit = LateNode::Extent(self.ast.first(var));
+            let _ = self.late_publish(bit, &waits);
+            // The enclosing holder reads the variable's value.
+            self.late_read(bit);
         }
     }
 
@@ -12195,7 +12216,7 @@ impl Sema<'_, '_> {
         teed: &mut bool,
     ) -> bool {
         if holder == ExtentHolder::VarBit {
-            return self.key_certificate_is_final(d);
+            return self.var_bit_relies_on(d);
         }
         let (_, scopes) = self.extent_holder_tees();
         for &id in &scopes {
@@ -12205,11 +12226,11 @@ impl Sema<'_, '_> {
         self.record_delegation_on_holder_only(holder, d, role)
     }
 
-    /// Whether the key `d` names is certified and no late charge can still
-    /// change that.
-    fn key_certificate_is_final(&mut self, d: SubstDelegation) -> bool {
-        let key = self.ast.written_refs.subst_delegation_key(d);
-        key.is_some_and(|k| self.key_certified_settled(k) == (true, true))
+    /// Whether the key `d` names is certified: a variable's bit that relies
+    /// on it waits on it ([`Sema::late_collect_key`]).
+    fn var_bit_relies_on(&mut self, d: SubstDelegation) -> bool {
+        self.ast.written_refs.subst_delegation_key(d).is_some_and(|k| self.key_certified(k))
+            && self.late_collect_key(d)
     }
 
     fn record_delegation_on_holder_only(
@@ -14150,33 +14171,6 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// [`Self::body_missed`] for [`Self::body_closure`]'s `holder`. A
-    /// variable's bit takes no late edge, so a pending body bit counts as
-    /// set for it.
-    fn body_missed_for(&self, holder: ExtentHolder, f: DeclId) -> bool {
-        if self.body_missed(f) {
-            return true;
-        }
-        if holder != ExtentHolder::VarBit || !self.late_body_pending() {
-            return false;
-        }
-        let mut cur = self.ast.first(f);
-        let mut next = self.ast.function_pattern(f);
-        for _ in 0..8 {
-            if self.late_pending(LateNode::Body(cur)) {
-                return true;
-            }
-            if self.ast.first(next) == cur {
-                match self.written_tl_patterns.get(&next) {
-                    Some(&outer) if outer != next => next = outer,
-                    _ => break,
-                }
-            }
-            cur = self.ast.first(next);
-        }
-        false
-    }
-
     /// Whether this evaluation can read a lambda body through a function
     /// pointer. A generic lambda body may first instantiate during the
     /// evaluation, so existing body bits alone cannot decide this.
@@ -14453,7 +14447,7 @@ impl Sema<'_, '_> {
                     if !self.kind_of(g).is_function() {
                         continue;
                     }
-                    if self.body_missed_for(holder, g) {
+                    if self.body_missed(g) {
                         return Some(ExtentChargeEvent::FunctionBody);
                     }
                     if memo.is_some() {
@@ -14507,7 +14501,7 @@ impl Sema<'_, '_> {
                 }
                 return None;
             };
-            if self.body_missed_for(holder, f) {
+            if self.body_missed(f) {
                 return Some(ExtentChargeEvent::FunctionBody);
             }
             // A body not instantiated yet (the walk runs before the
@@ -14536,7 +14530,7 @@ impl Sema<'_, '_> {
                     }
                     if let Some(callees) = &cached.callees {
                         for &g in callees {
-                            if self.body_missed_for(holder, g) {
+                            if self.body_missed(g) {
                                 return Some(ExtentChargeEvent::FunctionBody);
                             }
                             enqueue(self, g, &mut seen, &mut work);

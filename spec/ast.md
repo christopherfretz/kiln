@@ -21171,8 +21171,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   its own `VarInit` key, and an earlier use may have initialized it, so the reader's certificate does
   not depend on which use of `wv<X>` came first. A `sizeof` of a complete class in a named variable's
   initializer charges too, for a reader of either type: over-reporting. The walk takes a key (`ConstexprBody`, `VarInit` or
-  `PartialMatch`) as the account of a part when the key is certified and no late charge is pending on
-  it, and counts a pending body bit as set. A pattern's value-dependent
+  `PartialMatch`) as the account of a part when the key is certified, and reads a pending body bit as
+  clear; the variable's bit is then pending on them (`LateNode::Extent`, below), so a late charge
+  reaches its readers. A pattern's value-dependent
   initializer is not walked this way: its `VarInit` key accounts it. The walk runs whether or not the
   unit has recorded a miss yet, so a reader's verdict does not follow what unrelated code precedes it.
   Whatever the variable's type, the walk also follows each

@@ -199,7 +199,13 @@ impl Sema<'_, '_> {
     }
 
     fn late_queue(&self, source: LateSource) {
-        if self.key_scopes.reads_muted.get() != 0 || !self.late_recording() {
+        if self.key_scopes.reads_muted.get() != 0 {
+            return;
+        }
+        if let Some(c) = self.key_scopes.late_collect.borrow_mut().as_mut() {
+            c.push(source);
+        }
+        if !self.late_recording() {
             return;
         }
         let (holder, tees) = self.extent_holder_tees();
@@ -309,17 +315,48 @@ impl Sema<'_, '_> {
         }
         let mut reads = std::mem::take(self.key_scopes.late_reads.get_mut());
         for r in reads.drain(..) {
-            let edge = match r.source {
-                LateSource::Node(n) => self.templ.late.nodes.get(&n).map(|&v| LateEdge::Vertex(v)),
-                LateSource::Edge(e) => Some(e),
-            };
-            if let Some(e) = edge {
+            if let Some(e) = self.late_source_edge(r.source) {
                 self.late_apply(r.target, e);
             }
         }
         let q = self.key_scopes.late_reads.get_mut();
         if q.is_empty() {
             *q = reads;
+        }
+    }
+
+    /// Starts collecting what a variable's own bit relies on (WP-5824):
+    /// every late read, and every key taken with
+    /// [`Self::late_collect_key`]. Returns the enclosing collection.
+    pub(super) fn late_collect_begin(&mut self) -> Option<Vec<LateSource>> {
+        self.key_scopes.late_collect.get_mut().replace(Vec::new())
+    }
+
+    /// The variable's bit relies on certified key `d`. Returns whether the
+    /// collection took it.
+    pub(super) fn late_collect_key(&mut self, d: SubstDelegation) -> bool {
+        let list = self.key_scopes.late_collect.get_mut().as_mut();
+        list.map(|c| c.push(LateSource::Edge(LateEdge::Key(d)))).is_some()
+    }
+
+    /// Ends [`Self::late_collect_begin`]: the edges the bit waits on, none
+    /// when there are some and no wait can be recorded now (the bit is then
+    /// charged).
+    pub(super) fn late_collect_end(
+        &mut self,
+        outer: Option<Vec<LateSource>>,
+    ) -> Option<Vec<LateEdge>> {
+        let taken = std::mem::replace(self.key_scopes.late_collect.get_mut(), outer);
+        let edges: Vec<LateEdge> =
+            taken.into_iter().flatten().filter_map(|s| self.late_source_edge(s)).collect();
+        (edges.is_empty() || self.late_recording()).then_some(edges)
+    }
+
+    /// The edge a late read of `source` takes, as of now.
+    fn late_source_edge(&self, source: LateSource) -> Option<LateEdge> {
+        match source {
+            LateSource::Node(n) => self.templ.late.nodes.get(&n).map(|&v| LateEdge::Vertex(v)),
+            LateSource::Edge(e) => Some(e),
         }
     }
 
