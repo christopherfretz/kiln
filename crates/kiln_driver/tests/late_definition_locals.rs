@@ -355,6 +355,9 @@ fn a_precompiled_header_carries_the_verdict() {
     }
 }
 
+/// The `-v` note of an importer that read the declaration image.
+const FROM_IMAGE: &str = "imported 'm' from its declaration image";
+
 /// So does a module: its functions and templates answer in an importer as
 /// where they are written.
 #[test]
@@ -364,13 +367,19 @@ fn a_module_carries_the_verdict() {
         .replace("inline int g", "export inline int g")
         .replace("template <class T> auto t", "export template <class T> auto t");
     std::fs::write(d.join("m.cppm"), format!("export module m;\n{unit}{DEF}")).unwrap();
-    std::fs::write(d.join("main.cpp"), format!("import m;\n{MAIN}")).unwrap();
-    for image in [&[][..], &["-fkiln-bmi-image"]] {
+    // An image does not carry the instantiation `t<int>` made in the module: the
+    // importer instantiates it with `f` defined and gets 30, for a `static`
+    // variable too. Clang gives 55.
+    let from_image = MAIN.replace("t<int>() == 55", "t<int>() == 30");
+    assert_ne!(from_image, MAIN);
+    for (image, main) in [(&[][..], MAIN), (&["-fkiln-bmi-image"], from_image.as_str())] {
+        std::fs::write(d.join("main.cpp"), format!("import m;\n{main}")).unwrap();
         let pre = [&["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"], image].concat();
         ok(&d, &pre);
         ok(&d, &["-std=c++20", "-c", "m.cppm", "-o", "m.o"]);
-        let link = ["-std=c++20", "-fmodule-file=m=m.pcm", "main.cpp", "m.o", "-o", "a.exe"];
-        ok(&d, &link);
+        let link = ["-std=c++20", "-v", "-fmodule-file=m=m.pcm", "main.cpp", "m.o", "-o", "a.exe"];
+        let (_, err) = ok(&d, &[&link[..], image].concat());
+        assert_eq!(err.contains(FROM_IMAGE), !image.is_empty(), "{image:?}:\n{err}");
         let code = Command::new(d.join("a.exe")).status().unwrap().code();
         assert_eq!(code, Some(0), "{image:?}");
     }
@@ -380,8 +389,10 @@ fn a_module_carries_the_verdict() {
 /// module's text, in an importer and through a precompiled header; `f` is
 /// exported or not. Clang 22 and 19 give the same numbers but for `bcp` at
 /// `-O0` in the importer and through the header: they fold a failed
-/// initializer again there, so that it is 30 (spec/ast.md §9.2). At `-O2`
-/// every compiler's optimizer knows `v`.
+/// initializer again there, so that it is 30 (spec/ast.md §9.2), and so does
+/// kiln for a function of a declaration image. At `-O2` every compiler's
+/// optimizer knows `v`. `t<int>`, instantiated in the module, is not in an
+/// image: the importer's own instantiation gives 30.
 #[test]
 fn an_importer_answers_as_the_text() {
     let main = "extern \"C\" int printf(const char *, ...);\n\
@@ -408,21 +419,25 @@ fn an_importer_answers_as_the_text() {
             for o in ["-O0", "-O2"] {
                 let flags = ["-std=c++20", compat, o];
                 let run = |how: &str, args: &[&str]| {
-                    ok(&d, &[&flags[..], &["-o", "a.exe"], args].concat());
+                    let (_, err) = ok(&d, &[&flags[..], &["-v", "-o", "a.exe"], args].concat());
+                    let image = how == "image";
+                    assert_eq!(err.contains(FROM_IMAGE), image, "{how}:\n{err}");
                     let out = Command::new(d.join("a.exe")).output().unwrap().stdout;
                     let got = String::from_utf8(out).unwrap();
-                    let bcp = if o == "-O0" { 55 } else { 30 };
-                    let want = format!("55 55 55 {bcp} 55 30");
+                    let bcp = if o == "-O0" && !image { 55 } else { 30 };
+                    let t_int = if image { 30 } else { 55 };
+                    let want = format!("55 55 55 {bcp} {t_int} 30");
                     assert_eq!(got, want, "{how} {flags:?} {export_f:?}");
                 };
                 run("text", &["text.cpp"]);
                 ok(&d, &[&flags[..], &["-x", "c++-header", "p.hpp", "-o", "p.pch"]].concat());
                 run("header", &["-include-pch", "p.pch", "uses.cpp"]);
                 ok(&d, &[&flags[..], &["-c", "m.cppm", "-o", "m.o"]].concat());
-                for image in [&[][..], &["-fkiln-bmi-image"]] {
+                for (how, image) in [("importer", &[][..]), ("image", &["-fkiln-bmi-image"])] {
                     let pcm = ["--precompile", "m.cppm", "-o", "m.pcm"];
                     ok(&d, &[&flags[..], &pcm, image].concat());
-                    run("importer", &["-fmodule-file=m=m.pcm", "main.cpp", "m.o"]);
+                    let args = ["-fmodule-file=m=m.pcm", "main.cpp", "m.o"];
+                    run(how, &[&args[..], image].concat());
                 }
             }
         }
