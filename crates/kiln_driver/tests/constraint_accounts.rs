@@ -455,6 +455,238 @@ int a = L()(Y(), 1);
     );
 }
 
+/// The names and accounts of the keys of a closure's call operator for a
+/// parameter of type `S` or `S *`, in the template that has `owner` in its
+/// name.
+fn closure_keys(text: &str, owner: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| l.strip_prefix("keys")?.trim_start().strip_prefix("key=sat:"))
+        .filter_map(|l| l.split_once(" rows="))
+        .filter(|(key, _)| key.starts_with(owner) && key.contains("(lambda #"))
+        .filter(|(key, _)| key.ends_with("<S>") || key.ends_with("<S *>"))
+        .map(|(key, account)| (key.to_owned(), account.to_owned()))
+        .collect()
+}
+
+/// A closure written in an alias template or in a default template argument
+/// has no account. Its number in the key counts the substitutions made
+/// before (WP-5677): the same use of the same template has another key after
+/// a use with another type, so a number there would certify a name that does
+/// not hold still. When the names below are equal, the keys can be accounted;
+/// until then a number here is a defect.
+#[test]
+fn closures_with_an_unstable_name_have_no_account() {
+    for (i, closure) in [
+        "[](auto *p) requires C<decltype(p)> { return 1; }",
+        "[](C auto p) { return 1; }",
+        "[]<class U>(U p) requires C<U> { return 1; }",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let templates = format!(
+            "struct S {{ int x; }}; struct Q {{ int x; }};\n\
+             template<class P> concept C = requires(P p) {{ p->x; }};\n\
+             template<class T> using al = decltype({closure}((T *)nullptr));\n\
+             template<class T> int f(al<T> *) {{ return 1; }}\n\
+             template<class T, class V = decltype({closure}((T *)nullptr))> int d(int) {{ return 1; }}\n\
+             template<class T, int V = {closure}((T *)nullptr)> int e(int) {{ return 1; }}\n"
+        );
+        let used = |t: &str| format!("int v{t} = f<{t}>(nullptr) + d<{t}>(0) + e<{t}>(0);\n");
+        let dir = scratch(&format!("constraint-accounts-closure-{i}"));
+        std::fs::write(dir.join("one.cpp"), format!("{templates}{}", used("S"))).unwrap();
+        std::fs::write(dir.join("two.cpp"), format!("{templates}{}{}", used("Q"), used("S")))
+            .unwrap();
+        for (std, level) in [("c++20", "22"), ("c++20", "19"), ("c++23", "22"), ("c++23", "19")] {
+            let one = dump(&dir, std, level, &[], "one.cpp");
+            let two = dump(&dir, std, level, &[], "two.cpp");
+            for owner in ["al::", "d(", "e("] {
+                let (one, two) = (closure_keys(&one, owner), closure_keys(&two, owner));
+                let names = |keys: &[(String, String)]| -> Vec<String> {
+                    keys.iter().map(|(name, _)| name.clone()).collect()
+                };
+                assert!(!one.is_empty(), "{closure}, {owner} at {std}, level {level}");
+                assert_ne!(names(&one), names(&two), "{closure}, {owner} at {std}, level {level}");
+                for (name, account) in one.iter().chain(&two) {
+                    assert_eq!(account, "0 unaccounted=? cert=0", "{name} at {std}, level {level}");
+                }
+            }
+        }
+    }
+}
+
+const OPERATORS: &str = "constexpr bool operator==(A, A) { return true; }\n\
+    constexpr int operator<<(A, int) { return 1; }\n\
+    constexpr bool operator+(A, A) { return true; }\n\
+    constexpr int operator-(A) { return 1; }\n\
+    constexpr int operator,(A, A) { return 1; }\n\
+    constexpr void swap(A &, A &) {}\n";
+
+/// Checks the keys of `g(arg)` for a `g` with the parameter `auto x`, and for
+/// its control with a written head, both with `clause` after the declarator.
+fn same_clause(name: &str, before: &[&str], clause: &str, arg: &str, expected: &[&str]) {
+    let rest = format!("{clause} {{ return 1; }}\nint g(...) {{ return 2; }}\nint a = g({arg});\n");
+    let form = format!("int g(auto x) {rest}");
+    same_keys(name, "g", before, &form, &format!("template<class T> int g(T x) {rest}"), expected);
+}
+
+/// The operator and argument-dependent lookups of a constraint are lookups
+/// of its key though no name is written: with the functions of the argument's
+/// namespace, without them, and for `int`.
+#[test]
+fn a_constraint_that_only_looks_up_operators_has_a_key() {
+    let nested = "requires { }";
+    // The clause, the name found with and without the functions of `n`, for
+    // `int` (empty: none), and the root when the clause is well-formed.
+    let cases = [
+        (
+            "requires requires { x == x; }",
+            "operator '=='",
+            "n::operator==",
+            "",
+            "(builtin)",
+            nested,
+        ),
+        (
+            "requires requires { x << 1; }",
+            "operator '<<'",
+            "n::operator<<",
+            "",
+            "(builtin)",
+            nested,
+        ),
+        ("requires requires { -x; }", "operator '-'", "n::operator-", "", "(builtin)", nested),
+        (
+            "requires requires { x, x; }",
+            "operator ','",
+            "n::operator,",
+            "(builtin)",
+            "(builtin)",
+            nested,
+        ),
+        ("requires requires { swap(x, x); }", "expr 'swap'", "n::swap", "", "", nested),
+        (
+            "requires (sizeof(x == x) > 0)",
+            "operator '=='",
+            "n::operator==",
+            "",
+            "(builtin)",
+            "sizeof (x == x) > 0",
+        ),
+        ("requires (bool(x + x))", "operator '+'", "n::operator+", "", "", "bool(x + x)"),
+    ];
+    for (i, (clause, what, with, without, int, root)) in cases.into_iter().enumerate() {
+        let classes = [("n::A()", "<n::A>", OPERATORS, with), ("n::A()", "<n::A>", "", without)];
+        for (arg, args, functions, found) in classes.into_iter().chain([("3", "<int>", "", int)]) {
+            // `bool(3 + 3)` is ill-formed there: it is no constant expression.
+            if arg == "3" && clause.contains("bool") {
+                continue;
+            }
+            let expected = if found.is_empty() {
+                let root = if root == nested { root } else { "failed" };
+                format!(
+                    "{args} rows=1 unaccounted=0 unsatisfied cert=1; place=written:expr; root[0]={root}"
+                )
+            } else {
+                format!(
+                    "{args} rows=1 unaccounted=0 cert=1; made={what} -> {found}; \
+                     place=written:expr; root[0]={root}"
+                )
+            };
+            same_clause(
+                &format!("lookup-{i}-{}{}", &args[1..2], functions.len().min(1)),
+                &["namespace n { struct A {};\n", functions, "}\n"],
+                clause,
+                arg,
+                &[&expected],
+            );
+        }
+    }
+}
+
+/// An operator in an operand of `noexcept` is looked up, whatever the
+/// disjunction decides.
+#[test]
+fn a_failed_lookup_in_a_satisfied_disjunction_is_accounted() {
+    let clause = "requires (noexcept(x == x) || true)";
+    for (functions, expected) in [
+        (
+            OPERATORS,
+            "<n::A> rows=1 unaccounted=0 cert=1; made=operator '==' -> n::operator==; \
+             place=written:expr; root[0]=noexcept(x == x); root[1]=true",
+        ),
+        (
+            "",
+            "<n::A> rows=1 unaccounted=0 cert=1; place=written:expr; root[0]=failed; root[1]=true",
+        ),
+    ] {
+        same_clause(
+            &format!("disjunction-{}", functions.len().min(1)),
+            &["namespace n { struct A {};\n", functions, "}\n"],
+            clause,
+            "n::A()",
+            &[expected],
+        );
+    }
+}
+
+/// A constraint into which substitution performs no lookup records no key,
+/// be it dependent, satisfied or not. Its non-dependent names are looked up
+/// where they are written, and have their rows there.
+#[test]
+fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
+    let before = "constexpr int N = 4;\nconstexpr int F(int) { return 1; }\n\
+        namespace n { struct A {}; constexpr bool operator==(A, A) { return true; }\n\
+        inline constexpr A a{}; }\n";
+    let cases = [
+        ("requires (sizeof(x) == 4)", &[][..]),
+        ("requires (N > 0)", &["expr 'N' -> N in=g"]),
+        ("requires (N > 4)", &["expr 'N' -> N in=g"]),
+        ("requires (F(1) > 0)", &["expr 'F' -> F in=g"]),
+        ("requires (sizeof(x) <= N)", &["expr 'N' -> N in=g"]),
+        (
+            "requires (n::a == n::a)",
+            &["expr 'a' -> n::a", "operator '==' -> n::operator== in=g how=adl adl-ns=n"],
+        ),
+    ];
+    for (i, (clause, rows)) in cases.into_iter().enumerate() {
+        let name = format!("no-lookup-{i}");
+        same_clause(&name, &[before], clause, "1", &[]);
+        for name in [format!("{name}-control"), name] {
+            let dir = scratch(&format!("constraint-accounts-{name}-rows"));
+            let head = if name.ends_with("control") {
+                "template<class T> int g(T x)"
+            } else {
+                "int g(auto x)"
+            };
+            let source = format!("{before}{head} {clause} {{ return 1; }}\n");
+            std::fs::write(dir.join("a.cpp"), source).unwrap();
+            let text = dump(&dir, "c++20", "22", &[], "a.cpp");
+            for row in rows {
+                let row = format!("  {} ", row.replacen(' ', "  ", 1));
+                let found = text.lines().any(|l| unplaced(l).contains(&row));
+                assert!(found, "{name}: no row `{row}`\n{text}");
+            }
+        }
+    }
+    same_clause(
+        "lookup-beside-non-dependent",
+        &[before, CONCEPT2],
+        "requires (N > 0 && decltype(x)::v)",
+        "Y()",
+        &["<Y> rows=1 unaccounted=0 cert=1; made=expr 'v' -> Y::v; place=written:expr; \
+           root[0]=N > 0; root[1]=decltype(x)::v"],
+    );
+    // A concept-id over concrete types delegates to the concept's key.
+    same_clause(
+        "concrete-concept-id",
+        &[CONCEPT, CONCEPT2],
+        "requires C<Y>",
+        "1",
+        &["<int> rows=0 unaccounted=0 cert=1; place=written:expr; root[0]=C<Y>"],
+    );
+}
+
 /// A constrained `auto` that is no parameter's ([dcl.spec.auto]) makes no
 /// template: its check is a key of the concept, with the concept's account.
 #[test]
