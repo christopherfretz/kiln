@@ -12650,6 +12650,9 @@ constexpr int f(int) { return __builtin_is_constant_evaluated() ? 30 : 55; }
   failed initializer again there, outside a constant context and with the
   whole module visible, so at `-O0` only its `__builtin_constant_p(v)`
   differs: true there, false in the text.
+  Kiln has clang's answer here only where the importer reads a declaration
+  image (`-fkiln-bmi-image`), which does not carry `is_init_final`. For a
+  template instantiated in the module, an image has a limit (§29.8).
 - No verdict: the evaluation is silent, and one that ended for a reason
   that is not the initializer's own writes nothing. A host call is refused
   (spec/host-calls.md §4), a step, depth or memory limit was hit, or the
@@ -31086,6 +31089,15 @@ The dump prints the answer with `-fdump-ast=verdicts` (spec/ast-dump.md
 §1). The default dump does not have it. Precompiled headers and module
 images carry the verdict in `VarData.eval` as before; there is no new
 field and no format change.
+
+**Limit.** A declaration image (`-fkiln-bmi-image`) does not carry an
+instantiation made in the module. The importer instantiates the function
+template itself, with the module's later definitions visible, so a variable
+in it (automatic or `static`) can be `Constant` where the module's own
+instantiation is `NotConstant`: 30 for 55 in
+`an_importer_answers_as_the_text`. Clang imports the module's own
+instantiation (55), and an importer that replays the module's source makes
+the same one again (55).
 
 Tests: `crates/kiln_driver/tests/late_definition_locals.rs`
 `verdict_of_each_kind_of_variable`,
