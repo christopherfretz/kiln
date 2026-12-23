@@ -748,10 +748,12 @@ const VERSIONED: u32 = u32::MAX;
 /// substituted type check for deduced array bounds (WP-4562).
 /// Version 10 also requires lexical namespace lookup for block-scope
 /// using-directives (WP-4655).
-/// Version 11 also requires the position of a source-location builtin in a
+/// Version 12 also requires the unqualified lookup of a template's defaulted
+/// comparison (WP-5557).
+/// Version 17 also requires the position of a source-location builtin in a
 /// macro invocation to be that of the invocation's last token (WP-5556).
-const VERSION: u32 = 11;
-const EVAL_POLICY_VERSION: u32 = 11;
+const VERSION: u32 = 17;
+const EVAL_POLICY_VERSION: u32 = 17;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
