@@ -1820,10 +1820,11 @@ build tools pass (spec/driver.md "Dependency scanning"):
   `clang-module-deps`, with no newline at the end; the 19 flavour sorts
   the keys, has no named-module fields and ends with a newline. Both use
   LLVM's two-space JSON layout. `clang-context-hash` is kiln's: the
-  FNV-1a 64-bit hash of the kiln version and the compile's arguments
-  without its inputs, `-o`, the dependency-file options and their
-  values, printed in uppercase base 36, so two compiles that would build
-  the same module agree.
+  FNV-1a 64-bit hash of the kiln version, the GCC installation when the
+  compile's program chose it (spec/driver.md "GCC installation",
+  WP-5681), and the compile's arguments without its inputs, `-o`, the
+  dependency-file options and their values, printed in uppercase base 36,
+  so two compiles that would build the same module agree.
 
 Deviations: the `-format=make` output names files as kiln's `-M` does
 (`hdr.h`) where clang-scan-deps normalises them (`./hdr.h`); a
