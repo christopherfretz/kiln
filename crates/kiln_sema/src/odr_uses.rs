@@ -405,13 +405,25 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Forgets every odr-use of `vars`, local variables sema retires: the
-    /// records made, and the uses queued for the end of a full-expression.
-    /// An expression built to count an expansion statement's elements is no
-    /// full-expression, so the uses in it are queued until the next one.
+    /// Forgets the odr-use records of `vars`, local variables sema retires.
     /// None waits as a pattern witness ([`Sema::queue_odr_pattern_var`]): a
     /// template definition expands no statement and builds no such body.
     pub(crate) fn forget_odr_uses(&mut self, vars: &[DeclId]) {
+        if self.ast.odr_uses.is_on() {
+            for &v in vars {
+                self.ast.odr_uses.forget(v);
+            }
+        }
+    }
+
+    /// Forgets the uses of `vars` queued for the end of the full-expression:
+    /// an expression built to count an expansion statement's elements is no
+    /// full-expression, so the uses in it are queued until the next one.
+    pub(crate) fn forget_queued_odr_uses(&mut self, vars: &[DeclId]) {
+        if self.pending_odr.is_empty() {
+            return;
+        }
+        let vars: kiln_source::fx::FxHashSet<DeclId> = vars.iter().copied().collect();
         let exprs = &self.ast.exprs;
         let (implicit, at_build) = (&mut self.odr_implicit_refs, &mut self.ref_odr_at_build);
         self.pending_odr.retain(|&r| {
@@ -422,11 +434,6 @@ impl Sema<'_, '_> {
             }
             keep
         });
-        if self.ast.odr_uses.is_on() {
-            for &v in vars {
-                self.ast.odr_uses.forget(v);
-            }
-        }
     }
 
     /// Records every variable pattern witness still queued (at the end

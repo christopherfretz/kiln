@@ -170,7 +170,7 @@ impl Sema<'_, '_> {
         for var in vars {
             self.meta_packed_elems.remove(var);
         }
-        self.retire_vars(vars);
+        self.retire_body_vars(vars);
     }
 
     fn meta_iter_body(

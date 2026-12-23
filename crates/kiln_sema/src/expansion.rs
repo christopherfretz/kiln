@@ -334,16 +334,31 @@ impl Sema<'_, '_> {
         self.builder().var(h, ty, spec, None)
     }
 
-    /// Retires `vars`, variables sema made that no statement names: those
-    /// that still have an initializer lose it
-    /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/ast.md §5.1), and
-    /// the odr-use records of all of them go, with the uses that still
-    /// wait for the end of a full-expression.
+    /// Retires `vars`, variables sema made for an expansion statement that
+    /// no statement names ([`Sema::retire_body_vars`]), with the uses that
+    /// still wait for the end of a full-expression.
     pub(crate) fn retire_vars(&mut self, vars: &[DeclId]) {
         #[cfg(feature = "held-verify-mutation")]
         if vars.first().is_some_and(|&v| self.held_mutation_keeps(v)) {
             return;
         }
+        self.forget_queued_odr_uses(vars);
+        self.retire_body_vars(vars);
+    }
+
+    /// Retires `vars`, variables sema made that no statement names: those
+    /// that still have an initializer lose it
+    /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/ast.md §5.1), and
+    /// the odr-use records of all of them go. Called by itself for the
+    /// variables of a body that was built and discarded: its uses waited in
+    /// a queue of its own ([`Sema::push_synth`], [`Sema::in_inst_context`]),
+    /// which is gone, and the queue of the full-expression around it, which
+    /// can hold a use per body discarded in it, need not be searched.
+    pub(crate) fn retire_body_vars(&mut self, vars: &[DeclId]) {
+        debug_assert!(
+            !self.pending_odr.iter().any(|&r| vars.contains(&self.ast.exprs.decl(r))),
+            "a use of a retired variable waits in the queue"
+        );
         self.forget_odr_uses(vars);
         for &v in vars {
             if self.ast.decls.var(v).is_some_and(|x| x.init.is_some()) {

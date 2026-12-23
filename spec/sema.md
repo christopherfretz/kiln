@@ -14759,10 +14759,11 @@ template-declaration or explicit instantiation and gets clang's errors
   abandoned `expansion_fallback` attempt with the variables holding its
   `__u` ([dcl.struct.bind]/7), and, when the statement fails, every
   variable that sema made for it (the for-range-declaration, which the
-  source wrote, keeps its initializer). Its odr-use records go too, with
-  the uses that wait for the end of a full-expression
-  (`Sema::forget_odr_uses`). What the count called stays with the statement
-  (`ExpansionData::count`, spec/ast.md §5.1 "Counting probes").
+  source wrote, keeps its initializer). Its odr-use records go too
+  (`Sema::forget_odr_uses`), with the uses that wait for the end of a
+  full-expression (`Sema::forget_queued_odr_uses`; a discarded body's are
+  gone with the body's own queue). What the count called stays with the
+  statement (`ExpansionData::count`, spec/ast.md §5.1 "Counting probes").
   So in a unit without errors a function's initialized variables are all
   declared by its statements. Nothing reads the initializer afterwards: N
   is a number by then, the evaluator's compiled constants hold values, and

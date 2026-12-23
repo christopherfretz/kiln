@@ -641,7 +641,7 @@ impl Sema<'_, '_> {
             }
         }
         self.end_member_extent(me, None, crate::written_keys::MemberFact::ExceptionSpec);
-        self.retire_vars(&discarded);
+        self.retire_body_vars(&discarded);
         let spec = if nothrow {
             ExcSpec::BasicNoexcept
         } else {
