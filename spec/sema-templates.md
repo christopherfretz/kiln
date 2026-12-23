@@ -5880,7 +5880,8 @@ with a warning.
 **Variable templates** (`Substituter::var_spec_attrs`; WP-5800). A
 specialization has the attributes of the *first* declaration of its
 pattern, the template's or the partial specialization's (clang
-`BuildVarTemplateInstantiation` instantiates `getFirstDecl()`): an
+`BuildVarTemplateInstantiation` instantiates `getFirstDecl()`; the
+exceptions for alignment are below): an
 `aligned`, `section`, `weak` or `used` that only the definition after an
 `extern` declaration has does nothing. A member variable template's
 specialization also gets those of the out-of-line definition when that is
@@ -5889,6 +5890,28 @@ of both (`Ast::var_spec_attr_decls`, `Sema::late_var_spec_attrs`; clang
 `InstantiateVariableDefinition`, `MergeVarDecl`). `used`, `retain` and
 `tls_model` are read from the same declarations by codegen
 (`Ast::emission_attr`); `used` and `retain` count only on a definition.
+
+*Deviations* (`Sema::later_var_alignments`): alignment on a later
+declaration than the first of a namespace-scope variable template or a
+partial specialization of one, which clang ignores.
+
+- An `alignas` on the definition holds: a declaration that is not a
+  definition may leave it out ([dcl.align]), so
+  `template<class T> extern T v; template<class T> alignas(64) T v = T();`
+  has the alignment 64. g++ agrees for a partial specialization, not for the
+  template itself.
+- Of a partial specialization's GNU `aligned` attributes the strictest of
+  all declarations counts, as in g++, so the object is never less aligned
+  than one of its declarations asks. No text decides; code that relies on
+  the declaration would otherwise find an under-aligned object. For the
+  template itself the first declaration's alone counts, as in clang and g++.
+
+Only declarations seen before the specialization is formed count, in every
+compiler. A GNU attribute that a redeclaration adds after the definition is
+ignored with a warning, here as for every entity (spec/sema.md §4.5; g++
+applies it). A partial or explicit specialization's `alignas` that differs
+from the definition's, or that the definition lacks, is an error, as in
+clang (g++ accepts both for a partial one).
 Tests: `tests/conformance/dcl.attr.grammar/template-redecl-*.cpp`.
 
 An explicit specialization ([temp.expl.spec]) is a declaration of its

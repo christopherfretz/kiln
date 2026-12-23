@@ -20,8 +20,11 @@
 //! * A variable is instantiated from its pattern's first declaration
 //!   alone, a member variable template also from its out-of-line
 //!   definition (`Ast::var_spec_attr_decls`).
+//!   Its alignment also counts the definition's `alignas` ([dcl.align]) and
+//!   a partial specialization's every alignment attribute (g++), which
+//!   clang ignores (`Sema::later_var_alignments`).
 
-use kiln_ast::attr::{AttrKind, AttrNode};
+use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::ids::ListId;
 use kiln_ast::{AttrId, DeclId};
 
@@ -78,6 +81,44 @@ impl Sema<'_, '_> {
         own.iter().any(|(_, o)| {
             attr_class(o.kind) == attr_class(n.kind) && (n.kind != AttrKind::ANNOTATE || o.a == n.a)
         })
+    }
+
+    /// The alignment attributes that a specialization formed from `from`, a
+    /// declaration of a namespace-scope variable template or of a partial
+    /// specialization of one, has besides the first declaration's, each with
+    /// its declaration (clang has none; spec/sema-templates.md "Attributes
+    /// of a specialization", Deviations):
+    ///
+    /// * the definition's `alignas`: a declaration that is not a definition
+    ///   may leave it out ([dcl.align]);
+    /// * for a partial specialization, those of all later declarations, as
+    ///   g++ has them.
+    ///
+    /// The strictest of all counts. A declaration after the specialization
+    /// was formed comes too late, so [`Self::late_var_spec_attrs`] has no
+    /// such step.
+    fn later_var_alignments(&self, from: DeclId) -> Vec<(DeclId, AttrId, AttrNode)> {
+        let first = self.ast.first(from);
+        let member = self.ast.decls.get(first).ctx().is_some_and(|c| {
+            self.ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
+        });
+        if member {
+            return Vec::new();
+        }
+        let partial = self.ast.partial_spec_info(first).is_some();
+        let mut later: Vec<DeclId> =
+            self.ast.redecls_of(first).take_while(|&d| d != first).collect();
+        later.reverse();
+        let mut out = Vec::new();
+        for d in later {
+            let mut own = self.attr_nodes(d);
+            own.retain(|(_, n)| {
+                n.kind == AttrKind::ALIGNED
+                    && (partial || n.syntax == AttrSyntax::Keyword && self.ast.is_var_definition(d))
+            });
+            out.extend(own.into_iter().map(|(a, n)| (d, a, n)));
+        }
+        out
     }
 
     /// Instantiates onto `v`, a specialization of a variable template
@@ -174,6 +215,10 @@ impl Substituter<'_, '_, '_> {
         self.copy_annotations(spec, from);
         for d in self.sema.ast.var_spec_attr_decls(from) {
             self.merge_var_attrs(spec, d);
+        }
+        for (d, a, n) in self.sema.later_var_alignments(from) {
+            let out = self.subst_attr_nodes(spec, d, &[(a, n)]);
+            self.sema.builder().append_attrs(spec, &out);
         }
     }
 
