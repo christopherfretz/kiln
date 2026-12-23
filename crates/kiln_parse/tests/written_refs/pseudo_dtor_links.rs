@@ -386,7 +386,19 @@ template <class T> using V = decltype(((T *)nullptr)->I::~I());
 template <class T> void ic(T *p) { if constexpr (sizeof(T) == sizeof(int)) p->I::~I(); else p->B::~B(); }
 static_assert(K<int> && K<B>);
 void g(int *i) { rc(i); da(i); v<int> = 2; V<int> *q; ic(i); }",
-        "",
+        "3:57 dep q T@3:53<type>::~T@3:57<type>\n\
+         4:54 dep q I@4:50<type>::~I@4:54<type>\n\
+         5:59 dep q I@5:55<type>::~I@5:59<type>\n\
+         6:49 dep q I@6:45<type>::~I@6:49<type>\n\
+         7:59 dep q I@7:55<type>::~I@7:59<type>\n\
+         8:83 dep q I@8:79<type>::~I@8:83<type>\n\
+         8:100 dep q B@8:96<type>::~B@8:100<type>\n\
+         3:57 q T@3:53<type>::~T@3:57<type>\n\
+         4:54 q I@4:50<type>::~I@4:54<type>\n\
+         5:59 q I@5:55<type>::~I@5:59<type>\n\
+         7:59 q I@7:55<type>::~I@7:59<type>\n\
+         6:49 q I@6:45<type>::~I@6:49<type>\n\
+         8:83 q I@8:79<type>::~I@8:83<type>\n",
     );
 }
 
