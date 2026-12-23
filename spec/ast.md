@@ -19453,7 +19453,7 @@ namespace, or complete a class, which declares a friend.
 | Row | Accessor | `ordinary` | `argument_dependent` |
 |---|---|---|---|
 | main | `call_candidates(id)` | recorded per row | in the row's associated set |
-| per-specialization (§18.9) | `spec_call_candidates(row)` | the entry's definition-context set (§18.12) | in the row's associated set |
+| per-specialization (§18.9), argument-dependent lookup made | `spec_call_candidates(row)` | the entry's definition-context set (§18.12) | in the row's associated set |
 | keyed (§18.14) | `subst_call_candidates(row)` | the same | the same |
 | token-less (§18.15) | `token_less_call_candidates(id)` | recorded per selection | in the row's associated set |
 
@@ -19464,12 +19464,23 @@ in its class, `operator()`, `[]`, `->` and `=`), a constructor or
 conversion function, an allocation or deallocation function, a deduction
 guide, a literal operator, the address of an overloaded function. A
 dependent call is recorded when its instantiation ran argument-dependent
-lookup; without that the entry's set can be that of a member. For a member
-call g++ can also find more: beside a member function template with the
-same parameters but another return type it finds the one a
-using-declaration names, which clang and kiln take as hidden. An operator
-expression's member candidates and the built-in ones ([over.built]) are
-not listed (§18.13.10 says which classes were searched).
+lookup. For a member call g++ can also find more: beside a member
+function template with the same parameters but another return type it
+finds the one a using-declaration names, which clang and kiln take as
+hidden. An operator expression's member candidates and the built-in ones
+([over.built]) are not listed (§18.13.10 says which classes were
+searched).
+
+**A dependent call with a qualified or parenthesized name**, `ns::f(t)`
+or `(f)(t)`, runs no argument-dependent lookup, and neither does one
+whose name an instantiated using-declarator finds in a class. The
+accessors of its per-specialization and keyed rows return `None`. Its
+candidates are the entry's definition-context set, which
+`found_at_definition(row.entry)` returns (§18.12): the instantiation
+adds none to it, except for the names behind the entry's
+`FOUND_DEPENDENT_BASE` and `FOUND_UNRESOLVED_USING` flags, which are
+class members. A name behind a dependent qualifier (`T::f(t)`) is a
+class member's.
 
 A call inside a substitution that fails, whether the call itself resolves
 or not, has a row only when the unit records substitution keys (§18.14.3):
@@ -19514,7 +19525,12 @@ built expression, after resolution: `oper_set_inner` keeps its lookups
 operands, which tell two expansions of one macro argument and two
 instantiations of one place apart. The calls a range-based `for` and a
 structured binding make for `begin`, `end` and `get` leave the same
-record. A record is dropped with its instantiation frame.
+record. A record is dropped with its instantiation frame, and 32 at least
+are kept in one. Nothing that runs more calls between a resolution and
+its row counts against them: an instantiation has its own frame, the
+definition or analysis of a defaulted function sets the records around it
+aside, and a range-based `for`, whose rows are made after its body, holds
+its own.
 
 **Dump.** ` cand=` after the `search=` fields, when the set holds a
 candidate other than the selected function or is incomplete:
