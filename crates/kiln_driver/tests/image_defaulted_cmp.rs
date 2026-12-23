@@ -315,12 +315,8 @@ fn image_records_that_need_a_defaulted_comparison() {
 /// The importer checks the comparison of a specialization the module made
 /// again, before or after it reads the module's rows, without the routes
 /// the image has only on those: the module's row is the only one, complete.
-/// Rows of a specialization the module did not make are the importer's,
-/// whose routes stay unknown, with a PCH and through a second module too.
 #[test]
 fn modules_own_comparison_has_one_row_in_the_importer() {
-    let uses = "inline n::I<e::E> a{{1}};\n\
-                inline constexpr bool x = n::I<G>{{1}} == n::I<G>{{2}};\n";
     check(&[
         // Used in a function body only: `m` is built in, `e` is not.
         Program {
@@ -386,6 +382,17 @@ fn modules_own_comparison_has_one_row_in_the_importer() {
             ),
             rows: Some(&[]),
         },
+    ]);
+}
+
+/// The same through a PCH and a second module. Rows of a specialization
+/// the image's module did not make are the importer's, whose routes stay
+/// unknown.
+#[test]
+fn modules_own_comparison_has_one_row_through_a_pch_or_a_second_module() {
+    let uses = "inline n::I<e::E> a{{1}};\n\
+                inline constexpr bool x = n::I<G>{{1}} == n::I<G>{{2}};\n";
+    check(&[
         Program {
             name: "image-cmp-rows-pch",
             units: &m(uses),
