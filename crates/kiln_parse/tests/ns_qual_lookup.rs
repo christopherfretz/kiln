@@ -1123,11 +1123,26 @@ fn counterfactual_add_of_a_class_that_declares_another() {
         // the comparison with a written program has no name for.
         let added = NsCounterfactual { add, ..Default::default() };
         let view = |ns, n| {
-            let r = lookup_in_namespace(&u.ast, NsRef::Real(ns), u.id(n), &added).unwrap();
-            u.render(&r, &added)
+            kiln_ast::ns_lookup::view_tally();
+            match lookup_in_namespace(&u.ast, NsRef::Real(ns), u.id(n), &added) {
+                Ok(r) => u.render(&r, &added),
+                Err(NsViewError::Unanswerable(_)) => {
+                    let rules = kiln_ast::ns_lookup::view_tally();
+                    rules.iter().map(|(rule, _)| format!("refused {rule}")).collect()
+                }
+                Err(e) => panic!("{body}: {e:?}"),
+            }
         };
         let got = [a, b, c].map(|ns| ["E", "S"].map(|n| view(ns, n)));
-        assert_eq!(got.concat(), [&[a_e, "S@1 own"], &in_b[..]].concat(), "{body}");
+        let mut want = [&[a_e, "S@1 own"], &in_b[..]].concat();
+        if body.contains("struct E* p") {
+            // The added `S` declares `E`, and A keeps `S` and so `E` too: a
+            // partial move of `E`, which every view of the name refuses.
+            for e in [0, 2, 4] {
+                want[e] = "refused -layout:elaborated-tag";
+            }
+        }
+        assert_eq!(got.concat(), want, "{body}");
     }
 }
 
