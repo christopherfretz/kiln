@@ -1,0 +1,71 @@
+diff --git a/crates/kiln_sema/src/overload/oper.rs b/crates/kiln_sema/src/overload/oper.rs
+index f9a9ab79b..be878d87f 100644
+--- a/crates/kiln_sema/src/overload/oper.rs
++++ b/crates/kiln_sema/src/overload/oper.rs
+@@ -957,6 +957,7 @@ impl Sema<'_, '_> {
+             return;
+         }
+         let reversed_too = ops.len() == 2 && self.should_add_reversed(d, ops[1]);
++        let n = set.cands.len();
+         if self.kind_of(d) == DeclKind::FunctionTemplate {
+             if rewrite == Rewrite::None {
+                 // [over.match.oper]/3.2 with [temp.deduct.call]: the
+@@ -971,7 +972,7 @@ impl Sema<'_, '_> {
+                     IcsOptions::NONE,
+                     loc,
+                 );
+-                if let Some(c) = set.cands.last_mut() {
++                if let Some(c) = set.cands.get_mut(n) {
+                     c.adl_only = adl_only;
+                 }
+             } else {
+@@ -996,7 +997,7 @@ impl Sema<'_, '_> {
+         let (t1, t2) = (types[0], types.get(1).copied());
+         if self.acceptable_nonmember(d, t1, t2) {
+             self.add_candidate(set, d, found, CandidateKind::Function, IcsOptions::NONE);
+-            if let Some(c) = set.cands.last_mut() {
++            if let Some(c) = set.cands.get_mut(n) {
+                 c.rewrite = rewrite;
+                 c.adl_only = adl_only;
+             }
+@@ -1010,8 +1011,9 @@ impl Sema<'_, '_> {
+             } else {
+                 Rewrite::DifferentReversed
+             };
++            let n = set.cands.len();
+             self.add_reversed(set, d, found, CandidateKind::Function, rw);
+-            if let Some(c) = set.cands.last_mut() {
++            if let Some(c) = set.cands.get_mut(n) {
+                 c.adl_only = adl_only;
+             }
+         }
+@@ -1094,8 +1096,9 @@ impl Sema<'_, '_> {
+             if reversed {
+                 self.add_reversed(set, d, f, CandidateKind::Method, rewrite);
+             } else {
++                let n = set.cands.len();
+                 self.add_candidate(set, d, f, CandidateKind::Method, IcsOptions::NONE);
+-                if let Some(x) = set.cands.last_mut() {
++                if let Some(x) = set.cands.get_mut(n) {
+                     x.rewrite = rewrite;
+                 }
+             }
+@@ -1142,6 +1145,7 @@ impl Sema<'_, '_> {
+         let (Some(o), Some(&a)) = (set.object, set.args.first()) else { return };
+         set.object = Some(a);
+         set.args[0] = o;
++        let n = set.cands.len();
+         if self.kind_of(d) == DeclKind::FunctionTemplate {
+             self.add_template_candidate(set, d, found, None, kind, IcsOptions::NONE, set.loc);
+         } else {
+@@ -1149,7 +1153,9 @@ impl Sema<'_, '_> {
+         }
+         set.object = Some(o);
+         set.args[0] = a;
+-        let n = set.cands.len() - 1;
++        if set.cands.len() == n {
++            return;
++        }
+         let r = set.cands[n].ics.clone();
+         if r.len() == 1 {
+             set.ics.push(Ics::Ellipsis);
