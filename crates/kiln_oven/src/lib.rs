@@ -2226,8 +2226,17 @@ impl Oven {
     ) -> Option<Result<ConstValueId, bool>> {
         let refused = std::mem::replace(&mut self.host.refused, false);
         let hits0 = if self.ctx_depth == 0 { 0 } else { self.run.nesting_hits };
+        // Only a variable usable in constant expressions is constant-
+        // initialized (clang evaluates another automatic one outside a
+        // constant context, WP-3742): its value is that of the fold.
+        let usable = reference || value::var_info(bridge.ast(), var).usable;
         let host = self.host_enter(HostMode::Silent);
-        let (r, _) = self.eval_ctx(bridge, e, Some(var), true, false, true);
+        let (r, _) = if usable {
+            let (r, x) = self.eval_ctx(bridge, e, Some(var), true, false, true);
+            (r, Some(x))
+        } else {
+            (Err(EvalFailure::silent(FailKind::NotConstant)), None)
+        };
         self.host_leave(host);
         let limit = std::env::var_os("KILN_WP5804_LIMIT_OPEN").is_some() && r.as_ref().is_err_and(|f| {
             matches!(f.kind, FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit)

@@ -204,6 +204,19 @@ impl Sema<'_, '_> {
             // it is left to the end of the unit, and a checked fold that
             // reads the variable before reports them.
             match eval {
+                // An out-of-range enumeration value: not constant-
+                // initialized (WP-3787), folded below.
+                StaticInitEval::Constant(_)
+                    if proto_g()
+                        && self.clang_compat >= 22
+                        && self.last_eval_rejected() & kiln_oven::FoldFlags::ENUM_RANGE.bits()
+                            != 0 =>
+                {
+                    self.keep_static_init_eval(
+                        v,
+                        StaticInitEval::NotConstant(FailKind::NotConstant),
+                    );
+                }
                 StaticInitEval::Constant(c)
                     if self.clang_compat >= 22 && self.last_eval_rejected() != 0 =>
                 {

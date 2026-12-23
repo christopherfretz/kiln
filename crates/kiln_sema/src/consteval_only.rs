@@ -525,7 +525,14 @@ impl Sema<'_, '_> {
         // a materializable initializer that consumed consteval-only values,
         // as well as the value of a reference to an immediate object.
         if !self.ast.has_consteval_only_value(c) || self.ast.types.is_reference(ty) {
-            if self.ast.decls.begin_eval(v).is_ok() {
+            let settled = matches!(
+                self.ast.decls.var(v).map(|x| x.eval.state()),
+                Some(VarEvalState::Value(_))
+            );
+            if settled {
+                // Its verdict was taken at the declaration (WP-5804).
+                self.immediate_vars.remove(&v);
+            } else if self.ast.decls.begin_eval(v).is_ok() {
                 if self.clang_compat >= 22 && rej != 0 {
                     self.ast.decls.finish_eval(v, None);
                 } else {
