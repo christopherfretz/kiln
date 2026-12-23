@@ -368,6 +368,19 @@ pub fn add_type_associated_concrete(
     Assoc { ast, meta, include_dependent: false }.add_type(t, out, depth, false);
 }
 
+/// The part [`add_type_associated_concrete`] of a function's type leaves
+/// out for an argument that is a template-id: the associated entities of
+/// its explicit template arguments `args` ([basic.lookup.argdep]/3, last
+/// sentence).
+pub fn add_args_associated_concrete(
+    ast: &Ast,
+    args: ArgListId,
+    out: &mut AssocSet,
+    meta: &dyn Fn() -> Option<StdMeta>,
+) {
+    Assoc { ast, meta, include_dependent: false }.add_args(args, out, 0);
+}
+
 /// `std::meta` and `std::meta::operators` as the unit's lookup tables
 /// find them (members of inline namespaces included; using-directives not
 /// followed).

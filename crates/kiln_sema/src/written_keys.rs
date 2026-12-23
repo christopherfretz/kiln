@@ -2513,13 +2513,15 @@ fn routes_extend_by_discarded(
     all_matched && ry.iter().zip(&used).all(|(s, &u)| u || discarded(s.found))
 }
 
-/// Whether keyed rows `a` and `b` agree on every field but `routes`, naming
+/// Whether keyed rows `a` and `b` agree on every field but `routes` and the
+/// candidates argument-dependent lookup found (a later repeat can see more;
+/// the committed row takes them, [`Sema::note_repeat_candidates`]), naming
 /// a found function or function template modulo redeclaration identity
 /// ([`same_fn_modulo_redecl`]).
 fn subst_row_equal_but_routes(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
     let SubstRef { entry, entity, found, adl, udir, naming_class, routes: _, flags, how } = *a;
     entry == b.entry
-        && adl == b.adl
+        && ast.written_refs.adl_equal_but_candidates(adl, b.adl)
         && udir == b.udir
         && naming_class == b.naming_class
         && flags == b.flags
@@ -6940,6 +6942,7 @@ impl Sema<'_, '_> {
             let same_explicit =
                 ek.deduction().is_some_and(|d| d.explicit_count == extra.explicit_count);
             if same_explicit {
+                self.note_repeat_candidates(existing, &s.rows);
                 let committed = self.ast.written_refs.subst_rows(existing);
                 let rows_covered = s
                     .rows
@@ -7013,6 +7016,7 @@ impl Sema<'_, '_> {
             // or function template is the same row (WP-4985), and so is one
             // whose routes add only candidates its call discards by arity
             // (WP-4997).
+            self.note_repeat_candidates(existing, &s.rows);
             let rows_differ = !self.repeat_rows_equal(
                 self.ast.written_refs.subst_rows(existing),
                 &s.rows,
@@ -19189,6 +19193,7 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
+            self.note_repeat_candidates(existing, &s.rows);
             let committed = self.ast.written_refs.subst_rows(existing);
             let binding_differs = s.rows.iter().any(|r| {
                 let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
@@ -19711,6 +19716,7 @@ impl Sema<'_, '_> {
         outcome: SubstOutcome,
         complete: bool,
     ) {
+        self.note_repeat_candidates(existing, &s.rows);
         let root_differs = self.shadow_root_differs(s, existing);
         let binding_differs = self.repeat_binding_differs(s, existing);
         let refs = &mut self.ast.written_refs;
@@ -20304,6 +20310,46 @@ impl Sema<'_, '_> {
                         self.arity_discards_candidate(d, n)
                     })
                 }))
+    }
+
+    /// Adds what the lookups of a repeat of the committed key `existing`
+    /// found, in its recorded `rows`, to the key's rows (spec/ast.md
+    /// §18.14.12, WP-5763): a repeat at a later point can find a candidate
+    /// the first run did not.
+    fn note_repeat_candidates(&mut self, existing: SubstKeyId, rows: &[SubstRef]) {
+        for r in rows {
+            if let Some(adl) = r.adl {
+                self.ast.written_refs.note_repeat_candidates(existing, r.entry, adl);
+            }
+        }
+    }
+
+    /// The same for one lookup of `entry` in a repeat that records no rows
+    /// (a `Skip` scope); nothing in any other scope.
+    pub(crate) fn note_skip_repeat_candidates(
+        &mut self,
+        entry: WrittenRefId,
+        set: &kiln_ast::written_refs::AdlSet,
+    ) {
+        if self.key_scopes.scopes.is_empty()
+            || self.key_scopes.image_builds != 0
+            || self.in_written_resolution_trial()
+        {
+            return;
+        }
+        let Some(owner) = self.written_key_owner() else { return };
+        if owner.0 < self.key_scopes.silenced() {
+            return;
+        }
+        let s = &self.key_scopes.scopes[owner.0 as usize];
+        if s.mode != KeyMode::Skip {
+            return;
+        }
+        let refs = &mut self.ast.written_refs;
+        if let Some(existing) = refs.subst_key_of(s.kind, s.template, s.args, s.extra) {
+            let adl = refs.intern_adl(set.clone());
+            refs.note_repeat_candidates(existing, entry, adl);
+        }
     }
 
     /// [`Self::repeat_row_equal`] over two row runs, in order.

@@ -23,6 +23,8 @@ use crate::mem::MemRow;
 use crate::names::{DeclName, DeclNameView};
 use crate::types::TypeNames;
 
+#[path = "written_refs_candidates.rs"]
+mod candidates;
 #[path = "written_refs_carry.rs"]
 mod carry;
 #[path = "written_refs_formed.rs"]
@@ -50,6 +52,7 @@ mod spelling;
 mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
+pub use candidates::CallCandidates;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
 pub use formed::FormedType;
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
@@ -577,6 +580,9 @@ pub struct AdlSet {
     /// Flat list of bringer `DeclId`s per associated namespace (first
     /// declarations).
     bringers: Box<[DeclId]>,
+    /// The candidates the lookup found in the set, for every name it looked
+    /// up (spec/ast.md §18.13.11, WP-5763); part of the interned content.
+    found: Option<FoundSetId>,
 }
 
 impl AdlSet {
@@ -590,6 +596,7 @@ impl AdlSet {
             classes: classes.len() as u32,
             bringer_ends: Box::new([]),
             bringers: Box::new([]),
+            found: None,
         }
     }
 
@@ -617,6 +624,7 @@ impl AdlSet {
             classes: classes.len() as u32,
             bringer_ends: bringer_ends.into_boxed_slice(),
             bringers: bringers.into_boxed_slice(),
+            found: None,
         }
     }
 
@@ -636,6 +644,7 @@ impl AdlSet {
             classes: classes.len() as u32,
             bringer_ends: bringer_ends.into_boxed_slice(),
             bringers: bringers.into_boxed_slice(),
+            found: None,
         }
     }
 
@@ -648,6 +657,21 @@ impl AdlSet {
         let by_ns = assoc.bringers_by_namespace();
         let slices: Vec<&[DeclId]> = by_ns.iter().map(Vec::as_slice).collect();
         AdlSet::with_bringers(&assoc.namespaces, &assoc.classes, &assoc.enums, &slices)
+    }
+
+    /// The set with the candidates its lookup found (an interned found set,
+    /// `how` [`RefLookup::Adl`]).
+    #[must_use]
+    pub fn with_found(mut self, found: Option<FoundSetId>) -> AdlSet {
+        self.found = found;
+        self
+    }
+
+    /// The candidates argument-dependent lookup found in this set; `None`
+    /// when it is a scope set of another lookup, or no site recorded them
+    /// (spec/ast.md §18.13.11).
+    pub fn found(&self) -> Option<FoundSetId> {
+        self.found
     }
 
     /// The associated namespaces (the translation unit for the global
@@ -1071,6 +1095,22 @@ pub const FOUND_DEPENDENT_BASE: u8 = 2;
 /// [`FoundSet::flags`]: an element is a dependent using-declarator,
 /// whose target exists per specialization only.
 pub const FOUND_UNRESOLVED_USING: u8 = 4;
+/// [`FoundSet::flags`]: a candidate has no declaration in this translation
+/// unit's table and is not listed (an imported set, spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_UNMAPPED: u8 = 8;
+/// [`FoundSet::flags`]: the resolution's own lookup result did not reach
+/// the row; the elements are those of a lookup made for the record, which
+/// can miss a candidate or list one the resolution did not have
+/// (spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_UNRECORDED: u8 = 16;
+/// [`FoundSet::flags`]: an argument is a template-id naming functions whose
+/// explicit template arguments have associated entities the lookup did not
+/// search ([basic.lookup.argdep]/3): kiln and clang leave them out, g++
+/// searches them (spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_TEMPLATE_ID: u8 = 32;
+/// Every cause of an incomplete candidate set.
+pub const FOUND_INCOMPLETE: u8 =
+    FOUND_INCOMPLETE_UNMAPPED | FOUND_INCOMPLETE_UNRECORDED | FOUND_INCOMPLETE_TEMPLATE_ID;
 
 /// The found set of a dependent entry (spec/ast.md §18.12): what the
 /// lookup at the template definition found, and how an instantiation can
@@ -1905,6 +1945,9 @@ pub struct WrittenRefs {
     /// What each class or alias template-id row formed (§18.12.10 (b),
     /// WP-5450): empty, and never allocated, when off.
     formed: formed::FormedTable,
+    /// The ordinary candidates of resolved calls and operators
+    /// (§18.13.11, WP-5763).
+    candidates: candidates::CandidateTable,
     /// Token-less selections (§18.15, WP-3706): compiler-initiated lookups
     /// and calls with no written token of their own. Empty when off.
     token_less: Vec<TokenLessSelection>,
@@ -6294,6 +6337,13 @@ impl WrittenRefs {
         self.spec_pending.contains_key(&x) || self.subst.pending.contains_key(&x)
     }
 
+    /// The pattern entry the rebuilt overload set `x` stands for while it
+    /// awaits resolution, for a specialization or for a key scope alone.
+    pub fn pending_entry(&self, x: ExprId) -> Option<WrittenRefId> {
+        let spec = self.spec_pending.get(&x).map(|&(entry, _)| entry);
+        spec.or_else(|| self.subst.pending.get(&x).map(|&(entry, _)| entry))
+    }
+
     /// Takes the pending specialization row of `x` (it is being resolved).
     pub fn take_spec_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, DeclId)> {
         let pair = self.spec_pending_for(x)?;
@@ -7342,6 +7392,7 @@ impl WrittenRefs {
             }
             self.token_less.truncate(tl);
             self.token_less_udir_candidates.retain(|id, _| id.index() < tl);
+            self.truncate_token_less_candidates(tl);
             let k = self.token_less_pinned.partition_point(|&i| (i as usize) < tl);
             self.token_less_pinned.truncate(k);
         }
@@ -7388,6 +7439,7 @@ impl WrittenRefs {
         self.entries_truncation_gen = self.entries_truncation_gen.wrapping_add(1);
         self.truncate_marks(n);
         self.truncate_search(n);
+        self.truncate_candidates(n);
         self.leads.retain(|l| l.entry.index() < n);
         if !self.dtor_companions.is_empty() {
             let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
@@ -8074,6 +8126,15 @@ impl WrittenRefs {
             if let Some(s) = self.search(id) {
                 self.dump_search(s, ast, &pos, &decl, &mut out);
             }
+            // The other candidates (§18.13.11).
+            self.dump_candidates(
+                self.call_candidates(id),
+                (r.entity, r.found),
+                (self.route_set_id(id), self.search(id).is_some(), r.flags & REF_UNRESOLVED != 0),
+                ast,
+                &decl,
+                &mut out,
+            );
             // The lookup-time mark (§18.17.4).
             if let Some(m) = &marks {
                 m.write("mark", self.marks.rows[i], ast, &pos, &mut out);
@@ -8129,7 +8190,7 @@ impl WrittenRefs {
     #[allow(clippy::type_complexity, reason = "the dump's paired printers")]
     fn write_token_less_row(
         &self,
-        r: &TokenLessSelection,
+        (id, r): (TokenLessId, &TokenLessSelection),
         ast: &crate::Ast,
         (names, canon): (&crate::diag_names::DiagNames<'_>, &crate::diag_names::DiagNames<'_>),
         pos: &dyn Fn(Loc) -> String,
@@ -8202,6 +8263,14 @@ impl WrittenRefs {
         if let Some(rs) = r.routes {
             self.dump_routes(rs, ast, fmt_names, pos, fmt_decl, l);
         }
+        self.dump_candidates(
+            self.token_less_call_candidates(id),
+            (r.entity, r.found),
+            (r.routes, false, false),
+            ast,
+            fmt_decl,
+            l,
+        );
         (entity_str, spec_str)
     }
 
@@ -8223,10 +8292,16 @@ impl WrittenRefs {
         type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
         let loc_key = |l: Loc| Self::dump_loc_key(sm, main, l);
         let mut lines: Vec<(TokenLessSortKey, String)> = Vec::new();
-        for r in self.token_less_selections() {
+        for (id, r) in self.token_less_entries() {
             let mut l = String::from("token-less  ");
-            let (entity_str, spec_str) =
-                self.write_token_less_row(r, ast, (names, canon), pos, (decl, canon_decl), &mut l);
+            let (entity_str, spec_str) = self.write_token_less_row(
+                (id, r),
+                ast,
+                (names, canon),
+                pos,
+                (decl, canon_decl),
+                &mut l,
+            );
             l.push('\n');
             let (f, ln, col) = loc_key(r.loc);
             lines.push(((f, ln, col, r.role as u8, r.index, spec_str, entity_str), l));
@@ -8416,6 +8491,19 @@ impl WrittenRefs {
         if let Some(s) = self.spec_search(sid) {
             self.dump_search(s, ast, pos, decl, l);
         }
+        self.dump_candidates(
+            // The entry's `def=` lines list the ordinary part.
+            self.spec_call_candidates(sr).map(|c| CallCandidates { ordinary: None, ..c }),
+            (sr.entity, sr.found),
+            (
+                sr.routes,
+                self.spec_search(sid).is_some_and(|s| !s.per_instantiation()),
+                sr.entity.is_none() && sr.flags & SPEC_BUILTIN == 0,
+            ),
+            ast,
+            decl,
+            l,
+        );
         // The instantiation's argument-dependent lookup mark
         // (§18.17.4).
         if let Some(m) = marks

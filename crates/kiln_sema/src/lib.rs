@@ -185,6 +185,7 @@ mod vexing;
 mod visibility;
 mod vla;
 mod weak_import;
+mod written_candidates;
 mod written_keys;
 mod written_marks;
 mod written_memos;

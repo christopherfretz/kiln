@@ -1085,7 +1085,9 @@ impl Sema<'_, '_> {
         }
         self.end_set(set);
         let ule = self.build_overload_ref(DeclName::ident(sym), &[], &[], None, true, None, colon);
+        let saved = self.ovl.protocol_call.replace(ule);
         let call = self.act_on_call(ule, &[range], colon, colon);
+        self.ovl.protocol_call = saved;
         if self.is_err_expr(call) {
             return (Status::DiagnosticIssued, None);
         }

@@ -2,8 +2,10 @@
 //! spec/sema-overload.md §2.2).
 
 use kiln_ast::decl::DeclKind;
+use kiln_ast::expr::ExprDeps;
 use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
+use kiln_ast::written_refs::FOUND_INCOMPLETE_TEMPLATE_ID;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
@@ -30,6 +32,11 @@ pub(crate) struct AdlFacts {
     /// The number of declarations when the lookup ran (its mark,
     /// spec/ast.md §18.17.1 case (b)).
     pub decls: usize,
+    /// Every function the lookup found, once each, as `(decl, found)`
+    /// (spec/ast.md §18.13.11).
+    pub found: Vec<(DeclId, DeclId)>,
+    /// `FOUND_INCOMPLETE_*` bits of `found`.
+    pub flags: u8,
 }
 
 /// Bound on re-instantiating associated classes
@@ -102,6 +109,59 @@ impl Sema<'_, '_> {
             return;
         }
         self.assoc_type(n.ty(), out, 0);
+    }
+
+    /// [`FOUND_INCOMPLETE_TEMPLATE_ID`] when an argument of `args` is a
+    /// template-id whose explicit template arguments have an associated
+    /// entity `assoc` does not hold, or may have one: a dependent argument,
+    /// or a class not completed, whose bases are unknown (spec/ast.md
+    /// §18.13.11). The last sentence of [basic.lookup.argdep]/3 adds them,
+    /// which g++ does and clang does not. Completes no class.
+    pub(crate) fn adl_unsearched(&self, args: &[ExprId], assoc: &AssocSet) -> u8 {
+        let mut more = AssocSet::default();
+        let mut unknown = false;
+        for &a in args {
+            let Some((targs, dependent)) = self.function_template_id(a) else { continue };
+            // A dependent one makes the call dependent, so its lookup waits
+            // for the instantiation: unknown if one gets here.
+            unknown |= dependent;
+            let meta = || self.std_meta_assoc();
+            kiln_ast::assoc::add_args_associated_concrete(&self.ast, targs, &mut more, &meta);
+        }
+        let all = !unknown
+            && more.is_complete()
+            && more.namespaces.iter().all(|d| assoc.namespaces.contains(d))
+            && more.classes.iter().all(|d| assoc.classes.contains(d))
+            && more.enums.iter().all(|d| assoc.enums.contains(d));
+        if all { 0 } else { FOUND_INCOMPLETE_TEMPLATE_ID }
+    }
+
+    /// The explicit template arguments of argument `e` that is a
+    /// template-id naming functions, or the address of one, and whether it
+    /// is dependent. One function template's is resolved when it is named
+    /// ([over.over]/5), before the call; several wait for the call.
+    fn function_template_id(&self, e: ExprId) -> Option<(kiln_ast::ArgListId, bool)> {
+        use kiln_ast::expr::{ExprKind, UnaryOp};
+        let exprs = &self.ast.exprs;
+        let mut x = self.ignore_parens(e);
+        if exprs.get(x).kind() == ExprKind::UnaryOperator && exprs.unary_op(x) == UnaryOp::AddrOf {
+            x = self.ignore_parens(exprs.operand(x));
+        }
+        let n = exprs.get(x);
+        let targs = match n.kind() {
+            ExprKind::UnresolvedLookupExpr => self.ast.templates.expr_targs.get(x).copied(),
+            // Not a variable template's.
+            ExprKind::DeclRefExpr | ExprKind::MemberExpr
+                if n.ty() == QualType::OVERLOAD || self.ast.types.is_function(n.ty()) =>
+            {
+                match self.ast.member_access_name(x) {
+                    Some(m) => m.template_args,
+                    None => exprs.decl_ref_extra(x).and_then(|r| r.template_args),
+                }
+            }
+            _ => None,
+        };
+        Some((targs?, n.deps().intersects(ExprDeps::TYPE | ExprDeps::VALUE)))
     }
 
     /// Argument-dependent lookup of `name` (an identifier or an
@@ -212,11 +272,16 @@ impl Sema<'_, '_> {
         self.note_adl_bases_read(assoc.bases_expanded());
         let decls = self.ast.decls.len();
         let before = out.len();
-        let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, None);
+        let mut found = Vec::new();
+        let all = explain.then_some(&mut found);
+        let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, all);
         if out.len() > before {
             self.note_attempt_bound_lookup();
         }
-        explain.then_some(AdlFacts { assoc, also, only, decls })
+        explain.then(|| {
+            let flags = self.adl_unsearched(args, &assoc);
+            AdlFacts { assoc, also, only, decls, found, flags }
+        })
     }
 
     /// The search of argument-dependent lookup for `name` in the associated
@@ -226,7 +291,7 @@ impl Sema<'_, '_> {
     /// declarations) found that the first `out.len()` entries already held
     /// and those only this search found (else two empty lists); with `all`,
     /// appends there every function found, held or not, once each by first
-    /// declaration (spec/ast.md §18.13.10).
+    /// declaration (spec/ast.md §18.13.10, §18.13.11).
     pub(crate) fn adl_lookup_in(
         &mut self,
         name: DeclName,

@@ -2377,8 +2377,10 @@ impl Sema<'_, '_> {
             };
             let found = self.ast.written_refs.take_last_found(x, x);
             if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, found) {
-                let adl =
-                    facts.map(|f| self.ast.written_refs.intern_adl(AdlSet::from_assoc(&f.assoc)));
+                let adl = facts.map(|f| {
+                    let set = self.adl_set_of_facts(f);
+                    self.ast.written_refs.intern_adl(set)
+                });
                 let routes = if naming.is_none() {
                     if unqual_implicit_member && unqual_nonmember_syntax && name != DeclName::EMPTY
                     {
@@ -2424,6 +2426,16 @@ impl Sema<'_, '_> {
         let node = PatternNode::Expr(x);
         self.ast.written_refs.note_pattern_node(node, w);
         self.note_keyed_still_dependent(w, key.map(|p| p.1), node, node);
+    }
+
+    /// The main row of the call named `x` that the current instantiation
+    /// rebuilds, when its row is a main one ([`Self::note_written_spec_call`]).
+    pub(crate) fn written_current_instantiation_call(&self, x: ExprId) -> Option<WrittenRefId> {
+        let scope = self.key_scopes.current_instantiation_rebuild.as_ref()?;
+        if scope.depth != self.inst.stack.len() {
+            return None;
+        }
+        scope.calls.get(&x).copied()
     }
 
     /// The call whose rebuilt callee `x` stands for pattern entry `w` in
@@ -3191,6 +3203,9 @@ impl Sema<'_, '_> {
         let (entity, found) = if builtin { (None, None) } else { (entity, found) };
         let found = found.filter(|&d| Some(d) != entity);
         if keys.spec.is_none() && keys.key.is_none() {
+            if let Some(set) = &adl {
+                self.note_skip_repeat_candidates(w, set);
+            }
             let concrete = entity.is_some() || builtin;
             if concrete && self.has_covered_written_row(w, entity, found, builtin) {
                 return WrittenPush::default();
@@ -3208,6 +3223,11 @@ impl Sema<'_, '_> {
         let flags = (r.flags & REF_MEMBER)
             | flags
             | if entity.is_none() && !builtin { REF_UNRESOLVED } else { 0 };
+        if keys.key.is_none()
+            && let Some(set) = &adl
+        {
+            self.note_skip_repeat_candidates(w, set);
+        }
         let adl_id = adl.map(|set| self.ast.written_refs.intern_adl(set));
         let mut row = SpecRef {
             entry: w,

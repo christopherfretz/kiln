@@ -365,13 +365,22 @@ impl Sema<'_, '_> {
     }
 
     fn selection_replay_bindings(
-        &self,
+        &mut self,
         copy: CopyPart,
         rows: impl Iterator<Item = SubstRef>,
     ) -> Vec<SelectionBinding> {
-        let ast = &self.ast;
         let span = copy.part.span;
+        // The replay runs at the end of the unit, where argument-dependent
+        // lookup can see more: the same associated set is what it compares.
+        let rows: Vec<SubstRef> = rows
+            .map(|mut r| {
+                r.adl = r.adl.map(|a| self.ast.written_refs.adl_without_candidates(a));
+                r
+            })
+            .collect();
+        let ast = &self.ast;
         let mut bindings: Vec<_> = rows
+            .into_iter()
             .filter(|r| (span.lo as usize..span.hi as usize).contains(&r.entry.index()))
             .filter(|r| ast.written_refs.get(r.entry).flags & REF_DEPENDENT != 0)
             .map(|row| SelectionBinding {

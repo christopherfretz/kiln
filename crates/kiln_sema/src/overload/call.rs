@@ -315,8 +315,13 @@ impl Sema<'_, '_> {
         // In an instantiation, the rebuilt name's per-specialization entry
         // (stage 4, §18.9.4), or its key scope's row alone (§18.14.3).
         let wspec = wref.is_none() && self.pending_written_spec(named);
+        // A protocol call sema makes has a token-less row (§18.13.11).
+        let protocol = self.ovl.protocol_call == Some(named) && self.records_written_refs();
         let mut facts = None;
-        let explain = wref.is_some() || wspec;
+        let mut ordinary = None;
+        let explain = wref.is_some() || wspec || protocol;
+        // The entry whose lookups a repeat of a key scope adds to.
+        let repeat = wspec.then(|| self.ast.written_refs.pending_entry(named)).flatten();
         let parked = self.ovl.single_specs.len();
         // Building the winner's reference can instantiate its constexpr
         // definition, whose own resolutions would overwrite the row this
@@ -328,8 +333,15 @@ impl Sema<'_, '_> {
             self.key_scope_note_call_args(named, args.len());
         }
         let collecting = self.push_attempt_collector();
-        let r = self
-            .resolve_unresolved_call_inner(callee, named, addr, args, braced, &mut facts, explain);
+        let r = self.resolve_unresolved_call_inner(
+            callee,
+            named,
+            addr,
+            args,
+            braced,
+            (&mut facts, &mut ordinary),
+            explain,
+        );
         let attempts = if collecting {
             self.pop_attempt_collector()
         } else {
@@ -357,11 +369,18 @@ impl Sema<'_, '_> {
                 self.written_call_failed(w);
             }
             self.note_written_call_lookup(w, named, name, facts.as_ref());
+            self.note_written_call_ordinary(w, ordinary.as_deref());
             self.attach_selection_attempts(perf, attempts);
             if let Some(UnresolvedCall::Resolved(built_callee, _)) = r {
                 self.note_expr_row_place(built_callee, Some(perf));
             }
         } else if wspec {
+            if let Some(w) = self.written_current_instantiation_call(named) {
+                self.note_written_call_ordinary(w, ordinary.as_deref());
+            }
+            if let (Some(w), Some(f)) = (repeat, facts.as_ref()) {
+                self.note_skip_repeat_lookup(w, f);
+            }
             let grew = self.ovl.single_specs.len() > parked;
             match self.ovl.single_specs.last_mut() {
                 // The one candidate's row waits for its arguments
@@ -377,13 +396,28 @@ impl Sema<'_, '_> {
             }
             self.ast.written_refs.unwatch_spec_last(named);
         } else {
+            if let Some(f) = facts.filter(|_| protocol) {
+                let at = self.ast.exprs.get(named).loc();
+                let args = (0..args.len())
+                    .map(|i| (!braced.get(i).is_some_and(Option::is_some)).then_some(args[i]));
+                let found = vec![(name, f.found)];
+                self.keep_call_lookup(
+                    name,
+                    at,
+                    args,
+                    (f.assoc, f.decls, f.flags),
+                    found,
+                    Vec::new(),
+                );
+            }
             self.propagate_selection_attempts(attempts);
         }
         r
     }
 
-    /// [`Sema::resolve_unresolved_call`]; `facts` receives what
-    /// argument-dependent lookup saw when `explain`.
+    /// [`Sema::resolve_unresolved_call`]; with `explain`, `(facts, ordinary)` receive
+    /// what argument-dependent lookup saw, and the candidates of the
+    /// name's own lookup unless that searched a class.
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -396,7 +430,7 @@ impl Sema<'_, '_> {
         addr: bool,
         args: &[ExprId],
         braced: &[Option<InitList>],
-        facts: &mut Option<super::adl::AdlFacts>,
+        (facts, ordinary): (&mut Option<super::adl::AdlFacts>, &mut Option<Vec<(DeclId, DeclId)>>),
         explain: bool,
     ) -> Option<UnresolvedCall> {
         let n = *self.ast.exprs.get(ule);
@@ -420,6 +454,9 @@ impl Sema<'_, '_> {
                 (d, f)
             })
             .collect();
+        if explain && naming.is_none() {
+            *ordinary = Some(cands.clone());
+        }
         if adl {
             let at = self.begin_loc(callee);
             *facts = self.adl_lookup_explained(name, args, at, &mut cands, explain);

@@ -292,7 +292,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-pub const IMAGE_VERSION: u32 = 225;
+/// Version 239 (WP-5763) carries the candidates each resolved call and
+/// operator had (`AdlSetRec::found`, `cand_rows`, `token_less_cand_rows`) in
+/// `refs`: an older image has none, which would read as "not recorded".
+pub const IMAGE_VERSION: u32 = 239;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -8662,6 +8665,9 @@ mod tests {
         assert!(!img.gated.is_empty());
         let bytes = encode(&img);
         assert_eq!(decode(&bytes), Ok(img));
+        // Version 225, without the candidates of successful calls (WP-5763).
+        let old = [&225u32.to_le_bytes()[..], &bytes[4..]].concat();
+        assert_eq!(decode(&old), bad("unsupported version"));
     }
 
     #[test]
