@@ -6665,7 +6665,7 @@ mod tests {
         });
         // An argument slot after a failed one (WP-5603).
         partial.root[1] = SlotRec::Failed;
-        partial.root.insert(2, SlotRec::Args(vec![ArgRec::Type(int)]));
+        partial.root.insert(2, partial.root[0].clone());
         partial.delegations[0].linked = true;
 
         let mut deduction = t.keys[1].clone();
