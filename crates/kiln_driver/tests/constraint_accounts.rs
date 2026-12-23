@@ -630,8 +630,8 @@ fn a_failed_lookup_in_a_satisfied_disjunction_is_accounted() {
     }
 }
 
-/// A constraint into which substitution performs no lookup records no key,
-/// be it dependent, satisfied or not. Its non-dependent names are looked up
+/// A constraint into which substitution performs no lookup and which can
+/// select nothing records no key, be it dependent, satisfied or not. Its non-dependent names are looked up
 /// where they are written, and have their rows there.
 #[test]
 fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
@@ -640,6 +640,9 @@ fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
         inline constexpr A a{}; }\n";
     let cases = [
         ("requires (sizeof(x) == 4)", &[][..]),
+        ("requires (sizeof(x) + 0 == 4 ? !false : bool(sizeof(x) - 1))", &[][..]),
+        ("requires (__is_same(decltype(x), int))", &[][..]),
+        ("requires requires { sizeof(x) > 1; }", &[][..]),
         ("requires (N > 0)", &["expr 'N' -> N in=g"]),
         ("requires (N > 4)", &["expr 'N' -> N in=g"]),
         ("requires (F(1) > 0)", &["expr 'F' -> F in=g"]),
@@ -684,6 +687,113 @@ fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
         "requires C<Y>",
         "1",
         &["<int> rows=0 unaccounted=0 cert=1; place=written:expr; root[0]=C<Y>"],
+    );
+}
+
+/// A constraint that names nothing and can still select a function or a
+/// partial specialization (spec/ast.md §18.15) has a key with one unaccounted
+/// lookup, satisfied or not, and an alias that asks for it is not certified.
+/// `U` stands for the parameter's type.
+#[test]
+fn a_constraint_that_selects_without_a_token_is_not_certified() {
+    let types = "namespace n { struct R { int d[2]; };\n\
+        constexpr const int *begin(const R &r) { return r.d; }\n\
+        constexpr const int *end(const R &r) { return r.d + 2; } }\n\
+        struct Y { constexpr operator bool() const { return true; } }; struct Z {};\n\
+        struct I { constexpr I() {} constexpr I(int) {} }; struct G { int a, b; };\n\
+        template<class T> struct X { char c; }; template<class T> struct X<T *> { char c[9]; };\n";
+    // Clause, an argument that satisfies it, one that does not.
+    let cases = [
+        ("requires { [](U r) { for (int i : r) (void)i; }; }", "n::R", ""),
+        ("requires { [](U z) { auto [a, b] = z; }; }", "G", ""),
+        ("(bool(U{}))", "Y", "Z"),
+        ("requires { bool(U{}); }", "Y", "Z"),
+        ("(static_cast<bool>(U{}))", "Y", "Z"),
+        ("requires { U{} ? 1 : 2; }", "Y", "Z"),
+        ("requires { U(1); }", "I", "Z"),
+        ("requires { U{1}; }", "I", "Z"),
+        ("requires { (decltype(U(1)) *)nullptr; }", "I", "Z"),
+        ("requires (int (*p)[sizeof(decltype(U(1)))]) { p; }", "I", "Z"),
+        ("(__is_constructible(U, int))", "I", "Z"),
+        ("(__is_convertible(U, bool))", "Y", "Z"),
+        ("(sizeof(U) > 1)", "X<int *>", "X<int>"),
+        ("(alignof(U) == 1 && sizeof(U[2]) > 2)", "X<int *>", "X<int>"),
+    ];
+    for (i, (clause, good, bad)) in cases.into_iter().enumerate() {
+        let (named, deduced) = (clause.replace('U', "V"), clause.replace('U', "decltype(u)"));
+        let forms = [
+            ("written", format!("template<class V> int f(V u) requires {named} {{ return 1; }}")),
+            ("auto", format!("int f(auto u) requires {deduced} {{ return 1; }}")),
+            (
+                "lambda",
+                format!(
+                    "struct O : decltype([](auto u) requires {deduced} {{ return 1; }}) {{}} f;"
+                ),
+            ),
+            (
+                "written-lambda",
+                format!(
+                    "struct O : decltype([]<class V>(V u) requires {named} {{ return 1; }}) {{}} f;"
+                ),
+            ),
+        ];
+        for (form, function) in forms {
+            let of = if form.ends_with("lambda") { "operator()" } else { "f" };
+            for (arg, unsatisfied) in [(good, ""), (bad, " unsatisfied")] {
+                if arg.is_empty() {
+                    continue;
+                }
+                let source = format!(
+                    "{types}{function}\n\
+                     template<class T> auto al(int) -> decltype(f(T{{}}));\n\
+                     template<class T> char al(...);\n\
+                     template<class T> using F = decltype(al<T>(0));\nF<{arg}> v;\n"
+                );
+                let dir = scratch(&format!("constraint-accounts-token-less-{i}-{form}"));
+                std::fs::write(dir.join("a.cpp"), source).unwrap();
+                for level in ["22", "19"] {
+                    let text = dump(&dir, "c++20", level, &[], "a.cpp");
+                    let found = keys(&text, of);
+                    let account = format!("<{arg}> rows=0 unaccounted=1{unsatisfied} cert=0; ");
+                    assert!(
+                        found.len() == 1 && found[0].starts_with(&account),
+                        "`{clause}`, {form}, level {level}: {found:?}\n{text}"
+                    );
+                    let alias =
+                        |l: &&str| l.starts_with("keys  key=alias:F@") && l.contains(" rows=");
+                    let alias = text.lines().find(alias).unwrap();
+                    assert!(alias.ends_with(" cert=0"), "`{clause}`, {form}: {alias}\n{text}");
+                }
+            }
+        }
+    }
+}
+
+/// A constrained `auto` in the trailing return type of a parameter that is
+/// itself a parameter of a trailing return type keeps its constraint's region.
+#[test]
+fn a_nested_trailing_return_type_accounts_as_a_written_head() {
+    let key = |place: &str| {
+        format!("<int> rows=0 unaccounted=0 cert=1; place=written:{place}; root[0]=D<int, int>")
+    };
+    let head = "template<D<int> T> int f(auto (*)() -> auto (*)() -> T) { return 1; }\n";
+    let use_f = "using P = auto (*)() -> auto (*)() -> int;\nint a = f(P(nullptr));\n";
+    same_keys(
+        "nested-trailing-return",
+        "f",
+        &[CONCEPT2],
+        &format!("int f(auto (*)() -> auto (*)() -> D<int> auto) {{ return 1; }}\n{use_f}"),
+        &format!("{head}{use_f}"),
+        &[&key("expr")],
+    );
+    has_keys(
+        "nested-trailing-return-lambda",
+        "operator()",
+        &format!(
+            "{CONCEPT2}struct O : decltype([](auto (*)() -> auto (*)() -> D<int> auto) \
+             {{ return 1; }}) {{}} f;\n{use_f}"
+        ),
+        &[&key("operator")],
     );
 }
 
