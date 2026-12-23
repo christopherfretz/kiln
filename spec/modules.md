@@ -3495,11 +3495,12 @@ notes point) and the unqualified operator lookups captured at the
 captured none). The importer puts both back as soon as the comparison's
 record is declared, so a use defines the body as after a replay, and a
 deferred exception specification resolves the same way. An
-instantiation copies the lookups from its pattern, and a later record
-can already complete one: a specialization the unit itself used, a
-variable of its type (WP-5557; restored after all the records, such a
-specialization kept none and found operators by argument-dependent
-lookup only). Every record a lookup names therefore comes before the
+instantiation reads the lookups of its pattern
+(`Sema::cmp_lookups_of`), and a later record can already complete one: a
+specialization the unit itself used, a variable of its type (WP-5557;
+restored after all the records, the lookups came too late for such a
+specialization, which found operators by argument-dependent lookup
+only). Every record a lookup names therefore comes before the
 comparison's; the decoder rejects an image where one does not, as it
 does entries that are not in ascending order
 (`validate_defaulted_cmps`). The bytes of the section are unchanged.

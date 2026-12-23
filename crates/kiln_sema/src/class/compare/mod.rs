@@ -486,7 +486,9 @@ pub(crate) struct CompareState {
     /// The unqualified operator lookups captured at each defaulted
     /// comparison's `= default` (clang's `UnresolvedSet` of
     /// `DefaultedOrDeletedFunctionInfo`), keyed by its first declaration:
-    /// `(target decl, found decl)` pairs.
+    /// `(target decl, found decl)` pairs. A template instantiation reads
+    /// its pattern's (`Sema::cmp_lookups_of`); it has its own only when
+    /// they name a block-scope declaration of the pattern.
     pub lookups: FxHashMap<DeclId, Vec<(DeclId, DeclId)>>,
     /// The ordinary-lookup routes of each non-member function in
     /// `lookups`, computed from the same walk at the `= default` while

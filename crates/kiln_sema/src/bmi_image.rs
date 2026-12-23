@@ -7662,7 +7662,7 @@ impl Sema<'_, '_> {
             debug_assert_eq!(ids.len(), i);
             ids.push(d);
             // WP-5557: before a record that completes a specialization of
-            // its class copies it.
+            // its class reads it.
             self.image_defaulted_cmp(img, i as u32, &ids, main);
             // WP-5134: as sema links it, once declared.
             if let Ok(k) = img.pattern_friend_links.binary_search_by_key(&(i as u32), |&(f, _)| f) {
