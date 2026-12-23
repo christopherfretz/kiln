@@ -15,6 +15,8 @@
 //@ skip(clang): kiln at a fixed level; macro-end-table-run.cpp runs clang
 //@ stdout: 689 constants, 0 wrong
 //@ stdout: 689 run-time values, 0 wrong
+#include <cstdio>
+#include <cstring>
 #include "Inputs/macro-end-table.h"
 #ifndef PRINT_ROWS
 static const Row expected[] = {
