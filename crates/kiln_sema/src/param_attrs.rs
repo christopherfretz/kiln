@@ -43,13 +43,13 @@ impl Sema<'_, '_> {
         self.ast
             .lists
             .iter::<AttrId>(self.ast.attrs.of_decl(p))
-            .any(|a| self.same_param_attr(self.ast.attrs.get(a), n))
+            .any(|a| self.same_inherited_attr(self.ast.attrs.get(a), n))
     }
 
     /// clang `DeclHasAttr`'s comparison: the same kind, and for
     /// `annotate` the same string (the other arguments are not
     /// compared).
-    fn same_param_attr(&self, m: &AttrNode, n: &AttrNode) -> bool {
+    pub(crate) fn same_inherited_attr(&self, m: &AttrNode, n: &AttrNode) -> bool {
         if m.kind != n.kind {
             return false;
         }
@@ -135,7 +135,7 @@ impl Sema<'_, '_> {
             {
                 continue;
             }
-            if extra.iter().any(|&a: &AttrId| self.same_param_attr(self.ast.attrs.get(a), &n)) {
+            if extra.iter().any(|&a: &AttrId| self.same_inherited_attr(self.ast.attrs.get(a), &n)) {
                 continue;
             }
             let copy = AttrNode { flags: n.flags | AttrNode::INHERITED | flags, ..n };

@@ -3115,26 +3115,6 @@ impl Sema<'_, '_> {
         // redeclarations are (spec/ast.md §4.3, WP-5090).
         self.builder().share_templ_link(d, first);
         self.ast.templates.set_instantiated_from(d, pdef);
-        // clang `InstantiateAttrs`: a `#pragma clang section` of the
-        // pattern's definition (WP-1744).
-        self.clone_clang_sections(d, pdef);
-        // A `weak` attribute written on the pattern's out-of-line
-        // definition (`template<class T> __attribute__((weak)) int
-        // C<T>::s = 9;`) makes the instantiated definition weak too, as
-        // clang's `InstantiateVariableDefinition` gives it `weak` linkage
-        // (WP-3952).
-        if !self.ast.is_weak_decl(d) {
-            let ast = &self.ast;
-            let weak = ast
-                .lists
-                .iter::<kiln_ast::ids::AttrId>(ast.attrs.of_decl(pdef))
-                .map(|a| *ast.attrs.get(a))
-                .find(|n| n.kind == kiln_ast::attr::AttrKind::WEAK);
-            if let Some(n) = weak {
-                let a = self.ast.attrs.push(n);
-                self.builder().append_attrs(d, &[a]);
-            }
-        }
         // A redeclaration of a member keeps its access ([class.access]/1,
         // as an out-of-line definition does, `set_member_access`): as the
         // member's latest declaration it is what a later qualified lookup
@@ -3151,7 +3131,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
-            sub.static_member_def_alignment(d, pdef);
+            sub.static_member_def_attrs(d, pdef, v);
             // [class.static.data]/3: the initializer is in the scope of
             // the class (the member class, for a member of one).
             sub.sema.initializing = Some(d);
