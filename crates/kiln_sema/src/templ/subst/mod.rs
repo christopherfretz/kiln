@@ -115,6 +115,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// placeholder for a deduced class type ([dcl.type.class.deduct]/1;
     /// clang's `DeducedTSTContext`).
     pub(crate) ctad_typename: Option<QualType>,
+    /// Forming a deduction guide ([`Self::for_guide`]): a
+    /// requires-expression is substituted whole, never left for a later
+    /// substitution ([`crate::templ::concepts::DeferredRequires`]).
+    pub(crate) whole_requires: bool,
     /// The start of the declarator's type (the declaration's
     /// decl-specifiers, clang's `FunctionTypeLoc` begin): where a
     /// substituted function type returning an array or function is
@@ -349,6 +353,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             pairs: Vec::new(),
             declarator_name: None,
             ctad_typename: None,
+            whole_requires: false,
             type_begin: None,
             ref_loc: None,
             chunk_loc: None,
@@ -391,6 +396,17 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             subst_expr_nns: None,
             nns_qual_entry: None,
         }
+    }
+
+    /// A substituter for `args` that forms a deduction guide
+    /// ([over.match.class.deduct]/1, /3): the levels name the guide's own
+    /// new parameters, so no argument is still to come for them and a
+    /// requires-expression left for the guide's check would combine these
+    /// levels with the deduced arguments' ([`Self::whole_requires`]).
+    pub(crate) fn for_guide(sema: &'s mut Sema<'a, 'sm>, args: &'s MultiLevelArgs) -> Self {
+        let mut s = Self::new(sema, args);
+        s.whole_requires = true;
+        s
     }
 
     /// Runs `f` with `nns_qual_entry` seeded from `PatternNode::Type(q, loc)`

@@ -288,10 +288,14 @@ impl Substituter<'_, '_, '_> {
     /// element (a generic lambda in a fold or a pack-expanded
     /// initializer), each element defers by itself with its index
     /// ([`DeferredRequires::pack`]); not while it names a pack of a
-    /// partially substituted expansion that is kept unexpanded (§7.2).
+    /// partially substituted expansion that is kept unexpanded (§7.2),
+    /// nor in a deduction guide being formed, whose levels name its own
+    /// new parameters: no retained level of theirs is the guide's
+    /// ([`Substituter::for_guide`]).
     fn can_defer_requires(&self, e: ExprId) -> bool {
-        self.pack_index.is_some()
-            || !self.sema.ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK)
+        !self.whole_requires
+            && (self.pack_index.is_some()
+                || !self.sema.ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK))
     }
 
     /// A copy of pattern `e` (requirements `rq`), value-dependent, recorded
@@ -344,6 +348,7 @@ impl Substituter<'_, '_, '_> {
                 s.locals = d.locals.iter().copied().collect();
                 s.pairs.clone_from(&pairs);
                 s.entity = self.entity;
+                s.whole_requires = self.whole_requires;
                 s.set_deferred_pack(d.pack);
                 s.requires_expr(d.pattern, loc)?
             };
@@ -387,6 +392,7 @@ impl Substituter<'_, '_, '_> {
         let entity = self.entity;
         let final_subst = self.final_subst;
         let lambda_bodies = self.lambda_bodies;
+        let whole_requires = self.whole_requires;
         let enclosing_fns = self.enclosing_fns.clone();
         let enclosing_locals_seeded = self.enclosing_locals_seeded;
         let mut s = Substituter::new(&mut *self.sema, &levels);
@@ -395,6 +401,7 @@ impl Substituter<'_, '_, '_> {
         s.entity = entity;
         s.final_subst = final_subst;
         s.lambda_bodies = lambda_bodies;
+        s.whole_requires = whole_requires;
         s.enclosing_fns = enclosing_fns;
         s.enclosing_locals_seeded = enclosing_locals_seeded;
         s.set_deferred_pack(d.pack);

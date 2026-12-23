@@ -991,7 +991,7 @@ impl Sema<'_, '_> {
         let saved = self.ast.templates.dependent_depth;
         self.ast.templates.dependent_depth = u32::from(depth);
         let built = (|| {
-            let mut s = Substituter::new(self, levels);
+            let mut s = Substituter::for_guide(self, levels);
             let (explicit, explicit_expr) = ctad_guide_explicit(&mut s, explicit, explicit_expr)?;
             let shape = GuideShape {
                 ret,
@@ -1113,7 +1113,7 @@ impl Sema<'_, '_> {
         let saved = self.ast.templates.dependent_depth;
         self.ast.templates.dependent_depth = u32::from(cl.depth) + 1;
         let built = (|| {
-            let mut s = Substituter::new(self, &levels);
+            let mut s = Substituter::for_guide(self, &levels);
             let new_ps = ctad_guide_head(&mut s, ctx, fl, n)?;
             let mut all = class_ps;
             all.extend(new_ps);
@@ -1347,7 +1347,7 @@ impl Sema<'_, '_> {
             self.ast.templates.dependent_depth = u32::from(depth) + 1;
             let loc = self.ast.decls.get(tmpl).loc();
             let r = (|| {
-                let mut s = Substituter::new(self, &levels);
+                let mut s = Substituter::for_guide(self, &levels);
                 let mut out = Vec::with_capacity(ptys.len());
                 for &t in &ptys {
                     // A trailing pack expansion element stays one, as a
@@ -1884,7 +1884,7 @@ impl Sema<'_, '_> {
                         let mut lv = resugar.clone();
                         lv.push(self.ast.types.arg_list(&named), alias, LevelMode::Substitute);
                         let t = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-                        let ty = Substituter::new(self, &lv).ty(t, n.loc()).ok()?;
+                        let ty = Substituter::for_guide(self, &lv).ty(t, n.loc()).ok()?;
                         self.builder().non_type_template_parm(h, ty, al.depth, index, pi.pack)
                     }
                     _ => return None,
@@ -1897,7 +1897,7 @@ impl Sema<'_, '_> {
         let named = self.ast.types.arg_list(&named);
         resugar.push(named, alias, LevelMode::Substitute);
         for a in &mut d.args {
-            let mut s = Substituter::new(self, &resugar);
+            let mut s = Substituter::for_guide(self, &resugar);
             *a = match a.view() {
                 ArgView::Null => continue,
                 // A deduced pack (its elements may be expansions).
@@ -1960,7 +1960,7 @@ impl Sema<'_, '_> {
                         let mut lv = levels.clone();
                         lv.push(self.ast.types.arg_list(&sargs), g, LevelMode::Substitute);
                         let t = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-                        let ty = Substituter::new(self, &lv).ty(t, n.loc())?;
+                        let ty = Substituter::for_guide(self, &lv).ty(t, n.loc())?;
                         self.builder().non_type_template_parm(h, ty, gl.depth, index, pi.pack)
                     }
                     _ => return Err(SubstFail),
@@ -1973,7 +1973,7 @@ impl Sema<'_, '_> {
             }
             let sl = self.ast.types.arg_list(&sargs);
             levels.push(sl, g, LevelMode::Substitute);
-            let mut s = Substituter::new(self, &levels);
+            let mut s = Substituter::for_guide(self, &levels);
             for &(p, np) in &moved {
                 s.locals.insert(p, DeclOrPack::Decl(np));
                 if member.is_none()
@@ -2068,7 +2068,7 @@ impl Sema<'_, '_> {
                     let mut lv = outer;
                     lv.push(sl, g, LevelMode::Substitute);
                     let locals = s.locals.clone();
-                    let mut s2 = Substituter::new(s.sema, &lv);
+                    let mut s2 = Substituter::for_guide(s.sema, &lv);
                     s2.locals = locals;
                     let mut conj: Option<ExprId> = None;
                     for c in cs {

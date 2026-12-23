@@ -7688,6 +7688,9 @@ enclosing specialization's arguments plus the guide's own level
 clause; the guide's own constraint is printed in its signature before the
 `__is_deducible` conjunct. Test (clang 22 only; clang 19 crashes on it):
 `tests/conformance/over.match.class.deduct/p3-alias-guide-constraints.cpp`.
+`tests/conformance/over.match.class.deduct/alias-ctor-template-members.cpp`,
+`.../alias-aggregate.cpp`.
+
 The implicit guides of a member class template of a class template
 specialization (`M<Y>::G`: from a constructor or constructor template,
 the hypothetical `G()`, the copy deduction candidate and the aggregate
@@ -7709,8 +7712,6 @@ requires-clause out of the implicit guide, of any class template; kiln
 keeps it at every level. Tests:
 `over.match.class.deduct/p1-member-template-guide-*.cpp`,
 `.../member-template-guide-constraint-{pch,module}-run.cpp`. WP-5676.
-`tests/conformance/over.match.class.deduct/alias-ctor-template-members.cpp`,
-`.../alias-aggregate.cpp`.
 
 **Aggregate candidate with packs (WP-1506).** In the aggregate
 deduction candidate ([over.match.class.deduct]/1.5) an element whose
@@ -9494,11 +9495,32 @@ the requirements name with that element ([temp.variadic]/7; WP-1599,
 `expr.prim.req.general/p5-generic-lambda-requirement-order-pack{,-reject}.cpp`,
 with `sizeof...` and a pack index `Ts...[0]`). Not deferred when the
 expression names a pack of a partially substituted expansion kept
-unexpanded (§7.2). clang 19/22 substitute the later requirements early
+unexpanded (§7.2), nor while a deduction guide is formed
+(`Substituter::for_guide`, WP-5676): its levels replace every parameter of
+the constructor or guide it comes from by one of the guide's own, so no
+level is left for a later substitution, and the guide's check would put
+the deduced arguments into the levels after the saved ones (`U` of a
+constructor template read the argument of the class's `T`). A guide's
+requires-expression is substituted whole; a later requirement is then
+formed with the arguments the guide already has: none for a guide of a
+class template (its parameters are only renamed), and for a member class
+template the clause stays the original member template's (§6.6). It has
+some where the enclosing argument is in the parameter's type or the
+default argument of a constructor template of a member class template (an
+error in the requirement is one of the guide, as in both clangs; GCC 16.1
+accepts) and in an alias template's guide (`using A = G<int, U>`: as both
+clangs do for a clause in the template head; they keep a trailing clause
+unsubstituted, which WP-5702 is to follow). clang 19/22 substitute the later requirements early
 and reject; GCC 16.1 agrees with the text (and rejects these lambdas in
 a pack expansion). Tests:
-`expr.prim.req.general/p5-generic-lambda-requirement-order{,-reject}.cpp`.
-WP-1531.
+`expr.prim.req.general/p5-generic-lambda-requirement-order{,-reject}.cpp`,
+`.../p5-requirement-order-partial-substitution-run.cpp` (the places that
+defer), `over.match.class.deduct/{p1,p3-alias,p2582}-guide-requires-expression-order*.cpp`,
+`.../p1-guide-parameter-requirement-hard-error.cpp`,
+`.../p3-alias-guide-later-requirement-wp5702.cpp`.
+WP-1531, WP-5676. The copy keeps the pattern's requirements, so its
+identity ([temp.over.link]) is the pattern's whatever the saved levels
+are: WP-5701, pinned by `.../p5-requirement-order-alias-identity-wp5701.cpp`.
 
 The expression is a `bool` prvalue. `RequiresExpr` stores the value plus
 the index of the failed requirement.
