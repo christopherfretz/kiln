@@ -1,0 +1,211 @@
+diff --git a/crates/kiln_sema/src/kt.rs b/crates/kiln_sema/src/kt.rs
+new file mode 100644
+index 000000000..0a373c5fb
+--- /dev/null
++++ b/crates/kiln_sema/src/kt.rs
+@@ -0,0 +1,67 @@
++//! WP-5603 throwaway probe.
++use crate::Sema;
++use kiln_ast::types::{ArgView, TemplateArg};
++use kiln_ast::written_refs::RootSlot;
++use kiln_ast::{ExprId, QualType};
++use std::sync::OnceLock;
++
++pub(crate) fn arrow() -> bool {
++    static A: OnceLock<bool> = OnceLock::new();
++    *A.get_or_init(|| std::env::var_os("KT_ARROW").is_some())
++}
++pub(crate) fn trace() -> bool {
++    static A: OnceLock<bool> = OnceLock::new();
++    *A.get_or_init(|| std::env::var_os("KT_TRACE").is_some())
++}
++fn mode() -> u8 {
++    static A: OnceLock<u8> = OnceLock::new();
++    *A.get_or_init(|| match std::env::var("KT_ROOT").as_deref() {
++        Ok("mark") => 1,
++        Ok("stop") => 2,
++        Ok("tree") => 3,
++        Ok("both") => 4,
++        _ => 0,
++    })
++}
++impl Sema<'_, '_> {
++    fn kt_ty_err(&self, q: QualType) -> bool {
++        let mut v: Vec<ExprId> = Vec::new();
++        self.ast.types.written_exprs(q, &mut v);
++        self.is_error_type(q) || v.iter().any(|&e| self.contains_errors(e))
++    }
++    fn kt_arg_err(&self, a: &TemplateArg) -> bool {
++        match a.view() {
++            ArgView::Type(q) => self.kt_ty_err(q),
++            ArgView::Expr { expr, .. } => self.contains_errors(expr),
++            ArgView::Pack(l) => self.ast.types.args(l).iter().any(|a| self.kt_arg_err(a)),
++            _ => false,
++        }
++    }
++    pub(crate) fn kt_slot_err(&self, s: &RootSlot) -> bool {
++        s.as_expr().is_some_and(|e| self.contains_errors(e))
++            || s.as_type().is_some_and(|q| self.kt_ty_err(q))
++            || s.as_args().is_some_and(|l| self.ast.types.args(l).iter().any(|a| self.kt_arg_err(a)))
++    }
++    pub(crate) fn kt_slot_failed(
++        &mut self,
++        before: u32,
++        out: &[TemplateArg],
++        marked: &mut Vec<usize>,
++        slot: usize,
++    ) -> bool {
++        let grew = self.sfinae_errors() > before;
++        let err = out.iter().any(|a| self.kt_arg_err(a));
++        if trace() && (grew || err) {
++            eprintln!("KT slot={slot} grew={grew} error-node={err}");
++        }
++        match mode() {
++            1 if grew => marked.push(slot),
++            2 => return grew || err,
++            3 => return err,
++            4 if err => return true,
++            4 if grew => marked.push(slot),
++            _ => {}
++        }
++        false
++    }
++}
+diff --git a/crates/kiln_sema/src/lib.rs b/crates/kiln_sema/src/lib.rs
+index a983d44cc..914d585e4 100644
+--- a/crates/kiln_sema/src/lib.rs
++++ b/crates/kiln_sema/src/lib.rs
+@@ -31,6 +31,7 @@ mod attr_index;
+ mod attr_subjects;
+ pub mod attr_triage;
+ mod availability;
++mod kt;
+ mod bit_int;
+ mod bitfield_constant;
+ mod bmi_ast;
+diff --git a/crates/kiln_sema/src/templ/order.rs b/crates/kiln_sema/src/templ/order.rs
+index 7f0419b27..3b59c54d4 100644
+--- a/crates/kiln_sema/src/templ/order.rs
++++ b/crates/kiln_sema/src/templ/order.rs
+@@ -489,6 +489,7 @@ impl Sema<'_, '_> {
+                 continue;
+             }
+             let args = self.prior_levels(partial, depth, prior);
++            let errs = self.sfinae_errors();
+             let subst_ty = self.in_template_context(partial, |s| {
+                 s.access_ctx = Some(partial);
+                 let mut sub = Substituter::new(s, &args);
+@@ -496,6 +497,12 @@ impl Sema<'_, '_> {
+                 sub.with_written_scope(scope, |sub| sub.ty(pty, poi))
+             });
+             let Ok(subst_ty) = subst_ty else { return reject(self, roots, true) };
++            let mut kt_marked = Vec::new();
++            if self.kt_slot_failed(errs, &[TemplateArg::ty(subst_ty)], &mut kt_marked, 0)
++                || !kt_marked.is_empty()
++            {
++                return reject(self, roots, true);
++            }
+             if let Some(roots) = &mut roots {
+                 *roots.last_mut().expect("slot for the current NTTP") = RootSlot::ty(subst_ty);
+             }
+@@ -743,10 +750,12 @@ impl Sema<'_, '_> {
+         let mut has_expr = packed;
+         let mut expanded = false;
+         let mut failed = false;
++        let mut marked: Vec<usize> = Vec::new();
+         let scope = (!ordering).then(|| self.partial_arg_scope(p.partial, loc)).flatten();
+         let mut subst = |s: &mut Substituter<'_, '_, '_>| {
+             for &a in &written {
+                 let before = out.len();
++                let errs = s.sema.sfinae_errors();
+                 if let Some(i) = s.sema.bare_nttp_index(a, depth) {
+                     out.push(deduced_elems.get(usize::from(i)).copied().unwrap_or(a));
+                     if key.is_some() {
+@@ -760,6 +769,11 @@ impl Sema<'_, '_> {
+                         has_expr = true;
+                         expanded = true;
+                         out.extend(v);
++                        if s.sema.kt_slot_failed(errs, &out[before..], &mut marked, bounds.len()) {
++                            out.truncate(before);
++                            failed = true;
++                            break;
++                        }
+                         if key.is_some() {
+                             bounds.push((before, out.len()));
+                         }
+@@ -777,6 +791,11 @@ impl Sema<'_, '_> {
+                 };
+                 has_expr |= matches!(x.view(), ArgView::Expr { .. } | ArgView::Pack(_));
+                 out.push(x);
++                if s.sema.kt_slot_failed(errs, &out[before..], &mut marked, bounds.len()) {
++                    out.truncate(before);
++                    failed = true;
++                    break;
++                }
+                 if key.is_some() {
+                     bounds.push((before, out.len()));
+                 }
+@@ -799,6 +818,9 @@ impl Sema<'_, '_> {
+                 .iter()
+                 .map(|&(lo, hi)| RootSlot::args(self.ast.types.arg_list(&out[lo..hi])))
+                 .collect();
++            for &i in &marked {
++                slots[i] = RootSlot::FAILED;
++            }
+             if failed {
+                 slots.push(RootSlot::FAILED);
+                 slots.resize(written.len(), RootSlot::NOT_REACHED);
+diff --git a/crates/kiln_sema/src/written_keys.rs b/crates/kiln_sema/src/written_keys.rs
+index 34ee145b2..601736344 100644
+--- a/crates/kiln_sema/src/written_keys.rs
++++ b/crates/kiln_sema/src/written_keys.rs
+@@ -3082,6 +3082,14 @@ impl Sema<'_, '_> {
+         if !self.key_scope_records(id) {
+             return;
+         }
++        if crate::kt::trace() {
++            let kind = self.key_scopes.scopes[id.0 as usize].kind;
++            for (i, s) in slots.iter().enumerate() {
++                if self.kt_slot_err(s) {
++                    eprintln!("KT error-node kind={kind:?} slot={i}");
++                }
++            }
++        }
+         let root = &mut self.key_scopes.scopes[id.0 as usize].root;
+         root.clear();
+         root.extend_from_slice(slots);
+diff --git a/crates/kiln_sema/src/written_refs_oper.rs b/crates/kiln_sema/src/written_refs_oper.rs
+index 373749241..cecba3e3a 100644
+--- a/crates/kiln_sema/src/written_refs_oper.rs
++++ b/crates/kiln_sema/src/written_refs_oper.rs
+@@ -1769,7 +1769,29 @@ impl Sema<'_, '_> {
+         if self.is_err_expr(x) {
+             // The member access failed: whether its `->` was built in is
+             // not known.
+-            return Vec::new();
++            if !crate::kt::arrow() {
++                return Vec::new();
++            }
++            let mut kids = Vec::new();
++            self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
++            let base = kids.first().map(|&b| self.ast.types.canonical(self.ety(b)));
++            let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]));
++            let builtin = base.is_some_and(|t| {
++                matches!(
++                    self.ast.types.view(t.ty()),
++                    kiln_ast::types::TypeView::Pointer(_)
++                        | kiln_ast::types::TypeView::ConstantArray(_)
++                        | kiln_ast::types::TypeView::IncompleteArray(_)
++                )
++            });
++            if kids.is_empty() {
++                eprintln!("KT arrow-no-base kind={:?}", self.ast.exprs.get(x).kind());
++            }
++            return vec![if builtin {
++                OperSel::Builtin(None, rs, None)
++            } else {
++                OperSel::Unresolved(None, rs)
++            }];
+         }
+         if self.ast.exprs.get(x).is_type_dependent()
+             && match self.ast.exprs.get(x).kind() {
