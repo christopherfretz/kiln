@@ -126,6 +126,66 @@ fn programs_answer_as_the_oracles() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// What clang does not call constant (WP-5584): an infinity or a NaN at both
+/// levels, an enumeration value out of range at 22 only. Each program
+/// computes one in a function defined later, in the variable's own
+/// initializer, or in a `const` variable that the initializer reads.
+#[test]
+fn a_value_that_is_not_constant_at_the_level() {
+    const S: &str = "(__builtin_is_constant_evaluated() ? 30 : 55)";
+    let programs = [
+        (
+            "late_inf",
+            "constexpr double f(int); int g() { const int v = f(0) > 1 ? S : 1; return v; } constexpr double f(int n) { return 1.0 / n; }",
+            ["55", "55"],
+        ),
+        (
+            "late_nan",
+            "constexpr double f(int); inline int g() { const int v = f(0) != 0 ? S : 1; return +v; } constexpr double f(int n) { return 0.0 / n; }",
+            ["55", "55"],
+        ),
+        (
+            "late_enum",
+            "enum E { A, B = 3 }; constexpr int f(int); int g() { const int v = f(5) == 5 ? S : 1; return v; } constexpr int f(int n) { return (int)E(n); }",
+            ["55", "55"],
+        ),
+        (
+            "own_inf",
+            "constexpr double z = 0; int g() { const int v = 1.0 / z > 1 ? S : 1; return v; }",
+            ["55", "55"],
+        ),
+        (
+            "own_enum",
+            "enum E { A, B = 3 }; int g() { const int v = (int)E(5) == 5 ? S : 1; return +v; }",
+            ["55", "30"],
+        ),
+        (
+            "read_inf",
+            "constexpr double z = 0; const double k = 1.0 / z; double r = k; int g() { const int v = k > 1 ? S : 1; return r > 1 ? v : 2; }",
+            ["55", "55"],
+        ),
+        (
+            "read_enum",
+            "enum E { A, B = 3 }; const int k = (int)E(5); int g() { const int v = k == 5 ? S : 1; return v; }",
+            ["55", "30"],
+        ),
+        (
+            "read_late_inf",
+            "constexpr double z = 0; extern const double k; int g() { const int v = k > 1 ? S : 1; return v; } const double k = 1.0 / z;",
+            ["55", "55"],
+        ),
+    ];
+    for (name, source, want) in programs {
+        let source = format!("{}\nint main() {{ return g(); }}\n", source.replace('S', S)).leak();
+        let p = Program { name, want: ["", ""], source };
+        for o in ["-O0", "-O2"] {
+            for (compat, want) in ["-fclang-compat=22", "-fclang-compat=19"].iter().zip(want) {
+                assert_eq!(answer(&p, &[compat, o]), want, "{name} {compat} {o}");
+            }
+        }
+    }
+}
+
 /// The verdicts of the variables called `name`, in declaration order.
 fn verdicts(src: &str, flags: &[&str], name: &str) -> Vec<&'static str> {
     let d = scratch("verdict");
