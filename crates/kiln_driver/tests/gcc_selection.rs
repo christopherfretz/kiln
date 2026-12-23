@@ -17,7 +17,9 @@ use kiln_driver::compiler_identity::UnknownReason;
 use kiln_driver::env::Environment;
 use kiln_driver::front_end::{FrontEndOptions, run_front_end, run_preprocess};
 use kiln_driver::gcc_selection::{GccOrigin, GccSelection, ProgramGccUnused, gcc_selection};
+use kiln_driver::templ_opts::stack_size_of;
 use kiln_driver::{Io, SharedWriter, run_as};
+use kiln_sema::stack_guard::StackGuard;
 use kiln_source::WorkDir;
 use scratch::{ScratchDir, scratch};
 
@@ -118,7 +120,9 @@ impl<'a> Command<'a> {
         (s.gcc.map(|g| g.path), s.origin, s.program_unused)
     }
 
-    /// Runs the driver, in the process's environment and directory.
+    /// Runs the driver, in the process's environment and directory, on a
+    /// thread as large as the executable's: a debug build needs more than
+    /// the test harness's 2 MiB for a unit with standard headers.
     fn run(&self, more: &[&str]) -> (i32, String, String) {
         let (out, err) = (SharedBuffer::new(), SharedBuffer::new());
         let io = Io {
@@ -128,7 +132,15 @@ impl<'a> Command<'a> {
         };
         let mut words = self.args.clone();
         words.extend(more.iter().map(|&a| a.to_owned()));
-        let code = run_as(&self.program, &words, io);
+        let size = stack_size_of(&words);
+        let code = std::thread::scope(|scope| {
+            let compile = || {
+                StackGuard::install(size);
+                run_as(&self.program, &words, io)
+            };
+            let thread = std::thread::Builder::new().stack_size(size);
+            thread.spawn_scoped(scope, compile).unwrap().join().unwrap()
+        });
         (code, out.contents(), err.contents())
     }
 }
@@ -245,9 +257,10 @@ fn headers_of_the_programs_gcc() {
         for mode in [&["-fsyntax-only", &source][..], &["-c", &source, "-o", &object]] {
             assert_eq!(command.run(mode), (0, String::new(), String::new()), "{mode:?}");
         }
-        // kiln under its own name does not read them.
+        // kiln under its own name does not read them. `-E`: the headers it
+        // finds instead can be the host's real ones.
         let kiln = Command::new("kiln++", &[&target, "-std=c++23"], &root);
-        assert_eq!(kiln.run(&["-fsyntax-only", &source]).0, 1);
+        assert_eq!(kiln.run(&["-E", &source]).0, 1);
     }
 }
 
