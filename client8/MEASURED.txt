@@ -1,6 +1,6 @@
 Six pairs: an instantiated static data member initialized through a constexpr
 function that is defined after the use (reduced from real code).
-exit = X<long>::m*10 + X<int>::m, pre -> post; -std=c++20 -O0, x86_64 and aarch64 Linux.
+exit = X<long>::m*10 + X<int>::m, pre -> post; -std=c++20 -O0, aarch64 Linux.
 kiln = release build of ca34cfe35; clang++ 19.1.7 and 22; g++ 14.
 
 late_constexpr             kiln 55 -> 55   clang 55 -> 55   g++  5 -> 55
