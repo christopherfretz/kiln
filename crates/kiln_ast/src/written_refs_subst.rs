@@ -42,6 +42,20 @@ fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
         || (part == RegionPart::Constraint && entry.would_be_dependent())
 }
 
+/// Whether `e` is a variable whose value an instantiation makes: a variable
+/// template (named as its pattern or as an implicit specialization), or a
+/// static data member of a class specialization. A constraint that names one
+/// without a template parameter (`requires v<long>`) is satisfied by that
+/// variable's initializer, so its key has to lead there (WP-5599).
+fn instantiated_variable(ast: &crate::Ast, e: DeclId) -> bool {
+    ast.decls.get(e).kind() == DeclKind::Var
+        && (ast.described_template(e).is_some()
+            || ast.spec_info(e).map_or_else(
+                || ast.instantiated_from(e).is_some(),
+                |(_, i)| i.kind != crate::templates::SpecKind::ExplicitSpecialization,
+            ))
+}
+
 fn add_unaccounted(key: &mut SubstKey, extra: u16) {
     if let Some(count) = key.unaccounted() {
         key.unaccounted = count.saturating_add(extra).min(SUBST_UNACCOUNTED_MAX);
@@ -853,6 +867,10 @@ impl WrittenRefs {
     /// (`void_t`, `type_identity_t`, `__void_t`, `concept = true`, trivial
     /// default arguments; spec/ast.md §18.14, WP-4245 §4, D9).
     ///
+    /// A constraint that names an instantiated variable is never trivial, for
+    /// its `Satisfaction` key and for the `Alias` key of the alias template it
+    /// belongs to ([`instantiated_variable`]).
+    ///
     /// Fail-closed: if the target has no recorded region (e.g. imported from a
     /// keys-off prefix) or a relevant span contains an entry that needs an
     /// account or a template/concept reference that could itself delegate,
@@ -932,6 +950,11 @@ impl WrittenRefs {
             let hi = (s.hi as usize).min(self.entries.len());
             for r in &self.entries[lo..hi] {
                 if region_entry_needs_account(s.part, r) {
+                    return false;
+                }
+                if s.part == RegionPart::Constraint
+                    && r.entity.is_some_and(|e| instantiated_variable(ast, e))
+                {
                     return false;
                 }
                 if let Some(e) = r.entity

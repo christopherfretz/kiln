@@ -1,0 +1,24 @@
+7:46-7:47  type  'T' -> T@7:17 in=w@7:35
+8:29-8:30  expr  'w' -> w@7:35 found=w@7:35 in=B@8:42 routes=ord(::->w@7:35)
+8:46-8:47  type  'T' -> T@8:17 in=B@8:42
+9:32-9:33  type  'T' -> T@9:17 in=D@9:43
+9:30-9:31  template  'B' -> B@8:42 in=D@9:43 routes=ord(::->B@8:42)
+10:33-10:34  type  'T' -> T@10:17 in=Z::d@10:36
+10:31-10:32  template  'D' -> D@9:43 in=Z::d@10:36 routes=ord(::->D@9:43)
+11:1-11:2  template  'Z' -> Z@10:27 in=z@11:9 routes=ord(::->Z@10:27)
+keys  key=alias:B@8:42<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:B@8:42<char> place=subst:default:D@9:43<char>#1
+keys  key=alias:B@8:42<char> root[0]=char
+keys  key=default:D@9:43<char>#1 rows=0 unaccounted=0 cert=0
+keys  key=default:D@9:43<char>#1 delegation=sat:B@8:42<char>
+keys  key=default:D@9:43<char>#1 delegation=alias:B@8:42<char>
+keys  key=default:D@9:43<char>#1 place=unplaced reason=class-definition
+keys  key=default:D@9:43<char>#1 root[0]=B<char>
+keys  key=default:D@9:43<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:D@9:43<type-parameter-0-0>#1 place=written:template@10:31
+keys  key=default:D@9:43<type-parameter-0-0>#1 root[0]=B<T>
+keys  key=sat:B@8:42<char> rows=0 unaccounted=1 cert=0
+keys  key=sat:B@8:42<char> place=subst:default:D@9:43<char>#1
+keys  key=sat:B@8:42<char> root[0]=w
+keys  key=sat:B@8:42<char> unaccounted-misses=1
+token-less  7:52  builtin-conversion -> (builtin) in=w@7:35 how=builtin
