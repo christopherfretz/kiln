@@ -30,6 +30,24 @@ mod oracle_retry;
 mod pch_diff;
 pub use pch_diff::{ProducerShapes, SyntheticPchs};
 
+const VERIFY_HELD_VARS: &str = "KILN_VERIFY_HELD_VARS";
+
+/// The environment of every kiln++ the harness runs: the LLVM tools under
+/// test, and the held-variable check (spec/ast.md §5.1), whose faults are
+/// errors, unless its variable is `set` in the harness's own environment,
+/// which the compiler inherits.
+pub(super) fn kiln_env_with(c: &mut Command, llvm_dir: &Path, set: bool) {
+    c.env("KILN_LLVM_DIR", llvm_dir);
+    if !set {
+        c.env(VERIFY_HELD_VARS, "1");
+    }
+}
+
+/// [`kiln_env_with`], as the harness's environment has the variable.
+pub(super) fn kiln_env(c: &mut Command, llvm_dir: &Path) {
+    kiln_env_with(c, llvm_dir, std::env::var_os(VERIFY_HELD_VARS).is_some());
+}
+
 /// Everything a worker needs; shared read-only between threads.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // independent command-line switches
@@ -1618,14 +1636,9 @@ impl Test<'_> {
         })
     }
 
-    /// The environment of every kiln++ the harness runs: the LLVM tools
-    /// under test, and the held-variable check (spec/ast.md §5.1), whose
-    /// faults are errors, unless `KILN_VERIFY_HELD_VARS` is set already.
+    /// [`kiln_env`] with this run's LLVM tools.
     fn kiln_env(&self, c: &mut Command) {
-        c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
-        if std::env::var_os("KILN_VERIFY_HELD_VARS").is_none() {
-            c.env("KILN_VERIFY_HELD_VARS", "1");
-        }
+        kiln_env(c, &self.cfg.llvm_dir);
     }
 
     /// Verify declarative rows in a written-reference test's source unit, or

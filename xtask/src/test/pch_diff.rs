@@ -371,7 +371,7 @@ impl Test<'_> {
         let mut c = Command::new(&program);
         crate::util::isolate_caches(&mut c);
         c.current_dir(&self.cfg.root);
-        c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+        self.kiln_env(&mut c);
         c.arg(format!("-std={}", spec.std));
         c.args(self.no_crash_reports(&program));
         if let Some(n) = self.clang_compat(&program, spec) {

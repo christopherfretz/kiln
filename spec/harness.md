@@ -2417,8 +2417,9 @@ step (WP-3281).
 
 ## The held-variable check
 
-Every kiln++ the harness runs has `KILN_VERIFY_HELD_VARS=1` in its
-environment (WP-5619): at the end of a unit without errors kiln checks
+Every kiln++ the harness runs, a `--pch-diff` producer and an `--external`
+case included, has `KILN_VERIFY_HELD_VARS=1` in its environment
+(`runner::kiln_env`; WP-5619): at the end of a unit without errors kiln checks
 spec/ast.md §5.1 "Held variables" (every initialized block-scope variable
 is declared by a statement; nothing names a variable that sema made and
 no statement declares) and reports each violation as an error `kiln
