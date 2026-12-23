@@ -277,7 +277,9 @@ impl Substituter<'_, '_, '_> {
                     n.kind != AttrKind::NORETURN || n.syntax != kiln_ast::attr::AttrSyntax::Gnu
                 });
             }
-            if r != def {
+            if r == def {
+                taken.extend(nodes.iter().map(|&(_, n)| n));
+            } else {
                 let dependent_alignment = nodes
                     .iter()
                     .map(|(_, n)| n)
@@ -303,8 +305,6 @@ impl Substituter<'_, '_, '_> {
                     }
                     keep
                 });
-            } else {
-                taken.extend(nodes.iter().map(|&(_, n)| n));
             }
             if !nodes.is_empty() {
                 by_decl.push((r, nodes));
