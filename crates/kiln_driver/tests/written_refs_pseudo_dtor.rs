@@ -897,6 +897,7 @@ fn the_refusal_is_of_one_image() {
 /// its declarations could be carried.
 #[test]
 fn the_census_of_a_unit_without_an_image() {
+    const REFS: &[&str] = &["-fkiln-written-refs"];
     let dir = scratch("pseudo-dtor-census");
     let census = |operand: &str, refs: &[&str]| {
         let text = "export module m;\nexport {\n\
@@ -911,7 +912,6 @@ fn the_census_of_a_unit_without_an_image() {
             .expect("a census")
             .to_owned()
     };
-    const REFS: &[&str] = &["-fkiln-written-refs"];
     let one = "noexcept(mk<int>()->I::~I())";
     let behind = format!("K<int> + {one}");
     for operand in [one, &behind] {
