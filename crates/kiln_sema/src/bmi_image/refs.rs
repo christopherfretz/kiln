@@ -1242,9 +1242,10 @@ impl Writer<'_, '_, '_> {
 
     /// The written qualifiers of the pseudo-destructors of the image's
     /// bodies (spec/ast.md §18.11.1). One the bodies leave out is skipped:
-    /// the importer has no such expression, or builds it from a pattern it
-    /// has the link of. One in a type's expression is refused while its
-    /// section is walked ([`super::body`]).
+    /// the importer has no such expression (the body of a function that is
+    /// not inline), or builds it from a pattern it has the link of. One in
+    /// a type's expression fails the image
+    /// ([`super::body::BodyState::pseudo_dtor_refused`]).
     fn ref_pseudo_dtors(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
         const PREAMBLE: &str = "a pseudo-destructor qualified by a name of the preamble";
         let entry = |id: WrittenRefId| match map[id.index()] {

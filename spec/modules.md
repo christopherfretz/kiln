@@ -6246,7 +6246,11 @@ refused top-level declaration in source order, "refused: <example>:
 written qualifiers of pseudo-destructors (`pseudo_dtors`, after
 `dtor_companions`) in `refs` (spec/ast.md §18.11.1): the expression, the
 last component before the `::~` (an entry, or the specifier word) and the
-destroyed type's name (an entry or `NONE`). Version 224 (WP-5450) carries the
+destroyed type's name (an entry or `NONE`). With written references on, a
+unit that holds such an expression in a type or a template argument has no
+image, also where the image would only drop a written form (an array bound,
+the written arguments of a specialization): the importer replays its text.
+Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27

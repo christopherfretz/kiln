@@ -22,7 +22,7 @@ use scratch::scratch;
 /// Forms a declaration image carries.
 const CARRIED: &str = include_str!("fixtures/pseudo_dtor_forms.hpp");
 
-/// Forms a declaration image refuses: `~D` found in the qualifier's class
+/// More forms a declaration image refuses: `~D` found in the qualifier's class
 /// at instantiation, a dependent component, one in a type's expression.
 const REFUSED: [&str; 4] = [
     "template <class U> struct C { ~C() {} typedef C D; };
@@ -36,6 +36,373 @@ template <class T> void r(typename T::Inner *p) { p->T::Inner::~Inner(); }
     "struct B { ~B() {} };
 template <class T> auto r(T *p) -> decltype(p->B::~B()) {}
 ",
+];
+
+/// A module's exported text (after `//OUT`, not exported) and an
+/// importer's. `$D` is a dependent pseudo-destructor, `$N` one that is not.
+type Form = (&'static str, &'static str);
+
+const PRELUDE: &str = "struct B { ~B() {} };\ntypedef int I;\ntemplate <class T> T *mk();\n\
+    template <bool> struct Q {};\n";
+const DEPENDENT: &str = "mk<T>()->I::~I()";
+const NOT_DEPENDENT: &str = "mk<int>()->I::~I()";
+
+/// Forms that hold the expression in a type or a template argument: an
+/// image with written references off, the replayed text with them on.
+const REPLAYED: &[Form] = &[
+    // Alias declarations and alias templates.
+    ("using A = decltype($N);", "A *a;"),
+    ("using A = decltype($N);", ""),
+    ("template <class T> using A = decltype($D);", "A<int> *a;"),
+    ("template <class T> using A = decltype($N);", "A<int> *a;"),
+    // Parameter and return types.
+    ("template <class T> void f(T, decltype($D) *) {}", "void u() { f(1, nullptr); }"),
+    ("inline void f(decltype($N) *) {}", "void u() { f(nullptr); }"),
+    ("void f(decltype($N) *);", "void u() { f(nullptr); }"),
+    ("template <class T> auto f(T) -> decltype($D) {}", "void u() { f(1); }"),
+    ("inline auto f() -> decltype($N) {}", "void u() { f(); }"),
+    // Default template arguments, and the type of a non-type parameter.
+    ("template <class T, class U = decltype($D)> struct S { U *u; };", "S<int> s;"),
+    ("template <class T, class U = decltype($N)> struct S { U *u; };", "S<int> s;"),
+    ("template <class T, bool V = noexcept($D)> struct S { Q<V> q; };", "S<int> s;"),
+    ("template <class T, bool V = noexcept($N)> struct S { Q<V> q; };", "S<int> s;"),
+    ("template <class T, bool V = noexcept($D)> void g(T) {}", "void u() { g(1); }"),
+    ("template <class T, decltype($D) *V = nullptr> struct S {};", "S<int> s;"),
+    ("template <template <class T, bool = noexcept($D)> class X> struct S {};", ""),
+    ("template <class T, class U = int[noexcept($N) + 1]> struct S {};", "S<int> s;"),
+    // Exception specifications.
+    (
+        "template <class T> void g(T) noexcept(noexcept($D)) {}",
+        "void u() noexcept(noexcept(g(1))) { g(1); }",
+    ),
+    ("inline void g() noexcept(noexcept($N)) {}", "void u() { g(); }"),
+    (
+        "template <class T> struct S { void g() noexcept(noexcept($D)) {} };",
+        "void u() { S<int>().g(); }",
+    ),
+    ("template <class T> struct S { ~S() noexcept(noexcept($D)) {} };", "void u() { S<int> s; }"),
+    // Constraints that name a declaration the image has no word for.
+    ("template <class T> requires (noexcept($N)) void g(T) {}", "void u() { g(1); }"),
+    ("template <class T> concept C = noexcept($N);", "static_assert(C<int>);"),
+    (
+        "template <class T> concept C = requires (T *p) { p->I::~I(); { p->I::~I() } noexcept; requires noexcept(p->I::~I()); };",
+        "static_assert(C<int>);",
+    ),
+    (
+        "template <class T> concept C = requires { typename Q<noexcept($D)>; };",
+        "static_assert(C<int>);",
+    ),
+    (
+        "template <class T, bool V> concept C = V;\ntemplate <C<noexcept($N)> T> void g(T) {}\nvoid h(C<noexcept($N)> auto) {}",
+        "void u() { g(1); h(1); }",
+    ),
+    (
+        "template <class T> constexpr bool v = requires (T *p) { p->I::~I(); };",
+        "static_assert(v<int>);",
+    ),
+    (
+        "template <class T> bool g() { return requires (T *p) { p->I::~I(); }; }",
+        "bool u() { return g<int>(); }",
+    ),
+    // Variables and variable templates.
+    ("inline decltype($N) *v = nullptr;", "void *u() { return v; }"),
+    ("extern decltype($N) *v;", "void *u() { return v; }"),
+    ("template <class T> decltype($D) *v = nullptr;", "void *u() { return v<int>; }"),
+    ("template <class T> decltype($N) *v = nullptr;", "void *u() { return v<int>; }"),
+    (
+        "template <class T, bool V> constexpr int v = V;\ntemplate <class T> struct S { int a[v<T, noexcept($D)> + 1]; };",
+        "S<int> s;",
+    ),
+    // Member types, functions and data members.
+    ("template <class T> struct S { typedef decltype($D) A; };", "S<int>::A *a;"),
+    ("struct S { using A = decltype($N); };", "S::A *a;"),
+    ("template <class T> struct S { decltype($D) g() {} };", "void u() { S<int>().g(); }"),
+    ("struct S { decltype($N) g() {} };", "void u() { S().g(); }"),
+    ("template <class T> struct S { decltype($D) *x; };", "S<int> s;"),
+    ("struct S { decltype($N) *x; };", "S s;"),
+    (
+        "template <class T> struct S { static inline decltype($D) *x = nullptr; };",
+        "void *u() { return S<int>::x; }",
+    ),
+    (
+        "template <class T> struct S { static constexpr bool v = noexcept($D); static const int w = noexcept($D) + 1; };",
+        "bool u() { return S<int>::v + S<int>::w; }",
+    ),
+    (
+        "template <class T> struct S { static inline bool v = noexcept($D); };",
+        "bool u() { return S<int>::v; }",
+    ),
+    (
+        "template <class T> struct S { static int v; };\n//OUT\ntemplate <class T> int S<T>::v = ($D, 1);",
+        "int u() { return S<int>::v; }",
+    ),
+    (
+        "struct S { virtual void g(int *p) { p->I::~I(); } virtual decltype($N) h(); };",
+        "void u(S &s) { s.h(); }",
+    ),
+    ("struct S { operator decltype($N) *() { return nullptr; } };", "void *u() { return S(); }"),
+    // Base clauses.
+    ("template <class T> struct S : Q<noexcept($D)> {};", "S<int> s;"),
+    ("struct S : Q<noexcept($N)> {};", "S s;"),
+    // Static assertions outside a function.
+    ("static_assert(noexcept($N));", ""),
+    ("struct S { static_assert(noexcept($N)); };", "S s;"),
+    // Array bounds.
+    ("template <class T> struct S { int a[noexcept($D) + 1]; };", "S<int> s;"),
+    (
+        "template <class T> void g(int (&)[noexcept($D) + 1], T) {}",
+        "void u() { int a[2]; g(a, 1); }",
+    ),
+    ("using A = int[noexcept($N) + 1];", "A a;"),
+    ("struct S { int a[noexcept($N) + 1]; };", "S s;"),
+    ("extern int a[noexcept($N) + 1];", "int u() { return a[0]; }"),
+    ("inline void g(int (&)[noexcept($N) + 1]) {}", "void u() { int a[2]; g(a); }"),
+    ("inline int g() { static int a[noexcept($N) + 1]; return a[0]; }", "void u() { g(); }"),
+    ("inline unsigned long g() { return sizeof(int[noexcept($N) + 1]); }", "void u() { g(); }"),
+    ("inline unsigned long g() { return alignof(int[noexcept($N) + 1]); }", "void u() { g(); }"),
+    (
+        "inline void g(int *p) { int a[noexcept($N) + 1]; for (int i : a) p->I::~I(); }",
+        "void u(int *p) { g(p); }",
+    ),
+    ("template <class T> void g() { int a[noexcept($D) + 1]; }", "void u() { g<int>(); }"),
+    ("inline void g() { int a[noexcept($N) + 1]; }", "void u() { g(); }"),
+    (
+        "template <class T> struct S { int x; };\ninline S<int[noexcept($N) + 1]> *g() { return nullptr; }",
+        "void u() { g(); }",
+    ),
+    ("using A = int[(noexcept($N), sizeof([] { return 1; })) + 1];", "A a;"),
+    // Friends.
+    ("template <class T> struct S { friend decltype($D) g(S) {} };", "void u(S<int> s) { g(s); }"),
+    ("struct S { friend decltype($N) g(S) {} };", "void u(S s) { g(s); }"),
+    (
+        "template <class T> struct S { friend struct R; template <class U> friend decltype(mk<U>()->I::~I()) g(S, U); };",
+        "S<int> s;",
+    ),
+    // Lambdas with it in their own type.
+    ("inline auto l = [](int *p) -> decltype(p->I::~I()) {};", "void u(int *p) { l(p); }"),
+    (
+        "template <class T> void g(T *p) { [](auto *q) -> decltype(q->I::~I()) {}(p); }",
+        "void u(int *p) { g(p); }",
+    ),
+    // Declarations and names in a body.
+    ("template <class T> void g() { decltype($D) *x = nullptr; }", "void u() { g<int>(); }"),
+    ("inline void g() { decltype($N) *x = nullptr; }", "void u() { g(); }"),
+    ("template <class T> void g() { decltype($N) *x = nullptr; }", "void u() { g<int>(); }"),
+    ("template <class T> void g() { typedef decltype($D) A; A *x; }", "void u() { g<int>(); }"),
+    ("inline void g() { using A = decltype($N); A *x; }", "void u() { g(); }"),
+    ("inline void g() { using A = decltype($N); }", "void u() { g(); }"),
+    ("template <class T> void g() { Q<noexcept($D)> q; }", "void u() { g<int>(); }"),
+    ("inline void g() { Q<noexcept($N)> q; }", "void u() { g(); }"),
+    (
+        "inline void g() { struct L { decltype($N) *x; void h(int *p) { p->I::~I(); } }; L l; }",
+        "void u() { g(); }",
+    ),
+    (
+        "template <class T> void g() { struct L { decltype($D) *x; void h(T *p) { p->I::~I(); } }; L().h(nullptr); }",
+        "void u() { g<int>(); }",
+    ),
+    ("inline void *g(int *i) { return (decltype($N) *)i; }", "void u() { g(nullptr); }"),
+    (
+        "template <class T> void *g(T *i) { return static_cast<decltype($D) *>(i); }",
+        "void u(int *i) { g(i); }",
+    ),
+    (
+        "template <class T> unsigned long g() { return sizeof(Q<noexcept($D)>) + sizeof(decltype($D) *); }",
+        "void u() { g<int>(); }",
+    ),
+    ("inline bool g() { return __is_same(decltype($N), void); }", "void u() { g(); }"),
+    ("template <class V> void h() {}\ninline void g() { h<decltype($N)>(); }", "void u() { g(); }"),
+    (
+        "template <bool V> struct R { static void h() {} };\ninline void g() { R<noexcept($N)>::h(); }",
+        "void u() { g(); }",
+    ),
+    (
+        "template <class T, bool V> struct R { static void h() {} };\ntemplate <class T> void g() { R<T, noexcept($D)>::h(); }",
+        "void u() { g<int>(); }",
+    ),
+    ("void g(int *p) { decltype(p->I::~I()) *x; }", "void u(int *p) { g(p); }"),
+    // Partial and explicit specializations.
+    (
+        "template <class T, bool V> struct S {};\ntemplate <class T> struct S<T *, noexcept($N)> { int x; };",
+        "S<int *, true> s;",
+    ),
+    (
+        "template <class T, bool V> struct S {};\ntemplate <class T> struct S<T *, noexcept($D)> { int x; };",
+        "S<int *, true> s;",
+    ),
+    (
+        "template <class T, class V> struct S {};\ntemplate <class T> struct S<T, decltype($D)> { int x; };",
+        "S<int, void> s;",
+    ),
+    (
+        "template <class T, class V> constexpr int v = 0;\ntemplate <class T> constexpr int v<T, decltype($D)> = 1;",
+        "int u() { return v<int, void>; }",
+    ),
+    (
+        "template <bool V> struct S {};\ntemplate <> struct S<noexcept($N)> { int x; };",
+        "S<true> s;",
+    ),
+    (
+        "template <class V> void g() {}\ntemplate <> inline void g<decltype($N)>() {}",
+        "void u() { g<void>(); }",
+    ),
+    (
+        "template <class T, bool V> struct S { int x; };\ntemplate <> struct S<int, noexcept($N)> { int y; };",
+        "S<int, true> t;",
+    ),
+    (
+        "template <class T> struct S { int x; };\ntemplate <> struct S<int[noexcept($N) + 1]> { int y; };",
+        "S<int[2]> t;",
+    ),
+    (
+        "template <class T, bool V> struct S { int x; };\nstruct H { S<int, noexcept($N)> s; };",
+        "H h; S<int, true> t;",
+    ),
+    // An explicit instantiation declaration, a deduction guide.
+    (
+        "template <class T> void g(T *p) { p->I::~I(); }\nextern template void g<int>(int *);",
+        "void u(int *p) { g(p); }",
+    ),
+    (
+        "template <class T> struct S { S(T) {} };\ntemplate <class T> S(T *, decltype($D) *) -> S<T *>;",
+        "S s(1);",
+    ),
+    // Beside one the image could carry.
+    (
+        "inline void g(int *p) { p->I::~I(); }\nusing A = int[noexcept($N) + 1];",
+        "void u(int *p) { g(p); }",
+    ),
+];
+
+/// Forms an image carries among its bodies, with the link.
+const IN_BODIES: &[Form] = &[
+    // Default arguments and default member initializers.
+    ("template <class T> void g(T, bool = noexcept($D)) {}", "void u() { g(1); }"),
+    ("inline void g(bool = noexcept($N)) {}", "void u() { g(); }"),
+    (
+        "template <class T> struct S { void g(bool = noexcept($D)) {} };",
+        "void u() { S<int>().g(); }",
+    ),
+    ("template <class T> struct S { bool b = noexcept($D); };", "S<int> s;"),
+    ("struct S { bool b = noexcept($N); };", "S s;"),
+    // `explicit`, requires-clauses, concepts.
+    ("struct S { template <class T> explicit(noexcept($D)) S(T) {} };", "S s(1);"),
+    ("struct S { explicit(noexcept($N)) S(int) {} };", "S s(1);"),
+    ("template <class T> struct S { explicit(noexcept($D)) S(T) {} };", "S<int> s(1);"),
+    ("template <class T> requires (noexcept($D)) void g(T) {}", "void u() { g(1); }"),
+    ("template <class T> requires (noexcept($D)) struct S {};", "S<int> s;"),
+    ("template <class T> void g(T) requires (noexcept($D)) {}", "void u() { g(1); }"),
+    (
+        "template <class T> struct S { void g() requires (noexcept($D)) {} };",
+        "void u() { S<int>().g(); }",
+    ),
+    ("template <class T> concept C = noexcept($D);", "static_assert(C<int>);"),
+    ("template <class T> concept C = requires { $D; };", "static_assert(C<int>);"),
+    // Static assertions, initializers.
+    ("template <class T> struct S { static_assert(noexcept($D)); };", "S<int> s;"),
+    ("template <class T> void g() { static_assert(noexcept($D)); }", "void u() { g<int>(); }"),
+    ("inline void g() { static_assert(noexcept($N)); }", "void u() { g(); }"),
+    ("inline bool v = noexcept($N);", "bool u() { return v; }"),
+    ("inline constexpr bool v = noexcept($N);", "bool u() { return v; }"),
+    ("template <class T> constexpr bool v = noexcept($D);", "bool u() { return v<int>; }"),
+    ("struct S { static int a; };\n//OUT\nint S::a = ($N, 1);", "int u() { return S::a; }"),
+    // Widths, alignments, enumerators.
+    ("template <class T> struct S { int x : noexcept($D) + 1; };", "S<int> s;"),
+    ("struct S { int x : noexcept($N) + 1; };", "S s;"),
+    ("struct alignas(noexcept($N) ? 8 : 4) S { int x; };", "S s;"),
+    ("template <class T> struct alignas(noexcept($D) ? 8 : 4) S { int x; };", "S<int> s;"),
+    (
+        "template <class T> struct S { enum E { e = noexcept($D) }; };",
+        "int u() { return S<int>::e; }",
+    ),
+    // In a body: a bound, a case, template arguments, a branch not taken.
+    ("template <class T> int *g() { return new int[noexcept($D) + 1]; }", "void u() { g<int>(); }"),
+    ("inline int *g() { return new int[noexcept($N) + 1]; }", "void u() { g(); }"),
+    ("inline void g(int i) { switch (i) { case noexcept($N): break; } }", "void u() { g(1); }"),
+    (
+        "template <bool V> void h() {}\ntemplate <class T> void g() { h<noexcept($D)>(); }",
+        "void u() { g<int>(); }",
+    ),
+    ("template <bool V> void h() {}\ninline void g() { h<noexcept($N)>(); }", "void u() { g(); }"),
+    (
+        "template <bool V> constexpr bool v = V;\ninline bool g() { return v<noexcept($N)>; }",
+        "void u() { g(); }",
+    ),
+    ("inline void g(int *p) { if constexpr (false) p->I::~I(); }", "void u(int *p) { g(p); }"),
+    // A lambda, a specialization, an instantiation the module made.
+    ("inline auto l = [](int *p) { p->I::~I(); };", "void u(int *p) { l(p); }"),
+    (
+        "template <class T> void g(T *) {}\ntemplate <> inline void g<int>(int *p) { p->I::~I(); }",
+        "void u(int *p) { g(p); }",
+    ),
+    (
+        "template <class T> constexpr int g(T *p) { if (p) p->I::~I(); return 1; }\ninline constexpr int k = g<int>(nullptr);",
+        "int u() { return k; }",
+    ),
+];
+
+/// Forms with no image, with or without written references.
+const NO_IMAGE: &[Form] = &[
+    // A lambda in a type.
+    ("template <class T> using L = decltype([](T *p) { p->I::~I(); });", "L<int> *l;"),
+    ("using L = decltype([](int *p) { p->I::~I(); });", "L *l;"),
+    (
+        "template <class T> void g() { decltype([](T *p) { p->I::~I(); }) l; }",
+        "void u() { g<int>(); }",
+    ),
+    // An explicit instantiation definition.
+    ("template <bool V> struct S { int x; };\ntemplate struct S<noexcept($N)>;", "S<true> s;"),
+    (
+        "template <class T> struct S { void g(T *p) { p->I::~I(); } };\ntemplate struct S<int>;",
+        "void u(int *p) { S<int>().g(p); }",
+    ),
+    (
+        "template <class T> void g(T *p) { p->I::~I(); }\ntemplate void g<int>(int *);",
+        "void u(int *p) { g(p); }",
+    ),
+    (
+        "template <class T> auto g(T *p) -> decltype(p->I::~I()) {}\ntemplate void g<int>(int *);",
+        "void u(int *p) { g(p); }",
+    ),
+    (
+        "template <class T> bool v = noexcept($D);\ntemplate bool v<int>;",
+        "bool u() { return v<int>; }",
+    ),
+    ("template <class T> struct S { decltype($D) *x; };\ntemplate struct S<int>;", "S<int> s;"),
+    // A default a specialization declared in the module took.
+    (
+        "template <class T, bool V = noexcept($D)> struct S { int a; };\ntemplate <> struct S<int> { int b; };",
+        "int u(S<int> s) { return s.b; }",
+    ),
+    (
+        "template <class T, bool V = noexcept($N)> struct S { int a; };\ntemplate <> struct S<int> { int b; };",
+        "int u(S<int> s) { return s.b; }",
+    ),
+];
+
+/// Forms whose expression no image has: the body of a function that is not
+/// inline, and a written bound with a lambda, which is kept as its value.
+const NOT_CARRIED: &[Form] = &[
+    ("void g(int *p) { p->I::~I(); }", "void u(int *p) { g(p); }"),
+    (
+        "struct S { void g(int *p); };\n//OUT\nvoid S::g(int *p) { p->I::~I(); }",
+        "void u(int *p) { S().g(p); }",
+    ),
+    (
+        "struct S { int a; S(int *p); };\n//OUT\nS::S(int *p) : a((p->I::~I(), 1)) {}",
+        "void u(int *p) { S s(p); }",
+    ),
+    ("struct S { int a; S(int *p) : a((p->I::~I(), 1)) {} };", "void u(int *p) { S s(p); }"),
+    ("struct S { int *p; ~S() { p->I::~I(); } };", "void u() { S s; }"),
+    (
+        "struct S { void g(int *p) { p->I::~I(); } };\ninline auto m = &S::g;",
+        "void u(int *p) { (S().*m)(p); }",
+    ),
+    (
+        "inline void h() {}\n//OUT\nstatic void g(int *p) { p->I::~I(); }\nvoid k(int *p) { g(p); }",
+        "void u() { h(); }",
+    ),
+    ("using A = int[(sizeof([] { return 1; }), noexcept($N)) + 1];", "A a;"),
 ];
 
 const USES: &str = "\
@@ -128,25 +495,90 @@ fn set(mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
-/// Precompiles `m.cppm` with a declaration image if one can carry it, and
-/// compares what an importer reads with and without the image. Returns the
-/// importer's lines and whether it used the image.
-fn module(dir: &Path, compat: &str, src: &str, uses: &str) -> (Vec<String>, bool) {
-    fs::write(dir.join("m.cppm"), src).unwrap();
-    fs::write(dir.join("i.cpp"), format!("import m;\n{uses}")).unwrap();
-    let pcm = dir.join("m.pcm");
-    let flags = ["-std=c++20", compat, "-fkiln-written-refs", "-fkiln-bmi-image", "-v"];
+/// Precompiles `m.cppm` asking for a declaration image and imports it:
+/// whether there is one, which the importer must then use.
+fn image(dir: &Path, compat: &str, refs: &[&str]) -> bool {
+    let flags = [&["-std=c++20", compat, "-fkiln-bmi-image", "-v"], refs].concat();
     let out = ["--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"];
     let made = kiln(dir, &[&flags[..], &out[..]].concat());
     let import =
         kiln(dir, &[&flags[..], &["-fsyntax-only", "-fmodule-file=m=m.pcm", "i.cpp"]].concat());
     let image = import.contains("imported 'm' from its declaration image");
     assert_eq!(image, made.contains("with a declaration image"), "{made}\n{import}");
-    let file = format!("-fmodule-file=m={}", pcm.to_str().unwrap());
+    image
+}
+
+fn write(dir: &Path, src: &str, uses: &str) {
+    fs::write(dir.join("m.cppm"), src).unwrap();
+    fs::write(dir.join("i.cpp"), format!("import m;\n{uses}")).unwrap();
+}
+
+/// What an importer of `m.pcm` reads, from the image if there is one and
+/// from the text.
+fn both(dir: &Path, compat: &str) -> (Vec<String>, Vec<String>) {
+    let file = format!("-fmodule-file=m={}", dir.join("m.pcm").to_str().unwrap());
     let from_image = set(links(&[compat, "-fkiln-bmi-image", &file], dir, "i.cpp"));
-    let replayed = set(links(&[compat, &file], dir, "i.cpp"));
+    (from_image, set(links(&[compat, &file], dir, "i.cpp")))
+}
+
+/// Precompiles `m.cppm` with a declaration image if one can carry it, and
+/// compares what an importer reads with and without the image. Returns the
+/// importer's lines and whether it used the image.
+fn module(dir: &Path, compat: &str, src: &str, uses: &str) -> (Vec<String>, bool) {
+    write(dir, src, uses);
+    let image = image(dir, compat, &["-fkiln-written-refs"]);
+    let (from_image, replayed) = both(dir, compat);
     assert_eq!(from_image, replayed, "{compat}: the image against the text of\n{src}");
     (from_image, image)
+}
+
+/// Whether a table's forms have an image with written references `on` and
+/// `off`, and whether an image's importer has the expressions at all.
+#[derive(Clone, Copy)]
+struct Expect {
+    on: bool,
+    off: bool,
+    carried: bool,
+}
+
+/// Checks `forms` at both levels, and reports every one that differs.
+fn check(name: &str, forms: &[Form], expect: Expect) {
+    let dir = scratch(&format!("pseudo-dtor-{name}"));
+    let mut wrong = String::new();
+    for &(src, uses) in forms {
+        let (exported, rest) = src.split_once("//OUT\n").unwrap_or((src, ""));
+        let src = format!("export module m;\nexport {{\n{PRELUDE}{exported}\n}}\n{rest}\n")
+            .replace("$D", DEPENDENT)
+            .replace("$N", NOT_DEPENDENT);
+        write(&dir, &src, uses);
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let mut bad = |what: String| writeln!(wrong, "{compat} {exported}{rest}: {what}");
+            let off = image(&dir, compat, &[]);
+            if off != expect.off {
+                bad(format!("written references off, image: {off}")).unwrap();
+            }
+            let on = image(&dir, compat, &["-fkiln-written-refs"]);
+            if on != expect.on {
+                bad(format!("written references on, image: {on}")).unwrap();
+            }
+            let (from_image, text) = both(&dir, compat);
+            // Every form is written with a qualifier: no expression may
+            // be without its link, wherever it was read from.
+            for lines in [&from_image, &text] {
+                if linked(lines) != lines.len() {
+                    bad(format!("an expression without its link: {lines:#?}")).unwrap();
+                }
+            }
+            if text.is_empty() {
+                bad("no pseudo-destructor".to_owned()).unwrap();
+            }
+            let want = if expect.carried { &text[..] } else { &[] };
+            if from_image != want {
+                bad(format!("the importer has {from_image:#?}, not {want:#?}")).unwrap();
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
 }
 
 #[test]
@@ -216,4 +648,74 @@ fn the_standard_headers_have_no_link_at_22() {
 #[test]
 fn the_standard_headers_have_no_link_at_19() {
     standard_headers("-fclang-compat=19");
+}
+
+#[test]
+fn a_type_with_the_expression_is_replayed() {
+    let (one, two) = REPLAYED.split_at(REPLAYED.len() / 2);
+    let expect = Expect { on: false, off: true, carried: true };
+    std::thread::scope(|s| {
+        s.spawn(|| check("replayed-1", one, expect));
+        s.spawn(|| check("replayed-2", two, expect));
+    });
+}
+
+#[test]
+fn an_expression_of_a_body_is_carried() {
+    check("bodies", IN_BODIES, Expect { on: true, off: true, carried: true });
+}
+
+#[test]
+fn forms_that_never_have_an_image() {
+    check("no-image", NO_IMAGE, Expect { on: false, off: false, carried: true });
+}
+
+/// The importer has no such expression, so there is none without a link.
+#[test]
+fn an_expression_no_image_has() {
+    check("not-carried", NOT_CARRIED, Expect { on: true, off: true, carried: false });
+}
+
+/// The refusal is one image's: the next module of the same command has
+/// one. The reason is the first refusal's, whichever else follows.
+#[test]
+fn the_refusal_is_of_one_image() {
+    const WHY: &str =
+        "(no declaration image: a qualified pseudo-destructor in a type's expression)";
+    const LAMBDA: &str = "(no declaration image: a lambda expression in a type)";
+    let dir = scratch("pseudo-dtor-refusal");
+    let bound = "using A = int[noexcept(mk<int>()->I::~I()) + 1];\n";
+    let lambda = "using L = decltype([] {});\n";
+    let head = "typedef int I;\ntemplate <class T> T *mk();\n";
+    let file = |name: &str, text: &str| {
+        fs::write(dir.join(format!("{name}.cppm")), format!("export module {name};\n{text}"))
+            .unwrap();
+    };
+    file("a", &format!("{head}{bound}"));
+    file("b", "export inline void g(int *p) { typedef int I; p->I::~I(); }\n");
+    file("c", &format!("{head}{bound}{lambda}"));
+    file("d", &format!("{head}{lambda}{bound}"));
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let out = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-written-refs",
+                "-fkiln-bmi-image",
+                "-v",
+                "--precompile",
+                "a.cppm",
+                "b.cppm",
+                "c.cppm",
+                "d.cppm",
+            ],
+        );
+        let notes: Vec<&str> = out.lines().filter(|l| l.contains("wrote module file")).collect();
+        assert_eq!(notes.len(), 4, "{out}");
+        assert!(notes[0].ends_with(WHY), "{notes:#?}");
+        assert!(notes[1].contains("with a declaration image"), "{notes:#?}");
+        assert!(notes[2].ends_with(WHY), "{notes:#?}");
+        assert!(notes[3].ends_with(LAMBDA), "{notes:#?}");
+    }
 }

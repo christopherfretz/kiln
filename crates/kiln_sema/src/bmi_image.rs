@@ -6761,6 +6761,14 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             profile_texprs: FxHashMap::default(),
         })
     }
+
+    /// [`Writer::collect`], failed by a refusal a caller went on without
+    /// ([`body::BodyState::pseudo_dtor_refused`]). That refusal came before
+    /// any other the collection stopped at, so it is the reason.
+    fn collect_image(&mut self) -> W<()> {
+        let collected = self.collect();
+        if self.bs.pseudo_dtor_refused { Err(body::PSEUDO_DTOR_IN_TYPE) } else { collected }
+    }
 }
 
 /// The declaration kinds the image carries; the fallback reason for the
@@ -6846,7 +6854,7 @@ impl Sema<'_, '_> {
             Ok(w) => w,
             Err(why) => return none(why),
         };
-        if let Err(why) = w.collect() {
+        if let Err(why) = w.collect_image() {
             return none(why);
         }
         (w.img.files, w.img.slocs) = w.lt.into_inner().finish();
@@ -6878,7 +6886,7 @@ impl Sema<'_, '_> {
                 return Some(out);
             }
         };
-        if let Err(why) = w.collect() {
+        if let Err(why) = w.collect_image() {
             out.unit = Some(why);
         }
         out.module.clone_from(&w.img.module);
