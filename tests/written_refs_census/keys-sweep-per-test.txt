@@ -382,6 +382,7 @@ tests/conformance/over.match.best/rewritten-tiebreak-order-run.cpp unrecorded-se
 tests/conformance/over.match.class.deduct/alias-ctor-template-members.cpp unrecorded-selection=2
 tests/conformance/over.match.class.deduct/alias-pack.cpp unrecorded-selection=3
 tests/conformance/over.match.class.deduct/implicit-guide-access.cpp unrecorded-selection=1
+tests/conformance/over.match.class.deduct/p3-alias-guide-requires-expression-order-run.cpp unrecorded-selection=1
 tests/conformance/over.match.class.deduct/p3-alias-lambda-template-argument.cpp unrecorded-selection=2
 tests/conformance/over.match.copy/explicit-copy-ctor-contexts-run.cpp unrecorded-selection=2
 tests/conformance/over.match.ctor/ctor-templates.cpp unrecorded-selection=1
