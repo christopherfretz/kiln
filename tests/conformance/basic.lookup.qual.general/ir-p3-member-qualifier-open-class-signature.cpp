@@ -1,12 +1,12 @@
 // [basic.lookup.qual.general]/3, [temp.dep.type]/5: the qualified name of a member
 // of an object whose class is a member class of a class template is dependent, so
 // the types of these signatures are known only in the instantiation of `A`:
-// `char`, not `int`, in the symbol name and in the code. clang 19 and 22 say so;
+// `signed char`, not `int`, in the symbol name and in the code. clang 19 and 22 say so;
 // kiln took `Base`'s `int` (WP-5792).
 //@ expect: ir
 //@ std: c++20
 struct Base { int m(); int d; };
-struct Other { char m(); char d; };
+struct Other { signed char m(); signed char d; };
 namespace N { using B = Base; }
 struct HN { struct N { using B = Other; }; };
 struct X : Base, Other, HN {};
