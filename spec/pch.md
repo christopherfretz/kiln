@@ -567,6 +567,11 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
+Version 370 (WP-5816) adds the `sema_deduced_incomplete_pack` diagnostic
+id. A snapshot holds the prefix's calls as they were resolved, so one of an
+older version can hold an overload that WP-5816 no longer chooses; the
+version refuses it too.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
