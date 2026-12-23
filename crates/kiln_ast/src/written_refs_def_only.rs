@@ -151,9 +151,9 @@ impl WrittenRefs {
         routes: &[Route],
         flags: u8,
     ) {
-        let routes = routes
+        let owned: Option<Box<[DefOnlyRoute]>> = routes
             .iter()
-            .filter_map(|r| {
+            .map(|r| {
                 let (RouteKind::Ordinary { scope, .. } | RouteKind::Qualified { ns: scope, .. }) =
                     r.kind
                 else {
@@ -162,11 +162,15 @@ impl WrittenRefs {
                 Some(DefOnlyRoute { found: r.found, scope, steps: self.qual_steps(r).into() })
             })
             .collect();
-        let set = DefOnlyRoutes {
-            site,
-            complete: flags & ROUTES_COMPLETE != 0,
-            ambiguous: flags & ROUTES_AMBIGUOUS != 0,
-            routes,
+        let set = match owned {
+            Some(routes) if flags & ROUTES_COMPLETE != 0 => DefOnlyRoutes {
+                site,
+                complete: true,
+                ambiguous: flags & ROUTES_AMBIGUOUS != 0,
+                routes,
+            },
+            // A route of another kind has no form here: no list with a gap.
+            _ => DefOnlyRoutes::incomplete(site),
         };
         for path in self.qual_paths.drain(mark.qual_paths..) {
             self.qual_path_index.remove(&path);

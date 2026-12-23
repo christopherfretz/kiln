@@ -309,7 +309,7 @@ pub(crate) struct WrittenWalkScratch {
     /// Set when the most recent identifier NNS component was an unrooted first
     /// component after `.`/`->` that a specialization can look up again: why
     /// it can (WP-5523, WP-5764).
-    pub nns_dep_member_first: Option<kiln_ast::written_refs::DefOnlySite>,
+    pub nns_dep_member_first: Option<DepMemberFirst>,
     /// True while `note_written_type_found` is recording an elaborated-type-specifier
     /// referring to an existing tag (`struct S *p;`, role `Type`), which stays
     /// outside plain scope-walk route recording (WP-5497).
@@ -325,6 +325,18 @@ pub(crate) struct WrittenWalkScratch {
     /// get definition-only routes instead of routes (WP-5523, WP-5764).
     pub dep_member_nns_entries:
         FxHashMap<kiln_ast::written_refs::WrittenRefId, kiln_ast::written_refs::DefOnlySite>,
+}
+
+/// The first component of a member-access qualifier that a specialization
+/// can look up again (WP-5523, WP-5764).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DepMemberFirst {
+    pub site: kiln_ast::written_refs::DefOnlySite,
+    /// A type found here gets definition-only routes too, as a namespace
+    /// does: the type of the object's class is not dependent (it is the
+    /// pattern of a class template), the condition under which WP-5497
+    /// recorded a route.
+    pub names_type: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -1862,3 +1862,94 @@ fn check_dep_member_qual_controls(
         "{compat}, NDB this->AT<T>::k() `AT` requal refuses"
     );
 }
+
+// ---------------------------------------------------------------------------
+// WP-5764: definition-only routes prove nothing
+// ---------------------------------------------------------------------------
+
+const DEF_ONLY_HEADER: &str = "#pragma once\n\
+namespace legacy {\n\
+struct Base { int m() { return 1; } };\n\
+namespace In { struct IB { int m() { return 1; } }; }\n\
+using AL = Base;\n\
+template<class T> struct H : T, Base, In::IB {\n\
+  int al() { return this->AL::m(); }\n\
+  int in() { return this->In::IB::m(); }\n\
+};\n\
+template<class T> int obj(T t) { return t.In::IB::m(); }\n\
+template<class T> int local(T) { struct L : T, In::IB {} l; return l.In::IB::m(); }\n\
+}\n";
+
+/// `Hides` has members `AL` and `In`. Clang 19 and 22: `t.In::IB::m()` and
+/// `l.In::IB::m()` call `OB::m`, while `this->` keeps what the definition
+/// found.
+const DEF_ONLY_MAIN: &str = "#include \"lookup.h\"\n\
+struct OB { int m() { return 2; } };\n\
+struct Hides : OB { typedef OB AL; struct In { typedef OB IB; }; };\n\
+int main() {\n\
+  legacy::H<Hides> h;\n\
+  return h.al() + h.in() == 2 && legacy::obj(Hides()) == 2 && legacy::local(Hides()) == 2 ? 0 : 1;\n\
+}\n";
+
+/// The object's class can have the first name of the qualifier at
+/// instantiation, so what the definition context finds need not be what the
+/// specialization calls. The definition-only routes are there, no proven
+/// route is, and every requalification answer is the one kiln gave before
+/// the records existed (this table was taken from that kiln).
+#[test]
+fn definition_only_routes_change_no_answer() {
+    // The projected owner; the projected respelling, unrooted and rooted;
+    // the respelling in place, unrooted and rooted.
+    const THIS_AL: &str = "Ok(New(0)) Err(NoEvidence) Err(NoEvidence) Err(NoEvidence) \
+                           Err(NoEvidence)";
+    const THIS_IN: &str = "Ok(New(1)) Err(NoEvidence) Err(NoEvidence) Err(NoEvidence) \
+                           Err(NoEvidence)";
+    const OBJECT: &str = "Err(DependentMemberQualifier) Err(DependentMemberQualifier) \
+                          Err(DependentMemberQualifier) Err(DependentMemberQualifier) \
+                          Err(DependentMemberQualifier)";
+    const LOCAL: &str = "Ok(New(1)) Err(QualifierUnstable) Err(QualifierUnstable) Ok([]) \
+                         Err(QualifierUnstable)";
+    let sources = Sources::new(DEF_ONLY_HEADER, DEF_ONLY_MAIN);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let hdr = header_base(fe, "lookup.h", "legacy");
+            let session =
+                split_at(fe, hdr, DEF_ONLY_HEADER, "lookup.h", "template<class T> struct H");
+            let in_place =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            for (needle, plus, want) in [
+                ("this->AL::m();", 6, THIS_AL),
+                ("this->In::IB::m();", 6, THIS_IN),
+                ("this->In::IB::m();", 10, THIS_IN),
+                ("t.In::IB::m();", 2, OBJECT),
+                ("t.In::IB::m();", 6, OBJECT),
+                ("l.In::IB::m();", 2, LOCAL),
+                ("l.In::IB::m();", 6, LOCAL),
+            ] {
+                let id = row_in(fe, hdr, DEF_ONLY_HEADER, needle, plus, RefRole::Nns);
+                let what = format!("{compat}, {needle} +{plus}");
+                let refs = &fe.ast.written_refs;
+                let set = refs.def_only_routes(id).unwrap_or_else(|| panic!("{what}"));
+                assert!(set.complete && set.routes.len() == 1, "{what}: {set:?}");
+                assert_eq!(
+                    refs.route_state(id),
+                    kiln_ast::written_refs::RouteState::NotInScope,
+                    "{what}"
+                );
+                let projected = |rooted| respell_admissible_projected(&session, id, 0, rooted);
+                let tu = NsRef::Real(fe.ast.tu);
+                let placed = |rooted| respell_admissible(&in_place, id, 0, tu, rooted);
+                let got = format!(
+                    "{:?} {:?} {:?} {:?} {:?}",
+                    session.projected_ref_owner(id),
+                    projected(false),
+                    projected(true),
+                    placed(false),
+                    placed(true)
+                );
+                assert_eq!(got, want, "{what}");
+            }
+        });
+        clang(&sources, compat, DEF_ONLY_MAIN, None);
+    }
+}

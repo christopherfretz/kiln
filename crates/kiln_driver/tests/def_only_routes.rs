@@ -192,6 +192,102 @@ fn wider_forms() {
     );
 }
 
+/// A first component that names a type or a template: a record in a class
+/// template with a dependent base, where WP-5523 removed a route, and none
+/// where there never was one (an object of dependent type, a member or local
+/// class of a template, an injected-class-name).
+#[test]
+fn type_names() {
+    expect(
+        "def_only_types",
+        "\
+namespace legacy {
+struct Base { int m() { return 1; } };
+using AL = Base;
+template <class U> struct TB { int k() { return 2; } };
+template <class U> using AT = TB<U>;
+template <class T> struct H : T, Base, TB<int> {
+  int alias() { return this->AL::m(); }
+  int alias_template() { return this->AT<int>::k(); }
+  int keyword() { return this->template AT<int>::k(); }
+  int injected() { return this->Base::m() + this->TB<int>::k(); }
+  int out();
+  struct N : T, Base { int m2() { return this->AL::m(); } };
+  int nested(N n) { return n.AL::m(); }
+};
+template <class T> int H<T>::out() { return this->AL::m(); }
+template <class T> struct H<T *> : T, Base { int partial() { return this->AL::m(); } };
+template <class T> struct TC : TB<T> { int k2() { return this->TB<T>::k() + this->AT<T>::k(); } };
+template <class T> int object(T t) { return t.AL::m() + t.template AT<int>::k(); }
+template <class T> int local(T) { struct L : T, Base {} l; return l.AL::m(); }
+}
+namespace user {
+using legacy::AL;
+using namespace legacy;
+template <class T> struct S : T, Base { int s() { return this->AL::m() + this->AT<T>::k(); } };
+}
+int main() { return 0; }
+",
+        false,
+        &[
+            "7 AL dependent-base: legacy->legacy::AL",
+            "8 AT dependent-base: legacy->legacy::AT",
+            "9 AT dependent-base: legacy->legacy::AT",
+            "15 AL dependent-base: legacy->legacy::AL",
+            "16 AL dependent-base: legacy->legacy::AL",
+            "17 TB dependent-base: legacy->legacy::TB",
+            "17 AT dependent-base: legacy->legacy::AT",
+            "24 AL dependent-base: user->user::AL",
+            "24 AT dependent-base: ::>udir legacy->legacy::AT",
+        ],
+    );
+}
+
+/// The definition context's lookup is ambiguous or finds nothing it can
+/// give the routes of: no complete record. Two routes to one entity are not
+/// ambiguous.
+#[test]
+fn no_complete_record_without_one_answer() {
+    const HEAD: &str = "\
+namespace l1 { struct B { int m() { return 1; } }; }
+namespace l2 { using l1::B; }
+namespace l3 { struct B { int m() { return 3; } }; }
+namespace same { using namespace l1; using namespace l2; }
+namespace both { using namespace l1; using namespace l3; }
+template <class T> struct A {};
+";
+    expect(
+        "def_only_two_routes",
+        &format!(
+            "{HEAD}\
+template <class T> struct C : A<T>, l1::B {{ int g() {{ return this->same::B::m(); }} }};
+template <class T> int o(T t) {{ return t.both::Only::m(); }}
+int main() {{ return C<int>{{}}.g(); }}
+"
+        ),
+        false,
+        &[
+            "7 same dependent-base: ::->same",
+            "7 B dependent-base: same>udir l2->l2::B, same>udir l1->l1::B",
+            "8 both dependent-object: ::->both",
+            "8 Only dependent-object: incomplete",
+        ],
+    );
+    // The ambiguous component has no entry at all.
+    expect(
+        "def_only_ambiguous",
+        &format!(
+            "{HEAD}\
+template <class T> struct C : A<T>, l1::B {{ int g() {{ return this->both::B::m(); }} }};
+template <class T> int o(T t) {{ return t.both::B::m(); }}
+int main() {{ return 0; }}
+"
+        ),
+        true,
+        &["7 both dependent-base: ::->both", "8 both dependent-object: ::->both"],
+    );
+}
+
 /// An object of dependent type.
 #[test]
 fn dependent_object() {

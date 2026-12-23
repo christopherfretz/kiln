@@ -24866,9 +24866,8 @@ although a `Complete` route on such a qualifier does not imply that
 requalification certifies the row when the access itself stays dependent —
 while names inside a member-access qualifier's template-argument list or
 `decltype(...)` specifier and `::`-rooted qualifiers after `.`/`->` keep
-their routes; WP-5523; the namespace or type components excluded because a
-specialization can look them up again have definition-only routes instead,
-§18.16.9),
+their routes; WP-5523; the components that lost their routes by this rule
+have definition-only routes instead, §18.16.9),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
 (including `using enum` of a scoped enumeration) stay `NotInScope`.
@@ -26270,10 +26269,18 @@ the definition-only route of `AL` is the namespace alias also where `T` has
 a member `AL` and `g<T>` calls a member of that. A client proves the
 result of an edit some other way, per specialization.
 
-**Which entries.** Exactly those which WP-5523 excludes from the proven
-routes and whose lookup found a namespace member: the unrooted first
-component of a qualifier after `.` or `->` for which one of the forms below
-holds, and every component rooted at it. The form is decided once, for the
+**Which entries.** Exactly those whose routes WP-5523 removed: the unrooted
+first component of a qualifier after `.` or `->` for which one of the forms
+below holds and which lookup outside the object's class found at namespace
+scope, and every component rooted at it that a namespace holds. A first
+component that names a namespace or a namespace alias has a record in each
+form. One that names a type or a template (`this->AL::m()` with
+`using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
+object's class is not a dependent type, which is so for the pattern of a
+class template and not for an object of dependent type (`t.AL::m()`) or a
+member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
+condition of WP-5497, under which such a component had a route until
+WP-5523; the other ones never had one. The form is decided once, for the
 first component, and is the same for all components behind it. Where several
 hold, the first in this order is recorded:
 

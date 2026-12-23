@@ -1387,8 +1387,8 @@ impl Sema<'_, '_> {
         if nns_member_class {
             self.written_walk_prov.non_plain_walk_entries.insert(id);
         }
-        if let Some(site) = nns_dep_member {
-            self.written_walk_prov.dep_member_nns_entries.insert(id, site);
+        if let Some(first) = nns_dep_member {
+            self.written_walk_prov.dep_member_nns_entries.insert(id, first.site);
         }
         let link = RefQualifier::entry(id);
         let dependent_type = match component {
@@ -5640,8 +5640,9 @@ impl Sema<'_, '_> {
                 || p.udirs
                     .iter()
                     .any(|hit| self.ast.first(self.ast.strip_shadow(hit.decl)) == key));
+        let def_only = self.def_only_type_site();
         if r.qualifier.link() == QualLink::None
-            && !self.written_walk_prov.nns_member_class_found
+            && (!self.written_walk_prov.nns_member_class_found || def_only.is_some())
             && (has_shadow
                 || udir.path != RefUdirPath::Absent
                 || candidate_through_directive
@@ -5654,7 +5655,7 @@ impl Sema<'_, '_> {
             // The selected declaration can be direct when another
             // declaration of the same type was found by a directive, or
             // when a plain namespace-scope walk found an in-scope non-function.
-            self.record_ordinary_nonfunction_routes(id, name, key, &found, &p);
+            self.record_ordinary_nonfunction_routes(id, name, key, &found, &p, def_only);
         }
         Some((injected, udir))
     }
@@ -5688,7 +5689,8 @@ impl Sema<'_, '_> {
     ) -> bool {
         !self.is_c()
             && !self.written_walk_prov.in_elaborated_tag_ref
-            && !self.written_walk_prov.nns_member_class_found
+            && (!self.written_walk_prov.nns_member_class_found
+                || self.def_only_type_site().is_some())
             && r.qualifier.link() == QualLink::None
             && r.flags & (REF_MEMBER | kiln_ast::written_refs::REF_BUILTIN) == 0
             && in_ns
@@ -5780,6 +5782,15 @@ impl Sema<'_, '_> {
         matches!(&s[start..end], b"struct" | b"class" | b"union" | b"enum")
     }
 
+    /// The site form when the component being recorded is a type name that
+    /// gets definition-only routes (spec/ast.md §18.16.9, WP-5764).
+    fn def_only_type_site(&self) -> Option<DefOnlySite> {
+        self.written_walk_prov
+            .nns_dep_member_first
+            .filter(|first| first.names_type)
+            .map(|first| first.site)
+    }
+
     /// Whether an unqualified, non-member, non-builtin written reference row
     /// naming `key_kind` at namespace scope is covered by plain scope-walk
     /// ordinary route recording (spec/ast.md §18.16, WP-5497).
@@ -5825,7 +5836,9 @@ impl Sema<'_, '_> {
         key: DeclId,
         found: &crate::lookup::Found,
         p: &WalkProvenance,
+        def_only: Option<DefOnlySite>,
     ) {
+        let mark = self.ast.written_refs.route_path_mark();
         let mut equivalents = Vec::new();
         if found.decls.len() > 1
             && let Some(ty) = self.designated_type(key)
@@ -5846,6 +5859,12 @@ impl Sema<'_, '_> {
             && found.found.iter().all(|&raw| {
                 routes.iter().any(|route| route.found == self.unwrap_indirect_field(raw))
             });
+        if let Some(site) = def_only {
+            // The rule of `intern_nonmember_routes`: no complete empty set.
+            let flags = if complete && !routes.is_empty() { ROUTES_COMPLETE } else { 0 };
+            self.ast.written_refs.record_def_only_routes(id, site, mark, &routes, flags);
+            return;
+        }
         let set = self.intern_nonmember_routes(
             RefLookup::Unqualified,
             &[name],
@@ -7071,7 +7090,7 @@ impl Sema<'_, '_> {
             && qualifier.link() == QualLink::None
             && matches!(role, RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias)
         {
-            let def_only = self.written_walk_prov.nns_dep_member_first;
+            let def_only = self.written_walk_prov.nns_dep_member_first.map(|first| first.site);
             if def_only.is_some() || !self.written_walk_prov.nns_member_class_found {
                 self.record_unqualified_namespace_routes(id, walk, def_only);
             }
