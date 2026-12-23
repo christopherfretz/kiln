@@ -23,9 +23,12 @@ template<class T> extern T outer;
 template<class T> extern T outer_init;
 C before;
 int use() {
-  return M::m<D>.id + M::n<C>.id + M::a<D>[1].id + M::k<K>.id + M::t<D>.id + M::p<D *>.id + S<D>::s.id +
+  return M::m<D>.id + M::n<C>.id + M::a<C>[1].id + M::t<D>.id + M::p<D *>.id + S<D>::s.id +
          S<int>::m<C>.id + outer<C>.id + outer_init<C>.id + M::undefined<int>;
 }
+// Its address: kiln reads a constant member of a `const` template variable at
+// compile time, clang loads it.
+const K *constant() { return &M::k<K>; }
 unsigned long size = sizeof(M::named<D>);
 template<class T> T M::m;
 template<class T> T M::n;
