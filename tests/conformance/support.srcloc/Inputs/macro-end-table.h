@@ -20,7 +20,7 @@ struct Ctr { unsigned l = __builtin_LINE(), c = __builtin_COLUMN(); const char *
 struct CA { P v; constexpr CA(std::source_location s = std::source_location::current()) : v(from(s)) {} };
 struct CI { P v; constexpr CI(const char *, unsigned l = __builtin_LINE(), unsigned c = __builtin_COLUMN(), const char *f = __builtin_FILE()) : v{l, c, f} {} };
 constexpr P ci(CI x) { return x.v; }
-struct Fo { constexpr P operator()(unsigned l = __builtin_LINE(), unsigned c = __builtin_COLUMN(), const char *f = __builtin_FILE()) const { return {l, c, f}; } 
+struct Fo { constexpr P operator()(unsigned l = __builtin_LINE(), unsigned c = __builtin_COLUMN(), const char *f = __builtin_FILE()) const { return {l, c, f}; }
   constexpr P m(unsigned l = __builtin_LINE(), unsigned c = __builtin_COLUMN(), const char *f = __builtin_FILE()) const { return {l, c, f}; } };
 inline constexpr Fo fo;
 constexpr P outer(P p = pos()) { return p; }

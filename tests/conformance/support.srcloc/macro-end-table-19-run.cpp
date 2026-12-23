@@ -13,10 +13,12 @@
 //@ std: c++20
 //@ args: -w '-DCMDID(...)=__VA_ARGS__' -fclang-compat=19
 //@ skip(clang): kiln at a fixed level; macro-end-table-run.cpp runs clang
-//@ stdout: 689 constants, 0 wrong
-//@ stdout: 689 run-time values, 0 wrong
+//@ stdout: 729 constants, 0 wrong
+//@ stdout: 729 run-time values, 0 wrong
 #include <cstdio>
 #include <cstring>
+#include <array>
+#include <initializer_list>
 #include "Inputs/macro-end-table.h"
 #ifndef PRINT_ROWS
 static const Row expected[] = {

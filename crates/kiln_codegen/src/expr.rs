@@ -6501,7 +6501,9 @@ impl Cg<'_> {
         if explicit_bytes <= 16 || !crate::class::is_trivially_copyable(self.ast, eq) {
             return false;
         }
-        let Some(c) = self.folds.get(e) else { return false };
+        // In a default argument or default member initializer the list has
+        // the use's source-location values (WP-5556).
+        let Some(c) = self.folds.list(e, self.srcloc) else { return false };
         let Ok(k) = self.const_value(c, q, Some(e), true) else { return false };
         let (size, align) = self.size_align(q);
         let g = self.private_const("constinit", k, align);

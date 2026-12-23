@@ -120,6 +120,71 @@ P f_sp4() { CE P v = ID(ID(pos()\
 )); return v; }
 P f_sp5() { CE P v = ID(ID( pos() )\
 ); return v; }
+// An array in a default argument or default member initializer that is
+// copied from a constant at run time has the positions of the use too.
+struct Two { P a, b; };
+struct In3 { P p[3]; int z; };
+struct Ag1 { P a[3] = { pos(), sl(), P(pos()) }; };
+struct Ag2 { P a[2][2] = { { pos(), pos() }, { pos(), sl() } }; };
+struct Ag3 { In3 a[2] = { { { pos(), pos(), pos() }, 1 }, { { pos(), pos(), sl() }, 2 } }; };
+struct Ag4 { std::array<P, 3> a = { pos(), pos(), sl() }; };
+struct Ag5 { Two a = { pos(), sl() }; };
+struct Ag6 { Two a[2] = { { pos(), sl() }, { pos(), sl() } }; };
+struct Ag7 { In3 a = In3{ { pos(), pos(), sl() }, 1 }; };
+struct Ag8 { Ag1 x; Ag1 y = {}; Ag1 z[2]; };
+struct Ag9 : Ag1 {};
+struct Co1 { P a[3] = { pos(), pos(), sl() }; constexpr Co1() {} constexpr Co1(int) {} };
+struct Co2 { P a[3]; constexpr Co2() : a{ pos(), pos(), sl() } {} };
+struct Co3 { int n; Ag1 x; constexpr Co3() : n(0), x{} {} };
+constexpr P at2(In3 a) { return a.p[2]; }
+CE P dr1(P p = In3{ { pos(), pos(), sl() }, 1 }.p[2]) { return p; }
+CE P dr2(P p = at2({ { pos(), pos(), sl() }, 1 })) { return p; }
+CE P dr3(const In3 &a = { { pos(), pos(), sl() }, 1 }) { return a.p[1]; }
+CE P dr4(std::array<P, 3> a = { pos(), pos(), sl() }) { return a[2]; }
+CE P dr5(const P (&a)[3] = { pos(), pos(), sl() }) { return a[2]; }
+CE P dr6(std::initializer_list<P> a = { pos(), pos(), sl() }) { return a.begin()[2]; }
+CE P dr7(Ag1 a = {}) { return a.a[1]; }
+CE P dr8(P p = dr1()) { return p; }
+P f_Ag1() { CE Ag1 v = Ag1{}; return v.a[2]; }
+P f_Ag1_id() { CE Ag1 v = ID( Ag1{}  ); return v.a[2]; }
+P f_Ag2() { CE Ag2 v = Ag2{}; return v.a[1][1]; }
+P f_Ag2_id() { CE Ag2 v = ID( Ag2{}  ); return v.a[1][1]; }
+P f_Ag3() { CE Ag3 v = Ag3{}; return v.a[1].p[2]; }
+P f_Ag3_id() { CE Ag3 v = ID( Ag3{}  ); return v.a[1].p[2]; }
+P f_Ag4() { CE Ag4 v = Ag4{}; return v.a[2]; }
+P f_Ag4_id() { CE Ag4 v = ID( Ag4{}  ); return v.a[2]; }
+P f_Ag5() { CE Ag5 v = Ag5{}; return v.a.b; }
+P f_Ag5_id() { CE Ag5 v = ID( Ag5{}  ); return v.a.b; }
+P f_Ag6() { CE Ag6 v = Ag6{}; return v.a[1].b; }
+P f_Ag6_id() { CE Ag6 v = ID( Ag6{}  ); return v.a[1].b; }
+P f_Ag7() { CE Ag7 v = Ag7{}; return v.a.p[2]; }
+P f_Ag7_id() { CE Ag7 v = ID( Ag7{}  ); return v.a.p[2]; }
+P f_Ag8() { CE Ag8 v = Ag8{}; return v.x.a[1]; }
+P f_Ag8_id() { CE Ag8 v = ID( Ag8{}  ); return v.x.a[1]; }
+P f_Ag9() { CE Ag9 v = Ag9{}; return v.a[1]; }
+P f_Ag9_id() { CE Ag9 v = ID( Ag9{}  ); return v.a[1]; }
+P f_Ag8y() { CE Ag8 v = ID( Ag8{}  ); return v.y.a[1]; }
+P f_Ag8z() { CE Ag8 v = ID( Ag8{}  ); return v.z[1].a[1]; }
+P f_Co1() { CE Co1 v = ID( Co1()  ); return v.a[2]; }
+P f_Co1i() { CE Co1 v = ID( Co1(1)  ); return v.a[1]; }
+P f_Co2() { CE Co2 v = ID( Co2()  ); return v.a[2]; }
+P f_Co3() { CE Co3 v = ID( Co3()  ); return v.x.a[0]; }
+P f_dr1() { CE P v = dr1(); return v; }
+P f_dr1_id() { CE P v = ID( dr1()  ); return v; }
+P f_dr2() { CE P v = dr2(); return v; }
+P f_dr2_id() { CE P v = ID( dr2()  ); return v; }
+P f_dr3() { CE P v = dr3(); return v; }
+P f_dr3_id() { CE P v = ID( dr3()  ); return v; }
+P f_dr4() { CE P v = dr4(); return v; }
+P f_dr4_id() { CE P v = ID( dr4()  ); return v; }
+P f_dr5() { CE P v = dr5(); return v; }
+P f_dr5_id() { CE P v = ID( dr5()  ); return v; }
+P f_dr6() { CE P v = dr6(); return v; }
+P f_dr6_id() { CE P v = ID( dr6()  ); return v; }
+P f_dr7() { CE P v = dr7(); return v; }
+P f_dr7_id() { CE P v = ID( dr7()  ); return v; }
+P f_dr8() { CE P v = dr8(); return v; }
+P f_dr8_id() { CE P v = ID( dr8()  ); return v; }
 void run() {
   check("d1", f_d1());
   check("d2", f_d2());
@@ -197,5 +262,45 @@ void run() {
   check("sp3", f_sp3());
   check("sp4", f_sp4());
   check("sp5", f_sp5());
+  check("Ag1", f_Ag1());
+  check("Ag1_id", f_Ag1_id());
+  check("Ag2", f_Ag2());
+  check("Ag2_id", f_Ag2_id());
+  check("Ag3", f_Ag3());
+  check("Ag3_id", f_Ag3_id());
+  check("Ag4", f_Ag4());
+  check("Ag4_id", f_Ag4_id());
+  check("Ag5", f_Ag5());
+  check("Ag5_id", f_Ag5_id());
+  check("Ag6", f_Ag6());
+  check("Ag6_id", f_Ag6_id());
+  check("Ag7", f_Ag7());
+  check("Ag7_id", f_Ag7_id());
+  check("Ag8", f_Ag8());
+  check("Ag8_id", f_Ag8_id());
+  check("Ag9", f_Ag9());
+  check("Ag9_id", f_Ag9_id());
+  check("Ag8y", f_Ag8y());
+  check("Ag8z", f_Ag8z());
+  check("Co1", f_Co1());
+  check("Co1i", f_Co1i());
+  check("Co2", f_Co2());
+  check("Co3", f_Co3());
+  check("dr1", f_dr1());
+  check("dr1_id", f_dr1_id());
+  check("dr2", f_dr2());
+  check("dr2_id", f_dr2_id());
+  check("dr3", f_dr3());
+  check("dr3_id", f_dr3_id());
+  check("dr4", f_dr4());
+  check("dr4_id", f_dr4_id());
+  check("dr5", f_dr5());
+  check("dr5_id", f_dr5_id());
+  check("dr6", f_dr6());
+  check("dr6_id", f_dr6_id());
+  check("dr7", f_dr7());
+  check("dr7_id", f_dr7_id());
+  check("dr8", f_dr8());
+  check("dr8_id", f_dr8_id());
 }
 #undef ID

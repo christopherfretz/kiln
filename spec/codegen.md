@@ -141,6 +141,18 @@ panic and never silently wrong IR.
   `spec/landed/codegen/WP-1008.md`). A list nested in an initializer
   that is already folded or tried as a whole, or in a list that folds,
   is not folded again.
+  In a default argument or default member initializer, such a list has
+  one value per use when it holds a source-location builtin, or a use
+  that does (spec/ast.md §5.8): `Collect` notes these lists
+  (`Folds::located`, by counting the source locations met while it walks
+  the initializer) and the uses with source-location values, and folds
+  each list once more in each of the uses (`Oven::fold_rvalue_in`,
+  `Folds::uses`). In a use the emitter copies only that value; a list
+  without one is emitted element by element. The value folded where the
+  list is written is never copied there: at run time an array of
+  `source_location`s had the position of the initializer (WP-5556,
+  `tests/conformance/support.srcloc/macro-end-table-run.cpp`). An
+  initializer without source locations is noted nowhere and folded once.
 - `builtins.rs`: builtin calls (§3, "Calls"; WP-088).
 - `consts.rs`: turns Oven byte images into `kiln_llvm` constants. It has a
   memory form (bool is `i8`) and a scalar form (bool is `i1`), plus string
