@@ -2143,11 +2143,28 @@ a port of the clang 19 function it names.
   comparison (`!=`, `<`, `<=`, `>`, `>=`) resolves `a @ b` on its own
   parameters the same way: it is deleted when no candidate is viable or
   usable, or when the selected one is not rewritten; a rewritten
-  candidate may be a member or a non-member, found by either lookup. One
-  whose written form draws only a warning is defined, with that warning
-  (`docs/status/deviations.md`; WP-5610). A deleted
-  explicitly defaulted comparison warns
-  (`-Wdefaulted-function-deleted`) and a use reports
+  candidate may be a member or a non-member, found by either lookup. It
+  is also deleted ([class.compare.secondary]/2, WP-5610):
+  - when the selected operator is ambiguous with its own reversed form or
+    another reversed candidate (`tolerated_ambiguity`), which `a @ b`
+    written out tolerates with `-Wambiguous-reversed-operator`
+    (sema-overload.md §5.3);
+  - when `(x <=> y) @ 0`, or `0 @ (y <=> x)`, resolved without rewritten
+    candidates ([over.match.oper]/9), has no usable candidate or does not
+    implicitly convert to `bool`, or an `==` gives a type that is neither
+    `bool` nor an integer ([over.match.oper]/10; for an integer
+    `docs/status/deviations.md`). This needs the operator's return type,
+    which at the class's `}` may be undeduced or incomplete, and the
+    operators of that type, which may be declared later. So it is looked
+    up at the first use (`settle_secondary_cmp`: when overload resolution
+    selects the function, a name denotes it, its exception specification
+    is needed or it is to be defined), and the function is marked deleted
+    then. A comparison defaulted after its first declaration, which is
+    defined there, and a virtual one are settled when they are checked.
+    The rows a comparison recorded at `}` stay.
+
+  An explicitly defaulted comparison found deleted when it is checked
+  warns (`-Wdefaulted-function-deleted`), and a use reports
   `sema_ovl_deleted_comparison` with the analyzer's notes.
 - **Implicit definition** (`synth.rs`, clang `DefineDefaultedComparison`
   and `DefaultedComparisonSynthesizer`). A defaulted comparison is defined

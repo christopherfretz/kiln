@@ -1533,8 +1533,9 @@ comparison being defined, a non-default `target` version, an invalid
 template), so `add_candidate`, `add_template_candidate` and
 `add_reversed` return the candidate they added, if any
 (`OverloadCandidateSet::added_since`), and a caller that marks it (its
-rewrite, `adl_only`, its template) does so only through that result,
-never through the last candidate of the set (WP-5610).
+rewrite, `adl_only`, its template) does so through that result, or by an
+index taken before the call; never through the last candidate of the set
+(WP-5610).
 `OverloadCandidateSet::dm_discarded` lists, in debug builds, the
 candidates of trials recorded as discarded, none of which may be viable
 at selection.
