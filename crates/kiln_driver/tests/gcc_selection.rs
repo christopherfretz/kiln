@@ -663,6 +663,101 @@ fn cxx_headers_outside_the_sysroot() {
     }
 }
 
+/// A vendor toolset layout (`gcc-toolset-13` on an Enterprise Linux 9
+/// base) with the configure line of the shipped driver: a GCC 13 below
+/// `/opt/rh/gcc-toolset-13/root/usr`, beside the base system's GCC 11. The
+/// toolset has 13's headers and no shared libstdc++ of its own: its
+/// `libstdc++.so` is a linker script that names the base system's.
+#[test]
+fn vendor_toolset_gcc_toolset_13_on_enterprise_linux_9() {
+    const TRIPLE: &str = "x86_64-redhat-linux";
+    const CONFIGURED: &str = "../configure --enable-bootstrap \
+        --enable-languages=c,c++,fortran,lto --prefix=/opt/rh/gcc-toolset-13/root/usr \
+        --mandir=/opt/rh/gcc-toolset-13/root/usr/share/man \
+        --infodir=/opt/rh/gcc-toolset-13/root/usr/share/info \
+        --with-bugurl=http://bugzilla.redhat.com/bugzilla --enable-shared \
+        --enable-threads=posix --enable-checking=release --enable-multilib --with-system-zlib \
+        --enable-__cxa_atexit --disable-libunwind-exceptions --enable-gnu-unique-object \
+        --enable-linker-build-id --with-gcc-major-version-only --enable-libstdcxx-backtrace \
+        --with-libstdcxx-zoneinfo=/usr/share/zoneinfo --with-linker-hash-style=gnu \
+        --enable-plugin --enable-initfini-array --without-isl \
+        --enable-offload-targets=nvptx-none --without-cuda-driver --enable-offload-defaulted \
+        --enable-gnu-indirect-function --enable-cet --with-tune=generic \
+        --with-arch_64=x86-64-v2 --with-arch_32=x86-64 --build=x86_64-redhat-linux \
+        --with-build-config=bootstrap-lto --enable-link-serialization=1";
+    const SCRIPT: &str = "/* GNU ld script */\nOUTPUT_FORMAT(elf64-x86-64)\n\
+        INPUT ( /usr/lib64/libstdc++.so.6 -lstdc++_nonshared )\n";
+
+    let (_guard, base) = root("gcc-selection-toolset");
+    let toolset = base.join("opt/rh/gcc-toolset-13/root/usr");
+    let bin = toolset.join("bin");
+    let driver = configured_gcc_driver("13.3.1", TRIPLE, CONFIGURED);
+    for name in ["g++", "c++", "gcc", "x86_64-redhat-linux-g++", "x86_64-redhat-linux-gcc-13"] {
+        install(&bin.join(name), &driver);
+    }
+    link("gcc", &bin.join("cc"));
+    let gcc = installation(&toolset, TRIPLE, "13", 13);
+    let script = PathBuf::from(&gcc).join("libstdc++.so");
+    fs::write(&script, SCRIPT).unwrap();
+    installation(&base.join("usr"), TRIPLE, "11", 11);
+    fs::create_dir_all(base.join("usr/lib64")).unwrap();
+    fs::write(base.join("usr/lib64/libstdc++.so.6"), "").unwrap();
+    fs::create_dir_all(base.join("usr/local/include")).unwrap();
+
+    let sysroot = format!("--sysroot={}", base.display());
+    let args = ["--target=x86_64-linux-gnu", &sysroot];
+    let path = format!("{}:{}", bin.display(), base.join("usr/bin").display());
+    // By the full path, and through the `PATH` that the toolset's `enable`
+    // script sets.
+    let by_path = ["g++", "c++", "x86_64-redhat-linux-g++"]
+        .map(|name| Command::new(bin.join(name), &args, &base));
+    let mut enabled = Command::new("g++", &args, &base);
+    enabled.path = &path;
+    let headers = toolset.join("include/c++/13");
+    for command in by_path.iter().chain([&enabled]) {
+        let program = &command.program;
+        let (selection, _) = command.ask();
+        assert_eq!(selection.origin, GccOrigin::Program, "{program}");
+        assert_eq!(selection.program_unused, None, "{program}");
+        assert_eq!(selection.gcc.as_ref().map(|g| &g.path), Some(&gcc), "{program}");
+        // The directories are the toolset's: nothing here names the
+        // library or follows the script.
+        assert_eq!(selection.libgcc_dir, Some(PathBuf::from(&gcc)), "{program}");
+        let libstdcxx = fs::canonicalize(selection.libstdcxx_dir.unwrap()).unwrap();
+        assert_eq!(libstdcxx, headers, "{program}");
+
+        // The toolset's C++ directories come before the base system's. The
+        // real driver also lists `<prefix>/include` (that is, the toolset's
+        // `usr/include`) before `usr/include`; kiln does not.
+        let list = kiln_driver::search_list(&command.parse());
+        let dirs: Vec<PathBuf> = list
+            .dirs()
+            .iter()
+            .filter_map(|d| fs::canonicalize(&d.path).ok())
+            .filter(|d| d.starts_with(&base))
+            .collect();
+        let want = [
+            headers.clone(),
+            headers.join(TRIPLE),
+            headers.join("backward"),
+            base.join("usr/local/include"),
+            base.join("usr/include"),
+        ];
+        assert_eq!(dirs, want, "{program}");
+    }
+    for name in ["cc", "gcc", "x86_64-redhat-linux-gcc-13"] {
+        let answer = Command::new(bin.join(name), &args, &base).answer();
+        assert_eq!(answer, (Some(gcc.clone()), GccOrigin::Program, None), "{name}");
+    }
+
+    let command = &by_path[0];
+    let (code, _, err) = command.run(&["-fsyntax-only", &unit(&base, 13)]);
+    assert_eq!(code, 0, "{err}");
+    // The script is the answer, as from the real driver.
+    let (code, file, err) = command.run(&["-print-file-name=libstdc++.so"]);
+    assert_eq!((code, file), (0, format!("{}\n", script.display())), "{err}");
+}
+
 /// What asks the linking `clang++` gets the installation of the headers,
 /// and so does a `-MJ` fragment, which names kiln as the program.
 #[test]
