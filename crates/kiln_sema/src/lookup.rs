@@ -219,6 +219,7 @@ pub(crate) struct DtorTypeLookup {
 /// written-reference route recording (WP-3885), populated only when
 /// `Sema::records_written_refs()` is on and never serialized.
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools, reason = "independent transient parse-time flags")]
 pub(crate) struct WrittenWalkScratch {
     /// Unqualified function/overload expressions (`DeclRefExpr` /
     /// `UnresolvedLookupExpr`) awaiting written-name or direct-call recording.
@@ -297,10 +298,17 @@ pub(crate) struct WrittenWalkScratch {
     /// component lookup (`act_on_nested_name_written` / `member_qualifier_first`),
     /// consumed by `note_written_nns` (WP-5497).
     pub nns_found_shadow: Option<DeclId>,
+    /// True when `begin_member_qualifier` entered a qualifier after `.`/`->`
+    /// on a type-dependent object (including `this` inside a class template),
+    /// consumed by the first NNS component (WP-5523).
+    pub member_scope_dependent: bool,
     /// True when the most recent identifier NNS component was resolved by
     /// `member_qualifier_first` in the object's class rather than in the
     /// enclosing namespace scope (WP-5497).
     pub nns_member_class_found: bool,
+    /// True when the most recent identifier NNS component was an unrooted first
+    /// component after `.`/`->` on a type-dependent object (WP-5523).
+    pub nns_dep_member_first: bool,
     /// True while `note_written_type_found` is recording an elaborated-type-specifier
     /// referring to an existing tag (`struct S *p;`, role `Type`), which stays
     /// outside plain scope-walk route recording (WP-5497).
@@ -311,6 +319,10 @@ pub(crate) struct WrittenWalkScratch {
     /// typo-corrected template names), which stay `NotInScope` and must not
     /// trigger invariant P (WP-5497).
     pub non_plain_walk_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
+    /// Unrooted first NNS rows after `.`/`->` on a type-dependent object; any
+    /// subsequent component rooted at one of these entries also skips qualified
+    /// route recording (WP-5523).
+    pub dep_member_nns_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

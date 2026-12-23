@@ -413,6 +413,53 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Whether an object of class `c` makes an unrooted member-access qualifier
+    /// after `.`/`->` dependent for route recording (WP-5523).
+    ///
+    /// A concrete class (not declared in a dependent context) is never
+    /// dependent. A templated class `c` is dependent unless all three hold:
+    /// (i) `c` has a definition (or is being defined);
+    /// (ii) `c` is the current instantiation by context (the class whose member
+    ///      is being parsed or a class enclosing it), not a sibling, nested, or
+    ///      forward-declared member class;
+    /// (iii) no base of `c` (directly or transitively) has a dependent type
+    ///       (no look-through of member-class bases of the current
+    ///       instantiation; any missing definition or depth cap fails closed).
+    pub(crate) fn member_class_is_dependent_qualifier_scope(&self, c: DeclId) -> bool {
+        let first = self.ast.first(c);
+        let def_opt = self.ast.definition(c);
+        let templated = self.ast.decls.get(first).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+            || def_opt.is_some_and(|d| {
+                self.ast.decls.get(d).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+            });
+        if !templated {
+            return false;
+        }
+        let Some(def) = def_opt else { return true };
+        if !self.encloses(c, self.ctx) && !self.in_declarator_scope_of(c) {
+            return true;
+        }
+        self.has_dependent_bases_fail_closed(def, 0)
+    }
+
+    fn has_dependent_bases_fail_closed(&self, c: DeclId, depth: u32) -> bool {
+        if depth > 64 {
+            return true;
+        }
+        let Some(def) = self.ast.definition(c) else { return true };
+        if !self.ast.decls.get(def).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        self.ast.decls.bases(def, &self.ast.lists).any(|b| {
+            self.is_dependent_type(b.ty)
+                || self
+                    .ast
+                    .types
+                    .as_record(b.ty)
+                    .is_some_and(|r| self.has_dependent_bases_fail_closed(r, depth + 1))
+        })
+    }
+
     /// The class containing the `j`th base-specifier of `p`, a path from
     /// `naming`.
     fn deriving_class(naming: DeclId, p: &BasePath, j: usize) -> DeclId {

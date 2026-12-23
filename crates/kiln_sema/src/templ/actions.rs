@@ -35,6 +35,16 @@ pub enum TemplateIdRef {
     Overload(ExprId),
 }
 
+/// Saved member-access qualifier state returned by
+/// [`Sema::suspend_member_qualifier`] and passed back to
+/// [`Sema::restore_member_qualifier`] (WP-5523).
+#[derive(Clone, Copy, Debug)]
+pub struct SavedMemberQualifier {
+    scope: Option<MemberScope>,
+    chain: Option<NnsId>,
+    dependent: bool,
+}
+
 impl Sema<'_, '_> {
     // -- dependent qualifiers --------------------------------------------------
 
@@ -313,6 +323,7 @@ impl Sema<'_, '_> {
     ) -> Option<(DeclId, NnsId)> {
         self.written_walk_prov.nns_found_shadow = None;
         self.written_walk_prov.nns_member_class_found = false;
+        self.written_walk_prov.nns_dep_member_first = false;
         if let Some((p, pn)) = prefix
             && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
@@ -322,17 +333,24 @@ impl Sema<'_, '_> {
             return Some((ctx, n));
         }
         let scope = self.templ.member_scope.take();
+        let scope_dep = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
         let chain = self.templ.member_dependent_chain.take();
         let dep_member_qual = prefix.is_none()
-            && match scope {
-                Some(MemberScope::Dependent) => true,
-                Some(MemberScope::Class(c)) => self.is_dependent_type(self.tag_type(c)),
-                None => false,
-            };
+            && (scope_dep
+                || match scope {
+                    Some(MemberScope::Dependent) => true,
+                    Some(MemberScope::Class(c)) => {
+                        self.member_class_is_dependent_qualifier_scope(c)
+                    }
+                    None => false,
+                });
         if prefix.is_none()
             && let Some(scope) = scope
             && let Some(r) = self.member_qualifier_first(scope, name, loc)
         {
+            if dep_member_qual {
+                self.written_walk_prov.nns_dep_member_first = true;
+            }
             return r.ok();
         }
         // `t.acme::Only::` on a dependent object whose `acme` the
@@ -386,6 +404,7 @@ impl Sema<'_, '_> {
         }
         if dep_member_qual {
             self.written_walk_prov.nns_member_class_found = true;
+            self.written_walk_prov.nns_dep_member_first = true;
         }
         Some((ctx, n))
     }
@@ -454,6 +473,32 @@ impl Sema<'_, '_> {
                 None
             }
         });
+        // WP-5523: a current-instantiation object (e.g. `this->` / `(*this).`)
+        // without dependent bases resolves member qualifiers definitively at
+        // definition; only non-current-instantiation dependent objects (and
+        // current-instantiation objects with dependent bases, checked via
+        // `MemberScope::Class(c)`) stay excluded.
+        self.written_walk_prov.member_scope_dependent =
+            matches!(self.templ.member_scope, Some(MemberScope::Dependent));
+    }
+
+    /// Saves and clears the active member-access qualifier state while parsing
+    /// nested constructs such as a template-argument list or `decltype(...)` so
+    /// inner nested-name-specifiers do not consume or inherit it (WP-5523).
+    pub fn suspend_member_qualifier(&mut self) -> SavedMemberQualifier {
+        SavedMemberQualifier {
+            scope: self.templ.member_scope.take(),
+            chain: self.templ.member_dependent_chain.take(),
+            dependent: std::mem::take(&mut self.written_walk_prov.member_scope_dependent),
+        }
+    }
+
+    /// Restores the member-access qualifier state saved by
+    /// [`Sema::suspend_member_qualifier`].
+    pub fn restore_member_qualifier(&mut self, saved: SavedMemberQualifier) {
+        self.templ.member_scope = saved.scope;
+        self.templ.member_dependent_chain = saved.chain;
+        self.written_walk_prov.member_scope_dependent = saved.dependent;
     }
 
     /// The object's class while the first component of a member access's
@@ -474,6 +519,7 @@ impl Sema<'_, '_> {
     pub fn end_member_qualifier(&mut self) {
         self.templ.member_scope = None;
         self.templ.member_dependent_chain = None;
+        self.written_walk_prov.member_scope_dependent = false;
     }
 
     /// The first component `name::` of a member access's qualifier in
@@ -827,7 +873,7 @@ impl Sema<'_, '_> {
 
     /// Whether the class scope of pattern `pat` was entered for the rest
     /// of a qualified declarator (`A<T>::f(typename A<T>::X)`).
-    fn in_declarator_scope_of(&self, pat: DeclId) -> bool {
+    pub(crate) fn in_declarator_scope_of(&self, pat: DeclId) -> bool {
         let pat = self.ast.first(pat);
         self.scopes.iter().any(|s| {
             s.kind == ScopeKind::Record && s.entity.is_some_and(|e| self.ast.first(e) == pat)

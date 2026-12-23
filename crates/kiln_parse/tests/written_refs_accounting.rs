@@ -2438,6 +2438,38 @@ fn verify_routes_and_bringers_with(
         })
     };
 
+    let mut dep_member_locs: Vec<Loc> = Vec::new();
+    for i in 1..=u32::try_from(ast.exprs.len()).unwrap_or(0) {
+        let e = kiln_ast::ExprId::new(i);
+        let n = ast.exprs.get(e);
+        let base = match n.kind() {
+            kiln_ast::expr::ExprKind::CXXDependentScopeMemberExpr => {
+                kiln_ast::ExprId::try_new(n.a())
+            }
+            kiln_ast::expr::ExprKind::CXXPseudoDestructorExpr => {
+                Some(ast.exprs.pseudo_destructor(e).0)
+            }
+            _ => None,
+        };
+        if let Some(base) = base
+            && ast.types.is_dependent(ast.exprs.get(base).ty())
+        {
+            dep_member_locs.push(n.loc());
+        }
+    }
+    dep_member_locs.sort_unstable();
+    dep_member_locs.dedup();
+    let mut qual_successors: Vec<Option<kiln_ast::written_refs::WrittenRefId>> =
+        vec![None; refs.len()];
+    for (id, row) in refs.iter() {
+        if row.role == RefRole::Type && refs.tilde(id).is_some() {
+            continue;
+        }
+        if let QualLink::Entry(q) = row.qualifier.link() {
+            qual_successors[q.index()] = Some(id);
+        }
+    }
+
     let mut presence_checked = 0usize;
     let mut incomplete_namespace = Vec::new();
     let mut check_presence = |label: &str,
@@ -2463,8 +2495,74 @@ fn verify_routes_and_bringers_with(
                 sm.span_text(r.range)
                     .is_some_and(|text| text.starts_with("new") || text.starts_with("delete"))
             };
+        let preceded_by_member_access = |loc: Loc| {
+            let sp = sm.spelling_loc(loc);
+            let Some((fid, off)) = sm.offset_of(sp) else { return false };
+            let Some(prefix) = sm.text(fid).get(..off as usize) else { return false };
+            let mut trimmed = prefix.trim_end();
+            if let Some(before) = trimmed.strip_suffix("template")
+                && !before
+                    .as_bytes()
+                    .last()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                trimmed = before.trim_end();
+            }
+            trimmed.ends_with('.') || trimmed.ends_with("->")
+        };
+        // WP-5523: unrooted member-access qualifiers after `.` / `->` on a
+        // type-dependent object (including namespace first components and
+        // subsequent components rooted at them) stay `NotInScope`; concrete
+        // objects and `::`-rooted qualifiers return `false` here and keep
+        // invariant P.
+        let rooted_at_dep_member_access = |start: kiln_ast::written_refs::WrittenRefId| {
+            let mut cur = start;
+            loop {
+                let row = refs.get(cur);
+                match row.qualifier.link() {
+                    QualLink::None => {
+                        if !matches!(row.role, RefRole::Nns | RefRole::Type)
+                            || !preceded_by_member_access(row.range.lo)
+                        {
+                            return false;
+                        }
+                        break;
+                    }
+                    QualLink::Entry(q) if q.index() < cur.index() => cur = q,
+                    QualLink::Global | QualLink::Specifier | QualLink::Entry(_) => return false,
+                }
+            }
+            if dep_member_locs.is_empty() {
+                return false;
+            }
+            let mut term = start;
+            while let Some(next) = qual_successors[term.index()] {
+                term = next;
+            }
+            if dep_member_locs.binary_search(&refs.get(term).range.lo).is_ok() {
+                return true;
+            }
+            let term_row = refs.get(term);
+            if term_row.role == RefRole::Type && refs.tilde(term).is_none() {
+                for (next_id, next) in refs.iter().skip(term.index() + 1) {
+                    if next.enclosing != term_row.enclosing {
+                        break;
+                    }
+                    if let Some(tilde) = refs.tilde(next_id)
+                        && dep_member_locs.binary_search(&next.range.lo).is_ok()
+                        && let Some(between) =
+                            sm.span_text(kiln_source::Span::new(term_row.range.hi, tilde))
+                        && between.trim_end().ends_with("::")
+                    {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
         let qualified = !class_lookup
             && !allocation_syntax
+            && !rooted_at_dep_member_access(w)
             && r.flags & REF_MEMBER == 0
             && match r.qualifier.link() {
                 QualLink::Global => true,
@@ -2475,6 +2573,7 @@ fn verify_routes_and_bringers_with(
                 QualLink::None => false,
             };
         let ordinary_namespace = !class_lookup
+            && !rooted_at_dep_member_access(w)
             && r.flags & REF_MEMBER == 0
             && r.qualifier.link() == QualLink::None
             && is_namespace_name(entity);
@@ -2631,22 +2730,8 @@ fn verify_routes_and_bringers_with(
                 if r.role == RefRole::Type && refs.tilde(w).is_some() {
                     return false;
                 }
-                let sp = sm.spelling_loc(r.range.lo);
-                if let Some((fid, off)) = sm.offset_of(sp)
-                    && let Some(prefix) = sm.text(fid).get(..off as usize)
-                {
-                    let mut trimmed = prefix.trim_end();
-                    if let Some(before) = trimmed.strip_suffix("template")
-                        && !before
-                            .as_bytes()
-                            .last()
-                            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                    {
-                        trimmed = before.trim_end();
-                    }
-                    if trimmed.ends_with('.') || trimmed.ends_with("->") {
-                        return false;
-                    }
+                if preceded_by_member_access(r.range.lo) {
+                    return false;
                 }
             }
             true
@@ -3915,4 +4000,25 @@ fn variant_visit_keys_are_spelled() {
         });
         worker.expect("a thread").join().expect("no panic");
     }
+}
+
+#[test]
+fn wp5523_invariant_p_covers_concrete_member_access_qualifiers() {
+    // Invariant P must remain enforced for namespace qualifiers after `.` / `->`
+    // on concrete objects and current-instantiation objects without dependent
+    // bases (only dependent member-access qualifiers are exempted).
+    let src = "\
+namespace N { struct B { int m() { return 1; } }; }
+struct S : N::B {};
+int concrete(S* q) { return q->N::B::m(); }
+template<class T> struct NDB : N::B {
+  int h() { return this->N::B::m(); }
+};
+int main() { S s; NDB<int> n; return concrete(&s) + n.h(); }
+";
+    let (checked, _bringers, errs) =
+        verify_routes_and_bringers(Path::new("wp5523_concrete_inv_p.cpp"), src)
+            .expect("unit compiles");
+    assert!(checked > 0, "must check presence on concrete member-access qualifiers");
+    assert!(errs.is_empty(), "invariant P violations:\n{}", errs.join("\n"));
 }
