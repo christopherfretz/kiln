@@ -11191,9 +11191,13 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   (spec/contracts.md), `std::meta::source_location_of` and the `where()`
   of a `std::meta::exception` that a reflection function throws
   (spec/reflection.md) exist only in GCC, and follow GCC 16.1, which
-  gives the invocation's START. (An exception the program constructs
-  itself takes `where()` from the constructor's default argument
-  `std::source_location::current()`, so it has the END.) `__LINE__` is
+  gives the invocation's START. An exception the program constructs
+  itself (`throw std::meta::exception(u8"x", ^^int)`) is not one of
+  these: its `where()` is the constructor's default argument
+  `std::source_location::current()`, an ordinary call at the place of
+  construction, so it has the END, as for any class with such a
+  constructor. GCC 16.1 gives the START there, as its `current()` always
+  does (docs/status/deviations.md). `__LINE__` is
   the preprocessor's and has always taken the line of the closing `)`.
   Diagnostics, debug locations, `[[clang::annotate]]`, sanitizer
   locations and the `(lambda at F:L:C)` names keep the start
@@ -11202,6 +11206,8 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   `basic.contract.eval/run-macro-site.cpp`,
   `meta.reflection.names/source-location-of-macro-run.cpp`,
   `meta.reflection.exception/where-macro-run.cpp`,
+  `meta.reflection.exception/where-macro-constructed-run.cpp` and
+  `-19-run.cpp`,
   `tests/codegen/builtins_srcloc_macro.cpp`.
 
 #### 5.8.1 Kiln-made strings and their makers (WP-3000)
