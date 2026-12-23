@@ -120,7 +120,7 @@ static_assert(!Only<No>::v);
 static_assert(!Only<No *>::v);
 
 // (5) A match that succeeds although a requirement in it failed gains the
-// `->` row, as it has the `*` row (the only successful key that does).
+// `->` row, as it has the `*` row (see (9) for the other successful keys).
 template <class T, bool> struct Req { static constexpr bool v = false; };
 template <class T> struct Req<T, requires { dv<T *>()->nope; }> { static constexpr bool v = true; };
 static_assert(Req<S, false>::v);
@@ -171,3 +171,25 @@ template <class... B> struct E : B... {
 static_assert(sizeof(E<F>::h<E<F> *>(0)) == 4);
 static_assert(sizeof(E<>::h<E<> *>(0)) == 1);
 static_assert(sizeof(E<>::h<Ptr<E<>>>(0)) == 1);
+
+// (9) As (5), for the other successful instantiations a failed requirement can
+// stand in: each `->` has the row its `*` twin has.
+template <bool> struct B {};
+template <class T> using OkAl = B<requires { dv<T *>()->nope; }>;
+template <class T> using OkAlStar = B<requires { (*dv<T *>()).nope; }>;
+OkAl<S> ok_al;
+OkAlStar<S> ok_al_star;
+template <class T, bool b = requires { dv<T *>()->nope; }> struct OkDflt {};
+template <class T, bool b = requires { (*dv<T *>()).nope; }> struct OkDfltStar {};
+OkDflt<S> ok_dflt;
+OkDfltStar<S> ok_dflt_star;
+template <class T> struct OkBase : B<requires { dv<T *>()->nope; }> {};
+template <class T> struct OkBaseStar : B<requires { (*dv<T *>()).nope; }> {};
+OkBase<S> ok_base;
+OkBaseStar<S> ok_base_star;
+template <class T> concept Lacks = !requires { dv<T *>()->nope; };
+template <class T> concept LacksStar = !requires { (*dv<T *>()).nope; };
+static_assert(Lacks<S> && LacksStar<S>);
+template <class T> constexpr bool ok_body() { return requires { dv<T *>()->nope; }; }
+template <class T> constexpr bool ok_body_star() { return requires { (*dv<T *>()).nope; }; }
+static_assert(!ok_body<S>() && !ok_body_star<S>());

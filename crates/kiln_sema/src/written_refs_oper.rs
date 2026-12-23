@@ -953,13 +953,16 @@ impl Sema<'_, '_> {
     /// `pattern` is a dependent operator's node, what its token selected in
     /// the current specialization is that entry's row (spec/ast.md
     /// §18.13.6, §18.13.7, WP-3789). A fold-expression's rows are made per
-    /// application ([`Self::note_written_spec_fold`]). Callers test
-    /// `WrittenRefs::has_pattern_nodes` first.
+    /// application ([`Self::note_written_spec_fold`]). A member access
+    /// refused before its `->` was applied (`!arrow_applied`) has no row of
+    /// it and stays charged. Callers test `WrittenRefs::has_pattern_nodes`
+    /// first.
     pub(crate) fn note_written_spec_oper(
         &mut self,
         pattern: ExprId,
         rebuilt: ExprId,
         operands: Option<&[ExprId]>,
+        arrow_applied: bool,
         carry_mark: crate::written_specs::CarryLookupMark,
     ) -> bool {
         if rebuilt == pattern {
@@ -988,7 +991,9 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, Some(rebuilt));
             return false;
         };
-        let picks = if arrow {
+        let picks = if arrow && !arrow_applied {
+            Vec::new()
+        } else if arrow {
             let at = self.ast.written_refs.get(w).range.lo;
             self.written_arrow_sels(w, rebuilt, at)
         } else {
@@ -1746,7 +1751,10 @@ impl Sema<'_, '_> {
     /// What the `->` at `at` of the rebuilt member access `r` applied:
     /// each `operator->` in application order ([over.ref]/1); a built-in
     /// `->` (a pointer) nothing; a class object with no `operator->`
-    /// (diagnosed) a failure.
+    /// (diagnosed) a failure. A member access that failed after its `->`
+    /// is an error expression over the object `->` was applied to
+    /// (WP-5603); one over nothing, or over an object that failed itself
+    /// or is still dependent, applied none.
     fn written_arrow_sels(&mut self, w: WrittenRefId, r: ExprId, at: Loc) -> Vec<OperSel> {
         let x = self.written_oper_peel(r);
         let mut chain = Vec::new();
@@ -1767,9 +1775,21 @@ impl Sema<'_, '_> {
                 .collect();
         }
         if self.is_err_expr(x) {
-            // The member access failed: whether its `->` was built in is
-            // not known.
-            return Vec::new();
+            let mut kids = Vec::new();
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
+            let Some(object) = kids
+                .first()
+                .map(|&b| self.ety(b))
+                .filter(|&t| !self.is_error_type(t) && !self.ast.types.is_dependent(t))
+            else {
+                return Vec::new();
+            };
+            let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]));
+            return vec![if self.ast.types.is_pointer(object) || self.ast.types.is_array(object) {
+                OperSel::Builtin(None, rs, None)
+            } else {
+                OperSel::Unresolved(None, rs)
+            }];
         }
         if self.ast.exprs.get(x).is_type_dependent()
             && match self.ast.exprs.get(x).kind() {

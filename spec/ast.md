@@ -20280,20 +20280,29 @@ not substituted has `NotReached`. An expanded parameter type pack has
 one `Type` slot per substituted element, or `NotReached` for an empty
 expansion. A committed failed match records the slots it reached and
 uses `Failed` for a slot whose substitution failed and `NotReached`
-for slots it skipped. A call in a slot whose argument fails to
-copy-initialize a class parameter (no converting constructor accepts it,
-or the selected one is deleted or inaccessible) fails that slot in the
-immediate context whether the argument is of class type or not (a scoped
-enumeration, WP-5119): no call is built over a recovered argument for
-the slot to hold. Likewise a braced list in a slot whose element fails
-to initialize (an array element, an aggregate member or a scalar's
-element, from a nested list or by copy-initialization) fails that slot:
-the list is not built over a recovered element. This holds wherever the
-match is first instantiated, including while another braced list is
+for slots it skipped.
+
+A slot's substitution failed when it stopped, or when the match's count of
+trapped errors grew while the slot was substituted (WP-5603). Nothing else
+decides it: not the form of the expression, and not what the substitution
+returned. A slot
+reads `Failed` where the substitution returned a node over an error (a
+`new T(x)` or `new T{x}` whose initialization fails, a call with a failed
+braced argument, a deleted conversion under `!x`), and also where it
+returned a complete node (a member found but not accessible, a narrowing
+conversion, a deleted or inaccessible destructor of a temporary, a deleted
+function). So the root of a failed match holds no node built over a
+trapped error, and no tree of a slot that failed. A slot that holds a whole
+pack expansion fails with any of its elements; the slots of an expanded
+parameter type pack fail one by one. A failed slot does not end the
+substitution: the later slots are substituted, with their rows, and each
+reads what its own substitution gave. The error state is the match's own
+wherever the match is first instantiated, including while a braced list is
 being initialized (an element of that list needs the match, for example
-through a constructor template's default template argument): each list
-has its own error state, so the outer list is affected only through the
-element that needed the match.
+through a constructor template's default template argument, WP-5119): the
+outer list is affected only through the element that needed the match. A
+root of a program that is ill-formed outside the immediate context can hold
+an error type (an alias whose instantiation was diagnosed).
 
 A concept-id occupies one atom slot in the calling key. If its partial
 mapping led to a completed check, that slot holds the resulting boolean
@@ -22299,17 +22308,44 @@ type or destructor check, not a lookup: outside a requirement the attempt
 commits its `Failed` key with the diagnostic as its reason and no failing
 entry, as for a deleted destructor. A failure in a pseudo-destructor's object
 expression is accounted by that expression's own sites, as for any member
-access (WP-5029). Through the builtin `->` on a pointer
-(`dv<T *>()->~X()` with `T` = `int`), or through `->` on a class object whose
-`operator->` lookup fails (`dv<T &>()->~X()` with `T` a class with no
-`operator->`, or whose `operator->` returns another class without `operator->`,
-is deleted, or is circular; WP-5030), the `Failed` key is committed when the
-expression carries its dependent `operator '->'` pattern node and stays
-charged: no `->` row is recorded on the error expression, so the key holds
-`->` as unaccounted and keeps its `discarded-no-key` spec-miss (when the
-`operator->` chain selects concrete `operator->` calls before a later type or
-access check fails, those `operator->` rows are recorded and the `Failed` key
-is complete). A late `~Q`, `.T::~Q`, or `.~C<args>` on a non-class object
+access (WP-5029).
+
+A member access or pseudo-destructor that fails after its written `->` was
+applied records the `->` as its `(*p).` twin records the `*` (WP-5603). When
+the `operator->` chain finished, each call has its row, in application order.
+Otherwise there is one row: `(builtin)` when the object's type is a pointer or
+an array (`dv<T *>()->size` with no member `size`, with an incomplete or an
+ambiguous class, or with `T` = `int`; `dv<T *>()->~X()` with `T` = `int`), and
+`(unresolved)` for any other object (a scalar, a class with no `operator->`, a
+deleted or circular one, or one that returns a class without `operator->`; the
+calls before the failing one are not named, as at an ordinary use). With the
+row the key is complete when nothing else is charged, and `fail=` names the
+failing entry where the lookup has one. This holds for every kind of key, and
+for a requirement of a `requires`-expression. An instantiation that *succeeds*
+although such a requirement in it failed records the `->` too, as it records a
+`*` there: a match of `P<T, false>` against
+`P<T, requires { dv<T *>()->nope; }>`, a satisfied
+`!requires { dv<T *>()->nope; }`, an alias, a default argument, a base clause or
+a function body with such an expression in it. This is the only case in which
+the rule adds a row to a successful key, and its `spec=` row is also there when
+keys are off (as an unsatisfied check's, a failed alias's and a failed default
+argument's are).
+
+A `->` that was not applied has no row. A `->` over an operand that failed is
+not reached. A template argument, a qualifier or a conversion type written
+after the `->` is substituted before the `->` is applied, so when it fails
+(`dv<S *>()->template g<typename T::type>()`) the attempt has no `->` row and
+is not charged for one. A member access refused because a member of the current
+instantiation is found in another class than at the definition
+([temp.dep.type]/6: `dv<U>()->D::m`) or because its using-declarations expanded
+to nothing is refused before the `->` is applied: no row, and where the `->` is
+a dependent entry it stays charged (the first case; in the second the object is
+of the current instantiation and its `->` was settled at the definition). A
+`->` before a splice (`dv<T *>()->[: r :]`) has no operator entry, on success
+or failure. A `co_await` is ill-formed in an unevaluated operand and outside a
+function, so no substitution of this section holds one.
+
+A late `~Q`, `.T::~Q`, or `.~C<args>` on a non-class object
 (`dv<T &>().~Q()` with `T` = `int`, WP-5030) reads no class and commits a
 complete `Failed` key with an `(unresolved)` row for `Q` (on a class object,
 including an incomplete class, `naming=<class>` is recorded via

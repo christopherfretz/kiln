@@ -374,7 +374,9 @@ impl Substituter<'_, '_, '_> {
                 let kept_expr =
                     !dup && self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
                 let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
-                let kept_oper = !dup && self.sema.note_written_spec_oper(e, r, ops, carry_mark);
+                let arrow_applied = self.arrow_unapplied.take() != Some(e);
+                let kept_oper =
+                    !dup && self.sema.note_written_spec_oper(e, r, ops, arrow_applied, carry_mark);
                 let mut leftover = self.sema.take_expr_attempts(r);
                 // A `->` chain re-formed for a non-dependent access (no
                 // operator pattern node took it above).
@@ -2259,6 +2261,7 @@ impl Substituter<'_, '_, '_> {
         let trapped = self.sema.sfinae_errors();
         let r = match pre_found {
             ExpandedMemberFound::EmptyPack => {
+                self.arrow_unapplied = Some(e);
                 self.diagnose_empty_pack_using(Some(base), name, true, loc)
             }
             ExpandedMemberFound::Found(found) => {
@@ -2305,6 +2308,7 @@ impl Substituter<'_, '_, '_> {
                     loc,
                 ) {
                     self.note_deferred_this(None, this_at);
+                    self.arrow_unapplied = Some(e);
                     return Ok(self.sema.recover_err(&[base], loc));
                 }
                 self.sema.with_selection_place(mem_place, |s| {
@@ -3663,14 +3667,14 @@ impl Substituter<'_, '_, '_> {
     ///   type-names were bound at the definition or substituted, so with `.`
     ///   the failure is a type/destructor check and the `Failed` key is
     ///   complete; with `->` on a class object (`arrow_base` searched
-    ///   `operator->`), committing requires `PatternNode::Oper(e, 0)` so
-    ///   `written_arrow_sels` leaving `->` unrecorded on the error expression
-    ///   charges the `Failed` key (`unaccounted > 0`, fail-closed).
+    ///   `operator->`), committing requires `PatternNode::Oper(e, 0)`, the
+    ///   entry `written_arrow_sels` records the `->` of the error expression
+    ///   on (WP-5603).
     /// - Late `~Q` / `.T::~Q` / `.~C<args>` (`pseudo_dtor_name`): on a
     ///   non-class object with `.`, no class exists or is read and
     ///   `note_written_spec_expr` records `(unresolved)` for `Q` (complete
     ///   `Failed` key); with `->`, committing requires `PatternNode::Oper(e, 0)`
-    ///   so `->` stays charged. A late `~Q` on a class object with `.` stays
+    ///   so `->` has its row. A late `~Q` on a class object with `.` stays
     ///   gated on `has_unresolved_expr_evidence` (`naming=<class>`).
     fn pseudo_destructor_failed_attempt_accounted(
         &self,
@@ -4738,7 +4742,7 @@ impl Substituter<'_, '_, '_> {
         if let Some(errors) = written {
             if let Ok(r) = r {
                 let kept_expr = self.sema.note_written_spec_expr(c, r, None, carry_mark);
-                let kept_oper = self.sema.note_written_spec_oper(c, r, None, carry_mark);
+                let kept_oper = self.sema.note_written_spec_oper(c, r, None, true, carry_mark);
                 self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
                 self.callee_noted = Some((c, r));
             } else {
