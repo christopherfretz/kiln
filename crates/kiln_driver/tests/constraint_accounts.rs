@@ -815,6 +815,50 @@ fn an_implicit_guides_failed_signature_leaves_its_constraints_open() {
     }
 }
 
+/// A constraint without a lookup in substitution records no key, and a name
+/// in a parameter type of the constructor keeps its row, which says what the
+/// guide selects: twins that differ in the class of `g`, or in its overload,
+/// have rows with different targets.
+#[test]
+fn a_guide_without_a_key_keeps_the_rows_of_its_signature() {
+    let twins = [
+        (
+            "own",
+            "struct B { int g(int) const; };",
+            "struct L : B { int g(int) const; };",
+            "L::g@2:20",
+        ),
+        (
+            "base",
+            "struct B { int g(int) const; };",
+            "struct L : B { int h(int) const; };",
+            "B::g@1:16",
+        ),
+        ("int", "struct L { int g(int) const;", "int g(long) const; };", "L::g@1:16"),
+        ("long", "struct L { int g(char *) const;", "int g(long) const; };", "L::g@2:5"),
+    ];
+    for (name, one, two, target) in twins {
+        let dir = scratch(&format!("constraint-accounts-signature-row-{name}"));
+        let source = format!(
+            "{one}\n{two}\ntemplate<class X> struct O {{ template<class T> struct I {{\n\
+             I(T t, X, int, decltype(t.g(1)) = 0) requires (sizeof(t) > 0) {{}} }}; }};\n\
+             O<int>::I i{{L(), 1, 1}};\n"
+        );
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        for level in ["22", "19"] {
+            let text = dump(&dir, "c++20", level, &[], "a.cpp");
+            let rows: Vec<&str> = text
+                .lines()
+                .filter(|l| l.contains(" 'g' -> "))
+                .filter(|l| l.contains(" spec=O<int>::<deduction guide for I>@"))
+                .filter_map(|l| l.split(" -> ").nth(1)?.split(' ').next())
+                .collect();
+            assert_eq!(rows, [target], "{name}, level {level}\n{text}");
+            assert_eq!(keys(&text, "deduction guide"), [""; 0], "{name}, level {level}");
+        }
+    }
+}
+
 /// The guides of a member template of a specialization are formed with the
 /// enclosing arguments already substituted into the constructor's
 /// constraints. A name of those has no row on the guide's key and is counted.
