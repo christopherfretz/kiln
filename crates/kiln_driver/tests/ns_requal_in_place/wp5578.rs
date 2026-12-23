@@ -1021,3 +1021,359 @@ fn wp5578_moved_sessions_and_split_macro_argument_in_place() {
         }
     }
 }
+
+#[test]
+fn wp5578_removed_or_moved_using_declaration_follows_edited_view() {
+    let src = "\
+namespace ext { enum class E { a = 4 }; }
+namespace legacy { using ext::E::a; int f(); }
+int use() { return int(legacy::a) + legacy::f(); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let legacy = NsRef::Real(ns_primary(fe, "legacy"));
+            let u = ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Using).unwrap();
+            let f =
+                ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Function).unwrap();
+            let a_row = ref_in(fe, src, "legacy::a", "legacy::", RefRole::Expr);
+            let f_row = ref_in(fe, src, "legacy::f", "legacy::", RefRole::Expr);
+
+            // Removing the using-declaration refuses NotNamespaceMember (same as removing f).
+            let rem_u = [(legacy, u)];
+            let del = NsCounterfactual { remove: &rem_u, ..NsCounterfactual::NONE };
+            let del_sess = RequalSession::new(ast, fe.sm, pp, &del);
+            assert_eq!(
+                del_sess.projected_ref_owner(a_row),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed using-decl must refuse"
+            );
+            assert_eq!(
+                projected_respell_target(&del_sess, a_row, 1),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed using-decl respell target must refuse"
+            );
+
+            // Moving the using-declaration with remove + add + placements follows the new
+            // namespace, matching a function moved in the same session.
+            let nn = [NewNs {
+                parent: NsRef::Real(ast.tu),
+                name: ast.symbols().intern("mason"),
+                inline: false,
+            }];
+            let rem_both = [(legacy, u), (legacy, f)];
+            let add_both = [(NsRef::New(0), u), (NsRef::New(0), f)];
+            let mv = NsCounterfactual {
+                new_ns: &nn,
+                remove: &rem_both,
+                add: &add_both,
+                ..NsCounterfactual::NONE
+            };
+            let to = at(fe, src, "int use", 0);
+            let pl = [(u, to), (f, to)];
+            let mv_sess = RequalSession::with_placements(ast, fe.sm, pp, &mv, &pl).unwrap();
+            assert_eq!(
+                mv_sess.projected_ref_owner(f_row),
+                Ok(NsRef::New(0)),
+                "c{compat} moved function control"
+            );
+            assert_eq!(
+                mv_sess.projected_ref_owner(a_row),
+                Ok(NsRef::New(0)),
+                "c{compat} moved using-decl must follow new namespace"
+            );
+
+            // Adding the using-declaration elsewhere without removing it from `legacy`
+            // spans two namespaces and refuses QualifierUnstable.
+            let add_only = [(NsRef::New(0), u)];
+            let split_cf =
+                NsCounterfactual { new_ns: &nn, add: &add_only, ..NsCounterfactual::NONE };
+            let split_pl = [(u, to)];
+            let split_sess =
+                RequalSession::with_placements(ast, fe.sm, pp, &split_cf, &split_pl).unwrap();
+            assert_eq!(
+                split_sess.projected_ref_owner(a_row),
+                Err(R::QualifierUnstable),
+                "c{compat} duplicated using-decl across namespaces must refuse QualifierUnstable"
+            );
+        });
+    }
+
+    // Redeclared using-declaration: removing only one keeps `legacy`, removing both refuses.
+    let redecl_src = "\
+namespace ext { enum class E { a = 4 }; }
+namespace legacy { using ext::E::a; using ext::E::a; }
+int use() { return int(legacy::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", redecl_src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let legacy = NsRef::Real(ns_primary(fe, "legacy"));
+            let usings: Vec<DeclId> =
+                ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Using).collect();
+            assert_eq!(usings.len(), 2);
+            let a_row = ref_in(fe, redecl_src, "legacy::a", "legacy::", RefRole::Expr);
+
+            let rem_one = [(legacy, usings[0])];
+            let cf_one = NsCounterfactual { remove: &rem_one, ..NsCounterfactual::NONE };
+            assert_eq!(
+                RequalSession::new(ast, fe.sm, pp, &cf_one).projected_ref_owner(a_row),
+                Ok(legacy),
+                "c{compat} one redeclaration left keeps legacy"
+            );
+
+            let rem_all = [(legacy, usings[0]), (legacy, usings[1])];
+            let cf_all = NsCounterfactual { remove: &rem_all, ..NsCounterfactual::NONE };
+            assert_eq!(
+                RequalSession::new(ast, fe.sm, pp, &cf_all).projected_ref_owner(a_row),
+                Err(R::NotNamespaceMember),
+                "c{compat} removing every redeclaration refuses"
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5578_removed_or_moved_tu_using_declaration_and_chain_follow_edited_view() {
+    // Translation-unit scope and through a chain: removing `using E::a;` at TU scope
+    // refuses `::a`, the own row `using ::a;` in `q`, and `q::a`.
+    let tu_chain_src = "\
+enum class E { a = 4 };
+using E::a;
+namespace q { using ::a; }
+int use() { return int(::a) + int(q::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", tu_chain_src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let tu = NsRef::Real(ast.tu);
+            let u_tu = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Using
+                        && ast.decls.get(d).ctx() == Some(ast.tu)
+                })
+                .unwrap();
+            let row_tu_a = ref_in(fe, tu_chain_src, "::a)", "::", RefRole::Expr);
+            let row_own = ref_in(fe, tu_chain_src, "using ::a;", "using ::", RefRole::UsingDecl);
+            let row_q_a = ref_in(fe, tu_chain_src, "q::a)", "q::", RefRole::Expr);
+
+            let rem = [(tu, u_tu)];
+            let del = NsCounterfactual { remove: &rem, ..NsCounterfactual::NONE };
+            let sess = RequalSession::new(ast, fe.sm, pp, &del);
+            assert_eq!(
+                sess.projected_ref_owner(row_tu_a),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed TU using-decl refuses ::a"
+            );
+            assert_eq!(
+                sess.projected_ref_owner(row_own),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed TU using-decl refuses own row using ::a"
+            );
+            assert_eq!(
+                sess.projected_ref_owner(row_q_a),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed TU using-decl refuses chained q::a"
+            );
+
+            // Moving the TU using-declaration to a new namespace `mason` moves `::a` and
+            // `using ::a;` to `mason`.
+            let nn = [NewNs {
+                parent: NsRef::Real(ast.tu),
+                name: ast.symbols().intern("mason"),
+                inline: false,
+            }];
+            let add = [(NsRef::New(0), u_tu)];
+            let mv =
+                NsCounterfactual { new_ns: &nn, remove: &rem, add: &add, ..NsCounterfactual::NONE };
+            let to = at(fe, tu_chain_src, "namespace q", 0);
+            let pl = [(u_tu, to)];
+            let mv_sess = RequalSession::with_placements(ast, fe.sm, pp, &mv, &pl).unwrap();
+            assert_eq!(mv_sess.projected_ref_owner(row_tu_a), Ok(NsRef::New(0)));
+            assert_eq!(mv_sess.projected_ref_owner(row_own), Ok(NsRef::New(0)));
+        });
+    }
+}
+
+#[test]
+fn wp5578_removed_unscoped_enumerator_keeps_no_owner_through_using_declaration() {
+    let src = "\
+namespace ext { enum U { a = 4 }; }
+namespace p { using ext::a; }
+int use() { return p::a + ext::a; }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let ext = NsRef::Real(ns_primary(fe, "ext"));
+            let find_kind =
+                |k: DeclKind| ast.decls.ids().find(|&d| ast.decls.get(d).kind() == k).unwrap();
+            let rem = [(ext, find_kind(DeclKind::Enum)), (ext, find_kind(DeclKind::EnumConstant))];
+            let del = NsCounterfactual { remove: &rem, ..NsCounterfactual::NONE };
+            let sess = RequalSession::new(ast, fe.sm, pp, &del);
+            assert_eq!(
+                sess.projected_ref_owner(ref_in(fe, src, "+ ext::a", "+ ext::", RefRole::Expr)),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed unscoped enumerator direct use refuses"
+            );
+            assert_eq!(
+                sess.projected_ref_owner(ref_in(fe, src, "p::a", "p::", RefRole::Expr)),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed unscoped enumerator through using-decl must refuse"
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5578_moved_session_chained_own_using_decl_row_follows_moved_namespace() {
+    let src = "\
+enum class E { a = 4 };
+namespace p { using E::a; }
+namespace q { using p::a; }
+int use() { return int(q::a) + int(p::a); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let p_primary = ns_primary(fe, "p");
+            let own_row = ref_in(fe, src, "using p::a;", "using p::", RefRole::UsingDecl);
+            let prefix_row = ref_in(fe, src, "using p::a;", "using ", RefRole::Nns);
+
+            // Rename session: `p` renamed to `acme`.
+            let acme = [ast.symbols().intern("acme")];
+            let renames = [(p_primary, &acme[..])];
+            let cf = NsCounterfactual { rename_ns: &renames, ..NsCounterfactual::NONE };
+            let sess = RequalSession::new(ast, fe.sm, pp, &cf);
+            assert_eq!(
+                sess.projected_ref_owner(own_row),
+                Ok(NsRef::Real(p_primary)),
+                "c{compat} renamed p: chained own using-decl row follows p"
+            );
+            assert_eq!(
+                sess.projected_ref_owner(prefix_row),
+                Ok(NsRef::Real(ast.tu)),
+                "c{compat} renamed p: non-split Nns prefix row names namespace p owned by TU"
+            );
+
+            // Opening-split session: `p`'s opening moved to `mason`.
+            let p_open = opening(fe, "main.cpp", "p");
+            let mason = ast.symbols().intern("mason");
+            let split_sess =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[p_open], mason, &[])
+                    .unwrap();
+            assert_eq!(
+                split_sess.projected_ref_owner(own_row),
+                Ok(NsRef::New(0)),
+                "c{compat} split p: chained own using-decl row follows mason"
+            );
+            assert_eq!(
+                split_sess.projected_ref_owner(prefix_row),
+                Ok(NsRef::New(0)),
+                "c{compat} split p: chained Nns prefix row follows mason"
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5578_removed_overload_set_in_template_refuses_not_namespace_member() {
+    let src = "\
+namespace ext { int f(int); int f(char); }
+namespace p { using ext::f; }
+template <class T> int g(T t) { return p::f(t); }
+int use() { return g(1); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let ext_primary = ns_primary(fe, "ext");
+            let ext = NsRef::Real(ext_primary);
+            let fs: Vec<DeclId> = ast
+                .decls
+                .ids()
+                .filter(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Function
+                        && ast
+                            .decls
+                            .get(d)
+                            .ctx()
+                            .is_some_and(|c| ast.primary_context(c) == ext_primary)
+                })
+                .collect();
+            assert_eq!(fs.len(), 2);
+            let rem = [(ext, fs[0]), (ext, fs[1])];
+            let del = NsCounterfactual { remove: &rem, ..NsCounterfactual::NONE };
+            let sess = RequalSession::new(ast, fe.sm, pp, &del);
+            let f_row = ref_in(fe, src, "p::f(t)", "p::", RefRole::Expr);
+            assert_eq!(
+                sess.projected_ref_owner(f_row),
+                Err(R::NotNamespaceMember),
+                "c{compat} removed overload set through using-decl in template must refuse"
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5578_two_routes_to_unmoved_namespace_member_shadows_keep_target_owner() {
+    let var_src = "\
+namespace ext { constexpr int a = 4; }
+namespace legacy {
+  namespace p { using ext::a; }
+  namespace q { using ext::a; }
+  using namespace p;
+  using namespace q;
+  static_assert(int(a) == 4);
+}
+static_assert(int(legacy::a) == 4);
+";
+    let enum_src = "\
+namespace ext { enum U { a = 4 }; }
+namespace legacy {
+  namespace p { using ext::a; }
+  namespace q { using ext::a; }
+  using namespace p;
+  using namespace q;
+  static_assert(int(a) == 4);
+}
+static_assert(int(legacy::a) == 4);
+";
+    for (label, src) in [("var", var_src), ("unscoped_enum", enum_src)] {
+        for compat in ["19", "22"] {
+            Sources::new("", src).check_with_args(compat, TARGET_ARGS_20, |fe| {
+                let ext = NsRef::Real(ns_primary(fe, "ext"));
+                let sess = RequalSession::new(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                assert_eq!(
+                    sess.projected_ref_owner(ref_in(fe, src, "int(a)", "int(", RefRole::Expr)),
+                    Ok(ext),
+                    "c{compat} {label} unqualified a keeps ext"
+                );
+                assert_eq!(
+                    sess.projected_ref_owner(ref_in(
+                        fe,
+                        src,
+                        "legacy::a",
+                        "legacy::",
+                        RefRole::Expr
+                    )),
+                    Ok(ext),
+                    "c{compat} {label} qualified legacy::a keeps ext"
+                );
+            });
+        }
+    }
+}
