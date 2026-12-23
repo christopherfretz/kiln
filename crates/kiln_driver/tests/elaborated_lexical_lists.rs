@@ -1556,8 +1556,8 @@ const PLAIN: &str =
 const IMPORTER: &str = "import m;\nstruct Own { struct Mine *p; };\nint h(S s) { return g(s); }\n";
 
 /// An importer that replays a module has the lists of its text. One that
-/// builds it from the declaration image, which does not carry them, says so,
-/// has its own, and the unit's list holds both.
+/// builds it from the declaration image, which does not carry them, says so
+/// for the module's scopes and has its own.
 #[test]
 fn an_importer_has_recorded_lists_unless_an_image_restored_them() {
     let common = ["--target=x86_64-unknown-linux-gnu", "-std=c++20", "-w"];
@@ -1573,8 +1573,12 @@ fn an_importer_has_recorded_lists_unless_an_image_restored_them() {
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{err}");
-        let carried = err.contains("with a declaration image of 3 declarations");
-        assert_eq!(carried, g == PLAIN, "{err}");
+        let image_note = if g == PLAIN {
+            "with a declaration image of 8 declarations"
+        } else {
+            "(no declaration image: a local class or enumeration"
+        };
+        assert!(err.contains(image_note), "{err}");
 
         let path = |f: &str| d.join(f).to_str().unwrap().to_owned();
         let mut args = common.map(str::to_owned).to_vec();
@@ -1604,13 +1608,13 @@ fn an_importer_has_recorded_lists_unless_an_image_restored_them() {
     let (replayed, tu) = lists("replay_wp5596", PLACED, "-fno-kiln-bmi-image");
     let text = [r#"["Q", "p", "k"]"#, r#"["S"]"#, r#"["R", "r"]"#, r#"["V"]"#, "true true"];
     assert_eq!(replayed, text);
-    assert_eq!(tu, ["S", "g", "Own", "h"]);
+    assert_eq!(tu, ["Own", "h"], "`S` and `g` are in the lists of their `export` declarations");
     let (replayed, _) = lists("replay_plain_wp5596", PLAIN, "-fno-kiln-bmi-image");
     assert_eq!(replayed, [text[0], text[1], r#"["r"]"#, "[]", text[4]]);
     let (restored, tu) = lists("image_wp5596", PLAIN, "-fkiln-bmi-image");
     let none = "not recorded";
     assert_eq!(restored, [none, none, none, none, "false false"]);
-    assert_eq!(tu, ["S", "Q", "g", "Own", "h"], "restored members where the unit's list has them");
+    assert_eq!(tu, ["Own", "h"], "the unit's list is the importer's own");
 }
 
 /// The declaration image of a class that places another carries it as before:
