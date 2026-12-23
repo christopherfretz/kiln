@@ -753,6 +753,7 @@ impl Sema<'_, '_> {
             if let Some(d) = deleg {
                 self.note_subst_key_use(d);
             }
+            self.count_alias_read(key, dependent, u, loc);
             return Ok(self.alias_spec_type(name, list, u, conv, written_count));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
@@ -1007,6 +1008,7 @@ impl Sema<'_, '_> {
             && !self.ast.written_refs.in_quiet_window()
         {
             let inserted = self.inst.alias_cache.insert(key, u).is_none();
+            self.count_alias_store(key, conv.sugared, u, loc);
             if inserted
                 && self.key_scopes.image_builds != 0
                 && let Some(d) = deleg

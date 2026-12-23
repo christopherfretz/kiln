@@ -11,6 +11,7 @@
 //! `sema_unimplemented_template_feature`.
 
 pub mod actions;
+mod alias_count;
 pub(crate) mod anon_window;
 pub mod args;
 pub mod auto;
