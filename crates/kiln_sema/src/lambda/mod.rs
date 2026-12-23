@@ -844,12 +844,7 @@ impl Sema<'_, '_> {
         self.create_params(f, &params, &defaults);
         let attrs: Vec<AttrId> = specs.attrs.iter().chain(&d.attrs).copied().collect();
         self.act_on_call_operator_attrs(f, attrs);
-        if let Some(r) = d.trailing_requires {
-            self.act_on_trailing_requires(f, r);
-            if call_template.is_none() {
-                self.note_trailing_constraint_region(f, &d);
-            }
-        }
+        self.act_on_written_trailing_requires(f, &d);
         let explicit_result = self.note_lambda_trailing_arrow(f, &d);
         {
             let l = self.ast.exprs.lambdas.get_mut(id);

@@ -2901,19 +2901,14 @@ impl Sema<'_, '_> {
     /// without introducing its own template head. In that case the function
     /// owns the constraint region used by its instantiated satisfaction keys.
     pub(crate) fn act_on_written_trailing_requires(&mut self, f: DeclId, d: &crate::Declarator) {
-        let Some(r) = d.trailing_requires else { return };
-        self.act_on_trailing_requires(f, r);
-        if self.templ.cur.is_none() && self.ast.decls.function(f).is_some() {
-            self.note_trailing_constraint_region(f, d);
-        }
-    }
-
-    /// Records the trailing requires-clause of `d` as the constraint region
-    /// of function `f`, which has no template head of its own.
-    pub(crate) fn note_trailing_constraint_region(&mut self, f: DeclId, d: &crate::Declarator) {
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
 
-        if self.inst.stack.is_empty()
+        let Some(r) = d.trailing_requires else { return };
+        self.act_on_trailing_requires(f, r);
+        if self.templ.cur.is_none()
+            && self.inst.stack.is_empty()
+            && self.ast.described_template(f).is_none()
+            && self.ast.decls.function(f).is_some()
             && let Some((lo, hi)) = d.trailing_requires_refs
         {
             self.ast.written_refs.append_subst_region(
