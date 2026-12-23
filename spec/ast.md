@@ -20479,9 +20479,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   be one function), in a subscript of a known array or pointer, and in an
   assignment to a known operand that is neither a class nor an enumeration
   (`n = x`).
+  The same holds for the key of every implicit deduction guide, whatever form
+  the clause has on the class template or on the constructor (WP-5685).
   Two limits remain. In a written template-head such a clause is accounted for
   its names and operators alone, and a selection without a token that failed
-  is not shown (WP-5788). The substitution of an alias template or of a
+  is not shown (WP-5788): the key of the constructor or of the class template
+  can be certified there while its guide's is not. The substitution of an alias template or of a
   default template argument, and the operand of `^^`, are not checked for
   selections without a token (WP-5786).
 - **Forms with and without a region.**

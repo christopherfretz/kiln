@@ -880,7 +880,8 @@ impl WrittenRefs {
     /// stands for it, and one that fails leaves no row. For a constraint
     /// that names nothing that needs an account, in any form; for one that
     /// also has such a name, only in the forms of
-    /// [`trivial::is_abbreviated_or_lambda`].
+    /// [`trivial::is_abbreviated_or_lambda`] and for an implicit deduction
+    /// guide, whatever form its class template and constructor have.
     pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         if d.kind != SubstKind::Satisfaction {
             return false;
@@ -889,7 +890,7 @@ impl WrittenRefs {
             return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
         }
         let target = Self::subst_written_decl(ast, d.template);
-        trivial::is_abbreviated_or_lambda(ast, target)
+        (trivial::is_abbreviated_or_lambda(ast, target) || trivial::is_implicit_guide(ast, target))
             && trivial::constraints_can_select(ast, target, d, trivial::Named::Accounted)
     }
 

@@ -2048,6 +2048,62 @@ fn a_member_templates_guide_reads_the_enclosing_arguments() {
     }
 }
 
+/// A selection without a token counts in a guide's key beside a name too,
+/// also where the clause is in a written template-head, whose own key does
+/// not show one that fails (WP-5788): the conversion of an `A` to `bool` has
+/// no row. A clause that only names a concept is certified in each form.
+#[test]
+fn a_guides_key_counts_a_selection_without_a_token() {
+    let types = "struct A { static constexpr bool k = true; };\n\
+        struct B : A { constexpr explicit operator bool() const { return true; } };\n\
+        template<class T> concept C = T::k;\n";
+    let uses = "template<class T> concept Q = requires(T t) { S(1, t); };\n\
+        bool a = Q<A>, b = Q<B>;\n";
+    for (name, declared) in [
+        ("abbreviated", "template<class T> struct S { S(T, auto u) requires CLAUSE {} };\n"),
+        (
+            "written-head",
+            "template<class T> struct S { template<class U> requires CLAUSE S(T, U) {} };\n",
+        ),
+        ("class", "template<class T, class U> requires CLAUSE struct S { S(T, U) {} };\n"),
+    ] {
+        let clause = |of: &str| {
+            let of = of.replace('U', if name == "abbreviated" { "decltype(u)" } else { "U" });
+            format!("{types}{}{uses}", declared.replace("CLAUSE", &of))
+        };
+        let mixed = clause("(U::k && bool(U()))");
+        let named = clause("C<U>");
+        for level in ["22", "19"] {
+            for (source, expected) in [
+                (
+                    &mixed,
+                    [
+                        "<int, A> rows=1 unaccounted=1 unsatisfied cert=0",
+                        "<int, B> rows=1 unaccounted=1 cert=0",
+                    ],
+                ),
+                (
+                    &named,
+                    [
+                        "<int, A> rows=0 unaccounted=0 cert=1",
+                        "<int, B> rows=0 unaccounted=0 cert=1",
+                    ],
+                ),
+            ] {
+                let dir = scratch(&format!("constraint-accounts-guide-beside-{name}"));
+                std::fs::write(dir.join("a.cpp"), source).unwrap();
+                let text = dump(&dir, "c++20", level, &[], "a.cpp");
+                let found = keys(&text, "deduction guide");
+                let heads: Vec<&str> = found.iter().map(|k| k.split(';').next().unwrap()).collect();
+                // Level 19 checks the class template's clause for `S<int, A>`
+                // before the guide's: a clause that fails has no guide's key.
+                let first = usize::from(name == "class" && level == "19" && source == &mixed);
+                assert_eq!(heads, expected[first..], "{name}, level {level}\n{text}");
+            }
+        }
+    }
+}
+
 /// The guide of a member class template that is itself constrained checks
 /// that clause without the enclosing arguments (WP-5676, which has to turn
 /// this): its key claims no account, and the clause is not complete.

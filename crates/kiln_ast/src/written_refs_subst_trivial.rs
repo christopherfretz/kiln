@@ -12,7 +12,7 @@
 
 use super::SubstDelegation;
 use crate::Ast;
-use crate::decl::{DeclFlags, TemplLink};
+use crate::decl::{DeclFlags, DeclKind, TemplLink};
 use crate::expr::{BinaryOp, ExprKind, TraitKind, TypeTrait, TypeidOperand};
 use crate::ids::{ArgListId, DeclId, ExprId, QualType};
 use crate::types::{ArgView, TypeFlags, TypeView};
@@ -156,6 +156,16 @@ pub(super) fn is_abbreviated_or_lambda(ast: &Ast, d: DeclId) -> bool {
         })
 }
 
+/// Whether `d` is the template of an implicit deduction guide
+/// ([over.match.class.deduct]/1), whose account is as new as those of
+/// [`is_abbreviated_or_lambda`] (WP-5685).
+pub(super) fn is_implicit_guide(ast: &Ast, d: DeclId) -> bool {
+    ast.template_info(d).and_then(|i| i.pattern).is_some_and(|p| {
+        let p = ast.decls.get(p);
+        p.kind() == DeclKind::CXXDeductionGuide && p.flags().contains(DeclFlags::IMPLICIT)
+    })
+}
+
 /// Whether `e` itself, its operands aside, can make a token-less selection
 /// that depends on the template arguments. `whole`: no argument can name a
 /// class made from a template ([`args_are_whole`]).
@@ -246,6 +256,9 @@ fn is_parameter_type(ast: &Ast, mut t: QualType) -> bool {
             TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { .. } => return true,
             TypeView::LValueRef(x) | TypeView::RValueRef(x) | TypeView::IncompleteArray(x) => x,
             TypeView::ConstantArray(a) => a.elem,
+            // The guide of a member class template names its own parameter
+            // where the constructor names the class template's.
+            TypeView::SubstTemplateTypeParm { replacement, .. } => replacement,
             TypeView::Decltype { expr, .. } => {
                 let mut e = expr;
                 while ast.exprs.get(e).kind() == ExprKind::ParenExpr {

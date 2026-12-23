@@ -102,7 +102,8 @@ impl Sema<'_, '_> {
                 .map(|f| self.ast.first(f))
                 .filter(|&f| f != first);
         }
-        false
+        // A longer chain is not read to its end: a bit there would be lost.
+        true
     }
 
     /// The innermost extent relied on the substitution `d`. An extent
