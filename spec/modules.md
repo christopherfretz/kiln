@@ -6240,7 +6240,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 224 (WP-5450) carries the
+**Versioning and the fingerprint.** Version 230 (WP-5685) requires that the
+requires-clause of a lambda has a constraint region of its own (WP-5645). In a
+previous image it is part of the declaration around the lambda, whose names
+would read as covered while the lambda's satisfaction key is open (spec/ast.md
+§18.19). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27

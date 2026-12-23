@@ -1309,6 +1309,24 @@ fn an_open_key_reaches_a_carried_clause() {
     assert_eq!(states, expected);
 }
 
+/// An image of version 225 can be from before WP-5645, when the clause of a
+/// lambda was part of the function around it and read complete while the
+/// lambda's key was open. It is not used: the module is replayed.
+#[test]
+fn an_image_without_the_lambdas_clause_is_replayed() {
+    use kiln_pp::bmi;
+    let dir = scratch("constraint-coverage-older-image");
+    open_keys_module(&dir);
+    let mut module = bmi::read_file(&dir.join("image.pcm")).unwrap();
+    let image = module.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+    image.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
+    std::fs::write(dir.join("older.pcm"), bmi::write(&module)).unwrap();
+    let older = ["-fmodule-file=m=older.pcm", "-fkiln-bmi-image"];
+    let (states, notes) = constraint_states(&dir, &older, "import.cpp");
+    assert!(notes.contains("replayed 'm': its declaration image version is 225"), "{notes}");
+    assert_eq!(states, ["incomplete(key-account"; 2]);
+}
+
 /// Every declaration of a redeclared abbreviated function template has a
 /// part for each of its names, and the parts of two declarations pair
 /// ([temp.over.link]); the verifier rejected a trailing requires-clause here.

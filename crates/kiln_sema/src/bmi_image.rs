@@ -292,7 +292,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-pub const IMAGE_VERSION: u32 = 225;
+/// Version 230 (WP-5685) requires the constraint region of a lambda's own
+/// requires-clause (WP-5645). In an older image the clause is part of the
+/// declaration around the lambda, whose names would read as covered while
+/// the lambda's satisfaction key is open (`spec/ast.md` §18.19).
+pub const IMAGE_VERSION: u32 = 230;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
