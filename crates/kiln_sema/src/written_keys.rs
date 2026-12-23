@@ -25137,6 +25137,44 @@ mod tests {
         s.ast.builder().template_decl(DeclKind::FunctionTemplate, pattern, plist, None)
     }
 
+    /// WP-5685: an implicit declaration repeats the `Constraint` spans of
+    /// every declaration its constraints come from, or it has no region. A
+    /// part of them would read as a complete account.
+    #[test]
+    fn a_repeated_constraint_region_is_whole_or_absent() {
+        use kiln_ast::QualType;
+        use kiln_ast::written_refs::{RegionPart, RegionSpan, SubstKind};
+
+        with_sema(|s| {
+            let [guide, class, ctor] = std::array::from_fn(|_| dummy_fn_template(s, 1));
+            let w = [entry(s), entry(s)].map(|w| w.index() as u32);
+            let span = |lo, part| RegionSpan { lo, hi: lo + 1, part, index: 0 };
+            let of_class = span(w[0], RegionPart::Constraint);
+            let of_ctor = span(w[1], RegionPart::Constraint);
+            s.ast.written_refs.set_subst_region(class, &[of_class]);
+            // An unconstrained source needs no region.
+            for d in [class, ctor] {
+                s.repeat_constraint_region(guide, &[d]);
+                assert!(!s.ast.written_refs.has_subst_region(guide));
+            }
+            for d in [class, ctor] {
+                let f = s.templated_function(d).unwrap();
+                let yes = s.ast.builder().bool_literal(QualType::BOOL, true, Loc::INVALID);
+                assert!(s.ast.templates.trailing_requires.insert(f, yes).is_ok());
+            }
+            // The region of the constructor is missing.
+            s.repeat_constraint_region(guide, &[class, ctor]);
+            assert!(!s.ast.written_refs.has_subst_region(guide));
+            // Its other spans are not repeated.
+            s.ast
+                .written_refs
+                .set_subst_region(ctor, &[span(w[0], RegionPart::ParamType), of_ctor]);
+            s.repeat_constraint_region(guide, &[class, ctor]);
+            assert_eq!(s.ast.written_refs.subst_region_spans(guide), [of_class, of_ctor]);
+            assert!(s.ast.written_refs.has_subst_region_for(guide, SubstKind::Satisfaction));
+        });
+    }
+
     /// PR1 carry-forward: `Deduction` key index overflow (`> u16::MAX` or
     /// `>= param_count`) withholds the key and counts `not_completed`.
     #[test]

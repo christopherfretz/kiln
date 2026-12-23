@@ -553,7 +553,7 @@ fn conversion_functions_of_lambdas_account_the_call_operators_constraints() {
 /// `place`, a template with `LAMBDA` where a lambda-expression is called and
 /// then `|` and a use of it for `TYPE`: once alone, and once after uses for
 /// other types. A key is `<name><args> rows=...`.
-fn closure_keys(name: &str, level: &str, place: &str) -> [Vec<String>; 2] {
+fn closure_place_keys(name: &str, level: &str, place: &str) -> [Vec<String>; 2] {
     let (template, usage) = place.split_once('|').unwrap();
     let template = template
         .replace("LAMBDA", "[](auto *p) requires C<decltype(p)> { return 1; }((T *)nullptr)");
@@ -633,7 +633,7 @@ fn a_closure_whose_ordinal_counts_substitutions_has_no_account() {
     ];
     for (name, place) in places {
         for level in ["22", "19"] {
-            let [once, after] = closure_keys(&format!("ordinal-{name}"), level, place);
+            let [once, after] = closure_place_keys(&format!("ordinal-{name}"), level, place);
             for key in once.iter().chain(&after) {
                 assert!(key.contains(" unaccounted=? cert=0"), "{name}, level {level}: {key}");
             }
@@ -681,13 +681,444 @@ fn a_closure_of_a_specialization_is_accounted() {
     ];
     for (name, place) in places {
         for level in ["22", "19"] {
-            let [once, after] = closure_keys(&format!("closure-{name}"), level, place);
+            let [once, after] = closure_place_keys(&format!("closure-{name}"), level, place);
             assert_eq!(once, after, "{name}, level {level}");
             for key in &once {
                 assert!(key.contains(" unaccounted=0 cert=1"), "{name}, level {level}: {key}");
             }
         }
     }
+}
+
+const GUIDES: &str = "template<class T, class U> concept D = sizeof(T) == sizeof(U);\n\
+    struct Y { using x = int; static constexpr bool v = true; static constexpr bool w = true; };\n\
+    struct Z { using x = char; static constexpr bool v = true; static constexpr bool w = false; };\n";
+
+/// Checks that the implicit deduction guides formed for `form` have the keys
+/// `expected`, the ones of the guide written in `control`.
+fn guide_keys(name: &str, form: &str, control: &str, expected: &[&str]) {
+    same_keys(name, "deduction guide", &[GUIDES], form, control, expected);
+}
+
+/// An implicit guide has the associated constraints of the class template and
+/// of the constructor it is formed from ([over.match.class.deduct]/1), and
+/// its key the names of both.
+#[test]
+fn implicit_guides_account_the_class_and_the_constructor() {
+    guide_keys(
+        "guide-constructor",
+        "template<class T> requires (T::v) struct G { G(T) requires (T::w) {} };\nG g{Y()};\n",
+        "template<class T> struct G { template<class U> G(U) {} };\n\
+         template<class T> requires (T::v && T::w) G(T) -> G<T>;\nG g{Y()};\n",
+        &["<Y> rows=2 unaccounted=0 cert=1; made=expr 'v' -> Y::v; made=expr 'w' -> Y::w; \
+           place=written:template; root[0]=Y::v; root[1]=Y::w"],
+    );
+    let template = "<Y, int> rows=3 unaccounted=0 cert=1; made=expr 'v' -> Y::v; \
+         made=expr 'w' -> Y::w; made=type 'x' -> Y::x; place=written:template; \
+         root[0]=D<int, typename Y::x>; root[1]=Y::v; root[2]=Y::w";
+    let control = "template<class T> struct G { template<class... U> G(U...) {} };\n\
+         template<class T, D<typename T::x> U> requires (T::v && T::w) G(T, U) -> G<T>;\n\
+         G g{Y(), 1};\n";
+    guide_keys(
+        "guide-constructor-template",
+        "template<class T> requires (T::v) struct G { template<D<typename T::x> U> G(T, U) requires (T::w) {} };\n\
+         G g{Y(), 1};\n",
+        control,
+        &[template],
+    );
+    guide_keys(
+        "guide-abbreviated-constructor",
+        "template<class T> requires (T::v) struct G { G(T, D<typename T::x> auto) requires (T::w) {} };\n\
+         G g{Y(), 1};\n",
+        control,
+        &[template],
+    );
+}
+
+/// The guides that no constructor is behind have the class template's
+/// constraints: the copy deduction candidate, the aggregate deduction
+/// candidate and the guide of the hypothetical constructor `C()`.
+#[test]
+fn implicit_guides_without_a_constructor_account_the_class() {
+    let class = "<Y> rows=1 unaccounted=0 cert=1; made=expr 'v' -> Y::v; \
+         place=written:template; root[0]=Y::v";
+    guide_keys(
+        "guide-copy",
+        "template<class T> requires (T::v) struct G { G(T, int) {} };\nG<Y> h{Y(), 1};\nG g(h);\n",
+        "template<class T> struct G { template<class U> G(U, int) {} };\nG<Y> h{Y(), 1};\n\
+         template<class T> requires (T::v) G(G<T>) -> G<T>;\nG g(h);\n",
+        &[class],
+    );
+    guide_keys(
+        "guide-aggregate",
+        "template<class T> requires (T::v) struct G { T t; };\nG g{Y()};\n",
+        "template<class T> struct G { T t; };\n\
+         template<class T> requires (T::v) G(T) -> G<T>;\nG g{Y()};\n",
+        &[class],
+    );
+    guide_keys(
+        "guide-no-constructor",
+        "template<class T = Y> requires (T::v) struct G {};\nG g;\n",
+        "template<class T> struct G {};\ntemplate<class T = Y> requires (T::v) G() -> G<T>;\nG g;\n",
+        &[class],
+    );
+}
+
+/// What a guide's check decides is its key's outcome: here the constructor's
+/// clause fails, and the guide is no candidate.
+#[test]
+fn an_implicit_guides_key_names_the_constraint_that_failed() {
+    guide_keys(
+        "guide-unsatisfied",
+        "template<class T> requires (T::v) struct G { G(T) requires (T::w) {} G(...); };\n\
+         template<class T> constexpr bool q = requires(T t) { G(t); };\nbool r = q<Z>;\n",
+        "template<class T> struct G { template<class U> G(U) {} G(...); };\n\
+         template<class T> requires (T::v && T::w) G(T) -> G<T>;\n\
+         template<class T> constexpr bool q = requires(T t) { G(t); };\nbool r = q<Z>;\n",
+        &["<Z> rows=2 unaccounted=0 unsatisfied cert=1; made=expr 'v' -> Z::v; \
+           made=expr 'w' -> Z::w; place=spec-entry:template; root[0]=Z::v; root[1]=Z::w"],
+    );
+}
+
+/// At level 22 a trailing requires-clause is checked after the parameter
+/// types are substituted, by the same key. A name that fails there makes the
+/// key unsatisfied, with every name of the constraints counted: a guide of a
+/// constructor with a clause reads as a function template with one.
+#[test]
+fn an_implicit_guides_failed_signature_leaves_its_constraints_open() {
+    let last =
+        "template<class T> constexpr bool q = requires(T t) { G(t, 1, 1); };\nbool r = q<Y>;\n";
+    let form = format!(
+        "{GUIDES}template<class T> requires (T::v) struct G {{\n\
+         G(T, typename T::x, typename T::q) requires (T::w) {{}} G(...); }};\n{last}"
+    );
+    let control = format!(
+        "{GUIDES}template<class T> requires (T::v)\n\
+         void G(T, typename T::x, typename T::q) requires (T::w);\n{last}"
+    );
+    for (name, of, place, source) in
+        [("guide", "deduction guide", "template", form), ("function", "G", "expr", control)]
+    {
+        let dir = scratch(&format!("constraint-accounts-signature-{name}"));
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        assert_eq!(
+            keys(&dump(&dir, "c++20", "22", &[], "a.cpp"), of),
+            [format!(
+                "<Y> rows=2 unaccounted=2 foreign=2 unsatisfied cert=0; made=type 'x' -> Y::x; \
+                 place=spec-entry:{place}; root[0]=failed; root[1]=-; \
+                 unaccounted-silent=expr 'v'; unaccounted-silent=expr 'w'"
+            )],
+            "{name}"
+        );
+        let text = dump(&dir, "c++20", "19", &[], "a.cpp");
+        assert_eq!(keys(&text, of), [""; 0], "{name}");
+    }
+}
+
+/// The guides of a member template of a specialization are formed with the
+/// enclosing arguments already substituted into the constructor's
+/// constraints. A name of those has no row on the guide's key and is counted.
+#[test]
+fn a_guides_name_that_was_substituted_before_is_unaccounted() {
+    has_keys(
+        "guide-member-template",
+        "deduction guide",
+        &format!(
+            "{GUIDES}template<class O> struct M {{ template<class T> struct G {{\n\
+         G(T, O) requires (T::w && O::v) {{}}\n\
+         template<D<typename O::x> U> G(T, O, U) requires (T::w) {{}} }}; }};\n\
+         M<Y>::G g{{Y(), Y()}};\nM<Y>::G h{{Y(), Y(), 1}};\n"
+        ),
+        &[
+            "<Y, int> rows=1 unaccounted=1 cert=0; made=expr 'w' -> Y::w; place=written:template; \
+             root[0]=D<int, typename Y::x>; root[1]=Y::w; unaccounted-silent=type 'x'",
+            "<Y> rows=1 unaccounted=1 cert=0; made=expr 'w' -> Y::w; place=written:template; \
+             root[0]=Y::w; root[1]=Y::v; unaccounted-silent=expr 'v'",
+        ],
+    );
+}
+
+/// The guides of class templates shaped like the ones of the standard
+/// library: a pack in the head with fold expressions in the constructors'
+/// clauses, as in a tuple, and a constrained head, as in a range adaptor. A
+/// second deduction with the same arguments makes no second key.
+#[test]
+fn implicit_guides_of_library_shapes_are_accounted() {
+    let uses = "const Y y{};\nP a{y}; P b{y}; P c{y, y}; P d{Y(), Y()};\n\
+         W e{Y(), y}; W f{y, Y()}; W g{e}; W h{e};\n";
+    let v = "made=expr 'v' -> Y::v";
+    let once = "place=written:template";
+    let twice = [once; 2].join("; ");
+    let folded = format!("rows=2 unaccounted=0 cert=1; {v}; made=operator '&&' -> (builtin)");
+    let size = "root[0]=sizeof...(E) > 0";
+    // The sizes differ, so the fold was not evaluated: its names are counted.
+    let failed = "rows=0 unaccounted=2 unsatisfied cert=0";
+    let silent = "root[0]=sizeof...(E) == sizeof...(U); root[1]=-; \
+         unaccounted-silent=expr 'v'; unaccounted-silent=operator '&&'";
+    guide_keys(
+        "guide-library",
+        &format!(
+            "{CONCEPT}template<class... E> struct P {{\n\
+             P(const E &...) requires (sizeof...(E) > 0) && (E::v && ...) {{}}\n\
+             template<class... U> requires (sizeof...(E) == sizeof...(U)) && (U::v && ...) P(U &&...) {{}} }};\n\
+             template<C V, class F> requires (F::v) struct W {{ W(V, F) requires (V::w) {{}} }};\n{uses}"
+        ),
+        &format!(
+            "{CONCEPT}template<class... E> struct P {{ template<class... A> P(A &&...) {{}} }};\n\
+             template<class... E> requires (sizeof...(E) > 0) && (E::v && ...) P(const E &...) -> P<E...>;\n\
+             template<class... E, class... U> requires (sizeof...(E) == sizeof...(U)) && (U::v && ...)\n\
+             P(U &&...) -> P<E...>;\n\
+             template<class V, class F> struct W {{ template<class... A> W(A &&...) {{}} }};\n\
+             template<C V, class F> requires (F::v) && (V::w) W(V, F) -> W<V, F>;\n\
+             template<C V, class F> requires (F::v) W(W<V, F>) -> W<V, F>;\n{uses}"
+        ),
+        &[
+            &format!(
+                "<Y, Y> rows=1 unaccounted=0 cert=1; {v}; {twice}; root[0]=C<Y>; root[1]=Y::v"
+            ),
+            &format!(
+                "<Y, Y> rows=2 unaccounted=0 cert=1; {v}; made=expr 'w' -> Y::w; {twice}; \
+                 root[0]=C<Y>; root[1]=Y::v; root[2]=Y::w"
+            ),
+            &format!("<pack<>..., pack<Y, Y>...> {failed}; {once}; {silent}"),
+            &format!("<pack<>..., pack<const Y &, const Y &>...> {failed}; {once}; {silent}"),
+            &format!("<pack<>..., pack<const Y &>...> {failed}; {twice}; {silent}"),
+            &format!("<pack<Y, Y>...> {folded}; {twice}; {size}; root[1]=(Y::v && Y::v)"),
+            &format!("<pack<Y>...> {folded}; {twice}; {size}; root[1]=(Y::v)"),
+        ],
+    );
+}
+
+/// The names and accounts of the keys of a closure's call operator for a
+/// parameter of type `S` or `S *`, in the template that has `owner` in its
+/// name.
+fn closure_keys(text: &str, owner: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| l.strip_prefix("keys")?.trim_start().strip_prefix("key=sat:"))
+        .filter_map(|l| l.split_once(" rows="))
+        .filter(|(key, _)| key.starts_with(owner) && key.contains("(lambda #"))
+        .filter(|(key, _)| key.ends_with("<S>") || key.ends_with("<S *>"))
+        .map(|(key, account)| (key.to_owned(), account.to_owned()))
+        .collect()
+}
+
+/// A closure written in an alias template or in a default template argument
+/// has no account. Its number in the key counts the substitutions made
+/// before (WP-5677): the same use of the same template has another key after
+/// a use with another type, so a number there would certify a name that does
+/// not hold still. When the names below are equal, the keys can be accounted;
+/// until then a number here is a defect.
+#[test]
+fn closures_with_an_unstable_name_have_no_account() {
+    for (i, closure) in [
+        "[](auto *p) requires C<decltype(p)> { return 1; }",
+        "[](C auto p) { return 1; }",
+        "[]<class U>(U p) requires C<U> { return 1; }",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let templates = format!(
+            "struct S {{ int x; }}; struct Q {{ int x; }};\n\
+             template<class P> concept C = requires(P p) {{ p->x; }};\n\
+             template<class T> using al = decltype({closure}((T *)nullptr));\n\
+             template<class T> int f(al<T> *) {{ return 1; }}\n\
+             template<class T, class V = decltype({closure}((T *)nullptr))> int d(int) {{ return 1; }}\n\
+             template<class T, int V = {closure}((T *)nullptr)> int e(int) {{ return 1; }}\n"
+        );
+        let used = |t: &str| format!("int v{t} = f<{t}>(nullptr) + d<{t}>(0) + e<{t}>(0);\n");
+        let dir = scratch(&format!("constraint-accounts-closure-{i}"));
+        std::fs::write(dir.join("one.cpp"), format!("{templates}{}", used("S"))).unwrap();
+        std::fs::write(dir.join("two.cpp"), format!("{templates}{}{}", used("Q"), used("S")))
+            .unwrap();
+        for (std, level) in [("c++20", "22"), ("c++20", "19"), ("c++23", "22"), ("c++23", "19")] {
+            let one = dump(&dir, std, level, &[], "one.cpp");
+            let two = dump(&dir, std, level, &[], "two.cpp");
+            for owner in ["al::", "d(", "e("] {
+                let (one, two) = (closure_keys(&one, owner), closure_keys(&two, owner));
+                let names = |keys: &[(String, String)]| -> Vec<String> {
+                    keys.iter().map(|(name, _)| name.clone()).collect()
+                };
+                assert!(!one.is_empty(), "{closure}, {owner} at {std}, level {level}");
+                assert_ne!(names(&one), names(&two), "{closure}, {owner} at {std}, level {level}");
+                for (name, account) in one.iter().chain(&two) {
+                    assert_eq!(account, "0 unaccounted=? cert=0", "{name} at {std}, level {level}");
+                }
+            }
+        }
+    }
+}
+
+const OPERATORS: &str = "constexpr bool operator==(A, A) { return true; }\n\
+    constexpr int operator<<(A, int) { return 1; }\n\
+    constexpr bool operator+(A, A) { return true; }\n\
+    constexpr int operator-(A) { return 1; }\n\
+    constexpr int operator,(A, A) { return 1; }\n\
+    constexpr void swap(A &, A &) {}\n";
+
+/// Checks the keys of `g(arg)` for a `g` with the parameter `auto x`, and for
+/// its control with a written head, both with `clause` after the declarator.
+fn same_clause(name: &str, before: &[&str], clause: &str, arg: &str, expected: &[&str]) {
+    let rest = format!("{clause} {{ return 1; }}\nint g(...) {{ return 2; }}\nint a = g({arg});\n");
+    let form = format!("int g(auto x) {rest}");
+    same_keys(name, "g", before, &form, &format!("template<class T> int g(T x) {rest}"), expected);
+}
+
+/// The operator and argument-dependent lookups of a constraint are lookups
+/// of its key though no name is written: with the functions of the argument's
+/// namespace, without them, and for `int`.
+#[test]
+fn a_constraint_that_only_looks_up_operators_has_a_key() {
+    let nested = "requires { }";
+    // The clause, the name found with and without the functions of `n`, for
+    // `int` (empty: none), and the root when the clause is well-formed.
+    let cases = [
+        (
+            "requires requires { x == x; }",
+            "operator '=='",
+            "n::operator==",
+            "",
+            "(builtin)",
+            nested,
+        ),
+        (
+            "requires requires { x << 1; }",
+            "operator '<<'",
+            "n::operator<<",
+            "",
+            "(builtin)",
+            nested,
+        ),
+        ("requires requires { -x; }", "operator '-'", "n::operator-", "", "(builtin)", nested),
+        (
+            "requires requires { x, x; }",
+            "operator ','",
+            "n::operator,",
+            "(builtin)",
+            "(builtin)",
+            nested,
+        ),
+        ("requires requires { swap(x, x); }", "expr 'swap'", "n::swap", "", "", nested),
+        (
+            "requires (sizeof(x == x) > 0)",
+            "operator '=='",
+            "n::operator==",
+            "",
+            "(builtin)",
+            "sizeof (x == x) > 0",
+        ),
+        ("requires (bool(x + x))", "operator '+'", "n::operator+", "", "", "bool(x + x)"),
+    ];
+    for (i, (clause, what, with, without, int, root)) in cases.into_iter().enumerate() {
+        let classes = [("n::A()", "<n::A>", OPERATORS, with), ("n::A()", "<n::A>", "", without)];
+        for (arg, args, functions, found) in classes.into_iter().chain([("3", "<int>", "", int)]) {
+            // `bool(3 + 3)` is ill-formed there: it is no constant expression.
+            if arg == "3" && clause.contains("bool") {
+                continue;
+            }
+            let expected = if found.is_empty() {
+                let root = if root == nested { root } else { "failed" };
+                format!(
+                    "{args} rows=1 unaccounted=0 unsatisfied cert=1; place=written:expr; root[0]={root}"
+                )
+            } else {
+                format!(
+                    "{args} rows=1 unaccounted=0 cert=1; made={what} -> {found}; \
+                     place=written:expr; root[0]={root}"
+                )
+            };
+            same_clause(
+                &format!("lookup-{i}-{}{}", &args[1..2], functions.len().min(1)),
+                &["namespace n { struct A {};\n", functions, "}\n"],
+                clause,
+                arg,
+                &[&expected],
+            );
+        }
+    }
+}
+
+/// An operator in an operand of `noexcept` is looked up, whatever the
+/// disjunction decides.
+#[test]
+fn a_failed_lookup_in_a_satisfied_disjunction_is_accounted() {
+    let clause = "requires (noexcept(x == x) || true)";
+    for (functions, expected) in [
+        (
+            OPERATORS,
+            "<n::A> rows=1 unaccounted=0 cert=1; made=operator '==' -> n::operator==; \
+             place=written:expr; root[0]=noexcept(x == x); root[1]=true",
+        ),
+        (
+            "",
+            "<n::A> rows=1 unaccounted=0 cert=1; place=written:expr; root[0]=failed; root[1]=true",
+        ),
+    ] {
+        same_clause(
+            &format!("disjunction-{}", functions.len().min(1)),
+            &["namespace n { struct A {};\n", functions, "}\n"],
+            clause,
+            "n::A()",
+            &[expected],
+        );
+    }
+}
+
+/// A constraint into which substitution performs no lookup records no key,
+/// be it dependent, satisfied or not. Its non-dependent names are looked up
+/// where they are written, and have their rows there.
+#[test]
+fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
+    let before = "constexpr int N = 4;\nconstexpr int F(int) { return 1; }\n\
+        namespace n { struct A {}; constexpr bool operator==(A, A) { return true; }\n\
+        inline constexpr A a{}; }\n";
+    let cases = [
+        ("requires (sizeof(x) == 4)", &[][..]),
+        ("requires (N > 0)", &["expr 'N' -> N in=g"]),
+        ("requires (N > 4)", &["expr 'N' -> N in=g"]),
+        ("requires (F(1) > 0)", &["expr 'F' -> F in=g"]),
+        ("requires (sizeof(x) <= N)", &["expr 'N' -> N in=g"]),
+        (
+            "requires (n::a == n::a)",
+            &["expr 'a' -> n::a", "operator '==' -> n::operator== in=g how=adl adl-ns=n"],
+        ),
+    ];
+    for (i, (clause, rows)) in cases.into_iter().enumerate() {
+        let name = format!("no-lookup-{i}");
+        same_clause(&name, &[before], clause, "1", &[]);
+        for name in [format!("{name}-control"), name] {
+            let dir = scratch(&format!("constraint-accounts-{name}-rows"));
+            let head = if name.ends_with("control") {
+                "template<class T> int g(T x)"
+            } else {
+                "int g(auto x)"
+            };
+            let source = format!("{before}{head} {clause} {{ return 1; }}\n");
+            std::fs::write(dir.join("a.cpp"), source).unwrap();
+            let text = dump(&dir, "c++20", "22", &[], "a.cpp");
+            for row in rows {
+                let row = format!("  {} ", row.replacen(' ', "  ", 1));
+                let found = text.lines().any(|l| unplaced(l).contains(&row));
+                assert!(found, "{name}: no row `{row}`\n{text}");
+            }
+        }
+    }
+    same_clause(
+        "lookup-beside-non-dependent",
+        &[before, CONCEPT2],
+        "requires (N > 0 && decltype(x)::v)",
+        "Y()",
+        &["<Y> rows=1 unaccounted=0 cert=1; made=expr 'v' -> Y::v; place=written:expr; \
+           root[0]=N > 0; root[1]=decltype(x)::v"],
+    );
+    // A concept-id over concrete types delegates to the concept's key.
+    same_clause(
+        "concrete-concept-id",
+        &[CONCEPT, CONCEPT2],
+        "requires C<Y>",
+        "1",
+        &["<int> rows=0 unaccounted=0 cert=1; place=written:expr; root[0]=C<Y>"],
+    );
 }
 
 /// A constrained `auto` that is no parameter's ([dcl.spec.auto]) makes no
@@ -768,6 +1199,32 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
                 ]
             );
         }
+    }
+}
+
+/// The region an implicit guide repeats is of no text of its own: each part
+/// of the class template and its constructor keeps one line, with the rows
+/// of the guide's check under it.
+#[test]
+fn coverage_has_no_part_of_an_implicit_guide() {
+    for level in ["22", "19"] {
+        let rows = if level == "22" { 7 } else { 6 };
+        assert_eq!(
+            coverage(
+                "guide",
+                "c++20",
+                level,
+                &format!(
+                    "{GUIDES}template<class T> requires (T::v) struct G {{ G(T, typename T::x) requires (T::w) {{}} }};\n\
+                     G g{{Y(), 1}};\n"
+                )
+            ),
+            [
+                "4:32  complete part=Constraint[0] rows=3".to_owned(),
+                format!("4:63  complete part=ParamType[1] rows={rows}"),
+                "4:79  complete part=Constraint[0] rows=4".to_owned(),
+            ]
+        );
     }
 }
 
@@ -909,6 +1366,60 @@ fn a_declaration_without_a_region_has_no_account() {
     build(&dir, &["-x", "c++-header", "h.h", "-o", "off.pch"]);
     let found = carried_keys(&dump(&dir, "c++20", "22", &from_pch("off.pch"), "use.cpp"));
     for key in found {
+        assert!(key.contains(" unaccounted=? ") && key.contains(" cert=0"), "{key}");
+    }
+}
+
+const GUIDED: &str = "export template<class T> concept V = T::v;\n\
+    export struct Y { static constexpr bool v = true; static constexpr bool w = true; };\n\
+    export struct Z { static constexpr bool v = true; static constexpr bool w = false; };\n\
+    export template<V T> requires (T::w) struct A { T t; };\n\
+    export template<class T> requires (T::v) struct G {\n\
+    G(T) requires (T::w) {} template<V U> G(T, U) {} G(...) requires (T::v && !T::w) {} };\n\
+    export template<class T> int in(T t) { G g{t}; return 1; }\n\
+    inline int here = in(Y());\n";
+
+const GUIDED_USE: &str = "int use() { G a{Y()}; G b{Y(), Y()}; G c(a); A d{Y()}; return in(Y()); }\n\
+    template<class T> constexpr bool q = requires(T t) { G(t); };\nbool r = q<Z>;\n";
+
+/// An implicit guide formed in a PCH, or in a translation unit that takes
+/// its class template from a PCH or a module, has the account it has in one
+/// translation unit; with a class template that has no region it has none.
+#[test]
+fn guides_account_over_a_pch_and_a_module() {
+    let dir = scratch("constraint-accounts-guides-carried");
+    std::fs::write(dir.join("h.h"), GUIDED.replace("export ", "")).unwrap();
+    std::fs::write(dir.join("use.cpp"), GUIDED_USE).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\n{GUIDED}")).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{GUIDED_USE}")).unwrap();
+    let guides = |extra: &[&str], file: &str| {
+        keys(&dump(&dir, "c++20", "22", extra, file), "deduction guide")
+    };
+    let text = guides(&["-include", "h.h"], "use.cpp");
+    let heads: Vec<&str> = text.iter().map(|k| k.split(';').next().unwrap()).collect();
+    assert_eq!(
+        heads,
+        [
+            "<G<Y>> rows=1 unaccounted=1 unsatisfied cert=0",
+            "<Y, Y> rows=1 unaccounted=0 cert=1",
+            "<Y> rows=1 unaccounted=0 cert=1",
+            "<Y> rows=1 unaccounted=0 cert=1",
+            "<Y> rows=2 unaccounted=0 cert=1",
+            "<Z> rows=2 unaccounted=0 unsatisfied cert=1",
+        ]
+    );
+    let on = "-fkiln-written-ref-keys";
+    build(&dir, &[on, "-x", "c++-header", "h.h", "-o", "on.pch"]);
+    assert_eq!(guides(&from_pch("on.pch"), "use.cpp"), text);
+    build(&dir, &[on, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    build(&dir, &[on, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "image.pcm"]);
+    for (file, image) in [("m.pcm", None), ("image.pcm", Some("-fkiln-bmi-image"))] {
+        let file = format!("-fmodule-file=m={file}");
+        let extra: Vec<&str> = std::iter::once(file.as_str()).chain(image).collect();
+        assert_eq!(guides(&extra, "import.cpp"), text, "{file}");
+    }
+    build(&dir, &["-x", "c++-header", "h.h", "-o", "off.pch"]);
+    for key in guides(&from_pch("off.pch"), "use.cpp") {
         assert!(key.contains(" unaccounted=? ") && key.contains(" cert=0"), "{key}");
     }
 }
