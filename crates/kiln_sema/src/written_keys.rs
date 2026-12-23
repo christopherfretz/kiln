@@ -1092,6 +1092,10 @@ pub(crate) struct KeyScope {
     /// The exact matched declaration (equals `template` except for a
     /// redeclaration of a partial specialization).
     pub(crate) region_decl: DeclId,
+    /// The key keeps no account although `region_decl` has a region
+    /// ([`Sema::constraint_region_decl`]): the region only says which
+    /// pattern the key checks (spec/ast.md §18.19, `KeyAccount`).
+    region_unaccounted: bool,
     /// The canonical arguments.
     pub(crate) args: ArgListId,
     /// A `DefaultArg`'s parameter (raw), else 0: part of the identity.
@@ -2594,25 +2598,34 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The declaration whose region a `Satisfaction` key of `entity`
-    /// accounts: `entity`, or for a declaration rebuilt from a pattern (a
-    /// lambda's call operator or conversion function in a template) the
-    /// one whose constraints are checked
+    /// The region the open key scope `s` accounts, if it has one.
+    fn key_scope_region(&self, s: &KeyScope) -> Option<DeclId> {
+        if s.region_unaccounted {
+            return None;
+        }
+        self.written_key_pattern_region(s.region_decl, s.kind)
+    }
+
+    /// The declaration whose region a `Satisfaction` key of `entity` checks,
+    /// and whether the key accounts it: `entity`, or for a declaration
+    /// rebuilt from a pattern (a lambda's call operator or conversion
+    /// function in a template) the one whose constraints are checked
     /// (`ConceptState::member_constraints`). A closure that counts the
     /// substitutions before it keeps its key without an account
     /// ([`Self::closure_counts_substitutions`]).
-    pub(crate) fn constraint_region_decl(&self, entity: DeclId) -> DeclId {
+    pub(crate) fn constraint_region_decl(&self, entity: DeclId) -> (DeclId, bool) {
         let has = |d| self.written_key_pattern_region(d, SubstKind::Satisfaction).is_some();
         match self.inst.concepts.member_constraints.get(&entity) {
-            Some(&(pattern, _))
-                if !has(entity)
-                    && has(pattern)
-                    && !self.closure_counts_substitutions(entity, pattern) =>
-            {
-                pattern
+            Some(&(pattern, _)) if !has(entity) && has(pattern) => {
+                (pattern, !self.closure_counts_substitutions(entity, pattern))
             }
-            _ => entity,
+            _ => (entity, true),
         }
+    }
+
+    /// Leaves the key of open scope `id` without an account.
+    pub(crate) fn key_scope_leave_unaccounted(&mut self, id: KeyScopeId) {
+        self.key_scopes.scopes[id.0 as usize].region_unaccounted = true;
     }
 
     /// Whether the closure type that `entity`, rebuilt from `pattern`, is a
@@ -2685,6 +2698,9 @@ impl Sema<'_, '_> {
     pub(crate) fn short_circuited_constraint_lookups(&self, range: Span) -> u32 {
         let Some(owner) = self.written_key_scope() else { return 0 };
         let s = &self.key_scopes.scopes[owner.0 as usize];
+        if s.region_unaccounted {
+            return 0;
+        }
         let Some(region) = self.written_key_pattern_region(s.region_decl, SubstKind::Satisfaction)
         else {
             return 0;
@@ -2926,6 +2942,7 @@ impl Sema<'_, '_> {
             kind,
             template,
             region_decl,
+            region_unaccounted: false,
             args,
             extra,
             payload,
@@ -3030,6 +3047,7 @@ impl Sema<'_, '_> {
             kind: SubstKind::Deduction,
             template,
             region_decl,
+            region_unaccounted: false,
             args: ArgListId::EMPTY,
             extra: 0,
             payload: None,
@@ -19312,7 +19330,7 @@ impl Sema<'_, '_> {
                 .types
                 .arg_list_flags(s.args)
                 .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
-            || self.written_key_pattern_region(s.region_decl, s.kind).is_none()
+            || self.key_scope_region(s).is_none()
             || (s.rows.is_empty() && s.delegations.is_empty() && s.misses == 0)
         {
             self.ast.written_refs.note_subst_not_completed(s.kind);
@@ -19849,7 +19867,7 @@ impl Sema<'_, '_> {
         pending_left: usize,
         prefix: AccountPrefix,
     ) -> KeyAccount {
-        let Some(region_key) = self.written_key_pattern_region(s.region_decl, s.kind) else {
+        let Some(region_key) = self.key_scope_region(s) else {
             return KeyAccount { unaccounted: SUBST_NO_ACCOUNT, ..KeyAccount::default() };
         };
         // Lazily memoize sorted `R` per `(region_key, kind)`.
@@ -21952,9 +21970,9 @@ impl Sema<'_, '_> {
         if id.0 < self.key_scopes.silenced() {
             return;
         }
-        let (mode, serial, region_decl, kind) = {
+        let (mode, serial, region_decl, region, kind) = {
             let s = &self.key_scopes.scopes[id.0 as usize];
-            (s.mode, s.serial, s.region_decl, s.kind)
+            (s.mode, s.serial, s.region_decl, self.key_scope_region(s), s.kind)
         };
         let scope = ScopeRef { index: id.0, serial, flags: 0 };
         if mode == KeyMode::Record && !self.records_failed_attempt_lookup(scope) {
@@ -21973,7 +21991,7 @@ impl Sema<'_, '_> {
         }
         let entry = if kind == SubstKind::Deduction {
             self.dependent_entry_at_loc(loc, region_decl)
-        } else if let Some(region_key) = self.written_key_pattern_region(region_decl, kind) {
+        } else if let Some(region_key) = region {
             self.ast.written_refs.subst_region_for(region_key, kind).map(|(w, _, _)| w).find(|&w| {
                 let r = self.ast.written_refs.get(w);
                 r.flags & REF_DEPENDENT != 0 && r.range.lo == loc

@@ -521,6 +521,53 @@ static_assert(!w(Y()));
     );
 }
 
+/// Each expansion of an expansion statement ([stmt.expand]) has a lambda of
+/// its own, so its keys have the answer of that expansion. (g++ 16 rejects
+/// the use of `x` in the clause; clang 22 has no expansion statements.)
+#[test]
+fn lambdas_in_an_expansion_statement_account_for_each_expansion() {
+    let forms = [
+        (
+            "template",
+            "template<class T> int f(T)",
+            "[](auto y) requires (decltype(y)::v && decltype(x)::v)",
+        ),
+        ("function", "int f(Y)", "[](auto y) requires (decltype(y)::v && decltype(x)::v)"),
+        ("not-generic", "template<class T> int f(T)", "[](Y) requires (T::v && decltype(x)::v)"),
+    ];
+    for (name, function, lambda) in forms {
+        let source = format!(
+            "struct Y {{ static constexpr bool v = true; }}; struct N {{ static constexpr bool v = false; }};\n\
+             {function} {{\ntemplate for (constexpr auto x : {{Y(), N()}}) {{ auto l =\n\
+             {lambda} {{ return 1; }};\n\
+             (void)requires {{ l(Y()); }}; (void)requires(int (*p)(Y)) {{ p = l; }}; }}\n\
+             return 0; }}\nint a = f(Y());\n"
+        );
+        let args = if name == "not-generic" { "" } else { "Y" };
+        for level in ["22", "19"] {
+            let dir = scratch(&format!("constraint-accounts-expansion-{name}-{level}"));
+            std::fs::write(dir.join("t.cpp"), &source).unwrap();
+            let text = dump(&dir, "c++26", level, &["-fkiln-dump-selection-coverage"], "t.cpp");
+            for of in ["operator()", if args.is_empty() { "operator int" } else { "operator auto" }]
+            {
+                let found = keys(&text, of);
+                let [holds, fails] = &found[..] else { panic!("{name}, {of}: {found:?}\n{text}") };
+                let holds_v = format!(
+                    "<{args}> rows=2 unaccounted=0 cert=1; made=expr 'v' -> Y::v; made=expr 'v' -> Y::v; "
+                );
+                let fails_v = format!(
+                    "<{args}> rows=2 unaccounted=0 unsatisfied cert=1; made=expr 'v' -> N::v; made=expr 'v' -> Y::v; "
+                );
+                assert!(holds.starts_with(&holds_v), "{name}, {of}, level {level}: {holds}");
+                assert!(fails.starts_with(&fails_v), "{name}, {of}, level {level}: {fails}");
+            }
+            let points = text.lines().filter_map(|l| l.strip_prefix("coverage  4:"));
+            let states: Vec<&str> = points.map(|l| l.split_whitespace().nth(1).unwrap()).collect();
+            assert_eq!(states, ["complete"; 2], "{name}, level {level}");
+        }
+    }
+}
+
 /// The conversion function of a lambda has its call operator's associated
 /// constraints ([expr.prim.lambda.closure]/9), and its key their names.
 #[test]
@@ -638,6 +685,49 @@ fn a_closure_whose_ordinal_counts_substitutions_has_no_account() {
                 assert!(key.contains(" unaccounted=? cert=0"), "{name}, level {level}: {key}");
             }
             assert_ne!(once, after, "{name}, level {level}: the ordinal is stable now");
+        }
+    }
+}
+
+/// A closure that a function specialization or a class member claims after
+/// its key is closed has one name too, but the key keeps no account
+/// (spec/ast.md §18.14.11 says what one takes).
+#[test]
+fn a_closure_claimed_after_its_key_has_no_account() {
+    let places = [
+        (
+            "return-type",
+            "template<class T> decltype(LAMBDA) d(T *) { return 1; }|int NAME = d((TYPE *)nullptr);",
+        ),
+        (
+            "parameter-type",
+            "template<class T> int d(T *, decltype(LAMBDA) = 1) { return 1; }|int NAME = d((TYPE *)nullptr);",
+        ),
+        (
+            "member-alias",
+            "template<class T> struct d { using A = decltype(LAMBDA); };|d<TYPE>::A NAME;",
+        ),
+        (
+            "enumerator",
+            "template<class T> struct d { enum { A = LAMBDA }; };|int NAME = d<TYPE>::A;",
+        ),
+        (
+            "guide-target",
+            "template<class T, int N> struct M { M(T *) {} };\n\
+             template<class T> M(T *) -> M<T, LAMBDA>;|M NAME((TYPE *)nullptr);",
+        ),
+        (
+            "conversion-type",
+            "template<class T> struct d { operator decltype(LAMBDA)() { return 1; } };|int NAME = d<TYPE>();",
+        ),
+    ];
+    for (name, place) in places {
+        for level in ["22", "19"] {
+            let [once, after] = closure_place_keys(&format!("claimed-{name}"), level, place);
+            assert_eq!(once, after, "{name}, level {level}");
+            for key in &once {
+                assert!(key.contains(" unaccounted=? cert=0"), "{name}, level {level}: {key}");
+            }
         }
     }
 }
@@ -1285,6 +1375,120 @@ fn a_local_classes_enumerator_leaves_a_lambdas_clause_incomplete() {
     }
 }
 
+/// The points of `source` on line `line`, without the number of the key that
+/// leaves one incomplete.
+fn points(name: &str, level: &str, source: &str, line: usize) -> Vec<String> {
+    let found = coverage(name, "c++20", level, source);
+    let of_line = found.iter().filter_map(|l| l.strip_prefix(&format!("{line}:")));
+    of_line
+        .map(|l| {
+            let (column, state) = l.split_once("  ").unwrap();
+            let state = state.split(" part=").next().unwrap();
+            let state = state.split('#').next().unwrap();
+            format!("{column} {state}")
+        })
+        .collect()
+}
+
+/// A declaration that no one wrote has the constraints of a written one, and
+/// its key can be the only one that checks them. When that key leaves a name
+/// open, the written clause is not complete.
+#[test]
+fn an_open_key_of_a_derived_declaration_leaves_the_written_clause_incomplete() {
+    let guide = "struct A { static constexpr int k = 1; using type = int; }; struct B {};\n\
+         template<class T> struct G { template<class U> G(T t, U u)\n\
+         requires (T::k > 0) && requires { typename T::type; } {} };\n\
+         template<class T> concept CG = requires(T t) { G(t, 1); };\n\
+         static_assert(CG<A>);\n";
+    let equality = format!(
+        "{ORDERING}struct A {{ constexpr int m() const {{ return 1; }} using type = int; }}; struct B {{}};\n\
+         template<class T> struct W {{ int v; T t() const; std::strong_ordering operator<=>(const W &w) const\n\
+         requires requires {{ typename T::type; w.t().m(); }} = default; }};\n\
+         template<class T> auto mk(int) -> decltype(W<T>{{1}} == W<T>{{1}}, 1) {{ return 1; }}\n\
+         template<class T> long mk(...) {{ return 2; }}\n"
+    );
+    let conversion = "struct A { static constexpr bool v = true; using type = int; }; struct B {};\n\
+         auto l = [](auto x)\n\
+         requires (decltype(x)::v) && requires { typename decltype(x)::type; } { return 1; };\n\
+         template<class T> concept P = requires(int (*p)(T)) { p = l; };\n\
+         static_assert(P<A>);\n";
+    // (name, program, a use whose check fails, its key, the clause's line)
+    let cases = [
+        ("guide", guide.to_owned(), "static_assert(!CG<B>);\n", "deduction guide", "<B, int> ", 3),
+        ("equality", equality, "auto b = mk<B>(0);\n", "operator==", "<B> ", 8),
+        (
+            "conversion",
+            conversion.to_owned(),
+            "static_assert(!P<B>);\n",
+            "operator auto",
+            "<B> ",
+            3,
+        ),
+    ];
+    for (name, program, fails, of, args, line) in cases {
+        for level in ["22", "19"] {
+            let states = |source: &str| -> Vec<String> {
+                let found = points(name, level, source, line);
+                assert!(!found.is_empty(), "{name}, level {level}");
+                found.iter().map(|p| p.split_once(' ').unwrap().1.to_owned()).collect()
+            };
+            assert!(states(&program).iter().all(|s| s == "complete"), "{name}, level {level}");
+            let source = format!("{program}{fails}");
+            assert!(
+                states(&source).iter().all(|s| s == "incomplete(key-account"),
+                "{name}, level {level}"
+            );
+            let dir = scratch(&format!("constraint-coverage-{name}-keys"));
+            std::fs::write(dir.join("t.cpp"), &source).unwrap();
+            let found = keys(&dump(&dir, "c++20", level, &[], "t.cpp"), of);
+            assert!(!found.iter().any(|k| k.contains(" unaccounted=? ")), "{name}: {found:?}");
+            let key = found.iter().find(|k| k.starts_with(args)).unwrap();
+            assert!(key.contains(" unsatisfied cert=0"), "{name}, level {level}: {key}");
+        }
+    }
+}
+
+/// The names of a lambda's clause are complete only with an account of the
+/// lambda's own key: not where that key has none, and not where the clause
+/// is never checked and the key around it counts its name.
+#[test]
+fn a_lambda_without_an_account_leaves_its_clause_incomplete() {
+    const LAMBDA: &str = "[](T *p)\nrequires (T::v)\n{ return 1; }((T *)nullptr)";
+    let open = [
+        (
+            "return-type",
+            "template<class T> decltype(LAMBDA) d(T *) { return 1; }\nint a = d((S *)nullptr);",
+        ),
+        (
+            "parameter-type",
+            "template<class T> int d(T *, decltype(LAMBDA) = 1) { return 1; }\nint a = d((S *)nullptr);",
+        ),
+        ("member-alias", "template<class T> struct d { using A = decltype(LAMBDA); };\nd<S>::A a;"),
+        ("enumerator", "template<class T> struct d { enum { A = LAMBDA }; };\nint a = d<S>::A;"),
+        ("concept", "template<class T> concept E = (LAMBDA == 1);\nbool a = E<S>;"),
+        ("class-clause", "template<class T> requires (LAMBDA == 1) struct d {};\nd<S> a;"),
+        (
+            "function-clause",
+            "template<class T> int d(T *) requires (LAMBDA == 1) { return 1; }\nint a = d((S *)nullptr);",
+        ),
+    ];
+    let accounted = [
+        ("body", "template<class T> int d(T *) { return LAMBDA; }\nint a = d((S *)nullptr);"),
+        ("variable", "template<class T> constexpr int d = LAMBDA;\nint a = d<S>;"),
+    ];
+    let cases = open.map(|c| (c, "incomplete(key-account")).into_iter();
+    for ((name, place), state) in cases.chain(accounted.map(|c| (c, "complete"))) {
+        let source = format!(
+            "struct S {{ static constexpr bool v = true; }};\n{}\n",
+            place.replace("LAMBDA", LAMBDA)
+        );
+        for level in ["22", "19"] {
+            let found = points(&format!("lambda-{name}"), level, &source, 3);
+            assert_eq!(found, [format!("14 {state}")], "{name}, level {level}");
+        }
+    }
+}
+
 /// The region an implicit guide repeats is of no text of its own: each part
 /// of the class template and its constructor keeps one line, with the rows
 /// of the guide's check under it.
@@ -1467,11 +1671,13 @@ const GUIDED_USE: &str = "int use() { G a{Y()}; G b{Y(), Y()}; G c(a); A d{Y()};
 
 /// Checks that the keys `of` finds in `usage` are the same with the text of
 /// `exported`, over its PCH and over both kinds of module, and that a PCH
-/// built without keys gives them no account. Returns the keys' first parts.
+/// built without keys gives them no account, or no key for the `made_there`
+/// that are made while it is built. Returns the keys' first parts.
 fn over_a_pch_and_a_module(
     name: &str,
     exported: &str,
     usage: &str,
+    made_there: usize,
     of: impl Fn(&str) -> Vec<String>,
 ) -> Vec<String> {
     let dir = scratch(&format!("constraint-accounts-{name}-carried"));
@@ -1493,7 +1699,7 @@ fn over_a_pch_and_a_module(
     }
     build(&dir, &["-x", "c++-header", "h.h", "-o", "off.pch"]);
     let off = found(&from_pch("off.pch"), "use.cpp");
-    assert_eq!(off.len(), text.len());
+    assert_eq!(off.len() + made_there, text.len());
     for key in off {
         assert!(key.contains(" unaccounted=? ") && key.contains(" cert=0"), "{key}");
     }
@@ -1505,8 +1711,9 @@ fn over_a_pch_and_a_module(
 /// translation unit; with a class template that has no region it has none.
 #[test]
 fn guides_account_over_a_pch_and_a_module() {
-    let heads =
-        over_a_pch_and_a_module("guides", GUIDED, GUIDED_USE, |text| keys(text, "deduction guide"));
+    let heads = over_a_pch_and_a_module("guides", GUIDED, GUIDED_USE, 0, |text| {
+        keys(text, "deduction guide")
+    });
     assert_eq!(
         heads,
         [
@@ -1521,14 +1728,17 @@ fn guides_account_over_a_pch_and_a_module() {
 }
 
 const CLOSURES: &str = "export struct Y { static constexpr bool v = true; };
+export struct V { static constexpr bool v = true; };
 export template<class T> int f(T t) { return [](T) requires (T::v) { return 7; }(t); }
 export template<class T> int g(T t) { return [](auto x) requires (decltype(x)::v) && (T::v) { return 7; }(t); }
 export template<class T> int h(T t) { int (*p)(T) = [](T) requires (T::v) { return 7; }; return p(t); }
 export template<class T> struct W { int v; std::strong_ordering operator<=>(const W&) const requires (T::v) = default; };
+inline int here = f(V()) + g(V()) + h(V()) + (W<V>{1} == W<V>{1});
 ";
 
 /// The same for the keys of lambdas, their conversion functions and the
-/// implicit `operator==`.
+/// implicit `operator==`, those of `V` made for the header or the interface
+/// itself. Only the comparison there is checked before its end.
 #[test]
 fn lambdas_and_equality_account_over_a_pch_and_a_module() {
     let usage = "int a = f(Y()) + g(Y()) + h(Y()) + (W<Y>{1} == W<Y>{1});\n";
@@ -1536,6 +1746,7 @@ fn lambdas_and_equality_account_over_a_pch_and_a_module() {
         "closures",
         &format!("export {ORDERING}{CLOSURES}"),
         usage,
+        1,
         |text| {
             ["operator()", "operator int", "operator=="]
                 .iter()
@@ -1543,8 +1754,13 @@ fn lambdas_and_equality_account_over_a_pch_and_a_module() {
                 .collect()
         },
     );
-    let one = "<Y> rows=1 unaccounted=0 cert=1";
-    assert_eq!(heads, [one, "<Y> rows=2 unaccounted=0 cert=1", one, one, one]);
+    let of = |ty: &str, rows: u32| format!("<{ty}> rows={rows} unaccounted=0 cert=1");
+    let expected = [
+        [of("V", 1), of("V", 2), of("Y", 1), of("Y", 2)].to_vec(), // the call operators
+        [of("V", 1), of("V", 1), of("Y", 1), of("Y", 1)].to_vec(),
+        [of("V", 1), of("Y", 1)].to_vec(),
+    ];
+    assert_eq!(heads, expected.concat());
 }
 
 const ORDERING: &str = "namespace std { struct strong_ordering { int v;\n\
@@ -1580,6 +1796,23 @@ fn implicit_equality_accounts_the_clause_of_the_three_way_comparison() {
          bool e = W<Y>{1} == W<Y>{1};\n",
         &spec,
     );
+    // The rewritten candidates of `!=` and of the reversed operands
+    // ([over.match.oper]/3.4) are the same function.
+    for (name, usage) in [
+        ("equality-not", "bool e = W<Y>{1} != W<Y>{1};"),
+        (
+            "equality-reversed",
+            "struct I { operator W<Y>() const { return {1}; } }; bool e = I() == W<Y>{1};",
+        ),
+    ] {
+        same_equality(
+            name,
+            &format!(
+                "template<class T> struct W {{ int v; OP(const W&) const requires (T::v) = default; }};\n{usage}\n"
+            ),
+            &spec,
+        );
+    }
     same_equality(
         "equality-friend",
         "template<class T> struct W { int v; friend OP(const W&, const W&) requires (T::v) = default; };\n\

@@ -20468,7 +20468,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   template with the constructor's requires-clause as its trailing one: at
   level 22 a parameter type that fails before that clause is checked makes
   the key unsatisfied and leaves its names counted. The selection-coverage
-  index (§18.19) does not take the region of a declaration that no one wrote.
+  index (§18.19) does not take the region of a declaration that no one wrote,
+  but an open key of such a declaration leaves the written spans it repeats
+  incomplete (WP-5686).
   These have no region, so their satisfaction keys read `unaccounted=?`:
   - a lambda that belongs to a template itself and not to a specialization
     (`Ast::closure_owner`), or lies in one that does: in an alias template, a
@@ -20479,9 +20481,22 @@ Over-reporting is acceptable; under-reporting is a defect.
     number in the key (`al::(lambda #3)`) counts the substitutions before it
     and the key has another name in another translation unit (WP-5677): an
     account there would be one of a name that does not hold still;
+  - a lambda in a return or parameter type, a member alias, an enumerator,
+    the target type of a guide or the type of a conversion function. The
+    function specialization or class member that the substitution declares
+    claims it (spec/sema-lambda.md §3.6), and its name does hold still, but
+    the key is closed before that claim, while the template still owns the
+    lambda. An account here would have to be decided at the claim;
   - the guide of an alias template or of an inherited constructor, and an
     explicit specialization of a member template (WP-5650);
   - a declaration read from a file built before its region was recorded.
+
+  The key of a rebuilt lambda names its written lambda as the declaration
+  whose region it checks also when it keeps no account, so the names of that
+  clause are `Incomplete(KeyAccount)` (§18.19) and not `Complete`.
+  A lambda can also have no key at all: one in a function's requires-clause is
+  called without a check of its own. A name of its clause for which a key over
+  a part around the lambda has no row is `Incomplete(KeyAccount)` too.
 
   Having an account is not being certified: the key of a constraint with a
   name that has no row counts it (the constructor of libstdc++ `subrange`,
@@ -20500,7 +20515,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   bytes (keeping `size_of::<SubstKey>() == 24`), with `0xFFFF`
   (`SUBST_NO_ACCOUNT`, `unaccounted=?`) when no region table exists for the
   pattern (e.g. imported from a keys-off prefix or a module image whose span
-  was non-contiguous). In a `Constraint` region, both `REF_DEPENDENT`
+  was non-contiguous), or when the key is one of a lambda that belongs to a
+  template itself (above). In a `Constraint` region, both `REF_DEPENDENT`
   and `REF_WOULD_BE_DEPENDENT` entries need an account (WP-4529).
   A definition-time binding for a would-be-dependent name, such as
   `ok` in `requires (ok)` on a member of the current instantiation, is
@@ -26924,7 +26940,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
 | `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
-| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
+| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. So has a key of a declaration no one wrote that repeats the part, and one over a part around a lambda that has no row for a name of the lambda's clause (§18.14.11). A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.

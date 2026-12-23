@@ -319,6 +319,9 @@ pub struct SelectionCoverageIndex {
     /// Per written declaration: the committed keys over its region whose
     /// account is open.
     open_keys: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>>,
+    /// The names of a lambda's clause that a key over a part around the
+    /// lambda counts without a row ([`Self::note_silent_lambda_names`]).
+    silent_in_lambda: FxHashMap<WrittenRefId, SubstKeyId>,
     /// The first miss at each written occurrence and for each owner.
     misses_at: FxHashMap<Loc, u32>,
     misses_of: FxHashMap<DeclId, u32>,
@@ -359,6 +362,7 @@ impl SelectionCoverageIndex {
                 .values()
                 .map(|k| k.capacity() * size_of::<(SubstKind, SubstKeyId)>())
                 .sum::<usize>()
+            + self.silent_in_lambda.capacity() * size_of::<(WrittenRefId, SubstKeyId)>()
             + self.misses_at.capacity() * size_of::<(Loc, u32)>()
             + self.misses_of.capacity() * size_of::<(DeclId, u32)>()
             + self.unclassified_holders.capacity() * size_of::<(DeclId, DeclId)>()
@@ -371,6 +375,50 @@ impl SelectionCoverageIndex {
         self.image_entry.get(i).copied().unwrap_or(false)
             && (self.type_or_template_node.get(i).copied().unwrap_or(false)
                 || matches!(refs.get(id).role, RefRole::Type | RefRole::Template | RefRole::Nns))
+    }
+
+    /// Finds the names of a lambda's constraints that a key over a part
+    /// around the lambda has no row for: one it counts as silent, or any
+    /// where it has no account. The lambda's own keys answer for its clause,
+    /// but it can have none: a lambda in a function's requires-clause is
+    /// called without a check of its own.
+    fn note_silent_lambda_names(&mut self, refs: &WrittenRefs, ast: &Ast) {
+        let mut clauses: Vec<(u32, u32, DeclId)> = self
+            .spans
+            .iter()
+            .filter(|p| p.span.part == RegionPart::Constraint && p.span.lo < p.span.hi)
+            .filter(|p| {
+                let closure = fn_of(ast, p.decl).and_then(|f| ast.decls.get(f).ctx());
+                closure.is_some_and(|c| ast.closure_lambda(c).is_some())
+            })
+            .map(|p| (p.span.lo, p.span.hi, p.decl))
+            .collect();
+        if clauses.is_empty() {
+            return;
+        }
+        clauses.sort_unstable();
+        for (id, key) in refs.subst_keys() {
+            if key.unaccounted() == Some(0) {
+                continue;
+            }
+            let around = refs.subst_region_decl(ast, id);
+            let holds_a_clause = refs.subst_region_spans(around).iter().any(|s| {
+                let from = clauses.partition_point(|&(lo, _, _)| lo < s.lo);
+                clauses[from..]
+                    .iter()
+                    .take_while(|&&(lo, _, _)| lo < s.hi)
+                    .any(|&(_, hi, decl)| hi <= s.hi && decl != around)
+            });
+            if !holds_a_clause {
+                continue;
+            }
+            for (entry, _, _) in refs.subst_unaccounted_region_entries(ast, id) {
+                let at = entry.index() as u32;
+                if clauses.iter().any(|&(lo, hi, d)| lo <= at && at < hi && d != around) {
+                    self.silent_in_lambda.entry(entry).or_insert(id);
+                }
+            }
+        }
     }
 
     fn applicable_miss(
@@ -478,6 +526,37 @@ fn lift_parm(refs: &WrittenRefs, ast: &Ast, mut d: DeclId) -> DeclId {
 fn entity_of(refs: &WrittenRefs, ast: &Ast, d: DeclId) -> DeclId {
     let d = lift_parm(refs, ast, d);
     ast.first(ast.described_template(d).unwrap_or(d))
+}
+
+/// Opens the declarations whose `Constraint` spans the regions `repeats`
+/// repeat for the open keys of the repeating declarations: a guide's key
+/// with a name unaccounted is a key over the class template's and the
+/// constructor's constraints. `spans` are the written ones.
+fn open_repeated_parts(
+    open_keys: &mut FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>>,
+    spans: &[PatternPart],
+    mut repeats: Vec<(DeclId, &[RegionSpan])>,
+) {
+    repeats.retain(|(decl, _)| open_keys.contains_key(decl));
+    if repeats.is_empty() {
+        return;
+    }
+    repeats.sort_unstable_by_key(|&(decl, _)| decl);
+    let written: FxHashMap<(u32, u32), DeclId> = spans
+        .iter()
+        .filter(|p| p.span.part == RegionPart::Constraint && p.span.lo < p.span.hi)
+        .map(|p| ((p.span.lo, p.span.hi), p.decl))
+        .collect();
+    for (decl, list) in repeats {
+        let keys = open_keys.get(&decl).cloned().unwrap_or_default();
+        let mut owners: Vec<DeclId> =
+            list.iter().filter_map(|s| written.get(&(s.lo, s.hi)).copied()).collect();
+        owners.sort_unstable();
+        owners.dedup();
+        for owner in owners {
+            open_keys.entry(owner).or_default().extend_from_slice(&keys);
+        }
+    }
 }
 
 /// The function declaration of `d`: a function template's pattern, or `d`.
@@ -1245,9 +1324,11 @@ impl WrittenRefs {
         let mut spans: Vec<PatternPart> = Vec::new();
         let mut parts = FxHashMap::default();
         let mut member_args: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
+        let mut repeats: Vec<(DeclId, &[RegionSpan])> = Vec::new();
         for (decl, list) in self.subst_regions() {
             // The region of a declaration no one wrote repeats another's.
             if fn_of(ast, decl).is_some_and(|f| ast.decls.get(f).has(DeclFlags::IMPLICIT)) {
+                repeats.push((decl, list));
                 continue;
             }
             let decl_parts = Self::parts_of_decl(decl, list);
@@ -1324,6 +1405,7 @@ impl WrittenRefs {
                 open_keys.entry(self.subst_region_decl(ast, key)).or_default().push((k.kind, key));
             }
         }
+        open_repeated_parts(&mut open_keys, &spans, repeats);
         let mut misses_at = FxHashMap::default();
         let mut misses_of = FxHashMap::default();
         let mut unit_miss = None;
@@ -1365,6 +1447,7 @@ impl WrittenRefs {
             ..SelectionCoverageIndex::default()
         };
         index.classify_spans(self, ast, self.len());
+        index.note_silent_lambda_names(self, ast);
         index.constraint_roots = index
             .spans
             .iter()
@@ -1986,6 +2069,9 @@ impl WrittenRefs {
         let sites = members.iter().map(|&entry| self.get(entry).range.lo);
         if let Some(index) = ix.applicable_miss(&owners, sites, None) {
             return incomplete(CoverageGap::Miss { index });
+        }
+        if let Some(&key) = members.iter().find_map(|m| ix.silent_in_lambda.get(m)) {
+            return incomplete(CoverageGap::KeyAccount { key });
         }
         for p in &parts {
             let mut open = ix.open_keys.get(&p.decl).into_iter().flatten();
