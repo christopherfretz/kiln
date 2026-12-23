@@ -108,6 +108,13 @@ fn float_ub() {
     }
 }
 
+#[test]
+fn automatic_references() {
+    for level in LEVELS {
+        assert_eq!(output("automatic_references.cpp", level), "1 1 1 2 11 12 6 6 3 1 6 12");
+    }
+}
+
 /// The emitted object, not only the value a read by name folds.
 #[test]
 fn through_address() {
