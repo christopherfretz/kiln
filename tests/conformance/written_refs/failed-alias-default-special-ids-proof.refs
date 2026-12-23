@@ -47,7 +47,7 @@ failed-alias-default-special-ids.cpp:78:56-78:57  type  'M' -> WrongTmpl::M@fail
 failed-alias-default-special-ids.cpp:78:56-78:57  type  'M' -> WrongTmpl::M@failed-alias-default-special-ids.cpp:63:25 key=alias:ADtorTmpl@failed-alias-default-special-ids.cpp:78:25<WrongTmpl>
 failed-alias-default-special-ids.cpp:81:48-81:49  type  'T' -> T@failed-alias-default-special-ids.cpp:81:16 in=AMemConv@failed-alias-default-special-ids.cpp:81:25
 failed-alias-default-special-ids.cpp:81:59-81:60  type  'T' -> T@failed-alias-default-special-ids.cpp:81:16 in=AMemConv@failed-alias-default-special-ids.cpp:81:25
-failed-alias-default-special-ids.cpp:81:54-81:58  nns  'Base' -> Base@failed-alias-default-special-ids.cpp:9:26 in=AMemConv@failed-alias-default-special-ids.cpp:81:25
+failed-alias-default-special-ids.cpp:81:54-81:58  nns  'Base' -> Base@failed-alias-default-special-ids.cpp:9:26 in=AMemConv@failed-alias-default-special-ids.cpp:81:25 obj-lookup=dependent-object,base=unknown,template-id,replaceable:incomplete(not-known)
 failed-alias-default-special-ids.cpp:81:81-81:82  nns  'T' -> T@failed-alias-default-special-ids.cpp:81:16 in=AMemConv@failed-alias-default-special-ids.cpp:81:25
 failed-alias-default-special-ids.cpp:81:84-81:85  type  'R' -> (dependent) q=failed-alias-default-special-ids.cpp:81:81 in=AMemConv@failed-alias-default-special-ids.cpp:81:25 dep-lookup=type-member
 failed-alias-default-special-ids.cpp:81:84-81:85  type  'R' -> Missing::R@failed-alias-default-special-ids.cpp:16:9 spec=AMemConv@failed-alias-default-special-ids.cpp:81:25
@@ -57,7 +57,7 @@ failed-alias-default-special-ids.cpp:81:63-81:85  member  'operator typename T::
 failed-alias-default-special-ids.cpp:81:63-81:85  member  'operator typename T::R' -> Base<Missing>::operator int@failed-alias-default-special-ids.cpp:10:3 key=alias:AMemConv@failed-alias-default-special-ids.cpp:81:25<Missing>
 failed-alias-default-special-ids.cpp:82:41-82:42  type  'T' -> T@failed-alias-default-special-ids.cpp:82:16 in=WMemConv@failed-alias-default-special-ids.cpp:83:8
 failed-alias-default-special-ids.cpp:82:52-82:53  type  'T' -> T@failed-alias-default-special-ids.cpp:82:16 in=WMemConv@failed-alias-default-special-ids.cpp:83:8
-failed-alias-default-special-ids.cpp:82:47-82:51  nns  'Base' -> Base@failed-alias-default-special-ids.cpp:9:26 in=WMemConv@failed-alias-default-special-ids.cpp:83:8
+failed-alias-default-special-ids.cpp:82:47-82:51  nns  'Base' -> Base@failed-alias-default-special-ids.cpp:9:26 in=WMemConv@failed-alias-default-special-ids.cpp:83:8 obj-lookup=dependent-object,base=unknown,template-id,replaceable:incomplete(not-known)
 failed-alias-default-special-ids.cpp:82:74-82:75  nns  'T' -> T@failed-alias-default-special-ids.cpp:82:16 in=WMemConv@failed-alias-default-special-ids.cpp:83:8
 failed-alias-default-special-ids.cpp:82:77-82:78  type  'R' -> (dependent) q=failed-alias-default-special-ids.cpp:82:74 in=WMemConv@failed-alias-default-special-ids.cpp:83:8 dep-lookup=type-member
 failed-alias-default-special-ids.cpp:82:77-82:78  type  'R' -> Missing::R@failed-alias-default-special-ids.cpp:16:9 spec=WMemConv@failed-alias-default-special-ids.cpp:83:8

@@ -60,7 +60,7 @@ failed-partial-special-ids.cpp:77:18-77:24  template  'void_t' -> void_t@failed-
 failed-partial-special-ids.cpp:77:8-77:14  spec-target  'POpNew' -> POpNew@failed-partial-special-ids.cpp:75:40 in=POpNew@failed-partial-special-ids.cpp:77:8
 failed-partial-special-ids.cpp:83:14-83:15  type  'T' -> T@failed-partial-special-ids.cpp:82:16 in=POpEq@failed-partial-special-ids.cpp:83:8
 failed-partial-special-ids.cpp:83:36-83:37  type  'T' -> T@failed-partial-special-ids.cpp:82:16 in=POpEq@failed-partial-special-ids.cpp:83:8
-failed-partial-special-ids.cpp:83:42-83:43  nns  'T' -> T@failed-partial-special-ids.cpp:82:16 in=POpEq@failed-partial-special-ids.cpp:83:8
+failed-partial-special-ids.cpp:83:42-83:43  nns  'T' -> T@failed-partial-special-ids.cpp:82:16 in=POpEq@failed-partial-special-ids.cpp:83:8 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(no-specialization)
 failed-partial-special-ids.cpp:83:45-83:55  member  'operator==' -> (dependent) q=failed-partial-special-ids.cpp:83:42 in=POpEq@failed-partial-special-ids.cpp:83:8 dep-lookup=type-member held
 failed-partial-special-ids.cpp:83:45-83:55  member  'operator==' -> X::operator==@failed-partial-special-ids.cpp:32:8 key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void>
 failed-partial-special-ids.cpp:83:58-83:59  type  'T' -> T@failed-partial-special-ids.cpp:82:16 in=POpEq@failed-partial-special-ids.cpp:83:8
@@ -69,7 +69,7 @@ failed-partial-special-ids.cpp:83:8-83:13  spec-target  'POpEq' -> POpEq@failed-
 failed-partial-special-ids.cpp:89:16-89:17  type  'T' -> T@failed-partial-special-ids.cpp:88:16 in=POpBase@failed-partial-special-ids.cpp:89:8
 failed-partial-special-ids.cpp:89:38-89:39  type  'T' -> T@failed-partial-special-ids.cpp:88:16 in=POpBase@failed-partial-special-ids.cpp:89:8
 failed-partial-special-ids.cpp:89:49-89:50  type  'T' -> T@failed-partial-special-ids.cpp:88:16 in=POpBase@failed-partial-special-ids.cpp:89:8
-failed-partial-special-ids.cpp:89:44-89:48  nns  'Base' -> Base@failed-partial-special-ids.cpp:12:26 in=POpBase@failed-partial-special-ids.cpp:89:8
+failed-partial-special-ids.cpp:89:44-89:48  nns  'Base' -> Base@failed-partial-special-ids.cpp:12:26 in=POpBase@failed-partial-special-ids.cpp:89:8 obj-lookup=dependent-object,base=unknown,template-id,replaceable:incomplete(not-known)
 failed-partial-special-ids.cpp:89:53-89:62  member  'operator+' -> (dependent) q=failed-partial-special-ids.cpp:89:44 in=POpBase@failed-partial-special-ids.cpp:89:8 dep-lookup=type-member held
 failed-partial-special-ids.cpp:89:53-89:62  member  'operator+' -> Base<X>::operator+@failed-partial-special-ids.cpp:12:37 key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void>
 failed-partial-special-ids.cpp:89:19-89:25  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=POpBase@failed-partial-special-ids.cpp:89:8 routes=ord(::->void_t@failed-partial-special-ids.cpp:9:26)
