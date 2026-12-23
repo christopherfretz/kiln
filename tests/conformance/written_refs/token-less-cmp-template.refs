@@ -1,0 +1,132 @@
+14:16-14:31  type  'strong_ordering' -> std::strong_ordering@12:8 in=std::strong_ordering::less@14:32 shared=std::strong_ordering::equal@14:38,std::strong_ordering::greater@14:45 how=injected
+15:36-15:51  type  'strong_ordering' -> std::strong_ordering@12:8 in=(anonymous)@15:51 how=injected
+16:36-16:51  type  'strong_ordering' -> std::strong_ordering@12:8 in=(anonymous)@16:51 how=injected
+17:35-17:50  type  'strong_ordering' -> std::strong_ordering@12:8 in=(anonymous)@17:50 how=injected
+19:18-19:33  type  'strong_ordering' -> std::strong_ordering@12:8 in=std::strong_ordering::less@19:51 shared=std::strong_ordering::equal@19:78,std::strong_ordering::greater@20:22 routes=ord(std@11:11->std::strong_ordering@12:8)
+19:34-19:49  nns  'strong_ordering' -> std::strong_ordering@12:8 in=std::strong_ordering::less@19:51 routes=ord(std@11:11->std::strong_ordering@12:8)
+19:51-19:55  redecl  'less' -> std::strong_ordering::less@14:32 q=19:34 in=std::strong_ordering::less@19:51
+19:61-19:76  nns  'strong_ordering' -> std::strong_ordering@12:8 in=std::strong_ordering::equal@19:78 routes=ord(std@11:11->std::strong_ordering@12:8)
+19:78-19:83  redecl  'equal' -> std::strong_ordering::equal@14:38 q=19:61 in=std::strong_ordering::equal@19:78
+20:5-20:20  nns  'strong_ordering' -> std::strong_ordering@12:8 in=std::strong_ordering::greater@20:22 routes=ord(std@11:11->std::strong_ordering@12:8)
+20:22-20:29  redecl  'greater' -> std::strong_ordering::greater@14:45 q=20:5 in=std::strong_ordering::greater@20:22
+26:23-26:24  type  'E' -> E@23:8 in=(anonymous)@26:26 routes=ord(::->E@23:8)
+26:34-26:35  type  'E' -> E@23:8 in=(anonymous)@26:37 routes=ord(::->E@23:8)
+27:1-27:4  nns  'std' -> std@11:11 in=n::operator<=>@27:22 routes=ord(::->std@11:11)
+27:6-27:21  type  'strong_ordering' -> std::strong_ordering@12:8 q=27:1 in=n::operator<=>@27:22 routes=qual(std@11:11->std::strong_ordering@12:8)
+27:40-27:41  type  'E' -> E@23:8 in=(anonymous)@27:43 routes=ord(::->E@23:8)
+27:51-27:52  type  'E' -> E@23:8 in=(anonymous)@27:54 routes=ord(::->E@23:8)
+31:3-31:4  type  'T' -> T@30:17 in=n::Member::m@31:5
+32:25-32:31  type  'Member' -> n::Member@30:27 in=(anonymous)@32:33 how=injected
+35:3-35:4  type  'T' -> T@34:17 in=n::Friend::m@35:5
+36:32-36:38  type  'Friend' -> n::Friend@34:27 in=(anonymous)@36:40 how=injected
+36:48-36:54  type  'Friend' -> n::Friend@34:27 in=(anonymous)@36:56 how=injected
+39:3-39:4  type  'T' -> T@38:17 in=n::Three::m@39:5
+40:3-40:6  nns  'std' -> std@11:11 in=n::Three::operator<=>@40:24 routes=ord(::->std@11:11)
+40:8-40:23  type  'strong_ordering' -> std::strong_ordering@12:8 q=40:3 in=n::Three::operator<=>@40:24 routes=qual(std@11:11->std::strong_ordering@12:8)
+40:42-40:47  type  'Three' -> n::Three@38:27 in=(anonymous)@40:49 how=injected
+45:5-45:6  type  'T' -> T@43:17 in=n::Outer::Inner::m@45:7
+46:34-46:39  type  'Inner' -> n::Outer::Inner@44:29 in=(anonymous)@46:41 how=injected
+46:49-46:54  type  'Inner' -> n::Outer::Inner@44:29 in=(anonymous)@46:56 how=injected
+51:43-51:44  type  'T' -> T@51:17 in=a@51:45
+52:9-52:10  nns  'n' -> n@25:11 in=operator==@52:12 routes=ord(::->n@25:11)
+52:12-52:22  using-decl  'operator==' -> n::operator==@26:6 q=52:9 in=operator==@52:12 routes=qual(n@25:11->n::operator==@26:6)
+54:5-54:6  type  'T' -> T@51:17 in=L::m@54:7
+55:27-55:28  type  'L' -> L@53:10 in=(anonymous)@55:30 how=injected
+57:10-57:11  type  'L' -> L@53:10 in=using_declaration@51:25
+57:12-57:13  expr  'a' -> a@51:45 in=using_declaration@51:25
+57:18-57:19  type  'L' -> L@53:10 in=using_declaration@51:25
+57:20-57:21  expr  'a' -> a@51:45 in=using_declaration@51:25
+57:15-57:17  operator  '==' -> (dependent) in=using_declaration@51:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=1+adl
+57:15-57:17  operator  '==' def=n::operator==@26:6 found=operator==@52:12
+57:15-57:17  operator  '==' -> using_declaration(E)::L::operator==@55:10 spec=using_declaration<E>@51:25 how=member adl-ns=:: adl-cls=L@53:10 adl-bring=::<-L@53:10 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=L@53:10,n@25:11:()
+59:41-59:42  type  'T' -> T@59:17 in=a@59:43
+60:19-60:20  using-directive  'n' -> n@25:11 in=using-directive@60:3 routes=ord(::->n@25:11)
+62:5-62:6  type  'T' -> T@59:17 in=L::m@62:7
+63:27-63:28  type  'L' -> L@61:10 in=(anonymous)@63:30 how=injected
+65:10-65:11  type  'L' -> L@61:10 in=using_directive@59:25
+65:12-65:13  expr  'a' -> a@59:43 in=using_directive@59:25
+65:18-65:19  type  'L' -> L@61:10 in=using_directive@59:25
+65:20-65:21  expr  'a' -> a@59:43 in=using_directive@59:25
+65:15-65:17  operator  '==' -> (dependent) in=using_directive@59:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=1+adl
+65:15-65:17  operator  '==' def=n::operator==@26:6 udir=n@60:3
+65:15-65:17  operator  '==' -> using_directive(E)::L::operator==@63:10 spec=using_directive<E>@59:25 how=member adl-ns=:: adl-cls=L@61:10 adl-bring=::<-L@61:10 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=L@61:10,n@25:11:()
+67:40-67:41  type  'T' -> T@67:17 in=a@67:42
+68:25-68:26  type  'T' -> T@67:17 in=(anonymous)@68:28
+68:36-68:37  type  'T' -> T@67:17 in=(anonymous)@68:39
+70:5-70:6  type  'T' -> T@67:17 in=L::m@70:7
+71:27-71:28  type  'L' -> L@69:10 in=(anonymous)@71:30 how=injected
+73:10-73:11  expr  'a' -> a@67:42 in=block_function@67:25
+73:15-73:16  expr  'a' -> a@67:42 in=block_function@67:25
+73:12-73:14  operator  '==' -> (dependent) in=block_function@67:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=1+adl
+73:12-73:14  operator  '==' def=block_function(type-parameter-0-0)::operator==@68:8
+73:12-73:14  operator  '==' -> block_function(E)::operator==@68:8 spec=block_function<E>@67:25 adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(block_function@67:25->block_function(type-parameter-0-0)::operator==@68:8) search=operator==:member+member-rev+unqualified+adl() ne-search=:::()
+73:12-73:14  operator  '==' -> block_function(F)::operator==@68:8 spec=block_function<F>@67:25 adl-ns=:: adl-cls=F@24:8 adl-bring=::<-F@24:8 routes=ord(block_function@67:25->block_function(type-parameter-0-0)::operator==@68:8) search=operator==:member+member-rev+unqualified+adl() ne-search=:::()
+73:20-73:21  type  'L' -> L@69:10 in=block_function@67:25
+73:22-73:23  expr  'a' -> a@67:42 in=block_function@67:25
+73:28-73:29  type  'L' -> L@69:10 in=block_function@67:25
+73:30-73:31  expr  'a' -> a@67:42 in=block_function@67:25
+73:25-73:27  operator  '==' -> (dependent) in=block_function@67:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=1+adl
+73:25-73:27  operator  '==' def=block_function(type-parameter-0-0)::operator==@68:8
+73:25-73:27  operator  '==' -> block_function(E)::L::operator==@71:10 spec=block_function<E>@67:25 how=member adl-ns=:: adl-cls=L@69:10 adl-bring=::<-L@69:10 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=::,L@69:10:()
+73:25-73:27  operator  '==' -> block_function(F)::L::operator==@71:10 spec=block_function<F>@67:25 how=member adl-ns=:: adl-cls=L@69:10 adl-bring=::<-L@69:10 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=::,L@69:10:()
+73:17-73:19  operator  '&&' -> (dependent) in=block_function@67:25 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+73:17-73:19  operator  '&&' -> (builtin) spec=block_function<E>@67:25 how=builtin routes=none
+73:17-73:19  operator  '&&' -> (builtin) spec=block_function<F>@67:25 how=builtin routes=none
+75:53-75:54  type  'T' -> T@75:17 in=a@75:55
+76:25-76:26  type  'E' -> E@23:8 in=(anonymous)@76:28 routes=ord(::->E@23:8)
+76:36-76:37  type  'E' -> E@23:8 in=(anonymous)@76:39 routes=ord(::->E@23:8)
+78:5-78:6  type  'E' -> E@23:8 in=L::m@78:7 routes=ord(::->E@23:8)
+79:27-79:28  type  'L' -> L@77:10 in=(anonymous)@79:30 how=injected
+81:10-81:11  type  'L' -> L@77:10 in=block_function_nondependent@75:25
+81:17-81:18  type  'L' -> L@77:10 in=block_function_nondependent@75:25
+81:14-81:16  operator  '==' -> (dependent) in=block_function_nondependent@75:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=1+adl
+81:14-81:16  operator  '==' def=block_function_nondependent(type-parameter-0-0)::operator==@76:8
+81:14-81:16  operator  '==' -> block_function_nondependent(int)::L::operator==@79:10 spec=block_function_nondependent<int>@75:25 how=member adl-ns=:: adl-cls=L@77:10 adl-bring=::<-L@77:10 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=::,L@77:10:()
+84:10-84:11  nns  'n' -> n@25:11 in=a@84:23 routes=ord(::->n@25:11)
+84:20-84:21  type  'E' -> E@23:8 in=a@84:23 routes=ord(::->E@23:8)
+84:13-84:19  template  'Member' -> n::Member@30:27 q=84:10 in=a@84:23 routes=qual(n@25:11->n::Member@30:27)
+84:26-84:27  nns  'n' -> n@25:11 in=b@84:39 routes=ord(::->n@25:11)
+84:36-84:37  type  'E' -> E@23:8 in=b@84:39 routes=ord(::->E@23:8)
+84:29-84:35  template  'Friend' -> n::Friend@34:27 q=84:26 in=b@84:39 routes=qual(n@25:11->n::Friend@34:27)
+84:42-84:43  nns  'n' -> n@25:11 in=c@84:54 routes=ord(::->n@25:11)
+84:51-84:52  type  'E' -> E@23:8 in=c@84:54 routes=ord(::->E@23:8)
+84:45-84:50  template  'Three' -> n::Three@38:27 q=84:42 in=c@84:54 routes=qual(n@25:11->n::Three@38:27)
+84:57-84:58  nns  'n' -> n@25:11 in=d@84:81 routes=ord(::->n@25:11)
+84:66-84:67  type  'E' -> E@23:8 in=d@84:81 routes=ord(::->E@23:8)
+84:60-84:65  nns  'Outer' -> n::Outer@43:27 q=84:57 in=d@84:81 routes=qual(n@25:11->n::Outer@43:27)
+84:70-84:75  template  'Inner' -> n::Outer<E>::Inner@44:29 q=84:60 in=d@84:81
+85:10-85:11  expr  'a' -> a@84:23 in=use@84:6
+85:15-85:16  expr  'a' -> a@84:23 in=use@84:6
+85:12-85:14  operator  '==' -> n::Member<E>::operator==@32:8 in=use@84:6 how=member adl-ns=n@25:11,:: adl-cls=n::Member@30:27,E@23:8 adl-bring=n@25:11<-n::Member@30:27;::<-E@23:8 routes=none search=operator==:member+member-rev+unqualified+adl(n::operator==@26:6) ne-search=n::Member@30:27,n@25:11:()
+85:20-85:21  expr  'b' -> b@84:39 in=use@84:6
+85:25-85:26  expr  'b' -> b@84:39 in=use@84:6
+85:22-85:24  operator  '==' -> n::operator==@36:15 in=use@84:6 how=adl adl-ns=n@25:11,:: adl-cls=n::Friend@34:27,E@23:8 adl-bring=n@25:11<-n::Friend@34:27;::<-E@23:8 routes=adl-friend(n::Friend@34:27->n::operator==@36:15) search=operator==:member+member-rev+unqualified+adl(n::operator==@26:6,n::operator==@36:15) ne-search=n@25:11:()
+85:30-85:31  expr  'c' -> c@84:54 in=use@84:6
+85:35-85:36  expr  'c' -> c@84:54 in=use@84:6
+85:32-85:34  operator  '==' -> n::Three<E>::operator==@40:24 in=use@84:6 how=member adl-ns=n@25:11,:: adl-cls=n::Three@38:27,E@23:8 adl-bring=n@25:11<-n::Three@38:27;::<-E@23:8 routes=none search=operator==:member+member-rev+unqualified+adl(n::operator==@26:6) ne-search=n::Three@38:27,n@25:11:()
+85:40-85:41  expr  'c' -> c@84:54 in=use@84:6
+85:44-85:45  expr  'c' -> c@84:54 in=use@84:6
+85:42-85:43  operator  '<' -> n::Three<E>::operator<=>@40:24 in=use@84:6 rewritten how=member adl-ns=n@25:11,:: adl-cls=n::Three@38:27,E@23:8 adl-bring=n@25:11<-n::Three@38:27;::<-E@23:8 names=operator<,operator<=> routes=none search=operator<:member+unqualified+adl() search=operator<=>:member+member-rev+unqualified+adl(n::operator<=>@27:22)
+85:42-85:43  operator  '<' -> std::operator<@17:25 in=use@84:6 rewritten how=adl adl-ns=std@11:11 adl-cls=std::strong_ordering@12:8 adl-bring=std@11:11<-std::strong_ordering@12:8 names=operator<,operator<=> routes=adl-friend(std::strong_ordering@12:8->std::operator<@17:25) search=operator<:member+unqualified+adl(std::operator<@17:25) search=operator<=>:member+unqualified+adl()
+85:49-85:50  expr  'd' -> d@84:81 in=use@84:6
+85:54-85:55  expr  'd' -> d@84:81 in=use@84:6
+85:51-85:53  operator  '==' -> n::operator==@46:17 in=use@84:6 how=adl adl-ns=n@25:11 adl-cls=n::Outer<E>::Inner@44:29,n::Outer@43:27 adl-bring=n@25:11<-n::Outer<E>::Inner@44:29,n::Outer@43:27 routes=adl-friend(n::Outer<E>::Inner@44:29->n::operator==@46:17) search=operator==:member+member-rev+unqualified+adl(n::operator==@26:6,n::operator==@46:17) ne-search=n@25:11:()
+86:10-86:27  expr  'using_declaration' -> using_declaration<E>@51:25 found=using_declaration@51:25 in=use@84:6 how=both adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(::->using_declaration@51:25),adl-ns(::->using_declaration@51:25)
+86:28-86:29  type  'E' -> E@23:8 in=use@84:6 routes=ord(::->E@23:8)
+86:36-86:51  expr  'using_directive' -> using_directive<E>@59:25 found=using_directive@59:25 in=use@84:6 how=both adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(::->using_directive@59:25),adl-ns(::->using_directive@59:25)
+86:52-86:53  type  'E' -> E@23:8 in=use@84:6 routes=ord(::->E@23:8)
+86:60-86:74  expr  'block_function' -> block_function<E>@67:25 found=block_function@67:25 in=use@84:6 how=both adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(::->block_function@67:25),adl-ns(::->block_function@67:25)
+86:75-86:76  type  'E' -> E@23:8 in=use@84:6 routes=ord(::->E@23:8)
+87:10-87:24  expr  'block_function' -> block_function<F>@67:25 found=block_function@67:25 in=use@84:6 how=both adl-ns=:: adl-cls=F@24:8 adl-bring=::<-F@24:8 routes=ord(::->block_function@67:25),adl-ns(::->block_function@67:25)
+87:25-87:26  type  'F' -> F@24:8 in=use@84:6 routes=ord(::->F@24:8)
+87:33-87:60  expr  'block_function_nondependent' -> block_function_nondependent<int>@75:25 found=block_function_nondependent@75:25 in=use@84:6 adl-ns= routes=ord(::->block_function_nondependent@75:25)
+token-less  32:8  defaulted-cmp-member[0] -> n::operator==@26:6 in=n::Member::operator==@32:8 spec=n::Member<E>@30:27 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(n@25:11->n::operator==@26:6)
+token-less  36:15  defaulted-cmp-member[0] -> n::operator==@26:6 in=n::Friend@34:27 spec=n::Friend<E>@34:27 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(n@25:11->n::operator==@26:6)
+token-less  40:24  defaulted-cmp-member[0] -> n::operator<=>@27:22 in=n::Three::operator<=>@40:24 spec=n::Three<E>@38:27 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(n@25:11->n::operator<=>@27:22)
+token-less  40:24  defaulted-cmp-member[0] -> n::operator==@26:6 in=n::Three::operator==@40:24 spec=n::Three<E>@38:27 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(n@25:11->n::operator==@26:6)
+token-less  46:17  defaulted-cmp-member[0] -> n::operator==@26:6 in=n::Outer::Inner@44:29 spec=n::Outer<E>::Inner<int>@44:29 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(n@25:11->n::operator==@26:6)
+token-less  55:10  defaulted-cmp-member[0] -> n::operator==@26:6 found=operator==@52:12 in=using_declaration(type-parameter-0-0)::L::operator==@55:10 spec=L@53:10 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(using_declaration@51:25->operator==@52:12)
+token-less  63:10  defaulted-cmp-member[0] -> n::operator==@26:6 in=using_directive(type-parameter-0-0)::L::operator==@63:10 spec=L@61:10 how=unqualified udir=n@60:3 adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(::,udir=n@60:3->n::operator==@26:6)
+token-less  71:10  defaulted-cmp-member[0] -> block_function(E)::operator==@68:8 in=block_function(type-parameter-0-0)::L::operator==@71:10 spec=L@69:10 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(block_function@67:25->block_function(type-parameter-0-0)::operator==@68:8)
+token-less  71:10  defaulted-cmp-member[0] -> block_function(F)::operator==@68:8 in=block_function(type-parameter-0-0)::L::operator==@71:10 spec=L@69:10 how=unqualified adl-ns=:: adl-cls=F@24:8 adl-bring=::<-F@24:8 routes=ord(block_function@67:25->block_function(type-parameter-0-0)::operator==@68:8)
+token-less  79:10  defaulted-cmp-member[0] -> block_function(E)::operator==@68:8 in=block_function_nondependent(type-parameter-0-0)::L::operator==@79:10 spec=L@77:10 how=unqualified adl-ns=:: adl-cls=E@23:8 adl-bring=::<-E@23:8 routes=ord(block_function_nondependent@75:25->block_function_nondependent(type-parameter-0-0)::operator==@76:8)
