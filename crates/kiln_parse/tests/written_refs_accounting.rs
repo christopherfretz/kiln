@@ -1170,14 +1170,14 @@ fn splice_at(src: &str, at: u32) -> bool {
 
 /// What the expressions of each written `^^` reflect (`None`: a dependent
 /// name), by the offset of the `^^`.
-type Hats = std::collections::BTreeMap<u32, Vec<Option<kiln_ast::DeclId>>>;
+type Hats = BTreeMap<u32, Vec<Option<kiln_ast::DeclId>>>;
 
 /// The written `^^` of `src`, and the lines where a macro writes one (its
 /// operand is not looked for). `offset` gives a location's place in `src`.
 fn written_hats(
     ast: &kiln_ast::Ast,
     src: &str,
-    offset: &dyn Fn(kiln_source::Loc) -> Option<u32>,
+    offset: &dyn Fn(Loc) -> Option<u32>,
 ) -> (Hats, HashSet<usize>) {
     use kiln_ast::expr::ExprKind;
     use kiln_ast::reflect::Reflectee;
@@ -1235,7 +1235,6 @@ fn join_reflects(
 ) -> (usize, Vec<(String, String)>) {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{QualLink, REF_DEPENDENT, RefRole, WrittenRefId};
-    use std::collections::BTreeMap;
     let refs = &ast.written_refs;
     let offset = |l| match sm.offset_of(sm.expansion_loc(l)) {
         Some((f, o)) if f == main => Some(o),
