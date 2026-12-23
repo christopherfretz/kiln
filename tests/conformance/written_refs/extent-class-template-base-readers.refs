@@ -889,21 +889,22 @@
 307:15-307:22  nns  'u_DVc_0' -> u_DVc_0@225:7 in=static_assert@307:1 routes=ord(::->u_DVc_0@225:7)
 307:24-307:29  expr  'value' -> IC<int, 2>::value@19:56 q=307:15 in=static_assert@307:1
 307:34-307:35  expr  'L' -> L@230:16 in=static_assert@307:1 routes=ord(::->L@230:16)
-keys  key=alias:KAg@58:26<Agc<long>> rows=0 unaccounted=0 cert=1
+keys  key=alias:KAg@58:26<Agc<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@58:26<Agc<long>> delegation=sat:KAgg@57:28<Agc<long>>
 keys  key=alias:KAg@58:26<Agc<long>> place=written:template@132:17
 keys  key=alias:KAg@58:26<Agc<long>> root[0]=IC<bool, KAgg<Agc<long>>>
-keys  key=alias:KAg@58:26<Agi<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@58:26<Agi<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@58:26<Agi<long>> delegation=sat:KAgg@57:28<Agi<long>>
 keys  key=alias:KAg@58:26<Agi<long>> place=written:template@127:17
 keys  key=alias:KAg@58:26<Agi<long>> root[0]=IC<bool, KAgg<Agi<long>>>
-keys  key=alias:KAg@58:26<Agi<long>> unaccounted-misses=1
-keys  key=alias:KAg@58:26<Agk<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@58:26<Agk<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@58:26<Agk<long>> delegation=sat:KAgg@57:28<Agk<long>>
 keys  key=alias:KAg@58:26<Agk<long>> place=written:template@124:17
 keys  key=alias:KAg@58:26<Agk<long>> root[0]=IC<bool, KAgg<Agk<long>>>
-keys  key=alias:KAg@58:26<Agk<long>> unaccounted-misses=1
-keys  key=alias:KAg@58:26<Agw<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@58:26<Agw<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@58:26<Agw<long>> delegation=sat:KAgg@57:28<Agw<long>>
 keys  key=alias:KAg@58:26<Agw<long>> place=written:template@130:17
 keys  key=alias:KAg@58:26<Agw<long>> root[0]=IC<bool, KAgg<Agw<long>>>
-keys  key=alias:KAg@58:26<Agw<long>> unaccounted-misses=1
 keys  key=alias:KAl@52:26<Alc<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAl@52:26<Alc<long>> place=written:template@97:17
 keys  key=alias:KAl@52:26<Alc<long>> made=tokenless:52:40  builtin-conversion -> (builtin) in=KAl@52:26 spec=KAl@52:26 how=builtin
@@ -1251,19 +1252,19 @@ keys  key=alias:KVc@67:26<Vcw<long>> made=spec:67:40-67:45 expr 'vcall' -> vcall
 keys  key=alias:KVc@67:26<Vcw<long>> root[0]=IC<int, vcall(Vcw<long>{})>
 keys  key=alias:KVc@67:26<Vcw<long>> unaccounted-misses=1
 keys  key=base-clause:Agc@131:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Agc@131:27<long> place=written:type@57:46
+keys  key=base-clause:Agc@131:27<long> place=subst:sat:KAgg@57:28<Agc<long>>
 keys  key=base-clause:Agc@131:27<long> root[0]=Pick<__is_same(long, long), Ag2, Ag1>::type
 keys  key=base-clause:Agi@125:27<long> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:Agi@125:27<long> place=subst:sat:KAgg@57:28<Agi<long>>
 keys  key=base-clause:Agi@125:27<long> place=written:template@126:22
-keys  key=base-clause:Agi@125:27<long> place=written:type@57:46
 keys  key=base-clause:Agi@125:27<long> root[0]=Pick<noexcept(W<long>()), Ag2, Ag1>::type
 keys  key=base-clause:Agi@125:27<long> unaccounted-misses=1
 keys  key=base-clause:Agk@123:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Agk@123:27<long> place=written:type@57:46
+keys  key=base-clause:Agk@123:27<long> place=subst:sat:KAgg@57:28<Agk<long>>
 keys  key=base-clause:Agk@123:27<long> root[0]=Pick<noexcept(W<long>()), Ag2, Ag1>::type
 keys  key=base-clause:Agk@123:27<long> unaccounted-misses=1
 keys  key=base-clause:Agw@128:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Agw@128:27<long> place=written:concept@129:16
+keys  key=base-clause:Agw@128:27<long> place=subst:sat:KAgg@57:28<Agw<long>>
 keys  key=base-clause:Agw@128:27<long> root[0]=Pick<noexcept(W<long>()), Ag2, Ag1>::type
 keys  key=base-clause:Agw@128:27<long> unaccounted-misses=1
 keys  key=base-clause:Alc@96:27<long> rows=1 unaccounted=0 cert=1
@@ -1572,6 +1573,23 @@ keys  key=partial:Pick@22:37<false, Triv, NTriv> place=tokenless:type-query@68:4
 keys  key=partial:Pick@22:37<false, Triv, NTriv> root[0]=false
 keys  key=partial:Pick@22:37<false, Triv, NTriv> root[1]=Triv
 keys  key=partial:Pick@22:37<false, Triv, NTriv> root[2]=NTriv
+keys  key=sat:KAgg@57:28<Agc<long>> rows=0 unaccounted=1 cert=0
+keys  key=sat:KAgg@57:28<Agc<long>> place=subst:alias:KAg@58:26<Agc<long>>
+keys  key=sat:KAgg@57:28<Agc<long>> root[0]=requires { }
+keys  key=sat:KAgg@57:28<Agc<long>> unaccounted-misses=1
+keys  key=sat:KAgg@57:28<Agi<long>> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:KAgg@57:28<Agi<long>> place=subst:alias:KAg@58:26<Agi<long>>
+keys  key=sat:KAgg@57:28<Agi<long>> root[0]=requires { }
+keys  key=sat:KAgg@57:28<Agi<long>> unaccounted-misses=1
+keys  key=sat:KAgg@57:28<Agk<long>> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:KAgg@57:28<Agk<long>> place=subst:alias:KAg@58:26<Agk<long>>
+keys  key=sat:KAgg@57:28<Agk<long>> root[0]=requires { }
+keys  key=sat:KAgg@57:28<Agk<long>> unaccounted-misses=1
+keys  key=sat:KAgg@57:28<Agw<long>> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:KAgg@57:28<Agw<long>> place=subst:alias:KAg@58:26<Agw<long>>
+keys  key=sat:KAgg@57:28<Agw<long>> place=written:concept@129:16
+keys  key=sat:KAgg@57:28<Agw<long>> root[0]=requires { }
+keys  key=sat:KAgg@57:28<Agw<long>> unaccounted-misses=1
 token-less  48:40  builtin-conversion -> (builtin) in=KSz@48:26 spec=KSz@48:26 how=builtin
 token-less  50:41  builtin-conversion -> (builtin) in=KSzH@50:26 spec=KSzH@50:26 how=builtin
 token-less  52:40  builtin-conversion -> (builtin) in=KAl@52:26 spec=KAl@52:26 how=builtin

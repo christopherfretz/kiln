@@ -147,13 +147,21 @@ keys  key=nttp-type:CN@spelling_mod.cppm:22:9<Z, (no value)>#2 place=unplaced re
 keys  key=nttp-type:CN@spelling_mod.cppm:22:9<Z, (no value)>#2 root[0]=typename Id<Z *>::type
 keys  key=nttp-type:CN@spelling_mod.cppm:22:9<Z, (no value)>#2 spelling arg[0]=formed:Z
 keys  key=nttp-type:CN@spelling_mod.cppm:22:9<Z, (no value)>#2 spelling arg[1]=canonical-only:failed
-keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> rows=0 unaccounted=1 cert=0
+keys  key=sat:CD@spelling_mod.cppm:25:9<Z, Id<Z *>, (no value)> rows=0 unaccounted=1 cert=0
+keys  key=sat:CD@spelling_mod.cppm:25:9<Z, Id<Z *>, (no value)> place=subst:sat:MappedD@spelling_mod.cppm:26:27<Z>
+keys  key=sat:CD@spelling_mod.cppm:25:9<Z, Id<Z *>, (no value)> root[0]=sizeof(Id<Z *>) != 0
+keys  key=sat:CD@spelling_mod.cppm:25:9<Z, Id<Z *>, (no value)> root[1]=-
+keys  key=sat:CD@spelling_mod.cppm:25:9<Z, Id<Z *>, (no value)> spelling arg[0]=formed:Z
+keys  key=sat:CD@spelling_mod.cppm:25:9<Z, Id<Z *>, (no value)> spelling arg[1]=canonical-only:default
+keys  key=sat:CD@spelling_mod.cppm:25:9<Z, Id<Z *>, (no value)> spelling arg[2]=canonical-only:failed
+keys  key=sat:CD@spelling_mod.cppm:25:9<Z, Id<Z *>, (no value)> unaccounted-misses=1
+keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> rows=0 unaccounted=0 cert=0
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> delegation=default:CD@spelling_mod.cppm:25:9<Z>#1
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> delegation=default:CD@spelling_mod.cppm:25:9<Z, Id<Z *>>#2
+keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> delegation=sat:CD@spelling_mod.cppm:25:9<Z, Id<Z *>, (no value)>
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> place=written:concept@19:29
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> root[0]=true
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> spelling arg[0]=written:Z
-keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> unaccounted-misses=1
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> rows=1 unaccounted=1 cert=0
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> place=written:concept@19:15
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> root[0]=true
