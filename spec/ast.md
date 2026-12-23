@@ -26461,7 +26461,8 @@ that could be looked up and is no site.
 - The record sees only its own unit's specializations. A client that edits
   shared text joins the records of every unit that reads it: a site is
   refused if any unit has a row for which `keeps_definition` is false, or a
-  gap.
+  gap. That proves nothing for an open class (below): a unit that is not read
+  can have the specialization that differs.
 - Missing data reads as incomplete, never as "not found".
 - The printed rows and the keys speak only about the name as written. For an
   edit that changes the first name or drops the leading `::`, ask the query,
@@ -26487,34 +26488,61 @@ or an entity of internal linkage, a site in a macro expansion, or two
 specializations of one site that print alike. A row without a key still
 counts for its site.
 
-**The queries.** A site is refused where the definition context's answer is
-not proven: with a dependent object (`DependentMemberQualifier`), and on a
-class of a template (`TemplatedClass`) with a dependent base, or with none
-and a row or gap that contradicts the definition (`ObjectClassLookup`). Only
-an `Ok` is turned into a refusal, so no other reason changes. Rows on the
-current instantiation (`this->`) keep their answers: every compiler keeps the
+**The queries.** The object's class is *open* where a specialization that
+the unit does not have can give it any member: the object's type is
+dependent, or the class is one of a template (`TemplatedClass`) that has a
+dependent base, also beside others written in the class, or that can be
+explicitly specialized (`replaceable`). No set of rows is complete for it, so
+the rows are not asked: every query refuses the qualifier with
+`DependentMemberQualifier`, for a new spelling with or without a leading
+`::`. The second is refused too because what the written name means now is
+not known: a specialization whose class has a member of the written name
+moves when the `::` takes the lookup away. A class of a template that is not
+open (a local class without a dependent base) is refused only where a row or
+gap contradicts the definition (`ObjectClassLookup`). Only an `Ok` is turned
+into a refusal, so no other reason changes. Rows on the current instantiation
+(`this->`, `C &l = *this; l.`) keep their answers: every compiler keeps the
 definition's name there.
+
+Which `Base` the call uses, the definition's (d) or the one in the member
+(m), where the class behind `T`, or an explicit specialization of the member
+class, has a member of the name `acme` or `legacy`. The same for each of
+`L : T`, `L : legacy::Base, T`, `L : T, legacy::Base` with `L` a local class or
+(the first two) a member class, and for a member class `M : legacy::Base`
+with an explicit specialization:
+
+| the member | compiler | `l.legacy::Base::m()` | `l.acme::Base::m()` | `l.::acme::Base::m()` |
+|---|---|---|---|---|
+| `acme` | clang 22 and 19 | d | m | d |
+| `acme` | g++ 14 and 16, kiln | d | d | d |
+| `legacy` | clang 22 and 19 | m | d | d |
+| `legacy` | g++ 14 and 16, kiln | d | d | d |
+
+For an object of type `T` kiln answers as clang.
 
 A respelling can make the object's class be asked for another name than the
 written one: with another first component (`l.In::` to `l.acme::In::`), or
-without the leading `::`. Then the class of every row is searched for the new
-first name, as a name before `::` ([basic.lookup.qual.general]/1: namespaces,
-types and templates whose specializations are types, bases included). One
-class that has it is enough to refuse (`ObjectClassLookup`); no row, a gap, or
-a class that is incomplete or not carried is refused as `NoEvidence`. The
-search is a pure lookup in finished classes: it completes and instantiates
-nothing. A respelling behind `::` asks nothing of the class. The refusal does
-not ask which entity the class has: a new first name that finds the entity the
-edit means (`l.::v1::IB::m()` to `l.IB::m()` with `v1` inline, the injected-class-name) is
-refused too, although the call stays.
+without the leading `::`. For an open class that is refused
+(`DependentMemberQualifier`). For another one the class of every row is
+searched for the new first name, as a name before `::`
+([basic.lookup.qual.general]/1: namespaces, types and templates whose
+specializations are types, bases included). One class that has it is enough
+to refuse (`ObjectClassLookup`); no row, a gap, or a class that is incomplete
+or not carried is refused as `NoEvidence`. The search is a pure lookup in
+finished classes: it completes and instantiates nothing. A respelling behind
+`::` asks nothing of the class. The refusal does not ask which entity the
+class has: a new first name that finds the entity the edit means
+(`l.::v1::IB::m()` to `l.IB::m()` with `v1` inline, the injected-class-name)
+is refused too, although the call stays.
 
-| edit | rows | answer |
+| edit | class, rows | answer |
 |---|---|---|
-| `l.::acme::In::` to `l.acme::In::` | no class has `acme` | as before |
-| the same | one class has `acme`, its own or a base's | `ObjectClassLookup` |
-| the same | none, a gap, a class not known | `NoEvidence` |
-| `l.In::` to `l.acme::In::`, `l.acme::In::` to `l.In::` | as above, if the site itself is not refused | as above |
-| `l.::acme::In::` to `l.::other::In::` | any | as before |
+| `l.In::` to `l.acme::In::` or `l.::acme::In::` | open, any | `DependentMemberQualifier` |
+| `l.::acme::In::` to `l.acme::In::` | open, any | `DependentMemberQualifier` |
+| `l.::acme::In::` to `l.::other::In::` | any, any | as before |
+| `l.::acme::In::` or `l.In::` to `l.acme::In::` | not open, no class has `acme` | as before |
+| the same | not open, one class has `acme`, its own or a base's | `ObjectClassLookup` |
+| the same | not open; none, a gap, a class not known | `NoEvidence` |
 
 An object of an ordinary class has no site. For it the query finds the member
 access by the token before the qualifier and the location of the member's
@@ -26523,12 +26551,12 @@ to the member's class: `x.In::` to `x.acme::In::` is `ObjectClassLookup` where
 the class of `x` has an `acme`, and `NoEvidence` where the access has no
 expression or its class is not known.
 
-| query | `l.In::IB::m()`, a dependent base, before | after |
+| query | `l.In::IB::m()`, an open class, before | after |
 |---|---|---|
-| `projected_ref_owner` | the owner the definition finds | `ObjectClassLookup` |
-| `projected_respell_target` | the same | `ObjectClassLookup` |
-| `respell_admissible`, nothing replaced, unrooted | `Ok([])` | `ObjectClassLookup` |
-| `respell_admissible`, else | `Ok` or a refusal of the spelling | `ObjectClassLookup` for the `Ok` |
+| `projected_ref_owner` | the owner the definition finds | `DependentMemberQualifier` |
+| `projected_respell_target` | the same | `DependentMemberQualifier` |
+| `respell_admissible`, nothing replaced, unrooted | `Ok([])` | `DependentMemberQualifier` |
+| `respell_admissible`, else | `Ok` or a refusal of the spelling | `DependentMemberQualifier` for the `Ok` |
 | `respell_admissible_projected` | as `respell_admissible` | as `respell_admissible` |
 | `respell_admissible_written` | as `respell_admissible` | as `respell_admissible` |
 | `requal_admissible` | as `respell_admissible` | as `respell_admissible` |

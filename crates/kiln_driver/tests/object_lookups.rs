@@ -153,7 +153,7 @@ int main() { return legacy::f(legacy::H{}); }
 fn a_typedef_as_first_name() {
     expect("object_lookup_typedef", TYPEDEF_FIRST, &["3 AL: <legacy::H>=different(legacy::OB)"]);
     each_mode("object_lookup_typedef_query", TYPEDEF_FIRST, |fe, what| {
-        assert_refused(fe, component(fe, 3, "AL"), RequalReason::ObjectClassLookup, what);
+        assert_refused(fe, component(fe, 3, "AL"), RequalReason::DependentMemberQualifier, what);
     });
 }
 
@@ -194,9 +194,9 @@ fn outcomes() {
 }
 
 /// A class without a dependent base: a member class that an explicit
-/// specialization replaces, and one that nothing replaces. The query refuses
-/// the first and keeps its answer for the second and for a site nothing
-/// instantiates.
+/// specialization replaces, one that none in this unit replaces, one that
+/// nothing instantiates, and a local class, which no specialization can
+/// replace. The query keeps its answer for the last one.
 const MEMBER_CLASS: &str = "\
 namespace legacy { struct B { int m() { return 4; } }; }
 struct OB { int m() { return 50; } };
@@ -204,7 +204,9 @@ template <class T> struct A { struct K : legacy::B {}; int f() { K k; return k.l
 template <> struct A<int>::K : legacy::B { struct legacy : OB { typedef OB B; }; };
 template <class T> struct C { struct K : legacy::B {}; int f() { K k; return k.legacy::B::m(); } };
 template <class T> struct D { struct K : legacy::B {}; int f() { K k; return k.legacy::B::m(); } };
-int main() { return A<int>{}.f() + A<char>{}.f() + C<int>{}.f(); }
+template <class T> int l(T) { struct L : legacy::B {} l; return l.legacy::B::m(); }
+template <class T> int u(T) { struct L : legacy::B {} l; return l.legacy::B::m(); }
+int main() { return A<int>{}.f() + A<char>{}.f() + C<int>{}.f() + l(0); }
 ";
 
 #[test]
@@ -216,11 +218,16 @@ fn a_member_class_without_a_dependent_base() {
             "3 legacy: <char>=not-found; <int>=different(A<int>::K::legacy)",
             "5 legacy: <int>=not-found",
             "6 legacy: ",
+            "7 legacy: <int>=not-found",
+            "8 legacy: ",
         ],
     );
     each_mode("object_lookup_member_class_query", MEMBER_CLASS, |fe, what| {
-        assert_refused(fe, component(fe, 3, "legacy"), RequalReason::ObjectClassLookup, what);
-        for line in [5, 6] {
+        for line in [3, 5, 6] {
+            let id = component(fe, line, "legacy");
+            assert_refused(fe, id, RequalReason::DependentMemberQualifier, what);
+        }
+        for line in [7, 8] {
             let got = answers(fe, component(fe, line, "legacy"));
             assert!(got.iter().any(|(_, a)| a.is_ok()), "{what}, line {line}: {got:?}");
         }
@@ -262,22 +269,58 @@ fn forms_not_covered_refuse() {
     });
 }
 
-/// The current instantiation: every compiler keeps the definition's name,
-/// so `this->` rows keep the answers they had.
+/// The current instantiation, as `this->` and through a reference to
+/// `*this`: every compiler keeps the definition's name, whichever name a class
+/// behind `T` has, so the rows keep the answers they had. The answers for
+/// `legacy::` renamed to `acme::`, unrooted and rooted, and the owner are the
+/// ones kiln gave before the record.
 #[test]
 fn the_current_instantiation_keeps_its_answer() {
-    let src = "\
-namespace legacy { struct B { int m() { return 4; } }; }
-struct OB { int m() { return 50; } };
-struct Other : OB { struct legacy { typedef OB B; }; };
-template <class T> struct D : T, legacy::B { int f() { return this->legacy::B::m(); } };
-int main() { return D<Other>{}.f(); }
-";
-    each_mode("object_lookup_this", src, |fe, what| {
-        let id = component(fe, 4, "legacy");
-        assert!(fe.ast.written_refs.object_site(id).is_some(), "{what}");
-        assert!(!answers(fe, id).iter().any(|(_, a)| *a == Err(RequalReason::ObjectClassLookup)));
-    });
+    let none = "Err(NoEvidence) Err(NoEvidence) Ok(Real)";
+    let kept = "Err(NoEvidence) Ok(1) Ok(Real)";
+    for (object, spelling, want) in [
+        ("this->", "legacy", none),
+        ("this->", "::legacy", kept),
+        ("C &l = *this; l.", "legacy", none),
+        ("C &l = *this; l.", "::legacy", kept),
+    ] {
+        for hidden in ["acme", "legacy"] {
+            let (before, expr) = object.rsplit_once(' ').unwrap_or(("", object));
+            let src = format!(
+                "\
+namespace legacy {{ struct Base {{ int m() {{ return 1; }} }}; }}
+struct Own {{ int m() {{ return 2; }} }};
+struct D : Own {{ struct {hidden} {{ using Base = Own; }}; }};
+template <class T> struct C : T, legacy::Base {{ int f() {{ {before} return {expr}{spelling}::Base::m(); }} }};
+int main() {{ return C<D>().f(); }}
+"
+            );
+            let label = format!(
+                "object_lookup_this_{hidden}_{}{}",
+                before.len(),
+                spelling.starts_with(':')
+            );
+            each_mode(&label, &src, |fe, what| {
+                let ast = fe.ast;
+                let acme = ast.symbols().intern("acme");
+                let row = component(fe, 4, "legacy");
+                assert!(ast.written_refs.object_site(row).is_some(), "{what}");
+                let entity = ast.written_refs.get(row).entity.unwrap();
+                let rename = [(entity, &[acme][..])];
+                let edited = NsCounterfactual { rename_ns: &rename, ..NsCounterfactual::NONE };
+                let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &edited);
+                let ask = |rooted| {
+                    let got = respell_admissible_projected(&session, row, 1, rooted);
+                    format!("{:?}", got.map(|path| path.len()))
+                };
+                let owner = match session.projected_ref_owner(row) {
+                    Ok(NsRef::Real(_)) => "Ok(Real)".to_owned(),
+                    other => format!("{other:?}"),
+                };
+                assert_eq!(format!("{} {} {owner}", ask(false), ask(true)), want, "{what}: {src}");
+            });
+        }
+    }
 }
 
 /// Programs `edit` of which moves a call: respelling the first name of the
@@ -318,90 +361,52 @@ fn respelled(
 }
 
 /// An edit that makes the object's class be asked for another first name is
-/// refused if one specialization's class has that name, and answered where
-/// none has it.
+/// refused if the class has that name, and answered where it has not. The
+/// classes are local ones without a dependent base; for one that another
+/// specialization can change, dropping the `::` is refused whatever the rows
+/// say.
 #[test]
 fn a_new_first_name_is_looked_up_in_the_rows() {
-    use RequalReason::{NoEvidence, ObjectClassLookup};
-    let member = |of: &str, object: &str, calls: &str| {
+    use RequalReason::{DependentMemberQualifier, NoEvidence, ObjectClassLookup};
+    let ok: Result<(), RequalReason> = Ok(());
+    let program = |class: &str, object: &str, calls: &str| {
         first_names(&format!(
-            "template <class T> struct S {{ struct L : acme::In::IB {{}}; int f() {{ L l; return l.{object}::IB::m(); }} }};
-template <> struct S<int>::L : acme::In::IB, {of} {{}};
+            "template <class T> int f(T) {{ struct L : {class} {{}} l; return l.{object}::IB::m(); }}
 int main() {{ return {calls}; }}"
         ))
     };
-    let local = |object: &str, calls: &str| {
-        first_names(&format!(
-            "template <class T> int f(T) {{ struct L : T, acme::In::IB {{}} l; return l.{object}::IB::m(); }}
-int main() {{ return {calls}; }}"
-        ))
-    };
-    let object = |object: &str, calls: &str| {
-        first_names(&format!(
-            "template <class T> int g(T t) {{ return t.{object}::IB::m(); }}
-int main() {{ return {calls}; }}"
-        ))
-    };
-    let both = "S<char>().f() + S<int>().f()";
+    let new = "acme::In::IB, HasAcme";
+    let old = "acme::In::IB, HasIn";
+    let none = "acme::In::IB, None";
+    let member = first_names(
+        "template <class T> struct S { struct L : acme::In::IB {}; int f() { L l; return l.::acme::In::IB::m(); } };
+int main() { return S<char>().f(); }",
+    );
+    let object = first_names(
+        "template <class T> int g(T t) { return t.::acme::In::IB::m(); }
+int main() { return g(Der()); }",
+    );
     type Edit<'a> = (&'a str, u8, &'a [&'a str], bool);
-    let cases: [(&str, String, Edit<'_>, Result<(), RequalReason>); 12] = [
-        // `In::` -> `acme::In::`: clang 1 -> 2 for S<int>.
-        (
-            "prefix",
-            member("HasAcme", "In", both),
-            ("In", 1, &["acme", "In"], false),
-            Err(ObjectClassLookup),
-        ),
-        ("prefix_none", member("None", "In", both), ("In", 1, &["acme", "In"], false), Ok(())),
-        ("prefix_rooted", member("HasAcme", "In", both), ("In", 1, &["acme", "In"], true), Ok(())),
-        (
-            "prefix_unused",
-            member("HasAcme", "In", "0"),
-            ("In", 1, &["acme", "In"], false),
-            Err(NoEvidence),
-        ),
-        // `acme::In::` -> `In::`: clang 1 -> 2 for S<int>.
-        (
-            "drop",
-            member("HasIn", "acme::In", both),
-            ("In", 2, &["In"], false),
-            Err(ObjectClassLookup),
-        ),
-        // `::acme::In::` -> `acme::In::`, a member class.
-        (
-            "root",
-            member("HasAcme", "::acme::In", both),
-            ("In", 2, &["acme", "In"], false),
-            Err(ObjectClassLookup),
-        ),
-        (
-            "root_none",
-            member("None", "::acme::In", both),
-            ("In", 2, &["acme", "In"], false),
-            Ok(()),
-        ),
-        (
-            "root_kept",
-            member("HasAcme", "::acme::In", both),
-            ("In", 2, &["acme", "In"], true),
-            Ok(()),
-        ),
-        // The new name comes from the dependent base only.
-        (
-            "base",
-            local("::acme::In", "f(None()) + f(HasAcme())"),
-            ("In", 2, &["acme", "In"], false),
-            Err(ObjectClassLookup),
-        ),
-        ("base_none", local("::acme::In", "f(None())"), ("In", 2, &["acme", "In"], false), Ok(())),
-        // An object of dependent type: clang and kiln 1 -> 2.
-        (
-            "object",
-            object("::acme::In", "g(Der()) + g(DerIn())"),
-            ("In", 2, &["In"], false),
-            Err(ObjectClassLookup),
-        ),
-        ("object_none", object("::acme::In", "g(Der())"), ("In", 2, &["In"], false), Ok(())),
+    let to_acme: Edit<'_> = ("In", 1, &["acme", "In"], false);
+    let unroot: Edit<'_> = ("In", 2, &["acme", "In"], false);
+    let hides = Err(ObjectClassLookup);
+    let open = Err(DependentMemberQualifier);
+    let cases = [
+        // `In::` to `acme::In::`: clang 1 -> 2.
+        ("prefix", program(new, "In", "f(0)"), to_acme, hides),
+        ("prefix_none", program(none, "In", "f(0)"), to_acme, ok),
+        ("prefix_rooted", program(new, "In", "f(0)"), ("In", 1, &["acme", "In"], true), ok),
+        ("prefix_unused", program(none, "In", "0"), to_acme, Err(NoEvidence)),
+        // `acme::In::` to `In::`: clang 1 -> 2.
+        ("drop", program(old, "acme::In", "f(0)"), ("In", 2, &["In"], false), hides),
+        // `::acme::In::` to `acme::In::`: clang 1 -> 2.
+        ("root", program(new, "::acme::In", "f(0)"), unroot, hides),
+        ("root_none", program(none, "::acme::In", "f(0)"), unroot, ok),
+        ("root_unused", program(none, "::acme::In", "0"), unroot, Err(NoEvidence)),
+        ("root_kept", program(new, "::acme::In", "f(0)"), ("In", 2, &["acme", "In"], true), ok),
+        ("root_base", program("T, acme::In::IB", "::acme::In", "f(None())"), unroot, open),
+        ("root_member", member, unroot, open),
+        ("root_object", object, unroot, open),
     ];
     for (name, src, (text, replaced, path, rooted), want) in &cases {
         each_mode(&format!("object_lookup_first_{name}"), src, |fe, what| {
@@ -418,8 +423,8 @@ int main() {{ return {calls}; }}"
 fn a_new_first_name_of_the_same_entity_is_refused() {
     let src = "\
 inline namespace v1 { struct IB { int m() { return 1; } }; }
-template <class T> struct S { struct L : IB {}; int f() { L l; return l.::v1::IB::m(); } };
-int main() { return S<char>().f(); }
+template <class T> int f(T) { struct L : IB {} l; return l.::v1::IB::m(); }
+int main() { return f(0); }
 ";
     each_mode("object_lookup_first_same", src, |fe, what| {
         let session =
@@ -432,64 +437,112 @@ int main() { return S<char>().f(); }
     });
 }
 
-/// An object whose class is known only in a specialization (a local class or a
-/// member class with a dependent base, a type-dependent object): the edit
-/// `legacy::Base` or `::acme::Base` to `acme::Base` is refused where one
-/// specialization's class has its own `acme` (clang: 1 -> 2), and where the
-/// unit instantiates nothing.
+/// The rename of `legacy` to `acme` in a qualifier whose object is of a class
+/// that another specialization can change: a dependent type, a class with a
+/// dependent base in any place, a member class that can be explicitly
+/// specialized. Refused with and without a leading `::`, whatever this unit
+/// instantiates: clang 19 and 22 call the other `m` for the new spelling
+/// without `::` if the class behind `T` (or the specialization) has an
+/// `acme`, and for the written one if it has a `legacy`. An ordinary class
+/// and a local class without a dependent base keep their answers.
 #[test]
-fn a_new_first_name_in_an_open_class() {
-    use RequalReason::{DependentMemberQualifier, NoEvidence, ObjectClassLookup};
-    let program = |form: &str, qualifier: &str, calls: &str| {
-        let body = form.replace("$Q", qualifier);
-        format!(
-            "\
-namespace acme {{ struct Base {{ int m() {{ return 1; }} }}; }}
-namespace legacy {{ using ::acme::Base; }}
-struct Own {{ int m() {{ return 2; }} }};
-struct D : acme::Base, Own {{ struct acme {{ using Base = Own; }}; }};
-struct E : acme::Base {{}};
-template <class T> int none(T) {{ return 0; }}
-
-{body}
-int main() {{ return {calls}; }}
-"
-        )
-    };
-    let forms = [
-        ("local", "template <class T> int f(T) { struct L : T {} l; return l.$Q::Base::m(); }"),
+fn an_open_class_refuses_every_spelling() {
+    use RequalReason::{DependentMemberQualifier, NoEvidence};
+    let open = [
+        ("type", "template <class T> int f() { T l; return l.$Q::Base::m(); }"),
+        ("local", "template <class T> int f() { struct L : T {} l; return l.$Q::Base::m(); }"),
+        (
+            "local_after",
+            "template <class T> int f() { struct L : legacy::Base, T {} l; return l.$Q::Base::m(); }",
+        ),
+        (
+            "local_before",
+            "template <class T> int f() { struct L : T, legacy::Base {} l; return l.$Q::Base::m(); }",
+        ),
         (
             "member",
-            "template <class T> struct S { struct L : T {}; int g() { L l; return l.$Q::Base::m(); } }; \
-             template <class T> int f(T) { return S<T>().g(); }",
+            "template <class T> struct S { struct M : T {}; int g() { M l; return l.$Q::Base::m(); } }; \
+             template <class T> int f() { return S<T>().g(); }",
         ),
-        ("object", "template <class T> int f(T t) { return t.$Q::Base::m(); }"),
+        (
+            "member_after",
+            "template <class T> struct S { struct M : legacy::Base, T {}; int g() { M l; return l.$Q::Base::m(); } }; \
+             template <class T> int f() { return S<T>().g(); }",
+        ),
+        (
+            "member_no_base",
+            "template <class T> struct S { struct M : legacy::Base {}; int g() { M l; return l.$Q::Base::m(); } }; \
+             template <class T> int f() { return S<T>().g(); }",
+        ),
+        (
+            "member_specialized",
+            "template <class T> struct S { struct M : legacy::Base {}; int g() { M l; return l.$Q::Base::m(); } };
+template <> struct S<New>::M : legacy::Base, Own { struct acme { using Base = Own; }; }; \
+             template <class T> int f() { return S<T>().g(); }",
+        ),
     ];
-    for (form, body) in forms {
-        for (unit, calls, rooted) in
-            [("has", "f(E()) + f(D())", ObjectClassLookup), ("unused", "none(E())", NoEvidence)]
-        {
-            for (spelling, name, want) in
-                [("legacy", "legacy", DependentMemberQualifier), ("::acme", "acme", rooted)]
-            {
-                let label = format!("object_lookup_open_{form}_{unit}_{name}");
-                each_mode(&label, &program(body, spelling, calls), |fe, what| {
+    let kept = [
+        (
+            "concrete",
+            "struct L : legacy::Base, Own {}; template <class T> int f() { L l; return l.$Q::Base::m(); }",
+        ),
+        (
+            "closed",
+            "template <class T> int f() { struct L : legacy::Base {} l; return l.$Q::Base::m(); }",
+        ),
+    ];
+    let forms = open.map(|f| (f, true)).into_iter().chain(kept.map(|f| (f, false)));
+    for ((form, body), is_open) in forms {
+        // `T` is the only base of `L : T`, so `New` and `Old` have `Base` too.
+        let base = if matches!(form, "type" | "local" | "member") { "legacy::Base, " } else { "" };
+        for (unit, calls) in [("new", "f<New>()"), ("old", "f<Old>()"), ("unused", "0")] {
+            for spelling in ["legacy", "::legacy"] {
+                let src = format!(
+                    "\
+namespace legacy {{ struct Base {{ int m() {{ return 1; }} }}; }}
+struct Own {{ int m() {{ return 2; }} }};
+struct New : {base}Own {{ struct acme {{ using Base = Own; }}; }};
+struct Old : {base}Own {{ struct legacy {{ using Base = Own; }}; }};
+
+{}
+int main() {{ return {calls}; }}
+",
+                    body.replace("$Q", spelling)
+                );
+                let label = format!(
+                    "object_lookup_open_{form}_{unit}_{}",
+                    if spelling == "legacy" { "plain" } else { "rooted" }
+                );
+                each_mode(&label, &src, |fe, what| {
                     let ast = fe.ast;
-                    let session = RequalSession::new(
-                        ast,
-                        fe.sm,
-                        fe.pp.record().unwrap(),
-                        &NsCounterfactual::NONE,
-                    );
-                    let row = component(fe, 8, name);
                     let acme = ast.symbols().intern("acme");
-                    let target = ast.written_refs.iter().find_map(|(_, r)| {
-                        let text = fe.sm.span_text(r.range);
-                        (r.role == RefRole::Nns && text == Some("acme")).then_some(r.entity?)
-                    });
-                    let target = NsRef::Real(target.unwrap());
-                    let got = respell_admissible_written(&session, row, 1, target, &[acme], false);
-                    assert_eq!(got, Err(want), "{what}");
+                    let row = component(fe, 6, "legacy");
+                    let entity = ast.written_refs.get(row).entity.unwrap();
+                    let rename = [(entity, &[acme][..])];
+                    let edited = NsCounterfactual { rename_ns: &rename, ..NsCounterfactual::NONE };
+                    let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &edited);
+                    for row in [row, component(fe, 6, "Base")] {
+                        for rooted in [false, true] {
+                            // Behind the written `::` nothing was looked up.
+                            let refused = is_open && !(rooted && spelling == "::legacy");
+                            // No row says whether the local class has `acme`.
+                            let unknown = form == "closed" && unit == "unused" && !rooted;
+                            let want = match (refused, unknown) {
+                                (true, _) => Err(DependentMemberQualifier),
+                                (_, true) => Err(NoEvidence),
+                                _ => Ok(vec![acme]),
+                            };
+                            let got = respell_admissible_projected(&session, row, 1, rooted);
+                            assert_eq!(got, want, "{what}, rooted {rooted}");
+                        }
+                        let owner = session.projected_ref_owner(row).map(|_| ());
+                        let want = if is_open && spelling == "legacy" {
+                            Err(DependentMemberQualifier)
+                        } else {
+                            Ok(())
+                        };
+                        assert_eq!(owner, want, "{what}, owner");
+                    }
                 });
             }
         }

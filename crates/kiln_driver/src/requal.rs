@@ -2408,13 +2408,15 @@ pub enum RequalReason {
     DependentName,
     /// A member-access qualifier or destructor name after `.` or `->` on a
     /// type-dependent object is looked up in the object's class at
-    /// instantiation (`[basic.lookup.qual.general]/2`, `/4`).
+    /// instantiation (`[basic.lookup.qual.general]/2`, `/4`). The same for
+    /// an object of a class of a template that has a dependent base or can
+    /// be explicitly specialized (spec/ast.md §18.16.10, WP-5770).
     DependentMemberQualifier,
     /// The first name of the member-access qualifier is looked up in the
-    /// object's class at each instantiation, and nothing proves that the
-    /// answer of the definition context holds there: the class has or can
-    /// have a dependent base, or what this unit's instantiations found
-    /// differs, is ambiguous or is not known
+    /// object's class at each instantiation, and what this unit's
+    /// instantiations found differs from the answer of the definition
+    /// context, is ambiguous or is not known. Or the object's class has the
+    /// first name of the new spelling
     /// (`[basic.lookup.qual.general]/2`, spec/ast.md §18.16.10, WP-5770).
     ObjectClassLookup,
     /// The name denotes an injected class name.

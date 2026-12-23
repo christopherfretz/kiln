@@ -1909,8 +1909,8 @@ fn definition_only_routes_change_no_answer() {
                           Err(DependentMemberQualifier)";
     // The two that were `Ok` for the local class are refused since WP-5770:
     // the class can have a member of that name in a specialization.
-    const LOCAL: &str = "Err(ObjectClassLookup) Err(QualifierUnstable) Err(QualifierUnstable) \
-                         Err(ObjectClassLookup) Err(QualifierUnstable)";
+    const LOCAL: &str = "Err(DependentMemberQualifier) Err(QualifierUnstable) Err(QualifierUnstable) \
+                         Err(DependentMemberQualifier) Err(QualifierUnstable)";
     let sources = Sources::new(DEF_ONLY_HEADER, DEF_ONLY_MAIN);
     for compat in ["19", "22"] {
         sources.check(compat, |fe| {

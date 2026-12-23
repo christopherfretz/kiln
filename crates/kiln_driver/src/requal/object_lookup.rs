@@ -20,9 +20,10 @@ use super::{RequalReason, RequalSession, written_name, written_token_neighbors};
 /// that every other check accepts, so no refusal changes its reason.
 ///
 /// # Errors
-/// [`RequalReason::DependentMemberQualifier`] for a type-dependent object,
-/// [`RequalReason::ObjectClassLookup`] for a templated class of which
-/// nothing proves that the definition context's answer holds.
+/// [`RequalReason::DependentMemberQualifier`] for an object whose class
+/// another specialization can replace or give another base ([`is_open`]),
+/// [`RequalReason::ObjectClassLookup`] for another templated class of which
+/// the record contradicts the definition context's answer.
 pub(super) fn check(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
@@ -36,16 +37,27 @@ pub(super) fn check(
         // Nothing is looked up in the object's class.
         return Ok(());
     }
-    match (site.site, site.object_dependent_base) {
-        // The current instantiation: its lookup at the definition stands.
-        (DefOnlySite::DependentBase, _) => Ok(()),
-        (DefOnlySite::DependentObject, _) => Err(R::DependentMemberQualifier),
-        (DefOnlySite::TemplatedClass, DependentBaseAnswer::No)
-            if !site.contradicts_definition() =>
-        {
-            Ok(())
+    if is_open(site) {
+        return Err(R::DependentMemberQualifier);
+    }
+    if site.site == DefOnlySite::TemplatedClass && site.contradicts_definition() {
+        return Err(R::ObjectClassLookup);
+    }
+    Ok(())
+}
+
+/// Whether a specialization that this unit does not have can give the
+/// object's class any member: the object's type is dependent, or its class
+/// has a dependent base or can be explicitly specialized. The rows of such a
+/// site are never all of them, whatever they say. The current instantiation
+/// (`this->`) is not open: its lookup at the definition stands.
+fn is_open(site: &ObjectSite) -> bool {
+    match site.site {
+        DefOnlySite::DependentObject => true,
+        DefOnlySite::TemplatedClass => {
+            site.replaceable || site.object_dependent_base != DependentBaseAnswer::No
         }
-        (DefOnlySite::TemplatedClass, _) => Err(R::ObjectClassLookup),
+        DefOnlySite::DependentBase => false,
     }
 }
 
@@ -54,7 +66,8 @@ pub(super) fn check(
 /// class be asked for a name that nothing was recorded about.
 ///
 /// # Errors
-/// As [`check`]. [`RequalReason::ObjectClassLookup`] if a specialization's
+/// As [`check`], also for a written `::` that the spelling drops.
+/// [`RequalReason::ObjectClassLookup`] if a specialization's
 /// class, or the class of an object that is no site, has the new first name,
 /// [`RequalReason::NoEvidence`] if that is not known for every specialization
 /// of this unit, or there is none.
@@ -90,6 +103,7 @@ pub(super) fn check_spelling(
         return Ok(());
     }
     match site {
+        Some(site) if is_open(site) => Err(RequalReason::DependentMemberQualifier),
         Some(site) => check_new_name(session, site, first),
         None => check_plain_objects(session, access.unwrap_or_default(), first),
     }
