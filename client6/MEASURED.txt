@@ -1,0 +1,5 @@
+Exit status, pre -> post, -std=c++17 (kiln = a release build of main's ancestor ca34cfe35)
+All seven pairs (class_moved, _base, _call_ret, _da_fn, _da_tmpl, _ref, _ret):
+  g++ 14  27 -> 45     clang++ 19  45 -> 45     kiln  45 -> 45
+All seven controls (*_ctl): unchanged with all three (g++ 27, clang and kiln 45).
+class_moved also at -std=c++23 and with clang++ 22: the same.
