@@ -1,0 +1,8 @@
+C++20, -O0 and -O2, x86_64. Values: "at start" (before the dynamic initializers) / "in main"; first X<int>::m, then X<long>::m.
+clang = 19 and 22, gcc = 14 and 16.1. WP-5584 = cff51e4ad. main = 301d44dbb.
+program                              clang      gcc        WP-5584    main
+bound_constant_p                     5 5 / 5 5  5 5 / 5 5  6 5 / 6 5  5 5 / 5 5
+uninitialized_template_member        0 5 / 5 5  0 5 / 5 5  0 0 / 5 5  5 5 / 5 5
+uninitialized_variable_template      0 5 / 5 5  0 5 / 5 5  0 0 / 5 5  5 5 / 5 5
+i3_nested_member, _inline, _vartpl   0 5 / 5 5  0 5 / 5 5  5 5 / 5 5  5 5 / 5 5
+bound_difference, _not_const         5 5 / 5 5  0 5 / 5 5  0 5 / 5 5  5 5 / 5 5
