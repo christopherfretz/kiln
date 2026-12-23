@@ -479,7 +479,9 @@ impl OdrUses {
     /// Forgets every record of `first`, a variable that sema made for a
     /// computation of its own and retires
     /// ([`crate::decl::DeclArena::retire_init`]): the query answers for it
-    /// as for a variable nothing names.
+    /// as for a variable nothing names. Such a variable is a local of a
+    /// function and no declaration of a template declares it, so it has no
+    /// mark in a default member initializer and no declared-from edge.
     pub fn forget(&mut self, first: DeclId) {
         let Some(row) = self.rows.remove(&first) else { return };
         self.forget_derived();
@@ -1169,6 +1171,28 @@ mod tests {
         assert!(back.decl_edge_seen.contains(&(id(11), id(10))));
         assert!(!back.local_links.contains_key(&id(11)));
         assert!(back.is_implicit_site(id(3), at(11)));
+    }
+
+    /// A forgotten entity is in no record; the others keep theirs.
+    #[test]
+    fn a_forgotten_entity_has_no_record() {
+        let (gone, kept) = (DeclId::new(1), DeclId::new(2));
+        let (unit, at) = (Some(DeclId::new(3)), Loc::from_raw(10));
+        let mut r = OdrUses::default();
+        r.enable();
+        for d in [gone, kept] {
+            r.note(d, at, None, None, OdrUseKind::Named);
+            r.note(d, at, None, unit, OdrUseKind::Pattern);
+            r.note_implicit_site(d, at);
+        }
+        r.forget(gone);
+        assert_eq!(r.named().collect::<Vec<_>>(), [kept]);
+        assert_eq!(r.patterns.iter().map(|p| p.entity).collect::<Vec<_>>(), [kept]);
+        assert_eq!(r.pattern_seen, FxHashSet::from_iter([(kept, unit)]));
+        assert_eq!(r.implicit_sites, FxHashSet::from_iter([(kept, at)]));
+        // One without a record.
+        r.forget(gone);
+        assert_eq!(r.len(), 1);
     }
 
     /// The reasons of `Unknown` are a stable, closed list (spec/ast.md
