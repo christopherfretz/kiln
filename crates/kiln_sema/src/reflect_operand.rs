@@ -109,13 +109,16 @@ impl Sema<'_, '_> {
         end: Loc,
     ) -> ExprId {
         let (r, target, walk) = self.reflect_dn(qual, name, written, name_loc, loc, end);
-        self.note_written_reflect_target(r, written, target, walk, qual.map(|q| q.nns));
+        if written.is_some() {
+            self.note_written_reflect_target(r, written, target, walk, qual.map(|q| q.nns));
+        }
         r
     }
 
     /// [`Sema::act_on_reflect_dn`], with what the name's lookup found and
     /// its walk (kept for a `written` name): the reflection holds the
     /// entity on its first declaration, and nothing when it is ill-formed.
+    /// With written references off what was found is not worked out.
     pub(crate) fn reflect_dn(
         &mut self,
         qual: Option<Qualifier>,
@@ -153,13 +156,18 @@ impl Sema<'_, '_> {
         let mut decls: Vec<DeclId> =
             found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
         decls.dedup_by_key(|d| self.entity_decl(*d)); // same_entity: raw ok
-        let target = self.reflect_target(&found, &decls);
+        let target = if self.records_written_refs() {
+            self.reflect_target(&found, &decls)
+        } else {
+            Target::Unresolved
+        };
         let r = self.reflect_found(qual, name, &found, &decls, (name_loc, loc, end));
         (r, target, walk)
     }
 
     /// The reflection of the entities `decls` that the lookup `found` of
     /// a `^^` operand's name yields.
+    #[inline]
     fn reflect_found(
         &mut self,
         qual: Option<Qualifier>,

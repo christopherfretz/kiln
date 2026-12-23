@@ -33,6 +33,7 @@ impl Sema<'_, '_> {
     /// The lookup of a `^^` operand's name, with its walk when `written`
     /// asks for an entry (the operand's own lookup supplies the routes;
     /// no second one runs).
+    #[inline]
     pub(crate) fn lookup_reflect_name(
         &self,
         qual: Option<Qualifier>,
