@@ -5,14 +5,14 @@
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
 use kiln_ast::lookup::{ClassLookupOptions, LookupKind};
 use kiln_ast::names::DeclName;
+use kiln_ast::written_refs::QualLink;
 use kiln_ast::written_refs::{
     DefOnlySite, DependentBaseAnswer, ObjectClass, ObjectSite, ObjectSiteForm, WrittenRefId,
 };
-use kiln_ast::written_refs::{QualLink, RefRole};
 use kiln_ast::{DeclId, ExprId};
 use kiln_lex::{Punct, TokKind};
-use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
+use kiln_source::{Loc, Span};
 
 use super::{RequalReason, RequalSession, written_name, written_token_neighbors};
 
@@ -150,8 +150,9 @@ fn lacks_name(
     Ok(!found.unknown_base && !found.cut)
 }
 
-/// The member accesses whose qualified name `row` is part of, `None` if it follows no `.` or `->`. Empty if it does and the
-/// access has no expression, so that nothing is known of its class.
+/// The member accesses whose qualified name `row` is part of, `None` if it
+/// follows no `.` or `->`. Empty if it does and the access has no expression,
+/// so that nothing is known of its class.
 fn member_access(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Option<Vec<ExprId>> {
     let refs = &session.ast.written_refs;
     let mut root = row;
@@ -173,27 +174,35 @@ fn member_access(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Option<V
     if after_access == Some(false) {
         return None;
     }
-    let accesses = accesses_at(session, access_name(session, row));
+    let names = access_names(session, row);
+    let accesses: Vec<_> = names.iter().flat_map(|&name| accesses_at(session, name)).collect();
     // The token before is not known in a macro or behind a directive.
     (after_access == Some(true) || !accesses.is_empty()).then_some(accesses)
 }
 
-/// Where the member access that `row` qualifies has its location: at the
-/// member's name, or at the name behind `~` of a pseudo-destructor.
-fn access_name(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Loc {
+/// Where the member access that `row` qualifies can have its location: at the
+/// member's name, or at the `~` or the name behind it of a destructor.
+fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Vec<Loc> {
     let refs = &session.ast.written_refs;
     let terminal = session.written_terminal(row);
-    let entry = refs.get(terminal);
-    if entry.role == RefRole::Type && refs.tilde(terminal).is_none() {
-        let next = refs.iter().skip(terminal.index() + 1).next();
-        if let Some((id, next)) = next
-            && refs.tilde(id).is_some()
-            && next.enclosing == entry.enclosing
-        {
-            return next.range.lo;
-        }
+    let range = refs.get(terminal).range;
+    let mut names = vec![range.lo];
+    if let Some(tilde) = refs.tilde(terminal) {
+        names.push(tilde);
+        return names;
     }
-    entry.range.lo
+    // The name behind `~` is no part of the chain.
+    let dtor = refs
+        .iter()
+        .skip(terminal.index() + 1)
+        .take_while(|(_, next)| next.enclosing == refs.get(terminal).enclosing)
+        .find_map(|(id, next)| Some((refs.tilde(id)?, next.range.lo)));
+    if let Some((tilde, name)) = dtor
+        && session.sm.span_text(Span::new(range.hi, tilde)).is_some_and(|t| t.trim() == "::")
+    {
+        names.extend([tilde, name]);
+    }
+    names
 }
 
 /// The member accesses at `name` whose object is written.
@@ -218,7 +227,7 @@ fn accesses_at(session: &RequalSession<'_, '_>, name: Loc) -> Vec<ExprId> {
                 all.push((n.loc(), e));
             }
         }
-        all.sort_unstable_by_key(|&(loc, e)| (loc, e.raw()));
+        all.sort_by_key(|&(loc, _)| loc);
         all.into_boxed_slice()
     });
     let first = all.partition_point(|&(loc, _)| loc < name);
@@ -256,8 +265,7 @@ fn check_plain_objects(
             object = ExprId::new(ast.exprs.get(object).a());
         }
         let ty = ast.exprs.get(object).ty();
-        let ty =
-            if node.flags().contains(ExprFlags::ARROW) { ast.types.pointee(ty) } else { Some(ty) };
+        let ty = if node.has(ExprFlags::ARROW) { ast.types.pointee(ty) } else { Some(ty) };
         let Some(ty) = ty.filter(|&ty| !ast.types.is_dependent(ty)) else {
             known = false;
             continue;

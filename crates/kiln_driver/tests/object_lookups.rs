@@ -496,6 +496,54 @@ int main() {{ return {calls}; }}
     }
 }
 
+/// Respelling the first name on an object of an ordinary class, which has no
+/// record: refused where the class, or a base, has the new name.
+#[test]
+fn a_new_first_name_on_an_ordinary_object() {
+    use RequalReason::ObjectClassLookup;
+    let ok: Result<(), RequalReason> = Ok(());
+    let hides = Err(ObjectClassLookup);
+    let objects = "\
+struct X : acme::In::IB, HasAcme {}; struct Y : acme::In::IB {}; struct P { X *operator->(); }; \
+struct U : acme::In::IB, HasAcme { int h(); }; X x, xs[1]; X &r = x; Y y; P p; X mk();";
+    let line = |code: &str| format!("{objects} {code}");
+    // The code (clang: 1 before, 2 after for the refused ones), and the
+    // answers for `In::` or `::acme::In::` to `acme::In::`.
+    let cases: [(&str, &str, Result<(), RequalReason>); 18] = [
+        ("dot", "int f() { return x.In::IB::m(); }", hides),
+        ("arrow", "int f() { return (&x)->In::IB::m(); }", hides),
+        ("reference", "int f() { return r.In::IB::m(); }", hides),
+        ("decayed", "int f() { return xs->In::IB::m(); }", hides),
+        ("smart", "int f() { return p->In::IB::m(); }", hides),
+        ("prvalue", "int f() { return mk().In::IB::m(); }", hides),
+        ("comment", "int f() { return x. /* . */ In::IB::m(); }", hides),
+        ("template", "template <class T> int f() { return x.In::IB::m(); }", hides),
+        ("operand", "using Q = decltype(x.In::IB::m());", hides),
+        ("dtor", "void f() { x.In::IB::~IB(); }", hides),
+        // Refused before the class is asked: `acme` is hidden inside `U`.
+        ("this", "int U::h() { return this->In::IB::m(); }", Err(RequalReason::NoEvidence)),
+        ("rooted", "int f() { return x.::acme::In::IB::m(); }", hides),
+        ("no_member", "int f() { return y.In::IB::m(); }", ok),
+        ("dtor_no_member", "void f() { y.In::IB::~IB(); }", ok),
+        (
+            "pseudo_dtor",
+            "namespace acme::In { using I = int; } void f(int *i) { i->In::I::~I(); }",
+            ok,
+        ),
+        ("no_member_rooted", "int f() { return y.::acme::In::IB::m(); }", ok),
+        ("no_access", "int f() { return sizeof(In::IB); }", ok),
+        ("after_access", "int f() { return y.m() + sizeof(In::IB); }", ok),
+    ];
+    for (name, code, want) in &cases {
+        each_mode(&format!("object_lookup_plain_{name}"), &first_names(&line(code)), |fe, what| {
+            let replaced = if name.contains("rooted") { 2 } else { 1 };
+            let edit = |rooted| respelled(fe, "In", replaced, &["acme", "In"], rooted);
+            assert_eq!(edit(false), *want, "{what}");
+            assert_eq!(edit(true), Ok(()), "{what}");
+        });
+    }
+}
+
 /// What the first name of the sites on line 8 is in each specialization:
 /// `None` for the definition context's, else the entity (or the outcome) in
 /// the object's class. Panics on a gap or on two rows of one key.

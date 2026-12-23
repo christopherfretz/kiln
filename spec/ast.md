@@ -26516,6 +26516,13 @@ refused too, although the call stays.
 | `l.In::` to `l.acme::In::`, `l.acme::In::` to `l.In::` | as above, if the site itself is not refused | as above |
 | `l.::acme::In::` to `l.::other::In::` | any | as before |
 
+An object of an ordinary class has no site. For it the query finds the member
+access by the token before the qualifier and the location of the member's
+name, and searches the class of the object expression, before its conversion
+to the member's class: `x.In::` to `x.acme::In::` is `ObjectClassLookup` where
+the class of `x` has an `acme`, and `NoEvidence` where the access has no
+expression or its class is not known.
+
 | query | `l.In::IB::m()`, a dependent base, before | after |
 |---|---|---|
 | `projected_ref_owner` | the owner the definition finds | `ObjectClassLookup` |
