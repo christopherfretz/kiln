@@ -7832,9 +7832,9 @@ module image, or AST format change:
   `i - 1` is a fixed, non-dependent `const char*` (so the literal takes no part
   in template argument deduction; a fixed `const char*` before a trailing
   parameter pack qualifies, while a literal in a pack or dependent parameter
-  position refuses). A friend declaration anywhere that names a specialization
-  of the member-template `operator()` unconditionally marks that specialization
-  with `other_written_attrs`, which refuses when selected (WP-5543). For a
+  position refuses). A friend declaration anywhere that names the class's
+  `operator()` (or a base's `operator()`, or whose class qualifier is
+  dependent or unresolvable) refuses the class (WP-5580). For a
   class template specialization (such as `G<const char*>`), the pattern is read
   from the specialization's member template, where class-template parameters
   are already substituted while member-template parameters remain dependent.
@@ -7874,9 +7874,11 @@ module image, or AST format change):
       function of that name in the unit taking `const char*` / `const void*` or
       a variadic `...` position (D1, requiring plain arguments when
       unqualified), a sole user-declared constructor on a direct temporary
-      taking `const char*` (D3), or a sole canonical `operator()` across a
-      complete non-dependent non-lambda class hierarchy with no surrogate
-      conversion functions or conversion templates (R2 non-template taking
+      taking `const char*` with no friend declaration naming the class's
+      constructor (D3), or a sole canonical `operator()` across a complete
+      non-dependent non-lambda class hierarchy with no surrogate conversion
+      functions or conversion templates and no friend declaration naming
+      `operator()` on the class or any base (R2 non-template taking
       `const char*`, or R3 unconstrained member template taking a fixed
       non-dependent `const char*` parameter with no explicit template
       arguments). Because no competing overload or literal-deduced template
@@ -7895,7 +7897,8 @@ module image, or AST format change):
       operator<<`), taking `basic_ostream<char, char_traits<char>>&` and
       `const char*`, AND every `operator<<` declaration anywhere in the
       translation unit resides in `::std` in a system header (excluding all
-      user-defined `operator<<` overloads, templates, and hidden friends).
+      user-defined `operator<<` overloads, templates, and hidden friends), AND
+      no `Friend` declaration outside system headers names `operator<<`.
       Although the rvalue stream inserter (`[ostream.rvalue]`,
       `template<class Ostream, class T> Ostream&& operator<<(Ostream&&, const
       T&)`) passes the all-in-`::std` screen and deduces `T = char[N]`, D2
@@ -7914,7 +7917,7 @@ module image, or AST format change):
       overload set takes exact non-dependent `const char*` at that position
       with no explicit specialization of any member template of that name, no
       disallowed or parameter attributes across the set, and no friend
-      declaration naming the selected specialization. Changing `literal`'s
+      declaration naming `C::name`. Changing `literal`'s
       array length cannot alter overload resolution, template deduction, a
       type, a `sizeof`/array-reference binding, or constant-expression
       evaluation anywhere in this translation unit.
@@ -7969,24 +7972,28 @@ the literal's argument position `i`:
      name, selected or not). A friend declaration in `C` that declares a
      namespace-scope function or function template of that name (as well as any
      using-declaration, using-shadow, unresolved using-declaration, or
-     non-function member of that name in `C`) refuses; friend declarations
-     naming a member of another class, `C`'s own member, or a specialization of
-     a namespace-scope template are not candidates of `C::name` and do not
-     refuse; and a friend declaration anywhere that names a specialization of a
-     member template of the name unconditionally marks that specialization with
-     `other_written_attrs`, which refuses when selected. Because every
-     candidate in `C`'s overload set takes the same non-dependent `const char*`
-     at position `i`, carries no viability-altering attribute such as
-     `enable_if`, has no explicit specialization, and no befriended
-     specialization is selected, position `i` does not participate in template
+     non-function member of that name in `C`) refuses; any function friend
+     declaration anywhere in the unit that names `C::name` (target, bound
+     entity, an entity it found, or its written qualifier) refuses the whole
+     name, selected or not; a friend whose class is dependent refuses the name
+     in every class (WP-5580; the same session-wide friend index also gates
+     constructors for `C`'s constructor name, `operator()` on `C` and its bases
+     under R2/R3, and standard stream inserters for any non-system `Friend`
+     naming `operator<<`). Friend declarations naming a member of another class
+     or a namespace-scope function/template do not refuse `C::name`. Because
+     every candidate in `C`'s overload set takes the same non-dependent
+     `const char*` at position `i`, carries no viability-altering attribute
+     such as `enable_if`, has no explicit specialization, and no friend
+     declaration names `C::name`, position `i` does not participate in template
      argument deduction and undergoes the same array-to-pointer conversion for
      every candidate and every string literal, so changing the literal's bound
      or content cannot alter overload viability, selection, or deduction.
   3. The selected function (and, when instantiated from a function template,
      its primary `FunctionTemplate` and pattern, across all redeclarations)
      passes the non-`constexpr`, non-`consteval`, non-immediate, non-deleted,
-     and attribute checks above (including refusing any befriended
-     specialization and any explicit specialization).
+     and attribute checks above (including refusing any explicit
+     specialization; an explicit instantiation carries no `enable_if` or
+     `diagnose_if` of its own and does not refuse).
   4. Out of scope (answered `Unknown`): namespace-scope function templates,
      member templates of class templates, non-static member calls with a
      written object, unqualified calls inside `C` or a derived class, calls
