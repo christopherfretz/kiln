@@ -812,6 +812,11 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer compared a key's spellings with template parameters by
+/// identity, not by name, to set `order_dependent` (WP-5693).
+const SPELLING_COMPARISON: &str = "written-reference spelling comparison";
+const SPELLING_COMPARISON_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -858,6 +863,7 @@ fn identity_and_list(
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+        add(SPELLING_COMPARISON, SPELLING_COMPARISON_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1262,6 +1268,11 @@ fn cxx_policy_difference(
                 FOLDED_OPERAND_COVERAGE,
                 FOLDED_OPERAND_COVERAGE_POLICY,
                 "written-reference folded operand coverage differs",
+            ),
+            (
+                SPELLING_COMPARISON,
+                SPELLING_COMPARISON_POLICY,
+                "written-reference spelling comparison differs",
             ),
         ] {
             if component(id, name) != Some(policy) {

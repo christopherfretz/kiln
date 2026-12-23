@@ -513,6 +513,44 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5693: a snapshot from before the comparison of key spellings by
+    /// identity can lack the `order_dependent` flag, and replays even with
+    /// `-fno-validate-pch`.
+    #[test]
+    fn old_spelling_comparison_policy_replays() {
+        let d = scratch("old-spelling-comparison");
+        std::fs::write(
+            d.join("h.h"),
+            "template <int N> struct c { };\n\
+             template <class T> struct d { };\n\
+             template <class T, class V = d<T>> struct w { };\n\
+             template <class T> using pw = w<T>;\n\
+             template <class... U, class X = pw<c<sizeof...(U)>>> X p(U...);\n\
+             template <class L, class... U, class X = pw<c<sizeof...(U)>>> X q(L, U...);\n\
+             using t1 = decltype(p(1, 2));\n\
+             using t2 = decltype(q(1, 2, 3));\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let name = "written-reference spelling comparison";
+        let why = "not used: written-reference spelling comparison differs";
+        for (bytes, why) in [
+            (pch.clone(), USED),
+            (with_identity_component(&pch, name, None), why),
+            (with_identity_component(&pch, name, Some("0")), why),
+        ] {
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            let dump = "-fkiln-dump-written-ref-spellings";
+            let o = ok(&d, &consume(&["-Xclang", "-fno-validate-pch", written, dump]));
+            assert_eq!(note(&o), why);
+            let marked = |l: &str| l.contains("key=alias:pw@") && l.contains(" order-dependent ");
+            assert!(o.stdout.lines().any(marked), "{}", o.stdout);
+        }
+    }
+
     /// WP-4626: carry the deferred lookup and replay an old producer's prefix.
     #[test]
     fn dependent_type_member_pattern_in_pch() {

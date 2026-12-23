@@ -24103,9 +24103,10 @@ that maps to a key the importer already has keeps the importer's record,
 compared as a later run (template parameters by position): it is flagged
 `order_dependent` when the image's record spells differently or is flagged
 itself. The flag is stored for the runs inside a unit. A
-snapshot is read only by the build that wrote it; a declaration image from
-before WP-5693 (`IMAGE_VERSION` below 233), which can lack the flag for two
-parameters of one name, is refused and its module replayed.
+file from before WP-5693 can lack it for two parameters of one name: a
+declaration image (`IMAGE_VERSION` below 233) is refused and its module
+replayed, and so is a snapshot without the identity component
+`written-reference spelling comparison` (spec/pch.md).
 
 **Dependent alias specialization converted arguments (WP-5197).** A
 substituted alias template specialization type
