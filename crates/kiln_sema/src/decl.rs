@@ -11039,7 +11039,10 @@ impl Sema<'_, '_> {
         }
         match self.declared_init(e, v) {
             DeclaredInit::Constant(c) => self.finish_init_verdict(v, Some(c)),
-            DeclaredInit::NotConstant => self.finish_init_verdict(v, None),
+            DeclaredInit::NotConstant => {
+                self.finish_init_verdict(v, None);
+                self.settle_local_init(v);
+            }
             DeclaredInit::Undecided => self.ast.decls.abort_eval(v),
         }
     }

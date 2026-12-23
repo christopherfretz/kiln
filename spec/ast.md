@@ -12624,13 +12624,19 @@ int g() { const int v = f(0); return v; }   // NotConstant: 55
 constexpr int f(int) { return __builtin_is_constant_evaluated() ? 30 : 55; }
 ```
 
-- `NotConstant` stands for later folds too. A fold that names the
-  variable evaluates its initializer again to tell why it was not
-  constant: if it is constant with what is defined now, the variable has
-  no value for the fold; if it still is not, the fold reads the value of
-  the non-manifest evaluation as before (spec/oven.md "Lax folds"), which
-  clang reads too (`const int v = __builtin_is_constant_evaluated() ? x :
-  9;` folds to 9).
+- `NotConstant` stands for later folds too. Sema folds such an
+  initializer once more at the declaration, outside a constant context
+  (`Sema::settle_local_init`; clang `VarDecl::checkForConstantInitialization`
+  allows that second evaluation). When that fails too the variable is
+  final (`VarSpec::is_init_final`, §25.1): the call is emitted and no read
+  evaluates the initializer again. `const int v =
+  __builtin_is_constant_evaluated() ? x : 9;` is `NotConstant` and its 9
+  is stored.
+- A module image does not carry the mark (§25.5), so in an importer the
+  initializer of an inline function's or a template's variable is folded
+  again with the whole module visible, as in clang: `v` holds the value of
+  the run-time call either way, but `__builtin_constant_p(v)` is true
+  there and false in the module's own unit.
 - No verdict: the evaluation is silent, and one that ended for a reason
   that is not the initializer's own writes nothing. A host call is refused
   (spec/host-calls.md §4), a step, depth or memory limit was hit, or the
@@ -12652,13 +12658,17 @@ clang calls the function. The value stored is that of the run-time call
 - a `const` pointer: `const int *const v = f2(0);`;
 - an expression with no variable: `if (f(0) == 55)`.
 
-Clang alone folds, when it emits an inline function later than the
-definition, the initializer of a local whose address is taken (`inline int
-g() { const int v = f(0); const int *p = &v; return *p; }` stores 55), and
-the call of a lambda that has become foldable (`const int v = [] { if
-(__builtin_is_constant_evaluated()) return f(0); return 55; }();`); kiln
-calls. `__builtin_constant_p(f(0))` with no variable is still answered
-with the later definition (WP-5620).
+For a variable that is `NotConstant` kiln always calls. Clang makes the
+second evaluation when something first asks for the value. That is
+before the later definition, so that clang calls too, when a check of
+the body asks (`v + 1`, `v < n`, `a[v]`) or when the function is emitted
+first. Otherwise (`return v;`, `h(v)`, a capture, a use through its
+address) it stores the run-time value: an inline function, an
+instantiation or a lambda is emitted at the end of the unit, and any
+other function when the outermost namespace or linkage specification
+around it closes. The value of `v` is the same.
+`__builtin_constant_p(f(0))` with no variable is still answered with the
+later definition (WP-5620).
 
 Tests: `crates/kiln_driver/tests/late_definition_locals.rs` (the programs,
 at `-fclang-compat=22` and `19`, `-O0` and `-O2`),
@@ -29417,7 +29427,8 @@ Option<StaticDestruction> }`, in spare bits 16 to 23 of `VarSpec`
 to 18 the initialization (0 none, 1 constant, 2 early static, 3 dynamic,
 4 not evaluated), 19 to 21 the reason, 22 and 23 the destruction (0
 undecided, 1 trivial, 2 constant, 3 registered). Bit 24 is
-`is_init_final` (§25.1), set with the option on or off. No node grows; a
+`is_init_final` (§25.1), set with the option on or off, also on an
+automatic variable that is `NotConstant` (§9.2). No node grows; a
 round-trip unit test covers the encoding.
 
 ### 25.4 Dump
@@ -30974,4 +30985,5 @@ Tests: `crates/kiln_driver/tests/late_definition_locals.rs`
 `verdict_of_each_kind_of_variable`,
 `verdict_of_a_pattern_and_of_each_instantiation`, `dump_words`,
 `a_precompiled_header_carries_the_verdict`,
-`a_module_carries_the_verdict`, `no_verdict_from_a_host_call_or_a_limit`.
+`a_module_carries_the_verdict`, `an_importer_folds_again`,
+`no_verdict_from_a_host_call_or_a_limit`.

@@ -1074,6 +1074,16 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_static_fallback(b, e))
     }
 
+    /// [`Sema::fold_static_fallback`] of an automatic variable's
+    /// initializer, at its declaration: like [`Sema::declared_init`], it
+    /// charges no written-reference keys.
+    pub(crate) fn fold_local_fallback(&mut self, e: ExprId) -> Option<ConstValueId> {
+        if !self.eval_stack_ok(e) {
+            return None;
+        }
+        self.with_oven(None, EvalRoot::Continuation, |oven, b| oven.fold_static_fallback(b, e))
+    }
+
     /// Whether the native stack allows evaluating `e` (without the
     /// guard's diagnostic when it does).
     pub(crate) fn static_init_stack_ok(&self, e: ExprId) -> bool {

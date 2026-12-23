@@ -44,8 +44,9 @@ fn ok(dir: &Path, args: &[&str]) -> (String, String) {
 /// One program of `late_definition_locals/programs.txt`.
 struct Program {
     name: &'static str,
-    /// What kiln answers: the oracles' answer, or today's other one.
-    want: &'static str,
+    /// What kiln answers at `-O0` and at `-O2`: the oracles' answer, or
+    /// today's other one.
+    want: [&'static str; 2],
     source: &'static str,
 }
 
@@ -64,10 +65,11 @@ fn programs() -> Vec<Program> {
                 (None, None) => oracle,
                 other => panic!("{head}: {other:?}"),
             };
-            Program { name, want, source }
+            let (o0, o2) = want.split_once('/').unwrap_or((want, want));
+            Program { name, want: [o0, o2], source }
         })
         .collect();
-    assert_eq!(list.len(), 123, "programs in the file");
+    assert_eq!(list.len(), 132, "programs in the file");
     list
 }
 
@@ -108,9 +110,10 @@ fn programs_answer_as_the_oracles() {
                         && let Some(p) = programs.get(i / modes.len())
                     {
                         let mode = &modes[i % modes.len()];
+                        let want = p.want[usize::from(mode[1] == "-O2")];
                         let got = answer(p, mode);
-                        if got != p.want {
-                            wrong.push(format!("{} {mode:?}: {got}, not {}", p.name, p.want));
+                        if got != want {
+                            wrong.push(format!("{} {mode:?}: {got}, not {want}", p.name));
                         }
                     }
                     wrong
@@ -311,6 +314,34 @@ fn a_module_carries_the_verdict() {
         let code = Command::new(d.join("a.exe")).status().unwrap().code();
         assert_eq!(code, Some(0), "{image:?}");
     }
+}
+
+/// An importer folds the initializer again with the whole module visible,
+/// as clang 22 and 19 do (spec/ast.md §9.2): the values are those of the
+/// text, and only `__builtin_constant_p` tells.
+#[test]
+fn an_importer_folds_again() {
+    let unit = "constexpr int f(int);\n\
+        export inline int ret() { const int v = f(0); return v; }\n\
+        export inline int plus() { const int v = f(0); return +v; }\n\
+        export inline int bcp() { const int v = f(0); return __builtin_constant_p(v) ? 30 : 55; }\n\
+        export template <class T> auto t() { const int v = f(0); return +v; }\n\
+        int early = sizeof(t<int>());\n\
+        constexpr int f(int) { return __builtin_is_constant_evaluated() ? 30 : 55; }\n";
+    let main = "extern \"C\" int printf(const char *, ...);\n\
+        int main() { printf(\"%d %d %d %d %d\", ret(), plus(), bcp(), t<int>(), t<long>()); }\n";
+    let d = scratch("importer");
+    let exe = |args: &[&str]| {
+        ok(&d, &[&["-std=c++20", "-O0", "-o", "a.exe"], args].concat());
+        String::from_utf8(Command::new(d.join("a.exe")).output().unwrap().stdout).unwrap()
+    };
+    std::fs::write(d.join("text.cpp"), unit.replace("export ", "") + main).unwrap();
+    assert_eq!(exe(&["text.cpp"]), "55 55 55 55 30");
+    std::fs::write(d.join("m.cppm"), format!("export module m;\n{unit}")).unwrap();
+    std::fs::write(d.join("main.cpp"), format!("import m;\n{main}")).unwrap();
+    ok(&d, &["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    ok(&d, &["-std=c++20", "-c", "m.cppm", "-o", "m.o"]);
+    assert_eq!(exe(&["-fmodule-file=m=m.pcm", "main.cpp", "m.o"]), "55 55 30 55 30");
 }
 
 /// An evaluation that a host call or a limit ends gives no verdict, and

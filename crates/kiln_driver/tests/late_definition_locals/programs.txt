@@ -1,7 +1,8 @@
 # Programs whose block-scope variables are initialized from something
 # defined later in the unit (tests/late_definition_locals.rs). A header
 # line is `==== <name> <answer>`: the exit code clang 22, clang 19 and
-# kiln give, or `reject`. ` kiln <answer> <WP>` after it: what kiln gives
+# kiln give, or `reject`; `<-O0>/<-O2>` where it depends on optimization
+# (`__builtin_constant_p`). ` kiln <answer> <WP>` after it: what kiln gives
 # today, and the package that changes it. 30 is the value with the later
 # definition, 55 the one without.
 
@@ -127,7 +128,7 @@ int g(){ for(const int v=f(0);;) return +v; }
 constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }
 int main(){ return g(); }
 
-==== r_static_const_ptr 55 kiln 30 WP-5584
+==== r_static_const_ptr 55
 constexpr int f(int);
 int g(){ static const int v=f(0); const int*p=&v; return *p; }
 constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }
@@ -257,7 +258,7 @@ int g(){ const int v=f(0); enum{ K=v }; return K; }
 constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }
 int main(){ return g(); }
 
-==== u_bcp 55
+==== u_bcp 55/30
 constexpr int f(int);
 int g(){ const int v=f(0); return __builtin_constant_p(v)?30:55; }
 constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }
@@ -350,7 +351,7 @@ template <class T> struct Inj { friend constexpr int flag(Tag) { return __builti
 int g(){ const int v=flag(Tag{}); Inj<int> inj; (void)inj; char c{v}; return c; }
 int main(){ return g(); }
 
-==== m_bcp 55
+==== m_bcp 55/30
 struct Tag { friend constexpr int flag(Tag); };
 template <class T> struct Inj { friend constexpr int flag(Tag) { return __builtin_is_constant_evaluated()?30:55; } };
 int g(){ const int v=flag(Tag{}); Inj<int> inj; (void)inj; return __builtin_constant_p(v)?30:55; }
@@ -674,26 +675,26 @@ int early=sizeof(t<int>());
 constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }
 int main(){ return t<int>()+t<long>()/5; }
 
-==== shared_static 61 kiln 36 WP-5584
+==== shared_static 61
 constexpr int f(int);
 template<class T> auto t(){ static const int v=f(0); const int*p=&v; return *p; }
 int early=sizeof(t<int>());
 constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }
 int main(){ return t<int>()+t<long>()/5; }
 
-==== defer_bcp_inline 55
+==== defer_bcp_inline 55/30
 constexpr int f(int); inline int g(){ const int v=f(0); return __builtin_constant_p(v)?30:55; } constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g(); }
 
-==== defer_bcp_lambda 55
+==== defer_bcp_lambda 55/30
 constexpr int f(int); auto l=[]{ const int v=f(0); return __builtin_constant_p(v)?30:55; }; constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return l(); }
 
-==== defer_bcp_method 55
+==== defer_bcp_method 55/30
 constexpr int f(int); struct S{ int g(){ const int v=f(0); return __builtin_constant_p(v)?30:55; } }; constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return S().g(); }
 
-==== defer_bcp_static 55
+==== defer_bcp_static 55/30
 constexpr int f(int); static int g(){ const int v=f(0); return __builtin_constant_p(v)?30:55; } constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g(); }
 
-==== defer_bcp_tmpl 55
+==== defer_bcp_tmpl 55/30
 constexpr int f(int); template<class T> auto g(){ const int v=f(0); return __builtin_constant_p(v)?30:55; } int x=sizeof(g<int>()); constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g<int>(); }
 
 ==== defer_ir_inline 55
@@ -707,3 +708,30 @@ constexpr int f(int); inline int g(){ const int&v=f(0); return v; } constexpr in
 
 ==== defer_ir_tmpl 55
 constexpr int f(int); template<class T> auto g(){ const int v=f(0); return +v; } int x=sizeof(g<int>()); constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g<int>(); }
+
+==== corner_now 55
+constexpr int f(int); int x=1; int g(){ const int v=__builtin_is_constant_evaluated()?x:f(0); return v; } constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g(); }
+
+==== corner_inline 55
+constexpr int f(int); int x=1; inline int g(){ const int v=__builtin_is_constant_evaluated()?x:f(0); return v; } constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g(); }
+
+==== corner_shared 66
+constexpr int f(int); int x=1; template<class T> int g(){ const int v=__builtin_is_constant_evaluated()?x:f(0); return v; } int e=sizeof(g<int>()); constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } int main(){ return g<int>()+g<long>()/5; }
+
+==== corner_friend_inline 55
+template<class T> struct A{ friend constexpr int h(T){ return __builtin_is_constant_evaluated()?30:55; } }; constexpr int h(int); inline int g(){ const int v=h(0); A<int> a; return v; } int main(){ return g(); }
+
+==== corner_friend_inline_bcp 55/30
+template<class T> struct A{ friend constexpr int h(T){ return __builtin_is_constant_evaluated()?30:55; } }; constexpr int h(int); inline int g(){ const int v=h(0); A<int> a; return __builtin_constant_p(v)?30:55; } int main(){ return g(); }
+
+==== corner_friend_inline_lambda 55
+template<class T> struct A{ friend constexpr int h(T){ return __builtin_is_constant_evaluated()?30:55; } }; constexpr int h(int); inline int g(){ const int v=h(0); A<int> a; auto l=[&]{ return v; }; return l(); } int main(){ return g(); }
+
+==== corner_friend_inline_sa55 reject
+template<class T> struct A{ friend constexpr int h(T){ return __builtin_is_constant_evaluated()?30:55; } }; constexpr int h(int); inline int g(){ const int v=h(0); A<int> a; static_assert(v==55); return v; } int main(){ return g(); }
+
+==== corner_friend_sa55 reject
+template<class T> struct A{ friend constexpr int h(T){ return __builtin_is_constant_evaluated()?30:55; } }; constexpr int h(int); int g(){ const int v=h(0); A<int> a; static_assert(v==55); return v; } int main(){ return g(); }
+
+==== corner_friend_vla 55
+template<class T> struct A{ friend constexpr int h(T){ return __builtin_is_constant_evaluated()?30:55; } }; constexpr int h(int); int g(){ const int v=h(0); A<int> a; int arr[v]; return sizeof(arr)/sizeof(int); } int main(){ return g(); }

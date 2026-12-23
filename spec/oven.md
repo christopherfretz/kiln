@@ -1117,10 +1117,7 @@ pays nothing for it.
   a fold (`int a[cx]` is folded to a constant array, `__builtin_constant_p(cx)`
   is true) while a strict read still faults with that note; an
   initializer that does not fold either (`const int cy = x;`) leaves an
-  external object. For an automatic variable the constant initialization is
-  tried once more first (WP-5606, `Oven::eval_var_init_as_declared`): if it
-  succeeds now, something defined after the declaration made it succeed,
-  the verdict of the declaration stands and the object is external. `__builtin_constant_p`'s speculation is itself a lax
+  external object. `__builtin_constant_p`'s speculation is itself a lax
   fold (`RunState::lax` and `Memory::lax` set for its region, as clang's
   `EvaluateBuiltinConstantP` folds): `__builtin_constant_p(d)` of
   `const double d = 2.5;` is true. Validation:

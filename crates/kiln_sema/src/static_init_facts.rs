@@ -117,10 +117,24 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(d) = self.ast.decls.var(v) else { return };
+        if self.has_static_storage(v) || d.spec.tls() != TlsKind::None {
+            self.settle_init(v, false);
+        }
+    }
+
+    /// [`Self::settle_static_init`] of an automatic variable that was not
+    /// constant at its declaration ([`Self::fix_local_init`]), wherever the
+    /// functions around it are emitted (spec/ast.md §9.2).
+    pub(crate) fn settle_local_init(&mut self, v: DeclId) {
+        self.settle_init(v, true);
+    }
+
+    /// Marks `v` final if the fallback fold of its initializer fails here
+    /// and, for one that is not `automatic`, `v` is emitted here.
+    fn settle_init(&mut self, v: DeclId, automatic: bool) {
+        let Some(d) = self.ast.decls.var(v) else { return };
         let Some(e) = d.init else { return };
-        if d.eval.state() != VarEvalState::NotConstant
-            || !(self.has_static_storage(v) || d.spec.tls() != TlsKind::None)
-        {
+        if d.eval.state() != VarEvalState::NotConstant {
             return;
         }
         let n = self.ast.decls.get(v);
@@ -132,13 +146,16 @@ impl Sema<'_, '_> {
             || self.has_errors_in(e)
             || self.ast.described_template(v).is_some()
             || self.in_template_pattern(v)
-            || !self.emitted_where_declared(v, e, ty)
+            || !(automatic || self.emitted_where_declared(v, e, ty))
         {
             return;
         }
         let foldable =
             self.is_fold_scalar(ty) || self.ast.exprs.get(e).kind() == ExprKind::InitListExpr;
-        if !foldable || self.fold_static_fallback(e).is_none() {
+        let folds = foldable
+            && if automatic { self.fold_local_fallback(e) } else { self.fold_static_fallback(e) }
+                .is_some();
+        if !folds {
             self.ast.decls.set_init_final(v);
         }
     }
