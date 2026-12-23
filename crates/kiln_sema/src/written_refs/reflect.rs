@@ -7,8 +7,7 @@
 use super::{DeclName, MeasuredName, Target};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{
-    QualLink, REF_DEPENDENT, REF_UNRESOLVED, RefQualifier, RefRole, TemplateIdRecognitionId,
-    WrittenRefId,
+    QualLink, REF_DEPENDENT, RefQualifier, RefRole, TemplateIdRecognitionId, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
@@ -222,9 +221,10 @@ impl Sema<'_, '_> {
             self.maybe_note_expr_spec_miss(e, Some(r));
             return false;
         };
-        if self.ast.written_refs.get(w).flags & (REF_DEPENDENT | REF_UNRESOLVED) != REF_DEPENDENT {
-            return false;
-        }
+        // `e` is a `DependentScopeDeclRefExpr`, whose entry is dependent
+        // (`act_on_reflect_dependent`): no operand resolved in the pattern
+        // gets here.
+        debug_assert!(self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0);
         // A substitution failure records nothing (§18.9.3), whatever the
         // name found.
         let target = if self.inst.stack.is_sfinae() && self.is_err_expr(r) {
