@@ -32,6 +32,27 @@ pub const PATCH: u32 = component(env!("CARGO_PKG_VERSION_PATCH"));
 /// for a build from a source archive without either.
 pub const GIT_SHA: Option<&str> = option_env!("KILN_BUILD_GIT_SHA");
 
+/// The identity of this build of kiln, or `None` when the build could not
+/// tell (spec/driver.md "Build identity"; WP-5749). Every file kiln stores
+/// and reads back (a precompiled header, a module file with its
+/// declaration image, a module cache entry) carries it, and a build reads
+/// only its own: which overload is chosen or what a constant evaluates to
+/// can change with any change of kiln, without a change of any file's
+/// layout. This function is the one source of it; [`kiln_pp::bmi::same_build`]
+/// is the one comparison.
+///
+/// It is [`GIT_SHA`]: two builds of one commit with different uncommitted
+/// changes are not told apart yet.
+pub fn build_id() -> Option<&'static str> {
+    GIT_SHA
+}
+
+/// [`build_id`] as a stored file spells it: empty for none, which
+/// [`kiln_pp::bmi::same_build`] never accepts.
+pub(crate) fn build_field() -> &'static str {
+    build_id().unwrap_or_default()
+}
+
 /// `(major, minor, patch)`.
 pub const fn triple() -> (u32, u32, u32) {
     (MAJOR, MINOR, PATCH)

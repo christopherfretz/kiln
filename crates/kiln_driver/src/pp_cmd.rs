@@ -604,6 +604,7 @@ impl Job<'_> {
             text: false,
             header_unit: None,
             image: a.bmi_image,
+            build: crate::version::build_field().to_owned(),
             image_version: Some(kiln_sema::MODULE_IMAGE_VERSION),
             no_unit_record: false,
         })

@@ -209,11 +209,18 @@ fn unesc(s: &str) -> Option<String> {
     Some(o)
 }
 
+/// Whether the record line `theirs` is that of the build whose line is
+/// `ours` and whose identity is `build`. Without an identity it never is:
+/// the lines of two such builds are equal, but the builds need not be
+/// ([`bmi::same_build`]).
+fn same_kiln(theirs: &str, ours: &str, build: Option<&str>) -> bool {
+    build.is_some() && theirs == ours
+}
+
 /// This kiln's identity line (a PCH from another one is rejected).
 pub(crate) fn kiln_line(args: &Args) -> String {
-    let sha = bmi::kiln_sha();
-    let sha = if sha.is_empty() { "-" } else { sha };
-    format!("{} {sha} -fclang-compat={}", bmi::KILN_VERSION, args.predef.clang_compat.major())
+    let build = crate::version::build_id().unwrap_or("unknown");
+    format!("{} {build} -fclang-compat={}", bmi::KILN_VERSION, args.predef.clang_compat.major())
 }
 
 impl Record {
@@ -1068,7 +1075,7 @@ fn check_config(
     e: &kiln_diag::DiagEngine<'_>,
 ) -> bool {
     let me = kiln_line(args);
-    if rec.kiln != me {
+    if !same_kiln(&rec.kiln, &me, crate::version::build_id()) {
         Diag::new(DiagId::drv_pch_different_branch, Span::INVALID).arg(&rec.kiln).arg(me).emit(e);
         return false;
     }
@@ -1410,6 +1417,15 @@ fn write_pch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WP-5749: two builds without an identity write equal lines, and
+    /// neither reads the other's PCH, nor its own.
+    #[test]
+    fn equal_lines_without_an_identity_are_not_the_same_kiln() {
+        assert!(same_kiln("1.2.3 abc", "1.2.3 abc", Some("abc")));
+        assert!(!same_kiln("1.2.3 abd", "1.2.3 abc", Some("abc")));
+        assert!(!same_kiln("1.2.3 unknown", "1.2.3 unknown", None));
+    }
 
     fn sample() -> Record {
         Record {

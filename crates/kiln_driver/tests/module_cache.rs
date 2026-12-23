@@ -348,6 +348,21 @@ fn changed_inputs_rebuild() {
     let r = remarks(&ok(&d, &args));
     assert!(r[0].starts_with("building 'std'"), "{r:?}");
     assert!(remarks(&ok(&d, &args))[0].starts_with("using"));
+    // Another build of kiln wrote the entry (WP-5749): a miss without a
+    // message, and its files are replaced, not kept beside the new ones.
+    let stamp = e[0].join("std.stamp");
+    let text = std::fs::read_to_string(&stamp).unwrap();
+    let mine = format!("build {}", kiln_driver::version::build_id().unwrap());
+    assert_eq!(text.lines().nth(1), Some(mine.as_str()));
+    std::fs::write(&stamp, text.replace(&mine, "build 0123456789ab")).unwrap();
+    let o = ok(&d, &args);
+    let r = remarks(&o);
+    assert!(r[0].starts_with("building 'std'"), "{r:?}");
+    assert!(!o.contains("another build") && !o.contains("error: "), "{o}");
+    assert_eq!(entries(&d.join("cache")), e);
+    assert_eq!(names(&e[0]), ["std.pcm", "std.stamp"]);
+    assert_eq!(std::fs::read_to_string(&stamp).unwrap(), text);
+    assert!(remarks(&ok(&d, &args))[0].starts_with("using"));
     // A different std.cppm, or a different configuration, is another key.
     std::fs::write(d.join("sys/usr/share/libc++/v1/std.cppm"), format!("{STD}// v2\n")).unwrap();
     ok(&d, &args);

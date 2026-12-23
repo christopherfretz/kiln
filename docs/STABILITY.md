@@ -62,7 +62,10 @@ of any of these. It may add new ones.
   is meant to be read only by the kiln build that wrote it; its format
   may change in any release, patch releases included. Build systems must
   not ship BMIs or cache them across kiln versions; rebuild them from the
-  interface sources.
+  interface sources. A BMI another build wrote, of the same version too, is
+  a fatal error that says to build it again; kiln's own cache of `std` is
+  rebuilt without a message. A precompiled header is tied to its build in
+  the same way.
 - **The declaration image (`-fkiln-bmi-image`) is experimental and
   opt-in.** It is off by default. With it, `--precompile` and
   `-fmodule-output` also write a serialized image of the module's

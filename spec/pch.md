@@ -567,6 +567,9 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
+Version 361 (WP-5749) has two new diagnostic ids, which change the
+schema hash; the layout is that of version 353.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -693,7 +696,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
 | written-reference enum fact evidence | `2` since WP-5111, present in C++ | extent and key accounting for reads of enum size, alignment, underlying and promoted types (spec/ast.md §18.14.11) |
 | written-reference folded operand coverage | `1` since WP-5244, present in C++ | marks dependent names inside instantiation-dependent arguments omitted from later substitution (spec/ast.md §18.19) |
-| kiln build | `kiln <version> <commit>` | the build that wrote it |
+| kiln build | `kiln <version> <build identity>` (spec/driver.md "Build identity"; WP-5749) | the build that wrote it; a consumer without an identity refuses every snapshot |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
 | member template default origins | `1` since WP-4637, present for C++ | the origin of an instantiated member-template parameter with a substituted default, including when written-reference recording is disabled |
@@ -975,7 +978,7 @@ legitimately depend on the invocation:
 |---|---|
 | the record's `cwd` line and the identity's `working directory` | the absolute working directory |
 | each `file` line | the file's absolute path, size, modification time (nanoseconds) and content |
-| the record's `kiln` line, the identity's `kiln build` | the kiln version and commit |
+| the record's `kiln` line, the identity's `kiln build` | the kiln version and build identity (spec/driver.md "Build identity") |
 | the identity's `include search path`, `predefined macros`, `target`, `options` | the command line and what it resolves to: the search directories as found (absolute where the toolchain's are), the target, the predefines |
 | the identity's `reproducible time`; the text of `__DATE__`, `__TIME__` and `__TIMESTAMP__` the header expanded | `-fkiln-reproducible-time`, `KILN_REPRODUCIBLE_TIME`, `SOURCE_DATE_EPOCH` (spec/driver.md "Reproducible time"); without them, the time of the build and the header's modification time |
 | the roots' file names (and `__FILE__` spellings) | the names as the header and the search list spell them: relative for a relative `-I`, absolute for an absolute one; `-fmacro-prefix-map` rewrites `__FILE__` |

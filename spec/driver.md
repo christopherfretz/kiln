@@ -4624,6 +4624,38 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
   `long_version()` is `<v> (<sha>)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
 
+### Build identity
+
+Every file kiln stores and reads back holds results of the build that
+wrote it, and what a constant evaluates to or which function a call
+chooses can change with any change of kiln, without a change of a file's
+layout or of the version. So each carries the identity of its build, and
+a build reads only its own files (WP-5749).
+
+- `kiln_driver::version::build_id()` is the one source of the identity:
+  `GIT_SHA`, or `None` when the build recorded none.
+- `kiln_pp::bmi::same_build(writer, reader)` is the one comparison. No
+  identity equals nothing, another missing one included: such a build
+  refuses every stored file, its own too, and does not use the cache of
+  `std`.
+- `kiln_pp` and the crates above it do not have the identity compiled in;
+  the driver hands it down in `ModuleOptions::build`. A program that uses
+  `kiln_pp` or `kiln_parse` without the driver sets the field itself; left
+  empty, every module file is refused, with an error that names the field.
+  A program that links the driver and calls `front_end::run_front_end` has
+  the driver's identity: it reads the module files of the `kiln++` built
+  from the same sources, and no others.
+
+| the file | where the identity is | another build's file |
+|---|---|---|
+| a module file, with its constants and declaration image | its header | a fatal error (spec/modules.md §11.4) |
+| an entry of the `std` cache | its stamp | a miss: built again and written over, without a message (spec/modules.md §11.12) |
+| a precompiled header's record | its `kiln` line (`unknown` for none) | the "different branch" error ("Precompiled headers") |
+| a precompiled header's snapshot | its `kiln build` component | the header is processed again, with `-Wpch-snapshot-unused` (spec/pch.md) |
+
+The kiln version and the format versions are compared first, so a file of
+another version or layout keeps its own message.
+
 ## Identity (operator decision Q3, WP-920)
 
 kiln keeps clang's macros, so headers and build systems that test them

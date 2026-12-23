@@ -519,7 +519,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
-pub(crate) const FORMAT_VERSION: u32 = 353;
+/// Version 361 (WP-5749) has two new diagnostic ids (`DiagId`'s schema
+/// hash).
+pub(crate) const FORMAT_VERSION: u32 = 361;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -841,7 +843,7 @@ fn identity_and_list(
         ODR_USE_RECORDS,
         if args.records_odr_uses() { ODR_USE_RECORDS_VERSION } else { "off" }.to_owned(),
     );
-    add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
+    add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, crate::version::build_field()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
     add("language", format!("{std:?}"));
@@ -1517,6 +1519,10 @@ fn snapshot_head(
     };
     let (theirs, ours) = (without(&id, skip), without(&mine, skip));
     let owned = |v: Vec<&(String, String)>| v.into_iter().cloned().collect::<Vec<_>>();
+    if crate::version::build_id().is_none() {
+        // Two builds without an identity are equal by their text only.
+        return Err((Refusal::configuration("this kiln has no build identity"), false));
+    }
     if let Some(why) = first_difference(&owned(theirs), &owned(ours)) {
         return Err((Refusal::configuration(why), false));
     }

@@ -286,7 +286,8 @@ compile with different options is an error naming each option, as in
 clang. A missing, damaged or clang-built module file is a fatal error,
 never a crash. Module files may only be read by the kiln build that wrote
 them ([STABILITY.md](STABILITY.md#not-covered-may-change-in-any-release)).
-Rebuild them when you upgrade kiln.
+Rebuild them when you upgrade kiln: another build's file is the fatal
+error `module file 'm.pcm' was written by another build of kiln (...)`.
 
 **Dependency scanning.** `kiln-scan-deps` is kiln's clang-scan-deps:
 `kiln-scan-deps -format=p1689 -- kiln++ <flags> -c m.cppm` prints the

@@ -18,11 +18,13 @@
 //! Layout: `<root>/<key>/<name>.pcm` and `<root>/<key>/<name>.stamp`.
 //! `<root>` is `-fmodules-cache-path=`, else `$XDG_CACHE_HOME/kiln/modules`,
 //! else `$HOME/.cache/kiln/modules`. `<key>` hashes everything that
-//! decides the module file's content: the kiln executable's identity, the
+//! decides the module file's content: the kiln version and executable path, the
 //! fingerprint (spec/modules.md §11.4), the predefines (every `-D`, `-U`,
 //! `-include` and target macro), the header search list, and the libc++
 //! module directory with the text of its `std.cppm` and
-//! `std.compat.cppm`. The stamp names the module file by its size and
+//! `std.compat.cppm`. The stamp names the build of kiln that wrote
+//! the entry (spec/driver.md "Build identity"; another build's entry is a
+//! miss and is written over), then the module file by its size and
 //! trailing checksum (its content), then lists every file the build read
 //! with its size and modification time (clang's module-cache validation);
 //! a hit needs every one unchanged, so a libc++ header edited in place
@@ -30,7 +32,7 @@
 //!
 //! Concurrency (WP-1074): a hit takes no lock. It reads the stamp first
 //! and the module file second; the stamp vouches for the module file's
-//! bytes, and every compile building one key writes the same bytes, so a
+//! bytes, and every compile of one kiln build building one key writes the same bytes, so a
 //! module file renamed into place by any of them matches any of their
 //! stamps. A miss takes the entry's `<name>.lock` (an advisory `flock`,
 //! released by the kernel when its holder dies), checks the entry again,
@@ -78,7 +80,7 @@ use crate::toolchain::{LangStd, Toolchain};
 /// The first line of a stamp file.
 /// Version 2 (WP-1074) names the module file by its checksum, not its
 /// modification time.
-const STAMP_MAGIC: &str = "kiln-module-cache-stamp 2";
+const STAMP_MAGIC: &str = "kiln-module-cache-stamp 3";
 
 /// How long a miss waits for another compile building the same module
 /// before it builds the module from its source instead.
@@ -200,19 +202,10 @@ pub(crate) fn for_job(
     if a.scan_deps {
         return None;
     }
+    // A build without an identity shares no file with a later compile.
+    crate::version::build_id()?;
     let root = cache_root(a)?;
-    let mut config = String::new();
-    let exe = std::env::current_exe().ok();
-    let meta = exe.as_ref().and_then(|e| std::fs::metadata(e).ok());
-    let _ = writeln!(
-        config,
-        "kiln {} {}\nexe {} {} {}",
-        kiln_pp::bmi::KILN_VERSION,
-        kiln_pp::bmi::kiln_sha(),
-        exe.as_ref().map_or_else(String::new, |e| e.display().to_string()),
-        meta.as_ref().map_or(0, std::fs::Metadata::len),
-        meta.as_ref().map_or_else(String::new, mtime_text),
-    );
+    let mut config = program_key(std::env::current_exe().ok().as_deref());
     for (k, v) in fingerprint {
         let _ = writeln!(config, "fingerprint {k} {v}");
     }
@@ -250,6 +243,18 @@ pub(crate) fn for_job(
     Some(kiln_pp::StdModuleCache(Rc::new(move |name: &str, source: &Path| {
         cache.lookup(name, source).map(|(path, inputs)| kiln_pp::StdModuleFile { path, inputs })
     })))
+}
+
+/// The part of the key that names the program: its version and path. Not
+/// its build, size or time: a rebuilt kiln finds the entry of the build it
+/// replaced, whose stamp names that build, and writes its own over it, so
+/// the cache does not grow with every build.
+fn program_key(exe: Option<&Path>) -> String {
+    format!(
+        "kiln {}\nexe {}\n",
+        kiln_pp::bmi::KILN_VERSION,
+        exe.map_or_else(String::new, |e| e.display().to_string()),
+    )
 }
 
 impl StdCache {
@@ -593,7 +598,8 @@ fn stamp_inputs(source: &Path, files: &[String]) -> Vec<String> {
 /// the build read ([`stamp_inputs`]). Written atomically, after `pcm`.
 fn write_stamp(stamp: &Path, pcm: &Path, inputs: &[String]) -> std::io::Result<()> {
     let bad = || std::io::Error::other("a file the build read cannot be stamped");
-    let mut text = format!("{STAMP_MAGIC}\n");
+    let build = crate::version::build_id().ok_or_else(bad)?;
+    let mut text = format!("{STAMP_MAGIC}\nbuild {build}\n");
     let pcm_line = pcm_line(pcm).ok_or_else(bad)?;
     let _ = writeln!(text, "{pcm_line}");
     for f in inputs {
@@ -604,12 +610,17 @@ fn write_stamp(stamp: &Path, pcm: &Path, inputs: &[String]) -> std::io::Result<(
 }
 
 /// The files the build read, in the stamp's order, when `stamp` is a
-/// stamp whose first entry is `pcm`, with the checksum `pcm` has now,
+/// stamp of this build of kiln whose first entry is `pcm`, with the checksum `pcm` has now,
 /// and whose every other file is unchanged; else `None`.
 fn stamp_valid(stamp: &Path, pcm: &Path) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(stamp).ok()?;
     let mut lines = text.lines();
     if lines.next() != Some(STAMP_MAGIC) {
+        return None;
+    }
+    // Another build of kiln wrote the entry: it is built again.
+    let writer = lines.next()?.strip_prefix("build ")?;
+    if !kiln_pp::bmi::same_build(writer, crate::version::build_field()) {
         return None;
     }
     let mut first = true;

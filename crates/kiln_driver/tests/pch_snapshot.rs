@@ -924,6 +924,49 @@ static_assert(alignof(typename [: saved :]) == 16);
         );
     }
 
+    /// WP-5749: a PCH another build of the same kiln version wrote is
+    /// refused with the compiler at the same path: by the record's line,
+    /// clang's "different branch" error, and, with that check off, by the
+    /// snapshot's identity, which replays the header.
+    #[test]
+    fn another_build_at_the_same_path() {
+        let d = built("another-build", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let mine = kiln_driver::version::build_id().expect("a test build knows its sources");
+        let other = "0".repeat(mine.len());
+        let version = env!("CARGO_PKG_VERSION");
+        let compile = |file: &str, extra: &[&str]| {
+            let mut a = vec!["-std=c++20", "-isystem", "sys", "-include-pch", file, "-v"];
+            a.extend_from_slice(extra);
+            a.extend_from_slice(&["-S", "-emit-llvm", "t.cpp", "-o", "-"]);
+            kiln(&d, &a)
+        };
+        let own = compile("h.pch", &[]);
+        assert_eq!(note(&own), USED, "{}", own.stderr);
+        let line = |l: &str| l.starts_with("kiln ").then(|| l.replace(mine, &other));
+        std::fs::write(d.join("record.pch"), with_record_line(&pch, line)).unwrap();
+        let o = compile("record.pch", &[]);
+        assert_eq!(o.code, 1, "{}", o.stderr);
+        let want = format!(
+            "error: PCH file built from a different branch ({version} {other} -fclang-compat=22) \
+             than the compiler ({version} {mine} -fclang-compat=22)"
+        );
+        assert!(o.stderr.contains(&want), "{}", o.stderr);
+        assert!(o.stdout.is_empty(), "{}", o.stdout);
+        let (from, to) = (mine.as_bytes().to_vec(), other.as_bytes().to_vec());
+        let section = move |s: &[u8]| {
+            let at = s.windows(from.len()).position(|w| w == from.as_slice()).unwrap();
+            [&s[..at], &to[..], &s[at + to.len()..]].concat()
+        };
+        std::fs::write(d.join("both.pch"), with_section(&with_record_line(&pch, line), section))
+            .unwrap();
+        let o = compile("both.pch", &["-Xclang", "-fno-validate-pch"]);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(note(&o).starts_with("not used: kiln build differs"), "{}", o.stderr);
+        assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{}", o.stderr);
+        assert_eq!(o.stdout, own.stdout);
+    }
+
     /// `=check`: clean when the snapshot and replay agree; a system header
     /// changed behind the recorded time makes them differ, an error naming
     /// the first differing line.
