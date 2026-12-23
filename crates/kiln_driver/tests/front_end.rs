@@ -1481,11 +1481,11 @@ fn module_files_of_this_and_another_build() {
     let cl = argv(&["-std=c++26", "-fsyntax-only", &named, &main]);
     let r = run_front_end("kiln++", &cl, quiet(), |fe| has_decl(fe.ast, "k")).unwrap();
     assert_eq!((r.errors, r.value), (0, Some(true)), "{:?}", r.first_error);
-    let mut c = kiln_pp::bmi::read(&std::fs::read(&pcm).unwrap()).unwrap();
+    let mut capsule = kiln_pp::bmi::read(&std::fs::read(&pcm).unwrap()).unwrap();
     let mine = kiln_driver::version::build_id().unwrap();
-    assert_eq!(c.build, mine);
-    c.build = "0123456789ab".to_owned();
-    std::fs::write(&pcm, kiln_pp::bmi::write(&c)).unwrap();
+    assert_eq!(capsule.build, mine);
+    capsule.build = "0123456789ab".to_owned();
+    std::fs::write(&pcm, kiln_pp::bmi::write(&capsule)).unwrap();
     let r = run_front_end("kiln++", &cl, quiet(), |_| ()).unwrap();
     assert_eq!(r.errors, 1);
     let what = format!("{:?}", r.first_error);

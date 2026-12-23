@@ -78,7 +78,8 @@ pub(crate) fn source_digest(
         add(f.as_bytes());
         add(&std::fs::read(&path).ok()?);
     }
-    Some(lanes.iter().map(|h| format!("{:016x}", h.finish())).collect())
+    let [a, b] = lanes.map(|h| h.finish());
+    Some(format!("{a:016x}{b:016x}"))
 }
 
 /// Adds the files below `crates/dir`, spelled from `crates`; hidden ones

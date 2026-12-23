@@ -355,10 +355,10 @@ fn changed_inputs_rebuild() {
     let mine = format!("build {}", kiln_driver::version::build_id().unwrap());
     assert_eq!(text.lines().nth(1), Some(mine.as_str()));
     std::fs::write(&stamp, text.replace(&mine, "build 0123456789ab")).unwrap();
-    let o = ok(&d, &args);
-    let r = remarks(&o);
+    let out = ok(&d, &args);
+    let r = remarks(&out);
     assert!(r[0].starts_with("building 'std'"), "{r:?}");
-    assert!(!o.contains("another build") && !o.contains("error: "), "{o}");
+    assert!(!out.contains("another build") && !out.contains("error: "), "{out}");
     assert_eq!(entries(&d.join("cache")), e);
     assert_eq!(names(&e[0]), ["std.pcm", "std.stamp"]);
     assert_eq!(std::fs::read_to_string(&stamp).unwrap(), text);
