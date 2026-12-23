@@ -2139,6 +2139,29 @@ fn kind2_older_image_replays_capsule() {
     );
 }
 
+/// Version 225 is the last image whose source-location values are those of
+/// the start of a macro invocation: it is replayed from the source capsule,
+/// which gives today's (WP-5556). The number is written out, so the test
+/// fails if `MODULE_IMAGE_VERSION` goes back to it.
+#[test]
+fn kind2_image_225_replays_capsule() {
+    use kiln_pp::bmi;
+    let d = setup_im("image-225");
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
+    let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
+    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+    image.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
+    std::fs::write(d.join("225.pcm"), bmi::write(&c)).unwrap();
+    let args = ["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=225.pcm", "u.cpp"];
+    let o = kiln(&d, &args);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stderr.contains("replayed 'im': its declaration image version is 225, expected "),
+        "{}",
+        o.stderr
+    );
+}
+
 /// A damaged image section behind a valid checksum is the corrupt-file
 /// error (or, for a flip that still decodes, at worst a different
 /// module), never a panic.
@@ -4374,6 +4397,34 @@ fn source_header_unit_compares_only_observed_file_spellings() {
                 assert_eq!(output.code, 0, "{imports:?}: {}", output.stderr);
             }
         }
+    }
+}
+
+/// The file of a source-location builtin in a macro invocation is that of
+/// the invocation's end (WP-5556): the header unit's own path here, though
+/// the builtin is written in a file it includes. A second import under
+/// another spelling would change the value, so it is refused.
+#[test]
+fn header_unit_path_observed_at_the_end_of_a_macro_invocation() {
+    let d = scratch("header-unit-observed-invocation-end");
+    let unit = "#define ID(...) __VA_ARGS__\n#include \"open.inc\"\n); }\n";
+    std::fs::write(d.join("hu.h"), unit).unwrap();
+    std::os::unix::fs::symlink("hu.h", d.join("hv.h")).unwrap();
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nimport \"hv.h\";\n").unwrap();
+    for (builtin, observer) in [
+        ("__builtin_FILE()", "__builtin_FILE"),
+        ("__builtin_FILE_NAME()", "__builtin_FILE_NAME"),
+        ("__builtin_source_location()", "__builtin_source_location"),
+    ] {
+        let open = format!("#include <source_location>\ninline auto f() {{ return ID({builtin}\n");
+        std::fs::write(d.join("open.inc"), open).unwrap();
+        let output = kiln(&d, &["-fsyntax-only", "u.cpp"]);
+        assert_eq!(output.code, 1, "{builtin}: {}", output.stderr);
+        assert!(
+            output.stderr.contains(&format!("primary header path observed by {observer}: ")),
+            "{builtin}: {}",
+            output.stderr
+        );
     }
 }
 
