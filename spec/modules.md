@@ -1276,8 +1276,9 @@ preprocessing, so that replaying it is the original compile:
   it (`-D`, `-U` and `-include` included), so the unit sees the macros it
   was built with whatever the importer defines (the isolation [module]
   requires and clang's BMI has);
-- the flags fingerprint (§11.4) and the kiln version (`CARGO_PKG_VERSION`
-  plus the git sha when the build recorded one);
+- the flags fingerprint (§11.4) and the kiln version (`CARGO_PKG_VERSION`)
+  and the identity of the kiln build that wrote it (spec/driver.md "Build
+  identity");
 - the named-module imports of the unit, each with the path it was found
   at (a source or a module file);
 - the file table: the spelled path, exporter absolute disk path (empty
@@ -1323,7 +1324,8 @@ the module's buffer, quoted lookups inside it start from the directory
 of its live path. Recorded locations retain their display name.
 The replayed unit enters its own `<built-in>` buffer, holding the
 recorded predefines, instead of the importer's. A request missing from the log
-(possible only for a hand-made file) is "file not found". The resolver of
+(possible only for a hand-made file: another build's file, whose log may
+lack one, is refused before, §11.4) is "file not found". The resolver of
 the enclosing named-module unit also serves header units nested in a
 capsule unit. Diagnostic suggestions (`missing '#include <h>'`, §5) still
 use the real header search.
@@ -1338,9 +1340,9 @@ All integers are little-endian. A file is:
 
 ```
 magic      8 bytes   "KILNBMI\0"
-format     u32       3 (header-unit input evidence, WP-4188)
+format     u32       4 (the build identity is compared, WP-5749)
 kind       u8        1 = source capsule, 2 = capsule plus sections (§11.11)
-header     version string, sha string, module key, unit kind (u8)
+header     version string, build identity string, module key, unit kind (u8)
 body       optional header-input digest (u64), predefines, fingerprint, imports, files,
            include log, embed log
 sections   kind 2 only: u32 count (at least 1), then per section
@@ -1430,13 +1432,31 @@ for a driver input):
 | no module file or source found | `fatal error: module 'M' not found` (§2, unchanged) |
 | `-fmodule-file=` names a missing file | `fatal error: module file 'x.pcm' not found` |
 | the file holds another module | `fatal error: module file 'x.pcm' holds module 'N', not 'M'` |
-| built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 2` |
+| built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 4` |
+| read by a program without a build identity | `fatal error: module file 'x.pcm' cannot be read: this program has no kiln build identity: kiln was built without all of its sources ('--version' says 'Build: none'), or the program does not set kiln_pp::ModuleOptions::build` |
+| written by another build of this version, or by one without an identity (`unknown`) | `fatal error: module file 'x.pcm' was written by another build of kiln (B1); this is build B2: build the module file again` |
 | bad checksum, truncated, malformed | `fatal error: module file 'x.pcm' is corrupt: <reason>` |
 | clang's PCM (`CPCH` magic) | `fatal error: module file 'x.pcm' was built by clang; kiln reads only its own module files` |
 | a `.pcm` input that is not a kiln module file | `fatal error: 'x.pcm' is not a kiln module file` |
 
-A capsule is source, so a git-sha difference is harmless and is not
-checked; the sha is shown only in `-v` output.
+A capsule is not only source, so it is read only by the build of kiln
+that wrote it (WP-5749). Its constants (§11.11) and its declaration image
+are results of that build. So are the predefined macros and the include
+and embed logs a replay takes from it: a build that defines a macro
+otherwise, or asks for a header the writer did not ask for, would
+otherwise get the writer's answer, or "not found", without a message. The
+check compares build identities (spec/driver.md "Build identity") after
+the format and kiln versions and before anything else of the file; a build
+without an identity reads no module file. It is one check in
+`load_capsule` (`kiln_pp`), which every way to a module file goes through:
+
+| the file is found by | another build's file |
+|---|---|
+| `-fmodule-file=`, for a named module or a header unit | the fatal error above |
+| `-fprebuilt-module-path=` | the fatal error above; no other directory is tried |
+| the path a module file recorded for one it imports | the fatal error above, for the imported file |
+| a `.pcm` as the input | the fatal error above, without a location |
+| kiln's own cache of `std` and `std.compat` (§11.12) | a miss: the entry's stamp names another build, so the unit is built again and written over the entry, with nothing but the `-v` remark of a miss |
 
 ### 11.5 Ownership and codegen across TUs
 
@@ -2238,7 +2258,7 @@ signedness, `char8_t`, sized deallocation, freestanding, reflection
 flags, `-fclang-compat=` and kiln build. Named capsule replay uses the
 writer's predefines and file texts (§11.2). Header units resolve
 dependencies in the enclosing unit's context. Their carried results
-apply only with the format-3 preprocessing digest and verification of
+apply only with the preprocessing digest (format 3, WP-4188) and verification of
 the other inputs described in §11.6. The kiln version
 check covers the Oven. A kiln that evaluates differently is a different
 version. Two inputs outside the fingerprint remain part of a reused
@@ -7092,8 +7112,11 @@ dependency scanning, which imports nothing.
 two FNV-1a-64 variants, and it covers everything that decides the
 module file's bytes:
 
-- kiln's identity: version, commit, and the executable's path, size and
-  mtime, so a rebuilt kiln never reads an older one's files;
+- kiln's version and the executable's path, not its build: a rebuilt kiln
+  at one path finds the entry of the build it replaced, sees in the stamp
+  that another build wrote it, and writes its own over it, so the cache
+  does not grow with every build (WP-5749). Without a build identity
+  (spec/driver.md "Build identity") the cache is off;
 - the §11.4 fingerprint pairs;
 - the predefines text (every `-D`, `-U`, `-include` and target macro);
 - the header search list (the `-v` text);
@@ -7108,11 +7131,12 @@ length-prefixed, so no two configurations collide by concatenation.
 change it.
 
 **Stamp.** Beside `<name>.pcm`, `<name>.stamp` holds a magic line
-(`kiln-module-cache-stamp 2`), then `<size> <checksum> <path>` for the
+(`kiln-module-cache-stamp 3`), then `build <identity>` for the build of
+kiln that wrote the entry, then `<size> <checksum> <path>` for the
 module file, where `<checksum>` is its trailing §11.3 checksum in hex,
 then one `<size> <mtime> <path>` line for every file the build read.
 These are the dependency list of an `-MD` with system headers, plus the
-source. A hit needs the stamp valid, the module file's size and checksum
+source. A hit needs the stamp valid, its build this one, the module file's size and checksum
 the stamp's, every other file unchanged, and the module file's first
 bytes kiln's magic. So a libc++ header edited in place, or a damaged
 module file, is a miss. This is clang's module-cache validation (size
@@ -7143,7 +7167,10 @@ many compiles that miss the same entry at once. The rules:
   neither is ever torn, and the stamp names the module file by its
   content. A module file renamed into place after the stamp was read
   either has the same bytes (the writer is deterministic: every compile
-  of one key writes the same file) or fails the stamp and is a miss.
+  of one key by one build writes the same file) or fails the stamp and is
+  a miss. One that another build of kiln renames into place after the
+  lookup is found by its own build identity when it is read; the importer
+  then builds the module from its source (part A), without an error.
 - **A miss takes the entry lock.** `<name>.lock` in the entry, an
   advisory exclusive lock (`flock`, `File::try_lock`, polled with a
   back-off of 1 to 50 ms). The kernel releases it when its holder exits,

@@ -125,6 +125,10 @@ mod null_compare;
 mod null_deref;
 mod nullability;
 mod odr_uses;
+/// Whether this build has the mutation of the odr-use verifier's test,
+/// which changes what a program means: the driver names it in the identity
+/// of the build (spec/driver.md "Build identity", WP-5749).
+pub const ODR_VERIFY_MUTATION: bool = cfg!(feature = "odr-verify-mutation");
 mod oven_bridge;
 pub mod overload;
 mod packed;

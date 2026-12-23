@@ -76,6 +76,17 @@ pub struct ModuleOptions {
     /// module file's declaration image when it has one and the name gate
     /// passes (spec/modules.md §11.11 "Part 2a"); otherwise replay.
     pub image: bool,
+    /// The identity of the kiln build this is, from the program's top
+    /// (`kiln_driver::version::build_id`; spec/driver.md "Build
+    /// identity"): written into a module file and compared when one is
+    /// read ([`bmi::same_build`]).
+    ///
+    /// The driver sets it to `kiln_driver::version::build_id()`; a program
+    /// that uses this crate or `kiln_parse` without the driver sets it
+    /// itself, to a text that changes whenever the kiln it links does.
+    /// Left empty (the default), every module file is refused with an
+    /// error that names this field.
+    pub build: String,
     /// The consumer's declaration image format, when supplied by sema.
     pub image_version: Option<u32>,
     /// The toolchain's module-file cache for libc++'s `std` and
@@ -1163,7 +1174,7 @@ impl Preprocessor<'_, '_> {
             rec.imports.push((key.to_owned(), source.display().to_string()));
         }
         let cached = self.cached_std(key, &source);
-        let path = cached.as_ref().map_or(source, |c| c.path.clone());
+        let path = cached.as_ref().map_or_else(|| source.clone(), |c| c.path.clone());
         let shown = path.display().to_string();
         match bmi::sniff(&self.sm.work_dir().join(&path)) {
             bmi::Sniffed::Kiln => {
@@ -1185,6 +1196,14 @@ impl Preprocessor<'_, '_> {
                     cache_inputs: cached.as_ref().map(|c| c.inputs.as_slice()),
                 });
                 let read = bmi::read_file_with_digest(&self.sm.work_dir().join(&path));
+                // Another build of kiln may have replaced the cache's entry
+                // since it was looked up: that is no error (§11.12).
+                let replaced =
+                    cached.is_some() && read.as_ref().is_ok_and(|(c, ..)| !self.wrote_here(c));
+                if replaced && let Ok(file) = self.sm.load_file(&source) {
+                    self.begin_unit(key.to_owned(), false, file, span, None);
+                    return;
+                }
                 let Some(c) = self.load_capsule(&shown, read, Some(key), span) else { return };
                 self.begin_capsule_unit(key.to_owned(), shown, c, span);
             }
@@ -1231,6 +1250,12 @@ impl Preprocessor<'_, '_> {
         self.begin_unit(key.to_owned(), false, file, span, None);
     }
 
+    /// Whether this build of kiln wrote the module file `c`.
+    fn wrote_here(&self, c: &Capsule) -> bool {
+        let build = self.modules.as_ref().map_or("", |m| m.opts.build.as_str());
+        c.version == bmi::KILN_VERSION && bmi::same_build(&c.build, build)
+    }
+
     /// Checks the module file `path` as read (`read`), expected to hold
     /// module `expected` when that is known (spec/modules.md §11.4); every
     /// failure is diagnosed at `span`.
@@ -1269,6 +1294,24 @@ impl Preprocessor<'_, '_> {
                 .arg(path)
                 .arg(&c.version)
                 .arg(bmi::KILN_VERSION);
+            self.emit(d);
+            return None;
+        }
+        // The one check of a module file's writer: every way to a module
+        // file (`-fmodule-file=`, a prebuilt path, the path another module
+        // file recorded, a header unit's, the `std` cache's, a `.pcm`
+        // input) comes through here, and its sections, the declaration
+        // image among them, are read only after it.
+        let build = self.modules.as_ref().map_or("", |m| m.opts.build.as_str());
+        if !bmi::same_build(&c.build, build) {
+            // The writer is not at fault when the reader has no identity:
+            // building the file again would not help.
+            let d = if build.is_empty() {
+                Diag::new(DiagId::pp_module_file_no_build, span).arg(path)
+            } else {
+                let writer = if c.build.is_empty() { "unknown" } else { c.build.as_str() };
+                Diag::new(DiagId::pp_module_file_build, span).arg(path).arg(writer).arg(build)
+            };
             self.emit(d);
             return None;
         }
@@ -1765,7 +1808,7 @@ impl Preprocessor<'_, '_> {
             .collect();
         Some(Capsule {
             version: bmi::KILN_VERSION.to_owned(),
-            sha: bmi::kiln_sha().to_owned(),
+            build: m.opts.build.clone(),
             module,
             kind,
             header_input_digest: if kind == UnitKind::HeaderUnit

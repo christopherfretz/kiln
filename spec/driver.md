@@ -3479,7 +3479,8 @@ replays are in spec/pch.md.
 - **`-include-pch <dir>`** uses the first file in `<dir>` that is a kiln
   PCH whose language options, target and macros match the compile (the
   checks of Diagnostics steps 1-4, silently; with `-fno-validate-pch` the
-  first readable record). clang takes the directory's order; kiln takes
+  first readable record), and one of another build of kiln only when no
+  PCH of this build does. clang takes the directory's order; kiln takes
   file names in sorted order, so the choice is reproducible. With none:
   `error: no suitable precompiled header file found in directory
   '<dir>'`.
@@ -3533,7 +3534,11 @@ says "precompiled file"):
      header built by clang; kiln reads only its own precompiled headers`.
    - A corrupt record: `fatal error: malformed or corrupted AST file:
      '<why> in kiln PCH record 'p.pch''`.
-2. **Language options.** For the first option that differs: `error: C++20
+2. **Clang level, then language options.** A PCH built at another
+   `-fclang-compat` level is `error: PCH file built from a different
+   branch (<theirs>) than the compiler (<ours>)`. Another build of kiln is
+   no error: the header is processed again, with a warning (spec/pch.md
+   "Consumer"). For the first option that differs: `error: C++20
    was enabled in PCH file but is currently disabled` (a bool), or
    `error: OptimizationLevel differs in precompiled file 'p.pch' vs.
    current file` (a value). In clang 19, `-O` shows up as
@@ -4565,9 +4570,13 @@ and `codegen`.
   Thread model: posix
   InstalledDir: <dir of the executable>
   LLVM backend: <major> (<llvm dir>)
+  Build: <12 digits> (<commit>)
   ```
 
-  The last line (WP-1016) names the installation "LLVM discovery"
+  The `Build:` line is always the last (WP-5749): the first 12 digits of
+  the build identity ("Build identity") and `GIT_SHA` when it is known, or
+  `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
+  (WP-1016) names the installation "LLVM discovery"
   selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
   22)`. It never says `clang version` (the identity rule, "Identity").
 
@@ -4623,6 +4632,71 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
   else none; a build without git or `.git` records nothing and succeeds.
   `long_version()` is `<v> (<sha>)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
+
+### Build identity
+
+Every file kiln stores and reads back holds results of the build that
+wrote it, and what a constant evaluates to or which function a call
+chooses can change with any change of kiln, without a change of a file's
+layout or of the version. So each carries the identity of its build, and
+a build reads only its own files (WP-5749).
+
+- `kiln_driver::version::build_id()` is the one source of the identity: a
+  digest of kiln's own sources, which `crates/kiln_driver/build.rs` makes
+  (`src/source_digest.rs`) and records in the binary. It covers the
+  manifest, build script and `src` tree of every `kiln_*` crate, the
+  workspace's manifest, lock file and toolchain file, the header compiled
+  into the binary, and the pointer width and byte order of the machine
+  kiln is built for. So it needs no git, tells uncommitted changes apart,
+  and is the same for a copy of the sources in another directory, for a
+  debug and a release build, and for another program that links the same
+  kiln. Tests, hidden files, the time, the host and the build directory are
+  not in it. Any change of a covered byte is another identity, one of a
+  comment or of line endings too: that costs a rebuild, never a wrong
+  answer. A distribution that patches kiln's sources has its own identity.
+- `None` when a `kiln_*` crate another one depends on is not beside the
+  driver's (one crate vendored alone): the build warns, and `--version`
+  says `Build: none`.
+- A cargo feature that changes what a program means is named after the
+  digest: `+odr-verify-mutation` (`kiln_sema::ODR_VERIFY_MUTATION`), which
+  drops records on purpose. The others are not named: `op-stats`, `split`,
+  `inst-work-counter` and `pp-profile` only count or time,
+  `leaf-check` compares two answers and stops on a difference,
+  `std-intern` keeps the same types in another table, and `dist` leaves
+  out the source tree's path. `tests/build_identity.rs` fails for a
+  feature that is in neither list, and for a file outside the `src`
+  trees that is compiled in and not in the digest.
+- A limit: when kiln is a git dependency of another workspace, that
+  workspace's lock file chooses the version of `hashbrown`, the one crate
+  from outside that the driver links, and a build script cannot see the
+  choice. It reads and writes no byte of a stored file: the tables it
+  keeps are rebuilt from the rows when a file is read.
+- The default GCC and LLVM directories a packager compiles in
+  (`KILN_DEFAULT_GCC`, `KILN_DEFAULT_LLVM_DIR`) are not in the identity.
+  They act through the search list, which a precompiled header and the
+  cache of `std` compare. For a module file the search list is not
+  compared: it holds the headers it was built with.
+- `kiln_pp::bmi::same_build(writer, reader)` is the one comparison. No
+  identity equals nothing, another missing one included: such a build
+  refuses every stored file, its own too, and does not use the cache of
+  `std`.
+- `kiln_pp` and the crates above it do not have the identity compiled in;
+  the driver hands it down in `ModuleOptions::build`. A program that uses
+  `kiln_pp` or `kiln_parse` without the driver sets the field itself; left
+  empty, every module file is refused, with an error that names the field.
+  A program that links the driver and calls `front_end::run_front_end` has
+  the driver's identity: it reads the module files of the `kiln++` built
+  from the same sources, and no others.
+
+| the file | where the identity is | another build's file |
+|---|---|---|
+| a module file, with its constants and declaration image | its header | a fatal error (spec/modules.md §11.4) |
+| an entry of the `std` cache | its stamp | a miss: built again and written over, without a message (spec/modules.md §11.12) |
+| a precompiled header's record | its `kiln` line (`unknown` for none) | the header is processed again, with `-Wpch-snapshot-unused` naming both builds, or the missing identity of the reader (spec/pch.md) |
+| a precompiled header's snapshot | its `kiln build` component | the header is processed again, with `-Wpch-snapshot-unused` (spec/pch.md) |
+
+The kiln version and the format versions are compared first, so a file of
+another version or layout keeps its own message.
 
 ## Identity (operator decision Q3, WP-920)
 

@@ -209,11 +209,36 @@ fn unesc(s: &str) -> Option<String> {
     Some(o)
 }
 
-/// This kiln's identity line (a PCH from another one is rejected).
+/// Why the consumer does not use what another build stored (spec/driver.md
+/// "Build identity"): the record's line is `theirs`, the reader's `ours`
+/// and its identity `build`; `None` when that build wrote the PCH. A build
+/// without an identity uses none: the lines of two such builds are equal,
+/// but the builds need not be ([`bmi::same_build`]). The `-fclang-compat`
+/// level at the end of a line is an option, not a build
+/// ([`check_config`]).
+fn foreign_build(theirs: &str, ours: &str, build: Option<&str>) -> Option<String> {
+    if build.is_none() {
+        return Some(
+            "this kiln has no build identity, because it was built without all of its sources \
+             ('--version' says 'Build: none')"
+                .to_owned(),
+        );
+    }
+    let (theirs, ours) = (split_kiln_line(theirs).0, split_kiln_line(ours).0);
+    (theirs != ours).then(|| format!("another build of kiln wrote it: {theirs}; this is {ours}"))
+}
+
+/// A [`kiln_line`] as its build (version and identity) and its
+/// `-fclang-compat` option.
+fn split_kiln_line(line: &str) -> (&str, &str) {
+    line.rsplit_once(' ').unwrap_or((line, ""))
+}
+
+/// This kiln's identity line (what a PCH from another one stored is not
+/// used: [`foreign_build`]).
 pub(crate) fn kiln_line(args: &Args) -> String {
-    let sha = bmi::kiln_sha();
-    let sha = if sha.is_empty() { "-" } else { sha };
-    format!("{} {sha} -fclang-compat={}", bmi::KILN_VERSION, args.predef.clang_compat.major())
+    let build = crate::version::build_id().unwrap_or("unknown");
+    format!("{} {build} -fclang-compat={}", bmi::KILN_VERSION, args.predef.clang_compat.major())
 }
 
 impl Record {
@@ -714,9 +739,20 @@ pub(crate) fn consumer(
         // WP-1383 (the default since WP-1404): the snapshot stands in
         // for the producer's `-include`s and the header; the replay
         // arguments below stay the fallback.
-        let found = match snapshot_refused(args, &rec, inputs) {
-            Some(why) => Err(crate::pch_snapshot::Refusal::quiet(why)),
-            None => crate::pch_snapshot::find(args, tc, std, diag_opts, pch, &rec, extras),
+        // WP-5749: what another build stored is not looked at, and the
+        // warning says whose it is. `-fno-validate-pch` leaves the record
+        // unchecked; the snapshot's own identity decides then.
+        let foreign = if args.pch.no_validate {
+            None
+        } else {
+            foreign_build(&rec.kiln, &kiln_line(args), crate::version::build_id())
+        };
+        let found = if let Some(why) = foreign {
+            Err(crate::pch_snapshot::Refusal::configuration(why))
+        } else if let Some(why) = snapshot_refused(args, &rec, inputs) {
+            Err(crate::pch_snapshot::Refusal::quiet(why))
+        } else {
+            crate::pch_snapshot::find(args, tc, std, diag_opts, pch, &rec, extras)
         };
         match found {
             Ok(u) => {
@@ -837,9 +873,9 @@ fn has_verify_directive(text: &[u8], prefixes: &[String]) -> bool {
 
 /// The first file in the directory `dir`, by name, that is a kiln PCH
 /// whose configuration matches the compile ([`check_config`], silently;
-/// any readable record with `-fno-validate-pch`). clang takes the
-/// directory's own order, which is unspecified; kiln sorts by name so the
-/// choice is reproducible.
+/// any readable record with `-fno-validate-pch`), one this build wrote
+/// before one of another build. clang takes the directory's own order,
+/// which is unspecified; kiln sorts by name so the choice is reproducible.
 fn pick_in_dir(
     args: &Args,
     tc: &Toolchain,
@@ -857,13 +893,24 @@ fn pick_in_dir(
     entries.sort();
     let sm = SourceManager::new();
     let quiet = make_engine(&sm, diag_opts, SharedWriter::new(std::io::sink()), None);
-    entries.into_iter().map(|p| p.display().to_string()).find(|p| {
-        let Ok(rec) = std::fs::read(p).map_err(drop).and_then(|b| Record::parse(&b).map_err(drop))
+    let mut foreign = None;
+    for p in entries.into_iter().map(|p| p.display().to_string()) {
+        let Ok(rec) = std::fs::read(&p).map_err(drop).and_then(|b| Record::parse(&b).map_err(drop))
         else {
-            return false;
+            continue;
         };
-        args.pch.no_validate || check_config(args, tc, std, p, &rec, &quiet)
-    })
+        if args.pch.no_validate {
+            return Some(p);
+        }
+        if !check_config(args, tc, std, &p, &rec, &quiet) {
+            continue;
+        }
+        if foreign_build(&rec.kiln, &kiln_line(args), crate::version::build_id()).is_none() {
+            return Some(p);
+        }
+        foreign = foreign.or(Some(p));
+    }
+    foreign
 }
 
 /// Whether `path` starts with a PCH's magic, kiln's or clang's (clang's
@@ -1042,7 +1089,7 @@ pub(crate) fn emit(diags: &[PchDiag], e: &kiln_diag::DiagEngine<'_>) {
     }
 }
 
-/// clang's PCH checks, in clang's order: the compiler, the language
+/// clang's PCH checks, in clang's order: the clang level, the language
 /// options (first mismatch), the target, the macros (first mismatch);
 /// then, when those pass, the input files (first stale one).
 fn check(
@@ -1056,7 +1103,7 @@ fn check(
     check_config(args, tc, std, pch, rec, e) && check_files(pch, rec, e)
 }
 
-/// The configuration half of [`check`]: the compiler, the language
+/// The configuration half of [`check`]: the clang level, the language
 /// options, the target and the macros (clang's `isAcceptableASTFile`
 /// with strict option matches, which picks a PCH from a directory).
 fn check_config(
@@ -1067,8 +1114,10 @@ fn check_config(
     rec: &Record,
     e: &kiln_diag::DiagEngine<'_>,
 ) -> bool {
+    // Another build is not checked here: [`consumer`] warns and processes
+    // the header again.
     let me = kiln_line(args);
-    if rec.kiln != me {
+    if split_kiln_line(&rec.kiln).1 != split_kiln_line(&me).1 {
         Diag::new(DiagId::drv_pch_different_branch, Span::INVALID).arg(&rec.kiln).arg(me).emit(e);
         return false;
     }
@@ -1410,6 +1459,27 @@ fn write_pch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WP-5749: a PCH is used by the build that wrote it only. Two builds
+    /// without an identity write equal lines, and neither uses the other's
+    /// PCH, nor its own; the reason names that cause.
+    #[test]
+    fn a_kiln_uses_the_pch_of_its_own_build_only() {
+        let mine = "1.2.3 abc -fclang-compat=22";
+        assert_eq!(foreign_build(mine, mine, Some("abc")), None);
+        // The level is an option of the same build.
+        assert_eq!(foreign_build("1.2.3 abc -fclang-compat=19", mine, Some("abc")), None);
+        for theirs in ["1.2.3 abd", "1.2.4 abc", "1.2.3 unknown", "1.2.3 -"] {
+            let want = format!("another build of kiln wrote it: {theirs}; this is 1.2.3 abc");
+            let line = format!("{theirs} -fclang-compat=22");
+            assert_eq!(foreign_build(&line, mine, Some("abc")), Some(want));
+        }
+        let none = "1.2.3 unknown -fclang-compat=22";
+        for theirs in [none, mine] {
+            let why = foreign_build(theirs, none, None).unwrap();
+            assert!(why.starts_with("this kiln has no build identity"), "{why}");
+        }
+    }
 
     fn sample() -> Record {
         Record {
