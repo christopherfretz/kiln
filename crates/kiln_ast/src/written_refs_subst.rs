@@ -3620,6 +3620,34 @@ impl WrittenRefs {
         let certified = self.subst_certified(ast);
         let text_only = self.subst_text_only(ast);
         let through = self.subst_relies_on_skips(ast);
+        for (a, l) in AUDIT.lock().unwrap().iter() {
+            if !certified[*a as usize] {
+                continue;
+            }
+            // One line per certified key and uncertified key it reached: the
+            // events of all runs together.
+            let mut by: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+            for (b, how) in l {
+                if !certified[*b as usize] {
+                    by.entry(*b).or_default().push(*how);
+                }
+            }
+            for (b, how) in by {
+                let all = |bit: u8| how.iter().all(|h| h & bit != 0);
+                let shape = if all(16) {
+                    "static-assert"
+                } else if all(128) {
+                    "unread-member"
+                } else {
+                    "other"
+                };
+                let _ = writeln!(
+                    out,
+                    "reach  key={} over={} shape={shape} events={how:?}",
+                    headers[*a as usize], headers[b as usize]
+                );
+            }
+        }
         let mut blocks: Vec<(String, String)> = self
             .subst_keys()
             .map(|(id, k)| {
@@ -6125,3 +6153,8 @@ mod tests {
         assert_eq!(t.subst_key(sat_caller_after).unaccounted(), Some(0));
     }
 }
+
+/// PROBE (WP-5745): the keys reached in the evaluation of a key, not for the product.
+#[allow(missing_docs)]
+pub static AUDIT: std::sync::Mutex<BTreeMap<u32, std::collections::BTreeSet<(u32, u8)>>> =
+    std::sync::Mutex::new(BTreeMap::new());

@@ -4548,7 +4548,14 @@ impl Substituter<'_, '_, '_> {
                 self.function_decl(m, DeclaratorContext::Member, None)?
             }
             DeclKind::UnresolvedUsingTypename => return self.member_using_typename(m, loc),
-            DeclKind::Typedef | DeclKind::TypeAlias => self.typedef_decl(m)?,
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                // PROBE (WP-5745): the type of a member alias.
+                let at = self.sema.inst.stack.len() as u32;
+                crate::written_keys::AUDIT_ALIAS.with_borrow_mut(|v| v.push(at));
+                let r = self.typedef_decl(m);
+                let _ = crate::written_keys::AUDIT_ALIAS.with_borrow_mut(Vec::pop);
+                r?
+            }
             DeclKind::StaticAssert => {
                 self.static_assert_decl(m)?;
                 return Ok(None);

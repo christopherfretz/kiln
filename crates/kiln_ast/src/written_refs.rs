@@ -79,6 +79,7 @@ pub use skips::{KeySkips, SkipCommit, SkipReason, SkippedName};
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };
+pub use subst::AUDIT;
 pub use template_id::{
     AssumedTemplateLookup, TID_FLAGS_MASK, TID_FOLLOWED_BY_LPAREN, TID_IN_TEMPLATE_ARG,
     TID_OPERATOR_NAME, TID_QUALIFIED, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,

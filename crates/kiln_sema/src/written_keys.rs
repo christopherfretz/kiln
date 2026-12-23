@@ -2606,6 +2606,15 @@ pub(crate) struct RowKeys {
 /// site is `(arg_j, own_param_idx, member_name)` (WP-4996 design §5).
 type AddrProbeSpec = (DeclId, Vec<(usize, usize, DeclName)>);
 
+thread_local! {
+    static AUDIT_OPEN: std::cell::RefCell<std::collections::HashMap<u32, Vec<(u32, u8)>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    /// PROBE (WP-5745): the instantiation depth of each member alias whose
+    /// type is being substituted.
+    pub(crate) static AUDIT_ALIAS: std::cell::RefCell<Vec<u32>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl Sema<'_, '_> {
     fn written_key_pattern_region(&self, decl: DeclId, kind: SubstKind) -> Option<DeclId> {
         let written = WrittenRefs::subst_written_decl(&self.ast, decl);
@@ -3417,6 +3426,7 @@ impl Sema<'_, '_> {
         let shadow =
             s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
         self.settle_made_by(&s.events, owner_key, shadow);
+        self.audit_close(s.serial, owner_key, key.is_some(), matches!(close, CloseKind::Aborted));
         let attempt_keys = std::mem::take(&mut s.attempt_keys);
         let sfinae_attempt_keys = std::mem::take(&mut s.sfinae_attempt_keys);
         let open_collector = s.open_collector;
@@ -3571,6 +3581,59 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Bits: 1 nested key closed, 2 aborted run, 4 inside an extent, 8 through
+    /// a run without a key, 16 for the condition of a `static_assert` of a
+    /// class being completed, 32 selection or use, 64 conserved child,
+    /// 128 for the type of a member alias.
+    fn audit_reach(&self, key: SubstKeyId, how: u8) {
+        if let Some(p) = self.key_scopes.scopes.last() {
+            let how = how | self.audit_place();
+            AUDIT_OPEN.with_borrow_mut(|m| {
+                m.entry(p.serial).or_default().push((key.index() as u32, how));
+            });
+        }
+    }
+
+    fn audit_place(&self) -> u8 {
+        let ks = &self.key_scopes;
+        let mut bits = 0;
+        if self.extent_holder() == ExtentHolder::Extent {
+            bits |= 4;
+        }
+        // The extents opened since the innermost frame with a key scope.
+        let frames = &self.inst.stack.frames;
+        let open = frames.iter().rposition(|f| f.key_scope != 0).map_or(0, |i| i as u32 + 1);
+        for (i, _) in ks.extents.iter().enumerate().filter(|(_, e)| e.depth >= open) {
+            if ks.no_value_extents.contains(&(i as u32 + 1)) {
+                bits |= 16;
+            }
+        }
+        if AUDIT_ALIAS.with_borrow(|v| v.iter().any(|&d| d >= open)) {
+            bits |= 128;
+        }
+        bits
+    }
+
+    fn audit_close(&self, serial: u32, key: Option<SubstKeyId>, new: bool, aborted: bool) {
+        let list = AUDIT_OPEN.with_borrow_mut(|m| m.remove(&serial)).unwrap_or_default();
+        if let Some(k) = key {
+            if new {
+                kiln_ast::written_refs::AUDIT
+                    .lock()
+                    .unwrap()
+                    .entry(k.index() as u32)
+                    .or_default()
+                    .extend(list);
+            }
+            self.audit_reach(k, 1);
+        } else if let Some(p) = self.key_scopes.scopes.last() {
+            let with = (if aborted { 8 + 2 } else { 8 }) | self.audit_place();
+            AUDIT_OPEN.with_borrow_mut(|m| {
+                m.entry(p.serial).or_default().extend(list.into_iter().map(|(k, h)| (k, h | with)));
+            });
+        }
+    }
+
     /// Rule K (key conservation, spec/ast.md §18.14.11): key `key` (with
     /// `identity`; `None` when not committed yet) was committed, reused or
     /// answered by a cache while the innermost holder is an extent. A key
@@ -3580,6 +3643,9 @@ impl Sema<'_, '_> {
     /// exemption is the `BaseClause` key of the extent's own class (D2:
     /// that key holds the charge).
     fn conserve_child_key(&mut self, key: Option<SubstKeyId>, identity: SubstDelegation) {
+        if let Some(k) = key {
+            self.audit_reach(k, 64);
+        }
         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return;
         }
@@ -5237,6 +5303,7 @@ impl Sema<'_, '_> {
     /// Like [`Self::note_selection_attempt_key`], stamping `key` with explicit
     /// edge role `role` (WP-5479).
     pub(crate) fn note_selection_attempt_key_as(&mut self, key: SubstKeyId, role: DelegationRole) {
+        self.audit_reach(key, 32);
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
@@ -6667,6 +6734,17 @@ impl Sema<'_, '_> {
         let shadow =
             s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
         self.settle_made_by(&s.events, key, shadow);
+        self.audit_close(
+            s.serial,
+            key,
+            key.is_some(),
+            !matches!(
+                close,
+                DeductionClose::Succeeded
+                    | DeductionClose::Failed { .. }
+                    | DeductionClose::Rejected { .. }
+            ),
+        );
         self.finish_scope_attempt_keys(
             id,
             s.serial,
