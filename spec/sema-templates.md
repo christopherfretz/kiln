@@ -4667,7 +4667,21 @@ with a `VarTemplateSpecialization` decl.
   (`auto&`, `int (&r)[3] = v<int>`) and a range-for range. When the
   specialization's declaration was formed before its variable template
   was defined, a use needing the bound instantiates the initializer of
-  the now-reachable definition ([temp.inst]/7 and /9, WP-4021). A variable
+  the now-reachable definition ([temp.inst]/7 and /9, WP-4021).
+  `Sema::instantiate_late_var_spec` does this for every use before the
+  definition, at the end of the unit at the latest (WP-5674). A definition
+  without an initializer default-initializes the specialization
+  (`struct M { template<class T> static T m; };`, a use of `M::m<D>`, then
+  `template<class T> T M::m;`), at the location of that definition, and is
+  handed to code generation like any other; a static data member declared as
+  an array of unknown bound takes the definition's type, so its bound, with or
+  without an initializer. A member partial specialization without an
+  initializer is such a definition if it was declared in the class; one first
+  declared outside it is a declaration only (clang). A reference or a `const`
+  integer whose definition lacks the initializer it needs is not
+  instantiated at the end of the unit: clang instantiates a variable usable in
+  constant expressions at its reference only, so it stays undefined without a
+  diagnostic (`tests/conformance/temp.inst/var-template-late-*.cpp`). A variable
   usable in constant expressions is instantiated when referenced
   (below), so `decltype(v<int>)` and `v<int>[2]` in a constant
   expression see the bound too. An explicit instantiation definition

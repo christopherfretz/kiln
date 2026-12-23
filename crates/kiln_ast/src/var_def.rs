@@ -273,6 +273,18 @@ impl Ast {
             && self.redecls_of(first).all(|r| self.decls.var(r).is_some_and(|x| x.init.is_none()))
     }
 
+    /// Whether a variable of type `t` cannot be defined without an
+    /// initializer whatever its class says: a reference, or a `const`
+    /// object of non-class type or an array of them ([dcl.init.general]/7).
+    pub fn requires_initializer(&self, t: QualType) -> bool {
+        let mut e = t;
+        while let Some(x) = self.types.element(e) {
+            e = x;
+        }
+        self.types.is_reference(t)
+            || (self.types.effective_quals(t).is_const() && self.types.as_record(e).is_none())
+    }
+
     /// Whether `v` is a declaration only: [`Self::is_uninstantiated_var_spec`]
     /// and its definition would initialize it, with the initializer of the
     /// pattern or with a default constructor, so that a definition made
@@ -307,7 +319,12 @@ impl Ast {
                 .filter_map(|p| self.decls.var(p)?.init)
                 .any(|i| !self.is_trivial_default_construction(i))
         });
-        initialized || self.decls.get(v).ty().is_some_and(constructed)
+        initialized
+            || self
+                .decls
+                .get(v)
+                .ty()
+                .is_some_and(|t| self.requires_initializer(t) || constructed(t))
     }
 
     /// Whether local variable `d` has static or thread storage duration

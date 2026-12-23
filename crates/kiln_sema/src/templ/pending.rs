@@ -287,8 +287,15 @@ impl Sema<'_, '_> {
             // since (clang `InstantiateVariableDefinition` finds the
             // pattern's definition at the end of the TU), and emitted as
             // its own definition (spec/codegen.md §2a).
-            self.instantiate_late_var_spec(p.decl, p.poi);
-            if self.ast.decls.var(p.decl).is_some_and(|v| v.init.is_some()) {
+            if self.inst.quiet_pending.contains(&p.decl)
+                && self.late_var_def_lacks_required_init(p.decl)
+            {
+                // A reference or a scalar constant: clang instantiates such
+                // a variable at its reference only and leaves this one
+                // undefined, without the error a definition would give.
+                return None;
+            }
+            if self.instantiate_late_var_spec(p.decl, p.poi) {
                 return Some(p.decl);
             }
         }

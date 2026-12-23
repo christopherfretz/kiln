@@ -361,3 +361,37 @@ fn ext_vector_bool_splat() {
     assert_eq!(got.get("cbit"), Some(&fact(Constant, Trivial)));
     assert_eq!(got.get("cbut"), Some(&fact(Constant, Trivial)));
 }
+
+/// WP-5674: a static data member template used before its definition,
+/// which has no initializer: the constructor call sema makes at the end
+/// of the unit is recorded. It was missing, and the fact was `Constant`.
+#[test]
+fn variable_template_defined_after_its_use() {
+    let src = "struct C { int id; C(); };\n\
+               struct D { int id; D(); ~D(); };\n\
+               struct Z { int id; ~Z(); };\n\
+               struct K { int id = 6; constexpr K() {} };\n\
+               struct M { template <class T> static T ctor; template <class T> static T both;\n\
+                 template <class T> static T dtor; template <class T> static const T constant;\n\
+                 template <class T> static T zero; template <class T> static T bound[]; };\n\
+               int use() { return M::ctor<C>.id + M::both<D>.id + M::dtor<Z>.id + M::constant<K>.id\n\
+                 + M::zero<int> + M::bound<C>[1].id; }\n\
+               template <class T> T M::ctor;\n\
+               template <class T> T M::both;\n\
+               template <class T> T M::dtor;\n\
+               template <class T> const T M::constant;\n\
+               template <class T> T M::zero;\n\
+               template <class T> T M::bound[2];\n";
+    check(
+        src,
+        &["--target=x86_64-unknown-linux-gnu"],
+        &[
+            ("ctor", fact(Dynamic, Trivial)),
+            ("both", fact(Dynamic, Registered)),
+            ("dtor", fact(Constant, Registered)),
+            ("constant", fact(Constant, Trivial)),
+            ("zero", fact(Constant, Trivial)),
+            ("bound", fact(Dynamic, Trivial)),
+        ],
+    );
+}

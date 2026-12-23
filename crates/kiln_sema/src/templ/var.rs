@@ -12,7 +12,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, SubstFailedKind, VarSpec};
 use kiln_ast::ids::{ArgListId, TemplateParamListId};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::Quals;
-use kiln_ast::types::TemplateArg;
+use kiln_ast::types::{TemplateArg, TypeView};
 use kiln_ast::{DeclId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -359,12 +359,10 @@ impl Sema<'_, '_> {
         // A pattern defined without an initializer is default-initialized
         // when instantiated (`template<class T> const T c;` is "default
         // initialization of an object of const type" for `c<int>`).
-        // A member partial specialization without one is a declaration
-        // (clang).
-        let member_partial =
-            matched.as_ref().is_ok_and(Option::is_some) && self.is_in_record_ctx(pattern);
+        // A member partial specialization not declared in the class is a
+        // declaration without one.
         if self.ast.decls.var(pattern).is_some_and(|x| x.init.is_some())
-            || (self.ast.is_var_definition(pattern) && !member_partial)
+            || (self.ast.is_var_definition(pattern) && !self.is_undeclared_member_partial(pattern))
         {
             self.inst.member_defs.insert(spec);
         }
@@ -466,7 +464,17 @@ impl Sema<'_, '_> {
         let unit = self.sess_unit_begin();
         let ctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(ctx);
-        let resubst_type = !self.is_in_record_ctx(v);
+        // A static data member template declared as an array of unknown
+        // bound and used before its definition takes the type of that
+        // definition, which can have the bound ([dcl.array]/3, WP-5674).
+        let unknown_bound = |t: Option<QualType>| {
+            t.is_some_and(|t| {
+                matches!(self.ast.types.canonical_view(t), TypeView::IncompleteArray(_))
+            })
+        };
+        let resubst_type = !self.is_in_record_ctx(v)
+            || (unknown_bound(self.ast.decls.get(v).ty())
+                && !unknown_bound(self.ast.decls.get(pattern).ty()));
         let ploc = self.ast.decls.get(pattern).loc();
         let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
         let saved_mangle = (
@@ -547,21 +555,50 @@ impl Sema<'_, '_> {
         self.ast.redecls_of(info.from).find(|&r| self.ast.is_var_definition(r))
     }
 
+    /// Whether the definition of variable template specialization `v` has no
+    /// initializer although a variable of `v`'s type must have one: a
+    /// reference or a `const` object of non-class type ([dcl.init.general]/7).
+    pub(crate) fn late_var_def_lacks_required_init(&self, v: DeclId) -> bool {
+        self.var_pattern_def(v)
+            .is_some_and(|d| self.ast.decls.var(d).is_some_and(|x| x.init.is_none()))
+            && self.ast.decls.get(v).ty().is_some_and(|t| self.ast.requires_initializer(t))
+    }
+
+    /// Whether `p` is a partial specialization of a static data member
+    /// template whose first declaration is outside the class (`template<class
+    /// T> T M::m<T *>;` and no `m<T *>` in `M`). Without an initializer clang
+    /// takes its specializations for declarations
+    /// (`VarDecl::isThisDeclarationADefinition`: the first declaration is out
+    /// of line). One declared in the class is defined like the primary
+    /// template (WP-5674).
+    fn is_undeclared_member_partial(&self, p: DeclId) -> bool {
+        self.ast.partial_spec_info(p).is_some()
+            && self.is_in_record_ctx(p)
+            && !self.ast.is_in_class_static(self.ast.first(p))
+    }
+
     /// Instantiates the initializer of a variable template specialization
     /// whose declaration was formed before the pattern's definition. Uses
     /// the definition available now ([temp.inst]/7 and [temp.explicit]/10,
-    /// clang `InstantiateVariableDefinition`).
-    pub(crate) fn instantiate_late_var_spec(&mut self, v: DeclId, poi: Loc) {
-        let Some(def) = self.var_pattern_def(v) else { return };
-        let Some((i, info)) = self.ast.spec_info(v).map(|(i, s)| (i, *s)) else { return };
+    /// clang `InstantiateVariableDefinition`). As in
+    /// [`Self::instantiate_var_spec_decl`], a definition without an
+    /// initializer default-initializes the specialization. Returns whether
+    /// the definition was instantiated (WP-5674).
+    pub(crate) fn instantiate_late_var_spec(&mut self, v: DeclId, poi: Loc) -> bool {
+        let Some(def) = self.var_pattern_def(v) else { return false };
+        let Some((i, info)) = self.ast.spec_info(v).map(|(i, s)| (i, *s)) else { return false };
         if info.from == def || self.ast.decls.var(v).is_none_or(|x| x.init.is_some()) {
-            return;
+            return false;
         }
         self.ast.templates.update_spec(i, |s| s.from = def);
-        if self.ast.decls.var(def).is_some_and(|x| x.init.is_some()) {
+        if self.ast.decls.var(def).is_some_and(|x| x.init.is_some())
+            || !self.is_undeclared_member_partial(def)
+        {
             self.inst.member_defs.insert(v);
         }
+        let pending = self.inst.member_defs.contains(&v);
         self.instantiate_var_spec_init(v, poi);
+        pending && !self.inst.member_defs.contains(&v)
     }
 
     /// `v<int, 3>`: how the specialization of variable template `tmpl`

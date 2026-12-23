@@ -2809,8 +2809,7 @@ impl Sema<'_, '_> {
                 // now: instantiated here, as the reference may need its
                 // value (clang `InstantiateVariableDefinition` finds the
                 // definition).
-                self.instantiate_late_var_spec(v, loc);
-                if self.ast.decls.var(v).is_some_and(|x| x.init.is_some()) {
+                if self.instantiate_late_var_spec(v, loc) {
                     self.record_ref_var_inst(v);
                 }
             }

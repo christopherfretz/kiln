@@ -29891,7 +29891,8 @@ that emits or reports definitions also asks (WP-5674):
   `ref_var_insts`). The set separates an instantiated definition without an
   initializer expression (`template<int> int v;`) from a declaration.
 - `Ast::is_declared_only_var_spec(v, &handed_over)`: also, the definition would
-  run the pattern's initializer or a default constructor, so `v` as it is
+  run the pattern's initializer or a default constructor, or needs an
+  initializer it does not have (`Ast::requires_initializer`), so `v` as it is
   cannot stand for it. False for `Partial::n<int *>` above, whose
   zero-initialized storage is the whole definition.
 
