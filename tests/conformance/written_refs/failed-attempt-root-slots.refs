@@ -1,0 +1,1051 @@
+13:20-13:21  type  'T' -> T@13:17 in=dv@13:22
+14:45-14:46  type  'T' -> T@14:17 in=Ok::type@14:38
+32:36-32:37  type  'T' -> T@32:17 in=NewParen@32:27
+32:66-32:67  type  'T' -> T@32:17 in=NewParen@32:27
+32:68-32:70  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=NewParen@32:27 adl-ns= routes=ord(::->dv@13:22)
+32:62-32:65  operator  'new' -> (dependent) in=NewParen@32:27
+32:62-32:65  operator  'new' -> operator new@? key=partial:NewParen@32:27<Any, void, int> how=qualified
+32:62-32:65  operator  'new' -> operator new@? key=partial:NewParen@32:27<int, void, int> how=qualified failed
+32:39-32:45  template  'void_t' -> void_t@12:27 in=NewParen@32:27 routes=ord(::->void_t@12:27)
+32:95-32:97  nns  'Ok' -> Ok@14:27 in=NewParen@32:27 routes=ord(::->Ok@14:27)
+32:104-32:108  type  'type' -> Ok<int>::type@14:38 q=32:95 in=NewParen@32:27
+32:27-32:35  spec-target  'NewParen' -> NewParen@31:54 in=NewParen@32:27
+33:24-33:27  type  'Any' -> Any@17:8 in=static_assert@33:1 routes=ord(::->Any@17:8)
+33:15-33:23  nns  'NewParen' -> NewParen@31:54 in=static_assert@33:1 routes=ord(::->NewParen@31:54)
+33:30-33:31  expr  'v' -> NewParen<Any>::v@32:134 q=33:15 in=static_assert@33:1
+34:16-34:24  nns  'NewParen' -> NewParen@31:54 in=static_assert@34:1 routes=ord(::->NewParen@31:54)
+34:31-34:32  expr  'v' -> NewParen<int>::v@31:87 q=34:16 in=static_assert@34:1
+36:36-36:37  type  'T' -> T@36:17 in=NewBrace@36:27
+36:66-36:67  type  'T' -> T@36:17 in=NewBrace@36:27
+36:68-36:70  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=NewBrace@36:27 adl-ns= routes=ord(::->dv@13:22)
+36:62-36:65  operator  'new' -> (dependent) in=NewBrace@36:27
+36:62-36:65  operator  'new' -> operator new@? key=partial:NewBrace@36:27<Any, void, int> how=qualified
+36:62-36:65  operator  'new' -> operator new@? key=partial:NewBrace@36:27<NoCtor, void, int> how=qualified failed
+36:62-36:65  operator  'new' -> operator new@? key=partial:NewBrace@36:27<int, void, int> how=qualified failed
+36:39-36:45  template  'void_t' -> void_t@12:27 in=NewBrace@36:27 routes=ord(::->void_t@12:27)
+36:95-36:97  nns  'Ok' -> Ok@14:27 in=NewBrace@36:27 routes=ord(::->Ok@14:27)
+36:104-36:108  type  'type' -> Ok<int>::type@14:38 q=36:95 in=NewBrace@36:27
+36:27-36:35  spec-target  'NewBrace' -> NewBrace@35:54 in=NewBrace@36:27
+37:24-37:27  type  'Any' -> Any@17:8 in=static_assert@37:1 routes=ord(::->Any@17:8)
+37:15-37:23  nns  'NewBrace' -> NewBrace@35:54 in=static_assert@37:1 routes=ord(::->NewBrace@35:54)
+37:30-37:31  expr  'v' -> NewBrace<Any>::v@36:134 q=37:15 in=static_assert@37:1
+38:16-38:24  nns  'NewBrace' -> NewBrace@35:54 in=static_assert@38:1 routes=ord(::->NewBrace@35:54)
+38:31-38:32  expr  'v' -> NewBrace<int>::v@35:87 q=38:16 in=static_assert@38:1
+39:25-39:31  type  'NoCtor' -> NoCtor@19:8 in=static_assert@39:1 routes=ord(::->NoCtor@19:8)
+39:16-39:24  nns  'NewBrace' -> NewBrace@35:54 in=static_assert@39:1 routes=ord(::->NewBrace@35:54)
+39:34-39:35  expr  'v' -> NewBrace<NoCtor>::v@35:87 q=39:16 in=static_assert@39:1
+41:36-41:37  type  'T' -> T@41:17 in=NewEmpty@41:27
+41:66-41:67  type  'T' -> T@41:17 in=NewEmpty@41:27
+41:62-41:65  operator  'new' -> (dependent) in=NewEmpty@41:27
+41:62-41:65  operator  'new' -> operator new@? key=partial:NewEmpty@41:27<Ref, void, int> how=qualified failed
+41:62-41:65  operator  'new' -> operator new@? key=partial:NewEmpty@41:27<Two, void, int> how=qualified
+41:39-41:45  template  'void_t' -> void_t@12:27 in=NewEmpty@41:27 routes=ord(::->void_t@12:27)
+41:83-41:85  nns  'Ok' -> Ok@14:27 in=NewEmpty@41:27 routes=ord(::->Ok@14:27)
+41:92-41:96  type  'type' -> Ok<int>::type@14:38 q=41:83 in=NewEmpty@41:27
+41:27-41:35  spec-target  'NewEmpty' -> NewEmpty@40:54 in=NewEmpty@41:27
+42:24-42:27  type  'Two' -> Two@18:8 in=static_assert@42:1 routes=ord(::->Two@18:8)
+42:15-42:23  nns  'NewEmpty' -> NewEmpty@40:54 in=static_assert@42:1 routes=ord(::->NewEmpty@40:54)
+42:30-42:31  expr  'v' -> NewEmpty<Two>::v@41:122 q=42:15 in=static_assert@42:1
+43:25-43:28  type  'Ref' -> Ref@20:8 in=static_assert@43:1 routes=ord(::->Ref@20:8)
+43:16-43:24  nns  'NewEmpty' -> NewEmpty@40:54 in=static_assert@43:1 routes=ord(::->NewEmpty@40:54)
+43:31-43:32  expr  'v' -> NewEmpty<Ref>::v@40:87 q=43:16 in=static_assert@43:1
+45:36-45:37  type  'T' -> T@45:17 in=NewArray@45:27
+45:66-45:67  type  'T' -> T@45:17 in=NewArray@45:27
+45:72-45:74  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=NewArray@45:27 adl-ns= routes=ord(::->dv@13:22)
+45:88-45:90  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=NewArray@45:27 adl-ns= routes=ord(::->dv@13:22)
+45:62-45:65  operator  'new' -> (dependent) in=NewArray@45:27
+45:62-45:65  operator  'new' -> (unresolved) key=partial:NewArray@45:27<int, void, int> failed
+45:62-45:65  operator  'new' -> operator new[]@? key=partial:NewArray@45:27<Any, void, int> how=qualified
+45:39-45:45  template  'void_t' -> void_t@12:27 in=NewArray@45:27 routes=ord(::->void_t@12:27)
+45:116-45:118  nns  'Ok' -> Ok@14:27 in=NewArray@45:27 routes=ord(::->Ok@14:27)
+45:125-45:129  type  'type' -> Ok<int>::type@14:38 q=45:116 in=NewArray@45:27
+45:27-45:35  spec-target  'NewArray' -> NewArray@44:54 in=NewArray@45:27
+46:24-46:27  type  'Any' -> Any@17:8 in=static_assert@46:1 routes=ord(::->Any@17:8)
+46:15-46:23  nns  'NewArray' -> NewArray@44:54 in=static_assert@46:1 routes=ord(::->NewArray@44:54)
+46:30-46:31  expr  'v' -> NewArray<Any>::v@45:155 q=46:15 in=static_assert@46:1
+47:16-47:24  nns  'NewArray' -> NewArray@44:54 in=static_assert@47:1 routes=ord(::->NewArray@44:54)
+47:31-47:32  expr  'v' -> NewArray<int>::v@44:87 q=47:16 in=static_assert@47:1
+49:36-49:37  type  'T' -> T@49:17 in=NewPlace@49:27
+49:67-49:69  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=NewPlace@49:27 adl-ns= routes=ord(::->dv@13:22)
+49:81-49:82  type  'T' -> T@49:17 in=NewPlace@49:27
+49:83-49:85  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=NewPlace@49:27 adl-ns= routes=ord(::->dv@13:22)
+49:62-49:65  operator  'new' -> (dependent) in=NewPlace@49:27
+49:62-49:65  operator  'new' -> operator new@15:7 key=partial:NewPlace@49:27<Any, void, int> how=qualified
+49:62-49:65  operator  'new' -> operator new@15:7 key=partial:NewPlace@49:27<int, void, int> how=qualified failed
+49:39-49:45  template  'void_t' -> void_t@12:27 in=NewPlace@49:27 routes=ord(::->void_t@12:27)
+49:110-49:112  nns  'Ok' -> Ok@14:27 in=NewPlace@49:27 routes=ord(::->Ok@14:27)
+49:119-49:123  type  'type' -> Ok<int>::type@14:38 q=49:110 in=NewPlace@49:27
+49:27-49:35  spec-target  'NewPlace' -> NewPlace@48:54 in=NewPlace@49:27
+50:24-50:27  type  'Any' -> Any@17:8 in=static_assert@50:1 routes=ord(::->Any@17:8)
+50:15-50:23  nns  'NewPlace' -> NewPlace@48:54 in=static_assert@50:1 routes=ord(::->NewPlace@48:54)
+50:30-50:31  expr  'v' -> NewPlace<Any>::v@49:149 q=50:15 in=static_assert@50:1
+51:16-51:24  nns  'NewPlace' -> NewPlace@48:54 in=static_assert@51:1 routes=ord(::->NewPlace@48:54)
+51:31-51:32  expr  'v' -> NewPlace<int>::v@48:87 q=51:16 in=static_assert@51:1
+53:36-53:37  type  'T' -> T@53:17 in=InSizeof@53:27
+53:73-53:74  type  'T' -> T@53:17 in=InSizeof@53:27
+53:75-53:77  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=InSizeof@53:27 adl-ns= routes=ord(::->dv@13:22)
+53:69-53:72  operator  'new' -> (dependent) in=InSizeof@53:27
+53:69-53:72  operator  'new' -> operator new@? key=partial:InSizeof@53:27<Any, void, int> how=qualified
+53:69-53:72  operator  'new' -> operator new@? key=partial:InSizeof@53:27<int, void, int> how=qualified failed
+53:39-53:45  template  'void_t' -> void_t@12:27 in=InSizeof@53:27 routes=ord(::->void_t@12:27)
+53:103-53:105  nns  'Ok' -> Ok@14:27 in=InSizeof@53:27 routes=ord(::->Ok@14:27)
+53:112-53:116  type  'type' -> Ok<int>::type@14:38 q=53:103 in=InSizeof@53:27
+53:27-53:35  spec-target  'InSizeof' -> InSizeof@52:54 in=InSizeof@53:27
+54:24-54:27  type  'Any' -> Any@17:8 in=static_assert@54:1 routes=ord(::->Any@17:8)
+54:15-54:23  nns  'InSizeof' -> InSizeof@52:54 in=static_assert@54:1 routes=ord(::->InSizeof@52:54)
+54:30-54:31  expr  'v' -> InSizeof<Any>::v@53:142 q=54:15 in=static_assert@54:1
+55:16-55:24  nns  'InSizeof' -> InSizeof@52:54 in=static_assert@55:1 routes=ord(::->InSizeof@52:54)
+55:31-55:32  expr  'v' -> InSizeof<int>::v@52:87 q=55:16 in=static_assert@55:1
+57:38-57:39  type  'T' -> T@57:17 in=InNoexcept@57:27
+57:77-57:78  type  'T' -> T@57:17 in=InNoexcept@57:27
+57:79-57:81  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=InNoexcept@57:27 adl-ns= routes=ord(::->dv@13:22)
+57:73-57:76  operator  'new' -> (dependent) in=InNoexcept@57:27
+57:73-57:76  operator  'new' -> operator new@? key=partial:InNoexcept@57:27<Any, void, int> how=qualified
+57:73-57:76  operator  'new' -> operator new@? key=partial:InNoexcept@57:27<int, void, int> how=qualified failed
+57:41-57:47  template  'void_t' -> void_t@12:27 in=InNoexcept@57:27 routes=ord(::->void_t@12:27)
+57:107-57:109  nns  'Ok' -> Ok@14:27 in=InNoexcept@57:27 routes=ord(::->Ok@14:27)
+57:116-57:120  type  'type' -> Ok<int>::type@14:38 q=57:107 in=InNoexcept@57:27
+57:27-57:37  spec-target  'InNoexcept' -> InNoexcept@56:54 in=InNoexcept@57:27
+58:26-58:29  type  'Any' -> Any@17:8 in=static_assert@58:1 routes=ord(::->Any@17:8)
+58:15-58:25  nns  'InNoexcept' -> InNoexcept@56:54 in=static_assert@58:1 routes=ord(::->InNoexcept@56:54)
+58:32-58:33  expr  'v' -> InNoexcept<Any>::v@57:146 q=58:15 in=static_assert@58:1
+59:16-59:26  nns  'InNoexcept' -> InNoexcept@56:54 in=static_assert@59:1 routes=ord(::->InNoexcept@56:54)
+59:33-59:34  expr  'v' -> InNoexcept<int>::v@56:89 q=59:16 in=static_assert@59:1
+61:34-61:35  type  'T' -> T@61:17 in=InCond@61:27
+61:60-61:62  expr  'dv' -> dv<bool>@13:22 found=dv@13:22 in=InCond@61:27 adl-ns= routes=ord(::->dv@13:22)
+61:77-61:78  type  'T' -> T@61:17 in=InCond@61:27
+61:79-61:81  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=InCond@61:27 adl-ns= routes=ord(::->dv@13:22)
+61:73-61:76  operator  'new' -> (dependent) in=InCond@61:27
+61:73-61:76  operator  'new' -> operator new@? key=partial:InCond@61:27<Any, void, int> how=qualified
+61:73-61:76  operator  'new' -> operator new@? key=partial:InCond@61:27<int, void, int> how=qualified failed
+61:37-61:43  template  'void_t' -> void_t@12:27 in=InCond@61:27 routes=ord(::->void_t@12:27)
+61:116-61:118  nns  'Ok' -> Ok@14:27 in=InCond@61:27 routes=ord(::->Ok@14:27)
+61:125-61:129  type  'type' -> Ok<int>::type@14:38 q=61:116 in=InCond@61:27
+61:27-61:33  spec-target  'InCond' -> InCond@60:54 in=InCond@61:27
+62:22-62:25  type  'Any' -> Any@17:8 in=static_assert@62:1 routes=ord(::->Any@17:8)
+62:15-62:21  nns  'InCond' -> InCond@60:54 in=static_assert@62:1 routes=ord(::->InCond@60:54)
+62:28-62:29  expr  'v' -> InCond<Any>::v@61:155 q=62:15 in=static_assert@62:1
+63:16-63:22  nns  'InCond' -> InCond@60:54 in=static_assert@63:1 routes=ord(::->InCond@60:54)
+63:29-63:30  expr  'v' -> InCond<int>::v@60:85 q=63:16 in=static_assert@63:1
+65:36-65:37  type  'T' -> T@65:17 in=ArgBrace@65:27
+65:74-65:75  type  'T' -> T@65:17 in=(anonymous)@65:75
+65:62-65:64  expr  'dv' -> (dependent) in=ArgBrace@65:27 held def=1+adl
+65:62-65:64  expr  'dv' def=dv@13:22
+65:62-65:64  expr  'dv' -> dv<void (*)(Any)>@13:22 found=dv@13:22 key=partial:ArgBrace@65:27<Any, void, int> adl-ns= routes=ord(::->dv@13:22)
+65:62-65:64  expr  'dv' -> dv<void (*)(NoCtor)>@13:22 found=dv@13:22 key=partial:ArgBrace@65:27<NoCtor, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+65:62-65:64  expr  'dv' -> dv<void (*)(int)>@13:22 found=dv@13:22 key=partial:ArgBrace@65:27<int, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+65:81-65:83  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=ArgBrace@65:27 adl-ns= routes=ord(::->dv@13:22)
+65:79-65:80  operator  '(' -> (dependent) close=65:94 in=ArgBrace@65:27 search=operator():per-instantiation(member,conversions)
+65:79-65:80  operator  '(' -> (builtin) key=partial:ArgBrace@65:27<Any, void, int> how=builtin routes=none
+65:79-65:80  operator  '(' -> (builtin) key=partial:ArgBrace@65:27<NoCtor, void, int> how=builtin routes=none failed
+65:79-65:80  operator  '(' -> (builtin) key=partial:ArgBrace@65:27<int, void, int> how=builtin routes=none failed
+65:39-65:45  template  'void_t' -> void_t@12:27 in=ArgBrace@65:27 routes=ord(::->void_t@12:27)
+65:109-65:111  nns  'Ok' -> Ok@14:27 in=ArgBrace@65:27 routes=ord(::->Ok@14:27)
+65:118-65:122  type  'type' -> Ok<int>::type@14:38 q=65:109 in=ArgBrace@65:27
+65:27-65:35  spec-target  'ArgBrace' -> ArgBrace@64:54 in=ArgBrace@65:27
+66:24-66:27  type  'Any' -> Any@17:8 in=static_assert@66:1 routes=ord(::->Any@17:8)
+66:15-66:23  nns  'ArgBrace' -> ArgBrace@64:54 in=static_assert@66:1 routes=ord(::->ArgBrace@64:54)
+66:30-66:31  expr  'v' -> ArgBrace<Any>::v@65:148 q=66:15 in=static_assert@66:1
+67:16-67:24  nns  'ArgBrace' -> ArgBrace@64:54 in=static_assert@67:1 routes=ord(::->ArgBrace@64:54)
+67:31-67:32  expr  'v' -> ArgBrace<int>::v@64:87 q=67:16 in=static_assert@67:1
+68:25-68:31  type  'NoCtor' -> NoCtor@19:8 in=static_assert@68:1 routes=ord(::->NoCtor@19:8)
+68:16-68:24  nns  'ArgBrace' -> ArgBrace@64:54 in=static_assert@68:1 routes=ord(::->ArgBrace@64:54)
+68:34-68:35  expr  'v' -> ArgBrace<NoCtor>::v@64:87 q=68:16 in=static_assert@68:1
+70:36-70:37  type  'T' -> T@70:17 in=ArgEmpty@70:27
+70:79-70:80  type  'T' -> T@70:17 in=(anonymous)@70:80
+70:62-70:64  expr  'dv' -> (dependent) in=ArgEmpty@70:27 held def=1+adl
+70:62-70:64  expr  'dv' def=dv@13:22
+70:62-70:64  expr  'dv' -> dv<void (*)(int, Any)>@13:22 found=dv@13:22 key=partial:ArgEmpty@70:27<Any, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+70:62-70:64  expr  'dv' -> dv<void (*)(int, Two)>@13:22 found=dv@13:22 key=partial:ArgEmpty@70:27<Two, void, int> adl-ns= routes=ord(::->dv@13:22)
+70:84-70:85  operator  '(' -> (dependent) close=70:90 in=ArgEmpty@70:27 search=operator():per-instantiation(member,conversions)
+70:84-70:85  operator  '(' -> (builtin) key=partial:ArgEmpty@70:27<Any, void, int> how=builtin routes=none failed
+70:84-70:85  operator  '(' -> (builtin) key=partial:ArgEmpty@70:27<Two, void, int> how=builtin routes=none
+70:39-70:45  template  'void_t' -> void_t@12:27 in=ArgEmpty@70:27 routes=ord(::->void_t@12:27)
+70:105-70:107  nns  'Ok' -> Ok@14:27 in=ArgEmpty@70:27 routes=ord(::->Ok@14:27)
+70:114-70:118  type  'type' -> Ok<int>::type@14:38 q=70:105 in=ArgEmpty@70:27
+70:27-70:35  spec-target  'ArgEmpty' -> ArgEmpty@69:54 in=ArgEmpty@70:27
+71:24-71:27  type  'Two' -> Two@18:8 in=static_assert@71:1 routes=ord(::->Two@18:8)
+71:15-71:23  nns  'ArgEmpty' -> ArgEmpty@69:54 in=static_assert@71:1 routes=ord(::->ArgEmpty@69:54)
+71:30-71:31  expr  'v' -> ArgEmpty<Two>::v@70:144 q=71:15 in=static_assert@71:1
+72:25-72:28  type  'Any' -> Any@17:8 in=static_assert@72:1 routes=ord(::->Any@17:8)
+72:16-72:24  nns  'ArgEmpty' -> ArgEmpty@69:54 in=static_assert@72:1 routes=ord(::->ArgEmpty@69:54)
+72:31-72:32  expr  'v' -> ArgEmpty<Any>::v@69:87 q=72:16 in=static_assert@72:1
+74:34-74:35  type  'T' -> T@74:17 in=Assign@74:27
+74:63-74:64  type  'T' -> T@74:17 in=Assign@74:27
+74:60-74:62  expr  'dv' -> (dependent) in=Assign@74:27 held def=1+adl
+74:60-74:62  expr  'dv' def=dv@13:22
+74:60-74:62  expr  'dv' -> dv<Any &>@13:22 found=dv@13:22 key=partial:Assign@74:27<Any, void, int> adl-ns= routes=ord(::->dv@13:22)
+74:60-74:62  expr  'dv' -> dv<NoCtor &>@13:22 found=dv@13:22 key=partial:Assign@74:27<NoCtor, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+74:73-74:75  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=Assign@74:27 adl-ns= routes=ord(::->dv@13:22)
+74:70-74:71  operator  '=' -> (dependent) in=Assign@74:27 search=operator=:per-instantiation(member)
+74:70-74:71  operator  '=' -> Any::operator=@17:8 key=partial:Assign@74:27<Any, void, int> how=member routes=none
+74:70-74:71  operator  '=' -> NoCtor::operator=@19:8 key=partial:Assign@74:27<NoCtor, void, int> how=member routes=none failed
+74:37-74:43  template  'void_t' -> void_t@12:27 in=Assign@74:27 routes=ord(::->void_t@12:27)
+74:100-74:102  nns  'Ok' -> Ok@14:27 in=Assign@74:27 routes=ord(::->Ok@14:27)
+74:109-74:113  type  'type' -> Ok<int>::type@14:38 q=74:100 in=Assign@74:27
+74:27-74:33  spec-target  'Assign' -> Assign@73:54 in=Assign@74:27
+75:22-75:25  type  'Any' -> Any@17:8 in=static_assert@75:1 routes=ord(::->Any@17:8)
+75:15-75:21  nns  'Assign' -> Assign@73:54 in=static_assert@75:1 routes=ord(::->Assign@73:54)
+75:28-75:29  expr  'v' -> Assign<Any>::v@74:139 q=75:15 in=static_assert@75:1
+76:23-76:29  type  'NoCtor' -> NoCtor@19:8 in=static_assert@76:1 routes=ord(::->NoCtor@19:8)
+76:16-76:22  nns  'Assign' -> Assign@73:54 in=static_assert@76:1 routes=ord(::->Assign@73:54)
+76:32-76:33  expr  'v' -> Assign<NoCtor>::v@73:85 q=76:16 in=static_assert@76:1
+78:37-78:38  type  'T' -> T@78:17 in=EmptyTemp@78:27
+78:63-78:64  type  'T' -> T@78:17 in=EmptyTemp@78:27
+78:40-78:46  template  'void_t' -> void_t@12:27 in=EmptyTemp@78:27 routes=ord(::->void_t@12:27)
+78:80-78:82  nns  'Ok' -> Ok@14:27 in=EmptyTemp@78:27 routes=ord(::->Ok@14:27)
+78:89-78:93  type  'type' -> Ok<int>::type@14:38 q=78:80 in=EmptyTemp@78:27
+78:27-78:36  spec-target  'EmptyTemp' -> EmptyTemp@77:54 in=EmptyTemp@78:27
+79:25-79:28  type  'Two' -> Two@18:8 in=static_assert@79:1 routes=ord(::->Two@18:8)
+79:15-79:24  nns  'EmptyTemp' -> EmptyTemp@77:54 in=static_assert@79:1 routes=ord(::->EmptyTemp@77:54)
+79:31-79:32  expr  'v' -> EmptyTemp<Two>::v@78:119 q=79:15 in=static_assert@79:1
+80:26-80:29  type  'Ref' -> Ref@20:8 in=static_assert@80:1 routes=ord(::->Ref@20:8)
+80:16-80:25  nns  'EmptyTemp' -> EmptyTemp@77:54 in=static_assert@80:1 routes=ord(::->EmptyTemp@77:54)
+80:32-80:33  expr  'v' -> EmptyTemp<Ref>::v@77:88 q=80:16 in=static_assert@80:1
+82:36-82:37  type  'T' -> T@82:17 in=CastDtor@82:27
+82:62-82:63  type  'T' -> T@82:17 in=CastDtor@82:27
+82:64-82:66  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=CastDtor@82:27 adl-ns= routes=ord(::->dv@13:22)
+82:39-82:45  template  'void_t' -> void_t@12:27 in=CastDtor@82:27 routes=ord(::->void_t@12:27)
+82:91-82:93  nns  'Ok' -> Ok@14:27 in=CastDtor@82:27 routes=ord(::->Ok@14:27)
+82:100-82:104  type  'type' -> Ok<int>::type@14:38 q=82:91 in=CastDtor@82:27
+82:27-82:35  spec-target  'CastDtor' -> CastDtor@81:54 in=CastDtor@82:27
+83:24-83:27  type  'Any' -> Any@17:8 in=static_assert@83:1 routes=ord(::->Any@17:8)
+83:15-83:23  nns  'CastDtor' -> CastDtor@81:54 in=static_assert@83:1 routes=ord(::->CastDtor@81:54)
+83:30-83:31  expr  'v' -> CastDtor<Any>::v@82:130 q=83:15 in=static_assert@83:1
+84:25-84:31  type  'NoDtor' -> NoDtor@21:8 in=static_assert@84:1 routes=ord(::->NoDtor@21:8)
+84:16-84:24  nns  'CastDtor' -> CastDtor@81:54 in=static_assert@84:1 routes=ord(::->CastDtor@81:54)
+84:34-84:35  expr  'v' -> CastDtor<NoDtor>::v@81:87 q=84:16 in=static_assert@84:1
+86:31-86:32  type  'T' -> T@86:17 in=Not@86:27
+86:61-86:62  type  'T' -> T@86:17 in=Not@86:27
+86:58-86:60  expr  'dv' -> (dependent) in=Not@86:27 held def=1+adl
+86:58-86:60  expr  'dv' def=dv@13:22
+86:58-86:60  expr  'dv' -> dv<Bool>@13:22 found=dv@13:22 key=partial:Not@86:27<Bool, void, int> adl-ns= routes=ord(::->dv@13:22)
+86:58-86:60  expr  'dv' -> dv<NoBool>@13:22 found=dv@13:22 key=partial:Not@86:27<NoBool, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+86:57-86:58  operator  '!' -> (dependent) in=Not@86:27 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
+86:57-86:58  operator  '!' -> (builtin) key=partial:Not@86:27<Bool, void, int> how=builtin adl-ns=:: adl-cls=Bool@24:8 adl-bring=::<-Bool@24:8 routes=none
+86:57-86:58  operator  '!' -> (builtin) key=partial:Not@86:27<NoBool, void, int> how=builtin adl-ns=:: adl-cls=NoBool@23:8 adl-bring=::<-NoBool@23:8 routes=none failed
+86:34-86:40  template  'void_t' -> void_t@12:27 in=Not@86:27 routes=ord(::->void_t@12:27)
+86:79-86:81  nns  'Ok' -> Ok@14:27 in=Not@86:27 routes=ord(::->Ok@14:27)
+86:88-86:92  type  'type' -> Ok<int>::type@14:38 q=86:79 in=Not@86:27
+86:27-86:30  spec-target  'Not' -> Not@85:54 in=Not@86:27
+87:19-87:23  type  'Bool' -> Bool@24:8 in=static_assert@87:1 routes=ord(::->Bool@24:8)
+87:15-87:18  nns  'Not' -> Not@85:54 in=static_assert@87:1 routes=ord(::->Not@85:54)
+87:26-87:27  expr  'v' -> Not<Bool>::v@86:118 q=87:15 in=static_assert@87:1
+88:20-88:26  type  'NoBool' -> NoBool@23:8 in=static_assert@88:1 routes=ord(::->NoBool@23:8)
+88:16-88:19  nns  'Not' -> Not@85:54 in=static_assert@88:1 routes=ord(::->Not@85:54)
+88:29-88:30  expr  'v' -> Not<NoBool>::v@85:82 q=88:16 in=static_assert@88:1
+92:38-92:39  type  'T' -> T@92:17 in=PrivStatic@92:27
+92:64-92:65  nns  'T' -> T@92:17 in=PrivStatic@92:27
+92:67-92:68  expr  's' -> (dependent) q=92:64 in=PrivStatic@92:27 dep-lookup=type-member
+92:67-92:68  expr  's' -> Prv::s@27:24 key=partial:PrivStatic@92:27<Prv, void, int> failed
+92:67-92:68  expr  's' -> Pub::s@26:25 key=partial:PrivStatic@92:27<Pub, void, int>
+92:41-92:47  template  'void_t' -> void_t@12:27 in=PrivStatic@92:27 routes=ord(::->void_t@12:27)
+92:82-92:84  nns  'Ok' -> Ok@14:27 in=PrivStatic@92:27 routes=ord(::->Ok@14:27)
+92:91-92:95  type  'type' -> Ok<int>::type@14:38 q=92:82 in=PrivStatic@92:27
+92:27-92:37  spec-target  'PrivStatic' -> PrivStatic@91:54 in=PrivStatic@92:27
+93:26-93:29  type  'Pub' -> Pub@26:8 in=static_assert@93:1 routes=ord(::->Pub@26:8)
+93:15-93:25  nns  'PrivStatic' -> PrivStatic@91:54 in=static_assert@93:1 routes=ord(::->PrivStatic@91:54)
+93:32-93:33  expr  'v' -> PrivStatic<Pub>::v@92:121 q=93:15 in=static_assert@93:1
+94:27-94:30  type  'Prv' -> Prv@27:7 in=static_assert@94:1 routes=ord(::->Prv@27:7)
+94:16-94:26  nns  'PrivStatic' -> PrivStatic@91:54 in=static_assert@94:1 routes=ord(::->PrivStatic@91:54)
+94:33-94:34  expr  'v' -> PrivStatic<Prv>::v@91:89 q=94:16 in=static_assert@94:1
+96:38-96:39  type  'T' -> T@96:17 in=PrivMember@96:27
+96:67-96:68  type  'T' -> T@96:17 in=PrivMember@96:27
+96:64-96:66  expr  'dv' -> (dependent) in=PrivMember@96:27 held def=1+adl
+96:64-96:66  expr  'dv' def=dv@13:22
+96:64-96:66  expr  'dv' -> dv<Prv &>@13:22 found=dv@13:22 key=partial:PrivMember@96:27<Prv, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+96:64-96:66  expr  'dv' -> dv<Pub &>@13:22 found=dv@13:22 key=partial:PrivMember@96:27<Pub, void, int> adl-ns= routes=ord(::->dv@13:22)
+96:74-96:75  member  'm' -> (dependent) in=PrivMember@96:27
+96:74-96:75  member  'm' -> Prv::m@27:31 key=partial:PrivMember@96:27<Prv, void, int> failed
+96:74-96:75  member  'm' -> Pub::m@26:32 key=partial:PrivMember@96:27<Pub, void, int>
+96:41-96:47  template  'void_t' -> void_t@12:27 in=PrivMember@96:27 routes=ord(::->void_t@12:27)
+96:89-96:91  nns  'Ok' -> Ok@14:27 in=PrivMember@96:27 routes=ord(::->Ok@14:27)
+96:98-96:102  type  'type' -> Ok<int>::type@14:38 q=96:89 in=PrivMember@96:27
+96:27-96:37  spec-target  'PrivMember' -> PrivMember@95:54 in=PrivMember@96:27
+97:26-97:29  type  'Pub' -> Pub@26:8 in=static_assert@97:1 routes=ord(::->Pub@26:8)
+97:15-97:25  nns  'PrivMember' -> PrivMember@95:54 in=static_assert@97:1 routes=ord(::->PrivMember@95:54)
+97:32-97:33  expr  'v' -> PrivMember<Pub>::v@96:128 q=97:15 in=static_assert@97:1
+98:27-98:30  type  'Prv' -> Prv@27:7 in=static_assert@98:1 routes=ord(::->Prv@27:7)
+98:16-98:26  nns  'PrivMember' -> PrivMember@95:54 in=static_assert@98:1 routes=ord(::->PrivMember@95:54)
+98:33-98:34  expr  'v' -> PrivMember<Prv>::v@95:89 q=98:16 in=static_assert@98:1
+100:36-100:37  type  'T' -> T@100:17 in=PrivCall@100:27
+100:62-100:63  nns  'T' -> T@100:17 in=PrivCall@100:27
+100:65-100:66  expr  'f' -> (dependent) q=100:62 in=PrivCall@100:27 dep-lookup=type-member held
+100:65-100:66  expr  'f' -> Del::f@28:26 key=partial:PrivCall@100:27<Del, void, int> failed
+100:65-100:66  expr  'f' -> Prv::f@27:46 key=partial:PrivCall@100:27<Prv, void, int> failed
+100:65-100:66  expr  'f' -> Pub::f@26:47 key=partial:PrivCall@100:27<Pub, void, int>
+100:39-100:45  template  'void_t' -> void_t@12:27 in=PrivCall@100:27 routes=ord(::->void_t@12:27)
+100:82-100:84  nns  'Ok' -> Ok@14:27 in=PrivCall@100:27 routes=ord(::->Ok@14:27)
+100:91-100:95  type  'type' -> Ok<int>::type@14:38 q=100:82 in=PrivCall@100:27
+100:27-100:35  spec-target  'PrivCall' -> PrivCall@99:54 in=PrivCall@100:27
+101:24-101:27  type  'Pub' -> Pub@26:8 in=static_assert@101:1 routes=ord(::->Pub@26:8)
+101:15-101:23  nns  'PrivCall' -> PrivCall@99:54 in=static_assert@101:1 routes=ord(::->PrivCall@99:54)
+101:30-101:31  expr  'v' -> PrivCall<Pub>::v@100:121 q=101:15 in=static_assert@101:1
+102:25-102:28  type  'Prv' -> Prv@27:7 in=static_assert@102:1 routes=ord(::->Prv@27:7)
+102:16-102:24  nns  'PrivCall' -> PrivCall@99:54 in=static_assert@102:1 routes=ord(::->PrivCall@99:54)
+102:31-102:32  expr  'v' -> PrivCall<Prv>::v@99:87 q=102:16 in=static_assert@102:1
+103:25-103:28  type  'Del' -> Del@28:8 in=static_assert@103:1 routes=ord(::->Del@28:8)
+103:16-103:24  nns  'PrivCall' -> PrivCall@99:54 in=static_assert@103:1 routes=ord(::->PrivCall@99:54)
+103:31-103:32  expr  'v' -> PrivCall<Del>::v@99:87 q=103:16 in=static_assert@103:1
+105:36-105:37  type  'T' -> T@105:17 in=PrivTemp@105:27
+105:62-105:63  type  'T' -> T@105:17 in=PrivTemp@105:27
+105:64-105:66  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=PrivTemp@105:27 adl-ns= routes=ord(::->dv@13:22)
+105:39-105:45  template  'void_t' -> void_t@12:27 in=PrivTemp@105:27 routes=ord(::->void_t@12:27)
+105:91-105:93  nns  'Ok' -> Ok@14:27 in=PrivTemp@105:27 routes=ord(::->Ok@14:27)
+105:100-105:104  type  'type' -> Ok<int>::type@14:38 q=105:91 in=PrivTemp@105:27
+105:27-105:35  spec-target  'PrivTemp' -> PrivTemp@104:54 in=PrivTemp@105:27
+106:24-106:27  type  'Any' -> Any@17:8 in=static_assert@106:1 routes=ord(::->Any@17:8)
+106:15-106:23  nns  'PrivTemp' -> PrivTemp@104:54 in=static_assert@106:1 routes=ord(::->PrivTemp@104:54)
+106:30-106:31  expr  'v' -> PrivTemp<Any>::v@105:130 q=106:15 in=static_assert@106:1
+107:25-107:33  type  'PrivDtor' -> PrivDtor@22:7 in=static_assert@107:1 routes=ord(::->PrivDtor@22:7)
+107:16-107:24  nns  'PrivTemp' -> PrivTemp@104:54 in=static_assert@107:1 routes=ord(::->PrivTemp@104:54)
+107:36-107:37  expr  'v' -> PrivTemp<PrivDtor>::v@104:87 q=107:16 in=static_assert@107:1
+109:37-109:38  type  'T' -> T@109:17 in=PrivOpNew@109:27
+109:67-109:68  type  'T' -> T@109:17 in=PrivOpNew@109:27
+109:69-109:71  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=PrivOpNew@109:27 adl-ns= routes=ord(::->dv@13:22)
+109:63-109:66  operator  'new' -> (dependent) in=PrivOpNew@109:27
+109:63-109:66  operator  'new' -> PrivNew::operator new@25:30 key=partial:PrivOpNew@109:27<PrivNew, void, int> how=qualified failed
+109:63-109:66  operator  'new' -> operator new@? key=partial:PrivOpNew@109:27<Any, void, int> how=qualified
+109:40-109:46  template  'void_t' -> void_t@12:27 in=PrivOpNew@109:27 routes=ord(::->void_t@12:27)
+109:96-109:98  nns  'Ok' -> Ok@14:27 in=PrivOpNew@109:27 routes=ord(::->Ok@14:27)
+109:105-109:109  type  'type' -> Ok<int>::type@14:38 q=109:96 in=PrivOpNew@109:27
+109:27-109:36  spec-target  'PrivOpNew' -> PrivOpNew@108:54 in=PrivOpNew@109:27
+110:25-110:28  type  'Any' -> Any@17:8 in=static_assert@110:1 routes=ord(::->Any@17:8)
+110:15-110:24  nns  'PrivOpNew' -> PrivOpNew@108:54 in=static_assert@110:1 routes=ord(::->PrivOpNew@108:54)
+110:31-110:32  expr  'v' -> PrivOpNew<Any>::v@109:135 q=110:15 in=static_assert@110:1
+111:26-111:33  type  'PrivNew' -> PrivNew@25:7 in=static_assert@111:1 routes=ord(::->PrivNew@25:7)
+111:16-111:25  nns  'PrivOpNew' -> PrivOpNew@108:54 in=static_assert@111:1 routes=ord(::->PrivOpNew@108:54)
+111:36-111:37  expr  'v' -> PrivOpNew<PrivNew>::v@108:88 q=111:16 in=static_assert@111:1
+113:34-113:35  type  'T' -> T@113:17 in=Narrow@113:27
+113:60-113:61  type  'T' -> T@113:17 in=Narrow@113:27
+113:62-113:64  expr  'dv' -> dv<double>@13:22 found=dv@13:22 in=Narrow@113:27 adl-ns= routes=ord(::->dv@13:22)
+113:37-113:43  template  'void_t' -> void_t@12:27 in=Narrow@113:27 routes=ord(::->void_t@12:27)
+113:89-113:91  nns  'Ok' -> Ok@14:27 in=Narrow@113:27 routes=ord(::->Ok@14:27)
+113:98-113:102  type  'type' -> Ok<int>::type@14:38 q=113:89 in=Narrow@113:27
+113:27-113:33  spec-target  'Narrow' -> Narrow@112:54 in=Narrow@113:27
+114:15-114:21  nns  'Narrow' -> Narrow@112:54 in=static_assert@114:1 routes=ord(::->Narrow@112:54)
+114:31-114:32  expr  'v' -> Narrow<double>::v@113:128 q=114:15 in=static_assert@114:1
+115:16-115:22  nns  'Narrow' -> Narrow@112:54 in=static_assert@115:1 routes=ord(::->Narrow@112:54)
+115:29-115:30  expr  'v' -> Narrow<int>::v@112:85 q=115:16 in=static_assert@115:1
+116:23-116:26  type  'Two' -> Two@18:8 in=static_assert@116:1 routes=ord(::->Two@18:8)
+116:16-116:22  nns  'Narrow' -> Narrow@112:54 in=static_assert@116:1 routes=ord(::->Narrow@112:54)
+116:29-116:30  expr  'v' -> Narrow<Two>::v@112:85 q=116:16 in=static_assert@116:1
+118:33-118:34  type  'T' -> T@118:17 in=Desig@118:27
+118:59-118:60  type  'T' -> T@118:17 in=Desig@118:27
+118:62-118:63  designator  'a' -> (dependent) in=Desig@118:27
+118:62-118:63  designator  'a' -> Two::a@18:18 key=partial:Desig@118:27<Two, void, int> failed
+118:70-118:72  designator  'zz' -> (dependent) in=Desig@118:27
+118:70-118:72  designator  'zz' -> (unresolved) key=partial:Desig@118:27<Two, void, int> failed
+118:36-118:42  template  'void_t' -> void_t@12:27 in=Desig@118:27 routes=ord(::->void_t@12:27)
+118:91-118:93  nns  'Ok' -> Ok@14:27 in=Desig@118:27 routes=ord(::->Ok@14:27)
+118:100-118:104  type  'type' -> Ok<int>::type@14:38 q=118:91 in=Desig@118:27
+118:27-118:32  spec-target  'Desig' -> Desig@117:54 in=Desig@118:27
+119:22-119:25  type  'Two' -> Two@18:8 in=static_assert@119:1 routes=ord(::->Two@18:8)
+119:16-119:21  nns  'Desig' -> Desig@117:54 in=static_assert@119:1 routes=ord(::->Desig@117:54)
+119:28-119:29  expr  'v' -> Desig<Two>::v@117:84 q=119:16 in=static_assert@119:1
+121:34-121:35  type  'T' -> T@121:17 in=Excess@121:27
+121:60-121:61  type  'T' -> T@121:17 in=Excess@121:27
+121:37-121:43  template  'void_t' -> void_t@12:27 in=Excess@121:27 routes=ord(::->void_t@12:27)
+121:81-121:83  nns  'Ok' -> Ok@14:27 in=Excess@121:27 routes=ord(::->Ok@14:27)
+121:90-121:94  type  'type' -> Ok<int>::type@14:38 q=121:81 in=Excess@121:27
+121:27-121:33  spec-target  'Excess' -> Excess@120:54 in=Excess@121:27
+122:22-122:25  type  'Two' -> Two@18:8 in=static_assert@122:1 routes=ord(::->Two@18:8)
+122:15-122:21  nns  'Excess' -> Excess@120:54 in=static_assert@122:1 routes=ord(::->Excess@120:54)
+122:28-122:29  expr  'v' -> Excess<Two>::v@121:120 q=122:15 in=static_assert@122:1
+123:16-123:22  nns  'Excess' -> Excess@120:54 in=static_assert@123:1 routes=ord(::->Excess@120:54)
+123:29-123:30  expr  'v' -> Excess<int>::v@120:85 q=123:16 in=static_assert@123:1
+125:36-125:37  type  'T' -> T@125:17 in=CallDtor@125:27
+125:65-125:66  type  'T' -> T@125:17 in=CallDtor@125:27
+125:62-125:64  expr  'dv' -> (dependent) in=CallDtor@125:27 held def=1+adl
+125:62-125:64  expr  'dv' def=dv@13:22
+125:62-125:64  expr  'dv' -> dv<Any (*)()>@13:22 found=dv@13:22 key=partial:CallDtor@125:27<Any, void, int> adl-ns= routes=ord(::->dv@13:22)
+125:62-125:64  expr  'dv' -> dv<NoDtor (*)()>@13:22 found=dv@13:22 key=partial:CallDtor@125:27<NoDtor, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+125:62-125:64  expr  'dv' -> dv<PrivDtor (*)()>@13:22 found=dv@13:22 key=partial:CallDtor@125:27<PrivDtor, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+125:75-125:76  operator  '(' -> (dependent) close=125:76 in=CallDtor@125:27 search=operator():per-instantiation(member,conversions)
+125:75-125:76  operator  '(' -> (builtin) key=partial:CallDtor@125:27<Any, void, int> how=builtin routes=none
+125:75-125:76  operator  '(' -> (builtin) key=partial:CallDtor@125:27<NoDtor, void, int> how=builtin routes=none failed
+125:75-125:76  operator  '(' -> (builtin) key=partial:CallDtor@125:27<PrivDtor, void, int> how=builtin routes=none failed
+125:39-125:45  template  'void_t' -> void_t@12:27 in=CallDtor@125:27 routes=ord(::->void_t@12:27)
+125:91-125:93  nns  'Ok' -> Ok@14:27 in=CallDtor@125:27 routes=ord(::->Ok@14:27)
+125:100-125:104  type  'type' -> Ok<int>::type@14:38 q=125:91 in=CallDtor@125:27
+125:27-125:35  spec-target  'CallDtor' -> CallDtor@124:54 in=CallDtor@125:27
+126:24-126:27  type  'Any' -> Any@17:8 in=static_assert@126:1 routes=ord(::->Any@17:8)
+126:15-126:23  nns  'CallDtor' -> CallDtor@124:54 in=static_assert@126:1 routes=ord(::->CallDtor@124:54)
+126:30-126:31  expr  'v' -> CallDtor<Any>::v@125:130 q=126:15 in=static_assert@126:1
+127:25-127:31  type  'NoDtor' -> NoDtor@21:8 in=static_assert@127:1 routes=ord(::->NoDtor@21:8)
+127:16-127:24  nns  'CallDtor' -> CallDtor@124:54 in=static_assert@127:1 routes=ord(::->CallDtor@124:54)
+127:34-127:35  expr  'v' -> CallDtor<NoDtor>::v@124:87 q=127:16 in=static_assert@127:1
+128:25-128:33  type  'PrivDtor' -> PrivDtor@22:7 in=static_assert@128:1 routes=ord(::->PrivDtor@22:7)
+128:16-128:24  nns  'CallDtor' -> CallDtor@124:54 in=static_assert@128:1 routes=ord(::->CallDtor@124:54)
+128:36-128:37  expr  'v' -> CallDtor<PrivDtor>::v@124:87 q=128:16 in=static_assert@128:1
+130:32-130:33  type  'T' -> T@130:17 in=Incr@130:27
+130:63-130:64  type  'T' -> T@130:17 in=Incr@130:27
+130:60-130:62  expr  'dv' -> (dependent) in=Incr@130:27 held def=1+adl
+130:60-130:62  expr  'dv' def=dv@13:22
+130:60-130:62  expr  'dv' -> dv<bool &>@13:22 found=dv@13:22 key=partial:Incr@130:27<bool, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+130:60-130:62  expr  'dv' -> dv<int &>@13:22 found=dv@13:22 key=partial:Incr@130:27<int, void, int> adl-ns= routes=ord(::->dv@13:22)
+130:58-130:60  operator  '++' -> (dependent) in=Incr@130:27 search=operator++:unqualified+per-instantiation(member,adl) def=0+adl
+130:58-130:60  operator  '++' -> (builtin) key=partial:Incr@130:27<bool, void, int> how=builtin routes=none failed
+130:58-130:60  operator  '++' -> (builtin) key=partial:Incr@130:27<int, void, int> how=builtin routes=none
+130:35-130:41  template  'void_t' -> void_t@12:27 in=Incr@130:27 routes=ord(::->void_t@12:27)
+130:83-130:85  nns  'Ok' -> Ok@14:27 in=Incr@130:27 routes=ord(::->Ok@14:27)
+130:92-130:96  type  'type' -> Ok<int>::type@14:38 q=130:83 in=Incr@130:27
+130:27-130:31  spec-target  'Incr' -> Incr@129:54 in=Incr@130:27
+131:15-131:19  nns  'Incr' -> Incr@129:54 in=static_assert@131:1 routes=ord(::->Incr@129:54)
+131:26-131:27  expr  'v' -> Incr<int>::v@130:122 q=131:15 in=static_assert@131:1
+132:16-132:20  nns  'Incr' -> Incr@129:54 in=static_assert@132:1 routes=ord(::->Incr@129:54)
+132:28-132:29  expr  'v' -> Incr<bool>::v@129:83 q=132:16 in=static_assert@132:1
+136:32-136:33  type  'T' -> T@136:17 in=Call@136:27
+136:70-136:71  type  'T' -> T@136:17 in=(anonymous)@136:71
+136:58-136:60  expr  'dv' -> (dependent) in=Call@136:27 held def=1+adl
+136:58-136:60  expr  'dv' def=dv@13:22
+136:58-136:60  expr  'dv' -> dv<void (*)(Any)>@13:22 found=dv@13:22 key=partial:Call@136:27<Any, void, int> adl-ns= routes=ord(::->dv@13:22)
+136:58-136:60  expr  'dv' -> dv<void (*)(int)>@13:22 found=dv@13:22 key=partial:Call@136:27<int, void, int> adl-ns= routes=ord(::->dv@13:22) failed
+136:76-136:78  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=Call@136:27 adl-ns= routes=ord(::->dv@13:22)
+136:75-136:76  operator  '(' -> (dependent) close=136:88 in=Call@136:27 search=operator():per-instantiation(member,conversions)
+136:75-136:76  operator  '(' -> (builtin) key=partial:Call@136:27<Any, void, int> how=builtin routes=none
+136:75-136:76  operator  '(' -> (unresolved) key=partial:Call@136:27<int, void, int> routes=none failed
+136:35-136:41  template  'void_t' -> void_t@12:27 in=Call@136:27 routes=ord(::->void_t@12:27)
+136:103-136:105  nns  'Ok' -> Ok@14:27 in=Call@136:27 routes=ord(::->Ok@14:27)
+136:112-136:116  type  'type' -> Ok<int>::type@14:38 q=136:103 in=Call@136:27
+136:27-136:31  spec-target  'Call' -> Call@135:54 in=Call@136:27
+137:20-137:23  type  'Any' -> Any@17:8 in=static_assert@137:1 routes=ord(::->Any@17:8)
+137:15-137:19  nns  'Call' -> Call@135:54 in=static_assert@137:1 routes=ord(::->Call@135:54)
+137:26-137:27  expr  'v' -> Call<Any>::v@136:142 q=137:15 in=static_assert@137:1
+138:16-138:20  nns  'Call' -> Call@135:54 in=static_assert@138:1 routes=ord(::->Call@135:54)
+138:27-138:28  expr  'v' -> Call<int>::v@135:83 q=138:16 in=static_assert@138:1
+140:35-140:36  type  'T' -> T@140:17 in=NewCtor@140:27
+140:65-140:66  type  'T' -> T@140:17 in=NewCtor@140:27
+140:67-140:69  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=NewCtor@140:27 adl-ns= routes=ord(::->dv@13:22)
+140:61-140:64  operator  'new' -> (dependent) in=NewCtor@140:27
+140:61-140:64  operator  'new' -> (unresolved) key=partial:NewCtor@140:27<NoCtor, void, int> failed
+140:61-140:64  operator  'new' -> operator new@? key=partial:NewCtor@140:27<Any, void, int> how=qualified
+140:38-140:44  template  'void_t' -> void_t@12:27 in=NewCtor@140:27 routes=ord(::->void_t@12:27)
+140:94-140:96  nns  'Ok' -> Ok@14:27 in=NewCtor@140:27 routes=ord(::->Ok@14:27)
+140:103-140:107  type  'type' -> Ok<int>::type@14:38 q=140:94 in=NewCtor@140:27
+140:27-140:34  spec-target  'NewCtor' -> NewCtor@139:54 in=NewCtor@140:27
+141:23-141:26  type  'Any' -> Any@17:8 in=static_assert@141:1 routes=ord(::->Any@17:8)
+141:15-141:22  nns  'NewCtor' -> NewCtor@139:54 in=static_assert@141:1 routes=ord(::->NewCtor@139:54)
+141:29-141:30  expr  'v' -> NewCtor<Any>::v@140:133 q=141:15 in=static_assert@141:1
+142:24-142:30  type  'NoCtor' -> NoCtor@19:8 in=static_assert@142:1 routes=ord(::->NoCtor@19:8)
+142:16-142:23  nns  'NewCtor' -> NewCtor@139:54 in=static_assert@142:1 routes=ord(::->NewCtor@139:54)
+142:33-142:34  expr  'v' -> NewCtor<NoCtor>::v@139:86 q=142:16 in=static_assert@142:1
+146:36-146:37  type  'T' -> T@146:17 in=PrivType@146:27
+146:55-146:56  nns  'T' -> T@146:17 in=PrivType@146:27
+146:58-146:62  type  'type' -> (dependent) q=146:55 in=PrivType@146:27 dep-lookup=type-member
+146:58-146:62  type  'type' -> Prv::type@27:57 key=partial:PrivType@146:27<Prv, void, int> failed
+146:58-146:62  type  'type' -> Pub::type@26:58 key=partial:PrivType@146:27<Pub, void, int> failed
+146:39-146:45  template  'void_t' -> void_t@12:27 in=PrivType@146:27 routes=ord(::->void_t@12:27)
+146:77-146:78  type  'T' -> T@146:17 in=PrivType@146:27
+146:74-146:76  nns  'Ok' -> Ok@14:27 in=PrivType@146:27 routes=ord(::->Ok@14:27)
+146:81-146:85  type  'type' -> (dependent) q=146:74 in=PrivType@146:27 dep-lookup=type-member
+146:81-146:85  type  'type' -> Ok<Prv>::type@14:38 key=partial:PrivType@146:27<Prv, void, int> failed
+146:81-146:85  type  'type' -> Ok<Pub>::type@14:38 key=partial:PrivType@146:27<Pub, void, int> failed
+146:27-146:35  spec-target  'PrivType' -> PrivType@145:54 in=PrivType@146:27
+147:25-147:28  type  'Pub' -> Pub@26:8 in=static_assert@147:1 routes=ord(::->Pub@26:8)
+147:16-147:24  nns  'PrivType' -> PrivType@145:54 in=static_assert@147:1 routes=ord(::->PrivType@145:54)
+147:31-147:32  expr  'v' -> PrivType<Pub>::v@145:87 q=147:16 in=static_assert@147:1
+148:25-148:28  type  'Prv' -> Prv@27:7 in=static_assert@148:1 routes=ord(::->Prv@27:7)
+148:16-148:24  nns  'PrivType' -> PrivType@145:54 in=static_assert@148:1 routes=ord(::->PrivType@145:54)
+148:31-148:32  expr  'v' -> PrivType<Prv>::v@145:87 q=148:16 in=static_assert@148:1
+150:35-150:36  type  'T' -> T@150:17 in=Last@150:27
+150:32-150:34  template  'Ok' -> Ok@14:27 in=Last@150:27 routes=ord(::->Ok@14:27)
+150:48-150:49  nns  'T' -> T@150:17 in=Last@150:27
+150:51-150:55  type  'type' -> (dependent) q=150:48 in=Last@150:27 dep-lookup=type-member
+150:51-150:55  type  'type' -> Prv::type@27:57 key=partial:Last@150:27<Ok<Prv>, int> failed
+150:51-150:55  type  'type' -> Pub::type@26:58 key=partial:Last@150:27<Ok<Pub>, int>
+150:27-150:31  spec-target  'Last' -> Last@149:40 in=Last@150:27
+151:23-151:26  type  'Pub' -> Pub@26:8 in=static_assert@151:1 routes=ord(::->Pub@26:8)
+151:20-151:22  template  'Ok' -> Ok@14:27 in=static_assert@151:1 routes=ord(::->Ok@14:27)
+151:15-151:19  nns  'Last' -> Last@149:40 in=static_assert@151:1 routes=ord(::->Last@149:40)
+151:30-151:31  expr  'v' -> Last<Ok<Pub>>::v@150:81 q=151:15 in=static_assert@151:1
+152:24-152:27  type  'Prv' -> Prv@27:7 in=static_assert@152:1 routes=ord(::->Prv@27:7)
+152:21-152:23  template  'Ok' -> Ok@14:27 in=static_assert@152:1 routes=ord(::->Ok@14:27)
+152:16-152:20  nns  'Last' -> Last@149:40 in=static_assert@152:1 routes=ord(::->Last@149:40)
+152:31-152:32  expr  'v' -> Last<Ok<Prv>>::v@149:69 q=152:16 in=static_assert@152:1
+156:32-156:33  type  'T' -> T@156:17 in=Both@156:27
+156:55-156:56  type  'T' -> T@156:17 in=Both@156:27
+156:57-156:59  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=Both@156:27 adl-ns= routes=ord(::->dv@13:22)
+156:51-156:54  operator  'new' -> (dependent) in=Both@156:27
+156:51-156:54  operator  'new' -> operator new@? key=partial:Both@156:27<Any, void, int, void> how=qualified
+156:51-156:54  operator  'new' -> operator new@? key=partial:Both@156:27<NoCtor, void, int, void> how=qualified failed
+156:35-156:41  template  'void_t' -> void_t@12:27 in=Both@156:27 routes=ord(::->void_t@12:27)
+156:83-156:85  nns  'Ok' -> Ok@14:27 in=Both@156:27 routes=ord(::->Ok@14:27)
+156:92-156:96  type  'type' -> Ok<int>::type@14:38 q=156:83 in=Both@156:27
+156:114-156:115  type  'T' -> T@156:17 in=Both@156:27
+156:116-156:118  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=Both@156:27 adl-ns= routes=ord(::->dv@13:22)
+156:98-156:104  template  'void_t' -> void_t@12:27 in=Both@156:27 routes=ord(::->void_t@12:27)
+156:27-156:31  spec-target  'Both' -> Both@155:68 in=Both@156:27
+157:20-157:23  type  'Any' -> Any@17:8 in=static_assert@157:1 routes=ord(::->Any@17:8)
+157:15-157:19  nns  'Both' -> Both@155:68 in=static_assert@157:1 routes=ord(::->Both@155:68)
+157:26-157:27  expr  'v' -> Both<Any>::v@156:157 q=157:15 in=static_assert@157:1
+158:21-158:27  type  'NoCtor' -> NoCtor@19:8 in=static_assert@158:1 routes=ord(::->NoCtor@19:8)
+158:16-158:20  nns  'Both' -> Both@155:68 in=static_assert@158:1 routes=ord(::->Both@155:68)
+158:30-158:31  expr  'v' -> Both<NoCtor>::v@155:97 q=158:16 in=static_assert@158:1
+162:43-162:44  type  'T' -> T@162:20 in=(anonymous)@162:47
+162:35-162:37  template  'Ok' -> Ok@14:27 in=Pack@162:30 routes=ord(::->Ok@14:27)
+162:71-162:72  type  'T' -> T@162:20 in=Pack@162:30
+162:73-162:75  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=Pack@162:30 adl-ns= routes=ord(::->dv@13:22)
+162:67-162:70  operator  'new' -> (dependent) in=Pack@162:30
+162:67-162:70  operator  'new' -> operator new@? key=partial:Pack@162:30<Ok<void (Any, Any)>, pack<void, void>...> how=qualified
+162:67-162:70  operator  'new' -> operator new@? key=partial:Pack@162:30<Ok<void (Any, NoCtor)>, pack<void, void>...> how=qualified failed
+162:67-162:70  operator  'new' -> operator new@? key=partial:Pack@162:30<Ok<void (NoCtor, Any)>, pack<void, void>...> how=qualified failed
+162:51-162:57  template  'void_t' -> void_t@12:27 in=Pack@162:30 routes=ord(::->void_t@12:27)
+162:30-162:34  spec-target  'Pack' -> Pack@161:35 in=Pack@162:30
+163:28-163:31  type  'Any' -> Any@17:8 in=(anonymous)@163:31 routes=ord(::->Any@17:8)
+163:33-163:36  type  'Any' -> Any@17:8 in=(anonymous)@163:36 routes=ord(::->Any@17:8)
+163:20-163:22  template  'Ok' -> Ok@14:27 in=static_assert@163:1 routes=ord(::->Ok@14:27)
+163:15-163:19  nns  'Pack' -> Pack@161:35 in=static_assert@163:1 routes=ord(::->Pack@161:35)
+163:53-163:54  expr  'v' -> Pack<Ok<void (Any, Any)>, void, void>::v@162:117 q=163:15 in=static_assert@163:1
+164:29-164:32  type  'Any' -> Any@17:8 in=(anonymous)@164:32 routes=ord(::->Any@17:8)
+164:34-164:40  type  'NoCtor' -> NoCtor@19:8 in=(anonymous)@164:40 routes=ord(::->NoCtor@19:8)
+164:21-164:23  template  'Ok' -> Ok@14:27 in=static_assert@164:1 routes=ord(::->Ok@14:27)
+164:16-164:20  nns  'Pack' -> Pack@161:35 in=static_assert@164:1 routes=ord(::->Pack@161:35)
+164:57-164:58  expr  'v' -> Pack<Ok<void (Any, NoCtor)>, void, void>::v@161:64 q=164:16 in=static_assert@164:1
+165:29-165:35  type  'NoCtor' -> NoCtor@19:8 in=(anonymous)@165:35 routes=ord(::->NoCtor@19:8)
+165:37-165:40  type  'Any' -> Any@17:8 in=(anonymous)@165:40 routes=ord(::->Any@17:8)
+165:21-165:23  template  'Ok' -> Ok@14:27 in=static_assert@165:1 routes=ord(::->Ok@14:27)
+165:16-165:20  nns  'Pack' -> Pack@161:35 in=static_assert@165:1 routes=ord(::->Pack@161:35)
+165:57-165:58  expr  'v' -> Pack<Ok<void (NoCtor, Any)>, void, void>::v@161:64 q=165:16 in=static_assert@165:1
+170:40-170:41  type  'T' -> T@170:17 in=Param@170:97
+170:42-170:44  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=Param@170:97 adl-ns= routes=ord(::->dv@13:22)
+170:36-170:39  operator  'new' -> (dependent) in=Param@170:97
+170:36-170:39  operator  'new' -> operator new@? key=partial:Param@170:97<Ok<Any>, 1, 2> how=qualified
+170:36-170:39  operator  'new' -> operator new@? key=partial:Param@170:97<Ok<NoCtor>, 1, 2> how=qualified failed
+170:73-170:75  nns  'Ok' -> Ok@14:27 in=Param@170:97 routes=ord(::->Ok@14:27)
+170:82-170:86  type  'type' -> Ok<int>::type@14:38 q=170:73 in=Param@170:97
+170:106-170:107  type  'T' -> T@170:17 in=Param@170:97
+170:103-170:105  template  'Ok' -> Ok@14:27 in=Param@170:97 routes=ord(::->Ok@14:27)
+170:110-170:111  expr  'N' -> N@170:61 in=Param@170:97
+170:113-170:114  expr  'M' -> M@170:87 in=Param@170:97
+170:97-170:102  spec-target  'Param' -> Param@169:37 in=Param@170:97
+171:24-171:27  type  'Any' -> Any@17:8 in=static_assert@171:1 routes=ord(::->Any@17:8)
+171:21-171:23  template  'Ok' -> Ok@14:27 in=static_assert@171:1 routes=ord(::->Ok@14:27)
+171:15-171:20  nns  'Param' -> Param@169:37 in=static_assert@171:1 routes=ord(::->Param@169:37)
+171:37-171:38  expr  'v' -> Param<Ok<Any>, 1, 2>::v@170:140 q=171:15 in=static_assert@171:1
+172:25-172:31  type  'NoCtor' -> NoCtor@19:8 in=static_assert@172:1 routes=ord(::->NoCtor@19:8)
+172:22-172:24  template  'Ok' -> Ok@14:27 in=static_assert@172:1 routes=ord(::->Ok@14:27)
+172:16-172:21  nns  'Param' -> Param@169:37 in=static_assert@172:1 routes=ord(::->Param@169:37)
+172:41-172:42  expr  'v' -> Param<Ok<NoCtor>, 1, 2>::v@169:67 q=172:16 in=static_assert@172:1
+174:43-174:44  type  'T' -> T@174:20 in=Params@174:77
+174:45-174:47  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=Params@174:77 adl-ns= routes=ord(::->dv@13:22)
+174:39-174:42  operator  'new' -> (dependent) in=Params@174:77
+174:39-174:42  operator  'new' -> operator new@? key=partial:Params@174:77<Ok<void (Any, Any)>, pack<1, 2>...> how=qualified
+174:39-174:42  operator  'new' -> operator new@? key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> how=qualified failed
+174:92-174:93  type  'T' -> T@174:20 in=(anonymous)@174:96
+174:84-174:86  template  'Ok' -> Ok@14:27 in=Params@174:77 routes=ord(::->Ok@14:27)
+174:100-174:101  expr  'N' -> N@174:67 in=Params@174:77
+174:77-174:83  spec-target  'Params' -> Params@173:34 in=Params@174:77
+175:30-175:33  type  'Any' -> Any@17:8 in=(anonymous)@175:33 routes=ord(::->Any@17:8)
+175:35-175:38  type  'Any' -> Any@17:8 in=(anonymous)@175:38 routes=ord(::->Any@17:8)
+175:22-175:24  template  'Ok' -> Ok@14:27 in=static_assert@175:1 routes=ord(::->Ok@14:27)
+175:15-175:21  nns  'Params' -> Params@173:34 in=static_assert@175:1 routes=ord(::->Params@173:34)
+175:49-175:50  expr  'v' -> Params<Ok<void (Any, Any)>, 1, 2>::v@174:130 q=175:15 in=static_assert@175:1
+176:31-176:34  type  'Any' -> Any@17:8 in=(anonymous)@176:34 routes=ord(::->Any@17:8)
+176:36-176:42  type  'NoCtor' -> NoCtor@19:8 in=(anonymous)@176:42 routes=ord(::->NoCtor@19:8)
+176:44-176:47  type  'Any' -> Any@17:8 in=(anonymous)@176:47 routes=ord(::->Any@17:8)
+176:23-176:25  template  'Ok' -> Ok@14:27 in=static_assert@176:1 routes=ord(::->Ok@14:27)
+176:16-176:22  nns  'Params' -> Params@173:34 in=static_assert@176:1 routes=ord(::->Params@173:34)
+176:61-176:62  expr  'v' -> Params<Ok<void (Any, NoCtor, Any)>, 1, 2, 3>::v@173:65 q=176:16 in=static_assert@176:1
+177:22-177:24  template  'Ok' -> Ok@14:27 in=static_assert@177:1 routes=ord(::->Ok@14:27)
+177:15-177:21  nns  'Params' -> Params@173:34 in=static_assert@177:1 routes=ord(::->Params@173:34)
+177:35-177:36  expr  'v' -> Params<Ok<void ()>>::v@174:130 q=177:15 in=static_assert@177:1
+179:29-179:30  nns  'T' -> T@179:17 in=PrivParam@179:47
+179:32-179:36  type  'type' -> (dependent) q=179:29 in=PrivParam@179:47 dep-lookup=type-member
+179:32-179:36  type  'type' -> Prv::type@27:57 key=partial:PrivParam@179:47<Ok<Prv>, 1> failed
+179:32-179:36  type  'type' -> Pub::type@26:58 key=partial:PrivParam@179:47<Ok<Pub>, 1>
+179:60-179:61  type  'T' -> T@179:17 in=PrivParam@179:47
+179:57-179:59  template  'Ok' -> Ok@14:27 in=PrivParam@179:47 routes=ord(::->Ok@14:27)
+179:64-179:65  expr  'N' -> N@179:37 in=PrivParam@179:47
+179:47-179:56  spec-target  'PrivParam' -> PrivParam@178:31 in=PrivParam@179:47
+180:28-180:31  type  'Pub' -> Pub@26:8 in=static_assert@180:1 routes=ord(::->Pub@26:8)
+180:25-180:27  template  'Ok' -> Ok@14:27 in=static_assert@180:1 routes=ord(::->Ok@14:27)
+180:15-180:24  nns  'PrivParam' -> PrivParam@178:31 in=static_assert@180:1 routes=ord(::->PrivParam@178:31)
+180:38-180:39  expr  'v' -> PrivParam<Ok<Pub>, 1>::v@179:91 q=180:15 in=static_assert@180:1
+181:29-181:32  type  'Prv' -> Prv@27:7 in=static_assert@181:1 routes=ord(::->Prv@27:7)
+181:26-181:28  template  'Ok' -> Ok@14:27 in=static_assert@181:1 routes=ord(::->Ok@14:27)
+181:16-181:25  nns  'PrivParam' -> PrivParam@178:31 in=static_assert@181:1 routes=ord(::->PrivParam@178:31)
+181:39-181:40  expr  'v' -> PrivParam<Ok<Prv>, 1>::v@178:65 q=181:16 in=static_assert@181:1
+185:39-185:40  type  'T' -> T@185:17 in=var@185:35
+185:62-185:63  type  'T' -> T@185:17 in=var@185:35
+185:64-185:66  expr  'dv' -> dv<void *>@13:22 found=dv@13:22 in=var@185:35 adl-ns= routes=ord(::->dv@13:22)
+185:58-185:61  operator  'new' -> (dependent) in=var@185:35
+185:58-185:61  operator  'new' -> operator new@? key=partial:var@185:35<Any, void> how=qualified
+185:58-185:61  operator  'new' -> operator new@? key=partial:var@185:35<NoCtor, void> how=qualified failed
+185:42-185:48  template  'void_t' -> void_t@12:27 in=var@185:35 routes=ord(::->void_t@12:27)
+185:35-185:38  spec-target  'var' -> var@184:49 in=var@185:35
+186:19-186:22  type  'Any' -> Any@17:8 in=static_assert@186:1 routes=ord(::->Any@17:8)
+186:15-186:18  expr  'var' -> var@185:35 found=var@184:49 in=static_assert@186:1 routes=ord(::->var@184:49)
+187:20-187:26  type  'NoCtor' -> NoCtor@19:8 in=static_assert@187:1 routes=ord(::->NoCtor@19:8)
+187:16-187:19  expr  'var' -> var@184:49 found=var@184:49 in=static_assert@187:1 routes=ord(::->var@184:49)
+keys  key=partial:ArgBrace@65:27<Any, void, int> rows=2 unaccounted=0 cert=1
+keys  key=partial:ArgBrace@65:27<Any, void, int> place=written:nns@66:15
+keys  key=partial:ArgBrace@65:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:ArgBrace@65:27<Any, void, int> root[0]=Any
+keys  key=partial:ArgBrace@65:27<Any, void, int> root[1]=void_t<decltype((void)(dv<void (*)(Any)>()({dv<void *>()})))>
+keys  key=partial:ArgBrace@65:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:ArgBrace@65:27<NoCtor, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:ArgBrace@65:27<NoCtor, void, int> fail=sema_call_deleted_ctor at=65:79
+keys  key=partial:ArgBrace@65:27<NoCtor, void, int> place=written:nns@68:16
+keys  key=partial:ArgBrace@65:27<NoCtor, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:ArgBrace@65:27<NoCtor, void, int> root[0]=NoCtor
+keys  key=partial:ArgBrace@65:27<NoCtor, void, int> root[1]=void_t<decltype((void)(dv<void (*)(NoCtor)>()(...)))>
+keys  key=partial:ArgBrace@65:27<NoCtor, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:ArgBrace@65:27<int, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:ArgBrace@65:27<int, void, int> fail=sema_init_conversion_failed at=65:79
+keys  key=partial:ArgBrace@65:27<int, void, int> place=written:nns@67:16
+keys  key=partial:ArgBrace@65:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:ArgBrace@65:27<int, void, int> root[0]=int
+keys  key=partial:ArgBrace@65:27<int, void, int> root[1]=void_t<decltype((void)(dv<void (*)(int)>()(...)))>
+keys  key=partial:ArgBrace@65:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:ArgEmpty@70:27<Any, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:ArgEmpty@70:27<Any, void, int> fail=sema_ovl_no_viable_ctor at=70:84
+keys  key=partial:ArgEmpty@70:27<Any, void, int> place=written:nns@72:16
+keys  key=partial:ArgEmpty@70:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:ArgEmpty@70:27<Any, void, int> root[0]=Any
+keys  key=partial:ArgEmpty@70:27<Any, void, int> root[1]=void_t<decltype((void)(dv<void (*)(int, Any)>()(1, ...)))>
+keys  key=partial:ArgEmpty@70:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:ArgEmpty@70:27<Two, void, int> rows=2 unaccounted=0 cert=1
+keys  key=partial:ArgEmpty@70:27<Two, void, int> place=written:nns@71:15
+keys  key=partial:ArgEmpty@70:27<Two, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:ArgEmpty@70:27<Two, void, int> root[0]=Two
+keys  key=partial:ArgEmpty@70:27<Two, void, int> root[1]=void_t<decltype((void)(dv<void (*)(int, Two)>()(1, {..., ...})))>
+keys  key=partial:ArgEmpty@70:27<Two, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Assign@74:27<Any, void, int> rows=2 unaccounted=0 cert=1
+keys  key=partial:Assign@74:27<Any, void, int> place=written:nns@75:15
+keys  key=partial:Assign@74:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Assign@74:27<Any, void, int> root[0]=Any
+keys  key=partial:Assign@74:27<Any, void, int> root[1]=void_t<decltype((void)(dv<Any &>() = {dv<void *>()}))>
+keys  key=partial:Assign@74:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Assign@74:27<NoCtor, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:Assign@74:27<NoCtor, void, int> fail=sema_call_deleted_ctor at=74:70
+keys  key=partial:Assign@74:27<NoCtor, void, int> place=written:nns@76:16
+keys  key=partial:Assign@74:27<NoCtor, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Assign@74:27<NoCtor, void, int> root[0]=NoCtor
+keys  key=partial:Assign@74:27<NoCtor, void, int> root[1]=void_t<decltype((void)(dv<NoCtor &>() = ...))>
+keys  key=partial:Assign@74:27<NoCtor, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Both@156:27<Any, void, int, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:Both@156:27<Any, void, int, void> place=written:nns@157:15
+keys  key=partial:Both@156:27<Any, void, int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Both@156:27<Any, void, int, void> root[0]=Any
+keys  key=partial:Both@156:27<Any, void, int, void> root[1]=void_t<decltype(new Any{{dv<void *>()}})>
+keys  key=partial:Both@156:27<Any, void, int, void> root[2]=typename Ok<int>::type
+keys  key=partial:Both@156:27<Any, void, int, void> root[3]=void_t<decltype(Any{dv<void *>()})>
+keys  key=partial:Both@156:27<NoCtor, void, int, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Both@156:27<NoCtor, void, int, void> fail=sema_call_deleted_ctor at=156:51
+keys  key=partial:Both@156:27<NoCtor, void, int, void> place=written:nns@158:16
+keys  key=partial:Both@156:27<NoCtor, void, int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Both@156:27<NoCtor, void, int, void> root[0]=NoCtor
+keys  key=partial:Both@156:27<NoCtor, void, int, void> root[1]=void_t<decltype(new NoCtor{...})>
+keys  key=partial:Both@156:27<NoCtor, void, int, void> root[2]=typename Ok<int>::type
+keys  key=partial:Both@156:27<NoCtor, void, int, void> root[3]=failed
+keys  key=partial:Call@136:27<Any, void, int> rows=2 unaccounted=0 cert=1
+keys  key=partial:Call@136:27<Any, void, int> place=written:nns@137:15
+keys  key=partial:Call@136:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Call@136:27<Any, void, int> root[0]=Any
+keys  key=partial:Call@136:27<Any, void, int> root[1]=void_t<decltype((void)(dv<void (*)(Any)>()(dv<void *>())))>
+keys  key=partial:Call@136:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Call@136:27<int, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:Call@136:27<int, void, int> fail=sema_init_conversion_failed at=136:75
+keys  key=partial:Call@136:27<int, void, int> place=written:nns@138:16
+keys  key=partial:Call@136:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Call@136:27<int, void, int> root[0]=int
+keys  key=partial:Call@136:27<int, void, int> root[1]=failed
+keys  key=partial:Call@136:27<int, void, int> root[2]=-
+keys  key=partial:CallDtor@125:27<Any, void, int> rows=2 unaccounted=0 cert=1
+keys  key=partial:CallDtor@125:27<Any, void, int> place=written:nns@126:15
+keys  key=partial:CallDtor@125:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:CallDtor@125:27<Any, void, int> root[0]=Any
+keys  key=partial:CallDtor@125:27<Any, void, int> root[1]=void_t<decltype((void)(dv<Any (*)()>()()))>
+keys  key=partial:CallDtor@125:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:CallDtor@125:27<NoDtor, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:CallDtor@125:27<NoDtor, void, int> fail=sema_use_deleted_function
+keys  key=partial:CallDtor@125:27<NoDtor, void, int> place=written:nns@127:16
+keys  key=partial:CallDtor@125:27<NoDtor, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:CallDtor@125:27<NoDtor, void, int> root[0]=NoDtor
+keys  key=partial:CallDtor@125:27<NoDtor, void, int> root[1]=void_t<decltype((void)(dv<NoDtor (*)()>()()))>
+keys  key=partial:CallDtor@125:27<NoDtor, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:CallDtor@125:27<PrivDtor, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:CallDtor@125:27<PrivDtor, void, int> fail=sema_temp_dtor_access
+keys  key=partial:CallDtor@125:27<PrivDtor, void, int> place=written:nns@128:16
+keys  key=partial:CallDtor@125:27<PrivDtor, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:CallDtor@125:27<PrivDtor, void, int> root[0]=PrivDtor
+keys  key=partial:CallDtor@125:27<PrivDtor, void, int> root[1]=void_t<decltype((void)(dv<PrivDtor (*)()>()()))>
+keys  key=partial:CallDtor@125:27<PrivDtor, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:CastDtor@82:27<Any, void, int> rows=0 unaccounted=0 cert=1
+keys  key=partial:CastDtor@82:27<Any, void, int> place=written:nns@83:15
+keys  key=partial:CastDtor@82:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:CastDtor@82:27<Any, void, int> root[0]=Any
+keys  key=partial:CastDtor@82:27<Any, void, int> root[1]=void_t<decltype((void)(Any(dv<void *>())))>
+keys  key=partial:CastDtor@82:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Desig@118:27<Two, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:Desig@118:27<Two, void, int> fail=sema_field_designator_unknown at=118:70
+keys  key=partial:Desig@118:27<Two, void, int> place=written:nns@119:16
+keys  key=partial:Desig@118:27<Two, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Desig@118:27<Two, void, int> root[0]=Two
+keys  key=partial:Desig@118:27<Two, void, int> root[1]=void_t<decltype((void)(Two{1, ...}))>
+keys  key=partial:Desig@118:27<Two, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:EmptyTemp@78:27<Two, void, int> rows=0 unaccounted=0 cert=1
+keys  key=partial:EmptyTemp@78:27<Two, void, int> place=written:nns@79:15
+keys  key=partial:EmptyTemp@78:27<Two, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:EmptyTemp@78:27<Two, void, int> root[0]=Two
+keys  key=partial:EmptyTemp@78:27<Two, void, int> root[1]=void_t<decltype((void)(Two{..., ...}))>
+keys  key=partial:EmptyTemp@78:27<Two, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Excess@121:27<Two, void, int> rows=0 unaccounted=0 cert=1
+keys  key=partial:Excess@121:27<Two, void, int> place=written:nns@122:15
+keys  key=partial:Excess@121:27<Two, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Excess@121:27<Two, void, int> root[0]=Two
+keys  key=partial:Excess@121:27<Two, void, int> root[1]=void_t<decltype((void)(Two{1, 2}))>
+keys  key=partial:Excess@121:27<Two, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Excess@121:27<int, void, int> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:Excess@121:27<int, void, int> fail=sema_excess_initializers
+keys  key=partial:Excess@121:27<int, void, int> place=written:nns@123:16
+keys  key=partial:Excess@121:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Excess@121:27<int, void, int> root[0]=int
+keys  key=partial:Excess@121:27<int, void, int> root[1]=void_t<decltype((void)(int{1}))>
+keys  key=partial:Excess@121:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:InCond@61:27<Any, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:InCond@61:27<Any, void, int> place=written:nns@62:15
+keys  key=partial:InCond@61:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:InCond@61:27<Any, void, int> root[0]=Any
+keys  key=partial:InCond@61:27<Any, void, int> root[1]=void_t<decltype((void)(dv<bool>() ? new Any(dv<void *>()) : nullptr))>
+keys  key=partial:InCond@61:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:InCond@61:27<int, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:InCond@61:27<int, void, int> fail=sema_init_conversion_failed at=61:73
+keys  key=partial:InCond@61:27<int, void, int> place=written:nns@63:16
+keys  key=partial:InCond@61:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:InCond@61:27<int, void, int> root[0]=int
+keys  key=partial:InCond@61:27<int, void, int> root[1]=void_t<decltype((void)(dv<bool>() ? new int(...) : nullptr))>
+keys  key=partial:InCond@61:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:InNoexcept@57:27<Any, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:InNoexcept@57:27<Any, void, int> place=written:nns@58:15
+keys  key=partial:InNoexcept@57:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:InNoexcept@57:27<Any, void, int> root[0]=Any
+keys  key=partial:InNoexcept@57:27<Any, void, int> root[1]=void_t<decltype((void)(noexcept(new Any(dv<void *>()))))>
+keys  key=partial:InNoexcept@57:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:InNoexcept@57:27<int, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:InNoexcept@57:27<int, void, int> fail=sema_init_conversion_failed at=57:73
+keys  key=partial:InNoexcept@57:27<int, void, int> place=written:nns@59:16
+keys  key=partial:InNoexcept@57:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:InNoexcept@57:27<int, void, int> root[0]=int
+keys  key=partial:InNoexcept@57:27<int, void, int> root[1]=void_t<decltype((void)(noexcept(new int(...))))>
+keys  key=partial:InNoexcept@57:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:InSizeof@53:27<Any, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:InSizeof@53:27<Any, void, int> place=written:nns@54:15
+keys  key=partial:InSizeof@53:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:InSizeof@53:27<Any, void, int> root[0]=Any
+keys  key=partial:InSizeof@53:27<Any, void, int> root[1]=void_t<decltype((void)(sizeof (new Any(dv<void *>()))))>
+keys  key=partial:InSizeof@53:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:InSizeof@53:27<int, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:InSizeof@53:27<int, void, int> fail=sema_init_conversion_failed at=53:69
+keys  key=partial:InSizeof@53:27<int, void, int> place=written:nns@55:16
+keys  key=partial:InSizeof@53:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:InSizeof@53:27<int, void, int> root[0]=int
+keys  key=partial:InSizeof@53:27<int, void, int> root[1]=void_t<decltype((void)(sizeof (new int(...))))>
+keys  key=partial:InSizeof@53:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Incr@130:27<bool, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:Incr@130:27<bool, void, int> fail=sema_increment_bool at=130:58
+keys  key=partial:Incr@130:27<bool, void, int> place=written:nns@132:16
+keys  key=partial:Incr@130:27<bool, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Incr@130:27<bool, void, int> root[0]=bool
+keys  key=partial:Incr@130:27<bool, void, int> root[1]=void_t<decltype((void)(++dv<bool &>()))>
+keys  key=partial:Incr@130:27<bool, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Incr@130:27<int, void, int> rows=2 unaccounted=0 cert=1
+keys  key=partial:Incr@130:27<int, void, int> place=written:nns@131:15
+keys  key=partial:Incr@130:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Incr@130:27<int, void, int> root[0]=int
+keys  key=partial:Incr@130:27<int, void, int> root[1]=void_t<decltype((void)(++dv<int &>()))>
+keys  key=partial:Incr@130:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Last@150:27<Ok<Prv>, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Last@150:27<Ok<Prv>, int> fail=sema_access_member at=150:51
+keys  key=partial:Last@150:27<Ok<Prv>, int> place=written:nns@152:16
+keys  key=partial:Last@150:27<Ok<Prv>, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Last@150:27<Ok<Prv>, int> root[0]=Ok<Prv>
+keys  key=partial:Last@150:27<Ok<Prv>, int> root[1]=typename Prv::type
+keys  key=partial:Last@150:27<Ok<Pub>, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:Last@150:27<Ok<Pub>, int> place=written:nns@151:15
+keys  key=partial:Last@150:27<Ok<Pub>, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Last@150:27<Ok<Pub>, int> root[0]=Ok<Pub>
+keys  key=partial:Last@150:27<Ok<Pub>, int> root[1]=typename Pub::type
+keys  key=partial:Narrow@113:27<Two, void, int> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:Narrow@113:27<Two, void, int> fail=sema_init_list_type_narrowing
+keys  key=partial:Narrow@113:27<Two, void, int> place=written:nns@116:16
+keys  key=partial:Narrow@113:27<Two, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Narrow@113:27<Two, void, int> root[0]=Two
+keys  key=partial:Narrow@113:27<Two, void, int> root[1]=void_t<decltype((void)(Two{dv<double>(), ...}))>
+keys  key=partial:Narrow@113:27<Two, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Narrow@113:27<double, void, int> rows=0 unaccounted=0 cert=1
+keys  key=partial:Narrow@113:27<double, void, int> place=written:nns@114:15
+keys  key=partial:Narrow@113:27<double, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Narrow@113:27<double, void, int> root[0]=double
+keys  key=partial:Narrow@113:27<double, void, int> root[1]=void_t<decltype((void)(double{dv<double>()}))>
+keys  key=partial:Narrow@113:27<double, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Narrow@113:27<int, void, int> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:Narrow@113:27<int, void, int> fail=sema_init_list_type_narrowing
+keys  key=partial:Narrow@113:27<int, void, int> place=written:nns@115:16
+keys  key=partial:Narrow@113:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Narrow@113:27<int, void, int> root[0]=int
+keys  key=partial:Narrow@113:27<int, void, int> root[1]=void_t<decltype((void)(int{dv<double>()}))>
+keys  key=partial:Narrow@113:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewArray@45:27<Any, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:NewArray@45:27<Any, void, int> place=written:nns@46:15
+keys  key=partial:NewArray@45:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewArray@45:27<Any, void, int> root[0]=Any
+keys  key=partial:NewArray@45:27<Any, void, int> root[1]=void_t<decltype((void)(new Any[2]{{dv<void *>()}, {dv<void *>()}}))>
+keys  key=partial:NewArray@45:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewArray@45:27<int, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:NewArray@45:27<int, void, int> fail=sema_init_conversion_failed at=45:62
+keys  key=partial:NewArray@45:27<int, void, int> place=written:nns@47:16
+keys  key=partial:NewArray@45:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewArray@45:27<int, void, int> root[0]=int
+keys  key=partial:NewArray@45:27<int, void, int> root[1]=failed
+keys  key=partial:NewArray@45:27<int, void, int> root[2]=-
+keys  key=partial:NewBrace@36:27<Any, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:NewBrace@36:27<Any, void, int> place=written:nns@37:15
+keys  key=partial:NewBrace@36:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewBrace@36:27<Any, void, int> root[0]=Any
+keys  key=partial:NewBrace@36:27<Any, void, int> root[1]=void_t<decltype((void)(new Any{{dv<void *>()}}))>
+keys  key=partial:NewBrace@36:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewBrace@36:27<NoCtor, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:NewBrace@36:27<NoCtor, void, int> fail=sema_call_deleted_ctor at=36:62
+keys  key=partial:NewBrace@36:27<NoCtor, void, int> place=written:nns@39:16
+keys  key=partial:NewBrace@36:27<NoCtor, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewBrace@36:27<NoCtor, void, int> root[0]=NoCtor
+keys  key=partial:NewBrace@36:27<NoCtor, void, int> root[1]=void_t<decltype((void)(new NoCtor{...}))>
+keys  key=partial:NewBrace@36:27<NoCtor, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewBrace@36:27<int, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:NewBrace@36:27<int, void, int> fail=sema_init_conversion_failed at=36:62
+keys  key=partial:NewBrace@36:27<int, void, int> place=written:nns@38:16
+keys  key=partial:NewBrace@36:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewBrace@36:27<int, void, int> root[0]=int
+keys  key=partial:NewBrace@36:27<int, void, int> root[1]=void_t<decltype((void)(new int{...}))>
+keys  key=partial:NewBrace@36:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewCtor@140:27<Any, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:NewCtor@140:27<Any, void, int> place=written:nns@141:15
+keys  key=partial:NewCtor@140:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewCtor@140:27<Any, void, int> root[0]=Any
+keys  key=partial:NewCtor@140:27<Any, void, int> root[1]=void_t<decltype((void)(new Any(dv<void *>())))>
+keys  key=partial:NewCtor@140:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewCtor@140:27<NoCtor, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:NewCtor@140:27<NoCtor, void, int> fail=sema_call_deleted_ctor at=140:61
+keys  key=partial:NewCtor@140:27<NoCtor, void, int> place=written:nns@142:16
+keys  key=partial:NewCtor@140:27<NoCtor, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewCtor@140:27<NoCtor, void, int> root[0]=NoCtor
+keys  key=partial:NewCtor@140:27<NoCtor, void, int> root[1]=failed
+keys  key=partial:NewCtor@140:27<NoCtor, void, int> root[2]=-
+keys  key=partial:NewEmpty@41:27<Ref, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:NewEmpty@41:27<Ref, void, int> fail=sema_init_reference_member_uninitialized at=41:62
+keys  key=partial:NewEmpty@41:27<Ref, void, int> place=written:nns@43:16
+keys  key=partial:NewEmpty@41:27<Ref, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewEmpty@41:27<Ref, void, int> root[0]=Ref
+keys  key=partial:NewEmpty@41:27<Ref, void, int> root[1]=void_t<decltype((void)(new Ref{...}))>
+keys  key=partial:NewEmpty@41:27<Ref, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewEmpty@41:27<Two, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:NewEmpty@41:27<Two, void, int> place=written:nns@42:15
+keys  key=partial:NewEmpty@41:27<Two, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewEmpty@41:27<Two, void, int> root[0]=Two
+keys  key=partial:NewEmpty@41:27<Two, void, int> root[1]=void_t<decltype((void)(new Two{..., ...}))>
+keys  key=partial:NewEmpty@41:27<Two, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewParen@32:27<Any, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:NewParen@32:27<Any, void, int> place=written:nns@33:15
+keys  key=partial:NewParen@32:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewParen@32:27<Any, void, int> root[0]=Any
+keys  key=partial:NewParen@32:27<Any, void, int> root[1]=void_t<decltype((void)(new Any(dv<void *>())))>
+keys  key=partial:NewParen@32:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewParen@32:27<int, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:NewParen@32:27<int, void, int> fail=sema_init_conversion_failed at=32:62
+keys  key=partial:NewParen@32:27<int, void, int> place=written:nns@34:16
+keys  key=partial:NewParen@32:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewParen@32:27<int, void, int> root[0]=int
+keys  key=partial:NewParen@32:27<int, void, int> root[1]=void_t<decltype((void)(new int(...)))>
+keys  key=partial:NewParen@32:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewPlace@49:27<Any, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:NewPlace@49:27<Any, void, int> place=written:nns@50:15
+keys  key=partial:NewPlace@49:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewPlace@49:27<Any, void, int> root[0]=Any
+keys  key=partial:NewPlace@49:27<Any, void, int> root[1]=void_t<decltype((void)(new (dv<void *>()) Any(dv<void *>())))>
+keys  key=partial:NewPlace@49:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:NewPlace@49:27<int, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:NewPlace@49:27<int, void, int> fail=sema_init_conversion_failed at=49:62
+keys  key=partial:NewPlace@49:27<int, void, int> place=written:nns@51:16
+keys  key=partial:NewPlace@49:27<int, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:NewPlace@49:27<int, void, int> root[0]=int
+keys  key=partial:NewPlace@49:27<int, void, int> root[1]=void_t<decltype((void)(new (dv<void *>()) int(...)))>
+keys  key=partial:NewPlace@49:27<int, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Not@86:27<Bool, void, int> rows=2 unaccounted=0 cert=1
+keys  key=partial:Not@86:27<Bool, void, int> place=written:nns@87:15
+keys  key=partial:Not@86:27<Bool, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Not@86:27<Bool, void, int> root[0]=Bool
+keys  key=partial:Not@86:27<Bool, void, int> root[1]=void_t<decltype((void)(!dv<Bool>().operator bool()))>
+keys  key=partial:Not@86:27<Bool, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Not@86:27<NoBool, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:Not@86:27<NoBool, void, int> fail=sema_conv_deleted_ctor at=86:57
+keys  key=partial:Not@86:27<NoBool, void, int> place=written:nns@88:16
+keys  key=partial:Not@86:27<NoBool, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:Not@86:27<NoBool, void, int> root[0]=NoBool
+keys  key=partial:Not@86:27<NoBool, void, int> root[1]=void_t<decltype((void)(!...))>
+keys  key=partial:Not@86:27<NoBool, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:Pack@162:30<Ok<void (Any, Any)>, pack<void, void>...> rows=1 unaccounted=0 cert=1
+keys  key=partial:Pack@162:30<Ok<void (Any, Any)>, pack<void, void>...> place=written:nns@163:15
+keys  key=partial:Pack@162:30<Ok<void (Any, Any)>, pack<void, void>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:Pack@162:30<Ok<void (Any, Any)>, pack<void, void>...> root[0]=Ok<void (Any, Any)>
+keys  key=partial:Pack@162:30<Ok<void (Any, Any)>, pack<void, void>...> root[1]=void_t<decltype(new Any{{dv<void *>()}})>, void_t<decltype(new Any{{dv<void *>()}})>
+keys  key=partial:Pack@162:30<Ok<void (Any, NoCtor)>, pack<void, void>...> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Pack@162:30<Ok<void (Any, NoCtor)>, pack<void, void>...> fail=sema_call_deleted_ctor at=162:67
+keys  key=partial:Pack@162:30<Ok<void (Any, NoCtor)>, pack<void, void>...> place=written:nns@164:16
+keys  key=partial:Pack@162:30<Ok<void (Any, NoCtor)>, pack<void, void>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:Pack@162:30<Ok<void (Any, NoCtor)>, pack<void, void>...> root[0]=Ok<void (Any, NoCtor)>
+keys  key=partial:Pack@162:30<Ok<void (Any, NoCtor)>, pack<void, void>...> root[1]=void_t<decltype(new Any{{dv<void *>()}})>, void_t<decltype(new NoCtor{...})>
+keys  key=partial:Pack@162:30<Ok<void (NoCtor, Any)>, pack<void, void>...> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Pack@162:30<Ok<void (NoCtor, Any)>, pack<void, void>...> fail=sema_call_deleted_ctor at=162:67
+keys  key=partial:Pack@162:30<Ok<void (NoCtor, Any)>, pack<void, void>...> place=written:nns@165:16
+keys  key=partial:Pack@162:30<Ok<void (NoCtor, Any)>, pack<void, void>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:Pack@162:30<Ok<void (NoCtor, Any)>, pack<void, void>...> root[0]=Ok<void (NoCtor, Any)>
+keys  key=partial:Pack@162:30<Ok<void (NoCtor, Any)>, pack<void, void>...> root[1]=void_t<decltype(new NoCtor{...})>, void_t<decltype(new Any{{dv<void *>()}})>
+keys  key=partial:Param@170:97<Ok<Any>, 1, 2> rows=1 unaccounted=0 cert=1
+keys  key=partial:Param@170:97<Ok<Any>, 1, 2> place=written:nns@171:15
+keys  key=partial:Param@170:97<Ok<Any>, 1, 2> place=unplaced reason=unrecorded-selection
+keys  key=partial:Param@170:97<Ok<Any>, 1, 2> root[0]=Ok<Any>
+keys  key=partial:Param@170:97<Ok<Any>, 1, 2> root[1]=1
+keys  key=partial:Param@170:97<Ok<Any>, 1, 2> root[2]=2
+keys  key=partial:Param@170:97<Ok<Any>, 1, 2> root[3]=decltype((void)(new Any{{dv<void *>()}}) , 1)
+keys  key=partial:Param@170:97<Ok<Any>, 1, 2> root[4]=-
+keys  key=partial:Param@170:97<Ok<NoCtor>, 1, 2> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Param@170:97<Ok<NoCtor>, 1, 2> fail=sema_call_deleted_ctor at=170:36
+keys  key=partial:Param@170:97<Ok<NoCtor>, 1, 2> place=written:nns@172:16
+keys  key=partial:Param@170:97<Ok<NoCtor>, 1, 2> place=unplaced reason=unrecorded-selection
+keys  key=partial:Param@170:97<Ok<NoCtor>, 1, 2> root[0]=Ok<NoCtor>
+keys  key=partial:Param@170:97<Ok<NoCtor>, 1, 2> root[1]=1
+keys  key=partial:Param@170:97<Ok<NoCtor>, 1, 2> root[2]=2
+keys  key=partial:Param@170:97<Ok<NoCtor>, 1, 2> root[3]=decltype((void)(new NoCtor{...}) , 1)
+keys  key=partial:Param@170:97<Ok<NoCtor>, 1, 2> root[4]=-
+keys  key=partial:Params@174:77<Ok<void ()>, pack<>...> rows=0 unaccounted=0 cert=1
+keys  key=partial:Params@174:77<Ok<void ()>, pack<>...> place=written:nns@177:15
+keys  key=partial:Params@174:77<Ok<void ()>, pack<>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:Params@174:77<Ok<void ()>, pack<>...> root[0]=Ok<void ()>
+keys  key=partial:Params@174:77<Ok<void ()>, pack<>...> root[1]=<empty>
+keys  key=partial:Params@174:77<Ok<void ()>, pack<>...> root[2]=-
+keys  key=partial:Params@174:77<Ok<void (Any, Any)>, pack<1, 2>...> rows=1 unaccounted=0 cert=1
+keys  key=partial:Params@174:77<Ok<void (Any, Any)>, pack<1, 2>...> place=written:nns@175:15
+keys  key=partial:Params@174:77<Ok<void (Any, Any)>, pack<1, 2>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:Params@174:77<Ok<void (Any, Any)>, pack<1, 2>...> root[0]=Ok<void (Any, Any)>
+keys  key=partial:Params@174:77<Ok<void (Any, Any)>, pack<1, 2>...> root[1]=1, 2
+keys  key=partial:Params@174:77<Ok<void (Any, Any)>, pack<1, 2>...> root[2]=decltype((void)(new Any{{dv<void *>()}}) , 1)
+keys  key=partial:Params@174:77<Ok<void (Any, Any)>, pack<1, 2>...> root[3]=decltype((void)(new Any{{dv<void *>()}}) , 1)
+keys  key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> fail=sema_call_deleted_ctor at=174:39
+keys  key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> place=written:nns@176:16
+keys  key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> root[0]=Ok<void (Any, NoCtor, Any)>
+keys  key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> root[1]=1, 2, 3
+keys  key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> root[2]=decltype((void)(new Any{{dv<void *>()}}) , 1)
+keys  key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> root[3]=decltype((void)(new NoCtor{...}) , 1)
+keys  key=partial:Params@174:77<Ok<void (Any, NoCtor, Any)>, pack<1, 2, 3>...> root[4]=decltype((void)(new Any{{dv<void *>()}}) , 1)
+keys  key=partial:PrivCall@100:27<Del, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:PrivCall@100:27<Del, void, int> fail=sema_use_deleted_function at=100:65
+keys  key=partial:PrivCall@100:27<Del, void, int> place=written:nns@103:16
+keys  key=partial:PrivCall@100:27<Del, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivCall@100:27<Del, void, int> root[0]=Del
+keys  key=partial:PrivCall@100:27<Del, void, int> root[1]=void_t<decltype((void)(Del::f()))>
+keys  key=partial:PrivCall@100:27<Del, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivCall@100:27<Prv, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:PrivCall@100:27<Prv, void, int> fail=sema_access_member at=100:65
+keys  key=partial:PrivCall@100:27<Prv, void, int> place=written:nns@102:16
+keys  key=partial:PrivCall@100:27<Prv, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivCall@100:27<Prv, void, int> root[0]=Prv
+keys  key=partial:PrivCall@100:27<Prv, void, int> root[1]=void_t<decltype((void)(Prv::f()))>
+keys  key=partial:PrivCall@100:27<Prv, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivCall@100:27<Pub, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:PrivCall@100:27<Pub, void, int> place=written:nns@101:15
+keys  key=partial:PrivCall@100:27<Pub, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivCall@100:27<Pub, void, int> root[0]=Pub
+keys  key=partial:PrivCall@100:27<Pub, void, int> root[1]=void_t<decltype((void)(Pub::f()))>
+keys  key=partial:PrivCall@100:27<Pub, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivMember@96:27<Prv, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:PrivMember@96:27<Prv, void, int> fail=sema_access_member at=96:74
+keys  key=partial:PrivMember@96:27<Prv, void, int> place=written:nns@98:16
+keys  key=partial:PrivMember@96:27<Prv, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivMember@96:27<Prv, void, int> root[0]=Prv
+keys  key=partial:PrivMember@96:27<Prv, void, int> root[1]=void_t<decltype((void)(dv<Prv &>().m))>
+keys  key=partial:PrivMember@96:27<Prv, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivMember@96:27<Pub, void, int> rows=2 unaccounted=0 cert=1
+keys  key=partial:PrivMember@96:27<Pub, void, int> place=written:nns@97:15
+keys  key=partial:PrivMember@96:27<Pub, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivMember@96:27<Pub, void, int> root[0]=Pub
+keys  key=partial:PrivMember@96:27<Pub, void, int> root[1]=void_t<decltype((void)(dv<Pub &>().m))>
+keys  key=partial:PrivMember@96:27<Pub, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivOpNew@109:27<Any, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:PrivOpNew@109:27<Any, void, int> place=written:nns@110:15
+keys  key=partial:PrivOpNew@109:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivOpNew@109:27<Any, void, int> root[0]=Any
+keys  key=partial:PrivOpNew@109:27<Any, void, int> root[1]=void_t<decltype((void)(new Any(dv<void *>())))>
+keys  key=partial:PrivOpNew@109:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> fail=sema_access_member at=109:63
+keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> place=written:nns@111:16
+keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> root[0]=PrivNew
+keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> root[1]=void_t<decltype((void)(new PrivNew(dv<void *>())))>
+keys  key=partial:PrivOpNew@109:27<PrivNew, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> fail=sema_access_member at=179:32
+keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> place=written:nns@181:16
+keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> root[0]=Ok<Prv>
+keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> root[1]=1
+keys  key=partial:PrivParam@179:47<Ok<Prv>, 1> root[2]=typename Prv::type
+keys  key=partial:PrivParam@179:47<Ok<Pub>, 1> rows=1 unaccounted=0 cert=1
+keys  key=partial:PrivParam@179:47<Ok<Pub>, 1> place=written:nns@180:15
+keys  key=partial:PrivParam@179:47<Ok<Pub>, 1> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivParam@179:47<Ok<Pub>, 1> root[0]=Ok<Pub>
+keys  key=partial:PrivParam@179:47<Ok<Pub>, 1> root[1]=1
+keys  key=partial:PrivParam@179:47<Ok<Pub>, 1> root[2]=typename Pub::type
+keys  key=partial:PrivStatic@92:27<Prv, void, int> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:PrivStatic@92:27<Prv, void, int> fail=sema_access_member at=92:67
+keys  key=partial:PrivStatic@92:27<Prv, void, int> place=written:nns@94:16
+keys  key=partial:PrivStatic@92:27<Prv, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivStatic@92:27<Prv, void, int> root[0]=Prv
+keys  key=partial:PrivStatic@92:27<Prv, void, int> root[1]=void_t<decltype((void)(Prv::s))>
+keys  key=partial:PrivStatic@92:27<Prv, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivStatic@92:27<Pub, void, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:PrivStatic@92:27<Pub, void, int> place=written:nns@93:15
+keys  key=partial:PrivStatic@92:27<Pub, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivStatic@92:27<Pub, void, int> root[0]=Pub
+keys  key=partial:PrivStatic@92:27<Pub, void, int> root[1]=void_t<decltype((void)(Pub::s))>
+keys  key=partial:PrivStatic@92:27<Pub, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivTemp@105:27<Any, void, int> rows=0 unaccounted=0 cert=1
+keys  key=partial:PrivTemp@105:27<Any, void, int> place=written:nns@106:15
+keys  key=partial:PrivTemp@105:27<Any, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivTemp@105:27<Any, void, int> root[0]=Any
+keys  key=partial:PrivTemp@105:27<Any, void, int> root[1]=void_t<decltype((void)(Any(dv<void *>())))>
+keys  key=partial:PrivTemp@105:27<Any, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivTemp@105:27<PrivDtor, void, int> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:PrivTemp@105:27<PrivDtor, void, int> fail=sema_temp_dtor_access
+keys  key=partial:PrivTemp@105:27<PrivDtor, void, int> place=written:nns@107:16
+keys  key=partial:PrivTemp@105:27<PrivDtor, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivTemp@105:27<PrivDtor, void, int> root[0]=PrivDtor
+keys  key=partial:PrivTemp@105:27<PrivDtor, void, int> root[1]=void_t<decltype((void)(PrivDtor(dv<void *>())))>
+keys  key=partial:PrivTemp@105:27<PrivDtor, void, int> root[2]=typename Ok<int>::type
+keys  key=partial:PrivType@146:27<Prv, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:PrivType@146:27<Prv, void, int> fail=sema_access_member at=146:58
+keys  key=partial:PrivType@146:27<Prv, void, int> place=written:nns@148:16
+keys  key=partial:PrivType@146:27<Prv, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivType@146:27<Prv, void, int> root[0]=Prv
+keys  key=partial:PrivType@146:27<Prv, void, int> root[1]=void_t<typename Prv::type>
+keys  key=partial:PrivType@146:27<Prv, void, int> root[2]=typename Ok<Prv>::type
+keys  key=partial:PrivType@146:27<Pub, void, int> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:PrivType@146:27<Pub, void, int> fail=mismatch
+keys  key=partial:PrivType@146:27<Pub, void, int> place=written:nns@147:16
+keys  key=partial:PrivType@146:27<Pub, void, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:PrivType@146:27<Pub, void, int> root[0]=Pub
+keys  key=partial:PrivType@146:27<Pub, void, int> root[1]=void_t<typename Pub::type>
+keys  key=partial:PrivType@146:27<Pub, void, int> root[2]=typename Ok<Pub>::type
+keys  key=partial:var@185:35<Any, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:var@185:35<Any, void> place=written:expr@186:15
+keys  key=partial:var@185:35<Any, void> root[0]=Any
+keys  key=partial:var@185:35<Any, void> root[1]=void_t<decltype(new Any{{dv<void *>()}})>
+keys  key=partial:var@185:35<NoCtor, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:var@185:35<NoCtor, void> fail=sema_call_deleted_ctor at=185:58
+keys  key=partial:var@185:35<NoCtor, void> place=written:expr@187:16
+keys  key=partial:var@185:35<NoCtor, void> root[0]=NoCtor
+keys  key=partial:var@185:35<NoCtor, void> root[1]=void_t<decltype(new NoCtor{...})>
