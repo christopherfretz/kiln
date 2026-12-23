@@ -10,11 +10,11 @@ use kiln_ast::written_refs::{
     WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId};
-use kiln_lex::{Punct, TokKind};
+use kiln_lex::{Lexer, Punct, TokKind};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
 
-use super::{RequalReason, RequalSession, written_name, written_token_neighbors};
+use super::{RequalReason, RequalSession, written_name};
 
 /// Whether an `Ok` for `row` as it is written stands. Called on answers
 /// that every other check accepts, so no refusal changes its reason.
@@ -170,62 +170,84 @@ fn lacks_name(
 fn member_access(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Option<Vec<ExprId>> {
     let refs = &session.ast.written_refs;
     let mut root = row;
-    let start = loop {
-        match refs.get(root).qualifier.link() {
-            QualLink::None => break refs.get(root).range.lo,
-            QualLink::Global => break refs.global_colon(root)?,
-            QualLink::Entry(q) if q.index() < root.index() => root = q,
-            QualLink::Specifier | QualLink::Entry(_) => return None,
-        }
-    };
-    let names = access_names(session, row);
+    while let QualLink::Entry(q) = refs.get(root).qualifier.link() {
+        root = Some(q).filter(|q| q.index() < root.index())?;
+    }
+    if refs.get(root).qualifier.link() == QualLink::Specifier {
+        return None;
+    }
+    let (names, destructor) = access_names(session, row);
     let accesses: Vec<_> = names.iter().flat_map(|&name| accesses_at(session, name)).collect();
-    if !accesses.is_empty() || refs.get(session.written_terminal(row)).role == RefRole::Member {
-        return Some(accesses);
-    }
-    // The access has no expression and no member row: a destructor in a program
-    // with errors. The tokens say so only where they are in the file.
-    let before = |loc| written_token_neighbors(session, loc).ok().and_then(|(_, prev)| prev);
-    let mut prev = before(start)?;
-    if matches!(prev.kind, TokKind::Identifier(w) if w.as_str(session.ast.symbols()) == "template")
-    {
-        // `x.template C<int>::m()`, or the start of an explicit instantiation.
-        prev = before(prev.span.lo)?;
-    }
-    let after_access = match prev.kind {
-        TokKind::Punct(Punct::Period) => true,
-        // Also before a trailing return type, which names no destructor.
-        TokKind::Punct(Punct::Arrow) => before(refs.get(session.written_terminal(row)).range.lo)
-            .is_some_and(|t| t.kind == TokKind::Punct(Punct::Tilde)),
-        _ => false,
-    };
-    after_access.then_some(accesses)
+    // No token says it: a macro can hide the `.`, and `->` stands before a
+    // trailing return type too.
+    let member = destructor || refs.get(session.written_terminal(row)).role == RefRole::Member;
+    (member || !accesses.is_empty()).then_some(accesses)
 }
 
 /// Where the member access that `row` qualifies can have its location: at the
-/// member's name, or at the `~` or the name behind it of a destructor.
-fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Vec<Loc> {
+/// member's name, or at the `~` or the name behind it of a destructor. The
+/// flag says that a destructor name with a row of its own is behind `row`.
+fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (Vec<Loc>, bool) {
     let refs = &session.ast.written_refs;
     let terminal = session.written_terminal(row);
     let range = refs.get(terminal).range;
-    let mut names = vec![range.lo];
     if let Some(tilde) = refs.tilde(terminal) {
-        names.push(tilde);
-        return names;
+        return (vec![range.lo, tilde], false);
     }
-    // The name behind `~` is no part of the chain.
-    let dtor = refs
-        .iter()
-        .skip(terminal.index() + 1)
-        .take(4)
-        .take_while(|(_, next)| next.enclosing == refs.get(terminal).enclosing)
-        .find_map(|(id, next)| Some((refs.tilde(id)?, next.range.lo)));
-    if let Some((tilde, name)) = dtor
-        && session.sm.span_text(Span::new(range.hi, tilde)).is_some_and(|t| t.trim() == "::")
-    {
-        names.extend([tilde, name]);
+    // The name behind `~` can be no part of the chain, and has the rows of its
+    // template arguments before its own.
+    let dtor = tilde_behind(session, range).and_then(|at| {
+        refs.iter()
+            .skip(terminal.index() + 1)
+            .take_while(|(_, next)| next.enclosing == refs.get(terminal).enclosing)
+            .filter_map(|(id, next)| Some((refs.tilde(id)?, next.range.lo)))
+            .find(|&(tilde, _)| session.sm.spelling_loc(tilde) == at)
+    });
+    match dtor {
+        Some((tilde, name)) => (vec![range.lo, tilde, name], true),
+        None => (vec![range.lo], false),
     }
-    names
+}
+
+/// Where the `~` is written that follows the component `name`, behind its
+/// template arguments and `::`.
+fn tilde_behind(session: &RequalSession<'_, '_>, name: Span) -> Option<Loc> {
+    let start = session.sm.spelling_loc(name.lo);
+    let (file, name_offset) = session.sm.offset_of(start)?;
+    let offset = name_offset + (name.hi.to_raw() - name.lo.to_raw());
+    let base = Loc::from_raw(start.to_raw() - name_offset);
+    let len = session.sm.file_len(file)?;
+    let opts = session.ast.placement_lex_options?;
+    let symbols = session.ast.symbols();
+    let mut lex = Lexer::new_in_range(session.sm, symbols, file, offset..len, base, opts);
+    lex.set_keep_comments(false);
+    let (mut angles, mut brackets) = (0_u32, 0_u32);
+    loop {
+        let token = lex.next();
+        let TokKind::Punct(punct) = token.kind else {
+            if (angles, brackets) == (0, 0) || token.kind == TokKind::Eof {
+                return None;
+            }
+            continue;
+        };
+        match punct {
+            Punct::LParen | Punct::LSquare | Punct::LBrace => brackets += 1,
+            Punct::RParen | Punct::RSquare | Punct::RBrace => {
+                brackets = brackets.checked_sub(1)?;
+            }
+            _ if brackets > 0 => {}
+            Punct::Less => angles += 1,
+            Punct::Greater => angles = angles.checked_sub(1)?,
+            Punct::GreaterGreater => angles = angles.checked_sub(2)?,
+            Punct::Semi => return None,
+            Punct::ColonColon if angles == 0 => {
+                let next = lex.next();
+                return (next.kind == TokKind::Punct(Punct::Tilde)).then_some(next.span.lo);
+            }
+            _ if angles == 0 => return None,
+            _ => {}
+        }
+    }
 }
 
 /// The member accesses at `name` whose object is written.
@@ -273,10 +295,11 @@ fn check_plain_objects(
     let mut known = !accesses.is_empty();
     for e in accesses {
         let node = ast.exprs.get(e);
-        let mut object = if node.kind() == ExprKind::CXXPseudoDestructorExpr {
-            ast.exprs.pseudo_destructor(e).0
+        let (mut object, arrow) = if node.kind() == ExprKind::CXXPseudoDestructorExpr {
+            let (object, arrow, _) = ast.exprs.pseudo_destructor(e);
+            (object, arrow)
         } else {
-            ExprId::new(node.a())
+            (ExprId::new(node.a()), node.has(ExprFlags::ARROW))
         };
         // The conversion to the member's class is no part of the object.
         while ast.exprs.get(object).kind() == ExprKind::ImplicitCastExpr
@@ -288,7 +311,7 @@ fn check_plain_objects(
             object = ExprId::new(ast.exprs.get(object).a());
         }
         let ty = ast.exprs.get(object).ty();
-        let ty = if node.has(ExprFlags::ARROW) { ast.types.pointee(ty) } else { Some(ty) };
+        let ty = if arrow { ast.types.pointee(ty) } else { Some(ty) };
         let Some(ty) = ty.filter(|&ty| !ast.types.is_dependent(ty)) else {
             known = false;
             continue;

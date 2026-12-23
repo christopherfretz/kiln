@@ -13,6 +13,7 @@ use kiln_driver::{
     RequalReason, RequalSession, projected_respell_target, requal_admissible, respell_admissible,
     respell_admissible_projected, respell_admissible_written,
 };
+use kiln_source::Span;
 use scratch::scratch;
 
 const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
@@ -622,6 +623,73 @@ struct U : acme::In::IB, HasAcme { int h(); }; X x, xs[1]; X &r = x; Y y; P p; X
             assert_eq!(edit(false), *want, "{what}");
             assert_eq!(edit(true), Ok(()), "{what}");
         });
+    }
+}
+
+/// A destructor name with a dependent type is no part of the qualifier's
+/// chain. It is found behind template arguments of any number. In a macro the
+/// row is refused before.
+#[test]
+fn a_dependent_destructor_name_behind_arguments() {
+    let refused = Err(RequalReason::ObjectClassLookup);
+    for (label, code) in [
+        ("plain", "@.In::V<T>::~V();"),
+        ("parameter", "@.In::IB::~T();"),
+        ("alias", "@.In::IB::~Al<T>();"),
+        ("alias_component", "@.In::Al<T>::~Al<T>();"),
+        ("arrow", "(&@)->In::V<T>::~V();"),
+        ("arguments", "(&@)->In::V<T, T, T, T, T>::~V<T, T, T, T, T>();"),
+        ("nested", "(&@)->In::V<V<T>, V<V<T>>>::~V<V<T>, V<V<T>>>();"),
+        ("destructor", "(&@)->In::V<T>::~V<decltype(@.C::~C()), T>();"),
+        ("comment", "(&@)->In::V<T> :: /* c */ ~ V();"),
+        ("macro", "DTOR(@);"),
+    ] {
+        for (object, plain) in [("x", refused), ("y", Ok(()))] {
+            let src = format!(
+                "\
+namespace acme {{ namespace In {{ template <class...> struct V {{}}; struct IB {{}}; template <class T> struct Id {{ using type = IB; }}; template <class T> using Al = typename Id<T>::type; }} }}
+namespace In = acme::In; using acme::In::V; using acme::In::Al;
+struct X : acme::In::IB, V<int> {{ struct acme {{}}; }} x; struct Y : acme::In::IB, V<int> {{}} y;
+#define DTOR(o) (&o)->In::V<T, T, T>::~V<T, T, T>()
+template <class T, class C> void f() {{
+  {}
+}}
+",
+                code.replace('@', object)
+            );
+            let label = format!("object_lookup_dependent_dtor_{label}_{object}");
+            let macro_name = label.contains("_macro_");
+            each_mode_of(&["20"], &label, &src, |fe, what| {
+                let ast = fe.ast;
+                let session = RequalSession::new(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                let (row, entry) = ast
+                    .written_refs
+                    .iter()
+                    .filter(|(_, r)| r.qualifier.link() == QualLink::None)
+                    .filter(|(_, r)| r.role == RefRole::Nns)
+                    .find(|(_, r)| {
+                        let lo = fe.sm.spelling_loc(r.range.lo);
+                        fe.sm.span_text(Span::new(lo, lo.with_offset(2))) == Some("In")
+                    })
+                    .unwrap();
+                let target = NsRef::Real(ast.resolve_alias(entry.entity.unwrap()));
+                let path = ["acme", "In"].map(|p| ast.symbols().intern(p));
+                let got = respell_admissible_written(&session, row, 1, target, &path, false);
+                if macro_name {
+                    assert!(
+                        matches!(got, Err(RequalReason::QualifierIsMacro(_))),
+                        "{what}: {got:?}"
+                    );
+                } else {
+                    assert_eq!(got, plain, "{what}");
+                }
+            });
+        }
     }
 }
 

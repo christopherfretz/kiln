@@ -26550,9 +26550,10 @@ hides the `.`, and searches the class of the object expression, before its
 conversion to the member's class: `x.In::` to `x.acme::In::` is
 `ObjectClassLookup` where the class of `x` has an `acme`, and `NoEvidence`
 where the access has no expression or its class is not known. An access
-without an expression is known by the role of the member's row, or by the
-tokens for a destructor in a program with errors. A `->` before a trailing
-return type and the `template` of an explicit instantiation are no access.
+without an expression is known by the member's row; in a program with errors
+the name can have none that says so (`x.C::template f<int>(1)` with an invalid
+`x`), and the qualifier keeps its answer. A `->` before a trailing return type
+and the `template` of an explicit instantiation are no access.
 
 | query | `l.In::IB::m()`, an open class, before | after |
 |---|---|---|
