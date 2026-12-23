@@ -869,21 +869,18 @@ static_assert(alignof(typename [: saved :]) == 16);
         assert_eq!(note(&o), "not used: the PCH has no snapshot section");
         assert!(!o.stderr.contains("warning:"), "{}", o.stderr);
         assert_eq!(o.stdout, replay.stdout);
-        // Another kiln in the record: clang's "different branch" error,
-        // which a rebuild of the PCH fixes. With the record check off, the
-        // snapshot (which this build wrote: its identity is in the
-        // section, not the record) restores.
+        // Another kiln in the record: the warning, and the header again.
+        // With the record check off, the snapshot (which this build wrote:
+        // its identity is in the section, not the record) restores.
         let other =
             |l: &str| l.starts_with("kiln ").then(|| "kiln 0.9.0 - -fclang-compat=22".to_owned());
         std::fs::write(d.join("old.pch"), with_record_line(&pch, other)).unwrap();
         let o = compile("old.pch", &[]);
-        assert_eq!(o.code, 1, "{}", o.stderr);
-        assert!(
-            o.stderr.contains("error: PCH file built from a different branch (0.9.0 - "),
-            "{}",
-            o.stderr
-        );
-        assert!(o.stdout.is_empty(), "{}", o.stdout);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        let why = "not used: another build of kiln wrote it: 0.9.0 -; this is ";
+        assert!(note(&o).starts_with(why), "{}", o.stderr);
+        assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{}", o.stderr);
+        assert_eq!(o.stdout, replay.stdout);
         let o = compile("old.pch", &["-Xclang", "-fno-validate-pch"]);
         assert_eq!(o.code, 0, "{}", o.stderr);
         assert_eq!(note(&o), "matches; restoring it", "{}", o.stderr);
@@ -924,47 +921,162 @@ static_assert(alignof(typename [: saved :]) == 16);
         );
     }
 
-    /// WP-5749: a PCH another build of the same kiln version wrote is
-    /// refused with the compiler at the same path: by the record's line,
-    /// clang's "different branch" error, and, with that check off, by the
-    /// snapshot's identity, which replays the header.
-    #[test]
-    fn another_build_at_the_same_path() {
-        let d = built("another-build", &[]);
-        let pch = std::fs::read(d.join("h.pch")).unwrap();
+    /// `pch` as another build of the same kiln version writes it: in the
+    /// record's line, and in the snapshot's identity too with `section`.
+    fn of_another_build(pch: &[u8], section: bool) -> (String, Vec<u8>) {
         let mine = kiln_driver::version::build_id().expect("a test build knows its sources");
         let other = "0".repeat(mine.len());
-        let version = env!("CARGO_PKG_VERSION");
-        let compile = |file: &str, extra: &[&str]| {
-            let mut a = vec!["-std=c++20", "-isystem", "sys", "-include-pch", file, "-v"];
-            a.extend_from_slice(extra);
-            a.extend_from_slice(&["-S", "-emit-llvm", "t.cpp", "-o", "-"]);
-            kiln(&d, &a)
-        };
-        let own = compile("h.pch", &[]);
-        assert_eq!(note(&own), USED, "{}", own.stderr);
         let line = |l: &str| l.starts_with("kiln ").then(|| l.replace(mine, &other));
-        std::fs::write(d.join("record.pch"), with_record_line(&pch, line)).unwrap();
-        let o = compile("record.pch", &[]);
-        assert_eq!(o.code, 1, "{}", o.stderr);
-        let want = format!(
-            "error: PCH file built from a different branch ({version} {other} -fclang-compat=22) \
-             than the compiler ({version} {mine} -fclang-compat=22)"
-        );
-        assert!(o.stderr.contains(&want), "{}", o.stderr);
-        assert!(o.stdout.is_empty(), "{}", o.stdout);
-        let (from, to) = (mine.as_bytes().to_vec(), other.as_bytes().to_vec());
-        let section = move |s: &[u8]| {
-            let at = s.windows(from.len()).position(|w| w == from.as_slice()).unwrap();
-            [&s[..at], &to[..], &s[at + to.len()..]].concat()
-        };
-        std::fs::write(d.join("both.pch"), with_section(&with_record_line(&pch, line), section))
-            .unwrap();
-        let o = compile("both.pch", &["-Xclang", "-fno-validate-pch"]);
-        assert_eq!(o.code, 0, "{}", o.stderr);
-        assert!(note(&o).starts_with("not used: kiln build differs"), "{}", o.stderr);
+        let mut out = with_record_line(pch, line);
+        if section {
+            let edit = |s: &[u8]| {
+                let at = s.windows(mine.len()).position(|w| w == mine.as_bytes()).unwrap();
+                [&s[..at], other.as_bytes(), &s[at + mine.len()..]].concat()
+            };
+            out = with_section(&out, edit);
+        }
+        let version = env!("CARGO_PKG_VERSION");
+        let why =
+            format!("another build of kiln wrote it: {version} {other}; this is {version} {mine}");
+        (why, out)
+    }
+
+    /// WP-5749: what another build of kiln stored in a PCH is never used,
+    /// with the compiler at the same path: the consumer warns, naming both
+    /// builds, and processes the header again, so its output is that of
+    /// the plain `-include`; for `-include-pch` and for a PCH found beside
+    /// the header. The group makes it an error, a plain `-Werror` does not.
+    #[test]
+    fn another_build_at_the_same_path() {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = built("another-build", &[level]);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            let own = ok(&d, &consume(&[level]));
+            assert_eq!(note(&own), USED, "{level}: {}", own.stderr);
+            // The system header changes behind its recorded time: a
+            // restore has the old `V`, a replay the new one.
+            let s = d.join("sys/s.h");
+            let t0 = mtime(&s);
+            std::fs::write(&s, "#define V 2\n").unwrap();
+            set_mtime(&s, t0);
+            let compile = |pre: &[&str], extra: &[&str]| {
+                let mut a = vec!["-std=c++20", level, "-isystem", "sys"];
+                a.extend_from_slice(pre);
+                a.extend_from_slice(extra);
+                a.extend_from_slice(&["-S", "-emit-llvm", "t.cpp", "-o", "-"]);
+                kiln(&d, &a)
+            };
+            let include = compile(&["-include", "h.h"], &[]);
+            assert_eq!((include.code, include.stderr.as_str()), (0, ""), "{level}");
+            assert!(include.stdout.contains("[2 x i32]"), "{level}: {}", include.stdout);
+            for section in [false, true] {
+                let (why, other) = of_another_build(&pch, section);
+                std::fs::write(d.join("other.pch"), &other).unwrap();
+                std::fs::write(d.join("h.h.pch"), &other).unwrap();
+                for (pre, name) in
+                    [(["-include-pch", "other.pch"], "other.pch"), (["-include", "h.h"], "h.h.pch")]
+                {
+                    let text = format!(
+                        "precompiled header '{name}' was built with a different configuration \
+                         ({why}); the header is processed again"
+                    );
+                    for extra in [&[][..], &["-Werror"]] {
+                        let o = compile(&pre, extra);
+                        assert_eq!(o.code, 0, "{level} {name}: {}", o.stderr);
+                        let want = format!(
+                            "warning: {text} [-Wpch-snapshot-unused]\n1 warning generated.\n"
+                        );
+                        assert_eq!(o.stderr, want, "{level}");
+                        assert_eq!(o.stdout, include.stdout, "{level} {name}");
+                    }
+                    let o = compile(&pre, &["-Wno-pch-snapshot-unused"]);
+                    assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{level} {name}");
+                    assert_eq!(o.stdout, include.stdout, "{level} {name}");
+                    let o = compile(&pre, &["-Werror=pch-snapshot-unused"]);
+                    assert_eq!(o.code, 1, "{level} {name}: {}", o.stderr);
+                    let want = format!(
+                        "error: {text} [-Werror,-Wpch-snapshot-unused]\n1 error generated.\n"
+                    );
+                    assert_eq!((o.stderr, o.stdout), (want, String::new()), "{level}");
+                }
+            }
+            // The record's check off: the snapshot's own identity decides.
+            let no_validate = ["-include-pch", "other.pch", "-Xclang", "-fno-validate-pch"];
+            let o = compile(&no_validate, &["-v"]);
+            assert_eq!(o.code, 0, "{level}: {}", o.stderr);
+            assert!(note(&o).starts_with("not used: kiln build differs"), "{}", o.stderr);
+            assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{}", o.stderr);
+            assert_eq!(o.stdout, include.stdout, "{level}");
+        }
+    }
+
+    /// WP-5749: a PCH of another build cannot be replaced by text that is
+    /// gone: an error, for the header (the record's file check) and for a
+    /// system header it includes, which that check skips.
+    #[test]
+    fn another_build_without_the_header() {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            for (gone, want) in [
+                ("h.h", "h.h' referenced by AST file 'h.pch'"),
+                ("sys/s.h", "fatal error: 's.h' file not found"),
+            ] {
+                let d = built("another-build-gone", &[level]);
+                let bytes = std::fs::read(d.join("h.pch")).unwrap();
+                std::fs::write(d.join("h.pch"), of_another_build(&bytes, true).1).unwrap();
+                std::fs::remove_file(d.join(gone)).unwrap();
+                let mut a = vec!["-std=c++20", level, "-isystem", "sys", "-include-pch", "h.pch"];
+                a.extend_from_slice(&["-S", "-emit-llvm", "t.cpp", "-o", "-"]);
+                let o = kiln(&d, &a);
+                assert_eq!(o.code, 1, "{level} {gone}: {}", o.stderr);
+                assert!(o.stderr.contains("fatal error: "), "{level} {gone}: {}", o.stderr);
+                assert!(o.stderr.contains(want), "{level} {gone}: {}", o.stderr);
+                assert!(o.stdout.is_empty(), "{level} {gone}: {}", o.stdout);
+            }
+        }
+    }
+
+    /// WP-5749: a header that changed since stays the record's error, for
+    /// another build's PCH as for this one's, named or found beside the
+    /// header.
+    #[test]
+    fn another_build_with_a_changed_header() {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = built("another-build-changed", &[level]);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            std::fs::write(d.join("h.h.pch"), of_another_build(&pch, true).1).unwrap();
+            std::fs::write(d.join("h.h"), format!("{HEADER}int more;\n")).unwrap();
+            for pre in [["-include-pch", "h.h.pch"], ["-include", "h.h"]] {
+                let mut a = vec!["-std=c++20", level, "-isystem", "sys"];
+                a.extend_from_slice(&pre);
+                a.extend_from_slice(&["-S", "-emit-llvm", "t.cpp", "-o", "-"]);
+                let o = kiln(&d, &a);
+                assert_eq!(o.code, 1, "{level}: {}", o.stderr);
+                let want = "has been modified since the precompiled header 'h.h.pch' was built: size changed";
+                assert!(o.stderr.contains(want), "{level}: {}", o.stderr);
+                assert!(o.stdout.is_empty(), "{level}: {}", o.stdout);
+            }
+        }
+    }
+
+    /// WP-5749: `-include-pch <dir>` takes the PCH of this build before
+    /// one of another build that sorts first, and that one when it is the
+    /// only one.
+    #[test]
+    fn a_directory_prefers_the_pch_of_this_build() {
+        let d = built("another-build-dir", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        std::fs::create_dir(d.join("dir")).unwrap();
+        std::fs::write(d.join("dir/a.pch"), of_another_build(&pch, true).1).unwrap();
+        std::fs::write(d.join("dir/b.pch"), &pch).unwrap();
+        let args = ["-std=c++20", "-isystem", "sys", "-include-pch", "dir", "-v"];
+        let run = || ok(&d, &[&args[..], &["-fsyntax-only", "t.cpp"]].concat());
+        let o = run();
+        assert_eq!(note(&o), USED, "{}", o.stderr);
+        assert!(notes(&o)[0].contains("b.pch"), "{}", o.stderr);
+        std::fs::remove_file(d.join("dir/b.pch")).unwrap();
+        let o = run();
+        assert!(note(&o).starts_with("not used: another build of kiln wrote it"), "{}", o.stderr);
         assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{}", o.stderr);
-        assert_eq!(o.stdout, own.stdout);
     }
 
     /// `=check`: clean when the snapshot and replay agree; a system header

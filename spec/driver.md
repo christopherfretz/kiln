@@ -3479,7 +3479,8 @@ replays are in spec/pch.md.
 - **`-include-pch <dir>`** uses the first file in `<dir>` that is a kiln
   PCH whose language options, target and macros match the compile (the
   checks of Diagnostics steps 1-4, silently; with `-fno-validate-pch` the
-  first readable record). clang takes the directory's order; kiln takes
+  first readable record), and one of another build of kiln only when no
+  PCH of this build does. clang takes the directory's order; kiln takes
   file names in sorted order, so the choice is reproducible. With none:
   `error: no suitable precompiled header file found in directory
   '<dir>'`.
@@ -3533,7 +3534,11 @@ says "precompiled file"):
      header built by clang; kiln reads only its own precompiled headers`.
    - A corrupt record: `fatal error: malformed or corrupted AST file:
      '<why> in kiln PCH record 'p.pch''`.
-2. **Language options.** For the first option that differs: `error: C++20
+2. **Clang level, then language options.** A PCH built at another
+   `-fclang-compat` level is `error: PCH file built from a different
+   branch (<theirs>) than the compiler (<ours>)`. Another build of kiln is
+   no error: the header is processed again, with a warning (spec/pch.md
+   "Consumer"). For the first option that differs: `error: C++20
    was enabled in PCH file but is currently disabled` (a bool), or
    `error: OptimizationLevel differs in precompiled file 'p.pch' vs.
    current file` (a value). In clang 19, `-O` shows up as
@@ -4687,7 +4692,7 @@ a build reads only its own files (WP-5749).
 |---|---|---|
 | a module file, with its constants and declaration image | its header | a fatal error (spec/modules.md §11.4) |
 | an entry of the `std` cache | its stamp | a miss: built again and written over, without a message (spec/modules.md §11.12) |
-| a precompiled header's record | its `kiln` line (`unknown` for none) | the "different branch" error ("Precompiled headers"); an error of its own when the reader has no identity (spec/pch.md) |
+| a precompiled header's record | its `kiln` line (`unknown` for none) | the header is processed again, with `-Wpch-snapshot-unused` naming both builds, or the missing identity of the reader (spec/pch.md) |
 | a precompiled header's snapshot | its `kiln build` component | the header is processed again, with `-Wpch-snapshot-unused` (spec/pch.md) |
 
 The kiln version and the format versions are compared first, so a file of

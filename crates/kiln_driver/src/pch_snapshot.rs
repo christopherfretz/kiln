@@ -1188,7 +1188,7 @@ impl Refusal {
     }
 
     /// A configuration refusal (warned of).
-    fn configuration(why: impl Into<String>) -> Refusal {
+    pub(crate) fn configuration(why: impl Into<String>) -> Refusal {
         Refusal { why: why.into(), configuration: true }
     }
 }
