@@ -557,3 +557,35 @@ fn launchers_are_skipped() {
     let (code, _, err) = Command::new("time", &["g++", &source], &root).run(&["-fsyntax-only"]);
     assert_eq!((code, &*err), (1, "time: error: no such file or directory: 'g++'\n"));
 }
+
+/// Two installations give two `clang-context-hash`es for the same
+/// arguments. A command without a GCC program's installation has the hash
+/// of its arguments alone.
+#[test]
+fn scanner_context_hash_covers_the_installation() {
+    let (_guard, root) = root("gcc-selection-hash");
+    for (name, version, dir) in [("a", "13.3.0", "13"), ("b", "16.1.0", "16.1.0")] {
+        install(&root.join(name).join("bin/g++"), &gcc_driver(version, X86));
+        installation(&root.join(name), X86, dir, 0);
+    }
+    install(&root.join("empty/bin/g++"), &gcc_driver("14.2.0", X86));
+    let source = root.join("x.cpp");
+    fs::write(&source, "").unwrap();
+    let hash = |program: &str| {
+        let program = root.join(program);
+        let scan = ["-format=experimental-full", "--", program.to_str().unwrap()];
+        let (code, out, err) = Command::new("kiln-scan-deps", &scan, &root).run(&[
+            "--target=x86_64-linux-gnu",
+            "-c",
+            source.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 0, "{err}");
+        let line = out.lines().find(|l| l.contains("\"clang-context-hash\"")).unwrap();
+        line.trim().to_owned()
+    };
+    let (a, b, kiln) = (hash("a/bin/g++"), hash("b/bin/g++"), hash("kiln++"));
+    assert!(a != b && a != kiln && b != kiln, "{a} {b} {kiln}");
+    for program in ["clang++", "empty/bin/g++"] {
+        assert_eq!(hash(program), kiln, "{program}");
+    }
+}
