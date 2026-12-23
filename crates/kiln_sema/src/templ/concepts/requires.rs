@@ -26,7 +26,7 @@ use crate::templ::subst::{DeclOrPack, SubstFail, SubstResult, Substituter};
 impl Substituter<'_, '_, '_> {
     /// Runs `f` in a SFINAE context (§5.7): `None` when the frame could
     /// not be pushed, else `f`'s result and the first error captured.
-    fn sfinae<R>(
+    pub(crate) fn sfinae<R>(
         &mut self,
         entity: DeclId,
         loc: Loc,

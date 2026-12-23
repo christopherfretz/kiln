@@ -2069,6 +2069,9 @@ impl Sema<'_, '_> {
                 let locals = s.locals.clone();
                 let mut s2 = Substituter::for_guide(s.sema, &lv);
                 s2.locals = locals;
+                // A written guide with such an atom still gives no guide
+                // (WP-5730).
+                s2.constraint_of = s2.sema.templ.ctad_origin.contains_key(&g).then_some(g);
                 let mut conj: Option<ExprId> = None;
                 for c in cs {
                     let e = s2.constraint_expr(c)?;

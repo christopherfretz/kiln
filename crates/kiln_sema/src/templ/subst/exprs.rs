@@ -144,8 +144,21 @@ impl Substituter<'_, '_, '_> {
                 }
                 Ok(x)
             }
-            _ => self.expr(e),
+            _ => match self.constraint_of {
+                Some(g) => self.guide_atom(g, e),
+                None => self.expr(e),
+            },
         }
+    }
+
+    /// The atomic constraint `e` of guide `g` ([`Self::constraint_of`]):
+    /// one that does not substitute is `false`.
+    fn guide_atom(&mut self, g: DeclId, e: ExprId) -> SubstResult<ExprId> {
+        let loc = self.sema.begin_loc(e);
+        if let Some((Some(x), Ok(()))) = self.sfinae(g, loc, |s| s.expr(e).ok()) {
+            return Ok(x);
+        }
+        Ok(self.sema.act_on_bool_literal(false, loc))
     }
 
     /// Single written (non-default) argument of a non-list `CXXConstructExpr`,

@@ -121,6 +121,11 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// requires-expression is substituted whole, never left for a later
     /// substitution ([`crate::templ::concepts::DeferredRequires`]).
     pub(crate) whole_requires: bool,
+    /// The guide whose constraints [`Self::constraint_expr`] substitutes
+    /// ahead of their check: an atomic constraint that does not substitute
+    /// is unsatisfied ([temp.constr.atomic]/3) and becomes `false`, as an
+    /// atom beside it in a disjunction may still hold.
+    pub(crate) constraint_of: Option<DeclId>,
     /// The start of the declarator's type (the declaration's
     /// decl-specifiers, clang's `FunctionTypeLoc` begin): where a
     /// substituted function type returning an array or function is
@@ -356,6 +361,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             declarator_name: None,
             ctad_typename: None,
             whole_requires: false,
+            constraint_of: None,
             type_begin: None,
             ref_loc: None,
             chunk_loc: None,

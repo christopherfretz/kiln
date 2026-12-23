@@ -7705,13 +7705,18 @@ member template, `pattern_ctor_guide`). An atom the enclosing arguments
 make invalid (`O::nope || T::v`) is unsatisfied, and the constraints of an
 implicit and a written guide have the same atoms, so that they are ordered
 by subsumption. An alias guide's are substituted when it is formed, with
-the enclosing arguments, so such an atom makes it not viable; clang 19 and
-22 report an error for the class template's clause and keep a
-constructor's lazy. clang 19 leaves a constructor's trailing
+the enclosing arguments: such an atom becomes `false` when the alias
+guide comes from an implicit one (`Substituter::constraint_of`), and
+drops the alias guide when it comes from a written one (WP-5730 is to
+decide that form, pinned by
+`.../p3-alias-guide-written-guide-atom-wp5730.cpp`). clang 19 and 22
+report an error for the class template's clause and keep a constructor's
+lazy. clang 19 leaves a constructor's trailing
 requires-clause out of the implicit guide, of any class template; kiln
 keeps it at every level. Tests:
 `over.match.class.deduct/p1-member-template-guide-*.cpp`,
-`.../member-template-guide-constraint-{pch,module}-run.cpp`. WP-5676.
+`.../member-template-guide-constraint-{pch,module}-run.cpp`,
+`.../p3-alias-guide-unsatisfied-atom{,-run}.cpp`. WP-5676.
 
 **Aggregate candidate with packs (WP-1506).** In the aggregate
 deduction candidate ([over.match.class.deduct]/1.5) an element whose
