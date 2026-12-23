@@ -3110,9 +3110,15 @@ The value of an element of a braced-init-list there may then be unknown
 (`auto g(int) -> decltype(char{f<sizeof(T)>()}, 1)`): the interface
 formed the same specialization and checked the list, so the narrowing
 check is not repeated for it (`BmiState::reforming_spec`,
-[dcl.init.list]/7). It is made under a substitution whose failure is no
-error, and for a specialization that only the importer forms, which is
-formed after the bodies are read. A constant-expression there whose value
+[dcl.init.list]/7). No specialization is formed for the first time
+there: a record names a specialization the interface formed, with every
+template argument written, it is completed only where the interface
+completed it, and completing it needs the same bases, member types and
+default arguments as it did there (a different answer would be
+ill-formed, [temp.point]/7). The check is made under a substitution
+whose failure is no error, and for a specialization that only the
+importer forms, which is formed after the bodies are read, also when
+the interface named it without completing it. A constant-expression there whose value
 the type needs, such as a template argument, is still an error in the
 importer (`auto g(int) -> K<f<sizeof(T)>()> *`). Tests:
 tests/conformance/temp.inst/braced-constant-signature-module-image*.cpp
