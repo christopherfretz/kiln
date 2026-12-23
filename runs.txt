@@ -1,0 +1,48 @@
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 brief.cpp: exit 0 2 2 2 1 | 1
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 brief.cpp: exit 0 2 2 2 1 | 1
+wip-5792 kiln++ -fclang-compat=22 -std=c++20 brief.cpp: exit 0 2 2 2 2 | 1
+clang++-22 -std=c++20 brief.cpp: exit 0 1 1 1 2 | 1
+clang++-19 -std=c++20 brief.cpp: exit 0 1 1 1 2 | 1
+g++-13 -std=c++20 brief.cpp: exit 0 1 1 1 1 | 1
+g++-14 -std=c++20 brief.cpp: exit 0 1 1 1 1 | 1
+g++-16.1 -std=c++20 brief.cpp: exit 0 1 1 1 1 | 1
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 rejected-class-name.cpp: REJECTED: member 'Base' found in multiple base classes of different types
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 rejected-class-name.cpp: REJECTED: member 'Base' found in multiple base classes of different types
+wip-5792 kiln++ -fclang-compat=22 -std=c++20 rejected-class-name.cpp: REJECTED: member 'Base' found in multiple base classes of different types
+clang++-22 -std=c++20 rejected-class-name.cpp: exit 1 
+clang++-19 -std=c++20 rejected-class-name.cpp: exit 1 
+g++-13 -std=c++20 rejected-class-name.cpp: exit 1 
+g++-14 -std=c++20 rejected-class-name.cpp: exit 1 
+g++-16.1 -std=c++20 rejected-class-name.cpp: exit 1 
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 found-1-name-only-in-T.cpp: REJECTED: use of undeclared identifier 'type'
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 found-1-name-only-in-T.cpp: REJECTED: use of undeclared identifier 'type'
+wip-5792 kiln++ -fclang-compat=22 -std=c++20 found-1-name-only-in-T.cpp: REJECTED: use of undeclared identifier 'type'
+clang++-22 -std=c++20 found-1-name-only-in-T.cpp: exit 2 
+clang++-19 -std=c++20 found-1-name-only-in-T.cpp: exit 2 
+g++-13 -std=c++20 found-1-name-only-in-T.cpp: exit 2 
+g++-14 -std=c++20 found-1-name-only-in-T.cpp: exit 2 
+g++-16.1 -std=c++20 found-1-name-only-in-T.cpp: exit 2 
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 found-2-operator-arrow.cpp: exit 1 
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 found-2-operator-arrow.cpp: exit 1 
+wip-5792 kiln++ -fclang-compat=22 -std=c++20 found-2-operator-arrow.cpp: exit 2 
+clang++-22 -std=c++20 found-2-operator-arrow.cpp: exit 2 
+clang++-19 -std=c++20 found-2-operator-arrow.cpp: exit 2 
+g++-13 -std=c++20 found-2-operator-arrow.cpp: exit 1 
+g++-14 -std=c++20 found-2-operator-arrow.cpp: exit 1 
+g++-16.1 -std=c++20 found-2-operator-arrow.cpp: exit 1 
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 found-3-friend-return-type.cpp: REJECTED: member access into incomplete type 'C<Base>'
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 found-3-friend-return-type.cpp: REJECTED: member access into incomplete type 'C<Base>'
+wip-5792 kiln++ -fclang-compat=22 -std=c++20 found-3-friend-return-type.cpp: REJECTED: member access into incomplete type 'C<Base>'
+clang++-22 -std=c++20 found-3-friend-return-type.cpp: exit 0 
+clang++-19 -std=c++20 found-3-friend-return-type.cpp: exit 0 
+g++-13 -std=c++20 found-3-friend-return-type.cpp: exit 0 
+g++-14 -std=c++20 found-3-friend-return-type.cpp: exit 0 
+g++-16.1 -std=c++20 found-3-friend-return-type.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 found-4-destructor.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 found-4-destructor.cpp: exit 0 
+wip-5792 kiln++ -fclang-compat=22 -std=c++20 found-4-destructor.cpp: exit 0 
+clang++-22 -std=c++20 found-4-destructor.cpp: REJECTED: destructor type 'TB<int>' in object destruction expression does not match the type 'C<W>' 
+clang++-19 -std=c++20 found-4-destructor.cpp: REJECTED: destructor type 'TB<int>' in object destruction expression does not match the type 'C<W>' 
+g++-13 -std=c++20 found-4-destructor.cpp: exit 0 
+g++-14 -std=c++20 found-4-destructor.cpp: exit 0 
+g++-16.1 -std=c++20 found-4-destructor.cpp: exit 0 
