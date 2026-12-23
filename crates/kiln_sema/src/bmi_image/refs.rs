@@ -4587,11 +4587,14 @@ fn keys_ok(
             return k.root.is_empty() && k.unaccounted != SUBST_NO_ACCOUNT;
         }
         if kind == SubstKind::PartialMatch {
+            // A failed match goes on after a failed argument, so `Failed`
+            // can stand before or between the argument slots (WP-5603).
             let failed = outcome == SubstOutcome::Failed;
-            if k.root.iter().skip_while(|x| matches!(x, SlotRec::Args(_))).any(|x| {
-                !matches!(x, SlotRec::Type(_) | SlotRec::NotReached(0))
-                    && (!failed || !matches!(x, SlotRec::Failed))
-            }) {
+            let failed_ok = |x: &SlotRec| failed && matches!(x, SlotRec::Failed);
+            let arg = |x: &SlotRec| matches!(x, SlotRec::Args(_)) || failed_ok(x);
+            let ty = |x: &SlotRec| matches!(x, SlotRec::Type(_) | SlotRec::NotReached(0));
+            let mut types = k.root.iter().skip_while(|x| arg(x));
+            if types.any(|x| !ty(x) && !failed_ok(x)) {
                 return false;
             }
         }
@@ -6660,7 +6663,9 @@ mod tests {
             reason: FailReason::CHILD.raw(),
             after_failure: 0,
         });
+        // An argument slot after a failed one (WP-5603).
         partial.root[1] = SlotRec::Failed;
+        partial.root.insert(2, SlotRec::Args(vec![ArgRec::Type(int)]));
         partial.delegations[0].linked = true;
 
         let mut deduction = t.keys[1].clone();
@@ -6767,6 +6772,9 @@ mod tests {
             ("deduction of a non-template", |t| t.keys[3].template = LEX_TU),
             ("deduction without a numeric account", |t| t.keys[3].unaccounted = SUBST_NO_ACCOUNT),
             ("root on a deduction", |t| t.keys[3].root.push(SlotRec::Failed)),
+            ("a failed match's argument slot after a not-reached slot", |t| {
+                t.keys[2].root.swap(2, 3);
+            }),
             ("unknown delegated deduction step", |t| t.keys[1].delegations[0].extra = 0),
             ("delegated deduction index out of range", |t| t.keys[1].delegations[0].extra += 1),
             ("nonzero partial-match delegation payload", |t| t.keys[1].delegations[1].extra = 1),

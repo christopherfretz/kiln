@@ -5168,8 +5168,9 @@ two words, the keys left out and their rows. A key is carried whole or
 left out and counted, never failing the image. The validator checks
 kinds and outcomes (`Unsatisfied` on a satisfaction key only), the
 template and parameter words, every argument, every root slot (a known
-tag, its expression, type and arguments in range, only `Args` slots on a
-`PartialMatch` key), that the row counts sum
+tag, its expression, type and arguments in range, on a `PartialMatch` key
+no `Args` slot after a `Type` or `NotReached` slot and `Failed` slots only
+when the match failed, anywhere in the root), that the row counts sum
 to the rows, that every row's entry is a dependent entry of the section,
 and that a unit without keys carries no key and no count. An importer
 that records keys commits each key it can map (an identity it has is

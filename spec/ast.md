@@ -19935,7 +19935,8 @@ an out-of-range or non-`DEPENDENT` entry, an out-of-range set or an
 expanded node outside the pattern. Each key needs one root span.
 Those spans must tile the slots in key order, and every slot tag must
 be known. A `PartialMatch` root has `Args` slots followed by `Type`
-or `NotReached` slots, with `Failed` also allowed on a failed match.
+or `NotReached` slots. On a failed match any of them can be `Failed`, also
+one with `Args` slots after it (WP-5603).
 A `Deduction` root is empty and its key has a numeric account.
 Typed ids are checked against the restored arenas. `extra` is a
 parameter declaration for `DefaultArg` and `NttpType`, zero or a deduced

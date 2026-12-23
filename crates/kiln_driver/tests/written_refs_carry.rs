@@ -1900,6 +1900,69 @@ static_assert(__is_same(P<S>::Result, int));\n";
     assert_eq!(keyed_lines(&imported, "part.cppm"), expected);
 }
 
+/// A failed match goes on after a failed argument, so its root has argument
+/// slots after a `Failed` one (spec/ast.md §18.14.10, WP-5603). A PCH
+/// snapshot and a module's declaration image carry such a key, and the
+/// loaded lines are the textual ones.
+#[test]
+fn a_failed_slot_before_an_argument_slot_survives_a_pch_and_a_module_image() {
+    let dir = scratch("failed-slot-carry");
+    let body = "\
+struct Pub { using type = void; };\n\
+class Prv { using type = void; };\n\
+template <class T> struct Ok { using type = T; };\n\
+template <class T, class = void, class = int> struct N {};\n\
+template <class T> struct N<T, typename T::type, typename Ok<int>::type> {};\n\
+N<Pub> a;\n\
+N<Prv> b;\n";
+    std::fs::write(dir.join("p.h"), format!("\n\n{body}")).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{body}}}\n")).unwrap();
+    std::fs::write(dir.join("plain.cpp"), "int x;\n").unwrap();
+    std::fs::write(dir.join("import.cpp"), "import m;\nint x;\n").unwrap();
+    let compile = |args: &[&str]| {
+        let out = kiln(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        out
+    };
+    let keyed = |out: &Out, file: &str| {
+        let mut l: Vec<String> = out
+            .stdout
+            .lines()
+            .filter(|l| l.contains("key="))
+            .map(|l| l.replace(&format!("{file}:"), ""))
+            .collect();
+        l.sort();
+        l
+    };
+    let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+
+    let plain = keyed(&compile(&[&dump[..], &["-include", "p.h", "plain.cpp"]].concat()), "p.h");
+    let roots: Vec<&str> = plain
+        .iter()
+        .filter(|l| l.contains("<Prv, void, int> root["))
+        .map(|l| l.split_once(" root").unwrap().1)
+        .collect();
+    assert_eq!(roots, ["[0]=Prv", "[1]=failed", "[2]=typename Ok<int>::type"], "{plain:#?}");
+
+    compile(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+    let used = compile(&[&dump[..], &["-include-pch", "p.pch", "plain.cpp"]].concat());
+    assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+    assert_eq!(keyed(&used, "p.h"), plain);
+
+    let text = keyed(&compile(&[&dump[..], &["m.cppm"]].concat()), "m.cppm");
+    compile(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let imported = compile(
+        &[&dump[..], &["-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "import.cpp"]].concat(),
+    );
+    assert!(
+        imported.stderr.contains("imported 'm' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    assert_eq!(keyed(&imported, "m.cppm"), text);
+    assert!(text.iter().any(|l| l.ends_with("root[1]=failed")), "{text:#?}");
+}
+
 /// spec/ast.md §18.14.5: a module unit compiled with the table but
 /// without keys, imported from its image by a compile that records keys,
 /// is a `ModuleKeys` gap; one compiled with keys is none, and its names
