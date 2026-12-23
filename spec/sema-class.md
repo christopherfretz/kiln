@@ -2159,7 +2159,9 @@ a port of the clang 19 function it names.
     up at the first use (`settle_secondary_cmp`: when overload resolution
     selects the function, a name denotes it, its exception specification
     is needed or it is to be defined), and the function is marked deleted
-    then. A comparison defaulted after its first declaration, which is
+    then. A result that is a comparison category needs no look-up where
+    unqualified lookup found no other `@`: the category's own is usable.
+    A comparison defaulted after its first declaration, which is
     defined there, and a virtual one are settled when they are checked.
     The rows a comparison recorded at `}` stay.
 

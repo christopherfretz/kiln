@@ -734,6 +734,11 @@ impl Sema<'_, '_> {
             return Some((format!("x {at} y"), Some(why)));
         }
         let first = self.ast.first(f);
+        // The usual case: `std`'s own `@` is the only candidate for a
+        // comparison category and 0, and it is usable.
+        if self.cmp_category_of(ret).is_some() && !self.cmp_looked_up_other(first, op) {
+            return None;
+        }
         let saved = self.push_synth(f, SynthKind::Comparison(k), loc);
         let saved_ex = self.special.cmp.exclude.replace((first, self.ctx));
         let saved_scopes = std::mem::replace(
@@ -761,6 +766,14 @@ impl Sema<'_, '_> {
         };
         let text = if reversed { format!("0 {at} (y <=> x)") } else { format!("(x <=> y) {at} 0") };
         Some((text, why))
+    }
+
+    /// Whether unqualified lookup for defaulted comparison `f` (a first
+    /// declaration) found an `operator op` other than `f`, or is not known.
+    fn cmp_looked_up_other(&self, f: DeclId, op: OO) -> bool {
+        self.cmp_lookups_of(f).is_none_or(|l| {
+            l.iter().any(|&(d, _)| self.fn_operator(d) == Some(op) && self.ast.first(d) != f)
+        })
     }
 
     /// Whether the result, of type `ret`, of `operator<=>` `callee` compares
