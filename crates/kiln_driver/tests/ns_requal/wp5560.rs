@@ -3,12 +3,10 @@
 //! `^^` looks a name up otherwise than a nested-name-specifier does and
 //! does not see through a using-declaration ([expr.reflect]/5).
 
-use kiln_ast::DeclId;
-use kiln_ast::ns_lookup::{NsCounterfactual, NsRef, SyntheticUsing};
+use kiln_ast::ns_lookup::{NsCounterfactual, NsRef};
 use kiln_ast::written_refs::RefRole;
 use kiln_driver::front_end::{FrontEnd, run_front_end};
 use kiln_driver::{RequalReason, RequalSession, respell_admissible};
-use kiln_source::symbol::Symbol;
 
 use super::{Scratch, lookup, ns, options, row, spell};
 
@@ -52,20 +50,25 @@ fn after_q(src: &str, lead: &str) -> usize {
     src.find(&lead).unwrap() + lead.len()
 }
 
-/// Asks about `^^q::name` and about `control` + `q::name`, both in `decls`,
-/// respelled into `p`, and compiles both edits: with `name` the same
-/// reflection before and after when `same` holds.
+/// Asks to respell into `p` the operand of `^^q::name` and the `q::name` in
+/// `control` (at its `@`, else at its end), both after `decls`; `want` is
+/// whether each certifies. A certified edit is compiled, the operand's as
+/// the same reflection before and after. The last name of a namespace
+/// alias's target has a role of its own.
 #[track_caller]
 fn check(decls: &str, name: &str, role: RefRole, control: &str, want: (bool, bool)) {
-    let src = format!("{decls}constexpr auto r = ^^q::{name};\n{control}q::{name};\n");
-    let edit = |lead: &str| {
+    let (control, tail) = control.split_once('@').unwrap_or((control, ""));
+    let src = format!("{decls}constexpr auto r = ^^q::{name};\n{control}q::{name}{tail};\n");
+    let edit = |lead: &str, role: RefRole| {
         let answer = requalify(&src, after_q(&src, lead), role, &["p"]);
         if let Ok(path) = &answer {
             assert_eq!(path, "::p::");
         }
-        answer.is_ok()
+        (answer.is_ok(), answer)
     };
-    assert_eq!((edit("^^"), edit(control)), want, "{src}");
+    let control_role = if role == RefRole::Nns { RefRole::NamespaceAlias } else { role };
+    let (operand, plain) = (edit("^^", role), edit(control, control_role));
+    assert_eq!((operand.0, plain.0), want, "{:?} {:?}\n{src}", operand.1, plain.1);
     // The certificate is right: the edited operand is the same reflection.
     let same = format!("{decls}static_assert(^^q::{name} == ^^::p::{name});\n");
     if want.0 {
@@ -86,7 +89,7 @@ fn an_operand_reached_through_a_directive_certifies_beside_its_control() {
     check(q, "v", RefRole::Expr, "int &c = ", (true, true));
     check(q, "n", RefRole::Nns, "namespace c = ", (true, true));
     check(q, "S", RefRole::Type, "using c = ", (true, true));
-    check(q, "K", RefRole::Concept, "template<class T> requires ", (true, true));
+    check(q, "K", RefRole::Concept, "bool c = @<int>", (true, true));
 }
 
 /// `namespace q { namespace n {} int n(); }`-style hiding: a qualifier is
@@ -103,12 +106,13 @@ fn a_function_hides_the_namespace_of_an_operand_only() {
     assert!(accepts(&format!("{hidden}static_assert(^^q::n != ^^p::n);\n")));
 }
 
-/// Two aliases of one namespace are the same qualifier and two reflections.
+/// Two aliases of one namespace are two declarations, so another one is
+/// refused with and without `^^`; for `^^` they are two reflections too.
 #[test]
 fn another_alias_is_another_reflection() {
     let aliases = "namespace m { int x; }\nnamespace q { namespace a = ::m; }\n\
                    namespace p { namespace a = ::m; }\n";
-    check(aliases, "a", RefRole::Nns, "namespace c = ", (false, true));
+    check(aliases, "a", RefRole::Nns, "namespace c = ", (false, false));
     assert!(accepts(&format!("{aliases}static_assert(^^q::a != ^^p::a);\n")));
     let one = "namespace m { int x; }\nnamespace q { namespace a = ::m; }\n\
                namespace p { using namespace q; }\n";
@@ -130,37 +134,6 @@ fn a_using_declaration_is_not_reflected() {
         );
         assert!(!accepts(&format!("{using}constexpr auto r = ^^p::{name};\n")), "{name}");
     }
-}
-
-/// The same with a using-declaration that the edit itself leaves behind:
-/// the control keeps compiling, the operand does not.
-#[test]
-fn a_forwarder_left_behind_does_not_serve_an_operand() {
-    let src = "namespace q { int f(); }\nnamespace p { /*insert*/ }\n\
-               constexpr auto r = ^^q::f;\nint (*c)() = &q::f;\n";
-    let edited = src.replace("/*insert*/", "using ::q::f;");
-    assert!(accepts(&edited.replace("&q::f", "&::p::f")));
-    assert!(!accepts(&edited.replace("^^q::f", "^^::p::f")));
-    reflect(src, |fe| {
-        let path: [Symbol; 1] = [fe.ast.symbols().intern("q")];
-        let p: DeclId = ns(fe.ast, &["p"]);
-        let forwarder = SyntheticUsing {
-            file: fe.main_file.unwrap(),
-            offset: u32::try_from(src.find("/*insert*/").unwrap()).unwrap(),
-            scope: NsRef::Real(p),
-            qualifier: &path,
-            name: super::name(fe.ast, "f"),
-        };
-        let cf = NsCounterfactual { synthetic: &[forwarder], ..NsCounterfactual::NONE };
-        let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
-        let ask = |lead: &str| {
-            let r = row(fe, after_q(src, lead), RefRole::Expr);
-            respell_admissible(&session, r, 1, NsRef::Real(p), true)
-        };
-        assert!(ask("&").is_ok(), "{:?}", ask("&"));
-        assert_eq!(ask("^^"), Err(RequalReason::QualifierUnstable));
-    })
-    .unwrap();
 }
 
 /// `^^` names one function: another overload at the new spelling makes the

@@ -14314,6 +14314,11 @@ resolved in the pattern, as the control's. `^^D::a`, where a dependent
 base of `D` would declare `a`, is rejected at the definition and has an
 `UNRESOLVED` entry; accepting it is WP-5654.
 
+A key whose pattern holds a dependent operand (`info R = ^^T::a` as a
+default argument, or in a constraint) lists the operand's entry and is not
+certified (§18.14.11): one unaccounted miss stays, as for the type-id
+operand `^^typename T::M`.
+
 **Splices.** The operand of a splice is an ordinary constant expression,
 so `[: ^^X :]` has the entry of `^^X`, whatever the splice stands for: a
 base, a member, a namespace, a using-directive's operand.

@@ -3660,8 +3660,9 @@ fn check_in_expansion(
 /// The operand of `^^` has the entry of the name without it, but its
 /// lookup is that of [expr.reflect] (spec/ast.md §18.4.1, WP-5560):
 ///
-/// - a using-declaration is not reflected (/5), so a name that reaches the
-///   entity through a synthesized one does not compile there;
+/// - a using-declaration is not reflected (/5). A real one is another
+///   declaration to every row; a synthetic one is not admitted in a unit
+///   with reflection (`ForwarderUnproved::Observer`);
 /// - lookup of a namespace operand is not restricted to namespaces, classes
 ///   and enumerations as that of a qualifier is: a function or variable of
 ///   that name is found first (`namespace q { namespace n { } int n(); }`:
@@ -3677,9 +3678,6 @@ fn check_reflect_operand(
     after: &PositionedLookup,
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
-    if !after.forwarded.is_empty() {
-        return Err(R::QualifierUnstable);
-    }
     if row.role != RefRole::Nns {
         return Ok(());
     }
