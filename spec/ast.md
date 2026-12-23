@@ -20441,7 +20441,8 @@ although an account they opened stays open.
   diagnostic is there. A certificate of the compilation that fails means
   nothing: the key that completed the class is absent, a later reader of a
   member written behind the assertion is absent or reads `cert=0`, and a later
-  reader of a member written before it keeps `cert=1`.
+  reader of a member written before it keeps `cert=1`. A reader must not read
+  a certificate from a compilation that has an error.
 - **A member the key does not read** (the type of a member alias or member
   alias template). It is exempt only while no row and no reached key under the
   certified key names that member. Once the key, or anything it reaches, looks
