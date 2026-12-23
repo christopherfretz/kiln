@@ -225,10 +225,9 @@ impl Sema<'_, '_> {
             return false;
         }
         // The pattern of a class template or partial specialization is named
-        // as a class only as the current instantiation (a friend's body too).
-        let tag = self.ast.types.canonical(self.tag_type(c));
-        let pattern = !matches!(self.ast.types.view(tag.ty()), TypeView::Record(_));
-        if pattern || self.encloses(c, self.ctx) {
+        // as a class only as the current instantiation, also in the body of
+        // a friend, whose context is the namespace.
+        if self.is_template_pattern_class(c) || self.encloses(c, self.ctx) {
             // The object itself: the definition's answer stands. As a base
             // class, its own bases decide.
             return depth > 0 && def.is_none_or(|d| self.has_open_base(d, depth));
@@ -243,6 +242,14 @@ impl Sema<'_, '_> {
             return false;
         }
         self.has_open_base(def, depth)
+    }
+
+    /// Whether `c` is the pattern of a class template or of a class template
+    /// partial specialization.
+    pub(crate) fn is_template_pattern_class(&self, c: DeclId) -> bool {
+        [Some(self.ast.first(c)), self.ast.definition(c)].into_iter().flatten().any(|d| {
+            self.ast.described_template(d).is_some() || self.ast.partial_spec_info(d).is_some()
+        })
     }
 
     fn has_open_base(&self, def: DeclId, depth: u32) -> bool {
