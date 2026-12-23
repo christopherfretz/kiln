@@ -20454,14 +20454,18 @@ failed lookup in an unread member that belongs to no key is not listed
 anywhere.
 
 Known gaps, `cert=1` although the instantiation of a class was neither
-recorded nor counted. Both concern a built-in type trait whose operand is a
-class template specialization:
+recorded nor counted: the read of a specialization's definition by a built-in
+type trait, where
 
 - the pattern forms the specialization itself (`__is_empty(P<T>)`) in an
   alias, a default template argument, a base clause, the initializer of a
-  variable template or the arguments of a partial specialization (WP-5825);
+  variable template or the arguments of a partial specialization (WP-5825), or
 - the specialization is one of the key's own arguments (`is_empty<Y<int>>`):
-  the key has no edge to the records its instantiation left (WP-5834).
+  the key has no edge to the records its instantiation left (WP-5834),
+
+and by an implicit choice of a constructor, destructor or assignment operator,
+a `noexcept` over one, or a conversion to a base class (WP-5834). This list is
+what is known; WP-5834 lists every place that reads a definition.
 
 An `alias:` key speaks for the alias's type-id only, not for the alias
 template's constraint. The constraint has a `Satisfaction` key of its own, or
