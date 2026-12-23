@@ -12,11 +12,11 @@
 //! `special.cmp.default_loc`) and the unqualified operator lookups its
 //! subobject comparisons use, captured at the `= default`
 //! (`special.cmp.lookups`, clang `lookupOperatorsForDefaultedFunction`).
-//! The importer puts both back before anything can use the operator;
-//! a use then defines the body exactly as after a replay
-//! (`define_cmp_on_use`, the Oven's on-demand definition), and a class
-//! template's instantiation reads the pattern's lookups as it does after
-//! a replay (`Sema::cmp_lookups_of`).
+//! The importer puts both back as soon as the comparison is declared,
+//! as a later record can already need its value; a use then defines the
+//! body exactly as after a replay (`define_cmp_on_use`, the Oven's
+//! on-demand definition), and a class template's instantiation reads the
+//! pattern's lookups as it does after a replay (`Sema::cmp_lookups_of`).
 //!
 //! Not carried (the declaration falls back with its own reason): an
 //! invalid one, one with a deduced return type (`auto operator<=>`,
@@ -173,9 +173,10 @@ pub(super) fn validate_defaulted_cmps(img: &Image) -> Res<()> {
 impl Sema<'_, '_> {
     /// Puts back what sema keeps beside defaulted comparison `rec`, if it
     /// is one, once it is declared: a later record can complete a
-    /// specialization of its class, whose instantiated comparison takes
-    /// the pattern's lookups (WP-5557). The lookups' records come before
-    /// it (`Writer::defaulted_cmp`).
+    /// specialization that needs the value of the comparison (an array
+    /// bound, a template argument), which is then synthesized with the
+    /// pattern's lookups while the records are still read (WP-5557). The
+    /// lookups' records come before it (`Writer::defaulted_cmp`).
     pub(super) fn image_defaulted_cmp(
         &mut self,
         img: &Image,

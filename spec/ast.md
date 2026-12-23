@@ -25325,7 +25325,9 @@ row of an operator expression in that block. Fail closed: a
 capture made with written references off (a prefix built without them)
 or carried in a module image (`ord_routes` is not in the image) leaves
 the row `routes=incomplete`, a specialization's row too, as does a
-winner the stored walk did not find. A dependent range-for's operators (`OperSetId` of the
+winner the stored walk did not find. The rows of a specialization the image
+carries come with their routes, and the importer keeps no second one
+(modules.md §11.11 "Defaulted comparisons"). A dependent range-for's operators (`OperSetId` of the
 definition, no walk provenance) still fail closed in its
 specializations.
 

@@ -544,6 +544,22 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Row `from` of defaulted comparison `f` was dropped for `to`, which
+    /// says the same with its routes (WP-5557): later attempts go there.
+    pub(crate) fn replace_cmp_member_row(
+        &mut self,
+        f: DeclId,
+        from: kiln_ast::written_refs::TokenLessId,
+        to: kiln_ast::written_refs::TokenLessId,
+    ) {
+        let first = self.ast.first(f);
+        for (_, id) in self.special.cmp.member_rows.get_mut(&first).into_iter().flatten() {
+            if *id == from {
+                *id = to;
+            }
+        }
+    }
+
     /// Returns every live `DefaultedCmpMember` row with `cause = Decl(first(f))`
     /// and `index == index`, rebuilding the cache from carried `token_less` rows
     /// on a miss (WP-4790 D8, I4).
