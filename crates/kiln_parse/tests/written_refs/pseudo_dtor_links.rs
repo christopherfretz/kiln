@@ -283,6 +283,45 @@ void g(X<int> *x, int *i) { a(x, i); }",
     );
 }
 
+/// One without a qualifier in the arguments of the destroyed type's name
+/// does not take the qualifier before them.
+#[test]
+fn an_unqualified_one_in_the_arguments_of_another() {
+    check(
+        "typedef int I; template <bool> using Ib = int;
+template <class T> void g(T *p, T *q) { p->I::~Ib<noexcept(q->~I())>(); }
+void u(int *p) { g(p, p); }",
+        "2:64 dep no link\n\
+         2:48 dep q I@2:44<type>::~Ib@2:48<type>\n\
+         2:64 no link\n\
+         2:48 q I@2:44<type>::~Ib@2:48<type>\n",
+    );
+}
+
+/// A destructor call has no link: its `MemberExpr` has its own qualifier.
+#[test]
+fn a_destructor_call_has_no_link() {
+    let src = "struct B { ~B() {} }; struct D : B {}; namespace N { typedef B A; }
+void c(B *p, D *d) { p->B::~B(); p->::N::A::~A(); d->B::~B(); (*p).B::~B(); }
+template <class T> void t(T *p) { p->T::~T(); }
+void u(B *p) { t(p); }";
+    for clang_compat in [22, 19] {
+        let opts = ParseOptions { written_refs: true, clang_compat, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            // The pattern's alone: its copy for `B` is a destructor call.
+            let lines: Vec<String> = ast
+                .written_refs
+                .pseudo_dtor_links()
+                .iter()
+                .map(|&(e, _)| {
+                    format!("{:?} {}", ast.exprs.get(e).kind(), at(sm, ast.exprs.get(e).loc()))
+                })
+                .collect();
+            assert_eq!(lines, ["CXXPseudoDestructorExpr 3:42"], "clang {clang_compat}");
+        });
+    }
+}
+
 /// Written with a qualifier, though `pseudo_destructor_qualified` says no
 /// for some: the link follows what was written.
 #[test]

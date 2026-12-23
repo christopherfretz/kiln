@@ -43,7 +43,7 @@ template <class T> auto r(T *p) -> decltype(p->B::~B()) {}
 type Form = (&'static str, &'static str);
 
 const PRELUDE: &str = "struct B { ~B() {} };\ntypedef int I;\ntemplate <class T> T *mk();\n\
-    template <bool> struct Q {};\n";
+    template <bool> struct Q {};\ntemplate <class T> concept K = true;\n";
 const DEPENDENT: &str = "mk<T>()->I::~I()";
 const NOT_DEPENDENT: &str = "mk<int>()->I::~I()";
 
@@ -267,11 +267,123 @@ const REPLAYED: &[Form] = &[
         "template <class T> struct S { S(T) {} };\ntemplate <class T> S(T *, decltype($D) *) -> S<T *>;",
         "S s(1);",
     ),
+    ("template <class T> struct S { S(T) {} };\nS(int *) -> S<int[noexcept($N) + 1]>;", "S s(1);"),
+    // Something else refused first: a parameter's name.
+    (
+        "inline void g(int *p, int (&a)[noexcept(p->I::~I()) + 1]) {}",
+        "void u(int (&a)[2]) { g(nullptr, a); }",
+    ),
+    // One macro's tokens: an argument used twice, two uses in its body, one
+    // in a parameter of a function whose body the image leaves out.
+    (
+        "#define M(x) using A = int[K<int> + x]; inline bool f() { return x; }\nM(noexcept($N))",
+        "A a; bool u() { return f(); }",
+    ),
+    (
+        "#define M(x) inline bool f() { return x; } using A = int[K<int> + x];\nM(noexcept($N))",
+        "A a; bool u() { return f(); }",
+    ),
+    (
+        "#define X noexcept($N)\n#define M using A = int[K<int> + X]; inline bool f() { return X; }\nM",
+        "A a; bool u() { return f(); }",
+    ),
+    (
+        "#define M(x) void g(int *p, int (&a)[K<int> + x]) { (void)x; }\nM(noexcept($N))",
+        "void u(int (&a)[2]) { g(nullptr, a); }",
+    ),
+    // Declarators that share a specifier.
+    (
+        "inline int (*a)[K<int> + noexcept($N)] = nullptr, *b = nullptr;",
+        "bool u() { return a || b; }",
+    ),
+    ("inline decltype($N) *a = nullptr, *b = nullptr;", "bool u() { return a || b; }"),
+    // Beside bodies the image leaves out, and in the declaration of one. A
+    // local class of such a body has no declaration to name.
+    (
+        "void g(int *p) { struct L { void h(int *p) { p->I::~I(); } }; p->I::~I(); }",
+        "void u(int *p) { g(p); }",
+    ),
+    (
+        "void g(int *p) { p->I::~I(); }\nusing A = int[K<int> + noexcept($N)];\nvoid h(int *p) { p->I::~I(); }",
+        "A a;",
+    ),
+    (
+        "struct S { int a; S(int (&x)[K<int> + noexcept($N)]) : a(1) {} };",
+        "void u(int (&a)[2]) { S s(a); }",
+    ),
+    (
+        "struct S { void g(int (&a)[2]); };\n//OUT\nvoid S::g(int (&a)[K<int> + noexcept($N)]) {}",
+        "void u(int (&a)[2]) { S().g(a); }",
+    ),
+    ("struct S { void g(int (&a)[K<int> + noexcept($N)]) = delete; };", "S s;"),
+    ("struct S { S() noexcept(noexcept($N)) = default; };", "S s;"),
     // Beside one the image could carry.
     (
         "inline void g(int *p) { p->I::~I(); }\nusing A = int[noexcept($N) + 1];",
         "void u(int *p) { g(p); }",
     ),
+];
+
+/// Forms with something an image's type or argument cannot have (`$B`)
+/// ahead of the pseudo-destructor, in their operand `$E` or in an argument
+/// before it. The image could go on without the whole written form.
+const BEHIND: &[Form] = &[
+    ("using A = int[$E];", "A a;"),
+    ("typedef int A[$E];", "A a;"),
+    ("struct S { int a[$E]; };", "S s;"),
+    ("struct S { static int a[$E]; };", "int u() { return S::a[0]; }"),
+    ("struct S { static inline int a[$E]; };", "int u() { return S::a[0]; }"),
+    ("extern int a[$E];", "int u() { return a[0]; }"),
+    ("inline int a[$E];", "int u() { return a[0]; }"),
+    ("int a[$E];", "int u() { return a[0]; }"),
+    ("inline int g() { int a[$E] = {}; return a[0]; }", "int u() { return g(); }"),
+    ("inline int g() { static int a[$E]; return a[0]; }", "int u() { return g(); }"),
+    ("inline void g(int (&a)[$E]) {}", "void u() { using G = decltype(g); }"),
+    ("void g(int (&a)[$E]) {}", "void u() { using G = decltype(g); }"),
+    ("void g(int (*a)[$E]);", "void u() { g(nullptr); }"),
+    ("inline int (*g())[$E] { return nullptr; }", "void u() { g(); }"),
+    ("inline void *g(void *p) { return (int (*)[$E])p; }", "void u() { g(nullptr); }"),
+    ("inline int g() { return sizeof(int[$E]); }", "void u() { g(); }"),
+    ("inline void *g() { return new int[2][$E]; }", "void u() { g(); }"),
+    ("inline void *v = (__typeof__(int[$E]) *)nullptr;", "void *u() { return v; }"),
+    ("inline auto l = [] { int a[$E] = {}; return a[0]; };", "int u() { return l(); }"),
+    ("struct S {};\ninline int (S::*v)[$E] = nullptr;", "bool u() { return v == nullptr; }"),
+    ("struct S { friend void g(int (*)[$E]) {} };", "S s;"),
+    (
+        "template <bool V> struct S { int x; };\ntemplate <> struct S<($E != 0)> { int y; };",
+        "S<true> s;",
+    ),
+    (
+        "template <bool V> int g() { return 1; }\ntemplate <> inline int g<($E != 0)>() { return 2; }",
+        "int u() { return g<true>(); }",
+    ),
+    (
+        "template <bool V> constexpr int v = 1;\ntemplate <> constexpr int v<($E != 0)> = 2;",
+        "int u() { return v<true>; }",
+    ),
+    (
+        "template <bool U, bool V> struct S { int x; };\ntemplate <> struct S<($B != 0), noexcept($N)> { int y; };",
+        "S<true, true> s;",
+    ),
+    (
+        "template <bool U, bool V> struct S { int x; };\ntemplate <> struct S<noexcept($N), ($B != 0)> { int y; };",
+        "S<true, true> s;",
+    ),
+    (
+        "template <bool U, bool V> int g() { return 1; }\ntemplate <> inline int g<($B != 0), noexcept($N)>() { return 2; }",
+        "int u() { return g<true, true>(); }",
+    ),
+    (
+        "template <bool U, bool V> constexpr int v = 1;\ntemplate <> constexpr int v<($B != 0), noexcept($N)> = 2;",
+        "int u() { return v<true, true>; }",
+    ),
+];
+
+/// What stands for `$B`.
+const REFUSED_FIRST: [(&str, &str); 3] = [
+    ("concept", "K<int>"),
+    ("lambda", "sizeof([] { return 1; })"),
+    ("requires", "requires { mk<int>(); }"),
 ];
 
 /// Forms an image carries among its bodies, with the link.
@@ -381,7 +493,8 @@ const NO_IMAGE: &[Form] = &[
 ];
 
 /// Forms whose expression no image has: the body of a function that is not
-/// inline, and a written bound with a lambda, which is kept as its value.
+/// inline, with a constructor's initializers. What a macro puts at one place
+/// is told apart by its tokens' order.
 const NOT_CARRIED: &[Form] = &[
     ("void g(int *p) { p->I::~I(); }", "void u(int *p) { g(p); }"),
     (
@@ -402,7 +515,21 @@ const NOT_CARRIED: &[Form] = &[
         "inline void h() {}\n//OUT\nstatic void g(int *p) { p->I::~I(); }\nvoid k(int *p) { g(p); }",
         "void u() { h(); }",
     ),
-    ("using A = int[(sizeof([] { return 1; }), noexcept($N)) + 1];", "A a;"),
+    (
+        "struct S { int a, b; S(int *p) : b(noexcept($N)), a((p->I::~I(), 1)) {} };",
+        "void u(int *p) { S s(p); }",
+    ),
+    (
+        "struct X { X(int) {} };\nstruct S : X { S(int *p) : X((p->I::~I(), 1)) { p->I::~I(); } };",
+        "void u(int *p) { S s(p); }",
+    ),
+    ("struct S { friend void g(S, int *p) { p->I::~I(); } };", "void u(S s, int *p) { g(s, p); }"),
+    (
+        "template <class T> void g(T *) {}\ntemplate <> void g<int>(int *p) { p->I::~I(); }",
+        "void u(int *p) { g(p); }",
+    ),
+    ("#define M void g(int *p) { p->I::~I(); }\nM", "void u(int *p) { g(p); }"),
+    ("#define M(x) void g(int *p) { x; }\nM(p->I::~I())", "void u(int *p) { g(p); }"),
 ];
 
 const USES: &str = "\
@@ -542,7 +669,7 @@ struct Expect {
 }
 
 /// Checks `forms` at both levels, and reports every one that differs.
-fn check(name: &str, forms: &[Form], expect: Expect) {
+fn check(name: &str, forms: &[(&str, &str)], expect: Expect) {
     let dir = scratch(&format!("pseudo-dtor-{name}"));
     let mut wrong = String::new();
     for &(src, uses) in forms {
@@ -621,6 +748,32 @@ fn a_link_into_the_preamble_is_the_text_s() {
     }
 }
 
+/// What the unit imports is its preamble's too: an importer replays the
+/// import, and so has the links of the imported unit.
+#[test]
+fn an_imported_unit_s_links_are_the_preamble_s() {
+    let dir = scratch("pseudo-dtor-import");
+    let a = "export module a;\ntypedef int I;\nexport using A = int[noexcept(I().I::~I()) + 1];\n\
+             export template <class T> void d(T *p) { p->I::~I(); }\n";
+    fs::write(dir.join("a.cppm"), a).unwrap();
+    let src = "export module m;\nimport a;\nexport inline void mine(int *p) { typedef int J; p->J::~J(); }\n";
+    write(&dir, src, "import a;\nvoid u(int *p) { mine(p); d(p); }\n");
+    let file = format!("-fmodule-file=a={}", dir.join("a.pcm").to_str().unwrap());
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let flags = ["-std=c++20", compat, "-fkiln-written-refs", "-fkiln-bmi-image", "-v"];
+        kiln(&dir, &[&flags[..], &["--precompile", "a.cppm", "-o", "a.pcm"]].concat());
+        let made =
+            kiln(&dir, &[&flags[..], &[&file, "--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+        assert!(made.contains("wrote module file 'm.pcm'"), "{made}");
+        assert!(made.contains("with a declaration image"), "{made}");
+        let m = format!("-fmodule-file=m={}", dir.join("m.pcm").to_str().unwrap());
+        let from_image = set(links(&[compat, "-fkiln-bmi-image", &file, &m], &dir, "i.cpp"));
+        let replayed = set(links(&[compat, &file, &m], &dir, "i.cpp"));
+        assert_eq!(from_image, replayed, "{compat}");
+        assert_eq!((from_image.len(), linked(&from_image)), (4, 4), "{from_image:#?}");
+    }
+}
+
 /// The standard library names no destructor with a qualifier: its
 /// pseudo-destructors have no link, and the table is not allocated.
 fn standard_headers(compat: &str) {
@@ -657,6 +810,26 @@ fn a_type_with_the_expression_is_replayed() {
     std::thread::scope(|s| {
         s.spawn(|| check("replayed-1", one, expect));
         s.spawn(|| check("replayed-2", two, expect));
+    });
+}
+
+#[test]
+fn one_behind_what_is_refused_first_is_replayed() {
+    let expect = Expect { on: false, off: true, carried: true };
+    std::thread::scope(|s| {
+        for (name, first) in REFUSED_FIRST {
+            s.spawn(move || {
+                let forms: Vec<(String, &str)> = BEHIND
+                    .iter()
+                    .map(|&(src, uses)| {
+                        let e = "(($B) + noexcept($N))";
+                        (src.replace("$E", e).replace("$B", first), uses)
+                    })
+                    .collect();
+                let forms: Vec<(&str, &str)> = forms.iter().map(|(s, u)| (&**s, *u)).collect();
+                check(&format!("behind-{name}"), &forms, expect);
+            });
+        }
     });
 }
 
@@ -718,4 +891,35 @@ fn the_refusal_is_of_one_image() {
         assert!(notes[2].ends_with(WHY), "{notes:#?}");
         assert!(notes[3].ends_with(LAMBDA), "{notes:#?}");
     }
+}
+
+/// The image census of a unit without an image says so, though each of
+/// its declarations could be carried.
+#[test]
+fn the_census_of_a_unit_without_an_image() {
+    let dir = scratch("pseudo-dtor-census");
+    let census = |operand: &str, refs: &[&str]| {
+        let text = "export module m;\nexport {\n\
+                    typedef int I;\ntemplate <class T> T *mk();\n\
+                    template <class T> concept K = true;\n";
+        fs::write(dir.join("m.cppm"), format!("{text}using A = int[{operand} + 1];\n}}\n"))
+            .unwrap();
+        let flags = ["-std=c++20", "-fkiln-bmi-image", "-fkiln-bmi-image-census", "--precompile"];
+        kiln(&dir, &[&flags[..], refs, &["m.cppm", "-o", "m.pcm"]].concat())
+            .lines()
+            .find_map(|l| l.strip_prefix("image census for 'm': "))
+            .expect("a census")
+            .to_owned()
+    };
+    const REFS: &[&str] = &["-fkiln-written-refs"];
+    let one = "noexcept(mk<int>()->I::~I())";
+    let behind = format!("K<int> + {one}");
+    for operand in [one, &behind] {
+        assert_eq!(census(operand, &[]), "6 top-level declarations, 6 carried, 0 not");
+    }
+    assert_eq!(census(one, REFS), "no image: a qualified pseudo-destructor in a type's expression");
+    assert_eq!(
+        census(&behind, REFS),
+        "no image: a qualified pseudo-destructor in a written form the image leaves out"
+    );
 }

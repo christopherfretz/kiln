@@ -292,9 +292,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-/// Version 227 (WP-5579) carries the written qualifiers of
+/// Version 241 (WP-5579) carries the written qualifiers of
 /// pseudo-destructors (`pseudo_dtors`, after `dtor_companions`) in `refs`.
-pub const IMAGE_VERSION: u32 = 227;
+pub const IMAGE_VERSION: u32 = 241;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -5476,6 +5476,7 @@ impl Writer<'_, '_, '_> {
                     // module's class is not implicitly inline,
                     // [class.mfct]/1) is emitted by the module's own object;
                     // importers only need to know it is defined.
+                    self.bs.left_out_bodies.push((d, b));
                     FnBody::Braces(self.loc(st.get(b).loc())?, self.loc(st.rbrace(b))?)
                 }
             }

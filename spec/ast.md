@@ -16591,10 +16591,13 @@ names to be carried.
   WP-4721, `IMAGE_VERSION` 172, validated for ordering, range, roles,
   and `tilde` leads on import), and `pseudo_dtors` (`[expr, component,
   name]` of each pseudo-destructor of the image's bodies written with a
-  qualifier, §18.11.1, WP-5579, `IMAGE_VERSION` 227, validated for
+  qualifier, §18.11.1, WP-5579, `IMAGE_VERSION` 241, validated for
   ordering, expression kind, range, roles and the `tilde` lead on import;
-  one in a type's expression, `decltype(p->B::~B())`, or whose names are
-  the preamble's fails the image, so the importer replays the unit). The
+  one the unit holds elsewhere, as in a type's expression,
+  `decltype(p->B::~B())`, or whose names are the preamble's, fails the
+  image, so the importer replays the unit; one in the body of a function
+  that is not inline has no expression in an importer and is left out:
+  spec/modules.md §11.11, version 241). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the

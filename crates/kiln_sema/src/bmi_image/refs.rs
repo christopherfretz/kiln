@@ -28,10 +28,11 @@
 //! key is carried whole or left out and counted: the importer then lists
 //! it as a gap, since it does not make the key again.
 
-use super::body::PARAM;
+use super::body::{PARAM, PSEUDO_DTOR_LEFT_OUT};
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
 use crate::written_keys::{LateEdge, LateNode};
+use kiln_ast::decl_order::token_cmp;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
@@ -1241,19 +1242,31 @@ impl Writer<'_, '_, '_> {
     }
 
     /// The written qualifiers of the pseudo-destructors of the image's
-    /// bodies (spec/ast.md §18.11.1). One the bodies leave out is skipped:
-    /// the importer has no such expression (the body of a function that is
-    /// not inline), or builds it from a pattern it has the link of. One in
-    /// a type's expression fails the image
-    /// ([`super::body::BodyState::pseudo_dtor_refused`]).
+    /// bodies (spec/ast.md §18.11.1). One written elsewhere fails the
+    /// image, unless the importer replays it or the image leaves it out on
+    /// purpose ([`Self::pseudo_dtors_left_out`]). One in a type's expression
+    /// has failed it already if the walk came to it
+    /// ([`super::body::BodyState::pseudo_dtor_refused`]); a caller may go on
+    /// without that expression for a reason met before it.
     fn ref_pseudo_dtors(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
         const PREAMBLE: &str = "a pseudo-destructor qualified by a name of the preamble";
         let entry = |id: WrittenRefId| match map[id.index()] {
             NONE => Err(PREAMBLE),
             w => Ok(w),
         };
+        // The expression as written is the first at its location: one an
+        // instantiation made from it comes later, and shares its fate.
+        let mut written: FxHashSet<Loc> = FxHashSet::default();
+        let mut left_out = Vec::new();
         for &(e, l) in self.s.ast.written_refs.pseudo_dtor_links() {
-            let Ok(expr) = self.expr_word(e) else { continue };
+            let at = self.s.ast.exprs.get(e).loc();
+            let first = written.insert(at);
+            let Ok(expr) = self.expr_word(e) else {
+                if first {
+                    left_out.push(at);
+                }
+                continue;
+            };
             let component = match l.qualifier.link() {
                 QualLink::Entry(q) => entry(q)?,
                 _ => Q_SPEC,
@@ -1262,7 +1275,54 @@ impl Writer<'_, '_, '_> {
             out.pseudo_dtors.push([expr, component, name]);
         }
         out.pseudo_dtors.sort_unstable();
-        Ok(())
+        self.pseudo_dtors_left_out(left_out)
+    }
+
+    /// Whether the image may lack the linked pseudo-destructors written at
+    /// `left_out`, which its bodies do not have: each must be
+    ///
+    /// - in the preamble, which the importer replays; or
+    /// - in a body the image leaves out ([`Self::left_out_bodies`]), whose
+    ///   expressions the importer does not have.
+    ///
+    /// Any other is in a written form some part of the image goes on
+    /// without (an array bound, a specialization's arguments), whatever
+    /// that part's reason was.
+    fn pseudo_dtors_left_out(&self, mut left_out: Vec<Loc>) -> W<()> {
+        left_out.retain(|&l| !self.ref_in_preamble(l));
+        if left_out.is_empty() {
+            return Ok(());
+        }
+        let sm = self.s.diags.sm();
+        let bodies = self.left_out_bodies();
+        let inside = |&l: &Loc| {
+            let next = bodies.partition_point(|&(lo, _)| token_cmp(sm, lo, l).is_le());
+            next.checked_sub(1).is_some_and(|i| token_cmp(sm, l, bodies[i].1).is_lt())
+        };
+        if left_out.iter().all(inside) { Ok(()) } else { Err(PSEUDO_DTOR_LEFT_OUT) }
+    }
+
+    /// From where to where the bodies the image leaves out are written
+    /// ([`super::body::BodyState::left_out_bodies`]), in token order: the
+    /// braces, with the constructor's initializers before them. What
+    /// precedes those (a parameter's type, a `noexcept`) is the
+    /// declaration's, which the image has. The ranges are disjoint: the
+    /// image has no function written in a body it leaves out.
+    fn left_out_bodies(&self) -> Vec<(Loc, Loc)> {
+        let ast = &self.s.ast;
+        let sm = self.s.diags.sm();
+        let mut all: Vec<(Loc, Loc)> = Vec::new();
+        for &(d, b) in &self.bs.left_out_bodies {
+            let first = ast
+                .decls
+                .ctor_inits(d, &ast.lists)
+                .filter(|x| x.is_written())
+                .min_by_key(|x| x.written_index);
+            let lo = first.map_or_else(|| ast.stmts.get(b).loc(), |x| x.loc);
+            all.push((lo, ast.stmts.rbrace(b)));
+        }
+        all.sort_by(|a, b| token_cmp(sm, a.0, b.0));
+        all
     }
 
     /// The per-specialization rows of the carried specializations.
