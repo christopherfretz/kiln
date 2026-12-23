@@ -4,11 +4,12 @@
 // class of the instantiation decides (WP-5792).
 // Names that only the `N` of the instantiation has: valid, as clang 19 and 22
 // say; g++ 13, 14 and 16.1 look in the definition's `N` and reject every one but
-// `first_name` and `first_name_member_class`, and so did kiln. `not_instantiated`
-// is a template that is never instantiated: no diagnostic is required
+// `first_name` and `first_name_member_class`, and so did kiln. In `incomplete` the
+// local class is defined after the access, and `X` could supply `N::Only`. `not_instantiated`
+// and `incomplete` are templates that are never instantiated: no diagnostic is required
 // ([temp.res.general]/6).
 //@ expect: run
-//@ stdout: member=2 later_name=2 later_name_template_id=2 not_instantiated=3 first_name=2 first_name_member_class=2
+//@ stdout: member=2 later_name=2 later_name_template_id=2 not_instantiated=3 first_name=2 first_name_member_class=2 incomplete=3
 extern "C" int printf(const char *, ...);
 
 struct B1 {
@@ -54,6 +55,16 @@ template <class T> int g(T) { struct L : T {} l; return l.N::Nope::m(); }
 int run() { return 3; }
 }  // namespace not_instantiated
 
+namespace incomplete {
+template <class T> int g(T) {
+  struct L;
+  struct K { static int f(L *l) { return l->N::Only::m(); } };
+  struct L : T {} l;
+  return K::f(&l);
+}
+int run() { return 3; }
+}  // namespace incomplete
+
 namespace first_name {
 struct HZ { struct Zed { using B = B2; }; }; struct Y : B1, B2, HZ {};
 template <class T> int g(T t) { struct L : T {} l; return l.Zed::B::m(); }
@@ -76,5 +87,6 @@ int main() {
   SHOW(not_instantiated);
   SHOW(first_name);
   SHOW(first_name_member_class);
+  SHOW(incomplete);
   printf("\n");
 }

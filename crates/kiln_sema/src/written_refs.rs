@@ -2329,6 +2329,7 @@ impl Sema<'_, '_> {
                 r.how,
                 refs.adl_set(id).is_some(),
                 false,
+                |_| false,
                 refs.route_state(id),
             );
         }
@@ -2341,6 +2342,10 @@ impl Sema<'_, '_> {
                 r.how,
                 refs.spec_adl_set(r).is_some(),
                 r.naming_class.is_some(),
+                |q| {
+                    refs.specs_for(r.spec)
+                        .any(|(_, s)| s.entry == q && self.row_names_class(s.entity))
+                },
                 refs.spec_route_state(r),
             );
         }
@@ -2354,6 +2359,11 @@ impl Sema<'_, '_> {
                     r.how,
                     refs.subst_adl_set(r).is_some(),
                     r.naming_class.is_some(),
+                    |q| {
+                        refs.subst_rows(kid)
+                            .iter()
+                            .any(|s| s.entry == q && self.row_names_class(s.entity))
+                    },
                     refs.subst_route_state(r),
                 );
             }
@@ -2381,6 +2391,15 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether a row's `entity` is a type or template.
+    fn row_names_class(&self, entity: Option<DeclId>) -> bool {
+        entity.is_some_and(|d| self.kind_of(self.ast.resolve_alias(d)) != DeclKind::Namespace)
+    }
+
+    /// `class_prefix`: whether a qualifier entry that names a namespace at
+    /// the definition names a class in the row's specialization (`N` of
+    /// `t->N::B::~B()`, found in the object's class): a name after it is
+    /// looked up in that class.
     #[allow(clippy::too_many_arguments, reason = "row fields for invariant P check")]
     fn check_route_presence(
         &self,
@@ -2391,6 +2410,7 @@ impl Sema<'_, '_> {
         how: RefLookup,
         has_adl: bool,
         class_lookup: bool,
+        class_prefix: impl Fn(WrittenRefId) -> bool,
         state: kiln_ast::written_refs::RouteState,
     ) {
         use kiln_ast::written_refs::{
@@ -2480,9 +2500,11 @@ impl Sema<'_, '_> {
             && r.flags & REF_MEMBER == 0
             && match r.qualifier.link() {
                 QualLink::Global => true,
-                QualLink::Entry(q) => refs.get(q).entity.is_some_and(|d| {
-                    self.kind_of(self.ast.resolve_alias(d)) == DeclKind::Namespace
-                }),
+                QualLink::Entry(q) => {
+                    refs.get(q).entity.is_some_and(|d| {
+                        self.kind_of(self.ast.resolve_alias(d)) == DeclKind::Namespace
+                    }) && !class_prefix(q)
+                }
                 QualLink::Specifier => refs.specifier_namespace(w).is_some(),
                 QualLink::None => false,
             };

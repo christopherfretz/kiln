@@ -658,6 +658,9 @@ impl Sema<'_, '_> {
                 }
                 return false;
             }
+            // `~Q` of a relooked destructor name has its row from the lookup
+            // of the type `Q`, whether found or not.
+            Target::Unresolved if relooked_dtor => {}
             Target::Unresolved => self.push_written_spec_unresolved(w, keys, pattern),
         }
         self.note_written_spec_qualifiers(w, keys, nns);
