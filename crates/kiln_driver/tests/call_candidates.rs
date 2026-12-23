@@ -61,9 +61,20 @@ fn touch_row(dump: &str) -> &str {
     row
 }
 
-/// The ` cand=` field of a line.
+/// The ` cand=` field of a line, to the first space outside parentheses:
+/// a name can hold one (`operator co_await`).
 fn field(line: &str) -> Option<&str> {
-    line.split(" cand=").nth(1).map(|f| f.split(' ').next().unwrap_or(f))
+    let f = line.split(" cand=").nth(1)?;
+    let mut depth = 0;
+    let end = f.find(|c| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        c == ' ' && depth == 0
+    });
+    Some(&f[..end.unwrap_or(f.len())])
 }
 
 fn check_touch(dump: &str, ns: &str, how: &str) {
@@ -743,8 +754,8 @@ struct job { struct promise_type {
             let dump = String::from_utf8_lossy(&out.stdout).into_owned();
             let row = dump.lines().find(|l| l.contains("'co_await' -> (unresolved)"));
             let row = row.unwrap_or_else(|| panic!("{what} {compat}: no row:\n{dump}"));
-            assert!(row.contains(" cand="), "{what} {compat}: {row}");
-            assert!(row.ends_with("+incomplete:unrecorded"), "{what} {compat}: {row}");
+            let set = field(row).unwrap_or_else(|| panic!("{what} {compat}: no field: {row}"));
+            assert!(set.ends_with("+incomplete:unrecorded"), "{what} {compat}: {row}");
         }
     }
 }

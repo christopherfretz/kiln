@@ -19578,7 +19578,10 @@ cand=[ord(<decl>,...)][+adl(<decl>,...)][+incomplete:unmapped]
 ```
 
 each list sorted, a candidate found through a using-declaration as
-`<decl>~<found>`. **`cand=` alone is the whole set only on the main row of
+`<decl>~<found>`. A name can hold a space or a comma (`operator co_await`,
+`operator,`), so the field ends at the first space outside parentheses or
+at the end of the line, and a list element at the comma after its
+`@<place>`. **`cand=` alone is the whole set only on the main row of
 a call and on a token-less selection.** Elsewhere it does not repeat what
 the dump prints already, and a reader takes both; the accessors return
 the whole set:
