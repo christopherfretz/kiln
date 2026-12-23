@@ -268,11 +268,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let template = ast.described_template(entity).unwrap_or(entity);
-        // A key that accounts its pattern's region (a rebuilt lambda's) has
-        // the levels around it on its own declaration.
-        let own = ast.described_template(key.template).unwrap_or(key.template);
-        let recorded = &self.inst.concepts.member_constraints;
-        let outer = recorded.get(&template).or_else(|| recorded.get(&own)).map(|(_, a)| a.clone());
+        let outer = self.inst.concepts.member_constraints.get(&template).map(|(_, a)| a.clone());
         let levels = if ast.template_info(template).is_some() {
             let mut levels = outer.unwrap_or_else(|| self.base_levels(template));
             levels.push(key.args, template, LevelMode::Substitute);
