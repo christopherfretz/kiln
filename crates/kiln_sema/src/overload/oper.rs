@@ -487,7 +487,7 @@ impl Sema<'_, '_> {
             // A defaulted comparison uses the lookups captured at its
             // `= default` ([class.compare.default]/1; clang's
             // `DefaultedOrDeletedFunctionInfo` lookups).
-            let captured = active.and_then(|f| self.special.cmp.lookups.get(&f).cloned());
+            let captured = active.and_then(|f| self.cmp_lookups_of(f)).map(<[_]>::to_vec);
             for name in [Some(op), extra].into_iter().flatten() {
                 let dn = DeclName::operator(name);
                 let found: Vec<(DeclId, DeclId)> = if let Some(c) = &captured {
