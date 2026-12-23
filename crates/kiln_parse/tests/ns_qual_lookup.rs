@@ -1119,9 +1119,14 @@ fn counterfactual_add_of_a_class_that_declares_another() {
                 assert_view_matches_move(&u, &moved, NsRef::Real(ns), u.id(name));
             }
         }
-        // Added without the removal, which no program spells out.
+        // Added without the removal: one declaration in two namespaces, which
+        // the comparison with a written program has no name for.
         let added = NsCounterfactual { add, ..Default::default() };
-        let got = ["A", "B", "C"].map(|ns| ["E", "S"].map(|n| u.qc(ns, n, &added)));
+        let view = |ns, n| {
+            let r = lookup_in_namespace(&u.ast, NsRef::Real(ns), u.id(n), &added).unwrap();
+            u.render(&r, &added)
+        };
+        let got = [a, b, c].map(|ns| ["E", "S"].map(|n| view(ns, n)));
         assert_eq!(got.concat(), [&[a_e, "S@1 own"], &in_b[..]].concat(), "{body}");
     }
 }

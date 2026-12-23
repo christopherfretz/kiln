@@ -24,12 +24,12 @@ The tree is printed from the lists the compiler reads, with every option.
 `lexical` (WP-5596) adds a section after it, whatever the filter: `LexicalLists:`,
 then one line for each list of ast.md §6.1 "Lexical lists" that holds a class
 placed in it or has lost one to another list. A line has the whole list, in
-order, qualified names, the ids with `ids`:
+order: qualified names (a local one its name alone), the ids with `ids`:
 ```
 LexicalLists:
   members of the translation unit: S, f
   members of S: Q, S::p
-  DeclStmt in f: f()::R, f()::r
+  DeclStmt in f: R, r
   in no list, TemplateParameter: 3
 ```
 Last, a line for each reason of the table there why declarations are in no

@@ -660,7 +660,7 @@ inline int h_fn(void *v) {
     );
     assert_eq!(code, 0, "pch build failed");
 
-    let summarize = |ast: &Ast| -> (Vec<String>, Vec<String>, Vec<String>) {
+    let summarize = |ast: &Ast| -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
         let viols = check_single_lexical_list(ast);
         assert!(viols.is_empty(), "single-list violations:\n{viols:#?}");
         let n_def = ast
@@ -677,7 +677,20 @@ inline int h_fn(void *v) {
         let decl_s = decl_stmt_names(ast, stmts[0]);
         let side: Vec<String> =
             ast.all_stmt_declared_classes().map(|(_, id)| name_of(ast, id)).collect();
-        (class_m, decl_s, side)
+        let owners = ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::CXXRecord && !n.has(DeclFlags::IMPLICIT)
+            })
+            .map(|d| {
+                let owner = ast.lexical_owner(d).unwrap().unwrap();
+                let placed = if ast.is_lexically_placed_tag(d) { " placed" } else { "" };
+                format!("{} in {}{placed}", name_of(ast, d), name_of(ast, owner))
+            })
+            .collect();
+        (class_m, decl_s, side, owners)
     };
 
     let pch_bytes = std::fs::read(d.join("h.pch")).unwrap();
@@ -729,6 +742,16 @@ inline int h_fn(void *v) {
     assert_eq!(r_restored.0, vec!["Y", "p"]);
     assert_eq!(r_restored.1, vec!["Q", "q"]);
     assert_eq!(r_restored.2, vec!["R", "I"]);
+    let owners = [
+        "A in legacy",
+        "N in A",
+        "N in <TranslationUnit>",
+        "Y in N placed",
+        "Q in h_fn placed",
+        "I in h_fn placed",
+        "R in h_fn placed",
+    ];
+    assert_eq!(r_restored.3, owners);
 }
 
 /// The headers of the C++ standard library and of the C library.
@@ -1261,7 +1284,7 @@ fn statement_lists_by_position() {
             &[&["Q", "<CXXRecord>", "<Var>"]],
         ),
         ("void f() { struct alignas(sizeof(struct Q *)) K { int a; } k; }", &[&["Q", "K", "k"]]),
-        ("void f() { enum E : decltype(sizeof(struct Q *)) { a }; }", &[&["E", "Q"]]),
+        ("void f() { enum E : decltype(sizeof(struct Q *)) { a }; }", &[&["Q", "E"]]),
         ("void f() { void g() pre(sizeof(struct Q *) > 0); }", &[&["g", "Q"]]),
         ("void f() { struct K { void g() noexcept(sizeof(struct Q *) > 0); }; }", &[&["K"]]),
         ("void f() { int a = sizeof(struct Q *), *b = nullptr; }", &[&["a", "Q", "b"]]),
@@ -1439,8 +1462,8 @@ fn the_dump_has_a_section_of_the_changed_lists() {
     let want = "LexicalLists:\n\
                 \x20 members of n: n::S, n::k\n\
                 \x20 members of n::S: n::Q, n::S::p\n\
-                \x20 DeclStmt in f: f()::R, f()::r\n\
-                \x20 IfStmt in f: f()::V\n";
+                \x20 DeclStmt in f: R, r\n\
+                \x20 IfStmt in f: V\n";
     let section = with.strip_prefix(&plain).expect("the dump, then the section");
     let counts = section.strip_prefix(want).unwrap_or_else(|| panic!("{with}"));
     let mut counts = counts.lines();
@@ -1522,10 +1545,14 @@ fn module_lists(ast: &Ast) -> Vec<String> {
     ]
 }
 
-/// A module's text and its importer's.
-const MODULE: &str = "export module m;\n\
-    export struct S { struct Q *p; int k; };\n\
-    export inline int g(S s) { struct R *r = nullptr; if (sizeof(struct V *)) return s.k; return r == nullptr; }\n";
+/// The parts of a module's text: a class, and a function with a class placed
+/// in a `DeclStmt` and in an `if`, or without. A declaration image does not
+/// carry a function with a local class.
+const CLASS: &str = "export module m;\nexport struct S { struct Q *p; int k; };\n";
+const PLACED: &str = "export inline int g(S s) {\n\
+    struct R *r = nullptr; if (sizeof(struct V *)) return s.k; return r == nullptr; }\n";
+const PLAIN: &str =
+    "export inline int g(S s) {\n  int r = s.k; if (sizeof(int *)) return r; return 1; }\n";
 const IMPORTER: &str = "import m;\nstruct Own { struct Mine *p; };\nint h(S s) { return g(s); }\n";
 
 /// An importer that replays a module has the lists of its text. One that
@@ -1533,22 +1560,23 @@ const IMPORTER: &str = "import m;\nstruct Own { struct Mine *p; };\nint h(S s) {
 /// has its own, and the unit's list holds both.
 #[test]
 fn an_importer_has_recorded_lists_unless_an_image_restored_them() {
-    let d = scratch::scratch("importer_wp5596");
-    std::fs::write(d.join("m.cppm"), MODULE).unwrap();
-    std::fs::write(d.join("u.cpp"), IMPORTER).unwrap();
     let common = ["--target=x86_64-unknown-linux-gnu", "-std=c++20", "-w"];
-    let out = kilnpp()
-        .args(common)
-        .args(["-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"])
-        .current_dir(&d)
-        .output()
-        .unwrap();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{err}");
-    assert!(err.contains("with a declaration image of 3 declarations"), "{err}");
+    let lists = |dir: &str, g: &str, image: &str| {
+        let d = scratch::scratch(dir);
+        std::fs::write(d.join("m.cppm"), format!("{CLASS}{g}")).unwrap();
+        std::fs::write(d.join("u.cpp"), IMPORTER).unwrap();
+        let out = kilnpp()
+            .args(common)
+            .args(["-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"])
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        let carried = err.contains("with a declaration image of 3 declarations");
+        assert_eq!(carried, g == PLAIN, "{err}");
 
-    let path = |f: &str| d.join(f).to_str().unwrap().to_owned();
-    let lists = |image: &str| {
+        let path = |f: &str| d.join(f).to_str().unwrap().to_owned();
         let mut args = common.map(str::to_owned).to_vec();
         args.extend([
             image.to_owned(),
@@ -1573,12 +1601,14 @@ fn an_importer_has_recorded_lists_unless_an_image_restored_them() {
         assert_eq!(rep.errors, 0, "{image}: {:?}", rep.first_error);
         rep.value.unwrap()
     };
+    let (replayed, tu) = lists("replay_wp5596", PLACED, "-fno-kiln-bmi-image");
     let text = [r#"["Q", "p", "k"]"#, r#"["S"]"#, r#"["R", "r"]"#, r#"["V"]"#, "true true"];
-    let none = "not recorded";
-    let (replayed, tu) = lists("-fno-kiln-bmi-image");
     assert_eq!(replayed, text);
     assert_eq!(tu, ["S", "g", "Own", "h"]);
-    let (restored, tu) = lists("-fkiln-bmi-image");
+    let (replayed, _) = lists("replay_plain_wp5596", PLAIN, "-fno-kiln-bmi-image");
+    assert_eq!(replayed, [text[0], text[1], r#"["r"]"#, "[]", text[4]]);
+    let (restored, tu) = lists("image_wp5596", PLAIN, "-fkiln-bmi-image");
+    let none = "not recorded";
     assert_eq!(restored, [none, none, none, none, "false false"]);
     assert_eq!(tu, ["S", "Q", "g", "Own", "h"], "restored members where the unit's list has them");
 }
