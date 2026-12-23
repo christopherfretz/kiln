@@ -385,6 +385,72 @@ fn modules_own_comparison_has_one_row_in_the_importer() {
     ]);
 }
 
+/// With key accounting, a failed deduction hangs on the module's row: `C`'s
+/// constructor template, tried for the operand of a member comparison. The
+/// importer's check records the attempt again on the row it drops, which the
+/// module's row must stand for, or the unit ends with "kiln internal check
+/// failed" and a key marked `PLACE_INCOMPLETE`.
+#[test]
+fn failed_deduction_of_a_repeated_comparison_stays_placed() {
+    let d = scratch("image-cmp-keys");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\n\
+         export {\n\
+         struct W { int v; };\n\
+         struct C { template <class T, class = typename T::nope> constexpr C(T) {} };\n\
+         constexpr bool operator==(const C&, const C&) { return true; }\n\
+         constexpr bool operator==(const W& a, const W& b) { return a.v == b.v; }\n\
+         template <class T> struct I { T m; int k; bool operator==(const I&) const = default; };\n\
+         inline I<W> a{{1}, 2};\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nbool w() { return a == a; }\n").unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let base = ["-v", compat, "-fkiln-written-refs", "-fkiln-written-ref-keys"];
+        let pcm = kiln(
+            &d,
+            &[&base[..], &["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]].concat(),
+        );
+        assert_eq!(pcm.code, Some(0), "{compat}: {}", pcm.stderr);
+        assert!(pcm.stderr.contains("with a declaration image of "), "{compat}: {}", pcm.stderr);
+        let rows = |mode| {
+            let args = [
+                mode,
+                "-fmodule-file=m=m.pcm",
+                "-fkiln-dump-written-refs",
+                "-fsyntax-only",
+                "u.cpp",
+            ];
+            let o = kiln(&d, &[&base[..], &args].concat());
+            assert_eq!(o.code, Some(0), "{compat} {mode}: {}", o.stderr);
+            let image = o.stderr.contains("imported 'm' from its declaration image");
+            assert_eq!(image, mode == "-fkiln-bmi-image", "{compat} {mode}: {}", o.stderr);
+            let mut rows: Vec<String> = o
+                .stdout
+                .lines()
+                .filter(|l| {
+                    l.starts_with("token-less  ")
+                        || l.contains(" place=tokenless:defaulted-cmp-member#0@")
+                })
+                .map(str::to_owned)
+                .collect();
+            rows.sort_unstable();
+            rows
+        };
+        let image = rows("-fkiln-bmi-image");
+        assert_eq!(image, rows("-fno-kiln-bmi-image"), "{compat}");
+        let [place, class, builtin] = &image[..] else { panic!("{compat}: {image:#?}") };
+        assert!(place.contains("key=deduce:C::C("), "{place}");
+        assert!(
+            class.contains(" -> operator==@m.cppm:6:16 ") && class.contains(" routes=ord("),
+            "{class}"
+        );
+        assert!(builtin.contains(" -> (builtin) "), "{builtin}");
+    }
+}
+
 /// The same through a PCH and a second module. Rows of a specialization
 /// the image's module did not make are the importer's, whose routes stay
 /// unknown.

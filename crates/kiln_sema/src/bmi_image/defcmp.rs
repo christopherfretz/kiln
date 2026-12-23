@@ -247,7 +247,11 @@ mod tests {
                     .map(|(n, _)| n);
                 i.defcmps.recs[1].lookups = n.map(|n| vec![n]);
             }),
-            ("repeated", |i, f, _| i.defcmps.recs[1].rec = f),
+            // No lookups, which would name records after `f`.
+            ("repeated", |i, f, _| {
+                i.defcmps.recs[1].rec = f;
+                i.defcmps.recs[1].lookups = None;
+            }),
             ("descending", |i, _, _| i.defcmps.recs.swap(0, 1)),
             ("an entry past the records", |i, _, _| {
                 i.defcmps.recs[1].rec = i.decls.len() as u32;
