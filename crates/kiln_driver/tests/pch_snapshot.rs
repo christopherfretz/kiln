@@ -1059,24 +1059,51 @@ static_assert(alignof(typename [: saved :]) == 16);
     }
 
     /// WP-5749: `-include-pch <dir>` takes the PCH of this build before
-    /// one of another build that sorts first, and that one when it is the
-    /// only one.
+    /// one of another build that sorts first.
     #[test]
     fn a_directory_prefers_the_pch_of_this_build() {
-        let d = built("another-build-dir", &[]);
-        let pch = std::fs::read(d.join("h.pch")).unwrap();
-        std::fs::create_dir(d.join("dir")).unwrap();
-        std::fs::write(d.join("dir/a.pch"), of_another_build(&pch, true).1).unwrap();
-        std::fs::write(d.join("dir/b.pch"), &pch).unwrap();
-        let args = ["-std=c++20", "-isystem", "sys", "-include-pch", "dir", "-v"];
-        let run = || ok(&d, &[&args[..], &["-fsyntax-only", "t.cpp"]].concat());
-        let o = run();
-        assert_eq!(note(&o), USED, "{}", o.stderr);
-        assert!(notes(&o)[0].contains("b.pch"), "{}", o.stderr);
-        std::fs::remove_file(d.join("dir/b.pch")).unwrap();
-        let o = run();
-        assert!(note(&o).starts_with("not used: another build of kiln wrote it"), "{}", o.stderr);
-        assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{}", o.stderr);
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = built("another-build-dir", &[level]);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            std::fs::create_dir(d.join("dir")).unwrap();
+            std::fs::write(d.join("dir/a.pch"), of_another_build(&pch, true).1).unwrap();
+            std::fs::write(d.join("dir/b.pch"), &pch).unwrap();
+            let args = ["-std=c++20", level, "-isystem", "sys", "-include-pch", "dir", "-v"];
+            let o = ok(&d, &[&args[..], &["-fsyntax-only", "t.cpp"]].concat());
+            assert_eq!(note(&o), USED, "{level}: {}", o.stderr);
+            assert!(notes(&o)[0].contains("b.pch"), "{level}: {}", o.stderr);
+            assert!(!o.stderr.contains("warning:"), "{level}: {}", o.stderr);
+        }
+    }
+
+    /// WP-5749: a directory that holds only another build's PCH gives what
+    /// that file gives when it is named itself: the warning, and the IR of
+    /// a plain `-include`; an error with `-Werror=pch-snapshot-unused`.
+    #[test]
+    fn a_directory_of_another_builds_pch() {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = built("another-build-only-dir", &[level]);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            std::fs::create_dir(d.join("dir")).unwrap();
+            std::fs::write(d.join("dir/a.pch"), of_another_build(&pch, true).1).unwrap();
+            let run = |header: [&str; 2], more: &[&str]| {
+                let args = ["-std=c++20", level, "-isystem", "sys", header[0], header[1]];
+                let out = ["-S", "-emit-llvm", "t.cpp", "-o", "-"];
+                kiln(&d, &[&args[..], more, &out].concat())
+            };
+            let o = run(["-include-pch", "dir"], &[]);
+            assert_eq!(o.code, 0, "{level}: {}", o.stderr);
+            assert!(o.stderr.starts_with("warning: precompiled header "), "{level}: {}", o.stderr);
+            for part in ["a.pch' was built", "another build of kiln", "[-Wpch-snapshot-unused]"] {
+                assert!(o.stderr.contains(part), "{level} {part}: {}", o.stderr);
+            }
+            let plain = run(["-include", "h.h"], &[]);
+            assert_eq!((plain.code, plain.stderr.as_str()), (0, ""), "{level}");
+            assert_eq!(o.stdout, plain.stdout, "{level}");
+            let o = run(["-include-pch", "dir"], &["-Werror=pch-snapshot-unused"]);
+            assert_eq!(o.code, 1, "{level}: {}", o.stderr);
+            assert!(o.stdout.is_empty(), "{level}: {}", o.stdout);
+        }
     }
 
     /// `=check`: clean when the snapshot and replay agree; a system header

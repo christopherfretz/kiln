@@ -442,6 +442,9 @@ kiln build, of the same version or not, is no error when nothing else
 differs: kiln warns (`-Wpch-snapshot-unused`), names both builds and
 processes the header again, so the result is that of including the
 header. None is ever misread.
+With `-include-pch <directory>`, kiln takes the first matching PCH of its
+own build in the directory, by file name, and one of another build, with
+that warning, only when there is no such PCH.
 kiln never reads a clang PCH, nor clang a kiln one.
 
 **Trust.** A PCH is a trusted build artifact, as clang's is: it is tied
