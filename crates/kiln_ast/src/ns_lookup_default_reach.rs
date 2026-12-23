@@ -1271,6 +1271,11 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                 self.push_stmt(s);
             }
         }
+        if let Some(&l) = ast.decls.cold.eval_loops.get(d) {
+            for e in ast.lists.iter::<ExprId>(l) {
+                self.push_expr(e, ctx.decl_loc);
+            }
+        }
         for ci in ast.ctor_inits(d) {
             self.push_expr(ci.init, ctx.decl_loc);
         }

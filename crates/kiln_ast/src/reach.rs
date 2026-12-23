@@ -24,7 +24,8 @@ use crate::types::{
 pub(crate) struct Reach<'a> {
     ast: &'a Ast,
     /// Whether the counting probes that a finished evaluation left
-    /// ([`crate::stmt::ExpansionData::count`]) are walked.
+    /// ([`crate::stmt::ExpansionData::count`],
+    /// [`crate::decl::ColdDeclData::eval_loops`]) are walked.
     probes: bool,
     exprs: Vec<bool>,
     stmts: Vec<bool>,
@@ -387,6 +388,13 @@ impl<'a> Reach<'a> {
             if let Some(&cs) = ast.decls.cold.contracts.get(d) {
                 for s in ast.lists.iter::<StmtId>(cs) {
                     self.mark_stmt(s);
+                }
+            }
+            if self.probes
+                && let Some(&l) = ast.decls.cold.eval_loops.get(d)
+            {
+                for e in ast.lists.iter::<ExprId>(l) {
+                    self.mark_expr(e);
                 }
             }
             for ci in ast.ctor_inits(d) {

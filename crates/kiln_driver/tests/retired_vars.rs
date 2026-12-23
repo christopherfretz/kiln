@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 
 use kiln_ast::Ast;
 use kiln_ast::decl::{DeclKind, VarEvalState};
+use kiln_ast::ids::{DeclId, ExprId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 
 fn kilnpp() -> PathBuf {
@@ -273,6 +274,7 @@ fn retired_in_a_unit_that_reads_a_pch() {
         for ast in [fe.ast, &read] {
             assert_eq!(count(ast, THUNK), THUNK_VARS);
             assert_eq!(count(ast, EXPANSION), STATEMENT_VARS);
+            assert_eq!(loops(ast), [Some(vec![user_loop()]), None]);
         }
     });
     // The driver: a difference between the restored state and the text's
@@ -301,7 +303,7 @@ fn retired_in_a_module_importer() {
     // The evaluation that made the thunk changed the AST, so the module
     // file does not carry its result (spec/modules.md §11.11 "Fallback"):
     // the import evaluates it, and both importers have a thunk of their
-    // own.
+    // own and its loops.
     let twice = "[] 2+2, __begin 4+0, __end 0+4, __iter 10+2, __range 4+0, __u 4+4";
     for (body, statements) in [
         ("static_assert(third() == 6 && sum<int>() == 20 && sum<long>() == 20);\n", twice),
@@ -315,6 +317,7 @@ fn retired_in_a_module_importer() {
         front_end(&dir, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"], |fe| {
             assert_eq!(count(fe.ast, THUNK), THUNK_VARS);
             assert_eq!(count(fe.ast, EXPANSION), statements);
+            assert_eq!(loops(fe.ast), [Some(vec![user_loop()]), None]);
         });
     }
 }
@@ -357,4 +360,103 @@ fn a_comparison_body_built_for_its_exception_specification_is_retired() {
             assert_eq!(count(fe.ast, &["cmp", "i0"]), "cmp 1+2, i0 0+2");
         });
     }
+}
+
+/// `eval_loops` of each specialization of the intrinsic: the scope of the
+/// function each of the five expressions calls, `-` for a built-in one.
+fn loops(ast: &Ast) -> Vec<Option<Vec<[String; 5]>>> {
+    let scope = |e| called(ast, e).map_or_else(|| "-".to_owned(), |f| scope_name(ast, f));
+    ast.decls
+        .ids()
+        .filter(|&d| {
+            let n = ast.decls.get(d);
+            n.kind() == DeclKind::Function
+                && ast.spec_info(d).is_some()
+                && n.name()
+                    .as_ident()
+                    .is_some_and(|s| ast.symbols().as_str(s) == "__kiln_reflect_constant_array")
+        })
+        .map(|d| {
+            Some(
+                ast.eval_loops(d)?
+                    .iter()
+                    .map(|l| [l.begin, l.end, l.cond, l.inc, l.elem].map(scope))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// The function that `e` calls, under conversions.
+fn called(ast: &Ast, mut e: ExprId) -> Option<DeclId> {
+    use kiln_ast::expr::ExprKind as K;
+    loop {
+        let ex = &ast.exprs;
+        e = match ex.get(e).kind() {
+            K::CallExpr | K::CXXMemberCallExpr | K::CXXOperatorCallExpr => ex.callee(e),
+            K::DeclRefExpr | K::MemberExpr => {
+                return Some(ex.decl(e)).filter(|&d| ast.decls.get(d).kind().is_function());
+            }
+            K::BinaryOperator | K::UnaryOperator => return None,
+            _ => {
+                let mut kids = Vec::new();
+                ex.children_into(e, &ast.lists, &mut kids);
+                *kids.first()?
+            }
+        };
+    }
+}
+
+fn scope_name(ast: &Ast, f: DeclId) -> String {
+    let c = ast.decls.get(f).ctx().expect("a scope");
+    let n = ast.decls.get(c).name().as_ident();
+    n.map_or(String::new(), |s| ast.symbols().as_str(s).to_owned())
+}
+
+fn user_loop() -> [String; 5] {
+    ["user", "user", "user", "It", "It"].map(str::to_owned)
+}
+
+#[test]
+fn the_loops_of_an_iterated_range_argument_are_kept() {
+    let dir = scratch::scratch("retired-loops");
+    let write = |name: &str, last: &str| {
+        std::fs::write(dir.join(name), [LIB, RANGES, last].concat()).unwrap();
+    };
+    write("a.cpp", USE);
+    write("b.cpp", USE_ROWS);
+    // A range read by layout, called through a pointer: a body, no loop.
+    // Called directly: no body.
+    let v = "consteval int f(auto g) { std::vector<int> v; v.emplace_back(1);
+               return std::meta::extract<const int *>(g(v))[0]; }\n";
+    write(
+        "c.cpp",
+        &format!(
+            "{v}static_assert(f(&std::meta::__kiln_reflect_constant_array<std::vector<int> &>) == 1);\n"
+        ),
+    );
+    write(
+        "d.cpp",
+        &format!(
+            "{v}static_assert(f([](auto &v) {{ return std::meta::__kiln_reflect_constant_array(v); }}) == 1);\n"
+        ),
+    );
+    let of = |file: &str| {
+        let mut out = Vec::new();
+        front_end(&dir, &["-fsyntax-only", file], |fe| {
+            out = loops(fe.ast);
+            out.sort();
+        });
+        out
+    };
+    // The thunk itself calls the intrinsic on its `std::vector`.
+    assert_eq!(of("a.cpp"), [None, Some(vec![user_loop()])]);
+    // `int[2][3]`: the two inner loops walk arrays.
+    let inner = ["-", "-", "-", "-", "-"].map(str::to_owned);
+    assert_eq!(
+        of("b.cpp"),
+        [None, Some(vec![user_loop()]), Some(vec![user_loop(), inner.clone(), inner])]
+    );
+    assert_eq!(of("c.cpp"), [Some(vec![])]);
+    assert_eq!(of("d.cpp"), [None]);
 }

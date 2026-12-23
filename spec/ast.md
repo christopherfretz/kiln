@@ -10776,10 +10776,11 @@ struct ExprNode {        // 20 bytes
      that failed. Retired are also the variables of the body made for the
      evaluator when a metafunction iterates a range argument
      (`spec/reflection.md` §3.5): `__kiln_elemsK`, `__kiln_elemK_D`,
-     `__rangeN`, `__beginN` and `__endN`; and those of the body of a
-     defaulted comparison built only to compute its exception specification
-     (`Sema::resolve_cmp_exc`). The bindings of a retired declaration go
-     with it: no statement names them either.
+     `__rangeN`, `__beginN` and `__endN`, the last three named from the
+     table of that body's loops (`Ast::eval_loops`) and from nowhere else;
+     and those of the body of a defaulted comparison built only to compute
+     its exception specification (`Sema::resolve_cmp_exc`). The bindings of
+     a retired declaration go with it: no statement names them either.
      **Counting probes.** An expanded iterating expansion statement holds
      the expressions its count was made of in `ExpansionData::count`, so
      that a client learns which `end`, `-`, `++` and `!=` the statement
@@ -10821,7 +10822,8 @@ struct ExprNode {        // 20 bytes
      structured binding declaration for the variables of its bindings),
      and no expression, capture, constant or written reference that such a
      walk reaches names a variable that sema made and no statement
-     declares, the entries of a `count` list excepted. `Ast::held_var_faults`
+     declares, the entries of a `count` list and of the
+     `Ast::eval_loops` table excepted. `Ast::held_var_faults`
      (`crates/kiln_ast/src/held.rs`) lists the violations;
      `KILN_VERIFY_HELD_VARS=1` in a kiln++'s environment makes each an
      error (`drv_verify_held_vars`), and the conformance harness sets it

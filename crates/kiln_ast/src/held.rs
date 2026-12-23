@@ -37,6 +37,48 @@ impl HeldVarFault {
     }
 }
 
+/// A range-based `for` ([stmt.ranged]) of a body sema made for the
+/// evaluator ([`Ast::eval_loops`]): the expressions that say what the loop
+/// selected. No statement of the unit holds them, and nothing evaluates or
+/// emits them again.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[non_exhaustive]
+pub struct EvalLoop {
+    /// `begin-expr`.
+    pub begin: ExprId,
+    /// `end-expr`.
+    pub end: ExprId,
+    /// The condition `__begin != __end`.
+    pub cond: ExprId,
+    /// The increment `++__begin`.
+    pub inc: ExprId,
+    /// The initializer of the loop variable, `*__begin`.
+    pub elem: ExprId,
+}
+
+impl Ast {
+    /// The range-based `for`s of the body that sema made in this unit for
+    /// the evaluator to run library function `f`, a metafunction whose call
+    /// iterates a range argument or is made through a pointer
+    /// (spec/reflection.md §3.5): by parameter, and for a parameter from
+    /// the outer loop inwards. `None`: no body was made here (this unit
+    /// never evaluated such a call, though it can hold the result of one
+    /// evaluated elsewhere). `Some` and empty: a body without a loop.
+    pub fn eval_loops(&self, f: DeclId) -> Option<Vec<EvalLoop>> {
+        let l = *self.decls.cold.eval_loops.get(f)?;
+        let es: Vec<ExprId> = self.lists.iter(l).collect();
+        let (loops, []) = es.as_chunks::<5>() else {
+            panic!("invariant: a loop has five expressions")
+        };
+        Some(
+            loops
+                .iter()
+                .map(|&[begin, end, cond, inc, elem]| EvalLoop { begin, end, cond, inc, elem })
+                .collect(),
+        )
+    }
+}
+
 /// The variables declared by the statements and lambdas of a walk.
 struct Held<'a> {
     ast: &'a Ast,

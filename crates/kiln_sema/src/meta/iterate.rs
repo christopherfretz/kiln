@@ -104,7 +104,32 @@ impl Sema<'_, '_> {
             self.retire_thunk_vars(&vars);
             return Some(Err(()));
         }
-        Some(Ok(body.expect("checked above")))
+        let body = body.expect("checked above");
+        self.note_eval_loops(f, body);
+        Some(Ok(body))
+    }
+
+    /// Records the range-based `for`s of `body`, made for the evaluator to
+    /// run `f` ([`kiln_ast::Ast::eval_loops`]), at the first such body: a
+    /// later one selects the same functions.
+    pub(crate) fn note_eval_loops(&mut self, f: DeclId, body: StmtId) {
+        if self.ast.decls.cold.eval_loops.contains(f) {
+            return;
+        }
+        let st = &self.ast.stmts;
+        let init = |v: Option<DeclId>| self.ast.decls.var(v?).and_then(|v| v.init);
+        let mut es: Vec<ExprId> = Vec::new();
+        for mut s in self.ast.lists.iter::<StmtId>(st.compound_body(body)) {
+            while st.get(s).kind() == StmtKind::CXXForRangeStmt {
+                let r = st.range_for_data(s);
+                let five = [init(r.begin), init(r.end), r.cond, r.inc, init(Some(r.loop_var))];
+                debug_assert!(five.iter().all(Option::is_some), "a complete range-based for");
+                es.extend(five.iter().flatten());
+                s = r.body;
+            }
+        }
+        let l = self.ast.lists.push(&es);
+        let _ = self.ast.decls.cold.eval_loops.insert(f, l);
     }
 
     /// The evaluator is done with `body` of `f`

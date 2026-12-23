@@ -386,6 +386,11 @@ impl<'a> AuditWalk<'a> {
             if let Some(&e) = ast.decls.cold.explicit_expr.get(d) {
                 self.mark_expr_new(e, p("decl.explicit_expr"));
             }
+            if let Some(&l) = ast.decls.cold.eval_loops.get(d) {
+                for e in ast.lists.iter::<ExprId>(l) {
+                    self.mark_expr_new(e, p("decl.eval_loops"));
+                }
+            }
             if let Some(&e) = ast.decls.cold.dtor_delete_this.get(d) {
                 self.mark_expr_new(e, p("decl.dtor_delete_this"));
             }

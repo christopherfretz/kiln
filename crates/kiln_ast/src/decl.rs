@@ -1931,6 +1931,10 @@ pub struct ColdDeclData {
     pub record_pack: ColdMap<DeclId, u16>,
     /// Contract assertions (P2900): `ListId` of contract-spec indices.
     pub contracts: ColdMap<DeclId, ListId>,
+    /// Function of the library that the evaluator runs by a body made for
+    /// it → the range-based `for`s of that body, five expressions each
+    /// (a `ListId` of `ExprId`s; read by [`crate::ast::Ast::eval_loops`]).
+    pub eval_loops: ColdMap<DeclId, ListId>,
     /// `asm("label")`.
     pub asm_label: ColdMap<DeclId, StringLitId>,
     /// Alignment overrides (`alignas`).
@@ -2102,6 +2106,7 @@ impl Default for ColdDeclData {
             dtor_delete_this: ColdMap::new("dtor_delete_this"),
             record_pack: ColdMap::new("record_pack"),
             contracts: ColdMap::new("contracts"),
+            eval_loops: ColdMap::new("eval_loops"),
             asm_label: ColdMap::new("asm_label"),
             alignment: ColdMap::new("alignment"),
             deprecation: ColdMap::new("deprecation"),
@@ -2141,7 +2146,7 @@ impl Default for ColdDeclData {
 }
 
 impl ColdDeclData {
-    fn rows(&self) -> [MemRow; 46] {
+    fn rows(&self) -> [MemRow; 47] {
         [
             self.lexical_ctx.mem_row(),
             self.written_ns.mem_row(),
@@ -2156,6 +2161,7 @@ impl ColdDeclData {
             self.dtor_delete_this.mem_row(),
             self.record_pack.mem_row(),
             self.contracts.mem_row(),
+            self.eval_loops.mem_row(),
             self.asm_label.mem_row(),
             self.alignment.mem_row(),
             self.deprecation.mem_row(),
