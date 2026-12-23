@@ -19937,8 +19937,9 @@ Those spans must tile the slots in key order, and every slot tag must
 be known. A `PartialMatch` root has `Args` slots followed by `Type`
 or `NotReached` slots. When the match failed, and only then, `Failed` can
 stand in the place of any of them, so an `Args` slot can follow a `Failed`
-one (WP-5603). An `Args` slot after a `Type` or `NotReached` slot is invalid
-on every key, and so is a `Failed` slot of a match that succeeded.
+one (WP-5603). On a `PartialMatch` key an `Args` slot after a `Type` or
+`NotReached` slot is invalid, also when the match failed, and so is a
+`Failed` slot of a match that succeeded.
 A `Deduction` root is empty and its key has a numeric account.
 Typed ids are checked against the restored arenas. `extra` is a
 parameter declaration for `DefaultArg` and `NttpType`, zero or a deduced
