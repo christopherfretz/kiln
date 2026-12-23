@@ -284,7 +284,7 @@ At 12 bytes a row that is under 100 KB, only when asked for. [estimate]
 | **kiln, main** | **50** | 50 |
 | kiln, a build of the pending change to the facts | 7 | 50 |
 
-**Main has a defect here.** It evaluates the initializer of `pf` as the unit ends, when `flag` is already defined. The pending change that decides at the declaration corrects it. The exit values were repeated with a build from that branch's present code: 7 and 50. [measured, level 22]
+**Main has a defect here.** It evaluates the initializer of `pf` as the unit ends, when `flag` is already defined. The pending change that decides at the declaration corrects it. The exit values were repeated with a build of that branch at 83f6c2f1c, whose compiler code is that of its newest commit e349430a7: 7 and 50. [measured, levels 22 and 19]
 
 2. Would the list differ?
 - **As a bare sequence, no**: `Tag`, `E`, `K<int>` in both files. [measured]
