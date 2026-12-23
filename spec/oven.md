@@ -3258,7 +3258,10 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   potentially-constant one is (`const auto p = (int (*)(int))(void
   (*)())&f;` folds `p(1)` to a direct call): `VarDecl::evaluateValue`
   re-evaluates any variable without constant initialization in
-  `EM_ConstantFold`.
+  `EM_ConstantFold`. In C++ that re-fold keeps an infinite or NaN result
+  whatever `set_fold_float_ub` says (`Oven::refold_var_init`): the object
+  is cached, so its value cannot depend on which fold reads it first
+  (WP-5584).
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
   is an address constant only through casts is static data, never a
