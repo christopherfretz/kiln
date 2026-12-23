@@ -410,6 +410,92 @@ int main() {{ return {calls}; }}"
     }
 }
 
+/// A new first name that the object's class has is refused also where it is
+/// the entity the edit means: `l.::v1::IB::m()` to `l.IB::m()` finds the
+/// injected-class-name of the same `IB`, and the call stays. The answer is
+/// stricter than it has to be.
+#[test]
+fn a_new_first_name_of_the_same_entity_is_refused() {
+    let src = "\
+inline namespace v1 { struct IB { int m() { return 1; } }; }
+template <class T> struct S { struct L : IB {}; int f() { L l; return l.::v1::IB::m(); } };
+int main() { return S<char>().f(); }
+";
+    each_mode("object_lookup_first_same", src, |fe, what| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let row = component(fe, 2, "IB");
+        let tu = NsRef::Real(fe.ast.tu);
+        let answer = |rooted| respell_admissible(&session, row, 1, tu, rooted);
+        assert_eq!(answer(true), Ok(vec![]), "{what}");
+        assert_eq!(answer(false), Err(RequalReason::ObjectClassLookup), "{what}");
+    });
+}
+
+/// An object whose class is known only in a specialization (a local class or a
+/// member class with a dependent base, a type-dependent object): the edit
+/// `legacy::Base` or `::acme::Base` to `acme::Base` is refused where one
+/// specialization's class has its own `acme` (clang: 1 -> 2), and where the
+/// unit instantiates nothing.
+#[test]
+fn a_new_first_name_in_an_open_class() {
+    use RequalReason::{DependentMemberQualifier, NoEvidence, ObjectClassLookup};
+    let program = |form: &str, qualifier: &str, calls: &str| {
+        let body = form.replace("$Q", qualifier);
+        format!(
+            "\
+namespace acme {{ struct Base {{ int m() {{ return 1; }} }}; }}
+namespace legacy {{ using ::acme::Base; }}
+struct Own {{ int m() {{ return 2; }} }};
+struct D : acme::Base, Own {{ struct acme {{ using Base = Own; }}; }};
+struct E : acme::Base {{}};
+template <class T> int none(T) {{ return 0; }}
+
+{body}
+int main() {{ return {calls}; }}
+"
+        )
+    };
+    let forms = [
+        ("local", "template <class T> int f(T) { struct L : T {} l; return l.$Q::Base::m(); }"),
+        (
+            "member",
+            "template <class T> struct S { struct L : T {}; int g() { L l; return l.$Q::Base::m(); } }; \
+             template <class T> int f(T) { return S<T>().g(); }",
+        ),
+        ("object", "template <class T> int f(T t) { return t.$Q::Base::m(); }"),
+    ];
+    for (form, body) in forms {
+        for (unit, calls, rooted) in
+            [("has", "f(E()) + f(D())", ObjectClassLookup), ("unused", "none(E())", NoEvidence)]
+        {
+            for (spelling, name, want) in
+                [("legacy", "legacy", DependentMemberQualifier), ("::acme", "acme", rooted)]
+            {
+                let label = format!("object_lookup_open_{form}_{unit}_{name}");
+                each_mode(&label, &program(body, spelling, calls), |fe, what| {
+                    let ast = fe.ast;
+                    let session = RequalSession::new(
+                        ast,
+                        fe.sm,
+                        fe.pp.record().unwrap(),
+                        &NsCounterfactual::NONE,
+                    );
+                    let row = component(fe, 8, name);
+                    let acme = ast.symbols().intern("acme");
+                    let target = ast.written_refs.iter().find_map(|(_, r)| {
+                        let text = fe.sm.span_text(r.range);
+                        (r.role == RefRole::Nns && text == Some("acme")).then_some(r.entity?)
+                    });
+                    let target = NsRef::Real(target.unwrap());
+                    let got = respell_admissible_written(&session, row, 1, target, &[acme], false);
+                    assert_eq!(got, Err(want), "{what}");
+                });
+            }
+        }
+    }
+}
+
 /// What the first name of the sites on line 8 is in each specialization:
 /// `None` for the definition context's, else the entity (or the outcome) in
 /// the object's class. Panics on a gap or on two rows of one key.

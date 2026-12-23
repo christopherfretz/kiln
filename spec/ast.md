@@ -26460,17 +26460,20 @@ that could be looked up and is no site.
   unit instantiated nothing there, not that nothing can differ.
 - The record sees only its own unit's specializations. A client that edits
   shared text joins the records of every unit that reads it: a site is
-  refused if any unit has a row that is not `NotFound` or `Same`, or a gap.
+  refused if any unit has a row for which `keeps_definition` is false, or a
+  gap.
 - Missing data reads as incomplete, never as "not found".
 - The printed rows and the keys speak only about the name as written. For an
   edit that changes the first name or drops the leading `::`, ask the query,
   in every unit.
-- The rows of a program before and after an edit compare by specialization:
-  a call moved where one of the two does not keep the definition's name, or
-  both name another entity. `NotFound`, `Same` and `NotLookedUp` are equal
-  for this: `l.::B::m()` and `l.B::m()` differ in the word where the class
-  has `B` as its base's injected-class-name, and the call is the same. The
-  offset in the key is the one of the edited text.
+- To compare the rows of a program before and after an edit, compare them per
+  specialization by `keeps_definition()`, not by the printed word, and where
+  it is false for both, by the entity. `NotFound`, `Same` and `NotLookedUp`
+  are equal for this: `l.::B::m()` and `l.B::m()` differ in the word where
+  the class has `B` as its base's injected-class-name, and the call is the
+  same.
+- The byte offset in a key is that of the text the unit read. An edit moves
+  it: map the offsets through the edit before comparing keys.
 - A specialization that is only named has no row; one whose access was
   instantiated has a row or its site has a gap.
 
@@ -26500,7 +26503,10 @@ types and templates whose specializations are types, bases included). One
 class that has it is enough to refuse (`ObjectClassLookup`); no row, a gap, or
 a class that is incomplete or not carried is refused as `NoEvidence`. The
 search is a pure lookup in finished classes: it completes and instantiates
-nothing. A respelling behind `::` asks nothing of the class.
+nothing. A respelling behind `::` asks nothing of the class. The refusal does
+not ask which entity the class has: a new first name that finds the entity the
+edit means (`l.::v1::IB::m()` to `l.IB::m()` with `v1` inline, the injected-class-name) is
+refused too, although the call stays.
 
 | edit | rows | answer |
 |---|---|---|

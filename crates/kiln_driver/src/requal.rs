@@ -1575,7 +1575,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             && (self.opening_split
                 || is_qualified_selected_route_ref(self, member_step, refs.get(member_step)))
         {
-            return self.projected_ref_owner(member_step);
+            return self.projected_ref_owner_inner(member_step);
         }
         let (mut owner, entity_via_shadow) = self.projected_routes_owner(row, entry)?;
         if let Some(entity) = entry.entity {
@@ -2614,7 +2614,8 @@ pub fn respell_admissible_projected(
         }
         return respell_admissible(session, row, 0, NsRef::Real(session.ast.tu), false);
     }
-    let target = projected_respell_target(session, row, replaced)?;
+    // `respell_admissible` checks the object's class, after its own refusals.
+    let target = projected_respell_target_inner(session, row, replaced)?;
     respell_admissible(session, row, replaced, target, rooted)
 }
 
@@ -2657,6 +2658,16 @@ pub fn projected_respell_target(
     row: WrittenRefId,
     replaced: u8,
 ) -> Result<NsRef, RequalReason> {
+    let target = projected_respell_target_inner(session, row, replaced)?;
+    object_lookup::check(session, row)?;
+    Ok(target)
+}
+
+fn projected_respell_target_inner(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+) -> Result<NsRef, RequalReason> {
     require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
@@ -2670,11 +2681,8 @@ pub fn projected_respell_target(
         return Ok(NsRef::Real(session.ast.tu));
     }
     match projected_spelling_target(session, row, replaced)? {
-        Some(nominee) => {
-            object_lookup::check(session, row)?;
-            Ok(nominee)
-        }
-        None => session.projected_ref_owner(row),
+        Some(nominee) => Ok(nominee),
+        None => session.projected_ref_owner_inner(row),
     }
 }
 
