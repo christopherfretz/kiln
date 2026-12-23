@@ -34,7 +34,7 @@ struct SavedState {
     scopes: crate::scope::ScopeStack,
     ctx: Option<DeclId>,
     func: Option<crate::stmt::FnState>,
-    unevaluated: u32,
+    eval: crate::eval_ctx::EvalMark,
     decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     immediate: u32,
     pending_odr: Vec<kiln_ast::ExprId>,
@@ -177,7 +177,7 @@ impl Sema<'_, '_> {
             scopes: saved_scopes,
             ctx: Some(saved_ctx),
             func: None,
-            unevaluated: std::mem::take(&mut self.unevaluated),
+            eval: self.push_body_context(),
             decltype_calls: std::mem::take(&mut self.decltype_calls),
             immediate: std::mem::take(&mut self.immediate),
             pending_odr: std::mem::take(&mut self.pending_odr),
@@ -232,7 +232,7 @@ impl Sema<'_, '_> {
         } else {
             saved.func
         };
-        self.unevaluated = saved.unevaluated;
+        self.pop_eval_context(saved.eval);
         self.decltype_calls = saved.decltype_calls;
         self.immediate = saved.immediate;
         self.pending_odr = saved.pending_odr;
@@ -2705,7 +2705,7 @@ impl Sema<'_, '_> {
         // Neither an unevaluated operand nor a discarded statement
         // ([stmt.if]/2) odr-uses `v`: only a variable usable in constant
         // expressions is instantiated there (clang `DoMarkVarDeclReferenced`).
-        let odr = self.unevaluated == 0 && !self.in_discarded_statement();
+        let odr = !self.in_unevaluated() && !self.in_discarded_statement();
         // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
         // operand written in the source (`decltype(A<int>::value)`)
         // outside a constant-evaluated context needs only the declaration
@@ -2715,7 +2715,7 @@ impl Sema<'_, '_> {
         // made while instantiating or checking constraints (whose atoms
         // are constant-evaluated), still instantiates.
         let decl_only = !odr
-            && self.unevaluated > 0
+            && self.in_unevaluated()
             && !self.in_constant_evaluated()
             && self.inst.stack.frames.is_empty();
         self.note_var_reference(v, loc, odr, decl_only);

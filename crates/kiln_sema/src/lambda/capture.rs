@@ -824,7 +824,7 @@ impl Sema<'_, '_> {
         let r = self.try_capture_var(d, loc, TryCapture::Implicit, None, Loc::INVALID, false);
         // A discarded statement only formally odr-uses `d` (clang's
         // `OdrUseContext::FormallyOdrUsed`): nothing is captured.
-        if self.unevaluated == 0 && !self.might_be_constant(d) && !self.in_discarded_statement() {
+        if !self.in_unevaluated() && !self.might_be_constant(d) && !self.in_discarded_statement() {
             let _ = self.try_capture_var(d, loc, TryCapture::Implicit, None, Loc::INVALID, true);
         }
         match r {
@@ -1280,7 +1280,7 @@ impl Sema<'_, '_> {
     /// implicit object of a member access) captures it.
     pub(crate) fn note_this_use(&mut self, loc: Loc) {
         self.watch_this_use(loc, true);
-        if self.unevaluated == 0 && !self.lambdas.is_empty() {
+        if !self.in_unevaluated() && !self.lambdas.is_empty() {
             let _ = self.capture_this(loc, None);
         }
     }
@@ -1927,7 +1927,7 @@ impl Sema<'_, '_> {
     /// array bounds with them ([`Sema::vla_bound_captures`]).
     pub(crate) fn capture_vla_operand(&mut self, e: ExprId, ty: QualType) {
         if self.lambdas.is_empty()
-            || self.unevaluated != 0
+            || self.in_unevaluated()
             || !self.ast.types.qflags(ty).contains(kiln_ast::types::TypeFlags::VARIABLY_MODIFIED)
         {
             return;

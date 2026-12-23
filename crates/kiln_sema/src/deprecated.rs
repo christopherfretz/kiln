@@ -913,7 +913,7 @@ impl Sema<'_, '_> {
     /// [`Sema::warn_volatile_assigns`]).
     pub(crate) fn note_volatile_assign(&mut self, lhs: ExprId) {
         if self.std < kiln_lex::Std::Cxx20
-            || self.unevaluated > 0
+            || self.in_unevaluated()
             || !self.ast.types.effective_quals(self.ety(lhs)).is_volatile()
         {
             return;

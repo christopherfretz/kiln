@@ -75,7 +75,7 @@ impl Sema<'_, '_> {
     /// arena length so only this operand's references are completed.
     pub fn enter_decltype(&mut self) -> usize {
         self.enter_unevaluated();
-        self.decltype_calls.push((self.unevaluated, Vec::new()));
+        self.decltype_calls.push((self.unevaluated_depth(), Vec::new()));
         self.ast.exprs.len()
     }
 
@@ -109,7 +109,7 @@ impl Sema<'_, '_> {
     /// `LambdaContextDecl` cleared (WP-3956).
     pub fn enter_noexcept_expr(&mut self) {
         self.enter_unevaluated();
-        self.decltype_calls.push((self.unevaluated | NOEXCEPT_EXPR_BIT, Vec::new()));
+        self.decltype_calls.push((self.unevaluated_depth() | NOEXCEPT_EXPR_BIT, Vec::new()));
     }
 
     /// Leaves the operand of `noexcept(e)`.

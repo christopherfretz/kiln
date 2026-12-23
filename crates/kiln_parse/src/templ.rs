@@ -1810,9 +1810,7 @@ impl Parser<'_, '_> {
             let e = self.s.act_on_braced_template_arg(&l);
             self.s.builder().template_arg_expr(e)
         } else {
-            let saved = self.s.enter_template_argument();
-            let e = self.with_greater_op(false, Self::parse_constant_expr);
-            self.s.exit_template_argument(saved);
+            let e = self.with_greater_op(false, Self::parse_template_argument_expr);
             self.s.builder().template_arg_expr(e?)
         };
         match self.eat(Punct::Ellipsis) {

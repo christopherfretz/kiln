@@ -184,7 +184,7 @@ impl Sema<'_, '_> {
     /// Lambdas and unevaluated operands are not entered (their uses were
     /// decided where they were built).
     pub(crate) fn note_expansion_uses(&mut self, e: ExprId) {
-        if self.unevaluated > 0 || self.in_template() {
+        if self.in_unevaluated() || self.in_template() {
             return;
         }
         let mut stack = self.take_walk_stack(e);

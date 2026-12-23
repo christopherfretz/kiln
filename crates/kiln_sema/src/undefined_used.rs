@@ -46,7 +46,7 @@ impl Sema<'_, '_> {
     /// unit. Whether it needs a diagnostic is decided there, so a later
     /// definition or instantiation is seen.
     pub(crate) fn note_undefined_use(&mut self, d: DeclId, loc: Loc) {
-        if self.in_template() || self.unevaluated > 0 {
+        if self.in_template() || self.in_unevaluated() {
             return;
         }
         let first = self.ast.first(d);

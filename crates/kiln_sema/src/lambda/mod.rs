@@ -239,7 +239,8 @@ pub(crate) struct LambdaScope {
     saved_pending_tid_uses: Vec<crate::class::PendingTidUse>,
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
-    saved_unevaluated: u32,
+    /// The evaluation context of the body, once it is open.
+    saved_eval: Option<crate::eval_ctx::EvalMark>,
     saved_decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     saved_immediate: u32,
     saved_imm: crate::consteval::SavedImm,
@@ -512,7 +513,7 @@ impl Sema<'_, '_> {
             saved_pending_tid_uses: Vec::new(),
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),
-            saved_unevaluated: 0,
+            saved_eval: None,
             saved_decltype_calls: Vec::new(),
             saved_immediate: 0,
             saved_imm: crate::consteval::SavedImm::default(),
@@ -584,7 +585,7 @@ impl Sema<'_, '_> {
     /// in a generic lambda's closure. A lambda that is always dependent
     /// ([`Sema::substituted_lambda_always_dependent`]) is not one.
     pub(crate) fn substituted_lambda_never_dependent(&self) -> bool {
-        if self.unevaluated == 0
+        if !self.in_unevaluated()
             && (self.templ.member_head_default || !self.in_constant_evaluated())
         {
             return false;
@@ -1224,7 +1225,7 @@ impl Sema<'_, '_> {
             return (is_function(kind) && (templated || self.in_inline_function(ctx)))
                 .then(|| (self.ast.first(ctx), None));
         }
-        let no_context_decl = self.unevaluated > 0 && !self.decltype_calls.is_empty();
+        let no_context_decl = self.in_unevaluated() && !self.decltype_calls.is_empty();
         if !no_context_decl
             && is_function(kind)
             && let Some(p) = self.lambda_mangle.default_arg
@@ -1501,7 +1502,7 @@ impl Sema<'_, '_> {
         let pending_tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let potential = std::mem::take(&mut self.potential_caps);
         let cleanup = std::mem::take(&mut self.cleanup);
-        let unevaluated = std::mem::take(&mut self.unevaluated);
+        let eval = self.push_body_context();
         let decltype_calls = std::mem::take(&mut self.decltype_calls);
         let immediate = std::mem::take(&mut self.immediate);
         let imm = self.take_immediate_state(true);
@@ -1519,7 +1520,7 @@ impl Sema<'_, '_> {
             top.saved_pending_tid_uses = pending_tid_uses;
             top.saved_potential_caps = potential;
             top.saved_cleanup = cleanup;
-            top.saved_unevaluated = unevaluated;
+            top.saved_eval = Some(eval);
             top.saved_decltype_calls = decltype_calls;
             top.saved_immediate = immediate;
             top.saved_imm = imm;
@@ -1662,7 +1663,9 @@ impl Sema<'_, '_> {
         self.special.pending_tid_uses.extend(inner);
         self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
         self.cleanup = top.saved_cleanup;
-        self.unevaluated = top.saved_unevaluated;
+        if let Some(m) = top.saved_eval.take() {
+            self.pop_eval_context(m);
+        }
         self.decltype_calls = std::mem::take(&mut top.saved_decltype_calls);
         self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
         self.immediate = top.saved_immediate;
@@ -1698,7 +1701,8 @@ impl Sema<'_, '_> {
         }
         // clang `MaybeBindToTemporary` marks even a trivial destructor
         // referenced, outside a decltype operand.
-        let in_decltype = self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated);
+        let in_decltype =
+            self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated_depth());
         if !in_decltype
             && let crate::class::Selected::Found(dtor) = self.select_special(
                 closure,
@@ -1725,7 +1729,7 @@ impl Sema<'_, '_> {
         // context, nor a default template argument a template-argument.
         // WP-1666, WP-1671.
         if self.std < kiln_lex::Std::Cxx20 && !self.is_dependent_decl_context(self.ctx) {
-            if self.unevaluated > 0 {
+            if self.in_unevaluated() {
                 self.error(DiagId::sema_lambda_unevaluated_operand, lbracket);
             } else if self.std < kiln_lex::Std::Cxx17 && self.in_constant_evaluated() {
                 self.error(DiagId::sema_lambda_in_constant_expression, lbracket);
@@ -1830,7 +1834,9 @@ impl Sema<'_, '_> {
             self.special.pending_tid_uses.extend(inner);
             self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
             self.cleanup = top.saved_cleanup;
-            self.unevaluated = top.saved_unevaluated;
+            if let Some(m) = top.saved_eval.take() {
+                self.pop_eval_context(m);
+            }
             self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
             self.immediate = top.saved_immediate;
             self.extend_collector = top.saved_extend.take();

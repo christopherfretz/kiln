@@ -191,7 +191,7 @@ impl Sema<'_, '_> {
         if self.in_template() {
             return;
         }
-        if self.unevaluated > 0 {
+        if self.in_unevaluated() {
             self.replay_shared_unevaluated_defaults(e);
             return;
         }
@@ -398,9 +398,9 @@ impl Sema<'_, '_> {
     /// clang rebuilds it in a constant-evaluated context, so what it names
     /// is odr-used even when the request comes from an unevaluated operand.
     pub(crate) fn mark_shared_expr_evaluated(&mut self, e: ExprId) {
-        let saved = std::mem::replace(&mut self.unevaluated, 0);
+        let eval = self.push_evaluated();
         self.mark_shared_expr_referenced(e);
-        self.unevaluated = saved;
+        self.pop_eval_context(eval);
     }
 
     /// Marks what a non-dependent default template argument `def` names

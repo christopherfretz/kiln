@@ -24,6 +24,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 use crate::class::CleanupState;
+use crate::eval_ctx::EvalMark;
 
 /// Why an escalated function is immediate (clang's
 /// `DiagnoseImmediateEscalatingReason`).
@@ -75,13 +76,6 @@ pub(crate) struct ImmPending {
     /// on one must not set `ExprFlags::IMMEDIATE_ESCALATING` on the shared
     /// pattern node so later instantiations see the same unflagged pattern.
     shared_refs: Vec<ExprId>,
-    /// Depth of manifestly constant-evaluated contexts ([expr.const]/22)
-    /// entered by the parser.
-    const_eval: u32,
-    /// The [`ImmPending::const_eval`] depth of the innermost
-    /// template-argument being parsed, 0 outside one (clang's
-    /// `EK_TemplateArgument` context; [`Sema::in_template_argument`]).
-    template_arg: u32,
     /// The variable whose initializer the next full-expression is.
     var_init: Option<DeclId>,
     /// Its failed invocations are reported after its constant
@@ -318,19 +312,19 @@ impl Sema<'_, '_> {
     /// non-dependent invocations now (an instantiation shares them),
     /// the dependent ones at instantiation.
     pub(crate) fn immediate_exempt(&self) -> bool {
-        self.unevaluated > 0
+        self.in_unevaluated()
             || self.immediate > 0
-            || self.imm.pending.const_eval > 0
+            || self.in_constant_evaluated()
             || self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))
     }
 
     /// Whether the expression being built is in an immediate function context
     /// ([expr.const]/16: `consteval` function body or `if consteval`) or a
-    /// manifestly constant-evaluated operand ([expr.const]/22: `const_eval > 0`).
+    /// manifestly constant-evaluated operand ([expr.const]/22).
     /// Excludes plain unevaluated operands (such as `typeid(...)`).
     pub(crate) fn in_immediate_or_const_eval(&self) -> bool {
         self.immediate > 0
-            || self.imm.pending.const_eval > 0
+            || self.in_constant_evaluated()
             || self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))
     }
 
@@ -356,9 +350,9 @@ impl Sema<'_, '_> {
     /// drops them again when the operand stays unevaluated (clang
     /// re-transforms the operand instead, `TransformToPotentiallyEvaluated`).
     fn in_typeid_operand_only(&self) -> bool {
-        self.unevaluated > 0
+        self.in_unevaluated()
             && self.immediate == 0
-            && self.imm.pending.const_eval == 0
+            && !self.in_constant_evaluated()
             && !self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))
             && self.evaluated_but_for_typeid()
     }
@@ -392,58 +386,44 @@ impl Sema<'_, '_> {
     /// a constant-expression (`static_assert`, an array bound, a template
     /// argument, `if constexpr`). Its invocations are not wrapped.
     pub fn enter_constant_evaluated(&mut self) {
-        self.imm.pending.const_eval += 1;
+        self.push_constant_evaluated();
         self.cleanup_marks.push(self.cleanup);
     }
 
     /// Enters a constant-expression ([expr.const]): manifestly
     /// constant-evaluated and potentially evaluated even inside an
     /// unevaluated operand (`sizeof(f<(T(), 0)>())`, [expr.context]/1;
-    /// clang's `ConstantEvaluated` context). Returns the unevaluated depth
-    /// for [`Sema::exit_constant_expression`].
-    pub fn enter_constant_expression(&mut self) -> u32 {
-        self.enter_constant_evaluated();
-        std::mem::take(&mut self.unevaluated)
+    /// clang's `ConstantEvaluated` context). Returns the mark for
+    /// [`Sema::exit_constant_expression`].
+    pub fn enter_constant_expression(&mut self) -> EvalMark {
+        self.cleanup_marks.push(self.cleanup);
+        self.push_constant_expression(false)
     }
 
-    /// Leaves a context entered with [`Sema::enter_constant_expression`].
-    pub fn exit_constant_expression(&mut self, e: Option<ExprId>, unevaluated: u32) {
-        self.unevaluated = unevaluated;
-        self.exit_constant_evaluated(e);
+    /// As [`Sema::enter_constant_expression`], for a template-argument
+    /// ([temp.arg]; clang's `EK_TemplateArgument`).
+    pub fn enter_template_argument(&mut self) -> EvalMark {
+        self.cleanup_marks.push(self.cleanup);
+        self.push_constant_expression(true)
     }
 
-    /// Whether the expression being built is in a context entered with
-    /// [`Sema::enter_constant_evaluated`].
-    pub(crate) fn in_constant_evaluated(&self) -> bool {
-        self.imm.pending.const_eval > 0
-    }
-
-    /// Marks the constant-expression parsed next as a template-argument
-    /// ([temp.arg]); returns the state for
-    /// [`Sema::exit_template_argument`].
-    pub fn enter_template_argument(&mut self) -> u32 {
-        let p = &mut self.imm.pending;
-        std::mem::replace(&mut p.template_arg, p.const_eval + 1)
-    }
-
-    /// Leaves a template-argument entered with
-    /// [`Sema::enter_template_argument`].
-    pub fn exit_template_argument(&mut self, saved: u32) {
-        self.imm.pending.template_arg = saved;
-    }
-
-    /// Whether the expression being built is directly in a
-    /// template-argument: not in a constant-expression, lambda body or
-    /// other nested context inside it.
-    pub(crate) fn in_template_argument(&self) -> bool {
-        let p = &self.imm.pending;
-        p.template_arg != 0 && p.template_arg == p.const_eval
+    /// Leaves a context entered with [`Sema::enter_constant_expression`]
+    /// or [`Sema::enter_template_argument`].
+    pub fn exit_constant_expression(&mut self, e: Option<ExprId>, mark: EvalMark) {
+        self.pop_eval_context(mark);
+        self.end_constant_context(e);
     }
 
     /// Leaves a context entered with [`Sema::enter_constant_evaluated`];
     /// `e` is the constant-expression parsed in it, if any.
     pub fn exit_constant_evaluated(&mut self, e: Option<ExprId>) {
-        self.imm.pending.const_eval = self.imm.pending.const_eval.saturating_sub(1);
+        self.pop_constant_evaluated();
+        self.end_constant_context(e);
+    }
+
+    /// Gives the enclosing full-expression its cleanups back after a
+    /// constant-evaluated context whose expression is `e`.
+    fn end_constant_context(&mut self, e: Option<ExprId>) {
         let outer = self.cleanup_marks.pop().unwrap_or_default();
         if let Some(e) = e {
             self.end_constant_operand(e, outer);
@@ -494,13 +474,7 @@ impl Sema<'_, '_> {
     /// begins; `reset_context` also leaves an enclosing `if consteval`
     /// (a function body is not in its compound statement).
     pub(crate) fn take_immediate_state(&mut self, reset_context: bool) -> SavedImm {
-        let mut pending = std::mem::take(&mut self.imm.pending);
-        if !reset_context {
-            self.imm.pending.const_eval = pending.const_eval;
-            self.imm.pending.template_arg = pending.template_arg;
-            pending.const_eval = 0;
-            pending.template_arg = 0;
-        }
+        let pending = std::mem::take(&mut self.imm.pending);
         let immediate = reset_context.then(|| std::mem::take(&mut self.immediate));
         SavedImm { pending, immediate }
     }
@@ -515,10 +489,6 @@ impl Sema<'_, '_> {
         pending.refs.extend(inner.refs);
         pending.shared_refs.extend(inner.shared_refs);
         pending.default_uses.extend(inner.default_uses);
-        if immediate.is_none() {
-            pending.const_eval = inner.const_eval;
-            pending.template_arg = inner.template_arg;
-        }
         self.imm.pending = pending;
         if let Some(i) = immediate {
             self.immediate = i;
@@ -748,7 +718,7 @@ impl Sema<'_, '_> {
     /// arguments).
     fn default_immediate_refs(&mut self, root: ExprId, out: &mut Vec<ExprId>) {
         let inst_ok =
-            !self.in_template() && self.unevaluated == 0 && !self.in_discarded_statement();
+            !self.in_template() && !self.in_unevaluated() && !self.in_discarded_statement();
         let mut stack = vec![(root, 0u32)];
         let mut seen = 0usize;
         while let Some((x, depth)) = stack.pop() {
@@ -2414,7 +2384,6 @@ impl ImmState {
                 !(p.candidates.is_empty()
                     && p.refs.is_empty()
                     && p.shared_refs.is_empty()
-                    && p.const_eval == 0
                     && p.var_init.is_none()
                     && !p.var_defer
                     && p.shared_var.is_none()

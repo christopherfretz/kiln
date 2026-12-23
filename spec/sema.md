@@ -25,7 +25,7 @@ source manager it reports against.
 | `scopes` | the scope stack (§2) |
 | `ctx` | the current semantic `DeclContext` |
 | `func: Option<FnState>` | the function body being analysed: declaration, return type, labels, switches, breakables |
-| `unevaluated` | depth of unevaluated operands |
+| `eval_ctxs` | the stack of expression evaluation contexts (§5.1) |
 | `pending_odr` | DeclRefs of the current full-expression that may be odr-uses (§5.2) |
 | `defining` | classes being defined (incomplete until `}`) |
 | `enums` | enumerations being defined (`EnumBuild`: running value, best type) |
@@ -7929,9 +7929,28 @@ the initializer, or after default initialization, and before the
   locations, and a `{` element is "expected expression". Test
   `expr.comma/cast-paren-list.cpp`.
 
-### 5.1 Unevaluated operands
-`unevaluated > 0` inside `sizeof`, `alignof` and `noexcept` operands.
-Names there are not odr-used.
+### 5.1 Evaluation contexts (`eval_ctx.rs`, WP-5599)
+`Sema::eval_ctxs` is a stack of expression evaluation contexts (clang's
+`ExprEvalContexts`). An empty stack is a potentially evaluated context;
+a PCH snapshot is taken only then. Each entry has a kind:
+
+| kind | pushed by |
+|---|---|
+| `Unevaluated` | `enter_unevaluated`: the operand of `sizeof`, `alignof`, `noexcept`, `decltype`, `typeof` and `typeid`, a requires-expression's body, an expression trait, the constraint-expression of a concept; their substitution |
+| `ConstantEvaluated` | `enter_constant_expression`, `enter_template_argument`: a constant-expression, potentially evaluated even inside an unevaluated operand; `enter_constant_evaluated`: one whose names stay not odr-used inside an unevaluated operand |
+| `PotentiallyEvaluated` | `push_body_context`: a lambda body, an implicit definition, and every instantiation that goes through `in_inst_context`; nothing around it reaches in. `push_evaluated`: the implicit parts of a coroutine, a use through reflection, a shared operand evaluated at its use; still inside the constant-evaluated contexts around it |
+
+An entry also holds what the entries around it add to it, so a query reads
+the innermost entry only:
+
+| query | answer |
+|---|---|
+| `in_unevaluated`, `unevaluated_depth` | the unevaluated operands around the expression, up to the innermost context that is evaluated whatever encloses it. A name there is not odr-used |
+| `in_constant_evaluated` | whether a constant-evaluated context is around the expression, up to the innermost body |
+| `in_template_argument` | whether the innermost constant-evaluated context is a template-argument |
+
+The immediate function context (`immediate`, §5.10) and discarded
+statements (`FnState::discarded`) are tracked on their own.
 
 ### 5.2 Odr-use
 

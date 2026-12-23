@@ -49,7 +49,7 @@ impl Sema<'_, '_> {
         );
         // P2718: a temporary of a for-range-initializer is extended to
         // `__range` (spec/sema-class.md §5.4).
-        if self.unevaluated == 0
+        if !self.in_unevaluated()
             && let Some(c) = self.extend_collector.as_mut()
         {
             c.push(m);
@@ -74,7 +74,7 @@ impl Sema<'_, '_> {
     pub(crate) fn materialize_discarded(&mut self, e: ExprId) -> ExprId {
         // Before C++17 only `-frange-for-ext-temps` collects, and
         // GCC 16.1 extends the discarded temporary there too.
-        if self.extend_collector.is_none() || self.unevaluated > 0 {
+        if self.extend_collector.is_none() || self.in_unevaluated() {
             return e;
         }
         let n = *self.ast.exprs.get(e);
@@ -144,7 +144,7 @@ impl Sema<'_, '_> {
         if matches!(
             n.kind(),
             ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
-        ) && self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated)
+        ) && self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated_depth())
         {
             return e;
         }
@@ -235,7 +235,7 @@ impl Sema<'_, '_> {
     /// record its mark makes.
     pub(crate) fn mark_function_referenced_as(&mut self, f: DeclId, loc: Loc, kind: OdrUseKind) {
         self.note_function_reference(f, loc);
-        if self.unevaluated > 0 {
+        if self.in_unevaluated() {
             return;
         }
         if self.in_template() {
@@ -342,7 +342,7 @@ impl Sema<'_, '_> {
     /// this, `B b(S{42});` in a function template loses its
     /// `ExprWithCleanups`, and the `S` temporary outlives the declaration.
     pub(crate) fn note_shared_temporaries(&mut self, e: ExprId) {
-        if self.unevaluated > 0 {
+        if self.in_unevaluated() {
             return;
         }
         self.note_own_temporaries(e);
@@ -784,7 +784,7 @@ impl Sema<'_, '_> {
     /// any depth is copied (WP-3292: it stopped below 256 levels, whose
     /// temporaries stayed shared).
     pub(crate) fn unshare_temporaries(&mut self, e: ExprId) -> Option<ExprId> {
-        let collect = self.extend_collector.is_some() && self.unevaluated == 0;
+        let collect = self.extend_collector.is_some() && !self.in_unevaluated();
         if self.ast.exprs.get(e).kind() == ExprKind::ExprWithCleanups {
             let o = self.ast.exprs.operand(e);
             let r = self.unshare_walk(o, collect)?;

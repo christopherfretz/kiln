@@ -73,6 +73,7 @@ mod empty_body;
 mod enable_if;
 mod entity;
 mod error_attr;
+mod eval_ctx;
 pub mod except;
 mod expansion;
 pub mod expr;
@@ -215,6 +216,7 @@ pub use declspec::{
 };
 pub use discard_marks::DiscardCheck;
 pub use empty_body::EmptyBodyStmt;
+pub use eval_ctx::EvalMark;
 pub use expansion::{ExpansionHead, ExpansionInit, ExpansionInitMark};
 pub use gnu::{OffsetofComponent, StmtExprScope};
 pub use implicit_fallthrough::AttrMacro;
@@ -662,8 +664,8 @@ pub struct Sema<'a, 'sm> {
     /// The current semantic declaration context.
     pub(crate) ctx: DeclId,
     pub(crate) func: Option<stmt::FnState>,
-    /// Depth of unevaluated operands (`sizeof`, `alignof`).
-    pub(crate) unevaluated: u32,
+    /// The expression evaluation contexts, innermost last.
+    pub(crate) eval_ctxs: eval_ctx::EvalStack,
     /// Depth of the constructs being parsed whose expressions a type that
     /// can be mangled may hold (spec/ast.md §18.12.8, WP-5114).
     pub(crate) mangled_types: u32,
@@ -1902,7 +1904,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }]),
             ctx: tu,
             func: None,
-            unevaluated: 0,
+            eval_ctxs: eval_ctx::EvalStack::default(),
             mangled_types: 0,
             unmangled_region: false,
             held_region: false,

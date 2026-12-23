@@ -228,7 +228,7 @@ fn usual_arithmetic_conversions_with_types(
     // it is. With no value to compute, it cannot affect viability or the
     // bool result type. Keep forming the same conversion nodes.
     let reads_enum = !(kind == ArithConvKind::Comparison
-        && s.unevaluated > 0
+        && s.in_unevaluated()
         && is_unscoped_enum(s, lt0)
         && s.ast.types.same_unqualified(lt0, rt0));
     let l = if ca { l } else { usual_unary_conversions_reading_enum(s, l, reads_enum) };

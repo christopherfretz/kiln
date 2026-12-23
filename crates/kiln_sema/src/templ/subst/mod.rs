@@ -1752,9 +1752,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         // (`sizeof(f<(T(), 0)>())`, [expr.context]/1; clang's
         // `ConstantEvaluated` context). A template-argument for
         // the lambda rules (WP-1671).
-        let saved = self.sema.enter_template_argument();
-        let e = self.constant_operand(expr);
-        self.sema.exit_template_argument(saved);
+        let context = self.sema.enter_template_argument();
+        let e = self.expr(expr);
+        self.sema.exit_constant_expression(e.as_ref().ok().copied(), context);
         Ok(self.sema.ast.builder().template_arg_expr(e?))
     }
 
@@ -1766,9 +1766,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         &mut self,
         expr: kiln_ast::ExprId,
     ) -> SubstResult<kiln_ast::ExprId> {
-        let unevaluated = self.sema.enter_constant_expression();
+        let context = self.sema.enter_constant_expression();
         let e = self.expr(expr);
-        self.sema.exit_constant_expression(e.as_ref().ok().copied(), unevaluated);
+        self.sema.exit_constant_expression(e.as_ref().ok().copied(), context);
         e
     }
 
@@ -1778,9 +1778,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         &mut self,
         exprs: &[kiln_ast::ExprId],
     ) -> SubstResult<Vec<kiln_ast::ExprId>> {
-        let unevaluated = self.sema.enter_constant_expression();
+        let context = self.sema.enter_constant_expression();
         let es = self.expand_exprs(exprs);
-        self.sema.exit_constant_expression(None, unevaluated);
+        self.sema.exit_constant_expression(None, context);
         es
     }
 
@@ -1878,11 +1878,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 // (§7.2).
                 // Each element is a constant-expression, as in
                 // `template_arg`.
-                let saved = self.sema.enter_template_argument();
-                let unevaluated = self.sema.enter_constant_expression();
+                let context = self.sema.enter_template_argument();
                 let r = self.expand_expr_pattern(p, None, true, |s| s.element_expr(p));
-                self.sema.exit_constant_expression(None, unevaluated);
-                self.sema.exit_template_argument(saved);
+                self.sema.exit_constant_expression(None, context);
                 match r? {
                     Expansion::Elements(v) => {
                         let rw = self.take_rewrap();

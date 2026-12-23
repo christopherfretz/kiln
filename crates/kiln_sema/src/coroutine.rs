@@ -80,7 +80,7 @@ impl Sema<'_, '_> {
     /// `checkSuspensionContext`): a potentially-evaluated expression
     /// outside a handler.
     fn check_suspension_context(&mut self, loc: Loc, kw: &'static str) -> bool {
-        if self.unevaluated > 0 {
+        if self.in_unevaluated() {
             let d = self.diag(DiagId::sema_coroutine_unevaluated_context, loc).arg(kw);
             self.emit(d);
             return false;
@@ -226,14 +226,14 @@ impl Sema<'_, '_> {
 
     /// Runs `f` outside the enclosing full-expression: its cleanups,
     /// pending odr-uses, lifetime-extension collector and unevaluated
-    /// depth are set aside (the implicit parts of a coroutine are their
+    /// operands are set aside (the implicit parts of a coroutine are their
     /// own full-expressions).
     fn coro_isolated<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let cleanup = std::mem::take(&mut self.cleanup);
         let odr = std::mem::take(&mut self.pending_odr);
         let tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let ext = self.extend_collector.take();
-        let unev = std::mem::replace(&mut self.unevaluated, 0);
+        let eval = self.push_evaluated();
         // The operand's immediate invocations wait for its own
         // full-expression, not the promise's or a suspend point's
         // ([expr.const]/16; `co_return sq(3)` as the first suspend).
@@ -246,7 +246,7 @@ impl Sema<'_, '_> {
         let mine = std::mem::replace(&mut self.special.pending_tid_uses, tid_uses);
         self.special.pending_tid_uses.extend(mine);
         self.extend_collector = ext;
-        self.unevaluated = unev;
+        self.pop_eval_context(eval);
         r
     }
 
@@ -1286,7 +1286,7 @@ impl Sema<'_, '_> {
                 | builtin::ALLOCA_WITH_ALIGN
                 | builtin::ALLOCA_UNINITIALIZED
                 | builtin::ALLOCA_WITH_ALIGN_UNINITIALIZED
-        ) || self.unevaluated > 0
+        ) || self.in_unevaluated()
         {
             return;
         }

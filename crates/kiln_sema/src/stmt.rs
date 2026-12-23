@@ -1174,7 +1174,7 @@ impl Sema<'_, '_> {
     /// constant-evaluated expression (whose problems the Oven reports),
     /// or an immediate function context.
     pub(crate) fn runtime_diag_quiet(&self) -> bool {
-        self.unevaluated > 0
+        self.in_unevaluated()
             || self.constant_full_expr > 0
             || self.in_constant_evaluated()
             || self.func.as_ref().is_some_and(|f| f.rt_quiet > 0)

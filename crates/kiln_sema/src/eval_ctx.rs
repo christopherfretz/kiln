@@ -1,0 +1,172 @@
+//! The stack of expression evaluation contexts ([expr.context]/1,
+//! [expr.const]/22; clang's `ExprEvalContexts`; spec/sema.md §5.1
+//! "Evaluation contexts").
+//!
+//! Every construct whose operand is evaluated differently from what
+//! encloses it pushes one entry and pops it at its end; so does every
+//! instantiation, lambda body and implicit definition, whose expressions
+//! are not part of the expression that required them. An empty stack is
+//! a potentially evaluated context.
+
+use crate::Sema;
+
+/// The kind of one evaluation context (clang's
+/// `ExpressionEvaluationContext`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EvalCtxKind {
+    /// An ordinary expression, evaluated when control reaches it.
+    PotentiallyEvaluated,
+    /// A manifestly constant-evaluated expression ([expr.const]/22).
+    ConstantEvaluated,
+    /// An unevaluated operand ([expr.context]/1).
+    Unevaluated,
+}
+
+/// One entry of [`EvalStack`], with what the enclosing entries add to it.
+#[derive(Clone, Copy, Debug)]
+struct EvalCtx {
+    kind: EvalCtxKind,
+    /// The unevaluated operands around the expression, up to the
+    /// innermost context that is evaluated whatever encloses it.
+    unevaluated: u32,
+    /// The constant-evaluated contexts around the expression, up to the
+    /// innermost body.
+    constant: u32,
+    /// The innermost of those contexts is a template-argument.
+    template_arg: bool,
+}
+
+/// The height of the stack before an entry, which leaving it restores.
+#[derive(Clone, Copy, Debug)]
+#[must_use = "the context stays open until its mark is given back"]
+pub struct EvalMark(usize);
+
+/// [`Sema`]'s evaluation contexts, innermost last. The base, a
+/// potentially evaluated context, has no entry.
+#[derive(Debug, Default)]
+pub(crate) struct EvalStack(Vec<EvalCtx>);
+
+impl EvalStack {
+    /// Whether only the base is left (a snapshot is taken only then).
+    pub(crate) const fn at_base(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn top(&self) -> EvalCtx {
+        self.0.last().copied().unwrap_or(EvalCtx {
+            kind: EvalCtxKind::PotentiallyEvaluated,
+            unevaluated: 0,
+            constant: 0,
+            template_arg: false,
+        })
+    }
+
+    fn push(&mut self, c: EvalCtx) -> EvalMark {
+        let mark = EvalMark(self.0.len());
+        self.0.push(c);
+        mark
+    }
+
+    /// Pops the innermost entry, of kind `kind`.
+    fn pop(&mut self, kind: EvalCtxKind) {
+        let top = self.0.pop();
+        debug_assert_eq!(top.map(|c| c.kind), Some(kind), "unbalanced evaluation contexts");
+    }
+}
+
+impl Sema<'_, '_> {
+    /// Enters an unevaluated operand.
+    pub(crate) fn push_unevaluated(&mut self) {
+        let t = self.eval_ctxs.top();
+        let _ = self.eval_ctxs.push(EvalCtx {
+            kind: EvalCtxKind::Unevaluated,
+            unevaluated: t.unevaluated + 1,
+            ..t
+        });
+    }
+
+    /// Leaves a context entered with [`Sema::push_unevaluated`].
+    pub(crate) fn pop_unevaluated(&mut self) {
+        self.eval_ctxs.pop(EvalCtxKind::Unevaluated);
+    }
+
+    /// Enters a constant-evaluated context whose names stay unevaluated
+    /// inside an unevaluated operand.
+    pub(crate) fn push_constant_evaluated(&mut self) {
+        let t = self.eval_ctxs.top();
+        let _ = self.eval_ctxs.push(EvalCtx {
+            kind: EvalCtxKind::ConstantEvaluated,
+            constant: t.constant + 1,
+            template_arg: false,
+            ..t
+        });
+    }
+
+    /// Leaves a context entered with [`Sema::push_constant_evaluated`].
+    pub(crate) fn pop_constant_evaluated(&mut self) {
+        self.eval_ctxs.pop(EvalCtxKind::ConstantEvaluated);
+    }
+
+    /// Enters a constant-expression, evaluated even inside an unevaluated
+    /// operand; `template_arg` for a template-argument.
+    pub(crate) fn push_constant_expression(&mut self, template_arg: bool) -> EvalMark {
+        let constant = self.eval_ctxs.top().constant + 1;
+        self.eval_ctxs.push(EvalCtx {
+            kind: EvalCtxKind::ConstantEvaluated,
+            unevaluated: 0,
+            constant,
+            template_arg,
+        })
+    }
+
+    /// Enters a potentially evaluated context that is still inside the
+    /// constant-evaluated contexts around it.
+    pub(crate) fn push_evaluated(&mut self) -> EvalMark {
+        let t = self.eval_ctxs.top();
+        self.eval_ctxs.push(EvalCtx {
+            kind: EvalCtxKind::PotentiallyEvaluated,
+            unevaluated: 0,
+            ..t
+        })
+    }
+
+    /// Enters a body: a lambda's, an implicit definition's or an
+    /// instantiation's. Nothing around it reaches in.
+    pub(crate) fn push_body_context(&mut self) -> EvalMark {
+        self.eval_ctxs.push(EvalCtx {
+            kind: EvalCtxKind::PotentiallyEvaluated,
+            unevaluated: 0,
+            constant: 0,
+            template_arg: false,
+        })
+    }
+
+    /// Leaves the context that returned `mark`, and any its operand left
+    /// open after an error.
+    pub(crate) fn pop_eval_context(&mut self, mark: EvalMark) {
+        self.eval_ctxs.0.truncate(mark.0);
+    }
+
+    /// Whether the expression being built is in an unevaluated operand.
+    pub(crate) fn in_unevaluated(&self) -> bool {
+        self.eval_ctxs.top().unevaluated > 0
+    }
+
+    /// The unevaluated operands around the expression being built.
+    pub(crate) fn unevaluated_depth(&self) -> u32 {
+        self.eval_ctxs.top().unevaluated
+    }
+
+    /// Whether the expression being built is in a constant-evaluated
+    /// context, whatever is nested in it.
+    pub(crate) fn in_constant_evaluated(&self) -> bool {
+        self.eval_ctxs.top().constant > 0
+    }
+
+    /// Whether the expression being built is directly in a
+    /// template-argument: not in a constant-expression, lambda body or
+    /// other nested context inside it.
+    pub(crate) fn in_template_argument(&self) -> bool {
+        self.eval_ctxs.top().template_arg
+    }
+}

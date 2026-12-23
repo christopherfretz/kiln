@@ -235,7 +235,7 @@ pub(crate) struct Saved {
     ctx: DeclId,
     func: Option<crate::stmt::FnState>,
     cleanup: super::super::CleanupState,
-    unevaluated: u32,
+    eval: crate::eval_ctx::EvalMark,
     decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     pending_odr: Vec<ExprId>,
     imm: crate::consteval::SavedImm,
@@ -331,7 +331,7 @@ impl Sema<'_, '_> {
             ctx: self.ctx,
             func: self.func.take(),
             cleanup: std::mem::take(&mut self.cleanup),
-            unevaluated: std::mem::take(&mut self.unevaluated),
+            eval: self.push_body_context(),
             decltype_calls: std::mem::take(&mut self.decltype_calls),
             pending_odr: std::mem::take(&mut self.pending_odr),
             imm: self.take_immediate_state(true),
@@ -362,7 +362,7 @@ impl Sema<'_, '_> {
         self.ctx = saved.ctx;
         self.func = saved.func;
         self.cleanup = saved.cleanup;
-        self.unevaluated = saved.unevaluated;
+        self.pop_eval_context(saved.eval);
         self.decltype_calls = saved.decltype_calls;
         self.pending_odr = saved.pending_odr;
         self.restore_immediate_state(saved.imm);
