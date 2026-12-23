@@ -9946,9 +9946,27 @@ Ownership projection fails closed:
   edited view (after rename and re-home; in an opening split, the namespace of
   each one's segment): one namespace answers it, more than one refuses with
   `QualifierUnstable`. In a session with any `NsCounterfactual::remove` or
-  `add` entry such a row refuses with `NotNamespaceMember`: removal and
-  addition are not modelled for these names. The answer states membership at
-  the end of the unit, not visibility at the row. Shadows of namespace members
+  `add` entry such a row never has an owner: removal and addition are not
+  modelled for these names, and whether the session removes or adds one of the
+  `using`-declarations, using-directives, or enumerations involved is not
+  consulted for them. The row refuses with `QualifierUnstable` (WP-5642) when
+  its routes, compared as in any other session, reach two namespaces, where the
+  place of such a shadow is the edited namespace of its `using`-declaration if
+  a rename or re-home moves that namespace (a namespace that keeps its path has
+  moved too when the edited view merges it with others under another
+  representative, as when one namespace is re-homed to that path and another is
+  renamed to it); when the declarations that its own `using`-declaration
+  introduces have no common namespace (a type and an enumerator of one name;
+  the type follows its own `remove` / `add` entries); or when the edited view
+  itself refuses with that reason (an inline-namespace collision). In every
+  other case, a `NoEvidence` of the edited view included, it refuses with
+  `NotNamespaceMember`, unless a route recorded before the first such shadow
+  refuses, which gives its own reason. Stated limit: the comparison takes the
+  routes in recorded order and ends with `NotNamespaceMember` at the first such
+  shadow whose namespace stays in place (a translation unit always does), so
+  with two moved routes and an unmoved one the refusal depends on whether the
+  unmoved one is recorded last. The answer states membership at the end of the
+  unit, not visibility at the row. Shadows of namespace members
   keep the moved-shadow rule of WP-5242: when the owning `Using` or `UsingEnum`
   declaration moves with a renamed, re-homed, or split namespace in the session
   (including inside an inline or nested namespace of a renamed, re-homed, or
@@ -24670,7 +24688,8 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 `token-less-conversions`, `token-less-new-delete`,
 `token-less-coroutines`, `token-less-defaulted-cmp`; holders and
 defaulted-comparison routes, WP-3957: `token-less-holders`,
-`token-less-cmp-routes`, `token-less-cmp-using-decl-enum`, and the PCH
+`token-less-cmp-routes`, `token-less-cmp-using-decl-enum`,
+`token-less-cmp-template`, `token-less-cmp-template-out-of-line`, and the PCH
 pair `token-less-pch` / `token-less-pch-include`).
 
 ### 18.16 Lookup routes (WP-3885, WP-4142)
@@ -25373,13 +25392,22 @@ also for the implicit `==` of a defaulted `<=>`, which shares the
 argument-dependent lookup alone (with clang, a candidate ordinary lookup
 finds there is the best match without rewriting, which deletes the
 function, [class.compare.secondary]/2), so its routes are `adl-*`.
-A class template specialization's defaulted comparison is analyzed
-inside its instantiation, whose ordinary walk runs in the template's
-scopes, and gets its routes from that walk as before. Fail closed: a
+A comparison made by a template instantiation (a class template's, a
+member template's, a local class's of a template, or one defaulted
+outside its class template) uses the lookups of its pattern's
+`= default` and no walk of its own (sema-class.md §4.12, WP-5557). Its
+row takes the pattern's routes: `Sema::cmp_ord_routes_of` finds them
+through `Ast::instantiated_from`, so they are stored once however many
+specializations there are, and maps the key of a block-scope operator
+declaration to the function it became in the instantiation (the same
+place in both `lookups`). The route items stay the pattern's, as in the
+row of an operator expression in that block. Fail closed: a
 capture made with written references off (a prefix built without them)
 or carried in a module image (`ord_routes` is not in the image) leaves
-the row `routes=incomplete`, as does a winner the stored walk did not
-find. A dependent range-for's operators (`OperSetId` of the
+the row `routes=incomplete`, a specialization's row too, as does a
+winner the stored walk did not find. The rows of a specialization the image
+carries come with their routes, and the importer keeps no second one
+(modules.md §11.11 "Defaulted comparisons"). A dependent range-for's operators (`OperSetId` of the
 definition, no walk provenance) still fail closed in its
 specializations.
 
@@ -25394,7 +25422,8 @@ specializations.
   cached in `WrittenRefs::spec_ord_routes` so template instantiations can
   combine them with live ADL routes without re-walking the wrong scope;
   a defaulted comparison's in `CompareState::ord_routes` (§18.16.4,
-  WP-3957).
+  WP-3957), under the comparison that was written, not its
+  specializations (WP-5557).
 - **Public API.** On `WrittenRefs`: `lookup_names`, `routes`,
   `route_flags`, `routes_complete`, `route_state` (WP-3959, §18.16.1),
   plus `spec_*`, `subst_*`, and
