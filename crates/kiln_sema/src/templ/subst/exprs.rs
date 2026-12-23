@@ -151,12 +151,20 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    /// The atomic constraint `e` of guide `g` ([`Self::constraint_of`]):
-    /// one that does not substitute is `false`.
+    /// The atomic constraint or concept-id `e` of guide `g`
+    /// ([`Self::constraint_of`]). One that does not substitute is `false`;
+    /// a concept-id is the constraint of its concept over its arguments
+    /// first ([temp.constr.normal]/1.4), whose atoms need not name the
+    /// invalid one (`Any<typename O::x>` with `concept Any = true`).
     fn guide_atom(&mut self, g: DeclId, e: ExprId) -> SubstResult<ExprId> {
         let loc = self.sema.begin_loc(e);
         if let Some((Some(x), Ok(()))) = self.sfinae(g, loc, |s| s.expr(e).ok()) {
             return Ok(x);
+        }
+        if self.sema.ast.exprs.get(e).kind() == ExprKind::ConceptSpecializationExpr
+            && let Some(x) = self.sema.concept_id_constraint(e, g)
+        {
+            return self.constraint_expr(x);
         }
         Ok(self.sema.act_on_bool_literal(false, loc))
     }

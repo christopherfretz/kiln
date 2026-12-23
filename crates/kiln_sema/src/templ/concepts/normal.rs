@@ -777,6 +777,24 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The constraint-expression of the concept that concept-id `e` of
+    /// guide `g` names, with the arguments of `e` substituted
+    /// ([temp.constr.normal]/1.4); `None` for a concept template parameter.
+    pub(crate) fn concept_id_constraint(&mut self, e: ExprId, g: DeclId) -> Option<ExprId> {
+        let n = *self.ast.exprs.get(e);
+        let c = self.ast.first(DeclId::from_raw(n.a())?);
+        let args = ArgListId::from_raw(n.b())?;
+        let ce = self.ast.template_info(c).and_then(|i| i.constraint)?;
+        let args = self.concept_default_args(c, args, n.loc());
+        let args = self.concept_mapping_args(c, args);
+        let args = self.ast.types.args(args).to_vec();
+        let depth = self.template_param_depth(c);
+        let levels = self.prior_levels(c, depth, &args);
+        let mut s = Substituter::for_guide(self, &levels);
+        s.constraint_of = Some(g);
+        s.constraint_expr(ce).ok()
+    }
+
     /// The written arguments `args` of a concept-id of `c`, shaped as its
     /// parameter mapping: the arguments for a trailing parameter pack are
     /// grouped into one pack argument ([temp.arg.general]/4), so the

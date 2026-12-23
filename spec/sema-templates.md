@@ -7706,7 +7706,10 @@ make invalid (`O::nope || T::v`) is unsatisfied, and the constraints of an
 implicit and a written guide have the same atoms, so that they are ordered
 by subsumption. An alias guide's are substituted when it is formed, with
 the enclosing arguments: such an atom becomes `false` when the alias
-guide comes from an implicit one (`Substituter::constraint_of`), and
+guide comes from an implicit one (`Substituter::constraint_of`; a
+concept-id that does not substitute is first replaced by its concept's
+constraint, [temp.constr.normal]/1.4, whose atoms need not name the
+invalid argument), and
 drops the alias guide when it comes from a written one (WP-5730 is to
 decide that form, pinned by
 `.../p3-alias-guide-written-guide-atom-wp5730.cpp`). clang 19 and 22
@@ -7716,7 +7719,9 @@ requires-clause out of the implicit guide, of any class template; kiln
 keeps it at every level. Tests:
 `over.match.class.deduct/p1-member-template-guide-*.cpp`,
 `.../member-template-guide-constraint-{pch,module}-run.cpp`,
-`.../p3-alias-guide-unsatisfied-atom{,-run}.cpp`. WP-5676.
+`.../p3-alias-guide-unsatisfied-atom{,-run}.cpp`,
+`.../{p1-guide,p3-alias-guide}-constructor-unsatisfied-atom-run.cpp`,
+`.../p3-alias-guide-concept-normal-form-run.cpp`. WP-5676.
 
 **Aggregate candidate with packs (WP-1506).** In the aggregate
 deduction candidate ([over.match.class.deduct]/1.5) an element whose

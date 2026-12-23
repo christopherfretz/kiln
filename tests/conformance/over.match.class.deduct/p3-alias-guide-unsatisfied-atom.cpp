@@ -6,6 +6,7 @@
 //@ skip(clang): clang substitutes the enclosing argument when it forms the alias template's guide, "no member named 'nope' in 'Z'"
 struct Y { static constexpr bool v = true; };
 struct Z { static constexpr bool v = false; };
+template <class X> concept Any = true;
 template <class O> struct M {
   template <class T> requires(O::nope || T::v) struct G { G(T, O) {} };
   template <class T> using A = G<T>;
@@ -17,6 +18,8 @@ template <class O> struct M {
     template <class U> requires(O::nope || T::v) N(T, U, O * = 0) {}
   };
   template <class T> using E = N<T>;
+  template <class T> requires(Any<typename O::x> || T::v) struct L { L(T, O) {} };
+  template <class T> using D = L<T>;
 };
 M<Z>::G g{Y(), Z()};
 M<Z>::A a{Y(), Z()};
@@ -24,3 +27,5 @@ M<Z>::A a2 = a;
 M<Z>::B b{Y(), Z()};
 M<Z>::C c{Y(), Z()};
 M<Z>::E e{Y(), Z()};
+// The normal form of `Any<typename O::x>` is `true` ([temp.constr.normal]/1.4).
+M<Z>::D d{Z(), Z()};
