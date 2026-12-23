@@ -20493,7 +20493,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   be one function), in a subscript of a known array or pointer, and in an
   assignment to a known operand that is neither a class nor an enumeration
   (`n = x`).
-  A trait that looks into a class made from a template completes it, which is
+  A built-in type trait written in the constraint itself that looks into a
+  class made from a template completes it, which is
   a substitution without a record of its own. It counts beside a name too, and
   in a written template-head: `!__is_empty(X<T>)`, where the constraint forms
   the specialization, and `D<T> && !__is_empty(T)` with one as the argument:
@@ -20501,12 +20502,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   that asks about one type does not complete the class for a pointer or a
   reference to it. One that converts between two types can, to look for a base
   (`__is_convertible(X<T> *, B *)`), and counts whatever the other type is.
+  An example in libstdc++ is `__primary_traits_iter<I>`, which is
+  `__is_base_of(__iterator_traits<I, void>, iterator_traits<I>)`: a program
+  that specializes `iterator_traits<I>` flips the answer. It is counted, with
+  the keys that reach it (`__iter_traits`, `__iter_concept`), until such a key
+  reaches the records of the class that it completes (WP-5834).
   Three limits remain. Of the constructs that complete a class made from a
-  template, only the built-in type traits, `sizeof` and `alignof` count beside
-  a name. The others read `cert=1` although another definition of a template
+  template, only the built-in type traits, `sizeof` and `alignof` written in
+  the constraint itself count beside a name. The others read `cert=1` although another definition of a template
   that the class uses changes the answer: `noexcept` of a constructor, a
   destructor, a copy or an assignment, `static_cast` to a base, and an argument
-  or a pointer converted to a base (WP-5834). In a written template-head any
+  or a pointer converted to a base, and a trait behind a name
+  (`std::is_empty_v<T>`, `std::is_empty<T>::value`) (WP-5834). In a written template-head any
   other clause that selects without a token is accounted for its names and
   operators alone, and such a selection that failed is not shown (WP-5788). The substitution of an alias template or of a
   default template argument, and the operand of `^^`, are not checked for
