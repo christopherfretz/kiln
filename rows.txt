@@ -1,0 +1,1459 @@
+// ---- A-abbrev
+int e(auto q) requires ([](decltype(q)) requires (decltype(q)::v) { return 1; }(q) == 1);
+char (&e(...))[9];
+R<sizeof(e(X{}))> r;
+
+// ---- A-ctl-decltype-alias
+template<class T> using A = decltype([](T *) requires (T::v) { return 1; }((T *)nullptr));
+template<class T> int d(T *, A<T> * = nullptr);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-ctl-nontemplate
+constexpr int f() { return requires { [](X *) requires (X::v) { return 1; }; } ? 4 : 9; }
+R<f()> r;
+
+// ---- A-ctl-ovl-body
+template<class... B> struct O : B... { using B::operator()...; };
+template<class... B> O(B...) -> O<B...>;
+template<class T> constexpr int f() { return O{[](T *) requires (T::v) { return 4; }, [](const void *) { return 9; }}((T *)nullptr); }
+R<f<X>()> r;
+
+// ---- A-disj
+template<class T> int d(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) || (sizeof(T) == 2);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-fnparam-named
+template<class P> struct RP; template<class P> struct RP<P *> { static constexpr bool v = P::v; };
+template<class T> int d(T *q) requires ([](T *) requires (RP<decltype(q)>::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-addr-op
+template<class T> int d(T *) requires requires { &decltype([](T *) requires (T::v) { return 1; })::operator(); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-capture
+template<class T> int d(T *) requires ([] { int n = 1; return requires { [n](T *) requires (T::v) { return n; }((T *)nullptr); }; }());
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-capture-init
+template<class T> int d(T *) requires ([n = 1](T *) requires (T::v) { return n; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-capture-init-named
+template<class T> int d(T *) requires ([n = T{}](T *) requires (decltype(n)::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-capture-local
+template<class T> constexpr int f(T p) { if constexpr (requires { [p](T *) requires (T::v) { return 1; }((T *)nullptr); }) return 4; else return 9; }
+R<f(X{})> r;
+
+// ---- A-lam-conv-ptr
+template<class T> int d(T *) requires requires { static_cast<int (*)(T *)>([](T *) requires (T::v) { return 1; }); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-in-default-targ
+template<class T, class B = decltype([](T *) requires (T::v) { return 1; })> int d(T *) requires (B{}((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-nested
+template<class T> int d(T *) requires ([] { return [](T *) requires (T::v) { return 1; }((T *)nullptr); }() == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-nested-generic
+template<class T> int d(T *) requires ([](auto) { return requires { [](T *) requires (T::v) { return 1; }((T *)nullptr); }; }(0));
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-nested-generic-U
+template<class T> int d(T *) requires ([]<class U>(U *) { return requires { [](U *) requires (U::v) { return 1; }((U *)nullptr); }; }((T *)nullptr));
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-nested-req
+template<class T> int d(T *) requires ([] { return requires { [](T *) requires (T::v) { return 1; }((T *)nullptr); }; }());
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-param-named
+template<class T> int d(T *) requires ([](T *p) requires (sizeof(*p) == 1 && T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-passed
+template<class G, class T> constexpr bool inv = requires(G g, T *p) { g(p); };
+template<class T> int d(T *) requires (inv<decltype([](T *) requires (T::v) { return 1; }), T>);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-plus
+template<class T> int d(T *) requires requires { +[](T *) requires (T::v) { return 1; }; };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-returned
+template<class T> constexpr auto mk() { return [](T *) requires (T::v) { return 1; }; }
+template<class T> int d(T *) requires (mk<T>()((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-returned-generic
+template<class T> constexpr auto mk() { return [](auto) requires (T::v) { return 1; }; }
+template<class T> int d(T *) requires (mk<T>()(0) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-static
+template<class T> int d(T *) requires ([](T *) mutable requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-lam-var
+template<class T> constexpr auto mk = [](T *) requires (T::v) { return 1; };
+template<class T> int d(T *) requires (mk<T>((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-local-class
+template<class T> int d(T *) requires ([] { struct L { static constexpr int f() requires (T::v) { return 4; } static constexpr int f(...) { return 9; } }; return L::f(); }() == 4);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-local-class-nested
+template<class T> int d(T *) requires ([] { struct L { static constexpr auto g() { return [](T *) requires (T::v) { return 1; }; } }; return requires { L::g()((T *)nullptr); }; }());
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-negated
+template<class T> int d(T *) requires (!requires { [](T *) requires (T::v) { return 1; }((T *)nullptr); });
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-nttp
+template<bool B> int e(int) requires ([](int) requires (B) { return 1; }(0) == 1);
+template<bool B> char (&e(...))[9];
+R<sizeof(e<X::v>(0))> r;
+
+// ---- A-overload-in-lam
+template<class... B> struct O : B... { using B::operator()...; };
+template<class... B> O(B...) -> O<B...>;
+template<class T> int d(T *) requires (O{[](T *) requires (T::v) { return 4; }, [](const void *) { return 9; }}((T *)nullptr) == 4);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-overload-order
+template<class T> int d(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(T *))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-pack
+template<class T, class... Ts> int e(T *, Ts *...) requires ([](Ts *...) requires (Ts::v && ...) { return 1; }(((Ts *)nullptr)...) == 1);
+template<class T> char (&e(...))[9];
+R<sizeof(e<S>((S *)nullptr, (S *)nullptr, (X *)nullptr))> r;
+
+// ---- A-pack-expanded
+template<class T, class... Ts> int e(T *, Ts *...) requires (([](Ts *) requires (Ts::v) { return 1; }((Ts *)nullptr) == 1) && ...);
+template<class T> char (&e(...))[9];
+R<sizeof(e<S>((S *)nullptr, (S *)nullptr, (X *)nullptr))> r;
+
+// ---- A-sf-hard-body
+template<class T> int d(T *) requires ([](T *) requires (T::v) { return T::nope; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-sf-hard-inst
+template<class T> struct H { static constexpr bool v = T::nope; };
+template<class T> int d(T *) requires ([](T *) requires (H<T>::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-sf-member
+template<class T> int d(T *) requires ([](T *) requires (T::nope) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-sf-member-generic
+template<class T> int d(T *) requires ([](auto) requires (T::nope) { return 1; }(0) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-sf-nonbool
+template<class T> int d(T *) requires ([](T *) requires (T::v + 0) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-sf-nonconst
+template<class T> bool rt();
+template<class T> int d(T *) requires ([](T *) requires (rt<T>()) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- A-sf-type
+struct W { }; 
+template<class T> int d(T *) requires ([](T *) requires (T::v && sizeof(typename T::nope)) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- alias-req-auto
+template<class T> requires ([](V auto) { return 1; }(T{}) == 1) using A = T;
+template<class T> int d(A<T> *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- alias-req-gtrail
+template<class T> requires ([](auto) requires (T::v) { return 1; }(0) == 1) using A = T;
+template<class T> int d(A<T> *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- alias-req-gtrailp
+template<class T> requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) using A = T;
+template<class T> int d(A<T> *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- alias-req-head
+template<class T> requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) using A = T;
+template<class T> int d(A<T> *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- alias-req-headT
+template<class T> requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) using A = T;
+template<class T> int d(A<T> *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- alias-req-trail
+template<class T> requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) using A = T;
+template<class T> int d(A<T> *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- alias-req-typec
+template<class T> requires ([]<V U>(U) { return 1; }(T{}) == 1) using A = T;
+template<class T> int d(A<T> *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- class-partial-auto
+template<class T> struct D { char x[9]; };
+template<class T> requires ([](V auto) { return 1; }(T{}) == 1) struct D<T> { char x[4]; };
+R<sizeof(D<X>)> r;
+
+// ---- class-partial-gtrail
+template<class T> struct D { char x[9]; };
+template<class T> requires ([](auto) requires (T::v) { return 1; }(0) == 1) struct D<T> { char x[4]; };
+R<sizeof(D<X>)> r;
+
+// ---- class-partial-gtrailp
+template<class T> struct D { char x[9]; };
+template<class T> requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) struct D<T> { char x[4]; };
+R<sizeof(D<X>)> r;
+
+// ---- class-partial-head
+template<class T> struct D { char x[9]; };
+template<class T> requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) struct D<T> { char x[4]; };
+R<sizeof(D<X>)> r;
+
+// ---- class-partial-headT
+template<class T> struct D { char x[9]; };
+template<class T> requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) struct D<T> { char x[4]; };
+R<sizeof(D<X>)> r;
+
+// ---- class-partial-trail
+template<class T> struct D { char x[9]; };
+template<class T> requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) struct D<T> { char x[4]; };
+R<sizeof(D<X>)> r;
+
+// ---- class-partial-typec
+template<class T> struct D { char x[9]; };
+template<class T> requires ([]<V U>(U) { return 1; }(T{}) == 1) struct D<T> { char x[4]; };
+R<sizeof(D<X>)> r;
+
+// ---- concept-auto
+template<class T> concept C = ([](V auto) { return 1; }(T{}) == 1);
+template<class T> requires C<T> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-gtrail
+template<class T> concept C = ([](auto) requires (T::v) { return 1; }(0) == 1);
+template<class T> requires C<T> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-gtrailp
+template<class T> concept C = ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1);
+template<class T> requires C<T> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-head
+template<class T> concept C = ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1);
+template<class T> requires C<T> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-headT
+template<class T> concept C = ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1);
+template<class T> requires C<T> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-trail
+template<class T> concept C = ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> requires C<T> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-trailing-auto
+template<class T> concept C = ([](V auto) { return 1; }(T{}) == 1);
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-trailing-gtrail
+template<class T> concept C = ([](auto) requires (T::v) { return 1; }(0) == 1);
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-trailing-gtrailp
+template<class T> concept C = ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1);
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-trailing-head
+template<class T> concept C = ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1);
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-trailing-headT
+template<class T> concept C = ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1);
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-trailing-trail
+template<class T> concept C = ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-trailing-typec
+template<class T> concept C = ([]<V U>(U) { return 1; }(T{}) == 1);
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- concept-typec
+template<class T> concept C = ([]<V U>(U) { return 1; }(T{}) == 1);
+template<class T> requires C<T> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- ctad-guide-auto
+template<class T> struct K { K(...); };
+template<class T> K(T *) -> K<int[4]>;
+template<class T> requires ([](V auto) { return 1; }(T{}) == 1) K(T *) -> K<char>;
+template<class T> struct Z; template<> struct Z<K<char>> { static constexpr int n = 4; }; template<> struct Z<K<int[4]>> { static constexpr int n = 9; };
+R<Z<decltype(K((X *)nullptr))>::n> r;
+
+// ---- ctad-guide-gtrail
+template<class T> struct K { K(...); };
+template<class T> K(T *) -> K<int[4]>;
+template<class T> requires ([](auto) requires (T::v) { return 1; }(0) == 1) K(T *) -> K<char>;
+template<class T> struct Z; template<> struct Z<K<char>> { static constexpr int n = 4; }; template<> struct Z<K<int[4]>> { static constexpr int n = 9; };
+R<Z<decltype(K((X *)nullptr))>::n> r;
+
+// ---- ctad-guide-gtrailp
+template<class T> struct K { K(...); };
+template<class T> K(T *) -> K<int[4]>;
+template<class T> requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) K(T *) -> K<char>;
+template<class T> struct Z; template<> struct Z<K<char>> { static constexpr int n = 4; }; template<> struct Z<K<int[4]>> { static constexpr int n = 9; };
+R<Z<decltype(K((X *)nullptr))>::n> r;
+
+// ---- ctad-guide-head
+template<class T> struct K { K(...); };
+template<class T> K(T *) -> K<int[4]>;
+template<class T> requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) K(T *) -> K<char>;
+template<class T> struct Z; template<> struct Z<K<char>> { static constexpr int n = 4; }; template<> struct Z<K<int[4]>> { static constexpr int n = 9; };
+R<Z<decltype(K((X *)nullptr))>::n> r;
+
+// ---- ctad-guide-headT
+template<class T> struct K { K(...); };
+template<class T> K(T *) -> K<int[4]>;
+template<class T> requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) K(T *) -> K<char>;
+template<class T> struct Z; template<> struct Z<K<char>> { static constexpr int n = 4; }; template<> struct Z<K<int[4]>> { static constexpr int n = 9; };
+R<Z<decltype(K((X *)nullptr))>::n> r;
+
+// ---- ctad-guide-trail
+template<class T> struct K { K(...); };
+template<class T> K(T *) -> K<int[4]>;
+template<class T> requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) K(T *) -> K<char>;
+template<class T> struct Z; template<> struct Z<K<char>> { static constexpr int n = 4; }; template<> struct Z<K<int[4]>> { static constexpr int n = 9; };
+R<Z<decltype(K((X *)nullptr))>::n> r;
+
+// ---- ctad-guide-typec
+template<class T> struct K { K(...); };
+template<class T> K(T *) -> K<int[4]>;
+template<class T> requires ([]<V U>(U) { return 1; }(T{}) == 1) K(T *) -> K<char>;
+template<class T> struct Z; template<> struct Z<K<char>> { static constexpr int n = 4; }; template<> struct Z<K<int[4]>> { static constexpr int n = 9; };
+R<Z<decltype(K((X *)nullptr))>::n> r;
+
+// ---- ctl-body-direct-auto
+template<class T> constexpr int f() { return ([](V auto) { return 1; }(T{}) == 1) ? 4 : 5; }
+R<f<X>()> r;
+
+// ---- ctl-body-direct-gtrail
+template<class T> constexpr int f() { return ([](auto) requires (T::v) { return 1; }(0) == 1) ? 4 : 5; }
+R<f<X>()> r;
+
+// ---- ctl-body-direct-gtrailp
+template<class T> constexpr int f() { return ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) ? 4 : 5; }
+R<f<X>()> r;
+
+// ---- ctl-body-direct-head
+template<class T> constexpr int f() { return ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) ? 4 : 5; }
+R<f<X>()> r;
+
+// ---- ctl-body-direct-headT
+template<class T> constexpr int f() { return ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) ? 4 : 5; }
+R<f<X>()> r;
+
+// ---- ctl-body-direct-trail
+template<class T> constexpr int f() { return ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) ? 4 : 5; }
+R<f<X>()> r;
+
+// ---- ctl-body-direct-typec
+template<class T> constexpr int f() { return ([]<V U>(U) { return 1; }(T{}) == 1) ? 4 : 5; }
+R<f<X>()> r;
+
+// ---- ctl-body-ifc-auto
+template<class T> constexpr int f() { if constexpr (requires { [](V auto) { return 1; }(T{}) == 1; }) return 4; else return 9; }
+R<f<X>()> r;
+
+// ---- ctl-body-ifc-gtrail
+template<class T> constexpr int f() { if constexpr (requires { [](auto) requires (T::v) { return 1; }(0) == 1; }) return 4; else return 9; }
+R<f<X>()> r;
+
+// ---- ctl-body-ifc-gtrailp
+template<class T> constexpr int f() { if constexpr (requires { [](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1; }) return 4; else return 9; }
+R<f<X>()> r;
+
+// ---- ctl-body-ifc-head
+template<class T> constexpr int f() { if constexpr (requires { []<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1; }) return 4; else return 9; }
+R<f<X>()> r;
+
+// ---- ctl-body-ifc-headT
+template<class T> constexpr int f() { if constexpr (requires { []<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1; }) return 4; else return 9; }
+R<f<X>()> r;
+
+// ---- ctl-body-ifc-trail
+template<class T> constexpr int f() { if constexpr (requires { [](T *) requires (T::v) { return 1; }((T *)nullptr) == 1; }) return 4; else return 9; }
+R<f<X>()> r;
+
+// ---- ctl-body-ifc-typec
+template<class T> constexpr int f() { if constexpr (requires { []<V U>(U) { return 1; }(T{}) == 1; }) return 4; else return 9; }
+R<f<X>()> r;
+
+// ---- ctl-body-reqvar-auto
+template<class T> constexpr bool f = requires { [](V auto) { return 1; }(T{}) == 1; };
+R<f<X> ? 4 : 9> r;
+
+// ---- ctl-body-reqvar-gtrail
+template<class T> constexpr bool f = requires { [](auto) requires (T::v) { return 1; }(0) == 1; };
+R<f<X> ? 4 : 9> r;
+
+// ---- ctl-body-reqvar-gtrailp
+template<class T> constexpr bool f = requires { [](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1; };
+R<f<X> ? 4 : 9> r;
+
+// ---- ctl-body-reqvar-head
+template<class T> constexpr bool f = requires { []<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1; };
+R<f<X> ? 4 : 9> r;
+
+// ---- ctl-body-reqvar-headT
+template<class T> constexpr bool f = requires { []<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1; };
+R<f<X> ? 4 : 9> r;
+
+// ---- ctl-body-reqvar-trail
+template<class T> constexpr bool f = requires { [](T *) requires (T::v) { return 1; }((T *)nullptr) == 1; };
+R<f<X> ? 4 : 9> r;
+
+// ---- ctl-body-reqvar-typec
+template<class T> constexpr bool f = requires { []<V U>(U) { return 1; }(T{}) == 1; };
+R<f<X> ? 4 : 9> r;
+
+// ---- ctl-class-member-auto
+template<class T> struct Y { static constexpr bool b = requires { [](V auto) { return 1; }(T{}) == 1; }; };
+R<Y<X>::b ? 4 : 9> r;
+
+// ---- ctl-class-member-gtrail
+template<class T> struct Y { static constexpr bool b = requires { [](auto) requires (T::v) { return 1; }(0) == 1; }; };
+R<Y<X>::b ? 4 : 9> r;
+
+// ---- ctl-class-member-gtrailp
+template<class T> struct Y { static constexpr bool b = requires { [](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1; }; };
+R<Y<X>::b ? 4 : 9> r;
+
+// ---- ctl-class-member-head
+template<class T> struct Y { static constexpr bool b = requires { []<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1; }; };
+R<Y<X>::b ? 4 : 9> r;
+
+// ---- ctl-class-member-headT
+template<class T> struct Y { static constexpr bool b = requires { []<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1; }; };
+R<Y<X>::b ? 4 : 9> r;
+
+// ---- ctl-class-member-trail
+template<class T> struct Y { static constexpr bool b = requires { [](T *) requires (T::v) { return 1; }((T *)nullptr) == 1; }; };
+R<Y<X>::b ? 4 : 9> r;
+
+// ---- ctl-class-member-typec
+template<class T> struct Y { static constexpr bool b = requires { []<V U>(U) { return 1; }(T{}) == 1; }; };
+R<Y<X>::b ? 4 : 9> r;
+
+// ---- ctl-sassert-auto
+template<class T> struct Y { static_assert([](V auto) { return 1; }(T{}) == 1); static constexpr int n = 4; };
+R<Y<X>::n> r;
+
+// ---- ctl-sassert-gtrail
+template<class T> struct Y { static_assert([](auto) requires (T::v) { return 1; }(0) == 1); static constexpr int n = 4; };
+R<Y<X>::n> r;
+
+// ---- ctl-sassert-gtrailp
+template<class T> struct Y { static_assert([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1); static constexpr int n = 4; };
+R<Y<X>::n> r;
+
+// ---- ctl-sassert-head
+template<class T> struct Y { static_assert([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1); static constexpr int n = 4; };
+R<Y<X>::n> r;
+
+// ---- ctl-sassert-headT
+template<class T> struct Y { static_assert([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1); static constexpr int n = 4; };
+R<Y<X>::n> r;
+
+// ---- ctl-sassert-trail
+template<class T> struct Y { static_assert([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1); static constexpr int n = 4; };
+R<Y<X>::n> r;
+
+// ---- ctl-sassert-typec
+template<class T> struct Y { static_assert([]<V U>(U) { return 1; }(T{}) == 1); static constexpr int n = 4; };
+R<Y<X>::n> r;
+
+// ---- ctor-tmpl-auto
+template<class T> struct K { template<class U> requires ([](V auto) { return 1; }(T{}) == 1) K(U *); };
+template<class T> int d(T *) requires requires { K<T>((int *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- ctor-tmpl-gtrail
+template<class T> struct K { template<class U> requires ([](auto) requires (T::v) { return 1; }(0) == 1) K(U *); };
+template<class T> int d(T *) requires requires { K<T>((int *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- ctor-tmpl-gtrailp
+template<class T> struct K { template<class U> requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) K(U *); };
+template<class T> int d(T *) requires requires { K<T>((int *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- ctor-tmpl-head
+template<class T> struct K { template<class U> requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) K(U *); };
+template<class T> int d(T *) requires requires { K<T>((int *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- ctor-tmpl-headT
+template<class T> struct K { template<class U> requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) K(U *); };
+template<class T> int d(T *) requires requires { K<T>((int *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- ctor-tmpl-trail
+template<class T> struct K { template<class U> requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) K(U *); };
+template<class T> int d(T *) requires requires { K<T>((int *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- ctor-tmpl-typec
+template<class T> struct K { template<class U> requires ([]<V U>(U) { return 1; }(T{}) == 1) K(U *); };
+template<class T> int d(T *) requires requires { K<T>((int *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-param-auto
+template<class T> int d(T *, decltype([](V auto) { return 1; }(T{}) == 1) = true);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-param-gtrail
+template<class T> int d(T *, decltype([](auto) requires (T::v) { return 1; }(0) == 1) = true);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-param-gtrailp
+template<class T> int d(T *, decltype([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) = true);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-param-head
+template<class T> int d(T *, decltype([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) = true);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-param-headT
+template<class T> int d(T *, decltype([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) = true);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-param-trail
+template<class T> int d(T *, decltype([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) = true);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-param-typec
+template<class T> int d(T *, decltype([]<V U>(U) { return 1; }(T{}) == 1) = true);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-ret-auto
+template<class T> auto d(T *) -> decltype(([](V auto) { return 1; }(T{}) == 1), 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-ret-gtrail
+template<class T> auto d(T *) -> decltype(([](auto) requires (T::v) { return 1; }(0) == 1), 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-ret-gtrailp
+template<class T> auto d(T *) -> decltype(([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1), 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-ret-head
+template<class T> auto d(T *) -> decltype(([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1), 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-ret-headT
+template<class T> auto d(T *) -> decltype(([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1), 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-ret-trail
+template<class T> auto d(T *) -> decltype(([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1), 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- decltype-ret-typec
+template<class T> auto d(T *) -> decltype(([]<V U>(U) { return 1; }(T{}) == 1), 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-auto
+template<class T, bool B = ([](V auto) { return 1; }(T{}) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-gtrail
+template<class T, bool B = ([](auto) requires (T::v) { return 1; }(0) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-gtrailp
+template<class T, bool B = ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-head
+template<class T, bool B = ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-headT
+template<class T, bool B = ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-trail
+template<class T, bool B = ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-type-auto
+template<class T, class B = decltype([](V auto) { return 1; }(T{}) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-type-gtrail
+template<class T, class B = decltype([](auto) requires (T::v) { return 1; }(0) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-type-gtrailp
+template<class T, class B = decltype([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-type-head
+template<class T, class B = decltype([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-type-headT
+template<class T, class B = decltype([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-type-trail
+template<class T, class B = decltype([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-type-typec
+template<class T, class B = decltype([]<V U>(U) { return 1; }(T{}) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- default-targ-typec
+template<class T, bool B = ([]<V U>(U) { return 1; }(T{}) == 1)> int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-head-auto
+template<class T> requires ([](V auto) { return 1; }(T{}) == 1) int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-head-gtrail
+template<class T> requires ([](auto) requires (T::v) { return 1; }(0) == 1) int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-head-gtrailp
+template<class T> requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-head-head
+template<class T> requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-head-headT
+template<class T> requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-head-trail
+template<class T> requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-head-typec
+template<class T> requires ([]<V U>(U) { return 1; }(T{}) == 1) int d(T *);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-trailing-auto
+template<class T> int d(T *) requires ([](V auto) { return 1; }(T{}) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-trailing-gtrail
+template<class T> int d(T *) requires ([](auto) requires (T::v) { return 1; }(0) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-trailing-gtrailp
+template<class T> int d(T *) requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-trailing-head
+template<class T> int d(T *) requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-trailing-headT
+template<class T> int d(T *) requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-trailing-trail
+template<class T> int d(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- fn-trailing-typec
+template<class T> int d(T *) requires ([]<V U>(U) { return 1; }(T{}) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- friend-fn-auto
+template<class T> struct M { friend int ff(M) requires ([](V auto) { return 1; }(T{}) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}))> r;
+
+// ---- friend-fn-gtrail
+template<class T> struct M { friend int ff(M) requires ([](auto) requires (T::v) { return 1; }(0) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}))> r;
+
+// ---- friend-fn-gtrailp
+template<class T> struct M { friend int ff(M) requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}))> r;
+
+// ---- friend-fn-head
+template<class T> struct M { friend int ff(M) requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}))> r;
+
+// ---- friend-fn-headT
+template<class T> struct M { friend int ff(M) requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}))> r;
+
+// ---- friend-fn-trail
+template<class T> struct M { friend int ff(M) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}))> r;
+
+// ---- friend-fn-typec
+template<class T> struct M { friend int ff(M) requires ([]<V U>(U) { return 1; }(T{}) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}))> r;
+
+// ---- friend-tmpl-auto
+template<class T> struct M { template<class U> friend int ff(M, U) requires ([](V auto) { return 1; }(T{}) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}, 0))> r;
+
+// ---- friend-tmpl-gtrail
+template<class T> struct M { template<class U> friend int ff(M, U) requires ([](auto) requires (T::v) { return 1; }(0) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}, 0))> r;
+
+// ---- friend-tmpl-gtrailp
+template<class T> struct M { template<class U> friend int ff(M, U) requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}, 0))> r;
+
+// ---- friend-tmpl-head
+template<class T> struct M { template<class U> friend int ff(M, U) requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}, 0))> r;
+
+// ---- friend-tmpl-headT
+template<class T> struct M { template<class U> friend int ff(M, U) requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}, 0))> r;
+
+// ---- friend-tmpl-trail
+template<class T> struct M { template<class U> friend int ff(M, U) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}, 0))> r;
+
+// ---- friend-tmpl-typec
+template<class T> struct M { template<class U> friend int ff(M, U) requires ([]<V U>(U) { return 1; }(T{}) == 1) { return 0; } };
+char (&ff(...))[9];
+R<sizeof(ff(M<X>{}, 0))> r;
+
+// ---- member-fn-auto
+template<class T> struct M { static int d(int) requires ([](V auto) { return 1; }(T{}) == 1); static char (&d(...))[9]; };
+R<sizeof(M<X>::d(0))> r;
+
+// ---- member-fn-gtrail
+template<class T> struct M { static int d(int) requires ([](auto) requires (T::v) { return 1; }(0) == 1); static char (&d(...))[9]; };
+R<sizeof(M<X>::d(0))> r;
+
+// ---- member-fn-gtrailp
+template<class T> struct M { static int d(int) requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1); static char (&d(...))[9]; };
+R<sizeof(M<X>::d(0))> r;
+
+// ---- member-fn-head
+template<class T> struct M { static int d(int) requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1); static char (&d(...))[9]; };
+R<sizeof(M<X>::d(0))> r;
+
+// ---- member-fn-headT
+template<class T> struct M { static int d(int) requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1); static char (&d(...))[9]; };
+R<sizeof(M<X>::d(0))> r;
+
+// ---- member-fn-trail
+template<class T> struct M { static int d(int) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1); static char (&d(...))[9]; };
+R<sizeof(M<X>::d(0))> r;
+
+// ---- member-fn-typec
+template<class T> struct M { static int d(int) requires ([]<V U>(U) { return 1; }(T{}) == 1); static char (&d(...))[9]; };
+R<sizeof(M<X>::d(0))> r;
+
+// ---- member-tmpl-U-auto
+template<class Q> struct M { template<class T> static int d(T *) requires ([](V auto) { return 1; }(T{}) == 1); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-U-gtrail
+template<class Q> struct M { template<class T> static int d(T *) requires ([](auto) requires (T::v) { return 1; }(0) == 1); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-U-gtrailp
+template<class Q> struct M { template<class T> static int d(T *) requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-U-head
+template<class Q> struct M { template<class T> static int d(T *) requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-U-headT
+template<class Q> struct M { template<class T> static int d(T *) requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-U-trail
+template<class Q> struct M { template<class T> static int d(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-U-typec
+template<class Q> struct M { template<class T> static int d(T *) requires ([]<V U>(U) { return 1; }(T{}) == 1); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-auto
+template<class T> struct M { template<class U> static int d(U) requires ([](V auto) { return 1; }(T{}) == 1); template<class U> static char (&d(...))[9]; };
+R<sizeof(M<X>::template d<int>(0))> r;
+
+// ---- member-tmpl-gtrail
+template<class T> struct M { template<class U> static int d(U) requires ([](auto) requires (T::v) { return 1; }(0) == 1); template<class U> static char (&d(...))[9]; };
+R<sizeof(M<X>::template d<int>(0))> r;
+
+// ---- member-tmpl-gtrailp
+template<class T> struct M { template<class U> static int d(U) requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1); template<class U> static char (&d(...))[9]; };
+R<sizeof(M<X>::template d<int>(0))> r;
+
+// ---- member-tmpl-head
+template<class T> struct M { template<class U> static int d(U) requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1); template<class U> static char (&d(...))[9]; };
+R<sizeof(M<X>::template d<int>(0))> r;
+
+// ---- member-tmpl-head-auto
+template<class Q> struct M { template<class T> requires ([](V auto) { return 1; }(T{}) == 1) static int d(T *); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-head-gtrail
+template<class Q> struct M { template<class T> requires ([](auto) requires (T::v) { return 1; }(0) == 1) static int d(T *); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-head-gtrailp
+template<class Q> struct M { template<class T> requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) static int d(T *); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-head-head
+template<class Q> struct M { template<class T> requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) static int d(T *); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-head-headT
+template<class Q> struct M { template<class T> requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) static int d(T *); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-head-trail
+template<class Q> struct M { template<class T> requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) static int d(T *); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-head-typec
+template<class Q> struct M { template<class T> requires ([]<V U>(U) { return 1; }(T{}) == 1) static int d(T *); template<class T> static char (&d(...))[9]; };
+R<sizeof(M<int>::d<X>((X *)nullptr))> r;
+
+// ---- member-tmpl-headT
+template<class T> struct M { template<class U> static int d(U) requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1); template<class U> static char (&d(...))[9]; };
+R<sizeof(M<X>::template d<int>(0))> r;
+
+// ---- member-tmpl-trail
+template<class T> struct M { template<class U> static int d(U) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1); template<class U> static char (&d(...))[9]; };
+R<sizeof(M<X>::template d<int>(0))> r;
+
+// ---- member-tmpl-typec
+template<class T> struct M { template<class U> static int d(U) requires ([]<V U>(U) { return 1; }(T{}) == 1); template<class U> static char (&d(...))[9]; };
+R<sizeof(M<X>::template d<int>(0))> r;
+
+// ---- nested-req-concept-auto
+template<class T> concept C = requires { requires ([](V auto) { return 1; }(T{}) == 1); };
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-concept-gtrail
+template<class T> concept C = requires { requires ([](auto) requires (T::v) { return 1; }(0) == 1); };
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-concept-gtrailp
+template<class T> concept C = requires { requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1); };
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-concept-head
+template<class T> concept C = requires { requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1); };
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-concept-headT
+template<class T> concept C = requires { requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1); };
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-concept-trail
+template<class T> concept C = requires { requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1); };
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-concept-typec
+template<class T> concept C = requires { requires ([]<V U>(U) { return 1; }(T{}) == 1); };
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-fn-auto
+template<class T> int d(T *) requires requires { requires ([](V auto) { return 1; }(T{}) == 1); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-fn-gtrail
+template<class T> int d(T *) requires requires { requires ([](auto) requires (T::v) { return 1; }(0) == 1); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-fn-gtrailp
+template<class T> int d(T *) requires requires { requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-fn-head
+template<class T> int d(T *) requires requires { requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-fn-headT
+template<class T> int d(T *) requires requires { requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-fn-trail
+template<class T> int d(T *) requires requires { requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- nested-req-fn-typec
+template<class T> int d(T *) requires requires { requires ([]<V U>(U) { return 1; }(T{}) == 1); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- noexcept-in-clause-auto
+template<class T> int d(T *) requires (noexcept([](V auto) { return 1; }(T{}) == 1) || true) && (sizeof([](V auto) { return 1; }(T{}) == 1) > 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- noexcept-in-clause-gtrail
+template<class T> int d(T *) requires (noexcept([](auto) requires (T::v) { return 1; }(0) == 1) || true) && (sizeof([](auto) requires (T::v) { return 1; }(0) == 1) > 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- noexcept-in-clause-gtrailp
+template<class T> int d(T *) requires (noexcept([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) || true) && (sizeof([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) > 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- noexcept-in-clause-head
+template<class T> int d(T *) requires (noexcept([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) || true) && (sizeof([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) > 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- noexcept-in-clause-headT
+template<class T> int d(T *) requires (noexcept([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) || true) && (sizeof([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) > 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- noexcept-in-clause-trail
+template<class T> int d(T *) requires (noexcept([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) || true) && (sizeof([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) > 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- noexcept-in-clause-typec
+template<class T> int d(T *) requires (noexcept([]<V U>(U) { return 1; }(T{}) == 1) || true) && (sizeof([]<V U>(U) { return 1; }(T{}) == 1) > 0);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- noexcept-spec-auto
+template<class T> int d(T *) noexcept([](V auto) { return 1; }(T{}) == 1);
+template<class T> char (&d(...))[9];
+R<noexcept(d<X>((X *)nullptr)) ? 4 : 5> r;
+
+// ---- noexcept-spec-gtrail
+template<class T> int d(T *) noexcept([](auto) requires (T::v) { return 1; }(0) == 1);
+template<class T> char (&d(...))[9];
+R<noexcept(d<X>((X *)nullptr)) ? 4 : 5> r;
+
+// ---- noexcept-spec-gtrailp
+template<class T> int d(T *) noexcept([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1);
+template<class T> char (&d(...))[9];
+R<noexcept(d<X>((X *)nullptr)) ? 4 : 5> r;
+
+// ---- noexcept-spec-head
+template<class T> int d(T *) noexcept([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<noexcept(d<X>((X *)nullptr)) ? 4 : 5> r;
+
+// ---- noexcept-spec-headT
+template<class T> int d(T *) noexcept([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<noexcept(d<X>((X *)nullptr)) ? 4 : 5> r;
+
+// ---- noexcept-spec-trail
+template<class T> int d(T *) noexcept([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<noexcept(d<X>((X *)nullptr)) ? 4 : 5> r;
+
+// ---- noexcept-spec-typec
+template<class T> int d(T *) noexcept([]<V U>(U) { return 1; }(T{}) == 1);
+template<class T> char (&d(...))[9];
+R<noexcept(d<X>((X *)nullptr)) ? 4 : 5> r;
+
+// ---- outer-generic-lambda-auto
+constexpr auto g = []<class T>(T *) requires ([](V auto) { return 1; }(T{}) == 1) { return 1; };
+template<class T> int d(T *) requires requires { g((T *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- outer-generic-lambda-gtrail
+constexpr auto g = []<class T>(T *) requires ([](auto) requires (T::v) { return 1; }(0) == 1) { return 1; };
+template<class T> int d(T *) requires requires { g((T *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- outer-generic-lambda-gtrailp
+constexpr auto g = []<class T>(T *) requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) { return 1; };
+template<class T> int d(T *) requires requires { g((T *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- outer-generic-lambda-head
+constexpr auto g = []<class T>(T *) requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) { return 1; };
+template<class T> int d(T *) requires requires { g((T *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- outer-generic-lambda-headT
+constexpr auto g = []<class T>(T *) requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) { return 1; };
+template<class T> int d(T *) requires requires { g((T *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- outer-generic-lambda-trail
+constexpr auto g = []<class T>(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) { return 1; };
+template<class T> int d(T *) requires requires { g((T *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- outer-generic-lambda-typec
+constexpr auto g = []<class T>(T *) requires ([]<V U>(U) { return 1; }(T{}) == 1) { return 1; };
+template<class T> int d(T *) requires requires { g((T *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- simple-req-fn-auto
+template<class T> int d(T *) requires requires { [](V auto) { return 1; }(T{}) == 1; };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- simple-req-fn-gtrail
+template<class T> int d(T *) requires requires { [](auto) requires (T::v) { return 1; }(0) == 1; };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- simple-req-fn-gtrailp
+template<class T> int d(T *) requires requires { [](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1; };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- simple-req-fn-head
+template<class T> int d(T *) requires requires { []<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1; };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- simple-req-fn-headT
+template<class T> int d(T *) requires requires { []<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1; };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- simple-req-fn-trail
+template<class T> int d(T *) requires requires { [](T *) requires (T::v) { return 1; }((T *)nullptr) == 1; };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- simple-req-fn-typec
+template<class T> int d(T *) requires requires { []<V U>(U) { return 1; }(T{}) == 1; };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- var-partial-auto
+template<class T> constexpr int D = 9;
+template<class T> requires ([](V auto) { return 1; }(T{}) == 1) constexpr int D<T> = 4;
+R<D<X>> r;
+
+// ---- var-partial-gtrail
+template<class T> constexpr int D = 9;
+template<class T> requires ([](auto) requires (T::v) { return 1; }(0) == 1) constexpr int D<T> = 4;
+R<D<X>> r;
+
+// ---- var-partial-gtrailp
+template<class T> constexpr int D = 9;
+template<class T> requires ([](auto p) requires (decltype(p)::v) { return 1; }(T{}) == 1) constexpr int D<T> = 4;
+R<D<X>> r;
+
+// ---- var-partial-head
+template<class T> constexpr int D = 9;
+template<class T> requires ([]<class U> requires (U::v) (U *) { return 1; }((T *)nullptr) == 1) constexpr int D<T> = 4;
+R<D<X>> r;
+
+// ---- var-partial-headT
+template<class T> constexpr int D = 9;
+template<class T> requires ([]<class U> requires (T::v) (U *) { return 1; }((T *)nullptr) == 1) constexpr int D<T> = 4;
+R<D<X>> r;
+
+// ---- var-partial-trail
+template<class T> constexpr int D = 9;
+template<class T> requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) constexpr int D<T> = 4;
+R<D<X>> r;
+
+// ---- var-partial-typec
+template<class T> constexpr int D = 9;
+template<class T> requires ([]<V U>(U) { return 1; }(T{}) == 1) constexpr int D<T> = 4;
+R<D<X>> r;
+
+// ---- B-addr-of
+template<class T> int d(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+template<class T, class = decltype(static_cast<int (*)(T *)>(&d<T>))> char (*g(int))[4]; template<class T> char (*g(...))[9];
+R<sizeof(*g<X>(0))> r;
+
+// ---- B-alias-lam
+template<class T> using L = decltype([](T *) requires (T::v) { return 1; });
+template<class T> int d(T *) requires (L<T>{}((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-capture-pack
+template<class... Ts> int d(Ts *...) requires ([...n = Ts{}](int) requires (decltype(n)::v && ...) { return 1; }(0) == 1);
+template<class... Ts> char (&d(...))[9];
+R<sizeof(d<S, X>((S *)nullptr, (X *)nullptr))> r;
+
+// ---- B-class-both
+template<class T> struct M { static constexpr bool w = T::v; template<class U> static int d(U *) requires ([](U *) requires (U::v && M<U>::w && w) { return 1; }((U *)nullptr) == 1); template<class U> static char (&d(...))[9]; };
+R<sizeof(M<S>::template d<X>((X *)nullptr))> r;
+
+// ---- B-class-static
+template<class T> struct M { static constexpr bool w = T::v; template<class U> static int d(U) requires ([](int) requires (w) { return 1; }(0) == 1); template<class U> static char (&d(...))[9]; };
+R<sizeof(M<X>::template d<int>(0))> r;
+
+// ---- B-clause-and-or
+template<class T> int d(T *) requires ([](T *) requires (sizeof(T) == 1 && (T::v || sizeof(T) == 2)) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-clause-concept
+template<class T> int d(T *) requires ([](T *) requires V<T> { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-clause-fn
+template<class T> int e(T *) requires (T::v);
+template<class T> int d(T *) requires ([](T *p) requires requires { e(p); } { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-clause-lambda
+template<class T> int d(T *) requires ([](T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-clause-requires
+template<class T> int d(T *) requires ([](T *) requires requires { requires T::v; } { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-consteval-lam
+template<class T> int d(T *) requires ([](T *) consteval requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-conv-tmpl
+template<class T> struct K { template<class U> requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) operator U *(); };
+template<class T> int d(T *) requires requires(K<T> k) { static_cast<int *>(k); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-default-fnarg
+template<class T> constexpr bool h(T *, int = [](T *) requires (T::v) { return 1; }((T *)nullptr)) { return true; }
+template<class T> int d(T *) requires (h((T *)nullptr));
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-explicit-inst
+template<class T> int d(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) { return 0; }
+template int d(X *);
+R<4> r;
+
+// ---- B-explicit-spec
+template<class T> int d(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) { return 0; }
+template<> int d(X *);
+R<4> r;
+
+// ---- B-fnparam-generic
+template<class T> int d(T q) requires ([](auto) requires (decltype(q)::v) { return 1; }(0) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>(X{}))> r;
+
+// ---- B-fnparam-obj
+template<class T> int d(T q) requires ([](T *) requires (decltype(q)::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>(X{}))> r;
+
+// ---- B-fnparam-pack
+template<class... Ts> int d(Ts... q) requires ([](int) requires (decltype(q)::v && ...) { return 1; }(0) == 1);
+template<class... Ts> char (&d(...))[9];
+R<sizeof(d<S, X>(S{}, X{}))> r;
+
+// ---- B-fold-or
+template<class... Ts> int d(Ts *...) requires (([](Ts *) requires (Ts::v) { return 1; }((Ts *)nullptr) == 1) || ...);
+template<class... Ts> char (&d(...))[9];
+R<sizeof(d<N, X>((N *)nullptr, (X *)nullptr))> r;
+
+// ---- B-in-body-call
+template<class T> int d(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+template<class T> constexpr int f() { return sizeof(d<T>((T *)nullptr)); }
+R<f<X>()> r;
+
+// ---- B-lam-default-arg
+template<class T> int d(T *) requires ([](T *, int = 0) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-lam-variadic
+template<class T> int d(T *) requires ([](T *, ...) requires (T::v) { return 1; }((T *)nullptr, 1) == 1);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-local-class-int
+template<class T> int d(T *) requires ([] { struct L { static constexpr int f(int) requires (T::v) { return 4; } static constexpr int f(...) { return 9; } }; return L::f(0); }() == 4);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-memfn-local-in-gl
+template<class T> int d(T *) requires ([](auto) { struct L { static constexpr int f(int) requires (T::v) { return 4; } static constexpr int f(...) { return 9; } }; return L::f(0); }(0) == 4);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-nested-class-tmpl
+template<class A> struct P { template<class Q> struct M { template<class T> static int d(T *) requires ([](T *) requires (T::v && A::v && Q::v) { return 1; }((T *)nullptr) == 1); template<class T> static char (&d(...))[9]; }; };
+R<sizeof(P<S>::M<S>::d<X>((X *)nullptr))> r;
+
+// ---- B-nontmpl-class
+struct M { template<class T> static int d(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1); template<class T> static char (&d(...))[9]; };
+R<sizeof(M::d<X>((X *)nullptr))> r;
+
+// ---- B-operator
+template<class T> int operator+(T, T) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> int d(T *) requires requires(T t) { t + t; };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-ordering
+template<class T> concept C1 = sizeof(T) == 1;
+template<class T> requires C1<T> char (&d(T *))[9];
+template<class T> requires C1<T> && ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1) int d(T *);
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-outer-glam-param
+template<class T> int d(T *) requires ([](auto t) { return requires { [](T *) requires (decltype(t)::v) { return 1; }((T *)nullptr); }; }(T{}));
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-outer-lam-param
+template<class T> int d(T *) requires ([](T t) { return requires { [](T *) requires (decltype(t)::v) { return 1; }((T *)nullptr); }; }(T{}));
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-outer-local-alias
+template<class T> int d(T *) requires ([] { using Q = T; return requires { [](T *) requires (Q::v) { return 1; }((T *)nullptr); }; }());
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-outer-local-constexpr
+template<class T> int d(T *) requires ([] { constexpr bool b = T::v; return requires { [](T *) requires (b) { return 1; }((T *)nullptr); }; }());
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-outer-local-enum
+template<class T> int d(T *) requires ([] { enum { b = T::v }; return requires { [](T *) requires (b == 1) { return 1; }((T *)nullptr); }; }());
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-outer-local-static
+template<class T> int d(T *) requires ([] { struct Q { T t; }; return requires { [](T *) requires (decltype(Q::t)::v) { return 1; }((T *)nullptr); }; }());
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-req-param
+template<class T> int d(T *) requires requires(T t) { [](T *) requires (decltype(t)::v) { return 1; }((T *)nullptr); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-req-param-concept
+template<class T> concept C = requires(T t) { [](T *) requires (decltype(t)::v) { return 1; }((T *)nullptr); };
+template<class T> int d(T *) requires C<T>;
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-req-param-nested
+template<class T> int d(T *) requires requires(T t) { requires ([](T *) requires (decltype(t)::v) { return 1; }((T *)nullptr) == 1); };
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+
+// ---- B-this-member
+template<class T> struct M { T t; int d(int) requires (requires { [](int) requires (decltype(this->t)::v) { return 1; }(0); }); char (&d(...))[9]; };
+R<sizeof(M<X>{}.d(0))> r;
+
+// ---- B-this-member-tmpl
+template<class T> struct M { T t; template<class U> int d(U) requires (requires { [](int) requires (decltype(this->t)::v) { return 1; }(0); }); template<class U> char (&d(...))[9]; };
+R<sizeof(M<X>{}.template d<int>(0))> r;
+
+// ---- B-ttp
+template<class> struct TS { static constexpr bool v = X::v; };
+template<template<class> class TT> int d(int) requires ([](int) requires (TT<int>::v) { return 1; }(0) == 1);
+template<template<class> class TT> char (&d(...))[9];
+R<sizeof(d<TS>(0))> r;
+
+// ---- B-two-levels
+template<class T> int e(T *) requires ([](T *) requires (T::v) { return 1; }((T *)nullptr) == 1);
+template<class T> char (&e(...))[9];
+template<class T> int d(T *) requires (sizeof(e<T>((T *)nullptr)) == 4);
+template<class T> char (&d(...))[9];
+R<sizeof(d<X>((X *)nullptr))> r;
+

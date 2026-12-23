@@ -1,0 +1,581 @@
+row	class	main-22	main-19	prop-22	prop-19	clang-22	clang-19	gcc-13	gcc-14	gcc-16.1	wrong-on-main	keys main (22)	keys proposal (22)
+A-abbrev	unsatisfied	4	4	9	9	9+error	9	9	9	9	22,19	e cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=?
+A-abbrev	satisfied	4	4	4	4	4+error	4	4	4	4	-	e cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=?
+A-ctl-decltype-alias	unsatisfied	9	9	9	9	9	9	4	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+A-ctl-decltype-alias	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+A-ctl-nontemplate	unsatisfied	4+error	4+error	4+error	4+error	4+error	4+error	-+error	-+error	4+error	-	none	none
+A-ctl-nontemplate	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	-+error	-+error	4+error	-	none	none
+A-ctl-ovl-body	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+A-ctl-ovl-body	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+A-disj	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-disj	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-fnparam-named	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-fnparam-named	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-lam-addr-op	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=1	lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-addr-op	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=1	lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-capture	unsatisfied	4	4	9	9	9+error	9	9	9	9	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-lam-capture	satisfied	4	4	4	4	4+error	4	4	4	4	-	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-lam-capture-init	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-lam-capture-init	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-lam-capture-init-named	unsatisfied	4	4	9	9	9	9	9+error	9+error	9	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-lam-capture-init-named	satisfied	4	4	4	4	4	4	9+error	9+error	9	-	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-lam-capture-local	unsatisfied	9	9	9	9	9+error	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+A-lam-capture-local	satisfied	4	4	4	4	4+error	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+A-lam-conv-ptr	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-conv-ptr	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-in-default-targ	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3
+A-lam-in-default-targ	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2
+A-lam-nested	unsatisfied	4	4	9+error	9+error	9+error	9+error	9+error	9+error	9+error	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+A-lam-nested	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-lam-nested-generic	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-nested-generic	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-nested-generic-U	unsatisfied	4	9+error	9	9	9	9	9	9	9	22,19(status)	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-nested-generic-U	satisfied	4	9+error	4	9	4	4	4	4	4	19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-nested-req	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-lam-nested-req	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-lam-param-named	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-lam-param-named	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-lam-passed	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-passed	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-plus	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-plus	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; d cert=0 unacc=2
+A-lam-returned	unsatisfied	9	9	9	9	9	9	9	9	9	-	d cert=0 unacc=4 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=4 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+A-lam-returned	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=3 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=3 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+A-lam-returned-generic	unsatisfied	9	9	9	9	9	9	9	9	9	-	d cert=0 unacc=3 ; lambda-call cert=0 unacc=?	d cert=0 unacc=3 ; lambda-call cert=0 unacc=?
+A-lam-returned-generic	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=?
+A-lam-static	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-lam-static	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-lam-var	unsatisfied	9	9	9	9	9	9	9	9	9	-	d cert=0 unacc=4 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=4 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+A-lam-var	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=3 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=3 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+A-local-class	unsatisfied	9+error	9+error	9	9	9	9	9	9	9	22(status),19(status)	none	lambda-call cert=1 unacc=0 ; d cert=0 unacc=2
+A-local-class	satisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	none	lambda-call cert=1 unacc=0
+A-local-class-nested	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=5
+A-local-class-nested	satisfied	4	4	4	4	9	4	4	4	4	-	d cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=5
+A-negated	unsatisfied	9	9	4	4	4	4	4	4	4	22,19	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-negated	satisfied	9	9	9	9	9	9	9	9	9	-	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-nttp	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	e cert=0 unacc=1	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=3
+A-nttp	satisfied	4	4	4	4	4	4	4	4	4	-	e cert=0 unacc=1	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=3
+A-overload-in-lam	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-overload-in-lam	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-overload-order	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-overload-order	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-pack	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	e cert=0 unacc=3	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=5
+A-pack	satisfied	4	4	4	4	4	4	4	4	4	-	e cert=0 unacc=3	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=5
+A-pack-expanded	unsatisfied	4	4	9	9	9	9	crash	crash	crash	22,19	e cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=6
+A-pack-expanded	satisfied	4	4	4	4	4	4	crash	crash	crash	-	e cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=6
+A-sf-hard-body	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	none	none
+A-sf-hard-body	satisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	none	none
+A-sf-hard-inst	unsatisfied	4	4	9+error	9+error	9+error	9+error	9+error	9+error	9+error	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=?
+A-sf-hard-inst	satisfied	4	4	9+error	9+error	9+error	9+error	9+error	9+error	9+error	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=?
+A-sf-member	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-sf-member	satisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+A-sf-member-generic	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-sf-member-generic	satisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+A-sf-nonbool	unsatisfied	4	4	9+error	9+error	9+error	9+error	9+error	9+error	9+error	22,19	d cert=0 unacc=3	none
+A-sf-nonbool	satisfied	4	4	9+error	9+error	9+error	9+error	9+error	9+error	9+error	22,19	d cert=0 unacc=3	none
+A-sf-nonconst	unsatisfied	4	4	9+error	9+error	9+error	9+error	9+error	9+error	9+error	22,19	d cert=0 unacc=2	none
+A-sf-nonconst	satisfied	4	4	9+error	9+error	9+error	9+error	9+error	9+error	9+error	22,19	d cert=0 unacc=2	none
+A-sf-type	unsatisfied	4+error	4+error	4+error	4+error	4+error	4+error	9	9	9	-	d cert=0 unacc=3	d cert=0 unacc=3
+A-sf-type	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	9	9	9	-	d cert=0 unacc=3	d cert=0 unacc=3
+alias-req-auto	unsatisfied	9	9	9	9	4	crash	9	9	9	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; A cert=0 unacc=2 ; V cert=1 unacc=0
+alias-req-auto	satisfied	4	4	4	4	4	crash	4	4	4	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; A cert=0 unacc=2 ; V cert=1 unacc=0
+alias-req-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=3	lambda-call cert=0 unacc=? ; A cert=0 unacc=3
+alias-req-gtrail	satisfied	4	4	4	4	9	9	4	4	4	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=3	lambda-call cert=0 unacc=? ; A cert=0 unacc=3
+alias-req-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=3	lambda-call cert=0 unacc=? ; A cert=0 unacc=3
+alias-req-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=3	lambda-call cert=0 unacc=? ; A cert=0 unacc=3
+alias-req-head	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=3	lambda-call cert=0 unacc=? ; A cert=0 unacc=3
+alias-req-head	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=3	lambda-call cert=0 unacc=? ; A cert=0 unacc=3
+alias-req-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=3	lambda-call cert=0 unacc=? ; A cert=0 unacc=3
+alias-req-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=3	lambda-call cert=0 unacc=? ; A cert=0 unacc=3
+alias-req-trail	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; A cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; A cert=0 unacc=4
+alias-req-trail	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; A cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; A cert=0 unacc=4
+alias-req-typec	unsatisfied	9	9	9	9	4	crash	9	9	9	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; A cert=0 unacc=2 ; V cert=1 unacc=0
+alias-req-typec	satisfied	4	4	4	4	4	crash	4	4	4	-	lambda-call cert=0 unacc=? ; A cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; A cert=0 unacc=2 ; V cert=1 unacc=0
+class-partial-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0
+class-partial-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0
+class-partial-gtrail	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+class-partial-gtrail	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+class-partial-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+class-partial-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+class-partial-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+class-partial-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+class-partial-headT	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+class-partial-headT	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+class-partial-trail	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; D cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; D cert=0 unacc=4
+class-partial-trail	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; D cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; D cert=0 unacc=4
+class-partial-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0
+class-partial-typec	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0
+concept-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+concept-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+concept-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-trail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0
+concept-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0
+concept-trailing-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+concept-trailing-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+concept-trailing-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-trailing-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-trailing-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-trailing-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-trailing-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-trailing-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-trailing-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-trailing-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+concept-trailing-trail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0
+concept-trailing-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0
+concept-trailing-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+concept-trailing-typec	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+concept-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+concept-typec	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+ctad-guide-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; guide cert=0 unacc=2 ; V cert=1 unacc=0
+ctad-guide-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; guide cert=0 unacc=2 ; V cert=1 unacc=0
+ctad-guide-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3
+ctad-guide-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3
+ctad-guide-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3
+ctad-guide-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3
+ctad-guide-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3
+ctad-guide-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3
+ctad-guide-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3
+ctad-guide-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3	lambda-call cert=0 unacc=? ; guide cert=0 unacc=3
+ctad-guide-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	guide cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; guide cert=0 unacc=4
+ctad-guide-trail	satisfied	4	4	4	4	4	4	4	4	4	-	guide cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; guide cert=0 unacc=4
+ctad-guide-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; guide cert=0 unacc=2 ; V cert=1 unacc=0
+ctad-guide-typec	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; guide cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; guide cert=0 unacc=2 ; V cert=1 unacc=0
+ctl-body-direct-auto	unsatisfied	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-direct-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-direct-gtrail	unsatisfied	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-direct-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-direct-gtrailp	unsatisfied	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-direct-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-direct-head	unsatisfied	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-direct-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-direct-headT	unsatisfied	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-direct-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-direct-trail	unsatisfied	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-body-direct-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-body-direct-typec	unsatisfied	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-+error	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-direct-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-ifc-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-ifc-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-ifc-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-ifc-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-ifc-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-ifc-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-ifc-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-ifc-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-ifc-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-ifc-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-ifc-trail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-body-ifc-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-body-ifc-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-ifc-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-reqvar-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-reqvar-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-reqvar-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-reqvar-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-reqvar-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-reqvar-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-reqvar-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-reqvar-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-reqvar-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-reqvar-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-body-reqvar-trail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-body-reqvar-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-body-reqvar-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-body-reqvar-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-class-member-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-class-member-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-class-member-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-class-member-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-class-member-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-class-member-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-class-member-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-class-member-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-class-member-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-class-member-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-class-member-trail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-class-member-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-class-member-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-class-member-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-sassert-auto	unsatisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-sassert-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-sassert-gtrail	unsatisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-sassert-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-sassert-gtrailp	unsatisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-sassert-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-sassert-head	unsatisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-sassert-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-sassert-headT	unsatisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-sassert-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+ctl-sassert-trail	unsatisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-sassert-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+ctl-sassert-typec	unsatisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctl-sassert-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+ctor-tmpl-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+ctor-tmpl-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+ctor-tmpl-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0
+ctor-tmpl-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0
+ctor-tmpl-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0
+ctor-tmpl-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0
+ctor-tmpl-head	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0
+ctor-tmpl-head	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0
+ctor-tmpl-headT	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0
+ctor-tmpl-headT	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=3 ; d cert=0 unacc=0
+ctor-tmpl-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	K cert=0 unacc=2 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; K cert=0 unacc=4 ; d cert=0 unacc=0
+ctor-tmpl-trail	satisfied	4	4	4	4	4	4	4	4	4	-	K cert=0 unacc=2 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; K cert=0 unacc=4 ; d cert=0 unacc=0
+ctor-tmpl-typec	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+ctor-tmpl-typec	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=? ; K cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; K cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+decltype-param-auto	unsatisfied	9	9	9	9	4	crash	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+decltype-param-auto	satisfied	4	4	4	4	4	crash	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-param-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+decltype-param-gtrail	satisfied	4	4	4	4	9	9	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-param-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+decltype-param-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-param-head	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+decltype-param-head	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-param-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+decltype-param-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-param-trail	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-param-trail	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-param-typec	unsatisfied	9	9	9	9	4	crash	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+decltype-param-typec	satisfied	4	4	4	4	4	crash	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-ret-auto	unsatisfied	9	9	9	9	4	crash	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+decltype-ret-auto	satisfied	4	4	4	4	4	crash	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-ret-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+decltype-ret-gtrail	satisfied	4	4	4	4	9	9	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-ret-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+decltype-ret-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-ret-head	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+decltype-ret-head	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-ret-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+decltype-ret-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-ret-trail	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-ret-trail	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+decltype-ret-typec	unsatisfied	9	9	9	9	4	crash	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+decltype-ret-typec	satisfied	4	4	4	4	4	crash	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+default-targ-auto	unsatisfied	9	9	9	9	4	crash	4+error	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+default-targ-auto	satisfied	4	4	4	4	4	crash	4+error	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+default-targ-gtrail	unsatisfied	9	9	9	9	9	9	9+error	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-gtrail	satisfied	4	4	4	4	9	9	4+error	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-gtrailp	unsatisfied	9	9	9	9	9	9	9+error	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-gtrailp	satisfied	4	4	4	4	4	4	9+error	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-head	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-head	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-trail	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+default-targ-trail	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+default-targ-type-auto	unsatisfied	9	9	9	9	4	crash	4+error	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+default-targ-type-auto	satisfied	4	4	4	4	4	crash	4+error	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+default-targ-type-gtrail	unsatisfied	9	9	9	9	9	9	9+error	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-type-gtrail	satisfied	4	4	4	4	9	9	4+error	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-type-gtrailp	unsatisfied	9	9	9	9	9	9	9+error	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-type-gtrailp	satisfied	4	4	4	4	4	4	9+error	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-type-head	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-type-head	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-type-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-type-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+default-targ-type-trail	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+default-targ-type-trail	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+default-targ-type-typec	unsatisfied	9	9	9	9	4	crash	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+default-targ-type-typec	satisfied	4	4	4	4	4	crash	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+default-targ-typec	unsatisfied	9	9	9	9	4	crash	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+default-targ-typec	satisfied	4	4	4	4	4	crash	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+fn-head-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+fn-head-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+fn-head-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-head-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-head-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-head-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-head-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-head-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-head-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-head-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-head-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+fn-head-trail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+fn-head-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+fn-head-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+fn-trailing-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+fn-trailing-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+fn-trailing-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-trailing-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-trailing-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-trailing-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-trailing-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-trailing-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-trailing-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-trailing-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+fn-trailing-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+fn-trailing-trail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+fn-trailing-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+fn-trailing-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+friend-fn-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2 ; V cert=1 unacc=0
+friend-fn-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2 ; V cert=1 unacc=0
+friend-fn-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3
+friend-fn-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3
+friend-fn-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3
+friend-fn-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3
+friend-fn-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3
+friend-fn-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3
+friend-fn-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3
+friend-fn-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=3
+friend-fn-trail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=4
+friend-fn-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=4
+friend-fn-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2 ; V cert=1 unacc=0
+friend-fn-typec	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; lambda-member cert=0 unacc=2 ; V cert=1 unacc=0
+friend-tmpl-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; ff cert=0 unacc=2 ; V cert=1 unacc=0
+friend-tmpl-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; ff cert=0 unacc=2 ; V cert=1 unacc=0
+friend-tmpl-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3
+friend-tmpl-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3
+friend-tmpl-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3
+friend-tmpl-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3
+friend-tmpl-head	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3
+friend-tmpl-head	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3
+friend-tmpl-headT	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3
+friend-tmpl-headT	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3	lambda-call cert=0 unacc=? ; ff cert=0 unacc=3
+friend-tmpl-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	ff cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; ff cert=0 unacc=4
+friend-tmpl-trail	satisfied	4	4	4	4	4	4	4	4	4	-	ff cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; ff cert=0 unacc=4
+friend-tmpl-typec	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; ff cert=0 unacc=2 ; V cert=1 unacc=0
+friend-tmpl-typec	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=? ; ff cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; ff cert=0 unacc=2 ; V cert=1 unacc=0
+member-fn-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-fn-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-fn-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-fn-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-fn-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-fn-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-fn-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-fn-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-fn-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-fn-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-fn-trail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+member-fn-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+member-fn-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-fn-typec	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-U-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-U-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-U-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-U-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-U-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-U-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-U-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-U-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-U-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-U-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-U-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+member-tmpl-U-trail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+member-tmpl-U-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-U-typec	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-head-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-head-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-head-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+member-tmpl-head-trail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+member-tmpl-head-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-head-typec	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-headT	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-headT	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+member-tmpl-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+member-tmpl-trail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+member-tmpl-typec	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	9+error	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+member-tmpl-typec	satisfied	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	4+error	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; d cert=0 unacc=2 ; V cert=1 unacc=0
+nested-req-concept-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+nested-req-concept-auto	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+nested-req-concept-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0
+nested-req-concept-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+nested-req-concept-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0
+nested-req-concept-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+nested-req-concept-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0
+nested-req-concept-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+nested-req-concept-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0
+nested-req-concept-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+nested-req-concept-trail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=6 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=6 ; d cert=0 unacc=0
+nested-req-concept-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=4 ; d cert=0 unacc=0
+nested-req-concept-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+nested-req-concept-typec	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0	lambda-call cert=0 unacc=? ; C cert=0 unacc=2 ; V cert=1 unacc=0 ; d cert=0 unacc=0
+nested-req-fn-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+nested-req-fn-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+nested-req-fn-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+nested-req-fn-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+nested-req-fn-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+nested-req-fn-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+nested-req-fn-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+nested-req-fn-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+nested-req-fn-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+nested-req-fn-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+nested-req-fn-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+nested-req-fn-trail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+nested-req-fn-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+nested-req-fn-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+noexcept-in-clause-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+noexcept-in-clause-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+noexcept-in-clause-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+noexcept-in-clause-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+noexcept-in-clause-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+noexcept-in-clause-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+noexcept-in-clause-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+noexcept-in-clause-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+noexcept-in-clause-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+noexcept-in-clause-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+noexcept-in-clause-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=8
+noexcept-in-clause-trail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+noexcept-in-clause-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+noexcept-in-clause-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+noexcept-spec-auto	unsatisfied	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+noexcept-spec-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+noexcept-spec-gtrail	unsatisfied	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+noexcept-spec-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+noexcept-spec-gtrailp	unsatisfied	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+noexcept-spec-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+noexcept-spec-head	unsatisfied	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+noexcept-spec-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+noexcept-spec-headT	unsatisfied	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+noexcept-spec-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=?	lambda-call cert=0 unacc=?
+noexcept-spec-trail	unsatisfied	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+noexcept-spec-trail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+noexcept-spec-typec	unsatisfied	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	5+error	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+noexcept-spec-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; lambda-call cert=0 unacc=?
+outer-generic-lambda-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-head	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-headT	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2 ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-trail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2 ; lambda-call cert=0 unacc=?	d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+outer-generic-lambda-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?	V cert=1 unacc=0 ; d cert=0 unacc=2 ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=?
+simple-req-fn-auto	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+simple-req-fn-auto	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=1	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=1
+simple-req-fn-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+simple-req-fn-gtrail	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+simple-req-fn-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+simple-req-fn-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+simple-req-fn-head	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+simple-req-fn-head	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+simple-req-fn-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+simple-req-fn-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=2	lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+simple-req-fn-trail	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+simple-req-fn-trail	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+simple-req-fn-typec	unsatisfied	9	9	9	9	9	9	9	9	9	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+simple-req-fn-typec	satisfied	4	4	4	4	4	4	4	4	4	-	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=1	V cert=1 unacc=0 ; lambda-call cert=0 unacc=? ; d cert=0 unacc=1
+var-partial-auto	unsatisfied	9	9	9	9	4	crash	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0
+var-partial-auto	satisfied	4	4	4	4	4	crash	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0
+var-partial-gtrail	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+var-partial-gtrail	satisfied	4	4	4	4	9	9	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+var-partial-gtrailp	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+var-partial-gtrailp	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+var-partial-head	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+var-partial-head	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+var-partial-headT	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+var-partial-headT	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=3	lambda-call cert=0 unacc=? ; D cert=0 unacc=3
+var-partial-trail	unsatisfied	9	9	9	9	4	9+error	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; D cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; D cert=0 unacc=4
+var-partial-trail	satisfied	4	4	4	4	4	9+error	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; D cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; D cert=0 unacc=4
+var-partial-typec	unsatisfied	9	9	9	9	4	crash	9	9	9	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0
+var-partial-typec	satisfied	4	4	4	4	4	crash	4	4	4	-	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0	lambda-call cert=0 unacc=? ; D cert=0 unacc=2 ; V cert=1 unacc=0
+B-addr-of	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-addr-of	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-alias-lam	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+B-alias-lam	satisfied	4	4	4	4	4	4	9	4	4	-	d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+B-capture-pack	unsatisfied	4	4	9	9	9	4	9+error	9+error	crash	22,19(status)	d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-capture-pack	satisfied	4	4	4	4	4	4	9+error	9+error	crash	-	d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-class-both	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+B-class-both	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+B-class-static	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-class-static	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-clause-and-or	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-clause-and-or	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-clause-concept	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=1	V cert=1 unacc=0 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+B-clause-concept	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=1	V cert=1 unacc=0 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+B-clause-fn	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4 ; e cert=1 unacc=0
+B-clause-fn	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4 ; e cert=1 unacc=0
+B-clause-lambda	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+B-clause-lambda	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+B-clause-requires	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-clause-requires	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-consteval-lam	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-consteval-lam	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-conv-tmpl	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	operator type-parameter-0-0 * cert=0 unacc=2 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; operator type-parameter-0-0 * cert=0 unacc=4 ; d cert=0 unacc=0
+B-conv-tmpl	satisfied	4	4	4	4	4	4	4	4	4	-	operator type-parameter-0-0 * cert=0 unacc=2 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; operator type-parameter-0-0 * cert=0 unacc=4 ; d cert=0 unacc=0
+B-default-fnarg	unsatisfied	9+error	9+error	9+error	9+error	9+error	9+error	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+B-default-fnarg	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=1 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?	d cert=0 unacc=1 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=?
+B-explicit-inst	unsatisfied	4	4	4+error	4+error	4+error	4+error	4+error	4+error	4+error	22(status),19(status)	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-explicit-inst	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-explicit-spec	unsatisfied	4	4	4+error	4+error	4+error	4+error	4+error	4+error	4+error	22(status),19(status)	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-explicit-spec	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-fnparam-generic	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+B-fnparam-generic	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-call cert=0 unacc=? ; d cert=0 unacc=3	lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+B-fnparam-obj	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-fnparam-obj	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-fnparam-pack	unsatisfied	4	4	9	9	9	crash	9	9	9	22,19	d cert=0 unacc=3	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=5
+B-fnparam-pack	satisfied	4	4	4	4	4	crash	4	4	4	-	d cert=0 unacc=3	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=5
+B-fold-or	unsatisfied	4	4	9	9	9	9	crash	crash	crash	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=5
+B-fold-or	satisfied	4	4	9	9	9	9	crash	crash	crash	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=5
+B-in-body-call	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-in-body-call	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-lam-default-arg	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-lam-default-arg	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-lam-variadic	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-lam-variadic	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-local-class-int	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-call cert=1 unacc=0 ; d cert=0 unacc=2
+B-local-class-int	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-call cert=1 unacc=0 ; d cert=0 unacc=2
+B-memfn-local-in-gl	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=3	lambda-call cert=1 unacc=0 ; d cert=0 unacc=3
+B-memfn-local-in-gl	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=3	lambda-call cert=1 unacc=0 ; d cert=0 unacc=3
+B-nested-class-tmpl	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+B-nested-class-tmpl	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+B-nontmpl-class	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-nontmpl-class	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-operator	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=0 ; operator+ cert=0 unacc=2	d cert=0 unacc=0 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; operator+ cert=0 unacc=4
+B-operator	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=0 ; operator+ cert=0 unacc=2	d cert=0 unacc=0 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; operator+ cert=0 unacc=4
+B-ordering	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=1 unacc=0 ; d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=1 unacc=0 ; d cert=0 unacc=4
+B-ordering	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=1 unacc=0 ; d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=1 unacc=0 ; d cert=0 unacc=4
+B-outer-glam-param	unsatisfied	4	4	9	9	9	9+error	9	9	9	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+B-outer-glam-param	satisfied	4	4	4	9	4	9+error	4	4	4	19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=2
+B-outer-lam-param	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-outer-lam-param	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-outer-local-alias	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-outer-local-alias	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-outer-local-constexpr	unsatisfied	4	4	9	9	9+error	9	9+error	9+error	9+error	22,19	d cert=0 unacc=1	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+B-outer-local-constexpr	satisfied	4	4	4	4	4+error	4	9+error	9+error	9+error	-	d cert=0 unacc=1	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+B-outer-local-enum	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-outer-local-enum	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-outer-local-static	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=5
+B-outer-local-static	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=3	lambda-call cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=5
+B-req-param	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+B-req-param	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=1	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=3
+B-req-param-concept	unsatisfied	9	9	9	9	9	9	9	9	9	-	C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+B-req-param-concept	satisfied	9	9	4	4	4	4	4	4	4	22,19	C cert=0 unacc=3 ; d cert=0 unacc=0	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; C cert=0 unacc=3 ; d cert=0 unacc=0
+B-req-param-nested	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=6
+B-req-param-nested	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-this-member	unsatisfied	9	9	9	9	9	9	9	9	9	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-this-member	satisfied	4	4	4	4	4	4	4	4	4	-	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-this-member-tmpl	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-this-member-tmpl	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-ttp	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-ttp	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=2	lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; d cert=0 unacc=4
+B-two-levels	unsatisfied	4	4	9	9	9	9	9	9	9	22,19	d cert=0 unacc=0 ; e cert=0 unacc=2	d cert=0 unacc=0 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=4
+B-two-levels	satisfied	4	4	4	4	4	4	4	4	4	-	d cert=0 unacc=0 ; e cert=0 unacc=2	d cert=0 unacc=0 ; lambda-conv cert=0 unacc=? ; lambda-call cert=0 unacc=? ; e cert=0 unacc=4

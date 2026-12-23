@@ -1,0 +1,80 @@
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only brief.cpp: exit 1 static assertion failed due to requirement 'sizeof (d<N>((N *)nullptr)) == 9'
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only brief.cpp: exit 1 static assertion failed due to requirement 'sizeof (d<N>((N *)nullptr)) == 9'
+throwaway A kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only brief.cpp: exit 0 
+throwaway A+C+D kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only brief.cpp: exit 0 
+throwaway A+C+D kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only brief.cpp: exit 0 
+clang++-22 -std=c++20 -fsyntax-only brief.cpp: exit 0 
+clang++-19 -std=c++20 -fsyntax-only brief.cpp: exit 0 
+g++-13 -std=c++20 -fsyntax-only brief.cpp: exit 0 
+g++-14 -std=c++20 -fsyntax-only brief.cpp: exit 0 
+g++-16.1 -std=c++20 -fsyntax-only brief.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only negated.cpp: exit 1 static assertion failed due to requirement 'sizeof (d<N>((N *)nullptr)) == 4'
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only negated.cpp: exit 1 static assertion failed due to requirement 'sizeof (d<N>((N *)nullptr)) == 4'
+throwaway A kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only negated.cpp: exit 0 
+throwaway A+C+D kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only negated.cpp: exit 0 
+throwaway A+C+D kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only negated.cpp: exit 0 
+clang++-22 -std=c++20 -fsyntax-only negated.cpp: exit 0 
+clang++-19 -std=c++20 -fsyntax-only negated.cpp: exit 0 
+g++-13 -std=c++20 -fsyntax-only negated.cpp: exit 0 
+g++-14 -std=c++20 -fsyntax-only negated.cpp: exit 0 
+g++-16.1 -std=c++20 -fsyntax-only negated.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 0 
+throwaway A kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 1 explicit instantiation of 'd' does not refer to a function template, variable template, member function, membe
+throwaway A+C+D kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 1 explicit instantiation of 'd' does not refer to a function template, variable template, member function, membe
+throwaway A+C+D kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 1 explicit instantiation of 'd' does not refer to a function template, variable template, member function, membe
+clang++-22 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 1 explicit instantiation of 'd' does not refer to a function template, variable template, member function, membe
+clang++-19 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 1 explicit instantiation of 'd' does not refer to a function template, variable template, member function, membe
+g++-13 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 1 template-id ‘d<>’ for ‘int d(N*)’ does not match any template declaration
+g++-14 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 1 template-id ‘d<>’ for ‘int d(N*)’ does not match any template declaration
+g++-16.1 -std=c++20 -fsyntax-only explicit-inst.cpp: exit 1 template-id ‘d<>’ for ‘int d(N*)’ does not match any template declaration
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only nonbool.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only nonbool.cpp: exit 0 
+throwaway A kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only nonbool.cpp: exit 1 atomic constraint must be of type 'bool' (found 'int')
+throwaway A+C+D kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only nonbool.cpp: exit 1 atomic constraint must be of type 'bool' (found 'int')
+throwaway A+C+D kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only nonbool.cpp: exit 1 atomic constraint must be of type 'bool' (found 'int')
+clang++-22 -std=c++20 -fsyntax-only nonbool.cpp: exit 1 atomic constraint must be of type 'bool' (found 'int')
+clang++-19 -std=c++20 -fsyntax-only nonbool.cpp: exit 1 atomic constraint must be of type 'bool' (found 'int')
+g++-13 -std=c++20 -fsyntax-only nonbool.cpp: exit 1 constraint ‘(T::v) + 0 [with T = S]’ has type ‘int’, not ‘bool’
+g++-14 -std=c++20 -fsyntax-only nonbool.cpp: exit 1 constraint ‘(T::v) + 0 [with T = S]’ has type ‘int’, not ‘bool’
+g++-16.1 -std=c++20 -fsyntax-only nonbool.cpp: exit 1 constraint ‘(T::v) + 0 [with T = S]’ has type ‘int’, not ‘bool’
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n1-fn.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only n1-fn.cpp: exit 0 
+throwaway A kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n1-fn.cpp: exit 1 no matching function for call to 'd'
+throwaway A+C+D kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n1-fn.cpp: exit 0 
+throwaway A+C+D kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only n1-fn.cpp: exit 0 
+clang++-22 -std=c++20 -fsyntax-only n1-fn.cpp: exit 0 
+clang++-19 -std=c++20 -fsyntax-only n1-fn.cpp: exit 0 
+g++-13 -std=c++20 -fsyntax-only n1-fn.cpp: exit 0 
+g++-14 -std=c++20 -fsyntax-only n1-fn.cpp: exit 0 
+g++-16.1 -std=c++20 -fsyntax-only n1-fn.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n1-concept.cpp: exit 1 static assertion failed
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only n1-concept.cpp: exit 1 static assertion failed
+throwaway A kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n1-concept.cpp: exit 1 static assertion failed
+throwaway A+C+D kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n1-concept.cpp: exit 0 
+throwaway A+C+D kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only n1-concept.cpp: exit 0 
+clang++-22 -std=c++20 -fsyntax-only n1-concept.cpp: exit 0 
+clang++-19 -std=c++20 -fsyntax-only n1-concept.cpp: exit 0 
+g++-13 -std=c++20 -fsyntax-only n1-concept.cpp: exit 0 
+g++-14 -std=c++20 -fsyntax-only n1-concept.cpp: exit 0 
+g++-16.1 -std=c++20 -fsyntax-only n1-concept.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n2-fn.cpp: exit 0 
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only n2-fn.cpp: exit 0 
+throwaway A kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n2-fn.cpp: exit 1 no matching function for call to 'e'
+throwaway A+C+D kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n2-fn.cpp: exit 0 
+throwaway A+C+D kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only n2-fn.cpp: exit 0 
+clang++-22 -std=c++20 -fsyntax-only n2-fn.cpp: exit 0 
+clang++-19 -std=c++20 -fsyntax-only n2-fn.cpp: exit 0 
+g++-13 -std=c++20 -fsyntax-only n2-fn.cpp: exit 1 in dependent_type_p, at cp/pt.cc:27900
+g++-14 -std=c++20 -fsyntax-only n2-fn.cpp: exit 1 in dependent_type_p, at cp/pt.cc:28100
+g++-16.1 -std=c++20 -fsyntax-only n2-fn.cpp: exit 1 in dependent_type_p, at cp/pt.cc:29610
+main-391fc8439 kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n2-body.cpp: exit 1 no matching function for call to object of type '(lambda at n2-body.cpp:3:53)'
+main-391fc8439 kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only n2-body.cpp: exit 1 no matching function for call to object of type '(lambda at n2-body.cpp:3:53)'
+throwaway A kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n2-body.cpp: exit 1 no matching function for call to object of type '(lambda at n2-body.cpp:3:53)'
+throwaway A+C+D kiln++ -fclang-compat=22 -std=c++20 -fsyntax-only n2-body.cpp: exit 0 
+throwaway A+C+D kiln++ -fclang-compat=19 -std=c++20 -fsyntax-only n2-body.cpp: exit 0 
+clang++-22 -std=c++20 -fsyntax-only n2-body.cpp: exit 0 
+clang++-19 -std=c++20 -fsyntax-only n2-body.cpp: exit 0 
+g++-13 -std=c++20 -fsyntax-only n2-body.cpp: exit 1 in dependent_type_p, at cp/pt.cc:27900
+g++-14 -std=c++20 -fsyntax-only n2-body.cpp: exit 1 in dependent_type_p, at cp/pt.cc:28100
+g++-16.1 -std=c++20 -fsyntax-only n2-body.cpp: exit 1 in dependent_type_p, at cp/pt.cc:29610
