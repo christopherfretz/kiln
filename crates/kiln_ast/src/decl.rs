@@ -3398,7 +3398,7 @@ impl DeclArena {
         let d = self.var_mut(v);
         debug_assert!(d.init.is_some(), "{v:?} has no initializer to retire");
         d.init = None;
-        d.spec = VarSpec(d.spec.with_constexpr(false).0 & !crate::static_init::FACT_MASK);
+        d.spec = d.spec.with_constexpr(false).without_static_init_fact();
         d.eval = VarEval::default();
         self.bump_decl_gen();
     }

@@ -409,6 +409,8 @@ impl Sema<'_, '_> {
     /// records made, and the uses queued for the end of a full-expression.
     /// An expression built to count an expansion statement's elements is no
     /// full-expression, so the uses in it are queued until the next one.
+    /// None waits as a pattern witness ([`Sema::queue_odr_pattern_var`]): a
+    /// template definition expands no statement and builds no such body.
     pub(crate) fn forget_odr_uses(&mut self, vars: &[DeclId]) {
         let exprs = &self.ast.exprs;
         let (implicit, at_build) = (&mut self.odr_implicit_refs, &mut self.ref_odr_at_build);
@@ -420,7 +422,6 @@ impl Sema<'_, '_> {
             }
             keep
         });
-        self.odr_pattern_vars.retain(|q| !vars.contains(&q.d));
         if self.ast.odr_uses.is_on() {
             for &v in vars {
                 self.ast.odr_uses.forget(v);

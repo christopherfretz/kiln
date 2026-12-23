@@ -610,11 +610,9 @@ fn a_set_held_variable_check_is_inherited() {
     let var = |set| {
         let mut c = Command::new("kiln++");
         runner::kiln_env_with(&mut c, Path::new("llvm"), set);
-        let v = c
-            .get_envs()
+        c.get_envs()
             .find(|(k, _)| *k == "KILN_VERIFY_HELD_VARS")
-            .map(|(_, v)| v.map(ToOwned::to_owned));
-        v
+            .map(|(_, v)| v.map(ToOwned::to_owned))
     };
     assert_eq!(var(false), Some(Some("1".into())));
     assert_eq!(var(true), None);
