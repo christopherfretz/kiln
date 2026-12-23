@@ -120,6 +120,16 @@ pub enum HoldersInexactReason {
 ///     overload resolution, template deduction, a type, a
 ///     `sizeof`/array-reference binding, or constant-expression evaluation
 ///     anywhere in this translation unit.
+///   - *WP-5543 (uniform static member overload set)*: a qualified call with no
+///     explicit template arguments to a non-`constexpr` static member function
+///     or static member function template of a non-template class whose uniform
+///     overload set takes exact non-dependent `const char*` at that position
+///     with no explicit specialization of any member template of that name, no
+///     disallowed or parameter attributes across the set, and no friend
+///     declaration naming the selected specialization. Changing `literal`'s
+///     array length cannot alter overload resolution, template deduction, a
+///     type, a `sizeof`/array-reference binding, or constant-expression
+///     evaluation anywhere in this translation unit.
 /// - **Templates**: `verdict == Decays` with `exact == true` occurs only when
 ///   `holders` is non-empty and every listed holder (including any pattern)
 ///   answers `Decays` (never when any holder is `Deferred`). When
