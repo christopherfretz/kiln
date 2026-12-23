@@ -8240,7 +8240,11 @@ respectively. The reflection case is pinned in
   made while the argument is built uses is the instantiation's, not the
   argument's (`SavedState::default_arg_uses`): `mk<int>` in the initializer
   of `vr<int>`, named by an argument no call uses, is defined because
-  `vr<int>` is (WP-5656). Replay keeps the order
+  `vr<int>` is. So is a constructor named by a default member initializer
+  that such an argument instantiates: the initializer is instantiated once,
+  and its record has the kind `default-member-init` and no holder, wherever
+  it was first needed (`dcl.fct.default/member-initializer-uses-run.cpp`;
+  WP-5656). Replay keeps the order
   of deferred definitions in
   `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
