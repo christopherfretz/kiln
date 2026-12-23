@@ -212,7 +212,6 @@ impl Parser<'_, '_> {
             }
             if !d.trailing_constraint.is_valid() {
                 d.trailing_constraint = self.type_id_constraint;
-                d.trailing_constraint_refs = self.type_id_constraint_refs;
             }
             if self.s.ast.written_refs.subst_keys_on() {
                 d.trailing_return_refs = Some((ret_lo, self.s.written_ref_len()));

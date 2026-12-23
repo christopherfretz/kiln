@@ -10,6 +10,9 @@
 //! (`kiln_sema::written_keys`); this module is the storage, the read API,
 //! the dump and the memory row.
 
+#[path = "written_refs_subst_trivial.rs"]
+mod trivial;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -861,11 +864,34 @@ impl WrittenRefs {
     /// Fail-closed: if the target has no recorded region (e.g. imported from a
     /// keys-off prefix) or a relevant span contains an entry that needs an
     /// account or a template/concept reference that could itself delegate,
-    /// returns `false`.
+    /// returns `false`. So does a constraint that can make a selection with
+    /// no token (a range-based `for`, a conversion to `bool`, an
+    /// initialisation; [`trivial::constraints_can_select`]): it leaves no
+    /// region entry.
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        self.region_without_lookup(ast, d).is_some_and(|target| {
+            d.kind != SubstKind::Satisfaction || !trivial::constraints_can_select(ast, target, d)
+        })
+    }
+
+    /// Whether the constraint of check `d` names nothing that needs an
+    /// account and yet can make a selection with no token. No region entry
+    /// stands for that selection, so nothing else can charge the check's
+    /// key for it (spec/ast.md §18.14.11).
+    pub fn selects_without_token_only(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        d.kind == SubstKind::Satisfaction
+            && self
+                .region_without_lookup(ast, d)
+                .is_some_and(|target| trivial::constraints_can_select(ast, target, d))
+    }
+
+    /// The written declaration whose region answers for `d`, when no entry
+    /// of that region needs an account or could itself delegate. `None`
+    /// also when there is no recorded region.
+    fn region_without_lookup(&self, ast: &crate::Ast, d: SubstDelegation) -> Option<DeclId> {
         let target = match d.kind {
             SubstKind::DefaultArg => {
-                let Some(p) = d.parameter() else { return false };
+                let Some(p) = d.parameter() else { return None };
                 let written = Self::subst_written_decl(ast, p);
                 if self.has_subst_region_for(written, SubstKind::DefaultArg) {
                     written
@@ -873,10 +899,10 @@ impl WrittenRefs {
                     // Inherited default from an earlier redeclaration's parameter.
                     let template = Self::subst_written_decl(ast, d.template);
                     let Some(pat) = ast.template_info(template).and_then(|i| i.pattern) else {
-                        return false;
+                        return None;
                     };
                     let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
-                        return false;
+                        return None;
                     };
                     let mut found = None;
                     for r in ast.redecls_of(pat) {
@@ -892,14 +918,14 @@ impl WrittenRefs {
                             }
                         }
                     }
-                    let Some(f) = found else { return false };
+                    let Some(f) = found else { return None };
                     f
                 }
             }
             SubstKind::NttpType => {
-                let Some(p) = d.parameter() else { return false };
+                let Some(p) = d.parameter() else { return None };
                 let written = Self::subst_written_decl(ast, p);
-                if self.has_subst_region(written) { written } else { return false }
+                if self.has_subst_region(written) { written } else { return None }
             }
             SubstKind::Alias | SubstKind::Satisfaction => {
                 let written = Self::subst_written_decl(ast, d.template);
@@ -907,14 +933,14 @@ impl WrittenRefs {
                     written
                 } else {
                     let first = ast.first(written);
-                    if self.has_subst_region_for(first, d.kind) { first } else { return false }
+                    if self.has_subst_region_for(first, d.kind) { first } else { return None }
                 }
             }
             SubstKind::PartialMatch
             | SubstKind::Deduction
             | SubstKind::BaseClause
             | SubstKind::VarInit
-            | SubstKind::ConstexprBody => return false,
+            | SubstKind::ConstexprBody => return None,
         };
         let spans = self.subst_region_spans(target);
         // Must have at least one span belonging to `d.kind` (or for Alias,
@@ -937,7 +963,7 @@ impl WrittenRefs {
             let hi = (s.hi as usize).min(self.entries.len());
             for r in &self.entries[lo..hi] {
                 if region_entry_needs_account(s.part, r) {
-                    return false;
+                    return None;
                 }
                 if let Some(e) = r.entity
                     && matches!(
@@ -950,11 +976,11 @@ impl WrittenRefs {
                             | DeclKind::TemplateTemplateParm
                     )
                 {
-                    return false;
+                    return None;
                 }
             }
         }
-        saw_part
+        saw_part.then_some(target)
     }
 
     /// Whether key `id`'s account is not zero, or can still become so in
