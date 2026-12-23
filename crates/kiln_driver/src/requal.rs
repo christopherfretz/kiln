@@ -267,6 +267,8 @@ pub struct RequalSession<'a, 'c> {
     cast_operand_boundaries: OnceCell<Box<[(Loc, Loc)]>>,
     direct_call_callee_locs: OnceCell<Box<[Loc]>>,
     dependent_member_access_locs: OnceCell<Box<[Loc]>>,
+    /// Member accesses with a written object, by location (WP-5770).
+    member_accesses: OnceCell<Box<[(Loc, ExprId)]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
     dependent_site: OnceCell<Box<dependent_site::DependentSiteState>>,
@@ -322,6 +324,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             cast_operand_boundaries: OnceCell::new(),
             direct_call_callee_locs: OnceCell::new(),
             dependent_member_access_locs: OnceCell::new(),
+            member_accesses: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
             dependent_site: OnceCell::new(),

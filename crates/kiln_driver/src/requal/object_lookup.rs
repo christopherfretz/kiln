@@ -2,14 +2,19 @@
 //! member-access qualifier whose first name a specialization looks up in
 //! the object's class (spec/ast.md §18.16.10, WP-5770).
 
+use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
 use kiln_ast::lookup::{ClassLookupOptions, LookupKind};
 use kiln_ast::names::DeclName;
 use kiln_ast::written_refs::{
     DefOnlySite, DependentBaseAnswer, ObjectClass, ObjectSite, ObjectSiteForm, WrittenRefId,
 };
+use kiln_ast::written_refs::{QualLink, RefRole};
+use kiln_ast::{DeclId, ExprId};
+use kiln_lex::{Punct, TokKind};
+use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
-use super::{RequalReason, RequalSession, written_name};
+use super::{RequalReason, RequalSession, written_name, written_token_neighbors};
 
 /// Whether an `Ok` for `row` as it is written stands. Called on answers
 /// that every other check accepts, so no refusal changes its reason.
@@ -50,8 +55,9 @@ pub(super) fn check(
 ///
 /// # Errors
 /// As [`check`]. [`RequalReason::ObjectClassLookup`] if a specialization's
-/// class has the new first name, [`RequalReason::NoEvidence`] if that is not
-/// known for every specialization of this unit, or there is none.
+/// class, or the class of an object that is no site, has the new first name,
+/// [`RequalReason::NoEvidence`] if that is not known for every specialization
+/// of this unit, or there is none.
 pub(super) fn check_spelling(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
@@ -60,8 +66,15 @@ pub(super) fn check_spelling(
     rooted: bool,
 ) -> Result<(), RequalReason> {
     check(session, row)?;
-    let Some(site) = site(session, row) else { return Ok(()) };
-    if rooted || site.site == DefOnlySite::DependentBase {
+    if rooted {
+        return Ok(());
+    }
+    let site = site(session, row);
+    if site.is_some_and(|site| site.site == DefOnlySite::DependentBase) {
+        return Ok(());
+    }
+    let access = if site.is_none() { member_access(session, row) } else { None };
+    if site.is_none() && access.is_none() {
         return Ok(());
     }
     let written = written_name(session, row, session.ast.written_refs.get(row))?;
@@ -72,8 +85,14 @@ pub(super) fn check_spelling(
     let mut names = written.qualifier.iter().chain(std::iter::once(&written.terminal));
     let before = (!written.rooted).then(|| written.qualifier.first().unwrap_or(&written.terminal));
     let first = path.first().or_else(|| names.nth(usize::from(replaced)));
-    let first = first.ok_or(RequalReason::NoEvidence)?;
-    if before == Some(first) { Ok(()) } else { check_new_name(session, site, *first) }
+    let first = *first.ok_or(RequalReason::NoEvidence)?;
+    if before == Some(&first) {
+        return Ok(());
+    }
+    match site {
+        Some(site) => check_new_name(session, site, first),
+        None => check_plain_objects(session, access.unwrap_or_default(), first),
+    }
 }
 
 fn site<'a>(session: &RequalSession<'a, '_>, row: WrittenRefId) -> Option<&'a ObjectSite> {
@@ -90,7 +109,6 @@ fn check_new_name(
     name: Symbol,
 ) -> Result<(), RequalReason> {
     let ast = session.ast;
-    let options = ClassLookupOptions { require_complete_bases: true, ..Default::default() };
     let mut known = site.gaps().is_empty() && !site.rows().is_empty();
     for row in site.rows() {
         let class = match row.class {
@@ -102,18 +120,153 @@ fn check_new_name(
             known = false;
             continue;
         };
-        let found = ast.lookup_in_class_core(
-            class,
-            DeclName::ident(name),
-            LookupKind::Nested,
-            options,
-            &mut Some,
-            &mut |_| false,
-        );
-        if !found.decls.is_empty() || found.ambiguity.is_some() {
-            return Err(RequalReason::ObjectClassLookup);
+        known &= lacks_name(session, class, name)?;
+    }
+    if known { Ok(()) } else { Err(RequalReason::NoEvidence) }
+}
+
+/// Whether the finished `class` and its bases are known not to have a `name`
+/// that is found before `::`.
+///
+/// # Errors
+/// [`RequalReason::ObjectClassLookup`] if they have one.
+fn lacks_name(
+    session: &RequalSession<'_, '_>,
+    class: DeclId,
+    name: Symbol,
+) -> Result<bool, RequalReason> {
+    let options = ClassLookupOptions { require_complete_bases: true, ..Default::default() };
+    let found = session.ast.lookup_in_class_core(
+        class,
+        DeclName::ident(name),
+        LookupKind::Nested,
+        options,
+        &mut Some,
+        &mut |_| false,
+    );
+    if !found.decls.is_empty() || found.ambiguity.is_some() {
+        return Err(RequalReason::ObjectClassLookup);
+    }
+    Ok(!found.unknown_base && !found.cut)
+}
+
+/// The member accesses whose qualified name `row` is part of, `None` if it follows no `.` or `->`. Empty if it does and the
+/// access has no expression, so that nothing is known of its class.
+fn member_access(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Option<Vec<ExprId>> {
+    let refs = &session.ast.written_refs;
+    let mut root = row;
+    let start = loop {
+        match refs.get(root).qualifier.link() {
+            QualLink::None => break refs.get(root).range.lo,
+            QualLink::Global => break refs.global_colon(root)?,
+            QualLink::Entry(q) if q.index() < root.index() => root = q,
+            QualLink::Specifier | QualLink::Entry(_) => return None,
         }
-        known &= !found.unknown_base && !found.cut;
+    };
+    let prev = written_token_neighbors(session, start).ok().and_then(|(_, prev)| prev);
+    let after_access = prev.map(|t| match t.kind {
+        TokKind::Punct(Punct::Period | Punct::Arrow) => true,
+        // `x.template C<int>::m()`: before a first name only there.
+        TokKind::Identifier(word) => word.as_str(session.ast.symbols()) == "template",
+        _ => false,
+    });
+    if after_access == Some(false) {
+        return None;
+    }
+    let accesses = accesses_at(session, access_name(session, row));
+    // The token before is not known in a macro or behind a directive.
+    (after_access == Some(true) || !accesses.is_empty()).then_some(accesses)
+}
+
+/// Where the member access that `row` qualifies has its location: at the
+/// member's name, or at the name behind `~` of a pseudo-destructor.
+fn access_name(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Loc {
+    let refs = &session.ast.written_refs;
+    let terminal = session.written_terminal(row);
+    let entry = refs.get(terminal);
+    if entry.role == RefRole::Type && refs.tilde(terminal).is_none() {
+        let next = refs.iter().skip(terminal.index() + 1).next();
+        if let Some((id, next)) = next
+            && refs.tilde(id).is_some()
+            && next.enclosing == entry.enclosing
+        {
+            return next.range.lo;
+        }
+    }
+    entry.range.lo
+}
+
+/// The member accesses at `name` whose object is written.
+fn accesses_at(session: &RequalSession<'_, '_>, name: Loc) -> Vec<ExprId> {
+    let all = session.member_accesses.get_or_init(|| {
+        let exprs = &session.ast.exprs;
+        let mut all = Vec::new();
+        for i in 1..=u32::try_from(exprs.len()).unwrap_or(0) {
+            let e = ExprId::new(i);
+            let n = exprs.get(e);
+            let object = match n.kind() {
+                ExprKind::MemberExpr | ExprKind::CXXDependentScopeMemberExpr => {
+                    ExprId::try_new(n.a())
+                }
+                ExprKind::CXXPseudoDestructorExpr => Some(exprs.pseudo_destructor(e).0),
+                _ => None,
+            };
+            if let Some(object) = object
+                && !(exprs.get(object).kind() == ExprKind::CXXThisExpr
+                    && exprs.this_is_implicit(object))
+            {
+                all.push((n.loc(), e));
+            }
+        }
+        all.sort_unstable_by_key(|&(loc, e)| (loc, e.raw()));
+        all.into_boxed_slice()
+    });
+    let first = all.partition_point(|&(loc, _)| loc < name);
+    all[first..].iter().take_while(|&&(loc, _)| loc == name).map(|&(_, e)| e).collect()
+}
+
+/// Whether the class of no object in `accesses` has a `name` that is found
+/// before `::`. An object without a class ([expr.prim.id.dtor]) has no
+/// members to find.
+///
+/// # Errors
+/// [`RequalReason::ObjectClassLookup`] if one has the name,
+/// [`RequalReason::NoEvidence`] if there is no access or a class is not known.
+fn check_plain_objects(
+    session: &RequalSession<'_, '_>,
+    accesses: Vec<ExprId>,
+    name: Symbol,
+) -> Result<(), RequalReason> {
+    let ast = session.ast;
+    let mut known = !accesses.is_empty();
+    for e in accesses {
+        let node = ast.exprs.get(e);
+        let mut object = if node.kind() == ExprKind::CXXPseudoDestructorExpr {
+            ast.exprs.pseudo_destructor(e).0
+        } else {
+            ExprId::new(node.a())
+        };
+        // The conversion to the member's class is no part of the object.
+        while ast.exprs.get(object).kind() == ExprKind::ImplicitCastExpr
+            && matches!(
+                ast.exprs.cast_kind(object),
+                CastKind::DerivedToBase | CastKind::UncheckedDerivedToBase
+            )
+        {
+            object = ExprId::new(ast.exprs.get(object).a());
+        }
+        let ty = ast.exprs.get(object).ty();
+        let ty =
+            if node.flags().contains(ExprFlags::ARROW) { ast.types.pointee(ty) } else { Some(ty) };
+        let Some(ty) = ty.filter(|&ty| !ast.types.is_dependent(ty)) else {
+            known = false;
+            continue;
+        };
+        let Some(class) = ast.types.as_record(ty) else { continue };
+        known &= match ast.definition(class) {
+            Some(class) => lacks_name(session, class, name)?,
+            None => false,
+        };
     }
     if known { Ok(()) } else { Err(RequalReason::NoEvidence) }
 }
