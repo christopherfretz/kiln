@@ -3262,6 +3262,22 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   whatever `set_fold_float_ub` says (`Oven::refold_var_init`): the object
   is cached, so its value cannot depend on which fold reads it first
   (WP-5584).
+- *Arrays of unknown bound* (WP-5584): the storage of `extern const int
+  a[];` has no size (`TyKind::Opaque`), so the fast path finds no extent
+  for an index. In a fold the error arms of `PtrAdd` and `PtrSub` then
+  scale the index by the element size without a bound (`vm.rs`
+  `unsized_add`, `unsized_sub`; clang `CheckArraySize`, which only notes
+  `note_constexpr_unsized_array_indexed` and goes on). The fold is impure
+  (never memoized: the bound can come later), and a strict evaluation
+  still fails on an index. A negative index fails in both. The difference
+  of two equal addresses needs no bound and is accepted strictly
+  (`a - a`). An order comparison within such an object fails if an offset
+  is not 0, as clang's `LValue` has no known size to compare in.
+  `==` and `!=` of an address in such an array and one in another object
+  fail in both (`Fault::PtrZeroCmp`; the array could have no elements,
+  clang `isZeroSized`). `__builtin_object_size` of type 1 or 3 of a
+  subobject of an element does not need the bound (`unsized_object_size`).
+  `crates/kiln_driver/tests/late_definition_init`
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
   is an address constant only through casts is static data, never a

@@ -3697,6 +3697,20 @@ reports a dropped statement, part or declaration lookup.
   required the definition, as clang records it. It is used only in
   "requested here" notes and in the explicit-specialization-after-
   instantiation check.
+- A static data member or variable template specialization that may be
+  usable in constant expressions and was named before its template's
+  definition is instantiated at its next reference. A name inside a
+  non-dependent expression that an instantiation shares with its pattern
+  is such a reference: `mark_shared_expr_referenced` instantiates the
+  definition when it is still missing (`define_shared_constant_var`;
+  clang rebuilds the name). A use of a default argument or of a default
+  member initializer, in a template or not, is such a reference to the
+  names in it (`define_default_constant_vars`, clang
+  `MarkDeclarationsReferencedInExpr`), and through them to the names in
+  the default arguments and initializers they use, each walked once for
+  one use, with no limit on their number. Unevaluated operands and lambda
+  bodies are not walked, and a variable that has its definition is not
+  referenced again (WP-5584).
 - Function and variable definitions that are not needed immediately go on
   the `pending` worklist with their POI. `end_of_tu_instantiations()`
   drains the worklist with a loop; an instantiation may push more entries
