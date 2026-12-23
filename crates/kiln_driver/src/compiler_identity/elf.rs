@@ -3,6 +3,7 @@
 //! The facts a GCC driver stores about itself also pick its installation
 //! ([`crate::gcc_selection`], WP-5681).
 
+use std::ffi::CStr;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -89,7 +90,7 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
     let mut read_version_next = false;
     let mut version = None;
     let mut driver = GccDriver::default();
-    for string in data.split(|&byte| byte == 0).filter(|s| !s.is_empty()) {
+    for string in strings(data) {
         // The first byte rules out nearly every string.
         if string[0].is_ascii_digit() {
             if version_triplet(string).is_some() {
@@ -113,6 +114,19 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
     }
     driver.version = version.flatten();
     found.iter().all(|&found| found).then_some(Driver::Gcc(driver))
+}
+
+/// The non-empty runs between the NUL bytes of `data`. `CStr`'s search
+/// takes a word at a time; `.rodata` is up to a megabyte.
+fn strings(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = data;
+    std::iter::from_fn(move || {
+        rest = &rest[rest.iter().position(|&byte| byte != 0)?..];
+        let end = CStr::from_bytes_until_nul(rest).map_or(rest.len(), CStr::count_bytes);
+        let string;
+        (string, rest) = rest.split_at(end);
+        Some(string)
+    })
 }
 
 /// `<cpu>-<rest>` in the characters of a triple. The caller compares the
@@ -327,6 +341,14 @@ mod tests {
         Configured with: %s\n\0Thread model: %s\n\0gcc version %s %s\n\0\
         COLLECT_AS_OPTIOCOLLECT_LTO_WRAPOFFLOAD_TARGET_N\x01\0\
         x86_64-linux-gnuCOLLECT_GCC_OPTI\xff\0";
+
+    #[test]
+    fn strings_between_nuls() {
+        for data in [&b""[..], b"\0", b"\0\0a", b"a\0", b"a\0\0bc\0d", b"\0ab\0\0\0c\0\0"] {
+            let split = data.split(|&byte| byte == 0).filter(|s| !s.is_empty());
+            assert!(strings(data).eq(split), "{data:?}");
+        }
+    }
 
     #[test]
     fn gcc_version_requires_a_matching_resolved_file_suffix() {
