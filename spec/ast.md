@@ -29880,6 +29880,23 @@ applies only to explicit specializations. For an odr-used
 `template<class T> int Partial::n<T*>;`, Kiln and GCC provide storage.
 Clang 19 and 22 leave the reference undefined.
 
+A specialization of a variable template at namespace scope, and of an
+`inline` static member one, answers `true` for the form of its declaration
+even while only the declaration is instantiated ([temp.inst]/4, /7). A client
+that emits or reports definitions also asks (WP-5674):
+- `Ast::is_uninstantiated_var_spec(v, &handed_over)`: `v` is an implicit
+  instantiation, no redeclaration has an initializer, and it is not in
+  `Ast::handed_over_vars()`, the variables whose definition Sema instantiated
+  and recorded for code generation (`TemplateTables::end_of_tu_defs`,
+  `ref_var_insts`). The set separates an instantiated definition without an
+  initializer expression (`template<int> int v;`) from a declaration.
+- `Ast::is_declared_only_var_spec(v, &handed_over)`: also, the definition would
+  run the pattern's initializer or a default constructor, so `v` as it is
+  cannot stand for it. False for `Partial::n<int *>` above, whose
+  zero-initialized storage is the whole definition.
+
+Code generation (spec/codegen.md §2a) and the linkage-name query use both.
+
 ### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
 
 `kiln_ast::assoc::associated_entities(ast, t) -> AssocSet` (and

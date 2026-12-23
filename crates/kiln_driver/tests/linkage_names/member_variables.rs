@@ -159,3 +159,54 @@ fn sizeof_does_not_instantiate_dynamic_initializer() {
 fn decltype_does_not_instantiate_constant_initializer() {
     unevaluated_member("UZ::n", "_ZN2UZ1nIiEE");
 }
+
+/// WP-5674. [temp.inst]/7. A specialization that is only named has no
+/// definition, whatever its destructor and attributes. The object agrees.
+#[test]
+fn naming_a_variable_template_specialization_defines_nothing() {
+    const NAMED: &str = "struct P { P(int); ~P(); int id; };
+template<class T> P plain = P(1);
+template<class T> inline P inl = P(1);
+template<class T> thread_local P tls = P(1);
+template<class T> [[gnu::used]] int kept = 1;
+struct M { template<class T> static inline P in = P(1); };
+unsigned long size = sizeof(plain<int>) + sizeof(inl<int>) + sizeof(tls<int>) + sizeof(kept<int>) + sizeof(M::in<int>);
+template<class T> P used = P(1);
+int use() { return sizeof(used<int>) + used<int>.id; }
+";
+    let dir = scratch::scratch("named-variable-template");
+    let path = dir.join("named.cpp");
+    std::fs::write(&path, NAMED).unwrap();
+    for compat in [19, 22] {
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        for name in ["plain", "inl", "tls", "kept", "M::in"] {
+            let entity = row(&tu, name);
+            assert_eq!(entity.emission, EXTERNAL, "{name}");
+            assert!(!entity.defined_here && entity.definition.is_none(), "{name}");
+            // A thread-local's wrapper is the user's own, whoever defines it.
+            assert!(
+                entity
+                    .symbols
+                    .iter()
+                    .flatten()
+                    .all(|s| s.variant == V::TlsWrapper || !s.defined_here),
+                "{name}"
+            );
+        }
+        let used = row(&tu, "used");
+        assert_eq!(used.emission, Emission::Always(Always::Retained));
+        assert!(used.defined_here);
+        let obj = path.with_extension("o");
+        run(Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .arg(format!("-fclang-compat={compat}"))
+            .args(["-std=c++20", "-c"])
+            .arg(&path)
+            .arg("-o")
+            .arg(&obj));
+        let actual = nm(&obj);
+        assert_eq!(actual.get("_Z4usedIiE"), Some(&'V'));
+        for name in ["_Z5plainIiE", "_Z3inlIiE", "_Z3tlsIiE", "_Z4keptIiE", "_ZN1M2inIiEE"] {
+            assert!(!actual.contains_key(name), "{name}: {actual:?}");
+        }
+    }
+}

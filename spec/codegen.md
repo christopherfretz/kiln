@@ -259,6 +259,27 @@ clang's `CodeGenModule` pipeline:
    defined at its anchor, as clang emits the declaration it loads from
    a module file.
 
+   **A variable template specialization whose definition Sema did not
+   instantiate is not defined here** ([temp.inst]/4, /7; WP-5674). Naming a
+   specialization in an unevaluated operand (`sizeof(v<4>)`, `decltype`,
+   `requires`, `noexcept`, ...) instantiates its declaration, not its
+   definition, but the declaration is listed in its namespace or class all the
+   same and has the form of a definition. `Ast::is_uninstantiated_var_spec`
+   (spec/ast.md §29.1) tells the two apart: an implicit instantiation without
+   an initializer that Sema handed over by neither of the tables above.
+   `var_must_emit` is false for it before it looks at the destructor or a
+   `used` attribute, so naming it emits nothing, and it is not a module
+   initializer. If its definition would run an initializer or a default
+   constructor (`Ast::is_declared_only_var_spec`), a reference that code
+   generation makes to it is an external declaration too: `emit_global_var`
+   defers nothing, and `instantiated_var_def` and `tls_var_def` find no
+   definition. This is clang's `VarDecl::isThisDeclarationADefinition`,
+   `DeclarationOnly` until `IsCompleteDefinition` is set. A definition would be
+   a weak symbol with a guard and a destructor registration but no constructor
+   call, and the linker keeps it if its object comes first
+   (tests/codegen/var_template_named_only*.cpp,
+   tests/conformance/temp.inst/var-template-named-only*.cpp).
+
    Inside a top-level namespace, linkage specification or export block
    these parse-time handovers (the variables above and the explicit
    instantiation definitions, §7h) come before the block's own
