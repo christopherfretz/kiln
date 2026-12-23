@@ -265,9 +265,9 @@ mod tests {
             ("kiln++", Some(&install_dir), &of_flag, GccOrigin::Flag, None),
         ] {
             let program = root.join(program).display().to_string();
-            let mut argv = vec!["--target=x86_64-linux-gnu".to_owned()];
-            argv.extend(flag.cloned());
-            let mut args = Args::parse_as(&program, &argv);
+            let mut words = vec!["--target=x86_64-linux-gnu".to_owned()];
+            words.extend(flag.cloned());
+            let mut args = Args::parse_as(&program, &words);
             args.env = Environment::fixed([("PATH", "")]);
             let sm = SourceManager::new();
             let sink = crate::SharedWriter::new(std::io::sink());
