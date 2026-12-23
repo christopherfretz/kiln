@@ -292,7 +292,13 @@ use locs::{FileRec, LocTable, SlocRec};
 /// establish the absence of attributes on redeclarations.
 /// Version 224 (WP-5450) carries the formed-type record of class and alias
 /// template-id rows (`formed`, after `declared`) in `refs`.
-pub const IMAGE_VERSION: u32 = 225;
+/// Version 234 (WP-5584) has the layout of version 225; an inline variable's
+/// stored value changed, and with it the start-up word an importer gives the
+/// variable (the word itself is not stored). The value is decided at the
+/// declaration, so a variable whose initializer uses something defined later
+/// in the unit is not constant-initialized; an older image holds the value
+/// computed at the end of the unit, which an importer would emit.
+pub const IMAGE_VERSION: u32 = 234;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

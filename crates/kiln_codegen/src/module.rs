@@ -4019,7 +4019,7 @@ impl<'a> Cg<'a> {
         // `tryEmitGlobalCompoundLiteral` (WP-466).
         if ast.decls.compound_literal_of(first).is_some() {
             let init = ast.decls.var(first).and_then(|v| v.init);
-            if init.is_some_and(|e| self.folds.get(e).is_some()) {
+            if init.is_some_and(|e| self.folds.get_var(ast, first, e).is_some()) {
                 self.emit_var_def(first)?;
                 if let Some(&g) = self.gvars.get(&first) {
                     return Ok(g);
@@ -4215,7 +4215,7 @@ impl<'a> Cg<'a> {
         let c = if ast.is_trivial_default_construction(init) {
             self.null_const(ty)?
         } else {
-            let Some(c) = self.folds.get(init) else { return Ok(()) };
+            let Some(c) = self.folds.get_var(ast, first, init) else { return Ok(()) };
             self.const_value(c, ty, Some(init), true)?
         };
         if check_local && self.names_local_global(c) {
@@ -4360,7 +4360,7 @@ impl<'a> Cg<'a> {
             }
             None => self.null_const(ty)?,
             Some(e) => {
-                if let Some(c) = self.folds.get(e) {
+                if let Some(c) = self.folds.get_var(ast, d, e) {
                     self.const_value(c, ty, Some(e), true)?
                 } else {
                     // Dynamic initialization ([basic.start.dynamic]): zero
@@ -4596,7 +4596,7 @@ impl<'a> Cg<'a> {
         // A dynamic initializer runs, guarded, at the declaration
         // statement ([stmt.dcl]/3; `static_local_init`).
         let labels = self.label_addrs;
-        let init = match init_expr.and_then(|e| self.folds.get(e).map(|c| (e, c))) {
+        let init = match init_expr.and_then(|e| self.folds.get_var(ast, d, e).map(|c| (e, c))) {
             None => self.dynamic_storage_const(ty, init_expr)?,
             Some((e, c)) => self.const_value(c, ty, Some(e), true)?,
         };

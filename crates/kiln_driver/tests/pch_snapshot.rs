@@ -462,6 +462,27 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5584: a snapshot without the verdicts taken at the declarations of
+    /// the prefix's variables would give them the answer of the end of the
+    /// unit: it is refused, and the variables get clang's.
+    #[test]
+    fn old_static_init_verdicts_replay() {
+        let d = built("old-static-init-verdicts", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        for old in [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "static initialization verdicts", policy))
+        {
+            for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+                let args = consume(flags);
+                std::fs::write(&path, &pch).unwrap();
+                assert_eq!(note(&ok(&d, &args)), USED);
+                std::fs::write(&path, &old).unwrap();
+                assert_eq!(note(&ok(&d, &args)), "not used: static initialization verdicts differ");
+            }
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.
