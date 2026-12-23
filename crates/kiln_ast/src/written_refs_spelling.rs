@@ -49,8 +49,9 @@ pub struct KeySpelling {
     /// when it was made in this run.
     pub run_start: u32,
     /// A later run of the key converted a template-id whose sugar differs
-    /// from the record's: the record holds the sugar of whichever run
-    /// formed the key first, which depends on instantiation order.
+    /// from the record's in more than the names of template parameters: the
+    /// record holds the sugar of whichever run formed the key first, which
+    /// depends on instantiation order.
     pub order_dependent: bool,
 }
 
@@ -60,10 +61,14 @@ const _: () = assert!(size_of::<KeySpelling>() == 20);
 impl KeySpelling {
     /// Whether `other`, another run's record of the same key, spells the
     /// key as this record does: sugared arguments and root that print the
-    /// same, with their `decltype` operands at the same positions. How the
-    /// arguments were obtained (written positions, rest, formed) is not
-    /// compared: a definition writes a template-id that each substitution
-    /// of it then forms again, with the same forms.
+    /// same when every template parameter prints by its position (depth,
+    /// index, pack-ness) and not by its name, with their `decltype`
+    /// operands at the same source positions. The key fixes the canonical
+    /// arguments, so nothing a run makes can depend on a parameter's name
+    /// (WP-5693); a declaration that is no template parameter prints its
+    /// name. How the arguments were obtained (written positions, rest,
+    /// formed) is not compared: a definition writes a template-id that each
+    /// substitution of it then forms again, with the same forms.
     pub fn spells_as(&self, ast: &crate::Ast, other: &KeySpelling) -> bool {
         self.args == other.args && self.root == other.root
             || printed(ast, self) == printed(ast, other)
@@ -71,10 +76,11 @@ impl KeySpelling {
 }
 
 /// A record's sugared arguments and root as [`KeySpelling::spells_as`]
-/// compares them: their text, and the positions of their `decltype` types'
-/// operands.
+/// compares them: their text, template parameters by position, and the
+/// source positions of their `decltype` types' operands (one text can name
+/// different declarations at different places).
 fn printed(ast: &crate::Ast, s: &KeySpelling) -> (String, Vec<kiln_source::Loc>) {
-    let names = crate::diag_names::DiagNames::new(ast, None, 22);
+    let names = crate::diag_names::DiagNames::new(ast, None, 22).with_param_positions();
     let mut out = String::new();
     for &x in ast.types.args(s.args) {
         crate::types::write_template_arg(&ast.types, &names, x, &mut out);

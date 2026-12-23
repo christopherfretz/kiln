@@ -20,7 +20,7 @@
 //! member pointer and the top-level record of a desugared type print
 //! scoped, as clang prints a bare `RecordType`.
 
-use std::fmt::Display;
+use std::fmt::{Display, Write as _};
 
 use super::args::{ArgView, TemplateArg};
 use super::context::{ExprOperand, TypeContext, TypeOfOperand, TypeView};
@@ -120,6 +120,13 @@ pub trait TypeNames {
     /// [`PrintOptions::c_policy`] it prints without its keyword.
     fn tag_named_by_typedef(&self, decl: DeclId) -> bool {
         let _ = decl;
+        false
+    }
+
+    /// Whether template parameters print by position (spec/ast.md
+    /// §18.14.13): a canonical parameter then prints as the named one at
+    /// its position does.
+    fn param_positions(&self) -> bool {
         false
     }
 
@@ -1304,6 +1311,20 @@ struct Printer<'a> {
     limit: usize,
 }
 
+/// Writes the position of a template parameter of kind `kind` (`T` a type
+/// parameter, `N` a constant one, `X` a template template one), as in
+/// `$T0-1[pack]`: no source name can be spelled so.
+pub(crate) fn write_parm_position(
+    kind: char,
+    depth: u32,
+    index: u32,
+    pack: bool,
+    out: &mut String,
+) {
+    let pack = if pack { "[pack]" } else { "" };
+    let _ = write!(out, "${kind}{depth}-{index}{pack}");
+}
+
 impl Printer<'_> {
     fn push(&mut self, s: &str) {
         self.out.push_str(s);
@@ -1878,9 +1899,13 @@ impl Printer<'_> {
                 self.space_before_ph();
             }
             TypeView::CanonTemplateTypeParm { depth, index, pack } => {
-                self.parm_name(depth, index);
-                if pack && self.names.key_arguments() {
-                    self.push("[pack]");
+                if self.names.param_positions() {
+                    write_parm_position('T', depth, index, pack, &mut self.out);
+                } else {
+                    self.parm_name(depth, index);
+                    if pack && self.names.key_arguments() {
+                        self.push("[pack]");
+                    }
                 }
                 self.space_before_ph();
             }
@@ -2477,6 +2502,13 @@ impl Printer<'_> {
                 }
             }
             TemplateName::CanonTemplateTemplateParm { depth, index, pack } => {
+                if self.names.param_positions() {
+                    // The canonical form does not hold the parameter's own
+                    // list, so it never prints as a named one does.
+                    write_parm_position('X', depth, index, pack, &mut self.out);
+                    self.push("{?}");
+                    return;
+                }
                 self.push("template-parameter-");
                 self.num(depth);
                 self.push("-");

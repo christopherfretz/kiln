@@ -23948,7 +23948,7 @@ that has one, `WrittenRefs::subst_spelling(id)`):
 | `formed` | the template-id was formed by the compiler (an enclosing pattern's substitution, an implicit use) rather than written: its arguments are the substituted forms of the arguments the enclosing pattern wrote |
 | `root` | for a definition-time `Alias` or `NttpType` key, the root type as the run built it, before §18.14.10 canonicalized it (only when that changed it) |
 | `run_start` | how many keys were committed before that run's key scope opened: the keys at indices `run_start..` below the key's own were committed during its run (keys are appended in commit order) |
-| `order_dependent` | a later run of the key converted arguments, or built a root, that print differently from the record's (below) |
+| `order_dependent` | a later run of the key converted arguments, or built a root, that differ from the record's in more than the names of template parameters (below) |
 
 A key's site records it once, on its first completed run, through
 `Sema::key_scope_set_spelling` (dropped when the sugared arguments do not
@@ -23963,10 +23963,28 @@ operand positions of their `decltype`s (not how the arguments were
 obtained: a definition writes a template-id that each substitution of it
 forms again with the same forms), and sets `order_dependent` when they
 differ: the record is still deterministic for a given unit, but a
-client that reorders the definitions sees another spelling. libstdc++'s
-`ranges::borrowed_subrange_t<_Range1>` is such a known limit: its key is
-shared with other range algorithms' uses, its forms name whichever
-parameter ran first, and it is flagged.
+client that reorders the definitions sees another spelling.
+
+The comparison reads every template parameter as its position, not its name
+(WP-5693): its kind, depth, index and pack-ness, a constant parameter's
+canonical type and a template template parameter's own list in the same
+way, wherever it appears (an argument, a pack expansion, an expression, a
+`decltype` operand, a nested-name-specifier, the root); a canonical
+parameter is the parameter at its position. The key fixes the canonical
+arguments, so two parameters at one position are interchangeable for
+everything the substitution makes, whichever templates own them, and a
+difference in their names is no dependence on the order of the runs:
+libstdc++'s `ranges::borrowed_subrange_t`, whose key several range
+algorithms share under different parameter names, is not flagged.
+The record itself, and so every printed item, keeps the first run's names.
+Everything else compares as printed, and so stays flagged when it differs:
+a parameter at another position, even one of the same name (an argument
+that an alias drops shows it), another type or expression, another name of
+the same type (a typedef, an alias, a qualified name), the name of a
+declaration without a template position (a function parameter), and a
+`decltype` operand at another source position, whose names can find other
+declarations. A canonical template template parameter does not hold its own
+list and so never equals a named one, which can flag a key at compat 19.
 
 | kind | recorded by | `args`, `written`, `rest` |
 |---|---|---|
@@ -24073,8 +24091,11 @@ and one the importer cannot rebuild is dropped. A newly committed
 imported key's run starts at the first key the import committed among the
 image keys from its run start on (its own index if none). An imported key
 that maps to a key the importer already has keeps the importer's record,
-compared as a later run: it is flagged `order_dependent` when the image's
-record spells differently or is flagged itself.
+compared as a later run (template parameters by position): it is flagged
+`order_dependent` when the image's record spells differently or is flagged
+itself. A flag that an older snapshot or image stores for a difference in
+names stays until that file is written again: it is stricter than needed,
+never laxer, so the comparison is no part of either format's version.
 
 **Dependent alias specialization converted arguments (WP-5197).** A
 substituted alias template specialization type
@@ -24119,11 +24140,12 @@ arguments; `subst-spelling-paths.cpp`: each recording path above, and the
 fallbacks, and partial mappings with a non-type parameter's type and
 default after the hole and a default before it;
 `subst-spelling-shared.cpp` and `-compat19.cpp`: two aliases sharing a
-default key, in both definition orders, the shared key `order-dependent`
-and, at compat 19, the second alias's root `decltype` `shared-delegation`),
+default key under two parameter names, in both definition orders, the
+shared key not `order-dependent` and, at compat 19, the second alias's root
+`decltype` `shared-delegation`),
 carried through the PCH corpus tests, and through a module's
 declaration image by `subst-spelling-module-image.cpp` (packs, `decltype`
-arguments, defaults, an `order-dependent` shared default key, and the
+arguments, defaults, a default key shared under two parameter names, and the
 importer's partial mappings of the unit's concepts with a hole before a
 non-type parameter and a default before a hole;
 `subst-spelling-module-replay.cpp` replays the unit, the same golden); `kiln_parse`'s `variant_visit_keys_are_spelled` (the
@@ -24135,6 +24157,14 @@ pack with a `decltype` element and a root type, the run start and the
 `order_dependent` flag); and `kiln_ast`'s
 `subst_spellings_round_trip_and_validation` (carriage, the flag and the
 run start included, the keyless drop, classification, corrupt records).
+`kiln_driver`'s `key_spelling_positions.rs` reads `order_dependent` from
+tables parsed with keys only: runs that differ only in names (a type,
+constant and template template parameter, a pack, an enclosing template's
+parameter, libstdc++'s `<algorithm>`), runs that really differ (index,
+depth, two parameters swapped, type, expression, a `decltype` operand that
+finds another declaration, one name at two positions), a PCH's and a module
+image's record against a later run, and the compat 19 answer that WP-5709
+changes.
 
 #### 18.14.14 Discarded-only marks (WP-5127)
 

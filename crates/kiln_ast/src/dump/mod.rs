@@ -29,6 +29,7 @@ use std::io;
 use kiln_source::{FileId, Loc, SourceManager};
 
 pub use names::AstNames;
+pub(crate) use names::{write_param_position, write_replaced_param_position};
 pub use pretty::pretty_function;
 
 use crate::Ast;
@@ -466,6 +467,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 subst_names: None,
                 subst_function_frame: None,
                 positional_template_parms: false,
+                param_positions: false,
                 spans: None,
                 plain_ast: false,
                 exact_floats: false,
