@@ -10097,6 +10097,17 @@ Tests: `temp.inst/lambda-body-substitution-notes.cpp` and
 `expr.prim.lambda/lambda-body-substitution-failure.cpp`. Both are
 strict-diags and generated from clang 22.
 
+A class that an implicit conversion sequence completes is given no point
+of instantiation (`Sema::require_complete_operand`). Its note, and the
+note of the match of its partial specializations, names the operand
+instead, as clang does
+(`InstFrame::operand`; WP-5769): where the operand begins for its own class
+and for a list's target class, its operator's or member's place
+(`Sema::expr_loc`) for the class another operand is converted to. Nothing
+else reads that place. Tests
+`temp.inst/class-completed-by-conversion-note.cpp` and
+`temp.inst/partial-specialization-matched-by-conversion-note.cpp`.
+
 A specialization in a note (and in the other diagnostics naming a
 specialization declaration: an ambiguous or late explicit
 specialization, a redefinition) prints as clang's

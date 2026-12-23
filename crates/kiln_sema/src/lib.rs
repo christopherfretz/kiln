@@ -315,6 +315,10 @@ pub(crate) struct CandScratch {
     /// falls back to `set.loc`), cleared across nested operations so it never
     /// leaks to inner overload resolutions.
     pub(crate) enable_if_loc: Loc,
+    /// The class an implicit conversion sequence is completing without a
+    /// point of instantiation, and where its operand is: only the notes
+    /// name the place ([`templ::stack::InstFrame::noted_at`]).
+    pub(crate) completing: Option<(DeclId, Loc)>,
 }
 
 /// The semantic-analysis state of one translation unit (spec/sema.md §1).

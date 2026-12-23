@@ -1353,10 +1353,32 @@ that redeclares an earlier declaration is "friend declaration specifying
 a default argument must be the only declaration" (note at the previous
 declaration), one that declares the function first but is not a
 definition is "friend declaration specifying a default argument must be
-a definition" (`check_friend_default_args`, class/friend.rs; checked as
-written, not at instantiation); a later redeclaration of a function
+a definition" (`check_friend_default_args`, class/friend.rs, for the
+declaration as written); a later redeclaration of a function
 first declared by a friend declaration with a default argument is the
-first error at the later declaration's name. **Calls**:
+first error at the later declaration's name.
+A friend of a class template redeclares an earlier declaration only once
+the class is instantiated, so its default arguments are checked again
+then (WP-5769; `Substituter::check_friend_defaults`,
+templ/subst/friend_defaults.rs), against the declaration before the
+friends made from the same pattern. For a friend function template:
+"default arguments cannot be added to a function template that has
+already been declared" at the parameter (note "previous template
+declaration is here"); a default argument the earlier declaration has
+too is "redefinition of default argument" there; for a defined friend
+function: "friend declaration specifying a default argument must be the
+only declaration" at the friend's name. The first two are clang's; clang
+accepts the last, a deviation (docs/status/deviations.md). Only the
+default arguments the friend specifies itself count: one it inherited
+from the declaration a qualified friend names is not added by the
+instantiation. A rejected friend takes no default argument from its
+pattern. The friend of a class template that is never instantiated is
+not compared with anything, nor is one attached to another module than
+the earlier declaration, which is an error of its own. Tests: `dcl.fct.default/friend-template-default-arg-*`,
+`friend-default-arg-instantiated*`, `friend-default-arg-inherited-ok`,
+`friend-default-arg-only-declaration-run`, `friend-default-arg-uncompleted`,
+`friend-default-arg-reported-in-class`,
+`cpp.include/pch-friend-default-arg*`, and `modules_bmi.rs`. **Calls**:
 arity (§3.1) uses the called decl, i.e. the most recent visible
 redeclaration. `build_call_args` appends per missing argument a
 `CXXDefaultArgExpr` (parameter type, prvalue, `<<invalid sloc>>` in the

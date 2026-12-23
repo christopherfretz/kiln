@@ -1225,6 +1225,78 @@ fn kind2_declaration_image_static_assert_in_template() {
     );
 }
 
+/// WP-5769, [dcl.fct.default]/4: the friend of an imported class template
+/// adds a default argument to a function (template) declared elsewhere in
+/// the module, by the importer or in a global module fragment. Replay and
+/// declaration image agree, at both levels, and a friend whose class no
+/// one completes is not diagnosed.
+#[test]
+fn friend_default_argument_added_to_an_imported_declaration() {
+    const ADDED: &str = "default arguments cannot be added to a function template that has already";
+    const ONLY: &str = "friend declaration specifying a default argument must be the only";
+    const FOREIGN: &str = "declaration of 'probe' in module m follows declaration in the global";
+    // The declaration `probe` and the friend, as a template and as a function.
+    let forms = [
+        (
+            "template <class U> int probe(U, int);",
+            "template <class U> friend int probe(U, int = 1) { return 1; }",
+            ADDED,
+        ),
+        ("int probe(int, int);", "friend int probe(T, int = 1) { return 1; }", ONLY),
+    ];
+    for (decl, friend, added) in forms {
+        let class = format!("template <class T> struct K {{ {friend} }};");
+        let purview = format!("export module m;\nexport {class}\n");
+        let global = format!(
+            "module;\n#include \"k.h\"\nexport module m;\nexport using ::K;\nexport inline K<int> m;\n"
+        );
+        let use_k = "import m;\nK<int> k;\n".to_owned();
+        // The module, the importer, the errors expected.
+        let cells: [(&str, String, String, &[&str]); 7] = [
+            ("exported", format!("{purview}export {decl}\n"), use_k.clone(), &[added]),
+            ("reachable", format!("{purview}{decl}\n"), use_k.clone(), &[added]),
+            (
+                "language-linkage",
+                format!("export module m;\nextern \"C++\" {{ export {class} }}\n"),
+                format!("import m;\n{decl}\nK<int> k;\n"),
+                &[added],
+            ),
+            // Another entity's declaration: the one error about that.
+            ("attached", purview.clone(), format!("import m;\n{decl}\nK<int> k;\n"), &[FOREIGN]),
+            ("no-other", purview.clone(), use_k.clone(), &[]),
+            ("uncompleted", format!("{purview}{decl}\n"), "import m;\n".to_owned(), &[]),
+            // One friend from two copies of the header is one declaration.
+            (
+                "merged",
+                global,
+                "#include \"k.h\"\nK<int> a;\nimport m;\nK<int> b;\n".to_owned(),
+                &[],
+            ),
+        ];
+        for (name, module, user, expected) in cells {
+            let d = scratch("friend-default-argument");
+            std::fs::write(d.join("k.h"), format!("#pragma once\n{class}\n")).unwrap();
+            std::fs::write(d.join("m.cppm"), module).unwrap();
+            std::fs::write(d.join("u.cpp"), user).unwrap();
+            for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+                for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+                    ok(&d, &[level, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+                    let e = kiln(
+                        &d,
+                        &[level, image, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"],
+                    );
+                    let errors: Vec<&str> =
+                        e.stderr.lines().filter(|l| l.contains(" error: ")).collect();
+                    let as_expected = errors.len() == expected.len()
+                        && errors.iter().zip(expected).all(|(l, x)| l.contains(x));
+                    assert!(as_expected, "{name} {level} {image} {decl}\n{}", e.stderr);
+                    assert_eq!(e.code, i32::from(!expected.is_empty()), "{}", e.stderr);
+                }
+            }
+        }
+    }
+}
+
 const IMGA: &str =
     include_str!("../../../tests/conformance/module.interface/Inputs/img-alias.cppm");
 const IMGA_RUN: &str =

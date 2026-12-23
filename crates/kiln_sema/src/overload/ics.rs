@@ -910,7 +910,7 @@ impl Sema<'_, '_> {
             // checks completeness first: an undefined
             // `std::initializer_list` is no conversion, WP-3846).
             if let Some(elem) = self.initializer_list_element(to) {
-                if !self.require_complete_silent(to, Loc::INVALID) {
+                if !self.require_complete_operand(to, |_| l.lbrace) {
                     return Ics::bad(BadKind::InitList, void_from, to);
                 }
                 let mut r = self.worst_element(l, elem, to, opts);
@@ -921,7 +921,7 @@ impl Sema<'_, '_> {
                 }
                 return r;
             }
-            if !self.require_complete_silent(to, Loc::INVALID) {
+            if !self.require_complete_operand(to, |_| l.lbrace) {
                 return Ics::bad(BadKind::InitList, void_from, to);
             }
             // /3: one element of the class or a class derived from it:
@@ -1704,6 +1704,16 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Where operand `a` is, for a note: `of` its expression, or the brace
+    /// of a list.
+    fn operand_loc(&self, a: &ArgInfo, of: impl FnOnce(&Self, ExprId) -> Loc) -> Loc {
+        match (a.expr, a.list) {
+            (Some(e), _) => of(self, e),
+            (None, Some(l)) => self.ovl.lists.get(l as usize).map_or(Loc::INVALID, |l| l.lbrace),
+            (None, None) => Loc::INVALID,
+        }
+    }
+
     /// Fills `set` (kind `CopyInit` or `ConvToNonClass`, target `to`)
     /// with the constructors of a class `to` and the conversion functions
     /// of a class `a`.
@@ -1725,7 +1735,7 @@ impl Sema<'_, '_> {
             s.note_type_read(a.ty);
             s.note_type_read(to);
             if let Some(t) = s.ast.types.as_record(to)
-                && s.require_complete_silent(to, Loc::INVALID)
+                && s.require_complete_operand(to, |s| s.operand_loc(a, Sema::expr_loc))
             {
                 let first = opts.with(IcsOptions::SUPPRESS_UDC);
                 let n = set.cands.len();
@@ -1752,7 +1762,7 @@ impl Sema<'_, '_> {
                 }
             }
             if s.ast.types.as_record(a.ty).is_some()
-                && s.require_complete_silent(a.ty, Loc::INVALID)
+                && s.require_complete_operand(a.ty, |s| s.operand_loc(a, Sema::begin_loc))
             {
                 let fns = s.conversion_functions_all(a.ty);
                 for (found, f) in fns {
@@ -2341,7 +2351,7 @@ impl Sema<'_, '_> {
         lvalue: bool,
         opts: IcsOptions,
     ) -> Option<Ics> {
-        if !self.require_complete_silent(a.ty, Loc::INVALID) {
+        if !self.require_complete_operand(a.ty, |s| s.operand_loc(a, Sema::begin_loc)) {
             return None;
         }
         let fns = self.conversion_functions_all(a.ty);
