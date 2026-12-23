@@ -29338,7 +29338,10 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   that anything asked for between the declaration and the emission, so
   that `template <class T> int t() { static const int v = f(); return v;
   }`, whose `return` reads `v`, is dynamic with a guard; kiln folds it
-  (*early static*, the same value). In a named module's purview clang 22
+  (*early static*, the same value). A read in arithmetic asks so in an
+  inline or `static` function too (`int a = v + 1;`), and there
+  `__builtin_constant_p(v)` tells: false in clang, true in kiln, as in
+  clang where nothing else reads `v`. In a named module's purview clang 22
   does so for an external `const` or `thread_local` variable read before
   the end of the unit when it compiles the interface in one step, not
   when it compiles its `.pcm`. (2) The fold outside a constant context
