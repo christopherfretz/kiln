@@ -198,6 +198,7 @@ impl Sema<'_, '_> {
         let rewarn = self.null_deref_rewarn_active();
         let track_imm = !self.immediate_exempt();
         let mut derefs = Vec::new();
+        let mut pending_vars: Vec<(DeclId, Loc)> = Vec::new();
         let mut varargs = Vec::new();
         let mut diagnose_ifs = Vec::new();
         // The callees of direct calls (not address-taking references).
@@ -241,6 +242,10 @@ impl Sema<'_, '_> {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
                     self.reference_shared_name(x, kind, loc, defer_ule, &mut stack);
+                    let d = self.ast.exprs.decl(x);
+                    if self.var_def_pending(d) {
+                        pending_vars.push((d, loc));
+                    }
                     if track_imm
                         && kind == ExprKind::DeclRefExpr
                         && !in_imm_ctx
@@ -298,6 +303,14 @@ impl Sema<'_, '_> {
             );
         }
         self.put_walk_stack(stack);
+        // A variable the template definition left to its instantiations
+        // (`Sema::name_in_evaluated_typeid`), in the order written: the
+        // walk visits an expression right to left.
+        if !self.in_default_arg_uses() {
+            for (d, loc) in pending_vars.into_iter().rev() {
+                self.note_var_referenced(d, loc);
+            }
+        }
         self.recheck_shared_calls(&shared_calls);
         self.flush_shared_rechecks(&derefs, &compares, &varargs, &diagnose_ifs);
     }

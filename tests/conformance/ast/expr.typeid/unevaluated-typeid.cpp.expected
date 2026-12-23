@@ -1,0 +1,176 @@
+TranslationUnitDecl
+|-NamespaceDecl std
+| `-CXXRecordDecl class type_info definition
+|   |-AccessSpecDecl public
+|   |-CXXDestructorDecl ~type_info 'void ()' virtual noexcept-unevaluated
+|   `-CXXMethodDecl used name 'const char *() const'
+|-CXXRecordDecl referenced struct P definition
+| `-CXXMethodDecl used v 'int ()' virtual
+|-CXXRecordDecl referenced struct C definition
+| |-public 'P'
+| |-FieldDecl referenced m 'P'
+| `-CXXMethodDecl f 'void ()'
+|-FunctionDecl used g 'P &(int)'
+| `-ParmVarDecl 'int'
+|-FunctionDecl used h 'P &(const char *)'
+| `-ParmVarDecl 'const char *'
+|-FunctionDecl used k 'P &(bool)'
+| `-ParmVarDecl 'bool'
+|-VarTemplateDecl r
+| |-TemplateTypeParmDecl class depth 0 index 0 T
+| |-VarDecl r 'P &' cinit
+| | `-CallExpr 'P' lvalue
+| |   |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+| |   | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)'
+| |   `-IntegerLiteral 'int' 1
+| |-VarTemplateSpecializationDecl used r 'P &' implicit_instantiation cinit
+| | |-TemplateArgument type 'int'
+| | `-CallExpr 'P' lvalue
+| |   |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+| |   | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)'
+| |   `-IntegerLiteral 'int' 1
+| `-VarTemplateSpecializationDecl referenced r 'P &' implicit_instantiation
+|   `-TemplateArgument type 'long'
+|-FunctionDecl uses 'void (int, C &)'
+| |-ParmVarDecl used n 'int'
+| |-ParmVarDecl used c 'C &'
+| `-CompoundStmt
+|   |-CStyleCastExpr 'void' <ToVoid>
+|   | `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |   `-CallExpr 'P' lvalue
+|   |     |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+|   |     | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)'
+|   |     `-ImplicitCastExpr 'int' <LValueToRValue>
+|   |       `-DeclRefExpr 'int' lvalue ParmVar 'n' 'int'
+|   |-CStyleCastExpr 'void' <ToVoid>
+|   | `-CXXNoexceptExpr 'bool'
+|   |   `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |     `-CallExpr 'P' lvalue
+|   |       |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+|   |       | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)' non_odr_use_unevaluated
+|   |       `-ImplicitCastExpr 'int' <LValueToRValue>
+|   |         `-DeclRefExpr 'int' lvalue ParmVar 'n' 'int' non_odr_use_unevaluated
+|   |-CStyleCastExpr 'void' <ToVoid>
+|   | `-CXXNoexceptExpr 'bool'
+|   |   `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |     `-MemberExpr 'P' lvalue .m non_odr_use_unevaluated
+|   |       `-DeclRefExpr 'C' lvalue ParmVar 'c' 'C &' non_odr_use_unevaluated
+|   |-CStyleCastExpr 'void' <ToVoid>
+|   | `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |   `-DeclRefExpr 'C' lvalue ParmVar 'c' 'C &'
+|   |-CXXMemberCallExpr 'int'
+|   | `-MemberExpr '<bound member function type>' .v
+|   |   `-ImplicitCastExpr 'P' lvalue <UncheckedDerivedToBase (P)>
+|   |     `-DeclRefExpr 'C' lvalue ParmVar 'c' 'C &'
+|   |-CStyleCastExpr 'void' <ToVoid>
+|   | `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |   `-CallExpr 'P' lvalue
+|   |     |-ImplicitCastExpr 'P &(*)(const char *)' <FunctionToPointerDecay>
+|   |     | `-DeclRefExpr 'P &(const char *)' lvalue Function 'h' 'P &(const char *)'
+|   |     `-CXXMemberCallExpr 'const char *'
+|   |       `-MemberExpr '<bound member function type>' .name
+|   |         `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |           `-CallExpr 'P' lvalue
+|   |             |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+|   |             | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)'
+|   |             `-ImplicitCastExpr 'int' <LValueToRValue>
+|   |               `-DeclRefExpr 'int' lvalue ParmVar 'n' 'int'
+|   |-CStyleCastExpr 'void' <ToVoid>
+|   | `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |   `-CallExpr 'P' lvalue
+|   |     |-ImplicitCastExpr 'P &(*)(bool)' <FunctionToPointerDecay>
+|   |     | `-DeclRefExpr 'P &(bool)' lvalue Function 'k' 'P &(bool)'
+|   |     `-CXXNoexceptExpr 'bool'
+|   |       `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |         `-CallExpr 'P' lvalue
+|   |           |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+|   |           | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)' non_odr_use_unevaluated
+|   |           `-ImplicitCastExpr 'int' <LValueToRValue>
+|   |             `-DeclRefExpr 'int' lvalue ParmVar 'n' 'int' non_odr_use_unevaluated
+|   |-CStyleCastExpr 'void' <ToVoid>
+|   | `-CXXNoexceptExpr 'bool'
+|   |   `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |     `-CallExpr 'P' lvalue
+|   |       |-ImplicitCastExpr 'P &(*)(const char *)' <FunctionToPointerDecay>
+|   |       | `-DeclRefExpr 'P &(const char *)' lvalue Function 'h' 'P &(const char *)' non_odr_use_unevaluated
+|   |       `-CXXMemberCallExpr 'const char *'
+|   |         `-MemberExpr '<bound member function type>' .name non_odr_use_unevaluated
+|   |           `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |             `-CallExpr 'P' lvalue
+|   |               |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+|   |               | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)' non_odr_use_unevaluated
+|   |               `-ImplicitCastExpr 'int' <LValueToRValue>
+|   |                 `-DeclRefExpr 'int' lvalue ParmVar 'n' 'int' non_odr_use_unevaluated
+|   |-CStyleCastExpr 'void' <ToVoid>
+|   | `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |   `-DeclRefExpr 'P' lvalue VarTemplateSpecialization 'r' 'P &' (VarTemplate 'r')
+|   `-CStyleCastExpr 'void' <ToVoid>
+|     `-CXXNoexceptExpr 'bool'
+|       `-CXXTypeidExpr 'const std::type_info' lvalue
+|         `-DeclRefExpr 'P' lvalue VarTemplateSpecialization 'r' 'P &' (VarTemplate 'r') non_odr_use_unevaluated
+|-VarTemplateSpecializationDecl used r 'P &' implicit_instantiation cinit
+| |-TemplateArgument type 'int'
+| `-CallExpr 'P' lvalue
+|   |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+|   | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)'
+|   `-IntegerLiteral 'int' 1
+|-VarTemplateSpecializationDecl referenced r 'P &' implicit_instantiation
+| `-TemplateArgument type 'long'
+|-FunctionDecl lambdas 'void (int, C &)'
+| |-ParmVarDecl used n 'int'
+| |-ParmVarDecl used c 'C &'
+| `-CompoundStmt
+|   |-CStyleCastExpr 'void' <ToVoid>
+|   | `-LambdaExpr '(lambda at tests/conformance/ast/expr.typeid/unevaluated-typeid.cpp:24:9)'
+|   |   |-DeclRefExpr 'int' lvalue ParmVar 'n' 'int'
+|   |   |-DeclRefExpr 'C' lvalue ParmVar 'c' 'C &'
+|   |   `-CompoundStmt
+|   |     |-CStyleCastExpr 'void' <ToVoid>
+|   |     | `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |     |   `-CallExpr 'P' lvalue
+|   |     |     |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+|   |     |     | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)'
+|   |     |     `-ImplicitCastExpr 'int' <LValueToRValue>
+|   |     |       `-DeclRefExpr 'int' lvalue ParmVar 'n' 'int'
+|   |     |-CStyleCastExpr 'void' <ToVoid>
+|   |     | `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |     |   `-MemberExpr 'P' lvalue .m
+|   |     |     `-DeclRefExpr 'C' lvalue ParmVar 'c' 'C &'
+|   |     `-CStyleCastExpr 'void' <ToVoid>
+|   |       `-CXXNoexceptExpr 'bool'
+|   |         `-CXXTypeidExpr 'const std::type_info' lvalue
+|   |           `-CallExpr 'P' lvalue
+|   |             |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+|   |             | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)' non_odr_use_unevaluated
+|   |             `-ImplicitCastExpr 'int' <LValueToRValue>
+|   |               `-DeclRefExpr 'int' lvalue ParmVar 'n' 'int' non_odr_use_unevaluated
+|   `-CStyleCastExpr 'void' <ToVoid>
+|     `-LambdaExpr '(lambda at tests/conformance/ast/expr.typeid/unevaluated-typeid.cpp:25:9)'
+|       |-ImplicitCastExpr 'int' <LValueToRValue>
+|       | `-DeclRefExpr 'int' lvalue ParmVar 'n' 'int'
+|       `-CompoundStmt
+|         `-CStyleCastExpr 'void' <ToVoid>
+|           `-CXXTypeidExpr 'const std::type_info' lvalue
+|             `-CallExpr 'P' lvalue
+|               |-ImplicitCastExpr 'P &(*)(int)' <FunctionToPointerDecay>
+|               | `-DeclRefExpr 'P &(int)' lvalue Function 'g' 'P &(int)'
+|               `-ImplicitCastExpr 'int' <LValueToRValue>
+|                 `-DeclRefExpr 'const int' lvalue ParmVar 'n' 'int'
+`-CXXMethodDecl parent f 'void ()'
+  `-CompoundStmt
+    |-CStyleCastExpr 'void' <ToVoid>
+    | `-LambdaExpr '(lambda at tests/conformance/ast/expr.typeid/unevaluated-typeid.cpp:27:21)'
+    |   |-CXXThisExpr 'C *' implicit this
+    |   `-CompoundStmt
+    |     `-CStyleCastExpr 'void' <ToVoid>
+    |       `-CXXTypeidExpr 'const std::type_info' lvalue
+    |         `-MemberExpr 'P' lvalue ->m
+    |           `-CXXThisExpr 'C *' implicit this
+    `-CStyleCastExpr 'void' <ToVoid>
+      `-LambdaExpr '(lambda at tests/conformance/ast/expr.typeid/unevaluated-typeid.cpp:27:53)'
+        `-CompoundStmt
+          `-CStyleCastExpr 'void' <ToVoid>
+            `-CXXNoexceptExpr 'bool'
+              `-CXXTypeidExpr 'const std::type_info' lvalue
+                `-MemberExpr 'P' lvalue ->m non_odr_use_unevaluated
+                  `-CXXThisExpr 'C *' implicit this

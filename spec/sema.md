@@ -8236,7 +8236,11 @@ respectively. The reflection case is pinned in
   `CheckCXXDefaultArgExpr`, `queue_default_arg_uses`). Substitution replays
   uses from dependent declaration contexts when it instantiates the call.
   This also covers calls in shared unevaluated operands and in member
-  exception specifications when needed (WP-3984). Replay keeps the order
+  exception specifications when needed (WP-3984). What an instantiation
+  made while the argument is built uses is the instantiation's, not the
+  argument's (`SavedState::default_arg_uses`): `mk<int>` in the initializer
+  of `vr<int>`, named by an argument no call uses, is defined because
+  `vr<int>` is (WP-5656). Replay keeps the order
   of deferred definitions in
   `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
@@ -9359,7 +9363,26 @@ an lvalue of type `const std::type_info`.
   VLA has no `type_info`; WP-1739,
   `except.handle/variably-modified-type-info.cpp`).
 - A glvalue of polymorphic class type is potentially evaluated
-  (`typeid_expr`, sema-class.md §5.1); other operands are unevaluated.
+  (`typeid_expr`, sema-class.md §5.8); other operands are unevaluated.
+- The operand is parsed (or substituted) as an unevaluated operand, and
+  only then is its type known. When it is evaluated, clang builds it again
+  (`TransformToPotentiallyEvaluated`); kiln keeps the nodes and repeats
+  what naming its variables and `this` does in an evaluated operand
+  (`name_in_evaluated_typeid`, in the order written; WP-5656, WP-5658):
+  - The definition of a variable template specialization or static data
+    member is instantiated if it may be usable in constant expressions (a
+    reference), else queued ([temp.inst]/4, /8). One that is only queued
+    waits, in a template definition, for the instantiations that share the
+    operand (`mark_shared_expr_referenced`), and in a default argument for
+    a call that uses it (`queue_default_arg_uses`). A discarded statement
+    instantiates only the first sort.
+  - Enclosing lambdas capture the variable, structured binding or `this`
+    ([expr.prim.lambda.capture]/7-8), an object too whose `typeid` is then
+    a constant, so the closure has clang's layout.
+
+  Nothing is repeated when the `typeid` is itself in an unevaluated
+  operand (`sizeof(typeid(x))`): its names stay `non_odr_use_unevaluated`,
+  and an evaluated `typeid` around it repeats those it evaluates.
 - `-Wpotentially-evaluated-expression` (WP-219, `side_effects.rs`
   `check_typeid_side_effects`; in `-Wunevaluated-expression`): a
   potentially evaluated operand with possible side effects (as for

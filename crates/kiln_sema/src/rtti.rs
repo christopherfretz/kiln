@@ -164,8 +164,8 @@ impl Sema<'_, '_> {
         if let Ok(e) = operand
             && evaluated
         {
-            self.check_typeid_side_effects(e);
             self.mark_typeid_operand_evaluated(e);
+            self.check_typeid_side_effects(e);
         }
         let operand = match operand {
             Ok(e) if !self.ast.types.effective_quals(written).is_empty() => {
@@ -224,16 +224,29 @@ impl Sema<'_, '_> {
     /// temporaries belong to the enclosing full-expression. clang
     /// re-transforms the operand (`TransformToPotentiallyEvaluated`);
     /// kiln keeps the nodes: its names outside nested unevaluated
-    /// operands and lambda bodies lose `non_odr_use_unevaluated`, and
+    /// operands and lambda bodies lose `non_odr_use_unevaluated` and are
+    /// named again, evaluated ([`Sema::name_in_evaluated_typeid`]), and
     /// then the operand is marked as a template instantiation marks an
     /// expression it shares with its pattern
     /// ([`Sema::mark_shared_expr_referenced`],
     /// [`Sema::note_shared_temporaries`]): the functions it calls are
     /// defined or instantiated, and its variables decided at the end of
-    /// the full-expression. Inside a template definition or another
-    /// unevaluated operand only the flags change (WP-1322: a member
-    /// `operator*` used in `typeid(*p)` was never instantiated).
+    /// the full-expression (WP-1322: a member `operator*` used in
+    /// `typeid(*p)` was never instantiated). A `typeid` that is itself in
+    /// an unevaluated operand evaluates nothing: its names keep the flag,
+    /// for the `typeid` around it that turns out to be evaluated.
     fn mark_typeid_operand_evaluated(&mut self, e: ExprId) {
+        if !self.in_unevaluated() {
+            self.name_typeid_operand_again(e);
+        }
+        self.mark_shared_expr_referenced(e);
+        self.note_shared_temporaries(e);
+    }
+
+    /// Names again, in the order written, what the operand `e` of an
+    /// evaluated `typeid` named while it was unevaluated.
+    fn name_typeid_operand_again(&mut self, e: ExprId) {
+        let mut names = Vec::new();
         let mut stack = self.take_walk_stack(e);
         while let Some(x) = stack.pop() {
             match self.ast.exprs.get(x).kind() {
@@ -247,15 +260,69 @@ impl Sema<'_, '_> {
                     continue;
                 }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    self.ast.exprs.clear_unevaluated_non_odr_use(x);
+                    if self.ast.exprs.clear_unevaluated_non_odr_use(x) {
+                        names.push(x);
+                    }
                 }
+                ExprKind::CXXThisExpr => names.push(x),
                 _ => {}
             }
+            // Pushed last to first, to visit the operand left to right.
+            let base = stack.len();
             self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+            stack[base..].reverse();
         }
         self.put_walk_stack(stack);
-        self.mark_shared_expr_referenced(e);
-        self.note_shared_temporaries(e);
+        for x in names {
+            self.name_in_evaluated_typeid(x);
+        }
+    }
+
+    /// What naming the variable, parameter, binding or `this` of `x` does
+    /// at the name in an evaluated operand, and did not do in the
+    /// unevaluated one it was built in: a variable's definition is
+    /// instantiated or queued ([temp.inst]/4, /8; WP-5656) and a lambda
+    /// captures it ([expr.prim.lambda.capture]/7-8; WP-5658). The
+    /// decisions made at the end of the full-expression are
+    /// [`Sema::mark_shared_expr_referenced`]'s.
+    ///
+    /// A variable that cannot be usable in constant expressions is only
+    /// queued, so it waits for the instantiation of a template that names
+    /// it ([`Sema::mark_shared_expr_referenced`]) and for a call that uses
+    /// a default argument ([`Sema::queue_default_arg_uses`]), as in clang.
+    fn name_in_evaluated_typeid(&mut self, x: ExprId) {
+        let loc = self.eloc(x);
+        let kind = self.ast.exprs.get(x).kind();
+        if kind == ExprKind::CXXThisExpr {
+            self.note_this_use(loc);
+            return;
+        }
+        let d = self.ast.exprs.decl(x);
+        let decl_kind = self.kind_of(d);
+        if decl_kind == DeclKind::Var {
+            let ty = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
+            let ref_init_missing = self.odr_ref_initializer_missing(d, ty);
+            if self.might_be_constant_var(d) || !self.in_template() && !self.in_default_arg_uses() {
+                self.note_var_referenced(d, loc);
+            }
+            if ref_init_missing && self.var_has_init(d) {
+                self.ref_odr_at_build.insert(x);
+            }
+        }
+        // A variable's odr-use is queued with the shared operand's.
+        if decl_kind == DeclKind::ParmVar && !self.in_template() {
+            self.pending_odr.push(x);
+        }
+        if kind == ExprKind::DeclRefExpr
+            && matches!(decl_kind, DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
+        {
+            // Only the capture: `x` already has the type and the flag of
+            // a name that refers to one.
+            let _ = self.capture_at_decl_ref(d, loc);
+            if self.in_template() {
+                self.note_potential_capture(x, d);
+            }
+        }
     }
 
     /// Whether `e` is a glvalue of (possibly cv-qualified) polymorphic

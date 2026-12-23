@@ -37,6 +37,9 @@ struct SavedState {
     eval: crate::eval_ctx::EvalMark,
     decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     immediate: u32,
+    /// The enclosing default argument, whose uses wait for a call: what
+    /// an instantiation uses is used by the instantiation (WP-5656).
+    default_arg_uses: Option<super::DefaultArgUses>,
     pending_odr: Vec<kiln_ast::ExprId>,
     potential_caps: Vec<kiln_ast::ExprId>,
     defining: Vec<DeclId>,
@@ -180,6 +183,7 @@ impl Sema<'_, '_> {
             eval: self.push_body_context(),
             decltype_calls: std::mem::take(&mut self.decltype_calls),
             immediate: std::mem::take(&mut self.immediate),
+            default_arg_uses: self.inst.default_arg_uses.take(),
             pending_odr: std::mem::take(&mut self.pending_odr),
             potential_caps: std::mem::take(&mut self.potential_caps),
             defining: self.suspend_defining(),
@@ -235,6 +239,7 @@ impl Sema<'_, '_> {
         self.pop_eval_context(saved.eval);
         self.decltype_calls = saved.decltype_calls;
         self.immediate = saved.immediate;
+        self.inst.default_arg_uses = saved.default_arg_uses;
         self.pending_odr = saved.pending_odr;
         self.potential_caps = saved.potential_caps;
         self.restore_immediate_state(saved.imm);
@@ -3500,6 +3505,19 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Whether a use made here belongs to the enclosing default argument
+    /// ([`Self::defer_default_use`]).
+    pub(crate) fn in_default_arg_uses(&self) -> bool {
+        let cur = self.func.as_ref().map(|s| s.decl);
+        self.inst.default_arg_uses.as_ref().is_some_and(|(at, _)| *at == cur)
+    }
+
+    /// Whether variable `v` has an initializer or a definition that its
+    /// first odr-use instantiates and that is not instantiated yet.
+    pub(crate) fn var_def_pending(&self, v: DeclId) -> bool {
+        self.inst.deferred_inits.contains(&v) || self.inst.member_defs.contains(&v)
+    }
+
     /// Begins a potentially evaluated default argument. References in
     /// the argument itself are replayed only when a call uses it.
     pub fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
@@ -3576,6 +3594,11 @@ impl Sema<'_, '_> {
         };
         for (f, at) in uses {
             self.mark_used_as(f, Some(at), kind);
+            // Only an evaluated `typeid` leaves its variables pending
+            // (`Sema::name_in_evaluated_typeid`).
+            if self.var_def_pending(f) {
+                self.note_var_rereferenced(f, at, true);
+            }
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }

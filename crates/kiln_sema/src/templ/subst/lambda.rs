@@ -1134,6 +1134,10 @@ impl Substituter<'_, '_, '_> {
                         }
                     }
                 }
+                // The operand of an evaluated `typeid` is used (WP-5658).
+                ExprKind::CXXTypeidExpr if self.sema.ast.exprs.typeid_potentially_evaluated(x) => {
+                    self.sema.ast.exprs.children_into(x, &self.sema.ast.lists, &mut stack);
+                }
                 // Unevaluated operands and nested closures (their own
                 // captures are complete) are not uses.
                 ExprKind::UnaryExprOrTypeTraitExpr

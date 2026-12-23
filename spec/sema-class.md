@@ -2758,7 +2758,9 @@ operand is parsed (and substituted) as an unevaluated operand first, as
 clang's; once it is known to be a polymorphic glvalue (per instantiation,
 when its type is dependent) it is made potentially evaluated (clang's
 `TransformToPotentiallyEvaluated`): its names outside nested unevaluated
-operands and lambda bodies lose `non_odr_use_unevaluated`, the functions it
+operands and lambda bodies lose `non_odr_use_unevaluated`, the variables
+and `this` they name are instantiated and captured as in an evaluated operand
+(sema.md §5.6; WP-5656, WP-5658), the functions it
 calls (members of class template specializations, inline functions,
 conversion functions, lambda call operators, implicit special members,
 temporaries' destructors) are odr-used, so defined or instantiated
