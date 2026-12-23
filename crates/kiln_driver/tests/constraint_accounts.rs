@@ -1037,6 +1037,278 @@ fn coverage_has_no_part_of_an_implicit_guide() {
     }
 }
 
+/// The states of the points in the first `clause` of `source`, and whether
+/// one of its satisfaction keys has no account.
+fn clause_coverage(name: &str, level: &str, source: &str, clause: &str) -> (Vec<String>, bool) {
+    let dir = scratch(&format!("constraint-coverage-{name}"));
+    std::fs::write(dir.join("t.cpp"), source).unwrap();
+    let text = dump(&dir, "c++23", level, &["-fkiln-dump-selection-coverage"], "t.cpp");
+    let at = source.find(clause).unwrap();
+    let line = source[..at].matches('\n').count() + 1;
+    let col = at - source[..at].rfind('\n').map_or(0, |n| n + 1) + 1;
+    let points = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("coverage  ")?.split_once("  "))
+        .filter(|(place, _)| {
+            let (l, c) = place.split_once(':').unwrap();
+            l == line.to_string() && (col..col + clause.len()).contains(&c.parse().unwrap())
+        })
+        .map(|(_, state)| state.split(" part=").next().unwrap())
+        .map(|state| state.split('#').next().unwrap().to_owned())
+        .collect();
+    let open = text
+        .lines()
+        .any(|l| l.starts_with("keys ") && l.contains("key=sat:") && l.contains(" unaccounted=? "));
+    (points, open)
+}
+
+const FAILS_FIRST: &str = "requires(!requires { typename U::type; typename S<T>::type; })";
+
+/// The key of a closure's call operator in a template is one of the rebuilt
+/// operator; the clause it checked is its pattern's. Without an account it
+/// leaves the names of that clause incomplete, wherever the lambda is.
+#[test]
+fn a_closures_open_key_leaves_its_clause_incomplete() {
+    let lambda = format!("[]<class U>(U u) {FAILS_FIRST} {{ return 0; }}");
+    let places = [
+        (
+            "clause",
+            "template<class T> requires ((LAMBDA)(0) == 0) int f(T) { return 1; }\nint a = f(1);",
+        ),
+        (
+            "concept",
+            "template<class T> concept C = ((LAMBDA)(0) == 0);\ntemplate<C T> int f(T) { return 1; }\nint a = f(1);",
+        ),
+        ("variable-type", "template<class T> decltype(LAMBDA) v{};\nint a = v<int>(0);"),
+        ("body", "template<class T> auto f(T) { return LAMBDA; }\nint a = f(1)(0);"),
+        (
+            "return-type",
+            "template<class T> auto f(T) -> decltype(LAMBDA) { return {}; }\nint a = f(1)(0);",
+        ),
+        (
+            "noexcept",
+            "template<class T> struct P { P() noexcept((LAMBDA)(0) == 0) {} };\nP<int> p;",
+        ),
+        ("member-initializer", "template<class T> struct P { int m = (LAMBDA)(0); };\nP<int> p;"),
+        (
+            "function-default",
+            "template<class T> int f(T, int n = (LAMBDA)(0)) { return n; }\nint a = f(1);",
+        ),
+        (
+            "static-member",
+            "template<class T> struct P { static constexpr auto m = LAMBDA; };\nint a = P<int>::m(0);",
+        ),
+        ("variable", "template<class T> constexpr auto v = LAMBDA;\nint a = v<int>(0);"),
+        (
+            "friend",
+            "template<class T> struct P { friend auto g(P) { return LAMBDA; } };\nint a = g(P<int>())(0);",
+        ),
+        ("generic-lambda", "int a = [](auto x) { using T = decltype(x); return LAMBDA; }(1)(0);"),
+    ];
+    let spliced = [
+        ("alias", "template<class T> using A = decltype(LAMBDA);\nint a = A<int>()(0);"),
+        (
+            "default-argument",
+            "template<class T, class F = decltype(LAMBDA)> struct D { F f; };\nint a = D<int>().f(0);",
+        ),
+    ];
+    let source =
+        |form: &str| format!("template<class T> struct S;\n{}\n", form.replace("LAMBDA", &lambda));
+    for level in ["22", "19"] {
+        for (name, form) in places {
+            assert_eq!(
+                clause_coverage(name, level, &source(form), FAILS_FIRST),
+                (vec!["incomplete(key-account".to_owned(); 2], true),
+                "{name}, level {level}"
+            );
+        }
+        for (name, form) in spliced {
+            assert_eq!(
+                clause_coverage(name, level, &source(form), FAILS_FIRST),
+                (vec!["incomplete(uncovered(spliced-pattern))".to_owned(); 2], true),
+                "{name}, level {level}"
+            );
+        }
+        // A key with no row for any name of the clause, and an init-capture
+        // the clause names.
+        for (name, clause, form) in [
+            (
+                "no-row",
+                "requires(sizeof(U) > 0 || U::k > 0)",
+                "template<class T> int f(T) { return []<class U>(U) CLAUSE { return 0; }(1); }\nint a = f(1);",
+            ),
+            (
+                "init-capture",
+                "requires requires { fn(s(a)...); }",
+                "template<class F, class... B> auto f(F fn, B... s) {\n\
+                 return [fn{fn}, ...s{s}](this auto &&, int a) CLAUSE { return 0; }; }\n\
+                 struct A { template<class... V> int operator()(V...) const; };\nint a = f(A(), A())(1);",
+            ),
+        ] {
+            let (points, open) =
+                clause_coverage(name, level, &source(&form.replace("CLAUSE", clause)), clause);
+            assert!(open && points.len() == 2, "{name}: {points:?}");
+            assert!(points.iter().all(|p| p == "incomplete(key-account"), "{name}: {points:?}");
+        }
+    }
+}
+
+/// The conversion function to pointer of a generic lambda in a template has a
+/// key of its own, which leaves the lambda's clause incomplete: the call
+/// operator is not called.
+#[test]
+fn a_conversion_functions_open_key_leaves_the_lambdas_clause_incomplete() {
+    let source = format!(
+        "template<class T> struct S;\n\
+         template<class T> int f(T) {{\n\
+         int (*p)(int) = []<class U>(U) {FAILS_FIRST} {{ return 0; }}; return p(1); }}\n\
+         int a = f(1);\n"
+    );
+    for level in ["22", "19"] {
+        assert_eq!(
+            clause_coverage("conversion", level, &source, FAILS_FIRST),
+            (vec!["incomplete(key-account".to_owned(); 2], true)
+        );
+    }
+}
+
+/// The key of an explicit specialization of a member template names the
+/// primary, whose clause was checked.
+#[test]
+fn a_member_specializations_open_key_leaves_the_primarys_clause_incomplete() {
+    let clause = FAILS_FIRST.replace("S<T>", "S<U>");
+    let source = format!(
+        "template<class T> struct S;\n\
+         template<class T> struct M {{ template<class U> static int m(U) {clause}; }};\n\
+         template<> template<class U> int M<int>::m(U) {clause} {{ return 0; }}\n\
+         int a = M<int>::m(1);\n"
+    );
+    for level in ["22", "19"] {
+        assert_eq!(
+            clause_coverage("member-specialization", level, &source, &clause),
+            (vec!["incomplete(key-account".to_owned(); 2], true)
+        );
+    }
+}
+
+/// The forms of open satisfaction keys that do not lead to the clause they
+/// checked, whose names read complete all the same. Each names the package
+/// that closes it, which has to turn its line here.
+#[test]
+fn open_keys_without_a_link_to_their_clause() {
+    let ordering = "namespace std { struct strong_ordering { int v;\n\
+         static const strong_ordering equal, less, greater;\n\
+         friend constexpr bool operator==(strong_ordering, int) { return true; }\n\
+         friend constexpr bool operator<(strong_ordering, int) { return false; } };\n\
+         inline constexpr strong_ordering strong_ordering::equal{0}, strong_ordering::less{-1}, strong_ordering::greater{1}; }\n";
+    let spaceship = format!(
+        "{ordering}template<class T> struct W {{ int v; std::strong_ordering operator<=>(const W&) const requires (T::v) = default; }};\n\
+         bool b = W<Y>{{1}} == W<Y>{{1}};"
+    );
+    for (name, state, source) in [
+        // WP-5686: the implicit `operator==` of a constrained `<=>`.
+        ("implicit-equality", "complete", spaceship.as_str()),
+        // WP-5686: the clause of a lambda that is not generic is no part of
+        // its own, but of the body the lambda is in.
+        (
+            "lambda",
+            "complete",
+            "template<class T> int f(T t) { return [](T) requires (T::v) { return 0; }(t); }\nint a = f(Y());",
+        ),
+        // WP-5650: the guides of an alias template and of an inherited
+        // constructor. Without a row in the clause the class's own key
+        // counts the name. How to get from such a guide to the clause:
+        // `alias_and_inherited_guides_name_their_constructor` (kiln_parse).
+        (
+            "alias-guide",
+            "complete",
+            "template<class T> requires (T::v) struct G { G(T) {} };\ntemplate<class V> using A = G<V>;\nA g{Y()};",
+        ),
+        (
+            "alias-guide-without-rows",
+            "incomplete(key-account",
+            "template<class T> requires (true || T::v) struct G { G(T) {} };\ntemplate<class V> using A = G<V>;\nA g{Y()};",
+        ),
+        (
+            "inherited-guide",
+            "complete",
+            "template<class T> struct B { B(T) requires (T::v) {} };\ntemplate<class V> struct H : B<V> { using B<V>::B; };\nH g{Y()};",
+        ),
+    ] {
+        let clause = if source.contains("true ||") { "(true || T::v)" } else { "(T::v)" };
+        for level in ["22", "19"] {
+            assert_eq!(
+                clause_coverage(name, level, &format!("{GUIDES}{source}\n"), clause),
+                (vec![state.to_owned()], true),
+                "{name}, level {level}"
+            );
+        }
+    }
+}
+
+/// Runs kiln with selection coverage on `file`: the states of the names in
+/// `Constraint` parts, and the notes of `-v`.
+fn constraint_states(dir: &Path, args: &[&str], file: &str) -> (Vec<String>, String) {
+    let out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+        .current_dir(dir)
+        .args(["--target=x86_64-unknown-linux-gnu", "-std=c++20", "-fclang-compat=22", "-v"])
+        .args(["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"])
+        .arg("-fkiln-dump-selection-coverage")
+        .args(args)
+        .arg(file)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{file}, {args:?}\n{stderr}");
+    let states = String::from_utf8(out.stdout).unwrap();
+    let states = states
+        .lines()
+        .filter(|l| l.contains(" part=Constraint["))
+        .map(|l| {
+            let (_, state) = l.strip_prefix("coverage  ").unwrap().split_once("  ").unwrap();
+            state.split_once(" part=").unwrap().0.split('#').next().unwrap().to_owned()
+        })
+        .collect();
+    (states, stderr)
+}
+
+const OPEN_KEYS: &str = "template<class T> int f(T t) {\n\
+    return []<class U>(U) requires (U::v || U::w) { return 0; }(t); }\n";
+const OPEN_KEYS_USE: &str = "int a = f(Y());\n";
+
+/// Writes `m.cppm` with [`OPEN_KEYS`] and `import.cpp`, and builds the
+/// module with its declaration image as `image.pcm`.
+fn open_keys_module(dir: &Path) {
+    let module = format!("export module m; export {{\n{GUIDES}{OPEN_KEYS}}}\n");
+    std::fs::write(dir.join("m.cppm"), module).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{OPEN_KEYS_USE}")).unwrap();
+    let on = ["-fkiln-written-ref-keys", "-fkiln-bmi-image", "--precompile"];
+    build(dir, &[&on[..], &["m.cppm", "-o", "image.pcm"]].concat());
+}
+
+/// The states of a closure's clause are the same where the template is
+/// written, over a PCH that has the key, and over both kinds of module.
+#[test]
+fn an_open_key_reaches_a_carried_clause() {
+    let dir = scratch("constraint-coverage-carried");
+    open_keys_module(&dir);
+    let header = format!("{GUIDES}{OPEN_KEYS}{}", OPEN_KEYS_USE.replace("int a", "inline int b"));
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), "int a = b;\n").unwrap();
+    let on = "-fkiln-written-ref-keys";
+    build(&dir, &[on, "-x", "c++-header", "h.h", "-o", "on.pch"]);
+    build(&dir, &[on, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let expected = ["incomplete(key-account"; 2];
+    assert_eq!(constraint_states(&dir, &["-include", "h.h"], "use.cpp").0, expected);
+    assert_eq!(constraint_states(&dir, &from_pch("on.pch"), "use.cpp").0, expected);
+    let replayed = ["-fmodule-file=m=m.pcm"];
+    assert_eq!(constraint_states(&dir, &replayed, "import.cpp").0, expected);
+    let image = ["-fmodule-file=m=image.pcm", "-fkiln-bmi-image"];
+    let (states, notes) = constraint_states(&dir, &image, "import.cpp");
+    assert!(notes.contains("imported 'm' from its declaration image"), "{notes}");
+    assert_eq!(states, expected);
+}
+
 /// Every declaration of a redeclared abbreviated function template has a
 /// part for each of its names, and the parts of two declarations pair
 /// ([temp.over.link]); the verifier rejected a trailing requires-clause here.

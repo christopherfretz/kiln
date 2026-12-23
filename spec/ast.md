@@ -20478,6 +20478,19 @@ Over-reporting is acceptable; under-reporting is a defect.
     explicit specialization of a member template (WP-5650);
   - a declaration read from a file built before its region was recorded.
 
+  The key of a lambda written in a template, of its conversion function and
+  of an explicit specialization of a member template still names the
+  declaration whose clause was checked, as its `region_decl`. That gives it
+  no account: the selection coverage reads it (§18.19).
+  The key of an alias template's or an inherited constructor's guide has no
+  such link, and the names of the clauses it checked can read as complete
+  (WP-5650). `instantiated_from` leads from the guide's function to the guide
+  of the class it was formed from, and from there to the constructor. It ends
+  at the class's guide for one without a constructor (the copy and aggregate
+  deduction candidates, the guide of `C()`), whose return type names the
+  class. The implicit `operator==` has no link either, and the clause of a
+  lambda that is not generic is no part of its own (WP-5686).
+
   Having an account is not being certified: the key of a constraint with a
   name that has no row counts it (the constructor of libstdc++ `subrange`,
   `ranges_util.h:298`, reads `unaccounted=2 cert=0`).
@@ -26919,7 +26932,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
 | `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
-| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
+| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site. A `Satisfaction` key without an account whose declaration has no region (a closure's call operator or conversion function rebuilt in a template, an explicit specialization of a member template) is open for the pattern whose constraints it checked, recorded as its `region_decl` |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.

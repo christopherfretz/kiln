@@ -19309,6 +19309,24 @@ impl Sema<'_, '_> {
         self.commit_recorded_key(s, SubstOutcome::Failed, &account, Some(failure))
     }
 
+    /// The declaration a committed key records as its region's: the one it
+    /// was opened with, if that is another than its template. A
+    /// `Satisfaction` key without an account names the pattern whose
+    /// constraints were checked (`ConceptState::member_constraints`): for a
+    /// closure's call operator rebuilt in a template nothing else leads from
+    /// the key to the clause, whose names would read as covered (§18.19).
+    fn committed_region_decl(&self, s: &KeyScope, account: &KeyAccount) -> Option<DeclId> {
+        if s.kind == SubstKind::Satisfaction
+            && account.unaccounted == SUBST_NO_ACCOUNT
+            && let Some(&(pattern, _)) = self.inst.concepts.member_constraints.get(&s.template)
+            && pattern != s.template
+            && self.written_key_pattern_region(pattern, s.kind).is_some()
+        {
+            return Some(pattern);
+        }
+        (s.region_decl != s.template).then_some(s.region_decl)
+    }
+
     fn commit_recorded_key(
         &mut self,
         s: &KeyScope,
@@ -19333,7 +19351,7 @@ impl Sema<'_, '_> {
                 unaccounted: account.unaccounted,
                 foreign: account.foreign,
                 misses: s.misses,
-                region_decl: (s.region_decl != s.template).then_some(s.region_decl),
+                region_decl: self.committed_region_decl(s, account),
                 delegations: &s.delegations,
                 delegation_roles: &s.delegation_roles,
                 not_reached: &account.not_reached,
