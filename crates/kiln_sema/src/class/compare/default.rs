@@ -105,7 +105,7 @@ impl Sema<'_, '_> {
         self.ast.decls.mark_function(f, FnSpec::new().with_defaulted(Defaulted::Explicit));
         let first = self.ast.first(f);
         let _ = self.special.cmp.default_loc.insert(first, (f, loc));
-        if self.inst.stack.is_empty() {
+        if self.inst.stack.is_empty() && !self.special.cmp.lookups.contains_key(&first) {
             self.capture_cmp_lookups(f);
         }
         let lex = self.ast.decls.lexical_ctx(f);

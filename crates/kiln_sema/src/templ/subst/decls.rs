@@ -1572,10 +1572,23 @@ impl Substituter<'_, '_, '_> {
                 // pattern's `default` keyword.
                 let first = self.sema.ast.first(d);
                 let at = self.sema.special.cmp.default_loc.get(&first).map_or(loc, |&(_, l)| l);
+                self.carry_cmp_lookups(f, d);
                 self.sema.act_on_instantiated_defaulted(f, d, at);
             }
         }
         Ok(r)
+    }
+
+    /// The operator lookups captured at pattern comparison `d`'s
+    /// `= default` are instantiation `f`'s too ([class.compare.default]/1;
+    /// clang `SubstDefaultedFunction`), and so are their routes.
+    fn carry_cmp_lookups(&mut self, f: DeclId, d: DeclId) {
+        let (pfirst, first) = (self.sema.ast.first(d), self.sema.ast.first(f));
+        let Some(found) = self.sema.special.cmp.lookups.get(&pfirst).cloned() else { return };
+        let _ = self.sema.special.cmp.lookups.insert(first, found);
+        if let Some(r) = self.sema.special.cmp.ord_routes.get(&pfirst).cloned() {
+            let _ = self.sema.special.cmp.ord_routes.insert(first, r);
+        }
     }
 
     /// A friend defined in the class: its definition is instantiated

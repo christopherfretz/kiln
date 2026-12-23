@@ -2208,6 +2208,21 @@ a port of the clang 19 function it names.
   (`template<> bool D<long>::operator==(...)`) find it (WP-456). The `==`
   takes the `<=>`'s trailing requires-clause
   ([class.compare.default]/4), as the pattern's for the constraint check.
+  The operator lookups are captured once, at the pattern's `= default`,
+  and an instantiation takes them from the pattern it is made from
+  (`Substituter::carry_cmp_lookups`, clang `SubstDefaultedFunction`;
+  WP-5557), a member of a member template from the member instantiated
+  before it. A capture is never made inside an instantiation: the scopes
+  there are not the ones of the `= default`, and the synthesized body has
+  none. Argument-dependent lookup is still done at the instantiation
+  ([temp.dep.candidate]), so an operator declared after the template is
+  found by it alone. For a comparison defaulted outside its class
+  template, `instantiate_out_of_line_defaulted` takes the lookups made at
+  that `= default` (clang does only argument-dependent lookup there;
+  `docs/status/deviations.md`). Tests:
+  `class.compare.default/template-ordinary-lookup*.cpp`, and
+  `template-ordinary-lookup*.cpp` in `class.eq`, `class.spaceship` and
+  `class.compare.secondary`.
 
 ## 5. Object construction and temporaries
 
