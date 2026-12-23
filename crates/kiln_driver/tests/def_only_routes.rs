@@ -215,9 +215,10 @@ fn wider_forms() {
 }
 
 /// A first component that names a type or a template: a record in a class
-/// template with a dependent base, where WP-5523 removed a route, and none
-/// where there never was one (an object of dependent type, a member or local
-/// class of a template, an injected-class-name).
+/// template with a dependent base, where WP-5523 removed a route; for a type
+/// also on an object of dependent type (WP-5661); none on an object of a
+/// member or local class of a template, for a template on an object of
+/// dependent type, and for an injected-class-name.
 #[test]
 fn type_names() {
     expect(
@@ -259,6 +260,7 @@ int main() { return 0; }
             "16 AL dependent-base yes: legacy->legacy::AL",
             "17 TB dependent-base yes: legacy->legacy::TB",
             "17 AT dependent-base yes: legacy->legacy::AT",
+            "18 AL dependent-object unknown: legacy->legacy::AL",
             "24 AL dependent-base yes: user->user::AL",
             "24 AT dependent-base yes: ::>udir legacy->legacy::AT",
         ],

@@ -332,11 +332,26 @@ pub(crate) struct WrittenWalkScratch {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DepMemberFirst {
     pub object: kiln_ast::written_refs::DefOnlyObject,
-    /// A type found here gets definition-only routes too, as a namespace
-    /// does: the type of the object's class is not dependent (it is the
-    /// pattern of a class template), the condition under which WP-5497
-    /// recorded a route.
-    pub names_type: bool,
+    /// The kinds of name that get definition-only routes here.
+    pub records: DepMemberNames,
+}
+
+/// Which first components of a member-access qualifier that a
+/// specialization can look up again get definition-only routes
+/// (spec/ast.md §18.16.9). A namespace or a namespace alias always does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DepMemberNames {
+    /// No other: the object's class is a member or local class of a
+    /// template, whose type is dependent.
+    Namespaces,
+    /// A type too, not a template: the object's type is dependent and names
+    /// no class (WP-5661). A template named first is not looked up in the
+    /// object's class.
+    Types,
+    /// A type or a template too: the type of the object's class is not
+    /// dependent (it is the pattern of a class template), the condition under
+    /// which WP-5497 recorded a route.
+    TypesAndTemplates,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

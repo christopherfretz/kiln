@@ -18,7 +18,7 @@ use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
-use crate::lookup::{DepMemberFirst, LookupKind};
+use crate::lookup::{DepMemberFirst, DepMemberNames, LookupKind};
 use crate::scope::{Scope, ScopeKind};
 use crate::templ::MemberScope;
 use crate::templ::written::WrittenKey;
@@ -488,7 +488,7 @@ impl Sema<'_, '_> {
                 site: DefOnlySite::DependentObject,
                 dependent_base: DependentBaseAnswer::Unknown,
             },
-            names_type: false,
+            records: DepMemberNames::Types,
         };
         match scope {
             _ if dependent => Some(unknown),
@@ -498,7 +498,11 @@ impl Sema<'_, '_> {
                 let dependent_base = self.dependent_base_answer(c, 0);
                 Some(DepMemberFirst {
                     object: DefOnlyObject { site, dependent_base },
-                    names_type: !self.is_dependent_type(self.tag_type(c)),
+                    records: if self.is_dependent_type(self.tag_type(c)) {
+                        DepMemberNames::Namespaces
+                    } else {
+                        DepMemberNames::TypesAndTemplates
+                    },
                 })
             }
             None => None,

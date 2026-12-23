@@ -28,7 +28,7 @@ use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::Sema;
 use crate::lookup::{
-    UdirArrival, UdirFrom, UdirHit, UdirVia, WalkProvenance, WrittenNameCandidate,
+    DepMemberNames, UdirArrival, UdirFrom, UdirHit, UdirVia, WalkProvenance, WrittenNameCandidate,
     WrittenNamespaceWalk, WrittenUdir,
 };
 
@@ -5640,7 +5640,7 @@ impl Sema<'_, '_> {
                 || p.udirs
                     .iter()
                     .any(|hit| self.ast.first(self.ast.strip_shadow(hit.decl)) == key));
-        let def_only = self.def_only_type_object();
+        let def_only = self.def_only_type_object(key_kind);
         if r.qualifier.link() == QualLink::None
             && (!self.written_walk_prov.nns_member_class_found || def_only.is_some())
             && (has_shadow
@@ -5690,7 +5690,7 @@ impl Sema<'_, '_> {
         !self.is_c()
             && !self.written_walk_prov.in_elaborated_tag_ref
             && (!self.written_walk_prov.nns_member_class_found
-                || self.def_only_type_object().is_some())
+                || self.def_only_type_object(key_kind).is_some())
             && r.qualifier.link() == QualLink::None
             && r.flags & (REF_MEMBER | kiln_ast::written_refs::REF_BUILTIN) == 0
             && in_ns
@@ -5782,13 +5782,19 @@ impl Sema<'_, '_> {
         matches!(&s[start..end], b"struct" | b"class" | b"union" | b"enum")
     }
 
-    /// The object when the component being recorded is a type name that
-    /// gets definition-only routes (spec/ast.md §18.16.9, WP-5764).
-    fn def_only_type_object(&self) -> Option<DefOnlyObject> {
-        self.written_walk_prov
-            .nns_dep_member_first
-            .filter(|first| first.names_type)
-            .map(|first| first.object)
+    /// The object when the component being recorded names a type or a
+    /// template, of kind `kind`, and gets definition-only routes
+    /// (spec/ast.md §18.16.9, WP-5764).
+    fn def_only_type_object(&self, kind: DeclKind) -> Option<DefOnlyObject> {
+        let first = self.written_walk_prov.nns_dep_member_first?;
+        let recorded = match first.records {
+            DepMemberNames::Namespaces => false,
+            DepMemberNames::Types => {
+                !matches!(kind, DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
+            }
+            DepMemberNames::TypesAndTemplates => true,
+        };
+        recorded.then_some(first.object)
     }
 
     /// Whether an unqualified, non-member, non-builtin written reference row

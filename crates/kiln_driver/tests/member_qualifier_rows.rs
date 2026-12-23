@@ -175,6 +175,43 @@ fn rows_have_the_using_directives() {
     }
 }
 
+/// A type named first: the rows have the routes that the same words have on
+/// an object of the class, through an alias, a using-declaration, a
+/// using-directive and an enclosing namespace. The pattern's entry has a
+/// definition-only record.
+#[test]
+fn rows_of_a_type_named_first() {
+    for (what, head, first) in [
+        ("alias", "using AL = legacy::In::Base;", "AL"),
+        ("typedef", "typedef legacy::TD AT;", "AT"),
+        ("shadow", "namespace A { using AL = legacy::In::Base; } using A::AL;", "AL"),
+        ("directive", "namespace A { using AL = legacy::In::Base; } using namespace A;", "AL"),
+        (
+            "directives",
+            "namespace A { using AL = legacy::In::Base; } namespace B { using namespace A; } using namespace B;",
+            "AL",
+        ),
+    ] {
+        let label = format!("member_rows_type_{what}");
+        let dep =
+            format!("template <class T> int g(T x) {{ return x.{first}::m(); }} int u = g(D{{}});");
+        same_as_control(&label, head, &dep, &format!("int c(D x) {{ return x.{first}::m(); }}"), 1);
+        let src = format!("{HEAD}{head}\n/*P*/ {dep}\n");
+        each_mode(&label, &src, |dump, mode| {
+            let p = line_of(&src, "/*P*/");
+            let rows = nns(dump, p, true);
+            assert!(rows.len() == 1 && rows[0].contains("routes=ord("), "{mode}: {rows:?}");
+            let entry = |l: &&str| {
+                l.starts_with(&format!("{p}:")) && l.contains("  nns  ") && !l.contains(" spec=")
+            };
+            let entry = dump.lines().find(entry).unwrap();
+            let route = rows[0].split_once("routes=").unwrap().1;
+            let record = format!("def-only=dependent-object,base=unknown:{route}");
+            assert!(entry.ends_with(&record), "{mode}: {entry}");
+        });
+    }
+}
+
 /// The class of the object has the name too, for the same type: the name is
 /// the class's, so the row has no route, although the definition found the
 /// type through a using-declaration ([basic.lookup.qual.general]/2-3).

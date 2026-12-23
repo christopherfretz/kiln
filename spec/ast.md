@@ -26315,8 +26315,8 @@ the definition-only route of `AL` is the namespace alias also where `T` has
 a member `AL` and `g<T>` calls a member of that. A client proves the
 result of an edit some other way, per specialization.
 
-**Which entries.** Those whose routes WP-5523 removed, with the one
-exception named below: the unrooted
+**Which entries.** Those whose routes WP-5523 removed, with the two
+exceptions named below: the unrooted
 first component of a qualifier after `.` or `->` for which one of the forms
 below holds and which lookup outside the object's class found at namespace
 scope, and every component rooted at it that a namespace holds. A first
@@ -26324,11 +26324,14 @@ component that names a namespace or a namespace alias has a record in each
 form. One that names a type or a template (`this->AL::m()` with
 `using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
 object's class is not a dependent type, which is so for the pattern of a
-class template and not for an object of dependent type (`t.AL::m()`) or a
+class template and not for an object of dependent type or a
 member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
 condition of WP-5497, under which such a component had a route until
-WP-5523. The other ones had none, with one exception that has no record: a
-class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
+WP-5523. On an object of dependent type a type named first (`t.AL::m()`) has a
+record too, although it never had a route (WP-5661): its per-specialization
+rows (§18.9.1) take their routes from it. A template named first there
+(`t.TB<int>::k()`) has none. The other ones had no route, with one exception
+that has no record: a class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
 holds a qualified name or a `decltype` had a route, while `t.X<Tag>::k()` had
 none. That was an accident of how the argument is spelled. The form is
 decided once, for the first component, and is the same for all components
