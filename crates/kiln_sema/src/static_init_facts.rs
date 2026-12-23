@@ -65,10 +65,14 @@ impl Sema<'_, '_> {
     /// storage duration outside any dependent context, with a
     /// non-dependent type, that has no fact yet.
     fn static_init_eligible(&self, d: DeclId) -> bool {
+        self.ast.static_init_fact(d).is_none() && self.static_init_variable(d)
+    }
+
+    /// [`Self::static_init_eligible`], whether or not `d` has a fact.
+    pub(crate) fn static_init_variable(&self, d: DeclId) -> bool {
         let Some(v) = self.ast.decls.var(d) else { return false };
         if !(self.has_static_storage(d) || v.spec.tls() != TlsKind::None)
             || !self.ast.is_var_definition(d)
-            || self.ast.static_init_fact(d).is_some()
             || self.ast.described_template(d).is_some()
             || self.ast.decls.get(d).ty().is_none_or(|t| self.is_dependent_type(t))
         {
@@ -242,7 +246,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `d` is declared in a function body (a static local).
-    fn is_local_var(&self, d: DeclId) -> bool {
+    pub(crate) fn is_local_var(&self, d: DeclId) -> bool {
         let mut c = self.ast.decls.get(d).ctx();
         while let Some(x) = c {
             match self.ast.decls.get(x).kind() {
@@ -257,7 +261,7 @@ impl Sema<'_, '_> {
     /// Whether code generation folds an initializer of type `ty` again
     /// when it is not constant (`kiln_codegen` `fold::is_scalar`):
     /// arithmetic, enumeration, pointer, pointer to member or vector.
-    fn is_fold_scalar(&self, ty: QualType) -> bool {
+    pub(crate) fn is_fold_scalar(&self, ty: QualType) -> bool {
         matches!(
             self.ast.types.canonical_view(ty),
             TypeView::Builtin(_)
@@ -272,7 +276,7 @@ impl Sema<'_, '_> {
     /// GNU: whether initializer list `e` of a variable of class type `ty`
     /// may give its flexible array member elements (code generation folds
     /// those apart from the object).
-    fn has_flexible_array_elements(&self, ty: QualType, e: ExprId) -> bool {
+    pub(crate) fn has_flexible_array_elements(&self, ty: QualType, e: ExprId) -> bool {
         if self.ast.exprs.get(e).kind() != ExprKind::InitListExpr {
             return false;
         }
@@ -294,7 +298,7 @@ impl Sema<'_, '_> {
     /// temporary ([class.temporary]/6) that has a non-trivial destructor
     /// and no constant value: its dynamic initialization registers that
     /// destructor (`kiln_codegen` `register_temporary_dtor`).
-    fn extends_destroyed_temporary(&self, e: ExprId) -> bool {
+    pub(crate) fn extends_destroyed_temporary(&self, e: ExprId) -> bool {
         let ast = &self.ast;
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {

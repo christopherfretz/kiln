@@ -608,6 +608,9 @@ impl CodegenJob<'_> {
         if a.dump_used_but_undefined {
             crate::used_undefined::dump(&tu.ast, sm, &mut out.dumps);
         }
+        if a.dump_startup_summary {
+            out.dumps.push_str(&crate::startup_line(tu.startup_summary));
+        }
         if a.dump_odr_uses {
             out.dumps.push_str(&kiln_ast::odr_uses::dump(&tu.ast, sm, main_id));
         }

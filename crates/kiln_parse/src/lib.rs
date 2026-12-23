@@ -428,6 +428,9 @@ impl Default for ConstexprLimits {
 pub struct ParsedTu {
     /// The AST.
     pub ast: Ast,
+    /// WP-5604 prototype: the start-up summary (`None`: C, a prefix, or
+    /// switched off).
+    pub startup_summary: Option<kiln_ast::static_init::StartupSummary>,
     /// The TU's constant evaluator.
     pub oven: Oven,
     /// The template instantiation report (spec/sema-templates.md
@@ -891,6 +894,7 @@ fn finish_tu<'a, 'sm>(
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
     let shadow_failed_repeat_mismatches = s.take_shadow_failed_repeat_mismatches();
+    let startup_summary = s.startup_summary();
     let (mut ast, oven) = if let Some(out) = keep_state {
         let (ast, oven, state) = s.into_parts_with_state();
         *out = state;
@@ -934,6 +938,7 @@ fn finish_tu<'a, 'sm>(
     });
     let tu = ParsedTu {
         ast,
+        startup_summary,
         oven,
         inst_report,
         cfg_dump,

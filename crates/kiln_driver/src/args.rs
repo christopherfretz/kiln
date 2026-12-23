@@ -965,6 +965,9 @@ pub struct Args {
     /// odr-use records and print the answer for every function and
     /// variable of the main file (spec/ast.md §29.6.8).
     pub dump_odr_uses: bool,
+    /// `-fkiln-dump-startup-summary`: print the unit's start-up summary
+    /// (WP-5604 prototype).
+    pub dump_startup_summary: bool,
     /// A module built in process for an importer: it records no odr-use
     /// records and checks none, whatever the environment says
     /// (spec/ast.md §29.6.6). Not a command-line option.
@@ -2643,6 +2646,7 @@ impl Args {
             "-fkiln-static-init-facts" => self.static_init_facts = true,
             "-fkiln-fn-names" => self.fn_names = true,
             "-fkiln-odr-uses" => self.odr_uses = true,
+            "-fkiln-dump-startup-summary" => self.dump_startup_summary = true,
             "-fkiln-dump-odr-uses" => {
                 self.odr_uses = true;
                 self.dump_odr_uses = true;

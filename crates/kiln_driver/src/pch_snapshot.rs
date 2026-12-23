@@ -579,6 +579,7 @@ fn excluded(args: &Args) -> Args {
         dump_fn_names: d.dump_fn_names,
         odr_uses: d.odr_uses,
         dump_odr_uses: d.dump_odr_uses,
+        dump_startup_summary: d.dump_startup_summary,
         odr_uses_off: d.odr_uses_off,
         dump_decl_extents: d.dump_decl_extents,
         dump_expr_extents: d.dump_expr_extents,

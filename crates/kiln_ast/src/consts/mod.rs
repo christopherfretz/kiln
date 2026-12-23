@@ -189,6 +189,7 @@ pub struct ConstMark {
     relocs: usize,
     padding: usize,
     unions: usize,
+    upaths: usize,
 }
 
 /// The interned, append-only store of constant values (spec/ast.md §9.1).
@@ -340,6 +341,7 @@ impl ConstStore {
             relocs: p.relocs.len(),
             padding: p.padding.len(),
             unions: p.unions.len(),
+            upaths: p.upaths.len(),
         }
     }
 
@@ -362,7 +364,16 @@ impl ConstStore {
                 e.remove();
             }
         }
+        // A union path's record points into `paths`, cut below.
+        for i in mark.upaths..self.pools.upaths.len() {
+            let id = i as u32 + 1;
+            let h = hash_path(self.pools.upath(id));
+            if let Ok(e) = self.upath_ix.find_entry(h, |&x| x == id) {
+                e.remove();
+            }
+        }
         let p = &mut self.pools;
+        p.upaths.truncate(mark.upaths);
         p.nodes.truncate(mark.nodes);
         p.words.truncate(mark.words);
         p.paths.truncate(mark.paths);

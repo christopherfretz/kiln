@@ -107,6 +107,47 @@ pub(crate) const FACT_SHIFT: u32 = 16;
 /// The mask of the fact bits.
 pub(crate) const FACT_MASK: u32 = 0xff << FACT_SHIFT;
 
+/// WP-5604 prototype: what a translation unit may do at program start-up,
+/// computed at the end of the ordinary parse. Both bits are conservative:
+/// `true` means "not certainly not".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StartupSummary {
+    /// An instantiated variable of static or thread storage duration (no
+    /// static local) has a start-up that is not certainly empty.
+    pub instantiated_startup: bool,
+    /// Two or more variables of the unit have a start-up action.
+    pub two_startup_actions: bool,
+    /// The counts behind the bits.
+    pub counts: StartupCounts,
+}
+
+/// WP-5604 prototype: counts of variables (one per entity, no static
+/// locals).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StartupCounts {
+    /// Variables looked at.
+    pub vars: u32,
+    /// Of those, the instantiated ones.
+    pub inst: u32,
+    /// Variables with a start-up action, decided.
+    pub actions: u32,
+    /// Of those, the instantiated ones.
+    pub inst_actions: u32,
+    /// Variables not decided.
+    pub undecided: u32,
+    /// Of those, the instantiated ones.
+    pub inst_undecided: u32,
+    /// Variables whose initializer the ordinary parse had not evaluated.
+    pub unevaluated: u32,
+    /// Of those, the ones this computation evaluated.
+    pub evaluated: u32,
+    /// Destructions evaluated.
+    pub destructions: u32,
+    /// The unit has parts whose variables are not at hand (an imported
+    /// module unit).
+    pub opaque: bool,
+}
+
 impl NotEvaluatedWhy {
     const ALL: [NotEvaluatedWhy; 8] = [
         NotEvaluatedWhy::Invalid,

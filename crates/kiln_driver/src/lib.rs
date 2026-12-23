@@ -276,6 +276,29 @@ impl Engines for SharedWriter {
 /// live=N reserved=N` ([`MemReport::live_bytes`], which leaves out the
 /// derived `instantiation.*` rows). A measurement aid, not a stable
 /// format.
+/// The line `-fkiln-dump-startup-summary` prints (WP-5604 prototype).
+pub(crate) fn startup_line(s: Option<kiln_ast::static_init::StartupSummary>) -> String {
+    let Some(s) = s else { return "startup-summary none\n".to_owned() };
+    let n = s.counts;
+    format!(
+        "startup-summary instantiated_startup={} two_startup_actions={} undecided={} \
+         undecided_instantiated={} actions={} actions_instantiated={} variables={} \
+         instantiated={} unevaluated={} evaluated={} destructions={} opaque={}\n",
+        u8::from(s.instantiated_startup),
+        u8::from(s.two_startup_actions),
+        n.undecided,
+        n.inst_undecided,
+        n.actions,
+        n.inst_actions,
+        n.vars,
+        n.inst,
+        n.unevaluated,
+        n.evaluated,
+        n.destructions,
+        u8::from(n.opaque),
+    )
+}
+
 /// The `-fkiln-memory-report` row of the preprocessing record, when one
 /// is kept (`pp.record`: count the expansions, bytes `PpRecord::bytes`;
 /// WP-2110). Taken before the preprocessor is dropped.
