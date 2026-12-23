@@ -130,8 +130,8 @@ pub mod scan_deps;
 pub mod session;
 #[cfg(test)]
 mod snap_tests;
-pub mod stats;
 mod startup;
+pub mod stats;
 mod stay_declarations;
 pub use stay_declarations::{
     FirstStayDeclaration, StayDeclaration, StayNominee, StayPosition, StaySet, StayUnknown,

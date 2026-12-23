@@ -339,10 +339,6 @@ impl Evaluator {
         let r = f(o, &mut b);
         let w = o.take_work();
         self.work += EVALUATION_WORK + w.steps + (w.bytes + w.made + size) / 8;
-        #[allow(clippy::disallowed_methods, clippy::print_stderr)] // TEMP5604
-        if std::env::var_os("TEMP5604").is_some() {
-            eprintln!("T5604 steps={} bytes={} made={} size={size} limited={} work={}", w.steps, w.bytes, w.made, w.limited, self.work);
-        }
         if w.limited {
             // A limit the option does not have may have changed the answer
             // (`__builtin_constant_p` of a failed read), and what the Oven
@@ -452,9 +448,8 @@ impl Sema<'_, '_> {
         if let Some(f) = self.ast.static_init_fact(d) {
             return match (f.init, f.destruction) {
                 (StaticInit::NotEvaluated(_), _) => UNDECIDED,
-                (StaticInit::Dynamic, _) | (_, Some(StaticDestruction::Registered)) => {
-                    Startup::Action
-                }
+                (StaticInit::Dynamic | StaticInit::EarlyStatic, _)
+                | (_, Some(StaticDestruction::Registered)) => Startup::Action,
                 (_, None) => UNDECIDED,
                 _ => Startup::Empty,
             };
@@ -469,7 +464,7 @@ impl Sema<'_, '_> {
             return UNDECIDED;
         }
         let destroyed = !self.ast.types.is_reference(ty) && self.ast.needs_destruction(ty);
-        if destroyed && self.destructor_never_constant(ty) {
+        if destroyed && (self.ast.is_dtor_final(d) || self.destructor_never_constant(ty)) {
             return Startup::Action;
         }
         let Some(e) = init else {
@@ -486,8 +481,6 @@ impl Sema<'_, '_> {
             return UNDECIDED;
         }
         let trivial = self.ast.is_trivial_default_construction(e);
-        let fallback =
-            self.is_fold_scalar(ty) || self.ast.exprs.get(e).kind() == ExprKind::InitListExpr;
         let eval = match self.ast.decls.var(holder).map(|v| v.eval.state()) {
             Some(VarEvalState::Value(c))
                 if kiln_oven::automatic_referent(&self.ast, c).is_none() =>
@@ -496,10 +489,14 @@ impl Sema<'_, '_> {
             }
             Some(VarEvalState::Value(_)) => StaticInitEval::NotConstant(FailKind::NotConstant),
             Some(VarEvalState::Evaluating) | None => return UNDECIDED,
-            Some(s @ (VarEvalState::NotConstant | VarEvalState::NotEvaluated)) => {
-                let fresh = s == VarEvalState::NotEvaluated;
-                *unevaluated += u32::from(fresh);
-                if !destroyed && (trivial || fresh && self.plainly_constant(e)) {
+            // Dynamic, or early static: a value folded outside a constant
+            // context, which the implementation may as well compute when the
+            // program starts ([basic.start.static]/3). Both are an action,
+            // so which one it is needs no evaluation.
+            Some(VarEvalState::NotConstant) => StaticInitEval::NotConstant(FailKind::NotConstant),
+            Some(VarEvalState::NotEvaluated) => {
+                *unevaluated += 1;
+                if !destroyed && (trivial || self.plainly_constant(e)) {
                     return Startup::Empty;
                 }
                 if self.stack_exhausted() || self.stack_low() {
@@ -509,25 +506,18 @@ impl Sema<'_, '_> {
                     return Startup::Undecided(Some(Cap::List));
                 }
                 let size = self.object_size(ty);
-                let r = if fresh {
-                    ev.run(self, size, |o, b| o.static_init(b, e, holder, fallback))
-                } else if fallback {
-                    ev.run(self, size, |o, b| match o.fold_static_fallback(b, e) {
-                        Some(v) => StaticInitEval::Folded(v),
-                        None => StaticInitEval::NotConstant(FailKind::NotConstant),
-                    })
-                } else {
-                    Some(StaticInitEval::NotConstant(FailKind::NotConstant))
-                };
+                let refolds = self.folds_again(ty, e);
+                let r = ev.run(self, size, |o, b| o.static_init(b, e, holder, refolds, false));
                 let Some(r) = r else { return Startup::Undecided(ev.cap) };
                 r
             }
         };
         let value = match eval {
             StaticInitEval::Constant(v) => Some(v),
-            StaticInitEval::Folded(_) => None,
             _ if trivial => None,
-            StaticInitEval::NotConstant(FailKind::NotConstant) => return Startup::Action,
+            StaticInitEval::NotConstant(FailKind::NotConstant) | StaticInitEval::Folded(_) => {
+                return Startup::Action;
+            }
             StaticInitEval::NotConstant(_) => return UNDECIDED,
         };
         if destroyed {

@@ -560,7 +560,7 @@ impl Sema<'_, '_> {
     /// Whether code generation folds initializer `e` of a variable of type
     /// `ty` again when it is not constant: a scalar or an initializer list
     /// (spec/ast.md §25.1).
-    fn folds_again(&self, ty: QualType, e: ExprId) -> bool {
+    pub(crate) fn folds_again(&self, ty: QualType, e: ExprId) -> bool {
         self.is_fold_scalar(ty) || self.ast.exprs.get(e).kind() == ExprKind::InitListExpr
     }
 
