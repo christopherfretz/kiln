@@ -92,7 +92,11 @@ impl Substituter<'_, '_, '_> {
         if heads.is_empty() {
             return false;
         }
-        let Some(named) = self.sema.lambda_outer_depths(l) else { return false };
+        // The walk gives up on nesting too deep, depths past 63 and a few
+        // declarations it cannot see through. "Names it" is then the safe
+        // answer: a closure that did not need it is rebuilt once more, while
+        // one taken as final reads the wrong level without a diagnostic.
+        let Some(named) = self.sema.lambda_outer_depths(l) else { return true };
         (0..64_u16).any(|d| {
             named & (1 << d) != 0
                 && self.args.level(d).is_none_or(|l| l.mode == LevelMode::Retain)

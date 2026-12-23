@@ -1362,7 +1362,15 @@ count: its signature is substituted from the class's pattern again, and the
 closure stays `S<int>`'s in the mangling above. A constraint of such a
 closure's functions that names a parameter deeper than the recorded levels
 is not checked until the member template is specialized
-(`Sema::check_function_constraints`).
+(`Sema::check_function_constraints`). The walk that finds the named levels
+(`Sema::lambda_outer_depths`, `Sema::names_level_past`) gives up on nesting
+too deep and a few declarations; the closure is then rebuilt, and the
+constraint checked at once, which is an internal error rather than a
+constraint left unchecked. A constraint of the inner lambda is the original
+pattern's, so an outer lambda's function parameter it names (`requires
+(sizeof(*p) == 2)`) is not the rebuilt operator's: a parameter with the
+substituted type, or a pack of them, stands for it
+(`Substituter::is_detached_lambda_param`).
 (tests/conformance/temp.constr.atomic/p3-rebuilt-lambda-*.cpp)
 
 **Always-dependent closures (WP-3860).** A lambda substituted directly

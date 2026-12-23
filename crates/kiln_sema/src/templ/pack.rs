@@ -1108,6 +1108,9 @@ impl Substituter<'_, '_, '_> {
         {
             self.maybe_seed_enclosing_locals(d);
         }
+        if !self.locals.contains_key(&d) && self.is_detached_lambda_param(d) {
+            self.bind_prototype_param(d, loc)?;
+        }
         let len = if let Some(&DeclOrPack::Pack(l)) = self.locals.get(&d) {
             self.sema.ast.lists.len(l)
         } else if let Some(&DeclOrPack::Decl(x)) = self.locals.get(&d) {

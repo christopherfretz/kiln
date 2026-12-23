@@ -16,12 +16,11 @@
 //! template parameters are implicit in it (WP-883).
 //! Only what it cannot see answers `None` and keeps the whole mapping
 //! (two atoms then compare as before, never more loosely): a local class
-//! declared outside the walk, an unresolved using-declaration, a
-//! declaration kind a body cannot be seen through (a friend, a
-//! using-declaration), and a parameter index past 64.
+//! declared outside the walk, a type an unresolved using-declaration
+//! names, nesting deeper than [`MAX_DEPTH`] and a parameter index past 64.
 
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, FriendTarget};
 use kiln_ast::expr::{ExprDeps, ExprKind, OffsetofComponent, TypeidOperand};
 
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -65,7 +64,8 @@ struct Used {
     inner_head: Option<u16>,
     /// The lambdas walked (each once: its closure type may recur).
     lambdas: Vec<LambdaId>,
-    /// The local classes and enumerations whose declarations were walked.
+    /// The local classes and enumerations whose declarations were walked,
+    /// and the variables named.
     locals: Vec<DeclId>,
 }
 
@@ -121,6 +121,21 @@ impl Sema<'_, '_> {
             Some(i) => u.mark(u32::from(i.depth), u32::from(i.index)),
             None => Some(()),
         }
+    }
+
+    /// [`Want::Depths`] of variable `v`, named by a value-dependent
+    /// expression: its type may name nothing while its initializer does
+    /// (`constexpr int k = sizeof(X);` in the body of a generic lambda, read
+    /// by a lambda inside).
+    fn used_in_variable(&self, v: DeclId, u: &mut Used, depth: u32) -> Option<()> {
+        if u.want != Want::Depths
+            || !matches!(self.ast.decls.get(v).kind(), DeclKind::Var | DeclKind::Binding)
+            || u.locals.contains(&v)
+        {
+            return Some(());
+        }
+        u.locals.push(v);
+        self.used_in_local_decl(v, u, depth)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -226,8 +241,18 @@ impl Sema<'_, '_> {
                     self.used_in_type(t, u, d)?;
                 }
             }
-            ExprKind::DeclRefExpr => self.used_decl(ex.decl(e), u)?,
-            ExprKind::SizeOfPackExpr => self.used_decl(DeclId::from_raw(n.a())?, u)?,
+            ExprKind::DeclRefExpr => {
+                self.used_decl(ex.decl(e), u)?;
+                self.used_in_variable(ex.decl(e), u, d)?;
+            }
+            ExprKind::SizeOfPackExpr => {
+                let p = DeclId::from_raw(n.a())?;
+                self.used_decl(p, u)?;
+                // A function parameter pack has its type's length.
+                if u.want == Want::Depths && self.ast.template_parm(p).is_none() {
+                    self.used_in_local_decl(p, u, d)?;
+                }
+            }
             ExprKind::UnresolvedLookupExpr => {
                 let l = kiln_ast::ids::ListId::new(n.b());
                 for p in self.ast.lists.iter::<DeclId>(l) {
@@ -745,6 +770,10 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `e` names a template parameter at depth `level` or deeper.
+    /// `false` when the walk cannot tell: the caller then checks the
+    /// constraint, and one that does name such a parameter stops with an
+    /// internal error. `true` would leave it unchecked for good, a false
+    /// constraint accepted without a diagnostic.
     pub(crate) fn names_level_past(&self, e: ExprId, level: usize) -> bool {
         let mut u = Used { want: Want::Depths, ..Used::default() };
         self.used_in_expr(e, &mut u, 0).is_some() && level < 64 && u.mask >> level != 0
@@ -823,7 +852,8 @@ impl Sema<'_, '_> {
     /// typedef's type, a static assertion, a local enumeration's
     /// enumerators, a local class's bases and members (a member
     /// function's type, parameters, requires-clause, ctor-initializers
-    /// and body). A kind not listed answers `None`.
+    /// and body), a using-declaration's qualifier, a using-enum's
+    /// enumeration, a friend's type. A kind not listed answers `None`.
     fn used_in_local_decl(&self, v: DeclId, u: &mut Used, depth: u32) -> Option<()> {
         if depth > MAX_DEPTH {
             return None;
@@ -917,10 +947,30 @@ impl Sema<'_, '_> {
                     None => Some(()),
                 }
             }
+            // A using-declaration names what its qualifier names (its
+            // shadows are found through it).
+            DeclKind::Using
+            | DeclKind::UnresolvedUsingValue
+            | DeclKind::UnresolvedUsingTypename => {
+                self.used_in_nns(self.ast.using_qualifier(v)?, u, d)
+            }
+            DeclKind::UsingEnum => {
+                if let Some(q) = self.ast.decl_qualifier(v) {
+                    self.used_in_nns(q, u, d)?;
+                }
+                self.used_in_tag(self.ast.using_target(v)?, u, d)
+            }
+            DeclKind::Friend => match decls.friend_target(v) {
+                FriendTarget::Type { ty, .. } => self.used_in_type(ty, u, d),
+                FriendTarget::Decl(f) => self.used_in_type(decls.get(f).ty()?, u, d),
+            },
             DeclKind::Empty
             | DeclKind::AccessSpec
             | DeclKind::IndirectField
             | DeclKind::UsingDirective
+            | DeclKind::UsingShadow
+            | DeclKind::ConstructorUsingShadow
+            | DeclKind::Label
             | DeclKind::NamespaceAlias => Some(()),
             _ => None,
         }
