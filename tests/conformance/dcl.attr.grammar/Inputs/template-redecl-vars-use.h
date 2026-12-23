@@ -20,4 +20,5 @@ int *uses[] = {&align_first<int>, &align_dep<int>, &section_first<int>, &weak_fi
                &align_first<char>, &S::decl<int>, &S::def<int>, &S::both<int>,
                &S::strict<int>, &S::sect<int>, &O<int>::decl<int>, &O<int>::def<int>,
                &S::sect_both<int>};
+const int *used_decl_use = &used_decl<int>;
 int tls() { return tls_first<int> + model_first<int>; }

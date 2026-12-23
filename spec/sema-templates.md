@@ -5874,8 +5874,8 @@ layout and everything else, and no check compares them with an earlier or
 a later declaration's (clang `ActOnClassTemplateSpecialization` never calls
 `mergeDeclAttributes`); `deprecated` and `unavailable` are those of the
 latest declaration before the use. The readers go through `Ast::attr_redecls` /
-`attr_self_and_prev`. g++ agrees for an explicit specialization; for
-`packed` on the first declaration of a partial one it packs the class.
+`attr_self_and_prev`. g++ ignores them on the earlier declarations too,
+with a warning.
 
 **Variable templates** (`Substituter::var_spec_attrs`; WP-5800). A
 specialization has the attributes of the *first* declaration of its

@@ -8,25 +8,26 @@
 //@ expect: compile-fail
 //@ std: c++20
 //@ args: -Wno-deprecated-builtins
-//@ diag: 31:27 error "'alignas' must be specified on definition if it is specified on any declaration"
-//@ diag: 30:27 note "declared with 'alignas' attribute here"
-//@ diag: 33:27 error "redeclaration has different alignment requirement (64 vs 32)"
-//@ diag: 32:27 note "previous declaration is here"
-//@ diag: 35:42 warning "attribute declaration must precede definition"
-//@ diag: 34:27 note "previous definition is here"
-//@ diag: 37:34 error "'alignas' must be specified on definition if it is specified on any declaration"
-//@ diag: 36:39 note "declared with 'alignas' attribute here"
-//@ diag: 53:24 error "'alignas' must be specified on definition if it is specified on any declaration"
-//@ diag: 52:20 note "declared with 'alignas' attribute here"
-//@ diag: 55:20 error "redeclaration has different alignment requirement (64 vs 32)"
-//@ diag: 54:20 note "previous declaration is here"
-//@ diag: 56:25 warning "explicit specialization cannot have a storage class"
-//@ diag: 57:17 error "'alignas' must be specified on definition if it is specified on any declaration"
-//@ diag: 56:13 note "declared with 'alignas' attribute here"
-//@ diag: 72:1 warning "'U<int>' is deprecated"
-//@ diag: 71:22 note "'U<int>' has been explicitly marked deprecated here"
-//@ diag: 82:19 warning "'w2<int>' is deprecated"
-//@ diag: 80:22 note "'w2<int>' has been explicitly marked deprecated here"
+//@ diag: 32:27 error "'alignas' must be specified on definition if it is specified on any declaration"
+//@ diag: 31:27 note "declared with 'alignas' attribute here"
+//@ diag: 34:27 error "redeclaration has different alignment requirement (64 vs 32)"
+//@ diag: 33:27 note "previous declaration is here"
+//@ diag: 36:42 warning "attribute declaration must precede definition"
+//@ diag: 35:27 note "previous definition is here"
+//@ diag: 38:34 error "'alignas' must be specified on definition if it is specified on any declaration"
+//@ diag: 37:39 note "declared with 'alignas' attribute here"
+//@ diag: 54:24 error "'alignas' must be specified on definition if it is specified on any declaration"
+//@ diag: 53:20 note "declared with 'alignas' attribute here"
+//@ diag: 56:20 error "redeclaration has different alignment requirement (64 vs 32)"
+//@ diag: 55:20 note "previous declaration is here"
+//@ diag: 57:25 warning "explicit specialization cannot have a storage class"
+//@ diag: 58:17 error "'alignas' must be specified on definition if it is specified on any declaration"
+//@ diag: 57:13 note "declared with 'alignas' attribute here"
+//@ diag: 71:15 warning "declared with 'nodiscard' attribute: def"
+//@ diag: 79:1 warning "'U<int>' is deprecated"
+//@ diag: 78:22 note "'U<int>' has been explicitly marked deprecated here"
+//@ diag: 89:19 warning "'w2<int>' is deprecated"
+//@ diag: 87:22 note "'w2<int>' has been explicitly marked deprecated here"
 template <class T> struct alignas(32) A1;
 template <class T> struct A1 { T i; };
 template <class T> struct alignas(32) A2;
@@ -62,6 +63,12 @@ template <class T> struct __attribute__((trivial_abi)) R<T *>;
 template <class T> struct R<T *> { T *i; ~R(); };
 static_assert(__is_trivially_relocatable(R<int>));
 static_assert(!__is_trivially_relocatable(R<int *>));
+
+// The definition's attribute of a kind replaces the earlier one.
+template <class T> struct [[nodiscard("first")]] N;
+template <class T> struct [[nodiscard("def")]] N { T i; };
+N<int> make();
+void drop() { make(); }
 
 // A use sees the latest declaration of an explicit specialization alone.
 template <class T> struct U;

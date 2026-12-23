@@ -28,6 +28,10 @@ template <class T> ATTR(aligned(64)) T align_both = 1;
 template <class T> extern T used_later;
 template <class T> ATTR(used) T used_later = 1;
 
+// `used` counts only on a definition.
+template <class T> extern ATTR(used) const T used_decl;
+template <class T> const T used_decl = 1;
+
 // The definition's hold when it is the first declaration.
 template <class T> ATTR(aligned(64), used) T only = 1;
 
