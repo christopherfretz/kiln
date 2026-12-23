@@ -7681,12 +7681,34 @@ kept for a follow-up (the rebuilt dependent name has no written-form
 sugar).
 When the guide is a member template of a class template specialization
 (a constructor template of `C<int>::Inner<U>` reached through an alias),
-its associated constraints are the pattern's, substituted with the
+its associated constraints, the type-constraints of its parameters
+included, are the pattern's, substituted with the
 enclosing specialization's arguments plus the guide's own level
 (`inst.concepts.member_constraints`), not the member's unsubstituted
 clause; the guide's own constraint is printed in its signature before the
 `__is_deducible` conjunct. Test (clang 22 only; clang 19 crashes on it):
 `tests/conformance/over.match.class.deduct/p3-alias-guide-constraints.cpp`.
+The implicit guides of a member class template of a class template
+specialization (`M<Y>::G`: from a constructor or constructor template,
+the hypothetical `G()`, the copy deduction candidate and the aggregate
+one) are constrained as a written guide declared in `M` is: their
+constraints are the member template's as written, whose parameters are one
+level deeper than the guide's, checked with the enclosing
+specialization's levels outside the guide's own
+(`Sema::member_guide_constraints`: a `member_constraints` entry of the
+guide naming the original member template or, for a constructor with a
+requires-clause of its own, the guide of that constructor in the original
+member template, `pattern_ctor_guide`). An atom the enclosing arguments
+make invalid (`O::nope || T::v`) is unsatisfied, and the constraints of an
+implicit and a written guide have the same atoms, so that they are ordered
+by subsumption. An alias guide's are substituted when it is formed, with
+the enclosing arguments, so such an atom makes it not viable; clang 19 and
+22 report an error for the class template's clause and keep a
+constructor's lazy. clang 19 leaves a constructor's trailing
+requires-clause out of the implicit guide, of any class template; kiln
+keeps it at every level. Tests:
+`over.match.class.deduct/p1-member-template-guide-*.cpp`,
+`.../member-template-guide-constraint-{pch,module}-run.cpp`. WP-5676.
 `tests/conformance/over.match.class.deduct/alias-ctor-template-members.cpp`,
 `.../alias-aggregate.cpp`.
 
