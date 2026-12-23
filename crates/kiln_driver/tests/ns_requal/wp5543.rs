@@ -1260,25 +1260,29 @@ void run() { M(fr_other_tmpl); }
 ",
             "fr_other_tmpl",
         ),
-        (
-            r"
+    ] {
+        assert_single_macro_lit_verdict("c++20", src, lit_text, StringizedKind::Decays);
+    }
+
+    // WP-5580: a friend declaration naming `H::check` inside `H` itself now
+    // refuses `H::check` (whole-name friend refusal is form-independent).
+    assert_single_macro_lit_verdict(
+        "c++20",
+        r"
 struct H { static int check(const char*, int); friend int H::check(const char*, int); };
 #define M(x) H::check(#x, 1)
 void run() { M(fr_self); }
 ",
-            "fr_self",
-        ),
-    ] {
-        assert_single_macro_lit_verdict("c++20", src, lit_text, StringizedKind::Decays);
-    }
+        "fr_self",
+        StringizedKind::Unknown,
+    );
 }
 
 #[test]
 #[allow(clippy::too_many_lines)]
 fn refusal_befriended_member_template_specialization() {
-    // Every friend declaration naming a specialization of a member template
-    // marks that specialization (`other_written_attrs`) unconditionally so
-    // selecting it refuses (`Unknown`) — with or without attributes.
+    // Every friend declaration naming a member of a class refuses that name in
+    // the class unconditionally (WP-5580) — with or without attributes.
     for src in [
         // 1. Explicit template-id `S::check<int>` with `diagnose_if`.
         r#"

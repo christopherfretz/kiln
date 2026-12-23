@@ -19,9 +19,11 @@ use kiln_source::Loc;
 
 use super::RequalSession;
 mod call_op;
+mod friends;
 mod holders;
 mod stream;
 pub(super) use call_op::CallOpFound;
+pub(super) use friends::FriendIndex;
 pub(super) use holders::LiteralHoldersIndex;
 pub use holders::{
     HoldersInexactReason, StringizedHolder, StringizedHolders, stringized_literal_holders,
@@ -117,17 +119,16 @@ pub fn stringized_literal_kind_in(
 
 fn classify_argument(session: &RequalSession<'_, '_>, call: ExprId, i: usize) -> StringizedKind {
     let ast = session.ast;
-    let sm = session.sm;
     let ok = match ast.exprs.get(call).kind() {
         E::CXXOperatorCallExpr => {
-            (i == 1 && stream::accepts(ast, sm, call)) || call_op::accepts(session, call, i)
+            (i == 1 && stream::accepts(session, call)) || call_op::accepts(session, call, i)
         }
         E::CallExpr => {
             free_call(ast, call).is_some_and(|d| parameter(ast, d, i, true))
-                || static_member_call(ast, call, i)
+                || static_member_call(session, call, i)
         }
         E::CXXTemporaryObjectExpr | E::CXXConstructExpr => {
-            constructor(ast, call).is_some_and(|d| parameter(ast, d, i, false))
+            constructor(session, call).is_some_and(|d| parameter(ast, d, i, false))
         }
         _ => false,
     };
@@ -1522,26 +1523,26 @@ fn plain_argument(ast: &Ast, mut a: ExprId) -> bool {
 
 // [over.match.ctor]. A direct temporary only. An implicit conversion of
 // an argument into a class would leave the enclosing call unproved.
-fn constructor(ast: &Ast, call: ExprId) -> Option<DeclId> {
+fn constructor(session: &RequalSession<'_, '_>, call: ExprId) -> Option<DeclId> {
+    let ast = session.ast;
     let d = ast.exprs.constructor(call);
     let owner = ast.definition(ast.decls.get(d).ctx()?)?;
     if !ordinary_context(ast, d) || ast.decls.get(d).has(DeclFlags::IMPLICIT) {
         return None;
     }
-    ast.members(owner)
-        .all(|m| {
-            let decl = ast.decls.get(m);
-            match decl.kind() {
-                D::CXXConstructor => decl.has(DeclFlags::IMPLICIT) || ast.first(m) == ast.first(d),
-                D::ConstructorUsingShadow | D::FunctionTemplate
-                    if decl.name() == ast.decls.get(d).name() =>
-                {
-                    false
-                }
-                _ => true,
+    let ok = ast.members(owner).all(|m| {
+        let decl = ast.decls.get(m);
+        match decl.kind() {
+            D::CXXConstructor => decl.has(DeclFlags::IMPLICIT) || ast.first(m) == ast.first(d),
+            D::ConstructorUsingShadow | D::FunctionTemplate
+                if decl.name() == ast.decls.get(d).name() =>
+            {
+                false
             }
-        })
-        .then_some(d)
+            _ => true,
+        }
+    });
+    (ok && !friends::index(session).refuses(ast, owner, ast.decls.get(d).name())).then_some(d)
 }
 
 fn parameter(ast: &Ast, d: DeclId, i: usize, free: bool) -> bool {
@@ -1598,7 +1599,8 @@ fn parameter(ast: &Ast, d: DeclId, i: usize, free: bool) -> bool {
 /// dependent, no pack at or before `i`, no explicit object parameter) at
 /// position `i`.
 #[allow(clippy::too_many_lines)]
-fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
+fn static_member_call(session: &RequalSession<'_, '_>, call: ExprId, i: usize) -> bool {
+    let ast = session.ast;
     let x = &ast.exprs;
     let Some(target) = direct_function(ast, call) else {
         return false;
@@ -1683,12 +1685,10 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
     // and no member template of this name may have any explicit specialization.
     // A friend declaration in `C` that declares a namespace-scope function or
     // function template of this name (or any using-declaration/shadow or
-    // non-function member of this name in `C`) refuses; friend declarations
-    // naming another class's member, `C`'s own member, or a specialization of
-    // a namespace-scope template are not members of `C` and do not refuse,
-    // while a friend declaration anywhere naming a specialization of a member
-    // template of this name marks that specialization (`other_written_attrs`)
-    // so it refuses when selected.
+    // non-function member of this name in `C`) refuses; any function-targeting
+    // friend declaration anywhere in the unit that names `C::name` (or has a
+    // dependent/unresolvable qualifier) refuses the whole name via
+    // `friends::index` at the end of this function (WP-5580).
     let mut saw_member = false;
     for m in ast.members(def) {
         let m_node = ast.decls.get(m);
@@ -1756,7 +1756,7 @@ fn static_member_call(ast: &Ast, call: ExprId, i: usize) -> bool {
             return false;
         }
     }
-    true
+    !friends::index(session).refuses(ast, def, name)
 }
 
 fn uniform_exact_const_char_ptr(ast: &Ast, method: DeclId, i: usize) -> bool {
