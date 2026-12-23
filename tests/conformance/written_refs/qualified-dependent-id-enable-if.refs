@@ -10,7 +10,7 @@
 14:78-14:83  expr  'value' -> (dependent) q=14:48 in=(anonymous)@14:93 dep-lookup=type-member
 14:38-14:47  nns  'enable_if' -> enable_if@8:42 in=(anonymous)@14:93 routes=ord(::->enable_if@8:42)
 14:86-14:90  type  'type' -> (dependent) q=14:38 in=(anonymous)@14:93 dep-lookup=type-member
-16:22-16:23  expr  'u' -> lib::u@15:5 in=lib::use_u@16:5 adl-ns= routes=ord(lib@13:11->lib::u@15:5)
+16:22-16:23  expr  'u' -> lib::u@15:5 in=lib::use_u@16:5 adl-ns= routes=ord(lib@13:11->lib::u@15:5) cand=ord(lib::u@14:24,lib::u@15:5)+adl()
 18:26-18:27  type  'C' -> C@18:17 in=(anonymous)@18:27
 18:66-18:67  nns  'C' -> C@18:17 in=(anonymous)@18:95
 18:69-18:77  type  'iterator' -> (dependent) q=18:66 in=(anonymous)@18:95 dep-lookup=type-member
@@ -19,7 +19,7 @@
 18:80-18:85  expr  'value' -> (dependent) q=18:50 in=(anonymous)@18:95 dep-lookup=type-member
 18:40-18:49  nns  'enable_if' -> enable_if@8:42 q=::18:38 in=(anonymous)@18:95 routes=qual(::->enable_if@8:42)
 18:88-18:92  type  'type' -> (dependent) q=18:40 in=(anonymous)@18:95 dep-lookup=type-member
-20:22-20:23  expr  'q' -> lib::q@19:5 in=lib::use_q@20:5 adl-ns= routes=ord(lib@13:11->lib::q@19:5)
+20:22-20:23  expr  'q' -> lib::q@19:5 in=lib::use_q@20:5 adl-ns= routes=ord(lib@13:11->lib::q@19:5) cand=ord(lib::q@18:24,lib::q@19:5)+adl()
 keys  key=deduce:lib::q(type-parameter-0-0, typename enable_if<(<dependent type>)is_int<typename type-parameter-0-0::iterator>::value, void>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:lib::q(type-parameter-0-0, typename enable_if<(<dependent type>)is_int<typename type-parameter-0-0::iterator>::value, void>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=18:69
 keys  key=deduce:lib::q(type-parameter-0-0, typename enable_if<(<dependent type>)is_int<typename type-parameter-0-0::iterator>::value, void>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@20:22

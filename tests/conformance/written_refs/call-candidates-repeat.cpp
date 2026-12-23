@@ -5,6 +5,7 @@
 // candidates of its own resolution: a lookup made for the row afterwards
 // would give the first one `acme::operator+`, which it did not have.
 //@ std: c++20
+//@ requires: clang>=22
 //@ written-refs: call-candidates-repeat.refs
 namespace acme { struct Q {}; }
 template <class T> struct Sink {};

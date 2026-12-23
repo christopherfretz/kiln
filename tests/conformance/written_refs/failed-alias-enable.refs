@@ -16,11 +16,11 @@
 21:72-21:74  expr  'ok' -> X::ok@14:25 spec=HasPick@21:27
 21:72-21:74  expr  'ok' -> X::ok@14:25 key=sat:HasPick@21:27<X> unsatisfied
 21:57-21:68  template  'enable_if_t' -> enable_if_t@8:40 in=HasPick@21:27 routes=ord(::->enable_if_t@8:40)
-23:20-23:24  expr  'pick' -> pick@19:6 in=use@23:5 how=both adl-ns=:: adl-cls=X@10:8 adl-bring=::<-X@10:8 routes=ord(::->pick@19:6),adl-ns(::->pick@19:6)
+23:20-23:24  expr  'pick' -> pick@19:6 in=use@23:5 how=both adl-ns=:: adl-cls=X@10:8 adl-bring=::<-X@10:8 routes=ord(::->pick@19:6),adl-ns(::->pick@19:6) cand=ord(pick@18:43,pick@19:6)+adl(pick@18:43,pick@19:6)
 23:25-23:26  type  'X' -> X@10:8 in=use@23:5 routes=ord(::->X@10:8)
 28:24-28:25  type  'X' -> X@10:8 in=static_assert@28:1 routes=ord(::->X@10:8)
 28:16-28:23  concept  'HasPick' -> HasPick@21:27 in=static_assert@28:1 routes=ord(::->HasPick@21:27)
-29:34-29:38  expr  'pick' -> pick@19:6 in=static_assert@29:1 how=both adl-ns=:: adl-cls=X@10:8 adl-bring=::<-X@10:8 routes=ord(::->pick@19:6),adl-ns(::->pick@19:6)
+29:34-29:38  expr  'pick' -> pick@19:6 in=static_assert@29:1 how=both adl-ns=:: adl-cls=X@10:8 adl-bring=::<-X@10:8 routes=ord(::->pick@19:6),adl-ns(::->pick@19:6) cand=ord(pick@18:43,pick@19:6)+adl(pick@18:43,pick@19:6)
 29:39-29:40  type  'X' -> X@10:8 in=static_assert@29:1 routes=ord(::->X@10:8)
 keys  key=alias:enable_if_t@8:40<false, int> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:enable_if_t@8:40<false, int> fail=sema_typename_nested_not_found_enable_if at=8:80

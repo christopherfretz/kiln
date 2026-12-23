@@ -55,7 +55,7 @@
 45:35-45:36  operator  '!' -> (builtin) spec=lib::k<long>@45:73 how=builtin routes=none
 45:23-45:34  template  'enable_if_t' -> s::enable_if_t@28:41 q=45:20 in=lib::k@45:73 routes=qual(s@23:11->s::enable_if_t@28:41)
 45:81-45:82  type  'T' -> T@45:17 in=(anonymous)@45:84
-47:27-47:28  expr  'h' -> lib::h@46:12 in=lib::use@47:12 adl-ns= routes=ord(lib@32:11->lib::h@46:12)
+47:27-47:28  expr  'h' -> lib::h@46:12 in=lib::use@47:12 adl-ns= routes=ord(lib@32:11->lib::h@46:12) cand=ord(lib::h@44:72,lib::h@46:12)+adl()
 47:35-47:36  expr  'k' -> lib::k<long>@45:73 found=lib::k@45:73 in=lib::use@47:12 adl-ns= routes=ord(lib@32:11->lib::k@45:73)
 50:21-50:24  nns  'lib' -> lib@32:11 in=main@50:5 routes=ord(::->lib@32:11)
 50:26-50:29  expr  'use' -> lib::use@47:12 q=50:21 in=main@50:5 routes=qual(lib@32:11->lib::use@47:12)

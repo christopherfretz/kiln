@@ -39,9 +39,9 @@
 22:41-22:50  nns  'enable_if' -> enable_if@10:41 in=g@22:24 routes=ord(::->enable_if@10:41)
 22:69-22:73  type  'type' -> (dependent) q=22:41 in=g@22:24 dep-lookup=type-member
 22:69-22:73  type  'type' -> (unresolved) key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 naming=enable_if<false, int>@10:41 failed
-25:11-25:12  expr  'g' -> g@23:6 in=r1@25:6 how=both adl-ns=:: adl-cls=Tag@19:8 adl-bring=::<-Tag@19:8 routes=ord(::->g@23:6),adl-ns(::->g@23:6)
+25:11-25:12  expr  'g' -> g@23:6 in=r1@25:6 how=both adl-ns=:: adl-cls=Tag@19:8 adl-bring=::<-Tag@19:8 routes=ord(::->g@23:6),adl-ns(::->g@23:6) cand=ord(g@22:24,g@23:6)+adl(g@22:24,g@23:6)
 25:13-25:16  type  'Tag' -> Tag@19:8 in=r1@25:6 routes=ord(::->Tag@19:8)
-26:11-26:12  expr  'f' -> f@21:6 in=r2@26:6 how=both adl-ns=:: adl-cls=Tag@19:8 adl-bring=::<-Tag@19:8 routes=ord(::->f@21:6),adl-ns(::->f@21:6)
+26:11-26:12  expr  'f' -> f@21:6 in=r2@26:6 how=both adl-ns=:: adl-cls=Tag@19:8 adl-bring=::<-Tag@19:8 routes=ord(::->f@21:6),adl-ns(::->f@21:6) cand=ord(f@20:24,f@21:6)+adl(f@20:24,f@21:6)
 26:13-26:16  type  'Tag' -> Tag@19:8 in=r2@26:6 routes=ord(::->Tag@19:8)
 keys  key=base-clause:M@15:26<Tag> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:M@15:26<Tag> delegation=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1

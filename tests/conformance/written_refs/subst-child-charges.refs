@@ -240,9 +240,9 @@
 104:63-104:68  expr  'value' -> IC<int, 1>::value@30:56 q=104:52 in=static_assert@104:1
 104:71-104:75  nns  'AAC2' -> AAC2@97:26 in=static_assert@104:1 routes=ord(::->AAC2@97:26)
 104:83-104:88  expr  'value' -> IC<int, 1>::value@30:56 q=104:71 in=static_assert@104:1
-105:24-105:26  expr  'fe' -> fe<long>@100:26 found=fe@100:26 in=static_assert@105:1 adl-ns= routes=ord(::->fe@100:26)
+105:24-105:26  expr  'fe' -> fe<long>@100:26 found=fe@100:26 in=static_assert@105:1 adl-ns= routes=ord(::->fe@100:26) cand=ord(fe@100:26,fe@101:12)+adl()
 105:33-105:38  expr  'value' -> IC<int, 1>::value@30:56 q=specifier:105:15 in=static_assert@105:1 routes=member(IC<int, 1>@30:32->IC<int, 1>::value@30:56)
-105:50-105:53  expr  'fec' -> fec<long>@102:27 found=fec@102:27 in=static_assert@105:1 adl-ns= routes=ord(::->fec@102:27)
+105:50-105:53  expr  'fec' -> fec<long>@102:27 found=fec@102:27 in=static_assert@105:1 adl-ns= routes=ord(::->fec@102:27) cand=ord(fec@102:27,fec@103:12)+adl()
 105:60-105:65  expr  'value' -> IC<int, 1>::value@30:56 q=specifier:105:41 in=static_assert@105:1 routes=member(IC<int, 1>@30:32->IC<int, 1>::value@30:56)
 110:30-110:31  type  'T' -> T@110:17 in=HB@110:27
 110:48-110:49  type  'T' -> T@110:17 in=HB@110:27

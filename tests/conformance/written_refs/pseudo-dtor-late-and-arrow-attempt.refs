@@ -207,11 +207,11 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 102:57-102:58  type  'X' -> X@25:8 tilde=102:56 in=fe@102:25
 102:54-102:56  operator  '->' -> (dependent) in=fe@102:25 search=operator->:per-instantiation(member)
 102:60-102:61  operator  ',' -> (dependent) in=fe@102:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-104:27-104:29  expr  'fl' -> fl<int>@101:24 found=fl@101:24 in=use_deduce@104:5 adl-ns= routes=ord(::->fl@101:24)
+104:27-104:29  expr  'fl' -> fl<int>@101:24 found=fl@101:24 in=use_deduce@104:5 adl-ns= routes=ord(::->fl@101:24) cand=ord(fl@100:25,fl@101:24)+adl()
 104:43-104:44  type  'Z' -> Z@24:8 in=use_deduce@104:5 routes=ord(::->Z@24:8)
-104:40-104:42  expr  'fe' -> fe<Z>@103:24 found=fe@103:24 in=use_deduce@104:5 adl-ns= routes=ord(::->fe@103:24)
+104:40-104:42  expr  'fe' -> fe<Z>@103:24 found=fe@103:24 in=use_deduce@104:5 adl-ns= routes=ord(::->fe@103:24) cand=ord(fe@102:25,fe@103:24)+adl()
 104:54-104:62  type  'ArrowToY' -> ArrowToY@27:8 in=use_deduce@104:5 routes=ord(::->ArrowToY@27:8)
-104:51-104:53  expr  'fe' -> fe<ArrowToY>@103:24 found=fe@103:24 in=use_deduce@104:5 adl-ns= routes=ord(::->fe@103:24)
+104:51-104:53  expr  'fe' -> fe<ArrowToY>@103:24 found=fe@103:24 in=use_deduce@104:5 adl-ns= routes=ord(::->fe@103:24) cand=ord(fe@102:25,fe@103:24)+adl()
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 fail=sema_operator_arrow_not_pointer
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 place=written:expr@104:51
