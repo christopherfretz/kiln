@@ -26570,8 +26570,11 @@ conversion to the member's class: `x.In::` to `x.acme::In::` is
 where the access has no expression or its class is not known. An access
 without an expression is known by the member's row; in a program with errors
 the name can have none that says so (`x.C::template f<int>(1)` with an invalid
-`x`), and the qualifier keeps its answer. A `->` before a trailing return type
-and the `template` of an explicit instantiation are no access.
+`x`), and the qualifier keeps its answer. A destructor name of a dependent type
+is found by the tokens behind the last component; where a macro or a directive
+has them (`p->In::V<T> TAIL`), the answer is `NoEvidence`. A `->` before a
+trailing return type and the `template` of an explicit instantiation are no
+access.
 
 | query | `l.In::IB::m()`, an open class, before | after |
 |---|---|---|

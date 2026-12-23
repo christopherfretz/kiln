@@ -627,30 +627,54 @@ struct U : acme::In::IB, HasAcme { int h(); }; X x, xs[1]; X &r = x; Y y; P p; X
 }
 
 /// A destructor name with a dependent type is no part of the qualifier's
-/// chain. It is found behind template arguments of any number. In a macro the
-/// row is refused before.
+/// chain. It is found by the tokens behind the last component, whatever its
+/// template arguments are; where a macro or a directive has them, nothing is
+/// known of the access.
 #[test]
 fn a_dependent_destructor_name_behind_arguments() {
-    let refused = Err(RequalReason::ObjectClassLookup);
-    for (label, code) in [
-        ("plain", "@.In::V<T>::~V();"),
-        ("parameter", "@.In::IB::~T();"),
-        ("alias", "@.In::IB::~Al<T>();"),
-        ("alias_component", "@.In::Al<T>::~Al<T>();"),
-        ("arrow", "(&@)->In::V<T>::~V();"),
-        ("arguments", "(&@)->In::V<T, T, T, T, T>::~V<T, T, T, T, T>();"),
-        ("nested", "(&@)->In::V<V<T>, V<V<T>>>::~V<V<T>, V<V<T>>>();"),
-        ("destructor", "(&@)->In::V<T>::~V<decltype(@.C::~C()), T>();"),
-        ("comment", "(&@)->In::V<T> :: /* c */ ~ V();"),
-        ("macro", "DTOR(@);"),
+    let refused = ["Err(ObjectClassLookup)", "Ok(())"];
+    let unknown = ["Err(NoEvidence)"; 2];
+    let in_macro = ["Err(QualifierIsMacro"; 2];
+    for (label, code, want) in [
+        ("plain", "@.In::V<T>::~V();", refused),
+        ("parameter", "@.In::IB::~T();", refused),
+        ("alias", "@.In::IB::~Al<T>();", refused),
+        ("alias_component", "@.In::Al<T>::~Al<T>();", refused),
+        ("arrow", "(&@)->In::V<T>::~V();", refused),
+        ("arguments", "(&@)->In::V<T, T, T, T, T>::~V<T, T, T, T, T>();", refused),
+        ("nested", "(&@)->In::V<V<T>, V<V<T>>>::~V<V<T>, V<V<T>>>();", refused),
+        ("destructor", "(&@)->In::V<T>::~V<decltype(@.C::~C()), T>();", refused),
+        ("comment", "(&@)->In::V<T /* > */> :: /* c */ ~ V();", refused),
+        ("digraph", "(&@)->In::V<decltype(T<%%>)>::~V();", refused),
+        ("digraph_square", "(&@)->In::V<T<:3:>>::~V();", refused),
+        ("splice", "(&@)->In::V<T>:\\\n:~V();", refused),
+        ("greater", "(&@)->In::V<decltype((sizeof(T)>1))>::~V();", refused),
+        ("lambda", "(&@)->In::V<decltype([]{ return 1 > 0; })>::~V();", refused),
+        ("string", "(&@)->In::V<decltype(T(sizeof(\">::~V\")))>::~V();", refused),
+        ("less", "(&@)->In::V<decltype(T(1)), N<sizeof(T)<1>>::~V();", unknown),
+        ("macro_whole", "DTOR(@);", in_macro),
+        ("macro_name", "(&@)->In::NAME<T>::~V();", in_macro),
+        ("macro_tail", "(&@)->In::V<T> TAIL;", unknown),
+        ("macro_tail_arguments", "(&@)->In::V<T> TAIL_T;", refused),
+        ("macro_colons", "(&@)->In::V<T> COLONS ~V();", unknown),
+        ("macro_destructor", "(&@)->In::V<T>::DESTRUCTOR;", unknown),
+        ("macro_arguments", "(&@)->In::V ARGUMENTS::~V();", unknown),
+        ("directive", "(&@)->In::V<T>\n#if 1\n::~V()\n#endif\n;", unknown),
+        ("directive_arguments", "(&@)->In::V<\n#if 0\n>::x\n#endif\nT>::~V();", unknown),
     ] {
-        for (object, plain) in [("x", refused), ("y", Ok(()))] {
+        for (object, want) in ["x", "y"].into_iter().zip(want) {
             let src = format!(
                 "\
-namespace acme {{ namespace In {{ template <class...> struct V {{}}; struct IB {{}}; template <class T> struct Id {{ using type = IB; }}; template <class T> using Al = typename Id<T>::type; }} }}
-namespace In = acme::In; using acme::In::V; using acme::In::Al;
+namespace acme {{ namespace In {{ template <class...> struct V {{}}; struct IB {{}}; template <int> struct N {{}}; template <class T> struct Id {{ using type = IB; }}; template <class T> using Al = typename Id<T>::type; }} }}
+namespace In = acme::In; using acme::In::V; using acme::In::Al; using acme::In::N;
 struct X : acme::In::IB, V<int> {{ struct acme {{}}; }} x; struct Y : acme::In::IB, V<int> {{}} y;
 #define DTOR(o) (&o)->In::V<T, T, T>::~V<T, T, T>()
+#define NAME V
+#define TAIL ::~V()
+#define TAIL_T ::~V<T>()
+#define COLONS ::
+#define DESTRUCTOR ~V()
+#define ARGUMENTS <T>
 template <class T, class C> void f() {{
   {}
 }}
@@ -658,7 +682,6 @@ template <class T, class C> void f() {{
                 code.replace('@', object)
             );
             let label = format!("object_lookup_dependent_dtor_{label}_{object}");
-            let macro_name = label.contains("_macro_");
             each_mode_of(&["20"], &label, &src, |fe, what| {
                 let ast = fe.ast;
                 let session = RequalSession::new(
@@ -680,16 +703,23 @@ template <class T, class C> void f() {{
                 let target = NsRef::Real(ast.resolve_alias(entry.entity.unwrap()));
                 let path = ["acme", "In"].map(|p| ast.symbols().intern(p));
                 let got = respell_admissible_written(&session, row, 1, target, &path, false);
-                if macro_name {
-                    assert!(
-                        matches!(got, Err(RequalReason::QualifierIsMacro(_))),
-                        "{what}: {got:?}"
-                    );
-                } else {
-                    assert_eq!(got, plain, "{what}");
-                }
+                let got = format!("{got:?}");
+                assert!(got.starts_with(want), "{what}: {got}, not {want}");
             });
         }
+    }
+}
+
+/// A chain that ends in its qualifier and is no member access.
+#[test]
+fn a_qualifier_without_a_name_behind() {
+    for (label, code) in
+        [("member_pointer", "int In::IB::*p;"), ("member_function_pointer", "int (In::IB::*p)();")]
+    {
+        let label = format!("object_lookup_no_name_{label}");
+        each_mode(&label, &first_names(code), |fe, what| {
+            assert_eq!(respelled(fe, "In", 1, &["acme", "In"], false), Ok(()), "{what}");
+        });
     }
 }
 

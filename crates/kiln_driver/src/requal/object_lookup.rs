@@ -10,7 +10,7 @@ use kiln_ast::written_refs::{
     WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId};
-use kiln_lex::{Lexer, Punct, TokKind};
+use kiln_lex::{Lexer, Punct, TokFlags, TokKind};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
 
@@ -186,7 +186,8 @@ fn member_access(session: &RequalSession<'_, '_>, row: WrittenRefId) -> Option<V
 
 /// Where the member access that `row` qualifies can have its location: at the
 /// member's name, or at the `~` or the name behind it of a destructor. The
-/// flag says that a destructor name with a row of its own is behind `row`.
+/// flag says that a destructor name with a row of its own is behind `row`, or
+/// that a macro hides what is.
 fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (Vec<Loc>, bool) {
     let refs = &session.ast.written_refs;
     let terminal = session.written_terminal(row);
@@ -194,58 +195,92 @@ fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (Vec<Loc>
     if let Some(tilde) = refs.tilde(terminal) {
         return (vec![range.lo, tilde], false);
     }
+    if refs.get(terminal).role != RefRole::Nns {
+        // The rest is a type without members: `p->N::I::~I()` with an `int`.
+        return (vec![range.lo], false);
+    }
     // The name behind `~` can be no part of the chain, and has the rows of its
     // template arguments before its own.
-    let dtor = tilde_behind(session, range).and_then(|at| {
-        refs.iter()
-            .skip(terminal.index() + 1)
-            .take_while(|(_, next)| next.enclosing == refs.get(terminal).enclosing)
-            .filter_map(|(id, next)| Some((refs.tilde(id)?, next.range.lo)))
-            .find(|&(tilde, _)| session.sm.spelling_loc(tilde) == at)
-    });
-    match dtor {
-        Some((tilde, name)) => (vec![range.lo, tilde, name], true),
-        None => (vec![range.lo], false),
-    }
+    let at = match behind(session, range) {
+        Behind::Destructor(at) => at,
+        Behind::Other => return (Vec::new(), false),
+        Behind::Unknown => return (Vec::new(), true),
+    };
+    let dtor = refs
+        .iter()
+        .skip(terminal.index() + 1)
+        .take_while(|(_, next)| next.enclosing == refs.get(terminal).enclosing)
+        .filter_map(|(id, next)| Some((refs.tilde(id)?, next.range.lo)))
+        .find(|&(tilde, _)| session.sm.spelling_loc(tilde) == at);
+    (dtor.map_or(Vec::new(), |(tilde, name)| vec![tilde, name]), true)
 }
 
-/// Where the `~` is written that follows the component `name`, behind its
-/// template arguments and `::`.
-fn tilde_behind(session: &RequalSession<'_, '_>, name: Span) -> Option<Loc> {
+/// What is written behind the last component of a qualifier that no name
+/// with a link to it follows.
+enum Behind {
+    /// `::~` with its `~` there.
+    Destructor(Loc),
+    /// `::` and something else (`int C::*p`).
+    Other,
+    /// Not the tokens of a qualifier: a macro or a directive has them.
+    Unknown,
+}
+
+/// Reads what follows the component `name`, its template arguments and `::`
+/// where the name is spelled.
+fn behind(session: &RequalSession<'_, '_>, name: Span) -> Behind {
     let start = session.sm.spelling_loc(name.lo);
-    let (file, name_offset) = session.sm.offset_of(start)?;
-    let offset = name_offset + (name.hi.to_raw() - name.lo.to_raw());
-    let base = Loc::from_raw(start.to_raw() - name_offset);
-    let len = session.sm.file_len(file)?;
-    let opts = session.ast.placement_lex_options?;
+    let Some((file, start_offset)) = session.sm.offset_of(start) else { return Behind::Unknown };
+    let base = Loc::from_raw(start.to_raw() - start_offset);
+    let (Some(len), Some(opts)) = (session.sm.file_len(file), session.ast.placement_lex_options)
+    else {
+        return Behind::Unknown;
+    };
     let symbols = session.ast.symbols();
-    let mut lex = Lexer::new_in_range(session.sm, symbols, file, offset..len, base, opts);
+    // From the name itself: a line splice in it makes it longer than it is.
+    let mut lex = Lexer::new_in_range(session.sm, symbols, file, start_offset..len, base, opts);
     lex.set_keep_comments(false);
+    lex.next();
     let (mut angles, mut brackets) = (0_u32, 0_u32);
     loop {
         let token = lex.next();
-        let TokKind::Punct(punct) = token.kind else {
-            if (angles, brackets) == (0, 0) || token.kind == TokKind::Eof {
-                return None;
+        let punct = match token.kind {
+            TokKind::Punct(Punct::Hash) if token.has(TokFlags::START_OF_LINE) => {
+                return Behind::Unknown;
             }
-            continue;
+            TokKind::Punct(punct) => punct,
+            TokKind::Eof => return Behind::Unknown,
+            _ if (angles, brackets) == (0, 0) => return Behind::Unknown,
+            _ => continue,
         };
-        match punct {
-            Punct::LParen | Punct::LSquare | Punct::LBrace => brackets += 1,
-            Punct::RParen | Punct::RSquare | Punct::RBrace => {
-                brackets = brackets.checked_sub(1)?;
+        let closed = match punct {
+            Punct::LParen | Punct::LSquare | Punct::LBrace => {
+                brackets += 1;
+                Some(())
             }
-            _ if brackets > 0 => {}
-            Punct::Less => angles += 1,
-            Punct::Greater => angles = angles.checked_sub(1)?,
-            Punct::GreaterGreater => angles = angles.checked_sub(2)?,
-            Punct::Semi => return None,
+            Punct::RParen | Punct::RSquare | Punct::RBrace => {
+                brackets.checked_sub(1).map(|n| brackets = n)
+            }
+            _ if brackets > 0 => Some(()),
+            Punct::Less => {
+                angles += 1;
+                Some(())
+            }
+            Punct::Greater => angles.checked_sub(1).map(|n| angles = n),
+            Punct::GreaterGreater => angles.checked_sub(2).map(|n| angles = n),
             Punct::ColonColon if angles == 0 => {
                 let next = lex.next();
-                return (next.kind == TokKind::Punct(Punct::Tilde)).then_some(next.span.lo);
+                return match next.kind {
+                    TokKind::Punct(Punct::Tilde) => Behind::Destructor(next.span.lo),
+                    TokKind::Punct(Punct::Star) => Behind::Other,
+                    _ => Behind::Unknown,
+                };
             }
-            _ if angles == 0 => return None,
-            _ => {}
+            Punct::Semi => None,
+            _ => (angles > 0).then_some(()),
+        };
+        if closed.is_none() {
+            return Behind::Unknown;
         }
     }
 }
