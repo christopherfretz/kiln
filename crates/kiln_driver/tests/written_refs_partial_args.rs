@@ -256,11 +256,11 @@ fn equal_failed_calls_share_one_key() {
                  {uses}\n"
             )
         };
-        let (once, more) = ("inline int use() { return f(S{}); }", "f(S{}) + f(S{}) + use()");
+        let (single, more) = ("inline int use() { return f(S{}); }", "f(S{}) + f(S{}) + use()");
         let thrice = "inline int use() { return f(S{}) + f(S{}) + f(S{}); }";
         for level in LEVELS {
             let test = format!("wp5613-share-{name}");
-            let one = dump_each_way(&format!("{test}-1"), std, level, true, &hdr(once));
+            let one = dump_each_way(&format!("{test}-1"), std, level, true, &hdr(single));
             let one = key_lines(&one);
             let rows: Vec<_> = one.iter().filter(|l| l.contains(" rows=")).collect();
             assert_eq!(rows.len(), 1, "{name} {level}:\n{one:#?}");
@@ -270,9 +270,46 @@ fn equal_failed_calls_share_one_key() {
             let three = dump_each_way(&format!("{test}-3"), std, level, true, &hdr(thrice));
             assert_eq!(key_lines(&three), one, "{name} {level}, three calls");
             let main = format!("int main() {{ return {more}; }}\n");
-            let split = dump_split(&format!("{test}-s"), std, level, true, &hdr(once), &main);
+            let split = dump_split(&format!("{test}-s"), std, level, true, &hdr(single), &main);
             assert_eq!(key_lines(&split), one, "{name} {level}, calls on both sides");
         }
+    }
+}
+
+/// The signature of `in` is formed while that of `out` is, between its two
+/// closures: each closure belongs to its own signature's attempt, also when
+/// the calls are repeated.
+#[test]
+fn a_signature_formed_inside_another_keeps_its_closures() {
+    let hdr = |calls: &str| {
+        format!(
+            "struct S {{}};\nstruct G {{ int size; }};\n\
+             template <class T> constexpr auto in(T *t)\n\
+             \x20   -> decltype([](auto *p) -> decltype(p->size) {{ return 0; }}(t)) {{ return 1; }}\n\
+             constexpr char in(...) {{ return 0; }}\n\
+             template <class T> constexpr auto out(T *t)\n\
+             \x20   -> decltype([](auto *p) {{ return 0; }}(t), in(t),\n\
+             \x20               [](auto *p) -> decltype(p->nope) {{ return 0; }}(t)) {{ return 1; }}\n\
+             constexpr int out(...) {{ return 0; }}\n\
+             inline int use() {{ return {calls}; }}\n"
+        )
+    };
+    let single = "out((S *)nullptr) + out((G *)nullptr)";
+    for level in LEVELS {
+        let one = dump_each_way("wp5613-inside-1", &["-std=c++20"], level, true, &hdr(single));
+        let rows = lines(&one, " rows=");
+        let heads: Vec<_> = rows.iter().filter_map(|l| l.split('(').next()).collect();
+        assert_eq!(
+            heads,
+            ["keys  key=deduce:in<S>", "keys  key=deduce:out<G>", "keys  key=deduce:out<S>"],
+            "{level}:\n{one}"
+        );
+        for row in rows {
+            assert!(row.ends_with("#signature/e0 rows=1 unaccounted=0 failed cert=1"), "{row}");
+        }
+        let twice = hdr(&format!("{single} + {single} + in((S *)nullptr)"));
+        let twice = dump_each_way("wp5613-inside-2", &["-std=c++20"], level, true, &twice);
+        assert_eq!(key_lines(&twice), key_lines(&one), "{level}");
     }
 }
 

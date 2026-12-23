@@ -157,7 +157,7 @@ impl Sema<'_, '_> {
         self.ast.set_closure_owner(closure, o);
         // A key names the closures of a repeated failed deduction as those
         // of the first (spec/ast.md §18.14.3).
-        self.ast.note_attempt_closure(self.forming_signatures.last().copied());
+        self.ast.note_attempt_closure(self.key_scopes.forming_signatures.last().copied());
     }
 
     /// Declaration `d`, whose text was parsed after the declaration count

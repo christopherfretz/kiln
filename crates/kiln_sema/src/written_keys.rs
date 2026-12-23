@@ -1866,6 +1866,10 @@ pub(crate) struct KeyScopes {
     /// Written partial matches and function deductions in progress. Each
     /// can leave an occurrence miss if the attempt fails after lookup.
     pub(crate) substitution_attempts: Vec<crate::written_specs::WrittenLookupAttempt>,
+    /// The function template specializations whose signature is being
+    /// substituted, each with its pattern, innermost last (closures of a
+    /// repeated attempt, spec/ast.md §18.14.1, WP-5613).
+    pub(crate) forming_signatures: Vec<(DeclId, DeclId)>,
     /// The written decl-specifiers being rebuilt in the current instantiation.
     pub(crate) current_instantiation_rebuild:
         Option<crate::written_specs::CurrentInstantiationRefs>,
@@ -2182,6 +2186,7 @@ impl KeyScopes {
             && self.suspend.is_empty()
             && self.partial_misses.is_empty()
             && self.substitution_attempts.is_empty()
+            && self.forming_signatures.is_empty()
             && self.deduced_default_attempts.is_empty()
             && self.extents.is_empty()
             && self.no_value_extents.is_empty()
@@ -19438,6 +19443,22 @@ impl Sema<'_, '_> {
         id
     }
 
+    /// If scope `s` completed (`ok`) past a name no row can hold, as in
+    /// `!requires { p->T::nope::~nope(); }`, count the miss. A completed
+    /// alias, default argument or parameter type must have a key
+    /// ([`Self::verify_completed_written_substitutions`]), so it commits, and
+    /// a repeat stays poisoned only where it counts more misses than the key
+    /// (§18.14.3, WP-5613).
+    fn count_completed_poison(&self, s: &mut KeyScope, ok: bool, existing: Option<SubstKeyId>) {
+        if ok
+            && s.poisoned
+            && matches!(s.kind, SubstKind::Alias | SubstKind::DefaultArg | SubstKind::NttpType)
+        {
+            s.misses = s.misses.saturating_add(1);
+            s.poisoned = existing.is_some_and(|k| s.misses > self.ast.written_refs.subst_misses(k));
+        }
+    }
+
     fn finish_recorded_key(
         &mut self,
         s: &mut KeyScope,
@@ -19446,17 +19467,7 @@ impl Sema<'_, '_> {
         pending_left: usize,
     ) -> (Option<SubstKeyId>, bool) {
         let existing = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra);
-        if ok
-            && s.poisoned
-            && matches!(s.kind, SubstKind::Alias | SubstKind::DefaultArg | SubstKind::NttpType)
-        {
-            // It completed past a name no row can hold, as in
-            // `!requires { p->T::nope::~nope(); }`. A completed one of these
-            // kinds must have a key (`verify_completed_written_substitutions`),
-            // so commit it with the miss counted (§18.14.3, WP-5613).
-            s.misses = s.misses.saturating_add(1);
-            s.poisoned = existing.is_some_and(|k| s.misses > self.ast.written_refs.subst_misses(k));
-        }
+        self.count_completed_poison(s, ok, existing);
         let has_failed_lookup = s.events.iter().any(|e| matches!(e, ScopeEvent::FailedLookup(_)));
         let complete = ok
             && !s.poisoned
