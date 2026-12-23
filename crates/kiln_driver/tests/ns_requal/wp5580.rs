@@ -2,7 +2,8 @@
 //! Any function-targeting friend declaration naming a member of class `C`
 //! refuses that whole name in `C` (and a dependent/unresolvable class qualifier
 //! refuses the name in every class), across static member calls, constructors,
-//! `operator()`, and non-system `operator<<` friends for stream inserters.
+//! `operator()`, and `operator<<` friends not under top-level `::std` in a
+//! system header for stream inserters.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -1386,6 +1387,7 @@ void run() {{ M(abc); }}
 /// `namespace std` whose text or operator name is spelled in a user macro also
 /// refuses (kills dropping the spelling-location check).
 #[test]
+#[allow(clippy::too_many_lines)]
 fn stream_friend_isystem_outside_std_and_user_macro_in_std_refuse() {
     // 1. Vendored `-isystem` header with class at global scope befriending std::operator<<.
     {
@@ -1476,12 +1478,184 @@ void run(std::ostream& os) { M(abc); }
             StringizedKind::Unknown,
         );
     }
+
+    // 4. Nested `foo::std` in `-isystem` header (not top-level `::std`) refuses.
+    {
+        let scratch = Scratch::new();
+        let sys_dir = scratch.0.join("sys");
+        std::fs::create_dir_all(&sys_dir).unwrap();
+        std::fs::write(
+            sys_dir.join("v_nested_std.h"),
+            format!(
+                "#include <ostream>\n\
+                 namespace foo {{ namespace std {{\n\
+                 struct VX {{ friend ::std::ostream& ::std::operator<< <::std::char_traits<char>>(::std::ostream&, const char* s) {DIAG_LEN}; }};\n\
+                 }} }}\n"
+            ),
+        )
+        .unwrap();
+        let src = r"
+#include <v_nested_std.h>
+#define M(x) (os << #x)
+void run(std::ostream& os) { M(abc); }
+";
+        let isys = sys_dir.to_str().unwrap();
+        assert_verdict_with_args(
+            "isystem_nested_foo_std_friend",
+            false,
+            &["-isystem", isys],
+            false,
+            src,
+            "abc",
+            StringizedKind::Unknown,
+        );
+    }
+
+    // 5. Ordinary `namespace vendor` class in `-isystem` header refuses.
+    {
+        let scratch = Scratch::new();
+        let sys_dir = scratch.0.join("sys");
+        std::fs::create_dir_all(&sys_dir).unwrap();
+        std::fs::write(
+            sys_dir.join("v_vendor.h"),
+            format!(
+                "#include <ostream>\n\
+                 namespace vendor {{\n\
+                 struct VX {{ friend std::ostream& std::operator<< <std::char_traits<char>>(std::ostream&, const char* s) {DIAG_LEN}; }};\n\
+                 }}\n"
+            ),
+        )
+        .unwrap();
+        let src = r"
+#include <v_vendor.h>
+#define M(x) (os << #x)
+void run(std::ostream& os) { M(abc); }
+";
+        let isys = sys_dir.to_str().unwrap();
+        assert_verdict_with_args(
+            "isystem_vendor_ns_friend",
+            false,
+            &["-isystem", isys],
+            false,
+            src,
+            "abc",
+            StringizedKind::Unknown,
+        );
+    }
+
+    // 6. System-header macro expanded by the user inside `namespace std` refuses
+    //    (expansion location is in user code, not a system header).
+    {
+        let scratch = Scratch::new();
+        let sys_dir = scratch.0.join("sys");
+        std::fs::create_dir_all(&sys_dir).unwrap();
+        std::fs::write(
+            sys_dir.join("v_sysmacro.h"),
+            format!(
+                "#include <ostream>\n\
+                 #define SYSFR struct VX {{ friend std::ostream& std::operator<< <std::char_traits<char>>(std::ostream&, const char* s) {DIAG_LEN}; }};\n"
+            ),
+        )
+        .unwrap();
+        let src = r"
+#include <v_sysmacro.h>
+namespace std { SYSFR }
+#define M(x) (os << #x)
+void run(std::ostream& os) { M(abc); }
+";
+        let isys = sys_dir.to_str().unwrap();
+        assert_verdict_with_args(
+            "isystem_macro_expanded_in_user_std",
+            false,
+            &["-isystem", isys],
+            false,
+            src,
+            "abc",
+            StringizedKind::Unknown,
+        );
+    }
 }
 
-/// Explicit instantiations carrying any written attribute (`diagnose_if`,
-/// `enable_if`, `noinline` — both definition and `extern template`) refuse as
-/// `Unknown` (bare explicit instantiations stay `Decays`).
+/// Stated limit (follow-up WP-5608): a friend whose class is a member of
+/// namespace `std` (including a specialization defined from outside
+/// `namespace std { }`) and whose befriended name is spelled in a system
+/// header is trusted like the standard library, whatever attributes it carries.
 #[test]
+fn stream_friend_stated_limit_std_member_in_system_header() {
+    // 1. Out-of-namespace specialization `template<> struct std::hash<Foo>` in `-isystem`.
+    {
+        let scratch = Scratch::new();
+        let sys_dir = scratch.0.join("sys");
+        std::fs::create_dir_all(&sys_dir).unwrap();
+        std::fs::write(
+            sys_dir.join("v_hash.h"),
+            format!(
+                "#include <ostream>\n\
+                 #include <functional>\n\
+                 struct Foo {{}};\n\
+                 template<> struct std::hash<Foo> {{\n\
+                   friend std::ostream& std::operator<< <std::char_traits<char>>(std::ostream&, const char* s) {DIAG_LEN};\n\
+                 }};\n"
+            ),
+        )
+        .unwrap();
+        let src = r"
+#include <v_hash.h>
+#define M(x) (os << #x)
+void run(std::ostream& os) { M(abc); }
+";
+        let isys = sys_dir.to_str().unwrap();
+        assert_verdict_with_args(
+            "stated_limit_std_hash_spec_isystem",
+            false,
+            &["-isystem", isys],
+            false,
+            src,
+            "abc",
+            StringizedKind::Decays,
+        );
+    }
+
+    // 2. Friend inside `namespace std` in `-isystem` whose attribute comes from a user macro.
+    {
+        let scratch = Scratch::new();
+        let sys_dir = scratch.0.join("sys");
+        std::fs::create_dir_all(&sys_dir).unwrap();
+        std::fs::write(
+            sys_dir.join("v_uattr.h"),
+            "#include <ostream>\n\
+             namespace std {\n\
+               struct VX { friend std::ostream& std::operator<< <std::char_traits<char>>(std::ostream&, const char* s) UATTR; };\n\
+             }\n",
+        )
+        .unwrap();
+        let src = format!(
+            r"
+#define UATTR {DIAG_LEN}
+#include <v_uattr.h>
+#define M(x) (os << #x)
+void run(std::ostream& os) {{ M(abc); }}
+"
+        );
+        let isys = sys_dir.to_str().unwrap();
+        assert_verdict_with_args(
+            "stated_limit_std_isystem_user_attr_macro",
+            false,
+            &["-isystem", isys],
+            false,
+            &src,
+            "abc",
+            StringizedKind::Decays,
+        );
+    }
+}
+
+/// Explicit instantiations carrying a prefix attribute that attaches
+/// (`diagnose_if`, `enable_if`, `noinline` — both definition and `extern template`)
+/// refuse as `Unknown`; `visibility` on a sole declaration and an attribute
+/// after the declarator (which clang ignores) stay `Decays`.
+#[test]
+#[allow(clippy::too_many_lines)]
 fn attributed_explicit_instantiations_refuse() {
     let cases = [
         (
@@ -1500,6 +1674,16 @@ void run() { M(abc); }
             r#"
 struct S { template<class T> static int check(const char* s, T) { return 0; } };
 template __attribute__((diagnose_if(true, "always", "error"))) int S::check<int>(const char* s, int);
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        ),
+        (
+            "expl_def_enable_if",
+            false,
+            r#"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+template __attribute__((enable_if(true, ""))) int S::check<int>(const char* s, int);
 #define M(x) S::check(#x, 1)
 void run() { M(abc); }
 "#,
@@ -1555,5 +1739,29 @@ void run() { M(abc); }
             "abc",
             StringizedKind::Unknown,
         );
+    }
+
+    let decays_cases = [
+        (
+            "expl_def_visibility_hidden",
+            r#"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+template __attribute__((visibility("hidden"))) int S::check<int>(const char* s, int);
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        ),
+        (
+            "expl_def_trailing_diagnose_if_ignored",
+            r#"
+struct S { template<class T> static int check(const char* s, T) { return 0; } };
+template int S::check<int>(const char* s, int) __attribute__((diagnose_if(true, "always", "error")));
+#define M(x) S::check(#x, 1)
+void run() { M(abc); }
+"#,
+        ),
+    ];
+    for (label, src) in decays_cases {
+        assert_verdict_with_args(label, true, &[], false, src, "abc", StringizedKind::Decays);
     }
 }

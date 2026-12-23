@@ -7491,8 +7491,10 @@ and braced initialization. The only qualifying uses are the following.
   `operator<<` in the translation unit must come from top-level namespace
   `std` in a system header at both expansion and spelling locations,
   including member declarations and hidden friends. This conservative
-  check can reject unrelated overloads; a class written in `namespace std`
-  in a system header is trusted like the standard library.
+  check can reject unrelated overloads; a friend whose class is a member of
+  namespace `std` (also a specialization or nested class defined from outside
+  `namespace std { }`) and whose befriended name is spelled in a system header
+  is trusted like the standard library, whatever attributes it carries.
 - **D3**. A diagnostic helper may qualify under D1. A directly constructed
   temporary may also qualify when its non-template class has just one
   user-declared constructor, with no friend declaration naming the class's
@@ -7901,10 +7903,16 @@ module image, or AST format change):
       (`SpecKind != ExplicitSpecialization`, allowing implicit instantiations
       and explicit instantiation declarations such as `extern template
       operator<<`), taking `basic_ostream<char, char_traits<char>>&` and
-      `const char*`, AND every `operator<<` declaration anywhere in the
-      translation unit resides in `::std` in a system header (excluding all
-      user-defined `operator<<` overloads, templates, and hidden friends), AND
-      no `Friend` declaration outside system headers names `operator<<`.
+      `const char*`, AND every `operator<<` declaration and every
+      function-targeting `Friend` declaration naming `operator<<` anywhere in
+      the translation unit resides under top-level `::std` in a system header
+      at both expansion and spelling locations (excluding all user-defined
+      `operator<<` overloads, templates, hidden friends, and non-`std` or
+      user-macro-spelled friend declarations). A friend whose class is a member
+      of namespace `std` (also a specialization or nested class defined from
+      outside `namespace std { }`) and whose befriended name is spelled in a
+      system header is trusted like the standard library, whatever attributes
+      it carries.
       Although the rvalue stream inserter (`[ostream.rvalue]`,
       `template<class Ostream, class T> Ostream&& operator<<(Ostream&&, const
       T&)`) passes the all-in-`::std` screen and deduces `T = char[N]`, D2
@@ -7922,8 +7930,10 @@ module image, or AST format change):
       or static member function template of a non-template class whose uniform
       overload set takes exact non-dependent `const char*` at that position
       with no explicit specialization of any member template of that name, no
-      disallowed or parameter attributes across the set, and no friend
-      declaration naming `C::name`. Changing `literal`'s
+      disallowed or parameter attributes across the set, and no function friend
+      declaration anywhere in the unit naming that class's member (whole name,
+      selected or not; or with a dependent/unresolvable class qualifier).
+      Changing `literal`'s
       array length cannot alter overload resolution, template deduction, a
       type, a `sizeof`/array-reference binding, or constant-expression
       evaluation anywhere in this translation unit.
@@ -7945,7 +7955,10 @@ module image, or AST format change):
     pastes/evaluates `x` outside `literal` (to certify an edit across every
     landing of a macro argument, use `stringized_argument_certificate` /
     `respell_stringized_argument_admissible`, or check every delivered fate in
-    `fates_of_made`); (3) uses in other translation units.
+    `fates_of_made`); (3) uses in other translation units; (4) units parsed
+    with errors — the certificate is defined only for translation units parsed
+    without errors (in an errored unit a friend declaration or overload
+    candidate may be missing from the AST).
 
 WP-5543 extends the `CallExpr` decay rule (shared across
 `stringized_literal_kind`, `stringized_literal_kind_in`, and
@@ -7985,8 +7998,8 @@ the literal's argument position `i`:
      in every class (WP-5580; the same session-wide friend index also gates
      constructors for `C`'s constructor name, `operator()` on `C` and its bases
      under R2/R3, and standard stream inserters for any `Friend` naming
-     `operator<<` outside top-level `::std` in a system header at both
-     expansion and spelling locations). Friend declarations naming a member of
+     `operator<<` that is not under top-level `::std` in a system header at
+     both expansion and spelling locations). Friend declarations naming a member of
      an unrelated class do not refuse `C::name` (a friend inside `C` declaring
      a namespace-scope function or template of that name refuses, as stated
      above). Because
@@ -8001,10 +8014,12 @@ the literal's argument position `i`:
      its primary `FunctionTemplate` and pattern, across all redeclarations)
      passes the non-`constexpr`, non-`consteval`, non-immediate, non-deleted,
      and attribute checks above (including refusing any explicit
-     specialization; an explicit instantiation without any written attribute
-     does not refuse, while an explicit instantiation carrying any written
-     attribute such as `diagnose_if`, `enable_if`, or `noinline` refuses as
-     `Unknown`).
+     specialization; an explicit instantiation without a written attribute does
+     not refuse. An attribute written before its declarator that attaches to
+     the specialization, such as `diagnose_if`, `enable_if`, or `noinline`,
+     refuses as `Unknown`; `visibility` on a sole declaration, an attribute
+     the compiler ignores as unknown, and an attribute after the declarator
+     (which clang ignores) do not).
   4. Out of scope (answered `Unknown`): namespace-scope function templates,
      member templates of class templates, non-static member calls with a
      written object, unqualified calls inside `C` or a derived class, calls

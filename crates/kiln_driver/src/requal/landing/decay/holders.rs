@@ -114,6 +114,10 @@ pub enum HoldersInexactReason {
 ///     under top-level `::std` in a system header at both expansion and spelling
 ///     locations (excluding all user-defined `operator<<` overloads, templates,
 ///     hidden friends, and non-`std` or user-macro-spelled friend declarations).
+///     A friend whose class is a member of namespace `std` (also a
+///     specialization or nested class defined from outside `namespace std { }`)
+///     and whose befriended name is spelled in a system header is trusted like
+///     the standard library, whatever attributes it carries.
 ///     Although `[ostream.rvalue]` (`operator<<(Ostream&&, const T&)`) passes
 ///     the all-in-`::std` screen and deduces `T = char[N]`, D2 checks that the
 ///     stream operand is an lvalue (`ValueCategory::LValue`), for which
