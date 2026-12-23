@@ -15,8 +15,12 @@
 //! The place goes into the overlay [`kiln_ast::lexical_lists`]; the member
 //! lists and `DeclStmt`s are not touched.
 
+use kiln_ast::lexical_lists::TextCheck;
+use kiln_ast::lexical_text::{LexicalText, TextBody};
 use kiln_ast::{DeclId, StmtId};
 use kiln_diag::DiagId;
+
+use kiln_source::{Loc, SourceManager};
 
 use crate::Sema;
 
@@ -46,6 +50,7 @@ pub struct LexicalMark(usize);
 impl Sema<'_, '_> {
     /// Opens the body of class `c`, or the replay of its delayed parts.
     pub fn open_lexical_class(&mut self, c: DeclId) -> LexicalMark {
+        self.ast.note_class_body(c);
         self.lexical_owners.push(LexicalOwner::Class(c));
         LexicalMark(self.lexical_owners.len() - 1)
     }
@@ -98,6 +103,11 @@ impl Sema<'_, '_> {
     /// Lists `d`, a tag of C++ text just declared, in the innermost open
     /// container.
     pub(crate) fn place_written_tag(&mut self, d: DeclId) {
+        if self.lexical_fault.is_some()
+            && self.ast.decls.get(d).name().as_ident() == self.lexical_fault
+        {
+            return;
+        }
         let tu = self.ast.tu;
         // Where the compiler's lists have it.
         let listed = self.ast.decls.lexical_ctx(d).unwrap_or(tu);
@@ -122,10 +132,41 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Collects the bodies of the text parsed from here on if `on`, for
+    /// [`Sema::report_lexical_list_faults`].
+    pub fn collect_lexical_text(&mut self, on: bool) {
+        let since = self.ast.decls.next_id();
+        self.lexical_text = on.then(|| LexicalText { since, bodies: Vec::new(), errors: false });
+    }
+
+    /// Leaves the classes named `name` out of the overlay, a fault for
+    /// [`Sema::report_lexical_list_faults`] to find.
+    pub fn set_fault_lexical_lists(&mut self, name: Option<&str>) {
+        self.lexical_fault = name.map(|n| self.ast.symbols().intern(n));
+    }
+
+    /// The body of `decl` is the tokens from `lo` to the one `hi` is in.
+    #[inline]
+    pub fn note_lexical_body(&mut self, decl: DeclId, lo: Loc, hi: Loc) {
+        if let Some(t) = &mut self.lexical_text {
+            t.bodies.push(TextBody { decl, lo, hi });
+        }
+    }
+
     /// Emits the faults of the lexical lists as errors
     /// (`KILN_VERIFY_LEXICAL_LISTS=1`, spec/ast.md §6.1).
-    pub fn report_lexical_list_faults(&self) {
-        for f in self.ast.verify_lexical_lists() {
+    pub fn report_lexical_list_faults(&mut self, sm: &SourceManager) {
+        let mut faults = self.ast.verify_lexical_lists();
+        let errors = self.has_errors();
+        if let Some(mut text) = self.lexical_text.take() {
+            text.errors = errors;
+            let (compared, skips) = self.ast.check_lexical_text(sm, &text, &mut faults);
+            self.ast.set_lexical_text_check(TextCheck { compared, skips });
+        }
+        if errors {
+            faults.retain(|f| f.holds_after_errors());
+        }
+        for f in faults {
             let at = self.ast.decls.get(f.decl()).loc();
             let msg = self.ast.describe_lexical_list_fault(f);
             self.diag(DiagId::drv_verify_lexical_lists, at).arg(msg).emit(self.diags);

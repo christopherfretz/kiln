@@ -33,7 +33,10 @@ LexicalLists:
   in no list, TemplateParameter: 3
 ```
 Last, a line for each reason of the table there why declarations are in no
-list, with how many of the whole unit are; `(gap)` marks a limit.
+list, with how many of the whole unit are; `(gap)` marks a limit. With
+`KILN_VERIFY_LEXICAL_LISTS=1` two kinds of line follow, `compared with the text: 5`
+and `not compared with the text, SameExpansion: 2`, for the check of the classes
+and enumerations against the text (ast.md §6.1 "Verification").
 
 Default output is the TU's top-level decls located in the main file
 (minus implicit ones). With a filter, every named decl whose qualified

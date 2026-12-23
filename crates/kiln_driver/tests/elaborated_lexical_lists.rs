@@ -13,11 +13,13 @@ mod scratch;
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::LazyLock;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::lexical_lists::{NotRecorded, Unlisted};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::{Ast, DeclId, StmtId};
+use kiln_driver::env::Environment;
 use kiln_driver::front_end::{FirstError, FrontEndOptions, run_front_end};
 
 fn kilnpp() -> Command {
@@ -53,6 +55,18 @@ fn check_single_lexical_list(ast: &Ast) -> Vec<String> {
     ast.verify_lexical_lists().into_iter().map(|f| ast.describe_lexical_list_fault(f)).collect()
 }
 
+/// The options of a front end that compares every class with the text, as
+/// under `KILN_VERIFY_LEXICAL_LISTS`.
+fn checked() -> FrontEndOptions {
+    static ENVIRONMENT: LazyLock<Environment> = LazyLock::new(|| {
+        let check = ("KILN_VERIFY_LEXICAL_LISTS".into(), "1".into());
+        Environment::fixed(std::env::vars_os().chain([check]))
+    });
+    let mut options = FrontEndOptions::default();
+    options.environment = ENVIRONMENT.clone();
+    options
+}
+
 fn parse_cpp<T: Send>(
     name: &str,
     src: &str,
@@ -70,7 +84,7 @@ fn parse_cpp<T: Send>(
     ];
     args.extend(extra.iter().map(|&s| s.to_owned()));
     args.push(path.to_str().unwrap().to_owned());
-    let rep = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+    let rep = run_front_end("kiln++", &args, checked(), |fe| {
         let viols = check_single_lexical_list(fe.ast);
         assert!(viols.is_empty(), "{name}: single-list violations:\n{viols:#?}");
         f(fe.ast)
@@ -611,7 +625,7 @@ fn c_mode_block_and_prototype_scope() {
         "-w".into(),
         path.to_str().unwrap().to_owned(),
     ];
-    let rep = run_front_end("kiln", &args, FrontEndOptions::default(), |fe| {
+    let rep = run_front_end("kiln", &args, checked(), |fe| {
         let viols = check_single_lexical_list(fe.ast);
         assert!(viols.is_empty(), "C mode violations:\n{viols:#?}");
         let p = find_decl(fe.ast, DeclKind::CXXRecord, "P");
@@ -639,7 +653,7 @@ fn c_structs_and_enumerations_list_their_tags_themselves() {
     let args = ["--target=x86_64-unknown-linux-gnu", "-std=c17", "-fsyntax-only", "-w"];
     let args: Vec<String> =
         args.iter().copied().chain([path.to_str().unwrap()]).map(str::to_owned).collect();
-    let rep = run_front_end("kiln", &args, FrontEndOptions::default(), |fe| {
+    let rep = run_front_end("kiln", &args, checked(), |fe| {
         let ast = fe.ast;
         assert_eq!(check_single_lexical_list(ast), Vec::<String>::new());
         assert_eq!(ast.changed_lexical_lists(), []);
@@ -668,7 +682,7 @@ fn an_erroneous_unit_has_single_lists_too() {
         let args = ["--target=x86_64-unknown-linux-gnu", "-std=c++20", "-fsyntax-only", "-w"];
         let args: Vec<String> =
             args.iter().copied().chain([path.to_str().unwrap()]).map(str::to_owned).collect();
-        let rep = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        let rep = run_front_end("kiln++", &args, checked(), |fe| {
             let ast = fe.ast;
             assert_eq!(check_single_lexical_list(ast), Vec::<String>::new(), "{src}");
             let tag = |k: DeclKind| matches!(k, DeclKind::CXXRecord | DeclKind::Enum);
@@ -829,8 +843,7 @@ inline int h_fn(void *v) {
         d.join("textual.cpp").to_str().unwrap().to_owned(),
     ];
     let r_textual =
-        run_front_end("kiln++", &textual_args, FrontEndOptions::default(), |fe| summarize(fe.ast))
-            .unwrap();
+        run_front_end("kiln++", &textual_args, checked(), |fe| summarize(fe.ast)).unwrap();
     assert_eq!(r_textual.errors, 0, "textual errors: {:?}", r_textual.first_error);
     let r_textual = r_textual.value.expect("textual value");
 
@@ -987,7 +1000,7 @@ fn every_standard_header_is_in_single_lists() {
         }
         for std in ["-std=c++20", "-std=c++23", "-std=c++26"] {
             let args = [lib, std, "-fsyntax-only", "-w", path.to_str().unwrap()].map(str::to_owned);
-            let rep = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            let rep = run_front_end("kiln++", &args, checked(), |fe| {
                 (check_single_lexical_list(fe.ast), fe.ast.all_stmt_declared_classes().count())
             })
             .unwrap();
@@ -1008,7 +1021,8 @@ const ANY: u8 = NS | CLASS | BLOCK | LOCAL;
 
 /// The positions of an elaborated-type-specifier that first declares its
 /// class: the scopes each can stand in, the language version it needs and its
-/// text. `Q0`, `Q1`, ... are the classes it first declares.
+/// text. `Q0`, `Q1`, ... are the classes it first declares. The brackets say
+/// what lists a class directly in them ([`Expected::read`]).
 const MATRIX: &[(u8, u32, &str)] = &[
     // Declarators and decl-specifiers.
     (ANY, 20, "struct Q0 *v;"),
@@ -1034,71 +1048,73 @@ const MATRIX: &[(u8, u32, &str)] = &[
     (ANY, 20, "Box<struct Q0 *> *b;"),
     (ANY, 20, "alignas(sizeof(struct Q0 *)) int al;"),
     (ANY, 20, "int al __attribute__((aligned(sizeof(struct Q0 *))));"),
-    (NS | BLOCK, 20, "bool r = requires { (struct Q0 *)0; };"),
-    (NS | BLOCK, 20, "bool r = requires (struct Q0 *p) { p; };"),
+    (NS | BLOCK, 20, "bool r = requires ‹ (struct Q0 *)0; ›;"),
+    (NS | BLOCK, 20, "bool r = requires (struct Q0 *p) ‹ p; ›;"),
     (NS | BLOCK, 20, "int *nn = new int[sizeof(struct Q0 *)];"),
-    (NS | BLOCK, 20, "auto [b0, b1] = Pair{sizeof(struct Q0 *), 0};"),
-    (NS | BLOCK, 20, "Pair pr = {sizeof(struct Q0 *), .b = sizeof(struct Q1 *)};"),
+    (NS | BLOCK, 20, "auto [b0, b1] = Pair‹sizeof(struct Q0 *), 0›;"),
+    (NS | BLOCK, 20, "Pair pr = ‹sizeof(struct Q0 *), .b = sizeof(struct Q1 *)›;"),
     // Classes and enumerations.
-    (ANY, 20, "struct Q0; struct Q1 {}; enum Q2 : int; enum class Q3 { e };"),
-    (ANY, 20, "struct Q0 { int i; } *v;"),
-    (ANY, 20, "enum E { e = sizeof(struct Q0 *), f = sizeof(struct Q1 *) };"),
-    (ANY, 20, "enum { e = sizeof(struct Q0 *) };"),
-    (ANY, 20, "enum E : decltype(sizeof(struct Q0 *)) { e };"),
-    (ANY, 20, "struct alignas(sizeof(struct Q0 *)) S { int x; };"),
-    (ANY, 20, "union alignas(sizeof(struct Q0 *)) { int a; } u;"),
-    (BLOCK, 20, "union alignas(sizeof(struct Q0 *)) { int a; };"),
-    (NS, 20, "static union alignas(sizeof(struct Q0 *)) { int a; };"),
-    (ANY, 20, "struct S : Box<struct Q0 *> {};"),
+    (ANY, 20, "struct Q0; struct Q1 ⟨⟩; enum Q2 : int; enum class Q3 ‹ e ›;"),
+    (ANY, 20, "struct Q0 ⟨ int i; ⟩ *v;"),
+    (ANY, 20, "enum E ‹ e = sizeof(struct Q0 *), f = sizeof(struct Q1 *) ›;"),
+    (ANY, 20, "enum ‹ e = sizeof(struct Q0 *) ›;"),
+    (ANY, 20, "enum E : decltype(sizeof(struct Q0 *)) ‹ e ›;"),
+    (ANY, 20, "struct alignas(sizeof(struct Q0 *)) S ⟨ int x; ⟩;"),
+    (ANY, 20, "union alignas(sizeof(struct Q0 *)) ⟨ int a; ⟩ u;"),
+    (BLOCK, 20, "union alignas(sizeof(struct Q0 *)) ⟨ int a; ⟩;"),
+    (NS, 20, "static union alignas(sizeof(struct Q0 *)) ⟨ int a; ⟩;"),
+    (ANY, 20, "struct S : Box<struct Q0 *> ⟨⟩;"),
     (
         ANY,
         20,
-        "struct S { struct Q0 *p; struct N { struct Q1 *q; void m(struct Q2 *); } n; struct Q3 *r; };",
+        "struct S ⟨ struct Q0 *p; struct N ⟨ struct Q1 *q; void m(struct Q2 *); ⟩ n; struct Q3 *r; ⟩;",
     ),
-    (ANY, 20, "struct { struct Q0 *p; } s;"),
-    (ANY, 20, "typedef struct S { struct Q0 *p; } T0;"),
-    (ANY, 20, "using T0 = struct S { struct Q0 *p; };"),
+    (ANY, 20, "struct ⟨ struct Q0 *p; ⟩ s;"),
+    (ANY, 20, "typedef struct S ⟨ struct Q0 *p; ⟩ T0;"),
+    (ANY, 20, "using T0 = struct S ⟨ struct Q0 *p; ⟩;"),
+    (ANY, 20, "struct S ⟨ int x; ⟩ __attribute__((aligned(sizeof(struct Q0 *))));"),
+    (ANY, 20, "struct S ⟨ int x; ⟩ __attribute__((aligned(sizeof(struct Q0 *)))) v;"),
     // Members, with the delayed parts.
     (
         ANY,
         20,
-        "struct S { int x = sizeof(struct Q0 *); int f(int = sizeof(struct Q1 *)) noexcept(sizeof(struct Q2 *) > 0) { return sizeof(struct Q3 *); } int y; };",
+        "struct S ⟨ int x = sizeof(struct Q0 *); int f(int = sizeof(struct Q1 *)) noexcept(sizeof(struct Q2 *) > 0) { return sizeof(struct Q3 *); } int y; ⟩;",
     ),
-    (ANY, 20, "struct S { int a; S(int) : a(sizeof(struct Q0 *)) {} };"),
+    (ANY, 20, "struct S ⟨ int a; S(int) ⌊: a(sizeof(struct Q0 *)) {}⌋ ⟩;"),
     (
         ANY,
         20,
-        "struct S { int a; S(int) try : a(sizeof(struct Q0 *)) { (void)(struct Q1 *)0; } catch (...) { (void)(struct Q2 *)0; } };",
+        "struct S ⟨ int a; S(int) ⌊try : a(sizeof(struct Q0 *)) { (void)(struct Q1 *)0; } catch (...) { (void)(struct Q2 *)0; }⌋ ⟩;",
     ),
     (
         ANY,
         20,
-        "struct S { void f() try { (void)(struct Q0 *)0; } catch (int (*)(struct Q1 *)) { } };",
+        "struct S ⟨ void f() ⌊try { (void)(struct Q0 *)0; } catch (int (*)(struct Q1 *)) { }⌋ ⟩;",
     ),
-    (ANY, 20, "struct S { int b : sizeof(struct Q0 *); int c : 8 = sizeof(struct Q1 *); };"),
-    (ANY, 20, "struct S { enum { e = sizeof(struct Q0 *) }; };"),
-    (NS | CLASS, 20, "struct S { friend void ff(struct Q0 *); };"),
-    (ANY, 20, "struct S { explicit(sizeof(struct Q0 *) > 0) S(int); operator struct Q1 *(); };"),
+    (ANY, 20, "struct S ⟨ int b : sizeof(struct Q0 *); int c : 8 = sizeof(struct Q1 *); ⟩;"),
+    (ANY, 20, "struct S ⟨ enum ‹ e = sizeof(struct Q0 *) ›; ⟩;"),
+    (NS | CLASS, 20, "struct S ⟨ friend void ff(struct Q0 *); ⟩;"),
+    (ANY, 20, "struct S ⟨ explicit(sizeof(struct Q0 *) > 0) S(int); operator struct Q1 *(); ⟩;"),
     (
         ANY,
         20,
-        "struct S { alignas(sizeof(struct Q0 *)) int x; void f() __attribute__((aligned(sizeof(struct Q1 *)))); };",
+        "struct S ⟨ alignas(sizeof(struct Q0 *)) int x; void f() __attribute__((aligned(sizeof(struct Q1 *)))); ⟩;",
     ),
-    (ANY, 20, "struct S { union { struct Q0 *p; int i; }; struct { struct Q1 *q; }; };"),
+    (ANY, 20, "struct S ⟨ union ⟨ struct Q0 *p; int i; ⟩; struct ⟨ struct Q1 *q; ⟩; ⟩;"),
     (
         ANY,
         20,
-        "struct S { static_assert(sizeof(struct Q0 *) > 0); using U = struct Q1 *; typedef struct Q2 *V; };",
+        "struct S ⟨ static_assert(sizeof(struct Q0 *) > 0); using U = struct Q1 *; typedef struct Q2 *V; ⟩;",
     ),
     (
         NS | CLASS,
         20,
-        "struct S { static constexpr int si = sizeof(struct Q0 *); static inline int sj = sizeof(struct Q1 *); };",
+        "struct S ⟨ static constexpr int si = sizeof(struct Q0 *); static inline int sj = sizeof(struct Q1 *); ⟩;",
     ),
     (
         ANY,
         20,
-        "struct S { void f() { struct L { struct Q0 *p; void m(struct Q1 *) { struct Q2 *z; } }; struct Q3 *w; } };",
+        "struct S ⟨ void f() { struct L ⟨ struct Q0 *p; void m(struct Q1 *) { struct Q2 *z; } ⟩; struct Q3 *w; } ⟩;",
     ),
     // Lambdas.
     (NS | BLOCK, 20, "auto l = [](struct Q0 *) -> struct Q1 * { struct Q2 *z; return nullptr; };"),
@@ -1115,7 +1131,7 @@ const MATRIX: &[(u8, u32, &str)] = &[
     (CLASS | LOCAL, 20, "int x = [](struct Q0 *) { (void)(struct Q1 *)0; return 0; }(nullptr);"),
     (CLASS, 20, "static inline auto l = [](struct Q0 *) { struct Q1 *z; };"),
     // Templates.
-    (NS | CLASS, 20, "template<class U = struct Q0 *> struct TT { struct Q1 *p; };"),
+    (NS | CLASS, 20, "template<class U = struct Q0 *> struct TT ⟨ struct Q1 *p; ⟩;"),
     (NS | CLASS, 20, "template<int N = sizeof(struct Q0 *)> void tf(struct Q1 *);"),
     (
         NS | CLASS,
@@ -1125,19 +1141,32 @@ const MATRIX: &[(u8, u32, &str)] = &[
     (
         NS | CLASS,
         20,
-        "template<class U> requires (sizeof(struct Q0 *) > 0) struct TT { void m(struct Q1 *) { } };",
+        "template<class U> requires (sizeof(struct Q0 *) > 0) struct TT ⟨ void m(struct Q1 *) { } ⟩;",
     ),
     (NS | CLASS, 20, "template<class U> using TA = struct Q0 *;"),
     (NS, 20, "template<class U> concept K = sizeof(struct Q0 *) > 0;"),
     (NS, 20, "template<class U> int tv = sizeof(struct Q0 *);"),
-    (NS, 20, "template<class U> struct BB { }; template struct BB<struct Q0 *>;"),
-    (NS, 20, "template<class U> struct BB; template<> struct BB<struct Q0 *> { struct Q1 *p; };"),
-    (NS, 20, "template<class U> struct G { G(U); }; G(struct Q0 *) -> G<int>;"),
+    (NS, 20, "template<class U> struct BB ⟨ ⟩; template struct BB<struct Q0 *>;"),
+    (NS, 20, "template<class U> struct BB; template<> struct BB<struct Q0 *> ⟨ struct Q1 *p; ⟩;"),
+    (NS, 20, "template<class U> struct G ⟨ G(U); ⟩; G(struct Q0 *) -> G<int>;"),
     // Blocks of a namespace.
-    (NS, 20, "namespace NN { struct Q0 *p; namespace { void g(struct Q1 *); } }"),
-    (NS, 20, "extern \"C\" { void ec(struct Q0 *); } extern \"C\" struct Q1 *ep;"),
-    (NS, 20, "extern \"C\" void ec(struct Q0 *); inline namespace II { struct Q1 *p; }"),
+    (NS, 20, "namespace NN ⟨ struct Q0 *p; namespace ⟨ void g(struct Q1 *); ⟩ ⟩"),
+    (NS, 20, "extern \"C\" ⟨ void ec(struct Q0 *); ⟩ ⟦extern \"C\" struct Q1 *ep;⟧"),
+    (NS, 20, "⟦extern \"C\" void ec(struct Q0 *);⟧ inline namespace II ⟨ struct Q1 *p; ⟩"),
     (NS, 20, "void g(struct Q0 *) { struct Q1 *z; }"),
+    // Out-of-line declarations, in the scope of another block.
+    (NS, 20, "namespace NN ⟨ struct S ⟨ static int x; ⟩; ⟩ int NN::S::x = sizeof(struct Q0 *);"),
+    (NS, 20, "namespace NN ⟨ struct S ⟨ struct I; ⟩; ⟩ struct NN::S::I : Box<struct Q0 *> ⟨ ⟩;"),
+    (
+        NS,
+        20,
+        "namespace NN ⟨ struct S ⟨ enum F : int; ⟩; ⟩ enum NN::S::F : int ‹ e = sizeof(struct Q0 *) ›;",
+    ),
+    (
+        NS,
+        20,
+        "namespace NN ⟨ struct S ⟨ void f() noexcept(true); ⟩; ⟩ void NN::S::f() noexcept(sizeof(struct Q0 *) > 0) { }",
+    ),
     // Contracts and consteval blocks.
     (
         NS | CLASS | LOCAL,
@@ -1197,8 +1226,8 @@ const MATRIX: &[(u8, u32, &str)] = &[
         20,
         "for (int i = sizeof(struct Q0 *); int x : (int[]){1, (int)sizeof(struct Q1 *)}) { }",
     ),
-    (BLOCK, 26, "template for (int i = sizeof(struct Q0 *); auto x : {1, 2}) { struct Q1 *z; }"),
-    (BLOCK, 26, "template for ((void)(struct Q0 *)0; auto x : {sizeof(struct Q1 *)}) { }"),
+    (BLOCK, 26, "template for (int i = sizeof(struct Q0 *); auto x : ‹1, 2›) { struct Q1 *z; }"),
+    (BLOCK, 26, "template for ((void)(struct Q0 *)0; auto x : ‹sizeof(struct Q1 *)›) { }"),
     (
         BLOCK,
         20,
@@ -1208,34 +1237,38 @@ const MATRIX: &[(u8, u32, &str)] = &[
 ];
 
 /// The scopes of the matrix: what stands in for `$` and the text around it.
-/// A template scope is instantiated.
+/// A template scope is instantiated. One around `⟦$⟧` takes one declaration.
 const SCOPES: &[(&str, u8, &str)] = &[
     ("unit", NS, "$"),
-    ("namespace", NS, "namespace N { int first; $ int last; }"),
-    ("unnamed namespace", NS, "namespace { $ }"),
-    ("linkage", NS, "extern \"C++\" { int first; $ int last; }"),
-    ("class", CLASS, "struct C { int first; $ int last; };"),
-    ("class in a namespace", CLASS, "namespace N { struct C { $ int last; }; int after; }"),
+    ("namespace", NS, "namespace N ⟨ int first; $ int last; ⟩"),
+    ("unnamed namespace", NS, "namespace ⟨ $ ⟩"),
+    ("linkage", NS, "extern \"C++\" ⟨ int first; $ int last; ⟩"),
+    ("second block", NS, "namespace N ⟨ int first; ⟩ int k; namespace N ⟨ $ int last; ⟩"),
+    ("linkage without braces", NS, "int first; ⟦extern \"C++\" $⟧ int last;"),
+    ("export", NS, "export module m; int first; export ⟨ $ int last; ⟩"),
+    ("export without braces", NS, "export module m; int first; ⟦export $⟧ int last;"),
+    ("class", CLASS, "struct C ⟨ int first; $ int last; ⟩;"),
+    ("class in a namespace", CLASS, "namespace N ⟨ struct C ⟨ $ int last; ⟩; int after; ⟩"),
     (
         "class outside its namespace",
         CLASS,
-        "namespace N { struct C; int first; } struct N::C { $ }; int after;",
+        "namespace N ⟨ struct C; int first; ⟩ struct N::C ⟨ $ ⟩; int after;",
     ),
-    ("nested class", CLASS, "struct O { struct C { $ int last; } c; int after; };"),
-    ("local class", LOCAL, "void f() { int first; struct C { $ int last; } c; int last; }"),
+    ("nested class", CLASS, "struct O ⟨ struct C ⟨ $ int last; ⟩ c; int after; ⟩;"),
+    ("local class", LOCAL, "void f() { int first; struct C ⟨ $ int last; ⟩ c; int last; }"),
     (
         "class template",
         CLASS,
-        "template<class T> struct C { T first; $ int last; }; C<int> *c; int s = sizeof(C<int>);",
+        "template<class T> struct C ⟨ T first; $ int last; ⟩; C<int> *c; int s = sizeof(C<int>);",
     ),
-    ("class template alone", CLASS, "template<class T> struct C { T first; $ int last; };"),
+    ("class template alone", CLASS, "template<class T> struct C ⟨ T first; $ int last; ⟩;"),
     ("function template alone", BLOCK, "template<class T> void f() { T first; $ }"),
     ("block", BLOCK, "void f() { int first; $ }"),
     ("nested block", BLOCK, "void f() { int first; { $ } int last; }"),
-    ("member function", BLOCK, "struct O { void f() { $ } int last; };"),
-    ("constructor", BLOCK, "struct O { O(); int a; }; O::O() : a(0) { $ }"),
+    ("member function", BLOCK, "struct O ⟨ void f() { $ } int last; ⟩;"),
+    ("constructor", BLOCK, "struct O ⟨ O(); int a; ⟩; O::O() : a(0) { $ }"),
     ("lambda", BLOCK, "auto lam = [] { $ };"),
-    ("default initializer", BLOCK, "struct O { int a = ([] { $ }(), 0); int last; };"),
+    ("default initializer", BLOCK, "struct O ⟨ int a = ([] { $ }(), 0); int last; ⟩;"),
     ("generic lambda", BLOCK, "void f() { auto lam = [](auto gv) { $ }; }"),
     (
         "function template",
@@ -1245,57 +1278,123 @@ const SCOPES: &[(&str, u8, &str)] = &[
     (
         "local class of a template",
         LOCAL,
-        "template<class T> void f() { struct C { $ int last; }; }",
+        "template<class T> void f() { struct C ⟨ $ int last; ⟩; }",
     ),
 ];
 
-/// Checks one program of the matrix: no fault, every `Qn` it names is a class
-/// the unit declares, and each is listed by the innermost class body or
-/// statement whose text contains it.
-fn check_matrix_program(ast: &Ast, src: &str) -> Vec<String> {
+/// What lists a class.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Lister {
+    /// The unit.
+    Unit,
+    /// The scope whose bracket is at this offset.
+    Scope(usize),
+    /// A statement.
+    Stmt,
+}
+
+/// A program of the matrix, and what lists each class of it by its text alone.
+struct Expected {
+    src: String,
+    /// `Q0`, `Q1`, ...
+    listers: Vec<Lister>,
+}
+
+impl Expected {
+    /// Reads a text whose brackets are marked: `⟨ ⟩` are the braces of a class,
+    /// namespace, linkage-specification or `export` block, `{ }` those of a
+    /// function, lambda or statement, `‹ ›` others, which list nothing. `⟦ ⟧`
+    /// and `⌊ ⌋` are around a scope and a statement without braces of its own.
+    fn read(marked: &str) -> Expected {
+        let mut src = String::new();
+        let mut open = Vec::new();
+        let mut listers = Vec::new();
+        for c in marked.chars() {
+            match c {
+                '⟨' | '⟦' => open.push(Lister::Scope(src.len())),
+                '{' | '⌊' => open.push(Lister::Stmt),
+                '⟩' | '⟧' | '}' | '⌋' => _ = open.pop().unwrap(),
+                _ => {}
+            }
+            match c {
+                '⟨' | '‹' => src.push('{'),
+                '⟩' | '›' => src.push('}'),
+                '⟦' | '⟧' | '⌊' | '⌋' => {}
+                c => src.push(c),
+            }
+            if src.ends_with(&format!("Q{}", listers.len())) {
+                listers.push(open.last().copied().unwrap_or(Lister::Unit));
+            }
+        }
+        assert!(open.is_empty(), "{marked}");
+        Expected { src, listers }
+    }
+}
+
+/// Whether `text` is one declaration, by its brackets.
+fn is_one_declaration(text: &str) -> bool {
+    let mut depth = 0;
+    let mut ends = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '⟨' | '{' | '‹' | '⟦' | '⌊' | '(' => depth += 1,
+            '⟩' | '}' | '›' | '⟧' | '⌋' | ')' => depth -= 1,
+            _ => {}
+        }
+        // A `;`, or a `}` nothing of the declaration follows.
+        let rest = text[i + c.len_utf8()..].trim_start();
+        let word = rest.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
+        let last = matches!(c, '}' | '⟩') && !word.starts_with([';', '(', ')']);
+        ends += u32::from(depth == 0 && (c == ';' || last));
+    }
+    ends == 1
+}
+
+/// Checks one program of the matrix: no fault, none but the known skips, and
+/// every `Qn` is a class the unit declares, listed by what `want` says.
+fn check_matrix_program(
+    ast: &Ast,
+    sm: &kiln_source::SourceManager,
+    want: &Expected,
+) -> Vec<String> {
     let mut faults = check_single_lexical_list(ast);
-    let mut spans: Vec<(kiln_source::Loc, kiln_source::Loc, Option<DeclId>)> = Vec::new();
-    for d in ast.decls.ids() {
-        let k = ast.decls.get(d).kind();
-        let class = k == DeclKind::CXXRecord;
-        if (class || k.is_function())
-            && let Some(x) = ast.decl_extents.get(d)
-            && x.body.lo.is_valid()
-        {
-            spans.push((x.body.lo, x.body.hi, class.then_some(d)));
-        }
-    }
-    for s in stmt_ids(ast) {
-        if ast.stmts.get(s).kind() == StmtKind::CompoundStmt {
-            spans.push((ast.stmts.get(s).loc(), ast.stmts.rbrace(s), None));
-        }
-    }
+    let offset = |d: DeclId| sm.offset_of(ast.decls.get(d).loc()).map(|(_, o)| o as usize);
     let mut in_stmt: Vec<DeclId> = ast.all_stmt_declared_classes().map(|(_, d)| d).collect();
     for s in stmt_ids(ast) {
         if ast.stmts.get(s).kind() == StmtKind::DeclStmt {
             in_stmt.extend(ast.stmt_lexical_decls(s).unwrap());
         }
     }
-    for q in (0..).map(|i| format!("Q{i}")).take_while(|q| src.contains(q.as_str())) {
+    let is_scope = |&d: &DeclId| match ast.decls.get(d).kind() {
+        DeclKind::CXXRecord => {
+            ast.definition(d) == Some(d) && !ast.decls.get(d).has(DeclFlags::IMPLICIT)
+        }
+        k => matches!(k, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export),
+    };
+    for (i, &lister) in want.listers.iter().enumerate() {
+        let q = format!("Q{i}");
         let Some(d) = ast.decls.ids().find(|&d| name_of(ast, d) == q) else {
             faults.push(format!("{q} is not declared"));
             continue;
         };
-        let at = ast.decls.get(d).loc();
-        let inner = spans.iter().filter(|s| s.0 <= at && at < s.1).max_by_key(|s| s.0);
         let owner = ast.lexical_owner(d).unwrap();
-        let ok = match inner {
-            Some(&(_, _, Some(class))) => {
-                owner == Some(class) && lexical(ast, class).any(|m| m == d)
+        let scope = match lister {
+            Lister::Stmt => None,
+            Lister::Unit => Some(ast.tu),
+            // The scope whose name or keyword is the last before its bracket,
+            // the first of those an instantiation makes from it.
+            Lister::Scope(at) => {
+                let before = |&d: &DeclId| offset(d).is_some_and(|o| o <= at);
+                let scopes = ast.decls.ids().filter(is_scope).filter(before);
+                Some(scopes.min_by_key(|&d| std::cmp::Reverse(offset(d))).unwrap())
             }
-            Some(&(_, _, None)) => in_stmt.contains(&d),
-            None => owner.is_some_and(|c| {
-                !matches!(ast.decls.get(c).kind(), DeclKind::CXXRecord)
-                    && lexical(ast, c).any(|m| m == d)
-            }),
+        };
+        let ok = match scope {
+            None => in_stmt.contains(&d),
+            Some(c) => owner == Some(c) && lexical(ast, c).any(|m| m == d),
         };
         if !ok {
-            faults.push(format!("{q} is not listed by what is written around it: {owner:?}"));
+            faults.push(format!("{q}: {lister:?} is {scope:?}, but the owner is {owner:?}"));
         }
     }
     faults
@@ -1308,56 +1407,77 @@ fn is_known_instantiation_error(e: &FirstError) -> bool {
         || e.message.starts_with("no member named 'Q")
 }
 
-/// Every position in every scope it can stand in.
+/// `export` of a declaration it cannot have: one without a name or with
+/// internal linkage.
+fn is_refused_export(e: &FirstError) -> bool {
+    e.message.contains("export")
+}
+
+/// Every position in every scope it can stand in. The verifier is on, and
+/// compares every class with the text.
 #[test]
 fn every_position_in_every_scope_is_in_one_list() {
     let dir = scratch::scratch("matrix_wp5596");
-    let path = dir.join("t.cpp");
     let mut failed = Vec::new();
     let mut programs = 0;
     let mut known = 0;
+    let mut refused = 0;
     for &(scopes, std, text) in MATRIX {
         for &(scope, kind, around) in SCOPES {
-            if scopes & kind == 0 {
+            if scopes & kind == 0 || (around.contains("$⟧") && !is_one_declaration(text)) {
                 continue;
             }
             programs += 1;
-            let src = format!(
-                "template<class T> struct Box {{ }}; struct Pair {{ unsigned long a, b; }};\n{}\n",
-                around.replace('$', text)
-            );
-            std::fs::write(&path, &src).unwrap();
+            let head = "template<class T> struct Box ⟨ ⟩; struct Pair ⟨ unsigned long a, b; ⟩;";
+            let module = scope.starts_with("export");
+            let around = around.replace('$', text);
+            let around = match around.strip_prefix("export module m;") {
+                Some(rest) => format!("export module m;\n{head}\n{rest}"),
+                None => format!("{head}\n{around}"),
+            };
+            let want = Expected::read(&format!("{around}\n"));
+            let path = dir.join(if module { "t.cppm" } else { "t.cpp" });
+            std::fs::write(&path, &want.src).unwrap();
             let args: Vec<String> = [
                 "--target=x86_64-unknown-linux-gnu",
                 &format!("-std=gnu++{std}"),
                 "-fsyntax-only",
-                "-fkiln-decl-extents",
                 "-w",
                 path.to_str().unwrap(),
             ]
             .map(str::to_owned)
             .to_vec();
-            let rep = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
-                check_matrix_program(fe.ast, &src)
+            let rep = run_front_end("kiln++", &args, checked(), |fe| {
+                let mut faults = check_matrix_program(fe.ast, fe.sm, &want);
+                let check = fe.ast.lexical_text_check().unwrap();
+                if fe.diags.error_count() == 0
+                    && (!check.skips.is_empty() || (check.compared as usize) < want.listers.len())
+                {
+                    faults.push(format!("not all compared with the text: {check:?}"));
+                }
+                faults
             })
             .unwrap();
-            if rep.errors > 0 && is_known_instantiation_error(rep.first_error.as_ref().unwrap()) {
-                assert!(scope.contains("template"), "{scope}: {text}");
-                known += 1;
-            } else if rep.errors > 0 {
-                failed.push(format!("{scope}: {text}\n    error: {:?}", rep.first_error));
+            if let Some(e) = &rep.first_error {
+                if is_known_instantiation_error(e) {
+                    assert!(scope.contains("template"), "{scope}: {text}");
+                    known += 1;
+                } else if module && is_refused_export(e) {
+                    refused += 1;
+                    continue;
+                } else {
+                    failed.push(format!("{scope}: {text}\n    error: {e:?}"));
+                }
             }
             for f in rep.value.into_iter().flatten() {
                 failed.push(format!("{scope}: {text}\n    {f}"));
             }
         }
     }
-    eprintln!("{programs} programs, {known} with a known instantiation error");
+    eprintln!("{programs} programs, {known} with a known instantiation error, {refused} refused");
     assert!(failed.is_empty(), "{} failures\n{}", failed.len(), failed.join("\n"));
 }
 
-/// The names a statement's lists hold: a `DeclStmt`'s declarations, any other
-/// statement's side list.
 fn stmt_list_names(ast: &Ast, s: StmtId) -> Vec<String> {
     if ast.stmts.get(s).kind() == StmtKind::DeclStmt {
         assert_eq!(ast.stmt_declared_classes(s).unwrap().count(), 0);
@@ -1509,35 +1629,6 @@ fn the_lists_the_compiler_reads_have_no_placed_class() {
     });
 }
 
-/// `lexical_owner(d) != ctx(d)` holds for a declaration written out of line and
-/// for a placed class; `is_lexically_placed_tag` tells them apart.
-#[test]
-fn a_placed_class_is_not_out_of_line() {
-    let src = "namespace n { struct C { struct Q *p; void m(); struct I; }; void g(struct P *); }\n\
-               void n::C::m() { struct B *b; }\n\
-               struct n::C::I { struct J *j; };\n";
-    parse_cpp("out_of_line", src, &[], |ast| {
-        let out_of_line = |d: DeclId| {
-            ast.lexical_owner(d).unwrap() != ast.decls.get(d).ctx()
-                && !ast.is_lexically_placed_tag(d)
-        };
-        let written = |d: &DeclId| !ast.decls.get(*d).has(DeclFlags::IMPLICIT);
-        let found = ast.decls.ids().filter(written).filter(|&d| out_of_line(d));
-        assert_eq!(names_of(ast, found), ["m", "I"]);
-        let rec = |n| find_decl(ast, DeclKind::CXXRecord, n);
-        for (name, moved) in [("Q", true), ("J", true), ("B", false), ("P", false)] {
-            let d = rec(name);
-            let differs = ast.lexical_owner(d).unwrap() != ast.decls.get(d).ctx();
-            assert_eq!(differs, moved, "{name}");
-            assert!(!out_of_line(d), "{name}");
-        }
-        // At block scope the statement's list alone has it.
-        assert!(ast.is_lexically_placed_tag(rec("B")) && !ast.is_lexically_placed_tag(rec("P")));
-        let p = find_decl(ast, DeclKind::Field, "p");
-        assert!(!out_of_line(p) && !ast.is_lexically_placed_tag(p));
-    });
-}
-
 /// `-fdump-ast=lexical`: the lists the overlay changes, after the dump.
 #[test]
 fn the_dump_has_a_section_of_the_changed_lists() {
@@ -1619,6 +1710,51 @@ fn an_explicit_specialization_named_before_it_is_written_is_no_fault() {
     assert_eq!(order, (true, false), "listed after M, declared before it");
 }
 
+/// Specializing a member of a class that is already instantiated makes the
+/// member the instantiation declared an explicit specialization too. It is not
+/// text: the written one is, and is compared.
+#[test]
+fn a_member_specialized_after_its_class_is_instantiated_is_no_fault() {
+    let src = "template<int N> struct O { struct R; enum class K { a }; };\n\
+               using A = O<2>::R; using B = O<2>::K;\n\
+               template<> struct O<2>::R { struct Q *p; };\n\
+               template<> enum class O<2>::K { b };\n";
+    parse_cpp("member_spec_wp5596", src, &[], |ast| {
+        let named = |name| {
+            ast.decls.ids().filter(move |&d| {
+                matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+                    && name_of(ast, d) == name
+            })
+        };
+        for name in ["R", "K"] {
+            assert_eq!(named(name).count(), 3, "{name}: pattern, instantiated, written");
+            let written = named(name).last().unwrap();
+            assert!(lexical(ast, ast.tu).any(|d| d == written), "{name}");
+        }
+        let r = named("R").last().unwrap();
+        assert_eq!(names_of(ast, lexical(ast, r)), ["Q", "p"]);
+        // `O`, `O::R`, `O::K`, `R`, `Q` and `K`.
+        assert_eq!(ast.lexical_text_check().unwrap().compared, 6);
+    });
+    // The text of every kind of specialized member is compared.
+    let src = "template<int N> struct O { void f(); static int s; template<class T> struct M;\n\
+                 template<class T> void g(T); struct I { struct J; }; };\n\
+               O<2> *o; int n = sizeof(O<2>);\n\
+               template<> void O<2>::f() { struct L { }; struct Q0 *p; }\n\
+               template<> int O<2>::s = sizeof(struct Q1 *);\n\
+               template<> template<class T> struct O<2>::M { struct Q2 *p; };\n\
+               template<> template<> struct O<2>::M<int> { struct Q3 *p; };\n\
+               template<> template<> void O<2>::g(int) { struct Q4 *p; }\n\
+               template<> struct O<2>::I { struct J { struct Q5 *p; }; };\n";
+    parse_cpp("member_spec_kinds_wp5596", src, &[], |ast| {
+        for q in ["Q0", "Q1", "Q2", "Q3", "Q4", "Q5"] {
+            find_decl(ast, DeclKind::CXXRecord, q);
+        }
+        // `O`, `O::M`, `O::I`, `O::I::J`, `L`, two `M`, `I`, `J` and `Q0` to `Q5`.
+        assert_eq!(ast.lexical_text_check().unwrap().compared, 15);
+    });
+}
+
 /// The lists of the two classes and the function of a module `m`, or
 /// `NotRecorded`.
 fn module_lists(ast: &Ast) -> Vec<String> {
@@ -1684,7 +1820,7 @@ fn an_importer_has_recorded_lists_unless_an_image_restored_them() {
             "-fsyntax-only".to_owned(),
             path("u.cpp"),
         ]);
-        let rep = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        let rep = run_front_end("kiln++", &args, checked(), |fe| {
             let ast = fe.ast;
             assert_eq!(check_single_lexical_list(ast), Vec::<String>::new());
             let own = find_decl(ast, DeclKind::CXXRecord, "Own");
@@ -1766,18 +1902,18 @@ fn after<T: Send>(
     body: &str,
     f: impl FnOnce(&Ast) -> T + Send,
 ) -> T {
-    let checked = |ast: &Ast| {
+    let checked_ast = |ast: &Ast| {
         assert_eq!(check_single_lexical_list(ast), Vec::<String>::new(), "{how:?}: {body}");
         f(ast)
     };
     let d = scratch::scratch(name);
     let image = match how {
         Before::Text => {
-            return parse_cpp(&format!("{name}_text"), &format!("{head}{body}"), &[], checked);
+            return parse_cpp(&format!("{name}_text"), &format!("{head}{body}"), &[], checked_ast);
         }
         Before::Pch => {
             std::fs::write(d.join("h.h"), head).unwrap();
-            return after_pch(&d, body, checked);
+            return after_pch(&d, body, checked_ast);
         }
         Before::Replay | Before::ReplayImpl => "-fno-kiln-bmi-image",
         Before::Image | Before::ImageImpl => "-fkiln-bmi-image",
@@ -1798,7 +1934,9 @@ fn after<T: Send>(
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success() && err.contains("with a declaration image of"), "{err}");
+    let builds_image = matches!(how, Before::Image | Before::ImageImpl);
+    assert!(out.status.success(), "{err}");
+    assert!(!builds_image || err.contains("with a declaration image of"), "{err}");
     let path = |f: &str| d.join(f).to_str().unwrap().to_owned();
     let mut args = common.map(str::to_owned).to_vec();
     args.extend([
@@ -1807,8 +1945,7 @@ fn after<T: Send>(
         "-fsyntax-only".to_owned(),
         path("u.cpp"),
     ]);
-    let rep =
-        run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| checked(fe.ast)).unwrap();
+    let rep = run_front_end("kiln++", &args, checked(), |fe| checked_ast(fe.ast)).unwrap();
     assert_eq!(rep.errors, 0, "{how:?}: {:?}", rep.first_error);
     rep.value.unwrap()
 }
@@ -1888,4 +2025,402 @@ fn a_trailing_attribute_lists_its_class_around_the_class() {
         let body = compound_children(ast, find_fn_body(ast, "f"));
         assert_eq!(decl_stmt_names(ast, body[0]), ["S", "Q0", "v"]);
     });
+}
+
+/// A misplaced class is found by the check of `KILN_VERIFY_LEXICAL_LISTS` in a
+/// compile, and only with it: the verifier runs, at every kind of job.
+#[test]
+fn a_misplaced_class_fails_the_compile_that_is_checked() {
+    let d = scratch::scratch("fault_wp5596");
+    std::fs::write(d.join("t.cpp"), "struct S { struct Q *p; };\nstruct Q *q;\n").unwrap();
+    std::fs::write(d.join("h.h"), "struct S { struct Q *p; };\n").unwrap();
+    let run = |args: &[&str], vars: &[(&str, &str)]| {
+        let out = kilnpp()
+            .args(["--target=x86_64-unknown-linux-gnu", "-std=c++20"])
+            .args(args)
+            .env_remove("KILN_VERIFY_LEXICAL_LISTS")
+            .envs(vars.iter().copied())
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8(out.stderr).unwrap())
+    };
+    let (fault, verify) = (("KILN_FAULT_LEXICAL_LISTS", "Q"), ("KILN_VERIFY_LEXICAL_LISTS", "1"));
+    let jobs: [&[&str]; 3] = [
+        &["-fsyntax-only", "t.cpp"],
+        &["-S", "-emit-llvm", "-o", "t.ll", "t.cpp"],
+        &["-x", "c++-header", "h.h", "-o", "h.pch"],
+    ];
+    for job in jobs {
+        for vars in [&[][..], &[verify], &[fault], &[("KILN_FAULT_LEXICAL_LISTS", "P"), verify]] {
+            assert_eq!(run(job, vars), (true, String::new()), "{job:?} {vars:?}");
+        }
+        let (ok, err) = run(job, &[fault, verify]);
+        assert!(!ok, "{job:?}");
+        assert!(
+            err.contains(":1:19: error: kiln internal check failed (lexical lists): CXXRecord ")
+                && err.contains("'Q' is written directly in CXXRecord ")
+                && err.contains("'S' and not listed there"),
+            "{job:?}: {err}"
+        );
+        assert_eq!(err.matches("error:").count(), 1, "{job:?}: {err}");
+    }
+}
+
+/// The lists of an included file are in the dump of all files only.
+#[test]
+fn the_dump_leaves_out_the_lists_of_an_included_file() {
+    let d = scratch::scratch("dump_include_wp5596");
+    std::fs::write(d.join("h.h"), "struct H { struct Q *p; };\n").unwrap();
+    std::fs::write(d.join("t.cpp"), "#include \"h.h\"\nstruct S { struct R *p; };\n").unwrap();
+    let lists = |opt: &str| {
+        let out = kilnpp()
+            .args(["--target=x86_64-unknown-linux-gnu", "-fsyntax-only", opt, "t.cpp"])
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let out = String::from_utf8(out.stdout).unwrap();
+        let section = out.split_once("LexicalLists:\n").unwrap().1;
+        section.lines().filter(|l| l.contains("members of ")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let all = lists("-fdump-ast=lexical,all-files");
+    assert!(all.contains(&"  members of H: Q, H::p".to_owned()), "{all:?}");
+    let main = lists("-fdump-ast=lexical");
+    assert!(main.contains(&"  members of S: R, S::p".to_owned()), "{main:?}");
+    assert!(!main.iter().any(|l| l.contains("of H:")), "{main:?}");
+}
+
+/// The declarations `Ast::is_written_out_of_line` is true for, sorted.
+fn out_of_line(ast: &Ast) -> Vec<String> {
+    let found = ast.decls.ids().filter(|&d| ast.is_written_out_of_line(d));
+    let mut l: Vec<String> =
+        found.map(|d| format!("{:?} {}", ast.decls.get(d).kind(), name_of(ast, d))).collect();
+    l.sort();
+    l
+}
+
+/// Checks the answers for `head` and `rest` parsed as text, from a precompiled
+/// header, and from a module that exports `head`, replayed and (`image`) built
+/// from its declaration image.
+fn check_out_of_line(head: &str, rest: &str, image: bool, want: &[&str]) {
+    let text = format!("{head}\n{rest}\n");
+    let module = format!("{head}\n}} extern \"C++\" {{\n{rest}\n");
+    for how in [Before::Text, Before::Pch, Before::Replay, Before::Image] {
+        if how == Before::Image && !image {
+            continue;
+        }
+        let src = if how == Before::Text || how == Before::Pch { &text } else { &module };
+        let got = after("is_out_of_line_wp5596", how, src, "int z;\n", |ast| {
+            for d in ast.decls.ids() {
+                let placed = ast.is_lexically_placed_tag(d);
+                assert!(!placed || !ast.is_written_out_of_line(d), "{how:?}: {src}");
+            }
+            out_of_line(ast)
+        });
+        assert_eq!(got, want, "{how:?}: {src}");
+    }
+}
+
+#[test]
+fn a_reopened_namespace_is_not_out_of_line() {
+    let src =
+        "namespace b { inline namespace c { struct Z; } } namespace b { namespace c { int y; } }";
+    check_out_of_line(src, "", true, &[]);
+    check_out_of_line("extern \"C++\" { namespace a { } } namespace a { int x; }", "", true, &[]);
+    check_out_of_line("namespace a::b { int x; } namespace a::b { int y; }", "", true, &[]);
+}
+
+/// A friend is declared in the class, with a qualified name too; a friend
+/// template through its pattern, which alone says that it is a friend.
+#[test]
+fn a_friend_is_not_out_of_line() {
+    let src = "namespace n { struct S { friend void ff(int); friend void hidden(S) { } \
+               friend struct G; template<class T> friend void tf(T); \
+               template<class T> friend struct TG; }; }";
+    check_out_of_line(src, "", true, &[]);
+    let decls = "namespace m { struct F; void qf(int); template<class T> void tf(T); \
+                 template<class T> struct TG; }\n";
+    for friend in [
+        "friend void m::qf(int);",
+        "template<class T> friend void m::tf(T);",
+        "friend struct m::F;",
+        "template<class T> friend struct m::TG;",
+        "friend void m::tf<int>(int);",
+    ] {
+        let image = !friend.contains('<') || friend.starts_with("template");
+        check_out_of_line(decls, &format!("struct S {{ {friend} }};"), image, &[]);
+    }
+}
+
+/// Parses `src` as C17, checks the lists and runs `f`.
+fn parse_c<T: Send>(name: &str, src: &str, f: impl FnOnce(&Ast) -> T + Send) -> T {
+    let d = scratch::scratch(name);
+    let path = d.join("t.c");
+    std::fs::write(&path, src).unwrap();
+    let args = ["--target=x86_64-unknown-linux-gnu", "-std=c17", "-fsyntax-only", "-w"];
+    let args: Vec<String> =
+        args.iter().copied().chain([path.to_str().unwrap()]).map(str::to_owned).collect();
+    let rep = run_front_end("kiln", &args, checked(), |fe| {
+        assert_eq!(check_single_lexical_list(fe.ast), Vec::<String>::new());
+        f(fe.ast)
+    })
+    .unwrap();
+    assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
+    rep.value.unwrap()
+}
+
+/// A tag in a C structure: the compiler's list of the structure has it.
+#[test]
+fn a_tag_in_a_c_structure_is_not_out_of_line() {
+    let src = "struct S { struct P0 *p; enum E0 { e } k; };\n";
+    parse_c("c_out_of_line_wp5596", src, |ast| {
+        let p = find_decl(ast, DeclKind::CXXRecord, "P0");
+        let s = find_decl(ast, DeclKind::CXXRecord, "S");
+        assert_eq!(ast.lexical_owner(p), Ok(Some(s)));
+        assert_ne!(ast.decls.get(p).ctx(), Some(s));
+        assert!(!ast.is_lexically_placed_tag(p));
+        assert_eq!(out_of_line(ast), Vec::<String>::new());
+    });
+}
+
+/// The parts of a class defined after it, and what they first declare, which is
+/// placed and not out of line.
+#[test]
+fn a_member_defined_after_its_class_is_out_of_line() {
+    let rest = OUT_OF_LINE.replace('@', "n::");
+    check_out_of_line(
+        OUT_OF_LINE_HEAD,
+        &rest,
+        false,
+        &["CXXMethod f", "CXXRecord I", "Enum E2", "Var x"],
+    );
+    let src = "struct C { template<class T> void t(T); template<class T> struct CT; };\n\
+               template<class T> struct D { void m(); static int s; };";
+    let rest = "template<class T> void C::t(T) { } template<class T> struct C::CT { };\n\
+               template<class T> void D<T>::m() { } template<class T> int D<T>::s = 1;";
+    let want = [
+        "CXXMethod m",
+        "CXXMethod t",
+        "CXXRecord CT",
+        "ClassTemplate CT",
+        "FunctionTemplate t",
+        "Var s",
+    ];
+    check_out_of_line(src, rest, true, &want);
+}
+
+#[test]
+fn an_explicit_specialization_is_out_of_line_if_its_name_is_qualified() {
+    let decls = "namespace n { template<class T> struct X; template<class T> void f(T); \
+                 template<class T> int v = 0; }\n";
+    let rest = "template<> struct n::X<int> { }; template<> void n::f(int) { } \
+                template<> int n::v<int> = 1;";
+    check_out_of_line(decls, rest, true, &["CXXRecord X", "Function f", "Var v"]);
+    let rest = "namespace n { template<> struct X<int> { }; }";
+    check_out_of_line(decls, rest, true, &[]);
+    // An explicit instantiation is no declaration of its own; an image has none.
+    let src = "namespace n { template<class T> struct X { }; }";
+    check_out_of_line(src, "template struct n::X<int>;", false, &[]);
+}
+
+#[test]
+fn a_block_scope_declaration_is_not_out_of_line() {
+    check_out_of_line("void f() { void g(); extern int v; }", "", false, &[]);
+}
+
+#[test]
+fn a_using_declaration_is_not_out_of_line() {
+    let src = "namespace n { int x; enum E { e }; struct B { int k; }; } using n::x; \
+               using enum n::E; struct D : n::B { using n::B::k; }; \
+               template<class T> struct U : T { using T::a; using typename T::b; };";
+    check_out_of_line(src, "", true, &[]);
+}
+
+/// The answer is about the name: true inside the namespace it names.
+#[test]
+fn a_qualified_name_in_its_own_namespace_is_out_of_line() {
+    check_out_of_line("", "namespace n { void f(); void n::f() { } }", true, &["Function f"]);
+    check_out_of_line("void g();", "void ::g() { }", true, &["Function g"]);
+}
+
+/// What recovery drops is no fault of the lists: a unit with an error has its
+/// own diagnostics under the check and nothing else.
+#[test]
+fn a_unit_with_an_error_has_only_its_own_diagnostics() {
+    let d = scratch::scratch("unit_errors_wp5596");
+    for src in [
+        "auto x = [cx = 1](int a) > int { return 0; };",
+        "struct S { int x = [cx = 1](int a) > int { return 0; }; };",
+        "int f() { template for (auto i : {1, 2}) { \
+         []() { enum v14 : int { e15 = (int)decltype(i)::nope }; }(); } return 0; }",
+    ] {
+        std::fs::write(d.join("t.cpp"), src).unwrap();
+        let errors = |verify: bool| {
+            let mut c = kilnpp();
+            c.args(["--target=x86_64-unknown-linux-gnu", "-std=c++26", "-fsyntax-only", "t.cpp"]);
+            c.env_remove("KILN_VERIFY_LEXICAL_LISTS").current_dir(&d);
+            if verify {
+                c.env("KILN_VERIFY_LEXICAL_LISTS", "1");
+            }
+            let out = c.output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{src}");
+            String::from_utf8(out.stderr).unwrap()
+        };
+        let own = errors(false);
+        assert!(own.contains("error:"), "{src}: {own}");
+        assert_eq!(errors(true), own, "{src}");
+    }
+}
+
+/// The body of an explicit specialization the module names and the importer
+/// defines is the importer's text: all of its members are recorded, though an
+/// image restored the class itself.
+#[test]
+fn a_specialization_the_importer_defines_is_recorded() {
+    let head = "template<class T> struct X; extern X<int> *gp;\n";
+    let body = "template<> struct X<int> { struct Q0 *p; int g(struct Q1 *) { return 0; } \
+                struct N { struct Q2 *q; }; };\n";
+    for how in BEFORE {
+        after("importer_specialization_wp5596", how, head, body, |ast| {
+            let class = ast.decls.ids().find(|&d| {
+                ast.spec_info(d).is_some() && ast.decls.get(d).kind() == DeclKind::CXXRecord
+            });
+            let x = class.unwrap();
+            let written = |c| {
+                let l = ast.lexical_members(c).unwrap();
+                names_of(ast, l.filter(|&d| !ast.decls.get(d).has(DeclFlags::IMPLICIT)))
+            };
+            assert_eq!(written(x), ["Q0", "p", "Q1", "g", "N"], "{how:?}");
+            for (kind, name) in [
+                (DeclKind::CXXRecord, "Q0"),
+                (DeclKind::Field, "p"),
+                (DeclKind::CXXRecord, "Q1"),
+                (DeclKind::CXXMethod, "g"),
+                (DeclKind::CXXRecord, "N"),
+            ] {
+                let owner = ast.lexical_owner(find_decl(ast, kind, name));
+                assert_eq!(owner, Ok(Some(x)), "{how:?}: {name}");
+            }
+            assert_eq!(written(find_decl(ast, DeclKind::CXXRecord, "N")), ["Q2", "q"]);
+            assert_eq!(ast.lexical_owner(x), Ok(Some(ast.tu)), "{how:?}");
+            assert!(lexical(ast, ast.tu).any(|d| d == x), "{how:?}");
+        });
+    }
+}
+
+/// Each reason for which a class is not compared with the text, by a program
+/// and the number of its classes.
+#[test]
+fn a_class_that_is_not_compared_with_the_text_is_counted() {
+    let d = scratch::scratch("text_skips_wp5596");
+    let run = |kiln: &str, args: &[&str]| {
+        let out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name(kiln))
+            .args(["--target=x86_64-unknown-linux-gnu", "-w"])
+            .args(args)
+            .env("KILN_VERIFY_LEXICAL_LISTS", "1")
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(!err.contains("lexical lists"), "{args:?}: {err}");
+        let out = String::from_utf8(out.stdout).unwrap();
+        let lines = out.lines().filter(|l| l.contains("compared with the text"));
+        lines.map(|l| l.trim().to_owned()).collect::<Vec<_>>()
+    };
+    let write = |name: &str, text: &str| std::fs::write(d.join(name), text).unwrap();
+    let dump = ["-fsyntax-only", "-fdump-ast=lexical"];
+    let of = |n: u32, skips: &[&str]| {
+        let mut l = vec![format!("compared with the text: {n}")];
+        l.extend(skips.iter().map(|s| format!("not compared with the text, {s}")));
+        l
+    };
+    write("plain.cpp", "struct S { struct Q *p; }; void f() { struct R *r; }\n");
+    assert_eq!(run("kiln++", &[&dump[..], &["plain.cpp"]].concat()), of(3, &[]));
+
+    write("macro.cpp", "#define D struct S { struct Q *p; };\nD\nstruct T { struct R *p; };\n");
+    let got = run("kiln++", &[&dump[..], &["macro.cpp"]].concat());
+    assert_eq!(got, of(2, &["SameExpansion: 2"]));
+
+    write("h.h", "struct H { struct P *p; };\n");
+    run("kiln++", &["-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let got = run("kiln++", &[&dump[..], &["-include-pch", "h.pch", "plain.cpp"]].concat());
+    assert_eq!(got, of(3, &["BeforeParse: 2"]));
+
+    write("m.cppm", "export module m; export struct M { struct Q *p; };\n");
+    write("import.cpp", "import m; struct S { struct R *p; };\n");
+    let image = ["-std=c++20", "-fkiln-bmi-image"];
+    run("kiln++", &[&image[..], &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+    let got =
+        run("kiln++", &[&image[..], &dump, &["-fmodule-file=m=m.pcm", "import.cpp"]].concat());
+    assert_eq!(got, of(2, &["Restored: 2"]));
+
+    write("e.c", "struct S { struct P *p; }; enum E { A = sizeof(struct Q *) };\n");
+    let got = run("kiln", &[&dump[..], &["e.c"]].concat());
+    assert_eq!(got, of(3, &["CEnumerator: 1"]));
+
+    write("error.cpp", "struct S { struct Q *p; }; int i = j;\n");
+    let got = run("kiln++", &[&dump[..], &["error.cpp"]].concat());
+    assert_eq!(got, of(0, &["UnitErrors: 2"]));
+}
+
+/// Text that is not plain braces of one file: thread-safety attributes, whose
+/// arguments are parsed after the class; braces that an included file opens and
+/// closes; the fragments of a module unit, which open no context. All of it is
+/// compared with the text.
+#[test]
+fn delayed_attributes_includes_and_fragments_are_compared_with_the_text() {
+    let d = scratch::scratch("text_places_wp5596");
+    let write = |name: &str, text: &str| std::fs::write(d.join(name), text).unwrap();
+    write("member.inc", "struct Q9 *inner;\n");
+    write("reopen.inc", "struct Q7 *w; }\nnamespace k {\n");
+    let programs: [(&str, &str, &[(&str, &[&str])]); 3] = [
+        (
+            "tsa.cpp",
+            "struct __attribute__((capability(\"m\"))) M {};\n\
+             struct S { M m; int x __attribute__((guarded_by(((void)sizeof(struct Q0 *), m))));\n\
+               void f() __attribute__((requires_capability(((void)(struct Q1 *)0, m)))) {\n\
+                 struct Q2 *z; } int last; };\n\
+             M gm; int gx __attribute__((guarded_by(((void)sizeof(struct Q3 *), gm))));\n",
+            &[
+                ("", &["M", "S", "gm", "Q3", "gx"]),
+                ("S", &["S::m", "S::x", "S::f", "S::last", "Q0", "Q1"]),
+            ],
+        ),
+        (
+            "inc.cpp",
+            "struct S {\n#include \"member.inc\"\n};\nnamespace k {\n#include \"reopen.inc\"\n\
+             struct Q8 *z; }\n",
+            &[("S", &["Q9", "S::inner"])],
+        ),
+        (
+            "fragments.cppm",
+            "module;\nstruct G { struct Q0 *p; }; struct Q1 *q;\nexport module m;\n\
+             struct Q2 *r; export struct X { struct Q3 *p; };\nmodule :private;\n\
+             struct Q4 *s; struct Y { struct Q5 *p; };\n",
+            &[
+                ("", &["G", "Q1", "q", "Q2", "r", "(Export)", "Q4", "s", "Y"]),
+                ("(Export)", &["X"]),
+                ("Y", &["Q5", "Y::p"]),
+            ],
+        ),
+    ];
+    for (name, text, lists) in programs {
+        write(name, text);
+        let out = kilnpp()
+            .args(["--target=x86_64-unknown-linux-gnu", "-std=c++26", "-w", "-fsyntax-only"])
+            .args(["-fkiln-written-refs", "-fdump-ast=lexical", name])
+            .env("KILN_VERIFY_LEXICAL_LISTS", "1")
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let out = String::from_utf8(out.stdout).unwrap();
+        assert!(!out.contains("not compared with the text"), "{name}: {out}");
+        for (of, list) in lists {
+            let of = if of.is_empty() { "the translation unit" } else { of };
+            let line = format!("  members of {of}: {}\n", list.join(", "));
+            assert!(out.contains(&line), "{name}: {line}{out}");
+        }
+    }
 }

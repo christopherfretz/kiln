@@ -11647,34 +11647,51 @@ complete, not only what it adds, and in the order of the points of
 declaration. `namespace n { struct S { struct Q *p; }; }` has `members(n)` =
 `S, Q`, `members(S)` = `p`, and the lexical members `S` and `Q, p`.
 
-**The rule** (`kiln_sema::lexical_owner`). A new class joins the innermost
-lexical container open where it is declared:
+**The rule** (`kiln_sema::lexical_owner`). The lexical containers are:
 
-- a **class body**, from its `{` to its `}`, and again while the delayed
-  parts of its members are parsed. It is a lexical member of that class, the
-  classes of the delayed parts (default arguments, default member
-  initializers, exception specifications, contracts) after all members, in
-  replay order. This holds for a class defined outside its namespace
-  (`struct legacy::A::N { struct Y *p; };`: `ctx(Y)` is `legacy`) and for a
-  local class;
-- a **statement**, also one that is an init-statement, a handler or a
-  compound statement. A constructor's mem-initializers belong to its body
-  statement. When the statement is built, the classes join its list: that of
-  a `DeclStmt`, or the side list;
-- **neither**: the semantic context, as any declaration, or, for a contract
-  written at namespace scope (whose classes have the function as semantic
-  context), the namespace, linkage-specification or `export` block around
-  the function.
+- the translation unit;
+- a **block**: a namespace definition (each opening, and each component of
+  `namespace a::b {`), a linkage-specification and an `export` declaration,
+  both with or without braces;
+- a **class body**, from its `{` to its `}`, and again while the delayed parts
+  of its members are parsed. The classes of the delayed parts (default
+  arguments, default member initializers, exception specifications, contracts)
+  come after all members, in replay order;
+- a **statement**, also one that is an init-statement, a handler or a compound
+  statement. A constructor's mem-initializers and a function-try-block's
+  handlers belong to the body statement.
 
-No position is named, so none can be missed: `void f() { struct Q *p; void
-g(struct P *); int n = sizeof(struct R *); }` has the lists `Q, p`, `P, g` and
-`n, R`; `if (struct Q *p = v)` has `Q` in the side list of the `IfStmt`.
+An enumerator-list, a parameter list, a template parameter list, a
+requires-expression and a lambda-expression outside its body are not
+containers. The parser keeps the containers open around the token it is at,
+innermost last (`Sema::lexical_owners`; with none open it is at the translation
+unit). A class or enumeration the text declares joins the innermost one when it
+is declared. If that is a scope and the compiler's own list of the class
+(`lexical_ctx`) is another's, the lexical lists have it in that scope after the
+last member the scope then has. If it is a statement, the class joins the list
+of the statement when that is built: that of a `DeclStmt`, or the side list.
+Nothing else is read, the semantic context least of all.
+
+`void f() { struct Q *p; void g(struct P *); int n = sizeof(struct R *); }` has
+the lists `Q, p`, `P, g` and `n, R`; `if (struct Q *p = v)` has `Q` in the side
+list of the `IfStmt`. In `namespace n { struct S { static int x; }; } int
+n::S::x = sizeof(struct Q *);` the translation unit lists `Q` before `x`, though
+`ctx(Q)` is `n`; written in a second block of `n`, that block lists both.
 `friend struct Y;` (§4.4) places nothing: the compiler's list of the class has
-`Y` before its `Friend` declaration. Nor does an instantiation: the instantiated class and the instantiated
-statement have their own declarations only. In C a tag's lexical context is
-the context it is written in, so a file-scope prototype's `struct P` is listed
-at the translation unit, a member's in its struct and an enumerator's in its
-enumeration, by the compiler's lists already; block-scope lists are as in C++.
+`Y` before its `Friend` declaration. Nor does an instantiation: the
+instantiated class and the instantiated statement have their own declarations
+only.
+
+A class first declared after the `}` of a class, in an attribute (`struct S { }
+__attribute__((aligned(sizeof(struct Q *))));`), is in the list around `S`,
+because its text is outside the braces. This departs from clang on purpose:
+clang's dump has `Q` inside `S`.
+
+In C the compiler's lists hold a tag where it is written: a file-scope
+prototype's `struct P` at the translation unit, a member's in its struct. One
+exception: a tag first declared in an enumerator (`enum E { A = sizeof(struct P
+*) };`) is listed by the enumeration, though an enumerator-list is no
+container. Block-scope lists are as in C++.
 
 **Owner and context.** `lexical_owner(d)` answers for every declaration and is
 `lexical_ctx(d)` but for a class this section places. For one placed in a class
@@ -11684,8 +11701,16 @@ and the namespace as owner. At block scope both are the function, and the
 statement's list is what says where it is.
 `Ast::is_lexically_placed_tag(d)` is true exactly for a placed class: its
 `lexical_owner` is not its `lexical_ctx`, or a statement lists it that no
-`DeclStmt` declares. So `lexical_owner(d) != ctx(d) &&
-!is_lexically_placed_tag(d)` is a declaration written out of line.
+`DeclStmt` declares.
+
+`lexical_owner(d) != ctx(d)` has other reasons too: a friend, a declaration in a
+second block of its namespace or in a linkage-specification, a tag in a C
+struct, and a declaration written out of line. The last has a query of its own,
+`Ast::is_written_out_of_line(d)`: the text declares `d` by a qualified name (it
+has a `decl_qualifier`, §4) in a declaration that is no friend and no
+using-declaration. It is about the name and not the place, so it is true for
+`namespace n { void n::f() { } }` and `void ::g() { }` too. It answers for what a
+module image restored as well.
 
 **Storage.** The compiler's lists and the nodes are as they were. The overlay
 `LexicalLists` has an entry per placed class and nothing for any other
@@ -11693,7 +11718,7 @@ declaration: `owners` (class to lexical owner), `members` (owner, class, the
 last member the owner had when the class was declared) and `stmt_tags`
 (statement, class). The lexical lists are computed from these and the
 compiler's. `restored` has the id range of every module declaration image
-built.
+built, `reopened` the restored classes whose body the unit's own text has.
 
 **Snapshots** (§ "Snapshots") carry the overlay (`FORMAT_VERSION` 354): a unit
 after a precompiled header has the lists of the textual unit. So has an
@@ -11705,7 +11730,10 @@ not carry them, and is unchanged. For what an image restored, `lexical_members`,
 scope or statement: a scope the importer's own text opens (its translation
 unit, its own part of a namespace) is recorded, and its list has the
 declarations an image restored into it where `members` has them, each with a
-`NotRecorded` owner; a namespace part the image restored is not recorded.
+`NotRecorded` owner; a namespace part the image restored is not recorded. An explicit specialization
+is the declaration its first mention made. If a module mentions `X<int>` and
+the importer defines it (`template<> struct X<int> { ... };`), the class and its
+members are the importer's text and recorded.
 
 **Verification.** `KILN_VERIFY_LEXICAL_LISTS=1` checks at the end of the unit
 (`Ast::verify_lexical_lists`), over the arenas and not by a walk from the
@@ -11722,7 +11750,13 @@ translation unit:
   it later. Explicit specializations and explicit instantiations are left out
   of this comparison, as entry and as neighbour, because each is listed where
   it is written while its id is from its first mention (`template<class T>
-  struct X; X<int> *a; struct M {}; template<> struct X<int> {};`).
+  struct X; X<int> *a; struct M {}; template<> struct X<int> {};`);
+- every class and enumeration the unit's text declares is in the list of the
+  innermost container around it **in the text** (`kiln_ast::lexical_text`). The
+  parser notes the braces of every class, namespace, linkage-specification,
+  `export` declaration and function, and the extent of the forms without braces,
+  at other places than it opens the containers of the rule; compound statements
+  have theirs in the node. Friend declarations and specializations are included.
 
 | In no lexical list (`lexical_lists::Unlisted`) | Why |
 |---|---|
@@ -11747,6 +11781,24 @@ limits (WP-5646), in the compiler's lists too:
 
 `Ast::check_lexical_lists` counts the declarations of each kind, and
 `-fdump-ast=lexical` prints the counts.
+
+The comparison with the text leaves out, and counts (`TextSkip`):
+
+| Not compared | Why |
+|---|---|
+| `SameExpansion` | the class and a brace next to or around it are tokens of one macro expansion, which are all at one place |
+| `BeforeParse` | declared in the precompiled header, which was checked when it was made |
+| `Restored` | restored from a module's declaration image |
+| `Unliftable` | it has no location |
+| `CEnumerator` | C's exception above |
+| `UnitErrors` | the unit has an error |
+
+In a unit with an error the lexical lists are best effort; no declaration is in
+two of them. Recovery drops declarations and statements, so there only the first
+and third point are checked, and nothing is compared with the text.
+`-fdump-ast=lexical` prints how many classes were compared and the counts of the
+others. `KILN_FAULT_LEXICAL_LISTS=<name>` leaves one class out of the overlay, to
+test that a fault is found (driver.md).
 
 None of this holds for what a module's declaration image restored, which the
 check leaves out. A fault is the error `drv_verify_lexical_lists`. `cargo xtask

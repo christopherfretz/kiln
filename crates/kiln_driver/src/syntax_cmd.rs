@@ -390,6 +390,7 @@ impl SyntaxJob<'_> {
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
             verify_lexical_lists: crate::env::verify_lexical_lists(&a.env),
+            fault_lexical_lists: crate::env::fault_lexical_lists(&a.env),
             decl_extents: a.decl_extents,
             ns_layout: !a.no_ns_layout,
             clause_extents: a.clause_extents,

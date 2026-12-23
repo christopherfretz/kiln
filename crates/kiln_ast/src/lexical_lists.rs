@@ -34,12 +34,14 @@
 //! ([`NotRecorded`]), which the check skips.
 
 use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
 
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::ast::Ast;
 use crate::decl::{DeclFlags, DeclKind, FriendKind, MemberIter};
 use crate::ids::{DeclId, StmtId};
+use crate::lexical_text::TextSkip;
 use crate::mem::{MemReport, VecDims};
 use crate::stmt::StmtKind;
 use crate::templates::SpecKind;
@@ -81,6 +83,22 @@ pub struct LexicalLists {
     stmt_tags: Vec<(StmtId, DeclId)>,
     /// What module images restored, in id order.
     restored: Vec<Restored>,
+    /// The restored classes whose body this unit's text has, sorted: an
+    /// explicit specialization is the declaration its first mention made.
+    reopened: Vec<DeclId>,
+    /// The result of the check against the text, if it was made
+    /// ([`crate::lexical_text`]).
+    #[snap(skip)]
+    text: Option<TextCheck>,
+}
+
+/// What [`Ast::check_lexical_text`] compared.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextCheck {
+    /// The classes and enumerations compared with the text.
+    pub compared: u32,
+    /// Those that are not, by reason.
+    pub skips: BTreeMap<TextSkip, u32>,
 }
 
 impl LexicalLists {
@@ -100,8 +118,13 @@ impl LexicalLists {
 
     /// Whether the lists of declaration `d` are recorded.
     fn has_decl(&self, d: DeclId) -> bool {
+        !self.is_restored(d) || self.reopened.binary_search(&d).is_ok()
+    }
+
+    /// Whether a module image restored declaration `d`.
+    fn is_restored(&self, d: DeclId) -> bool {
         let i = self.restored.partition_point(|r| r.decls.0 <= d.index());
-        i == 0 || self.restored[i - 1].decls.1 <= d.index()
+        i != 0 && d.index() < self.restored[i - 1].decls.1
     }
 
     /// Whether the lists of statement `s` are recorded.
@@ -114,7 +137,9 @@ impl LexicalLists {
     pub(crate) fn check_restored(&self) -> Result<(), &'static str> {
         let sorted = self.members.is_sorted_by(|a, b| (a.owner, a.tag) < (b.owner, b.tag))
             && self.stmt_tags.is_sorted_by(|a, b| a < b)
-            && self.restored.is_sorted_by(|a, b| a.decls.1 <= b.decls.0 && a.stmts.1 <= b.stmts.0);
+            && self.restored.is_sorted_by(|a, b| a.decls.1 <= b.decls.0 && a.stmts.1 <= b.stmts.0)
+            && self.reopened.is_sorted_by(|a, b| a < b)
+            && self.reopened.iter().all(|&d| self.is_restored(d));
         let owned = self.members.iter().all(|m| self.owners.get(&m.tag) == Some(&m.owner))
             && self.stmt_tags.iter().all(|t| self.owners.contains_key(&t.1))
             && self.owners.len() == self.members.len() + self.stmt_tags.len();
@@ -128,6 +153,7 @@ impl LexicalLists {
         r.push(VecDims::of("members", &self.members).row());
         r.push(VecDims::of("stmt_tags", &self.stmt_tags).row());
         r.push(VecDims::of("restored", &self.restored).row());
+        r.push(VecDims::of("reopened", &self.reopened).row());
         r
     }
 }
@@ -250,10 +276,37 @@ impl Ast {
     /// Whether `d` is a class the lexical lists place where the compiler's
     /// lists do not: its lexical owner is not its
     /// [`DeclArena::lexical_ctx`], or a statement lists it that no `DeclStmt`
-    /// declares. So `d` is written out of line if its lexical owner is not its
-    /// `ctx` and it is not placed. False for what a module image restored.
+    /// declares. False for what a module image restored.
     pub fn is_lexically_placed_tag(&self, d: DeclId) -> bool {
         self.lexical_lists.owners.contains_key(&d)
+    }
+
+    /// Whether the unit's text declares `d` by a qualified name
+    /// (`void n::C::f() { }`, `int n::C::x = 1;`, `struct n::C::I { };`,
+    /// `template<> struct n::X<int> { };`) in a declaration that is no friend
+    /// and no using-declaration. Recorded for every declaration, one a module
+    /// image restored included.
+    ///
+    /// This is how `d` is *named*, not where it stands: true also for `void
+    /// n::f() { }` inside `n` and `void ::g() { }` in the unit, false for a
+    /// member of a second block of its namespace. With
+    /// [`Ast::is_lexically_placed_tag`] it gives the reasons for which
+    /// `lexical_owner(d)` is not `ctx(d)`: placed, written out of line, or
+    /// neither (a friend, a block reopened or in a linkage-specification, a tag
+    /// in a C structure).
+    pub fn is_written_out_of_line(&self, d: DeclId) -> bool {
+        let named = !matches!(
+            self.decls.get(d).kind(),
+            DeclKind::Using
+                | DeclKind::UsingEnum
+                | DeclKind::UnresolvedUsingValue
+                | DeclKind::UnresolvedUsingTypename
+                | DeclKind::Friend
+        );
+        // A friend template's pattern says that it is one.
+        let pattern = self.template_info(d).and_then(|t| t.pattern);
+        let friend = |d: DeclId| self.decls.get(d).misc().friend() != FriendKind::None;
+        named && self.decl_qualifier(d).is_some() && !friend(d) && !pattern.is_some_and(friend)
     }
 
     /// Whether the lexical lists of `d` are recorded: not for a declaration a
@@ -285,6 +338,18 @@ impl Ast {
         let at = l.stmt_tags.partition_point(|&t| t < (s, tag));
         l.stmt_tags.insert(at, (s, tag));
         l.owners.insert(tag, owner);
+    }
+
+    /// Says that the body of class `c` is this unit's text. An image may have
+    /// restored the declaration: that of an explicit specialization the module
+    /// names (`X<int> *p;`) and this unit defines.
+    pub fn note_class_body(&mut self, c: DeclId) {
+        let l = &mut self.lexical_lists;
+        if l.is_restored(c)
+            && let Err(at) = l.reopened.binary_search(&c)
+        {
+            l.reopened.insert(at, c);
+        }
     }
 
     /// The next declaration and statement ids, for
@@ -429,9 +494,29 @@ pub enum LexicalListFault {
         /// The declaration.
         decl: DeclId,
     },
+    /// `decl` is in no list, and the scope it is in has none recorded.
+    OwnerNotRecorded {
+        /// The declaration.
+        decl: DeclId,
+    },
+    /// `decl` is not in the list of what its text is in.
+    Text {
+        /// The class or enumeration.
+        decl: DeclId,
+        /// The scope whose braces are the innermost around it; `None` for a
+        /// statement or a function body.
+        written_in: Option<DeclId>,
+    },
 }
 
 impl LexicalListFault {
+    /// Whether it is a fault in a unit with an error too. Recovery drops
+    /// declarations and statements, so there the lists are best effort; but no
+    /// declaration is in two of them.
+    pub fn holds_after_errors(self) -> bool {
+        matches!(self, LexicalListFault::Repeated { .. } | LexicalListFault::Owner { .. })
+    }
+
     /// The declaration the fault is about.
     pub fn decl(self) -> DeclId {
         match self {
@@ -439,7 +524,9 @@ impl LexicalListFault {
             | LexicalListFault::Repeated { decl, .. }
             | LexicalListFault::Order { decl, .. }
             | LexicalListFault::Owner { decl, .. }
-            | LexicalListFault::Placed { decl } => decl,
+            | LexicalListFault::Placed { decl }
+            | LexicalListFault::OwnerNotRecorded { decl }
+            | LexicalListFault::Text { decl, .. } => decl,
         }
     }
 }
@@ -453,9 +540,21 @@ impl Ast {
     /// Every fault of the lexical lists, and how many declarations are in
     /// none for each reason.
     pub fn check_lexical_lists(&self) -> (Vec<LexicalListFault>, BTreeMap<Unlisted, u32>) {
+        let (faults, unlisted, _) = self.check_lists();
+        (faults, unlisted)
+    }
+
+    /// The first list each declaration is in.
+    pub(crate) fn lexical_places(&self) -> FxHashMap<DeclId, LexicalList> {
+        self.check_lists().2
+    }
+
+    fn check_lists(
+        &self,
+    ) -> (Vec<LexicalListFault>, BTreeMap<Unlisted, u32>, FxHashMap<DeclId, LexicalList>) {
         let mut faults = Vec::new();
         let mut unlisted = BTreeMap::new();
-        let mut listed: FxHashMap<DeclId, u32> = FxHashMap::default();
+        let mut listed: FxHashMap<DeclId, LexicalList> = FxHashMap::default();
         // The entries by which a list differs from the compiler's.
         let mut moved: FxHashSet<DeclId> = FxHashSet::default();
         for d in self.decls.ids() {
@@ -489,6 +588,12 @@ impl Ast {
             if !listed.contains_key(&d) && self.decls.lexical_ctx(d).is_some() {
                 match self.unlisted_reason(d, |t| listed.contains_key(&t)) {
                     Some(why) => *unlisted.entry(why).or_insert(0) += 1,
+                    None if self
+                        .lexical_owner(d)
+                        .is_ok_and(|o| o.is_some_and(|o| !self.has_lexical_lists(o))) =>
+                    {
+                        faults.push(LexicalListFault::OwnerNotRecorded { decl: d });
+                    }
                     None => faults.push(LexicalListFault::Unlisted { decl: d }),
                 }
             }
@@ -496,7 +601,18 @@ impl Ast {
                 faults.push(LexicalListFault::Placed { decl: d });
             }
         }
-        (faults, unlisted)
+        (faults, unlisted, listed)
+    }
+
+    /// What the check against the text compared, if it was made
+    /// (`KILN_VERIFY_LEXICAL_LISTS=1`).
+    pub fn lexical_text_check(&self) -> Option<&TextCheck> {
+        self.lexical_lists.text.as_ref()
+    }
+
+    /// Keeps `check` for [`Ast::lexical_text_check`].
+    pub fn set_lexical_text_check(&mut self, check: TextCheck) {
+        self.lexical_lists.text = Some(check);
     }
 
     /// Why no list has `d`, or `None` if one should. `listed` says whether a
@@ -589,7 +705,7 @@ impl Ast {
         &self,
         list: LexicalList,
         entries: &[DeclId],
-        listed: &mut FxHashMap<DeclId, u32>,
+        listed: &mut FxHashMap<DeclId, LexicalList>,
         faults: &mut Vec<LexicalListFault>,
     ) {
         // The largest id up to each entry, and the smallest from each on.
@@ -620,10 +736,9 @@ impl Ast {
             if !self.has_lexical_lists(d) {
                 continue;
             }
-            let n = listed.entry(d).or_insert(0);
-            *n += 1;
-            if *n > 1 {
-                faults.push(LexicalListFault::Repeated { decl: d, list });
+            match listed.entry(d) {
+                Entry::Vacant(e) => _ = e.insert(list),
+                Entry::Occupied(_) => faults.push(LexicalListFault::Repeated { decl: d, list }),
             }
         }
     }
@@ -657,21 +772,29 @@ impl Ast {
             && !self.is_made_by_instantiation(d)
     }
 
-    /// Whether an instantiation made `d`: `d` or a declaration around it is
-    /// a specialization or a member of one, and no explicit specialization
-    /// the unit writes is between them.
-    fn is_made_by_instantiation(&self, d: DeclId) -> bool {
+    /// Whether an instantiation made `d`: `d` or a declaration it is
+    /// lexically in is a specialization that is not explicit, a member of
+    /// one or instantiated from a pattern.
+    ///
+    /// The semantic context says less: the text may specialize a member of an
+    /// implicit specialization (`template<> struct A<int>::B { };`), and the
+    /// member the instantiation declared then counts as explicit too. Its
+    /// lexical context is still the specialization, that of the text is not.
+    pub(crate) fn is_made_by_instantiation(&self, d: DeclId) -> bool {
+        let own = |d| {
+            let spec = self.spec_info(d).map(|(_, s)| s.kind);
+            spec.or_else(|| self.member_spec_info(d).map(|(_, m)| m.kind))
+        };
         let mut at = Some(d);
         while let Some(c) = at {
-            let spec = self.spec_info(c).map(|(_, s)| s.kind);
-            let kind = spec.or_else(|| self.member_spec_info(c).map(|(_, m)| m.kind));
-            if kind == Some(SpecKind::ExplicitSpecialization) {
-                return self.class_scope_specialization_pattern(c).is_some();
+            // A member's record is on its first declaration.
+            match own(c).or_else(|| own(self.first(c))) {
+                Some(SpecKind::ExplicitSpecialization) => {}
+                Some(_) => return true,
+                None if self.instantiated_from(c).is_some() => return true,
+                None => {}
             }
-            if kind.is_some() || self.instantiated_from(c).is_some() {
-                return true;
-            }
-            at = self.decls.get(c).ctx();
+            at = self.decls.lexical_ctx(c);
         }
         false
     }
@@ -707,6 +830,13 @@ impl Ast {
             }
             LexicalListFault::Placed { decl } => {
                 format!("{} is placed and in the compiler's list, or neither", name(decl))
+            }
+            LexicalListFault::OwnerNotRecorded { decl } => {
+                format!("{} is in no lexical list: the scope around it has none", name(decl))
+            }
+            LexicalListFault::Text { decl, written_in } => {
+                let around = written_in.map_or("a statement".to_owned(), name);
+                format!("{} is written directly in {around} and not listed there", name(decl))
             }
         }
     }
@@ -1009,10 +1139,42 @@ mod tests {
             [LexicalListFault::Unlisted { decl: tags[2] }],
             "its only list is a restored statement's"
         );
+        // A class of this unit in a restored one is in no list, until the
+        // unit's text has the body of that.
+        let q = add(&mut ast, one, "Q");
+        let unlisted = LexicalListFault::Unlisted { decl: tags[2] };
+        let faults = ast.verify_lexical_lists();
+        assert_eq!(faults, [unlisted, LexicalListFault::OwnerNotRecorded { decl: q }]);
+        ast.note_class_body(one);
+        ast.note_class_body(one);
+        ast.note_class_body(after);
+        assert_eq!(ast.lexical_lists.reopened, [one]);
+        assert_eq!(ast.verify_lexical_lists(), [unlisted]);
+        assert_eq!(ast.lexical_owner(one), Ok(Some(tu)));
+        assert_eq!(ast.lexical_members(one).unwrap().collect::<Vec<_>>(), [q]);
+        assert!(!ast.has_lexical_lists(two));
     }
 
-    /// `unit` with `A` placed in a class and `B`, `C` in a side list, and what
-    /// a snapshot of it after `spoil` reads back as.
+    /// The faults of a unit with an error: the ones no recovery makes.
+    #[test]
+    fn recovery_is_no_excuse_for_two_lists() {
+        let (ast, [d, ..]) = unit();
+        let list = LexicalList::Members(ast.tu);
+        for (fault, holds) in [
+            (LexicalListFault::Repeated { decl: d, list }, true),
+            (LexicalListFault::Owner { decl: d, scope: ast.tu }, true),
+            (LexicalListFault::Order { decl: d, list, neighbour: d }, false),
+            (LexicalListFault::Unlisted { decl: d }, false),
+            (LexicalListFault::Placed { decl: d }, false),
+            (LexicalListFault::OwnerNotRecorded { decl: d }, false),
+            (LexicalListFault::Text { decl: d, written_in: None }, false),
+        ] {
+            assert_eq!((fault.holds_after_errors(), fault.decl()), (holds, d));
+        }
+    }
+
+    /// `unit` with `A` and `D` placed in a class and `B`, `C` in a side list,
+    /// and what a snapshot of it after `spoil` reads back as.
     fn restored(spoil: fn(&mut LexicalLists)) -> Result<Vec<Vec<DeclId>>, String> {
         let (mut ast, [a, b, c]) = unit();
         let stmt = AstBuilder::new(&mut ast).compound(&[], Loc::INVALID, Loc::INVALID);
@@ -1021,7 +1183,11 @@ mod tests {
         let name = DeclName::ident(ast.symbols().intern("S"));
         let head = DeclHead::new(ast.tu, name, Loc::INVALID);
         let class = AstBuilder::new(&mut ast).record(head, TagKind::Struct, None);
+        let name = DeclName::ident(ast.symbols().intern("D"));
+        let head = DeclHead::new(ast.tu, name, Loc::INVALID);
+        let d = AstBuilder::new(&mut ast).record(head, TagKind::Struct, None);
         ast.place_tag_in_scope(class, a);
+        ast.place_tag_in_scope(class, d);
         assert_eq!(ast.verify_lexical_lists(), []);
         spoil(&mut ast.lexical_lists);
         let mut w = Writer::new();
@@ -1038,14 +1204,40 @@ mod tests {
     fn a_snapshot_with_broken_lexical_lists_is_refused() {
         type Break = fn(&mut LexicalLists);
         let (_, [a, b, c]) = unit();
-        assert_eq!(restored(|_| ()), Ok(vec![vec![a], vec![b, c]]));
-        let breaks: [(&str, Break); 9] = [
+        let lists = restored(|_| ()).unwrap();
+        assert_eq!((lists[0][0], lists[0].len(), &lists[1][..]), (a, 2, &[b, c][..]));
+        let breaks: [(&str, Break); 17] = [
             ("a class out of range", |l| l.stmt_tags[1].1 = DeclId::new(9999)),
             ("a statement out of range", |l| l.stmt_tags[1].0 = StmtId::new(9999)),
             ("a member out of range", |l| l.members[0].tag = DeclId::new(9999)),
             ("an owner out of range", |l| l.members[0].owner = DeclId::new(9999)),
             ("a neighbour out of range", |l| l.members[0].after = Some(DeclId::new(9999))),
             ("statement entries out of order", |l| l.stmt_tags.swap(0, 1)),
+            ("members out of order", |l| l.members.swap(0, 1)),
+            ("restored ranges out of order", |l| {
+                l.restored.push(Restored { decls: (8, 9), stmts: (2, 2) });
+                l.restored.push(Restored { decls: (6, 7), stmts: (2, 2) });
+            }),
+            ("restored declarations that overlap", |l| {
+                l.restored.push(Restored { decls: (5, 8), stmts: (2, 2) });
+                l.restored.push(Restored { decls: (7, 9), stmts: (2, 2) });
+            }),
+            ("restored statements that overlap", |l| {
+                l.restored.push(Restored { decls: (5, 6), stmts: (1, 3) });
+                l.restored.push(Restored { decls: (6, 7), stmts: (2, 4) });
+            }),
+            ("a class whose body is the unit's and no image has", |l| {
+                l.reopened.push(DeclId::new(5));
+            }),
+            ("reopened classes out of order", |l| {
+                l.restored.push(Restored { decls: (5, 8), stmts: (2, 2) });
+                l.reopened.extend([DeclId::new(6), DeclId::new(5)]);
+            }),
+            ("a reopened class repeated", |l| {
+                l.restored.push(Restored { decls: (5, 8), stmts: (2, 2) });
+                l.reopened.extend([DeclId::new(5), DeclId::new(5)]);
+            }),
+            ("statement entries repeated", |l| l.stmt_tags.push(l.stmt_tags[1])),
             ("a member with another owner", |l| {
                 let tag = l.members[0].tag;
                 l.owners.insert(tag, tag);

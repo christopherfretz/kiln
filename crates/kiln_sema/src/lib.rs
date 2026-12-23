@@ -846,6 +846,12 @@ pub struct Sema<'a, 'sm> {
     /// The classes and enumerations the open statements collected, in
     /// creation order ([`lexical_owner`], WP-5596).
     pub(crate) stmt_tags: Vec<DeclId>,
+    /// The bodies of the text, collected if the lexical lists are checked
+    /// ([`lexical_owner`], WP-5596).
+    pub(crate) lexical_text: Option<kiln_ast::lexical_text::LexicalText>,
+    /// The class the lexical lists misplace, a fault to find
+    /// ([`Sema::set_fault_lexical_lists`]).
+    pub(crate) lexical_fault: Option<kiln_source::symbol::Symbol>,
     /// Parameters created by [`Sema::act_on_prototype_param`] that no
     /// function has adopted yet ([`Sema::create_params`]).
     pub(crate) unowned_params: kiln_source::fx::FxHashSet<DeclId>,
@@ -1953,6 +1959,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             declarator_records: Vec::new(),
             lexical_owners: Vec::new(),
             stmt_tags: Vec::new(),
+            lexical_text: None,
+            lexical_fault: None,
             unowned_params: kiln_source::fx::FxHashSet::default(),
             requires_param_scopes: 0,
             concept_uses: None,

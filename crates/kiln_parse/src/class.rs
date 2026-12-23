@@ -2389,7 +2389,7 @@ impl Parser<'_, '_> {
             }
             if self.ext_on() {
                 if let Some(pure) = pure {
-                    self.ext_set_body(target, pure);
+                    self.ext_set_body(target, pure, pure);
                 }
                 self.ext_locus(decl, decl_locus);
                 if target != decl {
@@ -2599,10 +2599,8 @@ impl Parser<'_, '_> {
             self.skip_malformed_decl();
             return;
         }
-        if self.ext_on()
-            && let (Some(first), Some(last)) = (buf.toks.first(), buf.toks.last())
-        {
-            self.ext_set_body(target, Span::new(first.span.lo, last.span.hi));
+        if let (Some(first), Some(last)) = (buf.toks.first(), buf.toks.last()) {
+            self.ext_set_body(target, first.span, last.span);
         }
         self.ext_member_finish(decl, target, d, (begin, specs_end));
         if let Some(f) = target {

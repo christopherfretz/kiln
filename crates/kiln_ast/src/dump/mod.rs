@@ -555,6 +555,12 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             let gap = if why.is_gap() { " (gap)" } else { "" };
             writeln!(self.out, "  in no list, {why:?}{gap}: {n}")?;
         }
+        if let Some(check) = ast.lexical_text_check() {
+            writeln!(self.out, "  compared with the text: {}", check.compared)?;
+            for (why, n) in &check.skips {
+                writeln!(self.out, "  not compared with the text, {why:?}: {n}")?;
+            }
+        }
         Ok(())
     }
 

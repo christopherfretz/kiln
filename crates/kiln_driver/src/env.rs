@@ -100,6 +100,13 @@ pub(crate) fn verify_lexical_lists(env: &Environment) -> bool {
     env.var_os("KILN_VERIFY_LEXICAL_LISTS").is_some_and(|v| v == "1")
 }
 
+/// `KILN_FAULT_LEXICAL_LISTS=<name>` in `env`: every new class `<name>` is left
+/// out of the overlay of the lexical lists, a fault the check above must find
+/// (a test switch).
+pub(crate) fn fault_lexical_lists(env: &Environment) -> Option<String> {
+    env.var("KILN_FAULT_LEXICAL_LISTS").filter(|v| !v.is_empty())
+}
+
 /// Whether `KILN_VERIFY_ODR_USES=1` is set in `env`: the odr-use records
 /// are recorded and checked against every definition of the unit (V1)
 /// and, in a compile to code, against the module (V2), a fault being an

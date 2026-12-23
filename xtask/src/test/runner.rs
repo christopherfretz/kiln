@@ -1618,10 +1618,9 @@ impl Test<'_> {
         })
     }
 
-    /// What every compile with kiln++ runs under: the toolchain directory
-    /// and the check of the lexical lists (spec/ast.md §6.1).
+    /// [`set_kiln_env`] with the toolchain of this run.
     fn kiln_env(&self, cmd: &mut Command) {
-        cmd.env("KILN_LLVM_DIR", &self.cfg.llvm_dir).env("KILN_VERIFY_LEXICAL_LISTS", "1");
+        set_kiln_env(cmd, self.cfg.llvm_dir.as_ref());
     }
 
     /// Verify declarative rows in a written-reference test's source unit, or
@@ -3006,6 +3005,12 @@ impl Test<'_> {
             ))
         })
     }
+}
+
+/// What every compile with kiln++ runs under: the toolchain directory and the
+/// check of the lexical lists (spec/ast.md §6.1).
+pub(super) fn set_kiln_env(cmd: &mut Command, llvm_dir: &std::ffi::OsStr) {
+    cmd.env("KILN_LLVM_DIR", llvm_dir).env("KILN_VERIFY_LEXICAL_LISTS", "1");
 }
 
 /// clang's CFG dump (`debug.DumpCFG`, on stderr; warnings off so they do
