@@ -2528,9 +2528,9 @@ impl Substituter<'_, '_, '_> {
             // `TransformStaticAssertDecl`'s `ConstantEvaluated` context): its
             // invocations are not immediate invocations, nor its
             // consteval-only values leaves (WP-1328).
-            self.sema.enter_constant_evaluated();
+            let context = self.sema.enter_constant_expression();
             let c = self.expr(sa.cond);
-            self.sema.exit_constant_evaluated(c.as_ref().ok().copied());
+            self.sema.exit_constant_expression(c.as_ref().ok().copied(), context);
             let c = c?;
             // The static_assert-message is parsed as a constant-expression
             // (`parse_constant_expr`) and is an unevaluated operand when the
@@ -2541,9 +2541,9 @@ impl Substituter<'_, '_, '_> {
             // are never evaluated as immediate invocations.
             let m = match sa.message {
                 Some(msg) => {
-                    self.sema.enter_constant_evaluated();
+                    let context = self.sema.enter_constant_expression();
                     let m = self.expr(msg);
-                    self.sema.exit_constant_evaluated(m.as_ref().ok().copied());
+                    self.sema.exit_constant_expression(m.as_ref().ok().copied(), context);
                     Some(m?)
                 }
                 None => None,
@@ -2568,9 +2568,9 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn consteval_block_decl(&mut self, d: DeclId) -> SubstResult<(DeclId, bool)> {
         let loc = self.sema.ast.decls.get(d).loc();
         let Some(sa) = self.sema.ast.decls.static_assert(d).copied() else { return Err(SubstFail) };
-        self.sema.enter_constant_evaluated();
+        let context = self.sema.enter_constant_expression();
         let c = self.expr(sa.cond);
-        self.sema.exit_constant_evaluated(c.as_ref().ok().copied());
+        self.sema.exit_constant_expression(c.as_ref().ok().copied(), context);
         let c = c?;
         // As for a `static_assert`: a failed evaluation leaves the
         // declaration, so the errors of the check are no error of the

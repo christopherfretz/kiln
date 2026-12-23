@@ -114,8 +114,25 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Enters a constraint-expression where it is written: an unevaluated
+    /// operand ([temp.pre]/9, [temp.concept]/6) of which nothing but the
+    /// elements of a braced-init-list is needed before its satisfaction is
+    /// decided. Its immediate invocations are part of the constant
+    /// expression it then is ([expr.const]/22).
+    pub(crate) fn push_constraint(&mut self) {
+        let t = self.eval_ctxs.top();
+        let _ = self.eval_ctxs.push(EvalCtx {
+            kind: EvalCtxKind::Unevaluated,
+            unevaluated: t.unevaluated + 1,
+            constant: t.constant + 1,
+            template_arg: false,
+        });
+    }
+
     /// Enters a constant-evaluated context whose names stay unevaluated
-    /// inside an unevaluated operand.
+    /// inside an unevaluated operand: a nested requirement whose
+    /// satisfaction is being decided ([expr.prim.req.nested]/2), or a
+    /// value read without naming it in the source.
     pub(crate) fn push_constant_evaluated(&mut self) {
         let t = self.eval_ctxs.top();
         let _ = self.eval_ctxs.push(EvalCtx {
@@ -185,19 +202,25 @@ impl Sema<'_, '_> {
         self.eval_ctxs.top().kind != EvalCtxKind::Unevaluated
     }
 
-    /// Whether the expression being built is an element of a
-    /// braced-init-list in an unevaluated operand: nothing it names is
-    /// odr-used, but a constexpr function or a variable usable in constant
-    /// expressions is needed for constant evaluation there.
-    pub(crate) fn in_unevaluated_list(&self) -> bool {
-        self.eval_ctxs.top().kind == EvalCtxKind::UnevaluatedList
+    /// Whether the expression being built is in an unevaluated operand but
+    /// potentially constant evaluated (an element of a braced-init-list
+    /// there, a constraint whose satisfaction is being decided): nothing it
+    /// names is odr-used, but a constexpr function or a variable usable in
+    /// constant expressions is needed for constant evaluation.
+    pub(crate) fn in_unevaluated_constant(&self) -> bool {
+        self.in_unevaluated() && self.in_potentially_constant_evaluated()
+    }
+
+    /// Whether the innermost context is a constant-expression.
+    pub(crate) fn in_constant_expression(&self) -> bool {
+        self.eval_ctxs.top().kind == EvalCtxKind::ConstantEvaluated
     }
 
     /// Whether the expression being built is directly in the operand of
     /// the innermost `decltype` or `noexcept`, `depth` unevaluated operands
     /// deep, and not in a braced-init-list there.
     pub(crate) fn directly_in_operand(&self, depth: u32) -> bool {
-        self.unevaluated_depth() == depth && !self.in_unevaluated_list()
+        self.unevaluated_depth() == depth && !self.in_unevaluated_constant()
     }
 
     /// The unevaluated operands around the expression being built.

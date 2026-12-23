@@ -2702,6 +2702,12 @@ impl Sema<'_, '_> {
             self.note_enum_fact_read(from);
         }
         let value = self.try_fold(e);
+        if value.is_none() && self.bmi.reforming_spec && self.inst.sfinae.borrow().is_empty() {
+            // The imported unit formed this specialization with the value
+            // and found that it fits; the body of the constexpr function
+            // that gives it is not read yet (spec/modules.md §11.11).
+            return;
+        }
         let n = conv::narrowing_kind(self, &scs, e, value);
         if let Some(d) = conv::narrowing_diag(self, &n, e, entity) {
             self.emit(d);

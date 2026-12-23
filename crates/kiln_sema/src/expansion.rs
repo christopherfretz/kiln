@@ -762,9 +762,9 @@ impl Sema<'_, '_> {
         // `b + __idx` outside the Oven binding or escalate an enclosing
         // `constexpr` function).
         let saved_cleanup = self.cleanup;
-        self.enter_constant_evaluated();
+        let context = self.enter_constant_expression();
         let res = self.count_iterating_range_inner(mk_endpoints, diff, colon);
-        self.exit_constant_evaluated(None);
+        self.exit_constant_expression(None, context);
         self.cleanup = saved_cleanup;
         res
     }

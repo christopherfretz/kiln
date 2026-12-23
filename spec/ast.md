@@ -21779,6 +21779,17 @@ Over-reporting is acceptable; under-reporting is a defect.
     member declaration, or a generic lambda's head). Dependent operands and clean non-dependent
     operands charge nothing; a miss sets the declaring template's or member's bit in `extent_miss`,
     so readers and satisfaction keys charge in every order.
+    A variable the constraint itself names (not one in a body it holds, such as a lambda's) charges
+    nothing while its initializer waits for instantiation (WP-5599): a variable template
+    specialization or a static data member of a class specialization, written but not instantiated,
+    has no value a declaration could have read. The constraint of a partial specialization is checked
+    when it is matched ([temp.spec.partial.match]/2), and that of any other template when it is used
+    ([temp.constr.decl]); the check instantiates the initializer, and its satisfaction key records
+    the delegation to the variable's `VarInit` key, or charges where there is none. Such a
+    constraint's region is therefore never provably trivial: the satisfaction key opens although the
+    constraint has no dependent entry, and so does the `Alias` key of an alias template it constrains.
+    A variable that the declaration does read (in its argument list, in a
+    declaration beside it) is instantiated by that read, and is accounted for as before.
   - *Default function arguments, default member initializers, enumerators, and exception
     specifications*: parsing each written part opens a nested extent beside its `PartRead` read scope
     (`Sema::begin_part_extent_reads` / `Sema::end_part_extent_reads`), draining queued base-choice
@@ -30494,7 +30505,6 @@ odr-use. Every one is safe for the consumer.
 | case | why |
 |---|---|
 | `x;` or `(void)x;` on a variable that is not a constant | kiln marks it, as clang does |
-| the operand of a requires-clause | marked as an evaluated operand, as clang 19 does |
 | D3, `PatternUnheld` | a naming outside a function body (a body of a lambda that is not generic written there included) has no tracked unit |
 | D3, a name in a branch that every instantiation of the unit discards, when the condition is dependent (a local's copies included) | the definition does not say which branch an instantiation takes |
 | D3, a variable named in a type-dependent full-expression of an instantiated unit | the conversion that would decide it is built only by the instantiation |
@@ -30506,6 +30516,18 @@ odr-use. Every one is safe for the consumer.
 | D3, an entity declared from a witnessed one, when the instantiation that declared it does not keep the naming position (a nested generic lambda that is never called) | an edge says which declaration an entity came from, not which positions were kept |
 | the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
 | `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
+
+`not-used` is not "unreferenced". A function named only in an unevaluated
+operand that is constant-evaluated all the same (a requires-clause, a
+concept definition, a requires-expression with its nested requirements) or
+in the operand of `decltype` is `not-used`, but the program still needs its
+declaration, and its definition where the value is computed. Its
+written-reference rows (§18) say that it is named: a client that looks for
+entities it may remove reads both. A function named in a `noexcept`
+operand of a declaration stays `used`. Until WP-5599 a name in a
+requires-clause was marked as in an evaluated operand, as clang 19 does for
+a template that is called; clang 22 does not
+(`constraint-name-referenced*.cpp`).
 
 There is no known under-approximation.
 

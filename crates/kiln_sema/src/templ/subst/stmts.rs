@@ -796,9 +796,9 @@ impl Substituter<'_, '_, '_> {
                 // Manifestly constant-evaluated, as where it was written
                 // (`has_template_arguments(t) && template_of(t) == ...`
                 // invokes `template_of` only when the left is true).
-                self.sema.enter_constant_evaluated();
+                let context = self.sema.enter_constant_expression();
                 let c = self.opt_expr(d.cond);
-                self.sema.exit_constant_evaluated(None);
+                self.sema.exit_constant_expression(None, context);
                 (None, c?)
             } else {
                 self.condition(d.cond_var, d.cond, loc)?

@@ -15835,7 +15835,7 @@ impl Sema<'_, '_> {
         // these probe calls in a constant-evaluated context ([dcl.pre]/12) so
         // `consteval` `size()`/`data()` members never enqueue immediate
         // invocations when the assertion holds.
-        self.enter_constant_evaluated();
+        let context = self.enter_constant_expression();
         let res = (|| {
             let call = |s: &mut Self, sym: Symbol| {
                 let f = s.act_on_member(m, sym, at, at, false);
@@ -15859,7 +15859,7 @@ impl Sema<'_, '_> {
             };
             Some(Some((size, data)))
         })();
-        self.exit_constant_evaluated(None);
+        self.exit_constant_expression(None, context);
         res
     }
 

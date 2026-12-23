@@ -2994,7 +2994,11 @@ impl Sema<'_, '_> {
                     }
                 } else if kind == DeclKind::CXXMethod {
                     self.exc_spec_needed(m, loc);
-                    if self.in_unevaluated_list() && self.deferring_template_id_use.is_none() {
+                    // A template-id waits for its use point, as above
+                    // (`commit_template_id_use`). `x.f<int>` as an operand
+                    // that is no call is an error, so no valid program
+                    // tells the two points apart.
+                    if self.in_unevaluated_constant() && self.deferring_template_id_use.is_none() {
                         self.mark_function_named(m, loc);
                     }
                 } else if !self.in_unevaluated() && kind == DeclKind::Var {
@@ -3440,7 +3444,7 @@ impl Sema<'_, '_> {
             if virtual_pure {
                 self.ast.decls.set_flags(m, DeclFlags::REFERENCED);
                 self.exc_spec_needed(m, at);
-            } else if !self.in_unevaluated() || self.in_unevaluated_list() {
+            } else if !self.in_unevaluated() || self.in_unevaluated_constant() {
                 self.mark_function_named(m, at);
             } else {
                 self.exc_spec_needed(m, at);
@@ -3536,7 +3540,7 @@ impl Sema<'_, '_> {
         // (not an implicit member access, [expr.prim.id.general]/4).
         let nou = if self.in_unevaluated() { NonOdrUse::Unevaluated } else { NonOdrUse::None };
         let r = self.builder().decl_ref(m, fn_ty, name, None, nou, ExprFlags::NONE);
-        if !self.in_unevaluated() || self.in_unevaluated_list() {
+        if !self.in_unevaluated() || self.in_unevaluated_constant() {
             self.mark_function_named(m, name);
         } else {
             self.exc_spec_needed(m, name);
@@ -3968,7 +3972,9 @@ impl Sema<'_, '_> {
                 }
             } else {
                 self.exc_spec_needed(d, at);
-                if self.in_unevaluated_list() && !self.ovl.template_id_refs.contains_key(&operand) {
+                if self.in_unevaluated_constant()
+                    && !self.ovl.template_id_refs.contains_key(&operand)
+                {
                     self.mark_function_named(d, at);
                 }
                 self.note_immediate_ref(operand, d);

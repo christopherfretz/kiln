@@ -81,7 +81,16 @@ impl Sema<'_, '_> {
             } else {
                 self.mark_function_referenced(d, loc);
             }
+        } else if self.ast.exprs.non_odr_use(x) == NonOdrUse::Unevaluated
+            && self.ast.decls.function(d).is_some()
+        {
+            // Named by a constraint, which is an unevaluated operand where
+            // it is written and evaluated here ([temp.constr.atomic]/3).
+            self.define_for_constant_evaluation(d, loc);
         } else if self.ast.decls.get(d).kind() == DeclKind::Var {
+            if self.ast.exprs.non_odr_use(x) == NonOdrUse::Unevaluated {
+                self.note_var_referenced(d, loc);
+            }
             // A variable named in the pattern is odr-used by
             // the instantiation, decided at its full-expression
             // as for a fresh reference ([basic.def.odr]/5).
@@ -204,6 +213,9 @@ impl Sema<'_, '_> {
     /// and checks the variadic arguments of its calls that the template
     /// definition recorded ([`Sema::check_variadic_args`]).
     pub(crate) fn mark_shared_expr_referenced(&mut self, e: ExprId) {
+        if self.in_unevaluated() && self.in_constant_expression() {
+            self.note_shared_constraint(e);
+        }
         self.mark_kept_expr_referenced(e, false);
     }
 
@@ -347,6 +359,44 @@ impl Sema<'_, '_> {
         for (d, loc) in vars.into_iter().rev() {
             self.note_var_referenced(d, loc);
         }
+    }
+
+    /// Instantiates what the shared expression `e` of a nested requirement
+    /// needs for constant evaluation, when its satisfaction is decided
+    /// ([expr.prim.req.nested]/2, [expr.const]/21): the requirement is an
+    /// unevaluated operand, so nothing is odr-used. A requires-expression
+    /// that is not dependent is decided where it is written, also in a
+    /// template definition ([expr.prim.req.general]/5).
+    fn note_shared_constraint(&mut self, e: ExprId) {
+        let mut stack = self.take_walk_stack(e);
+        while let Some(x) = stack.pop() {
+            let kind = self.ast.exprs.get(x).kind();
+            let needed = match kind {
+                ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::CXXTypeidExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::RequiresExpr
+                | ExprKind::ConceptSpecializationExpr
+                | ExprKind::LambdaExpr => continue,
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => Some(self.ast.exprs.decl(x)),
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => Some(self.ast.exprs.constructor(x)),
+                ExprKind::CXXBindTemporaryExpr => Some(self.ast.exprs.bound_destructor(x)),
+                _ => None,
+            };
+            if let Some(d) = needed {
+                let loc = self.eloc(x);
+                if self.ast.decls.function(d).is_some() {
+                    self.define_for_constant_evaluation(d, loc);
+                } else if self.ast.decls.get(d).kind() == DeclKind::Var {
+                    self.note_var_referenced(d, loc);
+                }
+            }
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+        }
+        self.put_walk_stack(stack);
     }
 
     /// Marks the constructor, bound destructor, or allocation/deallocation

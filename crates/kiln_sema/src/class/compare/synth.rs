@@ -76,7 +76,7 @@ impl Sema<'_, '_> {
     /// unevaluated operand, where it is needed for constant evaluation.
     pub(crate) fn define_cmp_on_use(&mut self, f: DeclId, loc: Loc) {
         let needed =
-            !self.in_unevaluated() || self.in_unevaluated_list() && self.declared_constexpr(f);
+            !self.in_unevaluated() || self.in_unevaluated_constant() && self.declared_constexpr(f);
         if needed
             && !self.in_template()
             && self.is_defaulted_cmp(f)

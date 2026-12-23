@@ -13719,13 +13719,15 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root));
+        self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root, false));
     }
 
     /// Accounts for a required value, such as a template argument or an
     /// `if constexpr` condition, before it is folded into a body.
     pub(crate) fn note_required_constexpr_eval(&mut self, root: ExprId) {
-        self.with_constexpr_eval_holders(true, |this| this.note_key_constexpr_eval_walk(root));
+        self.with_constexpr_eval_holders(true, |this| {
+            this.note_key_constexpr_eval_walk(root, false);
+        });
     }
 
     /// Closed root walk for constant evaluations (H5, spec/ast.md §18.14.11,
@@ -13734,8 +13736,13 @@ impl Sema<'_, '_> {
     /// any unproved unevaluated form, variable/static-member/enumerator read,
     /// function reference/call/ctor/dtor, default arg/member init, polymorphic
     /// templated construction/temporary, or unlisted node kind.
+    ///
+    /// `written` when `root` is only written, not evaluated, here (an
+    /// operand of a constraint, [`Self::hold_constraint_expr`]): a variable
+    /// whose initializer waits for the satisfaction
+    /// ([`Self::initializer_waits`]) is then not read yet.
     #[allow(clippy::too_many_lines, reason = "closed constant-evaluation root walk over ExprKind")]
-    fn note_key_constexpr_eval_walk(&mut self, root: ExprId) {
+    fn note_key_constexpr_eval_walk(&mut self, root: ExprId, written: bool) {
         if !self.records_written_refs()
             || !self.ast.written_refs.subst_keys_on()
             || (self.key_scopes.scopes.is_empty()
@@ -13858,7 +13865,7 @@ impl Sema<'_, '_> {
                         || self.class_selection_missed(self.ast.semantic_parent(decl), true)
                     {
                         charge = Some(ExtentChargeEvent::VarInit);
-                    } else {
+                    } else if !(written && self.initializer_waits(decl)) {
                         match self.var_template_init_account(e, key_args) {
                             VarInitAccount::Complete => {}
                             VarInitAccount::Delegate(deleg) => {
@@ -14690,6 +14697,25 @@ impl Sema<'_, '_> {
         self.ast
             .redecls_of(var)
             .find_map(|d| self.ast.decls.var(d)?.init.map(|e| self.ignore_paren_full_imp_casts(e)))
+    }
+
+    /// Whether variable `var` is a specialization, or a static data member
+    /// of one, whose initializer is written but not instantiated: nothing
+    /// can have read its value. The evaluation that needs it instantiates
+    /// it and accounts for the read under its own holder.
+    fn initializer_waits(&self, var: DeclId) -> bool {
+        let pattern = match self.ast.spec_info(var) {
+            Some((_, info)) if info.kind == SpecKind::ImplicitInstantiation => {
+                self.var_pattern_def(var).unwrap_or(info.from)
+            }
+            Some(_) => return false,
+            None => match self.ast.instantiated_from(var) {
+                Some(p) if p != var => p,
+                _ => return false,
+            },
+        };
+        self.written_var_initializer(var).is_none()
+            && self.written_var_initializer(pattern).is_some()
     }
 
     /// Follow direct forwarding expressions only as far as they establish
@@ -23101,13 +23127,17 @@ impl Sema<'_, '_> {
     /// parameters is substituted and evaluated by the satisfaction key that
     /// checks it, and charges nothing here; an overload set's name reads
     /// nothing by itself (the call's resolution is the key's), but its
-    /// explicit template arguments and qualifier are walked. The extent's
-    /// miss sets the declaring entity's bit in `extent_miss`, so every
-    /// reader and every satisfaction key over it charges regardless of
-    /// whether the read was the first of its part. The extent is charged
-    /// (fail closed) at a part the visitor cannot enumerate, at a statement
-    /// or local declaration form the walk does not list, and past
-    /// [`BODY_CLOSURE_BUDGET`] nodes.
+    /// explicit template arguments and qualifier are walked. A variable
+    /// specialization the constraint itself names whose initializer is not
+    /// instantiated yet charges nothing: the satisfaction that needs its
+    /// value instantiates it, and its key delegates to the variable's
+    /// (WP-5599); one a body names charges, since the body's readers go by
+    /// this bit. The extent's miss sets the declaring entity's bit in
+    /// `extent_miss`, so every reader and every satisfaction key over it
+    /// charges regardless of whether the read was the first of its part. The
+    /// extent is charged (fail closed) at a part the visitor cannot
+    /// enumerate, at a statement or local declaration form the walk does not
+    /// list, and past [`BODY_CLOSURE_BUDGET`] nodes.
     pub(crate) fn hold_constraint_expr(&mut self, e: ExprId) {
         if !self.extent_events_possible()
             || self.extent_holder() != ExtentHolder::Extent
@@ -23123,6 +23153,9 @@ impl Sema<'_, '_> {
         let (mut sub, mut held) = (Vec::new(), Vec::new());
         let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
         let mut nodes = 0usize;
+        // Whether `exprs` holds operands of a body's statements: the
+        // constraint's own operands are all walked before the first one.
+        let mut in_body = false;
         let charge = |this: &mut Self| this.note_extent_miss(None, ExtentChargeEvent::NodeKind);
         loop {
             while let Some(x) = exprs.pop() {
@@ -23151,7 +23184,9 @@ impl Sema<'_, '_> {
                     exprs.append(&mut held);
                     continue;
                 }
-                self.note_key_constexpr_eval(x);
+                self.with_body_extents_hidden(|this| {
+                    this.note_key_constexpr_eval_walk(x, !in_body);
+                });
                 if missed(self) {
                     return;
                 }
@@ -23168,6 +23203,7 @@ impl Sema<'_, '_> {
                 exprs.append(&mut held);
             }
             let Some(s) = stmts.pop() else { break };
+            in_body = true;
             nodes += 1;
             if nodes > BODY_CLOSURE_BUDGET
                 || !self.stmt_decl_operands(s, &mut exprs)

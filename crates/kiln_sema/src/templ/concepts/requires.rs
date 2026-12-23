@@ -576,7 +576,7 @@ impl Substituter<'_, '_, '_> {
     /// Substitutes a nested-requirement constraint-expression `e` along its
     /// normalization spine ([temp.constr.normal]/1) in a SFINAE context.
     /// It is a constant-expression, though its requires-expression is an
-    /// unevaluated operand ([expr.prim.req.nested]/2), as at its parse.
+    /// unevaluated operand ([expr.prim.req.nested]/2).
     fn req_subst_constraint(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<ExprId> {
         self.sema.push_constant_evaluated();
         let r = self.sfinae(body, loc, |s| s.constraint_expr(e).ok());
