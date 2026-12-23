@@ -1,0 +1,10 @@
+t50 c++20: clang++-19=ok clang++-22=ok g++=ok kiln++=REJ
+t50 c++23: clang++-19=ok clang++-22=ok g++=ok kiln++=REJ
+t7 c++20: clang++-19=REJ clang++-22=REJ g++=REJ kiln++=ok
+t7 c++23: clang++-19=REJ clang++-22=REJ g++=REJ kiln++=ok
+o50 c++20: clang++-19=ok clang++-22=ok g++=ok kiln++=ok
+o50 c++23: clang++-19=ok clang++-22=ok g++=ok kiln++=ok
+ud50 c++20: clang++-19=ok clang++-22=ok g++=ok kiln++=REJ
+ud50 c++23: clang++-19=ok clang++-22=ok g++=ok kiln++=REJ
+gl50 c++20: clang++-19=ok clang++-22=ok g++=REJ kiln++=REJ
+gl50 c++23: clang++-19=ok clang++-22=ok g++=REJ kiln++=REJ

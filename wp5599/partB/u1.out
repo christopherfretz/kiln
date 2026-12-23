@@ -1,0 +1,46 @@
+3:25-3:26  type  'E' -> E@1:12 in=e@3:27 routes=ord(::->E@1:12)
+3:42-3:43  using-decl  'E' -> E@1:12 in=E@3:42
+3:52-3:53  expr  'e' -> e@3:27 in=h@3:23
+3:55-3:56  expr  'a' -> E::a@1:14 found=a@3:42 in=h@3:23
+3:53-3:55  operator  '==' -> (builtin) in=h@3:23 how=builtin adl-ns=:: adl-enum=E@1:12 adl-bring=::<-E@1:12 routes=none search=operator==:unqualified+adl()
+4:7-4:8  type  'E' -> E@1:12 in=e@4:9 routes=ord(::->E@1:12)
+4:24-4:25  using-decl  'E' -> E@1:12 in=E@4:24
+4:34-4:35  expr  'e' -> e@4:9 in=k@4:5
+4:37-4:38  expr  'a' -> E::a@1:14 found=a@4:24 in=k@4:5
+4:35-4:37  operator  '==' -> (builtin) in=k@4:5 how=builtin adl-ns=:: adl-enum=E@1:12 adl-bring=::<-E@1:12 routes=none search=operator==:unqualified+adl()
+5:26-5:27  nns  'N' -> N@2:11 in=f@5:31 routes=ord(::->N@2:11)
+5:29-5:30  type  'F' -> N::F@2:26 q=5:26 in=f@5:31 routes=qual(N@2:11->N::F@2:26)
+5:46-5:47  nns  'N' -> N@2:11 in=F@5:49 routes=ord(::->N@2:11)
+5:49-5:50  using-decl  'F' -> N::F@2:26 q=5:46 in=F@5:49 routes=qual(N@2:11->N::F@2:26)
+5:59-5:60  expr  'f' -> f@5:31 in=h2@5:23
+5:62-5:63  expr  'c' -> N::F::c@2:28 found=c@5:49 in=h2@5:23
+5:60-5:62  operator  '==' -> (builtin) in=h2@5:23 how=builtin adl-ns=N@2:11 adl-enum=N::F@2:26 adl-bring=N@2:11<-N::F@2:26 routes=none search=operator==:unqualified+adl()
+6:8-6:9  nns  'N' -> N@2:11 in=f@6:13 routes=ord(::->N@2:11)
+6:11-6:12  type  'F' -> N::F@2:26 q=6:8 in=f@6:13 routes=qual(N@2:11->N::F@2:26)
+6:28-6:29  nns  'N' -> N@2:11 in=F@6:31 routes=ord(::->N@2:11)
+6:31-6:32  using-decl  'F' -> N::F@2:26 q=6:28 in=F@6:31 routes=qual(N@2:11->N::F@2:26)
+6:41-6:42  expr  'f' -> f@6:13 in=k2@6:5
+6:44-6:45  expr  'c' -> N::F::c@2:28 found=c@6:31 in=k2@6:5
+6:42-6:44  operator  '==' -> (builtin) in=k2@6:5 how=builtin adl-ns=N@2:11 adl-enum=N::F@2:26 adl-bring=N@2:11<-N::F@2:26 routes=none search=operator==:unqualified+adl()
+7:12-7:13  nns  'N' -> N@2:11 in=F@7:15 routes=ord(::->N@2:11)
+7:15-7:16  using-decl  'F' -> N::F@2:26 q=7:12 in=F@7:15 routes=qual(N@2:11->N::F@2:26)
+8:23-8:24  nns  'N' -> N@2:11 in=C::G@8:29 routes=ord(::->N@2:11)
+8:26-8:27  nns  'S' -> N::S@2:41 q=8:23 in=C::G@8:29 routes=qual(N@2:11->N::S@2:41)
+8:29-8:30  using-decl  'G' -> N::S::G@2:56 q=8:26 in=C::G@8:29
+8:45-8:46  using-decl  'E' -> E@1:12 q=::8:43 in=C::E@8:45 routes=qual(::->E@1:12)
+9:42-9:43  nns  'N' -> N@2:11 in=CT::F@9:45 routes=ord(::->N@2:11)
+9:45-9:46  using-decl  'F' -> N::F@2:26 q=9:42 in=CT::F@9:45 routes=qual(N@2:11->N::F@2:26)
+9:70-9:71  expr  'c' -> N::F::c@2:28 found=CT::c@9:45 in=CT::m@9:52 would-be-dep
+10:11-10:12  expr  'h' -> h<int>@3:23 found=h@3:23 in=use@10:5 how=both adl-ns=:: adl-enum=E@1:12 adl-bring=::<-E@1:12 routes=ord(::->h@3:23),adl-ns(::->h@3:23)
+10:18-10:19  nns  'E' -> E@1:12 in=use@10:5 routes=ord(::->E@1:12)
+10:21-10:22  expr  'a' -> E::a@1:14 q=10:18 in=use@10:5
+10:26-10:28  expr  'h2' -> h2<int>@5:23 found=h2@5:23 in=use@10:5 adl-ns=N@2:11 adl-enum=N::F@2:26 adl-bring=N@2:11<-N::F@2:26 routes=ord(::->h2@5:23)
+10:34-10:35  nns  'N' -> N@2:11 in=use@10:5 routes=ord(::->N@2:11)
+10:37-10:38  nns  'F' -> N::F@2:26 q=10:34 in=use@10:5 routes=qual(N@2:11->N::F@2:26)
+10:40-10:41  expr  'c' -> N::F::c@2:28 q=10:37 in=use@10:5
+10:45-10:47  template  'CT' -> CT@9:26 in=use@10:5 routes=ord(::->CT@9:26)
+10:55-10:56  member  'm' -> CT<int>::m@9:52 in=use@10:5
+token-less  3:53  builtin-conversion -> (builtin) in=h@3:23 how=builtin
+token-less  4:35  builtin-conversion -> (builtin) in=k@4:5 how=builtin
+token-less  5:60  builtin-conversion -> (builtin) in=h2@5:23 how=builtin
+token-less  6:42  builtin-conversion -> (builtin) in=k2@6:5 how=builtin
