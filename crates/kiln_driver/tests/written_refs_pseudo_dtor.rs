@@ -7,6 +7,7 @@
 
 mod scratch;
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -137,10 +138,10 @@ fn module(dir: &Path, compat: &str, src: &str, uses: &str) -> (Vec<String>, bool
     let flags = ["-std=c++20", compat, "-fkiln-written-refs", "-fkiln-bmi-image", "-v"];
     let out = ["--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"];
     let made = kiln(dir, &[&flags[..], &out[..]].concat());
-    let used =
+    let import =
         kiln(dir, &[&flags[..], &["-fsyntax-only", "-fmodule-file=m=m.pcm", "i.cpp"]].concat());
-    let image = used.contains("imported 'm' from its declaration image");
-    assert_eq!(image, made.contains("with a declaration image"), "{made}\n{used}");
+    let image = import.contains("imported 'm' from its declaration image");
+    assert_eq!(image, made.contains("with a declaration image"), "{made}\n{import}");
     let file = format!("-fmodule-file=m={}", pcm.to_str().unwrap());
     let from_image = set(links(&[compat, "-fkiln-bmi-image", &file], dir, "i.cpp"));
     let replayed = set(links(&[compat, &file], dir, "i.cpp"));
@@ -197,7 +198,10 @@ fn standard_headers(compat: &str) {
         set shared_mutex span sstream stack string string_view thread tuple unordered_map \
         unordered_set variant vector";
     let dir = scratch(&format!("pseudo-dtor-headers{compat}"));
-    let src: String = HEADERS.split_whitespace().map(|h| format!("#include <{h}>\n")).collect();
+    let mut src = String::new();
+    for h in HEADERS.split_whitespace() {
+        writeln!(src, "#include <{h}>").unwrap();
+    }
     fs::write(dir.join("all.cpp"), src).unwrap();
     let lines = links(&[compat], &dir, "all.cpp");
     assert!(!lines.is_empty(), "{compat}: the library has pseudo-destructors");

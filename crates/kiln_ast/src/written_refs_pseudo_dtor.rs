@@ -263,9 +263,9 @@ mod tests {
 
     #[test]
     fn links_round_trip_and_validate() {
-        let (mut t, [s, f, q]) = table();
+        let (mut t, [scope, f, q]) = table();
         t.note_pseudo_dtor_link(ex(8), RefQualifier::SPECIFIER, None);
-        t.note_pseudo_dtor_link(ex(9), RefQualifier::entry(s), Some(q));
+        t.note_pseudo_dtor_link(ex(9), RefQualifier::entry(scope), Some(q));
         let section = t.section();
         let restored = WrittenRefs::from_section(section.clone(), true).unwrap();
         assert_eq!(restored.pseudo_dtor_links(), t.pseudo_dtor_links());
@@ -289,10 +289,7 @@ mod tests {
         bad("a `::` before a `~`", &|s| s.pseudo_dtors = link(RefQualifier::GLOBAL, Some(q)));
         bad("a member as the component", &|s| s.pseudo_dtors = link(entry(mem), None));
         bad("a member as the name", &|s| s.pseudo_dtors = link(entry(f), Some(mem)));
-        bad("a name without its `~`", &|s| s.pseudo_dtors = link(entry(s_id()), Some(f)));
+        bad("a name without its `~`", &|s| s.pseudo_dtors = link(entry(scope), Some(f)));
         bad("a name before its qualifier", &|s| s.pseudo_dtors = link(entry(q), Some(q)));
-        fn s_id() -> WrittenRefId {
-            WrittenRefId::from_index(0)
-        }
     }
 }

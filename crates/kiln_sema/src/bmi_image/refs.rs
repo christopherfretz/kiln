@@ -1198,13 +1198,7 @@ impl Writer<'_, '_, '_> {
         self.ref_found(&map, &mut found_memo, &mut out)?;
         self.ref_groups(&mut out)?;
         self.ref_leads(&map, &mut out)?;
-        for &(companion, primary) in t.dtor_companions() {
-            match (map[companion.index()], map[primary.index()]) {
-                (NONE, NONE) => {}
-                (c, p) if c != NONE && p != NONE => out.dtor_companions.push([c, p]),
-                _ => return Err("a written destructor companion crossing the preamble boundary"),
-            }
-        }
+        self.ref_dtor_companions(&map, &mut out)?;
         self.ref_pseudo_dtors(&map, &mut out)?;
         for &(head, lo, hi) in t.arg_lists() {
             let mut img_lo = NONE;
@@ -1230,6 +1224,19 @@ impl Writer<'_, '_, '_> {
         self.ref_friend_heads(&map, &mut out)?;
         self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
+        Ok(())
+    }
+
+    /// The companion destructor `Type` rows and their primary rows
+    /// (spec/ast.md §18.4).
+    fn ref_dtor_companions(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
+        for &(companion, primary) in self.s.ast.written_refs.dtor_companions() {
+            match (map[companion.index()], map[primary.index()]) {
+                (NONE, NONE) => {}
+                (c, p) if c != NONE && p != NONE => out.dtor_companions.push([c, p]),
+                _ => return Err("a written destructor companion crossing the preamble boundary"),
+            }
+        }
         Ok(())
     }
 
