@@ -269,8 +269,7 @@ impl Sema<'_, '_> {
                         names.push(x);
                     }
                 }
-                ExprKind::CXXThisExpr => names.push(x),
-                ExprKind::StmtExpr => names.push(x),
+                ExprKind::CXXThisExpr | ExprKind::StmtExpr => names.push(x),
                 ExprKind::UnaryExprOrTypeTraitExpr => {
                     names.push(x);
                     continue;

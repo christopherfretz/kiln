@@ -174,10 +174,6 @@ impl Sema<'_, '_> {
         let st = &self.ast.stmts;
         let lists = &self.ast.lists;
         match st.get(s).kind() {
-            StmtKind::NullStmt
-            | StmtKind::BreakStmt
-            | StmtKind::ContinueStmt
-            | StmtKind::GotoStmt => {}
             StmtKind::CompoundStmt => {
                 out.extend(lists.iter::<StmtId>(st.compound_body(s)).map(Part::Stmt));
             }
@@ -245,8 +241,12 @@ impl Sema<'_, '_> {
             StmtKind::IndirectGotoStmt => out.push(Part::Full(st.indirect_goto_target(s))),
             StmtKind::ContractAssertStmt => out.push(Part::Full(st.contract_cond(s))),
             StmtKind::CoreturnStmt => out.extend(st.coreturn_operand(s).map(Part::Full)),
-            // The body of a function, not a statement in one.
-            StmtKind::CoroutineBodyStmt => {}
+            // The last is the body of a function, not a statement in one.
+            StmtKind::NullStmt
+            | StmtKind::BreakStmt
+            | StmtKind::ContinueStmt
+            | StmtKind::GotoStmt
+            | StmtKind::CoroutineBodyStmt => {}
             StmtKind::GCCAsmStmt => {
                 out.extend(st.asm_operands(s).iter().map(|o| Part::Full(o.expr)));
             }

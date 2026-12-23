@@ -25,6 +25,19 @@ use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 
+/// Whether [`Sema::mark_kept_expr_referenced`] marks nothing in an
+/// expression of kind `k`: an unevaluated operand ([expr.context]/1) or,
+/// unless it was `built` here, a lambda (its body is a function of its own).
+fn uses_nothing(k: ExprKind, built: bool) -> bool {
+    match k {
+        ExprKind::ExpressionTraitExpr
+        | ExprKind::RequiresExpr
+        | ExprKind::ConceptSpecializationExpr => true,
+        ExprKind::LambdaExpr => !built,
+        _ => false,
+    }
+}
+
 impl Sema<'_, '_> {
     /// Marks the declaration a shared `DeclRefExpr` or `MemberExpr` `x`
     /// names: counted, referenced if a function, and odr-used if a
@@ -246,12 +259,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             match kind {
-                // Unevaluated operands ([expr.context]/1) and the bodies
-                // of lambdas (their own functions).
-                ExprKind::ExpressionTraitExpr
-                | ExprKind::RequiresExpr
-                | ExprKind::ConceptSpecializationExpr => continue,
-                ExprKind::LambdaExpr if !built => continue,
+                k if uses_nothing(k, built) => continue,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
                     self.reference_shared_name(x, kind, loc, defer_ule, built, &mut stack);
