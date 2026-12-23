@@ -4565,9 +4565,13 @@ and `codegen`.
   Thread model: posix
   InstalledDir: <dir of the executable>
   LLVM backend: <major> (<llvm dir>)
+  Build: <12 digits> (<commit>)
   ```
 
-  The last line (WP-1016) names the installation "LLVM discovery"
+  The `Build:` line is always the last (WP-5749): the first 12 digits of
+  the build identity ("Build identity") and `GIT_SHA` when it is known, or
+  `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
+  (WP-1016) names the installation "LLVM discovery"
   selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
   22)`. It never says `clang version` (the identity rule, "Identity").
 
@@ -4632,8 +4636,35 @@ chooses can change with any change of kiln, without a change of a file's
 layout or of the version. So each carries the identity of its build, and
 a build reads only its own files (WP-5749).
 
-- `kiln_driver::version::build_id()` is the one source of the identity:
-  `GIT_SHA`, or `None` when the build recorded none.
+- `kiln_driver::version::build_id()` is the one source of the identity: a
+  digest of kiln's own sources, which `crates/kiln_driver/build.rs` makes
+  (`src/source_digest.rs`) and records in the binary. It covers the
+  manifest, build script and `src` tree of every `kiln_*` crate, the
+  workspace's manifest, lock file and toolchain file, the header compiled
+  into the binary, and the pointer width and byte order of the machine
+  kiln is built for. So it needs no git, tells uncommitted changes apart,
+  and is the same for a copy of the sources in another directory, for a
+  debug and a release build, and for another program that links the same
+  kiln. Tests, hidden files, the time, the host and the build directory are
+  not in it. Any change of a covered byte is another identity, one of a
+  comment or of line endings too: that costs a rebuild, never a wrong
+  answer. A distribution that patches kiln's sources has its own identity.
+- `None` when a `kiln_*` crate another one depends on is not beside the
+  driver's (one crate vendored alone): the build warns, and `--version`
+  says `Build: none`.
+- A cargo feature that changes what a program means is named after the
+  digest: `+odr-verify-mutation` (`kiln_sema::ODR_VERIFY_MUTATION`), which
+  drops records on purpose. The others are not named: `op-stats`, `split`,
+  `inst-work-counter` and `pp-profile` only count or time,
+  `leaf-check` compares two answers and stops on a difference,
+  `std-intern` keeps the same types in another table, and `dist` leaves
+  out the source tree's path. `tests/build_identity.rs` fails for a
+  feature that is in neither list.
+- A limit: when kiln is a git dependency of another workspace, that
+  workspace's lock file chooses the version of `hashbrown`, the one crate
+  from outside that the driver links, and a build script cannot see the
+  choice. It reads and writes no byte of a stored file: the tables it
+  keeps are rebuilt from the rows when a file is read.
 - `kiln_pp::bmi::same_build(writer, reader)` is the one comparison. No
   identity equals nothing, another missing one included: such a build
   refuses every stored file, its own too, and does not use the cache of

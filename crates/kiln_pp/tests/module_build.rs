@@ -67,9 +67,9 @@ fn only_the_writing_build_reads_a_module_file() {
     };
     assert_eq!(import("one", "two"), other("one"));
     assert_eq!(import("", "two"), other("unknown"));
-    let unset = "module file 'm.pcm' cannot be read: this program has no kiln build identity \
-                 (kiln_driver::version::build_id() has none, or \
-                 kiln_pp::ModuleOptions::build is not set to it)";
+    let unset = "module file 'm.pcm' cannot be read: this program has no kiln build identity: \
+                 kiln was built without all of its sources ('--version' says 'Build: none'), \
+                 or the program does not set kiln_pp::ModuleOptions::build";
     assert_eq!(import("one", ""), [unset]);
     assert_eq!(import("", ""), [unset]);
 }

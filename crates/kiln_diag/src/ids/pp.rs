@@ -109,7 +109,7 @@ pp_module_file_config = Error (3) "module file '{0}' was built with '{1}' but th
 pp_module_file_config_mismatch = Fatal (1) "module file '{0}' cannot be loaded due to a configuration mismatch with the current compilation";
 pp_module_file_corrupt = Fatal (2) "module file '{0}' is corrupt: {1}";
 pp_module_file_format = Fatal (3) "module file '{0}' has format version {1}, expected {2}";
-pp_module_file_no_build = Fatal (1) "module file '{0}' cannot be read: this program has no kiln build identity (kiln_driver::version::build_id() has none, or kiln_pp::ModuleOptions::build is not set to it)";
+pp_module_file_no_build = Fatal (1) "module file '{0}' cannot be read: this program has no kiln build identity: kiln was built without all of its sources ('--version' says 'Build: none'), or the program does not set kiln_pp::ModuleOptions::build";
 pp_module_file_not_found = Fatal (1) "module file '{0}' not found";
 // WP-2390: an overlay (spec/source.md "Overlay") replaces (WP-2391: or
 // removes) an input of an imported module file.

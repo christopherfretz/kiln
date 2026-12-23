@@ -1433,7 +1433,7 @@ for a driver input):
 | `-fmodule-file=` names a missing file | `fatal error: module file 'x.pcm' not found` |
 | the file holds another module | `fatal error: module file 'x.pcm' holds module 'N', not 'M'` |
 | built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 3` |
-| read by a program without a build identity | `fatal error: module file 'x.pcm' cannot be read: this program has no kiln build identity (kiln_driver::version::build_id() has none, or kiln_pp::ModuleOptions::build is not set to it)` |
+| read by a program without a build identity | `fatal error: module file 'x.pcm' cannot be read: this program has no kiln build identity: kiln was built without all of its sources ('--version' says 'Build: none'), or the program does not set kiln_pp::ModuleOptions::build` |
 | written by another build of this version, or by one without an identity (`unknown`) | `fatal error: module file 'x.pcm' was written by another build of kiln (B1); this is build B2: build the module file again` |
 | bad checksum, truncated, malformed | `fatal error: module file 'x.pcm' is corrupt: <reason>` |
 | clang's PCM (`CPCH` magic) | `fatal error: module file 'x.pcm' was built by clang; kiln reads only its own module files` |
