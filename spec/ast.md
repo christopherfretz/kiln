@@ -29285,7 +29285,8 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     `VisitMaterializeTemporaryExpr`): `v` is *dynamic*; the temporary is
     folded by itself, where sema settles `v` or else at the end of the
     unit, and is static data where that succeeds (spec/codegen.md §3).
-    The other constructs an array of class objects after the fold did anything a constant expression may not
+    The other constructs an array of class objects after the fold did
+    anything a constant expression may not
     (`struct D { double v = 1.0 / 0.0; }; D a[2];`; clang
     `ArrayExprEvaluator::VisitCXXConstructExpr`): `v` is *dynamic*.
     A static local in a function whose floating-point environment a fold
@@ -29306,6 +29307,25 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   sema left `NotEvaluated`: a scalar literal, signed or converted, is not
   evaluated at the declaration, as nothing declared later changes its
   answer.
+- **A constant whose template gets its definition later.** The verdict
+  needs the value of the constants that `e` reads. An instantiation that
+  shares the non-dependent `e` with its pattern names them again
+  (spec/sema-templates.md §4.6 "Points of instantiation"), and so does
+  each use of a default argument or default member initializer, so in
+  `template <class T> int X<T>::m = V<int>::n;` with `V<T>::n` defined
+  between `X<int>::m`'s and `X<long>::m`'s instantiation the first is
+  *dynamic* and the second *constant*, as in clang. A call does not name
+  again what the body of a function that is already defined reads: with
+  `constexpr int f() { return V<int>::n; }` and `m = f()` both are
+  *dynamic*, as in clang (g++ makes the second *constant*).
+- **An array whose bound comes later.** With `extern const int a[];`
+  clang folds address arithmetic on `a` at once, trusting the index, but
+  does not accept it as a constant expression: `&a[1] - a` is *early
+  static*, and `__builtin_constant_p(&a[1] - a)` is true, also inside a
+  constant expression. Kiln does the same (spec/oven.md "Lax folds"). g++
+  waits for the bound, so a call `f(&a[1], a)` runs at start-up there. An
+  order comparison of two such addresses and the value of an element do
+  not fold before the array is completed: *dynamic*.
 - **The limit.** The word is the verdict at the variable's declaration.
   A variable implicitly instantiated at the end of the unit is declared
   there: a static data member of a class template and a variable
@@ -29360,28 +29380,43 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   that anything asked for between the declaration and the emission, so
   that `template <class T> int t() { static const int v = f(); return v;
   }`, whose `return` reads `v`, is dynamic with a guard; kiln folds it
-  (*early static*, the same value). In an inline or `static` function an
-  earlier evaluation of an expression that names `v` asks so too, for
-  example an operand of arithmetic or `__builtin_constant_p(v)` as a
-  condition (`?:`, `if`; the latter in clang only without `-w`, as a
-  warning evaluates it): the builtin is then false in clang and true in
-  kiln. In a named module's purview clang 22 does so for an external
-  `const` or `thread_local` variable read before the end of the unit when
-  it compiles the interface in one step, not when it compiles its `.pcm`.
-  (2) An unused internal or inline
+  (*early static*). The value is the same, but not when it is set: after
+  `extern const int k; static const int v = k + 1; int q = v;` with `k`
+  defined next, clang runs an initializer for `v` where kiln emits its
+  value, so a tool that needs every start-up initializer clang runs must
+  not trust *early static* (WP-5804). *Constant* for a variable defined
+  after a const variable that was not constant at its own definition is
+  unproven: it depends on which analyses happen to read the variable
+  first (warning options, system headers, order, the form of the read);
+  known difference, WP-5804.
+  With `int h() { return v + 1; }` in place of `q`, `int w =
+  __builtin_constant_p(v) ? 6 : run();` after `k` is *dynamic* as in
+  clang, but with `-w`, or with `v` and `h` in a system header,
+  *constant* with 6, where clang and g++ start it and get what `run()`
+  returns: the flag changes what the program computes. With `if (v) g();`
+  as the read, only `-Weverything` makes it *dynamic*. In an inline or
+  `static` function an earlier evaluation of an expression that names
+  `v` asks so too, for example an operand of arithmetic or
+  `__builtin_constant_p(v)` as a condition (`?:`, `if`; the latter in
+  clang only without `-w`, as a warning evaluates it): the builtin is
+  then false in clang and true in kiln. In a named module's purview
+  clang 22 does so for an external `const` or `thread_local` variable
+  read before the end of the unit when it compiles the interface in one
+  step, not when it compiles its `.pcm`. (2) An unused internal or inline
   aggregate that folds at the end of its namespace is not emitted; clang
-  emits it. (3) An array of unknown bound whose bound a later
-  declaration gives: clang folds `&arr[2]` at once, kiln where the bound
-  is known, and marks no such variable (WP-4443). (4) A
+  emits it. (3) An index before the start of an array of unknown bound
+  (`&a[-1] - a`) does not fold in kiln, nor does one past the bound of a
+  completed array, which clang folds too: *dynamic* (WP-4443). (4) A
   static data member of a class template that is explicitly instantiated
-  in a named module's unit, in its purview or its global module fragment,
-  before something its initializer needs is defined waits in kiln for the
-  end of the unit, where it is *early static*. clang emits it at the
-  instantiation, so it is dynamic, at 19 in an implementation unit, at 22
-  also in an interface unit compiled in one step (not when clang compiles
-  the `.pcm`, nor an interface unit at 19). A static local of the purview
-  is dynamic in kiln at 22 as in clang's one-step compile; when clang
-  compiles the `.pcm` it folds it at the end of the unit (WP-5723).
+  in a named module's unit, in its purview or its global module
+  fragment, before something its initializer needs is defined waits in
+  kiln for the end of the unit, where it is *early static*. clang emits
+  it at the instantiation, so it is dynamic, at 19 in an implementation
+  unit, at 22 also in an interface unit compiled in one step (not when
+  clang compiles the `.pcm`, nor an interface unit at 19). A static
+  local of the purview is dynamic in kiln at 22 as in clang's one-step
+  compile; when clang compiles the `.pcm` it folds it at the end of the
+  unit (WP-5723).
   (5) A fold does not read a reference that is not constant: after `int
   &r = a[(int)d];` with a `const double d`, `r` is *early static* and
   `int *p = &r;` is *dynamic*, where clang folds it too. (6) A reference

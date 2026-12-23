@@ -23,12 +23,20 @@ pub enum StaticInit {
     /// initializer ([expr.const]/2). Its value is recorded as the
     /// variable's evaluated value ([`crate::decl::VarEvalState::Value`])
     /// when it has an initializer to evaluate.
+    ///
+    /// `Constant` for a variable defined after a const variable that was
+    /// not constant at its own definition is unproven: it depends on
+    /// which analyses happen to read the variable first (warning options,
+    /// system headers, order, the form of the read); known difference,
+    /// WP-5804 (spec/ast.md §25.1).
     Constant,
     /// Not constant-initialized, but initialized statically all the same
-    /// ([basic.start.static]/3): a scalar or initializer-list initializer
-    /// that folds outside a constant context (clang's
-    /// `ConstantEmitter::tryEmitPrivateForVarInit`). No dynamic
-    /// initializer runs.
+    /// ([basic.start.static]/3): an initializer that folds outside a
+    /// constant context (clang's
+    /// `ConstantEmitter::tryEmitPrivateForVarInit`). Kiln emits no
+    /// dynamic initializer; clang does for some of these variables, with
+    /// the same final value (spec/ast.md §25.1, known difference 1,
+    /// WP-5804), so this is no promise about another compiler.
     EarlyStatic,
     /// Dynamic initialization ([basic.start.dynamic]): an initializer
     /// runs at program start (or on first use, for a static local, or

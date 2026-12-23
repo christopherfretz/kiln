@@ -233,8 +233,7 @@ impl Sema<'_, '_> {
     fn settle_dynamic_init(&mut self, v: DeclId, e: ExprId) {
         // The zero-initialization of a trivial default construction stands
         // without a fold.
-        if self.ast.is_trivial_default_construction(e)
-            || self.fold_static_fallback(e, v).is_none() && !self.awaits_array_bound(e)
+        if self.ast.is_trivial_default_construction(e) || self.fold_static_fallback(e, v).is_none()
         {
             self.ast.decls.set_init_final(v);
             self.settle_static_temporaries(e);
@@ -290,33 +289,6 @@ impl Sema<'_, '_> {
         if !self.has_constant_destruction(v, value, value.is_some()) {
             self.ast.decls.set_dtor_final(v);
         }
-    }
-
-    /// Whether initializer `e`, which makes no call, names an array still of
-    /// unknown bound. clang folds arithmetic on such an array; kiln only
-    /// where its definition is seen (WP-4443), so the fold at the end of
-    /// the unit decides.
-    fn awaits_array_bound(&self, e: ExprId) -> bool {
-        let ast = &self.ast;
-        let (mut stack, mut found) = (vec![e], false);
-        while let Some(x) = stack.pop() {
-            let n = ast.exprs.get(x);
-            match n.kind() {
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr
-                | ExprKind::CXXConstructExpr
-                | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::LambdaExpr => return false,
-                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    found |=
-                        matches!(ast.types.canonical_view(n.ty()), TypeView::IncompleteArray(_));
-                }
-                _ => {}
-            }
-            ast.exprs.children_into(x, &ast.lists, &mut stack);
-        }
-        found
     }
 
     /// Records `eval`, the constant-initialization result of variable `v`,
