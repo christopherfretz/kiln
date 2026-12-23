@@ -76,6 +76,11 @@ static_assert(sizeof(both<int, int>(List<E<32>, int>(), 1, nullptr)) == 2);
 static_assert(sizeof(both<int, int>(List<E<33>, int>(), nullptr, 1)) == 2);
 static_assert(sizeof(both<int>(List<E<34>, int>(), 1, nullptr)) == 2);
 
+// The second argument deduces nothing, the first another type than the list.
+template <class... P> typename Hard<List<P...>>::type hole(List<P...>, P *...);
+template <class L> R<2> hole(L, const int *, int *);
+static_assert(sizeof(hole(List<E<35>, long>(), ip, {})) == 2);
+
 // Nor are the associated constraints checked.
 template <class... P>
   requires(Hard<List<P...>>::value)
@@ -83,6 +88,12 @@ R<1> constrained(List<P...>, Drop<P>...);
 R<2> constrained(...);
 static_assert(sizeof(constrained(List<E<19>>(), 1)) == 2);
 static_assert(sizeof(constrained(List<E<20>>(), nullptr, nullptr)) == 2);
+// The list deduces the explicitly given pack again: nothing extends it.
+template <class... P>
+  requires(Hard<List<P...>>::value)
+R<1> again(List<P...>, typename Box<P>::type *...);
+template <class...> R<2> again(...);
+static_assert(sizeof(again<E<36>>(List<E<36>>(), nullptr, nullptr)) == 2);
 
 // Non-type and template template packs.
 template <int...> struct Ints {};

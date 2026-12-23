@@ -199,3 +199,17 @@ static_assert(sizeof(given<char>(List<char, long>(), nullptr)) == 2);
 static_assert(sizeof(given<char>(List<>(), nullptr)) == 2);
 static_assert(sizeof(given<char, long>(List<char>(), nullptr)) == 2);
 static_assert(sizeof(given<char, long>(List<char, long>(), nullptr, 0)) == 1);
+
+// A pattern that deduces only through a pack expansion inside it: a failed
+// match is a failed deduction.
+template <class... P, class... Q>
+R<1> nested(List<P...>, Pair<typename Box<P>::type, List<Q...>> *...);
+R<2> nested(...);
+static_assert(sizeof(nested(List<char>(), nullptr)) == 2);
+static_assert(sizeof(nested(List<char>(), (Pair<int, List<long>> *)nullptr)) == 1);
+static_assert(sizeof(nested(List<char, long>(), (Pair<int, List<long>> *)nullptr, nullptr)) == 2);
+
+// A target type deduces the packs without a call: no argument is missing.
+template <class... P, class... Q> int target(Pair<P, Q> *...);
+int (*address)(Pair<int, char> *) = target;
+template <> int target(Pair<int, long> *);
