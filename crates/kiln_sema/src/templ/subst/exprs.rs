@@ -2877,14 +2877,11 @@ impl Substituter<'_, '_, '_> {
         };
         let res = self.reflect_dependent_scope_name(e, loc, end);
         if let Some(errors) = errors {
-            let kept = match res {
-                Ok((r, target, nns)) => {
-                    self.sema.note_written_spec_reflect(e, r, target, Some(nns), carry_mark)
-                }
-                Err(_) => {
-                    self.sema.note_written_spec_failed(e, errors);
-                    false
-                }
+            let kept = if let Ok((r, target, nns)) = res {
+                self.sema.note_written_spec_reflect(e, r, target, Some(nns), carry_mark)
+            } else {
+                self.sema.note_written_spec_failed(e, errors);
+                false
             };
             self.sema.finish_carry_node(carry_mark, kept);
         }

@@ -1117,6 +1117,26 @@ impl Writer<'_, '_, '_> {
         }
     }
 
+    /// The template argument lists, cut to the entries the section has.
+    fn ref_arg_lists(&self, map: &[u32], out: &mut RefsRec) {
+        for &(head, lo, hi) in self.s.ast.written_refs.arg_lists() {
+            let mut img_lo = NONE;
+            let mut img_hi = 0u32;
+            for &mapped in &map[lo as usize..hi as usize] {
+                if mapped != NONE {
+                    if img_lo == NONE {
+                        img_lo = mapped;
+                    }
+                    img_hi = mapped + 1;
+                }
+            }
+            if img_lo != NONE && img_lo < img_hi {
+                let h = self.ref_loc(head).unwrap_or(NONE);
+                out.arg_lists.push([h, img_lo, img_hi]);
+            }
+        }
+    }
+
     /// The section (after every other: its declarations are records
     /// already written, its expressions those of bodies already walked).
     pub(super) fn refs_section(&mut self) -> W<()> {
@@ -1203,22 +1223,7 @@ impl Writer<'_, '_, '_> {
         }
         out.reflect_operands
             .extend(t.reflect_operands().iter().map(|id| map[id.index()]).filter(|&id| id != NONE));
-        for &(head, lo, hi) in t.arg_lists() {
-            let mut img_lo = NONE;
-            let mut img_hi = 0u32;
-            for &mapped in &map[lo as usize..hi as usize] {
-                if mapped != NONE {
-                    if img_lo == NONE {
-                        img_lo = mapped;
-                    }
-                    img_hi = mapped + 1;
-                }
-            }
-            if img_lo != NONE && img_lo < img_hi {
-                let h = self.ref_loc(head).unwrap_or(NONE);
-                out.arg_lists.push([h, img_lo, img_hi]);
-            }
-        }
+        self.ref_arg_lists(&map, &mut out);
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
