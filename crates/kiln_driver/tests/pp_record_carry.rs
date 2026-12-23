@@ -2838,3 +2838,927 @@ fn invalid_paste_row_across_pch_snapshot_and_compat_modes() {
         );
     }
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5533_dir_facts_dump_pch_and_existing_dumps_unchanged() {
+    let d = tree(
+        "wp5533",
+        &[
+            ("sub.h", "#pragma once\nint sub_v = 1;\n"),
+            ("im.h", "#define FROM_IM 7\nint im_discarded = 1;\n"),
+            ("hu.h", "#define FROM_HU 3\ninline int hu_v = 2;\n"),
+            (
+                "prefix.h",
+                "#include \"sub.h\"\n#define P_ONE 1\n#if P_ONE || P_UNDEF\n#pragma mark m\n#endif extra\n",
+            ),
+            (
+                "main.cpp",
+                "\
+#if P_ONE || MISSING
+#pragma pack(push, 1)
+#pragma pack(pop)
+#pragma clang deprecated(P_ONE)
+#pragma GCC dependency \"sub.h\"
+_Pragma(\"push_macro(\\\"P_ONE\\\") extra\")
+_Pragma(\"pop_macro(\\\"P_ONE\\\")\")
+int main_v = P_ONE;
+#endif extra
+",
+            ),
+            ("im_main.cpp", "int im_v = FROM_IM;\n"),
+            (
+                "mod.cppm",
+                "\
+module;
+#define ATTR 1
+export module m [[ATTR]];
+import \"hu.h\" [[ATTR]];
+import \"hu.h\"; int after_semi = FROM_HU;
+",
+            ),
+        ],
+    );
+
+    // 1. Build a recording PCH (`prefix.h` includes `sub.h` -> 1 carried inclusion).
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "prefix.h",
+            "-o",
+            "prefix.pch",
+        ],
+    );
+    // Restore under `-fsyntax-only` (real snapshot restore: `carried_incs 2` for `prefix.h` + `sub.h`,
+    // plus `-E` which also supports `-fkiln-dump-pp-record=dir-facts`).
+    for (mode, want_carried) in [("-fsyntax-only", 2usize), ("-E", 0usize)] {
+        let r = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                mode,
+                "-v",
+                "-include-pch",
+                "prefix.pch",
+                "-fkiln-pch-snapshot=load",
+                "-fkiln-dump-pp-record=dir-facts",
+                "main.cpp",
+            ],
+        );
+        if mode == "-fsyntax-only" {
+            assert!(r.stderr.contains("snapshot matches; restoring it"), "{}", r.stderr);
+        }
+        assert!(r.stdout.contains("dir-fact "), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" if unevaluated\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" pragma pragma=discarded\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" pragma pragma=passed_on\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" pragma pragma=executed unused_text\n"), "{mode}: {}", r.stdout);
+        assert!(r.stdout.contains(" endif unused_text\n"), "{mode}: {}", r.stdout);
+        assert!(
+            r.stdout.contains("pragma-op ") && r.stdout.contains(" pragma=executed unused_text\n"),
+            "{mode}: {}",
+            r.stdout
+        );
+        assert!(
+            r.stdout.contains(&format!(
+                " client_skipped 0 carried_incs {want_carried} client_discarded false text_module_dir false\n"
+            )),
+            "{mode}: {}",
+            r.stdout
+        );
+    }
+
+    // 1b. `-imacros` records `include_macros` in both `-E` and `-fsyntax-only`.
+    for mode in ["-E", "-fsyntax-only"] {
+        let im = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                mode,
+                "-imacros",
+                "im.h",
+                "-fkiln-dump-pp-record=dir-facts",
+                "im_main.cpp",
+            ],
+        );
+        assert!(im.stdout.contains(" include_macros\n"), "{mode}: {}", im.stdout);
+    }
+
+    // 2. Non-recording PCH: restore under `-fsyntax-only` gives `carried_incs 0` and `not-carried`.
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "prefix.h",
+            "-o",
+            "prefix_norec.pch",
+        ],
+    );
+    let norec = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "prefix_norec.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-dump-pp-record=dir-facts",
+            "main.cpp",
+        ],
+    );
+    assert!(norec.stderr.contains("snapshot matches; restoring it"), "{}", norec.stderr);
+    assert!(norec.stdout.contains("record incomplete: restored (not-carried"), "{}", norec.stdout);
+    assert!(
+        norec.stdout.contains(
+            " client_skipped 0 carried_incs 0 client_discarded false text_module_dir false\n"
+        ),
+        "{}",
+        norec.stdout
+    );
+
+    // 3. Module directives under `-fsyntax-only` vs `-E`:
+    let mod_parse = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mod.cppm",
+        ],
+    );
+    let mod_parse_lines: Vec<&str> =
+        mod_parse.stdout.lines().filter(|l| l.starts_with("mod-dir ")).collect();
+    assert_eq!(mod_parse_lines.len(), 4, "{mod_parse_lines:?}");
+    assert!(mod_parse_lines[1].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(mod_parse_lines[2].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(!mod_parse_lines[0].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(!mod_parse_lines[3].ends_with(" skipped_attrs"), "{mod_parse_lines:?}");
+    assert!(
+        mod_parse.stdout.contains(" text_module_dir false\n"),
+        "parse mode must keep text_module_dir false: {}",
+        mod_parse.stdout
+    );
+
+    let mod_pp = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-E",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mod.cppm",
+        ],
+    );
+    let mod_pp_lines: Vec<&str> =
+        mod_pp.stdout.lines().filter(|l| l.starts_with("mod-dir ")).collect();
+    assert_eq!(mod_pp_lines.len(), 2, "{mod_pp_lines:?}");
+    assert!(
+        mod_pp.stdout.contains(" text_module_dir true\n"),
+        "-E with non-header module directives must set text_module_dir true: {}",
+        mod_pp.stdout
+    );
+
+    // 4. Existing dump modes contain zero new dir-facts lines.
+    for flag in [
+        "-fkiln-dump-pp-record",
+        "-fkiln-dump-pp-record=source-order",
+        "-fkiln-dump-pp-record=fates",
+    ] {
+        let existing = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                "-E",
+                "-include-pch",
+                "prefix.pch",
+                "-fkiln-pch-snapshot=load",
+                flag,
+                "main.cpp",
+            ],
+        );
+        assert!(
+            !existing.stdout.contains("dir-fact ")
+                && !existing.stdout.contains("mod-dir ")
+                && !existing.stdout.contains("pragma-op ")
+                && !existing.stdout.contains("client-skipped ")
+                && !existing.stdout.contains("dir-facts-summary"),
+            "{flag} must remain unchanged: {}",
+            existing.stdout
+        );
+    }
+}
+
+/// Helper: extract all `client-skipped <file>:<lo>..<file>:<hi>` text slices
+/// from a `-fkiln-dump-pp-record=dir-facts` dump given the file's source text.
+fn client_skipped_slices<'a>(dump: &str, file: &str, src: &'a str) -> Vec<&'a str> {
+    let prefix = format!("client-skipped {file}:");
+    let mid = format!("..{file}:");
+    dump.lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix(&prefix)?;
+            let (lo, hi) = rest.split_once(&mid)?;
+            let lo: usize = lo.parse().ok()?;
+            let hi: usize = hi.parse().ok()?;
+            Some(&src[lo..hi])
+        })
+        .collect()
+}
+
+/// WP-5533: per-range `client_skipped` for valid-code attribute skips
+/// (direct file tokens, macro body, macro argument, mixed, nested, partial
+/// expansion, empty `()` recording nothing, both `written_refs` modes
+/// byte-identical, PCH snapshot round-trip) and fail-closed whole-unit
+/// `client_discarded` for `skip_until`, `skip_function_body`, and every
+/// error-recovery skip loop.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5533_client_skipped_ranges_and_error_recovery_discard() {
+    let valid_src = "\
+[[vendor::x(foo bar 1 2)]] int v1;
+[[vendor::x()]] int v_empty1;
+struct Mu { int k; } mu;
+void tsa_ok() __attribute__((acquire_capability(mu)));
+void tsa_empty() __attribute__((acquire_capability()));
+alignas(16) asm(\"\");
+__attribute__((unused)) asm(\"\");
+[[gnu::unused, vendor::y(a b)]] asm(\"\");
+";
+    let macro_src = "\
+#define MB [[vendor::x(1 2)]]
+#define MA(arg) __attribute__((acquire_capability(arg)))
+#define MM 1 + 2
+#define INN 3 4
+#define OUT [[vendor::x(INN)]]
+#define END_CLAUSE z)
+#define START_CLAUSE [[vendor::x(p
+struct Mu { int k; } mu;
+MB int m_body;
+void m_arg() MA(mu);
+[[vendor::x(a, MM, b)]] int m_mixed;
+OUT int m_nested;
+[[vendor::x(w, END_CLAUSE]] int m_end;
+START_CLAUSE, q)]] int m_start;
+";
+    let tsa_both_src = "\
+struct Mutex { int x; };
+struct Guarded {
+    Mutex mu;
+    int val __attribute__((guarded_by(mu)));
+    int bad __attribute__((guarded_by(1 + )));
+    void lock() __attribute__((acquire_capability(mu))) {}
+    void unlock() __attribute__((release_capability())) {}
+};
+";
+    let pch_hdr = "[[vendor::x(pch arg)]] extern int pch_v;\n";
+    let pch_main = "int use_pch = pch_v;\n";
+
+    let d = tree(
+        "f7-client-skipped",
+        &[
+            ("valid.cpp", valid_src),
+            ("macros.cpp", macro_src),
+            ("tsa.cpp", tsa_both_src),
+            ("pch_attr.h", pch_hdr),
+            ("pch_main.cpp", pch_main),
+            ("err_skip_until.cpp", "int x = (1 + ; int y;\n"),
+            ("err_skip_fn_body.cpp", "void (int) { return; }\n"),
+            ("err_prohibited_attr.cpp", "int (x) [[a]];\n"),
+            ("err_malformed_member.cpp", "struct S { 123; int y; };\n"),
+            ("err_unsupported_decl.cpp", "namespace foo bar ;\n"),
+            ("err_block_template.cpp", "void f() { template<class T> void g() { int k; } }\n"),
+            ("err_block_namespace.cpp", "void f() { namespace N { int k; } }\n"),
+            ("err_skip_if_rest.cpp", "void f() { if (;) if consteval {} }\n"),
+            ("err_finish_replay.cpp", "struct S { void f(int x = 1 2) {} };\n"),
+        ],
+    );
+
+    // 1. All 3 valid-code sites record per-range `client-skipped` with `client_discarded false`,
+    // and empty `()` clauses record nothing.
+    let r_valid = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "valid.cpp",
+        ],
+    );
+    assert!(
+        r_valid.stdout.contains(" client_discarded false "),
+        "valid attribute skips must not set client_discarded:\n{}",
+        r_valid.stdout
+    );
+    assert_eq!(
+        client_skipped_slices(&r_valid.stdout, "valid.cpp", valid_src),
+        vec!["foo bar 1 2", "mu", "16", "(unused)", "a b"],
+        "dump:\n{}",
+        r_valid.stdout
+    );
+
+    // 2. All macro expansion shapes map skipped expanded tokens to their
+    // outermost invocation's file range.
+    let r_macros = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "macros.cpp",
+        ],
+    );
+    assert!(
+        r_macros.stdout.contains(" client_discarded false "),
+        "macro attribute skips must not set client_discarded:\n{}",
+        r_macros.stdout
+    );
+    assert_eq!(
+        client_skipped_slices(&r_macros.stdout, "macros.cpp", macro_src),
+        vec!["MB", "MA(mu)", "a, MM, b", "OUT", "w, END_CLAUSE", "START_CLAUSE, q"],
+        "dump:\n{}",
+        r_macros.stdout
+    );
+
+    // 3. Thread-safety attributes produce byte-identical `dir-facts` and `fates`
+    // dumps whether `-fkiln-written-refs` is on or off (including malformed TSA args).
+    for mode in ["dir-facts", "fates"] {
+        let flag = format!("-fkiln-dump-pp-record={mode}");
+        let off = ok(
+            &d,
+            &["-std=c++26", "--target=x86_64-unknown-linux-gnu", "-fsyntax-only", &flag, "tsa.cpp"],
+        );
+        let on = ok(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                &flag,
+                "tsa.cpp",
+            ],
+        );
+        assert_eq!(
+            off.stdout, on.stdout,
+            "{mode} dump must match with/without -fkiln-written-refs"
+        );
+        if mode == "dir-facts" {
+            assert!(off.stdout.contains(" client_discarded false "), "{}", off.stdout);
+            assert_eq!(
+                client_skipped_slices(&off.stdout, "tsa.cpp", tsa_both_src),
+                vec!["mu", "1 +", "mu"],
+                "{}",
+                off.stdout
+            );
+        }
+    }
+
+    // 4. PCH snapshot round-trip preserves `client_skipped` ranges.
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "pch_attr.h",
+            "-o",
+            "pch_attr.pch",
+        ],
+    );
+    let pch_res = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "pch_attr.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-dump-pp-record=dir-facts",
+            "pch_main.cpp",
+        ],
+    );
+    assert!(pch_res.stderr.contains("snapshot matches; restoring it"), "{}", pch_res.stderr);
+    assert!(pch_res.stdout.contains(" client_discarded false "), "{}", pch_res.stdout);
+    assert_eq!(
+        client_skipped_slices(&pch_res.stdout, "pch_attr.h", pch_hdr),
+        vec!["pch arg"],
+        "{}",
+        pch_res.stdout
+    );
+
+    // 5. Fail-closed whole-unit `client_discarded == true` on `skip_until`,
+    // `skip_function_body`, and every error-recovery bump loop.
+    for (file, extra) in [
+        ("err_skip_until.cpp", &[][..]),
+        ("err_skip_fn_body.cpp", &[][..]),
+        ("err_prohibited_attr.cpp", &[][..]),
+        ("err_malformed_member.cpp", &[][..]),
+        ("err_unsupported_decl.cpp", &[][..]),
+        ("err_block_template.cpp", &["-fclang-compat=22"][..]),
+        ("err_block_namespace.cpp", &[][..]),
+        ("err_skip_if_rest.cpp", &[][..]),
+        ("err_finish_replay.cpp", &[][..]),
+    ] {
+        let mut args = vec![
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+        ];
+        args.extend_from_slice(extra);
+        args.push(file);
+        let r = run(&d, &args);
+        assert_ne!(r.code, 0, "{file} must fail to compile");
+        assert!(
+            r.stdout.contains(" client_discarded true "),
+            "{file} must set client_discarded=true:\nstdout:\n{}\nstderr:\n{}",
+            r.stdout,
+            r.stderr
+        );
+    }
+}
+
+/// WP-5533: cross-unit deduplicated declarations skipped by `module_before_decl`
+/// (both named modules and header units), dropped GNU/C++11/triaged attributes
+/// across all positions and late-parsed replay, out-of-order sort/dedup,
+/// multi-file clauses spanning `#include`, nested brackets, mismatched-clause
+/// diagnostic preservation, `-E` vs full-parse client-fact behavior, and the
+/// end-of-parse error backstop plus recovery sites.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5533_client_skipped_dedup_attrs_diagnostics_and_backstop() {
+    let hdr_dedup = "\
+inline int f() { return VAL; }
+struct S { int a = VAL; };
+";
+    let mod_src = "\
+module;
+#define VAL 1
+#include \"h.h\"
+export module m;
+export inline int g() { return f() + S{}.a; }
+";
+    let mod_main = "\
+import m;
+#define VAL not_declared_anywhere
+#include \"h.h\"
+int main() { return g() + f() + S{}.a; }
+";
+    let hu_hdr = "\
+#define VAL 1
+#include \"h.h\"
+";
+    let hu_main = "\
+import \"hu.h\";
+#define VAL not_declared_anywhere
+#include \"h.h\"
+int main() { return f() + S{}.a; }
+";
+    let attrs_all_src = "\
+__attribute__((unknown_thing(foo, 1 + 2))) int w1;
+__attribute__((unknown_thing(zork))) int w2;
+[[clang::ownership_takes(malloc, 2)]] void own_fn(void*, void*);
+[[gnu::format_matches(printf, 2, \"%d\")]] void fmt_fn(int, const char*);
+__attribute__((argument_with_type_tag(mpi, 1, 2))) void tag_fn(int, void*);
+void param_fn([[vendor::p(p1)]] int a, __attribute__((unk_p(p2))) int b);
+auto lam = []() [[vendor::l(l1)]] { return 1; };
+enum E { E0 [[vendor::e(e1)]] = 1 };
+namespace [[vendor::n(n1)]] N { int x; }
+void stmt_fn(int x) { [[vendor::s(s1)]] if (x) {} }
+using Ty = int [[vendor::t(t1)]];
+struct LateAttr {
+    void f() { [[v::x(1)]] int a; (void)a; }
+    [[v::x(2)]] int b;
+    void def(int x = []() [[v::d(d1)]] { return 0; }()) { (void)x; }
+};
+[[vendor::x(a[1] b)]] int nested_sq;
+void dropped_attr_sites() {
+    auto *p = new int[4] [[deprecated(\"arr\")]];
+    (void)p;
+    try {} [[deprecated(\"tr\")]] catch (...) {}
+    int arr[2] = {1, 2};
+    auto [ sa, [[deprecated(\"sb\")]] sb ] = arr;
+    (void)sa; (void)sb;
+}
+int contract_attr_fn(int x) pre [[deprecated(\"c1\")]] (x > 0) post (r [[deprecated(\"c2\")]] : r > 0) { return x; }
+";
+    let span_inc_hdr = "inc_tok\n";
+    let span_inc_main = "\
+[[vendor::x(before_tok
+#include \"span_inc.h\"
+after_tok)]] int sp_v;
+";
+    let mismatch_top = "\
+[[vendor::x( { ) ]] int v;
+int w = v;
+int z = undeclared1;
+";
+    let mismatch_sq = "\
+[[vendor::x( [ ) ]] int v;
+int w = v;
+int z = undeclared2;
+";
+    let mismatch_cls = "\
+struct C {
+    [[vendor::x( { ) ]] int v;
+    int w = v;
+    int z = undeclared3;
+};
+";
+    let mismatch_sq_gnu = "\
+int v __attribute__((acquire_capability( [ )));
+int w = v;
+int z = undeclared4;
+";
+    let warn_only_enclosing = "[[vendor::x(a ]] int v;\n";
+    let mode_cmp = "[[vendor::x(foo bar 1 2)]] int v;\n";
+    let macro_body_both = "\
+#define MB [[vendor::x(1 2)]]
+MB int m_skip;
+#define KEEP_OR_SKIP 77
+[[vendor::x(KEEP_OR_SKIP)]] int a1;
+int a2 = KEEP_OR_SKIP;
+";
+
+    let d = tree(
+        "wp5533-r3",
+        &[
+            ("h.h", hdr_dedup),
+            ("m.cppm", mod_src),
+            ("mod_main.cpp", mod_main),
+            ("hu.h", hu_hdr),
+            ("hu_main.cpp", hu_main),
+            ("attrs_all.cpp", attrs_all_src),
+            ("span_inc.h", span_inc_hdr),
+            ("span_inc_main.cpp", span_inc_main),
+            ("mismatch_top.cpp", mismatch_top),
+            ("mismatch_sq.cpp", mismatch_sq),
+            ("mismatch_cls.cpp", mismatch_cls),
+            ("mismatch_sq_gnu.cpp", mismatch_sq_gnu),
+            ("warn_only_enclosing.cpp", warn_only_enclosing),
+            ("mode_cmp.cpp", mode_cmp),
+            ("macro_body_both.cpp", macro_body_both),
+            ("sort_pch.h", "struct S { void f() { [[v::x(1)]] int a; } [[v::x(2)]] int b; };\n"),
+            ("sort_pch_main.cpp", "S s;\n"),
+            // Recovery sites & error backstop:
+            ("rec_1.cpp", "nope::a<1+2>::b<3+4>::c x;\n"),
+            ("rec_2.cpp", "typename nope::a<1+2>::type x;\n"),
+            ("rec_3.cpp", "decltype(nope1)::a<1+2>::type x;\n"),
+            ("rec_4.cpp", "struct N {}; struct N<int, 1+2+3> x;\n"),
+            ("rec_5.cpp", "int nope::zed<1+2>::* p;\n"),
+            ("rec_6.cpp", "template<class T> struct A {}; A<int int 4 5 6> x;\n"),
+            ("rec_7.cpp", "struct S { int nope::g() { return 1+2+3; } };\n"),
+            ("rec_8.cpp", "struct S { nope a = 1+2+3; };\n"),
+            ("rec_9.cpp", "struct S { ~T() { return 1+2+3; } int S() { 4+5; } };\n"),
+            ("arm_1.cpp", "enum E { () };\n"),
+            ("arm_2.cpp", "enum E { [] };\n"),
+            ("arm_3.cpp", "enum E { {} };\n"),
+            ("arm_4.cpp", "enum E { ) };\n"),
+            ("arm_5.cpp", "typedef int F() { }\n"),
+            ("arm_6.cpp", "int x = 1 {}\n"),
+            ("arm_7.cpp", "int x = {1} ();\n"),
+            ("arm_8.cpp", "int x = 1 2;\n"),
+            ("err_sema_only.cpp", "int x = undeclared_only;\n"),
+        ],
+    );
+
+    // 1. Named module dedup (`module_before_decl`): records both declarations in `h.h`
+    // (including `VAL`), with `client_discarded false`.
+    let r_mod = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fmodule-file=m=m.cppm",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mod_main.cpp",
+        ],
+    );
+    assert!(r_mod.stdout.contains(" client_discarded false "), "{}", r_mod.stdout);
+    let mod_slices = client_skipped_slices(&r_mod.stdout, "h.h", hdr_dedup);
+    assert_eq!(
+        mod_slices,
+        vec!["inline int f() { return VAL; }", "struct S { int a = VAL; };"],
+        "named module dedup:\n{}",
+        r_mod.stdout
+    );
+
+    // 2. Header-unit twin of dedup: precompile `hu.h`, import it, include `h.h` with bad `VAL`.
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fmodule-header",
+            "hu.h",
+            "-o",
+            "hu.pcm",
+        ],
+    );
+    let r_hu = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fmodule-file=hu.pcm",
+            "-fkiln-dump-pp-record=dir-facts",
+            "hu_main.cpp",
+        ],
+    );
+    assert!(r_hu.stdout.contains(" client_discarded false "), "{}", r_hu.stdout);
+    assert_eq!(
+        client_skipped_slices(&r_hu.stdout, "h.h", hdr_dedup),
+        vec!["inline int f() { return VAL; }", "struct S { int a = VAL; };"],
+        "header unit dedup:\n{}",
+        r_hu.stdout
+    );
+
+    // 3. Dropped GNU/C++11/triaged attributes across all positions, late replay,
+    // out-of-order sort/dedup, and nested brackets.
+    let r_attrs = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "attrs_all.cpp",
+        ],
+    );
+    assert!(r_attrs.stdout.contains(" client_discarded false "), "{}", r_attrs.stdout);
+    assert_eq!(
+        client_skipped_slices(&r_attrs.stdout, "attrs_all.cpp", attrs_all_src),
+        vec![
+            "foo, 1 + 2",
+            "zork",
+            "malloc, 2",
+            "printf, 2, \"%d\"",
+            "mpi, 1, 2",
+            "p1",
+            "p2",
+            "l1",
+            "e1",
+            "n1",
+            "s1",
+            "t1",
+            "1",
+            "2",
+            "d1",
+            "a[1] b",
+            "\"arr\"",
+            "\"tr\"",
+            "\"sb\"",
+            "\"c1\"",
+            "\"c2\"",
+        ],
+        "attrs_all:\n{}",
+        r_attrs.stdout
+    );
+
+    // 4. Out-of-order late-parsed member body vs field attribute sorts cleanly
+    // and survives PCH snapshot write/restore.
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "sort_pch.h",
+            "-o",
+            "sort_pch.pch",
+        ],
+    );
+    let r_sort_pch = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "sort_pch.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-dump-pp-record=dir-facts",
+            "sort_pch_main.cpp",
+        ],
+    );
+    assert!(r_sort_pch.stderr.contains("snapshot matches; restoring it"), "{}", r_sort_pch.stderr);
+    assert!(r_sort_pch.stdout.contains(" client_discarded false "), "{}", r_sort_pch.stdout);
+    assert_eq!(
+        client_skipped_slices(
+            &r_sort_pch.stdout,
+            "sort_pch.h",
+            "struct S { void f() { [[v::x(1)]] int a; } [[v::x(2)]] int b; };\n"
+        ),
+        vec!["1", "2"],
+        "{}",
+        r_sort_pch.stdout
+    );
+
+    // 5. Clause spanning an `#include` records ranges in both files.
+    let r_span = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "span_inc_main.cpp",
+        ],
+    );
+    assert!(r_span.stdout.contains(" client_discarded false "), "{}", r_span.stdout);
+    assert_eq!(
+        client_skipped_slices(&r_span.stdout, "span_inc_main.cpp", span_inc_main),
+        vec!["before_tok", "after_tok"],
+        "span_inc main:\n{}",
+        r_span.stdout
+    );
+    assert_eq!(
+        client_skipped_slices(&r_span.stdout, "span_inc.h", span_inc_hdr),
+        vec!["inc_tok"],
+        "span_inc hdr:\n{}",
+        r_span.stdout
+    );
+
+    // 6. Mismatched brackets inside skipped attribute clauses keep exact
+    // `skip_until` recovery diagnostics and set `client_discarded`.
+    for (file, ident) in [
+        ("mismatch_top.cpp", "undeclared1"),
+        ("mismatch_cls.cpp", "undeclared3"),
+        ("mismatch_sq_gnu.cpp", "undeclared4"),
+    ] {
+        let r = run(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                "-fsyntax-only",
+                "-fkiln-dump-pp-record=dir-facts",
+                file,
+            ],
+        );
+        assert_ne!(r.code, 0, "{file} must diagnose {ident}");
+        assert!(
+            r.stderr.contains(&format!("use of undeclared identifier '{ident}'")),
+            "{file} missing {ident}:\n{}",
+            r.stderr
+        );
+        assert!(
+            !r.stderr.contains("expected ']'") && !r.stderr.contains("expected unqualified-id"),
+            "{file} regressed recovery diagnostics:\n{}",
+            r.stderr
+        );
+        assert!(r.stdout.contains(" client_discarded true "), "{file}:\n{}", r.stdout);
+    }
+    // `[` inside `[[...]]` matches the first `]` of `]]` (matching `skip_until`
+    // and clang 19/22: `expected ']'` at 1:20) and sets `client_discarded`.
+    let r_sq = run(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mismatch_sq.cpp",
+        ],
+    );
+    assert_ne!(r_sq.code, 0);
+    assert!(r_sq.stderr.contains("1:20: error: expected ']'"), "{}", r_sq.stderr);
+    assert!(r_sq.stdout.contains(" client_discarded true "), "{}", r_sq.stdout);
+
+    // 7. Warning-only enclosing closer sets `client_discarded true` with exit 0
+    // (not masked by the error backstop).
+    let r_warn = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "warn_only_enclosing.cpp",
+        ],
+    );
+    assert!(
+        r_warn.stdout.contains(" client_discarded true "),
+        "warning-only enclosing closer must set client_discarded:\n{}",
+        r_warn.stdout
+    );
+
+    // 8. `-E` vs `-fsyntax-only` for client facts (stated K4 exception).
+    let r_parse = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mode_cmp.cpp",
+        ],
+    );
+    assert!(r_parse.stdout.contains(" client_skipped 1 "), "{}", r_parse.stdout);
+    assert!(r_parse.stdout.contains(" client_discarded false "), "{}", r_parse.stdout);
+    let r_pp = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-E",
+            "-fkiln-dump-pp-record=dir-facts",
+            "mode_cmp.cpp",
+        ],
+    );
+    assert!(r_pp.stdout.contains(" client_skipped 0 "), "{}", r_pp.stdout);
+    assert!(r_pp.stdout.contains(" client_discarded false "), "{}", r_pp.stdout);
+
+    // 9. Macro body skipped in one expansion (`MB`, `KEEP_OR_SKIP` in attr)
+    // vs kept in a second expansion (`a2 = KEEP_OR_SKIP`).
+    let r_mb = ok(
+        &d,
+        &[
+            "-std=c++26",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            "-fkiln-dump-pp-record=dir-facts",
+            "macro_body_both.cpp",
+        ],
+    );
+    assert!(r_mb.stdout.contains(" client_discarded false "), "{}", r_mb.stdout);
+    assert_eq!(
+        client_skipped_slices(&r_mb.stdout, "macro_body_both.cpp", macro_body_both),
+        vec!["MB", "KEEP_OR_SKIP"],
+        "{}",
+        r_mb.stdout
+    );
+
+    // 10. All recovery sites and the end-of-parse error backstop set `client_discarded true`.
+    // (`arm_5.cpp` has no error, so it directly pins `skip_function_body` without the backstop.)
+    for (file, expect_err) in [
+        ("rec_1.cpp", true),
+        ("rec_2.cpp", true),
+        ("rec_3.cpp", true),
+        ("rec_4.cpp", true),
+        ("rec_5.cpp", true),
+        ("rec_6.cpp", true),
+        ("rec_7.cpp", true),
+        ("rec_8.cpp", true),
+        ("rec_9.cpp", true),
+        ("arm_1.cpp", true),
+        ("arm_2.cpp", true),
+        ("arm_3.cpp", true),
+        ("arm_4.cpp", true),
+        ("arm_5.cpp", false),
+        ("arm_6.cpp", true),
+        ("arm_7.cpp", true),
+        ("arm_8.cpp", true),
+        ("err_sema_only.cpp", true),
+    ] {
+        let r = run(
+            &d,
+            &[
+                "-std=c++26",
+                "--target=x86_64-unknown-linux-gnu",
+                "-fsyntax-only",
+                "-fkiln-dump-pp-record=dir-facts",
+                file,
+            ],
+        );
+        if expect_err {
+            assert_ne!(r.code, 0, "{file} must fail to compile");
+        } else {
+            assert_eq!(r.code, 0, "{file} expected exit 0:\n{}", r.stderr);
+        }
+        assert!(
+            r.stdout.contains(" client_discarded true "),
+            "{file} must set client_discarded=true:\nstdout:\n{}\nstderr:\n{}",
+            r.stdout,
+            r.stderr
+        );
+    }
+}

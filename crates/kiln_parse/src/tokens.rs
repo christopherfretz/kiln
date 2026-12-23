@@ -388,6 +388,9 @@ pub struct TokenSource<'a, 'sm> {
     alternatives: Vec<(Symbol, Punct)>,
     /// Never drop consumed tokens ([`crate::ParseOptions::keep_tokens`]).
     keep_all: bool,
+    /// Active pin depth preventing [`Self::release`] from dropping tokens
+    /// while a bounded construct's tokens may be recorded as client-skipped.
+    pin_depth: u32,
     /// The delivered tokens' rows ([`crate::ParseOptions::token_table`]);
     /// `None` when the option is off.
     rows: Option<Vec<TokenRow>>,
@@ -434,6 +437,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             events: VecDeque::new(),
             alternatives,
             keep_all: false,
+            pin_depth: 0,
             rows: None,
             pragma_identifiers: Vec::new(),
             ns_rewrites: None,
@@ -580,6 +584,23 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         self.pp
     }
 
+    /// Whether the preprocessor is currently capturing a `PpRecord`.
+    pub(crate) fn has_pp_record(&self) -> bool {
+        self.pp.record().is_some()
+    }
+
+    /// Notes in the `PpRecord` that the parser discarded delivered tokens
+    /// unparsed without a bounded valid-code range (WP-5533).
+    pub(crate) fn note_client_discarded(&self) {
+        self.pp.note_client_discarded();
+    }
+
+    /// Records a bounded file byte range `[lo, end)` of delivered tokens that
+    /// the parser skipped unparsed on valid code (WP-5533).
+    pub(crate) fn note_client_skipped(&mut self, lo: Loc, end: Loc) {
+        self.pp.note_client_skipped(lo, end);
+    }
+
     /// The token at absolute index `i` (`Eof` past the end). An index
     /// already released reads as the oldest token kept.
     #[inline]
@@ -615,10 +636,24 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         self.toks[i.saturating_sub(self.base)]
     }
 
+    /// Prevents [`Self::release`] from dropping consumed tokens until the
+    /// matching [`Self::unpin_tokens`] call.
+    pub(crate) fn pin_tokens(&mut self) {
+        self.pin_depth += 1;
+    }
+
+    /// Releases one pin acquired by [`Self::pin_tokens`].
+    pub(crate) fn unpin_tokens(&mut self, pos: usize) {
+        self.pin_depth = self.pin_depth.saturating_sub(1);
+        if self.pin_depth == 0 {
+            self.release(pos);
+        }
+    }
+
     /// Drops the tokens before `pos - KEEP_BEHIND` (the parser is at
     /// `pos` and never rewinds).
     pub fn release(&mut self, pos: usize) {
-        if self.keep_all {
+        if self.keep_all || self.pin_depth > 0 {
             return;
         }
         let keep_from = pos.saturating_sub(KEEP_BEHIND);

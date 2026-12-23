@@ -1091,6 +1091,7 @@ impl Parser<'_, '_> {
     /// each specifier is reported at its `[[` and skipped unparsed.
     pub(crate) fn discard_prohibited_cxx11_attrs(&mut self) {
         while self.at_cxx11_attr() {
+            self.note_client_discarded();
             let at = self.bump().span.lo;
             let mut depth = 1usize;
             while depth > 0 {
@@ -1112,7 +1113,7 @@ impl Parser<'_, '_> {
     /// Parses and discards attributes (where kiln does not yet attach them).
     pub(crate) fn skip_attributes(&mut self) {
         let mut v = Vec::new();
-        self.parse_attributes(&mut v);
+        self.with_dropped_attr_args(|p| p.parse_attributes(&mut v));
     }
 
     /// At an attribute-specifier-seq (`[[...]]`, `alignas(...)` and GNU
@@ -1162,7 +1163,7 @@ impl Parser<'_, '_> {
             } else if self.at_kw(Kw::Alignas) {
                 let at = self.bump().span.lo;
                 if self.eat(Punct::LParen).is_some() {
-                    self.skip_until(&[Punct::RParen], false, true);
+                    self.skip_balanced_clause_recording(Punct::RParen);
                 }
                 let d = self.s.diag(DiagId::parse_attribute_ignored, at).arg("alignas");
                 self.emit(d);
@@ -1170,7 +1171,7 @@ impl Parser<'_, '_> {
                 let at = self.bump().span.lo;
                 gnu_at.get_or_insert(at);
                 if self.eat(Punct::LParen).is_some() {
-                    self.skip_until(&[Punct::RParen], false, true);
+                    self.skip_balanced_clause_recording(Punct::RParen);
                 }
             } else {
                 break;
@@ -1188,7 +1189,7 @@ impl Parser<'_, '_> {
     /// and `...` are skipped.
     fn ignore_asm_attribute(&mut self, scope: Option<Symbol>, name: Symbol, loc: Loc) {
         if self.eat(Punct::LParen).is_some() {
-            self.skip_until(&[Punct::RParen], false, true);
+            self.skip_balanced_clause_recording(Punct::RParen);
         }
         self.eat(Punct::Ellipsis);
         let syms = self.s.ast.symbols();
@@ -1435,6 +1436,7 @@ impl Parser<'_, '_> {
             let gsl = scope.is_some_and(|s| self.s.ast.symbols().as_str(s) == "gsl")
                 && matches!(text.as_str(), "Owner" | "Pointer");
             let check_count = matches!(sink, AttrSink::Sema(_));
+            let arg_mark = self.begin_attr_arg_capture();
             let args = if (scope.is_none() || clang_assume) && text == "assume" {
                 self.parse_assume_arg(name)
             } else if gsl && self.at(Punct::LParen) {
@@ -1489,13 +1491,14 @@ impl Parser<'_, '_> {
                 // tokens, skipped unparsed; only `unknown attribute 'x'
                 // ignored` follows ([dcl.attr.grammar]/6).
                 self.bump();
-                self.skip_until(&[Punct::RParen], false, true);
+                self.skip_balanced_clause_recording(Punct::RParen);
                 Some(Vec::new())
             } else if let Some(rule) = self.table_rule(AttrSyntax::Cxx11, scope, name) {
                 self.parse_table_attr_args(AttrSyntax::Cxx11, scope, name, rule, loc, check_count)
             } else {
                 self.parse_counted_attr_args(AttrSyntax::Cxx11, scope, name, loc, check_count)
             };
+            let arg_end = self.pos();
             // [dcl.attr.grammar]/4: an attribute pack expansion needs an
             // attribute that allows one, and none does (clang reports it
             // at the token after the `...` and keeps the attribute).
@@ -1522,6 +1525,7 @@ impl Parser<'_, '_> {
                 }
                 _ => None,
             };
+            self.finish_attr_arg_capture(arg_mark, arg_end, self.attr_keeps_args(kept));
             self.note_parsed_attr(kept);
             if record_clauses {
                 clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
@@ -1652,7 +1656,9 @@ impl Parser<'_, '_> {
             // list, and the closing `))` below report what follows.
             let Some(name) = self.attr_name() else { break };
             let loc = self.bump().span.lo;
+            let arg_mark = self.begin_attr_arg_capture();
             let args = self.parse_gnu_attr_args(name, loc, decl, check_count);
+            let arg_end = self.pos();
             let item_last = self.prev_lo();
             let kept = if let AttrSink::Sema(out) = &mut sink
                 && let Some(args) = args
@@ -1664,6 +1670,7 @@ impl Parser<'_, '_> {
             } else {
                 None
             };
+            self.finish_attr_arg_capture(arg_mark, arg_end, self.attr_keeps_args(kept));
             self.note_parsed_attr(kept);
             if record_clauses {
                 clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
@@ -1774,6 +1781,16 @@ impl Parser<'_, '_> {
             p.take_into(out);
             p.capture_until(&[Punct::RParen], out, false, true);
         });
+        // Record the same skipped-argument range as when `records_written_refs`
+        // is off (WP-5533): `replay_tsa_args` drops all diagnostics, so the
+        // preprocessing record must match in both modes.
+        if buf.toks.len() >= 2
+            && Self::punct_of(buf.toks[buf.toks.len() - 1]) == Some(Punct::RParen)
+        {
+            self.record_client_skipped_tokens(&buf.toks[1..buf.toks.len() - 1]);
+        } else {
+            self.note_client_discarded();
+        }
         let end = buf.toks.last().map_or(self.loc(), |t| t.span.hi);
         let toks = buf.finish(end);
         if let Some(c) = self.late.last_mut()
@@ -1792,6 +1809,7 @@ impl Parser<'_, '_> {
     /// is remembered (nothing instantiates them), and the attribute keeps
     /// no argument.
     pub(crate) fn replay_tsa_args(&mut self, toks: crate::class::LateToks) {
+        let saved_suppress = std::mem::replace(&mut self.suppress_client_discard, true);
         self.begin_replay_late(toks);
         self.s.diags.hold();
         let from = self.s.diags.held_len();
@@ -1815,6 +1833,7 @@ impl Parser<'_, '_> {
         }
         self.s.diags.release();
         self.finish_replay();
+        self.suppress_client_discard = saved_suppress;
     }
 
     /// Whether attribute name `name` is `enable_if` or `diagnose_if` (or
@@ -1857,7 +1876,7 @@ impl Parser<'_, '_> {
             return self.parse_availability_args(open);
         }
         if !takes_expr_args(&text) {
-            self.skip_until(&[Punct::RParen], false, true);
+            self.skip_balanced_clause_recording(Punct::RParen);
             return Some(Vec::new());
         }
         if takes_type_arg(&text) {
@@ -2194,7 +2213,11 @@ impl Parser<'_, '_> {
         let kw_tok = self.bump();
         let loc = kw_tok.span.lo;
         let is_c11 = self.spelling_of(&kw_tok) == "_Alignas";
-        let Some(open) = self.expect(Punct::LParen) else { return };
+        let arg_mark = self.begin_attr_arg_capture();
+        let Some(open) = self.expect(Punct::LParen) else {
+            self.finish_attr_arg_capture(arg_mark, self.pos(), true);
+            return;
+        };
         let begin = self.tok().span.lo;
         // clang `ParseAlignArgument`: `isTypeIdInParens`, the same test as
         // `sizeof(...)`, so a class template's injected-class-name
@@ -2209,13 +2232,16 @@ impl Parser<'_, '_> {
         let arg = arg.map(|a| self.s.act_on_alignas_operand(a, ellipsis, begin));
         if let Some(None) = arg {
             self.expect_closing(Punct::RParen, Punct::LParen, open);
+            self.finish_attr_arg_capture(arg_mark, self.pos(), false);
             return;
         }
         let Some(arg) = arg.flatten() else {
             self.skip_until(&[Punct::RParen], false, true);
+            self.finish_attr_arg_capture(arg_mark, self.pos(), false);
             return;
         };
         self.expect_closing(Punct::RParen, Punct::LParen, open);
+        let arg_end = self.pos();
         self.note_non_gluing_rparen();
         let last = self.prev_lo();
         let name = self.s.intern(if is_c11 { "_Alignas" } else { "alignas" });
@@ -2237,6 +2263,7 @@ impl Parser<'_, '_> {
             }
             AttrSink::Dropped(None) => None,
         };
+        self.finish_attr_arg_capture(arg_mark, arg_end, self.attr_keeps_args(kept));
         if self.s.ast.clause_extents.is_on() {
             self.s.ast.clause_extents.record_attr_specifier(
                 kiln_ast::clause_extents::AttrSpecifierSyntax::Alignas,
@@ -2251,5 +2278,19 @@ impl Parser<'_, '_> {
                 }],
             );
         }
+    }
+
+    /// True if `kept` retains the parsed attribute's arguments on an AST node
+    /// for semantic effect; `false` when the attribute was dropped (`None`)
+    /// or kept only as an ignored `TRIAGED` stub (even when index operands are
+    /// retained for count/range checks, other arguments such as leading
+    /// identifiers remain ignored), in which case its argument clause is
+    /// recorded in `PpRecord::client_skipped` (WP-5533).
+    fn attr_keeps_args(&self, kept: Option<AttrId>) -> bool {
+        if self.dropping_attr_args {
+            return false;
+        }
+        let Some(a) = kept else { return false };
+        self.s.ast.attrs.get(a).kind != kiln_ast::attr::AttrKind::TRIAGED
     }
 }

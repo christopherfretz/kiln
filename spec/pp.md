@@ -2205,20 +2205,65 @@ and each argument-ending `,` of every function-like invocation (and the
 stringized-then-pragma `_Pragma` forms yield exact `Invoked` /
 `Directive { exp }` fates across separate argument/scratch expansion
 entries), whether each expansion that tested `__VA_OPT__` took it, and
-each directive's `#` and end of line. The rest comes from the tables
+each directive's `#` and end of line, a parallel byte per `#`-directive
+line (`FateLog::dir_info`, WP-5533) carrying its 24-variant `DirLineKind`
+(bits 0–4, including `IncludeMacros` for `-imacros` in `<built-in>`),
+bit 5 (`unused_text`: the rest of the line held text that was parsed and
+not used — left-over tokens including `#else` with trailing tokens reached
+while skipping after an earlier arm was taken, or `#pragma clang
+deprecated` / `final` / `restrict_expansion`), and bits 6–7
+(`PragmaDisposition`: `None` when a builtin pragma handler reported no
+effect, `Executed` / `Discarded` / `PassedOn` on `#pragma` lines; or bit 6
+`unevaluated_operand` on `#if` / `#elif` / `#embed` lines, including
+`__has_embed` / `#embed` with an unknown parameter), the top bits
+of `FateLog::pragma_ops` (bit 29 `unused_text`, bits 30–31
+`PragmaDisposition`, bit 28 reserved `0`) for `_Pragma(...)`, a
+separate table `FateLog::mod_dirs` (`(first_tok_lo, end_after_semi,
+flags)` with bit 0 for skipped tokens/attributes before `;`) for module
+and import directives whose tokens were not delivered in `runs` (all of
+them under the parse; header-unit imports under `-E`), and a sorted,
+deduplicated table `FateLog::client_skipped: Vec<(Loc, Loc)>` of bounded
+file byte ranges where the parser skipped delivered tokens unparsed on
+valid code (every dropped or argument-dropping unknown or known-and-ignored
+attribute across `[[ ]]`, `__attribute__(( ))`, and `alignas(...)`, including
+the 26 thread-safety attributes in both `written_refs` modes and ignored
+attribute arguments on `asm`-declarations, plus cross-unit deduplicated
+declarations skipped by `module_before_decl` for named modules and header
+units; macro-expanded skipped tokens map to the outermost invocation's file
+span, and macro copies whose outermost invocation intersects a `client_skipped`
+range contribute `Unknown { ClientSkipped }` rather than a delivered `Yes`;
+under `-E` no parser runs and neither `client_skipped` nor `client_discarded`
+is written). Dead directives
+inside skipped groups and `-x assembler-with-cpp` passthrough `#` lines
+record no row in `dirs` / `dir_info` (so macro arguments on assembler
+passthrough lines carry `Delivered` fates rather than `Directive` fates,
+bringing `check_fates` mismatches to 0); active closing `#elif*` / `#else` /
+`#endif` lines record their own `#`.
+Restoring a PCH snapshot's record also sets `FateLog::carried_incs`
+(`PpRecord::carried_inclusions()`), the count of leading `incs()`
+rows read when the prefix was built (not encoded; `0` without a restored
+record). The rest comes from the tables
 above and the source manager's argument entries, in an index built on
 the first query and rebuilt when the record has grown (it keeps, per
 delivered run, the previous run's last token in delivery order:
 `run_prev`, one location per run). Carried by a PCH snapshot with the
 record (WP-5043, `FORMAT_VERSION` 306; `pragma_ops` added in WP-4972,
-`FORMAT_VERSION` 318; the index is not carried, the first query builds
-it): a record carried with the snapshot answers through the prefix
+`FORMAT_VERSION` 318; `dir_info`, `mod_dirs`, and `client_skipped` added
+in WP-5533, `FORMAT_VERSION` 354; the index is not carried, the first query
+builds it): a record carried with the snapshot answers through the prefix
 exactly as the compile with the header as `-include` (the restore keeps
 every `Loc`, `FileId`, `Symbol` and row index, so the logs need no
 remapping), and is complete. The restore checks the logs against the
-restored source manager: every `ExpIx` in range; every carried location
+restored source manager: every `ExpIx` in range (masking the top 4 bits
+of `pragma_ops` and rejecting bit 28); `dir_info.len() == dirs.len()`
+with every kind in range and high bits valid for the kind; every
+`mod_dirs` row in one file buffer range with no unknown flag bits; every
+`client_skipped` row a non-empty file buffer range in strictly sorted
+(deduplicated) order; no
+unknown bits in `SharedFlags`; every carried location
 (each `(`, `,`, `_Pragma` paren and operand, both ends of each directive
-line and of each run, the end of the last delivered token) allocated in
+line, module directive, client-skipped range, and run, the end of the last
+delivered token) allocated in
 it; a directive line's `#` a file location at or before its end, both in
 one buffer range (the range the directive was lexed in, a virtual
 prefix's, an overlay's or an included file's alike; `#line` changes
@@ -2227,7 +2272,14 @@ and a run's ends in one buffer range or expansion entry, in order. A
 damaged log refuses the snapshot, which replays the header. A prefix
 restored without a record is `RESTORED` (cause `not-carried`,
 "Coverage"), so every list ends with `Unrecorded`. The logs add about
-21% to a recording PCH's record (spec/pch.md version 306/318).
+21% to a recording PCH's record (spec/pch.md version 306/318/354).
+Accessors: `PpRecord::dir_facts()`, `PpRecord::mod_dirs()`,
+`PpRecord::pragma_op_facts()`, `PpRecord::client_skipped()`,
+`PpRecord::carried_inclusions()`, `PpRecord::has_text_module_directive()`,
+and `PpRecord::dump_dir_facts(sm, interner)`
+(`-fkiln-dump-pp-record=dir-facts`, working under both `-E` and
+`-fsyntax-only` without altering `-fkiln-dump-pp-record`, `=source-order`,
+or `=fates`). All return empty / `0` on a `Structure` record.
 Cost on the all-headers unit (every libc++ header, `-std=c++26
 -stdlib=libc++ -fsyntax-only -fkiln-pp-record`, release): `bytes()`
 19,786,161 to 24,504,785 (+4.7 MB, +23.8%), peak RSS about 118.6 to
@@ -2499,13 +2551,27 @@ guard or once mark of the prefix; so are the prefix's condition
 reads, queries and stack events, and a `Pop` of a name pushed in the
 prefix has no `push_of`.
 
-Two record-level statuses sit beside the gaps (not in `gaps()`, carried
-with the record in the same flag byte): `has_preprocessing_error()`
-(WP-5344) when preprocessing emitted an error or fatal diagnostic, and
+Four record-level statuses sit beside the gaps (not in `gaps()`, carried
+with the record in the same flag word): `has_preprocessing_error()`
+(WP-5344) when preprocessing emitted an error or fatal diagnostic,
 `stopped_early()` (WP-5422) when the preprocessor's consumer stopped
-reading tokens before the end of the input. The parser does so at a
-fatal error (the error limit, `-Wfatal-errors`, any fatal diagnostic)
-and calls `Preprocessor::note_stopped_early`; the input is not drained,
+reading tokens before the end of the input, `client_discarded()`
+(WP-5533, set by `Preprocessor::note_client_discarded` or
+`PpRecord::note_client_discarded`) when the consumer discarded one or
+more delivered tokens without a bounded range (any unit in which the front end
+reported an error sets `client_discarded` at end of parse as a fail-closed
+backstop; `skip_until`, `skip_to_semi`, `skip_function_body`,
+`skip_malformed_decl`, every other recovery skip loop, and dropped captured
+bodies set it themselves, also on warning-only paths, and unclosed or
+unmappable valid-code skips fall back to it), and `has_text_module_directive()`
+(WP-5533, set when preprocessing-only text mode recognizes a module or import
+directive left as text without parsing its `;` or attributes). Bounded
+valid-code skips (dropped attribute argument clauses and cross-unit
+deduplicated declarations) are recorded in `client_skipped()` instead of
+setting `client_discarded()`; under `-E` no parser runs so neither is written.
+The parser sets `stopped_early()`
+at a fatal error (the error limit, `-Wfatal-errors`, any fatal diagnostic)
+via `Preprocessor::note_stopped_early`; the input is not drained,
 so the rest of the main file, and every file it would include, is not
 in the record. It is set even when only the end-of-file token was left.
 

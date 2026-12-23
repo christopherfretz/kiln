@@ -124,6 +124,9 @@ record_methods! {
     /// The named causes match `RESTORED` (WP-5043), and the carried fate
     /// logs hold against the restored source manager (`FateLog::check`).
     fn check_restored_and_fates(&self, sm: &SourceManager) -> Result<(), &'static str> {
+        if self.flags.raw() & !super::KNOWN_SHARED_FLAGS_MASK != 0 {
+            return Err("the record flags contain unknown bits");
+        }
         let why = self.why();
         if !why.known() || why.is_empty() == self.flags.get().contains(RecordFlags::RESTORED) {
             return Err("the restored causes mismatch the RESTORED flag");
@@ -391,9 +394,10 @@ impl Preprocessor<'_, '_> {
             (PpRecordScope::Full, PpRecordScope::Full)
             | (PpRecordScope::Structure, PpRecordScope::Structure) => {}
         }
-        // The prefix's fate logs came with it (WP-5043): its runs were
-        // received when the PCH was built.
-        rec.fates.restored_from_snapshot();
+        // The prefix's fate logs came with it (WP-5043): its runs and
+        // inclusion rows were read when the PCH was built.
+        let incs = rec.incs.len();
+        rec.fates.restored_from_snapshot(incs);
         rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         rec.set_skipped_include_lookup(self.resolver.skipped_include_lookup());

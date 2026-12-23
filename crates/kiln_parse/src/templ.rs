@@ -1736,6 +1736,9 @@ impl Parser<'_, '_> {
         }
         // Recover to the list's end found by lookahead.
         if let Some((close, _)) = end {
+            if self.pos() < close && !self.at_eof() {
+                self.note_client_discarded();
+            }
             while self.pos() < close && !self.at_eof() {
                 self.bump();
             }

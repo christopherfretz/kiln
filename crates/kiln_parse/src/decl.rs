@@ -513,6 +513,9 @@ impl Parser<'_, '_> {
 
     /// Skips a declaration kiln does not parse: to a `;`, or past a
     /// top-level `{ ... }` (and a `;` right after it).
+    /// Every reachable caller is behind a syntax error, so the end-of-parse
+    /// error backstop also sets `client_discarded` (making per-arm removals
+    /// equivalent on error-only paths).
     pub(crate) fn skip_unsupported_declaration(&mut self) {
         loop {
             match Self::punct_of(self.tok()) {
@@ -522,6 +525,7 @@ impl Parser<'_, '_> {
                     return;
                 }
                 Some(Punct::LBrace) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RBrace], false, true);
                     self.eat(Punct::Semi);
@@ -529,14 +533,17 @@ impl Parser<'_, '_> {
                 }
                 Some(Punct::RBrace) => return,
                 Some(Punct::LParen) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RParen], false, true);
                 }
                 Some(Punct::LSquare) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RSquare], false, true);
                 }
                 _ => {
+                    self.note_client_discarded();
                     self.bump();
                 }
             }
@@ -3080,6 +3087,9 @@ impl Parser<'_, '_> {
         if inst {
             self.s.act_explicit_inst_end();
         }
+        if self.pos() <= close && self.tok().kind != TokKind::Eof {
+            self.note_client_discarded();
+        }
         while self.pos() <= close && self.tok().kind != TokKind::Eof {
             self.bump();
         }
@@ -4380,6 +4390,9 @@ impl Parser<'_, '_> {
             Ok(Some(q)) if self.pos() == star => Some(q),
             _ => {
                 d.invalid = true;
+                if self.pos() < star && !self.at_eof() {
+                    self.note_client_discarded();
+                }
                 while self.pos() < star && !self.at_eof() {
                     self.bump();
                 }

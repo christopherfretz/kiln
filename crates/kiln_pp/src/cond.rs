@@ -70,6 +70,15 @@ pub trait IfContext {
     fn report_include_guards(&mut self, must_true: u64, must_false: u64) {
         let _ = (must_true, must_false);
     }
+    /// Notes that the condition evaluator parsed an operand without
+    /// evaluating it (a short-circuited `&&` / `||` / `?:` branch or the
+    /// discarded left-hand side of `,`, WP-5533).
+    #[doc(hidden)]
+    fn note_unevaluated_operand(&mut self) {}
+    /// Notes that the condition line had trailing tokens left unparsed after
+    /// the expression (WP-5533).
+    #[doc(hidden)]
+    fn note_unused_text(&mut self) {}
 }
 
 /// Evaluates the controlling expression of `#if` / `#elif`.

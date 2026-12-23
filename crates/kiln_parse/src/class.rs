@@ -566,6 +566,7 @@ impl Parser<'_, '_> {
     /// Skips a function body (an optional `try`, a ctor-initializer, the
     /// compound statement and handlers) that will not be parsed.
     pub(crate) fn skip_function_body(&mut self) {
+        self.note_client_discarded();
         let is_try = self.eat_kw(Kw::Try).is_some();
         if self.at(Punct::Colon) {
             self.skip_until(&[Punct::LBrace], true, false);
@@ -612,6 +613,7 @@ impl Parser<'_, '_> {
         loop {
             match Self::punct_of(self.tok()) {
                 Some(Punct::LBrace) => {
+                    self.note_client_discarded();
                     self.bump();
                     self.skip_until(&[Punct::RBrace], false, true);
                     if self.at(Punct::Comma) || self.at(Punct::LBrace) || self.at_kw(Kw::Try) {
@@ -621,6 +623,7 @@ impl Parser<'_, '_> {
                     return;
                 }
                 Some(Punct::LParen | Punct::LSquare) => {
+                    self.note_client_discarded();
                     let close = if self.at(Punct::LParen) { Punct::RParen } else { Punct::RSquare };
                     self.bump();
                     self.skip_until(&[close], false, true);
@@ -632,6 +635,7 @@ impl Parser<'_, '_> {
                 }
                 _ if self.at_eof() => return,
                 _ => {
+                    self.note_client_discarded();
                     self.bump();
                 }
             }
@@ -946,6 +950,9 @@ impl Parser<'_, '_> {
 
     /// Skips what is left of the saved tokens and ends the replay.
     pub(crate) fn finish_replay(&mut self) {
+        if !self.at_eof() {
+            self.note_client_discarded();
+        }
         while !self.at_eof() {
             self.bump();
         }
@@ -1890,6 +1897,8 @@ impl Parser<'_, '_> {
             && self.s.ast.decls.get(field).kind() == DeclKind::Field
         {
             self.push_late(LateItem::Nsdmi { field, toks: buf.finish(end) });
+        } else if !buf.toks.is_empty() {
+            self.note_client_discarded();
         }
     }
 
@@ -2403,6 +2412,8 @@ impl Parser<'_, '_> {
                 }
                 if let Some(f) = target.or(parts.friend_decl) {
                     self.push_late(LateItem::Method { f, parts });
+                } else {
+                    self.note_client_discarded();
                 }
             }
             if let Some(level) = self.member_depr.take() {
@@ -2536,10 +2547,12 @@ impl Parser<'_, '_> {
                 None
             }
         };
-        if !parts.is_empty()
-            && let Some(f) = target
-        {
-            self.push_late(LateItem::Method { f, parts });
+        if !parts.is_empty() {
+            if let Some(f) = target {
+                self.push_late(LateItem::Method { f, parts });
+            } else {
+                self.note_client_discarded();
+            }
         }
         if self.at(Punct::Equal) {
             // clang `ParseCXXInlineMethodDef`: an in-class `= default` /
@@ -2600,6 +2613,8 @@ impl Parser<'_, '_> {
             if let Some(toks) = late_contracts {
                 self.push_late(LateItem::Contracts { f, toks });
             }
+        } else if !buf.toks.is_empty() || late_contracts.is_some() {
+            self.note_client_discarded();
         }
         // One `;` may follow a member function definition; before C++11
         // clang's `ConsumeExtraSemi(AfterMemberFunctionDefinition)` reports

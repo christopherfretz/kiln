@@ -1278,6 +1278,9 @@ impl Job<'_> {
                 if a.dump_pp_record_fates {
                     result.output.push_str(&r.dump_fates(sm, interner, &received));
                 }
+                if a.dump_pp_record_dir_facts {
+                    result.output.push_str(&r.dump_dir_facts(sm, interner));
+                }
             }
         } else {
             let opts = PrintOptions {
