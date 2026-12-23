@@ -50,9 +50,27 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Marks entry `id` as the name of a `^^` operand (spec/ast.md §18.4.1).
+    pub fn mark_reflect_operand(&mut self, id: Option<WrittenRefId>) -> Option<WrittenRefId> {
+        self.ast.written_refs.set_reflect_operand(id?);
+        id
+    }
+
     /// Records the operand name `written` of the reflection `r`, which
     /// names `target`; `walk` is the walk of the lookup that found it.
     pub(crate) fn note_written_reflect_target(
+        &mut self,
+        r: ExprId,
+        written: Option<ReflectName>,
+        target: Target,
+        walk: Option<WalkProvenance>,
+        nns: Option<NnsId>,
+    ) -> Option<WrittenRefId> {
+        let id = self.push_written_reflect_target(r, written, target, walk, nns);
+        self.mark_reflect_operand(id)
+    }
+
+    fn push_written_reflect_target(
         &mut self,
         r: ExprId,
         written: Option<ReflectName>,
@@ -132,7 +150,8 @@ impl Sema<'_, '_> {
         tid: Option<TemplateIdRecognitionId>,
     ) {
         let Some(ReflectName { at, q }) = written else { return };
-        if let Some(id) = self.note_written_name(Some(e), at, RefRole::Expr, q, false) {
+        let id = self.note_written_name(Some(e), at, RefRole::Expr, q, false);
+        if let Some(id) = self.mark_reflect_operand(id) {
             self.link_template_id_expr_entry(tid, id, Some(e));
         }
     }
@@ -141,7 +160,8 @@ impl Sema<'_, '_> {
     /// (`^^S::S`): the entry is unresolved.
     pub fn note_written_reflect_unresolved(&mut self, written: Option<ReflectName>) {
         if let Some(ReflectName { at, q }) = written {
-            self.note_written_decl_name_at(at, None, RefRole::Expr, q, false);
+            let id = self.note_written_decl_name_at(at, None, RefRole::Expr, q, false);
+            self.mark_reflect_operand(id);
         }
     }
 

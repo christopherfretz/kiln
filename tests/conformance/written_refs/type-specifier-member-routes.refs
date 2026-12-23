@@ -9,9 +9,9 @@
 19:35-19:39  expr  'call' -> Base::call@9:24 found=W<int>::call@13:15 q=specifier:19:15 in=static_assert@19:1 routes=member(W<int>@12:26->W<int>::call@13:15),member(W<int>@12:26->W<int>::call@14:24)
 20:24-20:25  template  'W' -> W@12:26 in=static_assert@20:1 routes=ord(::->W@12:26)
 20:35-20:39  expr  'call' -> W<int>::call@14:24 q=specifier:20:15 in=static_assert@20:1 routes=member(W<int>@12:26->W<int>::call@13:15),member(W<int>@12:26->W<int>::call@14:24)
-21:19-21:20  template  'W' -> W@12:26 in=static_assert@21:1 routes=ord(::->W@12:26)
+21:19-21:20  template  'W' -> W@12:26 op=^^ in=static_assert@21:1 routes=ord(::->W@12:26)
 21:29-21:34  expr  'value' -> Base::value@7:24 q=specifier:21:15 in=static_assert@21:1 routes=member(W<int>@12:26->Base::value@7:24)
-22:33-22:34  template  'W' -> W@12:26 in=FromSplice@22:7 routes=ord(::->W@12:26)
+22:33-22:34  template  'W' -> W@12:26 op=^^ in=FromSplice@22:7 routes=ord(::->W@12:26)
 22:43-22:49  type  'result' -> Base::result@8:9 q=specifier:22:29 in=FromSplice@22:7 routes=member(W<int>@12:26->Base::result@8:9)
 25:19-25:20  type  'T' -> T@24:16 in=from_decltype@24:33
 25:25-25:30  expr  'value' -> (dependent) q=specifier:25:10 in=from_decltype@24:33 dep-lookup=type-member

@@ -44,13 +44,15 @@ fn parse<R>(src: &str, read: impl FnOnce(&Ast, &SourceManager, FileId) -> R) -> 
 }
 
 /// The rows of line `line`, without what says where the row is: its
-/// range, its qualifier's position and the enclosing declaration; and
-/// without the operator `&` that a control takes an address with.
+/// range, its qualifier's position and the enclosing declaration; without
+/// the mark ([`marks`] counts it), and without the operator `&` that a
+/// control takes an address with.
 fn rows(dump: &str, line: usize) -> Vec<String> {
     let at = format!("{line}:");
     let place = |w: &str| {
         w.starts_with("in=")
             || w.starts_with("spec=")
+            || w == "op=^^"
             || (w.starts_with("q=") && !w.starts_with("q=specifier"))
     };
     dump.lines()
@@ -66,6 +68,12 @@ fn rows(dump: &str, line: usize) -> Vec<String> {
         })
         .filter(|r| !r.starts_with("operator '&'"))
         .collect()
+}
+
+/// How many entries of line `line` are marked as the operand of a `^^`.
+fn marks(dump: &str, line: usize) -> usize {
+    let at = format!("{line}:");
+    dump.lines().filter(|l| l.starts_with(&at) && l.contains(" op=^^ ")).count()
 }
 
 const PRE: &str = "using info = decltype(^^int); struct S { int a; static int s; int g(); int b : 3; \
@@ -106,6 +114,11 @@ fn check(pre: &str, cases: &[Case]) {
         if !errors.is_empty() {
             writeln!(wrong, "{}: {errors:?}", c.name).unwrap();
             continue;
+        }
+        // One mark for each `^^`, on the operand's side only.
+        let marked = (marks(&d, 2), marks(&control, 2));
+        if marked != (c.operand.matches("^^").count(), c.control.matches("^^").count()) {
+            writeln!(wrong, "{}: marks {marked:?}", c.name).unwrap();
         }
         let (got, control) = (rows(&d, 2), rows(&control, 2));
         let ok = match c.want {
@@ -449,11 +462,13 @@ fn a_dependent_operand_has_an_entry_per_specialization() {
             writeln!(wrong, "{name}: {errors:?}").unwrap();
             continue;
         }
+        // The mark is the pattern entry's.
+        let marked = (marks(&d, 2), marks(&control, 2));
         let (got, control) = (rows(&d, 2), rows(&control, 2));
         let n = d.lines().filter(|l| l.starts_with("2:") && l.contains(" spec=r<")).count();
         // `T` in the operand's qualifier and in arguments has no entry per
         // specialization: they are all the operand's.
-        if got != control || n != specs {
+        if got != control || n != specs || marked != (1, 0) {
             writeln!(wrong, "{name}: {n} specs\n  operand {got:#?}\n  control {control:#?}")
                 .unwrap();
         }
@@ -524,11 +539,62 @@ fn an_ill_formed_operand_has_an_entry() {
         let (d, errors) = dump(&format!("{PRE}\n{operand}\n"));
         let got = rows(&d, 2);
         let alone = want.starts_with("template");
-        if errors.is_empty() != alone || got.iter().filter(|r| r.starts_with(want)).count() != 1 {
+        let one = got.iter().filter(|r| r.starts_with(want)).count() == 1;
+        if errors.is_empty() != alone || !one || marks(&d, 2) != 1 {
             writeln!(wrong, "{operand}\n  {errors:?}\n  {got:#?}").unwrap();
         }
     }
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// A rename of the function `q::old` to `new` that edits its declaration and
+/// the entries that name it, and nothing else, in a program of the pair.
+fn rename_by_rows(program: &str, old: &str, new: &str) -> String {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reflect_operand_refs");
+    let src = std::fs::read_to_string(dir.join(program)).expect("a program");
+    let (mut sites, errors) = parse(&src, |ast, sm, _| {
+        let offset = |lo| sm.offset_of(lo).expect("a file location").1 as usize;
+        let named = |d| ast.symbols().as_str(ast.decls.get(d).name().as_ident().unwrap()) == old;
+        let q = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::Function
+                    && ast.decls.get(d).ctx() != Some(ast.tu)
+                    && named(d)
+            })
+            .expect("q's function");
+        let refs = ast.written_refs.iter().filter(|(_, r)| r.entity == Some(q));
+        let mut sites: Vec<usize> = refs.map(|(_, r)| offset(r.range.lo)).collect();
+        sites.push(offset(ast.decls.get(q).loc()));
+        sites
+    });
+    assert!(errors.is_empty(), "{program}: {errors:?}");
+    sites.sort_unstable();
+    assert_eq!(sites.len(), 3, "{program}: the declaration, `^^{old}` and the call");
+    let mut out = src;
+    for at in sites.into_iter().rev() {
+        assert_eq!(&out[at..at + old.len()], old);
+        out.replace_range(at..at + old.len(), new);
+    }
+    out
+}
+
+/// The two rename pairs: a rename edited at the entries alone compiles and
+/// keeps the reflected function. Without an entry for `^^old` the first
+/// left an undeclared name behind and the second reflected `::f`.
+#[test]
+fn a_rename_at_the_entries_keeps_the_reflection() {
+    for (program, old, new) in
+        [("rename-before.cpp", "old", "f"), ("rename-before-hidden.cpp", "f", "fresh")]
+    {
+        let edited = rename_by_rows(program, old, new);
+        // The programs assert that `q::r` is not `^^::f`.
+        assert!(edited.contains("static_assert(q::r != ^^::f);"), "{edited}");
+        let same = format!("{edited}\nstatic_assert(q::r == ^^q::{new});\n");
+        let (_, errors) = dump(&same);
+        assert!(errors.is_empty(), "{program}: {errors:?}\n{same}");
+    }
 }
 
 /// Whole programs (`reflect_operand_refs/*.cpp`), each an operand beside

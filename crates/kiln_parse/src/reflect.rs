@@ -13,11 +13,20 @@ use kiln_ast::{ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_sema::DeclSite;
 use kiln_sema::ReflectName;
+use kiln_sema::performer::{TypeHead, TypeHeadRow};
 use kiln_sema::templ::actions::TemplateIdRef;
 use kiln_sema::using::Qualifier;
 use kiln_source::Loc;
 
 impl Parser<'_, '_> {
+    /// Marks the entry of the type-specifier `head` names as the name of a
+    /// `^^` operand (spec/ast.md §18.4.1).
+    fn mark_reflect_type_name(&mut self, head: Option<TypeHead>) {
+        if let Some(TypeHeadRow::Written(id)) = head.map(|h| h.row) {
+            self.s.mark_reflect_operand(Some(id));
+        }
+    }
+
     /// `^^ ::` / `^^ type-id` / `^^ reflection-name` / `^^ id-expression`
     /// ([expr.reflect]/1), at `^^`. A type-id wins when the operand can be
     /// one ([expr.reflect]/6); a template-name not followed by `<` names
@@ -44,7 +53,8 @@ impl Parser<'_, '_> {
             && !self.reflect_computed_scope_special_name()
             && self.is_cxx_type_id_at(self.pos(), TypeIdContext::InTrailingReturnType).0
         {
-            let ty = self.parse_type_id_into(None, DeclSite::Reflect)?;
+            let (ty, head) = self.parse_type_id_into_headed(None, DeclSite::Reflect)?;
+            self.mark_reflect_type_name(head);
             let end = self.prev_end();
             return Some(self.s.act_on_reflect_type(ty, loc, end));
         }
@@ -142,7 +152,8 @@ impl Parser<'_, '_> {
                     }
                     TemplateIdRef::Type(t) if written.is_some() => {
                         let at = self.token_span_at(name_loc);
-                        self.note_type_name(at, link, Some(t), None, RefRole::Template);
+                        let head = self.note_type_name(at, link, Some(t), None, RefRole::Template);
+                        self.mark_reflect_type_name(head);
                     }
                     TemplateIdRef::Type(_) => {}
                 }

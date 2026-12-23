@@ -23,6 +23,7 @@
 //! | `selection.unit_errors` | transient: set when the consumer's unit is finished (§18.19) |
 //! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
+//! | `reflect_operands` | state: the entries that name the operand of a `^^` (§18.4.1, WP-5560) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
 //! | `formed.rows`, `formed.classes`, `formed.reasons` (as `formed_rows`, `formed_classes`, `formed_reasons`) | state: what each class or alias template-id row formed (§18.12.10 (b), WP-5450) |
 //! | `formed.max_decl` | rebuilt from `formed.classes` |
@@ -109,6 +110,7 @@ pub struct WrittenRefsSection {
     /// `Member`/`Expr` rows, strictly sorted by `(companion, primary)` with
     /// `primary < companion` (§18.4, WP-4721).
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    reflect_operands: Vec<WrittenRefId>,
     /// The class or alias template-id rows, one bit per row (bit `i` of
     /// word `i / 64`, no trailing zero word; §18.12.10 (b), WP-5450).
     formed_rows: Vec<u64>,
@@ -418,6 +420,7 @@ impl WrittenRefs {
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             dtor_companions: self.dtor_companions.clone(),
+            reflect_operands: self.reflect_operands.clone(),
             formed_rows: self.formed.rows.clone(),
             formed_classes: self.formed.classes.clone(),
             formed_reasons: self.formed.reasons.clone(),
@@ -1228,6 +1231,19 @@ impl WrittenRefs {
         Ok(())
     }
 
+    fn validate_reflect_operands(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let ok = s.reflect_operands.windows(2).all(|w| w[0] < w[1])
+            && s.reflect_operands.iter().all(|id| {
+                s.entries.get(id.index()).is_some_and(|r| r.role.names_reflect_operand())
+            });
+        if !ok {
+            return Err(
+                "a reflection-operand mark out of order, out of range, or on an invalid written reference",
+            );
+        }
+        Ok(())
+    }
+
     /// [`from_section`](Self::from_section) but the keyed table (left
     /// empty).
     #[allow(
@@ -1245,6 +1261,7 @@ impl WrittenRefs {
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
+        Self::validate_reflect_operands(&s)?;
         let formed = FormedTable::from_section(
             std::mem::take(&mut s.formed_rows),
             std::mem::take(&mut s.formed_classes),
@@ -1348,6 +1365,7 @@ impl WrittenRefs {
             unrecorded: s.unrecorded,
             leads: s.leads,
             dtor_companions: s.dtor_companions,
+            reflect_operands: s.reflect_operands,
             formed,
             groups: s.groups,
             group_decls: s.group_decls,
@@ -4185,6 +4203,32 @@ mod tests {
         assert_eq!(reused, late);
         assert_eq!(refs.formed(reused), None, "a stale record after rollback");
         assert!(WrittenRefs::from_section(refs.section(), true).is_ok());
+    }
+
+    #[test]
+    fn reflect_operands_round_trip_and_validate() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let mk = |role: RefRole| WrittenRef { role, ..entry(RefQualifier::NONE) };
+        let member = t.push(mk(RefRole::Member)).unwrap();
+        let nns = t.push(mk(RefRole::Nns)).unwrap();
+        let expr = t.push(mk(RefRole::Expr)).unwrap();
+        t.set_reflect_operand(nns);
+        t.set_reflect_operand(expr);
+        let section = t.section();
+        let restored = WrittenRefs::from_section(section.clone(), true).unwrap();
+        assert_eq!(restored.reflect_operands(), &[nns, expr]);
+        let oob = WrittenRefId::from_index(99);
+        for (why, marks) in [
+            ("out of order", vec![expr, nns]),
+            ("twice", vec![nns, nns]),
+            ("out of range", vec![nns, oob]),
+            ("role", vec![member]),
+        ] {
+            let mut bad = section.clone();
+            bad.reflect_operands = marks;
+            assert!(WrittenRefs::from_section(bad, true).is_err(), "accepted: {why}");
+        }
     }
 
     #[test]

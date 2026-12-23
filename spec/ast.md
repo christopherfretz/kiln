@@ -14316,6 +14316,43 @@ base, a member, a namespace, a using-directive's operand.
 `using enum [: ^^E :];` has no `using-decl` entry, since no name is
 written there but the operand's.
 
+**The mark.** The entry that names the operand is marked:
+`WrittenRefs::is_reflect_operand(id)`, `reflect_operands()`, ` op=^^` in
+the dump. It is a flag beside the entry and not a role, so a reader that
+looks at the role, entity and routes alone reads the entry as its
+control's. The marked entry is the operand's last name, or for a type-id
+the name of its type-specifier (`S` in `^^S const *`, and in
+`^^int (S)` none). Not marked are a qualifier's components, template
+arguments, a destructor's companion `type` entry, and names in the
+operand of a splice other than an operand's own. A per-specialization
+entry has the mark of its pattern's (`SpecRef::entry`).
+
+The reason is that lookup differs with the mark, the entry being
+otherwise the same:
+
+```cpp
+namespace q { namespace n { int x; } int n(); }
+int &a = q::n::x;          // `n` before `::`: the namespace
+constexpr auto r = ^^q::n; // the function
+```
+
+A nested-name-specifier and the target of a namespace alias consider
+only the declarations that can stand there ([basic.lookup.qual.general]/1,
+[basic.lookup.udir]/1); `^^` finds what an expression would, so a function or a
+variable hides the namespace. Nor does `^^` see through a using-declaration
+([expr.reflect]/5), and a namespace alias and its namespace are two
+reflections. The requalification queries read the mark:
+
+- a namespace operand is looked up a second time as `^^` does; any
+  result but namespaces refuses, and for an alias any result but the
+  same alias;
+- a respelling that reaches the entity through a using-declaration, be it
+  written or left behind by the edit itself, refuses;
+- the in-place queries take the qualifier of a marked entry as read by
+  code they cannot see, unless the operand is a type-id: a retained
+  `[: ^^legacy::detail :]::x` or `^^legacy::detail::f` refuses the split of
+  `legacy::detail`.
+
 ### 18.5 Speculation, macros, templates, PCH
 
 - **Speculation.** kiln's parser never re-parses consumed tokens:
@@ -14440,7 +14477,7 @@ written there but the operand's.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [dtor-of=<role>@<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [dtor-of=<role>@<line>:<col>] [op=^^] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -14460,7 +14497,8 @@ the first token of a `decltype(...)::` or splice specifier (WP-2828),
 and `tilde=` gives the `~` of a destructor name; `dtor-of=<role>@<pos>`
 links a companion destructor `type` row to its primary `member` or
 `expr` destructor row (absent on genuine pseudo-destructors, §18.4,
-WP-4721); `expr=` the
+WP-4721); `op=^^` marks the name of a reflection operand (§18.4.1);
+`expr=` the
 expression's location of an entry whose range was mapped into one
 location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
 of a subscript or call operator entry, `would-be-dep` an entry carrying
@@ -16705,7 +16743,9 @@ names to be carried.
   (sorted `[companion, primary]` pairs linking companion destructor
   `type` rows to their primary `member`/`expr` destructor rows, §18.4,
   WP-4721, `IMAGE_VERSION` 172, validated for ordering, range, roles,
-  and `tilde` leads on import). The
+  and `tilde` leads on import), and `reflect_operands` (the marks of the
+  `^^` operands' entries, §18.4.1, WP-5560, `IMAGE_VERSION` 229, validated
+  for ordering, range and roles on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the

@@ -567,6 +567,11 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
+Version 359 (WP-5560) carries `WrittenRefsSection::reflect_operands`, the
+marks of the entries that name the operand of a `^^` (spec/ast.md
+§18.4.1), validated on restore: strictly ascending, in range, each on an
+entry whose role can name an operand.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

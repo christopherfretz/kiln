@@ -2,30 +2,30 @@ spec-miss  22:38 spec=Y<S>@21:27 frame=instantiation
 16:20-16:24  type  'info' -> info@12:7 in=(anonymous)@16:24 routes=ord(::->info@12:7)
 17:25-17:26  nns  'S' -> S@13:8 in=(anonymous)@17:29 routes=ord(::->S@13:8)
 19:13-19:16  expr  'use' -> use@16:16 in=(lambda)::operator()@19:1 adl-ns= routes=ord(::->use@16:16)
-19:19-19:20  expr  'f' -> f@14:5 in=(lambda)::operator()@19:1 routes=ord(::->f@14:5)
+19:19-19:20  expr  'f' -> f@14:5 op=^^ in=(lambda)::operator()@19:1 routes=ord(::->f@14:5)
 19:23-19:26  expr  'use' -> use@16:16 in=(lambda)::operator()@19:1 adl-ns= routes=ord(::->use@16:16)
 19:29-19:30  nns  'S' -> S@13:8 in=(lambda)::operator()@19:1 routes=ord(::->S@13:8)
-19:32-19:33  expr  'a' -> S::a@13:16 q=19:29 in=(lambda)::operator()@19:1
+19:32-19:33  expr  'a' -> S::a@13:16 q=19:29 op=^^ in=(lambda)::operator()@19:1
 19:36-19:39  expr  'use' -> use@16:16 in=(lambda)::operator()@19:1 adl-ns= routes=ord(::->use@16:16)
 19:42-19:43  nns  'q' -> q@15:11 in=(lambda)::operator()@19:1 routes=ord(::->q@15:11)
-19:45-19:46  nns  'n' -> q::n@15:25 q=19:42 in=(lambda)::operator()@19:1 routes=qual(q@15:11->q::n@15:25)
+19:45-19:46  nns  'n' -> q::n@15:25 q=19:42 op=^^ in=(lambda)::operator()@19:1 routes=qual(q@15:11->q::n@15:25)
 19:49-19:52  expr  'use' -> use@16:16 in=(lambda)::operator()@19:1 adl-ns= routes=ord(::->use@16:16)
 19:55-19:56  nns  'q' -> q@15:11 in=(lambda)::operator()@19:1 routes=ord(::->q@15:11)
 19:58-19:59  nns  'n' -> q::n@15:25 q=19:55 in=(lambda)::operator()@19:1 routes=qual(q@15:11->q::n@15:25)
-19:61-19:62  expr  'x' -> q::n::x@15:33 q=19:58 in=(lambda)::operator()@19:1 routes=qual(q::n@15:25->q::n::x@15:33)
+19:61-19:62  expr  'x' -> q::n::x@15:33 q=19:58 op=^^ in=(lambda)::operator()@19:1 routes=qual(q::n@15:25->q::n::x@15:33)
 20:13-20:17  expr  'take' -> take@17:16 in=(lambda)::operator()@20:1 how=both adl-ns=:: adl-cls=S@13:8 adl-bring=::<-S@13:8 routes=ord(::->take@17:16),adl-ns(::->take@17:16)
 20:19-20:20  nns  'S' -> S@13:8 in=(lambda)::operator()@20:1 routes=ord(::->S@13:8)
 20:22-20:23  expr  'a' -> S::a@13:16 q=20:19 in=(lambda)::operator()@20:1
 22:15-22:18  expr  'use' -> use@16:16 in=Y::(lambda)::operator()@22:3 adl-ns= routes=ord(::->use@16:16)
 22:21-22:22  nns  'T' -> T@21:17 in=Y::(lambda)::operator()@22:3
-22:24-22:25  expr  'a' -> (dependent) q=22:21 in=Y::(lambda)::operator()@22:3 dep-lookup=type-member
+22:24-22:25  expr  'a' -> (dependent) q=22:21 op=^^ in=Y::(lambda)::operator()@22:3 dep-lookup=type-member
 22:24-22:25  expr  'a' -> S::a@13:16 spec=Y<S>@21:27
 22:28-22:31  expr  'use' -> use@16:16 in=Y::(lambda)::operator()@22:3 adl-ns= routes=ord(::->use@16:16)
-22:34-22:35  expr  'f' -> f@14:5 in=Y::(lambda)::operator()@22:3 routes=ord(::->f@14:5)
+22:34-22:35  expr  'f' -> f@14:5 op=^^ in=Y::(lambda)::operator()@22:3 routes=ord(::->f@14:5)
 24:3-24:4  type  'S' -> S@13:8 in=y@24:6 routes=ord(::->S@13:8)
 24:1-24:2  template  'Y' -> Y@21:27 in=y@24:6 routes=ord(::->Y@21:27)
 26:11-26:15  type  'info' -> info@12:7 in=r@26:16 routes=ord(::->info@12:7)
 26:31-26:32  type  'S' -> S@13:8 in=r@26:16 routes=ord(::->S@13:8)
-26:37-26:38  expr  's' -> S::s@13:30 q=specifier:26:22 in=r@26:16 routes=member(S@13:8->S::s@13:30)
+26:37-26:38  expr  's' -> S::s@13:30 q=specifier:26:22 op=^^ in=r@26:16 routes=member(S@13:8->S::s@13:30)
 27:36-27:37  type  'S' -> S@13:8 in=control@27:16 routes=ord(::->S@13:8)
 27:42-27:43  expr  's' -> S::s@13:30 q=specifier:27:27 in=control@27:16 routes=member(S@13:8->S::s@13:30)

@@ -4,14 +4,14 @@
 28:18-28:19  type  'S' -> S@12:8 in=(anonymous)@28:19 routes=ord(::->S@12:8)
 30:43-30:44  ns-alias  'n' -> q::n@30:13 in=q::na@30:38 routes=ord(q@29:11->q::n@30:13)
 35:11-35:15  type  'info' -> info@11:7 in=r1@35:16 shared=r2@35:26,r3@35:39,r4@35:51,r5@35:61,r6@35:71 routes=ord(::->info@11:7)
-35:23-35:24  expr  'f' -> f@21:5 in=r1@35:16 routes=ord(::->f@21:5)
+35:23-35:24  expr  'f' -> f@21:5 op=^^ in=r1@35:16 routes=ord(::->f@21:5)
 35:33-35:34  nns  'q' -> q@29:11 in=r2@35:26 routes=ord(::->q@29:11)
-35:36-35:37  expr  'f' -> q::f@31:7 q=35:33 in=r2@35:26 routes=qual(q@29:11->q::f@31:7)
-35:48-35:49  expr  'f' -> f@21:5 q=::35:46 in=r3@35:39 routes=qual(::->f@21:5)
-35:58-35:59  expr  'v' -> v@21:21 in=r4@35:51 routes=ord(::->v@21:21)
-35:68-35:69  expr  'e' -> e@21:31 in=r5@35:61 routes=ord(::->e@21:31)
+35:36-35:37  expr  'f' -> q::f@31:7 q=35:33 op=^^ in=r2@35:26 routes=qual(q@29:11->q::f@31:7)
+35:48-35:49  expr  'f' -> f@21:5 q=::35:46 op=^^ in=r3@35:39 routes=qual(::->f@21:5)
+35:58-35:59  expr  'v' -> v@21:21 op=^^ in=r4@35:51 routes=ord(::->v@21:21)
+35:68-35:69  expr  'e' -> e@21:31 op=^^ in=r5@35:61 routes=ord(::->e@21:31)
 35:78-35:79  nns  'E' -> E@21:47 in=r6@35:71 routes=ord(::->E@21:47)
-35:81-35:83  expr  'e1' -> E::e1@21:51 q=35:78 in=r6@35:71
+35:81-35:83  expr  'e1' -> E::e1@21:51 q=35:78 op=^^ in=r6@35:71
 36:13-36:14  expr  'f' -> f@21:5 in=c1@36:7 routes=ord(::->f@21:5)
 36:23-36:24  nns  'q' -> q@29:11 in=c2@36:17 routes=ord(::->q@29:11)
 36:26-36:27  expr  'f' -> q::f@31:7 q=36:23 in=c2@36:17 routes=qual(q@29:11->q::f@31:7)
@@ -23,17 +23,17 @@
 36:97-36:99  expr  'e1' -> E::e1@21:51 q=36:94 in=c6@36:89
 38:11-38:15  type  'info' -> info@11:7 in=m1@38:16 shared=m2@38:29,m3@38:42,m4@38:55,m5@38:69,m6@38:82 routes=ord(::->info@11:7)
 38:23-38:24  nns  'S' -> S@12:8 in=m1@38:16 routes=ord(::->S@12:8)
-38:26-38:27  expr  'a' -> S::a@13:7 q=38:23 in=m1@38:16
+38:26-38:27  expr  'a' -> S::a@13:7 q=38:23 op=^^ in=m1@38:16
 38:36-38:37  nns  'S' -> S@12:8 in=m2@38:29 routes=ord(::->S@12:8)
-38:39-38:40  expr  's' -> S::s@13:21 q=38:36 in=m2@38:29
+38:39-38:40  expr  's' -> S::s@13:21 q=38:36 op=^^ in=m2@38:29
 38:49-38:50  nns  'S' -> S@12:8 in=m3@38:42 routes=ord(::->S@12:8)
-38:52-38:53  expr  'g' -> S::g@13:28 q=38:49 in=m3@38:42
+38:52-38:53  expr  'g' -> S::g@13:28 q=38:49 op=^^ in=m3@38:42
 38:62-38:63  nns  'S' -> S@12:8 in=m4@38:55 routes=ord(::->S@12:8)
-38:65-38:67  expr  'me' -> S::me@13:54 q=38:62 in=m4@38:55
+38:65-38:67  expr  'me' -> S::me@13:54 q=38:62 op=^^ in=m4@38:55
 38:76-38:77  nns  'S' -> S@12:8 in=m5@38:69 routes=ord(::->S@12:8)
-38:79-38:80  expr  'u' -> S::u@19:15 q=38:76 in=m5@38:69
+38:79-38:80  expr  'u' -> S::u@19:15 q=38:76 op=^^ in=m5@38:69
 38:89-38:90  nns  'S' -> S@12:8 in=m6@38:82 routes=ord(::->S@12:8)
-38:92-38:93  expr  'b' -> S::b@13:64 q=38:89 in=m6@38:82
+38:92-38:93  expr  'b' -> S::b@13:64 q=38:89 op=^^ in=m6@38:82
 39:22-39:23  nns  'S' -> S@12:8 in=n1@39:16 routes=ord(::->S@12:8)
 39:25-39:26  expr  'a' -> S::a@13:7 q=39:22 in=n1@39:16
 39:34-39:35  nns  'S' -> S@12:8 in=n5@39:28 routes=ord(::->S@12:8)
@@ -45,12 +45,12 @@
 39:83-39:84  nns  'S' -> S@12:8 in=n4@39:78 routes=ord(::->S@12:8)
 39:86-39:88  expr  'me' -> S::me@13:54 q=39:83 in=n4@39:78
 41:11-41:15  type  'info' -> info@11:7 in=t1@41:16 shared=t2@41:26,t3@41:39,t4@41:55,t5@41:71 routes=ord(::->info@11:7)
-41:23-41:24  type  'S' -> S@12:8 in=t1@41:16 routes=ord(::->S@12:8)
+41:23-41:24  type  'S' -> S@12:8 op=^^ in=t1@41:16 routes=ord(::->S@12:8)
 41:33-41:34  nns  'S' -> S@12:8 in=t2@41:26 routes=ord(::->S@12:8)
-41:36-41:37  type  'M' -> S::M@13:40 q=41:33 in=t2@41:26
-41:46-41:48  template  'CT' -> CT@23:27 in=t3@41:39 routes=ord(::->CT@23:27)
-41:62-41:64  template  'AT' -> AT@24:26 in=t4@41:55 routes=ord(::->AT@24:26)
-41:84-41:85  type  'S' -> S@12:8 in=t5@41:71 routes=ord(::->S@12:8)
+41:36-41:37  type  'M' -> S::M@13:40 q=41:33 op=^^ in=t2@41:26
+41:46-41:48  template  'CT' -> CT@23:27 op=^^ in=t3@41:39 routes=ord(::->CT@23:27)
+41:62-41:64  template  'AT' -> AT@24:26 op=^^ in=t4@41:55 routes=ord(::->AT@24:26)
+41:84-41:85  type  'S' -> S@12:8 op=^^ in=t5@41:71 routes=ord(::->S@12:8)
 42:1-42:2  type  'S' -> S@12:8 in=u1@42:4 routes=ord(::->S@12:8)
 42:8-42:9  nns  'S' -> S@12:8 in=u2@42:14 routes=ord(::->S@12:8)
 42:11-42:12  type  'M' -> S::M@13:40 q=42:8 in=u2@42:14
@@ -58,16 +58,16 @@
 42:31-42:33  template  'AT' -> AT@24:26 in=u4@42:40 routes=ord(::->AT@24:26)
 42:50-42:51  type  'S' -> S@12:8 in=u5@42:53 routes=ord(::->S@12:8)
 44:11-44:15  type  'info' -> info@11:7 in=p1@44:16 shared=p2@44:27,p3@44:41,p4@44:52,p5@44:66,p6@44:77,p7@44:93,p8@44:104 routes=ord(::->info@11:7)
-44:23-44:25  template  'CT' -> CT@23:27 in=p1@44:16 routes=ord(::->CT@23:27)
+44:23-44:25  template  'CT' -> CT@23:27 op=^^ in=p1@44:16 routes=ord(::->CT@23:27)
 44:34-44:35  nns  'q' -> q@29:11 in=p2@44:27 routes=ord(::->q@29:11)
-44:37-44:39  template  'CT' -> q::CT@31:38 q=44:34 in=p2@44:27 routes=qual(q@29:11->q::CT@31:38)
-44:48-44:50  template  'AT' -> AT@24:26 in=p3@44:41 routes=ord(::->AT@24:26)
+44:37-44:39  template  'CT' -> q::CT@31:38 q=44:34 op=^^ in=p2@44:27 routes=qual(q@29:11->q::CT@31:38)
+44:48-44:50  template  'AT' -> AT@24:26 op=^^ in=p3@44:41 routes=ord(::->AT@24:26)
 44:59-44:60  nns  'S' -> S@12:8 in=p4@44:52 routes=ord(::->S@12:8)
-44:62-44:64  template  'MC' -> S::MC@15:29 q=44:59 in=p4@44:52
-44:73-44:75  expr  'ft' -> ft@22:24 in=p5@44:66 routes=ord(::->ft@22:24)
-44:84-44:86  expr  'ft' -> ft<int>@22:24 found=ft@22:24 in=p6@44:77 routes=ord(::->ft@22:24)
-44:100-44:102  expr  'vt' -> vt@25:34 in=p7@44:93 routes=ord(::->vt@25:34)
-44:111-44:113  expr  'vt' -> vt@25:34 found=vt@25:34 in=p8@44:104 routes=ord(::->vt@25:34)
+44:62-44:64  template  'MC' -> S::MC@15:29 q=44:59 op=^^ in=p4@44:52
+44:73-44:75  expr  'ft' -> ft@22:24 op=^^ in=p5@44:66 routes=ord(::->ft@22:24)
+44:84-44:86  expr  'ft' -> ft<int>@22:24 found=ft@22:24 op=^^ in=p6@44:77 routes=ord(::->ft@22:24)
+44:100-44:102  expr  'vt' -> vt@25:34 op=^^ in=p7@44:93 routes=ord(::->vt@25:34)
+44:111-44:113  expr  'vt' -> vt@25:34 found=vt@25:34 op=^^ in=p8@44:104 routes=ord(::->vt@25:34)
 45:3-45:5  template  'CT' -> CT@23:27 in=w1@45:8 routes=ord(::->CT@23:27)
 45:1-45:2  template  'X' -> X@27:42 in=w1@45:8 routes=ord(::->X@27:42)
 45:14-45:15  nns  'q' -> q@29:11 in=w2@45:22 routes=ord(::->q@29:11)
@@ -81,21 +81,21 @@
 45:63-45:65  expr  'ft' -> ft<int>@22:24 found=ft@22:24 in=w6@45:57 routes=ord(::->ft@22:24)
 45:81-45:83  expr  'vt' -> vt@25:34 found=vt@25:34 in=w8@45:76 routes=ord(::->vt@25:34)
 47:11-47:15  type  'info' -> info@11:7 in=k1@47:16 shared=k2@47:26 routes=ord(::->info@11:7)
-47:23-47:24  concept  'C' -> C@26:28 in=k1@47:16 routes=ord(::->C@26:28)
+47:23-47:24  concept  'C' -> C@26:28 op=^^ in=k1@47:16 routes=ord(::->C@26:28)
 47:33-47:34  nns  'q' -> q@29:11 in=k2@47:26 routes=ord(::->q@29:11)
-47:36-47:37  concept  'C' -> q::C@31:73 q=47:33 in=k2@47:26 routes=qual(q@29:11->q::C@31:73)
+47:36-47:37  concept  'C' -> q::C@31:73 q=47:33 op=^^ in=k2@47:26 routes=qual(q@29:11->q::C@31:73)
 48:21-48:22  concept  'C' -> C@26:28 in=l1@48:16 routes=ord(::->C@26:28)
 48:34-48:35  nns  'q' -> q@29:11 in=l2@48:29 routes=ord(::->q@29:11)
 48:37-48:38  concept  'C' -> q::C@31:73 q=48:34 in=l2@48:29 routes=qual(q@29:11->q::C@31:73)
 50:11-50:15  type  'info' -> info@11:7 in=o1@50:16 shared=o2@50:34,o3@50:56,o4@50:80,o5@50:101 routes=ord(::->info@11:7)
-50:23-50:32  expr  'operator+' -> operator+@28:5 in=o1@50:16 routes=ord(::->operator+@28:5)
+50:23-50:32  expr  'operator+' -> operator+@28:5 op=^^ in=o1@50:16 routes=ord(::->operator+@28:5)
 50:41-50:42  nns  'S' -> S@12:8 in=o2@50:34 routes=ord(::->S@12:8)
-50:44-50:54  expr  'operator()' -> S::operator()@16:7 q=50:41 in=o2@50:34
+50:44-50:54  expr  'operator()' -> S::operator()@16:7 q=50:41 op=^^ in=o2@50:34
 50:63-50:64  nns  'S' -> S@12:8 in=o3@50:56 routes=ord(::->S@12:8)
-50:66-50:78  expr  'operator int' -> S::operator int@17:3 q=50:63 in=o3@50:56
-50:87-50:99  expr  'operator""_x' -> operator""_x@28:26 in=o4@50:80 routes=ord(::->operator""_x@28:26)
+50:66-50:78  expr  'operator int' -> S::operator int@17:3 q=50:63 op=^^ in=o3@50:56
+50:87-50:99  expr  'operator""_x' -> operator""_x@28:26 op=^^ in=o4@50:80 routes=ord(::->operator""_x@28:26)
 50:108-50:109  nns  'S' -> S@12:8 in=o5@50:101 routes=ord(::->S@12:8)
-50:112-50:113  expr  'S' -> S::~S@18:3 q=50:108 tilde=50:111 in=o5@50:101
+50:112-50:113  expr  'S' -> S::~S@18:3 q=50:108 tilde=50:111 op=^^ in=o5@50:101
 50:112-50:113  type  'S' -> S@12:8 q=50:108 tilde=50:111 dtor-of=expr@50:112 in=o5@50:101 how=injected
 51:13-51:22  expr  'operator+' -> operator+@28:5 in=i1@51:7 routes=ord(::->operator+@28:5)
 51:35-51:36  nns  'S' -> S@12:8 in=i2@51:29 routes=ord(::->S@12:8)
@@ -104,12 +104,12 @@
 51:64-51:76  expr  'operator int' -> S::operator int@17:3 q=51:61 in=i3@51:55
 51:90-51:102  expr  'operator""_x' -> operator""_x@28:26 in=i4@51:84 routes=ord(::->operator""_x@28:26)
 53:11-53:15  type  'info' -> info@11:7 in=a1@53:16 shared=a2@53:26,a3@53:39,a4@53:53,a5@53:65 routes=ord(::->info@11:7)
-53:23-53:24  nns  'q' -> q@29:11 in=a1@53:16 routes=ord(::->q@29:11)
+53:23-53:24  nns  'q' -> q@29:11 op=^^ in=a1@53:16 routes=ord(::->q@29:11)
 53:33-53:34  nns  'q' -> q@29:11 in=a2@53:26 routes=ord(::->q@29:11)
-53:36-53:37  nns  'n' -> q::n@30:13 q=53:33 in=a2@53:26 routes=qual(q@29:11->q::n@30:13)
+53:36-53:37  nns  'n' -> q::n@30:13 q=53:33 op=^^ in=a2@53:26 routes=qual(q@29:11->q::n@30:13)
 53:46-53:47  nns  'q' -> q@29:11 in=a3@53:39 routes=ord(::->q@29:11)
-53:49-53:51  nns  'na' -> q::na@30:38 q=53:46 in=a3@53:39 routes=qual(q@29:11->q::na@30:38)
-53:62-53:63  nns  'q' -> q@29:11 q=::53:60 in=a4@53:53 routes=qual(::->q@29:11)
+53:49-53:51  nns  'na' -> q::na@30:38 q=53:46 op=^^ in=a3@53:39 routes=qual(q@29:11->q::na@30:38)
+53:62-53:63  nns  'q' -> q@29:11 q=::53:60 op=^^ in=a4@53:53 routes=qual(::->q@29:11)
 54:10-54:11  nns  'q' -> q@29:11 in=b1@54:5 routes=ord(::->q@29:11)
 54:13-54:14  expr  'f' -> q::f@31:7 q=54:10 in=b1@54:5 routes=qual(q@29:11->q::f@31:7)
 54:23-54:24  nns  'q' -> q@29:11 in=b2@54:18 routes=ord(::->q@29:11)
@@ -122,45 +122,45 @@
 54:61-54:62  expr  'f' -> q::f@31:7 q=54:58 in=b4@54:51 routes=qual(q@29:11->q::f@31:7)
 56:17-56:18  using-directive  'd' -> d@33:11 in=using-directive@56:1 routes=ord(::->d@33:11)
 57:11-57:15  type  'info' -> info@11:7 in=j1@57:16 shared=j2@57:27,j3@57:38 routes=ord(::->info@11:7)
-57:23-57:25  expr  'df' -> d::df@33:19 in=j1@57:16 udir=d@56:1 routes=ord(::,udir=d@56:1->d::df@33:19)
-57:34-57:36  expr  'di' -> d::di@33:50 in=j2@57:27 udir=d@56:1 routes=ord(::,udir=d@56:1,steps=udir:d@56:1>inline:d::i@33:42->d::di@33:50)
+57:23-57:25  expr  'df' -> d::df@33:19 op=^^ in=j1@57:16 udir=d@56:1 routes=ord(::,udir=d@56:1->d::df@33:19)
+57:34-57:36  expr  'di' -> d::di@33:50 op=^^ in=j2@57:27 udir=d@56:1 routes=ord(::,udir=d@56:1,steps=udir:d@56:1>inline:d::i@33:42->d::di@33:50)
 57:45-57:46  nns  'd' -> d@33:11 in=j3@57:38 routes=ord(::->d@33:11)
-57:48-57:50  expr  'di' -> d::di@33:50 q=57:45 in=j3@57:38 routes=qual(d@33:11,steps=inline:d::i@33:42->d::di@33:50)
+57:48-57:50  expr  'di' -> d::di@33:50 q=57:45 op=^^ in=j3@57:38 routes=qual(d@33:11,steps=inline:d::i@33:42->d::di@33:50)
 58:13-58:15  expr  'df' -> d::df@33:19 in=z1@58:7 udir=d@56:1 routes=ord(::,udir=d@56:1->d::df@33:19)
 58:24-58:26  expr  'di' -> d::di@33:50 in=z2@58:18 udir=d@56:1 routes=ord(::,udir=d@56:1,steps=udir:d@56:1>inline:d::i@33:42->d::di@33:50)
 58:35-58:36  nns  'd' -> d@33:11 in=z3@58:29 routes=ord(::->d@33:11)
 58:38-58:40  expr  'di' -> d::di@33:50 q=58:35 in=z3@58:29 routes=qual(d@33:11,steps=inline:d::i@33:42->d::di@33:50)
 63:13-63:17  type  'info' -> info@11:7 in=h::g1@63:18 shared=h::g2@63:28 routes=ord(::->info@11:7)
-63:25-63:26  expr  'n' -> h::n@62:7 in=h::g1@63:18 routes=ord(h@61:11->h::n@62:7)
-63:35-63:39  nns  'deep' -> h::deep@62:25 in=h::g2@63:28 routes=ord(h@61:11->h::deep@62:25)
+63:25-63:26  expr  'n' -> h::n@62:7 op=^^ in=h::g1@63:18 routes=ord(h@61:11->h::n@62:7)
+63:35-63:39  nns  'deep' -> h::deep@62:25 op=^^ in=h::g2@63:28 routes=ord(h@61:11->h::deep@62:25)
 65:32-65:33  using-directive  'q' -> q@29:11 in=using-directive@65:16 routes=ord(::->q@29:11)
 65:57-65:61  type  'info' -> info@11:7 in=h2::g1@65:62 routes=ord(::->info@11:7)
-65:69-65:70  expr  'n' -> h2::n@65:39 in=h2::g1@65:62 routes=ord(h2@65:11->h2::n@65:39)
+65:69-65:70  expr  'n' -> h2::n@65:39 op=^^ in=h2::g1@65:62 routes=ord(h2@65:11->h2::n@65:39)
 65:81-65:82  nns  'n' -> q::n@30:13 in=h2::g2@65:76 udir=q@65:16 routes=ord(::,udir=q@65:16->q::n@30:13)
 65:84-65:85  expr  'x' -> q::n::x@30:21 q=65:81 in=h2::g2@65:76 routes=qual(q::n@30:13->q::n::x@30:21)
 73:13-73:17  type  'info' -> info@11:7 in=x1@73:18 shared=x2@73:28,x3@73:38,x4@73:49 routes=ord(::->info@11:7)
-73:25-73:26  expr  'p' -> p@71:15 in=x1@73:18
-73:35-73:36  expr  'l' -> l@72:14 in=x2@73:28
-73:45-73:47  expr  'be' -> be@72:28 in=x3@73:38
-73:56-73:58  expr  'lf' -> local(int)::lf@72:36 in=x4@73:49 routes=ord(local@71:5->local(int)::lf@72:36)
+73:25-73:26  expr  'p' -> p@71:15 op=^^ in=x1@73:18
+73:35-73:36  expr  'l' -> l@72:14 op=^^ in=x2@73:28
+73:45-73:47  expr  'be' -> be@72:28 op=^^ in=x3@73:38
+73:56-73:58  expr  'lf' -> local(int)::lf@72:36 op=^^ in=x4@73:49 routes=ord(local@71:5->local(int)::lf@72:36)
 74:17-74:18  expr  'p' -> p@71:15 in=local@71:5
 74:29-74:30  expr  'l' -> l@72:14 in=local@71:5
 74:41-74:43  expr  'be' -> be@72:28 in=local@71:5
 74:47-74:49  expr  'lf' -> local(int)::lf@72:36 in=local@71:5 routes=ord(local@71:5->local(int)::lf@72:36)
 76:11-76:15  type  'info' -> info@11:7 in=y1@76:16 shared=y2@76:29,y3@76:42 routes=ord(::->info@11:7)
-76:26-76:27  expr  'f' -> f@21:5 in=y1@76:16 routes=ord(::->f@21:5)
-69:14-69:15  expr  'f' -> f@21:5 in=y2@76:29 exp=76:36 routes=ord(::->f@21:5)
+76:26-76:27  expr  'f' -> f@21:5 op=^^ in=y1@76:16 routes=ord(::->f@21:5)
+69:14-69:15  expr  'f' -> f@21:5 op=^^ in=y2@76:29 exp=76:36 routes=ord(::->f@21:5)
 70:17-70:18  nns  'q' -> q@29:11 in=y3@76:42 exp=76:47 routes=ord(::->q@29:11)
-70:20-70:21  expr  'f' -> q::f@31:7 q=70:17 in=y3@76:42 exp=76:47 routes=qual(q@29:11->q::f@31:7)
+70:20-70:21  expr  'f' -> q::f@31:7 q=70:17 op=^^ in=y3@76:42 exp=76:47 routes=qual(q@29:11->q::f@31:7)
 77:11-77:15  type  'info' -> info@11:7 in=y5@77:16 routes=ord(::->info@11:7)
 77:28-77:29  nns  'q' -> q@29:11 in=y5@77:16 routes=ord(::->q@29:11)
-77:31-77:32  nns  'n' -> q::n@30:13 q=77:28 in=y5@77:16 routes=qual(q@29:11->q::n@30:13)
-77:37-77:38  expr  'x' -> q::n::x@30:21 q=specifier:77:23 in=y5@77:16 routes=qual(q::n@30:13->q::n::x@30:21)
-80:13-80:14  expr  'f' -> f@21:5 in=A1@80:17 routes=ord(::->f@21:5)
+77:31-77:32  nns  'n' -> q::n@30:13 q=77:28 op=^^ in=y5@77:16 routes=qual(q@29:11->q::n@30:13)
+77:37-77:38  expr  'x' -> q::n::x@30:21 q=specifier:77:23 op=^^ in=y5@77:16 routes=qual(q::n@30:13->q::n::x@30:21)
+80:13-80:14  expr  'f' -> f@21:5 op=^^ in=A1@80:17 routes=ord(::->f@21:5)
 80:27-80:28  nns  'S' -> S@12:8 in=A1::m@80:38 routes=ord(::->S@12:8)
-80:30-80:31  expr  'a' -> S::a@13:7 q=80:27 in=A1::m@80:38
-81:6-81:7  nns  'q' -> q@29:11 in=a6@81:15 routes=ord(::->q@29:11)
-81:23-81:24  expr  'f' -> f@21:5 in=p@81:31 routes=ord(::->f@21:5)
+80:30-80:31  expr  'a' -> S::a@13:7 q=80:27 op=^^ in=A1::m@80:38
+81:6-81:7  nns  'q' -> q@29:11 op=^^ in=a6@81:15 routes=ord(::->q@29:11)
+81:23-81:24  expr  'f' -> f@21:5 op=^^ in=p@81:31 routes=ord(::->f@21:5)
 token-less  36:74  builtin-conversion -> (builtin) in=c5@36:69 how=builtin
 token-less  39:86  builtin-conversion -> (builtin) in=n4@39:78 how=builtin
 token-less  74:45  builtin-conversion -> (builtin) in=local@71:5 how=builtin
