@@ -491,7 +491,8 @@ pub(crate) struct CompareState {
     /// The ordinary-lookup routes of each non-member function in
     /// `lookups`, computed from the same walk at the `= default` while
     /// written references are recorded (spec/ast.md §18.16.4, WP-3957),
-    /// keyed like `lookups`. Empty when written references are off.
+    /// keyed like `lookups`, but not repeated for an instantiation
+    /// (`Sema::cmp_ord_routes_of`). Empty when written references are off.
     pub ord_routes: FxHashMap<DeclId, Vec<CmpOrdRoutes>>,
     /// Where each defaulted comparison's `= default` was written, keyed by
     /// its first declaration: the declaration defaulted there and the

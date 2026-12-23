@@ -1581,9 +1581,9 @@ impl Substituter<'_, '_, '_> {
 
     /// The operator lookups captured at pattern comparison `d`'s
     /// `= default` are instantiation `f`'s too ([class.compare.default]/1;
-    /// clang `SubstDefaultedFunction`), and so are their routes: a
-    /// block-scope operator declaration of the pattern becomes this
-    /// instantiation's.
+    /// clang `SubstDefaultedFunction`): a block-scope operator declaration
+    /// of the pattern becomes this instantiation's. The lookups' routes
+    /// stay with the pattern (`Sema::cmp_ord_routes_of`).
     fn carry_cmp_lookups(&mut self, f: DeclId, d: DeclId, loc: Loc) {
         let (pfirst, first) = (self.sema.ast.first(d), self.sema.ast.first(f));
         let Some(mut found) = self.sema.special.cmp.lookups.get(&pfirst).cloned() else { return };
@@ -1597,9 +1597,6 @@ impl Substituter<'_, '_, '_> {
             }
         }
         let _ = self.sema.special.cmp.lookups.insert(first, found);
-        if let Some(r) = self.sema.special.cmp.ord_routes.get(&pfirst).cloned() {
-            let _ = self.sema.special.cmp.ord_routes.insert(first, r);
-        }
     }
 
     /// A friend defined in the class: its definition is instantiated

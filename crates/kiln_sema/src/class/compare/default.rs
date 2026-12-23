@@ -210,6 +210,41 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The ordinary-lookup routes of defaulted comparison `f` (a first
+    /// declaration): its own, else those of the pattern whose `= default`
+    /// captured them, which every instantiation shares (WP-5557). Only a
+    /// key can differ: the function a block-scope declaration of the
+    /// pattern became in the instantiation, at the same place in both
+    /// `lookups`.
+    pub(crate) fn cmp_ord_routes_of(&self, f: DeclId) -> Option<Vec<CmpOrdRoutes>> {
+        let cmp = &self.special.cmp;
+        let mut chain = vec![f];
+        let mut at = f;
+        let mut routes = loop {
+            if let Some(r) = cmp.ord_routes.get(&at) {
+                break r.clone();
+            }
+            at = self.ast.first(self.ast.instantiated_from(at)?);
+            if chain.contains(&at) {
+                return None;
+            }
+            chain.push(at);
+        };
+        let key = |d: DeclId| self.ast.first(self.ast.strip_shadow(d));
+        for w in chain.windows(2).rev() {
+            let (to, from) = (cmp.lookups.get(&w[0])?, cmp.lookups.get(&w[1])?);
+            if to.len() != from.len() {
+                return None;
+            }
+            for r in &mut routes {
+                if let Some(i) = from.iter().position(|&(d, _)| key(d) == r.key) {
+                    r.key = key(to[i].0);
+                }
+            }
+        }
+        Some(routes)
+    }
+
     /// The return type `f` was declared with (a deduced `auto` keeps its
     /// placeholder).
     pub(crate) fn declared_ret(&self, f: DeclId) -> QualType {

@@ -3056,7 +3056,7 @@ impl Sema<'_, '_> {
                             })
                             .collect()
                     });
-                let stored = self.special.cmp.ord_routes.get(&first_f).cloned();
+                let stored = self.cmp_ord_routes_of(first_f);
                 let (how, udir, adl, routes) = self.token_less_nonmember_oper_prov(
                     dn,
                     &names,
