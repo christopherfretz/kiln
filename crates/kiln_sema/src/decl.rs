@@ -13449,7 +13449,13 @@ impl Sema<'_, '_> {
         if redefined || unnamed_template {
             h = h.flags(DeclFlags::INVALID); // ledger: born invalid
         }
-        h.lexical = Some(if qualifier.is_some() || self.is_c() { self.ctx } else { ctx });
+        h.lexical = Some(if self.is_c() {
+            self.c_written_context()
+        } else if qualifier.is_some() {
+            self.ctx
+        } else {
+            ctx
+        });
         if conflict {
             h.misc = h.misc.with_friend(FriendKind::Undeclared);
             h.flags = h.flags.with(DeclFlags::INVALID); // ledger: born invalid
@@ -13466,7 +13472,7 @@ impl Sema<'_, '_> {
         let d = self.new_tag_decl(h, keyword, (scoped, fixed), prev, plain_ref);
         // C's lists hold a tag where it is written, but at block scope.
         if self.is_c() {
-            self.collect_stmt_tag(d, self.ctx);
+            self.collect_stmt_tag(d, self.c_written_context());
         } else {
             self.place_written_tag(d);
         }

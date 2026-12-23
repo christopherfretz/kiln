@@ -11688,7 +11688,8 @@ because its text is outside the braces. This departs from clang on purpose:
 clang's dump has `Q` inside `S`.
 
 In C the compiler's lists hold a tag where it is written: a file-scope
-prototype's `struct P` at the translation unit, a member's in its struct. One
+prototype's `struct P` at the translation unit, a member's in its struct, that
+of an attribute after a struct's `}` in the list around the struct. One
 exception: a tag first declared in an enumerator (`enum E { A = sizeof(struct P
 *) };`) is listed by the enumeration, though an enumerator-list is no
 container. Block-scope lists are as in C++.

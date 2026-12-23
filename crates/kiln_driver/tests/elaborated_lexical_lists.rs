@@ -16,7 +16,7 @@ use std::process::Command;
 use std::sync::LazyLock;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::lexical_lists::{NotRecorded, Unlisted};
+use kiln_ast::lexical_lists::{LexicalList, NotRecorded, Unlisted};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::{Ast, DeclId, StmtId};
 use kiln_driver::env::Environment;
@@ -2362,6 +2362,61 @@ fn a_class_that_is_not_compared_with_the_text_is_counted() {
     write("error.cpp", "struct S { struct Q *p; }; int i = j;\n");
     let got = run("kiln++", &[&dump[..], &["error.cpp"]].concat());
     assert_eq!(got, of(0, &["UnitErrors: 2"]));
+}
+
+/// C: the attributes after the `}` of a structure are outside it, so the
+/// compiler's list around the structure has a tag they first declare, and a
+/// later use of the tag finds it.
+#[test]
+fn a_trailing_attribute_in_c_lists_its_tag_around_the_structure() {
+    let src = "struct S { struct P0 *p; } __attribute__((aligned(sizeof(struct P1 *))));\n\
+               struct P1 *q;\n\
+               union U { int i; struct I { int j; } __attribute__((aligned(sizeof(struct P2 *)))) k; };\n\
+               void f(void) {\n\
+                 struct L { int i; } __attribute__((aligned(sizeof(struct P3 *)))) l;\n\
+                 struct P3 *r;\n\
+               }\n";
+    parse_c("c_trailing_attribute_wp5596", src, |ast| {
+        let of = |name| names_of(ast, ast.decls.members(find_decl(ast, DeclKind::CXXRecord, name)));
+        let unit = ast.decls.members(ast.tu);
+        let unit = names_of(ast, unit.filter(|&d| !ast.decls.get(d).has(DeclFlags::IMPLICIT)));
+        assert_eq!(unit, ["S", "P1", "q", "U", "f"]);
+        assert_eq!(of("S"), ["P0", "p"]);
+        assert_eq!(of("U"), ["i", "I", "P2", "k"]);
+        assert_eq!(of("I"), ["j"]);
+        assert_eq!(of("L"), ["i"]);
+        let stmts = compound_children(ast, find_fn_body(ast, "f"));
+        // The class lists are the compiler's own; a statement's never is.
+        assert_eq!(ast.changed_lexical_lists(), [LexicalList::DeclStmt(stmts[0])]);
+        assert_eq!(decl_stmt_names(ast, stmts[0]), ["L", "P3", "l"]);
+        assert_eq!(decl_stmt_names(ast, stmts[1]), ["r"]);
+        // One declaration each: the later use found it.
+        for name in ["P1", "P2", "P3"] {
+            let n = ast.decls.ids().filter(|&d| {
+                ast.decls.get(d).kind() == DeclKind::CXXRecord && name_of(ast, d) == name
+            });
+            assert_eq!(n.count(), 1, "{name}");
+        }
+    });
+    // A precompiled header restores the lists of the text.
+    let d = scratch::scratch("c_trailing_attribute_pch_wp5596");
+    std::fs::write(d.join("h.h"), src).unwrap();
+    std::fs::write(d.join("t.c"), "struct P1 *last;\n").unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .args(["--target=x86_64-unknown-linux-gnu", "-std=c17", "-w"])
+            .args(args)
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let dump = "-fdump-ast=ids,implicit,all-files,lexical";
+    run(&["-x", "c-header", "h.h", "-o", "h.pch"]);
+    let text = run(&["-fsyntax-only", dump, "-include", "h.h", "t.c"]);
+    assert!(text.contains("CXXRecordDecl") && text.contains(": L#"), "{text}");
+    assert_eq!(run(&["-fsyntax-only", dump, "-include-pch", "h.pch", "t.c"]), text);
 }
 
 /// Text that is not plain braces of one file: thread-safety attributes, whose

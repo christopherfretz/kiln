@@ -15,6 +15,7 @@
 //! The place goes into the overlay [`kiln_ast::lexical_lists`]; the member
 //! lists and `DeclStmt`s are not touched.
 
+use kiln_ast::decl::DeclKind;
 use kiln_ast::lexical_lists::TextCheck;
 use kiln_ast::lexical_text::{LexicalText, TextBody};
 use kiln_ast::{DeclId, StmtId};
@@ -120,6 +121,18 @@ impl Sema<'_, '_> {
         if scope != listed {
             self.ast.place_tag_in_scope(scope, d);
         }
+    }
+
+    /// The context a C tag is written in: the current one, but around a
+    /// structure whose `}` was read, for the attributes after it.
+    pub(crate) fn c_written_context(&self) -> DeclId {
+        let mut c = self.ctx;
+        while self.kind_of(c) == DeclKind::CXXRecord
+            && !self.lexical_owners.iter().any(|o| matches!(o, LexicalOwner::Class(r) if *r == c))
+        {
+            c = self.ast.decls.lexical_ctx(c).unwrap_or(self.ast.tu);
+        }
+        c
     }
 
     /// Lists `d`, a new tag of lexical context `lexical`, with the open
