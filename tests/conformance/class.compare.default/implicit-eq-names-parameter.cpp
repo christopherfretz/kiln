@@ -5,6 +5,7 @@
 //@ expect: compile-ok
 #include "../cmp.categories/Inputs/compare.h"
 struct Y { static constexpr bool v = true; int m; };
+struct Z { int m; };
 struct N { static constexpr bool v = false; };
 template<class W> constexpr int all =
     requires(const W& a, const W& b) { a == b; } * 1 +
@@ -48,7 +49,7 @@ template<class T> struct Partial;
 template<class T> struct Partial<T*> { int n; T t() const; auto operator<=>(const Partial& w) const requires requires { w.t().m; } = default; };
 static_assert(all<Outer<Y>::In> == 7 && all<Outer<N>::In> == 0);
 static_assert(all<Outer<Y>::Tmpl<Y>> == 7 && all<Outer<Y>::Tmpl<N>> == 0 && all<Outer<N>::Tmpl<Y>> == 0);
-static_assert(all<Outer<Y>::Fr<Y>> == 7 && all<Outer<Y>::Fr<N>> == 0 && all<Outer<N>::Fr<Y>> == 0);
+static_assert(all<Outer<Y>::Fr<Y>> == 7 && all<Outer<Y>::Fr<N>> == 0 && all<Outer<N>::Fr<Z>> == 0);
 static_assert(all<Outer<Y>::Head<Y>> == 7 && all<Outer<N>::Head<Y>> == 0);
 static_assert(all<Partial<Y*>> == 7 && all<Partial<N*>> == 0);
 
@@ -93,7 +94,8 @@ static_assert(all<Written<Y>> == 4 && all<Written<N>> == 3);
 static_assert(all<Template<Y>> == 4 && all<Template<N>> == 0);
 static_assert(all<None<Y>> == 7);
 
-// Two defaulted `<=>`: each implicit `==` has its own one's clause.
+// Two defaulted `<=>`: an implicit `==` "for each", with its own one's
+// clause. (g++ 13 to 16 declare one only for the first `<=>`.)
 template<class T> struct Two {
   int n; T t() const;
   auto operator<=>(const Two& w) const requires requires { w.t().m; } = default;
