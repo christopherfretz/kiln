@@ -1038,7 +1038,14 @@ impl Sema<'_, '_> {
                     let dep_found = self.ast.dependent_member_found(x);
                     if dep_found.is_empty() {
                         let Some((f, class)) = self.written_member_found(&r, x) else { return };
-                        (f.decls, f.found, f.naming.or(Some(class)), 0)
+                        // The instantiation looks the qualifier up again in
+                        // the object's class, so it can leave the set.
+                        let open = self.written_member_qualifier_open(x);
+                        if open && f.decls.is_empty() {
+                            return;
+                        }
+                        let flags = if open { FOUND_DEPENDENT_BASE } else { 0 };
+                        (f.decls, f.found, f.naming.or(Some(class)), flags)
                     } else {
                         let decls: Vec<DeclId> =
                             dep_found.iter().map(|&f| self.ast.strip_shadow(f)).collect();
@@ -1093,6 +1100,19 @@ impl Sema<'_, '_> {
                 self.kind_of(self.ast.strip_shadow(d)) != DeclKind::UnresolvedUsingValue
                     && self.ast.semantic_parent(seen).is_some_and(|p| self.ast.first(p) == key)
             })
+    }
+
+    /// Whether the first name of the qualifier of member access `x` is
+    /// looked up again in the object's class at instantiation although that
+    /// class is known ([`Sema::object_class_qualifier_open`]).
+    fn written_member_qualifier_open(&self, x: ExprId) -> bool {
+        let n = self.ast.exprs.get(x);
+        let Some(b) = <ExprId as kiln_ast::ids::RawId>::from_raw(n.a()) else { return false };
+        self.ast
+            .templates
+            .expr_nns
+            .get(x)
+            .is_some_and(|&q| self.object_class_qualifier_open(self.ety(b), n.aux() & 1 != 0, q))
     }
 
     /// What the class member lookup at the definition found for the
