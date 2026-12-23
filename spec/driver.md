@@ -2470,7 +2470,9 @@ the caller none.
   `overlay_failures` is non-empty. `NotParsed` if and only if no parse
   started; a `NotParsed` report may carry a job fatal (the four routes
   listed under `NotParsed` above), so "a fatal record, hence cut short"
-  holds only once the unit was parsed.
+  holds only once the unit was parsed. One exception to (i) and (ii): the
+  fatal record that `ParsedUnit::into_static_init_facts` itself can give
+  (below) comes after the parse, whose unit stays `Complete`.
 
 `FrontEndReport::into_value(self) -> Result<R, Withheld>` gives the value
 of a `Complete` unit, else `Withheld::CutShort(CutShort)` or
@@ -2589,10 +2591,17 @@ it, or a view kept across it, does not compile. It can add to the unit:
 - implicit special members nothing had asked for, a destructor for
   example, with what their definition needs.
 
-The report `run_front_end_unit` returns is finished after the closure. A
-diagnostic of the call (only that the native stack is exhausted) is in it,
-after the diagnostics of the parse, and the memory report of
-`-fkiln-memory-report` includes what the call allocated.
+The report `run_front_end_unit` returns is finished after the closure, so
+the diagnostics are read from it after the call as after any other
+closure: `FrontEndReport::diagnostics` owns every record in emission
+order, `errors`, `warnings`, `fatal` and `first_error` count them. Inside
+the closure no diagnostic can be read once the call was made (the engine
+is reached through the view, `FrontEnd::diags`): a closure that needs them
+reads them before. The call adds at most one, the fatal
+`sema_stack_exhausted` (too little native stack): it stands after the
+last record of the parse, the answer is then `Err(Errors)`, `fatal` is
+true, and `unit_end`, which is about the parse, stays `Complete`. The
+memory report of `-fkiln-memory-report` includes what the call allocated.
 
 #### Preprocessing library entry (WP-5469)
 

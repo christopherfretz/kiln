@@ -29,8 +29,8 @@ pub struct ParsedUnit<'u, 'sm> {
     pub(super) engine: &'u DiagEngine<'sm>,
     /// The driver's own, which it reads again to finish its report.
     pub(super) tu: &'u mut ParsedTu,
-    /// `None` after a fatal error, and for a unit that continues a
-    /// restored precompiled header.
+    /// `None` when a fatal error left the state not at rest, and for a
+    /// unit that continues a restored precompiled header.
     pub(super) sema: Option<FinishedSema<'u, 'sm>>,
     pub(super) restored: bool,
     pub(super) pp: &'u Preprocessor<'sm, 'u>,
@@ -139,7 +139,9 @@ impl<'sm> ParsedUnit<'_, 'sm> {
     /// The evaluation is silent. One diagnostic can come from it, that the
     /// native stack is exhausted: call it near the top of the closure's
     /// stack. It stands directly after the unit's last diagnostic, and the
-    /// answer is then [`StartupRefusal::Errors`].
+    /// answer is then [`StartupRefusal::Errors`]. The diagnostics are read
+    /// after the call from the report, which owns them
+    /// ([`FrontEndReport::diagnostics`](super::FrontEndReport::diagnostics)).
     ///
     /// # Errors
     ///

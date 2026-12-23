@@ -603,3 +603,20 @@ fn terminal_lookup_requires_a_declaration_in_the_nominated_scope() {
         },
     );
 }
+
+/// A unit cut short by a fatal error whose state is at rest can still be
+/// queried, when the closure is asked for one.
+#[test]
+fn a_unit_cut_short_at_rest_is_queried() {
+    let dir = scratch::scratch("designator-cut-short");
+    let file = dir.join("input.cpp");
+    std::fs::write(&file, "namespace n { int f(); }\n#include \"no-such-file.h\"\n").unwrap();
+    let args = ["-fsyntax-only", file.to_str().unwrap()].map(str::to_owned);
+    let mut options = FrontEndOptions::default();
+    options.call_on_cut_short = true;
+    let report = run_front_end("kiln++", &args, options, |tu| {
+        assert!(!tu.unit_end.is_complete());
+        designator_lookup(tu, "n::f()", DesignatorOptions::default()).map(|d| d.len())
+    });
+    assert_eq!(report.unwrap().value, Some(Ok(1)));
+}

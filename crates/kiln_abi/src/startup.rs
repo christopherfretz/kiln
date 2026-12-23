@@ -6,7 +6,7 @@
 //! The facts are sema's ([`Ast::static_init_fact`]). The order is code
 //! generation's, derived from the finished tree alone: the walk below
 //! hands variables over in the order `kiln_codegen`'s `run_tu` does
-//! (spec/codegen.md §2a, §7e). Code generation checks its own order
+//! (spec/codegen.md §2a, §7f). Code generation checks its own order
 //! against it (spec/ast.md §25.6).
 
 use kiln_ast::attr::AttrKind;
@@ -165,8 +165,8 @@ pub enum StartupRefusal {
     Prefix,
     /// The unit was not read to its end.
     CutShort,
-    /// The unit has errors, or deciding the facts reported one (too little
-    /// native stack).
+    /// The unit has errors (a warning made an error is one), or deciding
+    /// the facts reported one (too little native stack).
     Errors,
     /// The state the initializers are evaluated with was not kept.
     StateGone,

@@ -18,10 +18,12 @@ use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::ids::DeclId;
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
+use kiln_diag::{DiagId, Level};
 use kiln_driver::front_end::{
-    FrontEndOptions, ParsedUnit, STATIC_INIT_FACTS_VERSION, StartEmission, StartPhase,
-    StartupRefusal, StaticInitFacts, run_front_end_unit,
+    DiagRecord, FrontEndOptions, ParsedUnit, STATIC_INIT_FACTS_VERSION, StartEmission, StartPhase,
+    StartupRefusal, StaticInitFacts, run_front_end, run_front_end_unit,
 };
+use kiln_sema::stack_guard::{RED_ZONE, StackGuard};
 
 fn kiln() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
@@ -131,7 +133,8 @@ fn unit_and_ir(name: &str, src: &str, extra: &[&str]) -> (Seen, String) {
     let off = ask(&cl(extra, &main), false);
     assert_eq!(off, ask(&cl(extra, &main), true));
     let out = s.join("out.ll");
-    // The option also turns on code generation's own check of the order.
+    // In a debug build the option also turns on code generation's own check
+    // of the order.
     let o = Command::new(kiln())
         .args(["-w", "-S", "-emit-llvm", "-fkiln-static-init-facts"])
         .args(extra)
@@ -410,11 +413,64 @@ fn a_unit_that_cannot_answer_says_why() {
     assert_eq!(refused("error.cpp", undeclared, &[]), StartupRefusal::Errors);
     let fatal = "#include \"no-such-file.h\"\nint a = 1;\n";
     assert_eq!(refused("fatal.cpp", fatal, &[]), StartupRefusal::CutShort);
+    // A warning made an error is one: the unit does not compile.
+    let warned = write(&s, "werror.cpp", "#warning here\nint f(); int a = f();\n");
+    let line = |flag: &str| ["-fsyntax-only", flag, &warned].map(str::to_owned);
+    assert_eq!(ask(&line("-Werror"), false).answer, Err(StartupRefusal::Errors));
+    assert_eq!(ask(&line("-Wno-error"), false).order.len(), 1);
     let main = write(&s, "none.cpp", "int f();\n");
     let none = ask(&cl(&[], &main), false).answer.unwrap();
     assert!(none.variables.is_empty() && none.start_order.is_empty());
     let main = write(&s, "warning.cpp", dynamic);
     assert_eq!(ask(&cl(&[], &main), false).order.len(), 1);
+}
+
+/// Takes the call with too little native stack left for an evaluation.
+fn call_near_the_stack_s_end(unit: ParsedUnit<'_, '_>) -> Result<StaticInitFacts, StartupRefusal> {
+    let frame = std::hint::black_box([0u8; 32 << 10]);
+    let left = StackGuard::current().remaining().expect("the thread has a guard");
+    let r = if left < RED_ZONE {
+        unit.into_static_init_facts()
+    } else {
+        call_near_the_stack_s_end(unit)
+    };
+    std::hint::black_box(&frame);
+    r
+}
+
+/// The diagnostics are read after the call from the report, which owns
+/// them: those of the parse, unchanged, and after them the one the call can
+/// give. The unit was read to its end all the same.
+#[test]
+fn the_report_holds_the_diagnostics_after_the_call() {
+    let s = scratch::scratch("startup-diagnostics");
+    let main = write(&s, "main.cpp", "#warning parsed\nint a = 1;\n");
+    let line = ["-fsyntax-only", "-fkiln-stack-size=8M", &main].map(str::to_owned);
+    let ids = |r: &[DiagRecord]| r.iter().map(|d| (d.id, d.level)).collect::<Vec<_>>();
+    let parse = run_front_end("kiln++", &line, FrontEndOptions::default(), |_| ()).unwrap();
+    assert_eq!((parse.diagnostics.len(), parse.errors, parse.warnings), (1, 0, 1));
+
+    let call = |unit: ParsedUnit<'_, '_>| unit.into_static_init_facts();
+    let r = run_front_end_unit("kiln++", &line, FrontEndOptions::default(), call).unwrap();
+    assert_eq!(r.diagnostics, parse.diagnostics);
+    assert_eq!(r.value.unwrap().unwrap().variables.len(), 1);
+
+    let deep = |option| {
+        let mut o = FrontEndOptions::default();
+        o.static_init_facts = option;
+        run_front_end_unit("kiln++", &line, o, call_near_the_stack_s_end).unwrap()
+    };
+    let r = deep(false);
+    assert_eq!(r.diagnostics[..1], parse.diagnostics);
+    let exhausted = (Some(DiagId::sema_stack_exhausted), Level::Fatal);
+    assert_eq!(ids(&r.diagnostics[1..]), [exhausted]);
+    assert_eq!((r.errors, r.fatal), (1, true));
+    assert!(r.unit_end.is_complete());
+    assert_eq!(r.into_value().unwrap(), Err(StartupRefusal::Errors));
+    // Recorded during the parse, the facts need no evaluation.
+    let r = deep(true);
+    assert_eq!(r.diagnostics, parse.diagnostics);
+    assert_eq!(r.value.unwrap().unwrap().variables.len(), 1);
 }
 
 /// A planted difference in each part of an entry is found by the check

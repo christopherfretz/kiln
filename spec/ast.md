@@ -29646,7 +29646,7 @@ never an empty list, whatever the option says:
 | `NotCxx` | C | no fact |
 | `Prefix` | a precompiled header's | no fact |
 | `CutShort` | not read to its end | no fact |
-| `Errors` | with errors, or the evaluation reported one (too little native stack) | facts, some *not evaluated* |
+| `Errors` | with errors (a warning made an error is one), or the evaluation reported one (too little native stack) | facts, some *not evaluated* |
 | `Restored` | continues a restored precompiled header (the library entry never restores one) | facts |
 | `StateGone` | the state was not kept | facts |
 
