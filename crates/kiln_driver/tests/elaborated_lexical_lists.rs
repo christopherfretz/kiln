@@ -645,8 +645,8 @@ fn c_structs_and_enumerations_list_their_tags_themselves() {
         assert_eq!(ast.changed_lexical_lists(), []);
         let of = |kind, name| names_of(ast, lexical(ast, find_decl(ast, kind, name)));
         assert_eq!(of(DeclKind::CXXRecord, "A"), ["Q1", "a", "Q2", "f"]);
-        assert_eq!(of(DeclKind::CXXRecord, "B"), ["Q3", "a", "E", "Q4", "e"]);
-        assert_eq!(of(DeclKind::Enum, "E"), ["X"]);
+        assert_eq!(of(DeclKind::CXXRecord, "B"), ["Q3", "a", "E", "e"]);
+        assert_eq!(of(DeclKind::Enum, "E"), ["Q4", "X"]);
         assert_eq!(of(DeclKind::Enum, "G"), ["Q5", "Y"]);
         let stmts = compound_children(ast, find_fn_body(ast, "f"));
         assert_eq!(decl_stmt_names(ast, stmts[0]), ["B", "b"]);
@@ -708,6 +708,8 @@ fn an_erroneous_unit_has_single_lists_too() {
         let want = (Some("f".to_owned()), vec!["CompoundStmt Q".to_owned()]);
         assert_eq!(lists(&format!("void f() {{ {dropped} }}")), want, "{dropped}");
     }
+    let (_, no_body) = lists("struct S { S(); int a; }; S::S() : a(sizeof(struct Q *));");
+    assert_eq!(no_body, ["CompoundStmt Q"], "the initializers of a constructor without a body");
 }
 
 #[test]
