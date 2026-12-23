@@ -3492,17 +3492,42 @@ carries what sema keeps beside it: the `default` keyword's location
 (`special.cmp.default_loc`, where the synthesized body goes and its
 notes point) and the unqualified operator lookups captured at the
 `= default` (`special.cmp.lookups`, records; `NONE` when the unit
-captured none). The importer puts both back after the records and
-before the explicit instantiations, so a use defines the body as after
-a replay, an instantiation copies them from its pattern, and a
-deferred exception specification resolves the same way. Falls back:
+captured none). The importer puts both back as soon as the comparison's
+record is declared, so a use defines the body as after a replay, and a
+deferred exception specification resolves the same way. An
+instantiation reads the lookups of its pattern whenever it needs them
+(`Sema::cmp_lookups_of`), and that can be while the records are still
+read: completing a specialization the unit made evaluates the comparison
+when an array bound, a template argument, an exception specification or
+the initializer of a member of placeholder type depends on its value
+(`template <class T> struct Y { int a[I<T>{{1}} == I<T>{{1}} ? 2 : 3]; };
+inline Y<E> y;`, WP-5557; with the lookups restored after all the
+records, the importer rejected the program). Every record a lookup names
+therefore comes before the comparison's; the decoder rejects an image
+where one does not, as it does entries that are not in ascending order
+(`validate_defaulted_cmps`). The bytes of the section are unchanged.
+Completing the specialization also checks its comparisons and records
+their `defaulted-cmp-member` rows (spec/ast.md §18.15), without the
+routes of the lookups, which the section does not have. The unit's own
+rows have them: at the end of the import `Sema::drop_repeated_cmp_rows`
+drops a row of the import, recorded before or after the unit's (a
+specialization named before its template is defined can be completed
+last), that one of the unit's repeats in everything but the routes. (The
+unit's has no cause when the image does not carry the comparison, which
+the unit did not use; it takes the dropped row's.) A comparison the image
+carries a row of thus has that one row, complete, as after a replay. A specialization the image does not carry is the importer's own
+and keeps `routes=incomplete` (spec/ast.md §18.16.4).
+Falls back:
 an invalid one, a deduced return type ("a defaulted comparison with a
 deduced return type"), a `<=>` that declared an implicit `operator==`,
 and a captured lookup through a using-declaration or of a declaration
 outside the image. The old reason "a defaulted comparison or an
 out-of-line defaulted function" is now "an out-of-line defaulted
 function". Tests: `pch-defaulted-cmp-*.cpp`,
-`image-defaulted-cmp-run.cpp`.
+`image-defaulted-cmp-run.cpp`,
+`image-defaulted-cmp-template-{run,replay-run}.cpp`,
+`crates/kiln_driver/tests/image_defaulted_cmp.rs` (against a replay,
+with the rows), and `defcmp::tests` for damaged sections.
 
 Tests: `pch-local-static-assert-*.cpp`, `pch-local-typedef-*.cpp`,
 `pch-member-names-*.cpp`, `image-member-names-run.cpp`,
@@ -5256,7 +5281,10 @@ completed `G<int>`); a token-less row it records that one of the
 unit's rows shadows is dropped once they are appended
 (`drop_shadowed_token_less` over the rows recorded before
 `image_refs`; WP-5042, kept by WP-5050 after WP-5044 had removed it:
-the importer's extra `spec=G<int>::k` row). A
+the importer's extra `spec=G<int>::k` row); the defaulted comparisons
+of a completed specialization are checked then too, and their rows give
+way to the unit's (`drop_repeated_cmp_rows`, WP-5557, "Defaulted
+comparisons" above). A
 specialization the image does not carry that such an instantiation
 reaches, at any depth, has its rows made again (`vt<int>`'s and
 `vt<int *>`'s `typename T<X>::type`; before WP-5044 they found no

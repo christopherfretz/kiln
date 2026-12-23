@@ -617,7 +617,7 @@ impl Sema<'_, '_> {
         self.defer_templates(&mut set);
         let base = self.push_call_args(&mut set, args, braced);
         for &(d, f) in &cands {
-            if self.kind_of(d) == DeclKind::FunctionTemplate {
+            let added = if self.kind_of(d) == DeclKind::FunctionTemplate {
                 if set.two_phase && explicit.is_none() {
                     set.deferred.push(super::defer::Deferred::Template {
                         ft: d,
@@ -635,7 +635,7 @@ impl Sema<'_, '_> {
                 // (`Fn->getExprLoc()`); the specialization is referenced at
                 // the name.
                 self.templ.deduce_poi = Some(n.loc());
-                self.add_template_candidate(
+                let c = self.add_template_candidate(
                     &mut set,
                     d,
                     f,
@@ -645,11 +645,12 @@ impl Sema<'_, '_> {
                     at,
                 );
                 self.templ.deduce_poi = None;
+                c
             } else {
-                self.add_candidate(&mut set, d, f, CandidateKind::Function, IcsOptions::NONE);
-            }
+                self.add_candidate(&mut set, d, f, CandidateKind::Function, IcsOptions::NONE)
+            };
             if adl_found.contains(&d)
-                && let Some(c) = set.cands.last_mut()
+                && let Some(c) = added
             {
                 c.adl_only = true;
             }
@@ -861,8 +862,7 @@ impl Sema<'_, '_> {
         match r {
             Ok(spec) => {
                 let nondep = self.templ.explicit_nondep;
-                self.add_candidate(set, spec, found, kind, first_opts);
-                if let Some(c) = set.cands.last_mut() {
+                if let Some(c) = self.add_candidate(set, spec, found, kind, first_opts) {
                     c.template = Some(ft);
                     c.explicit_nondep = nondep;
                 }
@@ -945,8 +945,7 @@ impl Sema<'_, '_> {
         pattern: DeclId,
         fail: impl FnOnce(&Self) -> Box<crate::templ::deduce_call::DeductionFailure>,
     ) {
-        self.add_candidate(set, pattern, found, kind, first_opts);
-        if let Some(c) = set.cands.last_mut() {
+        if let Some(c) = self.add_candidate(set, pattern, found, kind, first_opts) {
             c.template = Some(ft);
             if c.viable {
                 c.viable = false;

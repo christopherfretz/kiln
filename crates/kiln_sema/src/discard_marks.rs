@@ -910,15 +910,21 @@ impl Sema<'_, '_> {
     // of rule T around its body; with keys or marks off it is one flag
     // check before the body, and the trial is out of line.
 
-    /// A candidate function tried for `set`.
-    pub(crate) fn add_candidate(
+    /// A candidate function tried for `set`; the candidate, unless none
+    /// was added: the defaulted comparison being defined
+    /// ([class.compare.default], `OverloadCandidateSet::exclude`), a
+    /// defaulted move operation defined as deleted, or a non-default
+    /// `target` version. Only through this result may a caller write to
+    /// the candidate it added (WP-5610).
+    pub(crate) fn add_candidate<'s>(
         &mut self,
-        set: &mut OverloadCandidateSet,
+        set: &'s mut OverloadCandidateSet,
         f: DeclId,
         found: DeclId,
         kind: CandidateKind,
         first_opts: IcsOptions,
-    ) {
+    ) -> Option<&'s mut Candidate> {
+        let n = set.cands.len();
         let cm = self.begin_cand_attempt_bracket(set);
         if self.dm_on() {
             self.add_candidate_traced(set, f, found, kind, first_opts);
@@ -926,6 +932,7 @@ impl Sema<'_, '_> {
             self.add_candidate_body(set, f, found, kind, first_opts);
         }
         self.end_cand_attempt_bracket(cm, set);
+        set.added_since(n)
     }
 
     #[inline(never)]
@@ -946,18 +953,21 @@ impl Sema<'_, '_> {
         self.dm_trial_end(t, set);
     }
 
-    /// A candidate function template tried for `set`.
+    /// A candidate function template tried for `set`; the candidate,
+    /// unless none was added (an invalid template, or a specialization
+    /// [`Self::add_candidate`] does not add).
     #[allow(clippy::too_many_arguments, reason = "add_template_candidate_body's")]
-    pub(crate) fn add_template_candidate(
+    pub(crate) fn add_template_candidate<'s>(
         &mut self,
-        set: &mut OverloadCandidateSet,
+        set: &'s mut OverloadCandidateSet,
         ft: DeclId,
         found: DeclId,
         explicit: Option<ArgListId>,
         kind: CandidateKind,
         first_opts: IcsOptions,
         loc: Loc,
-    ) {
+    ) -> Option<&'s mut Candidate> {
+        let n = set.cands.len();
         let cm = self.begin_cand_attempt_bracket(set);
         if self.dm_on() {
             self.add_template_candidate_traced(set, ft, found, explicit, kind, first_opts, loc);
@@ -965,6 +975,7 @@ impl Sema<'_, '_> {
             self.add_template_candidate_body(set, ft, found, explicit, kind, first_opts, loc);
         }
         self.end_cand_attempt_bracket(cm, set);
+        set.added_since(n)
     }
 
     #[allow(clippy::too_many_arguments, reason = "add_template_candidate_body's")]

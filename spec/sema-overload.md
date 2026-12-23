@@ -1528,6 +1528,13 @@ The four funnels `add_candidate`, `add_template_candidate`,
 the only places a candidate of a declared function is added to a set;
 each brackets its body (`*_body`) with a trial of the discarded-only
 marks (spec/ast.md §18.14.14), and a new funnel must open one too.
+A function tried need not become a candidate (§3, the defaulted
+comparison being defined, a non-default `target` version, an invalid
+template), so `add_candidate`, `add_template_candidate` and
+`add_reversed` return the candidate they added, if any
+(`OverloadCandidateSet::added_since`), and a caller that marks it (its
+rewrite, `adl_only`, its template) does so only through that result,
+never through the last candidate of the set (WP-5610).
 `OverloadCandidateSet::dm_discarded` lists, in debug builds, the
 candidates of trials recorded as discarded, none of which may be viable
 at selection.
@@ -1860,7 +1867,8 @@ Where the code differs from (or details) the design above:
   ordinary calls since WP-1928, §2.2). A defaulted comparison is kept out of the candidate
   sets of its own subobject comparisons (`OverloadCandidateSet.exclude`).
   Those comparisons use the operator lookups captured at its
-  `= default`. Selecting a deleted defaulted comparison reports
+  `= default`, in a template instantiation the ones captured at the
+  pattern's (WP-5557). Selecting a deleted defaulted comparison reports
   `sema_ovl_deleted_comparison` (`object of type 'A' cannot be compared
   because its 'operator==' is implicitly deleted`) followed by the
   analyzer's notes (sema-class.md §4.12).

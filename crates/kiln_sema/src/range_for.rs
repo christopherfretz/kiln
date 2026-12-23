@@ -1047,7 +1047,7 @@ impl Sema<'_, '_> {
         self.defer_templates(&mut set);
         let base = self.push_call_args(&mut set, &[range], &[None]);
         for &(d, f) in &cands {
-            if self.kind_of(d) == DeclKind::FunctionTemplate {
+            let added = if self.kind_of(d) == DeclKind::FunctionTemplate {
                 if set.two_phase {
                     set.deferred.push(crate::overload::defer::Deferred::Template {
                         ft: d,
@@ -1068,11 +1068,11 @@ impl Sema<'_, '_> {
                     CandidateKind::Function,
                     IcsOptions::NONE,
                     colon,
-                );
+                )
             } else {
-                self.add_candidate(&mut set, d, f, CandidateKind::Function, IcsOptions::NONE);
-            }
-            if let Some(c) = set.cands.last_mut() {
+                self.add_candidate(&mut set, d, f, CandidateKind::Function, IcsOptions::NONE)
+            };
+            if let Some(c) = added {
                 c.adl_only = true;
             }
         }

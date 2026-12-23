@@ -412,6 +412,14 @@ impl OverloadCandidateSet {
         self.cand_attempts.clear();
     }
 
+    /// The candidate added since the set held `n` candidates; `None`
+    /// when the function tried was not added, so that a caller never
+    /// marks the candidate before it (WP-5610).
+    pub(crate) fn added_since(&mut self, n: usize) -> Option<&mut Candidate> {
+        debug_assert!(self.cands.len() <= n + 1, "one function adds one candidate");
+        self.cands.get_mut(n)
+    }
+
     /// Adds `cand` as a non-viable candidate failing with `failure`.
     pub(crate) fn push_non_viable(&mut self, mut cand: Candidate, failure: CandidateFailure) {
         cand.viable = false;

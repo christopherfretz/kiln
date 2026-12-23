@@ -13,7 +13,9 @@ use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId, SubjectRole};
 use kiln_source::Loc;
 
-use super::{CandidateFailure, CandidateKind, Ics, IcsOptions, OverloadCandidateSet, OvlOutcome};
+use super::{
+    Candidate, CandidateFailure, CandidateKind, Ics, IcsOptions, OverloadCandidateSet, OvlOutcome,
+};
 use super::{Rewrite, SetKind};
 use crate::Sema;
 use crate::conv::IcsCompare;
@@ -487,7 +489,7 @@ impl Sema<'_, '_> {
             // A defaulted comparison uses the lookups captured at its
             // `= default` ([class.compare.default]/1; clang's
             // `DefaultedOrDeletedFunctionInfo` lookups).
-            let captured = active.and_then(|f| self.special.cmp.lookups.get(&f).cloned());
+            let captured = active.and_then(|f| self.cmp_lookups_of(f)).map(<[_]>::to_vec);
             for name in [Some(op), extra].into_iter().flatten() {
                 let dn = DeclName::operator(name);
                 let found: Vec<(DeclId, DeclId)> = if let Some(c) = &captured {
@@ -962,7 +964,7 @@ impl Sema<'_, '_> {
                 // [over.match.oper]/3.2 with [temp.deduct.call]: the
                 // specialization deduced from the operands.
                 let loc = self.ast.exprs.get(ops[0]).loc();
-                self.add_template_candidate(
+                if let Some(c) = self.add_template_candidate(
                     set,
                     d,
                     found,
@@ -970,8 +972,7 @@ impl Sema<'_, '_> {
                     CandidateKind::Function,
                     IcsOptions::NONE,
                     loc,
-                );
-                if let Some(c) = set.cands.last_mut() {
+                ) {
                     c.adl_only = adl_only;
                 }
             } else {
@@ -994,12 +995,12 @@ impl Sema<'_, '_> {
             return;
         }
         let (t1, t2) = (types[0], types.get(1).copied());
-        if self.acceptable_nonmember(d, t1, t2) {
-            self.add_candidate(set, d, found, CandidateKind::Function, IcsOptions::NONE);
-            if let Some(c) = set.cands.last_mut() {
-                c.rewrite = rewrite;
-                c.adl_only = adl_only;
-            }
+        if self.acceptable_nonmember(d, t1, t2)
+            && let Some(c) =
+                self.add_candidate(set, d, found, CandidateKind::Function, IcsOptions::NONE)
+        {
+            c.rewrite = rewrite;
+            c.adl_only = adl_only;
         }
         if reversed_too
             && let Some(t2) = t2
@@ -1010,8 +1011,7 @@ impl Sema<'_, '_> {
             } else {
                 Rewrite::DifferentReversed
             };
-            self.add_reversed(set, d, found, CandidateKind::Function, rw);
-            if let Some(c) = set.cands.last_mut() {
+            if let Some(c) = self.add_reversed(set, d, found, CandidateKind::Function, rw) {
                 c.adl_only = adl_only;
             }
         }
@@ -1093,11 +1093,10 @@ impl Sema<'_, '_> {
             }
             if reversed {
                 self.add_reversed(set, d, f, CandidateKind::Method, rewrite);
-            } else {
-                self.add_candidate(set, d, f, CandidateKind::Method, IcsOptions::NONE);
-                if let Some(x) = set.cands.last_mut() {
-                    x.rewrite = rewrite;
-                }
+            } else if let Some(x) =
+                self.add_candidate(set, d, f, CandidateKind::Method, IcsOptions::NONE)
+            {
+                x.rewrite = rewrite;
             }
         }
     }
@@ -1130,16 +1129,18 @@ impl Sema<'_, '_> {
     }
 
     /// Adds `d` with the two operands swapped; keeps its conversion
-    /// sequences in the written operand order.
-    pub(crate) fn add_reversed(
+    /// sequences in the written operand order. The candidate, unless none
+    /// was added ([`Self::add_candidate`]).
+    pub(crate) fn add_reversed<'s>(
         &mut self,
-        set: &mut OverloadCandidateSet,
+        set: &'s mut OverloadCandidateSet,
         d: DeclId,
         found: DeclId,
         kind: CandidateKind,
         rewrite: Rewrite,
-    ) {
-        let (Some(o), Some(&a)) = (set.object, set.args.first()) else { return };
+    ) -> Option<&'s mut Candidate> {
+        let (o, a) = (set.object?, *set.args.first()?);
+        let n = set.cands.len();
         set.object = Some(a);
         set.args[0] = o;
         if self.kind_of(d) == DeclKind::FunctionTemplate {
@@ -1149,8 +1150,7 @@ impl Sema<'_, '_> {
         }
         set.object = Some(o);
         set.args[0] = a;
-        let n = set.cands.len() - 1;
-        let r = set.cands[n].ics.clone();
+        let r = set.added_since(n)?.ics.clone();
         if r.len() == 1 {
             set.ics.push(Ics::Ellipsis);
             set.cands[n].ics.end += 1;
@@ -1165,6 +1165,7 @@ impl Sema<'_, '_> {
             c.failure =
                 CandidateFailure::BadConversion { arg: if arg == u16::MAX { 0 } else { u16::MAX } };
         }
+        Some(c)
     }
 
     /// clang `shouldAddReversed`: whether operator function `d` has a

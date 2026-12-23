@@ -12,11 +12,11 @@
 //! `special.cmp.default_loc`) and the unqualified operator lookups its
 //! subobject comparisons use, captured at the `= default`
 //! (`special.cmp.lookups`, clang `lookupOperatorsForDefaultedFunction`).
-//! The importer puts both back before anything can use the operator;
-//! a use then defines the body exactly as after a replay
-//! (`define_cmp_on_use`, the Oven's on-demand definition), and a class
-//! template's instantiation copies both from the pattern as it does
-//! after a replay.
+//! The importer puts both back as soon as the comparison is declared,
+//! as a later record can already need its value; a use then defines the
+//! body exactly as after a replay (`define_cmp_on_use`, the Oven's
+//! on-demand definition), and a class template's instantiation reads the
+//! pattern's lookups as it does after a replay (`Sema::cmp_lookups_of`).
 //!
 //! Not carried (the declaration falls back with its own reason): an
 //! invalid one, one with a deduced return type (`auto operator<=>`,
@@ -145,8 +145,9 @@ pub(super) fn defaulted_cmp_locs(img: &Image, offs: &mut Vec<u32>) {
     offs.extend(img.defcmps.recs.iter().map(|c| c.kw));
 }
 
-/// Checks the section: ascending function records, each lookup a
-/// function or template record.
+/// Checks the section: strictly ascending function records, each lookup
+/// a function or template record that does not come after the comparison
+/// (the importer resolves it once the comparison is declared).
 pub(super) fn validate_defaulted_cmps(img: &Image) -> Res<()> {
     let mut last = None;
     for c in &img.defcmps.recs {
@@ -155,10 +156,11 @@ pub(super) fn validate_defaulted_cmps(img: &Image) -> Res<()> {
             Some(Payload::Function { .. })
         );
         let lookups_ok = c.lookups.iter().flatten().all(|&x| {
-            matches!(
-                img.decls.get(x as usize).map(|d| &d.payload),
-                Some(Payload::Function { .. } | Payload::Template { .. })
-            )
+            x <= c.rec
+                && matches!(
+                    img.decls.get(x as usize).map(|d| &d.payload),
+                    Some(Payload::Function { .. } | Payload::Template { .. })
+                )
         });
         if !func || !lookups_ok || last.is_some_and(|l| l >= c.rec) {
             return bad("bad defaulted comparison");
@@ -169,18 +171,92 @@ pub(super) fn validate_defaulted_cmps(img: &Image) -> Res<()> {
 }
 
 impl Sema<'_, '_> {
-    /// Puts back what sema keeps beside the image's defaulted
-    /// comparisons, before anything uses them.
-    pub(super) fn image_defaulted_cmps(&mut self, img: &Image, ids: &[DeclId], main: &Locs) {
-        for c in &img.defcmps.recs {
-            let f = ids[c.rec as usize];
-            let first = self.ast.first(f);
-            let _ = self.special.cmp.default_loc.insert(first, (f, main.get(c.kw)));
-            if let Some(l) = &c.lookups {
-                let found: Vec<(DeclId, DeclId)> =
-                    l.iter().map(|&x| (ids[x as usize], ids[x as usize])).collect();
-                let _ = self.special.cmp.lookups.insert(first, found);
-            }
+    /// Puts back what sema keeps beside defaulted comparison `rec`, if it
+    /// is one, once it is declared: a later record can complete a
+    /// specialization that needs the value of the comparison (an array
+    /// bound, a template argument), which is then synthesized with the
+    /// pattern's lookups while the records are still read (WP-5557). The
+    /// lookups' records come before it (`Writer::defaulted_cmp`).
+    pub(super) fn image_defaulted_cmp(
+        &mut self,
+        img: &Image,
+        rec: u32,
+        ids: &[DeclId],
+        main: &Locs,
+    ) {
+        let Ok(k) = img.defcmps.recs.binary_search_by_key(&rec, |c| c.rec) else { return };
+        let c = &img.defcmps.recs[k];
+        let f = ids[rec as usize];
+        let first = self.ast.first(f);
+        let _ = self.special.cmp.default_loc.insert(first, (f, main.get(c.kw)));
+        if let Some(l) = &c.lookups {
+            let found: Vec<(DeclId, DeclId)> =
+                l.iter().map(|&x| (ids[x as usize], ids[x as usize])).collect();
+            let _ = self.special.cmp.lookups.insert(first, found);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{decode, encode, tests::sample};
+    use super::*;
+
+    /// `sample` with its first and last functions `f` and `g` listed as
+    /// defaulted comparisons; the lookup of `g` found both.
+    fn with_cmps() -> (Image, u32, u32) {
+        let mut img = sample();
+        let fns: Vec<u32> = (0u32..)
+            .zip(&img.decls)
+            .filter(|(_, d)| matches!(d.payload, Payload::Function { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        let (f, g) = (fns[0], fns[fns.len() - 1]);
+        assert!(f < g);
+        let kw = |r: u32| img.decls[r as usize].loc;
+        img.defcmps.recs = vec![
+            CmpRec { rec: f, kw: kw(f), lookups: None },
+            CmpRec { rec: g, kw: kw(g), lookups: Some(vec![f, g]) },
+        ];
+        (img, f, g)
+    }
+
+    #[test]
+    fn defaulted_cmps_round_trip() {
+        let (img, ..) = with_cmps();
+        assert_eq!(decode(&encode(&img)), Ok(img));
+    }
+
+    /// A lookup that found a later record, one past the records or one
+    /// that is no function, and entries that repeat or descend, are
+    /// errors: the importer resolves each entry while it still declares
+    /// the records (WP-5557).
+    #[test]
+    fn rejects_corrupt_defaulted_cmps() {
+        type Corrupt = (&'static str, fn(&mut Image, u32, u32));
+        let corrupt: [Corrupt; 6] = [
+            ("a later record", |i, _, g| i.defcmps.recs[0].lookups = Some(vec![g])),
+            ("past the records", |i, _, _| {
+                let n = i.decls.len() as u32;
+                i.defcmps.recs[1].lookups = Some(vec![n]);
+            }),
+            ("not a function", |i, _, _| {
+                let n = (0u32..)
+                    .zip(&i.decls)
+                    .find(|(_, d)| !matches!(d.payload, Payload::Function { .. }))
+                    .map(|(n, _)| n);
+                i.defcmps.recs[1].lookups = n.map(|n| vec![n]);
+            }),
+            ("repeated", |i, f, _| i.defcmps.recs[1].rec = f),
+            ("descending", |i, _, _| i.defcmps.recs.swap(0, 1)),
+            ("an entry past the records", |i, _, _| {
+                i.defcmps.recs[1].rec = i.decls.len() as u32;
+            }),
+        ];
+        for (what, damage) in corrupt {
+            let (mut img, f, g) = with_cmps();
+            damage(&mut img, f, g);
+            assert!(decode(&encode(&img)).is_err(), "{what}");
         }
     }
 }
