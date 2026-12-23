@@ -352,7 +352,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9] {
+    for version in [7u32, 8, 9, 10] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -2137,6 +2137,59 @@ fn kind2_older_image_replays_capsule() {
         "{}",
         o.stderr
     );
+}
+
+/// WP-5674: files of an earlier build hold the bound 1 for `M::a<int>`, as
+/// constants (section version 10) and in the declaration image (version
+/// 225). Both are refused and the source is read again. The source in the
+/// file is changed to another bound, so each answer shows where it is from.
+#[test]
+fn old_late_bounds_are_recomputed() {
+    use kiln_pp::bmi;
+    let d = scratch("old-late-bounds");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\n\
+         export struct M { template<class T> static T a[]; };\n\
+         export inline int early() { return M::a<int>[0]; }\n\
+         template<class T> T M::a[3] = {1};\n\
+         export inline constexpr int bound = sizeof(M::a<int>) / sizeof(int);\n\
+         export struct Holds { int f[sizeof(M::a<int>) / sizeof(int)]; };\n",
+    )
+    .unwrap();
+    for (n, source) in [
+        ("constant.cpp", "import m;\nint x[bound];\nstatic_assert(sizeof x == N * sizeof(int));\n"),
+        ("type.cpp", "import m;\nstatic_assert(sizeof(Holds) == N * sizeof(int));\n"),
+    ] {
+        std::fs::write(d.join(n), source).unwrap();
+    }
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    source.text = source.text.replace("M::a[3]", "M::a[4]");
+    let read = |flags: &[&str], n: &str, unit: &str| {
+        let base = ["-v", "-fsyntax-only", "-fmodule-file=m=m.pcm"];
+        let o = kiln(&d, &[&base[..], flags, &[n, unit]].concat());
+        assert_eq!(o.code, 0, "{flags:?} {n} {unit}: {}", o.stderr);
+        o.stderr
+    };
+    let image = &["-fkiln-bmi-image"][..];
+    // This build's file: the stored constant and the image are used.
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    read(&[], "-DN=3", "constant.cpp");
+    let used = read(image, "-DN=3", "type.cpp");
+    assert!(used.contains("imported 'm' from its declaration image"), "{used}");
+    for (tag, at, version) in [(bmi::SECTION_CONSTS, 4, 10u32), (bmi::SECTION_IMAGE, 0, 225)] {
+        let section = capsule.sections.iter_mut().find(|s| s.tag == tag).unwrap();
+        section.bytes[at..at + 4].copy_from_slice(&version.to_le_bytes());
+    }
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    read(&[], "-DN=4", "constant.cpp");
+    for unit in ["constant.cpp", "type.cpp"] {
+        let replayed = read(image, "-DN=4", unit);
+        let why = "replayed 'm': its declaration image version is 225, expected ";
+        assert!(replayed.contains(why), "{replayed}");
+    }
 }
 
 /// A damaged image section behind a valid checksum is the corrupt-file
