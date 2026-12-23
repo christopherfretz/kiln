@@ -440,6 +440,37 @@ template <class T> int h(T t) { return p::a(t); }
 int member() { return ext::f(); }
 ";
 
+const MERGED: &str = "\
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace o { namespace q { int in_oq(); } }
+namespace p { int only_p(); }
+namespace q { using ext::E::a; }
+namespace r { using ext::E::a; }
+namespace u { using namespace q; using namespace r; }
+namespace v { using namespace r; using namespace q; }
+int use() { return int(u::a); }
+int uv() { return int(v::a); }
+";
+
+/// `o::q` (the first namespace `q`) is re-homed to `::q` and `p` is renamed to
+/// it. The three merge at that path and `o::q`, declared first, represents
+/// them: `::q` keeps its path and still is a place that differs from `z`.
+#[test]
+fn wp5642_a_namespace_merged_under_another_one_is_a_place() {
+    let both = |answer| [("int(u::^a", answer), ("int(v::^a", answer)];
+    check(
+        "merged",
+        ARGS_20,
+        MERGED,
+        &[
+            ("rehome q ::; rename p q; rename r z; remove int f", &both(UNSTABLE)),
+            ("rehome q ::; rename p q; rename r z", &both(UNSTABLE)),
+            // `r` stays in place.
+            ("rehome q ::; rename p q; remove int f", &both(NO_MEMBER)),
+        ],
+    );
+}
+
 /// No owner leaves a row through such a `using`-declaration in a session with
 /// entries: each row here has one in the session without them.
 #[test]

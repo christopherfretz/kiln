@@ -4,7 +4,8 @@
 //!
 //! `KILN_WP5642_PROGRAMS` and `KILN_WP5642_SEED` choose another set (default:
 //! 40 programs of seed 1), and `KILN_WP5642_DUMP` names a file that receives
-//! one line per row, so that two compilers can be compared.
+//! each program with its sessions and one line per row, so that two compilers
+//! can be compared.
 
 use std::fmt::Write as _;
 
@@ -376,6 +377,9 @@ struct Generator {
     directives: Vec<Vec<usize>>,
     global: [bool; 5],
     functions: usize,
+    /// The `k` of an `outer::n<k>` declared before `::n<k>`. A session means
+    /// the first one by `n<k>`.
+    twin: Option<usize>,
 }
 
 impl Generator {
@@ -391,6 +395,7 @@ impl Generator {
             directives: vec![vec![]; count],
             global: [false; 5],
             functions: 0,
+            twin: None,
         }
     }
 
@@ -485,6 +490,12 @@ impl Generator {
     }
 
     fn program(&mut self) {
+        if self.random.percent(40) {
+            let k = self.random.below(self.count);
+            writeln!(self.source, "namespace outer {{ namespace n{k} {{ int in_outer(); }} }}")
+                .unwrap();
+            self.twin = Some(k);
+        }
         if self.random.percent(25) {
             let name = self.random.below(5);
             self.item(DIRECT[name]);
@@ -521,12 +532,23 @@ impl Generator {
             };
             out.push(format!("new {parent} fresh{k}"));
         }
-        let rename = self.random.percent(70);
+        // Renames, re-homes, or both in one session.
+        let renames = [100, 0, 60][self.random.below(3)];
+        // The twin and a renamed namespace can meet at the path of `::n<k>`.
+        let meeting = self.twin.filter(|_| renames == 60 && self.random.percent(60));
         for ns in 0..count {
+            if meeting == Some(ns) {
+                out.push(format!("rehome n{ns} ::"));
+                continue;
+            }
             if !self.random.percent(65) {
                 continue;
             }
-            if rename {
+            if let Some(twin) = meeting
+                && self.random.percent(30)
+            {
+                out.push(format!("rename n{ns} n{twin}"));
+            } else if self.random.percent(renames) {
                 let to = match self.random.below(10) {
                     0 => "merged".to_owned(),
                     1 => format!("n{}", self.random.below(count)),
@@ -587,6 +609,7 @@ fn wp5642_random_sessions_give_no_owner_and_keep_the_disagreement() {
         generator.program();
         let sessions: Vec<String> = (0..14).map(|_| generator.session()).collect();
         let compat = if i % 2 == 0 { "19" } else { "22" };
+        writeln!(all.dump, "=== r{i}\n{}---\n.{}", generator.source, sessions.join("\n.")).unwrap();
         match check_program(&format!("r{i}"), compat, &generator.source, &sessions) {
             Some(one) => {
                 all.unstable += one.unstable;

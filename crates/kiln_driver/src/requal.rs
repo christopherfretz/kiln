@@ -1761,6 +1761,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             debug_assert!(!self.opening_split, "an opening split carries no remove or add entry");
             return match self.moved_namespace(ns)? {
                 Some(place) => Ok(Some(place)),
+                // `Ok(None)` would give the same answer: the caller then asks
+                // for the owner of the target enumerator, and the edited view
+                // has none for it. It stops at the first declaration whose
+                // enclosing scope is no namespace, before it reads any `add`
+                // or `remove` entry. The refusal is stated here instead.
                 None => Err(RequalReason::NotNamespaceMember),
             };
         }
@@ -1889,8 +1894,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Returns the edited namespace of `ns` when a rename or re-home of the
     /// session moves it (another namespace, or the same one under another
     /// path), and `None` when it stays in place, as the translation unit always
-    /// does. Not for opening splits, where a side belongs to an opening and not
-    /// to the namespace.
+    /// does. Both comparisons are needed: when a namespace re-homed to the path
+    /// of `ns` and a renamed one merge with it, `ns` keeps its path, but
+    /// another of the merged namespaces can represent them all in the edited
+    /// view, and `ns` has moved into that one. Not for opening splits, where a
+    /// side belongs to an opening and not to the namespace.
     ///
     /// # Errors
     /// The edited view as a whole, or the namespace in it, gives no answer.
