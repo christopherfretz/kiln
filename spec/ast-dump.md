@@ -18,7 +18,23 @@ kiln++ -fsyntax-only -fdump-ast[=<opt>,...] [-fdump-ast-filter=<substr>] t.cpp  
         canonical  always print 'sugared':'canonical' pairs
         implicit   include implicit decls (implicit typedefs, injected class names, implicit members)
         all-files  include top-level decls from included files (default: main file only)
+        lexical    after the dump, print the lexical lists that differ from the lists it is printed from
 ```
+The tree is printed from the lists the compiler reads, with every option.
+`lexical` (WP-5596) adds a section after it, whatever the filter: `LexicalLists:`,
+then one line for each list of ast.md §6.1 "Lexical lists" that holds a class
+placed in it or has lost one to another list. A line has the whole list, in
+order, qualified names, the ids with `ids`:
+```
+LexicalLists:
+  members of the translation unit: S, f
+  members of S: Q, S::p
+  DeclStmt in f: f()::R, f()::r
+  in no list, TemplateParameter: 3
+```
+Last, a line for each reason of the table there why declarations are in no
+list, with how many of the whole unit are; `(gap)` marks a limit.
+
 Default output is the TU's top-level decls located in the main file
 (minus implicit ones). With a filter, every named decl whose qualified
 name (`NamedDecl::printQualifiedName`: a function-local name is qualified

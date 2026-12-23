@@ -11553,57 +11553,139 @@ terminating `;`) are specified in §26 (WP-3702).
 | `GCCAsmStmt` | side record: template `StringLitId`, outputs/inputs `ListId` of `(constraint StringLitId, ExprId)`, clobbers, labels; volatile/goto bits |
 | `ContractAssertStmt` (P2900, WP-706) | one contract assertion: a `contract_assert` statement or one `pre`/`post` of a function (spec/contracts.md §4). `a` = the predicate (`contract_cond`), `b` = a postcondition's `ContractResultName` (`contract_result_name`, 0 = none), `aux` bits 0-1 = `ContractKind` (assert/pre/post, `contract_kind`), bits 2-3 = the evaluation-semantic slot (`contract_semantic_slot`; 0 = the translation unit's `Ast::contract_semantic`) |
 
-### 6.1 Lexical lists for elaborated-type-specifier tags (WP-5596)
+### 6.1 Lexical lists (WP-5596)
 
-Every user-written `CXXRecord` or `Enum` declaration first declared by an
-elaborated-type-specifier (`[dcl.type.elab]`) appears in **exactly one**
-lexical list, in **creation order** (points of declaration; declarations are
-never spliced ahead of an already-emitted entry), while keeping its standard
-semantic context `Decl::ctx()`:
+A class first declared by an elaborated-type-specifier inside another
+declaration (`struct Q *p;`) has as its semantic context (`ctx`) the
+nearest namespace or block ([dcl.type.elab]/3), whatever it is written in.
+In C++ only class, struct and union can be first declared this way; an
+elaborated enum specifier must name an earlier enumeration
+([dcl.type.elab]/4), and an opaque `enum E : int;` is a declaration of its
+own. In C an undeclared `enum E` is listed the same way.
 
-1. **Block-scope declaration statement** (`DeclStmt`): tags created in the
-   decl-specifiers, return type, or parameter types of a declarator are listed
-   in `decl_stmt_decls(s)` before that declarator's entity; tags created in an
-   initializer are listed after it (`struct Q *p;` -> `Q, p`; `void g(struct P *);`
-   -> `P, g`; `int n = sizeof(struct Q *);` -> `n, Q`;
-   `struct Q *p = (struct R *)0, *q;` -> `Q, p, R, q`;
-   `using U = struct R *;` -> `R, U`).
-2. **Class body**: an unqualified, non-friend elaborated-type-specifier written
-   inside a class definition `C` (including a class defined outside its
-   namespace, e.g. `struct legacy::A::N { struct Y *p; };`, or a local class
-   `struct L { void g(struct Q *); };`) has `DeclArena::lexical_ctx(d) == Some(C)`
-   and is appended to `DeclArena::members(C)` in creation order while keeping
-   its semantic context (`legacy` or the enclosing function). Tags written in
-   delayed class parts (default arguments, default member initializers,
-   `noexcept` specifiers, contracts) are appended after the class's members in
-   replay order (`DeclArena::append_member` allows appending non-member
-   `CXXRecord`/`Enum` nodes with `ctx != Some(C)` during delayed replay).
-   Friend declarations (`friend struct Y;`) are unchanged (§4.4).
-3. **Namespace scope**: already listed in the enclosing namespace/TU member
-   list in creation order (`P, g` for `void g(struct P *);`, `x, Q` for
-   `int x = sizeof(struct Q *);`). In C mode, file-scope prototype-scope tags
-   (`void g(struct P *p);`) remain listed at the translation unit as before.
-4. **Statements without a `DeclStmt`**: a cold side table
-   `StmtArena::declared_classes: Vec<(StmtId, ListId)>` (sorted by `StmtId`,
-   accessed via `Ast::stmt_declared_classes(s)` and
-   `Ast::all_stmt_declared_classes()`) records tags created directly inside a
-   statement that has no `DeclStmt` (`if`/`switch`/`while`/`for` conditions and
-   increments, range-for and expansion-statement headers, `catch` handlers,
-   casts/`sizeof`/`alignof`/`typeid`/`new`/template arguments/lambda signatures
-   in expression, `return`, `co_return`, `case`, `contract_assert`, or
-   attributed statements, and constructor mem-initializers attached to the
-   body), attached to the **innermost** statement whose text contains the
-   specifier.
+There are two sets of lists:
 
-- **Templates & instantiations**: the lexical lists belong to the written
-  template pattern. Class instantiation (`class_body_with`) skips any listed
-  `CXXRecord`/`Enum` with `ctx != Some(def)`, and `DeclStmt` substitution
-  (`subst/stmts.rs`) skips reference-only elaborated tags so instantiated types
-  and emitted IR stay byte-identical.
-- **Snapshots and module images**: `StmtArena::declared_classes` is carried in
-  PCH snapshots (`FORMAT_VERSION = 354`, spec/pch.md) and validated on restore.
-  Module declaration images (`IMAGE_VERSION`) are unchanged; a module-restored
-  function body has an empty `stmt_declared_classes` side list.
+| the compiler's | lexical | of |
+|---|---|---|
+| `Ast::members(c)` | `Ast::lexical_members(c)` | a class, enumeration, namespace, linkage-specification, `export` block or the translation unit |
+| `DeclArena::lexical_ctx(d)` | `Ast::lexical_owner(d)` | a declaration |
+| `StmtArena::decl_stmt_decls(s)` | `Ast::stmt_lexical_decls(s)` | a `DeclStmt` |
+| | `Ast::stmt_declared_classes(s)` | any other statement: the classes first declared inside it (`all_stmt_declared_classes()` has all of them) |
+
+**The compiler's lists** hold such a class where its semantic context has it:
+in the member list of its namespace, or nowhere at block scope. Everything in
+the compiler reads them: lookup, the namespace views (§4.3), requalification,
+reflection, layout, code generation, the odr-use records, module images and
+the textual dump. **The lexical lists** hold it where it is written. Each is
+complete, not only what it adds, and in the order of the points of
+declaration. `namespace n { struct S { struct Q *p; }; }` has `members(n)` =
+`S, Q`, `members(S)` = `p`, and the lexical members `S` and `Q, p`.
+
+**The rule** (`kiln_sema::lexical_owner`). A new class joins the innermost
+lexical container open where it is declared:
+
+- a **class body**, from its `{` to its `}`, and again while the delayed
+  parts of its members are parsed. It is a lexical member of that class, the
+  classes of the delayed parts (default arguments, default member
+  initializers, exception specifications, contracts) after all members, in
+  replay order. This holds for a class defined outside its namespace
+  (`struct legacy::A::N { struct Y *p; };`: `ctx(Y)` is `legacy`) and for a
+  local class;
+- a **statement**, also one that is an init-statement, a handler or a
+  compound statement. A constructor's mem-initializers belong to its body
+  statement. When the statement is built, the classes join its list: that of
+  a `DeclStmt`, or the side list;
+- **neither**: the semantic context, as any declaration, or, for a contract
+  written at namespace scope (whose classes have the function as semantic
+  context), the namespace, linkage-specification or `export` block around
+  the function.
+
+No position is named, so none can be missed: `void f() { struct Q *p; void
+g(struct P *); int n = sizeof(struct R *); }` has the lists `Q, p`, `P, g` and
+`n, R`; `if (struct Q *p = v)` has `Q` in the side list of the `IfStmt`.
+`friend struct Y;` (§4.4) places nothing: its `Friend` declaration holds the
+class. Nor does an instantiation: the instantiated class and the instantiated
+statement have their own declarations only. In C a tag's lexical context is
+the context it is written in, so a file-scope prototype's `struct P` is listed
+at the translation unit, and a member's in its struct; block-scope lists are as
+in C++.
+
+**Owner and context.** `lexical_owner(d)` answers for every declaration and is
+`lexical_ctx(d)` but for a class this section places. For one placed in a class
+body `lexical_owner(d) != ctx(d)`: its semantic context is the namespace and
+its owner the class, as a member defined out of line has the class as context
+and the namespace as owner. At block scope both are the function, and the
+statement's list is what says where it is.
+`Ast::is_lexically_placed_tag(d)` is true exactly for a placed class: its
+`lexical_owner` is not its `lexical_ctx`, or a statement lists it that no
+`DeclStmt` declares. So `lexical_owner(d) != ctx(d) &&
+!is_lexically_placed_tag(d)` is a declaration written out of line.
+
+**Storage.** The compiler's lists and the nodes are as they were. The overlay
+`LexicalLists` has an entry per placed class and nothing for any other
+declaration: `owners` (class to lexical owner), `members` (owner, class, the
+last member the owner had when the class was declared) and `stmt_tags`
+(statement, class). The lexical lists are computed from these and the
+compiler's. `restored` has the id range of every module declaration image
+built.
+
+**Snapshots** (§ "Snapshots") carry the overlay (`FORMAT_VERSION` 354): a unit
+after a precompiled header has the lists of the textual unit. So has an
+importer that replays a module's source. **A module's declaration image** does
+not carry them, and is unchanged. For what an image restored, `lexical_members`,
+`lexical_owner`, `stmt_lexical_decls` and `stmt_declared_classes` answer
+`Err(NotRecorded)`, and `is_lexically_placed_tag` is false;
+`Ast::has_lexical_lists(d)` asks for one declaration. A list belongs to its
+scope or statement: a scope the importer's own text opens (its translation
+unit, its own part of a namespace) is recorded, and its list has the
+declarations an image restored into it where `members` has them, each with a
+`NotRecorded` owner; a namespace part the image restored is not recorded.
+
+**Verification.** `KILN_VERIFY_LEXICAL_LISTS=1` checks at the end of the unit
+(`Ast::verify_lexical_lists`), over the arenas and not by a walk from the
+translation unit:
+
+- no declaration is in two lexical lists or side lists, or twice in one;
+- a declaration in none is of a kind in the table below; any other is a fault.
+  A class or enumeration the unit writes, placed or not, is of none of them
+  (a template's pattern counts through its template), so it is in exactly one;
+- every `d` in `lexical_members(s)` has `lexical_owner(d) == s`;
+- a lexical list differs from the compiler's by placed classes only, and every
+  class `is_lexically_placed_tag` names is such a difference;
+- in each list what is before an entry was declared before it and what is after
+  it later. Explicit specializations and explicit instantiations are left out
+  of this comparison, as entry and as neighbour, because each is listed where
+  it is written while its id is from its first mention (`template<class T>
+  struct X; X<int> *a; struct M {}; template<> struct X<int> {};`).
+
+| In no lexical list (`lexical_lists::Unlisted`) | Why |
+|---|---|
+| `TemplateParameter` | its template's parameter list has it |
+| `TemplatePattern` | its template is listed (a friend template's too, by the class) |
+| `FunctionTypeParameter`: `using F = void(int a);` | a parameter of a type, not of a function |
+| `RequiresBody` | its requires-expression has it |
+| `FunctionOwned`: parameters, bindings, labels, handler, condition and range-`for` variables, init-captures, using-shadows, indirect fields | the owner has no member list and no `DeclStmt` declares it |
+| `ClosureType` | its lambda-expression has it |
+| `ImplicitSpecialization` | named or instantiated implicitly, not written as a declaration |
+| `Instantiated` | made by an instantiation and not listed by what it made: the pattern of a member template, a class first declared by an elaborated-type-specifier (instantiations add nothing) |
+| `FormedGuide` | a deduction guide the compiler forms from a constructor or another guide, and its template |
+| `CompilerMade` | the text has no such declaration: a built-in template, a compound literal's variable, a lifetime-extended temporary, a template parameter object |
+
+Two kinds are written by the unit and in no list all the same. They are
+limits (WP-5646), in the compiler's lists too:
+
+| Gap | Form |
+|---|---|
+| `ExternTemplateFunction` | the explicit instantiation of a function that `extern template void f(int);` declares first, with a later `template void f(int);` or without. Without the `extern template` it is listed, and an unlisted one is a fault: the check tells them apart by the number of recorded explicit instantiations (`TemplateTables::explicit_inst_qualifiers`) |
+| `UsingIfExists` | a using-declaration with `using_if_exists` that finds nothing |
+
+`Ast::check_lexical_lists` counts the declarations of each kind, and
+`-fdump-ast=lexical` prints the counts.
+
+None of this holds for what a module's declaration image restored, which the
+check leaves out. A fault is the error `drv_verify_lexical_lists`. `cargo xtask
+test` sets the variable for every compile with kiln++. `-fdump-ast=lexical`
+prints the lists that differ (ast-dump.md §1).
 
 ## 7. Attributes
 `AttrNode { kind: AttrKind /*u16*/, syntax: u8 /*[[ ]], GNU, keyword, declspec*/, flags: u8, loc, a, b }`
