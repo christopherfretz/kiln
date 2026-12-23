@@ -17,6 +17,7 @@ use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
 use super::{SubstFail, SubstResult, Substituter};
+use crate::class::ObjectClassQualifier;
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
 use crate::templ::args::ArgLookup;
@@ -3264,15 +3265,13 @@ impl Substituter<'_, '_, '_> {
         }
         let bt = self.sema.ety(base);
         let obj = if arrow { self.sema.ast.types.pointee(bt) } else { Some(bt) };
-        let Some(obj) = obj.filter(|&o| !self.sema.ast.types.is_dependent(o)) else {
-            return Ok(None);
+        let Some(obj) = obj else { return Ok(None) };
+        let (entity, found) = match self.sema.lookup_object_class_qualifier(obj, name) {
+            ObjectClassQualifier::NotFound | ObjectClassQualifier::NotKnown => return Ok(None),
+            ObjectClassQualifier::Found { entity, found } => (Some(entity), found),
+            // Diagnosed below.
+            ObjectClassQualifier::Ambiguous(found) => (None, found),
         };
-        let Some(rec) = self.sema.ast.types.as_record(obj) else { return Ok(None) };
-        let def = self.sema.ast.definition(rec).unwrap_or(rec);
-        let found = self.sema.lookup_in_class(def, name, crate::lookup::LookupKind::Nested);
-        if found.decls.is_empty() {
-            return Ok(None);
-        }
         // The definition's context of `N`: kept when the class's `N`
         // names it too (`t.Base::f()` with `Base` a base class).
         let was = match self.sema.ast.types.nns_view(root) {
@@ -3288,7 +3287,8 @@ impl Substituter<'_, '_, '_> {
         let Some((c, spelled)) = self.sema.nested_name_from_found(None, name, &found, loc) else {
             return Err(SubstFail);
         };
-        if was == Some(c) {
+        let first = |d: DeclId| self.sema.ast.first(d);
+        if was.map(first) == entity.map(first) {
             return Ok(None);
         }
         let mut q = (c, self.sema.nns_component(None, c, spelled));
