@@ -40,6 +40,7 @@ use kiln_source::{FileId, SourceManager};
 
 mod decl_used;
 mod definition_candidates;
+mod instantiation_points;
 mod namespace_introductions;
 mod partial_arg_ranges;
 mod using_declaration_routes;

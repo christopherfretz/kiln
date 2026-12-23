@@ -3145,15 +3145,12 @@ impl Sema<'_, '_> {
                     }
                 };
                 let dn = DeclName::operator(looked_op);
-                let ord: Option<Vec<(DeclId, DeclId)>> =
-                    self.cmp_lookups_of(first_f).map(|v| {
-                        v.iter()
-                            .copied()
-                            .filter(|&(d, _)| {
-                                self.ast.decls.get(self.ast.strip_shadow(d)).name() == dn
-                            })
-                            .collect()
-                    });
+                let ord: Option<Vec<(DeclId, DeclId)>> = self.cmp_lookups_of(first_f).map(|v| {
+                    v.iter()
+                        .copied()
+                        .filter(|&(d, _)| self.ast.decls.get(self.ast.strip_shadow(d)).name() == dn)
+                        .collect()
+                });
                 let stored = self.cmp_ord_routes_of(first_f);
                 let how = if adl_only { RefLookup::Adl } else { RefLookup::Unqualified };
                 let (how, udir, adl, routes) = match looked.as_deref() {

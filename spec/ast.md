@@ -19470,6 +19470,17 @@ A constructor or conversion function tried while a candidate's parameter
 is initialized ([over.best.ics]) belongs to a second overload resolution
 and is not in it; that resolution runs only for a candidate that is.
 
+**What a trial instantiates is not recorded.** The row names `acme::touch`,
+not `K<int>`. The point of instantiation of the class specialization
+(`SpecInfo::point_of_instantiation`) does not lead back to the call either.
+For a class that a conversion of overload resolution completed it is
+invalid, because these conversions pass no location; an invalid point
+therefore does not mean that the class is incomplete. For a class that a
+candidate's signature or default template argument completed it is the
+place in that template. A module image drops more: a static data
+member arrives without its point, and a class that only a default template
+argument of a candidate completed does not arrive.
+
 **One rule.** The set is what the lookups of the resolution itself found,
 recorded where they run. A second lookup for the record can differ:
 trying a candidate can deduce a return type, which adds an associated

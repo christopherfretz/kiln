@@ -577,3 +577,124 @@ void all(n::S &s) {{ use2(s); use4(s); use8<n::Many>(); }}
         }
     }
 }
+
+/// Two programs whose value a move of `Info` from `legacy` to `acme`
+/// changes: before it the trial of `legacy::touch` completes `K<int>`, which
+/// instantiates `St<int>::v` ahead of `St<long>::v`, and the two initialize
+/// in that order ([temp.point], [basic.start.dynamic]/1 leaves it open;
+/// kiln, clang and g++ all use the order of instantiation). The selected
+/// function is `::touch` each time.
+#[test]
+fn a_move_that_changes_the_value_changes_the_record() {
+    const HEAD: &str = "\
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { char c[&St<T>::v ? 1 : 2]; };
+int touch(...);
+";
+    /// Not viable: no conversion to the parameter's type.
+    const CONVERSION: &str = "\
+namespace legacy { int touch(const K<int> &); }
+namespace NS { struct Info { int v; }; }
+static_assert(sizeof(touch(NS::Info{})) == 4, \"\");
+int *b = &St<long>::v;
+int *a = &St<int>::v;
+int z = sizeof(K<int>);
+int main() { return n; }
+";
+    /// Deduction fails after the default argument was instantiated.
+    const DEDUCTION: &str = "\
+template <class T, int> struct with { using type = T; };
+namespace legacy {
+template <class T, int = sizeof(K<typename with<T, int(sizeof(T))>::type>)>
+typename T::none touch(const T &);
+}
+namespace NS { struct Info { int v; }; }
+int n1 = sizeof(touch(NS::Info{}));
+decltype(touch(NS::Info{})) n2 = 0;
+bool n3 = noexcept(touch(NS::Info{}));
+int *b = &St<long>::v;
+int *a = &St<NS::Info>::v;
+int z = sizeof(K<NS::Info>);
+int main() { return n; }
+";
+    let dir = scratch("wp5763-value");
+    for (what, program, calls) in [("conversion", CONVERSION, 1), ("deduction", DEDUCTION, 3)] {
+        for std in ["-std=c++17", "-std=c++23"] {
+            for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+                for (ns, value) in [("legacy", 50), ("acme", 7)] {
+                    let how = format!("{what} {std} {compat} {ns}");
+                    let src = format!("{HEAD}{}", program.replace("NS", ns));
+                    std::fs::write(dir.join("t.cpp"), src).unwrap();
+                    let base = [std, compat, "-w", "t.cpp"];
+                    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+                    let dump = kiln(&dir, &[&base[..], &dump].concat()).stdout;
+                    let rows: Vec<_> =
+                        dump.lines().filter(|l| l.contains("  expr  'touch' -> touch@")).collect();
+                    assert_eq!(rows.len(), calls, "{how}:\n{dump}");
+                    for row in rows {
+                        let listed = field(row).is_some_and(|c| {
+                            assert!(!c.contains("incomplete"), "{how}: {row}");
+                            c.contains("+adl(legacy::touch@")
+                        });
+                        assert_eq!(listed, ns == "legacy", "{how}: {row}");
+                    }
+                    kiln(&dir, &[&base[..], &["-o", "t.out"]].concat());
+                    let ran = Command::new(dir.join("t.out")).status().unwrap();
+                    assert_eq!(ran.code(), Some(value), "{how}");
+                }
+            }
+        }
+    }
+}
+
+/// What a row does not list although overload resolution considered it: an
+/// operand class's member operators and the built-in candidates
+/// ([over.match.oper]/3), and the constructors tried to convert an argument
+/// to a candidate's parameter ([over.best.ics]).
+#[test]
+fn members_builtins_and_constructors_are_not_listed() {
+    let src = "\
+template <class T> struct K { K(const T &); };
+struct OS { OS &operator<<(int); OS &operator<<(const void *); };
+namespace n {
+struct E { int v; operator int() const; bool operator==(int) const; };
+bool operator==(const E &, const E &);
+template <class T> bool operator==(const K<T> &, const E &);
+OS &operator<<(OS &, const E &);
+struct C { int v; };
+}
+OS &operator<<(OS &, const K<int> &);
+struct Conv { Conv(const n::C &); template <class T> Conv(const K<T> &); };
+int take(const Conv &);
+int take(...);
+bool use1(n::E a) { return a == a; }
+OS &use2(OS &os, n::E a) { return os << a; }
+int use3() { return take(n::C{}); }
+";
+    for std in ["-std=c++17", "-std=c++20"] {
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            read("wp5763-not-listed", src, &[std, compat], false, |fe| {
+                let refs = &fe.ast.written_refs;
+                let mut seen = Vec::new();
+                for (id, _) in refs.iter() {
+                    if let Some((ord, adl)) = names(fe.ast, refs.call_candidates(id)) {
+                        seen.push((ord.unwrap_or_default(), adl.unwrap_or_default()));
+                    }
+                }
+                let list = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+                assert_eq!(
+                    seen,
+                    [
+                        (list(&[]), list(&["n::?", "n::?"])),
+                        // The namespace of `OS`, the global one, is searched too.
+                        (list(&["?"]), list(&["?", "n::?"])),
+                        (list(&["take", "take"]), list(&[])),
+                    ],
+                    "{std} {compat}"
+                );
+            });
+        }
+    }
+}
