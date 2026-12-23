@@ -1572,10 +1572,37 @@ impl Substituter<'_, '_, '_> {
                 // pattern's `default` keyword.
                 let first = self.sema.ast.first(d);
                 let at = self.sema.special.cmp.default_loc.get(&first).map_or(loc, |&(_, l)| l);
+                self.map_cmp_lookups(f, d, loc);
                 self.sema.act_on_instantiated_defaulted(f, d, at);
             }
         }
         Ok(r)
+    }
+
+    /// The operator lookups captured at pattern comparison `d`'s
+    /// `= default` are instantiation `f`'s too ([class.compare.default]/1;
+    /// `Sema::cmp_lookups_of`). Where they name an operator declared in a
+    /// block of the pattern, `f` gets its own list, naming this
+    /// instantiation's declaration (clang `SubstDefaultedFunction`).
+    fn map_cmp_lookups(&mut self, f: DeclId, d: DeclId, loc: Loc) {
+        let (pfirst, first) = (self.sema.ast.first(d), self.sema.ast.first(f));
+        let Some(mut found) = self.sema.cmp_lookups_of(pfirst).map(<[_]>::to_vec) else { return };
+        let mut mapped = false;
+        for (t, x) in &mut found {
+            // Only the function, as clang: a using-declarator's shadow in
+            // a block is not a declaration of the instantiation.
+            let Some(own) = self.find_instantiated_decl(*t, loc).ok().filter(|n| n != t) else {
+                continue;
+            };
+            if *x == *t {
+                *x = own;
+            }
+            *t = own;
+            mapped = true;
+        }
+        if mapped {
+            let _ = self.sema.special.cmp.lookups.insert(first, found);
+        }
     }
 
     /// A friend defined in the class: its definition is instantiated
