@@ -3856,11 +3856,7 @@ impl Sema<'_, '_> {
         // written by default, GCC 16.1's search-built path under
         // `gcc`; spec/reflection.md §3.9), then `-fmacro-prefix-map=`
         // applies (clang `SourceLocExpr::EvaluateInContext`).
-        // The log keeps the use's own location.
-        for &channel in &channels[..nch] {
-            self.note_pos_read(loc, channel);
-        }
-        let (file, line, column) = self.pos_read_presumed(end, &[]);
+        let (file, line, column) = self.pos_read_presumed(end, &channels[..nch]);
         let file_name = file.rsplit('/').next().unwrap_or(&file).to_owned();
         let record_fn_pos = location || (kinds_mask & (1u8 << SourceLocKind::Function as u8) != 0);
         let (plain, pretty) = if location {

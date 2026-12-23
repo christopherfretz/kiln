@@ -2891,7 +2891,12 @@ architecture enforcing **Invariant I**:
       lambda as `(unnamed ... at F:L:C)` / `(lambda at F:L:C)` via
       `AstNames::pos_observer`) flows through `Sema::pos_read_presumed` /
       `Sema::note_pos_read`, recording an 8-byte `PosRead { loc, channel }`
-      when extents are enabled.
+      when extents are enabled. `loc` is the position whose coordinates were
+      read: for a source-location builtin in a macro invocation that is the
+      invocation's last token (§5.8 "Position", WP-5556), so a respelling
+      inside the invocation that moves only its `)` is a change
+      (`exact_path_oracle.rs`
+      `builtin_in_a_macro_invocation_reads_its_last_token`).
     - *Rule C-lint:* `crates/kiln_ast/clippy.toml`,
       `crates/kiln_sema/clippy.toml`, `crates/kiln_oven/clippy.toml`, and
       `crates/kiln_codegen/clippy.toml` disallow direct calls to
