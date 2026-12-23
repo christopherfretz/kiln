@@ -1,0 +1,16 @@
+concept
+  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int>
+  T=S: satisfied cert=1
+  T=N: unsatisfied cert=1
+partial
+  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int>
+  T=S: satisfied cert=1
+  T=N: unsatisfied cert=1
+default_arg
+  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int>
+  T=S: satisfied cert=1
+  T=N: unsatisfied cert=1
+function
+  key=sat:d(type-parameter-0-0 *) -> int template<type-parameter-0-0> head requires(((enclosing function)::(lambda #1)(0)))::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:73<int>
+  T=S: satisfied cert=1
+  T=N: unsatisfied cert=1

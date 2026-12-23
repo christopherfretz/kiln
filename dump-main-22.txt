@@ -1,0 +1,242 @@
+### concept_S.cpp
+3:92-3:93  nns  'T' -> T@3:16 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:75
+3:95-3:96  expr  'v' -> (dependent) q=3:92 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:75 dep-lookup=type-member
+3:95-3:96  expr  'v' -> S::v@1:34 spec=(lambda)::operator()(int)::L::f@3:75
+3:95-3:96  expr  'v' -> S::v@1:34 key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int>
+3:172-3:173  nns  'L' -> L@3:49 in=(lambda)::operator()@3:31
+3:175-3:176  expr  'f' -> (dependent) q=3:172 in=(lambda)::operator()@3:31 def=2
+3:175-3:176  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:75
+3:175-3:176  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:137
+3:175-3:176  expr  'f' -> (lambda)::operator()(int)::L::f@3:75 spec=(lambda)::operator()<int>@3:31
+3:182-3:183  operator  '(' -> (dependent) close=3:184 in=C@3:27 search=operator():per-instantiation(member,conversions)
+3:182-3:183  operator  '(' -> (lambda)::operator()<int>@3:31 found=(lambda)::operator()@3:31 spec=C@3:27 how=member routes=none search=operator():member+conversions
+3:182-3:183  operator  '(' -> (lambda)::operator()<int>@3:31 found=(lambda)::operator()@3:31 key=sat:C@3:27<S> how=member routes=none
+4:10-4:11  concept  'C' -> C@3:27 in=d@4:19 routes=ord(::->C@3:27)
+4:21-4:22  type  'T' -> T@4:12 in=(anonymous)@4:24
+5:32-5:33  type  'T' -> T@5:16 in=(anonymous)@5:35
+6:14-6:15  expr  'd' -> d<S>@4:19 found=d@4:19 in=a@6:5 how=both adl-ns=:: adl-cls=S@1:8 adl-bring=::<-S@1:8 routes=ord(::->d@4:19),adl-ns(::->d@4:19)
+6:17-6:18  type  'S' -> S@1:8 in=a@6:5 routes=ord(::->S@1:8)
+keys  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> rows=1 unaccounted=0 cert=1
+keys  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> place=spec:expr@3:175 in=(lambda)::operator()<int>@3:31
+keys  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> made=spec:3:95-3:96 expr 'v' -> S::v@1:34 spec=(lambda)::operator()(int)::L::f@3:75
+keys  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> root[0]=S::v
+keys  key=sat:C@3:27<S> rows=1 unaccounted=3 cert=0
+keys  key=sat:C@3:27<S> place=subst:sat:d@4:19<S>
+keys  key=sat:C@3:27<S> made=spec:3:182-3:183 operator '(' -> (lambda)::operator()<int>@3:31 found=(lambda)::operator()@3:31 spec=C@3:27 how=member routes=none search=operator():member+conversions
+keys  key=sat:C@3:27<S> root[0]=...(0)
+keys  key=sat:C@3:27<S> unaccounted-silent=3:95 expr 'v'
+keys  key=sat:C@3:27<S> unaccounted-silent=3:175 expr 'f'
+keys  key=sat:C@3:27<S> unaccounted-misses=1
+keys  key=sat:d@4:19<S> rows=0 unaccounted=1 cert=0
+keys  key=sat:d@4:19<S> delegation=sat:C@3:27<S>
+keys  key=sat:d@4:19<S> place=written:expr@6:14
+keys  key=sat:d@4:19<S> root[0]=C<S>
+keys  key=sat:d@4:19<S> unaccounted-misses=1
+token-less  6:21  builtin-conversion -> (builtin) in=a@6:5 how=builtin
+### concept_N.cpp
+3:92-3:93  nns  'T' -> T@3:16 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:75
+3:95-3:96  expr  'v' -> (dependent) q=3:92 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:75 dep-lookup=type-member
+3:95-3:96  expr  'v' -> N::v@2:34 spec=(lambda)::operator()(int)::L::f@3:75
+3:95-3:96  expr  'v' -> N::v@2:34 key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> unsatisfied
+3:172-3:173  nns  'L' -> L@3:49 in=(lambda)::operator()@3:31
+3:175-3:176  expr  'f' -> (dependent) q=3:172 in=(lambda)::operator()@3:31 def=2
+3:175-3:176  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:75
+3:175-3:176  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:137
+3:175-3:176  expr  'f' -> (lambda)::operator()(int)::L::f@3:137 spec=(lambda)::operator()<int>@3:31
+3:182-3:183  operator  '(' -> (dependent) close=3:184 in=C@3:27 search=operator():per-instantiation(member,conversions)
+3:182-3:183  operator  '(' -> (lambda)::operator()<int>@3:31 found=(lambda)::operator()@3:31 spec=C@3:27 how=member routes=none search=operator():member+conversions
+3:182-3:183  operator  '(' -> (lambda)::operator()<int>@3:31 found=(lambda)::operator()@3:31 key=sat:C@3:27<N> how=member routes=none unsatisfied
+4:10-4:11  concept  'C' -> C@3:27 in=d@4:19 routes=ord(::->C@3:27)
+4:21-4:22  type  'T' -> T@4:12 in=(anonymous)@4:24
+5:32-5:33  type  'T' -> T@5:16 in=(anonymous)@5:35
+6:14-6:15  expr  'd' -> d<N>@5:24 found=d@5:24 in=a@6:5 how=both adl-ns=:: adl-cls=N@2:8 adl-bring=::<-N@2:8 routes=ord(::->d@5:24),adl-ns(::->d@5:24)
+6:17-6:18  type  'N' -> N@2:8 in=a@6:5 routes=ord(::->N@2:8)
+keys  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> place=spec:expr@3:175 in=(lambda)::operator()<int>@3:31
+keys  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> made=spec:3:95-3:96 expr 'v' -> N::v@2:34 spec=(lambda)::operator()(int)::L::f@3:75
+keys  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> discarded-only=candidate:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75 for=spec:expr@3:175 in=(lambda)::operator()<int>@3:31@3:172
+keys  key=sat:C::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:75<int> root[0]=N::v
+keys  key=sat:C@3:27<N> rows=1 unaccounted=3 unsatisfied cert=0
+keys  key=sat:C@3:27<N> place=subst:sat:d@4:19<N>
+keys  key=sat:C@3:27<N> made=spec:3:182-3:183 operator '(' -> (lambda)::operator()<int>@3:31 found=(lambda)::operator()@3:31 spec=C@3:27 how=member routes=none search=operator():member+conversions
+keys  key=sat:C@3:27<N> discarded-only=candidate:d(type-parameter-0-0 *) -> int template<type-parameter-0-0 requires(C<type-parameter-0-0>)>@4:19 for=written:expr@6:14@6:14
+keys  key=sat:C@3:27<N> root[0]=...(0)
+keys  key=sat:C@3:27<N> unaccounted-silent=3:95 expr 'v'
+keys  key=sat:C@3:27<N> unaccounted-silent=3:175 expr 'f'
+keys  key=sat:C@3:27<N> unaccounted-misses=1
+keys  key=sat:d@4:19<N> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:d@4:19<N> delegation=sat:C@3:27<N>
+keys  key=sat:d@4:19<N> place=written:expr@6:14
+keys  key=sat:d@4:19<N> discarded-only=candidate:d(type-parameter-0-0 *) -> int template<type-parameter-0-0 requires(C<type-parameter-0-0>)>@4:19 for=written:expr@6:14@6:14
+keys  key=sat:d@4:19<N> root[0]=C<N>
+keys  key=sat:d@4:19<N> unaccounted-misses=1
+token-less  6:21  builtin-conversion -> (builtin) in=a@6:5 how=builtin
+### partial_S.cpp
+4:90-4:91  nns  'T' -> T@4:16 in=(lambda)::operator()(type-parameter-1-0)::L::f@4:73
+4:93-4:94  expr  'v' -> (dependent) q=4:90 in=(lambda)::operator()(type-parameter-1-0)::L::f@4:73 dep-lookup=type-member
+4:93-4:94  expr  'v' -> S::v@1:34 spec=(lambda)::operator()(int)::L::f@4:73
+4:93-4:94  expr  'v' -> S::v@1:34 key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int>
+4:170-4:171  nns  'L' -> L@4:47 in=(lambda)::operator()@4:29
+4:173-4:174  expr  'f' -> (dependent) q=4:170 in=(lambda)::operator()@4:29 held def=2
+4:173-4:174  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@4:73
+4:173-4:174  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@4:135
+4:173-4:174  expr  'f' -> (lambda)::operator()(int)::L::f@4:73 spec=(lambda)::operator()<int>@4:29
+4:180-4:181  operator  '(' -> (dependent) close=4:182 in=P@4:192 search=operator():per-instantiation(member,conversions)
+4:180-4:181  operator  '(' -> (lambda)::operator()<int>@4:29 found=(lambda)::operator()@4:29 spec=P@4:192 how=member routes=none search=operator():member+conversions
+4:180-4:181  operator  '(' -> (lambda)::operator()<int>@4:29 found=(lambda)::operator()@4:29 key=sat:P@4:192@4:192<S> how=member routes=none
+4:194-4:195  type  'T' -> T@4:16 in=P@4:192
+4:192-4:193  spec-target  'P' -> P@3:26 in=P@4:192
+5:28-5:29  type  'T' -> T@5:16 in=(anonymous)@5:31
+5:36-5:37  type  'T' -> T@5:16 in=d@5:26
+5:34-5:35  nns  'P' -> P@3:26 in=d@5:26 routes=ord(::->P@3:26)
+5:40-5:41  expr  'n' -> (dependent) q=5:34 in=d@5:26 dep-lookup=type-member
+5:40-5:41  expr  'n' -> P<S>::n@4:220 spec=d<S>@5:26
+6:32-6:33  type  'T' -> T@6:16 in=(anonymous)@6:35
+7:14-7:15  expr  'd' -> d<S>@5:26 found=d@5:26 in=a@7:5 how=both adl-ns=:: adl-cls=S@1:8 adl-bring=::<-S@1:8 routes=ord(::->d@5:26),adl-ns(::->d@5:26)
+7:17-7:18  type  'S' -> S@1:8 in=a@7:5 routes=ord(::->S@1:8)
+keys  key=partial:P@4:192<S> rows=0 unaccounted=1 cert=0
+keys  key=partial:P@4:192<S> delegation=sat:P@4:192@4:192<S>
+keys  key=partial:P@4:192<S> place=written:expr@7:14
+keys  key=partial:P@4:192<S> root[0]=S
+keys  key=partial:P@4:192<S> unaccounted-misses=1
+keys  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> rows=1 unaccounted=0 cert=1
+keys  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> place=spec:expr@4:173 in=(lambda)::operator()<int>@4:29
+keys  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> made=spec:4:93-4:94 expr 'v' -> S::v@1:34 spec=(lambda)::operator()(int)::L::f@4:73
+keys  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> root[0]=S::v
+keys  key=sat:P@4:192@4:192<S> rows=1 unaccounted=3 cert=0
+keys  key=sat:P@4:192@4:192<S> made=spec:4:180-4:181 operator '(' -> (lambda)::operator()<int>@4:29 found=(lambda)::operator()@4:29 spec=P@4:192 how=member routes=none search=operator():member+conversions
+keys  key=sat:P@4:192@4:192<S> place=unplaced reason=unswept:spec-replay
+keys  key=sat:P@4:192@4:192<S> root[0]=...(0)
+keys  key=sat:P@4:192@4:192<S> unaccounted-silent=4:93 expr 'v'
+keys  key=sat:P@4:192@4:192<S> unaccounted-silent=4:173 expr 'f'
+keys  key=sat:P@4:192@4:192<S> unaccounted-misses=1
+token-less  7:21  builtin-conversion -> (builtin) in=a@7:5 how=builtin
+### partial_N.cpp
+4:90-4:91  nns  'T' -> T@4:16 in=(lambda)::operator()(type-parameter-1-0)::L::f@4:73
+4:93-4:94  expr  'v' -> (dependent) q=4:90 in=(lambda)::operator()(type-parameter-1-0)::L::f@4:73 dep-lookup=type-member
+4:93-4:94  expr  'v' -> N::v@2:34 spec=(lambda)::operator()(int)::L::f@4:73
+4:93-4:94  expr  'v' -> N::v@2:34 key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> unsatisfied
+4:170-4:171  nns  'L' -> L@4:47 in=(lambda)::operator()@4:29
+4:173-4:174  expr  'f' -> (dependent) q=4:170 in=(lambda)::operator()@4:29 held def=2
+4:173-4:174  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@4:73
+4:173-4:174  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@4:135
+4:173-4:174  expr  'f' -> (lambda)::operator()(int)::L::f@4:135 spec=(lambda)::operator()<int>@4:29
+4:180-4:181  operator  '(' -> (dependent) close=4:182 in=P@4:192 search=operator():per-instantiation(member,conversions)
+4:180-4:181  operator  '(' -> (lambda)::operator()<int>@4:29 found=(lambda)::operator()@4:29 spec=P@4:192 how=member routes=none search=operator():member+conversions
+4:180-4:181  operator  '(' -> (lambda)::operator()<int>@4:29 found=(lambda)::operator()@4:29 key=sat:P@4:192@4:192<N> how=member routes=none unsatisfied
+4:194-4:195  type  'T' -> T@4:16 in=P@4:192
+4:192-4:193  spec-target  'P' -> P@3:26 in=P@4:192
+5:28-5:29  type  'T' -> T@5:16 in=(anonymous)@5:31
+5:36-5:37  type  'T' -> T@5:16 in=d@5:26
+5:34-5:35  nns  'P' -> P@3:26 in=d@5:26 routes=ord(::->P@3:26)
+5:40-5:41  expr  'n' -> (dependent) q=5:34 in=d@5:26 dep-lookup=type-member
+5:40-5:41  expr  'n' -> P<N>::n@3:51 spec=d<N>@5:26
+6:32-6:33  type  'T' -> T@6:16 in=(anonymous)@6:35
+7:14-7:15  expr  'd' -> d<N>@5:26 found=d@5:26 in=a@7:5 how=both adl-ns=:: adl-cls=N@2:8 adl-bring=::<-N@2:8 routes=ord(::->d@5:26),adl-ns(::->d@5:26)
+7:17-7:18  type  'N' -> N@2:8 in=a@7:5 routes=ord(::->N@2:8)
+keys  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> place=spec:expr@4:173 in=(lambda)::operator()<int>@4:29
+keys  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> made=spec:4:93-4:94 expr 'v' -> N::v@2:34 spec=(lambda)::operator()(int)::L::f@4:73
+keys  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> discarded-only=candidate:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73 for=spec:expr@4:173 in=(lambda)::operator()<int>@4:29@4:170
+keys  key=sat:P@4:192<type-parameter-0-0>::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@4:73<int> root[0]=N::v
+keys  key=sat:P@4:192@4:192<N> rows=1 unaccounted=3 unsatisfied cert=0
+keys  key=sat:P@4:192@4:192<N> made=spec:4:180-4:181 operator '(' -> (lambda)::operator()<int>@4:29 found=(lambda)::operator()@4:29 spec=P@4:192 how=member routes=none search=operator():member+conversions
+keys  key=sat:P@4:192@4:192<N> place=unplaced reason=unswept:spec-replay
+keys  key=sat:P@4:192@4:192<N> root[0]=...(0)
+keys  key=sat:P@4:192@4:192<N> unaccounted-silent=4:93 expr 'v'
+keys  key=sat:P@4:192@4:192<N> unaccounted-silent=4:173 expr 'f'
+keys  key=sat:P@4:192@4:192<N> unaccounted-misses=1
+token-less  7:21  builtin-conversion -> (builtin) in=a@7:5 how=builtin
+### default_arg_S.cpp
+3:89-3:90  nns  'T' -> T@3:16 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:72
+3:92-3:93  expr  'v' -> (dependent) q=3:89 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:72 dep-lookup=type-member
+3:92-3:93  expr  'v' -> S::v@1:34 spec=(lambda)::operator()(int)::L::f@3:72
+3:92-3:93  expr  'v' -> S::v@1:34 key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int>
+3:169-3:170  nns  'L' -> L@3:46 in=(lambda)::operator()@3:28
+3:172-3:173  expr  'f' -> (dependent) q=3:169 in=(lambda)::operator()@3:28 held def=2
+3:172-3:173  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:72
+3:172-3:173  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:134
+3:172-3:173  expr  'f' -> (lambda)::operator()(int)::L::f@3:72 spec=(lambda)::operator()<int>@3:28
+3:179-3:180  operator  '(' -> (dependent) close=3:181 in=d@3:191 search=operator():per-instantiation(member,conversions)
+3:179-3:180  operator  '(' -> (lambda)::operator()<int>@3:28 found=(lambda)::operator()@3:28 spec=d<S, true>@3:191 how=member routes=none search=operator():member+conversions
+3:193-3:194  type  'T' -> T@3:16 in=(anonymous)@3:196
+3:199-3:200  expr  'B' -> B@3:24 in=d@3:191
+4:32-4:33  type  'T' -> T@4:16 in=(anonymous)@4:35
+5:14-5:15  expr  'd' -> d<S, true>@3:191 found=d@3:191 in=a@5:5 how=both adl-ns=:: adl-cls=S@1:8 adl-bring=::<-S@1:8 routes=ord(::->d@3:191),adl-ns(::->d@3:191)
+5:17-5:18  type  'S' -> S@1:8 in=a@5:5 routes=ord(::->S@1:8)
+keys  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> rows=1 unaccounted=0 cert=1
+keys  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> place=spec:expr@3:172 in=(lambda)::operator()<int>@3:28
+keys  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> made=spec:3:92-3:93 expr 'v' -> S::v@1:34 spec=(lambda)::operator()(int)::L::f@3:72
+keys  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> root[0]=S::v
+token-less  3:199  builtin-conversion -> (builtin) in=d@3:191 how=builtin
+token-less  5:21  builtin-conversion -> (builtin) in=a@5:5 how=builtin
+### default_arg_N.cpp
+3:89-3:90  nns  'T' -> T@3:16 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:72
+3:92-3:93  expr  'v' -> (dependent) q=3:89 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:72 dep-lookup=type-member
+3:92-3:93  expr  'v' -> N::v@2:34 spec=(lambda)::operator()(int)::L::f@3:72
+3:92-3:93  expr  'v' -> N::v@2:34 key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> unsatisfied
+3:169-3:170  nns  'L' -> L@3:46 in=(lambda)::operator()@3:28
+3:172-3:173  expr  'f' -> (dependent) q=3:169 in=(lambda)::operator()@3:28 held def=2
+3:172-3:173  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:72
+3:172-3:173  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:134
+3:172-3:173  expr  'f' -> (lambda)::operator()(int)::L::f@3:134 spec=(lambda)::operator()<int>@3:28
+3:179-3:180  operator  '(' -> (dependent) close=3:181 in=d@3:191 search=operator():per-instantiation(member,conversions)
+3:179-3:180  operator  '(' -> (lambda)::operator()<int>@3:28 found=(lambda)::operator()@3:28 spec=d<N, false>@3:191 how=member routes=none search=operator():member+conversions
+3:193-3:194  type  'T' -> T@3:16 in=(anonymous)@3:196
+3:199-3:200  expr  'B' -> B@3:24 in=d@3:191
+4:32-4:33  type  'T' -> T@4:16 in=(anonymous)@4:35
+5:14-5:15  expr  'd' -> d<N, false>@3:191 found=d@3:191 in=a@5:5 how=both adl-ns=:: adl-cls=N@2:8 adl-bring=::<-N@2:8 routes=ord(::->d@3:191),adl-ns(::->d@3:191)
+5:17-5:18  type  'N' -> N@2:8 in=a@5:5 routes=ord(::->N@2:8)
+keys  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> place=spec:expr@3:172 in=(lambda)::operator()<int>@3:28
+keys  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> made=spec:3:92-3:93 expr 'v' -> N::v@2:34 spec=(lambda)::operator()(int)::L::f@3:72
+keys  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> discarded-only=candidate:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72 for=spec:expr@3:172 in=(lambda)::operator()<int>@3:28@3:169
+keys  key=sat:d(type-parameter-0-0 *) -> char (&)[(bool)value-parameter-0-1 + 1] template<type-parameter-0-0, (bool)value-parameter-0-1>::(bool)value-parameter-0-1::(lambda #2)::operator()<int>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::L::f(int) requires((type-parameter-0-0::v))@3:72<int> root[0]=N::v
+token-less  3:199  builtin-conversion -> (builtin) in=d@3:191 how=builtin
+token-less  5:21  builtin-conversion -> (builtin) in=a@5:5 how=builtin
+### function_S.cpp
+3:90-3:91  nns  'T' -> T@3:16 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:73
+3:93-3:94  expr  'v' -> (dependent) q=3:90 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:73 dep-lookup=type-member
+3:170-3:171  nns  'L' -> L@3:47 in=(lambda)::operator()@3:29
+3:173-3:174  expr  'f' -> (dependent) q=3:170 in=(lambda)::operator()@3:29 held def=2
+3:173-3:174  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:73
+3:173-3:174  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:135
+3:173-3:174  expr  'f' -> d(type-parameter-0-0 *)::(lambda)::operator()(int)::L::f@3:73 spec=d(type-parameter-0-0 *)::(lambda)::operator()<int>@3:29
+3:180-3:181  operator  '(' -> (dependent) close=3:182 in=d@3:189 search=operator():per-instantiation(member,conversions)
+3:180-3:181  operator  '(' -> d(type-parameter-0-0 *)::(lambda)::operator()<int>@3:29 found=d(type-parameter-0-0 *)::(lambda)::operator()@3:29 spec=d@3:189 how=member routes=none search=operator():member+conversions
+3:180-3:181  operator  '(' -> d(type-parameter-0-0 *)::(lambda)::operator()<int>@3:29 found=d(type-parameter-0-0 *)::(lambda)::operator()@3:29 key=sat:d@3:189<S> how=member routes=none
+3:191-3:192  type  'T' -> T@3:16 in=(anonymous)@3:194
+4:32-4:33  type  'T' -> T@4:16 in=(anonymous)@4:35
+5:14-5:15  expr  'd' -> d<S>@3:189 found=d@3:189 in=a@5:5 how=both adl-ns=:: adl-cls=S@1:8 adl-bring=::<-S@1:8 routes=ord(::->d@3:189),adl-ns(::->d@3:189)
+5:17-5:18  type  'S' -> S@1:8 in=a@5:5 routes=ord(::->S@1:8)
+keys  key=sat:d@3:189<S> rows=1 unaccounted=3 cert=0
+keys  key=sat:d@3:189<S> place=written:expr@5:14
+keys  key=sat:d@3:189<S> made=spec:3:180-3:181 operator '(' -> d(type-parameter-0-0 *)::(lambda)::operator()<int>@3:29 found=d(type-parameter-0-0 *)::(lambda)::operator()@3:29 spec=d@3:189 how=member routes=none search=operator():member+conversions
+keys  key=sat:d@3:189<S> root[0]=...(0)
+keys  key=sat:d@3:189<S> unaccounted-silent=3:93 expr 'v'
+keys  key=sat:d@3:189<S> unaccounted-silent=3:173 expr 'f'
+keys  key=sat:d@3:189<S> unaccounted-misses=1
+token-less  5:21  builtin-conversion -> (builtin) in=a@5:5 how=builtin
+### function_N.cpp
+3:90-3:91  nns  'T' -> T@3:16 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:73
+3:93-3:94  expr  'v' -> (dependent) q=3:90 in=(lambda)::operator()(type-parameter-1-0)::L::f@3:73 dep-lookup=type-member
+3:170-3:171  nns  'L' -> L@3:47 in=(lambda)::operator()@3:29
+3:173-3:174  expr  'f' -> (dependent) q=3:170 in=(lambda)::operator()@3:29 held def=2
+3:173-3:174  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:73
+3:173-3:174  expr  'f' def=(lambda)::operator()(type-parameter-1-0)::L::f@3:135
+3:173-3:174  expr  'f' -> d(type-parameter-0-0 *)::(lambda)::operator()(int)::L::f@3:73 spec=d(type-parameter-0-0 *)::(lambda)::operator()<int>@3:29
+3:180-3:181  operator  '(' -> (dependent) close=3:182 in=d@3:189 search=operator():per-instantiation(member,conversions)
+3:180-3:181  operator  '(' -> d(type-parameter-0-0 *)::(lambda)::operator()<int>@3:29 found=d(type-parameter-0-0 *)::(lambda)::operator()@3:29 spec=d@3:189 how=member routes=none search=operator():member+conversions
+3:180-3:181  operator  '(' -> d(type-parameter-0-0 *)::(lambda)::operator()<int>@3:29 found=d(type-parameter-0-0 *)::(lambda)::operator()@3:29 key=sat:d@3:189<N> how=member routes=none
+3:191-3:192  type  'T' -> T@3:16 in=(anonymous)@3:194
+4:32-4:33  type  'T' -> T@4:16 in=(anonymous)@4:35
+5:14-5:15  expr  'd' -> d<N>@3:189 found=d@3:189 in=a@5:5 how=both adl-ns=:: adl-cls=N@2:8 adl-bring=::<-N@2:8 routes=ord(::->d@3:189),adl-ns(::->d@3:189)
+5:17-5:18  type  'N' -> N@2:8 in=a@5:5 routes=ord(::->N@2:8)
+keys  key=sat:d@3:189<N> rows=1 unaccounted=3 cert=0
+keys  key=sat:d@3:189<N> place=written:expr@5:14
+keys  key=sat:d@3:189<N> made=spec:3:180-3:181 operator '(' -> d(type-parameter-0-0 *)::(lambda)::operator()<int>@3:29 found=d(type-parameter-0-0 *)::(lambda)::operator()@3:29 spec=d@3:189 how=member routes=none search=operator():member+conversions
+keys  key=sat:d@3:189<N> root[0]=...(0)
+keys  key=sat:d@3:189<N> unaccounted-silent=3:93 expr 'v'
+keys  key=sat:d@3:189<N> unaccounted-silent=3:173 expr 'f'
+keys  key=sat:d@3:189<N> unaccounted-misses=1
+token-less  5:21  builtin-conversion -> (builtin) in=a@5:5 how=builtin
