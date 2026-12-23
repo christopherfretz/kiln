@@ -7960,7 +7960,12 @@ implicitly is needed for constant evaluation ([expr.const]/21-22;
 defaulted, made, so the narrowing check of the list ([dcl.init.list]/7)
 sees the value. A function that is not constexpr is not instantiated, and
 no function becomes used, so none is emitted for it. The instantiation
-does not depend on whether the list narrows. Tests:
+does not depend on whether the list narrows. The fold of a narrowing check
+is given no evaluation location: whatever clang instantiates for the check
+has been instantiated by the list, and a fold with a location would
+instantiate more. So the operands of a `<=>` that is in an unevaluated
+operand but not in a list are not constants, and `decltype(f<2>() <=> 1u)`
+is ill-formed, as with clang (`unevaluated-narrowing-comparison.cpp`). Tests:
 tests/conformance/dcl.init.list/unevaluated-*.cpp.
 
 The immediate function context (`immediate`, §5.10) and discarded
