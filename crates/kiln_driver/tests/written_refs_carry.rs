@@ -981,6 +981,7 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     // is made with keys off too (spec/ast.md §18.16.7, WP-5437), and the
     // same row stays with keys on.
     let mut trait_off = String::with_capacity(off.len());
+    let mut problems = Vec::new();
     for line in off.lines() {
         let type_query = line
             .strip_prefix("token-less  ")
@@ -990,11 +991,11 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
             trait_off.push_str(line);
             trait_off.push('\n');
         } else if !on.lines().any(|l| l == line) {
-            return Err(format!("a keys-off type-query row is gone with keys on: {line}"));
+            problems.push(format!("a keys-off type-query row is gone with keys on: {line}"));
         }
     }
     let off = trait_off.as_str();
-    if plain_on == off {
+    if plain_on == off && problems.is_empty() {
         return Ok(());
     }
 
@@ -1030,7 +1031,7 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
                     || keyed_partial_accounts_for_miss(l, at, owner)
                     || nested_key_covers_miss(on, l, at, owner)
             }) {
-                return Err(format!(
+                problems.push(format!(
                     "miss disappeared without a matching keyed row or miss account: {line}"
                 ));
             }
@@ -1040,9 +1041,18 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
         }
     }
     if plain_off != plain_on {
-        return Err("the ordinary dump changed".to_owned());
+        problems.push("the ordinary dump changed".to_owned());
+        let only = |a: &str, b: &str, how: &str| -> Vec<String> {
+            let b: HashSet<_> = b.lines().collect();
+            a.lines()
+                .filter(|l| !b.contains(l))
+                .map(|l| format!("  keys {how} only: {l}"))
+                .collect()
+        };
+        problems.extend(only(&plain_off, &plain_on, "off"));
+        problems.extend(only(&plain_on, &plain_off, "on"));
     }
-    Ok(())
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
 }
 
 /// A dump without its parse-local extent-charge event counts (not carried
@@ -1149,27 +1159,33 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
     }) {
         return true;
     }
-    // An instantiated member partial's key also names its outer arguments.
-    let Some((name, loc)) = owner.rsplit_once('@') else { return false };
-    failed_partial
-        && rest.split_once(&format!("@{loc}<")).is_some_and(|(specialized, _)| {
-            let mut depth = 0;
-            let pattern: String = specialized
-                .chars()
-                .filter(|&ch| match ch {
-                    '<' => {
-                        depth += 1;
-                        false
-                    }
-                    '>' => {
-                        depth -= 1;
-                        false
-                    }
-                    _ => depth == 0,
-                })
-                .collect();
-            pattern == name
+    failed_partial && member_partial_arguments(rest, owner).is_some()
+}
+
+/// The arguments (from their `<`) of partial key `key` (after the kind) when
+/// it is a key of `owner` (`Name@loc`). An instantiated member partial's key
+/// also names its outer arguments (`M<S>::in@51:29<int>`), which the owner of
+/// a keys-off miss does not (`M::in@51:29`).
+fn member_partial_arguments<'a>(key: &'a str, owner: &str) -> Option<&'a str> {
+    let (name, loc) = owner.rsplit_once('@')?;
+    let at = format!("@{loc}<");
+    let (specialized, _) = key.split_once(&at)?;
+    let mut depth = 0;
+    let pattern: String = specialized
+        .chars()
+        .filter(|&ch| match ch {
+            '<' => {
+                depth += 1;
+                false
+            }
+            '>' => {
+                depth -= 1;
+                false
+            }
+            _ => depth == 0,
         })
+        .collect();
+    (pattern == name).then(|| &key[specialized.len() + at.len() - 1..])
 }
 
 /// A concrete keyed row at `at` whose key is a nested attempt (spec/ast.md
@@ -1292,15 +1308,15 @@ fn keyed_partial_accounts_for_miss(line: &str, at: &str, owner: &str) -> bool {
     if owner.rsplit_once('@').map(|(_, loc)| loc) != Some(at) {
         return false;
     }
-    let Some(tail) = line.strip_prefix("keys  key=partial:").and_then(|l| l.strip_prefix(owner))
+    let Some(arguments) =
+        line.strip_prefix("keys  key=partial:").and_then(|l| member_partial_arguments(l, owner))
     else {
         return false;
     };
-    tail.starts_with('<')
-        && tail
-            .rsplit_once(" unaccounted-misses=")
-            .and_then(|(_, count)| count.parse::<u16>().ok())
-            .is_some_and(|count| count > 0)
+    arguments
+        .rsplit_once(" unaccounted-misses=")
+        .and_then(|(_, count)| count.parse::<u16>().ok())
+        .is_some_and(|count| count > 0)
 }
 
 /// spec/ast.md §18.14.8: observing substitution keys preserves the main
@@ -1494,6 +1510,22 @@ fn keys_can_cover_only_a_matching_miss() {
         accounted.replace("misses=1", "misses=0"),
     ] {
         assert!(compare_keys_dump(&at_head, &format!("{ordinary}{unrelated}")).is_err());
+    }
+    // WP-5613: a member partial's miss is on a key that names the outer
+    // arguments too. No other key accounts for it.
+    let member_off = at_head.replace("P@5:8", "Owner::P@5:8");
+    let member_on = format!("{ordinary}{accounted}")
+        .replace("in=P@5:8", "in=Owner::P@5:8")
+        .replace("partial:P@5:8", "partial:Owner<B<A>>::P@5:8");
+    assert_eq!(compare_keys_dump(&member_off, &member_on), Ok(()));
+    for unrelated in [
+        member_on.replace("Owner<B<A>>::P", "Other<B<A>>::P"),
+        member_on.replace("Owner<B<A>>::P", "Owner<B<A>>::Q"),
+        member_on.replace("Owner<B<A>>::P@5:8", "Owner<B<A>>::P@5:9"),
+        member_on.replace("Owner<B<A>>::P@5:8", "R@6:8<Owner<B<A>>::P@5:8<A, void>>"),
+        member_on.replace("misses=1", "misses=0"),
+    ] {
+        assert!(compare_keys_dump(&member_off, &unrelated).is_err(), "{unrelated}");
     }
 
     // WP-4979: a failed deduction key accounts for a still-dependent carry
