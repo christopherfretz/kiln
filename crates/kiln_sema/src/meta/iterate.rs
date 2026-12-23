@@ -12,7 +12,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, VarSpec};
 use kiln_ast::names::DeclName;
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{ArgView, AutoKeyword, BuiltinType, TemplateArg};
-use kiln_ast::{DeclHead, DeclId, ExprId, QualType, RawId, StmtId};
+use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId};
 use kiln_oven::{MetaOp, Shape};
 use kiln_source::Loc;
 
@@ -117,7 +117,7 @@ impl Sema<'_, '_> {
             return;
         }
         let st = &self.ast.stmts;
-        let init = |v: Option<DeclId>| self.ast.decls.var(v?).and_then(|v| v.init);
+        let init = |d: Option<DeclId>| self.ast.decls.var(d?).and_then(|x| x.init);
         let mut es: Vec<ExprId> = Vec::new();
         for mut s in self.ast.lists.iter::<StmtId>(st.compound_body(body)) {
             while st.get(s).kind() == StmtKind::CXXForRangeStmt {
@@ -164,19 +164,10 @@ impl Sema<'_, '_> {
     }
 
     fn retire_thunk_vars(&mut self, vars: &[DeclId]) {
-        for v in vars {
-            self.meta_packed_elems.remove(v);
+        for var in vars {
+            self.meta_packed_elems.remove(var);
         }
         self.retire_vars(vars);
-    }
-
-    /// The variables of function `f` declared since `first` (a
-    /// declaration id): those of a body built for `f` and discarded.
-    pub(crate) fn locals_made_since(&self, f: DeclId, first: DeclId) -> Vec<DeclId> {
-        (first.raw()..self.ast.decls.next_id().raw())
-            .map(DeclId::new)
-            .filter(|&d| self.kind_of(d) == DeclKind::Var && self.ast.decls.get(d).ctx() == Some(f))
-            .collect()
     }
 
     fn meta_iter_body(

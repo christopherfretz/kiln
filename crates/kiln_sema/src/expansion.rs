@@ -16,7 +16,7 @@ use kiln_ast::ids::ArgListId;
 use kiln_ast::names::DeclName;
 use kiln_ast::stmt::{ExpansionCount, ExpansionData, ExpansionForm, StmtKind};
 use kiln_ast::types::{AutoKeyword, Quals};
-use kiln_ast::{DeclHead, DeclId, ExprId, ListId, QualType, StmtId};
+use kiln_ast::{DeclHead, DeclId, ExprId, ListId, QualType, RawId, StmtId};
 use kiln_diag::{DiagClass, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
 use kiln_source::Loc;
@@ -343,6 +343,15 @@ impl Sema<'_, '_> {
                 self.ast.decls.retire_init(v);
             }
         }
+    }
+
+    /// The variables of function `f` declared since `first` (a
+    /// declaration id): those of a body built for `f` and discarded.
+    pub(crate) fn locals_made_since(&self, f: DeclId, first: DeclId) -> Vec<DeclId> {
+        (first.raw()..self.ast.decls.next_id().raw())
+            .map(DeclId::new)
+            .filter(|&d| self.kind_of(d) == DeclKind::Var && self.ast.decls.get(d).ctx() == Some(f))
+            .collect()
     }
 
     /// Retires the structured binding declaration `v` of an abandoned
@@ -796,9 +805,8 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `it != end` is true, as a constant expression, and that
-    /// test; `None`
-    /// (nothing diagnosed but what building the expression diagnoses)
-    /// when it is not one.
+    /// test; `None` (nothing diagnosed but what building the expression
+    /// diagnoses) when it is not one.
     fn expansion_more(&mut self, it: DeclId, end: DeclId, colon: Loc) -> Option<(bool, ExprId)> {
         let it = self.build_decl_ref(it, colon);
         let e = self.build_decl_ref(end, colon);
