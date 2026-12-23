@@ -6752,6 +6752,30 @@ type is kept.
      the set contains a template, it is non-deduced.
    - **A trailing function parameter pack.** Match every remaining A
      against the pattern. A pack that is not last is non-deduced.
+     (WP-5816, `deduce_trailing_pack`) A pattern whose template params all
+     sit in non-deduced contexts (`typename Box<P>::type *...`) follows
+     the rule of the next bullet: a failed match of an element is not a
+     deduction failure, and the argument converts to the substituted
+     element type ([temp.arg.explicit]/7). A pattern without template
+     params (`Drop<P>...` with `template<class> using Drop = int *`) gets
+     the CWG1391 check for each element.
+     Every pack the pattern names, in deduced contexts or not, has one
+     element per remaining argument (`check_named_packs`, clang
+     `PackDeductionScope::finish`). If an earlier parameter deduced it
+     with another length, zero remaining arguments included, deduction
+     fails with `Inconsistent` before anything is substituted, so a
+     function type that would be a hard error is not formed. An element
+     that nothing deduces fails when the pack's turn comes in step 3 with
+     a `SubstitutionFailure` carrying `sema_deduced_incomplete_pack`. The
+     explicit pack of a pattern that names several packs is not checked
+     (§6.4), and no length is checked when a defaulted parameter before
+     the pack has no argument (clang; the arity then rejects the call).
+     Neither the lengths nor the CWG1391 conversions are checked here when
+     an unexpanded pack precedes the trailing one
+     (`g(List<P...>, typename Box<P>::type *..., typename Box<P>::type
+     *...)`): which arguments belong to which pack is known only from the
+     substituted function type, whose arity and conversions decide.
+     Tests: `temp.deduct.call/p1-non-deduced-pack-*.cpp`.
    - **A P without template params.** It is not deduced. Its conversion
      is checked after deduction (CWG1391) and gives
      `NonDependentConversionFailure`. The same holds for a P whose

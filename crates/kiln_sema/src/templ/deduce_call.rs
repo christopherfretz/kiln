@@ -18,7 +18,9 @@ use kiln_source::Loc;
 use crate::Sema;
 use crate::overload::{ArgInfo, CandidateKind, IcsOptions, OverloadCandidateSet, Rewrite};
 use crate::templ::args::ConvertedArgs;
-use crate::templ::deduce::{ActiveDeduceSource, DeducedArgs, DeductionProvenance, TdfFlags, Tdk};
+use crate::templ::deduce::{
+    ActiveDeduceSource, DeducedArgs, DeductionProvenance, NamedPacks, TdfFlags, Tdk,
+};
 use crate::templ::order::ObjectParam;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{OwnFnPart, Substituter};
@@ -1698,6 +1700,9 @@ impl Sema<'_, '_> {
         // [temp.deduct.call]/10: the (argument index, P) of each P that
         // takes no part in deduction, checked before substitution.
         let mut nondeduced: Vec<(usize, QualType)> = Vec::new();
+        // The packs of the trailing function parameter pack with an
+        // element that nothing deduces.
+        let mut incomplete: Vec<(u16, TemplateArg)> = Vec::new();
         let mut pi = 0;
         for (i, a) in args.iter().enumerate() {
             // [temp.deduct.type]/5.7: a non-trailing function parameter
@@ -1715,17 +1720,25 @@ impl Sema<'_, '_> {
                 // pack's pattern against each remaining argument; the
                 // elements given explicitly are not deduced.
                 let rest = &args[i..];
-                let r = self.deduce_pack_elements_from(skip, rest.len(), &mut d, |s, k, d| {
-                    s.deduce_call_arg(pat, &rest[k], d)
-                });
-                if r != Tdk::Success {
-                    self.resugar_mismatch(pat, &mut d);
-                    dscope.reject(explicit_args, DeductionStep::Deduce, 0);
-                    if let Some(prov) = d.provenance.as_deref_mut() {
-                        prov.incomplete = true;
+                let r = self.deduce_trailing_pack(pat, &ptys[..pi - 1], skip, rest, &mut d);
+                let named = match r {
+                    Ok(named) => named,
+                    Err(r) => {
+                        self.resugar_mismatch(pat, &mut d);
+                        dscope.reject(explicit_args, DeductionStep::Deduce, 0);
+                        if let Some(prov) = d.provenance.as_deref_mut() {
+                            prov.incomplete = true;
+                        }
+                        return Err(DeductionFailure::new(r, d));
                     }
-                    return Err(DeductionFailure::new(r, d));
+                };
+                if !named.after_pack && !self.is_dependent_type(pat) {
+                    // Checked like a parameter that is not a pack; the
+                    // elements given explicitly are left to the candidate.
+                    let given = skip.filter(|x| named.packs == [x.0]).map_or(0, |x| x.1);
+                    nondeduced.extend((i..args.len()).skip(given).map(|k| (k, pat)));
                 }
+                incomplete = named.incomplete;
                 if self.has_deducible_params(pat, &d, true) {
                     // The explicit elements of a pack the pattern alone
                     // names are not deduced, so not checked.
@@ -1777,6 +1790,19 @@ impl Sema<'_, '_> {
             {
                 originals.push((i, p, self.adjusted_call_arg(p, a, d.depth)));
             }
+        }
+        // No argument is left for the trailing pack: a pack it names that
+        // an earlier parameter deduced must be empty too.
+        if call.is_some()
+            && pi + 1 == ptys.len()
+            && let Some(pat) = fn_pack
+            && let Err(r) = self.deduce_trailing_pack(pat, &ptys[..pi], skip, &[], &mut d)
+        {
+            dscope.reject(explicit_args, DeductionStep::Deduce, 0);
+            if let Some(prov) = d.provenance.as_deref_mut() {
+                prov.incomplete = true;
+            }
+            return Err(DeductionFailure::new(r, d));
         }
         // [temp.deduct.type]/20: a fixed-type non-type parameter deduced
         // from a template-id's argument of another type (clang
@@ -1835,6 +1861,25 @@ impl Sema<'_, '_> {
                     d.info.first = Some(d.args[j]);
                     return Err(DeductionFailure::new(Tdk::IncompletePack, d));
                 }
+            }
+            // An element of the pack occurs in non-deduced contexts only
+            // ([temp.deduct.type]/4; clang `ConvertDeducedTemplateArgument`,
+            // `err_template_arg_deduced_incomplete_pack`).
+            if let Some(&(_, pack)) = incomplete.iter().find(|x| usize::from(x.0) == j) {
+                let diag = self
+                    .diag(DiagId::sema_deduced_incomplete_pack, loc)
+                    .arg(self.deduced_arg_str(pack))
+                    .arg(self.decl_name(p));
+                if dscope.scope.is_some() {
+                    let prior_args = self.ast.types.arg_list(&d.args[..j]);
+                    dscope.reject(prior_args, DeductionStep::Default, j);
+                }
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.incomplete = true;
+                }
+                let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
+                f.diag = Some(diag);
+                return Err(f);
             }
             if !matches!(d.args[j].view(), ArgView::Null) {
                 // [temp.arg.template]/3: a deduced template template
@@ -2747,6 +2792,65 @@ impl Sema<'_, '_> {
             Some(_) => true,
             None => matches!(a.view(), ArgView::Type(q) if self.has_deducible_pack_expansion(q, d)),
         })
+    }
+
+    /// [temp.deduct.call]/1: the pattern `pat` of the trailing function
+    /// parameter pack against each argument of `rest`, after the
+    /// parameters `before`; `explicit` as for
+    /// [`Self::deduce_pack_elements_from`]. A pattern with no template
+    /// parameter in a deduced context takes no part in deduction, as for a
+    /// parameter that is not a pack (`typename Box<P>::type *...` against
+    /// `nullptr`): the conversion to each substituted element type checks
+    /// the argument. Gives the packs `pat` names.
+    fn deduce_trailing_pack(
+        &mut self,
+        pat: QualType,
+        before: &[QualType],
+        explicit: Option<(u16, usize)>,
+        rest: &[ArgInfo],
+        d: &mut DeducedArgs,
+    ) -> Result<NamedPacks, Tdk> {
+        let depth = d.depth;
+        let packs: Vec<u16> = self
+            .unexpanded_packs(crate::templ::pack::PackOperand::Type(pat))
+            .into_iter()
+            .filter_map(|p| self.ast.template_parm(p))
+            .filter(|x| x.pack && x.depth == depth)
+            .map(|x| x.index)
+            .collect();
+        let earlier = explicit.is_some_and(|(i, _)| {
+            before.iter().any(|&t| {
+                let mut used = vec![false; usize::from(i) + 1];
+                self.mark_used_type(t, u32::from(depth), &mut used, 0);
+                used[usize::from(i)]
+            })
+        });
+        // The arguments of `rest` include those of a pack before this one
+        // that is not expanded yet: which are whose is known only from the
+        // substituted function type.
+        let after_pack =
+            before.iter().any(|&t| crate::templ::pack::type_pattern(self, t).is_some());
+        let mut named = NamedPacks { packs, earlier, after_pack, incomplete: Vec::new() };
+        let dependent = self.is_dependent_type(pat);
+        let mut deducible = None;
+        let n = rest.len();
+        let check = (!after_pack).then_some(&mut named);
+        let r = self.deduce_pack_elements_from(explicit, check, n, d, |s, k, d| {
+            if !dependent {
+                return Tdk::Success;
+            }
+            let r = s.deduce_call_arg(pat, &rest[k], d);
+            // Asked only on failure, as for a parameter that is not a pack.
+            if r != Tdk::Success
+                && !*deducible.get_or_insert_with(|| {
+                    s.has_deducible_params(pat, d, true) || s.has_deducible_pack_expansion(pat, d)
+                })
+            {
+                return Tdk::Success;
+            }
+            r
+        });
+        if r == Tdk::Success { Ok(named) } else { Err(r) }
     }
 
     /// The template parameter packs pack expansion pattern `p` names.
