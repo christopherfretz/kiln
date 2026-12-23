@@ -16,7 +16,8 @@
 //! computation off; `KILN_STARTUP_CHEAP=0` evaluates initializers the
 //! syntactic check would accept; `KILN_STARTUP_TRACE=1` prints one line
 //! per variable to standard error; `KILN_STARTUP_RESET=0` keeps one Oven
-//! for the whole unit; `KILN_STARTUP_LARGE=<n>`,
+//! for the whole unit; `KILN_STARTUP_CHECK=1` compares a fingerprint of
+//! the AST before and after; `KILN_STARTUP_LARGE=<n>`,
 //! `KILN_STARTUP_STEPS=<n>` and `KILN_STARTUP_BYTES=<n>` set the size of a
 //! list and the steps and memory of an evaluation above which a variable is undecided.
 
@@ -273,6 +274,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let trace = env_is("KILN_STARTUP_TRACE", "1");
+        let check = env_is("KILN_STARTUP_CHECK", "1").then(|| self.startup_fingerprint());
         let cheap = !env_is("KILN_STARTUP_CHEAP", "0");
         let mut out = StartupSummary::default();
         let n = &mut out.counts;
@@ -344,11 +346,44 @@ impl Sema<'_, '_> {
             self.ast.decls.clear_lifetime_extended_value(t);
         }
         self.ast.consts.truncate(mark);
+        if let Some(before) = check {
+            let after = self.startup_fingerprint();
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!("startup-check {} {before:?} {after:?}", before == after);
+            }
+        }
         out.instantiated_startup =
             out.counts.opaque || out.counts.inst_actions + out.counts.inst_undecided > 0;
         out.two_startup_actions =
             out.counts.opaque || out.counts.actions + out.counts.undecided > 1;
         Some(out)
+    }
+
+    /// The sizes of the AST's tables and a hash of every variable's and
+    /// temporary's record (evaluation state included).
+    fn startup_fingerprint(&self) -> [u64; 9] {
+        use std::hash::Hasher;
+        let a = &self.ast;
+        let mut h = kiln_source::fx::FxHasher::default();
+        for d in a.decls.ids() {
+            if let Some(v) = a.decls.var(d) {
+                h.write(format!("{v:?}").as_bytes());
+            } else if let Some(t) = a.decls.lifetime_extended(d) {
+                h.write(format!("{t:?}").as_bytes());
+            }
+        }
+        [
+            h.finish(),
+            a.decls.len() as u64,
+            a.exprs.len() as u64,
+            a.stmts.len() as u64,
+            a.types.len() as u64,
+            a.consts.len() as u64,
+            a.consts.content_bytes(),
+            a.layouts.len() as u64,
+            a.virtuals.len() as u64,
+        ]
     }
 
     /// Whether `d` is instantiated from a template (implicitly or
