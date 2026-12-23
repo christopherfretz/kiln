@@ -1,0 +1,747 @@
+diff --git a/crates/kiln_ast/src/decl.rs b/crates/kiln_ast/src/decl.rs
+index 3774ab844..9357167a1 100644
+--- a/crates/kiln_ast/src/decl.rs
++++ b/crates/kiln_ast/src/decl.rs
+@@ -3232,6 +3232,7 @@ impl DeclArena {
+     pub fn set_body(&mut self, f: DeclId, body: StmtId) -> Result<(), AlreadySet> {
+         let r = set_once(&mut self.function_mut(f).body, body, "FunctionData.body", RawId::raw);
+         if r.is_ok() {
++            crate::probe5584::note(f.index());
+             self.bump_decl_gen();
+         }
+         r
+@@ -3369,6 +3370,7 @@ impl DeclArena {
+     pub fn set_init(&mut self, v: DeclId, init: ExprId) -> Result<(), AlreadySet> {
+         let r = set_once(&mut self.var_mut(v).init, init, "VarData.init", RawId::raw);
+         if r.is_ok() {
++            crate::probe5584::note(v.index());
+             self.bump_decl_gen();
+         }
+         r
+@@ -3574,6 +3576,7 @@ impl DeclArena {
+             "complete_definition without begin_definition"
+         );
+         d.defn = d.defn.without(DefinitionBits::BEING_DEFINED).with(DefinitionBits::COMPLETE);
++        crate::probe5584::note(r.index());
+         self.completed_records.push(r);
+     }
+ 
+diff --git a/crates/kiln_ast/src/dump/mod.rs b/crates/kiln_ast/src/dump/mod.rs
+index 16e4a74e5..d54e7179d 100644
+--- a/crates/kiln_ast/src/dump/mod.rs
++++ b/crates/kiln_ast/src/dump/mod.rs
+@@ -3100,3 +3100,61 @@ fn is_value_decl(k: DeclKind) -> bool {
+                 | DeclKind::TemplateParamObject
+         )
+ }
++
++/// WP-5584 probe: every function, variable and class the initializer
++/// `init` reaches (called, constructed, read), transitively.
++pub fn probe_closure(ast: &Ast, init: ExprId) -> Vec<DeclId> {
++    let opts = DumpOptions { implicit: true, all_files: true, ..Default::default() };
++    let d = Dumper::new(ast, &opts, io::sink());
++    let mut seen = std::collections::HashSet::new();
++    let mut out = Vec::new();
++    let mut stack = vec![Node::Expr(init)];
++    let mut kids = Vec::new();
++    let mut budget = 2_000_000usize;
++    while let Some(n) = stack.pop() {
++        if budget == 0 { out.push(ast.tu); break; }
++        budget -= 1;
++        let mut refs: Vec<DeclId> = Vec::new();
++        match n {
++            Node::Expr(e) => {
++                let k = ast.exprs.get(e).kind();
++                match k {
++                    ExprKind::DeclRefExpr | ExprKind::MemberExpr => refs.push(ast.exprs.decl(e)),
++                    ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
++                    | ExprKind::CXXInheritedCtorInitExpr => refs.push(ast.exprs.constructor(e)),
++                    ExprKind::LambdaExpr | ExprKind::RequiresExpr | ExprKind::CXXNoexceptExpr
++                    | ExprKind::ConceptSpecializationExpr => continue,
++                    _ => {}
++                }
++                if let Some(r) = ast.types.as_record(ast.exprs.get(e).ty()) { refs.push(r); }
++            }
++            Node::Decl(x) => {
++                if ast.decls.get(x).kind() != DeclKind::Var { continue; }
++            }
++            Node::Attr(_) | Node::Annot(_) | Node::Arg(_) => continue,
++            _ => {}
++        }
++        for r in refs {
++            let kind = ast.decls.get(r).kind();
++            if kind.is_function() {
++                let def = ast.definition(r).unwrap_or(r);
++                if !seen.insert(def) { continue; }
++                out.push(def);
++                for i in 0..ast.ctor_inits(def).len() { stack.push(Node::CtorInit(def, i as u32)); }
++                if let Some(b) = ast.decls.function(def).and_then(|f| f.body) { stack.push(Node::Stmt(b)); }
++            } else if ast.decls.var(r).is_some() {
++                let h = std::iter::once(r).chain(ast.redecls_of(r))
++                    .find(|&x| ast.decls.var(x).is_some_and(|v| v.init.is_some())).unwrap_or(r);
++                if !seen.insert(h) { continue; }
++                out.push(h);
++                if let Some(i) = ast.decls.var(h).and_then(|v| v.init) { stack.push(Node::Expr(i)); }
++            } else if let Some(def) = ast.definition(r) {
++                if seen.insert(def) { out.push(def); }
++            }
++        }
++        kids.clear();
++        d.children(n, &mut kids);
++        stack.extend(kids.iter().map(|k| k.0));
++    }
++    out
++}
+diff --git a/crates/kiln_ast/src/lib.rs b/crates/kiln_ast/src/lib.rs
+index 35df7752b..31556dd7e 100644
+--- a/crates/kiln_ast/src/lib.rs
++++ b/crates/kiln_ast/src/lib.rs
+@@ -11,6 +11,7 @@
+ //!   test contract).
+ #![forbid(unsafe_code)]
+ 
++pub mod probe5584;
+ pub mod alloc_fn;
+ pub mod annot;
+ pub mod assoc;
+diff --git a/crates/kiln_codegen/src/expr.rs b/crates/kiln_codegen/src/expr.rs
+index 705c3c8a4..78363391d 100644
+--- a/crates/kiln_codegen/src/expr.rs
++++ b/crates/kiln_codegen/src/expr.rs
+@@ -2803,7 +2803,7 @@ impl Cg<'_> {
+         let init = std::iter::once(d)
+             .chain(ast.redecls_of(d))
+             .find_map(|x| ast.decls.var(x).and_then(|v| v.init))?;
+-        self.folds.get(init)
++        self.folds.get_var(self.ast, d, init)
+     }
+ 
+     /// clang `EmitDeclRefLValue` on a reference variable named without
+@@ -2826,7 +2826,7 @@ impl Cg<'_> {
+         else {
+             return Ok(None);
+         };
+-        let Some(c) = self.folds.get(init) else { return Ok(None) };
++        let Some(c) = self.folds.get_var(self.ast, d, init) else { return Ok(None) };
+         let k = self.const_value(c, dq, Some(init), true)?;
+         Ok(Some(self.ref_lvalue(V::C(k), q)))
+     }
+@@ -2862,7 +2862,7 @@ impl Cg<'_> {
+         else {
+             return Ok(None);
+         };
+-        let Some(c) = self.folds.get(init) else { return Ok(None) };
++        let Some(c) = self.folds.get_var(self.ast, d, init) else { return Ok(None) };
+         let k = self.const_value(c, dq, Some(init), true)?;
+         let align = self.var_align(d);
+         let g = self.unnamed_global_from(d, k, align);
+@@ -6809,7 +6809,7 @@ impl Cg<'_> {
+             // constant expressions, so a constant initializer is stored as
+             // its constant (`ConstantLValueEmitter`, a byte-offset GEP)
+             // rather than re-evaluated (WP-189).
+-            let k = match self.folds.get(init) {
++            let k = match self.folds.get_var(self.ast, d, init) {
+                 Some(c) => self.const_value(c, q, Some(init), true).ok(),
+                 None => None,
+             };
+@@ -6832,7 +6832,7 @@ impl Cg<'_> {
+             return self
+                 .atomic_init(init, LV { addr, q, bf: None, vidx: None, sel: None, tb: Tb::Type });
+         }
+-        let fold = self.folds.get(init);
++        let fold = self.folds.get_var(self.ast, d, init);
+         if self.is_aggregate(q) {
+             // clang `IsConstantAggregate`: constexpr, or POD with a
+             // constant initializer.
+diff --git a/crates/kiln_codegen/src/fold.rs b/crates/kiln_codegen/src/fold.rs
+index e55d900f3..7f3ca3ba8 100644
+--- a/crates/kiln_codegen/src/fold.rs
++++ b/crates/kiln_codegen/src/fold.rs
+@@ -38,6 +38,8 @@ pub(crate) struct Folds {
+     /// that fold (clang `Expr::tryEvaluateObjectSize`), by (argument,
+     /// `t`).
+     pub obj_size: FxHashMap<(ExprId, u32), u64>,
++    /// probe: per variable, where a shared initializer's answers differ.
++    pub var: FxHashMap<DeclId, Option<ConstValueId>>,
+ }
+ 
+ impl Folds {
+@@ -45,6 +47,11 @@ impl Folds {
+     pub fn get(&self, e: ExprId) -> Option<ConstValueId> {
+         self.expr.get(&e).copied()
+     }
++    /// probe
++    pub fn get_var(&self, ast: &Ast, d: DeclId, e: ExprId) -> Option<ConstValueId> {
++        if let Some(v) = self.var.get(&ast.first(d)) { return *v; }
++        self.get(e)
++    }
+ }
+ 
+ /// The bridge codegen gives the Oven: no instantiation in M2, layouts
+@@ -158,12 +165,13 @@ impl SemaBridge for Bridge<'_> {
+ 
+ /// Folds every candidate expression of the translation unit.
+ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds {
+-    let (cands, inits, c_static, imm, statics, dtors, ps_args, arr_lists, fams) = {
++    let (shared, cands, inits, c_static, imm, statics, dtors, ps_args, arr_lists, fams) = {
+         let mut c = Collect {
+             ast,
+             compat: oven.clang_compat(),
+             out: Vec::new(),
+             inits: FxHashMap::default(),
++            shared: FxHashMap::default(),
+             c_static: FxHashSet::default(),
+             imm: Vec::new(),
+             defaults: FxHashSet::default(),
+@@ -175,7 +183,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds
+             cover: None,
+         };
+         c.tu();
+-        (c.out, c.inits, c.c_static, c.imm, c.statics, c.dtors, c.ps_args, c.arr_lists, c.fams)
++        (c.shared, c.out, c.inits, c.c_static, c.imm, c.statics, c.dtors, c.ps_args, c.arr_lists, c.fams)
+     };
+     let mut b =
+         Bridge { ast, abi: target, cxx_year: oven.cxx_year(), aligns: FxHashMap::default() };
+@@ -232,7 +240,9 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds
+             // type_of(R) == ^^int;`, spec/reflection.md §8.3; `static
+             // constexpr auto s = std::define_static_array(r);`, WP-479).
+             (Some(&var), _) if let Some(v) = sema_any_value(b.ast, var) => Some(v),
+-            (Some(&var), _) => match oven.fold_constant_init(&mut b, e, var) {
++            (Some(&var), _) if kiln_ast::probe5584::proto()
++                && kiln_ast::probe5584::is_final(var.index()) => None,
++            (Some(&var), _) => match (if kiln_ast::probe5584::proto() && matches!(b.ast.decls.var(var).map(|x| x.eval.state()), Some(kiln_ast::decl::VarEvalState::NotConstant)) { None } else { oven.fold_constant_init(&mut b, e, var) }) {
+                 // clang `ConstantEmitter::tryEmitPrivateForVarInit`: an
+                 // initializer that is not constant is folded again outside
+                 // a constant context (`__builtin_is_constant_evaluated()`
+@@ -293,7 +303,46 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds
+         }
+     }
+     array_lists(&mut b, oven, &mut folds, &tried, arr_lists);
++    let mut var_refolded = FxHashSet::default();
++    if kiln_ast::probe5584::proto() {
++        let mut shared: Vec<_> = shared.into_iter().collect();
++        shared.sort_unstable_by_key(|x| x.0);
++        for (e, mut ds) in shared {
++            for d in &mut ds { *d = b.ast.first(*d); }
++            ds.sort_unstable();
++            ds.dedup();
++            if ds.len() < 2 { continue; }
++            let mut all = Vec::new();
++            for &d in &ds {
++                let holder = std::iter::once(d).chain(b.ast.redecls_of(d)).find(|&r| b.ast.decls.var(r).is_some_and(|v| v.init == Some(e))).unwrap_or(d);
++                let fin = kiln_ast::probe5584::is_final(holder.index());
++                let v = if let Some(v) = sema_any_value(b.ast, holder) { Some(v) }
++                    else if fin { None }
++                    else if !matches!(b.ast.decls.var(holder).map(|x| x.eval.state()), Some(kiln_ast::decl::VarEvalState::NotConstant))
++                        && let Some(v) = oven.fold_constant_init(&mut b, e, holder) { Some(v) }
++                    else if is_scalar(b.ast, holder) || is_init_list(b.ast, e) {
++                        oven.set_fold_addr_int(true);
++                        let v = oven.fold_rvalue(&mut b, e);
++                        oven.set_fold_addr_int(false);
++                        var_refolded.insert(d);
++                        v
++                    } else { None };
++                let v = v.filter(|&v| kiln_oven::automatic_referent(b.ast, v).is_none());
++                all.push((d, v));
++            }
++            if all.iter().all(|x| x.1 == all[0].1 && x.1 == folds.get(e)) { continue; }
++            if all.iter().any(|x| x.1.is_none()) { folds.expr.remove(&e); }
++            for (d, v) in all { folds.var.insert(d, v); }
++        }
++    }
+     for (e, init) in statics {
++        if kiln_ast::probe5584::proto() {
++            let d = b.ast.first(b.ast.exprs.decl(e));
++            if folds.var.contains_key(&d) {
++                if let Some(v) = folds.var[&d].filter(|_| !var_refolded.contains(&d)) { folds.expr.entry(e).or_insert(v); }
++                continue;
++            }
++        }
+         if let Some(v) = folds.get(init).filter(|_| !refolded.contains(&init)) {
+             folds.expr.entry(e).or_insert(v);
+         }
+@@ -349,7 +398,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds
+             Some(StaticDestruction::Trivial | StaticDestruction::Registered) => continue,
+             None => {}
+         }
+-        let value = init.filter(|e| !refolded.contains(e)).and_then(|e| folds.get(e));
++        let value = init.filter(|e| !refolded.contains(e) && !var_refolded.contains(&first)).and_then(|e| folds.get_var(b.ast, d, e));
+         let const_context = is_static && (init.is_none() || value.is_some());
+         if oven.has_constant_destruction(&mut b, d, value, const_context) {
+             folds.const_destroyed.insert(first);
+@@ -518,6 +567,7 @@ struct Collect<'a> {
+     /// storage, `constexpr`, or usable in constant expressions as a
+     /// `const` non-volatile integral or enumeration).
+     inits: FxHashMap<ExprId, DeclId>,
++    shared: FxHashMap<ExprId, Vec<DeclId>>,
+     /// The initializers of a C translation unit's static-storage
+     /// variables, folded in a constant context
+     /// ([`Oven::set_fold_c_static`]).
+@@ -659,6 +709,7 @@ impl Collect<'_> {
+         }
+         if constant_init {
+             self.inits.insert(init, d);
++            self.shared.entry(init).or_default().push(d);
+         }
+         if is_static && ast.lang_c {
+             self.c_static.insert(init);
+@@ -935,6 +986,7 @@ impl Collect<'_> {
+                 if stat && let Some(init) = ast.decls.var(d).and_then(|v| v.init) {
+                     self.out.push(init);
+                     self.inits.insert(init, d);
++                    self.shared.entry(init).or_default().push(d);
+                     self.statics.push((e, init));
+                 }
+             }
+diff --git a/crates/kiln_codegen/src/global_init.rs b/crates/kiln_codegen/src/global_init.rs
+index 9572f62d8..972ba8c4f 100644
+--- a/crates/kiln_codegen/src/global_init.rs
++++ b/crates/kiln_codegen/src/global_init.rs
+@@ -138,7 +138,7 @@ impl Cg<'_> {
+             return true;
+         }
+         if let Some(init) = ast.decls.var(d).and_then(|v| v.init)
+-            && self.folds.get(init).is_none()
++            && self.folds.get_var(self.ast, d, init).is_none()
+             && self.may_have_side_effects(init)
+         {
+             return true;
+@@ -622,7 +622,7 @@ impl Cg<'_> {
+         let ty = ast.decls.get(d).ty().expect("var type");
+         let init = v.init.filter(|&i| !ast.is_trivial_default_construction(i));
+         self.relabel_static_local(d, g, init)?;
+-        let perform = init.is_some_and(|e| self.folds.get(e).is_none());
++        let perform = init.is_some_and(|e| self.folds.get_var(self.ast, d, e).is_none());
+         let dtor = !ast.types.is_reference(ty) && self.var_destructed_class(d, ty).is_some();
+         // C never initializes a static dynamically (C23 6.7.11p4): sema's
+         // `check_c_static_init` runs the same fold, so an initializer it
+@@ -655,7 +655,7 @@ impl Cg<'_> {
+         let (Some(&owner), Some(f)) = (self.label_statics.get(&first), self.f.func) else {
+             return Ok(());
+         };
+-        let Some((e, c)) = init.and_then(|e| self.folds.get(e).map(|c| (e, c))) else {
++        let Some((e, c)) = init.and_then(|e| self.folds.get_var(self.ast, d, e).map(|c| (e, c))) else {
+             return Ok(());
+         };
+         if owner == f || self.f.structor != Some(Structor::Complete) {
+@@ -676,7 +676,7 @@ impl Cg<'_> {
+         let ast = self.ast;
+         let ty = ast.decls.get(d).ty().expect("var type");
+         let init = init.filter(|&i| !ast.is_trivial_default_construction(i));
+-        init.is_some_and(|e| self.folds.get(e).is_none())
++        init.is_some_and(|e| self.folds.get_var(self.ast, d, e).is_none())
+             || (!ast.types.is_reference(ty) && self.var_destructed_class(d, ty).is_some())
+     }
+ 
+diff --git a/crates/kiln_codegen/src/module.rs b/crates/kiln_codegen/src/module.rs
+index 65e35b514..bee281c9b 100644
+--- a/crates/kiln_codegen/src/module.rs
++++ b/crates/kiln_codegen/src/module.rs
+@@ -4038,7 +4038,7 @@ impl<'a> Cg<'a> {
+         // `tryEmitGlobalCompoundLiteral` (WP-466).
+         if ast.decls.compound_literal_of(first).is_some() {
+             let init = ast.decls.var(first).and_then(|v| v.init);
+-            if init.is_some_and(|e| self.folds.get(e).is_some()) {
++            if init.is_some_and(|e| self.folds.get_var(self.ast, first, e).is_some()) {
+                 self.emit_var_def(first)?;
+                 if let Some(&g) = self.gvars.get(&first) {
+                     return Ok(g);
+@@ -4234,7 +4234,7 @@ impl<'a> Cg<'a> {
+         let c = if ast.is_trivial_default_construction(init) {
+             self.null_const(ty)?
+         } else {
+-            let Some(c) = self.folds.get(init) else { return Ok(()) };
++            let Some(c) = self.folds.get_var(self.ast, first, init) else { return Ok(()) };
+             self.const_value(c, ty, Some(init), true)?
+         };
+         if check_local && self.names_local_global(c) {
+@@ -4379,7 +4379,7 @@ impl<'a> Cg<'a> {
+             }
+             None => self.null_const(ty)?,
+             Some(e) => {
+-                if let Some(c) = self.folds.get(e) {
++                if let Some(c) = self.folds.get_var(self.ast, d, e) {
+                     self.const_value(c, ty, Some(e), true)?
+                 } else {
+                     // Dynamic initialization ([basic.start.dynamic]): zero
+@@ -4615,7 +4615,7 @@ impl<'a> Cg<'a> {
+         // A dynamic initializer runs, guarded, at the declaration
+         // statement ([stmt.dcl]/3; `static_local_init`).
+         let labels = self.label_addrs;
+-        let init = match init_expr.and_then(|e| self.folds.get(e).map(|c| (e, c))) {
++        let init = match init_expr.and_then(|e| self.folds.get_var(self.ast, d, e).map(|c| (e, c))) {
+             None => self.dynamic_storage_const(ty, init_expr)?,
+             Some((e, c)) => self.const_value(c, ty, Some(e), true)?,
+         };
+diff --git a/crates/kiln_codegen/src/tls.rs b/crates/kiln_codegen/src/tls.rs
+index 27a31e269..db4138de2 100644
+--- a/crates/kiln_codegen/src/tls.rs
++++ b/crates/kiln_codegen/src/tls.rs
+@@ -146,14 +146,14 @@ impl Cg<'_> {
+             // not to need dynamic initialization.
+             return match init {
+                 None => true,
+-                Some(i) => !ast.is_trivial_default_construction(i) && self.folds.get(i).is_none(),
++                Some(i) => !ast.is_trivial_default_construction(i) && self.folds.get_var(self.ast, first, i).is_none(),
+             };
+         }
+         if self.tls_var_def(first).is_none() {
+             return true;
+         }
+         init.filter(|&i| !ast.is_trivial_default_construction(i))
+-            .is_some_and(|i| self.folds.get(i).is_none())
++            .is_some_and(|i| self.folds.get_var(self.ast, first, i).is_none())
+     }
+ 
+     /// `Builder.CreateThreadLocalAddress(g)` in the current function:
+diff --git a/crates/kiln_oven/src/value.rs b/crates/kiln_oven/src/value.rs
+index dce3d933d..39007a9f0 100644
+--- a/crates/kiln_oven/src/value.rs
++++ b/crates/kiln_oven/src/value.rs
+@@ -2504,6 +2504,7 @@ impl Oven {
+             VarEvalState::NotConstant => match info.init {
+                 // Not constant-initialized: a fold reads the value of its
+                 // initializer evaluated non-manifestly (below).
++                Some(_) if kiln_ast::probe5584::proto() && std::iter::once(d).chain(b.ast().redecls_of(d)).any(|x| kiln_ast::probe5584::is_final(x.index())) => self.external(b, ty, d),
+                 Some(init) if info.usable || info.lax => {
+                     if self.run.nesting < MAX_NESTING {
+                         self.refold_var_init(b, g, d, ty, init, top, hu)
+diff --git a/crates/kiln_sema/src/decl.rs b/crates/kiln_sema/src/decl.rs
+index b0a887a24..aa668d844 100644
+--- a/crates/kiln_sema/src/decl.rs
++++ b/crates/kiln_sema/src/decl.rs
+@@ -10238,6 +10238,7 @@ impl Sema<'_, '_> {
+         self.check_cleanup_deduced(v);
+         self.check_static_tls(v, paren);
+         self.check_c_static_init(v);
++        self.probe5584_decl(v);
+         let constinit_ok = self.check_constinit(v);
+         self.report_deferred_immediates(v, constinit_ok);
+         self.clang_section_var(v);
+@@ -11341,6 +11342,7 @@ impl Sema<'_, '_> {
+         self.note_uninit_var(v);
+         let constinit_ok = if self.ast.is_var_definition(v) {
+             self.check_static_tls(v, None);
++            self.probe5584_decl(v);
+             let ok = self.check_constinit(v);
+             self.clang_section_var(v);
+             self.unify_var_section(v);
+diff --git a/crates/kiln_sema/src/static_init_facts.rs b/crates/kiln_sema/src/static_init_facts.rs
+index e4f736fc0..089e170e8 100644
+--- a/crates/kiln_sema/src/static_init_facts.rs
++++ b/crates/kiln_sema/src/static_init_facts.rs
+@@ -55,9 +55,29 @@ impl Sema<'_, '_> {
+             if !self.static_init_eligible(d) || !done.insert(self.ast.first(d)) {
+                 continue;
+             }
++            self.probe5584_end(d);
+             self.push_explicit_reader(d);
+             self.record_static_init_fact(d, fp_env);
+             self.pop_explicit_reader();
++            self.probe5584_print(d);
++        }
++        if std::env::var_os("P5584_ACC").is_some() {
++            for d in self.ast.decls.ids().collect::<Vec<_>>() {
++                let n = self.ast.decls.get(d);
++                if !matches!(n.kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization) { continue; }
++                let Some(v) = self.ast.decls.var(d) else { continue };
++                if v.init.is_none() { continue; }
++                let st = v.eval.state();
++                let val = match st { VarEvalState::Value(c) => format!("{:?}", self.ast.consts.get(c)), _ => String::new() };
++                let pat = n.has(DeclFlags::DEPENDENT_CTX) || self.ast.described_template(d).is_some();
++                let mut c = n.ctx(); let mut fun = String::new();
++                while let Some(x) = c { if self.ast.decls.get(x).kind().is_function() { fun = format!("{:?}", self.ast.decls.get(x).ty().is_some()); let _ = &fun; break; } c = self.ast.decls.get(x).ctx(); }
++                eprintln!("ACC {} {:?} init={:?} {} inst={} fact={} eval={} object_value={} {}", self.decl_name(d), d, v.init.unwrap(),
++                    if pat { "PATTERN" } else { "variable" }, self.ast.instantiated_from(d).is_some() || self.ast.decls.get(d).ctx().is_some_and(|x| self.ast.instantiated_from(x).is_some()),
++                    self.ast.static_init_fact(d).map_or("none", |f| f.init.name()),
++                    match st { VarEvalState::NotEvaluated => "NotEvaluated", VarEvalState::Evaluating => "Evaluating", VarEvalState::Value(_) => "Value", VarEvalState::NotConstant => "NotConstant" },
++                    self.ast.object_value(d).is_some(), val);
++            }
+         }
+     }
+ 
+@@ -158,7 +178,7 @@ impl Sema<'_, '_> {
+             // (no fallback fold).
+             Some(VarEvalState::Value(_)) => StaticInitEval::NotConstant(FailKind::NotConstant),
+             Some(VarEvalState::NotConstant) => {
+-                match (fallback && !(static_local && fp_env))
++                match (fallback && !(static_local && fp_env) && !kiln_ast::probe5584::is_final(holder.index()))
+                     .then(|| self.fold_static_fallback(e))
+                     .flatten()
+                 {
+@@ -323,3 +343,202 @@ impl Sema<'_, '_> {
+         false
+     }
+ }
++
++/// WP-5584 step-1 throwaway probe.
++#[allow(clippy::all, clippy::pedantic)]
++impl Sema<'_, '_> {
++    fn probe5584_word(&mut self, v: DeclId, e: ExprId) -> String {
++        if !self.static_init_stack_ok(e) { return "stack".into(); }
++        match self.static_init_eval(e, v, false) {
++            StaticInitEval::Constant(_) => "constant".into(),
++            StaticInitEval::Folded(_) => "folded".into(),
++            StaticInitEval::NotConstant(k) => {
++                if self.ast.is_trivial_default_construction(e) { "constant".into() } else { format!("{k:?}") }
++            }
++        }
++    }
++    /// At the declaration.
++    pub(crate) fn probe5584_decl(&mut self, v: DeclId) {
++        let proto = kiln_ast::probe5584::proto();
++        if !(self.ast.static_init_facts || proto) || self.ast.lang_c { return; }
++        let Some(d) = self.ast.decls.var(v) else { return };
++        let auto = !(self.has_static_storage(v) || d.spec.tls() != TlsKind::None);
++        if auto {
++            // WP-5606's variables: const integral or enumeration.
++            if !kiln_ast::probe5584::proto_auto() { return; }
++            let Some(ty) = self.ast.decls.get(v).ty() else { return };
++            let q = self.ast.types.effective_quals(ty);
++            let c = self.ast.types.canonical(ty);
++            if !q.is_const() || q.is_volatile()
++                || !(self.ast.types.is_integral(c) || self.ast.types.as_enum(c).is_some()) { return; }
++        }
++        let Some(e) = d.init else { return };
++        if self.ast.decls.get(v).has(DeclFlags::DEPENDENT_CTX)
++            || self.ast.decls.get(v).ty().is_none_or(|t| self.is_dependent_type(t))
++            || self.expr_is_value_dependent(e) || self.has_errors_in(e) { return; }
++        if auto {
++            if self.fold_constant_init(e, v).is_none() && self.ast.decls.begin_eval(v).is_ok() {
++                self.ast.decls.finish_eval(v, None);
++            }
++            return;
++        }
++        if self.ast.static_init_facts && !kiln_ast::probe5584::quiet() {
++            let w = self.probe5584_word(v, e);
++            kiln_ast::probe5584::set_verdict(v.index(), w);
++        }
++        if !proto { return; }
++        if matches!(self.ast.decls.var(v).map(|x| x.eval.state()), Some(VarEvalState::NotEvaluated)) {
++            let r = match self.static_init_eval(e, v, false) {
++                StaticInitEval::Constant(c) => Some(c),
++                _ => None,
++            };
++            if self.ast.decls.begin_eval(v).is_ok() { self.ast.decls.finish_eval(v, r); }
++        }
++        if matches!(self.ast.decls.var(v).map(|x| x.eval.state()), Some(VarEvalState::NotConstant))
++            && self.fold_static_fallback(e).is_none()
++            && self.probe5584_eager(v, e)
++        {
++            kiln_ast::probe5584::set_final(v.index());
++        }
++    }
++    /// Whether clang emits `v` where it is declared (its
++    /// `DeclMustBeEmitted` and `MayBeEmittedEagerly`), approximately.
++    fn probe5584_eager(&self, v: DeclId, e: ExprId) -> bool {
++        use kiln_ast::linkage::Linkage;
++        if !self.is_local_var(v) {
++            let discardable = matches!(self.ast.linkage(v), Linkage::Internal)
++                || self.ast.is_inline_variable(v) || self.ast.instantiated_from(v).is_some();
++            return !discardable || kiln_ast::side_effects::has_possible_side_effects_clang(&self.ast, e);
++        }
++        let mut c = self.ast.decls.get(v).ctx();
++        while let Some(x) = c {
++            let n = self.ast.decls.get(x);
++            if n.kind().is_function() {
++                let in_class = n.ctx().is_some_and(|r| self.ast.decls.get(r).kind() == DeclKind::CXXRecord)
++                    && self.ast.first(x) == x;
++                if in_class || self.ast.instantiated_from(x).is_some()
++                    || matches!(self.ast.linkage(x), Linkage::Internal)
++                    || self.ast.decls.function(x).is_some_and(|f| f.spec.is_inline() || f.spec.implicit_inline() || f.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None) {
++                    return false;
++                }
++            }
++            c = n.ctx();
++        }
++        true
++    }
++    fn probe5584_end(&mut self, d: DeclId) {
++        if kiln_ast::probe5584::quiet() { return; }
++        let holder = std::iter::once(d).chain(self.ast.redecls_of(d))
++            .find(|&r| self.ast.decls.var(r).is_some_and(|v| v.init.is_some())).unwrap_or(d);
++        let Some(e) = self.ast.decls.var(holder).and_then(|v| v.init) else { return };
++        if self.expr_is_value_dependent(e) || self.has_errors_in(e) { return; }
++        let w = self.probe5584_word(holder, e);
++        // Kept under a key no declaration uses.
++        kiln_ast::probe5584::set_verdict(holder.index() | 0x8000_0000, w);
++    }
++    fn probe5584_pattern(&self, mut d: DeclId) -> DeclId {
++        for _ in 0..64 {
++            // An implicit member stands at its class.
++            if self.ast.decls.get(d).kind().is_function()
++                && self.ast.decls.get(d).has(DeclFlags::IMPLICIT)
++                && self.ast.instantiated_from(d).is_none()
++                && let Some(c) = self.ast.decls.get(d).ctx()
++                && self.ast.decls.get(c).kind() == DeclKind::CXXRecord
++            {
++                d = c;
++                continue;
++            }
++            // An explicit specialization stands at its own definition.
++            let explicit = kiln_ast::templates::SpecKind::ExplicitSpecialization;
++            if self.ast.spec_info(d).is_some_and(|(_, i)| i.kind == explicit)
++                || self.ast.member_spec_info(self.ast.first(d)).is_some_and(|(_, i)| i.kind == explicit)
++            {
++                break;
++            }
++            if let Some(p) = self.ast.instantiated_from(d) {
++                if p == d { break; }
++                d = p;
++                continue;
++            }
++            // An entity made inside an instantiation stands at the
++            // pattern of what surrounds it.
++            let mut c = self.ast.decls.get(d).ctx();
++            let mut up = None;
++            while let Some(x) = c {
++                let k = self.ast.decls.get(x).kind();
++                if (k.is_function() || k == DeclKind::CXXRecord)
++                    && self.ast.instantiated_from(x).is_some_and(|p| p != x)
++                {
++                    up = Some(x);
++                    break;
++                }
++                c = self.ast.decls.get(x).ctx();
++            }
++            let Some(x) = up else { break };
++            d = x;
++        }
++        d
++    }
++    fn probe5584_moment(&self, d: DeclId, inst: bool) -> u32 {
++        use kiln_ast::probe5584 as p;
++        let pat = self.probe5584_pattern(d);
++        if inst && self.is_lambda_call_op(pat) { return 0; }
++        std::iter::once(pat).chain(self.ast.redecls_of(pat))
++            .find_map(|r| p::moment(r.index())).or_else(|| p::moment(d.index())).unwrap_or(0)
++    }
++    fn probe5584_print(&mut self, d: DeclId) {
++        use kiln_ast::probe5584 as p;
++        if p::quiet() { return; }
++        let Some(f) = self.ast.static_init_fact(d) else { return };
++        let holder = std::iter::once(d).chain(self.ast.redecls_of(d))
++            .find(|&r| self.ast.decls.var(r).is_some_and(|v| v.init.is_some())).unwrap_or(d);
++        let vd = self.ast.decls.var(holder).unwrap();
++        let (init, spec) = (vd.init, vd.spec);
++        let at = p::verdict(holder.index());
++        let end = p::verdict(holder.index() | 0x8000_0000).map_or("-".into(), |x| x.1);
++        // The first point of instantiation: the variable's, or of the
++        // instantiated functions around it.
++        let mut inst = false;
++        let mut poi = u32::MAX;
++        let mut c = Some(d);
++        while let Some(x) = c {
++            let k = self.ast.decls.get(x).kind();
++            if (x == d || k.is_function()) && self.ast.instantiated_from(x).is_some() {
++                inst = true;
++                if let Some(t) = p::poi(self.ast.first(x).index()) { poi = poi.min(t); }
++            }
++            c = self.ast.decls.get(x).ctx();
++        }
++        let decl_t = at.as_ref().map_or(0, |x| x.0);
++        let first = if inst && poi != u32::MAX { poi.min(if decl_t == 0 { u32::MAX } else { decl_t }) } else { decl_t };
++        let mut late = Vec::new();
++        if let Some(e) = init {
++            for x in kiln_ast::dump::probe_closure(&self.ast, e) {
++                let t = self.probe5584_moment(x, inst);
++                if first != 0 && t > first && x != holder { late.push(x); }
++            }
++        }
++        let ty = self.ast.decls.get(d).ty().unwrap();
++        let q = self.ast.types.effective_quals(ty);
++        let local = self.is_local_var(d);
++        let place = if local { "local" } else {
++            match self.ast.decls.get(d).ctx().map(|c| self.ast.decls.get(c).kind()) {
++                Some(DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::LinkageSpec) | None => "ns",
++                _ => "member",
++            }
++        };
++        let show = |s: &Self, x: DeclId| {
++            let l = s.ast.decls.get(x).loc();
++            let at = { let m = s.diags.sm(); m.presumed_line_col(l).map(|pl| format!("{}:{}", m.presumed_file_name(&pl, l), pl.line)).unwrap_or_default() };
++            format!("{}@{}", s.decl_name(x), at)
++        };
++        let lates: Vec<String> = late.iter().take(4).map(|&x| show(self, x)).collect();
++        eprintln!("P5584\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
++            f.init.name(), at.map_or("-".into(), |x| x.1), end,
++            if init.is_some() { "init" } else { "noinit" },
++            place, if inst { "inst" } else { "plain" },
++            if spec.tls() != TlsKind::None { "tls" } else { "static" },
++            if spec.is_constexpr() { "constexpr" } else if q.is_const() { "const" } else { "nonconst" },
++            late.len(), show(self, d), lates.join(" "));
++    }
++}
+diff --git a/crates/kiln_sema/src/templ/class.rs b/crates/kiln_sema/src/templ/class.rs
+index 97f042a21..6384acef5 100644
+--- a/crates/kiln_sema/src/templ/class.rs
++++ b/crates/kiln_sema/src/templ/class.rs
+@@ -2738,6 +2738,7 @@ impl Sema<'_, '_> {
+     /// only the declaration (an unevaluated operand written in the
+     /// source).
+     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
++        if !decl_only { kiln_ast::probe5584::note_poi(self.ast.first(v).index()); }
+         self.note_var_reference_inner(v, loc, odr, decl_only);
+         self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
+     }
+diff --git a/crates/kiln_sema/src/templ/pending.rs b/crates/kiln_sema/src/templ/pending.rs
+index ed38d8771..39030f821 100644
+--- a/crates/kiln_sema/src/templ/pending.rs
++++ b/crates/kiln_sema/src/templ/pending.rs
+@@ -26,6 +26,7 @@ pub struct PendingInst {
+ impl Sema<'_, '_> {
+     /// Queues `decl`'s definition for instantiation at end of TU.
+     pub(crate) fn queue_instantiation(&mut self, decl: DeclId, poi: Loc) {
++        kiln_ast::probe5584::note_poi(self.ast.first(decl).index());
+         if self.inst.queued.insert(decl) {
+             let first = self.ast.first(decl);
+             if let Some((i, _)) = self.ast.member_spec_info(first) {
+diff --git a/crates/kiln_sema/src/templ/stack.rs b/crates/kiln_sema/src/templ/stack.rs
+index d72ef95c5..cbf97f9e8 100644
+--- a/crates/kiln_sema/src/templ/stack.rs
++++ b/crates/kiln_sema/src/templ/stack.rs
+@@ -828,6 +828,7 @@ impl Sema<'_, '_> {
+         poi: Loc,
+         local_trial: bool,
+     ) -> bool {
++        kiln_ast::probe5584::note_poi(self.ast.first(entity).index());
+         #[cfg(feature = "op-stats")]
+         let _t = crate::templ::deduce_stats::timer("push_inst_frame");
+         if self.instantiation_stopped() {
+diff --git a/crates/kiln_ast/src/probe5584.rs b/crates/kiln_ast/src/probe5584.rs
+new file mode 100644
+index 000000000..a2f3c1ae9
+--- /dev/null
++++ b/crates/kiln_ast/src/probe5584.rs
+@@ -0,0 +1,31 @@
++//! WP-5584 step-1 throwaway probe (never committed).
++#![allow(missing_docs, clippy::all, clippy::pedantic)]
++use std::collections::HashMap;
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicU32, Ordering};
++static CLOCK: AtomicU32 = AtomicU32::new(1);
++static MOMENT: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
++static POI: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
++static VERDICT: Mutex<Option<HashMap<u32, (u32, String)>>> = Mutex::new(None);
++static FINAL: Mutex<Option<std::collections::HashSet<u32>>> = Mutex::new(None);
++/// The prototype of the proposed moment is on.
++pub fn proto() -> bool { static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *P.get_or_init(|| std::env::var_os("P5584_PROTO").is_some()) }
++pub fn proto_auto() -> bool { static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *P.get_or_init(|| std::env::var("P5584_PROTO").is_ok_and(|v| v == "auto")) }
++pub fn quiet() -> bool { std::env::var_os("P5584_QUIET").is_some() }
++/// The declaration's "dynamic" is final (no later fold).
++pub fn set_final(d: u32) { FINAL.lock().unwrap().get_or_insert_with(Default::default).insert(d); }
++pub fn is_final(d: u32) -> bool { FINAL.lock().unwrap().as_ref().is_some_and(|s| s.contains(&d)) }
++fn put(m: &Mutex<Option<HashMap<u32, u32>>>, d: u32) {
++    let t = CLOCK.fetch_add(1, Ordering::Relaxed);
++    m.lock().unwrap().get_or_insert_with(HashMap::new).entry(d).or_insert(t);
++}
++pub fn now() -> u32 { CLOCK.load(Ordering::Relaxed) }
++pub fn note(d: u32) { put(&MOMENT, d) }
++pub fn moment(d: u32) -> Option<u32> { MOMENT.lock().unwrap().as_ref()?.get(&d).copied() }
++pub fn note_poi(d: u32) { put(&POI, d) }
++pub fn poi(d: u32) -> Option<u32> { POI.lock().unwrap().as_ref()?.get(&d).copied() }
++pub fn set_verdict(d: u32, v: String) {
++    let t = CLOCK.fetch_add(1, Ordering::Relaxed);
++    VERDICT.lock().unwrap().get_or_insert_with(HashMap::new).entry(d).or_insert((t, v));
++}
++pub fn verdict(d: u32) -> Option<(u32, String)> { VERDICT.lock().unwrap().as_ref()?.get(&d).cloned() }
