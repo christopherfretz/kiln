@@ -527,6 +527,11 @@ pub struct StmtArena {
     /// derived from `rbrace` or sub-statements (spec/ast.md §26, WP-3702).
     /// Sorted by strictly ascending `StmtId`.
     end_locs: Vec<(StmtId, Loc)>,
+    /// Cold side table of classes/enumerations first declared by an
+    /// elaborated-type-specifier written directly inside a statement and not
+    /// listed by any `DeclStmt` or class/namespace member list, in creation
+    /// order (spec/ast.md, WP-5596). Sorted by strictly ascending `StmtId`.
+    declared_classes: Vec<(StmtId, ListId)>,
 }
 
 impl Default for StmtArena {
@@ -596,6 +601,7 @@ impl Default for StmtArena {
             }],
             fp_overrides: vec![crate::fp::FpOverride::NONE],
             end_locs: Vec::new(),
+            declared_classes: Vec::new(),
         }
     }
 }
@@ -964,11 +970,44 @@ impl StmtArena {
         }
     }
 
+    /// The cold side list of elaborated-type-specifier classes/enumerations
+    /// attached directly to statement `s` (spec/ast.md, WP-5596). Returns
+    /// [`ListId::EMPTY`] when none were recorded for `s`.
+    pub fn declared_classes(&self, s: StmtId) -> ListId {
+        self.declared_classes
+            .binary_search_by_key(&s, |&(id, _)| id)
+            .ok()
+            .map_or(ListId::EMPTY, |i| self.declared_classes[i].1)
+    }
+
+    /// All `(StmtId, ListId)` entries in the cold statement-declared-classes
+    /// table, sorted by strictly ascending `StmtId` (spec/ast.md, WP-5596).
+    pub fn all_declared_classes(&self) -> &[(StmtId, ListId)] {
+        &self.declared_classes
+    }
+
+    /// Records the cold side list `list` of elaborated-type-specifier
+    /// classes/enumerations attached to statement `s` (WP-5596). Ignores empty
+    /// lists.
+    pub fn set_declared_classes(&mut self, s: StmtId, list: ListId) {
+        if list == ListId::EMPTY {
+            return;
+        }
+        if self.declared_classes.last().is_none_or(|&(id, _)| id < s) {
+            self.declared_classes.push((s, list));
+            return;
+        }
+        match self.declared_classes.binary_search_by_key(&s, |&(id, _)| id) {
+            Ok(i) => self.declared_classes[i].1 = list,
+            Err(i) => self.declared_classes.insert(i, (s, list)),
+        }
+    }
+
     pub(crate) fn live_bytes(&self) -> u64 {
         self.rows().iter().map(|r| r.live_bytes()).sum()
     }
 
-    fn rows(&self) -> [VecDims; 11] {
+    fn rows(&self) -> [VecDims; 12] {
         [
             VecDims::of("nodes", &self.nodes),
             VecDims::of("ifs", &self.ifs),
@@ -981,6 +1020,7 @@ impl StmtArena {
             VecDims::of("asm_operands", &self.asm_operands),
             VecDims::of("coros", &self.coros),
             VecDims::of("end_locs", &self.end_locs),
+            VecDims::of("declared_classes", &self.declared_classes),
         ]
     }
 }
@@ -1013,6 +1053,7 @@ impl StmtArena {
             coros,
             fp_overrides,
             end_locs,
+            declared_classes,
         } = self;
         let side = [ifs.len(), switches.len(), cases.len(), loops.len(), range_fors.len()];
         if nodes.is_empty()
@@ -1032,6 +1073,14 @@ impl StmtArena {
                 return Err("statement end_locs unsorted or out of range");
             }
             prev_end_id = Some(id);
+        }
+        let mut prev_decl_cls_id: Option<StmtId> = None;
+        for &(id, _) in declared_classes {
+            let idx = id.index() as usize;
+            if idx == 0 || idx >= nodes.len() || prev_decl_cls_id.is_some_and(|p| p >= id) {
+                return Err("statement declared_classes unsorted or out of range");
+            }
+            prev_decl_cls_id = Some(id);
         }
         if asms.iter().any(|d| {
             u64::from(d.operands) + u64::from(d.num_outputs) + u64::from(d.num_inputs)

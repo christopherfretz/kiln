@@ -13442,7 +13442,14 @@ impl Sema<'_, '_> {
         if redefined || unnamed_template {
             h = h.flags(DeclFlags::INVALID); // ledger: born invalid
         }
-        h.lexical = Some(if qualifier.is_some() || self.is_c() { self.ctx } else { ctx });
+        let lexical = if qualifier.is_some() || self.is_c() {
+            self.ctx
+        } else if !is_friend_ref && use_ == TagUse::Reference {
+            self.lexical_class_for_elaborated_tag().unwrap_or(ctx)
+        } else {
+            ctx
+        };
+        h.lexical = Some(lexical);
         if conflict {
             h.misc = h.misc.with_friend(FriendKind::Undeclared);
             h.flags = h.flags.with(DeclFlags::INVALID); // ledger: born invalid
@@ -13521,6 +13528,14 @@ impl Sema<'_, '_> {
                 self.link_after_pattern_friend_class(t, keyword);
             }
         }
+        if t.is_none()
+            && self.inst.stack.frames.is_empty()
+            && !self.ast.decls.get(d).has(DeclFlags::IMPLICIT)
+            && self.ast.decls.member_list(lexical).is_none()
+            && let Some(frame) = self.pending_stmt_tags.last_mut()
+        {
+            frame.push(d);
+        }
         if redefined {
             // Not visible to later lookups (`diag_tag_redefinition`).
             self.builder().unregister_name(t.unwrap_or(d));
@@ -13554,7 +13569,107 @@ impl Sema<'_, '_> {
         d
     }
 
-    /// [dcl.enum]/2, [dcl.type.elab]/3: an `enum` declaration or
+    /// The class whose member list should hold an unqualified, non-friend
+    /// elaborated-type-specifier written in `self.ctx` (WP-5596): the
+    /// enclosing open class definition (stepping out of an `enum` body), or a
+    /// completed class currently replaying its delayed member parts
+    /// (`default argument`, `NSDMI`, `noexcept`, contracts, attributes).
+    /// Excludes out-of-line qualified declarator scopes (`declarator_records`)
+    /// and implicit closure classes.
+    fn lexical_class_for_elaborated_tag(&self) -> Option<DeclId> {
+        let mut cur = self.ctx;
+        while self.kind_of(cur) == DeclKind::Enum {
+            cur = self.ast.decls.get(cur).ctx()?;
+        }
+        // Delayed member parts (such as `noexcept(sizeof(struct S *) > 0)`)
+        // temporarily set `self.ctx` to the member function without opening a
+        // function body (`self.func.is_none()`); attach to the replayed class.
+        if self.kind_of(cur).is_function()
+            && self.func.is_none()
+            && let Some(&r) = self.delayed_classes.last()
+        {
+            return Some(r);
+        }
+        if self.kind_of(cur) != DeclKind::CXXRecord {
+            return None;
+        }
+        if self.declarator_records.iter().any(|s| s.ctx == cur) {
+            return None;
+        }
+        if self.ast.decls.get(cur).has(DeclFlags::IMPLICIT) {
+            return None;
+        }
+        let complete =
+            self.ast.decls.record(cur).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE));
+        (!complete || self.delayed_classes.contains(&cur)).then_some(cur)
+    }
+
+    /// Pushes a fresh block-scope statement frame for collecting elaborated
+    /// tags not appended to any namespace or class member list (WP-5596).
+    pub fn push_stmt_tag_frame(&mut self) {
+        self.pending_stmt_tags.push(Vec::new());
+    }
+
+    /// Pops and returns the active statement tag frame (WP-5596).
+    pub fn pop_stmt_tag_frame(&mut self) -> Vec<DeclId> {
+        self.pending_stmt_tags.pop().unwrap_or_default()
+    }
+
+    /// Drains any tags collected so far in the active statement frame (WP-5596).
+    pub fn take_pending_stmt_tags(&mut self) -> Vec<DeclId> {
+        self.pending_stmt_tags.last_mut().map_or_else(Vec::new, std::mem::take)
+    }
+
+    /// Re-queues tags from a dropped statement into the enclosing statement
+    /// frame, if one is active (WP-5596).
+    pub fn requeue_stmt_tags(&mut self, tags: Vec<DeclId>) {
+        if let Some(frame) = self.pending_stmt_tags.last_mut() {
+            frame.extend(tags);
+        }
+    }
+
+    /// Attaches `tags` to statement `s`'s cold `declared_classes` side list,
+    /// preserving creation order and deduplicating against any tags already
+    /// attached to `s` (WP-5596).
+    pub fn attach_stmt_declared_classes(&mut self, s: StmtId, tags: &[DeclId]) {
+        self.merge_stmt_declared_classes(s, tags, false);
+    }
+
+    /// Prepends `tags` (e.g. from a constructor's mem-initializer list) ahead
+    /// of any tags already attached to `s` (WP-5596).
+    pub fn prepend_stmt_declared_classes(&mut self, s: StmtId, tags: &[DeclId]) {
+        self.merge_stmt_declared_classes(s, tags, true);
+    }
+
+    fn merge_stmt_declared_classes(&mut self, s: StmtId, tags: &[DeclId], prepend: bool) {
+        if tags.is_empty() {
+            return;
+        }
+        let existing = self.ast.stmts.declared_classes(s);
+        let mut combined: Vec<DeclId> = if existing == kiln_ast::ids::ListId::EMPTY {
+            Vec::with_capacity(tags.len())
+        } else {
+            self.ast.lists.iter::<DeclId>(existing).collect()
+        };
+        if prepend {
+            let mut prefix = Vec::with_capacity(tags.len() + combined.len());
+            for &d in tags {
+                if !prefix.contains(&d) && !combined.contains(&d) {
+                    prefix.push(d);
+                }
+            }
+            prefix.extend(combined);
+            combined = prefix;
+        } else {
+            for &d in tags {
+                if !combined.contains(&d) {
+                    combined.push(d);
+                }
+            }
+        }
+        let list = self.ast.lists.push(&combined);
+        self.ast.stmts.set_declared_classes(s, list);
+    }
     /// elaborated-type-specifier with no enum-base that declares an
     /// unscoped enumeration not yet defined (`prev`, if any, is its
     /// earlier declaration) is a forward reference, clang's

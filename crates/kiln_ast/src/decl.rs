@@ -3091,8 +3091,10 @@ impl DeclArena {
         assert!(dn.next.is_none(), "decl is already in a member list");
         let n = *self.get(ctx);
         let i = n.data as usize;
-        let late_ok =
-            dn.has(DeclFlags::IMPLICIT) || dn.has(DeclFlags::INJECTED) || dn.kind == DeclKind::Var;
+        let late_ok = dn.has(DeclFlags::IMPLICIT)
+            || dn.has(DeclFlags::INJECTED)
+            || dn.kind == DeclKind::Var
+            || (matches!(dn.kind, DeclKind::CXXRecord | DeclKind::Enum) && dn.ctx != Some(ctx));
         let members = match n.kind.payload() {
             PayloadClass::Record => {
                 let r = &mut self.records[i];

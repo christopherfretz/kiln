@@ -4054,6 +4054,13 @@ impl Substituter<'_, '_, '_> {
                 // Injected by its anonymous struct or union.
                 continue;
             }
+            // WP-5596: an elaborated type specifier inside a class body is
+            // listed in the pattern class's member list for lexical
+            // completeness with semantic context outside the class (`ctx != def`);
+            // it is not a member to instantiate.
+            if matches!(n.kind(), DeclKind::CXXRecord | DeclKind::Enum) && n.ctx() != Some(def) {
+                continue;
+            }
             // clang `InstantiateClass`: a failed static_assert (or consteval
             // block) makes the specialization invalid and stops its
             // instantiation (the later members are not declared).
