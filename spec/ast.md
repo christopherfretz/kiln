@@ -9950,9 +9950,27 @@ Ownership projection fails closed:
   edited view (after rename and re-home; in an opening split, the namespace of
   each one's segment): one namespace answers it, more than one refuses with
   `QualifierUnstable`. In a session with any `NsCounterfactual::remove` or
-  `add` entry such a row refuses with `NotNamespaceMember`: removal and
-  addition are not modelled for these names. The answer states membership at
-  the end of the unit, not visibility at the row. Shadows of namespace members
+  `add` entry such a row never has an owner: removal and addition are not
+  modelled for these names, and whether the session removes or adds one of the
+  `using`-declarations, using-directives, or enumerations involved is not
+  consulted for them. The row refuses with `QualifierUnstable` (WP-5642) when
+  its routes, compared as in any other session, reach two namespaces, where the
+  place of such a shadow is the edited namespace of its `using`-declaration if
+  a rename or re-home moves that namespace (a namespace that keeps its path has
+  moved too when the edited view merges it with others under another
+  representative, as when one namespace is re-homed to that path and another is
+  renamed to it); when the declarations that its own `using`-declaration
+  introduces have no common namespace (a type and an enumerator of one name;
+  the type follows its own `remove` / `add` entries); or when the edited view
+  itself refuses with that reason (an inline-namespace collision). In every
+  other case, a `NoEvidence` of the edited view included, it refuses with
+  `NotNamespaceMember`, unless a route recorded before the first such shadow
+  refuses, which gives its own reason. Stated limit: the comparison takes the
+  routes in recorded order and ends with `NotNamespaceMember` at the first such
+  shadow whose namespace stays in place (a translation unit always does), so
+  with two moved routes and an unmoved one the refusal depends on whether the
+  unmoved one is recorded last. The answer states membership at the end of the
+  unit, not visibility at the row. Shadows of namespace members
   keep the moved-shadow rule of WP-5242: when the owning `Using` or `UsingEnum`
   declaration moves with a renamed, re-homed, or split namespace in the session
   (including inside an inline or nested namespace of a renamed, re-homed, or
