@@ -727,8 +727,8 @@ fn vendor_toolset_gcc_toolset_13_on_enterprise_linux_9() {
         assert_eq!(libstdcxx, headers, "{program}");
 
         // The toolset's C++ directories come before the base system's. The
-        // real driver also lists `<prefix>/include` (that is, the toolset's
-        // `usr/include`) before `usr/include`; kiln does not.
+        // real driver also lists the toolset's own `usr/include`, just
+        // before the base system's; kiln does not (WP-5861).
         let list = kiln_driver::search_list(&command.parse());
         let dirs: Vec<PathBuf> = list
             .dirs()
@@ -968,13 +968,21 @@ fn a_pch_does_not_depend_on_the_programs_spelling() {
     }
 
     // What the program decides is still compared: the GCC installation, the
-    // driver mode, and the Clang level of a versioned Clang name.
+    // driver mode, the language, and the Clang level of a versioned Clang name.
     let refused = |words: &[&str], why: &str| {
         let note = read(words, &[&main]);
         assert!(note.starts_with(&format!("not used: {why}")), "{words:?}: {note}");
     };
     refused(&[&gxx14], "include search path: lookup of <iostream> now finds");
     refused(&[&gcc13], "options differ at line");
+    // `gcc` compiles a `.c` file as C, `g++` as C++.
+    let c = text(&root.join("main.c"));
+    fs::copy(&main, &c).unwrap();
+    let args = ["--target=x86_64-linux-gnu", "-include-pch", &*pch, "-fsyntax-only", &*c];
+    let (code, _, err) = Command::new(&gxx, &args, &root).run(&[]);
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = Command::new(&gcc13, &args, &root).run(&[]);
+    assert!(code != 0 && err.contains("C++ was enabled in precompiled file"), "{err}");
     let plain = root.join("plain.h");
     fs::write(&plain, "const int mark = 1;\n").unwrap();
     let args = ["-x", "c++-header", plain.to_str().unwrap(), "-o", &*pch];

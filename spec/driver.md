@@ -1454,6 +1454,12 @@ sysroot. Its C++ headers are looked for below its prefix. Not checked: a
 GCC really built with these options, and a driver whose packager altered
 the stored configure line.
 
+**`<prefix>/include`.** A GCC whose prefix is neither `/usr` nor
+`/usr/local` also lists its `<prefix>/include`, just before `/usr/include`.
+kiln does not (WP-5861). In a vendor toolset such as `gcc-toolset-13` on an
+Enterprise Linux 9 base, the compiler's own packages put only the C++
+headers there, and those are found.
+
 **Falling back.** If step 2 finds no installation the later steps run as
 for kiln under its own name, and the reason is kept
 (`gcc_selection::ProgramGccUnused`):
