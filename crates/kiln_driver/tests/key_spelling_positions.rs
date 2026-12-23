@@ -453,7 +453,8 @@ const MEMBER_USES: &[(&str, &str, &str, bool)] = &[
     ),
 ];
 
-/// The same with function templates, which a declaration image carries.
+/// The same with function and alias templates, which a declaration image
+/// carries.
 const FREE_USES: &[(&str, &str, &str, bool)] = &[
     (
         "template <class... U, class X = pw<c<sizeof...(U)>>> X p(U...);
@@ -468,6 +469,34 @@ const FREE_USES: &[(&str, &str, &str, bool)] = &[
          ONE(p) ONE(q, class L,)",
         "using t1 = decltype(p(1, 2));",
         "using t2 = decltype(q<char>(1, 2));",
+        true,
+    ),
+    // One macro argument, and one inner macro, used twice in one expansion.
+    (
+        "#define TWO(D) \\
+           template <D, class X = pw<c<sizeof...(U)>>> X p(U...); \\
+           template <class L, D, class X = pw<c<sizeof...(U)>>> X q(L, U...);
+         TWO(class... U)",
+        "using t1 = decltype(p(1, 2));",
+        "using t2 = decltype(q(1, 2, 3));",
+        true,
+    ),
+    (
+        "#define PK class... U
+         #define TWO() \\
+           template <PK, class X = pw<c<sizeof...(U)>>> X p(U...); \\
+           template <class L, PK, class X = pw<c<sizeof...(U)>>> X q(L, U...);
+         TWO()",
+        "using t1 = decltype(p(1, 2));",
+        "using t2 = decltype(q(1, 2, 3));",
+        true,
+    ),
+    // Two alias templates.
+    (
+        "template <class... U> using n1 = pw<c<sizeof...(U)>>;
+         template <class L, class... U> using n2 = pw<c<sizeof...(U)>>;",
+        "using t1 = n1<int, int>;",
+        "using t2 = n2<char, int, int>;",
         true,
     ),
     (
@@ -581,25 +610,25 @@ fn a_member_templates_parameter_survives_a_module() {
 fn an_image_that_can_lack_the_flag_is_replayed() {
     use kiln_pp::bmi;
     let dir = scratch("spelling-old-image");
-    let (decls, a, b, real) = FREE_USES[0];
+    let (decls, first, second, real) = FREE_USES[0];
     assert!(real);
-    let m = format!("export module m;\nexport {{\n{MEMBERS}{decls}\n{a}\n{b}\n}}\n");
+    let m = format!("export module m;\nexport {{\n{MEMBERS}{decls}\n{first}\n{second}\n}}\n");
     std::fs::write(dir.join("m.cppm"), m).unwrap();
     std::fs::write(dir.join("u.cpp"), "import m;\n").unwrap();
     let base =
         ["-std=c++20", TARGET, "-fclang-compat=22", "-fkiln-bmi-image", "-fkiln-written-ref-keys"];
     kiln(&dir, &[&base[..], &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
-    let mut c = bmi::read_file(&dir.join("m.pcm")).unwrap();
-    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+    let mut capsule = bmi::read_file(&dir.join("m.pcm")).unwrap();
+    let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
     image.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
-    std::fs::write(dir.join("old.pcm"), bmi::write(&c)).unwrap();
+    std::fs::write(dir.join("old.pcm"), bmi::write(&capsule)).unwrap();
     for (pcm, note) in [
         ("m.pcm", "imported 'm' from its declaration image"),
         ("old.pcm", "replayed 'm': its declaration image version is 225, expected "),
     ] {
         let import = format!("-fmodule-file=m={pcm}");
-        let read = ["-fkiln-dump-written-ref-spellings", "-fsyntax-only", "-v", &import, "u.cpp"];
-        let o = kiln(&dir, &[&base[..], &read].concat());
+        let flags = ["-fkiln-dump-written-ref-spellings", "-fsyntax-only", "-v", &import, "u.cpp"];
+        let o = kiln(&dir, &[&base[..], &flags].concat());
         assert!(o.stderr.contains(note), "{pcm}: {}", o.stderr);
         let marked = |l: &str| l.contains("key=alias:pw@") && l.contains(" order-dependent ");
         assert!(o.stdout.lines().any(marked), "{pcm}:\n{}", o.stdout);
