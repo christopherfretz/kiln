@@ -342,6 +342,55 @@ fn rows_without_a_place() {
     assert!(none.order.is_empty(), "{:?}", none.order);
 }
 
+/// An importable module unit runs its unordered variables before its own
+/// initializer, which holds every priority; its importer's list has the
+/// importer's variables and the discardable ones of the module, not those
+/// the module's object file defines.
+#[test]
+fn a_module_unit_and_its_importer() {
+    let s = scratch::scratch("startup-module");
+    let interface = "export module m;\n\
+                     export struct P { P(int); };\n\
+                     P ordered(1);\n\
+                     P priority __attribute__((init_priority(200))) (2);\n\
+                     export inline P in(3);\n";
+    let interface = write(&s, "m.cppm", interface);
+    let user = write(&s, "user.cpp", "import m;\nP own(4);\n");
+    let pcm = s.join("m.pcm").to_str().unwrap().to_owned();
+    let import = format!("-fmodule-file=m={pcm}");
+    // Compiles to code, with the check of the order.
+    let run = |args: &[&str]| {
+        let mut c = Command::new(kiln());
+        let o = c.args(["-w", "-std=c++20", "-fkiln-static-init-facts"]).args(args);
+        let o = o.output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    run(&["--precompile", &interface, "-o", &pcm]);
+    let object = s.join("out.ll").to_str().unwrap().to_owned();
+    run(&["-S", "-emit-llvm", &interface, "-o", &object]);
+    run(&["-S", "-emit-llvm", &import, &user, "-o", &object]);
+    let order = |extra: &[&str], main: &str| {
+        let extra = [&["-std=c++20"], extra].concat();
+        let off = ask(&cl(&extra, main), false);
+        assert_eq!(off, ask(&cl(&extra, main), true));
+        let short = |(s, p, e): (String, _, _)| {
+            let known = ["ordered", "priority", "in", "own"];
+            (known.into_iter().find(|k| s.ends_with(k)).expect("a name"), p, e)
+        };
+        off.order.into_iter().map(short).collect::<Vec<_>>()
+    };
+    let always = |s, p| (s, p, StartEmission::Always);
+    let interface = order(&[], &interface);
+    let want = [
+        always("in", StartPhase::Unordered),
+        always("priority", StartPhase::Prioritized(200)),
+        always("ordered", StartPhase::Ordered),
+    ];
+    assert_eq!(interface, want);
+    let want = [always("in", StartPhase::Unordered), always("own", StartPhase::Ordered)];
+    assert_eq!(order(&[&import], &user), want);
+}
+
 /// Every refusal the entry can reach, each with its reason and none with
 /// an empty list; and a unit without variables, which is an empty list.
 #[test]
@@ -360,8 +409,7 @@ fn a_unit_that_cannot_answer_says_why() {
     let undeclared = "int f(); int a = f();\nint b = undeclared;\n";
     assert_eq!(refused("error.cpp", undeclared, &[]), StartupRefusal::Errors);
     let fatal = "#include \"no-such-file.h\"\nint a = 1;\n";
-    let r = refused("fatal.cpp", fatal, &[]);
-    assert!(matches!(r, StartupRefusal::Errors | StartupRefusal::CutShort), "{r:?}");
+    assert_eq!(refused("fatal.cpp", fatal, &[]), StartupRefusal::CutShort);
     let main = write(&s, "none.cpp", "int f();\n");
     let none = ask(&cl(&[], &main), false).answer.unwrap();
     assert!(none.variables.is_empty() && none.start_order.is_empty());
@@ -439,7 +487,14 @@ fn flags(root: &Path, file: &Path, src: &str) -> Option<Vec<String>> {
             }
         }
     }
-    if out.iter().any(|w| w.contains("%{") || w == "-c" || w == "-S" || w.starts_with("-emit")) {
+    let unfit = |w: &String| {
+        w.contains("%{")
+            || w == "-c"
+            || w == "-S"
+            || w.starts_with("-emit")
+            || w.starts_with("-fkiln-crash-for-testing")
+    };
+    if out.iter().any(unfit) {
         return None;
     }
     out.insert(0, format!("-std={std}"));

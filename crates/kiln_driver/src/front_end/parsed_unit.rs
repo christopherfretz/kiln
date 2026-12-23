@@ -251,5 +251,10 @@ mod tests {
             u.restored = true;
             assert_eq!(u.startup(), Err(StartupRefusal::Restored));
         });
+        unit("prefix", SRC, false, |mut u| {
+            let popts = ParseOptions { prefix: true, ..u.popts.clone() };
+            u.popts = Box::leak(Box::new(popts));
+            assert_eq!(u.startup(), Err(StartupRefusal::Prefix));
+        });
     }
 }
