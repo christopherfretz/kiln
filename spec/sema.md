@@ -7972,15 +7972,23 @@ implicitly is needed for constant evaluation ([expr.const]/21-22;
 `MarkFunctionReferenced`): its definition is instantiated or, if it is
 defaulted, made. A function that is not constexpr is not instantiated, and
 no function becomes used, so none is emitted for it. In a template
-definition the same is done for a constant-expression that is not
-dependent, which is checked there (`int p[char{f<1>()}];`,
-`static_assert`, an enumerator, `if constexpr`, a template argument): a
-specialization it names that is ill-formed is an error even if the
-template is never instantiated, also in an operand the value does not need
-(`static_assert(1 || bad<1>())`), as with clang and GCC. A braced-init-list
-in an evaluated expression of a template definition (`return
-char{f<1>()};`) is not covered: `f<1>` is not instantiated and the list is
-rejected (WP-5713).
+definition the same is done where a constant-expression (`int
+p[char{f<1>()}];`, `static_assert`, an enumerator, `if constexpr`, a
+template argument) names a function that is not dependent: a
+specialization that is ill-formed is an error even if the template is
+never instantiated, also in an operand the value does not need
+(`static_assert(1 || bad<1>())`), as with clang and GCC. That holds for a
+value-dependent constant-expression too (`static_assert(bad<1>() &&
+sizeof(T))`), as with clang; GCC waits for the instantiation
+(docs/status/deviations.md).
+
+An evaluated expression of a template definition is not covered. An
+initializer instantiates what it names only when its value is computed at
+the definition, so `static constexpr bool v = 1 || bad<1>();` and `static
+inline const bool v = bad<1>();` are accepted, which clang and GCC reject,
+and `return char{f<1>()};` is rejected as narrowing (WP-5713). clang
+instantiates the constexpr functions of every evaluated expression there
+(`(void)bad<1>();`); kiln and GCC do not (WP-5747).
 
 So the narrowing check of a list ([dcl.init.list]/7) sees the value of its
 elements, and the instantiation does not depend on whether the list

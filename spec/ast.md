@@ -30494,7 +30494,6 @@ odr-use. Every one is safe for the consumer.
 | case | why |
 |---|---|
 | `x;` or `(void)x;` on a variable that is not a constant | kiln marks it, as clang does |
-| the operand of a requires-clause | marked as an evaluated operand, as clang 19 does |
 | D3, `PatternUnheld` | a naming outside a function body (a body of a lambda that is not generic written there included) has no tracked unit |
 | D3, a name in a branch that every instantiation of the unit discards, when the condition is dependent (a local's copies included) | the definition does not say which branch an instantiation takes |
 | D3, a variable named in a type-dependent full-expression of an instantiated unit | the conversion that would decide it is built only by the instantiation |
@@ -30506,6 +30505,18 @@ odr-use. Every one is safe for the consumer.
 | D3, an entity declared from a witnessed one, when the instantiation that declared it does not keep the naming position (a nested generic lambda that is never called) | an edge says which declaration an entity came from, not which positions were kept |
 | the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
 | `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
+
+`not-used` is not "unreferenced". A function named only in an unevaluated
+operand that is constant-evaluated all the same (a requires-clause, a
+concept definition, a requires-expression with its nested requirements) or
+in the operand of `decltype` is `not-used`, but the program still needs its
+declaration, and its definition where the value is computed. Its
+written-reference rows (§18) say that it is named: a client that looks for
+entities it may remove reads both. A function named in a `noexcept`
+operand of a declaration stays `used`. Until WP-5599 a name in a
+requires-clause was marked as in an evaluated operand, as clang 19 does for
+a template that is called; clang 22 does not
+(`constraint-name-referenced*.cpp`).
 
 There is no known under-approximation.
 

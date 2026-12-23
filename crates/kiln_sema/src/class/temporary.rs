@@ -326,8 +326,8 @@ impl Sema<'_, '_> {
     /// evaluation there ([expr.const]/21-22), so its definition is
     /// instantiated or, for a defaulted special member, inheriting
     /// constructor or closure conversion, made ([temp.inst]/5, clang's
-    /// `NeededForConstantEvaluation`). In a template definition too: a
-    /// list or constant-expression that is not dependent is checked there.
+    /// `NeededForConstantEvaluation`). In a template definition too, where
+    /// `f` is not dependent, also in a value-dependent constant-expression.
     pub(crate) fn define_for_constant_evaluation(&mut self, f: DeclId, loc: Loc) {
         let first = self.ast.first(f);
         if !self.declared_constexpr(first)
