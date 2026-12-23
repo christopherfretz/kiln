@@ -932,6 +932,8 @@ impl WrittenRefs {
             probe_cut: HashMap::new(),
             probe_no_key: Vec::new(),
             probe_early: false,
+            probe_looked: HashMap::new(),
+            probe_arms: HashMap::new(),
             withheld_defaults: 0,
             withheld_runs: 0,
             inert_key_commits: 0,

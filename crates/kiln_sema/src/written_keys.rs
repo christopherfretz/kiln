@@ -1144,8 +1144,14 @@ pub(crate) struct KeyScope {
     /// Append-only accounting events (reaches, credits, not-reached, reach-short).
     pub(crate) events: Vec<ScopeEvent>,
     /// Counting probe (WP-5745): entries of a pack expansion that failed
-    /// with elements left.
-    pub(crate) probe_cut: Vec<WrittenRefId>,
+    /// with elements left, with the reason word.
+    pub(crate) probe_cut: Vec<(WrittenRefId, &'static str)>,
+    /// Counting probe: the occurrences that were looked up, and the misses
+    /// of a recording site that had the lookup's result.
+    probe_looked: Vec<WrittenRefId>,
+    probe_resolved: u16,
+    /// Counting probe: the reason of each skipped root slot.
+    probe_arms: Vec<(u32, &'static str)>,
     /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
     pub(crate) delegations: Vec<SubstDelegation>,
     /// Role tag parallel to `delegations` (§18.14.12, WP-5479).
@@ -2887,6 +2893,9 @@ impl Sema<'_, '_> {
             undelivered_misses: 0,
             frame_events_start,
             probe_cut: Vec::new(),
+            probe_looked: Vec::new(),
+            probe_resolved: 0,
+            probe_arms: Vec::new(),
             miss_walk: Vec::new(),
             miss_walk_seen: FxHashMap::default(),
             late: Vec::new(),
@@ -2992,6 +3001,9 @@ impl Sema<'_, '_> {
             undelivered_misses: 0,
             frame_events_start,
             probe_cut: Vec::new(),
+            probe_looked: Vec::new(),
+            probe_resolved: 0,
+            probe_arms: Vec::new(),
             miss_walk: Vec::new(),
             miss_walk_seen: FxHashMap::default(),
             late: Vec::new(),
@@ -19297,6 +19309,210 @@ impl Sema<'_, '_> {
         self.commit_recorded_key(s, SubstOutcome::Failed, &account, Some(failure))
     }
 
+    /// Counting probe (WP-5745): whether every name written in `range`, a
+    /// part of the constraints of `region`, depends on a template parameter
+    /// or cannot complete a class by itself. A template name counts as
+    /// dependent only when a template parameter is written in its own
+    /// argument list; an alias template never does (it can drop the
+    /// parameter). Any other resolved name, a macro, or a range without
+    /// names says no: a compiler completes such a part at the definition.
+    fn probe_only_dependent(&self, region: Option<DeclId>, range: Span) -> bool {
+        use kiln_ast::decl::DeclKind as K;
+        use kiln_ast::written_refs::{REF_BUILTIN, REF_DEPENDENT};
+        let sm = self.diags.sm();
+        let refs = &self.ast.written_refs;
+        let Some(region) =
+            region.and_then(|d| self.written_key_pattern_region(d, SubstKind::Satisfaction))
+        else {
+            return false;
+        };
+        if !range.lo.is_file() || !range.hi.is_file() || sm.span_text(range).is_none() {
+            return false;
+        }
+        // A folded operand can end at its first token: nothing the expression
+        // continues with may stand behind the range.
+        let next = sm.offset_of(range.hi).and_then(|(f, o)| {
+            sm.text(f).as_bytes()[o as usize..]
+                .iter()
+                .copied()
+                .find(|c| !c.is_ascii_whitespace() && *c != b')')
+        });
+        if !next.is_some_and(|c| matches!(c, b'&' | b'|' | b';' | b',') || c.is_ascii_alphabetic())
+        {
+            return false;
+        }
+        let names: Vec<_> = refs
+            .subst_region_spans(region)
+            .iter()
+            .filter(|p| p.part.belongs_to(SubstKind::Satisfaction))
+            .flat_map(|p| refs.iter_from(p.lo as usize).take((p.hi - p.lo) as usize))
+            .map(|(_, r)| r)
+            .filter(|r| range.lo <= r.range.lo && r.range.hi <= range.hi)
+            .collect();
+        let kind = |d: Option<DeclId>| d.map(|d| self.ast.decls.get(d).kind());
+        let dependent = |t: QualType| self.ast.types.qflags(t).contains(TypeFlags::DEPENDENT);
+        let is_param = |d: Option<DeclId>| match kind(d) {
+            Some(K::TemplateTypeParm | K::TemplateTemplateParm) => true,
+            Some(K::NonTypeTemplateParm) => d.is_some_and(|d| {
+                let t = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
+                dependent(t) || matches!(self.ast.types.view(t.ty()), TypeView::Builtin(_))
+            }),
+            Some(K::ParmVar) => {
+                d.is_some_and(|d| self.ast.decls.get(d).ty().is_some_and(dependent))
+            }
+            _ => false,
+        };
+        let args_name_param = |at: Loc| {
+            let Some((file, off)) = sm.offset_of(at) else { return false };
+            let text = sm.text(file).as_bytes();
+            let mut i = off as usize;
+            while text.get(i).is_some_and(u8::is_ascii_whitespace) {
+                i += 1;
+            }
+            if text.get(i) != Some(&b'<') {
+                return false;
+            }
+            let (lo, mut depth, mut paren) = (i, 0u32, 0u32);
+            while let Some(&c) = text.get(i) {
+                match c {
+                    b'(' | b'[' | b'{' => paren += 1,
+                    b')' | b']' | b'}' if paren == 0 => return false,
+                    b')' | b']' | b'}' => paren -= 1,
+                    b'<' if paren == 0 => depth += 1,
+                    b'>' if paren == 0 => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    b'"' | b'\'' | b'/' | b';' => return false,
+                    _ => {}
+                }
+                i += 1;
+            }
+            names.iter().any(|r| {
+                is_param(r.entity)
+                    && sm
+                        .offset_of(r.range.lo)
+                        .is_some_and(|(f, o)| f == file && lo < o as usize && (o as usize) < i)
+            })
+        };
+        !names.is_empty()
+            && names.iter().all(|r| {
+                r.flags & (REF_DEPENDENT | REF_BUILTIN) != 0
+                    || r.would_be_dependent()
+                    || is_param(r.entity)
+                    || match kind(r.entity) {
+                        Some(K::Namespace | K::NamespaceAlias) => true,
+                        Some(K::ClassTemplate | K::VarTemplate | K::Concept) => {
+                            args_name_param(r.range.hi)
+                        }
+                        _ => false,
+                    }
+            })
+    }
+
+    /// Counting probe (WP-5745): why operand `e` of the constraint got root
+    /// slot `index` without being substituted. A fold in it, or a concept-id
+    /// with an argument other than a plain template parameter, at any depth
+    /// of the named concepts, is `unknown`: another compiler substitutes
+    /// some of it. So is one with a part that depends on no parameter: that
+    /// part is completed at the definition.
+    pub(crate) fn probe_note_arm(&mut self, index: usize, e: ExprId, conjunct: bool) {
+        use kiln_ast::types::{ArgView, TypeView};
+        let Some(owner) = self.written_key_owner() else { return };
+        let plain = |a: &TemplateArg| match a.view() {
+            ArgView::Type(t) => matches!(
+                self.ast.types.view(t.ty()),
+                TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { .. }
+            ),
+            _ => false,
+        };
+        let mut why =
+            if conjunct { "conjunct-after-unsatisfied" } else { "disjunct-after-satisfied" };
+        if !self.ast.exprs.get(self.ignore_parens(e)).is_instantiation_dependent() {
+            why = "unknown(not-dependent)";
+        }
+        let region = self.key_scopes.scopes[owner.0 as usize].region_decl;
+        if !self.probe_only_dependent(Some(region), self.expr_range(e)) {
+            why = "unknown(not-dependent)";
+        }
+        let mut stack = vec![e];
+        let mut seen = FxHashSet::default();
+        while let Some(x) = stack.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            let node = self.ast.exprs.get(x);
+            if !node.is_instantiation_dependent()
+                && !matches!(
+                    node.kind(),
+                    ExprKind::IntegerLiteral
+                        | ExprKind::CharacterLiteral
+                        | ExprKind::CXXBoolLiteralExpr
+                        | ExprKind::ImplicitCastExpr
+                        | ExprKind::ParenExpr
+                        | ExprKind::ConstantExpr
+                )
+            {
+                why = "unknown(not-dependent)";
+            }
+            match node.kind() {
+                ExprKind::CXXFoldExpr => {
+                    why = "unknown(fold)";
+                    break;
+                }
+                ExprKind::ConceptSpecializationExpr => {
+                    let args = self.ast.exprs.concept_spec_args(x);
+                    if !args.is_some_and(|l| self.ast.types.args(l).iter().all(plain)) {
+                        why = "unknown(concept-arguments)";
+                        break;
+                    }
+                    let concept = DeclId::from_raw(self.ast.exprs.get(x).a());
+                    match concept.and_then(|d| self.ast.template_info(d)).and_then(|i| i.constraint)
+                    {
+                        Some(c) => {
+                            if !self.probe_only_dependent(concept, self.expr_range(c)) {
+                                why = "unknown(not-dependent)";
+                            }
+                            stack.push(c);
+                        }
+                        None => {
+                            why = "unknown(concept-body)";
+                            break;
+                        }
+                    }
+                }
+                _ => self.ast.exprs.children_into(x, &self.ast.lists, &mut stack),
+            }
+        }
+        let s = &mut self.key_scopes.scopes[owner.0 as usize];
+        if s.kind == SubstKind::Satisfaction {
+            s.probe_arms.push((u32::try_from(index).unwrap_or(u32::MAX), why));
+        }
+    }
+
+    /// Counting probe (WP-5745): a lookup counts as run when the scope
+    /// reached the occurrence (a rolled back trial does not count) and no
+    /// element of a pack lacks it.
+    fn probe_note_looked(&mut self, identity: (SubstKind, DeclId, ArgListId, u32), s: &KeyScope) {
+        let mut looked: Vec<_> = s
+            .events
+            .iter()
+            .filter_map(|e| match *e {
+                ScopeEvent::Reach(w) if s.probe_looked.contains(&w) => Some(w),
+                _ => None,
+            })
+            .collect();
+        looked.sort_unstable();
+        looked.dedup();
+        looked.retain(|&w| {
+            !s.events.iter().any(|e| matches!(*e, ScopeEvent::ReachShort(x) if x == w))
+        });
+        let misses = s.probe_resolved.min(s.misses);
+        self.ast.written_refs.probe_note_looked(identity, looked, misses);
+    }
+
     fn commit_recorded_key(
         &mut self,
         s: &KeyScope,
@@ -19310,6 +19526,10 @@ impl Sema<'_, '_> {
             s.extra
         };
         self.ast.written_refs.probe_note_cut((s.kind, s.template, s.args, extra), &s.probe_cut);
+        self.probe_note_looked((s.kind, s.template, s.args, extra), s);
+        self.ast
+            .written_refs
+            .probe_note_arms((s.kind, s.template, s.args, extra), s.probe_arms.clone());
         let id = self.ast.written_refs.commit_subst_with_account(
             s.kind,
             outcome,
@@ -20354,6 +20574,7 @@ impl Sema<'_, '_> {
         let scope = &mut self.key_scopes.scopes[id.0 as usize];
         if scope.mode == KeyMode::Record {
             scope.misses = scope.misses.saturating_add(1);
+            scope.probe_resolved = scope.probe_resolved.saturating_add(1);
             return Some(scope.kind);
         }
         self.ast
@@ -21546,21 +21767,40 @@ impl Sema<'_, '_> {
 
     /// Counting probe (WP-5745): a pack expansion failed with elements left.
     /// Its entries touched since event `first` are cut for those elements.
-    pub(crate) fn probe_note_pack_cut(&mut self, mark: Option<KeyScopeMark>, first: usize) {
+    ///
+    /// `why` is the reason word of the expansion's place. The list word is
+    /// kept only for a deduction's own scope; in any other scope the place
+    /// is `unknown`.
+    pub(crate) fn probe_note_pack_cut(
+        &mut self,
+        mark: Option<KeyScopeMark>,
+        first: usize,
+        why: &'static str,
+    ) {
         let Some(m) = mark else { return };
         let Some(s) = self.key_scopes.scopes.get_mut(m.index as usize) else { return };
         if s.serial != m.serial || first > s.events.len() {
             return;
         }
+        let why = match why {
+            "" => "unknown(pack)",
+            crate::templ::pack::PROBE_LIST if s.kind != SubstKind::Deduction => {
+                "unknown(pack-other-key)"
+            }
+            why => why,
+        };
         for &ev in &s.events[first..] {
             if let ScopeEvent::Reach(w)
             | ScopeEvent::Credit(w)
             | ScopeEvent::Defer(w)
             | ScopeEvent::FailedLookup(w)
             | ScopeEvent::FailedSite(w) = ev
-                && !s.probe_cut.contains(&w)
             {
-                s.probe_cut.push(w);
+                match s.probe_cut.iter_mut().find(|x| x.0 == w) {
+                    Some(x) if x.1 != why => x.1 = "unknown(pack-mixed)",
+                    Some(_) => {}
+                    None => s.probe_cut.push((w, why)),
+                }
             }
         }
     }
@@ -22543,6 +22783,14 @@ impl Sema<'_, '_> {
         node: Option<PatternNode>,
     ) -> RowKeys {
         self.note_attempted_written_lookup(w);
+        if let Some(owner) = self.written_key_owner()
+            && self.key_scope_records(owner)
+        {
+            let looked = &mut self.key_scopes.scopes[owner.0 as usize].probe_looked;
+            if looked.last() != Some(&w) {
+                looked.push(w);
+            }
+        }
         self.written_row_keys_inner(w, node)
     }
 

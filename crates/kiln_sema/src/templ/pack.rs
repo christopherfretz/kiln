@@ -25,6 +25,12 @@ use crate::Sema;
 use crate::templ::pack_empty::{PackPattern, PackPrecheck};
 use crate::templ::subst::{SubstFail, SubstResult, Substituter};
 
+/// Counting probe (WP-5745): a later element of a pack expansion in a
+/// template argument list or a parameter list.
+pub(crate) const PROBE_LIST: &str = "pack-element-after-failed";
+/// Counting probe: a later element of the pack of a fold-expression.
+pub(crate) const PROBE_FOLD: &str = "fold-element-after-failed";
+
 /// The state of the innermost expansion in progress.
 #[derive(Clone, Debug, Default)]
 #[allow(clippy::struct_excessive_bools, reason = "independent flags of one expansion")]
@@ -74,6 +80,9 @@ pub struct PackState {
     pub sweep: bool,
     /// The sweep reached a pack of a level not substituted.
     pub sweep_retained: bool,
+    /// Counting probe (WP-5745): what the next expansion is, set directly
+    /// before it by the place that knows; empty for any other.
+    pub probe_site: &'static str,
     /// The sweep reached a pack of another length: its length, name and
     /// where, diagnosed once the sweep ends.
     pub sweep_mismatch: Option<(u32, PackName, Loc)>,
@@ -371,6 +380,7 @@ impl Substituter<'_, '_, '_> {
         mut f: impl FnMut(&mut Self) -> SubstResult<T>,
     ) -> SubstResult<Expansion<T>> {
         let mut rewrap = Vec::new();
+        let site = std::mem::take(&mut self.pack.probe_site);
         let saved_state = std::mem::take(&mut self.pack);
         self.pack.ellipsis = ellipsis;
         self.pack.rewrap_ok = rewrap_ok;
@@ -456,8 +466,13 @@ impl Substituter<'_, '_, '_> {
                             }
                         }
                         Err(e) => {
-                            if track_elems && k + 1 < n {
-                                self.sema.probe_note_pack_cut(key_mark, elem_starts[0]);
+                            if track_elems && k + 1 < n && !self.pack.partial {
+                                let why = if site == PROBE_LIST && !self.probe_one_pack(patterns) {
+                                    "unknown(pack-several)"
+                                } else {
+                                    site
+                                };
+                                self.sema.probe_note_pack_cut(key_mark, elem_starts[0], why);
                             }
                             res = Err(e);
                             break;
@@ -539,9 +554,24 @@ impl Substituter<'_, '_, '_> {
     /// Substitutes into a list of types that may contain pack
     /// expansions.
     pub fn expand_types(&mut self, tys: &[QualType], loc: Loc) -> SubstResult<Vec<QualType>> {
+        self.expand_types_at(tys, loc, "")
+    }
+
+    /// [`Self::expand_types`] for the parameter types of a function type.
+    pub fn expand_params(&mut self, tys: &[QualType], loc: Loc) -> SubstResult<Vec<QualType>> {
+        self.expand_types_at(tys, loc, PROBE_LIST)
+    }
+
+    fn expand_types_at(
+        &mut self,
+        tys: &[QualType],
+        loc: Loc,
+        site: &'static str,
+    ) -> SubstResult<Vec<QualType>> {
         let mut out = Vec::with_capacity(tys.len());
         for &x in tys {
             if let Some(p) = type_pattern(self.sema, x) {
+                self.pack.probe_site = site;
                 match self.expand_type_pattern(p, loc, None, true, |s| s.element_ty(p, loc))? {
                     Expansion::Elements(v) => {
                         let rw = self.take_rewrap();
@@ -835,6 +865,7 @@ impl Substituter<'_, '_, '_> {
         // names its pack: it stays a fold over that slice, combined with
         // the rest (clang `TransformCXXFoldExpr`, "retain a pack
         // expansion for this slice").
+        self.pack.probe_site = PROBE_FOLD;
         let elems = match self
             .expand_expr_pattern(pattern, Some(ellipsis), true, |s| s.element_expr(pattern))?
         {
@@ -913,7 +944,7 @@ impl Substituter<'_, '_, '_> {
             });
             if self.sema.is_err_expr(acc) {
                 if it.next().is_some() {
-                    self.sema.probe_note_pack_cut(probe_mark, probe_first);
+                    self.sema.probe_note_pack_cut(probe_mark, probe_first, PROBE_FOLD);
                 }
                 return Err(SubstFail);
             }

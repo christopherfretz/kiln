@@ -1016,6 +1016,7 @@ impl Sema<'_, '_> {
                     // expansion is retained, not a length conflict.
                     sub.partial_pack = partial;
                     let r = sub.with_written_scope(scope, |sub| {
+                        sub.pack.probe_site = crate::templ::pack::PROBE_LIST;
                         sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                     });
                     sub.partial_pack = None;
@@ -1024,6 +1025,7 @@ impl Sema<'_, '_> {
                     continue;
                 }
                 let e = sub.with_written_scope(scope, |sub| {
+                    sub.pack.probe_site = crate::templ::pack::PROBE_LIST;
                     sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                 });
                 match e.map_err(failed_in(fail_at, params))? {

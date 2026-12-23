@@ -3646,7 +3646,10 @@ impl WrittenRefs {
         for l in self.probe_no_key_lines(ast, canon, pos) {
             out.push_str(&l);
         }
-        out.push_str(super::skipped::NOT_COUNTED);
+        self.probe_live_lines(ast, sm, canon, headers, &certified, pos, out);
+        if self.subst_keys_on() {
+            out.push_str(super::skipped::NOT_COUNTED);
+        }
     }
 
     /// Per key, the sorted `made=` lines of the template-keyed rows its run

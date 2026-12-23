@@ -1851,6 +1851,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let r = match a.view() {
             ArgView::Type(q) => {
                 let Some(p) = type_pattern(self.sema, q) else { return Ok(None) };
+                self.pack.probe_site = crate::templ::pack::PROBE_LIST;
                 match self.expand_type_pattern(p, loc, None, true, |s| s.element_ty(p, loc))? {
                     Expansion::Elements(v) => {
                         let rw = self.take_rewrap();
@@ -1880,6 +1881,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 // `template_arg`.
                 let saved = self.sema.enter_template_argument();
                 let unevaluated = self.sema.enter_constant_expression();
+                self.pack.probe_site = crate::templ::pack::PROBE_LIST;
                 let r = self.expand_expr_pattern(p, None, true, |s| s.element_expr(p));
                 self.sema.exit_constant_expression(None, unevaluated);
                 self.sema.exit_template_argument(saved);
@@ -2949,6 +2951,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let flags = pd.flags & !kiln_ast::decl::ParamData::DEFAULT_ARG_PENDING;
         let pack = pd.flags & kiln_ast::decl::ParamData::PACK != 0;
         if pack && let Some(pat) = crate::templ::pack::type_pattern(self.sema, t) {
+            self.pack.probe_site = crate::templ::pack::PROBE_LIST;
             let tys = match self
                 .expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))?
             {

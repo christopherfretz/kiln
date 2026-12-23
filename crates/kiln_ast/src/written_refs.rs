@@ -44,6 +44,8 @@ pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,
 };
+#[path = "written_refs_live.rs"]
+mod live;
 #[path = "written_refs_skipped.rs"]
 pub mod skipped;
 #[path = "written_refs_spelling.rs"]
@@ -2166,9 +2168,11 @@ struct SubstTable {
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
     /// Counting probe (WP-5745): see `written_refs_skipped.rs`.
-    probe_cut: HashMap<skipped::ProbeIdentity, Vec<WrittenRefId>>,
+    probe_cut: HashMap<skipped::ProbeIdentity, Vec<(WrittenRefId, &'static str)>>,
     probe_no_key: Vec<skipped::ProbeNoKey>,
     probe_early: bool,
+    probe_arms: HashMap<skipped::ProbeIdentity, Vec<(u32, &'static str)>>,
+    probe_looked: HashMap<skipped::ProbeIdentity, (Vec<WrittenRefId>, u16)>,
     withheld_defaults: u32,
     /// Completed dependent runs withheld by the coverage policy across all
     /// dependent-capable kinds (`DefaultArg`, `Alias`, `NttpType`; parse-local).

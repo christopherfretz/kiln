@@ -755,6 +755,7 @@ impl Substituter<'_, '_, '_> {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
                 let tys = match self.with_written_expr_scope(scope, |s| {
+                    s.pack.probe_site = crate::templ::pack::PROBE_LIST;
                     s.expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))
                 })? {
                     crate::templ::pack::Expansion::Elements(v) => v,

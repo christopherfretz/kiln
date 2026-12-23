@@ -4,12 +4,13 @@
 //! no other line.
 //!
 //! ```text
-//! keys  key=<text> skipped-behind-failure=<n|?> same=<a|?> later=<b|?> pack=<c> kind=<kind> step=<step|-> fail=<reason> cert=<0|1|none>[ why=<reason>]
-//! keys  key=<text> skipped-behind-rejection=<n|?> kind=deduce step=<step> cert=<0|1|none>[ why=<reason>]
+//! keys  key=<text> skipped-behind-failure=<n|?> same=<a|?> later=<b|?> pack=<c> kind=<kind> step=<step|-> fail=<reason> cert=<0|1|none> reasons=<word>:<n>,...[ why=<reason>]
+//! keys  key=<text> skipped-behind-rejection=<n|?> kind=deduce step=<step> cert=<0|1|none> reasons=<word>:<n>[ why=<reason>]
 //! keys  key=<text> relies-on-skipped=1 kind=<kind> cert=1
 //! keys  skipped-probe-not-counted=<list>
 //! ```
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use kiln_source::fx::FxHashSet;
@@ -37,19 +38,29 @@ pub struct ProbeNoKey {
 }
 
 /// What the lines above do not count, printed once per dump.
-pub(super) const NOT_COUNTED: &str = "keys  skipped-probe-not-counted=satisfied-key-arms,\
-skipped-concept-ids,discarded-statements,mismatch-before-any-substitution,dependent-arguments,\
+pub(super) const NOT_COUNTED: &str = "keys  skipped-probe-not-counted=discarded-statements,mismatch-before-any-substitution,dependent-arguments,\
 restored-attempts-without-key,exception-specifications\n";
 
-struct Skipped {
-    entries: Vec<(WrittenRefId, RegionSpan)>,
-    pack: usize,
+pub(super) struct Skipped {
+    pub(super) entries: Vec<(WrittenRefId, RegionSpan)>,
+    pub(super) pack: usize,
+    /// The reason word of each of the `pack` entries, with its count.
+    pub(super) words: BTreeMap<&'static str, usize>,
+}
+
+/// `reasons=<word>:<count>,...`, the counts in the order of the words.
+pub(super) fn reasons(words: &BTreeMap<&'static str, usize>) -> String {
+    words.iter().map(|(w, n)| format!("{w}:{n}")).collect::<Vec<_>>().join(",")
 }
 
 impl WrittenRefs {
     /// Notes the entries of a pack expansion that failed at one element
     /// while further elements were left.
-    pub fn probe_note_cut(&mut self, identity: ProbeIdentity, entries: &[WrittenRefId]) {
+    pub fn probe_note_cut(
+        &mut self,
+        identity: ProbeIdentity,
+        entries: &[(WrittenRefId, &'static str)],
+    ) {
         if !entries.is_empty() {
             self.subst.probe_cut.entry(identity).or_insert_with(|| entries.to_vec());
         }
@@ -184,7 +195,11 @@ impl WrittenRefs {
         }
     }
 
-    fn probe_skipped(&self, ast: &crate::Ast, id: SubstKeyId) -> Result<Skipped, &'static str> {
+    pub(super) fn probe_skipped(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+    ) -> Result<Skipped, &'static str> {
         let k = self.subst_key(id);
         let decl = self.subst_region_decl(ast, id);
         let entries = if k.kind == SubstKind::Deduction {
@@ -222,9 +237,13 @@ impl WrittenRefs {
             v
         };
         let cut = self.subst.probe_cut.get(&(k.kind, k.template, k.args, k.extra));
-        let pack =
-            cut.map_or(0, |c| c.iter().filter(|w| !entries.iter().any(|(e, _)| e == *w)).count());
-        Ok(Skipped { entries, pack })
+        let mut words = BTreeMap::new();
+        for (w, why) in cut.into_iter().flatten() {
+            if !entries.iter().any(|(e, _)| e == w) {
+                *words.entry(*why).or_insert(0) += 1;
+            }
+        }
+        Ok(Skipped { entries, pack: words.values().sum(), words })
     }
 
     /// `(same, later)`: the skipped entries in the same full expression as
@@ -290,9 +309,12 @@ impl WrittenRefs {
                             Err(_) => write!(l, "?"),
                         };
                         let _ = write!(l, " kind={kind} step={step} cert={cert}");
-                        if let Err(why) = r {
-                            let _ = write!(l, " why={why}");
-                        }
+                        let _ = match r {
+                            Ok(s) => {
+                                write!(l, " reasons=unknown(behind-rejection):{}", s.entries.len())
+                            }
+                            Err(why) => write!(l, " reasons=unknown:? why={why}"),
+                        };
                         l.push('\n');
                     }
                 },
@@ -309,13 +331,18 @@ impl WrittenRefs {
                                 Some((a, b)) => write!(l, " same={a} later={b}"),
                                 None => write!(l, " same=? later=?"),
                             };
-                            let _ = writeln!(l, " pack={} {tail}", s.pack);
+                            let mut words = s.words;
+                            if !s.entries.is_empty() {
+                                words.insert("unknown(behind-failure)", s.entries.len());
+                            }
+                            let _ =
+                                writeln!(l, " pack={} {tail} reasons={}", s.pack, reasons(&words));
                         }
                         Err(why) => {
                             hit[i] = true;
                             let _ = writeln!(
                                 l,
-                                "keys  key={key} skipped-behind-failure=? same=? later=? pack=0 {tail} why={why}"
+                                "keys  key={key} skipped-behind-failure=? same=? later=? pack=0 {tail} reasons=unknown:? why={why}"
                             );
                         }
                     }
@@ -349,6 +376,34 @@ impl WrittenRefs {
         lines
     }
 
+    /// What a failed attempt without a key skipped: `None` when it got a
+    /// key later or skipped nothing, `Some(None)` when nobody can tell.
+    pub(super) fn probe_no_key_count(
+        &self,
+        ast: &crate::Ast,
+        a: &ProbeNoKey,
+    ) -> Option<Option<usize>> {
+        let (kind, template, args, extra) = a.identity;
+        if self.subst_key_of(kind, template, args, extra).is_some() {
+            return None;
+        }
+        if !a.no_evidence {
+            return Some(None);
+        }
+        let constraint = a.why == "constraint";
+        let decl = Self::subst_written_decl(ast, template);
+        let count = if kind == SubstKind::Deduction {
+            self.probe_deduction_open(ast, decl, extra, constraint, &FxHashSet::default())
+                .map(|v| v.len())
+        } else {
+            let spans = self.probe_spans(ast, decl, kind);
+            (!spans.is_empty()).then(|| {
+                self.subst_region_for(decl, kind).map(|(w, ..)| w).collect::<FxHashSet<_>>().len()
+            })
+        };
+        (count != Some(0)).then_some(count)
+    }
+
     /// The probe lines of the failed attempts that committed no key, sorted.
     pub(super) fn probe_no_key_lines(
         &self,
@@ -359,30 +414,11 @@ impl WrittenRefs {
         let mut seen = FxHashSet::default();
         let mut out = Vec::new();
         for a in &self.subst.probe_no_key {
-            let (kind, template, args, extra) = a.identity;
-            if !seen.insert(*a) || self.subst_key_of(kind, template, args, extra).is_some() {
+            let (kind, _, _, extra) = a.identity;
+            if !seen.insert(*a) {
                 continue;
             }
-            let constraint = a.why == "constraint";
-            let mut count = None;
-            if a.no_evidence {
-                let decl = Self::subst_written_decl(ast, template);
-                count = if kind == SubstKind::Deduction {
-                    self.probe_deduction_open(ast, decl, extra, constraint, &FxHashSet::default())
-                        .map(|v| v.len())
-                } else {
-                    let spans = self.probe_spans(ast, decl, kind);
-                    (!spans.is_empty()).then(|| {
-                        self.subst_region_for(decl, kind)
-                            .map(|(w, ..)| w)
-                            .collect::<FxHashSet<_>>()
-                            .len()
-                    })
-                };
-                if count == Some(0) {
-                    continue;
-                }
-            }
+            let Some(count) = self.probe_no_key_count(ast, a) else { continue };
             let step = step_of(extra)
                 .filter(|_| kind == SubstKind::Deduction)
                 .map_or("-", DeductionStep::spelling);
@@ -404,7 +440,11 @@ impl WrittenRefs {
             if !a.rejected {
                 l.push_str(" fail=-");
             }
-            let _ = writeln!(l, " cert=none why=no-key:{}", a.why);
+            let _ = match count {
+                Some(c) => write!(l, " cert=none reasons=unknown(no-key):{c}"),
+                None => write!(l, " cert=none reasons=unknown:?"),
+            };
+            let _ = writeln!(l, " why=no-key:{}", a.why);
             out.push(l);
         }
         out.sort();

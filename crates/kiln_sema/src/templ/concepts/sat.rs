@@ -519,7 +519,7 @@ impl Sema<'_, '_> {
             let mut ok = true;
             for &e in exprs {
                 if !ok {
-                    s.skip_constraint_roots(e, &mut roots, 0);
+                    s.skip_constraint_roots(e, &mut roots, 0, true);
                 } else if !s.sat_expr(entity, e, levels, &mut records, &mut roots, 0) {
                     ok = false;
                     if roots.is_none() {
@@ -661,14 +661,14 @@ impl Sema<'_, '_> {
                 let [l, r] = self.ast.exprs.operands(e);
                 if self.ast.exprs.binary_op(e) == BinaryOp::LAnd {
                     if !self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1);
+                        self.skip_constraint_roots(r, roots, depth + 1, true);
                         return false;
                     }
                     self.sat_expr(entity, r, levels, recs, roots, depth + 1)
                 } else {
                     let mark = recs.len();
                     if self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1);
+                        self.skip_constraint_roots(r, roots, depth + 1, false);
                         return true;
                     }
                     if self.sat_expr(entity, r, levels, recs, roots, depth + 1) {
@@ -692,21 +692,28 @@ impl Sema<'_, '_> {
     }
 
     /// Reserve the same atom slots as `sat_expr` for a short-circuited arm.
-    fn skip_constraint_roots(&self, e: ExprId, roots: &mut Option<Vec<RootSlot>>, depth: u32) {
+    fn skip_constraint_roots(
+        &mut self,
+        e: ExprId,
+        roots: &mut Option<Vec<RootSlot>>,
+        depth: u32,
+        conjunct: bool,
+    ) {
         let Some(saved) = roots.as_mut() else { return };
         if depth <= 256 {
-            let node = self.ast.exprs.get(e);
+            let node = *self.ast.exprs.get(e);
             match node.kind() {
                 ExprKind::ParenExpr => {
-                    self.skip_constraint_roots(self.ast.exprs.operand(e), roots, depth + 1);
+                    let inner = self.ast.exprs.operand(e);
+                    self.skip_constraint_roots(inner, roots, depth + 1, conjunct);
                     return;
                 }
                 ExprKind::BinaryOperator
                     if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
                 {
                     let [left, right] = self.ast.exprs.operands(e);
-                    self.skip_constraint_roots(left, roots, depth + 1);
-                    self.skip_constraint_roots(right, roots, depth + 1);
+                    self.skip_constraint_roots(left, roots, depth + 1, conjunct);
+                    self.skip_constraint_roots(right, roots, depth + 1, conjunct);
                     return;
                 }
                 ExprKind::ImplicitCastExpr if node.ty() == QualType::BOOL => {
@@ -715,7 +722,7 @@ impl Sema<'_, '_> {
                         self.ast.exprs.get(self.ignore_parens(inner)).kind(),
                         ExprKind::BinaryOperator | ExprKind::ParenExpr
                     ) {
-                        self.skip_constraint_roots(inner, roots, depth + 1);
+                        self.skip_constraint_roots(inner, roots, depth + 1, conjunct);
                         return;
                     }
                 }
@@ -723,6 +730,9 @@ impl Sema<'_, '_> {
             }
         }
         let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));
+        let index = saved.len();
+        self.probe_note_arm(index, e, conjunct);
+        let Some(saved) = roots.as_mut() else { return };
         saved.push(RootSlot::short_circuited(lookups));
     }
 
