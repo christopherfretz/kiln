@@ -20406,6 +20406,65 @@ consumer can fail closed whenever any dependent name or sub-substitution
 reached by the match is not covered (`SubstKey::unaccounted() -> Option<u16>`).
 Over-reporting is acceptable; under-reporting is a defect.
 
+A certificate says that every name looked up and every substitution tried for
+this key has its record: a row, or a reached key with its own account. It does
+not say that the declarations those records point to are unchanged; a client
+that needs 'nothing this key reads has changed' compares the declarations its
+records reach. An entity is recorded for a key when a row under the key names
+it or the key's own arguments name it. The arguments name an entity at any
+depth: through pointers, references, arrays, cv-qualifiers, function types and
+pointers to member, through the arguments of a template-id, and through a
+constant argument that is the address of a function or variable or refers to
+one. A read of a recorded class's own definition, or an implicit choice among
+its own members, needs no further record, provided nothing is substituted and
+no name is looked up outside the class; a lookup outside it, a substitution,
+and whether the class is complete at that place each have their own record or
+are counted as unaccounted. A read of a recorded class's definition (its size,
+layout, emptiness or triviality, `noexcept(X())`, an implicit choice among its
+members) also reads the definitions of its bases and of the types of its
+non-static data members, and the members implicitly chosen in them, and so on
+through those classes: what a client compares is the closure of the recorded
+class's definition, not the class's own declaration alone. A specialization
+whose definition the read needs, formed by the key itself (`__is_empty(P<T>)`)
+or named by the key's arguments (`Y<int>`), is recorded by its name only: its
+instantiation is a substitution, and what that looked up has its own record or
+is counted as unaccounted.
+
+Two kinds of substitution made by the completion of a class are exempt, as a
+stated limit: the key that completed the class keeps its certificate although
+an account they opened stays open.
+
+- **The condition of a `static_assert`** in the body of the class being
+  completed. Its failure is a hard error of the program, never a soft failure
+  in an immediate context that selects something else, so the only effect it
+  can have is ill-formedness. After an edit that makes the assertion fail, the
+  diagnostic is there. In the compilation that fails, a key that completed the
+  class or read it later is absent or reads `cert=0`, except that an alias
+  over it can keep `cert=1`.
+- **A member the key does not read** (the type of a member alias or member
+  alias template). It is exempt only while no row and no reached key under the
+  certified key names that member. Once the key, or anything it reaches, looks
+  the member up, the member's account is charged to it. The records decide
+  this, not the text of the pattern.
+
+A form for which either condition cannot be decided mechanically is counted. A
+failed lookup in an unread member that belongs to no key is not listed
+anywhere.
+
+Known gaps, `cert=1` although the instantiation of a class was neither
+recorded nor counted. Both concern a built-in type trait whose operand is a
+class template specialization:
+
+- the pattern forms the specialization itself (`__is_empty(P<T>)`) in an
+  alias, a default template argument, a base clause, the initializer of a
+  variable template or the arguments of a partial specialization (WP-5825);
+- the specialization is one of the key's own arguments (`is_empty<Y<int>>`):
+  the key has no edge to the records its instantiation left (WP-5834).
+
+An `alias:` key speaks for the alias's type-id only, not for the alias
+template's constraint. The constraint has a `Satisfaction` key of its own, or
+no key when it names nothing.
+
 - **Parse-time regions (`RegionSpan`, `RegionPart`).** With
   `-fkiln-written-ref-keys` on, the parser records contiguous entry-id spans
   `[lo, hi)` per written template pattern (`Args`, `NttpType`, `TtpParams`,
@@ -21174,8 +21233,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   held by the namespace-scope declaration extent (WP-5062), and a satisfaction or atomic constraint
   answered from its cache replays its taint bit to every reader (WP-5094, rule O above). Not covered
   (known gap, `unaccounted=0` while the value flips): the body of a non-template constexpr function
-  called by a variable template's initializer outside a construction's run
-  (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
+  called by the initializer of a variable template, or of a class template's static data member, outside
+  a construction's run when the variable's declared type is dependent and the call has no dependent
+  argument (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115, and
+  with a type that is not dependent the initializer is charged). The member
   declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
   non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member
   initializer, an enumerator) and a non-template constexpr function's body read by a key directly.
@@ -21197,11 +21258,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   default member initializer, a class template's member enumeration) and a variable's
   initialization read scope see the classes they read, but not a partial selection they do not
   record nor an unproved `noexcept` they evaluate: `int a = sizeof(Pick<noexcept(W<long>()), A8, A16>::type)`, `int m = noexcept(W<long>())
-  ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, leave their keys
-  complete when that scope alone holds them, although the value follows the `noexcept`
-  (WP-5105). In `extent-part-gaps.cpp` the member and namespace-scope declaration extents
-  (WP-5068, WP-5062) cover the non-body cases. Required evaluations of template arguments
-  (WP-5084) account for the two constexpr function bodies and the constructor initializer.
+  ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, would leave their keys
+  complete if that scope alone held them (WP-5105). No key is known that only such a scope holds:
+  the member and namespace-scope declaration extents (WP-5068, WP-5062) and the required evaluations
+  of template arguments (WP-5084) charge every form in `extent-part-gaps.cpp`.
   When the scope misses it marks the part's owner: the
   parameter, the field, the enumerator, or the class or enumeration whose head it is enters
   `extent_miss`; the function's first declaration enters `body_miss` (its body;
@@ -21220,10 +21280,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   fixed one does not, though a read of the values still charges), for an enumeration whose
   enum-base read one (its fixed underlying type is then not proved), for a class or enumeration
   whose head's requested alignment did, and for a class whose array bound or bit-field width did
-  (link completion already enters such a class). Not covered (known gaps, WP-5105): declarations
-  and keys built from the underlying or promoted type of an enumeration whose values or enum-base
-  missed, without reading its layout: an enum-base of `__underlying_type(Q)` or `decltype(+q)`, a
-  field of such a type, and `__underlying_type(Q)`, `+q` or `q + 0` in a key. A missed part charges every key that
+  (link completion already enters such a class). The underlying and promoted types
+  of an enumeration whose values or enum-base missed are accounted as well, where they are read
+  without its layout (`__underlying_type(Q)`, `+q`, `q + 0`, an enum-base or a field of such a type):
+  see the underlying-type query below. A missed part charges every key that
   reaches it, whichever reached it first; a read that does not reach it (the body's declared return
   type, a default argument or member initializer that is replaced, another member) stays complete. A
   scope that closes without a key after it recorded a charge charges its parent. A scope that commits
@@ -22061,9 +22121,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   B: the size and alignment of a class template specialization, its implicit members' exception
   specifications, aggregate initialization with a base element, and derived-to-base and dynamic casts
   and virtual calls in a constant evaluation are not proved part by part, so they charge over a clean
-  choice too. Known limits: a child key's account that grows after an extent resolved it as certified
-  is not seen again; a base reader with no completion request is not charged (the read audit that would find it is later
-  work); a
+  choice too. A child key's account that grows after an extent resolved it as certified
+  is charged to the extent's readers at the end of the unit (WP-5121). Known limits: a base reader with
+  no completion request is not charged (no program that shows it is known); a
   child key relied on while it is still open (a cycle) is charged, conservatively. The account never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
@@ -24321,6 +24381,178 @@ Tests: `crates/kiln_driver/tests/discard_marks.rs`.
 declaration at or below the table's declarations and a live place; no
 key has unnamed roots without a named one; the marks are sorted and
 unique.
+
+#### 18.14.15 Skipped places (WP-5745)
+
+A substitution does not always reach every name of its pattern: it stops
+at the first failure, and a constraint is decided without the operands
+that no longer matter. The result is right without them, and still an
+edit can change what the text left out would find. A key therefore
+records each place it skipped, with a reason.
+
+**Contract.**
+
+- **Skipped** is a written name or operator of the key's pattern that
+  depends on the key's parameters and that this key never looked up. A
+  written place counts once, however many pack elements it stands for. An
+  operand, or a part of the declaration behind a failure, that depends on
+  a parameter without such a name (`B<T>`, `sizeof(T)`) counts one per
+  part, at its first template name or parameter. Text that depends on no
+  parameter (`B<int>`) is recorded where the template is defined and is
+  never skipped. Neither is a name the instantiation of an enclosing class
+  already looked up: it has a row for exactly the specialization the
+  template is a member of, and depends on nothing else. In the same way a
+  part with no parameter of the template being deduced is not a skipped
+  substitution. Text that was substituted before the failure is not
+  skipped wherever it is written: given template arguments are in the whole
+  signature before anything is deduced (unless that substitution is what
+  failed), and the arguments of a partial specialization come before its
+  constraints.
+- **`parameter-only`** is listed and does **not** count: a function
+  parameter's declared type or the return type that consists of one type
+  parameter of the template being deduced (or its pack expansion) with
+  nothing but `const`, `volatile`, `*`, `&` and `&&` around it. No name is
+  looked up for it and nothing is instantiated, so it can only fail softly
+  in a deduction that has failed already. The definition is closed. These
+  all count: an array, a function type, a pointer to member (`T C::*`,
+  `U T::*`), `T *__restrict`, `sizeof(T)`, `T()`, `decltype(t)`, any
+  template-id, an alias or alias template that names the parameter
+  (`Id<T>`), the type of a non-type template parameter, a default template
+  argument.
+- **Unrecorded** is a name that was looked up and has no row. It is no
+  skip and has its own count.
+- `cert=1`: **nothing was skipped that names an entity or can
+  instantiate**, and nothing is unrecorded, in the key and in every key it
+  relies on. The stored account of a key includes
+  its skipped places, so `unaccounted()` is above 0 and `subst_certified()`
+  is false for a reader that knows nothing of this section. No answer
+  given here turns `cert=0` into `cert=1`.
+- **The verdict is `cert=`, never the printed edges.** A miss of something
+  that has no key, or whose key was not written, is charged to the reader's
+  account without an edge, so what a key relied on cannot be derived from
+  its `delegation=` lines alone. Following them can only find more reasons
+  not to release a key. A key that is not in the table releases nothing.
+- `skipped=0` beside `cert=0` does **not** show that nothing was skipped in
+  what the key instantiated. A miss the key could not explain stays in
+  `unaccounted`, and `text-only` stays 0.
+- The number of skipped places is unknown (`skipped=?`, `None`) when the
+  account itself is. A saturated account is a lower bound.
+- `text-only=1` (`subst_text_only`): skipped places are the only thing that
+  keeps `cert` at 0, here and in every key this one relies on. It is 0 for
+  a key that relies on a key that is not in the table, and for every key
+  that relies on such a one.
+- `through=1` (`subst_relies_on_skips`): a key this one relies on, directly
+  or not, is in the table and has skipped places. That one answers for
+  itself. A relied-on key that is **not** in the table (left out of a
+  module image, made by a prefix without keys) and is not provably free of
+  lookups (§18.14.11, the trivial target) counts as one place with the
+  reason `unknown` in the key that relies on it. That charge is computed
+  at each call and never stored, so a key committed later takes it back.
+- The order of the keys (`SubstKeyId::index()`) is the order in which they
+  were committed, the inner key first. It is not part of the contract.
+
+**The words.** Each skipped place has one. The last column says whether a
+word is a claim about what every supported compiler does.
+
+| Word | Place | Claim |
+|---|---|---|
+| `pack-element-after-failed` | a later element of a pack expansion in a template argument list or parameter list | yes |
+| `conjunct-after-unsatisfied` | the right side of `&&` in a constraint, skipped whole | yes |
+| `disjunct-after-satisfied` | the right side of `\|\|` in a constraint, skipped whole | yes |
+| `rest-of-declaration` | a later part of a function template's declaration, by the list below | yes |
+| `fold-element-after-deciding` | a fold element behind the one that decided | no |
+| `parameter-only` | a part that is nothing but a parameter, by the definition above; not counted | no |
+| `unknown` | everything else | no |
+
+The words are never merged, and a place that cannot tell is `unknown`,
+never another word. `discarded-statement`, `concept-argument-of-skipped`,
+`atom-operand-after-deciding`, `discarded-in-dependent-lambda`,
+`rest-of-expression`, `later-requirement`, `rest-of-trial` and
+`rest-of-deduction` are reserved: places of those kinds print `unknown`.
+A skipped operand of a constraint is `unknown` when the constraint can be
+substituted with the arguments of an enclosing template first (a friend,
+a member of a templated class).
+
+**`rest-of-declaration`** says that g++ 13, 14 and 16.1 and clang 19 and 22
+stop at the failure and leave the place alone, as kiln does. It is given
+by a closed list of failures and a closed list of forms. **A kind not
+listed: no word. A form not listed: no word.**
+
+*Failures*, in the key itself or in the key it failed through
+(`fail=child`), followed down to the origin (a failure whose origin is not
+in the table is not listed):
+
+1. a missing nested type: `typename T::type` where the class `T` has no
+   such member, a disabled `enable_if` included;
+2. `typename T::type` where `T` is no class: a type name only. `T::value`,
+   `T::template X<...>` and `decltype(T::x)` are not listed. An incomplete
+   class is neither.
+
+*Forms*, for a function template called without explicit template
+arguments:
+
+| The failure stands in | The place stands in |
+|---|---|
+| a function parameter | a later function parameter, a parameter pack included; the trailing return type |
+| the leading return type | a function parameter that is no pack |
+| a default template argument, or the type of a template parameter | a later default template argument or template parameter's type; a function parameter that is no pack; the return type |
+
+The rest of the part that failed is `unknown`: g++ and clang go on inside
+one expression in several shapes.
+
+*Not given because a compiler goes on:* behind a call of a deleted
+function (clang), behind an access failure (all), behind a narrowing
+template argument (g++) or a narrowing in braces (clang), and a
+requires-clause behind a failed function parameter or return type (g++ and
+clang 22 check it first).
+
+*Not given, though no compiler was seen to go on:* a declaration with
+explicit template arguments; a parameter pack behind a failed template
+default or a failed leading return type; a requires-clause behind a failed
+template default; the other kinds of failure (no matching function, no
+such member, ambiguous, no such operator, an invalid type formed, a
+deleted constructor or operator, division by zero).
+
+Each listed failure is tested in each listed form (with every kind of type
+that is no class) by a program whose skipped text is a hard error when
+evaluated
+(`crates/kiln_driver/tests/written_ref_skips.rs`).
+
+**The entities** (`subst_key_entities`, computed for each call): the
+template as written; every declaration its arguments name, at any depth,
+with the classes and functions around it; the files with a declaration of
+any of these; the namespaces argument-dependent lookup associates with the
+arguments. The arguments of every specialization the template is a member
+of are arguments of the key too, and a template template argument stands
+for its template. `complete` is false when a list may lack something.
+
+**The dump** prints ` parameter-only=<n>` on the key's first line, in front
+of ` cert=`, when the key left out such parts. Below that line, for a key
+with a skipped or unrecorded place, or one with `through=1`:
+
+```
+keys  key=<text> skipped=<n|?> unrecorded=<n|?> text-only=<0|1> through=<0|1>
+keys  key=<text> skipped-reason=<word>:<n>
+keys  key=<text> skipped-at=<position> reason=<word>
+```
+
+The numbers of the `skipped-reason=` lines add up to `skipped`; the charge
+for an absent key has no position. A `parameter-only` part has a
+`skipped-at=` line and is in no other number. With `-fkiln-dump-key-entities` each key
+with a skipped place has one more line:
+
+```
+keys  key=<text> entities files=[<string>,...] namespaces=[<string>,...] complete=<0|1>
+```
+
+**Limits.** A run that commits no key (§18.14.3) leaves no trace here, and
+neither does the edge its caller omits (WP-5753); only the operands and
+pack elements such a run left out are passed to its caller, as `unknown`.
+A failure without any lookup commits no key either. Function default
+arguments and `noexcept` are in no key's region. A parameter pack behind a
+failure counts though it may turn out empty. A statement an
+`if constexpr` drops in a function's body has no key. The type of an `auto`
+parameter without a written name is not seen behind a failure.
 
 ### 18.15 Token-less selections (WP-3706)
 
