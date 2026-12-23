@@ -6,6 +6,7 @@
 // the global template was selected without a diagnostic (WP-5557).
 //@ expect: compile-ok
 //@ std: c++20
+#include "../cmp.categories/Inputs/compare.h"
 
 // A using-directive in a function template.
 namespace g01 {
@@ -151,4 +152,18 @@ template <class T> constexpr bool operator==(const T&, const T&) { return true; 
 namespace n { constexpr bool operator==(const E&, const E&) { return false; } }
 template <class T> constexpr int f() { struct M { T e; bool operator==(const M&) const = default; }; { using namespace n; return M{} == M{} ? 7 : 50; } }
 static_assert((f<E>()) == 7);
+}
+
+// The implicit `operator==` of a defaulted `<=>` uses the instantiation's
+// own declaration of the operator declared in the function's block.
+namespace g19 {
+namespace e { struct E { int v; }; template <class X> constexpr bool operator==(const X&, const X&) { return true; } }
+constexpr std::strong_ordering operator<=>(const e::E&, const e::E&) { return std::strong_ordering::equal; }
+constexpr bool operator==(const e::E&, const e::E&) { return false; }
+template <class T> constexpr bool f() {
+  constexpr bool operator==(const T&, const T&);
+  struct L { T m; constexpr std::strong_ordering operator<=>(const L&) const = default; };
+  return L{} == L{};
+}
+static_assert((f<e::E>() ? 7 : 50) == 50);
 }

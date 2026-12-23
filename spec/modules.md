@@ -2158,7 +2158,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 10. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 12. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2166,7 +2166,9 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   results produced with the substituted NTTP type check for partial matching
   (WP-4563). Version 9 also requires the check for deduced array bounds
   (WP-4562). Version 10 also requires lexical namespace lookup for
-  block-scope using-directives (WP-4655).
+  block-scope using-directives (WP-4655). Version 11 is WP-5556's.
+  Version 12 also requires the unqualified lookup at the `= default` for a
+  template's defaulted comparison (WP-5557, spec/sema-class.md §4.12).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -3505,7 +3507,13 @@ inline Y<E> y;`, WP-5557; with the lookups restored after all the
 records, the importer rejected the program). Every record a lookup names
 therefore comes before the comparison's; the decoder rejects an image
 where one does not, as it does entries that are not in ascending order
-(`validate_defaulted_cmps`). The bytes of the section are unchanged.
+(`validate_defaulted_cmps`). The section's layout is unchanged, but what
+a unit stores is not: a kiln before WP-5557 evaluated a template's
+comparison, and wrote its bodies and rows, with the operators
+argument-dependent lookup alone finds. So the image version is 231 and
+that of the carried constants 12 (see their encoding above): an importer
+replays the source of a module file with an older image and computes the
+constants of an older section again.
 Completing the specialization also checks its comparisons and records
 their `defaulted-cmp-member` rows (spec/ast.md §18.15), without the
 routes of the lookups, which the section does not have. The unit's own
@@ -6268,7 +6276,9 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 224 (WP-5450) carries the
+**Versioning and the fingerprint.** Version 231 (WP-5557) requires a template's defaulted comparisons to use
+the operators unqualified lookup finds at the `= default`, with the layout
+of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27
