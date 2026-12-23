@@ -201,6 +201,21 @@ fn data(ir: &str) -> Vec<String> {
     out
 }
 
+/// The order of initialization and destruction: `order.txt` is clang's
+/// output at both levels.
+#[test]
+fn order() {
+    let dir = scratch::scratch("static_init_order");
+    let want = std::fs::read_to_string(source("order.txt")).unwrap();
+    for level in LEVELS {
+        for opt in ["-O0", "-O2"] {
+            let exe = dir.join(opt).to_str().unwrap().to_owned();
+            stdout(&mut command(&[level, opt, &source("order.cpp"), "-o", &exe]));
+            assert_eq!(stdout(&mut Command::new(&exe)), want, "{level} {opt}");
+        }
+    }
+}
+
 /// Every form of static storage with every kind of initializer: clang's
 /// static data, start-up functions, guards and output, at both levels and
 /// for both targets, with the facts recorded or not. `forms.txt` holds the
