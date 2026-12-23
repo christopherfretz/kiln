@@ -14,8 +14,8 @@ use super::SubstDelegation;
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, TemplLink};
 use crate::expr::{BinaryOp, ExprKind, TraitKind, TypeTrait, TypeidOperand};
-use crate::ids::{ArgListId, DeclId, ExprId, QualType};
-use crate::types::{ArgView, TypeFlags, TypeView};
+use crate::ids::{ArgListId, DeclId, ExprId, QualType, TemplateParamListId};
+use crate::types::{ArgView, TemplateArg, TypeFlags, TypeView};
 
 /// How many expressions the walk reads before it gives up (and reports
 /// that the constraint can select).
@@ -46,6 +46,7 @@ pub(super) fn constraints_can_select(
     if let Some((_, partial)) = ast.partial_spec_info(d) {
         lists.push(partial.params);
     }
+    let args = Arguments::of(ast, key, &lists);
     for l in lists {
         let l = ast.templates.param_list(l);
         let params = ast.lists.iter::<DeclId>(l.params);
@@ -54,13 +55,12 @@ pub(super) fn constraints_can_select(
     }
     work.extend(ast.templates.trailing_requires.get(d).copied());
     if work.is_empty() {
-        return true;
+        return named != Named::Read;
     }
-    let whole = args_are_whole(ast, key.args, 0) && outer_args_are_whole(ast, key.template);
     let mut seen = 0;
     while let Some(e) = work.pop() {
         seen += 1;
-        if seen > MAX_EXPRS || expr_can_select(ast, e, whole, named) {
+        if seen > MAX_EXPRS || expr_can_select(ast, e, &args, named) {
             return true;
         }
         ast.exprs.children_into(e, &ast.lists, &mut work);
@@ -83,6 +83,10 @@ pub(super) enum Named {
     /// As one that cannot where a region entry answers for the selection,
     /// found or failed ([`selects_at_a_token`]). Its operands are still read.
     Accounted,
+    /// Every form as one that cannot, but a trait that reads a class made
+    /// from a template ([`trait_instantiates`]): completing the class is a
+    /// substitution of its own, and the trait leaves no record of it.
+    Read,
 }
 
 /// Whether the selection of `e` itself is made at a written name or
@@ -166,10 +170,69 @@ pub(super) fn is_implicit_guide(ast: &Ast, d: DeclId) -> bool {
     })
 }
 
+/// What is known of a type or of a template argument, the less the smaller.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Known {
+    /// It can be, or be made of, a class whose completion selects a
+    /// template's definition.
+    Open,
+    /// A reference to such a class. `sizeof` and a conversion complete it; a
+    /// trait that reads the definition of a class does not.
+    OpenRef,
+    /// It is not: a class written outside templates, an array.
+    Finished,
+    /// A pointer to such a class, or to a member of one. Only a conversion to
+    /// another such type completes the class, to look for a base.
+    OpenPointer,
+    /// Any other pointer.
+    Pointer,
+    /// A built-in type or an enumeration: converting one to another and
+    /// destroying one selects no function.
+    Number,
+}
+
+/// What is known of the template arguments of the check asked about.
+struct Arguments {
+    /// For each parameter of the written declaration's own list, its
+    /// argument; empty when parameters and arguments do not pair.
+    own: Vec<Known>,
+    /// The depth of that list.
+    depth: u32,
+    /// The least of every other argument: those of the class templates
+    /// around the declaration, and all of `key` when `own` is empty.
+    rest: Known,
+}
+
+impl Arguments {
+    fn of(ast: &Ast, key: SubstDelegation, lists: &[TemplateParamListId]) -> Arguments {
+        let args = ast.types.args(key.args);
+        let outer = outer_args(ast, key.template);
+        if let [list] = *lists {
+            let params = ast.templates.param_list(list).params;
+            let first = ast.lists.iter::<DeclId>(params).next();
+            if let Some(first) = first.and_then(|p| ast.template_parm(p))
+                && ast.lists.iter::<DeclId>(params).count() == args.len()
+            {
+                let own = args.iter().map(|&a| arg_known(ast, a, 0)).collect();
+                return Arguments { own, depth: first.depth.into(), rest: outer };
+            }
+        }
+        let rest = outer.min(args_known(ast, key.args, 0));
+        Arguments { own: Vec::new(), depth: 0, rest }
+    }
+
+    /// The argument of the parameter at `index` of the list at `depth`.
+    fn get(&self, (depth, index): (u32, u32)) -> Known {
+        if self.own.is_empty() || depth != self.depth {
+            return self.rest;
+        }
+        self.own.get(index as usize).copied().unwrap_or(Known::Open)
+    }
+}
+
 /// Whether `e` itself, its operands aside, can make a token-less selection
-/// that depends on the template arguments. `whole`: no argument can name a
-/// class made from a template ([`args_are_whole`]).
-fn expr_can_select(ast: &Ast, e: ExprId, whole: bool, named: Named) -> bool {
+/// that depends on the template arguments `args`.
+fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool {
     let ex = &ast.exprs;
     let n = ex.get(e);
     let dependent = |x: ExprId| ex.get(x).is_type_dependent();
@@ -178,6 +241,7 @@ fn expr_can_select(ast: &Ast, e: ExprId, whole: bool, named: Named) -> bool {
         ExprKind::LambdaExpr | ExprKind::StmtExpr => true,
         ExprKind::RequiresExpr => false,
         _ if !n.is_instantiation_dependent() => false,
+        _ if named == Named::Read => trait_instantiates(ast, e, args),
         _ if named == Named::Accounted && selects_at_a_token(ast, e) => false,
         ExprKind::IntegerLiteral
         | ExprKind::FloatingLiteral
@@ -195,35 +259,116 @@ fn expr_can_select(ast: &Ast, e: ExprId, whole: bool, named: Named) -> bool {
         | ExprKind::PackExpansionExpr
         | ExprKind::CXXNoexceptExpr => false,
         // Between operands of known type an operator, a conditional and a
-        // cast are the built-in ones.
+        // cast are the built-in ones. So is a cast of a number or a pointer
+        // to a number, and one to a reference to the operand's own type
+        // binds it.
         ExprKind::UnaryOperator => dependent(ex.operand(e)),
         ExprKind::BinaryOperator => ex.operands(e).into_iter().any(dependent),
-        ExprKind::ConditionalOperator
-        | ExprKind::CXXFoldExpr
-        | ExprKind::CStyleCastExpr
-        | ExprKind::CXXFunctionalCastExpr
-        | ExprKind::CXXStaticCastExpr => {
+        ExprKind::ConditionalOperator => {
             n.is_type_dependent() || ex.children(e, &ast.lists).into_iter().any(dependent)
         }
+        // Its own type is dependent whatever the operands are.
+        ExprKind::CXXFoldExpr => ex
+            .children(e, &ast.lists)
+            .into_iter()
+            .any(|x| dependent(x) || known(ast, ex.get(x).ty(), args) < Known::Pointer),
+        ExprKind::CStyleCastExpr
+        | ExprKind::CXXFunctionalCastExpr
+        | ExprKind::CXXStaticCastExpr
+            if !n.is_type_dependent() && !ex.children(e, &ast.lists).into_iter().any(dependent) =>
+        {
+            false
+        }
+        ExprKind::CStyleCastExpr
+        | ExprKind::CXXFunctionalCastExpr
+        | ExprKind::CXXStaticCastExpr
+        | ExprKind::CXXUnresolvedConstructExpr => {
+            // A glvalue cast is written with a reference to the type of `e`.
+            let to = ex.cast_written_type(e).unwrap_or(n.ty());
+            let bound = match ast.types.view(to.ty()) {
+                TypeView::LValueRef(t) | TypeView::RValueRef(t) => Some(t),
+                _ => n.value_category().is_glvalue().then_some(to),
+            };
+            let own_type = |x: ExprId| {
+                bound.is_some_and(|t| ast.types.canonical(t) == ast.types.canonical(ex.get(x).ty()))
+            };
+            let least = |t, least| known(ast, t, args) >= least;
+            let operands = ex.children(e, &ast.lists);
+            let built_in = least(to, Known::Number)
+                && operands.iter().all(|&x| least(ex.get(x).ty(), Known::OpenPointer));
+            let binds = operands.len() == 1 && operands.into_iter().all(own_type);
+            !(built_in || binds)
+        }
+        // `x.~T()`: the callee tells.
+        ExprKind::CallExpr => {
+            let callee = ex.first_child(e, &ast.lists).map(|x| ex.get(x).kind());
+            callee != Some(ExprKind::CXXPseudoDestructorExpr)
+        }
+        ExprKind::CXXPseudoDestructorExpr => {
+            let (object, _, destroyed) = ex.pseudo_destructor(e);
+            [destroyed, ex.get(object).ty()]
+                .into_iter()
+                .any(|t| known(ast, t, args) < Known::OpenPointer)
+        }
         ExprKind::UnaryExprOrTypeTraitExpr => {
-            let sized = |t| can_complete(ast, t) && !(whole && is_parameter_type(ast, t));
+            let sized = |t| can_complete(ast, t) && known(ast, t, args) < Known::Finished;
             ex.trait_kind(e) == TraitKind::VecStep
                 || match ex.trait_type_arg(e) {
                     Some(t) => sized(t),
-                    None => ex
-                        .children(e, &ast.lists)
-                        .into_iter()
-                        .any(|x| ex.get(x).is_type_dependent() && sized(ex.get(x).ty())),
+                    None => ex.children(e, &ast.lists).into_iter().any(|x| {
+                        ex.get(x).is_type_dependent()
+                            && constant_parameter(ast, x)
+                                .is_none_or(|p| args.get(p) < Known::Finished)
+                            && sized(ex.get(x).ty())
+                    }),
                 }
         }
         ExprKind::CXXTypeidExpr => match ex.typeid_operand(e) {
-            TypeidOperand::Type(t) => can_complete(ast, t) && !(whole && is_parameter_type(ast, t)),
+            TypeidOperand::Type(t) => can_complete(ast, t) && known(ast, t, args) < Known::Finished,
             TypeidOperand::Expr(_) => true,
         },
-        ExprKind::TypeTraitExpr => !is_shape_trait(ex.type_trait(e)),
+        ExprKind::TypeTraitExpr => match trait_reads(ex.type_trait(e)) {
+            TraitReads::Shape => false,
+            TraitReads::Definition => ast
+                .lists
+                .iter::<QualType>(ex.type_trait_args(e))
+                .any(|t| known(ast, t, args) == Known::Open),
+            TraitReads::Derived => ast
+                .lists
+                .iter::<QualType>(ex.type_trait_args(e))
+                .nth(1)
+                .is_none_or(|t| known(ast, t, args) == Known::Open),
+            TraitReads::Functions => true,
+        },
         // A form not proven to select nothing, and any kind added later.
         _ => true,
     }
+}
+
+/// Whether `e` is a trait that looks into a type which can be a class made
+/// from a template: a specialization that the constraint forms (`X<T>`), one
+/// that is the argument of a parameter, a member type, an array of one.
+/// Completing the class is a substitution, and the key has no record of it.
+/// (That `sizeof` does so is counted where it is substituted.)
+fn trait_instantiates(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
+    let ex = &ast.exprs;
+    if ex.get(e).kind() != ExprKind::TypeTraitExpr {
+        return false;
+    }
+    let (read, converts) = match trait_reads(ex.type_trait(e)) {
+        TraitReads::Shape => return false,
+        TraitReads::Definition => (0, false),
+        TraitReads::Derived => (1, false),
+        // Asked of one type, it reads a class only. With more, it converts
+        // one to another: `Y<int> *` to `B *` looks for a base in `Y<int>`.
+        TraitReads::Functions => (0, ast.lists.len(ex.type_trait_args(e)) > 1),
+    };
+    let mut types = ast.lists.iter::<QualType>(ex.type_trait_args(e)).skip(read);
+    types.any(|t| match known(ast, t, args) {
+        Known::Open => true,
+        Known::OpenRef | Known::OpenPointer => converts,
+        Known::Finished | Known::Pointer | Known::Number => false,
+    })
 }
 
 /// Whether asking for the size of `t` can complete a class that depends on
@@ -246,16 +391,80 @@ fn can_complete(ast: &Ast, mut t: QualType) -> bool {
     true
 }
 
-/// Whether `t` is a type parameter, an array of or a reference to one, or
-/// the `decltype` of a variable declared with one: its argument says which
-/// class it is. Any other dependent type (`X<T>`, `typename T::type`, that of
-/// a call) can be a specialization whatever the arguments are.
-fn is_parameter_type(ast: &Ast, mut t: QualType) -> bool {
+/// What a type was reached through.
+#[derive(Default)]
+struct Behind {
+    reference: bool,
+    array: bool,
+    /// A pointer or a pointer to member.
+    pointer: bool,
+}
+
+impl Behind {
+    /// The type that a reference, an array or a pointer (to member) is made
+    /// of.
+    fn enter(&mut self, view: TypeView) -> Option<QualType> {
+        match view {
+            TypeView::LValueRef(x) | TypeView::RValueRef(x) => {
+                self.reference = true;
+                Some(x)
+            }
+            TypeView::IncompleteArray(x) => {
+                self.array |= !self.pointer;
+                Some(x)
+            }
+            TypeView::ConstantArray(a) => {
+                self.array |= !self.pointer;
+                Some(a.elem)
+            }
+            TypeView::Pointer(x) => {
+                self.pointer = true;
+                Some(x)
+            }
+            TypeView::MemberPointer { class, .. } => {
+                self.pointer = true;
+                Some(class.into())
+            }
+            _ => None,
+        }
+    }
+
+    /// What is known of the whole type when `inner` is known of the rest.
+    fn reach(&self, inner: Known) -> Known {
+        match (self.pointer, inner < Known::Finished) {
+            // An array of pointers converts to no other array.
+            _ if self.array && self.pointer => Known::Finished,
+            (true, true) => Known::OpenPointer,
+            (true, false) => Known::Pointer,
+            (false, true) if self.reference => Known::OpenRef,
+            (false, true) => inner,
+            (false, false) if self.array => Known::Finished,
+            (false, false) => inner,
+        }
+    }
+}
+
+/// What is known of `t`, a type of its own, a parameter that stands for its
+/// argument, an array of or a reference to one, or the `decltype` of a
+/// variable declared with one. Any other dependent type (`X<T>`, `typename
+/// T::type`, that of a call) can be a specialization whatever the arguments
+/// are.
+fn known(ast: &Ast, mut t: QualType, args: &Arguments) -> Known {
+    if !ast.types.is_dependent(t) {
+        return type_known(ast, t);
+    }
+    let mut at = Behind::default();
     for _ in 0..64 {
         t = match ast.types.view(t.ty()) {
-            TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { .. } => return true,
-            TypeView::LValueRef(x) | TypeView::RValueRef(x) | TypeView::IncompleteArray(x) => x,
-            TypeView::ConstantArray(a) => a.elem,
+            TypeView::TemplateTypeParm(d) => {
+                let parm = ast.template_parm(d);
+                return at.reach(
+                    parm.map_or(Known::Open, |p| args.get((p.depth.into(), p.index.into()))),
+                );
+            }
+            TypeView::CanonTemplateTypeParm { depth, index, .. } => {
+                return at.reach(args.get((depth, index)));
+            }
             // The guide of a member class template names its own parameter
             // where the constructor names the class template's.
             TypeView::SubstTemplateTypeParm { replacement, .. } => replacement,
@@ -265,70 +474,104 @@ fn is_parameter_type(ast: &Ast, mut t: QualType) -> bool {
                     e = ast.exprs.operand(e);
                 }
                 if ast.exprs.get(e).kind() != ExprKind::DeclRefExpr {
-                    return false;
+                    return at.reach(Known::Open);
                 }
-                let Some(declared) = ast.decls.get(ast.exprs.decl(e)).ty() else { return false };
+                if let Some(p) = constant_parameter(ast, e) {
+                    return at.reach(args.get(p));
+                }
+                let Some(declared) = ast.decls.get(ast.exprs.decl(e)).ty() else {
+                    return at.reach(Known::Open);
+                };
                 declared
             }
-            _ => return false,
+            view => match at.enter(view) {
+                Some(inner) => inner,
+                None => return at.reach(Known::Open),
+            },
         };
     }
-    false
+    at.reach(Known::Open)
 }
 
-/// Whether the same holds for the arguments of the class templates around
-/// `t`, which a member's or friend's constraint can also depend on
-/// ([`args_are_whole`]). False when they are not found.
-fn outer_args_are_whole(ast: &Ast, t: DeclId) -> bool {
+/// The depth and index of the constant template parameter `e` names. Its
+/// type can be any dependent type (`decltype(g(T()))`), but its argument has
+/// one that [`arg_known`] looks at.
+fn constant_parameter(ast: &Ast, mut e: ExprId) -> Option<(u32, u32)> {
+    while ast.exprs.get(e).kind() == ExprKind::ParenExpr {
+        e = ast.exprs.operand(e);
+    }
+    let named = ast.exprs.get(e);
+    if named.kind() != ExprKind::DeclRefExpr {
+        return None;
+    }
+    let d = ast.exprs.decl(e);
+    if ast.decls.get(d).kind() != DeclKind::NonTypeTemplateParm {
+        return None;
+    }
+    ast.template_parm(d).map(|p| (p.depth.into(), p.index.into()))
+}
+
+/// The least known of the arguments of the class templates around `t`, which
+/// a member's or friend's constraint can also depend on; [`Known::Open`]
+/// when they are not found.
+fn outer_args(ast: &Ast, t: DeclId) -> Known {
+    let mut least = Known::Number;
     if ast.instantiated_from(t).is_none() {
-        return true;
+        return least;
     }
     let mut found = false;
     let mut d = t;
     for _ in 0..64 {
         match ast.decls.get(d).ctx() {
             Some(up) if up != d => d = up,
-            _ => return found,
+            _ => return if found { least } else { Known::Open },
         }
         if let Some((_, s)) = ast.spec_info(d) {
-            if !args_are_whole(ast, s.args, 0) {
-                return false;
-            }
+            least = least.min(args_known(ast, s.args, 0));
             found = true;
         }
     }
-    false
+    Known::Open
 }
 
-/// Whether no argument of `args` is, or is made of, a class whose
-/// completion selects a template's definition: built-in types, enumerations
-/// and classes written outside templates, and what points, refers to or is
-/// an array of these.
-fn args_are_whole(ast: &Ast, args: ArgListId, depth: u32) -> bool {
-    ast.types.args(args).iter().all(|a| match a.view() {
-        ArgView::Type(t) => type_is_whole(ast, t),
+/// The least known of the arguments `args`.
+fn args_known(ast: &Ast, args: ArgListId, depth: u32) -> Known {
+    let all = ast.types.args(args).iter().map(|&a| arg_known(ast, a, depth));
+    all.min().unwrap_or(Known::Number)
+}
+
+/// What is known of the type `a` is, or the constant `a` has.
+fn arg_known(ast: &Ast, a: TemplateArg, depth: u32) -> Known {
+    match a.view() {
+        ArgView::Type(t) => type_known(ast, t),
         // An argument whose own substitution failed (`(no value)`) names no
         // class.
-        ArgView::Value { .. } | ArgView::Null => true,
-        ArgView::Pack(p) => depth < 4 && args_are_whole(ast, p, depth + 1),
-        _ => false,
-    })
+        ArgView::Null => Known::Finished,
+        ArgView::Value { ty, .. } => type_known(ast, ty),
+        ArgView::Pack(p) if depth < 4 => args_known(ast, p, depth + 1),
+        _ => Known::Open,
+    }
 }
 
-fn type_is_whole(ast: &Ast, mut t: QualType) -> bool {
+/// What is known of `t`, not a dependent type.
+fn type_known(ast: &Ast, mut t: QualType) -> Known {
+    let mut at = Behind::default();
     for _ in 0..64 {
         t = match ast.types.view(ast.types.canonical(t).ty()) {
-            TypeView::Builtin(_) => return true,
-            TypeView::Pointer(x)
-            | TypeView::LValueRef(x)
-            | TypeView::RValueRef(x)
-            | TypeView::IncompleteArray(x) => x,
-            TypeView::ConstantArray(a) => a.elem,
-            TypeView::Record(d) | TypeView::Enum(d) => return written_outside_templates(ast, d),
-            _ => return false,
+            TypeView::Function(_) => return at.reach(Known::Finished),
+            // An enumeration that is a member of a specialization, too: the
+            // class was completed to name it.
+            TypeView::Builtin(_) | TypeView::Enum(_) => return at.reach(Known::Number),
+            TypeView::Record(d) if written_outside_templates(ast, d) => {
+                return at.reach(Known::Finished);
+            }
+            view => match at.enter(view) {
+                Some(inner) => inner,
+                None => return at.reach(Known::Open),
+            },
         };
     }
-    false
+    at.reach(Known::Open)
 }
 
 /// Whether neither `d` nor a declaration around it is a template's pattern,
@@ -346,38 +589,62 @@ fn written_outside_templates(ast: &Ast, mut d: DeclId) -> bool {
     false
 }
 
-/// A trait that reads the shape of its type operands only: it completes no
-/// class and selects no function.
-fn is_shape_trait(t: TypeTrait) -> bool {
-    matches!(
-        t,
+/// What the answer of a type trait is read from.
+enum TraitReads {
+    /// The form of its operand types: it completes no class and selects no
+    /// function.
+    Shape,
+    /// The definition of a class operand as well (its bases, its fields,
+    /// its layout), as `sizeof` does: only completing the class can select.
+    Definition,
+    /// The definition of its second operand, a class derived from the first.
+    Derived,
+    /// The functions of a class operand, or an operation built with it.
+    Functions,
+}
+
+fn trait_reads(t: TypeTrait) -> TraitReads {
+    match t {
         TypeTrait::IsSame
-            | TypeTrait::IsSameAs
-            | TypeTrait::IsArithmetic
-            | TypeTrait::IsArray
-            | TypeTrait::IsBoundedArray
-            | TypeTrait::IsClass
-            | TypeTrait::IsCompound
-            | TypeTrait::IsConst
-            | TypeTrait::IsEnum
-            | TypeTrait::IsFloatingPoint
-            | TypeTrait::IsFunction
-            | TypeTrait::IsFundamental
-            | TypeTrait::IsIntegral
-            | TypeTrait::IsLvalueReference
-            | TypeTrait::IsMemberFunctionPointer
-            | TypeTrait::IsMemberObjectPointer
-            | TypeTrait::IsMemberPointer
-            | TypeTrait::IsNullptr
-            | TypeTrait::IsObject
-            | TypeTrait::IsPointer
-            | TypeTrait::IsReference
-            | TypeTrait::IsReferenceable
-            | TypeTrait::IsRvalueReference
-            | TypeTrait::IsScalar
-            | TypeTrait::IsUnboundedArray
-            | TypeTrait::IsUnion
-            | TypeTrait::IsVoid
-            | TypeTrait::IsVolatile
-    )
+        | TypeTrait::IsSameAs
+        | TypeTrait::IsArithmetic
+        | TypeTrait::IsArray
+        | TypeTrait::IsBoundedArray
+        | TypeTrait::IsClass
+        | TypeTrait::IsCompound
+        | TypeTrait::IsConst
+        | TypeTrait::IsEnum
+        | TypeTrait::IsFloatingPoint
+        | TypeTrait::IsFunction
+        | TypeTrait::IsFundamental
+        | TypeTrait::IsIntegral
+        | TypeTrait::IsLvalueReference
+        | TypeTrait::IsMemberFunctionPointer
+        | TypeTrait::IsMemberObjectPointer
+        | TypeTrait::IsMemberPointer
+        | TypeTrait::IsNullptr
+        | TypeTrait::IsObject
+        | TypeTrait::IsPointer
+        | TypeTrait::IsReference
+        | TypeTrait::IsReferenceable
+        | TypeTrait::IsRvalueReference
+        | TypeTrait::IsScalar
+        | TypeTrait::IsScopedEnum
+        | TypeTrait::IsSigned
+        | TypeTrait::IsUnboundedArray
+        | TypeTrait::IsUnion
+        | TypeTrait::IsUnsigned
+        | TypeTrait::IsVoid
+        | TypeTrait::IsVolatile => TraitReads::Shape,
+        TypeTrait::IsAbstract
+        | TypeTrait::IsAggregate
+        | TypeTrait::IsEmpty
+        | TypeTrait::IsFinal
+        | TypeTrait::IsLayoutCompatible
+        | TypeTrait::IsPointerInterconvertibleBaseOf
+        | TypeTrait::IsPolymorphic
+        | TypeTrait::IsStandardLayout => TraitReads::Definition,
+        TypeTrait::IsBaseOf | TypeTrait::IsVirtualBaseOf => TraitReads::Derived,
+        _ => TraitReads::Functions,
+    }
 }

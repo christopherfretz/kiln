@@ -1020,6 +1020,540 @@ fn a_constraint_that_selects_without_a_token_is_not_certified() {
     }
 }
 
+/// `sizeof` of a parameter of the class around the member selects a partial
+/// specialization when that class's argument is a specialization.
+#[test]
+fn a_member_constraint_selects_with_the_arguments_of_its_class() {
+    let dir = scratch("constraint-accounts-outer-argument");
+    std::fs::write(
+        dir.join("a.cpp"),
+        "template<class T> struct X { char c; };\n\
+         template<class T> struct X<T *> { char c[9]; };\n\
+         template<class T> struct M {\n\
+         static int f(auto) requires (sizeof(T) > 1);\n\
+         template<class U> static int g(U) requires (sizeof(T) > 1); };\n\
+         auto a = M<X<int *>>::f(1), b = M<X<int *>>::g(1);\n\
+         auto c = M<int>::f(1), d = M<int>::g(1);\n",
+    )
+    .unwrap();
+    for level in ["22", "19"] {
+        let text = dump(&dir, "c++20", level, &[], "a.cpp");
+        for member in ["f", "g"] {
+            let found = keys(&text, &format!("M<X<int *>>::{member}"));
+            assert!(
+                found.len() == 1 && found[0].starts_with("<int> rows=0 unaccounted=1 cert=0"),
+                "{found:?}\n{text}"
+            );
+            assert!(keys(&text, &format!("M<int>::{member}")).is_empty(), "{text}");
+        }
+    }
+}
+
+/// Asserts that asking `C<args>` of `concept` (`template<...> concept C =
+/// ...;`), satisfied, records a satisfaction key with one unaccounted lookup
+/// (`selects`) or none at all, at both levels.
+fn concept_selects(name: &str, types: &str, concept: &str, args: &str, selects: bool) {
+    let dir = scratch(&format!("constraint-accounts-{name}"));
+    let source = format!("{types}{concept}\nstatic_assert(C<{args}>);\n");
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    for level in ["22", "19"] {
+        let text = dump(&dir, "c++20", level, &[], "a.cpp");
+        let found = keys(&text, "C");
+        assert_eq!(found.len(), usize::from(selects), "`{concept}` with {args}\n{text}");
+        let counted = |k: &String| k.contains("> rows=0 unaccounted=1 cert=0");
+        assert!(found.iter().all(counted), "`{concept}` with {args}: {found:?}");
+    }
+}
+
+/// `sizeof` selects nothing for a class written outside templates, complete
+/// as it is. A specialization, completed before or not, a member class of
+/// one, a local class of a function template and an alias of any of these
+/// count. Only the argument the clause reads decides.
+#[test]
+fn the_size_of_a_class_written_outside_templates_selects_nothing() {
+    let types = "struct B {}; struct D : B {}; struct A {}; using DA = D;\n\
+        namespace n { struct O { struct I : B {}; }; }\n\
+        template<class T> struct X { char c; struct M : B {}; };\n\
+        template<class T> struct X<T *> : B { char c[9]; struct M : B {}; };\n\
+        template<class T> struct XB {}; struct DX : XB<int> {};\n\
+        template<class T> auto local(T) { struct L : B {}; return L(); }\n\
+        using L = decltype(local(1)); using XA = X<int *>; using XM = X<int>::M;\n\
+        template<class T> using I = T; inline X<char *> done;\n";
+    let classes = [
+        ("D", false),
+        ("DA", false),
+        ("n::O::I", false),
+        ("I<D>", false),
+        ("X<int *>", true),
+        ("X<char *>", true),
+        ("XA", true),
+        ("I<XA>", true),
+        ("X<int>::M", true),
+        ("XM", true),
+        ("L", true),
+    ];
+    let reads = [
+        "sizeof(T) > 0",
+        "sizeof(T[2]) > 0 && alignof(T &) > 0",
+        "__is_base_of(B, T)",
+        "__is_empty(T) || true",
+    ];
+    for (i, read) in reads.into_iter().enumerate() {
+        let concept = format!("template<class T> concept C = ({read});");
+        for (class, selects) in classes {
+            concept_selects(&format!("finished-{i}"), types, &concept, class, selects);
+        }
+    }
+    let cases = [
+        ("template<class T> concept C = sizeof(T) == 8;", "X<int *> *", false),
+        ("template<class T> concept C = !__is_empty(T);", "X<int *> *", false),
+        ("template<class T> concept C = sizeof(T) > 8;", "X<int *> &", true),
+        // The second operand is the one that has to be complete.
+        ("template<class T, class U> concept C = !__is_base_of(T, U);", "A, X<int *>", true),
+        ("template<class T, class U> concept C = __is_base_of(U, T);", "DX, XB<int>", false),
+        ("template<class T, class U> concept C = __is_base_of(U, T);", "X<int *>, B", true),
+        ("template<class T, class U> concept C = sizeof(T) > 0;", "D, X<int *>", false),
+        ("template<class T, class U> concept C = sizeof(U) > 0;", "D, X<int *>", true),
+        ("template<class... T> concept C = ((sizeof(T) > 0) && ...);", "D, D", false),
+        ("template<class... T> concept C = ((sizeof(T) > 0) && ...);", "D, X<int *>", true),
+    ];
+    for (concept, args, selects) in cases {
+        concept_selects("finished-one", types, concept, args, selects);
+    }
+}
+
+/// Converting a number or a pointer to a number and destroying one select no
+/// function, and a cast to a reference to the operand's own type binds it. The
+/// same forms count for a class, and so does a cast between pointers, which
+/// can look at the bases of what they point to.
+#[test]
+fn a_conversion_or_a_destruction_selects_for_a_class_only() {
+    let types = "struct D { operator int() const; }; struct F : D { F(int); }; enum E { e };\n\
+        enum class S { s };\n\
+        template<class T> struct X { enum M { m }; enum class N { n }; };\n\
+        using XM = X<int>::M; using XN = X<int>::N; using P = decltype(nullptr);\n";
+    let cases = [
+        ("requires(T &t) { t.~T(); }", "int", "", false),
+        ("requires(T &t) { t.~T(); }", "D *", "", false),
+        ("requires(T &t) { t.~T(); }", "X<int> *", "", false),
+        ("requires(T &t) { t.~T(); }", "E", "", false),
+        ("requires(T &t) { t.~T(); }", "D", "", true),
+        ("requires(T &t) { t.~T(); }", "X<int>", "", true),
+        ("requires(T &t) { t.~T(); }", "XM", "", false),
+        ("(requires(T &t) { t.~T(); } || true)", "D[2]", "", true),
+        ("(requires(T t) { t.~T(); } || true)", "D &", "", true),
+        // The operand of a cast that binds is looked at too.
+        ("requires(T t) { static_cast<T &&>(static_cast<T>(t)); }", "D", "", true),
+        ("requires(T *t) { t->~T(); }", "int", "", false),
+        ("requires(T *t) { t->~T(); }", "D", "", true),
+        ("requires(T &t) { { t.~T() } noexcept; }", "int", "", false),
+        ("requires(T &t) { { t.~T() } noexcept; }", "D", "", true),
+        ("requires(T t) { static_cast<U>(t); }", "int", "bool", false),
+        ("requires(T t) { static_cast<U>(t); }", "S", "int", false),
+        ("requires(T t) { static_cast<U>(t); }", "int", "E", false),
+        ("requires(T t) { static_cast<U>(t); }", "XM", "int", false),
+        ("requires(T t) { static_cast<U>(t); }", "int", "XM", false),
+        ("requires(T t) { static_cast<U>(t); }", "XN", "int", false),
+        ("requires(T t) { static_cast<U>(t); }", "int", "XN", false),
+        ("requires(T t) { static_cast<U>(t); }", "D *", "bool", false),
+        ("requires(T t) { static_cast<U>(t); }", "D &", "int", true),
+        ("requires(T t) { static_cast<U &>(t); }", "F", "D", true),
+        ("requires(T &t) { static_cast<U &>(t); }", "D", "F", true),
+        ("requires(T t) { static_cast<U>(t); }", "D", "int", true),
+        ("requires(T t) { static_cast<U>(t); }", "int", "F", true),
+        ("requires(T t) { static_cast<U>(t); }", "F *", "D *", true),
+        ("requires(T t) { (U)t; }", "int", "bool", false),
+        ("requires(T t) { (U)t; }", "D", "int", true),
+        ("requires(T t) { U(t); }", "int", "bool", false),
+        ("requires(T t) { U(t); }", "int", "F", true),
+        ("requires(T t) { bool(t); }", "int", "", false),
+        ("requires(T t) { bool(t); }", "P", "", false),
+        ("requires(T t) { bool(t); }", "D", "", true),
+        ("requires(T t) { T(); }", "int", "", false),
+        ("requires(T &&t) { static_cast<T &&>(t); }", "D", "", false),
+        ("requires(T &&t) { static_cast<T &&>(t); }", "X<int>", "", false),
+        ("requires(const T &t) { static_cast<T>(t); }", "D", "", true),
+        ("(requires(const T &t) { static_cast<T &&>(t); } || true)", "D", "", true),
+    ];
+    for (clause, t, u, selects) in cases {
+        let (head, args) = match u {
+            "" => ("class T", t.to_owned()),
+            _ => ("class T, class U", format!("{t}, {u}")),
+        };
+        let concept = format!("template<{head}> concept C = {clause};");
+        concept_selects("built-in", types, &concept, &args, selects);
+    }
+    // The operand of a cast that selects nothing keeps its own account.
+    let source = "struct D {}; D &g(D &);\n\
+        template<class T> concept C = requires(T &t) { static_cast<T &>(g(t)); };\n\
+        static_assert(C<D>);\n";
+    let operand = "<D> rows=1 unaccounted=0 cert=1; made=expr 'g' -> g; \
+        place=written:concept; root[0]=requires (D &t) { }";
+    has_keys("built-in-operand", "C", source, &[operand]);
+}
+
+/// The constraint of a partial specialization that names nothing decides which
+/// specialization is chosen. Where it can select without a token, for a class
+/// or for a specialization, no key of the partial specialization is
+/// certified, refused (`failed`) or chosen.
+#[test]
+fn a_partial_specialization_chosen_without_a_token_is_not_certified() {
+    let source = "struct X { X(); };\n\
+        template<class T> struct Z { static constexpr int n = 1; };\n\
+        template<class T> requires (noexcept(T())) struct Z<T *> { static constexpr int n = 2; };\n\
+        int a[Z<X *>::n];\n\
+        template<class T> constexpr int v = 1;\n\
+        template<class T> requires (noexcept(T())) constexpr int v<T *> = 2;\n\
+        int b[v<X *>];\n\
+        static_assert(sizeof(a) == sizeof(int) && sizeof(b) == sizeof(int));\n";
+    // The clause, and the verdict for an ordinary class and a specialization.
+    let clauses = [
+        ("noexcept(T())", " failed cert=0", " failed cert=0"),
+        ("__is_complete_type(T)", " cert=0", " failed cert=0"),
+        ("__is_convertible(T *, int *)", " failed cert=0", " failed cert=0"),
+        ("__is_constructible(T, int)", " failed cert=0", " failed cert=0"),
+        // The ordinary class is complete, and `int` is no base of any class.
+        ("__is_base_of(int, T)", " failed cert=1", " failed cert=0"),
+        ("requires (T *t) { *t; }", " cert=0", " cert=0"),
+        ("requires (T &t) { sizeof(t); }", " cert=1", " cert=0"),
+    ];
+    let mut every = "struct X { X(); };\n".to_owned();
+    for (i, (clause, ..)) in clauses.iter().enumerate() {
+        every += &format!(
+            "template<class T> struct Y{i} {{ Y{i}(); }};\n\
+             template<class T> struct Z{i} {{}};\n\
+             template<class T> requires ({clause}) struct Z{i}<T *> {{}};\n\
+             template<class T> constexpr int v{i} = 1;\n\
+             template<class T> requires ({clause}) constexpr int v{i}<T *> = 2;\n\
+             Z{i}<X *> a{i}; Z{i}<Y{i}<int> *> b{i};\n\
+             int c{i} = v{i}<X *> + v{i}<Y{i}<char> *>;\n"
+        );
+    }
+    let dir = scratch("constraint-accounts-chosen-partial");
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    std::fs::write(dir.join("b.cpp"), every).unwrap();
+    for level in ["22", "19"] {
+        let text = unplaced(&dump(&dir, "c++20", level, &[], "a.cpp"));
+        let has = |text: &str, name: &str, arg: &str, verdict: &str| {
+            let key = format!("key=partial:{name}<{arg} *> rows=0 unaccounted=0{verdict}\n");
+            assert!(text.contains(&key), "{key} at level {level}\n{text}");
+        };
+        has(&text, "Z", "X", " failed cert=0");
+        has(&text, "v", "X", " failed cert=0");
+        let text = unplaced(&dump(&dir, "c++20", level, &[], "b.cpp"));
+        for (i, (_, class, specialization)) in clauses.iter().enumerate() {
+            has(&text, &format!("Z{i}"), "X", class);
+            has(&text, &format!("v{i}"), "X", class);
+            has(&text, &format!("Z{i}"), &format!("Y{i}<int>"), specialization);
+            has(&text, &format!("v{i}"), &format!("Y{i}<char>"), specialization);
+        }
+    }
+}
+
+/// The constraint of an alias template that names nothing has a key of its
+/// own, and what uses the alias is not certified through it, whether the
+/// constraint holds or not. The key of the alias speaks for its type alone.
+#[test]
+fn a_constrained_alias_template_is_not_certified_without_a_token() {
+    let source = "template<class T> struct Box { using t = T; };\n\
+        #ifdef HOLDS\n\
+        struct F { int i; }; struct N { N() noexcept; };\n\
+        #else\n\
+        struct F; struct N { N(); };\n\
+        #endif\n\
+        template<class T> requires (__is_complete_type(T)) using A4 = Box<T>;\n\
+        template<class T> requires (noexcept(T())) using A5 = Box<T>;\n\
+        template<class T> concept C4 = requires { typename A4<T>; };\n\
+        template<class T> concept C5 = requires { typename A5<T>; };\n\
+        bool c4 = C4<F>, c5 = C5<N>;\n\
+        #ifdef HOLDS\n\
+        static_assert(C4<F> && C5<N>); using D4 = A4<F>; using D5 = A5<N>;\n\
+        #else\n\
+        static_assert(!C4<F> && !C5<N>);\n\
+        #endif\n";
+    let dir = scratch("constraint-accounts-alias");
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    for level in ["22", "19"] {
+        for (define, outcome) in [("-DHOLDS", ""), ("-DREFUSED", " unsatisfied")] {
+            let text = unplaced(&dump(&dir, "c++20", level, &[define], "a.cpp"));
+            for (reader, alias, arg) in [("C4", "A4", "F"), ("C5", "A5", "N")] {
+                let mut lines = vec![
+                    format!("key=sat:{alias}<{arg}> rows=0 unaccounted=1{outcome} cert=0\n"),
+                    format!("key=sat:{reader}<{arg}> rows=0 unaccounted=0{outcome} cert=0\n"),
+                    format!("key=sat:{reader}<{arg}> delegation=sat:{alias}<{arg}>\n"),
+                ];
+                if outcome.is_empty() {
+                    lines.push(format!("key=alias:{alias}<{arg}> rows=0 unaccounted=0 cert=1\n"));
+                }
+                for line in lines {
+                    assert!(text.contains(&line), "{line} at level {level}, {define}\n{text}");
+                }
+            }
+        }
+    }
+}
+
+/// A trait that reads the definition of a specialization completes it, and
+/// what the class is made of is looked up there: another `Tr` flips the
+/// answer. No row or reached key stands for that, so the check counts it,
+/// also beside the name of the class template and in a written head, whether
+/// the constraint forms the specialization (itself, through an alias, as a
+/// base, a member type or an array) or has it as an argument. The definition
+/// of a class written outside templates needs no such record.
+#[test]
+fn a_trait_that_completes_a_specialization_counts() {
+    let types = "struct E {}; struct X { int v; };\n\
+        #ifdef FLIP\n\
+        template<class T> struct Tr { using type = E; };\n\
+        #else\n\
+        template<class T> struct Tr { using type = int; };\n\
+        #endif\n\
+        template<class T> struct P1 { [[no_unique_address]] typename Tr<T>::type t; };\n\
+        template<class T> struct P { struct M { [[no_unique_address]] typename Tr<T>::type t; }; };\n\
+        template<class T> using I = T; template<class T> using A = P1<T>;\n\
+        template<class T> concept Any = true; struct B {};\n\
+        template<class T> struct Z { static constexpr int n = 0; };\n\
+        template<class T> requires (!__is_empty(P1<T>)) struct Z<T *> {\n\
+        static constexpr int n = 1; };\n\
+        int z[Z<X *>::n + 1];\n";
+    // The clause, the argument, whether it counts, and whether it flips.
+    let cases = [
+        ("!__is_empty(P1<T>)", "X", true, true),
+        ("!__is_empty(A<T>)", "X", true, true),
+        ("!__is_empty(I<P1<T>>)", "X", true, true),
+        ("!__is_empty(typename P<T>::M)", "X", true, true),
+        ("Any<T> && !__is_empty(T)", "P1<X>", true, true),
+        ("Any<T> && !__is_empty(T)", "A<X>", true, true),
+        ("Any<T> && !__is_empty(T)", "P<X>::M", true, true),
+        ("Any<T> && !__is_empty(T)", "X", false, false),
+        ("!__is_base_of(B, P1<T>)", "X", true, false),
+        ("!__is_base_of(P1<T>, T)", "X", false, false),
+        ("!__is_final(P1<T>)", "X", true, false),
+        ("!__is_abstract(P1<T>)", "X", true, false),
+        ("!__is_polymorphic(P1<T>)", "X", true, false),
+        ("__is_aggregate(P1<T>[2])", "X", true, false),
+        ("__is_standard_layout(P1<T>)", "X", true, false),
+        ("__is_layout_compatible(P1<T>, P1<T>)", "X", true, false),
+        ("!__is_pointer_interconvertible_base_of(B, P1<T>)", "X", true, false),
+        ("__is_trivially_copyable(P1<T>)", "X", true, false),
+        ("__is_constructible(P1<T>)", "X", true, false),
+        ("!__is_same(P1<T>, T)", "X", false, false),
+        // A pointer or a reference is no class: nothing is completed to say so.
+        ("!__is_empty(P1<T> *)", "X", false, false),
+        ("!__is_empty(P1<T> &)", "X", false, false),
+        ("Any<T> && !__is_empty(T)", "P1<X> *", false, false),
+        ("Any<T> && !__is_empty(T)", "P1<X> &", false, false),
+        ("Any<T> && !__is_base_of(B, T)", "P1<X> &&", false, false),
+        ("Any<T> && !__is_final(T)", "int P1<X>::*", false, false),
+        // Nor is one trait asked of a reference alone.
+        ("Any<T> && !__is_trivially_copyable(T)", "P1<X> &", false, false),
+        ("Any<T> && __is_trivially_copyable(T)", "P1<X> *", false, false),
+    ];
+    let partial = Some("partial:Z<X *>");
+    trait_cases("instantiates", types, &cases, partial);
+}
+
+/// A trait that converts one type to another looks for a base in the class
+/// that a pointer or a reference names, so it completes that class.
+#[test]
+fn a_trait_that_converts_to_a_base_counts() {
+    let types = "struct E {}; struct B {}; struct X {};\n\
+        #ifdef FLIP\n\
+        template<class T> struct Tr { using type = E; };\n\
+        #else\n\
+        template<class T> struct Tr { using type = B; };\n\
+        #endif\n\
+        template<class T> struct D : Tr<T>::type {};\n\
+        template<class T> concept Any = true;\n";
+    let cases = [
+        ("Any<T> && __is_convertible(T, B &)", "D<X> &", true, true),
+        ("Any<T> && __is_convertible(T, B *)", "D<X> *", true, true),
+        ("__is_convertible(D<T> &, B &)", "X", true, true),
+        ("__is_convertible(D<T> *, B *)", "X", true, true),
+        ("__is_constructible(B *, D<T> *)", "X", true, true),
+        ("__is_assignable(B *&, D<T> *)", "X", true, true),
+        ("Any<T> && __is_convertible(int B::*, T)", "int D<X>::*", true, true),
+        // The class is not made from a template.
+        ("Any<T> && !__is_convertible(T, B *)", "X *", false, false),
+        // These complete nothing and are counted all the same: the check
+        // does not compare the two sides.
+        ("Any<T> && __is_convertible(T, T)", "D<X> &", true, false),
+        ("Any<T> && __is_convertible(T, void *)", "D<X> *", true, false),
+    ];
+    trait_cases("converts", types, &cases, None);
+}
+
+/// Checks each clause with its argument at both levels and with both
+/// definitions of `Tr`: whether the key counts a lookup, and whether the
+/// other definition flips the answer. `partial` names a key of the types.
+fn trait_cases(name: &str, types: &str, cases: &[(&str, &str, bool, bool)], partial: Option<&str>) {
+    let dir = scratch(&format!("constraint-accounts-{name}"));
+    let flips = [("-DHOLDS", false), ("-DFLIP", true)];
+    for &(clause, arg, counts, answer_flips) in cases {
+        let source = format!(
+            "{types}template<class T> concept C = {clause};\n\
+             template<class T> int f(T) {{ return C<T>; }} bool c = C<{arg}>;\n"
+        );
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        for level in ["22", "19"] {
+            for (define, flip) in flips {
+                let text = dump(&dir, "c++20", level, &[define], "a.cpp");
+                let found = keys(&text, "C");
+                assert_eq!(found.len(), 1, "{clause}: {found:?}");
+                let verdict = |k: &String| k.split(';').next().unwrap().to_owned();
+                let verdict = verdict(&found[0]);
+                assert_eq!(verdict.contains(" unsatisfied"), flip && answer_flips, "{found:?}");
+                assert_eq!(verdict.ends_with(" cert=0"), counts, "{clause}: {found:?}");
+                assert_eq!(verdict.contains(" unaccounted=1"), counts, "{clause}: {found:?}");
+                let Some(partial) = partial else { continue };
+                let text = unplaced(&text);
+                let failed = if flip { " failed" } else { "" };
+                let partial = format!("key={partial} rows=0 unaccounted=0{failed} cert=0\n");
+                assert!(text.contains(&partial), "{partial} at level {level}\n{text}");
+            }
+        }
+    }
+}
+
+/// The arguments of a key name a specialization, not what completing it looks
+/// up: another `Tr` gives `Y` another base and flips the answer, and the key
+/// reaches no record of that lookup.
+#[test]
+fn a_trait_that_completes_an_argument_counts() {
+    let source = "struct E {}; struct B {};\n\
+        #ifdef FLIP\n\
+        template<class T> struct Tr { using type = E; };\n\
+        #else\n\
+        template<class T> struct Tr { using type = B; };\n\
+        #endif\n\
+        template<class T> struct Y : Tr<T>::type {};\n\
+        template<class T> concept Any = true;\n\
+        template<class T> concept C1 = __is_base_of(B, T);\n\
+        template<class U, class T> concept C2 = Any<T> && __is_base_of(U, T);\n\
+        template<class T> concept C3 = Any<T> && __is_empty(T);\n\
+        template<class U, class T> concept C4 = Any<T> && !__is_base_of(U, T);\n\
+        bool a = C1<Y<int>>, b = C2<B, Y<char>>, c = C3<Y<long>>, d = C4<Y<short>, B>;\n";
+    let dir = scratch("constraint-accounts-argument");
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    for level in ["22", "19"] {
+        for (define, outcome) in [("-DHOLDS", ""), ("-DFLIP", " unsatisfied")] {
+            let text = dump(&dir, "c++20", level, &[define], "a.cpp");
+            let found = keys(&text, "C");
+            let heads: Vec<_> = found.iter().map(|k| k.split(';').next().unwrap()).collect();
+            let counted = "rows=0 unaccounted=1";
+            let expected = [
+                format!("<B, Y<char>> {counted}{outcome} cert=0"),
+                format!("<Y<int>> {counted}{outcome} cert=0"),
+                format!("<Y<long>> {counted} cert=0"),
+                // The first operand is not completed.
+                "<Y<short>, B> rows=0 unaccounted=0 cert=1".to_owned(),
+            ];
+            assert_eq!(heads, expected, "level {level}, {define}");
+        }
+    }
+}
+
+/// Every type trait, asked of an ordinary class, of a specialization that is
+/// not complete yet and of one that is. A trait counts for each of them
+/// unless it is in one of the two lists: one that is let through without a
+/// line here fails this test.
+#[test]
+fn a_type_trait_counts_unless_it_reads_no_function() {
+    // They read the form of the type: they count for none.
+    let form = "__is_same __is_same_as __is_arithmetic __is_array __is_bounded_array __is_class \
+        __is_compound __is_const __is_enum __is_floating_point __is_function __is_fundamental \
+        __is_integral __is_lvalue_reference __is_member_function_pointer \
+        __is_member_object_pointer __is_member_pointer __is_nullptr __is_object __is_pointer \
+        __is_reference __is_referenceable __is_rvalue_reference __is_scalar __is_scoped_enum \
+        __is_signed __is_unbounded_array __is_union __is_unsigned __is_void __is_volatile";
+    // They read the definition of the class: they count for a specialization.
+    let definition = "__is_abstract __is_aggregate __is_base_of __builtin_is_virtual_base_of \
+        __is_empty __is_final __is_layout_compatible __is_pointer_interconvertible_base_of \
+        __is_polymorphic __is_standard_layout";
+    let binary = "__is_base_of __builtin_is_virtual_base_of __is_same __is_same_as \
+        __is_assignable __is_convertible __is_convertible_to __is_layout_compatible \
+        __is_nothrow_assignable __is_nothrow_convertible __is_pointer_interconvertible_base_of \
+        __is_trivially_assignable __reference_binds_to_temporary \
+        __reference_constructs_from_temporary __reference_converts_from_temporary \
+        __builtin_types_compatible_p __builtin_lt_synthesizes_from_spaceship \
+        __builtin_le_synthesizes_from_spaceship __builtin_gt_synthesizes_from_spaceship \
+        __builtin_ge_synthesizes_from_spaceship";
+    // These take an expression and are no `TypeTraitExpr`, or are no word of
+    // this language mode.
+    let other = "__array_rank __array_extent __is_lvalue_expr __is_rvalue_expr \
+        __is_referenceable __builtin_types_compatible_p";
+    let has = |list: &str, name: &str| list.split_whitespace().any(|n| n == name);
+    let traits = || kiln_ast::expr::TypeTrait::all().iter().map(|t| t.spelling());
+    let listed = [form, definition, binary, other].map(|l| l.split_whitespace());
+    assert!(listed.into_iter().flatten().all(|n| traits().any(|t| t == n)));
+    let mut source = "struct D { int m; }; template<int> struct N;\n\
+        template<class T> struct X { int m; };\n\
+        template<class T> struct X<T *> { long m; };\n\
+        inline X<char *> done;\n"
+        .to_owned();
+    let asked: Vec<_> = traits().filter(|t| !has(other, t)).collect();
+    for (i, name) in asked.iter().enumerate() {
+        let operands = if has(binary, name) { "T, T" } else { "T" };
+        source += &format!(
+            "template<class T> concept C{i}_ = {name}({operands}) == 0 || true;\n\
+             static_assert(C{i}_<D> && C{i}_<X<N<{i}> *>> && C{i}_<X<char *>>);\n"
+        );
+    }
+    let dir = scratch("constraint-accounts-every-trait");
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    for level in ["22", "19"] {
+        let text = dump(&dir, "c++20", level, &[], "a.cpp");
+        for (i, name) in asked.iter().enumerate() {
+            let expected = if has(form, name) {
+                vec![]
+            } else if has(definition, name) {
+                vec![format!("<X<N<{i}> *>>"), "<X<char *>>".to_owned()]
+            } else {
+                vec!["<D>".to_owned(), format!("<X<N<{i}> *>>"), "<X<char *>>".to_owned()]
+            };
+            let mut found = keys(&text, &format!("C{i}_"));
+            found.sort();
+            let heads: Vec<_> = found.iter().map(|k| k.split(';').next().unwrap()).collect();
+            let expected: Vec<_> =
+                expected.iter().map(|c| format!("{c} rows=0 unaccounted=1 cert=0")).collect();
+            assert_eq!(heads, expected, "`{name}` at level {level}");
+        }
+    }
+}
+
+/// The type of a constant template parameter can be computed from the other
+/// parameters; its argument has a type of its own, and that one decides:
+/// `sizeof` selects for a specialization, by value or by reference.
+#[test]
+fn the_size_of_a_constant_parameter_is_that_of_its_argument() {
+    let types = "struct A {}; int size(A);\n\
+        template<class T> struct X { char c; };\n\
+        template<class T> struct X<T *> { char c[9]; };\n\
+        extern X<int *> x; extern A a; constexpr X<int *> v{}; constexpr A w{};\n";
+    let cases = [
+        ("template<class T, decltype(size(T())) N> concept C = sizeof(N) == 4;", "A, 0", false),
+        (
+            "template<class T, decltype(size(T())) N> concept C = sizeof(decltype((N))) == 4;",
+            "A, 0",
+            false,
+        ),
+        ("template<class T, X<T> &N> concept C = sizeof(N) == 9;", "int *, x", true),
+        ("template<class T, T &N> concept C = sizeof(N) == 1;", "A, a", false),
+        ("template<class T, X<T> N> concept C = sizeof(N) == 9;", "int *, v", true),
+        ("template<auto N> concept C = sizeof(N) == 9;", "v", true),
+        ("template<auto N> concept C = sizeof(N) == 1;", "w", false),
+        ("template<auto &N> concept C = sizeof(N) == 9;", "x", true),
+        ("template<decltype(auto) N> concept C = sizeof(N) == 9;", "(x)", true),
+        ("template<decltype(auto) N> concept C = sizeof(N) == 4;", "4", false),
+        ("template<auto... N> concept C = ((sizeof(N) > 0) && ...);", "4, 'c'", false),
+        ("template<auto... N> concept C = ((sizeof(N) > 0) && ...);", "4, v, 'c'", true),
+        ("template<auto &... N> concept C = ((sizeof(N) > 0) && ...);", "a, x", true),
+    ];
+    for (concept, args, selects) in cases {
+        concept_selects("constant-parameter", types, concept, args, selects);
+    }
+}
+
 /// A constraint that also names something has the same unaccounted lookup in
 /// an abbreviated function template and in a generic lambda. In a written
 /// template-head it is accounted for its names alone (WP-5788).

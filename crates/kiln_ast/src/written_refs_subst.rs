@@ -879,9 +879,11 @@ impl WrittenRefs {
     /// else can charge its key for (spec/ast.md §18.14.11): no region entry
     /// stands for it, and one that fails leaves no row. For a constraint
     /// that names nothing that needs an account, in any form; for one that
-    /// also has such a name, only in the forms of
+    /// also has such a name, in the forms of
     /// [`trivial::is_abbreviated_or_lambda`] and for an implicit deduction
-    /// guide, whatever form its class template and constructor have.
+    /// guide, whatever form its class template and constructor have, and in
+    /// any form for a trait that completes a class made from a template
+    /// (`__is_empty(X<T>)`).
     pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         if d.kind != SubstKind::Satisfaction {
             return false;
@@ -890,8 +892,14 @@ impl WrittenRefs {
             return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
         }
         let target = Self::subst_written_decl(ast, d.template);
-        (trivial::is_abbreviated_or_lambda(ast, target) || trivial::is_implicit_guide(ast, target))
-            && trivial::constraints_can_select(ast, target, d, trivial::Named::Accounted)
+        let named = if trivial::is_abbreviated_or_lambda(ast, target)
+            || trivial::is_implicit_guide(ast, target)
+        {
+            trivial::Named::Accounted
+        } else {
+            trivial::Named::Read
+        };
+        trivial::constraints_can_select(ast, target, d, named)
     }
 
     /// The written declaration whose region answers for `d`, when no entry
