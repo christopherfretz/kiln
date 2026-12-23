@@ -1841,3 +1841,81 @@ fn implicit_equality_accounts_the_clause_of_the_three_way_comparison() {
          place=spec-entry:operator; root[0]=N::w",
     );
 }
+
+/// A clause with a dependent name and with a selection that has no token
+/// (here the conversion function that `bool(q)` calls) is not certified in
+/// any of the forms of a lambda or of an implicit `operator==`: the region of
+/// the clause has no entry that asks for the row of the selected function.
+#[test]
+fn a_selection_without_a_token_leaves_a_lambda_or_an_equality_uncertified() {
+    const LAMBDA: &str = "requires (requires { typename decltype(u)::x; bool(u); }) { return 1; }";
+    const EQUALITY: &str = "requires (requires(T q) { typename T::x; bool(q); }) = default;";
+    let forms = [
+        ("lambda", "operator()", "template<class T> int f(T t) { return [](T u) LAMBDA(t); }", 1),
+        (
+            "generic",
+            "operator()",
+            "template<class T> int f(T t) { return [](auto u) LAMBDA(t); }",
+            1,
+        ),
+        (
+            "conversion",
+            "operator int",
+            "template<class T> int f(T) { int (*p)(T) = [](T u) LAMBDA; return 0; }",
+            1,
+        ),
+        (
+            "conversion-generic",
+            "operator auto",
+            "template<class T> int f(T) { int (*p)(T) = [](auto u) LAMBDA; return 0; }",
+            1,
+        ),
+        (
+            "expansion",
+            "operator()",
+            "template<class T> int f(T t) { template for (auto x : {t, t}) { [](auto u) LAMBDA(t); } return 0; }",
+            2,
+        ),
+        (
+            "expansion-conversion",
+            "operator auto",
+            "template<class T> int f(T t) { template for (auto x : {t, t}) { int (*p)(T) = [](auto u) LAMBDA; } return 0; }",
+            2,
+        ),
+        (
+            "equality",
+            "operator==",
+            "template<class T> struct W { int v; std::strong_ordering operator<=>(const W&) const EQUALITY };\n\
+             template<class T> int f(T) { return W<T>{1} == W<T>{1}; }",
+            1,
+        ),
+        (
+            "equality-friend",
+            "operator==",
+            "template<class T> struct W { int v; friend std::strong_ordering operator<=>(const W&, const W&) EQUALITY };\n\
+             template<class T> int f(T) { return W<T>{1} == W<T>{1}; }",
+            1,
+        ),
+    ];
+    let mut certified = Vec::new();
+    for (name, of, form, count) in forms {
+        let form = form.replace("LAMBDA", LAMBDA).replace("EQUALITY", EQUALITY);
+        let source = format!(
+            "{ORDERING}struct V {{ using x = int; constexpr operator bool() const {{ return true; }} }};\n\
+             {form}\nint a = f(V());\n"
+        );
+        for level in ["22", "19"] {
+            let dir = scratch(&format!("constraint-accounts-mixed-{name}-{level}"));
+            std::fs::write(dir.join("t.cpp"), &source).unwrap();
+            let found = keys(&dump(&dir, "c++26", level, &[], "t.cpp"), of);
+            assert_eq!(found.len(), count, "{name}, level {level}: {found:?}");
+            certified.extend(
+                found
+                    .into_iter()
+                    .filter(|k| !k.contains(" cert=0"))
+                    .map(|k| format!("{name}, level {level}: {k}")),
+            );
+        }
+    }
+    assert!(certified.is_empty(), "{certified:#?}");
+}
