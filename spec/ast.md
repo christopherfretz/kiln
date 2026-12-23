@@ -20515,6 +20515,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   the clause has on the class template or on the constructor (WP-5685): the
   key of the constructor or of the class template can be certified where its
   guide's is not.
+  A parameter that the guide of a member class template names in the place of
+  the class template's own is judged as that one is, by its argument.
   A trait that looks into a class made from a template completes it, which is
   a substitution without a record of its own. It counts beside a name too, and
   in a written template-head: `!__is_empty(X<T>)`, where the constraint forms

@@ -3510,7 +3510,7 @@ where one does not, as it does entries that are not in ascending order
 (`validate_defaulted_cmps`). The section's layout is unchanged, but what
 a unit stores is not: a kiln before WP-5557 evaluated a template's
 comparison, and wrote its bodies and rows, with the operators
-argument-dependent lookup alone finds. So the image version is 231 and
+argument-dependent lookup alone finds. So the image version became 231 and
 that of the carried constants 12 (see their encoding above): an importer
 replays the source of a module file with an older image and computes the
 constants of an older section again.

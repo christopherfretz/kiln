@@ -340,6 +340,12 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
                 .is_none_or(|t| known(ast, t, args) == Known::Open),
             TraitReads::Functions => true,
         },
+        // The guide of a member class template names its own constant
+        // parameter where the constructor names the class template's.
+        ExprKind::SubstNonTypeTemplateParmExpr => {
+            known(ast, n.ty(), args) < Known::Finished
+                && constant_parameter(ast, e).is_none_or(|p| args.get(p) < Known::Finished)
+        }
         // A form not proven to select nothing, and any kind added later.
         _ => true,
     }
@@ -493,12 +499,17 @@ fn known(ast: &Ast, mut t: QualType, args: &Arguments) -> Known {
     at.reach(Known::Open)
 }
 
-/// The depth and index of the constant template parameter `e` names. Its
-/// type can be any dependent type (`decltype(g(T()))`), but its argument has
-/// one that [`arg_known`] looks at.
+/// The depth and index of the constant template parameter `e` names, or
+/// that a deduction guide names in the place of another one. Its type can be
+/// any dependent type (`decltype(g(T()))`), but its argument has one that
+/// [`arg_known`] looks at.
 fn constant_parameter(ast: &Ast, mut e: ExprId) -> Option<(u32, u32)> {
-    while ast.exprs.get(e).kind() == ExprKind::ParenExpr {
-        e = ast.exprs.operand(e);
+    loop {
+        e = match ast.exprs.get(e).kind() {
+            ExprKind::ParenExpr => ast.exprs.operand(e),
+            ExprKind::SubstNonTypeTemplateParmExpr => ast.exprs.subst_replacement(e),
+            _ => break,
+        };
     }
     let named = ast.exprs.get(e);
     if named.kind() != ExprKind::DeclRefExpr {

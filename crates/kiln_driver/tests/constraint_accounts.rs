@@ -2638,6 +2638,69 @@ fn a_guides_key_counts_a_selection_without_a_token() {
     }
 }
 
+/// The guide of a member class template names its own parameters where the
+/// constructor names those of the class template. `sizeof` of such a
+/// constant parameter selects like that of a parameter of a class template
+/// outside of a class: by the type its argument has, whatever the class
+/// template around it was given (WP-5685).
+#[test]
+fn a_member_class_templates_guide_judges_its_own_parameters() {
+    let types = "struct Meta {};\n\
+        struct X : Meta { using t = int; static constexpr bool k = true; int i = 0; };\n\
+        template<class T> struct Box { static constexpr bool k = true; int i = 0; };\n\
+        struct Y { using t = Box<int>; static constexpr bool k = true; };\n\
+        inline constexpr X cx{}; inline constexpr Box<int> cb{};\n";
+    let size = "T::k && sizeof(N) != 0";
+    // The constant parameter, the enclosing argument, the clause, the
+    // argument of `T`, and whether the key's account is closed.
+    for (parm, outer, clause, arg, closed) in [
+        ("int N = 0", "int", size, "X", true),
+        ("int N = 0", "int", size, "Box<int>", true),
+        ("int N = 0", "Box<int>", size, "X", true),
+        ("int N = 0", "int", "T::k && sizeof((N)) != 0", "X", true),
+        ("typename T::t N = typename T::t()", "int", size, "X", true),
+        ("typename T::t N = typename T::t()", "int", size, "Y", false),
+        ("O N = O{}", "int", size, "X", true),
+        ("O N = O{}", "X", size, "X", true),
+        ("O N = O{}", "Box<int>", size, "X", false),
+        ("O N = cx", "const X &", size, "X", true),
+        ("O N = cb", "const Box<int> &", size, "X", false),
+        ("int N = 0", "int", "T::k && sizeof(T) != 0", "X", true),
+        ("int N = 0", "int", "T::k && sizeof(T) != 0", "Box<int>", false),
+        ("int N = 0", "int", "T::k && __is_base_of(Meta, T)", "X", true),
+        ("int N = 0", "int", "T::k && !__is_base_of(Meta, T)", "Box<int>", false),
+        ("int N = 0", "int", "!__is_base_of(Meta, T)", "Box<int>", false),
+        // Nothing to account for: no key.
+        ("int N = 0", "int", "__is_base_of(Meta, T)", "X", true),
+    ] {
+        let class =
+            format!("template<class T, {parm}> struct I {{ I(T) requires ({clause}) {{}} }};");
+        for (form, source) in [
+            (
+                "member",
+                format!(
+                    "template<class O> struct M {{ {class} }};\n{arg} d; M<{outer}>::I i{{d}};\n"
+                ),
+            ),
+            ("control", format!("using O = {outer};\n{class}\n{arg} d; I i{{d}};\n")),
+        ] {
+            let dir = scratch(&format!("constraint-accounts-guide-parameter-{form}"));
+            std::fs::write(dir.join("a.cpp"), format!("{types}{source}")).unwrap();
+            for level in ["22", "19"] {
+                let text = dump(&dir, "c++20", level, &[], "a.cpp");
+                let found = keys(&text, "deduction guide");
+                let account =
+                    if closed { " unaccounted=0 cert=1" } else { " unaccounted=1 cert=0" };
+                let what = format!("{form}: {parm}, {outer}, {clause}, {arg}, level {level}");
+                assert_eq!(found.len(), usize::from(!closed || clause.contains("::k")), "{what}");
+                for key in found {
+                    assert!(key.split(';').next().unwrap().ends_with(account), "{what}: {key}");
+                }
+            }
+        }
+    }
+}
+
 /// The guide of a member class template that is itself constrained checks
 /// that clause without the enclosing arguments (WP-5676, which has to turn
 /// this): its key claims no account, and the clause is not complete.
