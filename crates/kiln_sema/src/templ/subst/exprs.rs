@@ -3204,10 +3204,11 @@ impl Substituter<'_, '_, '_> {
             // `this` is of the current instantiation.
             let this = self.sema.ast.exprs.get(self.sema.ignore_paren_casts(base)).kind()
                 == ExprKind::CXXThisExpr;
-            return if this || self.sema.plain_object_class(bt, arrow).is_none() {
-                PatternObject::Known
-            } else {
-                PatternObject::Class
+            // So is an object of the template's own class in a friend.
+            let class = self.sema.plain_object_class(bt, arrow);
+            return match class {
+                Some(c) if !this && !self.sema.is_template_pattern_class(c) => PatternObject::Class,
+                _ => PatternObject::Known,
             };
         }
         let canon = t.canonical(obj);
