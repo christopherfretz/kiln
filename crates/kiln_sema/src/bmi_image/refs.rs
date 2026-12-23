@@ -50,7 +50,10 @@ use kiln_ast::written_refs::{
     TemplateIdRecognitionBasis, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
     UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
-use kiln_ast::written_refs::{CallerEvent, FormedType, InstReach, LookupMark, MARK_IMPORTED};
+use kiln_ast::written_refs::{
+    CallerEvent, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, FormedType, InstReach, LookupMark,
+    MARK_IMPORTED,
+};
 use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -110,6 +113,9 @@ const REF_PATH_BYTES: usize = 4 + 1;
 const PATTERN_PATH_BYTES: usize = 8 + 1;
 const DECLARED_BYTES: usize = 2 * 4;
 const FORMED_BYTES: usize = 2 * 4 + 1;
+/// The smallest definition-only record and one of its routes.
+const DEF_ONLY_BYTES: usize = 4 + 2 + 4;
+const DEF_ONLY_ROUTE_BYTES: usize = 3 * 4;
 /// `formed` kinds (spec/ast.md §18.12.10 (b), WP-5450).
 const FORMED_CLASS: u8 = 0;
 const FORMED_DEPENDENT: u8 = 1;
@@ -153,6 +159,20 @@ pub(super) struct AdlSetRec {
     list: Vec<u32>,
     bringer_ends: Vec<u32>,
     bringers: Vec<u32>,
+}
+
+/// The definition-only routes of one entry (spec/ast.md §18.16.9,
+/// WP-5764). The namespace steps are written out: nothing here refers to
+/// the pools of the proven routes.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(super) struct DefOnlyRec {
+    entry: u32,
+    /// Index in [`DefOnlySite::ALL`].
+    site: u8,
+    /// `ROUTES_COMPLETE`, `ROUTES_AMBIGUOUS`.
+    flags: u8,
+    /// `(found, scope, steps)` declaration words.
+    routes: Vec<(u32, u32, Vec<QualStepRec>)>,
 }
 
 /// One lookup route in a route set: `tag` (`0 = Ordinary`, `1 = AdlNamespace`,
@@ -400,6 +420,9 @@ pub(super) struct RefsRec {
     /// (spec/ast.md §18.12.10 (b), WP-5450). A class the image does not
     /// carry is written `FORMED_DEPENDENT` (fail closed).
     formed: Vec<(u32, u8, u32)>,
+    /// The definition-only routes of member-access qualifier components,
+    /// strictly sorted by entry (spec/ast.md §18.16.9, WP-5764).
+    def_only: Vec<DefOnlyRec>,
     /// Carried function-prototype `ParmVar`s and their canonical text-owning
     /// declarations (spec/ast.md §18.3.2, WP-4702).
     proto_params: Vec<ProtoParamRec>,
@@ -930,6 +953,40 @@ impl Writer<'_, '_, '_> {
         })
     }
 
+    fn ref_qual_step(&self, step: QualStep) -> Option<QualStepRec> {
+        match step {
+            QualStep::Udir(d) => self.ref_word(d).map(QualStepRec::Udir),
+            QualStep::Inline(d) => self.ref_word(d).map(QualStepRec::Inline),
+            QualStep::AnonRecord(d) => self.ref_word(d).map(QualStepRec::AnonRecord),
+        }
+    }
+
+    /// The definition-only routes of `entry`, incomplete when the image
+    /// does not carry a declaration they name: they are no evidence that
+    /// would be worth refusing the image for.
+    fn ref_def_only(&self, entry: u32, set: &DefOnlyRoutes) -> DefOnlyRec {
+        let routes: Option<Vec<_>> = set
+            .routes
+            .iter()
+            .map(|r| {
+                let steps = r.steps.iter().map(|&step| self.ref_qual_step(step));
+                Some((
+                    self.ref_word(r.found)?,
+                    self.ref_word(r.scope)?,
+                    steps.collect::<Option<_>>()?,
+                ))
+            })
+            .collect();
+        let site = set.site as u8;
+        match routes {
+            Some(routes) if set.complete => {
+                let flags = ROUTES_COMPLETE | if set.ambiguous { ROUTES_AMBIGUOUS } else { 0 };
+                DefOnlyRec { entry, site, flags, routes }
+            }
+            _ => DefOnlyRec { entry, site, flags: 0, routes: Vec::new() },
+        }
+    }
+
     fn ref_qual_path(
         &self,
         path: QualPath,
@@ -948,11 +1005,7 @@ impl Writer<'_, '_, '_> {
             .written_refs
             .qual_path_steps(path)
             .iter()
-            .map(|&step| match step {
-                QualStep::Udir(d) => self.ref_word(d).map(QualStepRec::Udir),
-                QualStep::Inline(d) => self.ref_word(d).map(QualStepRec::Inline),
-                QualStep::AnonRecord(d) => self.ref_word(d).map(QualStepRec::AnonRecord),
-            })
+            .map(|&step| self.ref_qual_step(step))
             .collect::<Option<Vec<_>>>()?;
         let i = out.route_qual_paths.len() as u32;
         out.route_qual_paths.push(steps);
@@ -1171,6 +1224,7 @@ impl Writer<'_, '_, '_> {
                 out.declared.push([entry, decl]);
             }
             out.formed.extend(t.formed(id).map(|f| self.formed_rec(entry, f)));
+            out.def_only.extend(t.def_only_routes(id).map(|set| self.ref_def_only(entry, set)));
             out.entries.push(EntryRec {
                 words,
                 role: r.role as u8,
@@ -2739,16 +2793,7 @@ fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
     }
     b.len(t.route_qual_paths.len());
     for path in &t.route_qual_paths {
-        b.len(path.len());
-        for &step in path {
-            let (tag, word) = match step {
-                QualStepRec::Udir(w) => (0, w),
-                QualStepRec::Inline(w) => (1, w),
-                QualStepRec::AnonRecord(w) => (2, w),
-            };
-            b.u8(tag);
-            b.u32(word);
-        }
+        encode_qual_steps(b, path);
     }
     b.len(t.route_sets.len());
     for rs in &t.route_sets {
@@ -2874,6 +2919,18 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         b.u32(entry);
         b.u8(kind);
         b.u32(decl);
+    }
+    b.len(t.def_only.len());
+    for set in &t.def_only {
+        b.u32(set.entry);
+        b.u8(set.site);
+        b.u8(set.flags);
+        b.len(set.routes.len());
+        for (found, scope, steps) in &set.routes {
+            b.u32(*found);
+            b.u32(*scope);
+            encode_qual_steps(b, steps);
+        }
     }
     encode_proto_params(b, &t.proto_params);
     b.len(t.dtor_companions.len());
@@ -3363,17 +3420,7 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         t.route_chains.push(words);
     }
     for _ in 0..r.count(4)? {
-        let n = r.count(QUAL_STEP_BYTES)?;
-        let mut steps = Vec::with_capacity(n);
-        for _ in 0..n {
-            steps.push(match r.u8()? {
-                0 => QualStepRec::Udir(r.u32()?),
-                1 => QualStepRec::Inline(r.u32()?),
-                2 => QualStepRec::AnonRecord(r.u32()?),
-                _ => return bad("bad namespace lookup path step"),
-            });
-        }
-        t.route_qual_paths.push(steps);
+        t.route_qual_paths.push(decode_qual_steps(r)?);
     }
     for _ in 0..r.count(ROUTE_SET_BYTES)? {
         let flags = r.u8()?;
@@ -3507,6 +3554,33 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     Ok(Refs::Table(Box::new(t)))
 }
 
+fn encode_qual_steps(b: &mut Wr, steps: &[QualStepRec]) {
+    b.len(steps.len());
+    for &step in steps {
+        let (tag, word) = match step {
+            QualStepRec::Udir(w) => (0, w),
+            QualStepRec::Inline(w) => (1, w),
+            QualStepRec::AnonRecord(w) => (2, w),
+        };
+        b.u8(tag);
+        b.u32(word);
+    }
+}
+
+fn decode_qual_steps(r: &mut Rd<'_>) -> Res<Vec<QualStepRec>> {
+    let n = r.count(QUAL_STEP_BYTES)?;
+    let mut steps = Vec::with_capacity(n);
+    for _ in 0..n {
+        steps.push(match r.u8()? {
+            0 => QualStepRec::Udir(r.u32()?),
+            1 => QualStepRec::Inline(r.u32()?),
+            2 => QualStepRec::AnonRecord(r.u32()?),
+            _ => return bad("bad namespace lookup path step"),
+        });
+    }
+    Ok(steps)
+}
+
 #[allow(clippy::too_many_lines, reason = "decodes refs tail subtables in fixed wire order")]
 fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(REF_PATH_BYTES)? {
@@ -3520,6 +3594,15 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(FORMED_BYTES)? {
         t.formed.push((r.u32()?, r.u8()?, r.u32()?));
+    }
+    for _ in 0..r.count(DEF_ONLY_BYTES)? {
+        let (entry, site, flags) = (r.u32()?, r.u8()?, r.u8()?);
+        let n = r.count(DEF_ONLY_ROUTE_BYTES)?;
+        let mut routes = Vec::with_capacity(n);
+        for _ in 0..n {
+            routes.push((r.u32()?, r.u32()?, decode_qual_steps(r)?));
+        }
+        t.def_only.push(DefOnlyRec { entry, site, flags, routes });
     }
     for _ in 0..r.count(PROTO_PARAM_BYTES)? {
         t.proto_params.push(ProtoParamRec {
@@ -3886,6 +3969,25 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     Ok(())
 }
 
+/// The definition-only records name entries without routes, once each, and
+/// only a complete record lists routes or is ambiguous (spec/ast.md
+/// §18.16.9, WP-5764).
+fn def_only_ok(img: &Image, t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
+    t.def_only.windows(2).all(|w| w[0].entry < w[1].entry)
+        && t.def_only.iter().all(|set| {
+            t.entries.get(set.entry as usize).is_some_and(|e| e.words[8] == NONE)
+                && usize::from(set.site) < DefOnlySite::ALL.len()
+                && set.flags & !(ROUTES_COMPLETE | ROUTES_AMBIGUOUS) == 0
+                && (set.flags & ROUTES_COMPLETE != 0 || (set.flags == 0 && set.routes.is_empty()))
+                && set.routes.iter().all(|(found, scope, steps)| {
+                    let mut seen = FxHashSet::default();
+                    word_ok(*found)
+                        && word_ok(*scope)
+                        && steps.iter().all(|&s| seen.insert(s) && qual_step_ok(img, s))
+                })
+        })
+}
+
 fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
     let d_ok = |w: u32| w == NONE || word_ok(w);
     let path_ok = |w: u32| w == NONE || (w as usize) < t.route_qual_paths.len();
@@ -3935,28 +4037,30 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
     ok_sets && ok_route_sets && ok_chains
 }
 
+fn is_namespace(img: &Image, w: u32) -> bool {
+    img.decls.get(w as usize).is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
+}
+
+fn qual_step_ok(img: &Image, step: QualStepRec) -> bool {
+    match step {
+        QualStepRec::Udir(w) => img
+            .decls
+            .get(w as usize)
+            .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. })),
+        QualStepRec::Inline(w) => is_namespace(img, w) && img.scopes.is_inline_namespace(w),
+        QualStepRec::AnonRecord(w) => super::anon::anon_class(img, w),
+    }
+}
+
 fn qual_paths_ok(img: &Image, t: &RefsRec) -> bool {
-    let namespace = |w: u32| {
-        img.decls.get(w as usize).is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
-    };
     let mut unique_paths = FxHashSet::default();
     t.route_qual_paths.iter().all(|path| {
         !path.is_empty() && unique_paths.insert(path.as_slice()) && {
             let mut seen = FxHashSet::default();
-            path.iter().all(|&step| {
-                seen.insert(step)
-                    && match step {
-                        QualStepRec::Udir(w) => img
-                            .decls
-                            .get(w as usize)
-                            .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. })),
-                        QualStepRec::Inline(w) => namespace(w) && img.scopes.is_inline_namespace(w),
-                        QualStepRec::AnonRecord(w) => super::anon::anon_class(img, w),
-                    }
-            })
+            path.iter().all(|&step| seen.insert(step) && qual_step_ok(img, step))
         }
     }) && t.route_sets.iter().flat_map(|set| &set.routes).all(|r| match r.tag {
-        4 => r.a == LEX_TU || namespace(r.a),
+        4 => r.a == LEX_TU || is_namespace(img, r.a),
         5 => member_route_class_ok(img, r.a),
         _ => true,
     })
@@ -4368,6 +4472,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ref_paths_ok(img, t, &word_ok, ne)
         && ok_declared
         && ok_formed
+        && def_only_ok(img, t, &word_ok)
         && ok_dtor_companions
         && ok_place_attempts
         && ok_deduction_inputs
@@ -5012,6 +5117,7 @@ impl Sema<'_, '_> {
             };
             self.ast.written_refs.note_formed(pushed[entry as usize], f);
         }
+        self.image_def_only(t, &pushed, &dec);
         let spec_ids = self.image_specs(t, &pushed, (&dec, &set, &route_ids));
         self.image_spec_misses(t, &dec, &loc);
         self.mark_imported_specs(&spec_ids);
@@ -5318,6 +5424,52 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn image_qual_step(
+        &self,
+        step: QualStepRec,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) -> Option<QualStep> {
+        Some(match step {
+            QualStepRec::Udir(w) => QualStep::Udir(dec(w)?),
+            QualStepRec::Inline(w) => QualStep::Inline(self.ast.first(dec(w)?)),
+            QualStepRec::AnonRecord(w) => QualStep::AnonRecord(self.ast.primary_context(dec(w)?)),
+        })
+    }
+
+    /// The definition-only routes of the image's entries (spec/ast.md
+    /// §18.16.9, WP-5764), incomplete where a declaration is not in the
+    /// importing unit.
+    fn image_def_only(
+        &mut self,
+        t: &RefsRec,
+        pushed: &[WrittenRefId],
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) {
+        for rec in &t.def_only {
+            let site = DefOnlySite::ALL[usize::from(rec.site)];
+            let route = |(found, scope, steps): &(u32, u32, Vec<QualStepRec>)| {
+                Some(DefOnlyRoute {
+                    found: dec(*found)?,
+                    scope: self.ast.first(dec(*scope)?),
+                    steps: steps
+                        .iter()
+                        .map(|&step| self.image_qual_step(step, dec))
+                        .collect::<Option<_>>()?,
+                })
+            };
+            let set = match rec.routes.iter().map(route).collect::<Option<_>>() {
+                Some(routes) if rec.flags & ROUTES_COMPLETE != 0 => DefOnlyRoutes {
+                    site,
+                    complete: true,
+                    ambiguous: rec.flags & ROUTES_AMBIGUOUS != 0,
+                    routes,
+                },
+                _ => DefOnlyRoutes::incomplete(site),
+            };
+            self.ast.written_refs.set_def_only_routes(pushed[rec.entry as usize], set);
+        }
+    }
+
     fn image_qual_paths(
         &mut self,
         t: &RefsRec,
@@ -5328,15 +5480,7 @@ impl Sema<'_, '_> {
             .map(|path| {
                 let steps = path
                     .iter()
-                    .map(|&step| {
-                        Some(match step {
-                            QualStepRec::Udir(w) => QualStep::Udir(dec(w)?),
-                            QualStepRec::Inline(w) => QualStep::Inline(self.ast.first(dec(w)?)),
-                            QualStepRec::AnonRecord(w) => {
-                                QualStep::AnonRecord(self.ast.primary_context(dec(w)?))
-                            }
-                        })
-                    })
+                    .map(|&step| self.image_qual_step(step, dec))
                     .collect::<Option<Vec<_>>>()?;
                 Some(self.ast.written_refs.intern_qual_steps(&steps))
             })
@@ -7299,6 +7443,48 @@ mod tests {
             let bytes = encode(&img);
             assert!(decode(&bytes).is_err());
             assert!(decode_with(&bytes, false).is_ok());
+        }
+    }
+
+    /// WP-5764: definition-only routes keep their own steps and are refused
+    /// beside routes, with an unknown site form or flag, and when an
+    /// incomplete record lists routes.
+    #[test]
+    fn def_only_routes_round_trip_and_validate() {
+        type Corrupt = (&'static str, fn(&mut RefsRec));
+        let mut img = with_ref_paths();
+        let dir = img.decls.len() as u32 - 1;
+        let t = table(&mut img);
+        assert_eq!(t.entries[0].words[8], NONE);
+        let route = (1, LEX_TU, vec![QualStepRec::Udir(dir)]);
+        t.def_only = vec![
+            DefOnlyRec { entry: 0, site: 2, flags: ROUTES_COMPLETE, routes: vec![route] },
+            DefOnlyRec { entry: 3, site: 0, flags: 0, routes: Vec::new() },
+        ];
+        t.entries[3].words[8] = NONE;
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let corrupt: [Corrupt; 11] = [
+            ("unsorted", |t| t.def_only.swap(0, 1)),
+            ("twice", |t| t.def_only[1].entry = 0),
+            ("past the entries", |t| t.def_only[1].entry = 4),
+            ("beside routes", |t| t.entries[0].words[8] = 0),
+            ("unknown site form", |t| t.def_only[0].site = 3),
+            ("unknown flag", |t| t.def_only[0].flags |= 4),
+            ("incomplete with routes", |t| t.def_only[0].flags = 0),
+            ("incomplete and ambiguous", |t| t.def_only[1].flags = ROUTES_AMBIGUOUS),
+            ("found past the records", |t| t.def_only[0].routes[0].0 = 1000),
+            ("non-directive step", |t| t.def_only[0].routes[0].2[0] = QualStepRec::Udir(0)),
+            ("repeated step", |t| {
+                let step = t.def_only[0].routes[0].2[0];
+                t.def_only[0].routes[0].2.push(step);
+            }),
+        ];
+        for (what, mutate) in corrupt {
+            let mut bad = img.clone();
+            mutate(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "{what}");
+            assert!(decode_with(&bytes, false).is_ok(), "{what}: skipped when recording off");
         }
     }
 

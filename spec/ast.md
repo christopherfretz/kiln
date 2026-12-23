@@ -14709,7 +14709,13 @@ After `exp=` (§18.6), in this order and each only when present:
   for an empty complete route set (member or built-in selection), or
   comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
   (a directive chain joined by `>`, §18.16.4, WP-3961),
-  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`.
+  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`;
+- `def-only=<site>:<routes>` (§18.16.9, WP-5764): the entry's
+  definition-only routes. `<site>` is `dependent-object`,
+  `templated-class` or `dependent-base`; `<routes>` is spelled like the
+  value of `routes=` (`incomplete`, `none`, or `ord(...)` / `qual(...)`
+  items). No line has both fields, and the field never contains the text
+  `routes=`.
 
 #### 18.7.6 Cost
 
@@ -24860,7 +24866,9 @@ although a `Complete` route on such a qualifier does not imply that
 requalification certifies the row when the access itself stays dependent —
 while names inside a member-access qualifier's template-argument list or
 `decltype(...)` specifier and `::`-rooted qualifiers after `.`/`->` keep
-their routes; WP-5523),
+their routes; WP-5523; the namespace or type components excluded because a
+specialization can look them up again have definition-only routes instead,
+§18.16.9),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
 (including `using enum` of a scoped enumeration) stay `NotInScope`.
@@ -26221,6 +26229,92 @@ runs on a shared host, and 10 to 66 ms with an empty set. All four
 answered `No`.
 
 The tests are in `using_declaration_routes/stay_declarations.rs`.
+
+#### 18.16.9 Definition-only routes (WP-5764)
+
+The first name of a member-access qualifier (`this->legacy::B::m()`) is
+looked up in the class of the object first ([basic.lookup.qual.general]/2).
+Where that class is dependent or can get members from a dependent base, a
+specialization can find something else there than the definition context
+found, so neither that component nor one behind it has lookup routes
+(§18.16.1, WP-5523). `WrittenRefs::def_only_routes(id)` returns what the
+definition context did find, for a client that wants to propose a new
+spelling:
+
+```rust
+pub struct DefOnlyRoutes {
+    pub site: DefOnlySite,           // why the routes are not proven
+    pub complete: bool,              // else a route could not be computed
+    pub ambiguous: bool,
+    pub routes: Box<[DefOnlyRoute]>, // in lookup order; empty unless complete
+}
+pub struct DefOnlyRoute {
+    pub found: DeclId,               // as lookup returned it, like Route::found
+    pub scope: DeclId,               // first component: where `found` appears;
+                                     // later ones: the namespace before it
+    pub steps: Box<[QualStep]>,      // the namespace steps from scope to found
+}
+```
+
+**What they say.** The target is what lookup in the definition context
+finds, nothing else: it is no statement about any specialization, and no
+guess at one. In
+
+```cpp
+namespace legacy { struct B { int m(); }; }
+namespace AL = legacy;
+template <class T> int g(T t) { return t.AL::B::m(); }
+```
+
+the definition-only route of `AL` is the namespace alias also where `T` has
+a member `AL` and `g<T>` calls a member of that. A client proves the
+result of an edit some other way, per specialization.
+
+**Which entries.** Exactly those which WP-5523 excludes from the proven
+routes and whose lookup found a namespace member: the unrooted first
+component of a qualifier after `.` or `->` for which one of the forms below
+holds, and every component rooted at it. The form is decided once, for the
+first component, and is the same for all components behind it. Where several
+hold, the first in this order is recorded:
+
+- `DependentObject`: the object's type is dependent and not the current
+  instantiation (`t.legacy::B::m()`);
+- `TemplatedClass`: the object's class is declared in a dependent context
+  and is not the current instantiation: a local class of a template, or a
+  nested, sibling or not yet defined member class. A local class with a
+  dependent base, used outside its own members, has this form;
+- `DependentBase`: the object's class is the current instantiation and has a
+  base of dependent type, itself or through a base (`this->`, `(*this).`).
+
+A component that the object's class itself provided (an
+injected-class-name, a member type) has no definition-only routes, like it
+has no routes for a concrete object. A `::`-rooted qualifier, a name inside
+a template argument list or a `decltype(...)` specifier, and a qualifier on
+an object that is none of the three have proven routes and no
+definition-only ones.
+
+**Kept apart from proven routes.** The records have their own table, types
+and storage. For such an entry `routes(id)` is empty, `route_set_id(id)` is
+`None` and `route_state(id)` is `NotInScope`, so invariant P, the
+requalification queries and their certificates, the using-declaration and
+using-directive evidence, and the accounts of keys answer as if there were
+no record. No entry has both kinds. Computing a definition-only route
+interns nothing in the pools of the proven routes: the ids of every other
+row, route and key do not depend on it.
+
+**Carriage.** PCH snapshots carry the table (`WrittenRefsSection::def_only`,
+`FORMAT_VERSION` 362) and module declaration images do (`def_only` in
+`refs`, `IMAGE_VERSION` 238); a replayed module records it again. A
+section with an entry out of range or out of order, an entry that also has
+routes, an unknown site form, or an incomplete record with routes is
+refused. A record naming a declaration that the image does not carry is
+written as incomplete, and never makes the image unavailable.
+
+Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
+`crates/kiln_ast/src/written_refs_carry.rs`
+(`def_only_routes_stay_apart_and_validate`, `def_only_routes_intern_nothing`),
+`crates/kiln_sema/src/bmi_image/refs.rs`
+(`def_only_routes_round_trip_and_validate`).
 
 ### 18.17 Lookup-time marks (WP-3918)
 

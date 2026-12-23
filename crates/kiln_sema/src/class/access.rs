@@ -7,6 +7,7 @@
 //! object's class ([class.protected]).
 
 use kiln_ast::decl::{Access, DeclKind, FriendKind};
+use kiln_ast::written_refs::DefOnlySite;
 use kiln_ast::{DeclId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -413,8 +414,8 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Whether an object of class `c` makes an unrooted member-access qualifier
-    /// after `.`/`->` dependent for route recording (WP-5523).
+    /// Why an object of class `c` makes an unrooted member-access qualifier
+    /// after `.`/`->` dependent for route recording (WP-5523, WP-5764).
     ///
     /// A concrete class (not declared in a dependent context) is never
     /// dependent. A templated class `c` is dependent unless all three hold:
@@ -425,7 +426,9 @@ impl Sema<'_, '_> {
     /// (iii) no base of `c` (directly or transitively) has a dependent type
     ///       (no look-through of member-class bases of the current
     ///       instantiation; any missing definition or depth cap fails closed).
-    pub(crate) fn member_class_is_dependent_qualifier_scope(&self, c: DeclId) -> bool {
+    ///
+    /// The first condition that fails names the site form.
+    pub(crate) fn member_class_def_only_site(&self, c: DeclId) -> Option<DefOnlySite> {
         let first = self.ast.first(c);
         let def_opt = self.ast.definition(c);
         let templated = self.ast.decls.get(first).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
@@ -433,13 +436,13 @@ impl Sema<'_, '_> {
                 self.ast.decls.get(d).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
             });
         if !templated {
-            return false;
+            return None;
         }
-        let Some(def) = def_opt else { return true };
+        let Some(def) = def_opt else { return Some(DefOnlySite::TemplatedClass) };
         if !self.encloses(c, self.ctx) && !self.in_declarator_scope_of(c) {
-            return true;
+            return Some(DefOnlySite::TemplatedClass);
         }
-        self.has_dependent_bases_fail_closed(def, 0)
+        self.has_dependent_bases_fail_closed(def, 0).then_some(DefOnlySite::DependentBase)
     }
 
     fn has_dependent_bases_fail_closed(&self, c: DeclId, depth: u32) -> bool {

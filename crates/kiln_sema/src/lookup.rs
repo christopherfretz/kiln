@@ -306,9 +306,10 @@ pub(crate) struct WrittenWalkScratch {
     /// `member_qualifier_first` in the object's class rather than in the
     /// enclosing namespace scope (WP-5497).
     pub nns_member_class_found: bool,
-    /// True when the most recent identifier NNS component was an unrooted first
-    /// component after `.`/`->` on a type-dependent object (WP-5523).
-    pub nns_dep_member_first: bool,
+    /// Set when the most recent identifier NNS component was an unrooted first
+    /// component after `.`/`->` that a specialization can look up again: why
+    /// it can (WP-5523, WP-5764).
+    pub nns_dep_member_first: Option<kiln_ast::written_refs::DefOnlySite>,
     /// True while `note_written_type_found` is recording an elaborated-type-specifier
     /// referring to an existing tag (`struct S *p;`, role `Type`), which stays
     /// outside plain scope-walk route recording (WP-5497).
@@ -319,10 +320,11 @@ pub(crate) struct WrittenWalkScratch {
     /// typo-corrected template names), which stay `NotInScope` and must not
     /// trigger invariant P (WP-5497).
     pub non_plain_walk_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
-    /// Unrooted first NNS rows after `.`/`->` on a type-dependent object; any
-    /// subsequent component rooted at one of these entries also skips qualified
-    /// route recording (WP-5523).
-    pub dep_member_nns_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
+    /// Unrooted first NNS rows after `.`/`->` that a specialization can look
+    /// up again, with the reason; they and any later component rooted at one
+    /// get definition-only routes instead of routes (WP-5523, WP-5764).
+    pub dep_member_nns_entries:
+        FxHashMap<kiln_ast::written_refs::WrittenRefId, kiln_ast::written_refs::DefOnlySite>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

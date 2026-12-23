@@ -11,6 +11,7 @@ use kiln_ast::templates::{Requirement, TemplateParmInfo};
 use kiln_ast::types::{
     ArgView, Nns, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeKind, TypeView,
 };
+use kiln_ast::written_refs::DefOnlySite;
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -323,7 +324,7 @@ impl Sema<'_, '_> {
     ) -> Option<(DeclId, NnsId)> {
         self.written_walk_prov.nns_found_shadow = None;
         self.written_walk_prov.nns_member_class_found = false;
-        self.written_walk_prov.nns_dep_member_first = false;
+        self.written_walk_prov.nns_dep_member_first = None;
         if let Some((p, pn)) = prefix
             && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
@@ -335,22 +336,13 @@ impl Sema<'_, '_> {
         let scope = self.templ.member_scope.take();
         let scope_dep = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
         let chain = self.templ.member_dependent_chain.take();
-        let dep_member_qual = prefix.is_none()
-            && (scope_dep
-                || match scope {
-                    Some(MemberScope::Dependent) => true,
-                    Some(MemberScope::Class(c)) => {
-                        self.member_class_is_dependent_qualifier_scope(c)
-                    }
-                    None => false,
-                });
+        let dep_member_qual =
+            if prefix.is_none() { self.def_only_site(scope_dep, scope) } else { None };
         if prefix.is_none()
             && let Some(scope) = scope
             && let Some(r) = self.member_qualifier_first(scope, name, loc)
         {
-            if dep_member_qual {
-                self.written_walk_prov.nns_dep_member_first = true;
-            }
+            self.written_walk_prov.nns_dep_member_first = dep_member_qual;
             return r.ok();
         }
         // `t.acme::Only::` on a dependent object whose `acme` the
@@ -402,9 +394,9 @@ impl Sema<'_, '_> {
         if in_chain {
             self.templ.member_dependent_chain = Some(n);
         }
-        if dep_member_qual {
+        if dep_member_qual.is_some() {
             self.written_walk_prov.nns_member_class_found = true;
-            self.written_walk_prov.nns_dep_member_first = true;
+            self.written_walk_prov.nns_dep_member_first = dep_member_qual;
         }
         Some((ctx, n))
     }
@@ -480,6 +472,23 @@ impl Sema<'_, '_> {
         // `MemberScope::Class(c)`) stay excluded.
         self.written_walk_prov.member_scope_dependent =
             matches!(self.templ.member_scope, Some(MemberScope::Dependent));
+    }
+
+    /// Why a specialization can look the first component of a member-access
+    /// qualifier up again, `None` when the definition context's answer holds
+    /// for every one (WP-5523; spec/ast.md §18.16.9, WP-5764): `dependent`
+    /// and `scope` are the state [`Sema::begin_member_qualifier`] left.
+    pub(crate) fn def_only_site(
+        &self,
+        dependent: bool,
+        scope: Option<MemberScope>,
+    ) -> Option<DefOnlySite> {
+        match scope {
+            _ if dependent => Some(DefOnlySite::DependentObject),
+            Some(MemberScope::Dependent) => Some(DefOnlySite::DependentObject),
+            Some(MemberScope::Class(c)) => self.member_class_def_only_site(c),
+            None => None,
+        }
     }
 
     /// Saves and clears the active member-access qualifier state while parsing

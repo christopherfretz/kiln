@@ -27,6 +27,7 @@
 //! | `formed.rows`, `formed.classes`, `formed.reasons` (as `formed_rows`, `formed_classes`, `formed_reasons`) | state: what each class or alias template-id row formed (§18.12.10 (b), WP-5450) |
 //! | `formed.max_decl` | rebuilt from `formed.classes` |
 //! | `udir_candidates`, `token_less_udir_candidates` | state: the candidate routes through using-directives of the ordinary lookups of non-dependent calls, operators and literal operators (§18.16.7, WP-5417); token-less ids follow the compaction |
+//! | `def_only` | state: the definition-only routes of member-access qualifier components (§18.16.9, WP-5764) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `proto_param_owners` | state: canonical text-owning declarations of function-prototype `ParmVar`s (§18.3.2, WP-4702) |
@@ -58,18 +59,19 @@ use super::template_id::TemplateIdTable;
 use super::{
     AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
     DeduceRegions, DeductionExtra, DeductionInput, DeductionInputId, DeductionParamInput,
-    DeductionParamKind, DelegationRole, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder,
-    FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KeySpelling,
-    KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete,
-    QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT,
-    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
-    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
-    RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace, SmallIds, SpecMiss, SpecRef,
-    SpecRefId, SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TemplateIdRecognition,
-    TokenLessCause, TokenLessId, TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec,
-    UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    DeductionParamKind, DefOnlyRoutes, DelegationRole, ExtentChargeEvent, ExtentDropDeclKind,
+    ExtentDropHolder, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach,
+    KeySpelling, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry, PatternNode,
+    PlaceIncomplete, QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD,
+    REF_DEPENDENT, REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK,
+    REF_FOLDED_OPERAND, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE,
+    RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind,
+    RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace,
+    SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD,
+    TOKEN_LESS_DEPENDENT, TemplateIdRecognition, TokenLessCause, TokenLessId, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -103,6 +105,9 @@ pub struct WrittenRefsSection {
     udir_candidates: Vec<(WrittenRefId, RouteSetId)>,
     /// The same for live token-less selections, by their carried ids.
     token_less_udir_candidates: Vec<(TokenLessId, RouteSetId)>,
+    /// The definition-only routes of member-access qualifier components,
+    /// strictly sorted by entry (§18.16.9, WP-5764).
+    def_only: Vec<(WrittenRefId, DefOnlyRoutes)>,
     unrecorded: Vec<Unrecorded>,
     leads: Vec<RefLead>,
     /// Companion destructor `Type` rows linked to their primary destructor
@@ -415,6 +420,7 @@ impl WrittenRefs {
                 v.sort_unstable_by_key(|&(k, _)| k);
                 v
             },
+            def_only: self.def_only_entries().map(|(id, set)| (id, set.clone())).collect(),
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             dtor_companions: self.dtor_companions.clone(),
@@ -1228,6 +1234,23 @@ impl WrittenRefs {
         Ok(())
     }
 
+    /// An entry with definition-only routes has no routes of its own
+    /// (§18.16.9, WP-5764).
+    fn validate_def_only(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let has_routes = |id: WrittenRefId| {
+            s.extra
+                .binary_search_by_key(&id, |&(k, _)| k)
+                .is_ok_and(|i| s.extra[i].1.routes.is_some())
+        };
+        let ok = s.def_only.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.def_only.iter().all(|(id, set)| {
+                id.index() < s.entries.len()
+                    && !has_routes(*id)
+                    && WrittenRefs::def_only_well_formed(set)
+            });
+        if ok { Ok(()) } else { Err("malformed definition-only routes") }
+    }
+
     /// [`from_section`](Self::from_section) but the keyed table (left
     /// empty).
     #[allow(
@@ -1245,6 +1268,7 @@ impl WrittenRefs {
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
+        Self::validate_def_only(&s)?;
         let formed = FormedTable::from_section(
             std::mem::take(&mut s.formed_rows),
             std::mem::take(&mut s.formed_classes),
@@ -1337,6 +1361,7 @@ impl WrittenRefs {
             spec_ord_routes: s.spec_ord_routes.into_iter().collect(),
             udir_candidates: s.udir_candidates.into_iter().collect(),
             token_less_udir_candidates: s.token_less_udir_candidates.into_iter().collect(),
+            def_only: s.def_only.into_iter().collect(),
             found_rows: s.found_rows,
             found_sets: s.found_sets,
             found_decls: s.found_decls,
@@ -1973,7 +1998,9 @@ impl Ast {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::written_refs::{DeductionStep, RefLookup, RefQualifier, RefRole};
+    use crate::written_refs::{
+        DeductionStep, DefOnlyRoute, DefOnlySite, RefLookup, RefQualifier, RefRole, RouteState,
+    };
     use kiln_source::Span;
 
     fn entry(q: RefQualifier) -> WrittenRef {
@@ -5017,6 +5044,97 @@ mod tests {
         let mut check_ast = new_ast();
         let mut rd = Reader::new(&oob_bytes);
         assert!(check_ast.get_written_refs(&mut rd, (true, true), 0).is_err());
+    }
+
+    /// No entry, recorded or read from a file, holds proven and
+    /// definition-only routes together (§18.16.9, WP-5764).
+    #[test]
+    fn def_only_routes_stay_apart_and_validate() {
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        let nns = WrittenRef { role: RefRole::Nns, ..entry(RefQualifier::NONE) };
+        let route = DefOnlyRoute { found: tu, scope: tu, steps: [QualStep::Udir(tu)].into() };
+        let set = DefOnlyRoutes {
+            site: DefOnlySite::DependentBase,
+            complete: true,
+            ambiguous: false,
+            routes: [route].into(),
+        };
+        refs.set_on(true);
+        let w = refs.push(nns).unwrap();
+        refs.set_on(false);
+        refs.set_def_only_routes(w, set.clone());
+        assert_eq!(refs.def_only_routes(w), None, "nothing is recorded when off");
+        refs.set_on(true);
+        refs.set_def_only_routes(w, set.clone());
+        // Definition-only routes never replace proven ones.
+        let proven = refs.push(nns).unwrap();
+        let rs = refs.intern_routes(&[], &[], ROUTES_COMPLETE);
+        refs.set_routes(proven, rs);
+        refs.set_def_only_routes(proven, set.clone());
+        assert_eq!(refs.def_only_routes(proven), None);
+        assert_eq!(refs.route_state(proven), RouteState::Complete);
+        let mark = refs.mark(ast.decls.len());
+        let refs = &mut ast.written_refs;
+        let gone = refs.push(nns).unwrap();
+        refs.set_def_only_routes(gone, set.clone());
+        refs.truncate(mark);
+        assert_eq!(refs.def_only_routes(gone), None);
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        assert_eq!(rd.remaining(), 0);
+        for refs in [&ast.written_refs, &back.written_refs] {
+            assert_eq!(refs.def_only_entries().collect::<Vec<_>>(), [(w, &set)]);
+            assert_eq!(refs.route_state(w), RouteState::NotInScope);
+            assert!(refs.routes(w).is_empty());
+        }
+
+        let refs = &ast.written_refs;
+        let refused = |f: &dyn Fn(&mut WrittenRefsSection)| {
+            let mut bad = refs.section();
+            f(&mut bad);
+            assert!(WrittenRefs::from_section(bad, true).is_err());
+        };
+        refused(&|s| s.def_only.push((WrittenRefId::from_index(9), set.clone())));
+        refused(&|s| s.def_only.push((w, set.clone())));
+        refused(&|s| s.def_only.push((proven, set.clone())));
+        refused(&|s| s.def_only[0].1.complete = false);
+    }
+
+    /// Recording definition-only routes leaves the ids of the proven
+    /// routes' interned paths alone (§18.16.9, WP-5764).
+    #[test]
+    fn def_only_routes_intern_nothing() {
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        refs.set_on(true);
+        let nns = WrittenRef { role: RefRole::Nns, ..entry(RefQualifier::NONE) };
+        let w = refs.push(nns).unwrap();
+        let old = refs.intern_qual_steps(&[QualStep::Udir(tu)]);
+        let mark = refs.route_path_mark();
+        let d = DeclId::new(7);
+        let udir = refs.intern_udir_path(&[tu, d]);
+        let steps = [QualStep::Udir(tu), QualStep::Udir(d)];
+        let path = refs.intern_qual_steps(&steps);
+        let routes = [
+            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir, path } },
+            Route { found: tu, kind: RouteKind::Qualified { ns: tu, path: old } },
+        ];
+        refs.record_def_only_routes(w, DefOnlySite::TemplatedClass, mark, &routes, ROUTES_COMPLETE);
+        let set = refs.def_only_routes(w).unwrap();
+        assert_eq!(*set.routes[0].steps, steps);
+        assert_eq!(*set.routes[1].steps, [QualStep::Udir(tu)]);
+        assert_eq!((refs.udir_chain_count(), refs.route_set_count()), (0, 0));
+        // The next proven route gets the ids it had without the entry.
+        assert_eq!(refs.intern_qual_steps(&[QualStep::Udir(tu)]), old);
+        assert_eq!(refs.intern_qual_steps(&[QualStep::Udir(d)]), path);
+        assert_eq!(refs.intern_udir_path(&[tu, d]), udir);
+        assert_eq!(refs.udir_path(&udir.unwrap()), [tu, d]);
     }
 
     #[test]
