@@ -50,17 +50,24 @@ fn unmarked(dump: &str) -> String {
 
 /// The dump of a use of the declarations `hdr`, which are read as text,
 /// from a PCH snapshot and from a module image: the same each time, except
-/// for the discarded-only marks, which a snapshot does not carry (§18.14.14).
+/// for the discarded-only marks: a snapshot does not carry them (§18.14.14),
+/// so a unit that restores one prints only those of its own calls.
 fn dump_each_way(name: &str, std: &[&str], level: &str, keys: bool, hdr: &str) -> String {
+    dump_split(name, std, level, keys, hdr, "int main() { return use(); }\n")
+}
+
+/// As [`dump_each_way`], with `main` after the declarations `hdr`. The
+/// declarations have C++ language linkage in the module, so that `main` can
+/// define a class they declare ([module.unit]/7).
+fn dump_split(name: &str, std: &[&str], level: &str, keys: bool, hdr: &str, main: &str) -> String {
     let dir = scratch(&format!("{name}-{}-{keys}", &level[15..]));
-    let main = "int main() { return use(); }\n";
     std::fs::write(dir.join("hdr.h"), hdr).unwrap();
     std::fs::write(dir.join("text.cpp"), format!("#include \"hdr.h\"\n{main}")).unwrap();
     std::fs::write(dir.join("pch.cpp"), format!("// the PCH\n{main}")).unwrap();
     std::fs::write(dir.join("import.cpp"), format!("import m;\n{main}")).unwrap();
     std::fs::write(
         dir.join("m.cppm"),
-        "module;\nexport module m;\nexport {\n#include \"hdr.h\"\n}\n",
+        "module;\nexport module m;\nexport extern \"C++\" {\n#include \"hdr.h\"\n}\n",
     )
     .unwrap();
 
@@ -76,7 +83,7 @@ fn dump_each_way(name: &str, std: &[&str], level: &str, keys: bool, hdr: &str) -
     let (pch, log) = with(&["-fsyntax-only", DUMP, "-v", "-include-pch", "hdr.pch", "pch.cpp"]);
     assert!(log.contains("snapshot matches; restoring it"), "{name} {level}:\n{log}");
     assert_eq!(
-        pch,
+        unmarked(&pch),
         unmarked(&text),
         "{name} {level} keys={keys}: the PCH's table is not the text's"
     );
@@ -193,5 +200,444 @@ inline int use() { return f<S>(0) + f<S>(0); }
             keys[0].ends_with("#signature/e1 rows=3 unaccounted=1 failed cert=0"),
             "{level}:\n{dump}"
         );
+    }
+}
+
+/// The three ways a call of a function template can fail inside a closure of
+/// its signature: a name no row can hold, a reflected name, a member name.
+/// The name, the language arguments, the return type and the key's account.
+const FAILED_CALLS: [(&str, &[&str], &str, &str); 3] = [
+    (
+        "lost",
+        &["-std=c++20"],
+        "decltype([]<class U>(U) -> decltype(sizeof(int[requires { dv<U *>()->U::nope::~nope(); } ? 1 : -1])) { return 0; }(t))",
+        "rows=2 unaccounted=1 failed cert=0",
+    ),
+    (
+        "reflect",
+        &["-std=c++26", "-freflection"],
+        "decltype([]<class U>(U) -> decltype((void)^^U::nope, 0) { return 0; }(t))",
+        "rows=0 unaccounted=1 failed cert=0",
+    ),
+    (
+        "member",
+        &["-std=c++20"],
+        "decltype([](auto *p) -> decltype(p->nope) { return 0; }(&t))",
+        "rows=1 unaccounted=0 failed cert=1",
+    ),
+];
+
+/// The lines of `dump` that describe a key, without those that name a use of
+/// it (its places and its discarded-only marks).
+///
+/// The key of `f` itself is left out: whether it exists depends on the number
+/// of calls (WP-5696, pinned by [`the_key_of_an_attempt_that_makes_a_closure`]).
+fn key_lines(dump: &str) -> Vec<&str> {
+    let mut k: Vec<_> = dump
+        .lines()
+        .filter(|l| l.starts_with("keys  key=") && !l.starts_with("keys  key=deduce:f("))
+        .filter(|l| !l.contains(" place=") && !l.contains(" discarded-only="))
+        .collect();
+    k.sort_unstable();
+    k
+}
+
+/// A failed call substitutes the signature again each time, with a closure
+/// of its own, and the attempts share one key (spec/ast.md §18.14.1): that of
+/// a unit which calls once, wherever the calls are.
+#[test]
+fn equal_failed_calls_share_one_key() {
+    for (name, std, ret, account) in FAILED_CALLS {
+        let hdr = |uses: &str| {
+            format!(
+                "template <class T> T dv();\nstruct S {{ using type = S; }};\n\
+                 template <class T> constexpr auto f(T t) -> {ret} {{ return 1; }}\n\
+                 constexpr int f(...) {{ return 0; }}\n\
+                 {uses}\n"
+            )
+        };
+        let (once, more) = ("inline int use() { return f(S{}); }", "f(S{}) + f(S{}) + use()");
+        let thrice = "inline int use() { return f(S{}) + f(S{}) + f(S{}); }";
+        for level in LEVELS {
+            let test = format!("wp5613-share-{name}");
+            let one = dump_each_way(&format!("{test}-1"), std, level, true, &hdr(once));
+            let one = key_lines(&one);
+            let rows: Vec<_> = one.iter().filter(|l| l.contains(" rows=")).collect();
+            assert_eq!(rows.len(), 1, "{name} {level}:\n{one:#?}");
+            assert!(rows[0].ends_with(&format!("#signature/e0 {account}")), "{level}: {}", rows[0]);
+            assert!(rows[0].starts_with("keys  key=deduce:f<S>("), "{level}: {}", rows[0]);
+            // All in the header, then one there and two after it.
+            let three = dump_each_way(&format!("{test}-3"), std, level, true, &hdr(thrice));
+            assert_eq!(key_lines(&three), one, "{name} {level}, three calls");
+            let main = format!("int main() {{ return {more}; }}\n");
+            let split = dump_split(&format!("{test}-s"), std, level, true, &hdr(once), &main);
+            assert_eq!(key_lines(&split), one, "{name} {level}, calls on both sides");
+        }
+    }
+}
+
+/// Pins a known gap (WP-5696): the failed attempt of `f` that makes the
+/// closure commits no key for `f`, and a repeat, which makes none, commits one
+/// if the first counted a miss. With the gap closed every line here has the
+/// same answer for one, two and three calls.
+#[test]
+fn the_key_of_an_attempt_that_makes_a_closure() {
+    const THIN: Option<&str> = Some("#signature/e0 rows=0 unaccounted=1 failed cert=0");
+    const FULL: Option<&str> = Some("#signature/e0 rows=2 unaccounted=1 failed cert=0");
+    // A name without a row, and the same without a closure.
+    let lost = "sizeof(int[requires { dv<T *>()->T::nope::~nope(); } ? 1 : -1])";
+    let cases = [
+        ("lost", format!("[](auto) -> decltype({lost}) {{ return 0; }}(t)"), [None, THIN, THIN]),
+        ("member", "[](auto x) -> decltype(x.nope) { return 0; }(t)".into(), [None, None, None]),
+        ("twin", lost.into(), [FULL, FULL, FULL]),
+    ];
+    for (name, ret, accounts) in cases {
+        for (calls, account) in
+            ["f(S{})", "f(S{}) + f(S{})", "f(S{}) + f(S{}) + f(S{})"].into_iter().zip(accounts)
+        {
+            let hdr = format!(
+                "template <class T> T dv();\nstruct S {{ using type = S; }};\n\
+                 template <class T> constexpr auto f(T t) -> decltype({ret}) {{ return 1; }}\n\
+                 constexpr int f(...) {{ return 0; }}\n\
+                 inline int use() {{ return {calls}; }}\n"
+            );
+            for level in LEVELS {
+                let test = format!("wp5613-made-{name}");
+                let dump = dump_each_way(&test, &["-std=c++20"], level, true, &hdr);
+                let rows = lines(&dump, " rows=");
+                let keys: Vec<_> =
+                    rows.iter().filter(|l| l.starts_with("keys  key=deduce:f(")).collect();
+                assert_eq!(keys.len(), account.iter().len(), "{name} {level} {calls}:\n{dump}");
+                for (key, account) in keys.iter().zip(account) {
+                    assert!(key.ends_with(account), "{name} {level} {calls}: {key}");
+                }
+            }
+        }
+    }
+}
+
+/// Other arguments are another attempt, and the closures of one signature
+/// keep their places in it in every attempt.
+#[test]
+fn failed_calls_with_other_arguments_have_other_keys() {
+    let hdr = "\
+struct S { int one; };
+struct Q { int one; };
+template <class T> constexpr auto f(T t) -> decltype([](auto *p) -> decltype(p->one) { return 0; }(&t), [](auto *p) -> decltype(p->two) { return 0; }(&t)) { return 1; }
+template <class T> constexpr auto g(T t) -> decltype([](auto *p) -> decltype(p->two) { return 0; }(&t), 0) { return 1; }
+constexpr int f(...) { return 0; }
+constexpr int g(...) { return 0; }
+inline int use() { return f(S{}) + f(Q{}) + f(S{}) + g(S{}) + g(Q{}) + g(S{}); }
+";
+    for level in LEVELS {
+        let dump = dump_each_way("wp5613-args", &["-std=c++20"], level, true, hdr);
+        let mut heads: Vec<_> = lines(&dump, " rows=")
+            .into_iter()
+            .map(|l| {
+                let (key, account) = l.split_once("#signature/e0 ").expect("a signature key");
+                assert_eq!(account, "rows=1 unaccounted=0 failed cert=1", "{level}: {l}");
+                let owner = key["keys  key=deduce:".len()..].split('(').next().unwrap();
+                let (_, op) = key.split_once("::operator()").expect("a call operator");
+                let ordinal = &key[key.len() - op.len() - "(lambda #1)::operator()".len()..];
+                format!("{owner} {}", &ordinal[.."(lambda #1)".len()])
+            })
+            .collect();
+        heads.sort_unstable();
+        let want = ["f<Q> (lambda #2)", "f<S> (lambda #2)", "g<Q> (lambda #1)", "g<S> (lambda #1)"];
+        assert_eq!(heads, want, "{level}:\n{dump}");
+    }
+}
+
+/// An alias, a default template argument and a parameter type that complete
+/// past a name no row can hold must have a key: it counts the miss.
+#[test]
+fn completed_substitution_past_an_unrowed_name_counts_a_miss() {
+    let lost = "decltype(sizeof(int[!requires { dv<T *>()->T::nope::~nope(); } ? 1 : -1]))";
+    let hdr = format!(
+        "\
+template <class T> T dv();
+struct S {{}};
+template <class T> using al = {lost};
+template <class T, class U = {lost}> struct D {{ static constexpr int v = 1; }};
+template <class T, {lost} N> struct N1 {{ static constexpr int v = 1; }};
+template <class T, class = void> struct P {{ static constexpr int v = 0; }};
+template <class T> struct P<T, decltype((void)al<T>())> {{ static constexpr int v = 1; }};
+inline int use() {{ return (int)al<S>() + D<S>::v + N1<S, 1>::v + P<S>::v; }}
+"
+    );
+    for level in LEVELS {
+        let _ = dump_each_way("wp5613-complete", &["-std=c++20"], level, false, &hdr);
+        let dump = dump_each_way("wp5613-complete", &["-std=c++20"], level, true, &hdr);
+        for kind in ["alias:al", "default:", "nttp-type:"] {
+            let keys = lines(&dump, " rows=");
+            let key: Vec<_> =
+                keys.iter().filter(|l| l["keys  key=".len()..].starts_with(kind)).collect();
+            assert_eq!(key.len(), 1, "{level} {kind}:\n{dump}");
+            // The rejected `nope` and `->`, which have no row, and the miss.
+            assert!(key[0].ends_with("rows=2 unaccounted=3 cert=0"), "{level}: {}", key[0]);
+            let id = &key[0][..key[0].len() - "rows=2 unaccounted=3 cert=0".len()];
+            assert!(dump.contains(&format!("{id}unaccounted-misses=1\n")), "{level}:\n{dump}");
+        }
+    }
+}
+
+/// The shared key keeps the first attempt's content. A later attempt with
+/// another outcome or failure marks it `diverged` (spec/ast.md §18.14.12), as
+/// for `h`, which has no closure; an equal one does not. The first attempt can
+/// be in the snapshot or the image and the second after it.
+#[test]
+fn a_shared_key_is_diverged_by_a_different_attempt_only() {
+    const EQUAL: &str = "rows=1 unaccounted=0 failed cert=1";
+    const DIVERGED: &str = "rows=1 unaccounted=1 diverged failed cert=0";
+    let cases = [
+        // The class is completed in between: fails, then succeeds.
+        ("pass", "", "p->nope", "struct S { int nope; };", DIVERGED),
+        // Fails, then fails on another name.
+        ("other", "", "p->yes, p->nope", "struct S { int yes; };", DIVERGED),
+        // Fails twice on the same name.
+        ("equal", "", "p->nope", "struct Other { int nope; };", EQUAL),
+        // Argument-dependent lookup finds a function only the second time.
+        ("adl", "", "adl(p)", "constexpr int adl(S *) { return 1; }", DIVERGED),
+        ("adl-other", "", "adl(p), p->nope", "constexpr int adl(S *) { return 1; }", DIVERGED),
+        ("adl-not-viable", "", "adl(p)", "constexpr int adl(int, S *) { return 1; }", DIVERGED),
+        ("adl-equal", "", "adl(p)", "constexpr int lda(S *) { return 1; }", EQUAL),
+        // It finds one that cannot be called both times; then a second one too.
+        (
+            "adl-second",
+            "constexpr int adl(S *, int) { return 1; }",
+            "adl(p)",
+            "constexpr int adl(S *, int, int) { return 1; }",
+            EQUAL,
+        ),
+        (
+            "adl-fits",
+            "constexpr int adl(S *, int) { return 1; }",
+            "adl(p)",
+            "constexpr int adl(S *) { return 1; }",
+            DIVERGED,
+        ),
+    ];
+    for (name, before, body, between, account) in cases {
+        let hdr = format!(
+            "\
+namespace N {{ struct S; {before} }}
+extern N::S *s;
+template <class T> constexpr auto f(T *t) -> decltype([](auto *p) -> decltype({body}) {{ return 1; }}(t)) {{ return 1; }}
+constexpr int f(...) {{ return 0; }}
+template <class T> constexpr auto h(T *p) -> decltype({body}) {{ return 1; }}
+constexpr int h(...) {{ return 0; }}
+inline int early() {{ return f(s) + h(s); }}
+"
+        );
+        let between = format!("namespace N {{ {between} }}");
+        let late = "inline int late() { return f(s) + h(s); }";
+        let main = "int main() { return early() + late(); }\n";
+        for level in LEVELS {
+            let test = format!("wp5613-diverged-{name}");
+            let check = |dump: &str, account: &str| {
+                let rows = lines(dump, " rows=");
+                assert_eq!(rows.len(), 2, "{name} {level}:\n{dump}");
+                for (row, key) in rows.iter().zip(["deduce:f<N::S>(", "deduce:h("]) {
+                    assert!(row["keys  key=".len()..].starts_with(key), "{name} {level}: {row}");
+                    assert!(
+                        row.ends_with(&format!("#signature/e0 {account}")),
+                        "{name} {level}: {row}"
+                    );
+                }
+            };
+            let run = |part: &str, hdr: &str, main: &str| {
+                dump_split(&format!("{test}-{part}"), &["-std=c++20"], level, true, hdr, main)
+            };
+            let one = "int main() { return early(); }\n";
+            check(&run("one", &hdr, one), EQUAL);
+            check(&run("in", &format!("{hdr}{between}\n{late}\n"), main), account);
+            check(&run("split", &hdr, &format!("{between}\n{late}\n{main}")), account);
+        }
+    }
+}
+
+/// A closure call as the type of a template's own parameter, and as a value
+/// in a partial specialization's arguments: with either switch alone and with
+/// both, in every kind of template, for a generic, a constrained and an
+/// ordinary lambda.
+///
+/// Clang rejects the two partial specializations (a type-dependent value in
+/// their arguments) and kiln accepts them: if it comes to reject them too,
+/// they go from this program.
+#[test]
+fn a_closure_call_in_a_template_head_has_a_finite_name() {
+    let lambdas = [
+        ("plain", "[](T *) { return 1; }((T *)nullptr)"),
+        ("generic", "[](auto *p) { return 1; }((T *)nullptr)"),
+        ("member", "[](auto *p) -> decltype(p->size) { return 1; }((T *)nullptr)"),
+        ("constrained", "[](auto *p) requires C<decltype(p)> { return 1; }((T *)nullptr)"),
+        ("head", "[]<C X>(X p) requires C<X> { return 1; }((T *)nullptr)"),
+    ];
+    for (name, e) in lambdas {
+        let hdr = format!(
+            "\
+struct S {{ int size; }};
+struct No {{}};
+template <class P> concept C = requires(P p) {{ p->size; }};
+template <class T, decltype({e}) V = 1> constexpr int f(int) {{ return V; }}
+template <class T> constexpr int f(...) {{ return 0; }}
+template <class T, decltype({e}) V = 1> struct A {{ static constexpr int v = V; }};
+template <class T, decltype({e}) V = 1> constexpr int var = V;
+template <class T, int = 1> struct M {{ static constexpr int v = 0; }};
+template <class T> struct M<T, {e}> {{ static constexpr int v = 1; }};
+template <class T, int = 1> constexpr int part = 0;
+template <class T> constexpr int part<T, {e}> = 1;
+inline int use() {{ return f<S>(0) + f<S>(0) + f<No>(0) + A<S>::v + var<S> + M<S>::v + part<S>; }}
+"
+        );
+        for level in LEVELS {
+            let test = format!("wp5613-head-{name}");
+            let _ = dump_each_way(&test, &["-std=c++20"], level, false, &hdr);
+            let dump = dump_each_way(&test, &["-std=c++20"], level, true, &hdr);
+            assert!(!key_lines(&dump).is_empty(), "{name} {level}");
+            let dir = scratch(&format!("{test}-{}-alone", &level[15..]));
+            std::fs::write(dir.join("a.cpp"), &hdr).unwrap();
+            let _ = run(&dir, &["-std=c++20", level, KEYS, "-fsyntax-only", "a.cpp"]);
+        }
+    }
+}
+
+/// Every place of a lambda-expression that can hold another one, as the
+/// template head, the parameters, the rest of the declarator and the body.
+/// `%E` is a call of the inner closure, `%T` its type. The last member says
+/// whether a failure there fails the substitution around the lambda.
+///
+/// The nested lambda of the last body is not the returned expression: level
+/// 19 gives such a call the type `void` when its return type holds a third
+/// lambda (WP-5700).
+const PLACES: [(&str, &str, &str, &str, bool); 15] = [
+    ("<class X, %T N = 1>", "X *p", "", "return 0;", true),
+    ("<class X, int N = %E>", "X *p", "", "return 0;", true),
+    ("<class X, class V = %T>", "X *p", "", "return 0;", true),
+    ("<class X> requires (sizeof(%E) != 0)", "X *p", "", "return 0;", true),
+    ("<class X, Any<%T> V = int>", "X *p", "", "return 0;", true),
+    ("<class X, template <%T> class TT = D0>", "X *p", "", "return 0;", true),
+    ("<class X>", "X *p, %T n = 0", "", "return 0;", true),
+    ("<class X>", "X *p, int n = %E", "", "return 0;", false),
+    ("<class X>", "X *p", "-> %T", "return 0;", true),
+    ("<class X>", "X *p", "noexcept(sizeof(%E) != 0)", "return 0;", false),
+    ("<class X>", "X *p", "requires (sizeof(%E) != 0)", "return 0;", true),
+    ("<class X>", "X *p, [[gnu::aligned(sizeof(%E))]] int n = 0", "", "return 0;", true),
+    ("<class X>", "X *p", "", "struct L : K<sizeof(%E)> {}; return L{}.v;", false),
+    ("<class X>", "X *p", "", "return sizeof(%E);", false),
+    (
+        "<class X>",
+        "X *p",
+        "",
+        "(void)[](auto *q) -> decltype(%E) { return 0; }(p); return 0;",
+        false,
+    ),
+];
+
+/// Every kind of declaration that substitutes an expression `%C` of its
+/// parameter `T`; `%S` is the expression for `S` itself. The second member
+/// is its use for a class without the member `size`.
+const DECLARATIONS: [(&str, &str); 10] = [
+    (
+        "template <class T> constexpr auto f(T *) -> decltype((void)(%C), 0) { return 1; }
+constexpr int f(...) { return 0; }
+constexpr int a = f((S *)nullptr), c = f((S *)nullptr);",
+        "constexpr int b = f((No *)nullptr), d = f((No *)nullptr);",
+    ),
+    ("template <class T> struct A : K<sizeof(%C)> {};\nA<S> a;", ""),
+    ("template <class T> constexpr int V = sizeof(%C);\nconstexpr int a = V<S>;", ""),
+    ("template <class T> using al = decltype((void)(%C), 0);\nal<S> a = 0, b = 0;", ""),
+    (
+        "template <class T, class = void> struct P { static constexpr int v = 0; };
+template <class T> struct P<T, decltype((void)(%C))> { static constexpr int v = 1; };
+constexpr int a = P<S>::v;",
+        "constexpr int b = P<No>::v;",
+    ),
+    (
+        "template <class T, class = void> constexpr int V = 0;
+template <class T> constexpr int V<T, decltype((void)(%C))> = 1;
+constexpr int a = V<S>;",
+        "constexpr int b = V<No>;",
+    ),
+    (
+        "template <class T> struct P { static constexpr int v = 0; };
+template <> struct P<decltype(%S)> { static constexpr int v = 1; };
+constexpr int a = P<int>::v;",
+        "",
+    ),
+    (
+        "template <class T> constexpr int V = 0;
+template <> constexpr int V<K<sizeof(%S)>> = %S;",
+        "",
+    ),
+    (
+        "template <class U> struct M {
+  template <class T> static constexpr auto f(T *) -> decltype((void)(%C), 0) { return 1; }
+  static constexpr int f(...) { return 0; }
+};
+constexpr int a = M<int>::f((S *)nullptr);",
+        "constexpr int b = M<int>::f((No *)nullptr), c = M<int>::f((No *)nullptr);",
+    ),
+    (
+        "template <class U> struct M {
+  template <class T, class = void> struct P { static constexpr int v = 0; };
+  template <class T> struct P<T, decltype((void)(%C))> { static constexpr int v = 1; };
+};
+constexpr int a = M<int>::P<S>::v;",
+        "constexpr int b = M<int>::P<No>::v;",
+    ),
+];
+
+/// A key's name leads back to a closure through each part of a declaration
+/// that can hold one, in each kind of declaration: it always ends, and no
+/// two keys have one name (spec/ast.md §18.14.6). The run fails otherwise.
+#[test]
+fn a_closure_in_any_part_of_a_declaration_has_a_finite_name() {
+    let inner = [
+        ("[](X *) { return 1; }((X *)nullptr)", true),
+        ("[](auto *q) -> decltype(q->size) { return 1; }((X *)nullptr)", false),
+        (
+            "[]<class Y, class W = decltype([](Y *q) { return 1; })>(Y *q) -> decltype(q->size) { return 1; }((X *)nullptr)",
+            false,
+        ),
+    ];
+    let dir = scratch("wp5613-places");
+    for (i, (head, params, rest, body, soft)) in PLACES.into_iter().enumerate() {
+        for (j, (e, always)) in inner.into_iter().enumerate() {
+            let lambda = format!("[]{head}({params}) {rest} {{ {body} }}")
+                .replace("%T", &format!("decltype({e})"))
+                .replace("%E", e);
+            let mut text = "\
+template <class T> T dv();
+struct S { int size; };
+struct No {};
+template <int N> struct K { static constexpr int v = N; };
+template <class T, class U> concept Any = true;
+template <int = 0> struct D0 {};
+"
+            .to_owned();
+            for (k, (decl, fails)) in DECLARATIONS.into_iter().enumerate() {
+                // Two known failures of other checks: an alias of a lambda
+                // with a default argument, an aligned parameter or a local
+                // class ("recording suspended"), and a template template
+                // parameter's head in a member partial specialization
+                // ("selection attempt link").
+                if (k == 3 && matches!(i, 6 | 7 | 11 | 12 | 14)) || (k == 9 && i == 5) {
+                    continue;
+                }
+                let fails = if soft || always { fails } else { "" };
+                let decl = format!("namespace n{k} {{\n{decl}\n{fails}\n}}\n")
+                    .replace("%C", &format!("{lambda}(dv<T *>())"))
+                    .replace("%S", &format!("{lambda}((S *)nullptr)"));
+                text.push_str(&decl);
+            }
+            let file = format!("p{i}-{j}.cpp");
+            std::fs::write(dir.join(&file), text).unwrap();
+            for level in LEVELS {
+                let args = ["-std=c++20", level, REFS, KEYS, DUMP, "-fsyntax-only", &file];
+                let (dump, _) = run(&dir, &args);
+                assert!(!lines(&dump, "keys  key=").is_empty(), "{file} {level}");
+            }
+        }
     }
 }

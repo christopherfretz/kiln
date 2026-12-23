@@ -228,6 +228,7 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
+        self.forming_signatures.push((spec, pattern));
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -241,6 +242,7 @@ impl Sema<'_, '_> {
             }
             r
         });
+        let _ = self.forming_signatures.pop();
         self.end_extent(sig_eval, Some(spec));
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);

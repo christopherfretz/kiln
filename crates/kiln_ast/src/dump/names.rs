@@ -26,8 +26,8 @@ use crate::types::{
 /// (no stack exhaustion on adversarial input).
 const MAX_DEPTH: u32 = 64;
 
-/// The declarations whose signature or template arguments a
-/// substitution-key name is printing.
+/// The scopes of a substitution key whose component is being printed
+/// ([`AstNames::write_key_scope`]).
 #[derive(Debug)]
 pub struct SubstNameFrame<'a> {
     decl: DeclId,
@@ -554,6 +554,15 @@ impl<'a> AstNames<'a> {
     /// their converted arguments, closures by location, and functions as
     /// `f<args>(params) quals`; linkage specifications, export blocks and
     /// unscoped enumerations are transparent.
+    ///
+    /// A closure's scope is the declaration it is written in
+    /// ([expr.prim.lambda.closure]/2), so what a component prints (template
+    /// arguments, a parameter's type, a signature) can hold a closure whose
+    /// scope is that component again. In a substitution key every component
+    /// is therefore printed under a [`SubstNameFrame`] of its declaration,
+    /// and one already being printed prints a marker. A name leads to an
+    /// enclosing declaration only through this function, so no key's name
+    /// is endless.
     fn write_key_scope(&self, ctx: Option<DeclId>, depth: u32, out: &mut String) {
         let Some(c) = ctx else { return };
         if depth > MAX_DEPTH {
@@ -567,6 +576,42 @@ impl<'a> AstNames<'a> {
         }
         let parent = self.key_context(c);
         self.write_key_scope(parent, depth + 1, out);
+        if !self.subst_key_args || kind.is_function() || kind == DeclKind::FunctionTemplate {
+            // [`Self::write_key_function`] has its own frame.
+            return self.write_key_scope_component(c, parent, out);
+        }
+        let decl = self.ast.first(c);
+        if SubstNameFrame::holds(self.subst_name_frame, decl) {
+            return self.write_enclosing_key_scope(c, out);
+        }
+        let frame = SubstNameFrame { decl, parent: self.subst_name_frame };
+        let names = AstNames { subst_name_frame: Some(&frame), ..*self };
+        names.write_key_scope_component(c, parent, out);
+    }
+
+    /// A scope of a key inside its own component: what the component
+    /// prints beside its name is left out, with a marker.
+    fn write_enclosing_key_scope(&self, c: DeclId, out: &mut String) {
+        let ast = self.ast;
+        match ast.decls.get(c).kind() {
+            DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm
+            | DeclKind::ParmVar => out.push_str("(enclosing parameter)::"),
+            _ => {
+                self.write_key_component(c, out);
+                if ast.spec_info(c).is_some() || ast.partial_spec_info(c).is_some() {
+                    out.push_str("<(enclosing arguments)>");
+                }
+                out.push_str("::");
+            }
+        }
+    }
+
+    /// The component of [`Self::write_key_scope`] that scope `c` prints.
+    fn write_key_scope_component(&self, c: DeclId, parent: Option<DeclId>, out: &mut String) {
+        let n = self.ast.decls.get(c);
+        let kind = n.kind();
         match kind {
             DeclKind::Enum if self.ast.is_transparent(c) => {}
             k if k.is_function() || (self.subst_key_args && k == DeclKind::FunctionTemplate) => {
@@ -580,7 +625,7 @@ impl<'a> AstNames<'a> {
             | DeclKind::Enum => {
                 self.write_key_component(c, out);
                 if let Some(args) = self.key_spec_args(c) {
-                    self.write_key_scope_args(c, args, out);
+                    crate::types::write_arg_list_scoped_of(&self.ast.types, self, c, args, out);
                 }
                 out.push_str("::");
             }
@@ -595,9 +640,15 @@ impl<'a> AstNames<'a> {
                 self.write_key_component(c, out);
                 if let Some((_, info)) = self.ast.spec_info(c) {
                     let args = self.ast.types.canonical_args(info.args);
-                    self.write_key_scope_args(c, args, out);
+                    crate::types::write_arg_list_scoped_of(&self.ast.types, self, c, args, out);
                 } else if let Some((_, info)) = self.ast.partial_spec_info(c) {
-                    self.write_key_scope_args(c, info.canonical, out);
+                    crate::types::write_arg_list_scoped_of(
+                        &self.ast.types,
+                        self,
+                        c,
+                        info.canonical,
+                        out,
+                    );
                 }
                 out.push_str("::");
             }
@@ -632,39 +683,10 @@ impl<'a> AstNames<'a> {
         }
     }
 
-    /// The template arguments `args` of `c`, a scope of a key. A closure
-    /// written in the argument list of a partial specialization belongs to
-    /// that partial specialization, so the scope of a name inside it leads
-    /// back to the list being printed ([expr.prim.lambda.closure]/2): the
-    /// inner mention prints a marker, as a function's signature does
-    /// ([`Self::write_key_function`]).
-    fn write_key_scope_args(&self, c: DeclId, args: crate::ids::ArgListId, out: &mut String) {
-        if !self.subst_key_args {
-            crate::types::write_arg_list_scoped_of(&self.ast.types, self, c, args, out);
-            return;
-        }
-        let first = self.ast.first(c);
-        if SubstNameFrame::holds(self.subst_name_frame, first) {
-            out.push_str("<(enclosing arguments)>");
-            return;
-        }
-        let frame = SubstNameFrame { decl: first, parent: self.subst_name_frame };
-        let names = AstNames { subst_name_frame: Some(&frame), ..*self };
-        crate::types::write_arg_list_scoped_of(&self.ast.types, &names, c, args, out);
-    }
-
     /// A template parameter's declaration context is the scope where its
     /// head was parsed. The template supplies its distinct owning scope.
     fn subst_template_parameter_owner(&self, parm: DeclId) -> Option<DeclId> {
-        let ast = self.ast;
-        (0..)
-            .map_while(|i| ast.templates.info(i))
-            .find(|t| {
-                ast.lists
-                    .iter::<DeclId>(ast.templates.param_list(t.params).params)
-                    .any(|p| p == parm)
-            })
-            .map(|t| t.decl)
+        self.ast.template_of_parameter(parm)
     }
 
     fn write_key_function_head(&self, c: DeclId, out: &mut String) {

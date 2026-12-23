@@ -16150,7 +16150,9 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   is available). The name of a dependent reflect-expression's operand
   (`size` of `^^T::size`) has no entry, so its concrete resolution is a
   miss, and a failed attempt that ends on it counts one too, at the name
-  (WP-5613). A translation-unit miss with neither takes the nearest frame's
+  (WP-5613). A key counts one miss for all the reflected names it resolved,
+  and none when it has another miss: the value of an expression that reads
+  the name is one. A translation-unit miss with neither takes the nearest frame's
   valid point of instantiation, if any. An overload set awaits concrete
   selection before its pending miss is recorded. A module declaration image
   writes a miss (frame `instantiation`) for a row of a complete class
@@ -19414,6 +19416,16 @@ arguments do **not** guarantee the same substitution run: point-of-use lookup
 completion, or fresh closure creation can change bindings, outcomes, or roots
 across repeated runs of the same concrete or dependent identity (§18.14.3,
 §18.14.12, WP-4665).
+An identity names the program's entities, not the evaluations that reach
+them. A deduction that fails on a function template's signature runs again
+at the next call with the same arguments, and each run makes the closures
+written in the signature anew. A closure's identity in a key is therefore
+the function template, the canonical arguments of the attempt, the
+lambda-expression and which of the closures the signature makes from it:
+a closure of a repeat stands for the first attempt's, also where it is in
+the arguments of the key, and the attempts share one key
+(`kiln_ast::written_refs::attempts`, WP-5613). The map is derived from the
+closures' owners, so nothing of it is carried in a snapshot or an image.
 Keys generally use concrete arguments. Default and alias substitutions
 can also record a completed definition-time run with dependent
 arguments; a later concrete substitution records its own key. The rules
@@ -19759,7 +19771,10 @@ substitution in progress, each with a private row buffer
   counts a miss on it instead, as the check can still finish with an answer. A
   poisoned `PartialMatch` commits no key when the match completes; when it is
   rejected, its `Failed` key counts a miss for the poison. The key of a
-  poisoned `Deduction` that failed or was rejected does the same (WP-5613).
+  poisoned `Deduction` that failed or was rejected does the same. A poisoned
+  `Alias`, `DefaultArg` or `NttpType` that completes commits its key with the
+  miss counted, because the completion verifier below requires a key
+  (WP-5613).
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
@@ -20064,9 +20079,13 @@ arguments follow instantiation order. Enclosing template specializations
 include their canonical arguments. A closure written in the argument list
 of a partial specialization belongs to that partial specialization
 ([expr.prim.lambda.closure]/2), so a name inside the closure (a parameter
-of its call operator) leads back to the list being printed: the inner
-mention prints `<(enclosing arguments)>` for the list, as a function
-mentioned inside its own signature prints `(enclosing function)`
+of its call operator) leads back to the list being printed. The rule for
+every scope a header prints is the same: a declaration whose signature,
+template arguments, type or default argument is being printed is not
+printed again inside it. The inner mention of a function prints
+`(enclosing function)`, that of a template parameter or function parameter
+`(enclosing parameter)`, and that of a specialization or a partial
+specialization its name with `<(enclosing arguments)>` for the list
 (WP-5613). A friend defined in a class carries the
 defining class, including its canonical arguments in a specialization. The verifier checks that the printed headers of committed
 keys are unique. Every key prints, after the entries,
@@ -22586,7 +22605,10 @@ identity names neither. A `Deduce`-step failure is not compared with a
 later run's `Signature` pass, whose identity differs. An `Explicit` step
 is never recorded as passed, because the identity does not name the
 written argument it checked. A pass at the identity its own attempt
-ended at is left to that attempt's repeat comparison. With every
+ended at is left to that attempt's repeat comparison. The attempts of a
+template whose signature holds a closure follow the same rule: one that
+differs from the first (a class completed in between) marks the shared key
+of §18.14.1 `diverged` (WP-5613). With every
 argument explicit under `-fclang-compat` 22 and later, the
 explicit-argument pass shares its identity with the associated
 constraint check that follows, so only that check records it. A
@@ -22658,8 +22680,8 @@ key `diverged`. When the matched key has the same `explicit_count`, every
 buffered row and delegation from the replay's explicit-argument and
 default-argument steps must already appear in that committed key, the
 replay's buffered miss count must not exceed the committed key's
-`subst_misses`, and the scope must remain valid (stable, non-dependent,
-unpoisoned, non-fatal, with no new diagnostics), or else the committed key
+`subst_misses` (a poison counts as a miss), and the scope must remain valid
+(stable, non-dependent, non-fatal, with no new diagnostics), or else the committed key
 is marked `diverged`; if `extra` differs and the replay buffered no
 evidence, an invalid scope yields no key (`None`). When the matched key has
 a different `explicit_count`, the replay has a distinct key identity and

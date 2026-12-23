@@ -1408,7 +1408,7 @@ impl Substituter<'_, '_, '_> {
                 {
                     // Resolved now: a miss, as no row can say to what
                     // (spec/ast.md §18.9.4 "Misses").
-                    self.sema.note_written_spec_miss(at, true);
+                    self.sema.note_reflected_name_miss(at);
                 }
                 r
             }

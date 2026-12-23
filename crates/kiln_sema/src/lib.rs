@@ -1677,6 +1677,10 @@ pub struct Sema<'a, 'sm> {
     /// (spec/sema-lambda.md §3.6). Emptied at each top-level
     /// declaration's end.
     pub(crate) subst_closures: Vec<DeclId>,
+    /// The function template specializations whose signature is being
+    /// substituted, each with its pattern, innermost last (closures of a
+    /// repeated attempt, spec/ast.md §18.14.3).
+    pub(crate) forming_signatures: Vec<(DeclId, DeclId)>,
     /// The contract assertions whose predicates are being analysed,
     /// innermost last (spec/contracts.md §5).
     pub(crate) contract_ctx: Vec<contracts::ContractCtx>,
@@ -2138,6 +2142,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             member_friends: class::member_friend::MemberFriends::default(),
             nsdmi_this: Vec::new(),
             subst_closures: Vec::new(),
+            forming_signatures: Vec::new(),
             contract_ctx: Vec::new(),
             has_contracts: false,
             post_param_diagnosed: kiln_source::fx::FxHashSet::default(),

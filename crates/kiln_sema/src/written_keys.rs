@@ -822,6 +822,7 @@ pub(crate) struct KeyScopeMark {
     pending_len: usize,
     call_args_len: usize,
     misses: u16,
+    name_misses: u16,
     undelivered_misses: u32,
     given_len: usize,
 }
@@ -1013,6 +1014,7 @@ pub(crate) struct KeyedAtom {
     events: Vec<ScopeEvent>,
     delegations: Vec<(SubstDelegation, DelegationRole)>,
     misses: u16,
+    name_misses: u16,
 }
 
 #[derive(Default)]
@@ -1119,6 +1121,12 @@ pub(crate) struct KeyScope {
     deferred_parent: Option<KeyScopeId>,
     /// A name of the pattern failed to resolve: the substitution fails.
     pub(crate) poisoned: bool,
+    /// The substitution completed, but no canonical root was found for it:
+    /// it commits no key.
+    root_missing: bool,
+    /// The scope closes under the identity of an equal earlier attempt
+    /// ([`Sema::settle_attempt_scope`]).
+    repeats_attempt: bool,
     /// The error count at the open: an error diagnosed inside the scope
     /// keeps the key from being committed.
     pub(crate) errors: u32,
@@ -1130,6 +1138,10 @@ pub(crate) struct KeyScope {
     sig_seen: bool,
     /// Key-scoped concrete resolution misses while this scope recorded (§2.4).
     pub(crate) misses: u16,
+    /// Names the pattern reflects (`size` of `^^T::size`) that resolved,
+    /// which have no entry. The key counts one miss for them, and none
+    /// when it has another ([`Self::count_name_misses`]).
+    name_misses: u16,
     /// Deduplicated concrete qualifying row writes absorbed by `rows` so Check 5
     /// can count concrete keyed rows directly from the row store (WP-4761 F1).
     pub(crate) concrete_dedup_hits: u32,
@@ -1459,6 +1471,21 @@ impl KeyScope {
     /// `misses != 0` the eager propagation (before WP-5039) read at this point.
     fn has_miss(&self) -> bool {
         self.misses != 0 || self.undelivered_misses != 0
+    }
+
+    /// Every miss of the scope, the names it reflects included.
+    fn all_misses(&self) -> u16 {
+        self.misses.saturating_add(self.name_misses)
+    }
+
+    /// Counts the reflected names without an entry: one miss, or none when
+    /// the scope already has one. The value of an expression that reads a
+    /// name depends on it, so the miss of the value stands for the name
+    /// (§18.9.4 "Misses", WP-5613).
+    fn count_name_misses(&mut self) {
+        if std::mem::take(&mut self.name_misses) != 0 && !self.has_miss() {
+            self.misses = 1;
+        }
     }
 
     /// Pushes `deleg` with `role` onto `self.delegations` / `self.delegation_roles`
@@ -2771,6 +2798,10 @@ impl Sema<'_, '_> {
             } else {
                 0
             };
+        let parameter = matches!(kind, SubstKind::DefaultArg | SubstKind::NttpType)
+            .then(|| DeclId::try_new(extra))
+            .flatten();
+        self.ast.note_attempt_identity(template, args, parameter);
         let dependent_args =
             matches!(kind, SubstKind::DefaultArg | SubstKind::Alias | SubstKind::NttpType)
                 && self
@@ -2852,10 +2883,13 @@ impl Sema<'_, '_> {
             shadow_failed,
             deferred_parent: None,
             poisoned: false,
+            root_missing: false,
+            repeats_attempt: false,
             errors: self.diags.error_count(),
             serial,
             sig_seen: false,
             misses: 0,
+            name_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -2956,10 +2990,13 @@ impl Sema<'_, '_> {
             shadow_failed: false,
             deferred_parent: None,
             poisoned: false,
+            root_missing: false,
+            repeats_attempt: false,
             errors: self.diags.error_count(),
             serial,
             sig_seen: false,
             misses: 0,
+            name_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -3021,7 +3058,7 @@ impl Sema<'_, '_> {
         self.key_scopes.scopes.get(id.0 as usize).is_some_and(|s| {
             !s.rows.is_empty()
                 || !s.delegations.is_empty()
-                || s.misses != 0
+                || s.all_misses() != 0
                 || !s.inst_given.is_empty()
         })
     }
@@ -3041,7 +3078,7 @@ impl Sema<'_, '_> {
         let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return false };
         let has_evidence = !s.rows.is_empty()
             || !s.delegations.is_empty()
-            || s.misses != 0
+            || s.all_misses() != 0
             || !s.inst_given.is_empty();
         let dependent = args.is_some_and(|a| {
             self.ast
@@ -3190,9 +3227,9 @@ impl Sema<'_, '_> {
     }
 
     /// A substitution completed, but its canonical root could not be replayed.
-    pub(crate) fn key_scope_poison_missing_root(&mut self, id: KeyScopeId) {
+    pub(crate) fn key_scope_note_missing_root(&mut self, id: KeyScopeId) {
         debug_assert!(self.key_scope_records(id));
-        self.key_scopes.scopes[id.0 as usize].poisoned = true;
+        self.key_scopes.scopes[id.0 as usize].root_missing = true;
     }
 
     /// Closes scope `id` (scopes close in stack order), the substitution
@@ -3298,6 +3335,7 @@ impl Sema<'_, '_> {
         // (§18.9.3, WP-5039): its share is flushed to the caller below.
         let attached_reach_frame = self.nested_scope_frame_home(id);
         let Some(mut s) = self.key_scopes.scopes.pop() else { return (None, false) };
+        self.settle_attempt_scope(&mut s);
         #[cfg(debug_assertions)]
         self.finish_naming_audit_holder(
             NamingAuditHolder::Key(id.0, s.serial),
@@ -3423,6 +3461,7 @@ impl Sema<'_, '_> {
             && owner_key.is_none()
             && charges_constant_evaluation(s.kind)
             && (s.has_miss()
+                || s.name_misses != 0
                 || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_))));
         // WP-4981: a key of another kind than an attempt is placed where it
         // was substituted, from the home the closed scope leaves.
@@ -6566,6 +6605,7 @@ impl Sema<'_, '_> {
         }
         self.drain_base_choice_reads();
         let mut s = self.key_scopes.scopes.pop()?;
+        self.settle_attempt_scope(&mut s);
         #[cfg(debug_assertions)]
         self.finish_naming_audit_holder(
             NamingAuditHolder::Key(id.0, s.serial),
@@ -6591,12 +6631,12 @@ impl Sema<'_, '_> {
             && self.key_scopes.shadow_alias_replays == 0
             && s.mode == KeyMode::Record;
         let handed_delegations = if handed { s.delegations.clone() } else { Vec::new() };
-        let handed_misses = handed && s.misses != 0;
+        let handed_misses = handed && s.all_misses() != 0;
         let key = match close {
             DeductionClose::Succeeded => None,
             DeductionClose::Aborted => {
                 if self.key_scopes.shadow_alias_replays == 0
-                    && (!s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0)
+                    && (!s.rows.is_empty() || !s.delegations.is_empty() || s.all_misses() != 0)
                 {
                     self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
                 }
@@ -6743,6 +6783,7 @@ impl Sema<'_, '_> {
                 .types
                 .arg_list_flags(canonical)
                 .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+            s.ast.note_attempt_identity(template, canonical, None);
             (!dependent).then_some((canonical, extra))
         };
         let end = end.and_then(|e| identity(self, e));
@@ -6896,11 +6937,14 @@ impl Sema<'_, '_> {
         }
         let shadow_replay = self.key_scopes.shadow_alias_replays != 0;
         let canonical = self.ast.types.canonical_args(args);
+        self.ast.note_attempt_identity(s.template, canonical, None);
+        let canonical = self.ast.written_refs.settled_args(canonical);
         let memoized = memo_spec.is_some()
             && DeductionExtra::try_new(step, explicit_count, index).is_some_and(|extra| {
                 self.find_memo_deduction_key(s.template, canonical, step, extra, outcome).is_some()
             });
         self.add_deduction_value_misses(s, step, canonical, memoized);
+        s.count_name_misses();
         let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
         let Some(extra) = DeductionExtra::try_new(step, explicit_count, index) else {
             if !shadow_replay && has_evidence {
@@ -6935,6 +6979,8 @@ impl Sema<'_, '_> {
             .types
             .arg_list_flags(s.args)
             .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+        // Not the poison: it counted a miss, which a repeat compares with the
+        // key's below.
         let scope_invalid =
             !stable || dependent || self.inst.fatal || self.diags.error_count() != s.errors;
 
@@ -7064,6 +7110,16 @@ impl Sema<'_, '_> {
                 || rows_differ
                 || refs.subst_delegations(existing) != s.delegations.as_slice()
                 || !same_failure;
+            // An attempt that makes its closures anew shares the first one's
+            // key, so its account is the same one: a repeat that is not
+            // marked here has the rows, the delegations and the misses the
+            // key was committed with (§18.14.1, WP-5613).
+            debug_assert!(
+                differs || !s.repeats_attempt || s.misses == refs.subst_misses(existing),
+                "a repeated attempt counts {} misses, its key {}",
+                s.misses,
+                refs.subst_misses(existing)
+            );
             if differs {
                 refs.mark_subst_diverged(existing);
             }
@@ -8435,6 +8491,7 @@ impl Sema<'_, '_> {
             && let Some(id) = self.written_key_scope()
         {
             let replayed_miss = atom.misses != 0
+                || atom.name_misses != 0
                 || atom.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
             if replayed_miss {
                 if set {
@@ -12731,7 +12788,7 @@ impl Sema<'_, '_> {
         match self.extent_holder() {
             ExtentHolder::Key(id) => {
                 let s = &self.key_scopes.scopes[id.0 as usize];
-                (s.misses != 0, s.delegations.len())
+                (s.all_misses() != 0, s.delegations.len())
             }
             ExtentHolder::Extent => (self.key_scopes.extents.last().is_some_and(|e| e.missed), 0),
             ExtentHolder::Attempt => {
@@ -19184,6 +19241,33 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Names the first attempt's entities in closing scope `s` when a
+    /// repeat of a failed deduction made it (§18.14.1, WP-5613): the scope
+    /// closes under the first attempt's identity, and its rows and
+    /// delegations compare with the committed ones.
+    fn settle_attempt_scope(&mut self, s: &mut KeyScope) {
+        if !self.ast.written_refs.has_repeated_attempts() {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let own =
+            SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
+        let first = refs.settled_delegation(own);
+        if s.region_decl == s.template {
+            s.region_decl = first.template;
+        }
+        s.repeats_attempt = first != own;
+        (s.template, s.args, s.extra) = (first.template, first.args, first.extra);
+        for d in s.delegations.iter_mut().chain(&mut s.skip_failed_child) {
+            *d = refs.settled_delegation(*d);
+        }
+        for r in &mut s.rows {
+            for d in [&mut r.entity, &mut r.found, &mut r.naming_class].into_iter().flatten() {
+                *d = self.ast.first_attempt_entity(*d);
+            }
+        }
+    }
+
     fn finish_failed_key(
         &mut self,
         s: &mut KeyScope,
@@ -19237,7 +19321,7 @@ impl Sema<'_, '_> {
                 .arg_list_flags(s.args)
                 .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
             || self.written_key_pattern_region(s.region_decl, s.kind).is_none()
-            || (s.rows.is_empty() && s.delegations.is_empty() && s.misses == 0)
+            || (s.rows.is_empty() && s.delegations.is_empty() && s.all_misses() == 0)
         {
             self.ast.written_refs.note_subst_not_completed(s.kind);
             return None;
@@ -19272,6 +19356,7 @@ impl Sema<'_, '_> {
             self.add_constexpr_lookup_misses(s);
         }
         self.add_default_arg_delegation_miss(s);
+        s.count_name_misses();
         let prefix = if entry.is_some()
             || child != SubstFail::NO_CHILD
             || !matches!(reason, FailReason::MISMATCH | FailReason::CONSTRAINT)
@@ -19360,12 +19445,25 @@ impl Sema<'_, '_> {
         outcome: SubstOutcome,
         pending_left: usize,
     ) -> (Option<SubstKeyId>, bool) {
-        let has_failed_lookup = s.events.iter().any(|e| matches!(e, ScopeEvent::FailedLookup(_)));
-        let complete =
-            ok && !s.poisoned && !has_failed_lookup && self.diags.error_count() == s.errors;
-        if let Some(existing) =
-            self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
+        let existing = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra);
+        if ok
+            && s.poisoned
+            && matches!(s.kind, SubstKind::Alias | SubstKind::DefaultArg | SubstKind::NttpType)
         {
+            // It completed past a name no row can hold, as in
+            // `!requires { p->T::nope::~nope(); }`. A completed one of these
+            // kinds must have a key (`verify_completed_written_substitutions`),
+            // so commit it with the miss counted (§18.14.3, WP-5613).
+            s.misses = s.misses.saturating_add(1);
+            s.poisoned = existing.is_some_and(|k| s.misses > self.ast.written_refs.subst_misses(k));
+        }
+        let has_failed_lookup = s.events.iter().any(|e| matches!(e, ScopeEvent::FailedLookup(_)));
+        let complete = ok
+            && !s.poisoned
+            && !s.root_missing
+            && !has_failed_lookup
+            && self.diags.error_count() == s.errors;
+        if let Some(existing) = existing {
             if ok {
                 self.mark_uncovered_repeated_rows(s, existing, outcome, complete);
             }
@@ -19378,8 +19476,9 @@ impl Sema<'_, '_> {
         if complete {
             let pre_withheld = !s.dependent_args
                 && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
-                && s.has_miss();
+                && (s.has_miss() || s.name_misses != 0);
             self.charge_key_values(s, !pre_withheld);
+            s.count_name_misses();
             if pre_withheld {
                 withheld = true;
             } else {
@@ -20339,13 +20438,21 @@ impl Sema<'_, '_> {
     /// A recording scope stages the miss for commit. An already committed key
     /// keeps the account from its first completed run (§18.14.3).
     pub(crate) fn note_key_scope_miss(&mut self) -> Option<SubstKind> {
+        self.note_key_scope_miss_of(false)
+    }
+
+    /// [`Self::note_key_scope_miss`], for a reflected name when
+    /// `reflected`: the key counts it only without another miss
+    /// ([`KeyScope::count_name_misses`]).
+    pub(crate) fn note_key_scope_miss_of(&mut self, reflected: bool) -> Option<SubstKind> {
         let id = self.written_key_owner()?;
         if id.0 < self.key_scopes.silenced() {
             return None;
         }
         let scope = &mut self.key_scopes.scopes[id.0 as usize];
         if scope.mode == KeyMode::Record {
-            scope.misses = scope.misses.saturating_add(1);
+            let count = if reflected { &mut scope.name_misses } else { &mut scope.misses };
+            *count = count.saturating_add(1);
             return Some(scope.kind);
         }
         self.ast
@@ -20458,6 +20565,7 @@ impl Sema<'_, '_> {
             pending_len: s.pending_exprs.len(),
             call_args_len: s.call_args.len(),
             misses: s.misses,
+            name_misses: s.name_misses,
             undelivered_misses: s.undelivered_misses,
             given_len: s.inst_given.len(),
         }
@@ -21460,6 +21568,7 @@ impl Sema<'_, '_> {
                 .zip(s.delegation_roles[mark.delegations_len..].iter().copied())
                 .collect(),
             misses,
+            name_misses: s.name_misses.saturating_sub(mark.name_misses),
         })
     }
 
@@ -21477,6 +21586,7 @@ impl Sema<'_, '_> {
             s.push_delegation(delegation, role);
         }
         s.misses = s.misses.saturating_add(atom.misses);
+        s.name_misses = s.name_misses.saturating_add(atom.name_misses);
     }
 
     /// Truncates the scope captured by `mark` back to its pre-probe state when
@@ -21502,6 +21612,7 @@ impl Sema<'_, '_> {
         }
         s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
+        s.name_misses = m.name_misses;
         s.undelivered_misses = m.undelivered_misses;
         if s.inst_given.len() > m.given_len {
             for (k, range) in
@@ -22231,7 +22342,7 @@ impl Sema<'_, '_> {
         if !self.records_failed_attempt_lookup(scope) {
             return None;
         }
-        Some((id, s.serial, s.events.len(), s.misses, s.poisoned))
+        Some((id, s.serial, s.events.len(), s.all_misses(), s.poisoned))
     }
 
     /// True if the active failed-attempt key scope recorded at least one new
@@ -22250,7 +22361,7 @@ impl Sema<'_, '_> {
             return false;
         }
         s.poisoned != poisoned
-            || s.misses > misses
+            || s.all_misses() > misses
             || s.events[events.min(s.events.len())..]
                 .iter()
                 .any(|ev| matches!(ev, ScopeEvent::FailedLookup(_) | ScopeEvent::FailedChild(_)))
@@ -23915,7 +24026,7 @@ mod tests {
             assert_eq!(s.key_scope_close(id, false), None, "failed");
             let id = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
             s.key_scope_poison(sref(s, id.0));
-            assert_eq!(s.key_scope_close(id, true), None, "poisoned");
+            assert_eq!(s.key_scope_close(id, false), None, "poisoned");
             let id = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
             let before = s.diags.error_count();
             s.error(kiln_diag::DiagId::sema_cleanup_arg_not_function, Loc::INVALID);
@@ -23924,6 +24035,31 @@ mod tests {
             assert_eq!(s.ast.written_refs.subst_key_len(), 0);
             assert_eq!(s.key_scopes.pool.len(), 1);
         });
+    }
+
+    /// §18.14.3, WP-5613: a completed alias, default argument or parameter
+    /// type past a name no row can hold commits its key with one miss
+    /// counted, since the end of the unit requires a key; a repeat that
+    /// loses the same name agrees with it. A missing root commits none.
+    #[test]
+    fn a_completed_poisoned_key_counts_a_miss() {
+        for kind in [SubstKind::Alias, SubstKind::DefaultArg, SubstKind::NttpType] {
+            with_sema(|s| {
+                let t = s.ast.tu;
+                let extra = if kind == SubstKind::Alias { 0 } else { t.raw() };
+                let id = s.key_scope_open(kind, t, ArgListId::EMPTY, extra, None).unwrap();
+                s.key_scope_note_missing_root(id);
+                assert_eq!(s.key_scope_close(id, true), None, "{kind:?} without a root");
+                let id = s.key_scope_open(kind, t, ArgListId::EMPTY, extra, None).unwrap();
+                s.key_scope_poison(sref(s, id.0));
+                let key = s.key_scope_close(id, true).expect("committed");
+                assert_eq!(s.ast.written_refs.subst_misses(key), 1, "{kind:?}");
+                assert!(!s.ast.written_refs.subst_diverged(key));
+                let id = s.key_scope_open(kind, t, ArgListId::EMPTY, extra, None).unwrap();
+                assert_eq!(s.key_scope_close(id, true), None);
+                assert!(!s.ast.written_refs.subst_diverged(key), "{kind:?} repeat");
+            });
+        }
     }
 
     /// §18.14.3: a committed identity and one open further out open
@@ -23987,10 +24123,10 @@ mod tests {
         });
     }
 
-    /// §18.14.3: a successful concrete substitution can poison its
-    /// recording scope. The ordinary row still needs its coverage mark.
+    /// §18.14.3: a successful concrete substitution can lack a root, and
+    /// then commits no key. The ordinary row still needs its coverage mark.
     #[test]
-    fn completed_poisoned_key_marks_its_ordinary_twin() {
+    fn completed_key_without_a_root_marks_its_ordinary_twin() {
         use kiln_ast::written_refs::{SpecRef, SpecUnkeyedKind};
 
         with_sema(|s| {
@@ -24018,14 +24154,14 @@ mod tests {
                 .events
                 .push(super::ScopeEvent::Twin(ordinary, SpecUnkeyedKind::DefaultArg));
             assert!(!s.ast.written_refs.spec(ordinary).was_unkeyed(SpecUnkeyedKind::DefaultArg));
-            s.key_scope_poison(scope);
+            s.key_scope_note_missing_root(id);
             assert_eq!(s.key_scope_close(id, true), None);
             assert!(s.ast.written_refs.spec(ordinary).was_unkeyed(SpecUnkeyedKind::DefaultArg));
         });
     }
 
     #[test]
-    fn a_failed_or_poisoned_dependent_child_keeps_its_parent_edge() {
+    fn a_dependent_child_without_a_key_keeps_its_parent_edge() {
         use kiln_ast::types::TemplateArg;
 
         for complete in [false, true] {
@@ -24058,7 +24194,7 @@ mod tests {
                     s.key_scope_open(SubstKind::DefaultArg, t, args, t.raw(), None).unwrap();
                 s.key_scope_defer_parent(child, Some(parent));
                 if complete {
-                    s.key_scope_poison(sref(s, child.0));
+                    s.key_scope_note_missing_root(child);
                 }
                 assert_eq!(s.key_scope_close(child, complete), None);
                 let key = s.key_scope_close(parent, true).unwrap();
@@ -24128,7 +24264,7 @@ mod tests {
             RegionPart, RegionSpan, SPEC_UNKEYED_MASK, SpecRef, SpecUnkeyedKind,
         };
 
-        // 1. Poisoned/non-committed scope close marks every SpecUnkeyedKind
+        // 1. A scope close that commits no key marks every SpecUnkeyedKind
         //    within SPEC_UNKEYED_MASK and unions all kinds to SPEC_UNKEYED_MASK.
         with_sema(|s| {
             let t = s.ast.tu;
@@ -24156,7 +24292,7 @@ mod tests {
                     .events
                     .push(super::ScopeEvent::Twin(ordinary, kind));
             }
-            s.key_scope_poison(scope);
+            s.key_scope_note_missing_root(id);
             assert_eq!(s.key_scope_close(id, true), None);
             let spec = s.ast.written_refs.spec(ordinary);
             assert_eq!(spec.unkeyed & !SPEC_UNKEYED_MASK, 0);
@@ -25109,7 +25245,7 @@ mod tests {
             let w = entry(s);
             let a_int = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::INT)]);
             let a_char = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::CHAR)]);
-            let run = |s: &mut Sema<'_, '_>, args, poison, stable| {
+            let run_memo = |s: &mut Sema<'_, '_>, args, poison, stable, memo_spec| {
                 let id = s.key_scope_open_deduction(ft).unwrap();
                 let _ = s.key_scope_push(sref(s, id.0), row(w, ft));
                 if poison {
@@ -25125,9 +25261,12 @@ mod tests {
                         reason: FailReason::MISMATCH,
                         reached: &[w],
                         stable,
-                        memo_spec: None,
+                        memo_spec,
                     },
                 )
+            };
+            let run = |s: &mut Sema<'_, '_>, args, poison, stable| {
+                run_memo(s, args, poison, stable, None)
             };
             assert_eq!(run(s, a_int, true, false), None, "a new closure still withholds");
 
@@ -25136,6 +25275,10 @@ mod tests {
             assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1));
             assert_eq!(run(s, a_int, true, true), Some(k));
             assert!(!s.ast.written_refs.subst_diverged(k));
+            // Nor does a memoized failure that is poisoned again before the
+            // signature: the key counts that miss.
+            assert_eq!(run_memo(s, a_int, true, true, Some(ft)), Some(k));
+            assert!(!s.ast.written_refs.subst_diverged(k), "memoized");
 
             let clean = run(s, a_char, false, true).unwrap();
             assert_eq!(s.ast.written_refs.subst_misses(clean), 0);

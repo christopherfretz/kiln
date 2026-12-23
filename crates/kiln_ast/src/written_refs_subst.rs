@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager};
 
+use super::attempts::AttemptClosures;
 use super::{
     AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionInput,
     DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DelegationRole,
@@ -40,6 +41,11 @@ use crate::types::{TypeFlags, TypeNames};
 fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
     entry.flags & REF_DEPENDENT != 0
         || (part == RegionPart::Constraint && entry.would_be_dependent())
+}
+
+fn settled_delegation(attempts: &AttemptClosures, d: SubstDelegation) -> SubstDelegation {
+    let (template, args, extra) = attempts.settle(d.kind, d.template, d.args, d.extra);
+    SubstDelegation { template, args, extra, ..d }
 }
 
 fn add_unaccounted(key: &mut SubstKey, extra: u16) {
@@ -124,6 +130,9 @@ impl WrittenRefs {
                     && root.is_empty()
                     && account.unaccounted != super::SUBST_NO_ACCOUNT)
         );
+        // A repeated failed attempt commits under the first one's identity
+        // (§18.14.3, WP-5613).
+        let (template, args, extra) = self.subst.attempts.settle(kind, template, args, extra);
         let identity = SubstIdentity::new(kind, template, args, extra);
         if self.subst.index.contains_key(&identity) {
             return None;
@@ -221,7 +230,9 @@ impl WrittenRefs {
             roles.is_empty() || roles.len() == delegations.len(),
             "delegation_roles must be empty or parallel to delegations"
         );
-        self.subst.delegations.extend_from_slice(delegations);
+        self.subst
+            .delegations
+            .extend(delegations.iter().map(|d| settled_delegation(&self.subst.attempts, *d)));
         if roles.is_empty() {
             self.subst
                 .delegation_roles
@@ -280,6 +291,8 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
+        let (template, args, _) =
+            self.subst.attempts.settle(SubstKind::Deduction, template, args, extra);
         let pass = SubstDelegation { kind: SubstKind::Deduction, template, args, extra };
         if !self.subst.deduction_passed.insert(pass) {
             return;
@@ -301,6 +314,8 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
+        let (template, args, _) =
+            self.subst.attempts.settle(SubstKind::Deduction, template, args, extra);
         let rec = SubstDelegation {
             kind: SubstKind::Deduction,
             template,
@@ -802,8 +817,28 @@ impl WrittenRefs {
     /// commit of `d`'s identity with a numeric account reverses that charge.
     pub fn note_subst_unlinked_delegation(&mut self, id: SubstKeyId, d: SubstDelegation) {
         if self.subst.keys[id.index()].unaccounted().is_some() {
+            let d = settled_delegation(&self.subst.attempts, d);
             self.subst.unlinked_waiters.entry(d.identity()).or_default().push(id);
         }
+    }
+
+    /// The delegation `d` as the table keeps it: one made by a repeat of a
+    /// failed deduction names the first attempt's entities (§18.14.3,
+    /// WP-5613).
+    pub fn settled_delegation(&self, d: SubstDelegation) -> SubstDelegation {
+        settled_delegation(&self.subst.attempts, d)
+    }
+
+    /// The canonical arguments `args` as the table keeps them
+    /// ([`Self::settled_delegation`]).
+    pub fn settled_args(&self, args: ArgListId) -> ArgListId {
+        self.subst.attempts.settle(SubstKind::Deduction, DeclId::new(1), args, 0).1
+    }
+
+    /// Whether a failed deduction that made closures was repeated.
+    #[inline]
+    pub fn has_repeated_attempts(&self) -> bool {
+        self.subst.attempts.any()
     }
 
     /// Rebuilds the transient unlinked-delegation waiter map after restoring a
@@ -1280,6 +1315,7 @@ impl WrittenRefs {
         if self.subst.index.is_empty() {
             return None;
         }
+        let (template, args, extra) = self.subst.attempts.settle(kind, template, args, extra);
         self.subst.index.get(&SubstIdentity::new(kind, template, args, extra)).copied()
     }
 
@@ -2462,6 +2498,7 @@ impl WrittenRefs {
         // with it (WP-5001).
         t.deduction_passed.retain(|d| d.template.index() <= m.decls);
         t.deduction_failed_regions.retain(|d| d.template.index() <= m.decls);
+        t.attempts.truncate(m.decls);
         t.conserved_certified.retain(|d| d.1.index() <= m.decls);
         if !t.inst_caller_events.is_empty() {
             // An instantiation, attempt delegation, or linked instantiation

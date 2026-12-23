@@ -1244,10 +1244,21 @@ impl Sema<'_, '_> {
     /// without a specialization-row owner only needs the keyed count.
     /// A guide transform can record a miss before a specialization forms.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
+        self.note_written_spec_miss_of(at, concrete, false);
+    }
+
+    /// [`Self::note_written_spec_miss`] for the name at `at` of a dependent
+    /// reflection (`size` of `^^T::size`), which resolved: no row can say
+    /// to what.
+    pub(crate) fn note_reflected_name_miss(&mut self, at: Loc) {
+        self.note_written_spec_miss_of(at, true, true);
+    }
+
+    fn note_written_spec_miss_of(&mut self, at: Loc, concrete: bool, reflected: bool) {
         if !self.records_written_refs() || self.key_scopes.replaying_alias_root.is_some() {
             return;
         }
-        let key = concrete.then(|| self.note_key_scope_miss()).flatten();
+        let key = concrete.then(|| self.note_key_scope_miss_of(reflected)).flatten();
         if concrete && (key.is_none() || key == Some(SubstKind::Deduction)) {
             self.note_deduced_default_miss();
         }

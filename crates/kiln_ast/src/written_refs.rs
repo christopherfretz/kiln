@@ -23,6 +23,8 @@ use crate::mem::MemRow;
 use crate::names::{DeclName, DeclNameView};
 use crate::types::TypeNames;
 
+#[path = "written_refs_attempts.rs"]
+mod attempts;
 #[path = "written_refs_carry.rs"]
 mod carry;
 #[path = "written_refs_formed.rs"]
@@ -2222,6 +2224,10 @@ struct SubstTable {
     /// WP-5001): a pass contradicts the key when its regions contain one
     /// of them. Carried with the passes.
     deduction_failed_regions: FxHashSet<SubstDelegation>,
+    /// The closures a repeated failed deduction made and those of the first
+    /// attempt they stand for (§18.14.3, WP-5613; transient, read again
+    /// from the closures' owners after a restore).
+    attempts: attempts::AttemptClosures,
     /// The pattern nodes reached through an alias template-id kept only
     /// as its expansion (§18.14.2, [`SUBST_EXPANDED`]).
     expanded_nodes: HashSet<PatternNode>,
