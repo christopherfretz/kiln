@@ -5,7 +5,7 @@
 //! a function template's signature.
 //!
 //! Every program is read as text, through a PCH snapshot and through a
-//! module image, at compatibility levels 22 and 19, with keys off and on.
+//! module file, at compatibility levels 22 and 19, with keys off and on.
 //! Its table must be the same each time (a snapshot carries no discarded-only
 //! marks, spec/ast.md §18.14.14), and must be the pinned one.
 #![forbid(unsafe_code)]
@@ -49,7 +49,7 @@ fn unmarked(dump: &str) -> String {
 }
 
 /// The dump of a use of the declarations `hdr`, which are read as text,
-/// from a PCH snapshot and from a module image: the same each time, except
+/// from a PCH snapshot and from a module file: the same each time, except
 /// for the discarded-only marks: a snapshot does not carry them (§18.14.14),
 /// so a unit that restores one prints only those of its own calls.
 fn dump_each_way(name: &str, std: &[&str], level: &str, keys: bool, hdr: &str) -> String {
@@ -89,7 +89,7 @@ fn dump_split(name: &str, std: &[&str], level: &str, keys: bool, hdr: &str, main
     );
     let _ = with(&["--precompile", "m.cppm", "-o", "m.pcm"]);
     let (import, _) = with(&["-fsyntax-only", DUMP, "-fmodule-file=m=m.pcm", "import.cpp"]);
-    assert_eq!(import, text, "{name} {level} keys={keys}: the image's table is not the text's");
+    assert_eq!(import, text, "{name} {level} keys={keys}: the module's table is not the text's");
     text
 }
 
@@ -421,7 +421,7 @@ inline int use() {{ return (int)al<S>() + D<S>::v + N1<S, 1>::v + P<S>::v; }}
 /// The shared key keeps the first attempt's content. A later attempt with
 /// another outcome or failure marks it `diverged` (spec/ast.md §18.14.12), as
 /// for `h`, which has no closure; an equal one does not. The first attempt can
-/// be in the snapshot or the image and the second after it.
+/// be in the snapshot or the module file and the second after it.
 #[test]
 fn a_shared_key_is_diverged_by_a_different_attempt_only() {
     const EQUAL: &str = "rows=1 unaccounted=0 failed cert=1";

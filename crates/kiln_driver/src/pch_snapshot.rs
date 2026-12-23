@@ -760,6 +760,14 @@ const DEPENDENT_LOOKUP_POLICY: &str = "type member";
 const REJECTED_SUBSTITUTIONS: &str = "written-reference rejected substitutions";
 const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 
+/// The producer's policy for names that have no entry in the
+/// written-reference table: `1` (WP-5613) a `spec-miss` at each
+/// reflect-expression's name a specialization resolves, with and without
+/// keys, and the miss counted in the keys of the attempts that meet a name
+/// without a row.
+const WRITTEN_MISSES: &str = "written-reference misses";
+const WRITTEN_MISSES_POLICY: &str = "1";
+
 /// The producer's policy for evidence from failed substitution attempts:
 /// `4` (WP-4981) links and `PLACE_INCOMPLETE` flags for keys of every kind,
 /// including `PlaceIncomplete::ClassDefinition`, not only `Deduction` and
@@ -837,6 +845,7 @@ fn identity_and_list(
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
+    add(WRITTEN_MISSES, WRITTEN_MISSES_POLICY.to_owned());
     add(
         ODR_USE_RECORDS,
         if args.records_odr_uses() { ODR_USE_RECORDS_VERSION } else { "off" }.to_owned(),
@@ -1493,6 +1502,9 @@ fn snapshot_head(
             Refusal::configuration("written-reference rejected substitutions differ"),
             false,
         ));
+    }
+    if component(&id, WRITTEN_MISSES) != Some(WRITTEN_MISSES_POLICY) {
+        return Err((Refusal::configuration("written-reference misses differ"), false));
     }
     if let Some(why) = cxx_policy_difference(&id, std) {
         return Err((Refusal::configuration(why), false));
