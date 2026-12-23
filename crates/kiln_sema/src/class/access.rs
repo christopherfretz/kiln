@@ -413,32 +413,50 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Whether class `c` (or a base reachable through non-dependent bases or
-    /// bases that are members of the current instantiation) has a dependent
-    /// base that is not itself a member of the current instantiation (WP-5523).
-    pub(crate) fn has_dependent_bases_through_current(&self, c: DeclId) -> bool {
-        self.has_dependent_bases_through_current_in(c, 0)
-    }
-
-    fn has_dependent_bases_through_current_in(&self, c: DeclId, depth: u32) -> bool {
-        if depth > 64 {
+    /// Whether an object of class `c` makes an unrooted member-access qualifier
+    /// after `.`/`->` dependent for route recording (WP-5523).
+    ///
+    /// A concrete class (not declared in a dependent context) is never
+    /// dependent. A templated class `c` is dependent unless all three hold:
+    /// (i) `c` has a definition (or is being defined);
+    /// (ii) `c` is the current instantiation by context (the class whose member
+    ///      is being parsed or a class enclosing it), not a sibling, nested, or
+    ///      forward-declared member class;
+    /// (iii) no base of `c` (directly or transitively) has a dependent type
+    ///       (no look-through of member-class bases of the current
+    ///       instantiation; any missing definition or depth cap fails closed).
+    pub(crate) fn member_class_is_dependent_qualifier_scope(&self, c: DeclId) -> bool {
+        let first = self.ast.first(c);
+        let def_opt = self.ast.definition(c);
+        let templated = self.ast.decls.get(first).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+            || def_opt.is_some_and(|d| {
+                self.ast.decls.get(d).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+            });
+        if !templated {
             return false;
         }
-        let Some(def) = self.ast.definition(c) else { return false };
+        let Some(def) = def_opt else { return true };
+        if !self.encloses(c, self.ctx) && !self.in_declarator_scope_of(c) {
+            return true;
+        }
+        self.has_dependent_bases_fail_closed(def, 0)
+    }
+
+    fn has_dependent_bases_fail_closed(&self, c: DeclId, depth: u32) -> bool {
+        if depth > 64 {
+            return true;
+        }
+        let Some(def) = self.ast.definition(c) else { return true };
         if !self.ast.decls.get(def).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
             return false;
         }
         self.ast.decls.bases(def, &self.ast.lists).any(|b| {
-            if let Some(r) = self.current_instantiation_record(b.ty) {
-                self.has_dependent_bases_through_current_in(r, depth + 1)
-            } else {
-                self.is_dependent_type(b.ty)
-                    || self
-                        .ast
-                        .types
-                        .as_record(b.ty)
-                        .is_some_and(|r| self.has_dependent_bases_through_current_in(r, depth + 1))
-            }
+            self.is_dependent_type(b.ty)
+                || self
+                    .ast
+                    .types
+                    .as_record(b.ty)
+                    .is_some_and(|r| self.has_dependent_bases_fail_closed(r, depth + 1))
         })
     }
 

@@ -24217,11 +24217,21 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   class member, such as `&f`, `&s`, or a function-to-pointer conversion);
 - an unqualified namespace or namespace-alias name at the head of a
   nested-name-specifier (excluding an unrooted member-access qualifier after
-  `.`/`->` on a type-dependent object, including `this->`/`(*this).` in a class
-  template with dependent bases, looking through bases that are members of the
-  current instantiation; a current-instantiation object without dependent bases
-  keeps its routes, and names inside a member-access qualifier's
-  template-argument list keep their routes; WP-5523) or as the target of a
+  `.`/`->` on a type-dependent object, or on an object whose class `C` is
+  declared in a dependent context, **except** when `C` is the current
+  instantiation by context — the class whose member is being parsed or a class
+  enclosing it — `C` has a definition or is being defined, and no base of `C`
+  has a dependent type, with no look-through of member-class bases of the
+  current instantiation and any missing definition or depth cap failing closed
+  as excluded; in that exempt case, including a nested class of a class
+  template or a local class of a function template whose bases are all
+  non-dependent, unrooted member-access qualifiers resolved outside the class
+  carry `Complete` routes, while names inside a member-access qualifier's
+  template-argument list or `decltype(...)` specifier keep their routes; a
+  `Complete` route on such a member-access qualifier does not imply that
+  requalification certifies the row, because requalification refuses with
+  `DependentMemberQualifier` whenever the access itself remains dependent;
+  WP-5523) or as the target of a
   using-directive or namespace-alias definition (WP-4163);
 - a resolved, unqualified non-function written name found through a
   using-directive or with a recorded using-shadow, when the lookup is
@@ -24349,14 +24359,23 @@ referring to an existing tag (`struct S *p;`, role `Type`), class-scope finds
 (including injected-class-names of primary classes, bases, and explicit/partial
 specializations, class-member types/templates/static data members, class-scope
 using-shadows, and every component of an unrooted member-access qualifier or
-destructor name after `.`/`->` resolved in the object's class or on a
-type-dependent object — including a namespace or namespace-alias first
-component and all components rooted at it, and `this->` / `(*this).` in a class
-template with dependent bases, looking through bases that are members of the
-current instantiation, which stays `NotInScope` for one rule with
-requalification although compilers bind it at definition; a current-instantiation
-object without dependent bases, names inside a member-access qualifier's
-template-argument list, and a `::`-rooted qualifier after `.`/`->` all keep
+destructor name after `.`/`->` resolved in the object's class, on a
+type-dependent object, or on an object whose class `C` is declared in a
+dependent context — including a namespace or namespace-alias first component
+and all components rooted at it, a forward-declared or sibling/nested member
+class not enclosing the point of use, and `this->` / `(*this).` in a class
+template with any dependent-type base, including a base naming a member class
+of the current instantiation, which stays `NotInScope` although compilers
+bind it at definition; **except** when `C` is the current instantiation by
+context — the class whose member is being parsed or a class enclosing it —
+`C` has a definition or is being defined, and no base of `C` has a dependent
+type, in which case unrooted qualifiers resolved outside the class carry
+`Complete` routes — including in a nested class of a class template or a
+local class of a function template whose bases are all non-dependent,
+although a `Complete` route on such a qualifier does not imply that
+requalification certifies the row when the access itself stays dependent —
+while names inside a member-access qualifier's template-argument list or
+`decltype(...)` specifier and `::`-rooted qualifiers after `.`/`->` keep
 their routes; WP-5523),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators

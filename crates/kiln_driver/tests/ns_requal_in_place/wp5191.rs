@@ -1641,10 +1641,15 @@ template<class T> void call_dtor_unqual(T* p) { p->~Base(); }\n\
 template<class T> void call_dtor_qual(T* p) { p->Base::~Base(); }\n\
 template<class T> int call_rooted(T* p) { return p->::legacy::Base::m(); }\n\
 namespace In { struct IBase { int m() { return 4; } }; }\n\
+template<class U> using AT = TB<U>;\n\
+struct Conc : Base, In::IBase, TB<int> {};\n\
 template<class T> int call_nsq(T* p) { return p->In::IBase::m(); }\n\
 template<class T> int call_tb_nsarg(T* p) { return p->TB<In::IBase>::k(); }\n\
 template<class T> struct DB : T { int g() { return this->Base::m(); } };\n\
-template<class T> struct NDB : In::IBase { int zj() { return this->In::IBase::m(); } };\n\
+template<class T> struct NDB : Conc {\n\
+  int zj() { return this->In::IBase::m(); }\n\
+  int zt() { return this->AT<T>::k(); }\n\
+};\n\
 inline int call_concrete(Der* p) { return p->legacy::Base::m(); }\n\
 }\n";
 
@@ -1823,7 +1828,9 @@ fn check_dep_member_qual_controls(
     }
 
     // Current-instantiation `this->In::IBase::m()` without dependent bases (`NDB`)
-    // keeps Complete routes and certifies in requalification (WP-5523).
+    // keeps Complete routes and certifies in requalification; `this->AT<T>::k()`
+    // also keeps Complete routes, while requalification refuses with
+    // `DependentMemberQualifier` because the access itself stays dependent (WP-5523).
     let ndb_in = row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->In::IBase::m();", 6, RefRole::Nns);
     let ndb_ibase =
         row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->In::IBase::m();", 10, RefRole::Nns);
@@ -1838,4 +1845,20 @@ fn check_dep_member_qual_controls(
             "{compat}, {label} projected_ref_owner must stay Ok"
         );
     }
+    let ndb_at = row_in(fe, hdr, DEP_MEMBER_QUAL_HEADER, "this->AT<T>::k();", 6, RefRole::Nns);
+    assert_eq!(
+        fe.ast.written_refs.route_state(ndb_at),
+        kiln_ast::written_refs::RouteState::Complete,
+        "{compat}, NDB this->AT<T>::k() `AT` keeps Complete route"
+    );
+    assert_eq!(
+        session.projected_ref_owner(ndb_at),
+        Err(R::DependentMemberQualifier),
+        "{compat}, NDB this->AT<T>::k() `AT` projected_ref_owner refuses"
+    );
+    assert_eq!(
+        respell_admissible_projected(session, ndb_at, 0, true),
+        Err(R::DependentMemberQualifier),
+        "{compat}, NDB this->AT<T>::k() `AT` requal refuses"
+    );
 }

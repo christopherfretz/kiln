@@ -339,7 +339,9 @@ impl Sema<'_, '_> {
             && (scope_dep
                 || match scope {
                     Some(MemberScope::Dependent) => true,
-                    Some(MemberScope::Class(c)) => self.has_dependent_bases_through_current(c),
+                    Some(MemberScope::Class(c)) => {
+                        self.member_class_is_dependent_qualifier_scope(c)
+                    }
                     None => false,
                 });
         if prefix.is_none()
@@ -871,7 +873,7 @@ impl Sema<'_, '_> {
 
     /// Whether the class scope of pattern `pat` was entered for the rest
     /// of a qualified declarator (`A<T>::f(typename A<T>::X)`).
-    fn in_declarator_scope_of(&self, pat: DeclId) -> bool {
+    pub(crate) fn in_declarator_scope_of(&self, pat: DeclId) -> bool {
         let pat = self.ast.first(pat);
         self.scopes.iter().any(|s| {
             s.kind == ScopeKind::Record && s.entity.is_some_and(|e| self.ast.first(e) == pat)

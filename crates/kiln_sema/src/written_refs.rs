@@ -1334,12 +1334,21 @@ impl Sema<'_, '_> {
             return q;
         }
         let nns_shadow = self.written_walk_prov.nns_found_shadow.take();
+        let component = self.ast.types.nns_view(n);
+        // Compute template-id shadow before taking `self.templ.member_scope`,
+        // because `written_nns_shadow` inspects `member_qualifier_class()` (WP-5523).
+        let tmpl_shadow = match component {
+            Nns::Type { .. } => {
+                tmpl.and_then(|t| self.written_nns_shadow(q, t).filter(|&s| s != t))
+            }
+            _ => None,
+        };
         let dep_member_scope = q.link() == QualLink::None
             && (std::mem::take(&mut self.written_walk_prov.member_scope_dependent)
                 || match self.templ.member_scope.take() {
                     Some(crate::templ::MemberScope::Dependent) => true,
                     Some(crate::templ::MemberScope::Class(c)) => {
-                        self.has_dependent_bases_through_current(c)
+                        self.member_class_is_dependent_qualifier_scope(c)
                     }
                     None => false,
                 });
@@ -1347,15 +1356,11 @@ impl Sema<'_, '_> {
             std::mem::take(&mut self.written_walk_prov.nns_dep_member_first) || dep_member_scope;
         let nns_member_class =
             std::mem::take(&mut self.written_walk_prov.nns_member_class_found) || nns_dep_member;
-        let component = self.ast.types.nns_view(n);
         let (entity, found, flags) = match component {
             Nns::Namespace { ns, .. } => (Some(ns), None, 0),
             Nns::NamespaceAlias { alias, .. } => (Some(alias), None, 0),
             Nns::Type { ty, .. } => match tmpl {
-                Some(t) => {
-                    let shadow = self.written_nns_shadow(q, t).filter(|&s| s != t);
-                    (Some(t), shadow, 0)
-                }
+                Some(t) => (Some(t), tmpl_shadow, 0),
                 None => match self.written_type_entity(ty, 0) {
                     Some((d, f)) => {
                         let shadow = f.or(nns_shadow).filter(|&s| {
