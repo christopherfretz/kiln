@@ -1749,7 +1749,11 @@ impl Sema<'_, '_> {
     /// Notes, for the member access being rebuilt, that its `->` is applied
     /// to `object`, which did not fail itself ([expr.ref]/2). The first call
     /// counts: a builder can hand the converted object to another one. A
-    /// still dependent object says nothing about the operator.
+    /// still dependent object says nothing about the operator. One object
+    /// has the error type here: a function named without a call whose
+    /// deduced return type failed (`bad<T>->m`, a rejected program). Its row
+    /// is `(unresolved)`, as that of the `*` in `(*bad<T>).m`, and the name
+    /// `bad` stays charged, so the key is not certified.
     pub(crate) fn note_applied_arrow(&mut self, object: ExprId, arrow: bool) {
         let t = self.ety(object);
         if arrow
