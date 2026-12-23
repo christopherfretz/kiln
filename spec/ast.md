@@ -20460,18 +20460,30 @@ Over-reporting is acceptable; under-reporting is a defect.
   that can: literals, names of parameters and variables, `sizeof...`,
   `noexcept`, operators, conditionals, folds and casts between operands of
   known type, traits that only read the shape of a type, and `sizeof`,
-  `alignof` and `typeid` of a type when every template argument is a value, a
-  built-in type, an enumeration or class written outside templates, or a
-  pointer to, reference to or array of these. A lambda, a statement expression
+  `alignof` and `typeid` of a parameter's type when every template argument,
+  those of the class templates around it included, is a value, a built-in
+  type, an enumeration or class written outside templates, or a pointer to,
+  reference to or array of these. A lambda, a statement expression
   and any kind of expression added later count as selecting. So
   `requires (sizeof(x) == 4)` gives no key for `int` and gives one for a
   specialization of a class template.
-  Two limits remain, in every form of template: a clause that also has a
-  dependent name or operator is accounted for these alone, and its selections
-  without a token are its `made=tokenless` lines, where one that failed is
-  missing; and the substitution of an alias template or of a default template
-  argument, and the operand of `^^`, are not checked for such selections
-  (WP-5786).
+  A clause that also has a name or operator to look up in substitution
+  counts the same one lookup in an abbreviated function template and in a
+  generic lambda, with either head: `requires requires { typename
+  decltype(x)::type; bool(x); }` is not certified. There a selection made at a
+  name or operator that substitution looks up counts nothing, because its
+  region entry shows it, found or failed. The conversion of an operand has no
+  such entry, and counts, in a call of a function that is known where the
+  clause is written (`::g(x)`, not an overload set), in a call with arguments
+  of a member that the template arguments name (`x.f(1)`, `T::f(x)`: it can
+  be one function), in a subscript of a known array or pointer, and in an
+  assignment to a known operand that is neither a class nor an enumeration
+  (`n = x`).
+  Two limits remain. In a written template-head such a clause is accounted for
+  its names and operators alone, and a selection without a token that failed
+  is not shown (WP-5788). The substitution of an alias template or of a
+  default template argument, and the operand of `^^`, are not checked for
+  selections without a token (WP-5786).
 - **Forms with and without a region.**
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).

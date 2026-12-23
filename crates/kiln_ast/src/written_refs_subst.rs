@@ -870,19 +870,27 @@ impl WrittenRefs {
     /// region entry.
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         self.region_without_lookup(ast, d).is_some_and(|target| {
-            d.kind != SubstKind::Satisfaction || !trivial::constraints_can_select(ast, target, d)
+            d.kind != SubstKind::Satisfaction
+                || !trivial::constraints_can_select(ast, target, d, trivial::Named::Selects)
         })
     }
 
-    /// Whether the constraint of check `d` names nothing that needs an
-    /// account and yet can make a selection with no token. No region entry
-    /// stands for that selection, so nothing else can charge the check's
-    /// key for it (spec/ast.md §18.14.11).
-    pub fn selects_without_token_only(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
-        d.kind == SubstKind::Satisfaction
-            && self
-                .region_without_lookup(ast, d)
-                .is_some_and(|target| trivial::constraints_can_select(ast, target, d))
+    /// Whether check `d` can make a selection with no token that nothing
+    /// else can charge its key for (spec/ast.md §18.14.11): no region entry
+    /// stands for it, and one that fails leaves no row. For a constraint
+    /// that names nothing that needs an account, in any form; for one that
+    /// also has such a name, only in the forms of
+    /// [`trivial::is_abbreviated_or_lambda`].
+    pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        if d.kind != SubstKind::Satisfaction {
+            return false;
+        }
+        if let Some(target) = self.region_without_lookup(ast, d) {
+            return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
+        }
+        let target = Self::subst_written_decl(ast, d.template);
+        trivial::is_abbreviated_or_lambda(ast, target)
+            && trivial::constraints_can_select(ast, target, d, trivial::Named::Accounted)
     }
 
     /// The written declaration whose region answers for `d`, when no entry
@@ -891,19 +899,15 @@ impl WrittenRefs {
     fn region_without_lookup(&self, ast: &crate::Ast, d: SubstDelegation) -> Option<DeclId> {
         let target = match d.kind {
             SubstKind::DefaultArg => {
-                let Some(p) = d.parameter() else { return None };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
                 if self.has_subst_region_for(written, SubstKind::DefaultArg) {
                     written
                 } else {
                     // Inherited default from an earlier redeclaration's parameter.
                     let template = Self::subst_written_decl(ast, d.template);
-                    let Some(pat) = ast.template_info(template).and_then(|i| i.pattern) else {
-                        return None;
-                    };
-                    let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
-                        return None;
-                    };
+                    let pat = ast.template_info(template).and_then(|i| i.pattern)?;
+                    let pos = ast.template_parm(p).map(|i| i.index as usize)?;
                     let mut found = None;
                     for r in ast.redecls_of(pat) {
                         if let Some(t) = ast.described_template(r)
@@ -918,12 +922,11 @@ impl WrittenRefs {
                             }
                         }
                     }
-                    let Some(f) = found else { return None };
-                    f
+                    found?
                 }
             }
             SubstKind::NttpType => {
-                let Some(p) = d.parameter() else { return None };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
                 if self.has_subst_region(written) { written } else { return None }
             }

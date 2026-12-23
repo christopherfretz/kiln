@@ -12,8 +12,8 @@
 
 use super::SubstDelegation;
 use crate::Ast;
-use crate::decl::TemplLink;
-use crate::expr::{ExprKind, TraitKind, TypeTrait, TypeidOperand};
+use crate::decl::{DeclFlags, TemplLink};
+use crate::expr::{BinaryOp, ExprKind, TraitKind, TypeTrait, TypeidOperand};
 use crate::ids::{ArgListId, DeclId, ExprId, QualType};
 use crate::types::{ArgView, TypeFlags, TypeView};
 
@@ -26,8 +26,14 @@ const MAX_EXPRS: usize = 4096;
 /// trailing requires-clause; a concept's constraint-expression) can make a
 /// token-less selection that depends on the template arguments. True also
 /// when no constraint is found. `key` is the check asked about; `d` its
-/// written declaration.
-pub(super) fn constraints_can_select(ast: &Ast, d: DeclId, key: SubstDelegation) -> bool {
+/// written declaration; `named`: what a form with a token of its own counts
+/// for.
+pub(super) fn constraints_can_select(
+    ast: &Ast,
+    d: DeclId,
+    key: SubstDelegation,
+    named: Named,
+) -> bool {
     let mut work: Vec<ExprId> = Vec::new();
     let mut lists = Vec::new();
     if let Some(info) = ast.template_info(d) {
@@ -50,11 +56,11 @@ pub(super) fn constraints_can_select(ast: &Ast, d: DeclId, key: SubstDelegation)
     if work.is_empty() {
         return true;
     }
-    let whole = ast.instantiated_from(key.template).is_none() && args_are_whole(ast, key.args, 0);
+    let whole = args_are_whole(ast, key.args, 0) && outer_args_are_whole(ast, key.template);
     let mut seen = 0;
     while let Some(e) = work.pop() {
         seen += 1;
-        if seen > MAX_EXPRS || expr_can_select(ast, e, whole) {
+        if seen > MAX_EXPRS || expr_can_select(ast, e, whole, named) {
             return true;
         }
         ast.exprs.children_into(e, &ast.lists, &mut work);
@@ -68,10 +74,92 @@ pub(super) fn constraints_can_select(ast: &Ast, d: DeclId, key: SubstDelegation)
     false
 }
 
+/// How the walk takes a form whose own selection is made at a token (a
+/// name, an operator, a concept-id).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Named {
+    /// As one that can select: the region has no entry, so none is expected.
+    Selects,
+    /// As one that cannot where a region entry answers for the selection,
+    /// found or failed ([`selects_at_a_token`]). Its operands are still read.
+    Accounted,
+}
+
+/// Whether the selection of `e` itself is made at a written name or
+/// operator that substitution looks up, so that a region entry answers for
+/// it, found or failed.
+///
+/// These have no such entry, and only the conversions of the operands are
+/// left to select, of which a failed one leaves no row:
+/// - a call of a function, or a subscript of an array, that is known where
+///   the constraint is written;
+/// - a call with arguments of what the template arguments name (`x.f(1)`,
+///   `T::f(x)`): it can be one function, or a pointer to one, and the entry
+///   of `f` is found all the same;
+/// - an assignment to a known operand that is no class or enumeration, for
+///   which no `operator=` is looked up ([over.match.oper]/1, /3).
+///
+/// The test `a_failed_selection_at_a_token_has_its_row` has the forms.
+fn selects_at_a_token(ast: &Ast, e: ExprId) -> bool {
+    let ex = &ast.exprs;
+    let first = || {
+        let mut x = ex.first_child(e, &ast.lists)?;
+        while ex.get(x).kind() == ExprKind::ParenExpr {
+            x = ex.operand(x);
+        }
+        Some(ex.get(x))
+    };
+    let view = |t: QualType| ast.types.view(ast.types.canonical(t).ty());
+    match ex.get(e).kind() {
+        ExprKind::MemberExpr
+        | ExprKind::UnresolvedLookupExpr
+        | ExprKind::UnresolvedMemberExpr
+        | ExprKind::DependentScopeDeclRefExpr
+        | ExprKind::CXXDependentScopeMemberExpr
+        | ExprKind::CXXPseudoDestructorExpr
+        | ExprKind::ConceptSpecializationExpr
+        | ExprKind::UnaryOperator
+        | ExprKind::CompoundAssignOperator
+        | ExprKind::CXXOperatorCallExpr
+        | ExprKind::CXXRewrittenBinaryOperator
+        | ExprKind::CXXFoldExpr => true,
+        ExprKind::BinaryOperator => {
+            ex.binary_op(e) != BinaryOp::Assign
+                || first().is_some_and(|n| {
+                    n.is_type_dependent()
+                        || matches!(view(n.ty()), TypeView::Record(_) | TypeView::Enum(_))
+                })
+        }
+        ExprKind::CallExpr | ExprKind::CXXMemberCallExpr => {
+            let alone = ex.children(e, &ast.lists).len() == 1;
+            first().is_some_and(|n| match n.kind() {
+                ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr => true,
+                _ if n.is_type_dependent() => alone,
+                _ => matches!(view(n.ty()), TypeView::Record(_)),
+            })
+        }
+        ExprKind::ArraySubscriptExpr => first()
+            .is_some_and(|n| n.is_type_dependent() || matches!(view(n.ty()), TypeView::Record(_))),
+        _ => false,
+    }
+}
+
+/// Whether the satisfaction of `d` got its account with the forms of
+/// spec/ast.md §18.14.11 that write a constraint outside a template-head:
+/// an abbreviated function template ([dcl.fct]/22) or the call operator of
+/// a generic lambda, whatever its head.
+pub(super) fn is_abbreviated_or_lambda(ast: &Ast, d: DeclId) -> bool {
+    let invented = |p: DeclId| ast.decls.get(p).flags().contains(DeclFlags::IMPLICIT);
+    ast.decls.get(d).ctx().is_some_and(|c| ast.closure_lambda(c).is_some())
+        || ast.template_info(d).is_some_and(|i| {
+            ast.lists.iter::<DeclId>(ast.templates.param_list(i.params).params).any(invented)
+        })
+}
+
 /// Whether `e` itself, its operands aside, can make a token-less selection
 /// that depends on the template arguments. `whole`: no argument can name a
 /// class made from a template ([`args_are_whole`]).
-fn expr_can_select(ast: &Ast, e: ExprId, whole: bool) -> bool {
+fn expr_can_select(ast: &Ast, e: ExprId, whole: bool, named: Named) -> bool {
     let ex = &ast.exprs;
     let n = ex.get(e);
     let dependent = |x: ExprId| ex.get(x).is_type_dependent();
@@ -80,6 +168,7 @@ fn expr_can_select(ast: &Ast, e: ExprId, whole: bool) -> bool {
         ExprKind::LambdaExpr | ExprKind::StmtExpr => true,
         ExprKind::RequiresExpr => false,
         _ if !n.is_instantiation_dependent() => false,
+        _ if named == Named::Accounted && selects_at_a_token(ast, e) => false,
         ExprKind::IntegerLiteral
         | ExprKind::FloatingLiteral
         | ExprKind::CharacterLiteral
@@ -107,18 +196,18 @@ fn expr_can_select(ast: &Ast, e: ExprId, whole: bool) -> bool {
             n.is_type_dependent() || ex.children(e, &ast.lists).into_iter().any(dependent)
         }
         ExprKind::UnaryExprOrTypeTraitExpr => {
+            let sized = |t| can_complete(ast, t) && !(whole && is_parameter_type(ast, t));
             ex.trait_kind(e) == TraitKind::VecStep
-                || !whole
-                    && match ex.trait_type_arg(e) {
-                        Some(t) => can_complete(ast, t),
-                        None => ex
-                            .children(e, &ast.lists)
-                            .into_iter()
-                            .any(|x| dependent(x) || can_complete(ast, ex.get(x).ty())),
-                    }
+                || match ex.trait_type_arg(e) {
+                    Some(t) => sized(t),
+                    None => ex
+                        .children(e, &ast.lists)
+                        .into_iter()
+                        .any(|x| ex.get(x).is_type_dependent() && sized(ex.get(x).ty())),
+                }
         }
         ExprKind::CXXTypeidExpr => match ex.typeid_operand(e) {
-            TypeidOperand::Type(t) => !whole && can_complete(ast, t),
+            TypeidOperand::Type(t) => can_complete(ast, t) && !(whole && is_parameter_type(ast, t)),
             TypeidOperand::Expr(_) => true,
         },
         ExprKind::TypeTraitExpr => !is_shape_trait(ex.type_trait(e)),
@@ -145,6 +234,57 @@ fn can_complete(ast: &Ast, mut t: QualType) -> bool {
         };
     }
     true
+}
+
+/// Whether `t` is a type parameter, an array of or a reference to one, or
+/// the `decltype` of a variable declared with one: its argument says which
+/// class it is. Any other dependent type (`X<T>`, `typename T::type`, that of
+/// a call) can be a specialization whatever the arguments are.
+fn is_parameter_type(ast: &Ast, mut t: QualType) -> bool {
+    for _ in 0..64 {
+        t = match ast.types.view(t.ty()) {
+            TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { .. } => return true,
+            TypeView::LValueRef(x) | TypeView::RValueRef(x) | TypeView::IncompleteArray(x) => x,
+            TypeView::ConstantArray(a) => a.elem,
+            TypeView::Decltype { expr, .. } => {
+                let mut e = expr;
+                while ast.exprs.get(e).kind() == ExprKind::ParenExpr {
+                    e = ast.exprs.operand(e);
+                }
+                if ast.exprs.get(e).kind() != ExprKind::DeclRefExpr {
+                    return false;
+                }
+                let Some(declared) = ast.decls.get(ast.exprs.decl(e)).ty() else { return false };
+                declared
+            }
+            _ => return false,
+        };
+    }
+    false
+}
+
+/// Whether the same holds for the arguments of the class templates around
+/// `t`, which a member's or friend's constraint can also depend on
+/// ([`args_are_whole`]). False when they are not found.
+fn outer_args_are_whole(ast: &Ast, t: DeclId) -> bool {
+    if ast.instantiated_from(t).is_none() {
+        return true;
+    }
+    let mut found = false;
+    let mut d = t;
+    for _ in 0..64 {
+        match ast.decls.get(d).ctx() {
+            Some(up) if up != d => d = up,
+            _ => return found,
+        }
+        if let Some((_, s)) = ast.spec_info(d) {
+            if !args_are_whole(ast, s.args, 0) {
+                return false;
+            }
+            found = true;
+        }
+    }
+    false
 }
 
 /// Whether no argument of `args` is, or is made of, a class whose
