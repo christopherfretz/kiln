@@ -3282,6 +3282,28 @@ impl Ast {
     pub fn string_token_locs(&self, e: ExprId) -> crate::expr::StringTokenLocs<'_> {
         self.exprs.string_token_locs(e, &self.lists)
     }
+    /// Classes and enumerations first declared by an elaborated-type-specifier
+    /// written directly inside statement `s` and not listed by any `DeclStmt`
+    /// or class/namespace member list, in creation order (spec/ast.md, WP-5596).
+    pub fn stmt_declared_classes(
+        &self,
+        s: crate::ids::StmtId,
+    ) -> impl Iterator<Item = DeclId> + '_ {
+        self.lists.iter::<DeclId>(self.stmts.declared_classes(s))
+    }
+
+    /// Every `(StmtId, DeclId)` pair in the unit's cold statement-declared-classes
+    /// table, ordered by `StmtId` and then creation order within each statement
+    /// (spec/ast.md, WP-5596).
+    pub fn all_stmt_declared_classes(
+        &self,
+    ) -> impl Iterator<Item = (crate::ids::StmtId, DeclId)> + '_ {
+        self.stmts
+            .all_declared_classes()
+            .iter()
+            .copied()
+            .flat_map(move |(s, list)| self.lists.iter::<DeclId>(list).map(move |d| (s, d)))
+    }
 }
 
 /// While alive, the debug-only trait read-set audit (spec/ast.md

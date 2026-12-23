@@ -839,6 +839,12 @@ pub struct Sema<'a, 'sm> {
     /// one's scopes end at, the context to restore, and any prototype
     /// parameters created while the scope was active.
     pub(crate) declarator_records: Vec<decl::DeclaratorScope>,
+    /// Completed classes currently in delayed member replay (`Phase::Method` /
+    /// `Phase::Nsdmi` / `Phase::Body`; `act_on_start_delayed_class`, WP-5596).
+    pub(crate) delayed_classes: Vec<DeclId>,
+    /// Active statement frames collecting block-scope tags (`CXXRecord` /
+    /// `Enum`) not appended to any namespace or class member list (WP-5596).
+    pub(crate) pending_stmt_tags: Vec<Vec<DeclId>>,
     /// Parameters created by [`Sema::act_on_prototype_param`] that no
     /// function has adopted yet ([`Sema::create_params`]).
     pub(crate) unowned_params: kiln_source::fx::FxHashSet<DeclId>,
@@ -1944,6 +1950,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             braced_args: Vec::new(),
             prototype_params: Vec::new(),
             declarator_records: Vec::new(),
+            delayed_classes: Vec::new(),
+            pending_stmt_tags: Vec::new(),
             unowned_params: kiln_source::fx::FxHashSet::default(),
             requires_param_scopes: 0,
             concept_uses: None,

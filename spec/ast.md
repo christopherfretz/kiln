@@ -11553,6 +11553,58 @@ terminating `;`) are specified in §26 (WP-3702).
 | `GCCAsmStmt` | side record: template `StringLitId`, outputs/inputs `ListId` of `(constraint StringLitId, ExprId)`, clobbers, labels; volatile/goto bits |
 | `ContractAssertStmt` (P2900, WP-706) | one contract assertion: a `contract_assert` statement or one `pre`/`post` of a function (spec/contracts.md §4). `a` = the predicate (`contract_cond`), `b` = a postcondition's `ContractResultName` (`contract_result_name`, 0 = none), `aux` bits 0-1 = `ContractKind` (assert/pre/post, `contract_kind`), bits 2-3 = the evaluation-semantic slot (`contract_semantic_slot`; 0 = the translation unit's `Ast::contract_semantic`) |
 
+### 6.1 Lexical lists for elaborated-type-specifier tags (WP-5596)
+
+Every user-written `CXXRecord` or `Enum` declaration first declared by an
+elaborated-type-specifier (`[dcl.type.elab]`) appears in **exactly one**
+lexical list, in **creation order** (points of declaration; declarations are
+never spliced ahead of an already-emitted entry), while keeping its standard
+semantic context `Decl::ctx()`:
+
+1. **Block-scope declaration statement** (`DeclStmt`): tags created in the
+   decl-specifiers, return type, or parameter types of a declarator are listed
+   in `decl_stmt_decls(s)` before that declarator's entity; tags created in an
+   initializer are listed after it (`struct Q *p;` -> `Q, p`; `void g(struct P *);`
+   -> `P, g`; `int n = sizeof(struct Q *);` -> `n, Q`;
+   `struct Q *p = (struct R *)0, *q;` -> `Q, p, R, q`;
+   `using U = struct R *;` -> `R, U`).
+2. **Class body**: an unqualified, non-friend elaborated-type-specifier written
+   inside a class definition `C` (including a class defined outside its
+   namespace, e.g. `struct legacy::A::N { struct Y *p; };`, or a local class
+   `struct L { void g(struct Q *); };`) has `DeclArena::lexical_ctx(d) == Some(C)`
+   and is appended to `DeclArena::members(C)` in creation order while keeping
+   its semantic context (`legacy` or the enclosing function). Tags written in
+   delayed class parts (default arguments, default member initializers,
+   `noexcept` specifiers, contracts) are appended after the class's members in
+   replay order (`DeclArena::append_member` allows appending non-member
+   `CXXRecord`/`Enum` nodes with `ctx != Some(C)` during delayed replay).
+   Friend declarations (`friend struct Y;`) are unchanged (§4.4).
+3. **Namespace scope**: already listed in the enclosing namespace/TU member
+   list in creation order (`P, g` for `void g(struct P *);`, `x, Q` for
+   `int x = sizeof(struct Q *);`). In C mode, file-scope prototype-scope tags
+   (`void g(struct P *p);`) remain listed at the translation unit as before.
+4. **Statements without a `DeclStmt`**: a cold side table
+   `StmtArena::declared_classes: Vec<(StmtId, ListId)>` (sorted by `StmtId`,
+   accessed via `Ast::stmt_declared_classes(s)` and
+   `Ast::all_stmt_declared_classes()`) records tags created directly inside a
+   statement that has no `DeclStmt` (`if`/`switch`/`while`/`for` conditions and
+   increments, range-for and expansion-statement headers, `catch` handlers,
+   casts/`sizeof`/`alignof`/`typeid`/`new`/template arguments/lambda signatures
+   in expression, `return`, `co_return`, `case`, `contract_assert`, or
+   attributed statements, and constructor mem-initializers attached to the
+   body), attached to the **innermost** statement whose text contains the
+   specifier.
+
+- **Templates & instantiations**: the lexical lists belong to the written
+  template pattern. Class instantiation (`class_body_with`) skips any listed
+  `CXXRecord`/`Enum` with `ctx != Some(def)`, and `DeclStmt` substitution
+  (`subst/stmts.rs`) skips reference-only elaborated tags so instantiated types
+  and emitted IR stay byte-identical.
+- **Snapshots and module images**: `StmtArena::declared_classes` is carried in
+  PCH snapshots (`FORMAT_VERSION = 354`, spec/pch.md) and validated on restore.
+  Module declaration images (`IMAGE_VERSION`) are unchanged; a module-restored
+  function body has an empty `stmt_declared_classes` side list.
+
 ## 7. Attributes
 `AttrNode { kind: AttrKind /*u16*/, syntax: u8 /*[[ ]], GNU, keyword, declspec*/, flags: u8, loc, a, b }`
 (16 B). Arguments: `ExprId`s, a `Symbol`, or a side record. Declarations

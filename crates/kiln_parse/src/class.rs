@@ -1209,6 +1209,7 @@ impl Parser<'_, '_> {
         self.trace(|p| format!("start_function_def({})", p.decl_name(f)));
         self.s.act_on_start_function_def(f);
         let had_colon = self.at(Punct::Colon);
+        self.s.push_stmt_tag_frame();
         if had_colon {
             let colon = self.bump().span.lo;
             let mut count = 0usize;
@@ -1275,12 +1276,14 @@ impl Parser<'_, '_> {
             self.trace(|_| "mem_initializers(0)".to_owned());
             self.s.act_on_mem_initializers(f, &[], None);
         }
+        let mem_init_tags = self.s.pop_stmt_tag_frame();
         if !self.at(Punct::LBrace) {
             if !had_colon {
                 self.expected_here("'{'");
             }
             let l = self.loc();
             let body = self.s.act_on_compound(&[], l, l);
+            self.s.prepend_stmt_declared_classes(body, &mem_init_tags);
             self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
             self.s.act_on_finish_function_def(f, body, l);
             return;
@@ -1297,6 +1300,7 @@ impl Parser<'_, '_> {
                 }
                 None => (p.s.act_on_compound(&[], try_loc, try_loc), try_loc),
             });
+            self.s.prepend_stmt_declared_classes(body, &mem_init_tags);
             self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
             self.sync_attr_macros();
             self.s.act_on_finish_function_def(f, body, end);
@@ -1307,6 +1311,7 @@ impl Parser<'_, '_> {
         }
         let body_wmark = self.s.ast.written_refs.len() as u32;
         let (body, rbrace) = self.fn_body_fp(|p| p.parse_compound(false));
+        self.s.prepend_stmt_declared_classes(body, &mem_init_tags);
         self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
         self.sync_attr_macros();
         self.s.act_on_finish_function_def(f, body, rbrace);

@@ -76,6 +76,14 @@ impl Ast {
         self.consts.check_reflections(&self.reflections)?;
         self.decls.check_restored_bases(&self.lists)?;
         self.exprs.check_restored_paths(&self.lists, self.decls.base_spec_count())?;
+        for &(_, list) in self.stmts.all_declared_classes() {
+            for d in self.lists.iter::<DeclId>(list) {
+                let idx = d.index() as usize;
+                if idx == 0 || idx > self.decls.len() {
+                    return Err("statement declared_classes decl out of range");
+                }
+            }
+        }
         if self.tu.index() as usize > self.decls.len() {
             return Err("translation unit declaration out of range");
         }

@@ -6738,7 +6738,18 @@ impl Parser<'_, '_> {
         let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(start);
         let mut tmpl_group = self.template_group(tmpl_kind);
-        let mut decls: Vec<DeclId> = ds.tag.filter(|_| ds.tag_declares).into_iter().collect();
+        let mut ext_decls: Vec<DeclId> = ds.tag.filter(|_| ds.tag_declares).into_iter().collect();
+        let mut decls: Vec<DeclId> = ext_decls.clone();
+        let drain_stmt_tags = |s: &mut kiln_sema::Sema<'_, '_>, decls: &mut Vec<DeclId>| {
+            if !file_scope {
+                for t in s.take_pending_stmt_tags() {
+                    if !decls.contains(&t) {
+                        decls.push(t);
+                    }
+                }
+            }
+        };
+        drain_stmt_tags(&mut self.s, &mut decls);
         if self.at(Punct::Semi) {
             if ds.tag.is_some()
                 && matches!(
@@ -6767,18 +6778,22 @@ impl Parser<'_, '_> {
             }
             self.prohibit_free_standing_lead_attrs(&mut ds, ctx);
             self.bump();
-            decls.extend(self.s.act_on_decl_spec_only(&ds));
-            if let (Some(m), Some(&d)) = (wmark, decls.first()) {
+            let only = self.s.act_on_decl_spec_only(&ds);
+            ext_decls.extend(only.iter().copied());
+            decls.extend(only);
+            drain_stmt_tags(&mut self.s, &mut decls);
+            if let (Some(m), Some(&d)) = (wmark, ext_decls.first()) {
                 self.s.claim_written_proto_params(m.decls, Some(d));
             }
             self.s.end_delayed_access_to(level, ds.tag);
-            let group = Self::ext_group(&ds, &decls);
+            let group = Self::ext_group(&ds, &ext_decls);
             self.ext_finish(&group, begin);
             return decls;
         }
         if ds.is_empty() && !self.at_declarator_without_specifiers(ctx) {
             self.error_here(self.expected_declarator_name_id());
             self.skip_to_semi();
+            drain_stmt_tags(&mut self.s, &mut decls);
             return decls;
         }
         let mut base_ty: Option<QualType> = None;
@@ -6840,6 +6855,7 @@ impl Parser<'_, '_> {
                 // clang's `SkipMalformedDecl`: a braced group ends the
                 // declaration (`extern "C++" { ... }` at block scope).
                 self.skip_malformed_decl();
+                drain_stmt_tags(&mut self.s, &mut decls);
                 return decls;
             }
             // A function definition has no asm label: after one, `{` is
@@ -6855,31 +6871,34 @@ impl Parser<'_, '_> {
                 }
                 if allow_fn_def && self.at_function_definition_start() {
                     self.explicit_inst_with_definition(tmpl_kind, &d, true);
-                    let n = decls.len();
+                    let n = ext_decls.len();
                     let made = self.parse_function_definition_after_declarator(
                         &ds,
                         (base, ds_place),
                         &mut d,
-                        &mut decls,
+                        &mut ext_decls,
                         level,
                         contracts,
                     );
                     self.note_declarator_ref(made, &d);
-                    self.s.claim_written_refs(wmark, decls.last().copied());
-                    if decls.len() > n {
-                        self.ext_locus(decls.last().copied(), decl_locus);
-                        self.ext_declarator(decls.last().copied(), &d, specs_end);
+                    self.s.claim_written_refs(wmark, ext_decls.last().copied());
+                    if ext_decls.len() > n {
+                        self.ext_locus(ext_decls.last().copied(), decl_locus);
+                        self.ext_declarator(ext_decls.last().copied(), &d, specs_end);
+                        decls.extend_from_slice(&ext_decls[n..]);
                     }
-                    let group = Self::ext_group(&ds, &decls);
+                    let group = Self::ext_group(&ds, &ext_decls);
                     self.ext_finish(&group, begin);
                     return decls;
                 }
                 if !allow_fn_def && self.at(Punct::LBrace) {
                     self.error_here(DiagId::parse_function_definition_not_allowed);
                     self.skip_unsupported_declaration();
+                    drain_stmt_tags(&mut self.s, &mut decls);
                     return decls;
                 }
                 if self.missing_fn_body(ctx) {
+                    drain_stmt_tags(&mut self.s, &mut decls);
                     return decls;
                 }
             }
@@ -7000,7 +7019,15 @@ impl Parser<'_, '_> {
             if file_scope {
                 self.s.act_on_namespace_declarator_init(v);
             }
+            // Drain elaborated tags from this declarator (parameter types,
+            // trailing return type, etc.) BEFORE pushing `v`, then drain tags
+            // created inside `v`'s initializer AFTER `v` (creation order,
+            // WP-5596).
+            drain_stmt_tags(&mut self.s, &mut decls);
+            decls.extend(v);
+            ext_decls.extend(v);
             let init = self.parse_declarator_initializer(&d, v, ds_place);
+            drain_stmt_tags(&mut self.s, &mut decls);
             self.s.end_delayed_access_to(level, v);
             self.s.claim_written_refs(wmark, v);
             self.ext_declarator(v, &d, specs_end);
@@ -7018,14 +7045,12 @@ impl Parser<'_, '_> {
                 self.s.act_on_namespace_declarator(v);
             }
             if init.is_err() {
-                decls.extend(v);
                 self.skip_to_semi();
-                let mut group = Self::ext_group(&ds, &decls);
+                let mut group = Self::ext_group(&ds, &ext_decls);
                 group.append(&mut named);
                 self.ext_finish(&group, begin);
                 return decls;
             }
-            decls.extend(v);
             if !self.next_declarator(&mut tmpl_group) {
                 break;
             }
@@ -7035,7 +7060,7 @@ impl Parser<'_, '_> {
             self.s.act_on_decomposition_not_alone(l, v);
         }
         self.expect_declaration_semi(ctx, semi_at);
-        let group = Self::ext_group(&ds, &decls);
+        let group = Self::ext_group(&ds, &ext_decls);
         let mut group = self.ext_with_bindings(group);
         group.append(&mut named);
         self.ext_finish(&group, begin);

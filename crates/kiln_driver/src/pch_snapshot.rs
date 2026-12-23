@@ -519,7 +519,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 351 (WP-5450) carries the formed-type record of class and
 /// alias template-id rows (`WrittenRefsSection::formed_rows`,
 /// `formed_classes`, `formed_reasons`).
-pub(crate) const FORMAT_VERSION: u32 = 353;
+/// Version 354 (WP-5596) adds `StmtArena::declared_classes` and the skipped
+/// scratch stacks `Sema::delayed_classes` / `Sema::pending_stmt_tags`.
+pub(crate) const FORMAT_VERSION: u32 = 354;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

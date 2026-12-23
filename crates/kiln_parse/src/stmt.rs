@@ -46,6 +46,7 @@ impl Parser<'_, '_> {
         let fp_outer = self.s.fp_pragma_state();
         let eval_outer = self.fp_eval_pragma();
         self.take_fp_pragmas(FpAt::Compound);
+        self.s.push_stmt_tag_frame();
         let mut stmts = Vec::new();
         self.parse_local_labels(&mut stmts);
         while !self.at(Punct::RBrace) && !self.at_eof() {
@@ -72,6 +73,10 @@ impl Parser<'_, '_> {
         self.s.set_fp_pragma_state(fp_outer);
         self.set_fp_eval_pragma(eval_outer);
         let block = self.s.act_on_compound_fp(&stmts, lbrace, rbrace, fp);
+        let leftover_tags = self.s.pop_stmt_tag_frame();
+        if !leftover_tags.is_empty() {
+            self.s.attach_stmt_declared_classes(block, &leftover_tags);
+        }
         self.s.check_empty_loop_bodies(&stmts);
         if let Some(h) = saved_heads {
             self.template_decl_kind = saved_tmpl_kind;
@@ -145,6 +150,27 @@ impl Parser<'_, '_> {
         self.parse_statement().unwrap_or_else(|| self.s.act_on_null_stmt(loc))
     }
 
+    /// Runs `f` with a fresh statement tag frame (WP-5596). Any block-scope
+    /// elaborated tags still unclaimed when `f` returns attach to the returned
+    /// statement (innermost statement), or re-queue into the enclosing frame if
+    /// the statement was dropped.
+    fn with_stmt_tag_frame(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Option<StmtId>,
+    ) -> Option<StmtId> {
+        self.s.push_stmt_tag_frame();
+        let res = f(self);
+        let tags = self.s.pop_stmt_tag_frame();
+        if !tags.is_empty() {
+            if let Some(s) = res {
+                self.s.attach_stmt_declared_classes(s, &tags);
+            } else {
+                self.s.requeue_stmt_tags(tags);
+            }
+        }
+        res
+    }
+
     /// statement ([stmt.pre]). `None` if the statement was dropped after a
     /// syntax error.
     pub fn parse_statement(&mut self) -> Option<StmtId> {
@@ -155,22 +181,24 @@ impl Parser<'_, '_> {
         if self.reject_unused_pragmas_expected("expression") {
             return None;
         }
-        // Loop-hint pragmas before the statement (clang
-        // `ParsePragmaLoopHint`): attributes of it, before any `[[...]]`.
-        let (mut hints, hints_at) = match self.take_loop_hints() {
-            Some(h) => {
-                let at = h[0].start;
-                (self.loop_hint_attrs(h), at)
+        self.with_stmt_tag_frame(|p| {
+            // Loop-hint pragmas before the statement (clang
+            // `ParsePragmaLoopHint`): attributes of it, before any `[[...]]`.
+            let (mut hints, hints_at) = match p.take_loop_hints() {
+                Some(h) => {
+                    let at = h[0].start;
+                    (p.loop_hint_attrs(h), at)
+                }
+                None => (Vec::new(), Loc::INVALID),
+            };
+            let s = p.parse_statement_hinted(&mut hints);
+            if hints.is_empty() {
+                return s;
             }
-            None => (Vec::new(), Loc::INVALID),
-        };
-        let s = self.parse_statement_hinted(&mut hints);
-        if hints.is_empty() {
-            return s;
-        }
-        // A statement with no other statement attributes.
-        let s = s?;
-        Some(self.s.act_on_attributed_stmt(&hints, s, hints_at, self.std))
+            // A statement with no other statement attributes.
+            let s = s?;
+            Some(p.s.act_on_attributed_stmt(&hints, s, hints_at, p.std))
+        })
     }
 
     /// A statement after its loop hints `hints`: one with statement
@@ -268,12 +296,20 @@ impl Parser<'_, '_> {
             let asm = match self.s.ast.stmts.get(s).kind() {
                 StmtKind::DeclStmt => {
                     self.s.act_on_decl_stmt_attrs(s, &attrs);
+                    let list = self.s.ast.stmts.decl_stmt_decls(s);
                     let target = self
                         .s
                         .ast
                         .lists
-                        .iter::<DeclId>(self.s.ast.stmts.decl_stmt_decls(s))
-                        .next()
+                        .iter::<DeclId>(list)
+                        .find(|&d| {
+                            !matches!(
+                                self.s.ast.decls.get(d).kind(),
+                                kiln_ast::decl::DeclKind::CXXRecord
+                                    | kiln_ast::decl::DeclKind::Enum
+                            ) || self.s.ast.definition(d) == Some(d)
+                        })
+                        .or_else(|| self.s.ast.lists.iter::<DeclId>(list).next())
                         .map_or(
                             kiln_ast::clause_extents::AttrTarget::Stmt(s),
                             kiln_ast::clause_extents::AttrTarget::Decl,
@@ -560,10 +596,16 @@ impl Parser<'_, '_> {
     ) -> Option<StmtId> {
         self.ext_lead = Some(ext_lead);
         let ds = self.parse_using_leading(attrs, lead_loc);
-        if ds.is_empty() {
+        let mut decls = self.s.take_pending_stmt_tags();
+        for d in ds {
+            if !decls.contains(&d) {
+                decls.push(d);
+            }
+        }
+        if decls.is_empty() {
             return None;
         }
-        let s = self.s.act_on_decl_stmt(&ds, ext_lead);
+        let s = self.s.act_on_decl_stmt(&decls, ext_lead);
         self.record_stmt_end(s, self.prev_semi());
         Some(s)
     }
@@ -583,6 +625,10 @@ impl Parser<'_, '_> {
     }
 
     fn parse_statement_after_attrs_inner(&mut self) -> Option<StmtId> {
+        self.with_stmt_tag_frame(Self::parse_statement_after_attrs_body)
+    }
+
+    fn parse_statement_after_attrs_body(&mut self) -> Option<StmtId> {
         let lead_attrs = std::mem::take(&mut self.stmt_attrs);
         let lead_loc = self.stmt_attrs_loc.take();
         let in_stmt_expr = std::mem::take(&mut self.in_stmt_expr);
@@ -624,7 +670,9 @@ impl Parser<'_, '_> {
                     self.prohibit_attrs_at(lead_loc);
                     self.ext_lead = Some(ext_lead);
                     let d = self.parse_static_assert()?;
-                    let s = self.s.act_on_decl_stmt(&[d], loc);
+                    let mut decls = self.s.take_pending_stmt_tags();
+                    decls.push(d);
+                    let s = self.s.act_on_decl_stmt(&decls, loc);
                     self.record_stmt_end(s, self.prev_semi());
                     return Some(s);
                 }
@@ -945,18 +993,26 @@ impl Parser<'_, '_> {
     /// `ParseAliasDeclarationInInitStatement`): a C++23 extension before
     /// C++23, reported at `using` once the declaration parsed.
     fn parse_alias_init_statement(&mut self) -> Option<StmtId> {
-        let loc = self.loc();
-        let ds = self.parse_using();
-        if ds.is_empty() {
-            return None;
-        }
-        if self.std < Std::Cxx23 {
-            let w = self.s.diag(DiagId::parse_ext_alias_in_init_statement, loc);
-            self.emit(w);
-        }
-        let s = self.s.act_on_decl_stmt(&ds, loc);
-        self.record_stmt_end(s, self.prev_semi());
-        Some(s)
+        self.with_stmt_tag_frame(|p| {
+            let loc = p.loc();
+            let ds = p.parse_using();
+            let mut decls = p.s.take_pending_stmt_tags();
+            for d in ds {
+                if !decls.contains(&d) {
+                    decls.push(d);
+                }
+            }
+            if decls.is_empty() {
+                return None;
+            }
+            if p.std < Std::Cxx23 {
+                let w = p.s.diag(DiagId::parse_ext_alias_in_init_statement, loc);
+                p.emit(w);
+            }
+            let s = p.s.act_on_decl_stmt(&decls, loc);
+            p.record_stmt_end(s, p.prev_semi());
+            Some(s)
+        })
     }
 
     /// Whether a `;` comes before the `)` closing a condition, skipping
@@ -1161,6 +1217,10 @@ impl Parser<'_, '_> {
     /// compound statement's outermost block may not redeclare
     /// ([basic.scope.block]/2).
     fn parse_handler(&mut self, fn_try: bool) -> Option<StmtId> {
+        self.with_stmt_tag_frame(|p| p.parse_handler_inner(fn_try))
+    }
+
+    fn parse_handler_inner(&mut self, fn_try: bool) -> Option<StmtId> {
         let loc = self.bump().span.lo;
         let Some(lparen) = self.eat(Punct::LParen) else {
             let d = self.s.diag(DiagId::parse_expected, self.loc()).arg("'('");
@@ -1792,12 +1852,14 @@ impl Parser<'_, '_> {
             } else if self.at_kw(Kw::Using) {
                 self.parse_alias_init_statement()
             } else if self.is_cxx_declaration_statement(true) {
-                let decls = self.parse_simple_declaration(DeclaratorContext::ForInit, false);
-                let s = self.s.act_on_decl_stmt(&decls, first);
-                self.record_stmt_end(s, self.prev_semi());
-                Some(s)
+                self.with_stmt_tag_frame(|p| {
+                    let decls = p.parse_simple_declaration(DeclaratorContext::ForInit, false);
+                    let s = p.s.act_on_decl_stmt(&decls, first);
+                    p.record_stmt_end(s, p.prev_semi());
+                    Some(s)
+                })
             } else {
-                self.parse_expression_statement(false)
+                self.with_stmt_tag_frame(|p| p.parse_expression_statement(false))
             };
             if !self.at_for_range_head() {
                 let e = self.s.diag(DiagId::parse_expected, self.loc()).arg("':'");
@@ -1910,12 +1972,14 @@ impl Parser<'_, '_> {
         } else if self.at_kw(Kw::Using) {
             self.parse_alias_init_statement()
         } else if self.is_cxx_declaration_statement(true) {
-            let decls = self.parse_simple_declaration(DeclaratorContext::ForInit, false);
-            let s = self.s.act_on_decl_stmt(&decls, first);
-            self.record_stmt_end(s, self.prev_semi());
-            Some(s)
+            self.with_stmt_tag_frame(|p| {
+                let decls = p.parse_simple_declaration(DeclaratorContext::ForInit, false);
+                let s = p.s.act_on_decl_stmt(&decls, first);
+                p.record_stmt_end(s, p.prev_semi());
+                Some(s)
+            })
         } else {
-            self.parse_expression_statement(false)
+            self.with_stmt_tag_frame(|p| p.parse_expression_statement(false))
         };
         if self.at_for_range_head() {
             if self.std < Std::Cxx20 {
