@@ -353,3 +353,28 @@ fn imported_header_unit_entities_are_never_not_used() {
         assert_eq!(v.stderr, "", "{mode:?}");
     }
 }
+
+/// WP-5530: diagnosing a non-template static member function after `->template`
+/// before member lookup does not odr-use the member in a potentially-evaluated
+/// SFINAE context.
+#[test]
+fn template_kw_non_template_sfinae_not_odr_used() {
+    let d = scratch("wp5530-template-kw-odr-use");
+    std::fs::write(
+        d.join("sfn.cpp"),
+        "struct S { static int m(int); };\n\
+         template<class T, int = sizeof(((T*)nullptr)->template m<int>(1))> int f(T*, int) { return 0; }\n\
+         template<class T> long f(T*, long) { return 0; }\n\
+         template<class T, int = (((T*)nullptr)->template m<int>(1), 0)> int h(T*, int) { return 0; }\n\
+         template<class T> long h(T*, long) { return 0; }\n\
+         int use(S* s) { return (int)f(s, 0) + (int)h(s, 0); }\n",
+    )
+    .unwrap();
+    let out = ok(&d, &["-fsyntax-only", "-fkiln-dump-odr-uses", "sfn.cpp"], &[]);
+    assert_eq!(out.stderr, "");
+    assert!(
+        out.stdout.contains("odr-use not-used - \"S::m(int)\""),
+        "expected S::m(int) not-used, got:\n{}",
+        out.stdout
+    );
+}

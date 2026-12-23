@@ -272,6 +272,7 @@ parse_stmt_expr_in_default_arg = Error (0) "default argument may not use a GNU s
 parse_template_args_expected_gt = Error (0) "expected '>'";
 parse_template_defn_explicit_instantiation = Error (1) "{0:function|class|variable} cannot be defined in an explicit instantiation; if this declaration is meant to be a {0:function|class|variable} definition, remove the 'template' keyword";
 parse_template_export_unsupported = Warning (0) "exported templates are unsupported";
+parse_template_kw_in_destructor = Error (0) "'template' keyword not permitted in destructor name";
 parse_template_kw_missing = Error (1) "missing 'template' keyword prior to dependent template name '{0}'";
 parse_template_template_param_typename = ExtWarn [Cxx17Extensions] (0) "template template parameter using 'typename' is a C++17 extension";
 parse_templated_using_directive_declaration = Error (1) "cannot template a using {0:directive|declaration}";

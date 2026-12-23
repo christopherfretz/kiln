@@ -3848,3 +3848,48 @@ int main() { return D::t; }
         );
     }
 }
+
+/// WP-5530: `p->template m<int>(1)` on a concrete class object in SFINAE runs
+/// the object half of the member access (completing the class and marking its
+/// debuginfo definition required) before diagnosing the non-template member, so
+/// `-g` emits a complete `DICompositeType` with `elements:` and no
+/// `DIFlagFwdDecl` for both plain structs and class template specializations.
+#[test]
+fn debug_member_template_kw_completes_class() {
+    let d = scratch("wp5530-debug-member-template-kw");
+    let cases = [
+        (
+            "plain.cpp",
+            "S",
+            "struct S { int m; };\n\
+             template<class T> auto f(T* p, int) -> decltype(p->template m<int>(1)) { return 0; }\n\
+             template<class T> long f(T*, long) { return 0; }\n\
+             int use(S* s) { return (int)f(s, 0); }\n",
+        ),
+        (
+            "tmpl.cpp",
+            "W<int>",
+            "template<class U> struct W { U m; typedef U td; };\n\
+             template<class T> auto f(T* p, int) -> decltype(p->template td<int>(1)) { return 0; }\n\
+             template<class T> long f(T*, long) { return 0; }\n\
+             int use(W<int>* s) { return (int)f(s, 0); }\n",
+        ),
+    ];
+    for (file, name, src) in cases {
+        std::fs::write(d.join(file), src).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let o = kiln_in(&d, &["-std=c++20", compat, "-g", "-S", "-emit-llvm", "-o", "-", file]);
+            assert_eq!(o.status.code(), Some(0), "{file} {compat}: {}", text(&o.stderr));
+            let ir = text(&o.stdout);
+            let line = ir
+                .lines()
+                .find(|l| l.contains("DICompositeType") && l.contains(&format!("name: \"{name}\"")))
+                .unwrap_or_else(|| panic!("{file} {compat}: missing DICompositeType for {name}"));
+            assert!(line.contains("elements:"), "{file} {compat}: expected elements in {line}");
+            assert!(
+                !line.contains("DIFlagFwdDecl"),
+                "{file} {compat}: unexpected DIFlagFwdDecl in {line}"
+            );
+        }
+    }
+}

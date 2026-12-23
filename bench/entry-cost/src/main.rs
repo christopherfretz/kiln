@@ -497,12 +497,20 @@ fn tables_text(fe: &FrontEnd<'_, '_>) -> (String, String) {
             );
         }
         let _ = writeln!(k, "  root {:?}", w.subst_root(id));
+        let fail = match w.subst_fail(id) {
+            None => String::from("None"),
+            Some(f) => format!(
+                "Some(SubstFail {{ entry: {:?}, child: {}, reason: {} }})",
+                f.entry,
+                f.child,
+                f.reason.spelling()
+            ),
+        };
         let _ = writeln!(
             k,
-            "  foreign={} misses={} fail={:?} diverged={} region_decl={:?}",
+            "  foreign={} misses={} fail={fail} diverged={} region_decl={:?}",
             w.subst_foreign(id),
             w.subst_misses(id),
-            w.subst_fail(id),
             w.subst_diverged(id),
             w.subst_region_decl_raw(id)
         );
@@ -1516,7 +1524,9 @@ mod tests {
     /// Known limit: the canonical text holds raw ids (`DeclId`,
     /// `ArgListId`, type slots), which count the target's builtin and
     /// implicit declarations. A change that adds a builtin or an implicit
-    /// declaration shifts them, and must regenerate the file.
+    /// declaration shifts them, and must regenerate the file. Diagnostic
+    /// ids in `SubstFail::reason` are printed by name (`FailReason::spelling`)
+    /// and so adding a diagnostic does not move the digests.
     #[test]
     fn the_tables_of_the_digest_inputs_are_unchanged() {
         // The inputs are target-free C++, but the raw ids differ per target
