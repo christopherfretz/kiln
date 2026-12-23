@@ -11,13 +11,13 @@
 use kiln_abi::Target;
 use kiln_ast::consts::ConstStore;
 use kiln_ast::decl::{DeclFlags, DeclKind, VarStorage};
-use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, UnaryOp};
+use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, StorageDuration, UnaryOp};
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{RecordLayout, TypeFlags, TypeView};
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
 use kiln_diag::Diag;
-use kiln_oven::{Oven, SemaBridge, Subobject, SubobjectId};
+use kiln_oven::{Oven, SemaBridge, StaticInitEval, Subobject, SubobjectId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 /// The folded values of the expressions codegen may ask about.
@@ -45,6 +45,10 @@ pub(crate) struct Folds {
     /// that fold (clang `Expr::tryEvaluateObjectSize`), by (argument,
     /// `t`).
     pub obj_size: FxHashMap<(ExprId, u32), u64>,
+    /// The folded values of the lifetime-extended temporaries of static and
+    /// thread storage whose variable is not constant-initialized: static
+    /// data all the same (clang `GetAddrOfGlobalTemporary`; WP-5683).
+    pub temps: FxHashMap<DeclId, ConstValueId>,
 }
 
 impl Folds {
@@ -175,7 +179,7 @@ impl SemaBridge for Bridge<'_> {
 
 /// Folds every candidate expression of the translation unit.
 pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds {
-    let (cands, inits, shared, c_static, imm, statics, dtors, ps_args, arr_lists, fams) = {
+    let (cands, inits, shared, c_static, imm, statics, dtors, ps_args, arr_lists, fams, temps) = {
         let mut c = Collect {
             ast,
             compat: oven.clang_compat(),
@@ -190,6 +194,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             ps_args: Vec::new(),
             arr_lists: Vec::new(),
             fams: Vec::new(),
+            temps: Vec::new(),
             cover: None,
         };
         c.tu();
@@ -211,6 +216,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             c.ps_args,
             c.arr_lists,
             c.fams,
+            c.temps,
         )
     };
     let mut b =
@@ -322,6 +328,23 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         }
     }
     array_lists(&mut b, oven, &mut folds, &tried, arr_lists);
+    // clang `GetAddrOfGlobalTemporary`: a temporary that a variable without
+    // a constant value extends is itself folded, outside a constant
+    // context; not one of destructed type, whose destruction is a side
+    // effect of the fold. Sema folded those of a variable it settled as
+    // dynamic.
+    for (t, e) in temps {
+        if b.ast
+            .decls
+            .lifetime_extended(t)
+            .is_some_and(|l| l.value.is_none() && !b.ast.is_init_final(l.extending))
+            && !b.ast.needs_destruction(b.ast.exprs.get(e).ty())
+            && !folds.temps.contains_key(&t)
+            && let Some(v) = oven.fold_static_temporary(&mut b, e)
+        {
+            folds.temps.insert(t, v);
+        }
+    }
     for (e, init) in statics {
         let d = b.ast.exprs.decl(e);
         let again = refolded.contains(&init) || var_refolded.contains(&b.ast.first(d));
@@ -441,7 +464,7 @@ fn fold_var_init(
         // Not constant-initialized, initialized statically: the same
         // fallback fold sema's decision ran.
         Some(StaticInit::EarlyStatic) => {
-            let v = oven.fold_static_fallback(b, e);
+            let v = oven.fold_static_fallback(b, e, var);
             return (v, v.is_some());
         }
         Some(StaticInit::Dynamic) => return (None, false),
@@ -460,34 +483,42 @@ fn fold_var_init(
     if b.ast.is_init_final(var) {
         return (None, false);
     }
+    if b.ast.lang_c {
+        // C has no dynamic initialization: sema's `check_c_static_init`
+        // accepts what this fold does. A scalar, a vector and an
+        // initializer list are folded again.
+        if let Some(v) = oven.fold_constant_init(b, e, var) {
+            return (Some(v), false);
+        }
+        if !is_scalar(b.ast, var) && !is_init_list(b.ast, e) {
+            return (None, false);
+        }
+        let v = oven.fold_static_fallback(b, e, var);
+        return (v, v.is_some());
+    }
     // So is its answer that the initializer is not constant, whatever the
     // variable's storage: a definition seen after the variable does not
-    // make it constant (WP-5584). C has no dynamic initialization: sema's
-    // `check_c_static_init` accepts what this fold does.
-    let not_constant = !b.ast.lang_c
-        && b.ast
-            .decls
-            .var(var)
-            .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotConstant);
-    if !not_constant && let Some(v) = oven.fold_constant_init(b, e, var) {
-        return (Some(v), false);
+    // make it constant (WP-5584).
+    let not_constant = b
+        .ast
+        .decls
+        .var(var)
+        .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotConstant);
+    // clang `ConstantEmitter::tryEmitPrivateForVarInit`: an initializer
+    // that is not constant is folded again outside a constant context
+    // (`__builtin_is_constant_evaluated()` is false, a cast only a fold
+    // performs continues), where the variable is emitted, and a value makes
+    // it a static initializer all the same (spec/codegen.md "Static
+    // initialization").
+    if not_constant {
+        let v = oven.fold_static_fallback(b, e, var);
+        return (v, v.is_some());
     }
-    // clang `ConstantEmitter::tryEmitPrivateForVarInit`: an
-    // initializer that is not constant is folded again outside
-    // a constant context (`__builtin_is_constant_evaluated()`
-    // is false, a cast only a fold performs continues), where the
-    // variable is emitted, and a value makes it a static initializer all
-    // the same. Scalars, vectors and initializer lists (spec/codegen.md
-    // "Static initialization").
-    if !is_scalar(b.ast, var) && !is_init_list(b.ast, e) {
-        return (None, false);
+    match oven.static_init(b, e, var, true) {
+        StaticInitEval::Constant(v) => (Some(v), false),
+        StaticInitEval::Folded(v) => (Some(v), true),
+        StaticInitEval::NotConstant(_) => (None, false),
     }
-    // An address cast to an integer stays one
-    // (`static intptr_t i = (intptr_t)&g;`, C23 6.6p9).
-    oven.set_fold_addr_int(true);
-    let v = oven.fold_rvalue(b, e);
-    oven.set_fold_addr_int(false);
-    (v, v.is_some())
 }
 
 /// clang `AggExprEmitter::EmitArrayInit` (WP-1008): an array
@@ -681,6 +712,9 @@ struct Collect<'a> {
     /// elements, each with those elements' initializer
     /// ([`flexible_elements_init`]).
     fams: Vec<(ExprId, ExprId)>,
+    /// The lifetime-extended temporaries of static and thread storage, each
+    /// with its initializer ([`Folds::temps`]).
+    temps: Vec<(DeclId, ExprId)>,
     /// The innermost enclosing initializer that covers the expressions
     /// being walked: an array list, or a variable initializer whose value
     /// is emitted as a constant when it folds.
@@ -1112,6 +1146,16 @@ impl Collect<'_> {
                 }
                 self.cover = saved;
                 return;
+            }
+            ExprKind::MaterializeTemporaryExpr
+                if matches!(
+                    ast.exprs.temporary_storage(e),
+                    StorageDuration::Static | StorageDuration::Thread
+                ) =>
+            {
+                if let Some(t) = ast.exprs.lifetime_extended_temporary(e) {
+                    self.temps.push((t, ast.exprs.operand(e)));
+                }
             }
             // clang `EmitCXXNewAllocSize` tries the array bound as a constant.
             ExprKind::CXXNewExpr => self.out.extend(ast.exprs.new_extra(e).array_size),

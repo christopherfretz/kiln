@@ -882,6 +882,14 @@ impl Oven {
             return self.exec_host_call(b, pc, fb + arg(1), (OTy(t1), OTy(t2)));
         }
         if aux & 0xff == crate::kbc::bi::NOTE_REJECTED {
+            if aux >> 8 == 1 {
+                let noted = !self.current_rejected().is_empty() || self.mem.lax_hit.get();
+                let fold = self.run.is_fold() && !self.run.const_context;
+                if fold && noted && self.run.object.is_some() && !b.ast().lang_c {
+                    return Err(Fault::Invalid);
+                }
+                return Ok(0);
+            }
             self.run.rejected |= crate::FoldFlags::from_bits(t1 as u8);
             return Ok(0);
         }

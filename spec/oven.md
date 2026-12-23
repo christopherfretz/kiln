@@ -3262,6 +3262,27 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   whatever `set_fold_float_ub` says (`Oven::refold_var_init`): the object
   is cached, so its value cannot depend on which fold reads it first
   (WP-5584).
+- *The second fold of a static variable* (`Oven::fold_static_fallback`;
+  spec/ast.md §25.1; WP-5683). `Oven::static_init` evaluates the
+  initializer of a variable of static or thread storage in a constant
+  context, and in C++ anything clang notes makes it fail, whatever the
+  variable's type: an infinite or NaN result (`set_fold_float_ub` is off)
+  and, at compat >= 22, a reliance on `FoldFlags::ENUM_RANGE`, which
+  `eval_at` tests before it stores anything (`Oven::enum_range_next`: the
+  value of a temporary the variable extends is write-once). The
+  initializer is then folded laxly outside a constant context. A scalar
+  is folded as an rvalue; a class object, an array and a reference are
+  built in place, as the variable (clang `VarDecl::evaluateValue`), so a
+  constructor that stores `this` gives the variable's address. Two rules
+  belong to such a fold (`RunState::is_fold`, not in a constant context)
+  and to the re-fold of a variable another fold reads
+  (`Oven::refold_var_init`). A value that points to a temporary the
+  variable extends fails (clang `VisitMaterializeTemporaryExpr` in
+  `EM_ConstantFold`; `eval_at`). And after each array of class objects is
+  constructed, `bi::NOTE_REJECTED` with sub 1 fails the fold when it did
+  anything a constant expression may not: a bit of `RunState::rejected`,
+  or a read of a `LAX_READ` object (`Memory::lax_hit`), as clang's
+  `ArrayExprEvaluator::VisitCXXConstructExpr` treats any note as an error.
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
   is an address constant only through casts is static data, never a

@@ -928,6 +928,9 @@ pub(crate) struct Memory {
     /// or [`flags::REJECTED_MASK`]) and C-static pointer extensions during
     /// the running evaluation (WP-3772).
     pub rejected_hit: Cell<u8>,
+    /// A [`LAX_READ`] object was read in this evaluation, checked or not
+    /// (`bi::NOTE_REJECTED` sub 1; WP-5683).
+    pub lax_hit: Cell<bool>,
     /// The base subobjects a constructor did not construct
     /// ([`Memory::set_unconstructed`]) in this evaluation, by pointer:
     /// their bytes are outside their lifetime while their derived object
@@ -994,6 +997,7 @@ impl Memory {
             lax: false,
             check_mask: flags::EXTERNAL,
             rejected_hit: Cell::new(0),
+            lax_hit: Cell::new(false),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         }
@@ -1022,16 +1026,18 @@ impl Memory {
         self.rejected_hit.set(0);
     }
 
-    /// Saves `rejected_hit` across a nested evaluation or trial.
+    /// Saves `rejected_hit` and `lax_hit` across a nested evaluation or
+    /// trial.
     #[inline]
-    pub fn save_rejected(&self) -> u8 {
-        self.rejected_hit.get()
+    pub fn save_rejected(&self) -> (u8, bool) {
+        (self.rejected_hit.get(), self.lax_hit.get())
     }
 
-    /// Restores `rejected_hit` saved by [`Memory::save_rejected`].
+    /// Restores what [`Memory::save_rejected`] saved.
     #[inline]
-    pub fn restore_rejected(&self, saved: u8) {
-        self.rejected_hit.set(saved);
+    pub fn restore_rejected(&self, saved: (u8, bool)) {
+        self.rejected_hit.set(saved.0);
+        self.lax_hit.set(saved.1);
     }
 
     /// The pointer mark of a pointer about to be stored at `abs` of space
@@ -1753,6 +1759,7 @@ impl Memory {
             match a.origin {
                 Origin::External(_) if self.lax && !write && a.frame == LAX_READ => {
                     lax_hit = true;
+                    self.lax_hit.set(true);
                 }
                 Origin::External(d) => return Err(MemFault::External(d, write)),
                 Origin::Unknown(d) => return Err(MemFault::Unknown(d)),

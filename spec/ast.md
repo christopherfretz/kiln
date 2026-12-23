@@ -29269,15 +29269,27 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     or gives a NaN (`1.0 / 0.0`) is not constant, nor at compat >= 22
     one that converts an out-of-range value to an unscoped enumeration
     without a fixed underlying type (clang `VarDecl::evaluateValueImpl`:
-    it noted something), except in the forms of known difference 4 below;
-  - otherwise, when `v`'s type is arithmetic, enumeration, pointer,
-    pointer to member, vector, or `e` is an initializer list, and `e`
-    folds outside a constant context where `v` is emitted (below; clang
-    `ConstantEmitter::tryEmitPrivateForVarInit`; integer-pointer casts
-    allowed): *early static* ([basic.start.static]/3), the folded value
-    is emitted and no initializer runs. A static local in a function
-    whose floating-point environment a fold must not assume is never
-    folded so;
+    it noted something);
+  - otherwise, when `e` folds outside a constant context where `v` is
+    emitted (below; clang `ConstantEmitter::tryEmitPrivateForVarInit`;
+    integer-pointer casts allowed): *early static*
+    ([basic.start.static]/3), the folded value is emitted and no
+    initializer runs. `v` may have any type and `e` any form: a scalar, an
+    array, a class object initialized through a constructor (`L l(1.0 /
+    0.0);`), a reference (WP-5683). An object of class or array type and a
+    reference are folded in place, as `v`, so that a constructor may
+    store `this` (`Oven::fold_static_fallback`). Two folds fail that an
+    evaluation in a constant context allows. One gives a value that
+    points to a temporary `v` extends (`const double &r = 1.0 / 0.0;`,
+    `struct R { const double &r; } a{1.0 / 0.0};`; clang
+    `VisitMaterializeTemporaryExpr`): `v` is *dynamic*; the temporary is
+    folded by itself, where sema settles `v` or else at the end of the
+    unit, and is static data where that succeeds (spec/codegen.md §3).
+    The other constructs an array of class objects after the fold did anything a constant expression may not
+    (`struct D { double v = 1.0 / 0.0; }; D a[2];`; clang
+    `ArrayExprEvaluator::VisitCXXConstructExpr`): `v` is *dynamic*.
+    A static local in a function whose floating-point environment a fold
+    must not assume is never folded so;
   - otherwise *dynamic*: an initializer runs at program start (a
     namespace-scope or static member variable, ordered or unordered per
     [basic.start.dynamic]), on first use (a static local, guarded), or
@@ -29318,9 +29330,14 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   internal or implicitly instantiated one, unless `used` or a
   constructor function). A variable that must be emitted only because
   its initializer may have side effects (any call has) keeps the failed
-  evaluation of its declaration, except an aggregate with an initializer
-  list, which clang folds element by element where it emits the
-  variable. When the fold fails at that place sema marks the variable
+  evaluation of its declaration, and so does one of a class whose
+  destructor is not trivial and `constexpr` (clang
+  `Sema::FinalizeVarWithDestructor`; WP-5683), except an aggregate with
+  an initializer list, in parentheses or casts too (`P p = P{f(), 1};`),
+  which clang folds element by element where it emits the variable (not a
+  list of a class with bases, nor one with an element of a destructed
+  class that is not a list itself: `P p{D(f())};`). When the fold fails at
+  that place sema marks the variable
   (`VarSpec::is_init_final`, bit 24, `Ast::is_init_final`): it is
   *dynamic*, code generation does not fold it again and no read of it
   evaluates the initializer again. So with `constexpr int f(); int v =
@@ -29333,7 +29350,7 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
 - **Named modules.** In the purview of a named module the variables that
   must be emitted wait for the end of the unit (static locals do not), an
   explicitly instantiated static data member included (known difference
-  5). An
+  4). An
   interface unit at `-fclang-compat=19` marks none. The global module
   fragment of an implementation unit is treated at that level as that of
   an interface unit (the kind of the unit is not known yet). A variable
@@ -29351,24 +29368,11 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   kiln. In a named module's purview clang 22 does so for an external
   `const` or `thread_local` variable read before the end of the unit when
   it compiles the interface in one step, not when it compiles its `.pcm`.
-  (2) The fold outside a constant context
-  runs in kiln for the types and forms named above; clang folds any
-  initializer, so `static P v = P{f(), 2};` in a function template is
-  *dynamic* in kiln (the same value). An unused internal or inline
+  (2) An unused internal or inline
   aggregate that folds at the end of its namespace is not emitted; clang
   emits it. (3) An array of unknown bound whose bound a later
   declaration gives: clang folds `&arr[2]` at once, kiln where the bound
-  is known, and marks no such variable (WP-4443). (4) A variable that is
-  neither of a type named above nor initialized by an initializer list
-  (a class object initialized through a constructor, `L l(1.0 / 0.0);`
-  or `D d;` with a default member initializer, or a reference) has no
-  second fold in kiln, so one whose value relied on a floating division
-  by zero, a NaN or, at compat >= 22, an out-of-range enumeration value
-  stays *constant*, with the value of the constant evaluation: clang
-  calls it not constant and folds it again, where
-  `__builtin_is_constant_evaluated()` is false. The storage is static in
-  both for an object; clang initializes such a reference dynamically
-  (WP-5683, the second fold for every type). (5) A
+  is known, and marks no such variable (WP-4443). (4) A
   static data member of a class template that is explicitly instantiated
   in a named module's unit, in its purview or its global module fragment,
   before something its initializer needs is defined waits in kiln for the
@@ -29378,6 +29382,19 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   the `.pcm`, nor an interface unit at 19). A static local of the purview
   is dynamic in kiln at 22 as in clang's one-step compile; when clang
   compiles the `.pcm` it folds it at the end of the unit (WP-5723).
+  (5) A fold does not read a reference that is not constant: after `int
+  &r = a[(int)d];` with a `const double d`, `r` is *early static* and
+  `int *p = &r;` is *dynamic*, where clang folds it too. (6) A reference
+  member initialized in an initializer list by an expression that asks
+  `__builtin_is_constant_evaluated()` (`struct R { int &r; }; R
+  x{__builtin_is_constant_evaluated() ? a : b};`): kiln binds `a`, as
+  the initialization is constant; clang binds `b`, even with
+  `constinit`. (7) A conversion of a floating value to an integer type
+  that cannot hold it does not fold in kiln; clang folds it. (8) An
+  address cast to an integer folds in kiln as the initializer of an
+  object, an element or a member (`long v = (long)&x;`); as an operand
+  or an argument (`(long)&x + 4`, `C c((long)&x);`, a reference bound to
+  it) clang folds it too and kiln initializes the variable dynamically.
 - C has no dynamic initialization, no verdict here and no mark.
 - **Destruction** ([basic.start.term]):
   - a trivially destructible type, or a reference: *trivial*, except a
@@ -29486,7 +29503,10 @@ Tests: `crates/kiln_ast/src/static_init.rs` (encoding round trip),
 same with the option on and off, `Ast::static_init_value`),
 `crates/kiln_driver/tests/late_definition_init.rs` (§25.1: programs whose
 initializer uses something defined later, with clang's IR and exit code,
-the words, each program split into a precompiled header, module units).
+the words, each program split into a precompiled header, module units),
+`crates/kiln_driver/tests/static_init_rejected.rs` (§25.1: every form of
+variable with every kind of initializer that folds but is not constant,
+with clang's static data and output).
 
 ## 26. Written extents of statements (WP-3702)
 

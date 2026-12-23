@@ -528,6 +528,7 @@ impl Oven {
         let void_ok = std::mem::take(&mut self.void_next);
         let addr = std::mem::take(&mut self.addr_next);
         let unchecked = std::mem::take(&mut self.unchecked_next);
+        let enum_range = std::mem::take(&mut self.enum_range_next);
         let deps = b.ast().exprs.get(e).deps();
         if deps.intersects(ExprDeps::TYPE.with(ExprDeps::VALUE)) && !deps.contains(ExprDeps::ERROR)
         {
@@ -606,6 +607,25 @@ impl Oven {
             self.regs[fb as usize] = v;
             self.exec(b, df, fb)
                 .map_err(|e| EvalFailure { kind: FailKind::Destruction, notes: e.notes })?;
+        }
+        if enum_range && self.current_rejected().contains(crate::FoldFlags::ENUM_RANGE) {
+            self.let_pending.clear();
+            return Err(EvalFailure::silent(FailKind::NotConstant));
+        }
+        // A fold outside a constant context makes no temporary that a static
+        // variable extends (clang `VisitMaterializeTemporaryExpr` in
+        // `EM_ConstantFold`): the variable whose value points to one is
+        // initialized dynamically (WP-5683). A holding variable's own
+        // object (CWG 3135) is no such temporary where a fold reads it.
+        if self.run.is_fold()
+            && !self.run.const_context
+            && self
+                .let_pending
+                .iter()
+                .any(|&(t, _)| self.run.fold_outer || holding_object(b.ast(), t).is_none())
+        {
+            self.let_pending.clear();
+            return Err(EvalFailure::silent(FailKind::NotConstant));
         }
         self.freeze_lets(b, loc)?;
         Ok(cv)

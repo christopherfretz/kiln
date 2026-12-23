@@ -6,8 +6,9 @@
 //! false, and their recorded word is `early-static`.
 //!
 //! The programs are `static_init_rejected/*.cpp`; the output and the absence
-//! of start-up functions are those of clang 22 and clang 19, except in
-//! `limit.cpp`.
+//! of start-up functions are those of clang 22 and clang 19. A reference bound
+//! to a temporary is the exception: the fold makes no temporary, so it is
+//! initialized dynamically (`forms.cpp`, WP-5683).
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -128,17 +129,128 @@ fn stored() {
     }
 }
 
-/// Today's answer, not clang's (WP-5683).
+/// A class object is folded again whatever its initializer is (WP-5683).
 #[test]
-fn limit() {
-    for level in LEVELS {
-        assert_eq!(output("limit.cpp", level), "1005 1005 1005 1005 1005 5005 5005 5005");
-        let w = words("limit.cpp", level);
-        for name in ["object", "object_enum", "reference", "member", "dflt"] {
-            assert_eq!(w[name], StaticInit::Constant, "{level} {name}");
-        }
-        for name in ["list", "nested", "array"] {
+fn objects() {
+    for (level, object_enum) in [(LEVELS[0], "5005"), (LEVELS[1], "1005")] {
+        let want = format!("5005 {object_enum} 5005 5005 5005 5005 5005");
+        assert_eq!(output("objects.cpp", level), want);
+        let w = words("objects.cpp", level);
+        for name in ["object", "member", "dflt", "list", "nested", "array"] {
             assert_eq!(w[name], StaticInit::EarlyStatic, "{level} {name}");
         }
+        let word = if level == LEVELS[0] { StaticInit::EarlyStatic } else { StaticInit::Constant };
+        assert_eq!(w["object_enum"], word, "{level}");
     }
+}
+
+/// An initializer that reads an element of a `const int` array is no
+/// constant expression and folds: static data, `constinit` rejected.
+#[test]
+fn const_elements() {
+    for level in LEVELS {
+        assert_eq!(output("const_elements.cpp", level), repeat("5", 19));
+        all_words("const_elements.cpp", level, "o_", 17, StaticInit::EarlyStatic);
+        for n in 1..=6 {
+            let define = format!("-DREJECT={n}");
+            let src = source("const_elements.cpp");
+            let o = command(&[level, &define, "-fsyntax-only", &src]).output().unwrap();
+            let text = String::from_utf8_lossy(&o.stderr);
+            assert!(!o.status.success(), "{level} {define}: accepted");
+            let error = "variable does not have a constant initializer";
+            assert_eq!(text.matches("error: ").count(), 1, "{level} {define}: {text}");
+            assert!(text.contains(error), "{level} {define}: {text}");
+        }
+    }
+}
+
+/// The section `name` of `forms.txt`.
+fn section(name: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(source("forms.txt")).unwrap();
+    let mut lines = text.lines().skip_while(|l| *l != format!("== {name}"));
+    assert!(lines.next().is_some(), "forms.txt: {name}");
+    lines.take_while(|l| !l.starts_with("== ")).map(str::to_owned).collect()
+}
+
+/// The static data of `ir`: each variable's initial value, sorted, then the
+/// numbers of dynamic initializer functions and of guard variables.
+fn data(ir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut dynamic, mut guards) = (0, 0);
+    for l in ir.lines() {
+        if l.starts_with("define") && l.contains("@__cxx_global_var_init") {
+            dynamic += 1;
+        }
+        let Some((name, rest)) = l.strip_prefix('@').and_then(|l| l.split_once(" = ")) else {
+            continue;
+        };
+        if name.starts_with("_ZGV") {
+            guards += 1;
+        }
+        if [".str", "_ZT", "_ZGV", "__", "llvm."].iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        let end = [", align", ", comdat", ", section"].iter().filter_map(|c| rest.find(c)).min();
+        let rest = &rest[..end.unwrap_or(rest.len())];
+        let start = ["global ", "constant "].iter().filter_map(|k| rest.find(k)).min();
+        out.push(format!("{name} = {}", &rest[start.unwrap_or(rest.len())..]));
+    }
+    out.sort();
+    out.push(format!("init {dynamic}"));
+    out.push(format!("guard {guards}"));
+    out
+}
+
+/// Every form of static storage with every kind of initializer: clang's
+/// static data, start-up functions, guards and output, at both levels and
+/// for both targets, with the facts recorded or not. `forms.txt` holds the
+/// answers.
+#[test]
+fn forms() {
+    let dir = scratch::scratch("static_init_forms");
+    let src = source("forms.cpp");
+    let mut bad = Vec::new();
+    for (x, at_22, at_19) in [
+        ("CONSTANT", "constant", "constant"),
+        ("ENUM_RANGE", "again", "constant"),
+        ("FLOAT_UB", "again", "again"),
+        ("NAN_CALL", "again", "again"),
+        ("FOLD_ONLY", "again_quiet", "again_quiet"),
+        ("CONST_DOUBLE", "again", "again"),
+        ("LEAK", "again_quiet", "again_quiet"),
+        ("DYNAMIC", "dynamic", "dynamic"),
+    ] {
+        let define = format!("-DX_{x}=1");
+        for (level, name) in [(LEVELS[0], at_22), (LEVELS[1], at_19)] {
+            let mut want = section(name);
+            let printed = want.pop().unwrap();
+            for target in ["x86_64", "aarch64"] {
+                let target = format!("--target={target}-unknown-linux-gnu");
+                let args = [level, &target, &define, "-S", "-emit-llvm", "-o", "-", &src];
+                let ir = stdout(&mut command(&args));
+                let facts = stdout(command(&args).arg("-fkiln-static-init-facts"));
+                if ir != facts {
+                    bad.push(format!("{x} {level} {target}: the recorded facts change the IR"));
+                }
+                let got = data(&ir);
+                for l in want.iter().filter(|l| !got.contains(l)) {
+                    bad.push(format!("{x} {level} {target}: want {l}"));
+                }
+                for l in got.iter().filter(|l| !want.contains(l)) {
+                    bad.push(format!("{x} {level} {target}: got  {l}"));
+                }
+            }
+            for opt in ["-O0", "-O2"] {
+                let exe = dir.join(opt).to_str().unwrap().to_owned();
+                stdout(&mut command(&[level, opt, &define, &src, "-o", &exe]));
+                let text = stdout(&mut Command::new(&exe));
+                let got: Vec<_> = text.split_whitespace().collect();
+                let got = format!("output {}", got.join(" "));
+                if got != printed {
+                    bad.push(format!("{x} {level} {opt}: want {printed}\n  got  {got}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong answers:\n{}", bad.len(), bad.join("\n"));
 }

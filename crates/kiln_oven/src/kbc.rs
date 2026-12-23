@@ -721,7 +721,11 @@ pub(crate) mod bi {
     pub const HOST_CALL: u32 = 48;
     /// Records reliance flags (`t1` = `FoldFlags::bits()`) for a compat-19
     /// pre-evaluated constant or dialect-accepted operation (WP-3772). No
-    /// effect on unchecked folds or diagnostics; returns 0.
+    /// effect on unchecked folds or diagnostics; returns 0. Sub 1, after an
+    /// array of class objects is constructed: a variable's initializer that
+    /// is folded outside a constant context and noted anything so far fails
+    /// (clang `ArrayExprEvaluator::VisitCXXConstructExpr`: "any diagnostic
+    /// is considered an error"; WP-5683).
     pub const NOTE_REJECTED: u32 = 49;
     /// A block-scope potentially-constant variable (`const` non-volatile
     /// integral/enumeration, reference, or CWG 3135 holding object of `const`

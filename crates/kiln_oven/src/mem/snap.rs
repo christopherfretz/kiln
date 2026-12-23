@@ -87,6 +87,7 @@ impl Memory {
             lax,
             check_mask: _,
             rejected_hit: _,
+            lax_hit: _,
             unconstructed,
             trial,
         } = self;
@@ -161,6 +162,7 @@ impl Memory {
             lax: _,
             check_mask: _,
             rejected_hit: _,
+            lax_hit: _,
             unconstructed: _,
             trial: _,
         } = self;
@@ -268,6 +270,7 @@ impl Memory {
             lax: false,
             check_mask: super::flags::EXTERNAL,
             rejected_hit: Cell::new(0),
+            lax_hit: Cell::new(false),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         })

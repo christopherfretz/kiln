@@ -2886,6 +2886,24 @@ impl Ast {
                 .is_some_and(|f| !f.spec.is_trivial())
     }
 
+    /// Whether an object of type `t` (an array: its elements) is of a class
+    /// with a non-trivial `constexpr` destructor.
+    pub fn has_constexpr_destructor(&self, t: crate::ids::QualType) -> bool {
+        let mut t = t;
+        while self.types.is_array(t) {
+            let Some(e) = self.types.element(t) else { break };
+            t = e;
+        }
+        self.needs_destruction(t)
+            && self
+                .types
+                .as_record(t)
+                .and_then(|r| self.definition(r))
+                .and_then(|def| self.destructor(def))
+                .and_then(|d| self.decls.function(d))
+                .is_some_and(|f| f.spec.constexpr_kind() != crate::decl::ConstexprKind::None)
+    }
+
     /// The GCC type class of `q` that `__builtin_classify_type` returns
     /// (clang `EvaluateBuiltinClassifyType` in C++, identical in clang 19
     /// and 22; WP-419, spec/sema.md §5.4): `void` 0, integer and character

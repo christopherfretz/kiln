@@ -899,6 +899,10 @@ pub struct Oven {
     /// the body, never `CheckConstantExpression`), so a result that
     /// fails the check is quietly unknown (`value::eval_at`; WP-1163).
     pub(crate) unchecked_next: bool,
+    /// The next evaluation is [`Oven::static_init`]'s: a result that relied
+    /// on an out-of-range enumeration value is not constant (`value::
+    /// eval_at`; WP-5683).
+    pub(crate) enum_range_next: bool,
     pub(crate) types: Types,
     pub(crate) code: Vec<u32>,
     /// `code.len()` just after its trailing fetch-window padding, while
@@ -1099,6 +1103,7 @@ impl Oven {
             void_next: false,
             addr_next: false,
             unchecked_next: false,
+            enum_range_next: false,
             types: Types::default(),
             code: Vec::new(),
             padded: 0,
@@ -2136,24 +2141,21 @@ impl Oven {
     /// storage duration, initializes it, as code generation decides
     /// (spec/ast.md §25, `kiln_codegen` `fold::prepass`):
     /// [`Oven::fold_constant_init`]; a value that holds the address of an
-    /// automatic variable is no constant form. When `refolds` (a scalar or
-    /// initializer-list initializer, which codegen folds again), one clang
-    /// notes something about is not constant (`VarDecl::evaluateValueImpl`):
-    /// a floating operation that divides by zero or gives a NaN and, at
-    /// compat >= 22, an out-of-range unscoped enumeration value. Any other
-    /// initializer, and any in C, keeps such a value. When the evaluation
-    /// fails and `fallback`, [`Oven::fold_static_fallback`]. Silent; not
-    /// recorded.
+    /// automatic variable is no constant form. In C++ one clang notes
+    /// something about is not constant (`VarDecl::evaluateValueImpl`): a
+    /// floating operation that divides by zero or gives a NaN and, at
+    /// compat >= 22, an out-of-range unscoped enumeration value. When the
+    /// evaluation fails and `fallback`, [`Oven::fold_static_fallback`].
+    /// Silent; not recorded.
     pub fn static_init(
         &mut self,
         bridge: &mut dyn SemaBridge,
         e: ExprId,
         var: DeclId,
-        refolds: bool,
         fallback: bool,
     ) -> StaticInitEval {
         let modes = (self.fold_float_ub, self.fold_leaks);
-        let strict = refolds && !bridge.ast().lang_c;
+        let strict = !bridge.ast().lang_c;
         (self.fold_float_ub, self.fold_leaks) = (!strict, true);
         let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
         let saved_checking = if track_c19 {
@@ -2166,24 +2168,20 @@ impl Oven {
             None
         };
         let host = self.host_enter(HostMode::Speculative);
+        self.enum_range_next = strict && self.clang_compat >= 22;
         let (r, c) = self.eval_ctx(bridge, e, Some(var), true, false, true);
+        self.enum_range_next = false;
         self.host_leave(host);
         if let Some(prev) = saved_checking {
             self.checking_next = prev;
         }
         self.last_rejected = c.rejected;
-        let enum_range = c.rejected.contains(FoldFlags::ENUM_RANGE);
-        let r = if strict && self.clang_compat >= 22 && enum_range {
-            r.and_then(|_| Err(EvalFailure::silent(FailKind::NotConstant)))
-        } else {
-            r
-        };
         let r = match r {
             Ok(v) if automatic_referent(bridge.ast(), v).is_none() => StaticInitEval::Constant(v),
             // Constant, but with no constant form: dynamic, as codegen
             // (no fallback fold).
             Ok(_) => StaticInitEval::NotConstant(FailKind::NotConstant),
-            Err(f) => match fallback.then(|| self.fold_static_fallback(bridge, e)).flatten() {
+            Err(f) => match fallback.then(|| self.fold_static_fallback(bridge, e, var)).flatten() {
                 Some(v) => StaticInitEval::Folded(v),
                 None => StaticInitEval::NotConstant(f.kind),
             },
@@ -2192,24 +2190,83 @@ impl Oven {
         r
     }
 
-    /// The fold codegen gives a static variable's scalar or
-    /// initializer-list initializer `e` that is not a constant initializer
-    /// (clang `ConstantEmitter::tryEmitPrivateForVarInit` folding it again
-    /// outside a constant context, `__builtin_is_constant_evaluated()`
-    /// false): [`Oven::fold_rvalue`] with an address cast to an integer
-    /// kept as one, floating results that are NaN or infinite kept and
-    /// leaks allowed; a value that holds the address of an automatic
-    /// variable is no constant form. Silent; not recorded.
+    /// The fold codegen gives the initializer `e` of static or thread
+    /// variable `var` that is not a constant initializer (clang
+    /// `ConstantEmitter::tryEmitPrivateForVarInit` folding it again outside
+    /// a constant context, `__builtin_is_constant_evaluated()` false): lax
+    /// as [`Oven::fold_rvalue`], with an address cast to an integer kept as
+    /// one, floating results that are NaN or infinite kept and leaks
+    /// allowed; a value that holds the address of an automatic variable is
+    /// no constant form. In C++ a class object, an array and a reference
+    /// are initialized in place, as `var` (clang `VarDecl::evaluateValue`:
+    /// `P p(1);` whose constructor stores `this`). Silent; not recorded.
     pub fn fold_static_fallback(
         &mut self,
         bridge: &mut dyn SemaBridge,
         e: ExprId,
+        var: DeclId,
     ) -> Option<ConstValueId> {
         let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int);
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
-        let v = self.fold_rvalue(bridge, e);
+        let ast = bridge.ast();
+        let in_place = !ast.lang_c
+            && ast.decls.get(var).ty().is_some_and(|t| {
+                ast.types.is_reference(t)
+                    || ast.types.is_array(t)
+                    || ast.types.as_record(t).is_some()
+            });
+        let v =
+            if in_place { self.fold_in_place(bridge, e, var) } else { self.fold_rvalue(bridge, e) };
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = modes;
         v.filter(|&v| automatic_referent(bridge.ast(), v).is_none())
+    }
+
+    /// The fold codegen gives the initializer `e` of a temporary that a
+    /// static or thread variable without a constant value extends (clang
+    /// `CodeGenModule::GetAddrOfGlobalTemporary`), outside a constant
+    /// context: [`Oven::fold_rvalue`] with NaN and infinite results kept and
+    /// leaks allowed; no address of an automatic variable. Silent; not
+    /// recorded.
+    pub fn fold_static_temporary(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+    ) -> Option<ConstValueId> {
+        let modes = (self.fold_float_ub, self.fold_leaks);
+        (self.fold_float_ub, self.fold_leaks) = (true, true);
+        let v = self.fold_rvalue(bridge, e);
+        (self.fold_float_ub, self.fold_leaks) = modes;
+        v.filter(|&v| automatic_referent(bridge.ast(), v).is_none())
+    }
+
+    /// [`Oven::fold_rvalue`] of `e` as the initializer of `var`, whose
+    /// object it initializes (for a reference: the pointer to what it
+    /// binds). Strict inside a running evaluation, as [`Oven::fold_rvalue`].
+    fn fold_in_place(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        var: DeclId,
+    ) -> Option<ConstValueId> {
+        let lax = self.ctx_depth == 0;
+        if lax {
+            (self.run.lax, self.mem.lax) = (true, true);
+        }
+        #[cfg(feature = "op-stats")]
+        let trial = trial_stats::begin(bridge.ast(), Some(e), self.memo.hits);
+        let host = self.host_enter(HostMode::Silent);
+        let mark = self.trial_mark();
+        let r = self.eval_ctx(bridge, e, Some(var), true, false, false).0.ok();
+        if r.is_none() {
+            self.reclaim_failed(mark);
+        }
+        self.host_leave(host);
+        #[cfg(feature = "op-stats")]
+        trial_stats::end(trial, "fold_in_place", r.is_some(), self.memo.hits);
+        if lax {
+            (self.run.lax, self.mem.lax) = (false, false);
+        }
+        r
     }
 
     /// clang's `-Wconstant-evaluated` of a variable's initializer `e`
@@ -2222,10 +2279,12 @@ impl Oven {
     /// the initialization then fails. Otherwise silent; not recorded.
     pub fn warn_constant_evaluated(&mut self, bridge: &mut dyn SemaBridge, e: ExprId, var: DeclId) {
         self.cev_warn_next = true;
+        // As `static_init`: the value of a temporary is written once.
+        self.enum_range_next = self.clang_compat >= 22 && !bridge.ast().lang_c;
         let host = self.host_enter(HostMode::Silent);
         let _ = self.eval_ctx(bridge, e, Some(var), true, false, true);
         self.host_leave(host);
-        self.cev_warn_next = false;
+        (self.cev_warn_next, self.enum_range_next) = (false, false);
     }
 
     /// The contract assertions of the initialization `e` of variable
@@ -2731,6 +2790,7 @@ impl Oven {
         self.mem.set_checking(self.run.checking);
         self.run.rejected = FoldFlags::NONE;
         self.mem.clear_rejected();
+        self.mem.lax_hit.set(false);
         self.contract_violated = false;
         self.run.overflows.clear();
         self.run.plain = std::mem::take(&mut self.plain_next);

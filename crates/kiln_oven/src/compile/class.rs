@@ -1274,6 +1274,7 @@ impl Compiler<'_> {
             let j = self.jmp();
             self.patch(j, top);
             self.patch_here(exit);
+            self.emit(Op::Builtin, crate::kbc::bi::NOTE_REJECTED | 1 << 8, &[c, c, c, c, 0, 0]);
             self.next = m;
             return;
         }

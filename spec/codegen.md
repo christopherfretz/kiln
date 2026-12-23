@@ -43,10 +43,9 @@ panic and never silently wrong IR.
   matching clang's IR). A non-`const` automatic array or record is folded only
   when it is POD (clang `IsConstantAggregate`; a non-POD one's value is
   never used, and building it cost a copy of the whole object per
-  variable; WP-633). When that constant initialization fails, a
-  scalar initializer (arithmetic, enum, pointer or member pointer type)
-  is re-folded with `Oven::fold_rvalue`, where it is false, and a value
-  it yields becomes the static initializer (clang
+  variable; WP-633). When that constant initialization fails, the
+  initializer is re-folded with `Oven::fold_static_fallback`, where it is
+  false, and a value it yields becomes the static initializer (clang
   `ConstantEmitter::tryEmitPrivateForVarInit`, which emits a non-constant
   initializer it can fold; WP-415): `int g = __builtin_is_constant_evaluated()
   ? x : 7;` is the global `i32 7` with no dynamic initializer, and a
@@ -63,8 +62,13 @@ panic and never silently wrong IR.
   `tryEmitPrivateForMemory`, which falls back to `EvaluateAsRValue`;
   WP-492): `H h = {(void (*)())&f, 1};` and `A a = {
   __builtin_is_constant_evaluated() ? x : 7};` are static initializers.
-  Other aggregate initializers (a constructor call, a list with
-  temporaries) are not re-folded and keep their dynamic initializer. A
+  In C++ so is every other initializer (WP-5683): a constructor call, a
+  reference. A reference bound to a temporary and an object that holds
+  one keep their dynamic initializer (spec/ast.md §25.1). The temporary
+  itself is folded with `Oven::fold_static_temporary`, by sema where it
+  settles the variable as dynamic and else by the prepass (`Folds::temps`),
+  and a value is the initial value of its `_ZGR` variable, which the
+  dynamic initializer then does not store (clang `GetAddrOfGlobalTemporary`). A
   cast to or from a function pointer continues in a fold (spec/oven.md
   "Pointers that point at nothing"), so `void (*p)() = (void (*)())&f;`
   is the global `ptr @f`.
@@ -4926,7 +4930,10 @@ Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
 - **Lifetime-extended temporaries.** A temporary bound to a reference
   with static storage becomes `_ZGR<var>_` (`let_global`): constant when
   the Oven folded it (the fold bridge now records
-  `set_temporary_value`), else initialized in the variable's init
+  `set_temporary_value`), or when the reference is not constant and the
+  temporary's own initializer folds outside a constant context
+  (`Folds::temps`, WP-5683; not of a class with a non-trivial
+  destructor), else initialized in the variable's init
   function with its destructor registered via `__cxa_atexit`.
 - **`constant` temporaries (WP-117, WP-204).** A `_ZGR` temporary is
   `constant` exactly as in clang's `GetAddrOfGlobalTemporary`: it has a

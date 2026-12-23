@@ -1039,23 +1039,30 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         &mut self,
         e: ExprId,
         var: DeclId,
-        refolds: bool,
         fallback: bool,
     ) -> kiln_oven::StaticInitEval {
         self.clear_last_eval_rejected();
-        self.with_oven(None, EvalRoot::Verdict, |oven, b| {
-            oven.static_init(b, e, var, refolds, fallback)
-        })
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.static_init(b, e, var, fallback))
     }
 
-    /// Code generation's fold of a static variable's scalar or
-    /// initializer-list initializer `e` that is not a constant initializer
+    /// Code generation's fold of the initializer `e` of static or thread
+    /// variable `var` that is not a constant initializer
     /// ([`Oven::fold_static_fallback`]; spec/ast.md §25). Silent.
-    pub(crate) fn fold_static_fallback(&mut self, e: ExprId) -> Option<ConstValueId> {
+    pub(crate) fn fold_static_fallback(&mut self, e: ExprId, var: DeclId) -> Option<ConstValueId> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_fallback(b, e))
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_fallback(b, e, var))
+    }
+
+    /// Code generation's fold of the initializer `e` of a temporary that a
+    /// dynamically initialized static or thread variable extends
+    /// ([`Oven::fold_static_temporary`]). Silent.
+    pub(crate) fn fold_static_temporary(&mut self, e: ExprId) -> Option<ConstValueId> {
+        if !self.eval_stack_ok(e) {
+            return None;
+        }
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_temporary(b, e))
     }
 
     /// Whether the native stack allows evaluating `e` (without the
