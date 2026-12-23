@@ -1,7 +1,8 @@
 // [class.compare.secondary]/2: when a defaulted `!=` stays deleted or
 // ill-formed, and the valid forms next to it (WP-5610): no usable `==`, one
 // that is ambiguous, inaccessible, deleted or declared too late, an operator
-// of the same name that is the better match, a result that is not usable.
+// of the same name that is the better match. A result that is not usable and
+// an ambiguity with the reversed form are in unusable-result-text.cpp.
 //@ verify
 //@ std: c++23
 //@ args: -Wno-tautological-constant-compare -ferror-limit=0
@@ -118,15 +119,6 @@ struct B { int v; protected: bool operator==(const B&) const; };
 struct L : B { bool operator!=(const L&) const = default; };
 bool use(const L& a, const L& b) { return a != b; }
 }
-namespace private_base_nonmember_too {
-struct L; struct B { int v; private: bool operator==(const B&) const; };
-bool operator==(const B&, const L&);
-// expected-note@-1 {{ambiguity is between a regular call to this operator and a call with the argument order reversed}}
-struct L : B { bool operator!=(const L&) const = default; };
-// expected-warning@-1 {{ISO C++20 considers use of overloaded operator '!='}}
-bool use(const L& a, const L& b) { return a != b; }
-// expected-note@-1 {{in defaulted equality comparison operator for 'L' first required here}}
-}
 namespace deleted_nonmember {
 struct L; bool operator==(const L&, const L&) = delete;
 // expected-note@-1 2 {{'operator==' has been explicitly marked deleted here}}
@@ -166,30 +158,6 @@ namespace int_member {
 struct L { int v; int operator==(const L&) const; friend bool operator!=(const L&, const L&) = default; };
 // expected-warning@-1 {{ISO C++20 requires return type of selected 'operator==' function for rewritten '!=' comparison to be 'bool', not 'int'}}
 // expected-note@-2 {{declared here}}
-bool use(const L& a, const L& b) { return a != b; }
-// expected-note@-1 {{in defaulted equality comparison operator for 'L' first required here}}
-}
-namespace struct_nonmember {
-struct L; struct X {}; X operator==(const L&, const L&);
-// expected-note@-1 {{declared here}}
-struct L { int v; bool operator!=(const L&) const = default; };
-// expected-error@-1 {{return type 'X' of selected 'operator==' function for rewritten '!=' comparison is not 'bool'}}
-bool use(const L& a, const L& b) { return a != b; }
-// expected-note@-1 {{in defaulted equality comparison operator for 'L' first required here}}
-}
-namespace booltype_nonmember {
-struct L; struct X { operator bool() const; }; X operator==(const L&, const L&);
-// expected-note@-1 {{declared here}}
-struct L { int v; bool operator!=(const L&) const = default; };
-// expected-error@-1 {{return type 'X' of selected 'operator==' function for rewritten '!=' comparison is not 'bool'}}
-bool use(const L& a, const L& b) { return a != b; }
-// expected-note@-1 {{in defaulted equality comparison operator for 'L' first required here}}
-}
-namespace void_nonmember {
-struct L; void operator==(const L&, const L&);
-// expected-note@-1 {{declared here}}
-struct L { int v; bool operator!=(const L&) const = default; };
-// expected-error@-1 {{return type 'void' of selected 'operator==' function for rewritten '!=' comparison is not 'bool'}}
 bool use(const L& a, const L& b) { return a != b; }
 // expected-note@-1 {{in defaulted equality comparison operator for 'L' first required here}}
 }
@@ -237,14 +205,6 @@ struct L { int v; bool operator!=(const L&) const = default; };
 bool operator==(const L&, const L&);
 bool use(const L& a, const L& b) { return a != b; }
 // expected-error@-1 {{object of type 'const L' cannot be compared because its 'operator!=' is implicitly deleted}}
-}
-namespace heterogeneous_ambig {
-struct L; struct A { A(const L&); }; bool operator==(const L&, A);
-// expected-note@-1 {{ambiguity is between a regular call to this operator and a call with the argument order reversed}}
-struct L { int v; bool operator!=(const L&) const = default; };
-// expected-warning@-1 {{ISO C++20 considers use of overloaded operator '!='}}
-bool use(const L& a, const L& b) { return a != b; }
-// expected-note@-1 {{in defaulted equality comparison operator for 'L' first required here}}
 }
 namespace constraint_fails {
 struct L; template <class T> requires (sizeof(T) > 1000) bool operator==(const T&, const T&);

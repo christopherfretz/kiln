@@ -1,7 +1,8 @@
 // [class.compare.secondary]/2: when a defaulted `<` stays deleted or
 // ill-formed, and the valid forms next to it (WP-5610): no usable `<=>`, one
 // that is ambiguous, inaccessible, deleted or declared too late, an operator
-// of the same name that is the better match, a result that is not usable.
+// of the same name that is the better match. A result that is not usable and
+// an ambiguity with the reversed form are in unusable-result-text.cpp.
 //@ verify
 //@ std: c++20
 //@ args: -Wno-tautological-constant-compare -ferror-limit=0
@@ -118,15 +119,6 @@ struct B { int v; protected: std::strong_ordering operator<=>(const B&) const; }
 struct L : B { bool operator<(const L&) const = default; };
 bool use(const L& a, const L& b) { return a < b; }
 }
-namespace private_base_nonmember_too {
-struct L; struct B { int v; private: std::strong_ordering operator<=>(const B&) const; };
-std::strong_ordering operator<=>(const B&, const L&);
-// expected-note@-1 {{ambiguity is between a regular call to this operator and a call with the argument order reversed}}
-struct L : B { bool operator<(const L&) const = default; };
-// expected-warning@-1 {{ISO C++20 considers use of overloaded operator '<'}}
-bool use(const L& a, const L& b) { return a < b; }
-// expected-note@-1 {{in defaulted relational comparison operator for 'L' first required here}}
-}
 namespace deleted_nonmember {
 struct L; std::strong_ordering operator<=>(const L&, const L&) = delete;
 // expected-note@-1 2 {{'operator<=>' has been explicitly marked deleted here}}
@@ -214,14 +206,6 @@ struct L { int v; bool operator<(const L&) const = default; };
 std::strong_ordering operator<=>(const L&, const L&);
 bool use(const L& a, const L& b) { return a < b; }
 // expected-error@-1 {{object of type 'const L' cannot be compared because its 'operator<' is implicitly deleted}}
-}
-namespace heterogeneous_ambig {
-struct L; struct A { A(const L&); }; std::strong_ordering operator<=>(const L&, A);
-// expected-note@-1 {{ambiguity is between a regular call to this operator and a call with the argument order reversed}}
-struct L { int v; bool operator<(const L&) const = default; };
-// expected-warning@-1 {{ISO C++20 considers use of overloaded operator '<'}}
-bool use(const L& a, const L& b) { return a < b; }
-// expected-note@-1 {{in defaulted relational comparison operator for 'L' first required here}}
 }
 namespace constraint_fails {
 struct L; template <class T> requires (sizeof(T) > 1000) std::strong_ordering operator<=>(const T&, const T&);
