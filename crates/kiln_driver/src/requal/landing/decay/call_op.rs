@@ -205,6 +205,13 @@ fn compute_call_op_class_summary(session: &RequalSession<'_, '_>, def: DeclId) -
     {
         return CallOpFound::Rejected;
     }
+    if super::friends::index(session).refuses(
+        ast,
+        def,
+        DeclName::operator(OverloadedOperator::Call),
+    ) {
+        return CallOpFound::Rejected;
+    }
 
     let mut found = CallOpFound::None;
 

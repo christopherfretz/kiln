@@ -7487,18 +7487,29 @@ and braced initialization. The only qualifying uses are the following.
   stream selects the standard non-member template taking
   `std::basic_ostream<char, std::char_traits<char>>&` and `const char*`
   and returning the same stream reference. Every declaration of
-  `operator<<` in the translation unit must come from namespace `std`
-  in a system header, including member declarations and hidden friends.
-  This conservative check can reject unrelated overloads.
+  `operator<<` and every function-targeting `Friend` declaration naming
+  `operator<<` in the translation unit must come from top-level namespace
+  `std` in a system header at both expansion and spelling locations,
+  including member declarations and hidden friends. This conservative
+  check can reject unrelated overloads. A friend is trusted like the standard
+  library, whatever attributes it carries, when its class is enclosed at any
+  depth by top-level namespace `std` (a member of `std` or of an inline or
+  nested namespace of it, a nested class, a local class of a function there,
+  or a specialization, also when defined from outside `namespace std { }`)
+  and its befriended name lies in a system header at both its expansion and
+  its spelling location.
 - **D3**. A diagnostic helper may qualify under D1. A directly constructed
   temporary may also qualify when its non-template class has just one
-  user-declared constructor. That constructor must meet the same function
+  user-declared constructor, with no friend declaration naming the class's
+  constructor (WP-5580). That constructor must meet the same function
   restrictions and take a pointer to const char at this position.
   Implicit converting constructors do not qualify.
 
 There is no attempt to predict overload selection at the new bound.
-All other uses refuse. The caller remains responsible for changes in
-runtime output and computations that examine the message contents.
+All other uses refuse. The certificate is defined only for translation
+units parsed without errors (in an errored unit a friend declaration or
+candidate may be missing from the AST). The caller remains responsible for
+changes in runtime output and computations that examine the message contents.
 
 WP-5503 adds the per-owner query `stringized_literal_kind_in(session, holder, literal)`
 and marks `StringizedKind` `#[non_exhaustive]` with a new variant `Deferred`.
@@ -7832,9 +7843,9 @@ module image, or AST format change:
   `i - 1` is a fixed, non-dependent `const char*` (so the literal takes no part
   in template argument deduction; a fixed `const char*` before a trailing
   parameter pack qualifies, while a literal in a pack or dependent parameter
-  position refuses). A friend declaration anywhere that names a specialization
-  of the member-template `operator()` unconditionally marks that specialization
-  with `other_written_attrs`, which refuses when selected (WP-5543). For a
+  position refuses). A friend declaration anywhere that names the class's
+  `operator()` (or a base's `operator()`, or whose class qualifier is
+  dependent or unresolvable) refuses the class (WP-5580). For a
   class template specialization (such as `G<const char*>`), the pattern is read
   from the specialization's member template, where class-template parameters
   are already substituted while member-template parameters remain dependent.
@@ -7874,9 +7885,11 @@ module image, or AST format change):
       function of that name in the unit taking `const char*` / `const void*` or
       a variadic `...` position (D1, requiring plain arguments when
       unqualified), a sole user-declared constructor on a direct temporary
-      taking `const char*` (D3), or a sole canonical `operator()` across a
-      complete non-dependent non-lambda class hierarchy with no surrogate
-      conversion functions or conversion templates (R2 non-template taking
+      taking `const char*` with no friend declaration naming the class's
+      constructor (D3), or a sole canonical `operator()` across a complete
+      non-dependent non-lambda class hierarchy with no surrogate conversion
+      functions or conversion templates and no friend declaration naming
+      `operator()` on the class or any base (R2 non-template taking
       `const char*`, or R3 unconstrained member template taking a fixed
       non-dependent `const char*` parameter with no explicit template
       arguments). Because no competing overload or literal-deduced template
@@ -7893,9 +7906,18 @@ module image, or AST format change):
       (`SpecKind != ExplicitSpecialization`, allowing implicit instantiations
       and explicit instantiation declarations such as `extern template
       operator<<`), taking `basic_ostream<char, char_traits<char>>&` and
-      `const char*`, AND every `operator<<` declaration anywhere in the
-      translation unit resides in `::std` in a system header (excluding all
-      user-defined `operator<<` overloads, templates, and hidden friends).
+      `const char*`, AND every `operator<<` declaration and every
+      function-targeting `Friend` declaration naming `operator<<` anywhere in
+      the translation unit resides under top-level `::std` in a system header
+      at both expansion and spelling locations (excluding all user-defined
+      `operator<<` overloads, templates, hidden friends, and non-`std` or
+      user-macro-spelled friend declarations). A friend is trusted like the
+      standard library, whatever attributes it carries, when its class is
+      enclosed at any depth by top-level namespace `std` (a member of `std` or
+      of an inline or nested namespace of it, a nested class, a local class of
+      a function there, or a specialization, also when defined from outside
+      `namespace std { }`) and its befriended name lies in a system header at
+      both its expansion and its spelling location.
       Although the rvalue stream inserter (`[ostream.rvalue]`,
       `template<class Ostream, class T> Ostream&& operator<<(Ostream&&, const
       T&)`) passes the all-in-`::std` screen and deduces `T = char[N]`, D2
@@ -7913,8 +7935,10 @@ module image, or AST format change):
       or static member function template of a non-template class whose uniform
       overload set takes exact non-dependent `const char*` at that position
       with no explicit specialization of any member template of that name, no
-      disallowed or parameter attributes across the set, and no friend
-      declaration naming the selected specialization. Changing `literal`'s
+      disallowed or parameter attributes across the set, and no function friend
+      declaration anywhere in the unit naming that class's member (whole name,
+      selected or not; or with a dependent/unresolvable class qualifier).
+      Changing `literal`'s
       array length cannot alter overload resolution, template deduction, a
       type, a `sizeof`/array-reference binding, or constant-expression
       evaluation anywhere in this translation unit.
@@ -7936,7 +7960,10 @@ module image, or AST format change):
     pastes/evaluates `x` outside `literal` (to certify an edit across every
     landing of a macro argument, use `stringized_argument_certificate` /
     `respell_stringized_argument_admissible`, or check every delivered fate in
-    `fates_of_made`); (3) uses in other translation units.
+    `fates_of_made`); (3) uses in other translation units; (4) units parsed
+    with errors — the certificate is defined only for translation units parsed
+    without errors (in an errored unit a friend declaration or overload
+    candidate may be missing from the AST).
 
 WP-5543 extends the `CallExpr` decay rule (shared across
 `stringized_literal_kind`, `stringized_literal_kind_in`, and
@@ -7969,30 +7996,46 @@ the literal's argument position `i`:
      name, selected or not). A friend declaration in `C` that declares a
      namespace-scope function or function template of that name (as well as any
      using-declaration, using-shadow, unresolved using-declaration, or
-     non-function member of that name in `C`) refuses; friend declarations
-     naming a member of another class, `C`'s own member, or a specialization of
-     a namespace-scope template are not candidates of `C::name` and do not
-     refuse; and a friend declaration anywhere that names a specialization of a
-     member template of the name unconditionally marks that specialization with
-     `other_written_attrs`, which refuses when selected. Because every
-     candidate in `C`'s overload set takes the same non-dependent `const char*`
-     at position `i`, carries no viability-altering attribute such as
-     `enable_if`, has no explicit specialization, and no befriended
-     specialization is selected, position `i` does not participate in template
+     non-function member of that name in `C`) refuses; any function friend
+     declaration anywhere in the unit that names `C::name` (target, bound
+     entity, an entity it found, or its written qualifier) refuses the whole
+     name, selected or not; a friend whose class is dependent refuses the name
+     in every class (WP-5580; the same session-wide friend index also gates
+     constructors for `C`'s constructor name, `operator()` on `C` and its bases
+     under R2/R3, and standard stream inserters for any `Friend` naming
+     `operator<<` that is not under top-level `::std` in a system header at
+     both expansion and spelling locations). Friend declarations naming a member of
+     an unrelated class do not refuse `C::name` (a friend inside `C` declaring
+     a namespace-scope function or template of that name refuses, as stated
+     above). Because
+     every candidate in `C`'s overload set takes the same non-dependent
+     `const char*` at position `i`, carries no viability-altering attribute
+     such as `enable_if`, has no explicit specialization, and no friend
+     declaration names `C::name`, position `i` does not participate in template
      argument deduction and undergoes the same array-to-pointer conversion for
      every candidate and every string literal, so changing the literal's bound
      or content cannot alter overload viability, selection, or deduction.
   3. The selected function (and, when instantiated from a function template,
      its primary `FunctionTemplate` and pattern, across all redeclarations)
      passes the non-`constexpr`, non-`consteval`, non-immediate, non-deleted,
-     and attribute checks above (including refusing any befriended
-     specialization and any explicit specialization).
+     and attribute checks above (including refusing any explicit
+     specialization; an explicit instantiation without a written attribute does
+     not refuse. An attribute written before its declarator that attaches to
+     the specialization, such as `diagnose_if`, `enable_if`, or `noinline`,
+     refuses as `Unknown`; `visibility` on an explicit instantiation definition
+     that is the only explicit instantiation of the specialization, an
+     attribute the compiler ignores as unknown, and an attribute after the
+     declarator (which clang ignores) do not; `visibility` on an
+     `extern template` declaration, or together with a second explicit
+     instantiation, refuses).
   4. Out of scope (answered `Unknown`): namespace-scope function templates,
      member templates of class templates, non-static member calls with a
      written object, unqualified calls inside `C` or a derived class, calls
      with explicit template arguments, and calls through a base class's
      using-declaration or a derived-class qualifier naming a base member.
-  Tests: `crates/kiln_driver/tests/ns_requal/wp5543.rs`.
+  The certificate is defined only for translation units parsed without errors.
+  Tests: `crates/kiln_driver/tests/ns_requal/wp5543.rs`,
+  `crates/kiln_driver/tests/ns_requal/wp5580.rs`.
 
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
@@ -9895,16 +9938,39 @@ Ownership projection fails closed:
   `respell_admissible_projected`, including `RefRole::Nns` prefix rows
   delegating to their member step), when a `RouteKind::Qualified` or
   `RouteKind::Ordinary` route (or a `closed_qualified_call` element) finds a
-  namespace-scope `UsingShadow` whose owning `Using` or `UsingEnum` declaration
-  moves with a renamed, re-homed, or split namespace in the session (including
-  inside an inline or nested namespace of a renamed, re-homed, or split
-  namespace), ownership follows that `using`-declaration's projected semantic
-  namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
-  `[namespace.def]/inline`, WP-5242), while still failing closed if the
-  underlying target entity itself is split or unanswerable, if the
-  `using`-declaration's owning namespace does not move, or if the shadow is
-  class-scope (including inherited constructors `ConstructorUsingShadow`) or
-  block-scope.
+  namespace-scope or translation-unit-scope `UsingShadow` whose target is an
+  enumerator that is not a namespace member in the original program (scoped or
+  class-scope enumerator, including under `-std=c++17` extensions; WP-5578),
+  the answer is the namespace in which the `using`-declarations of that name
+  and enumerator written in the found shadow's namespace are placed in the
+  edited view (after rename and re-home; in an opening split, the namespace of
+  each one's segment): one namespace answers it, more than one refuses with
+  `QualifierUnstable`. In a session with any `NsCounterfactual::remove` or
+  `add` entry such a row refuses with `NotNamespaceMember`: removal and
+  addition are not modelled for these names. The answer states membership at
+  the end of the unit, not visibility at the row. Shadows of namespace members
+  keep the moved-shadow rule of WP-5242: when the owning `Using` or `UsingEnum`
+  declaration moves with a renamed, re-homed, or split namespace in the session
+  (including inside an inline or nested namespace of a renamed, re-homed, or
+  split namespace), ownership follows that `using`-declaration's projected
+  semantic namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
+  `[namespace.def]/inline`), and otherwise follows the target entity. In
+  sessions without `remove` / `add`, a chained own `RefRole::UsingDecl` row
+  (`using p::a;` where `p::a` targets a non-namespace-member enumerator)
+  likewise follows `p`'s projected namespace (along with its `RefRole::Nns`
+  prefix row when delegated). When distinct routes find shadows whose own
+  namespace is the answer (moved, or targeting a non-namespace-member
+  enumerator) in different namespaces, `projected_ref_owner` refuses with
+  `QualifierUnstable` (two routes through unmoved shadows naming a namespace
+  member keep that member's namespace); for a chained `RefRole::UsingDecl` row
+  whose route finds a namespace-scope shadow targeting a non-namespace-member
+  enumerator, every shadow introduced by that `Using` declaration must target a
+  non-namespace-member enumerator through a namespace-scope `using`-declaration.
+  For a shadow of a namespace member, the row refuses with the target entity's
+  own reason when the edited view gives the target no single namespace (for
+  example, it is split or removed), whether or not the shadow moves; otherwise
+  an unmoved shadow keeps the target's owner. A route-found block-scope shadow
+  follows the target entity, and a route-found class-scope shadow refuses.
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
