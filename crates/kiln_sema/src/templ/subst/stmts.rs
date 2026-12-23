@@ -923,7 +923,7 @@ impl Substituter<'_, '_, '_> {
             } else {
                 let vloc = self.sema.ast.decls.get(lv).loc();
                 let t = self.decl_ty(lv);
-                let ty = self.named_decl_ty(lv, t, vloc)?;
+                let ty = self.var_ty(lv, t, vloc)?;
                 let var_perf = self.sema.decl_type_performer(lv);
                 let var_place = var_perf.is_placed().then_some(var_perf);
                 let ds = self.pattern_declspec(lv, ty);

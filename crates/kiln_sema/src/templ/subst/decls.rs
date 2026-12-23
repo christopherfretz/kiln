@@ -196,6 +196,12 @@ impl Substituter<'_, '_, '_> {
         r
     }
 
+    /// [`Self::named_decl_ty`] for variable `d`, whose whole declared type
+    /// may be a placeholder for a deduced class type.
+    pub(crate) fn var_ty(&mut self, d: DeclId, t: QualType, loc: Loc) -> SubstResult<QualType> {
+        self.with_ctad_typename(t, |s| s.named_decl_ty(d, t, loc))
+    }
+
     /// Where pattern declaration `d`'s type begins: its first
     /// type-specifier when recorded, else its name.
     fn decl_begin(&self, d: DeclId) -> Loc {
@@ -220,10 +226,20 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn var_decl(&mut self, d: DeclId, ctx: DeclaratorContext) -> SubstResult<DeclId> {
         let loc = self.sema.ast.decls.get(d).loc();
         let t = self.decl_ty(d);
-        let outer = self.ctad_typename.replace(t.without_quals());
-        let ty = self.named_decl_ty(d, t, loc);
-        self.ctad_typename = outer;
-        let ty = self.sema.apply_pattern_mode(d, ty?);
+        let ty = self.var_ty(d, t, loc)?;
+        self.typed_var_decl(d, ty, ctx)
+    }
+
+    /// [`Self::var_decl`] with `d`'s type already substituted to `ty`.
+    fn typed_var_decl(
+        &mut self,
+        d: DeclId,
+        ty: QualType,
+        ctx: DeclaratorContext,
+    ) -> SubstResult<DeclId> {
+        let loc = self.sema.ast.decls.get(d).loc();
+        let t = self.decl_ty(d);
+        let ty = self.sema.apply_pattern_mode(d, ty);
         let var_place = self.sema.decl_type_performer(d);
         self.var_function_type(ty, loc, ctx)?;
         let ds = self.pattern_declspec(d, ty);
@@ -402,7 +418,12 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn deferred_static_member(&mut self, d: DeclId) -> SubstResult<DeclId> {
         let loc = self.sema.ast.decls.get(d).loc();
         let t = self.decl_ty(d);
-        let ty = self.named_decl_ty(d, t, loc)?;
+        let ty = self.var_ty(d, t, loc)?;
+        // `typename M<T>::G x{...}` is a placeholder only now: its type
+        // comes from the initializer after all ([`Self::defers_init`]).
+        if Self::has_placeholder(&self.sema.ast, ty) {
+            return self.typed_var_decl(d, ty, DeclaratorContext::Member);
+        }
         let var_place = self.sema.decl_type_performer(d);
         self.var_function_type(ty, loc, DeclaratorContext::Member)?;
         let mut ds = self.pattern_declspec(d, ty);

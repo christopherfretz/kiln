@@ -2614,7 +2614,7 @@ impl Substituter<'_, '_, '_> {
         end: Loc,
     ) -> SubstResult<ExprId> {
         let written = self.sema.ast.exprs.unresolved_construct_type(e);
-        let ty = self.written_expr_ty(written, e, loc)?;
+        let ty = self.with_ctad_typename(written, |s| s.written_expr_ty(written, e, loc))?;
         let construct_place =
             Some(self.sema.expr_type_performer(e).unwrap_or(crate::performer::Performer::unswept(
                 crate::performer::SiteKind::TypeHead,
@@ -2742,7 +2742,9 @@ impl Substituter<'_, '_, '_> {
             }
             None => None,
         };
-        let base = self.written_expr_ty(x.allocated_ty, e, x.type_loc)?;
+        let allocated = x.allocated_ty;
+        let base =
+            self.with_ctad_typename(allocated, |s| s.written_expr_ty(allocated, e, x.type_loc))?;
         let new_place = self.sema.expr_type_performer(e);
         let mut declarator = Declarator::new(DeclaratorContext::TypeName, x.type_loc);
         declarator.site = crate::declspec::DeclSite::New;

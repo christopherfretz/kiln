@@ -663,7 +663,7 @@ impl Substituter<'_, '_, '_> {
         let t = self.decl_ty(p);
         // At its own written occurrence (§5.8).
         let scope = self.decl_written_scope(p, loc);
-        let ty = self.with_written_scope(scope, |s| s.ty(t, loc))?;
+        let ty = self.with_ctad_typename(t, |s| s.with_written_scope(scope, |s| s.ty(t, loc)))?;
         let var_place = self.sema.decl_type_performer(p);
         let mut ds = self.pattern_declspec(p, ty);
         ds.inline = None;

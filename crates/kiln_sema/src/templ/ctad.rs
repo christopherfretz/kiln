@@ -2181,7 +2181,7 @@ impl Sema<'_, '_> {
 
     /// Where the guides of alias template `alias` are declared: clang
     /// puts them at the alias declaration (`using`).
-    pub(super) fn alias_guide_loc(&self, alias: DeclId) -> Loc {
+    pub(crate) fn alias_guide_loc(&self, alias: DeclId) -> Loc {
         let pat = self.ast.template_info(alias).and_then(|i| i.pattern).unwrap_or(alias);
         self.templ.alias_using_loc.get(&pat).copied().unwrap_or(self.ast.decls.get(pat).loc())
     }

@@ -391,6 +391,7 @@ impl Sema<'_, '_> {
         member_ty: Option<QualType>,
         ploc: Loc,
     ) -> crate::templ::subst::SubstResult<QualType> {
+        let tmpl = self.ast.spec_info(spec).map(|(_, s)| s.template);
         let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
         let ctx = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(ctx);
@@ -413,6 +414,12 @@ impl Sema<'_, '_> {
             sub.type_begin = sub.sema.type_spec_locs.get(&pattern).copied();
             // At its own written occurrence (spec/sema-templates.md §5.8).
             let scope = sub.decl_written_scope(pattern, ploc);
+            // `typename M<O>::G x{...}` of a member template names a
+            // deduced class type, as it did when the class was
+            // instantiated; clang rejects it for a namespace-scope one.
+            if tmpl.is_some_and(|t| sub.sema.inst_template(t) != t) {
+                sub.ctad_typename = Some(pty.without_quals());
+            }
             let ty = member_ty
                 .map_or_else(|| sub.with_written_scope(scope, |sub| sub.ty(pty, ploc)), Ok);
             // [dcl.align]/1: the pattern's alignment-specifiers, with a

@@ -110,10 +110,12 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// (clang's diagnostics name it: "'a' declared as an array with a
     /// negative size").
     pub(crate) declarator_name: Option<(Symbol, Loc)>,
-    /// The pattern type of the variable being declared when it is a
-    /// typename-specifier, which may then name a class template as a
-    /// placeholder for a deduced class type ([dcl.type.class.deduct]/1;
-    /// clang's `DeducedTSTContext`).
+    /// The pattern type being substituted where it may be a placeholder
+    /// for a deduced class type ([dcl.type.class.deduct]/1, /2): a
+    /// variable's, a functional cast's or a new-expression's. When it is a
+    /// typename-specifier, it may name a class or alias template there and
+    /// nowhere else ([`Self::with_ctad_typename`]; clang's
+    /// `DeducedTSTContext`).
     pub(crate) ctad_typename: Option<QualType>,
     /// Forming a deduction guide ([`Self::for_guide`]): a
     /// requires-expression is substituted whole, never left for a later
@@ -407,6 +409,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let mut s = Self::new(sema, args);
         s.whole_requires = true;
         s
+    }
+
+    /// Runs `f`, which substitutes `written` where it may be a placeholder
+    /// for a deduced class type ([`Self::ctad_typename`]).
+    pub(crate) fn with_ctad_typename<R>(
+        &mut self,
+        written: QualType,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.ctad_typename.replace(written.without_quals());
+        let r = f(self);
+        self.ctad_typename = outer;
+        r
     }
 
     /// Runs `f` with `nns_qual_entry` seeded from `PatternNode::Type(q, loc)`

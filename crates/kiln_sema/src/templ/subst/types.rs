@@ -1061,23 +1061,31 @@ impl Substituter<'_, '_, '_> {
                     self.sema.emit(d);
                     return Err(SubstFail);
                 };
-                if self.sema.kind_of(d) == DeclKind::ClassTemplate && self.sema.is_ctad_template(d)
+                let kind = self.sema.kind_of(d);
+                if self.sema.std >= kiln_lex::Std::Cxx17
+                    && matches!(kind, DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
+                    && self.sema.is_ctad_template(d)
                 {
-                    // `typename T::X x = e;` with `X` a member class
-                    // template: a placeholder for a deduced class type
-                    // ([dcl.type.class.deduct]/1, [temp.res.general]/5),
-                    // only as a variable's whole declared type.
+                    // `typename T::X x = e;` with `X` a member class or
+                    // alias template: a placeholder for a deduced class
+                    // type ([dcl.type.class.deduct]/1, [temp.res.general]/5),
+                    // only where one is allowed.
                     if self.ctad_typename != Some(q.without_quals()) {
                         if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
                             let f = found.found.first().copied().or(Some(d));
                             self.note_spec_type(q, loc, None, f, Some(n), found.naming);
                         }
-                        let at = self.sema.ast.decls.get(d).loc();
+                        let class = kind == DeclKind::ClassTemplate;
+                        let at = if class {
+                            self.sema.ast.decls.get(d).loc()
+                        } else {
+                            self.sema.alias_guide_loc(d)
+                        };
                         let note = self.sema.diag(DiagId::note_template_decl_here, at);
                         let d = self
                             .sema
                             .diag(DiagId::sema_typename_deduced_tst, loc)
-                            .arg("0")
+                            .arg(if class { "0" } else { "3" })
                             .arg(self.ctx_arg(ctx))
                             .with_note(note);
                         self.sema.emit(d);

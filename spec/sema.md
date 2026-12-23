@@ -2590,6 +2590,27 @@ and returns the scope it names:
 
   The result is the DTS with the deduced type (printed as the
   specialization, as clang), with the declared cv-qualifiers.
+- **`typename M<O>::G`** in a template becomes a placeholder only when
+  substitution finds a class template or an alias template `G`
+  ([temp.res.general]/4). `Substituter::ctad_typename` holds the pattern
+  type being substituted where a placeholder is allowed; a
+  typename-specifier that is this whole type gives the DTS, any other one
+  the error "typename specifier refers to class template member in
+  'M<Y>'; argument deduction not allowed here" (a substitution failure
+  where that applies). `with_ctad_typename` sets it for (WP-5676):
+  - a variable's declared type (`var_ty`): at block scope with an
+    init-capture and a condition, a range-`for` variable, a static data
+    member (deduced when the class is instantiated, so its initializer is
+    not deferred), a static data member template;
+  - a functional cast, `(…)` or `{…}`, and with one argument;
+  - a new-expression, with or without parentheses around the type.
+
+  Not for a parameter, a return type, a non-static member, a `sizeof` or
+  template argument, a compound type, the type of a constant template
+  parameter or a namespace-scope variable template: clang 19 and 22 reject
+  those too (GCC 16.1 takes the last). Before C++17 the name is "typename
+  specifier refers to non-type member 'G' in 'M<Y>'". Tests:
+  `dcl.type.class.deduct/typename-member-class-template-*.cpp`.
   A variable template (or static data member template) declared with a
   placeholder deduces it per specialization ([dcl.type.class.deduct]/1,
   [temp.inst]/7): naming the specialization instantiates its initializer
