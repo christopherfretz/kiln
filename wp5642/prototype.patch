@@ -1,0 +1,147 @@
+diff --git a/crates/kiln_driver/src/requal.rs b/crates/kiln_driver/src/requal.rs
+index 131398e69..6518e3eef 100644
+--- a/crates/kiln_driver/src/requal.rs
++++ b/crates/kiln_driver/src/requal.rs
+@@ -1523,6 +1523,104 @@ impl<'a, 'c> RequalSession<'a, 'c> {
+     /// Returns a closed [`RequalReason`] if `row` cannot be resolved to a unique
+     /// projected namespace owner in this session.
+     pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
++        let mode = p5642_mode();
++        if mode == b'0' || (self.cf.remove.is_empty() && self.cf.add.is_empty()) {
++            return self.p5642_inner(row);
++        }
++        P5642_GATED.with(|g| g.set(false));
++        let answer = self.p5642_inner(row);
++        if mode == b'E' {
++            // As A, but only an Ok is replaced: every refusal keeps its reason.
++            return match answer {
++                Ok(_) if P5642_GATED.with(std::cell::Cell::get) => {
++                    Err(RequalReason::NotNamespaceMember)
++                }
++                _ => answer,
++            };
++        }
++        if mode == b'A' {
++            // Old routes rule, refusals only: one exit, no Ok once a gated shadow was met.
++            return match answer {
++                Err(RequalReason::QualifierUnstable) => answer,
++                _ if P5642_GATED.with(std::cell::Cell::get) => Err(RequalReason::NotNamespaceMember),
++                _ => answer,
++            };
++        }
++        // S / B: the landed answer stands; only its reason is replaced.
++        if answer == Err(RequalReason::NotNamespaceMember) && self.p5642_disagree(row, mode) {
++            return Err(RequalReason::QualifierUnstable);
++        }
++        answer
++    }
++
++    fn p5642_disagree(&self, row: WrittenRefId, mode: u8) -> bool {
++        let refs = &self.ast.written_refs;
++        if row.index() >= refs.len() {
++            return false;
++        }
++        let entry = refs.get(row);
++        let founds: Vec<DeclId> = if closed_qualified_call(self.ast, row, entry) {
++            refs.found_at_definition(row)
++                .map_or(&[][..], |set| set.decls)
++                .iter()
++                .map(|e| e.found)
++                .collect()
++        } else if refs.route_state(row) == RouteState::Complete
++            && refs.route_flags(row) & ROUTES_AMBIGUOUS == 0
++            && !matches!(entry.how, RefLookup::Injected | RefLookup::Member)
++        {
++            refs.routes(row)
++                .iter()
++                .filter(|r| {
++                    matches!(r.kind, RouteKind::Qualified { .. } | RouteKind::Ordinary { .. })
++                })
++                .map(|r| r.found)
++                .collect()
++        } else {
++            return false;
++        };
++        let mut first = None;
++        for found in founds {
++            let Some((_, ns)) = self.namespace_scope_using_parent(found) else { continue };
++            if !self.is_non_namespace_enum_constant(found) {
++                continue;
++            }
++            let edited = match self.edited_lookup() {
++                Ok(edited) => edited,
++                Err(reason) => return reason == RequalReason::QualifierUnstable,
++            };
++            let home = if mode == b'S' {
++                match self.p5642_moved(ns) {
++                    Ok(Some(home)) => home,
++                    _ => continue,
++                }
++            } else {
++                match edited.namespace(NsRef::Real(ns)) {
++                    Ok(home) => home,
++                    Err(_) => return false,
++                }
++            };
++            if first.is_some_and(|prev| prev != home) {
++                return true;
++            }
++            first = Some(home);
++        }
++        false
++    }
++
++    fn p5642_moved(&self, ns: DeclId) -> Result<Option<NsRef>, RequalReason> {
++        let edited = self.edited_lookup()?;
++        if ns == self.ast.tu || (self.cf.rename_ns.is_empty() && self.cf.rehome_ns.is_empty()) {
++            return Ok(None);
++        }
++        let original = self.original_lookup()?;
++        let orig_path = original.path(NsRef::Real(ns)).map_err(lookup_refusal)?;
++        let edited_ns = edited.namespace(NsRef::Real(ns)).map_err(lookup_refusal)?;
++        let edited_path = edited.path(edited_ns).map_err(lookup_refusal)?;
++        Ok((edited_ns != NsRef::Real(ns) || edited_path != orig_path).then_some(edited_ns))
++    }
++
++    fn p5642_inner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
+         use RequalReason as R;
+         require_layout(self.ast)?;
+         self.require_forwarder_admission()?;
+@@ -1568,7 +1666,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
+             && (self.opening_split
+                 || is_qualified_selected_route_ref(self, member_step, refs.get(member_step)))
+         {
+-            return self.projected_ref_owner(member_step);
++            return self.p5642_inner(member_step);
+         }
+         let (mut owner, entity_via_shadow) = self.projected_routes_owner(row, entry)?;
+         if let Some(entity) = entry.entity {
+@@ -1725,6 +1823,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
+         ns: DeclId,
+     ) -> Result<Option<NsRef>, RequalReason> {
+         if !self.cf.remove.is_empty() || !self.cf.add.is_empty() {
++            if matches!(p5642_mode(), b'A' | b'E') {
++                P5642_GATED.with(|g| g.set(true));
++                return match self.p5642_moved(ns)? {
++                    Some(home) => Ok(Some(home)),
++                    None => Err(RequalReason::NotNamespaceMember),
++                };
++            }
+             return Err(RequalReason::NotNamespaceMember);
+         }
+         let ast = self.ast;
+@@ -2471,6 +2576,14 @@ pub enum RequalReason {
+     LayoutNotRecorded,
+ }
+ 
++thread_local! {
++    static P5642_GATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++fn p5642_mode() -> u8 {
++    std::env::var("KILN_P5642").ok().and_then(|v| v.bytes().next()).unwrap_or(b'0')
++}
++
+ fn lookup_refusal(error: NsViewError) -> RequalReason {
+     match error {
+         NsViewError::InlineNamespaceCollision(_) | NsViewError::SplitRedeclaration(_) => {

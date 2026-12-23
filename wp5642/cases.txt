@@ -1,0 +1,292 @@
+=== two
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace p { using ext::E::a; }
+namespace q { using ext::E::a; }
+namespace u { using namespace p; using namespace q; }
+int use() { return int(u::a); }
+int unq() { using namespace p; using namespace q; return int(a); }
+template <int N> struct X {}; X<int(u::a)> x;
+template <class T> int t(T) { return int(u::a); }
+---
+.
+.ren p y | ren q z
+.ren p y | ren q z | rem using namespace p
+.ren p y | ren q z | rem using namespace q
+.ren p y | ren q z | rem using ext::E::a
+.ren p y | ren q z | rem using ext::E::a | rem using ext::E::a@1
+.ren p y | ren q z | rem int f
+.ren p y | ren q z | rem enum class E
+.ren p y | ren q z | new :: mason | add N0 int f
+.ren p y | ren q z | new :: mason | add N0 using ext::E::a
+.ren p y | ren q z | new :: mason | rem using ext::E::a | add N0 using ext::E::a
+.ren p m | ren q m | rem int f
+.ren p y | rem int f
+.ren q z | rem int f
+.rem int f
+.ren p q | rem int f
+.ren q p | rem int f
+.ren u w | rem int f
+.new :: mason | reh p N0 | reh q N0 | rem int f
+.new :: mason | reh p N0 | reh q N0
+.new :: mason | reh p N0 | rem int f
+=== three
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace p { using ext::E::a; }
+namespace q { using ext::E::a; }
+namespace r { using ext::E::a; }
+namespace u { using namespace p; using namespace q; using namespace r; }
+int use() { return int(u::a); }
+---
+.ren p y | ren q z | rem int f
+.ren p y | ren r z | rem int f
+.ren q y | ren r z | rem int f
+.ren p m | ren q m | ren r z | rem int f
+=== outer
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace o {
+namespace p { using ext::E::a; }
+namespace q { using ext::E::a; }
+using namespace p; using namespace q;
+}
+int use() { return int(o::a); }
+---
+.ren o w | rem int f
+.new :: mason | reh o N0 | rem int f
+=== nested
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace l {
+using ext::E::a;
+namespace p { using ext::E::a; }
+using namespace p;
+int g() { return int(a); }
+}
+int use() { return int(l::a); }
+---
+.ren l w | rem int f
+.ren p w | rem int f
+.
+=== inlines
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace o { inline namespace v1 { using ext::E::a; } inline namespace v2 { using ext::E::a; } }
+int use() { return int(o::a); }
+---
+.ren o w | rem int f
+.
+=== usingenum
+namespace ext { enum class E { a = 4 }; struct S { enum U { c = 5 }; }; int f(); }
+namespace p { using enum ext::E; using ext::S::c; }
+namespace q { using enum ext::E; using enum ext::S::U; }
+namespace u { using namespace p; using namespace q; }
+int use() { return int(u::a) + int(u::c); }
+---
+.ren p y | ren q z | rem using enum ext::E
+.ren p y | ren q z | rem struct S
+=== chain
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace p { using ext::E::a; }
+namespace r { using p::a; }
+namespace s { using p::a; }
+namespace u { using namespace r; using namespace s; }
+namespace w { using u::a; }
+int use() { return int(u::a) + int(w::a); }
+---
+.ren p y | rem int f
+.ren r y | ren s z | rem int f
+.ren r y | ren s z | rem using ext::E::a
+.ren r y | ren s z
+.ren r y | ren s z | ren w v | rem int f
+=== tu
+namespace ext { enum class E { a = 4 }; int f(); }
+using ext::E::a;
+namespace p { using ext::E::a; }
+namespace q { using ext::E::a; }
+int one() { using namespace p; return int(a); }
+int two() { using namespace p; using namespace q; return int(a); }
+int gl() { return int(::a); }
+---
+.ren p y | rem int f
+.ren p y | ren q z | rem int f
+.ren p y | ren q z | rem using ext::E::a
+.
+.ren p y | ren q z
+=== tag
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace p { struct a {}; using ext::E::a; }
+namespace q { using p::a; }
+int use() { return int(p::a) + int(q::a); }
+struct p::a *sp;
+---
+.
+.rem int f
+.ren p y
+.ren p y | rem int f
+.ren p y | new :: mason | rem struct a | add N0 struct a
+.ren p y | rem struct a
+.ren q y | rem int f
+.ren p y | ren q z | rem int f
+.ren p y | new :: mason | add N0 struct a
+=== tag2
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace t { struct a {}; }
+namespace p { using ext::E::a; using t::a; }
+namespace p2 { using t::a; using ext::E::a; }
+namespace q { using p::a; using p2::a; }
+int use() { return int(p::a) + int(q::a); }
+---
+.rem int f
+.ren p y
+.ren p y | rem int f
+.ren p y | ren p2 y2 | rem int f
+.ren t y | rem int f
+.ren p y | ren t z | rem int f
+.ren p y | ren p2 y2 | new :: mason | rem struct a | add N0 struct a
+.ren p y | ren p2 y2 | rem struct a
+=== tag3
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace p { struct a {}; using ext::E::a; }
+namespace v { using ext::E::a; }
+namespace u { using namespace p; }
+namespace w { using u::a; }
+int use() { return int(u::a); }
+---
+.ren p y | rem int f
+.ren p y | rem struct a
+=== closed
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace p { using ext::E::a; }
+namespace q { using ext::E::a; }
+namespace u { using namespace p; using namespace q; }
+template <class T> int g(T t) { return u::a(t); }
+---
+.
+.ren p y | ren q z
+.ren p y | ren q z | rem int f
+.ren p y | ren q z | rem using ext::E::a
+.ren p y | rem int f
+.ren p m | ren q m | rem int f
+=== closed1
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace p { using ext::E::a; }
+template <class T> int g(T t) { return p::a(t); }
+---
+.
+.ren p y
+.ren p y | rem int f
+=== unscoped
+namespace ext { enum V { e = 8 }; int f(); }
+namespace p { using ext::e; }
+namespace q { using ext::e; }
+namespace u { using namespace p; using namespace q; }
+int use() { return u::e + p::e; }
+---
+.ren p y | ren q z
+.ren p y | ren q z | rem int f
+.ren p y | ren q z | rem enum V | rem !e = 8
+.rem enum V | rem !e = 8
+.ren p y | ren q z | new :: mason | rem enum V | rem !e = 8 | add N0 enum V | add N0 !e = 8
+=== collision
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace o { namespace n { int z(); } inline namespace v1 { using ext::E::a; } }
+using ext::E::a;
+int use() { return int(o::a) + int(::a) + ext::f(); }
+---
+.new v1 n
+.new v1 n | rem int f
+.new v1 n | rem using ext::E::a
+.new :: n | rem int f
+.new :: ext | rem int f
+=== chain65cycle
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace p { extern "C++" { using ext::E::a; } }
+namespace p { using ext::E::a; }
+int use() { return int(p::a); }
+---
+.ren p y | rem int f
+.rem using ext::E::a
+=== cxx17 -std=c++17
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace p { using ext::E::a; }
+namespace q { using ext::E::a; }
+namespace u { using namespace p; using namespace q; }
+int use() { return int(u::a); }
+---
+.ren p y | ren q z | rem int f
+=== long
+namespace ext { enum class E { a = 4 }; int f(); }
+namespace c0 { using ext::E::a; }
+namespace c1 { using c0::a; }
+namespace c2 { using c1::a; }
+namespace c3 { using c2::a; }
+namespace c4 { using c3::a; }
+namespace c5 { using c4::a; }
+namespace c6 { using c5::a; }
+namespace c7 { using c6::a; }
+namespace c8 { using c7::a; }
+namespace c9 { using c8::a; }
+namespace c10 { using c9::a; }
+namespace c11 { using c10::a; }
+namespace c12 { using c11::a; }
+namespace c13 { using c12::a; }
+namespace c14 { using c13::a; }
+namespace c15 { using c14::a; }
+namespace c16 { using c15::a; }
+namespace c17 { using c16::a; }
+namespace c18 { using c17::a; }
+namespace c19 { using c18::a; }
+namespace c20 { using c19::a; }
+namespace c21 { using c20::a; }
+namespace c22 { using c21::a; }
+namespace c23 { using c22::a; }
+namespace c24 { using c23::a; }
+namespace c25 { using c24::a; }
+namespace c26 { using c25::a; }
+namespace c27 { using c26::a; }
+namespace c28 { using c27::a; }
+namespace c29 { using c28::a; }
+namespace c30 { using c29::a; }
+namespace c31 { using c30::a; }
+namespace c32 { using c31::a; }
+namespace c33 { using c32::a; }
+namespace c34 { using c33::a; }
+namespace c35 { using c34::a; }
+namespace c36 { using c35::a; }
+namespace c37 { using c36::a; }
+namespace c38 { using c37::a; }
+namespace c39 { using c38::a; }
+namespace c40 { using c39::a; }
+namespace c41 { using c40::a; }
+namespace c42 { using c41::a; }
+namespace c43 { using c42::a; }
+namespace c44 { using c43::a; }
+namespace c45 { using c44::a; }
+namespace c46 { using c45::a; }
+namespace c47 { using c46::a; }
+namespace c48 { using c47::a; }
+namespace c49 { using c48::a; }
+namespace c50 { using c49::a; }
+namespace c51 { using c50::a; }
+namespace c52 { using c51::a; }
+namespace c53 { using c52::a; }
+namespace c54 { using c53::a; }
+namespace c55 { using c54::a; }
+namespace c56 { using c55::a; }
+namespace c57 { using c56::a; }
+namespace c58 { using c57::a; }
+namespace c59 { using c58::a; }
+namespace c60 { using c59::a; }
+namespace c61 { using c60::a; }
+namespace c62 { using c61::a; }
+namespace c63 { using c62::a; }
+namespace c64 { using c63::a; }
+namespace c65 { using c64::a; }
+namespace c66 { using c65::a; }
+namespace c67 { using c66::a; }
+namespace c68 { using c67::a; }
+namespace c69 { using c68::a; }
+namespace c70 { using c69::a; }
+namespace d { using c70::a; }
+namespace u { using namespace c70; using namespace d; }
+int use() { return int(u::a); }
+---
+.ren c70 y | ren d z | rem int f
+.ren c70 y | ren d z
