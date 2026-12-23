@@ -2165,7 +2165,7 @@ fn kind2_image_without_reflection_operands_is_refused() {
         let file = format!("-fmodule-file=m={file}");
         run(&["-v", "-fsyntax-only", "-fkiln-dump-written-refs", &file, "u.cpp"])
     };
-    let row = "m.cppm:2:41-2:42  expr  'f' -> f@m.cppm:2:14 op=^^ ";
+    let row = "m.cppm:2:42-2:43  expr  'f' -> f@m.cppm:2:14 op=^^ ";
     let current = read("m.pcm");
     assert!(current.stderr.contains("imported 'm' from its declaration image"));
     assert!(current.stdout.contains(row), "{}", current.stdout);
