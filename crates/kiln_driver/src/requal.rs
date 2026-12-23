@@ -1498,16 +1498,54 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// route(s) determine ownership; in opening-split sessions or when
     /// qualifying a selected-route reference, namespace `RefRole::Nns` prefix
     /// rows qualifying a non-directive, non-alias member delegate to their
-    /// member step (WP-5202). When a lookup route finds a namespace-scope
-    /// `UsingShadow` whose owning `Using` or `UsingEnum` declaration moves with
-    /// a renamed, re-homed, or split namespace, ownership follows that
-    /// `using`-declaration's projected semantic namespace (`[namespace.udecl]`,
-    /// WP-5242).
+    /// member step (WP-5202). When a lookup route finds a namespace-scope or
+    /// translation-unit-scope `UsingShadow` whose target is an enumerator that
+    /// is not a namespace member in the original program (scoped or class-scope
+    /// enumerator, including under `-std=c++17` extensions; WP-5578), the
+    /// answer is the namespace in which the `using`-declarations of that name
+    /// and enumerator written in the found shadow's namespace are placed in the
+    /// edited view (after rename and re-home; in an opening split, the
+    /// namespace of each one's segment): one namespace answers it, more than
+    /// one refuses with [`RequalReason::QualifierUnstable`]. In a session with
+    /// any `NsCounterfactual::remove` or `add` entry such a row never has an
+    /// owner, because removal and addition are not modelled for these names. It
+    /// refuses with [`RequalReason::QualifierUnstable`] when its routes, taken
+    /// in recorded order, reach two namespaces before one of these shadows
+    /// whose own namespace neither a rename nor a re-home moves, when the
+    /// declarations its own `using`-declaration introduces have no common
+    /// namespace, or when the edited view as a whole refuses with that reason;
+    /// and with [`RequalReason::NotNamespaceMember`] otherwise, unless a route
+    /// recorded before the first of these shadows refuses, which gives its own
+    /// reason (WP-5642). The answer states membership at the end of the
+    /// unit, not visibility at the row. Shadows of namespace members keep the
+    /// moved-shadow rule of WP-5242 (following the `using`-declaration's
+    /// projected semantic namespace when its owning namespace moves with a
+    /// renamed, re-homed, or split namespace, and keeping the target's owner
+    /// otherwise). When distinct routes find shadows whose own namespace is the
+    /// answer in different namespaces, returns
+    /// [`RequalReason::QualifierUnstable`]; two routes through unmoved shadows
+    /// naming the same namespace member keep that member's namespace.
     ///
     /// # Errors
     /// Returns a closed [`RequalReason`] if `row` cannot be resolved to a unique
     /// projected namespace owner in this session.
     pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
+        let mut gated = false;
+        // The only exit of a gated row (WP-5642): no owner, and no refusal
+        // other than these two, may leave here once a route was marked.
+        match self.ref_owner(row, &mut gated) {
+            Err(RequalReason::QualifierUnstable) => Err(RequalReason::QualifierUnstable),
+            _ if gated => Err(RequalReason::NotNamespaceMember),
+            answer => answer,
+        }
+    }
+
+    /// [`Self::projected_ref_owner`] before its exit. Sets `gated` when a route
+    /// of the row finds a `using`-declaration of a non-namespace-member
+    /// enumerator in a session with `NsCounterfactual::remove` or `add`
+    /// entries; the caller then keeps nothing of the result but a
+    /// [`RequalReason::QualifierUnstable`].
+    fn ref_owner(&self, row: WrittenRefId, gated: &mut bool) -> Result<NsRef, RequalReason> {
         use RequalReason as R;
         require_layout(self.ast)?;
         self.require_forwarder_admission()?;
@@ -1524,7 +1562,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             // to one namespace.
             let mut owner = None;
             for element in refs.found_at_definition(row).map_or(&[][..], |set| set.decls) {
-                let element_owner = match self.moved_using_shadow_owner(element.found)? {
+                let element_owner = match self.using_shadow_owner(element.found, gated)? {
                     Some(shadow_owner) => shadow_owner,
                     None => self.projected_owner(element.found)?,
                 };
@@ -1555,10 +1593,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         {
             return self.projected_ref_owner(member_step);
         }
-        let (mut owner, entity_via_moved_shadow) = self.projected_routes_owner(row, entry)?;
+        let (mut owner, entity_via_shadow) = self.projected_routes_owner(row, entry, gated)?;
         if let Some(entity) = entry.entity {
-            if entity_via_moved_shadow {
-                self.check_moved_shadow_target(entity)?;
+            if entity_via_shadow {
+                self.check_shadow_target(entity)?;
             } else {
                 let entity_owner = self.projected_owner(entity)?;
                 if owner.is_some_and(|prev| prev != entity_owner) {
@@ -1575,8 +1613,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 _ => false,
             }
         {
-            if entity_via_moved_shadow {
-                self.check_moved_shadow_target(using_decl)?;
+            if entity_via_shadow {
+                self.check_shadow_target(using_decl)?;
             } else {
                 let decl_owner = self.projected_owner(using_decl)?;
                 if owner.is_some_and(|prev| prev != decl_owner) {
@@ -1596,6 +1634,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         row: WrittenRefId,
         entry: &WrittenRef,
+        gated: &mut bool,
     ) -> Result<(Option<NsRef>, bool), RequalReason> {
         use RequalReason as R;
         let refs = &self.ast.written_refs;
@@ -1610,7 +1649,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         let selected_only = is_qualified_selected_route_ref(self, row, entry);
         let entity_target = entry.entity.map(|e| canonical_shadow_target(self.ast, e));
         let mut owner: Option<NsRef> = None;
-        let mut entity_via_moved_shadow = false;
+        let mut entity_via_shadow = false;
         for route in refs.routes(row) {
             if selected_only && !refs.route_selected(row, route) {
                 continue;
@@ -1623,12 +1662,12 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             }
             let route_owner =
                 if matches!(route.kind, RouteKind::Qualified { .. } | RouteKind::Ordinary { .. })
-                    && let Some(shadow_owner) = self.moved_using_shadow_owner(route.found)?
+                    && let Some(shadow_owner) = self.using_shadow_owner(route.found, gated)?
                 {
                     if entity_target
                         .is_some_and(|e| e == canonical_shadow_target(self.ast, route.found))
                     {
-                        entity_via_moved_shadow = true;
+                        entity_via_shadow = true;
                     }
                     shadow_owner
                 } else {
@@ -1639,69 +1678,270 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             }
             owner = Some(route_owner);
         }
-        Ok((owner, entity_via_moved_shadow))
+        Ok((owner, entity_via_shadow))
     }
 
-    /// When `found` is a namespace-scope `UsingShadow` whose owning `Using` or
-    /// `UsingEnum` declaration moves with a renamed, re-homed, or split
-    /// namespace in this session, returns that `using`-declaration's projected
-    /// semantic namespace (`NsRef`), after checking that the underlying target
-    /// entity itself does not fail closed (allowing scoped `EnumConstant`
-    /// targets of `using` / `using enum`). Returns `Ok(None)` when `found` is
-    /// not a namespace-scope `UsingShadow` or its owning namespace does not
-    /// move (`[namespace.udecl]`, `[basic.lookup.qual]`).
-    fn moved_using_shadow_owner(&self, found: DeclId) -> Result<Option<NsRef>, RequalReason> {
+    /// Returns `(using_decl, ns)` when `found` is a `UsingShadow` owned by a
+    /// namespace-scope (or translation-unit-scope) `Using` or `UsingEnum`
+    /// declaration. Returns `None` for non-shadows, class-scope or block-scope
+    /// using-declarations, or shadows without an owning `Using` / `UsingEnum`.
+    fn namespace_scope_using_parent(&self, found: DeclId) -> Option<(DeclId, DeclId)> {
         let ast = self.ast;
         if ast.decls.get(found).kind() != DeclKind::UsingShadow {
-            return Ok(None);
+            return None;
         }
-        let Some(using_decl) = ast.shadow_using(found) else {
-            return Ok(None);
-        };
+        let using_decl = ast.shadow_using(found)?;
         if !matches!(ast.decls.get(using_decl).kind(), DeclKind::Using | DeclKind::UsingEnum) {
-            return Ok(None);
+            return None;
         }
-        let Some(ns) = in_place::namespace_parent(ast, using_decl, false) else {
-            return Ok(None);
-        };
-        if ast.decls.get(ns).kind() != DeclKind::Namespace {
-            return Ok(None);
-        }
-        let edited = self.edited_lookup()?;
-        let moved_owner = if self.opening_split {
-            if !edited.in_renamed_opening(using_decl).map_err(lookup_refusal)? {
-                return Ok(None);
-            }
-            let at = self.sm.expansion_loc(
-                ast.decl_extent(using_decl)
-                    .map_or_else(|| ast.decls.get(using_decl).loc(), |e| e.full.lo),
-            );
-            let moved_ns = edited.edit_namespace(at, using_decl).map_err(lookup_refusal)?;
-            matches!(moved_ns, NsRef::New(_)).then_some(moved_ns)
-        } else if self.cf.rename_ns.is_empty() && self.cf.rehome_ns.is_empty() {
-            None
-        } else {
-            let original = self.original_lookup()?;
-            let orig_path = original.path(NsRef::Real(ns)).map_err(lookup_refusal)?;
-            let edited_ns = edited.namespace(NsRef::Real(ns)).map_err(lookup_refusal)?;
-            let edited_path = edited.path(edited_ns).map_err(lookup_refusal)?;
-            (edited_ns != NsRef::Real(ns) || edited_path != orig_path).then_some(edited_ns)
-        };
-        let Some(shadow_owner) = moved_owner else {
-            return Ok(None);
-        };
-        self.check_moved_shadow_target(found)?;
-        Ok(Some(shadow_owner))
+        let ns = in_place::namespace_parent(ast, using_decl, false)?;
+        Some((using_decl, ns))
     }
 
-    fn check_moved_shadow_target(&self, decl: DeclId) -> Result<(), RequalReason> {
+    /// Returns `true` when `decl` (or a `UsingShadow` chain targeting it)
+    /// denotes an enumerator that is not itself a namespace member in the
+    /// original program: its parent enumeration is scoped (`enum class` /
+    /// `enum struct`), or its parent enumeration is not a member of a
+    /// namespace or translation unit (for example, a class-scope enumeration).
+    ///
+    /// Classifies purely from the original AST rather than from an edited-view
+    /// refusal, so an unscoped namespace-scope enumerator removed by
+    /// `NsCounterfactual::remove` is never mistaken for a non-namespace
+    /// enumerator.
+    fn is_non_namespace_enum_constant(&self, decl: DeclId) -> bool {
+        let ast = self.ast;
+        let target = ast.strip_shadow(decl);
+        if ast.decls.get(target).kind() != DeclKind::EnumConstant {
+            return false;
+        }
+        let Some(enum_decl) = ast.decls.get(target).ctx() else {
+            return false;
+        };
+        if ast.decls.get(enum_decl).kind() != DeclKind::Enum {
+            return false;
+        }
+        if !ast.is_transparent(enum_decl) {
+            return true;
+        }
+        in_place::namespace_parent(ast, enum_decl, false).is_none()
+    }
+
+    /// Projects the semantic namespace of a namespace-scope or
+    /// translation-unit-scope `UsingShadow` targeting a non-namespace-member
+    /// enumerator in the original program (WP-5578).
+    ///
+    /// When the session has any `NsCounterfactual::remove` or `add` entry, sets
+    /// `gated`, so that the row gets no owner (removal and addition are not
+    /// modelled for these names), and consults neither: it returns the edited
+    /// namespace of `ns` when a rename or re-home moves it, for the caller to
+    /// compare with the row's other routes, and refuses with
+    /// [`RequalReason::NotNamespaceMember`] when `ns` stays in place (WP-5642).
+    ///
+    /// Without entries it collects every
+    /// namespace-scope `Using` or `UsingEnum` written in `ns` (across all
+    /// openings and `extern "C++"` / `export` blocks) that introduces a shadow
+    /// of the same name and canonical target enumerator, maps each to its
+    /// edited namespace (after rename and re-home; in an opening split, each
+    /// one's segment namespace, cross-checked against `edit_namespace` when
+    /// inside a renamed opening), and returns that namespace if unique or
+    /// [`RequalReason::QualifierUnstable`] if more than one namespace is
+    /// produced. The answer states membership at the end of the unit, not
+    /// visibility at the row.
+    fn projected_enum_using_owner(
+        &self,
+        found: DeclId,
+        using_decl: DeclId,
+        ns: DeclId,
+        gated: &mut bool,
+    ) -> Result<Option<NsRef>, RequalReason> {
+        if !self.cf.remove.is_empty() || !self.cf.add.is_empty() {
+            *gated = true;
+            // An opening split is built without entries, so a group of
+            // `using`-declarations is never on two sides here.
+            debug_assert!(!self.opening_split, "an opening split carries no remove or add entry");
+            return match self.moved_namespace(ns)? {
+                Some(place) => Ok(Some(place)),
+                // `Ok(None)` would give the same answer: the caller then asks
+                // for the owner of the target enumerator, and the edited view
+                // has none for it. It stops at the first declaration whose
+                // enclosing scope is no namespace, before it reads any `add`
+                // or `remove` entry. The refusal is stated here instead.
+                None => Err(RequalReason::NotNamespaceMember),
+            };
+        }
+        let ast = self.ast;
+        let edited = self.edited_lookup()?;
+        let want_name = ast.decls.get(found).name();
+        let want_target = ast.first(ast.strip_shadow(found));
+        let mut group: Vec<DeclId> = Vec::new();
+        let mut ctxs: Vec<DeclId> = if ast.decls.get(ns).kind() == DeclKind::Namespace {
+            ast.redecls_of(ns).collect()
+        } else {
+            vec![ns]
+        };
+        while let Some(c) = ctxs.pop() {
+            if ast.decls.member_list(c).is_none() {
+                continue;
+            }
+            for m in ast.members(c) {
+                match ast.decls.get(m).kind() {
+                    DeclKind::UsingShadow
+                        if ast.decls.get(m).name() == want_name
+                            && ast.first(ast.strip_shadow(m)) == want_target =>
+                    {
+                        if let Some(u) = ast.shadow_using(m)
+                            && matches!(
+                                ast.decls.get(u).kind(),
+                                DeclKind::Using | DeclKind::UsingEnum
+                            )
+                            && !group.contains(&u)
+                        {
+                            group.push(u);
+                        }
+                    }
+                    DeclKind::LinkageSpec | DeclKind::Export => ctxs.push(m),
+                    _ => {}
+                }
+            }
+        }
+        if !group.contains(&using_decl) {
+            group.push(using_decl);
+        }
+
+        let mut owner: Option<NsRef> = None;
+        for u in group {
+            let place = if ns == ast.tu {
+                NsRef::Real(ns)
+            } else if self.opening_split {
+                let Some(raw) = edited.namespace_of_declaration(u).map_err(lookup_refusal)? else {
+                    return Err(RequalReason::NoEvidence);
+                };
+                let place = edited.namespace(raw).map_err(lookup_refusal)?;
+                if edited.in_renamed_opening(u).map_err(lookup_refusal)? {
+                    let at = self.sm.expansion_loc(
+                        ast.decl_extent(u).map_or_else(|| ast.decls.get(u).loc(), |e| e.full.lo),
+                    );
+                    let moved_ns = edited.edit_namespace(at, u).map_err(lookup_refusal)?;
+                    let moved_ns = edited.namespace(moved_ns).map_err(lookup_refusal)?;
+                    // Fail-closed guard: cross-check `namespace_of_declaration`
+                    // against `edit_namespace` when `u` is in a renamed opening.
+                    if moved_ns != place {
+                        return Err(RequalReason::NoEvidence);
+                    }
+                }
+                place
+            } else {
+                edited.namespace(NsRef::Real(ns)).map_err(lookup_refusal)?
+            };
+            if owner.is_some_and(|prev| prev != place) {
+                return Err(RequalReason::QualifierUnstable);
+            }
+            owner = Some(place);
+        }
+        match owner {
+            Some(place) => Ok(Some(place)),
+            None => Err(RequalReason::NotNamespaceMember),
+        }
+    }
+
+    /// When a lookup route finds a namespace-scope or translation-unit-scope
+    /// `UsingShadow` whose target is an enumerator that is not a namespace
+    /// member in the original program (WP-5578), delegates to
+    /// [`Self::projected_enum_using_owner`] for both moved and unmoved
+    /// sessions (which sets `gated` when the session has any
+    /// `NsCounterfactual::remove` or `add` entry). For shadows
+    /// of namespace members, keeps the moved-shadow rule of WP-5242: returns
+    /// the owning `Using` / `UsingEnum`'s projected semantic namespace when
+    /// its namespace moves with a renamed, re-homed, or split namespace, after
+    /// checking that the target entity itself does not fail closed; returns
+    /// `Ok(None)` otherwise (`[namespace.udecl]`, `[basic.lookup.qual]`).
+    fn using_shadow_owner(
+        &self,
+        found: DeclId,
+        gated: &mut bool,
+    ) -> Result<Option<NsRef>, RequalReason> {
+        let ast = self.ast;
+        let Some((using_decl, ns)) = self.namespace_scope_using_parent(found) else {
+            return Ok(None);
+        };
+        if self.is_non_namespace_enum_constant(found) {
+            return self.projected_enum_using_owner(found, using_decl, ns, gated);
+        }
+        let edited = self.edited_lookup()?;
+        let moved_owner = if ast.decls.get(ns).kind() != DeclKind::Namespace {
+            None
+        } else if self.opening_split {
+            if edited.in_renamed_opening(using_decl).map_err(lookup_refusal)? {
+                let at = self.sm.expansion_loc(
+                    ast.decl_extent(using_decl)
+                        .map_or_else(|| ast.decls.get(using_decl).loc(), |e| e.full.lo),
+                );
+                let moved_ns = edited.edit_namespace(at, using_decl).map_err(lookup_refusal)?;
+                matches!(moved_ns, NsRef::New(_)).then_some(moved_ns)
+            } else {
+                None
+            }
+        } else {
+            self.moved_namespace(ns)?
+        };
+        if let Some(shadow_owner) = moved_owner {
+            self.check_shadow_target(found)?;
+            return Ok(Some(shadow_owner));
+        }
+        Ok(None)
+    }
+
+    /// Returns the edited namespace of `ns` when a rename or re-home of the
+    /// session moves it (another namespace, or the same one under another
+    /// path), and `None` when it stays in place, as the translation unit always
+    /// does. Both comparisons are needed: when a namespace re-homed to the path
+    /// of `ns` and a renamed one merge with it, `ns` keeps its path, but
+    /// another of the merged namespaces can represent them all in the edited
+    /// view, and `ns` has moved into that one. Not for opening splits, where a
+    /// side belongs to an opening and not to the namespace.
+    ///
+    /// # Errors
+    /// The edited view as a whole, or the namespace in it, gives no answer.
+    fn moved_namespace(&self, ns: DeclId) -> Result<Option<NsRef>, RequalReason> {
+        let edited = self.edited_lookup()?;
+        if self.ast.decls.get(ns).kind() != DeclKind::Namespace
+            || (self.cf.rename_ns.is_empty() && self.cf.rehome_ns.is_empty())
+        {
+            return Ok(None);
+        }
+        let original = self.original_lookup()?;
+        let orig_path = original.path(NsRef::Real(ns)).map_err(lookup_refusal)?;
+        let edited_ns = edited.namespace(NsRef::Real(ns)).map_err(lookup_refusal)?;
+        let edited_path = edited.path(edited_ns).map_err(lookup_refusal)?;
+        Ok((edited_ns != NsRef::Real(ns) || edited_path != orig_path).then_some(edited_ns))
+    }
+
+    fn check_shadow_target(&self, decl: DeclId) -> Result<(), RequalReason> {
         match self.projected_owner(decl) {
             Ok(_) => Ok(()),
-            Err(RequalReason::NotNamespaceMember)
-                if self.ast.decls.get(self.ast.strip_shadow(decl)).kind()
-                    == DeclKind::EnumConstant =>
-            {
+            Err(RequalReason::NotNamespaceMember) if self.is_non_namespace_enum_constant(decl) => {
                 Ok(())
+            }
+            Err(RequalReason::NotNamespaceMember)
+                if self.ast.decls.get(decl).kind() == DeclKind::Using =>
+            {
+                // Fail-closed guard: the caller's route loop and
+                // `projected_using_owner` already decide every reachable
+                // chained `RefRole::UsingDecl` row, so no current path reaches
+                // a failing iteration here.
+                let mut saw = false;
+                for shadow in self.ast.using_shadows(decl) {
+                    saw = true;
+                    if !self.is_non_namespace_enum_constant(shadow)
+                        || self
+                            .ast
+                            .shadow_named(shadow)
+                            .is_none_or(|named| self.namespace_scope_using_parent(named).is_none())
+                    {
+                        return Err(RequalReason::NotNamespaceMember);
+                    }
+                }
+                if saw { Ok(()) } else { Err(RequalReason::NotNamespaceMember) }
             }
             Err(err) => Err(err),
         }
