@@ -37,9 +37,8 @@ as slowly.
   distribution draws or the shortest digits of a `std::float16_t`. The programs
   check a property there that holds for all of them, not the value.
 - **All of that was measured on x86-64. The programs of this directory were not
-  run on aarch64.** Of those in `tests/conformance/`, 12 passed there as they
-  are now, 2 need x86-64, and the 4 of `<ranges>` views `zip`, `zip_transform`,
-  `adjacent` and `cartesian_product` passed as one program. These 19
+  run on aarch64.** Of the 18 in `tests/conformance/`, CI runs 16 there, and 2
+  need x86-64. These 19
   programs of the set depend on the format of `long double`, on `__int128` or
   on `__float128`, so their output on aarch64 is unknown. They carry
   `requires: target-x86_64`: unmeasured there, not passing:
@@ -51,6 +50,9 @@ as slowly.
   and `gnu23-gnu-charconv128`.
 - `<experimental/simd>` has no program yet: kiln does not compile it. Its
   programs are added after WP-5928.
+- The parallel mode (`<parallel/...>`) has none: most of its headers include
+  `omp.h`, which g++ has in a directory of its own. Kiln searches as clang
+  does and does not find it there.
 - `<experimental/contract>` has none either: GCC 16.1 no longer has the header.
 - Clang rejects 19 of the 164 programs of the set. Most need the extended
   floating-point types (`std::float16_t` and the others), which it does not
@@ -64,3 +66,14 @@ same. Print nothing that depends on the time, the address space or the host.
 A static library goes into `args:` as
 `-Wl,--whole-archive,-lstdc++exp,--no-whole-archive`, because `args:` comes
 before the source file on the command line.
+
+Then compile the program with g++ 13 twice more and run it: with
+`-fsanitize=address,undefined`, and with `-D_GLIBCXX_DEBUG`. Both must end with
+exit status 0 and the same output. The first finds undefined behaviour, the
+second a broken precondition of the library, such as an unsorted range given to
+`std::inplace_merge`; the output of such a program proves nothing, even when
+all compilers agree on it. All 164 programs were checked so. One exception:
+`cxxabi.cpp` prints another type name with `_GLIBCXX_DEBUG`, where
+`std::vector` is `std::__debug::vector`.
+
+Print a result of every call: with the call deleted, the output must change.
