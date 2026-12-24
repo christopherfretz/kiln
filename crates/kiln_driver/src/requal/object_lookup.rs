@@ -339,7 +339,9 @@ fn accesses_at(session: &RequalSession<'_, '_>, name: Loc) -> Vec<ExprId> {
 
 /// Whether the class of no object in `accesses` has a `name` that is found
 /// before `::`. An object without a class ([expr.prim.id.dtor]) has no
-/// members to find.
+/// members to find. An object of dependent type that is no site is the
+/// current instantiation without a dependent base
+/// (`Sema::member_class_def_only_site`): its members are the pattern's.
 ///
 /// # Errors
 /// [`RequalReason::ObjectClassLookup`] if one has the name,
@@ -370,11 +372,14 @@ fn check_plain_objects(
         }
         let ty = ast.exprs.get(object).ty();
         let ty = if arrow { ast.types.pointee(ty) } else { Some(ty) };
-        let Some(ty) = ty.filter(|&ty| !ast.types.is_dependent(ty)) else {
+        let Some(ty) = ty else {
             known = false;
             continue;
         };
-        let Some(class) = ast.types.as_record(ty) else { continue };
+        let Some(class) = ast.types.as_record(ty) else {
+            known &= !ast.types.is_dependent(ty);
+            continue;
+        };
         known &= match ast.definition(class) {
             Some(class) => lacks_name(session, class, name)?,
             None => false,

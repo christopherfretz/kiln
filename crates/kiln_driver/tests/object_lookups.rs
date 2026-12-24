@@ -368,6 +368,65 @@ int main() { S<D> s; return s.f() + s.g(&s); }
     });
 }
 
+/// The current instantiation without a dependent base has the members of its
+/// pattern: a new first name is looked up there, and nothing else changes.
+#[test]
+fn a_new_first_name_on_the_current_instantiation() {
+    for (label, body) in [
+        ("this", "template <class T> struct C : IB, $B { int f() { return this->In::IB::m(); } }; int g() { return C<int>().f(); }"),
+        ("star", "template <class T> struct C : IB, $B { int f() { return (*this).In::IB::m(); } }; int g() { return C<int>().f(); }"),
+        ("pointer", "template <class T> struct C : IB, $B { int f(C *p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }"),
+        ("written_out", "template <class T> struct C : IB, $B { int f(C<T> &r) { return r.In::IB::m(); } }; int g() { C<int> c; return c.f(c); }"),
+        ("temporary", "template <class T> struct C : IB, $B { int f() { return C().In::IB::m(); } }; int g() { return C<int>().f(); }"),
+        ("not_instantiated", "template <class T> struct C : IB, $B { int f() { return this->In::IB::m(); } };"),
+        ("nested", "template <class T> struct C { struct N : IB, $B { int f() { return this->In::IB::m(); } }; }; int g() { return C<int>::N().f(); }"),
+        ("local", "template <class T> int g() { struct L : IB, $B { int f() { return this->In::IB::m(); } } l; return l.f(); } int h() { return g<int>(); }"),
+    ] {
+        for base in ["HasAcme", "None"] {
+            let src = first_names(&body.replace("$B", base));
+            each_mode(&format!("object_lookup_current_{label}_{base}"), &src, |fe, what| {
+                let ast = fe.ast;
+                let session = RequalSession::new(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                let row = component(fe, 8, "In");
+                assert!(ast.written_refs.object_site(row).is_none(), "{what}");
+                let target =
+                    NsRef::Real(ast.resolve_alias(ast.written_refs.get(row).entity.unwrap()));
+                let path = ["acme", "In"].map(|p| ast.symbols().intern(p));
+                let got = respell_admissible_written(&session, row, 1, target, &path, false);
+                // With `HasAcme` the scope of the class finds the name too.
+                assert_eq!(got.is_ok(), base == "None", "{what}: {got:?}");
+                assert!(session.projected_ref_owner(row).is_ok(), "{what}");
+            });
+        }
+    }
+}
+
+/// A template-id as first name has a gap, which refuses the name as it is
+/// written too, also on a class that no other specialization can change.
+#[test]
+fn a_template_id_on_a_closed_class_is_refused() {
+    for name in ["X<int>", "template X<int>"] {
+        let src = format!(
+            "\
+namespace legacy {{ template <class> struct X {{ int m() {{ return 1; }} }}; }}
+using legacy::X;
+template <class T> int f() {{ struct L : X<int> {{}} l; return l.{name}::m(); }}
+int main() {{ return f<int>(); }}
+"
+        );
+        let label = format!("object_lookup_closed_template_id_{}", name.len());
+        each_mode(&label, &src, |fe, what| {
+            let row = component(fe, 3, "X");
+            assert_refused(fe, row, RequalReason::ObjectClassLookup, what);
+        });
+    }
+}
+
 /// Programs `edit` of which moves a call: respelling the first name of the
 /// qualifier, or dropping the `::` before it, makes a specialization look a
 /// name up in the object's class that the written one did not. The runs of
@@ -697,6 +756,7 @@ fn a_dependent_destructor_name_behind_arguments() {
         ("macro_in_arguments_call", "(&@)->In::V<DTOR_THEN g<T>();", unknown),
         ("macro_in_arguments", "(&@)->In::V<DTOR_THEN_G>();", unknown),
         ("macro_in_arguments_name", "(&@)->In::V<DTOR_THEN_W>::fn();", unknown),
+        ("macro_head", "HEAD(@)::~V();", unknown),
         ("macro_open", "(&@)->In::V<N_OPEN 1>, T>::~V();", unknown),
         ("macro_open_close", "(&@)->In::V<N_OPEN sizeof(T)>>::~V();", unknown),
         ("macro_close", "(&@)->In::V<T CLOSE::~V();", unknown),
@@ -721,6 +781,7 @@ struct X : acme::In::IB, V<int> {{ struct acme {{}}; }} x; struct Y : acme::In::
 #define DTOR_THEN_W T>::~V(); W<T
 #define N_OPEN N<
 #define CLOSE >
+#define HEAD(o) (&o)->In::V<T>
 template <class> void g(); template <class> struct W {{ static void fn(); }};
 template <class T, class C> void f() {{
   {}
