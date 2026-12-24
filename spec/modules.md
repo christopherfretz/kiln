@@ -6279,7 +6279,7 @@ refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
 **Versioning and the fingerprint.** Version 240 (WP-5556) has the layout
-of version 231: the constants an older image holds can come from the
+of version 238: the constants an older image holds can come from the
 start of a macro invocation, where a source-location builtin now gives
 its last token (spec/ast.md §5.8 "Position"). Version 231 (WP-5557)
 requires a template's defaulted comparisons to use

@@ -6,8 +6,8 @@
 // member initializer.
 //@ expect: run
 //@ std: c++20
-//@ stdout: 108 constants, 0 wrong
-//@ stdout: 108 run-time values, 0 wrong
+//@ stdout: 120 constants, 0 wrong
+//@ stdout: 152 run-time values, 0 wrong
 #define LINE std::source_location::current().line()
 #define FUNC std::source_location::current().function_name()
 #include "Inputs/use-fold-forms.h"

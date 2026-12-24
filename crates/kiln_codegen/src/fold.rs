@@ -197,6 +197,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             root: None,
             located: FxHashMap::default(),
             uses: Vec::new(),
+            walked: FxHashSet::default(),
         };
         c.tu();
         (
@@ -437,7 +438,10 @@ fn array_lists(
 /// member initializer again (WP-5556): the value there, with the
 /// source-location values of the use `Use::at`, is what clang's
 /// `constinit` global holds too. Nothing is evaluated for a use without
-/// such values, or for an expression that holds no source location.
+/// such values, or for an expression that holds no source location. A use
+/// inside an array list that folded has its values too: the list of an
+/// array new-expression is emitted element by element, and a `sizeof` or
+/// the mask of `__builtin_isfpclass` there has no other form.
 /// `candidate` tells the expressions the main pass tried, a variable's
 /// constant initializer excepted.
 fn use_folds(
@@ -449,9 +453,6 @@ fn use_folds(
 ) {
     folds.located = located.values().flatten().copied().collect();
     for u in uses {
-        if u.cover.is_some_and(|c| folds.expr.contains_key(&c)) {
-            continue;
-        }
         for &e in located.get(&u.root).into_iter().flatten() {
             if !folds.uses.contains_key(&(e, u.at))
                 && (candidate(e) || (is_array_list(b.ast, e) && copied_size(b, e)))
@@ -496,8 +497,6 @@ fn is_array_list(ast: &Ast, e: ExprId) -> bool {
 struct Use {
     root: ExprId,
     at: ExprId,
-    /// [`Collect::cover`] at the use.
-    cover: Option<ExprId>,
 }
 
 /// The value sema computed for `constexpr` variable `d`'s initializer.
@@ -657,6 +656,8 @@ struct Collect<'a> {
     located: FxHashMap<ExprId, Vec<ExprId>>,
     /// The uses with source-location values.
     uses: Vec<Use>,
+    /// The initializers [`Collect::immediates`] has walked, by use.
+    walked: FxHashSet<(ExprId, Option<ExprId>)>,
 }
 
 impl Collect<'_> {
@@ -706,7 +707,7 @@ impl Collect<'_> {
                 // `static const int c = 5;` to `store i32 5`).
                 DeclKind::Field => {
                     if let Some(init) = ast.decls.field(d).and_then(|f| f.init) {
-                        self.immediates(init, None, 0);
+                        self.immediates(Some((init, None)));
                         let n = ast.exprs.get(init);
                         if !n.is_type_dependent() && !n.is_value_dependent() {
                             self.initializer(init);
@@ -1105,13 +1106,13 @@ impl Collect<'_> {
                 if ast.exprs.source_loc_values(e).is_some() {
                     self.srclocs += 1;
                 }
-                self.default_arg(e, None, 0);
+                self.immediates(default_arg_init(ast, e));
             }
             // A default member initializer use with its own source-location
             // values: its immediate invocations are evaluated per use.
             ExprKind::CXXDefaultInitExpr if ast.exprs.source_loc_values(e).is_some() => {
                 self.srclocs += 1;
-                self.default_init(e, None, 0);
+                self.immediates(default_member_init(ast, e));
             }
             // clang `ScalarExprEmitter::VisitArraySubscriptExpr` visits a
             // vector base as a scalar: `VisitDeclRefExpr`'s
@@ -1156,61 +1157,63 @@ impl Collect<'_> {
 }
 
 impl Collect<'_> {
-    /// The immediate invocations of the default argument use `u` (nested
-    /// in the use `at`, if any): sema leaves them unevaluated in the
+    /// The immediate invocations of the default argument or default member
+    /// initializer `init` of a use (an initializer, with the use when that
+    /// has source-location values): sema leaves them unevaluated in the
     /// parameter's default argument (spec/sema.md §5.10), so the prepass
     /// evaluates them per use, with that use's source-location values
-    /// (clang `BuildCXXDefaultArgExpr`'s rewritten argument).
-    fn default_arg(&mut self, u: ExprId, at: Option<ExprId>, depth: u32) {
+    /// (clang `BuildCXXDefaultArgExpr`'s rewritten argument). The uses in
+    /// it, at any depth, are evaluated in the outermost one with values.
+    /// An initializer is walked once per such use, however often the use
+    /// takes it.
+    fn immediates(&mut self, init: Option<(ExprId, Option<ExprId>)>) {
         let ast = self.ast;
-        let p = ast.exprs.default_arg_param(u);
-        let Some(d) = ast.decls.param(p).and_then(|x| x.default_arg) else { return };
-        if depth > 32 {
-            return;
-        }
-        let at = at.or_else(|| ast.exprs.source_loc_values(u).is_some().then_some(u));
-        self.immediates(d, at, depth);
-    }
-
-    /// As [`Collect::default_arg`], for the default member initializer
-    /// use `u`.
-    fn default_init(&mut self, u: ExprId, at: Option<ExprId>, depth: u32) {
-        let ast = self.ast;
-        let f = ast.exprs.default_init_field(u);
-        let Some(d) = ast.decls.field(f).and_then(|x| x.init) else { return };
-        if depth > 32 {
-            return;
-        }
-        let at = at.or_else(|| ast.exprs.source_loc_values(u).is_some().then_some(u));
-        self.immediates(d, at, depth);
-    }
-
-    /// The unevaluated immediate invocations in `root`, a default argument
-    /// or default member initializer (evaluated in the use `at`), which
-    /// is noted when it has source-location values.
-    fn immediates(&mut self, root: ExprId, at: Option<ExprId>, depth: u32) {
-        let ast = self.ast;
-        if let Some(at) = at {
-            self.uses.push(Use { root, at, cover: self.cover });
-        }
-        let mut stack = vec![root];
-        while let Some(x) = stack.pop() {
-            match ast.exprs.get(x).kind() {
-                ExprKind::ConstantExpr if ast.exprs.constant_value(x).is_none() => {
-                    self.imm.push((x, at));
-                }
-                ExprKind::CXXDefaultArgExpr => self.default_arg(x, at, depth + 1),
-                ExprKind::CXXDefaultInitExpr if at.is_some() => {
-                    self.default_init(x, at, depth + 1);
-                }
-                ExprKind::CXXNoexceptExpr
-                | ExprKind::TypeTraitExpr
-                | ExprKind::ArrayTypeTraitExpr
-                | ExprKind::ExpressionTraitExpr => {}
-                _ => ast.exprs.children_into(x, &ast.lists, &mut stack),
+        let mut roots: Vec<_> = init.into_iter().collect();
+        let mut stack = Vec::new();
+        while let Some(key @ (root, at)) = roots.pop() {
+            if !self.walked.insert(key) {
+                continue;
             }
+            if let Some(at) = at {
+                self.uses.push(Use { root, at });
+            }
+            let first = roots.len();
+            stack.push(root);
+            while let Some(x) = stack.pop() {
+                let init = match ast.exprs.get(x).kind() {
+                    ExprKind::ConstantExpr if ast.exprs.constant_value(x).is_none() => {
+                        self.imm.push((x, at));
+                        continue;
+                    }
+                    ExprKind::CXXDefaultArgExpr => default_arg_init(ast, x),
+                    ExprKind::CXXDefaultInitExpr if at.is_some() => default_member_init(ast, x),
+                    ExprKind::CXXNoexceptExpr
+                    | ExprKind::TypeTraitExpr
+                    | ExprKind::ArrayTypeTraitExpr
+                    | ExprKind::ExpressionTraitExpr => continue,
+                    _ => {
+                        ast.exprs.children_into(x, &ast.lists, &mut stack);
+                        continue;
+                    }
+                };
+                roots.extend(init.map(|(d, u)| (d, at.or(u))));
+            }
+            roots[first..].reverse();
         }
     }
+}
+
+/// The default argument the use `u` takes, with `u` when it has
+/// source-location values.
+fn default_arg_init(ast: &Ast, u: ExprId) -> Option<(ExprId, Option<ExprId>)> {
+    let d = ast.decls.param(ast.exprs.default_arg_param(u))?.default_arg?;
+    Some((d, ast.exprs.source_loc_values(u).map(|_| u)))
+}
+
+/// As [`default_arg_init`], for the default member initializer use `u`.
+fn default_member_init(ast: &Ast, u: ExprId) -> Option<(ExprId, Option<ExprId>)> {
+    let d = ast.decls.field(ast.exprs.default_init_field(u))?.init?;
+    Some((d, ast.exprs.source_loc_values(u).map(|_| u)))
 }
 
 /// Whether `e` (through parentheses and no-op casts) names a variable of const,

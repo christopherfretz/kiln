@@ -12,8 +12,8 @@
 //@ std: c++20
 //@ args: -fclang-compat=19
 //@ skip(clang): clang's run-time value is not its constant value
-//@ stdout: 108 constants, 0 wrong
-//@ stdout: 108 run-time values, 0 wrong
+//@ stdout: 120 constants, 0 wrong
+//@ stdout: 152 run-time values, 0 wrong
 #define LINE __builtin_LINE()
 #define FUNC __builtin_FUNCTION()
 #include "Inputs/use-fold-forms.h"

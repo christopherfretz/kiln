@@ -156,14 +156,23 @@ panic and never silently wrong IR.
   `source_location`s, and conditions, `&&`, `||`, builtin calls and
   their like, had the position of the initializer. What has one value
   whatever the use stays on `Folds::get`: the constant initializer of a
-  variable, case values, flexible array members. Sema has one such
-  place too: a constant bound of an array new-expression in such an
-  initializer (`Sema::differs_per_use`) sizes no list; the list gets its
-  filler as for a runtime bound. An initializer without
+  variable, case values, flexible array members. A use inside a list
+  that folds as a whole has its values too: the list of an array
+  new-expression is emitted element by element although it folds, and a
+  `sizeof`, the mask of `__builtin_isfpclass`, the type of
+  `__builtin_object_size` or the probability of
+  `__builtin_expect_with_probability` in an element has no form but its
+  value. Sema has two such places (`Sema::differs_per_use`): a constant
+  bound of an array new-expression in such an initializer sizes no list,
+  which gets its filler as for a runtime bound, and an index of
+  `__builtin_offsetof` that is a constant is kept as a step, as a
+  runtime index is. An initializer without
   source locations is noted nowhere and folded once. Tests:
   `tests/conformance/support.srcloc/` `macro-end-table-run.cpp`,
-  `use-fold-run.cpp`, `use-fold-builtin-run.cpp` (and their `-19`
-  twins).
+  `use-fold-run.cpp`, `use-fold-builtin-run.cpp`, `use-array-new-run.cpp`
+  (and their `-19` twins), `use-deep-run.cpp`, `use-array-new-bound*`,
+  `use-lifetime-observe-run.cpp`,
+  `tests/codegen/builtin_expect_srcloc_o1.cpp`.
 - `builtins.rs`: builtin calls (§3, "Calls"; WP-088).
 - `consts.rs`: turns Oven byte images into `kiln_llvm` constants. It has a
   memory form (bool is `i8`) and a scalar form (bool is `i1`), plus string
