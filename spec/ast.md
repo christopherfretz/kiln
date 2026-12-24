@@ -29293,7 +29293,9 @@ This section is the promise kiln makes, and where it makes none.
   `T{y}` is printed with its braces and mangled `tl <T> <y> E`
   (spec/abi.md, "Member access"). At C++14 with
   `-fclang-compat=22`, where the copy is a constructor call, the
-  functional cast around it is not kept yet.
+  functional cast around it is not kept yet. The type of the cast is `T` as
+  written, so `CC{C{}}` with `typedef const C CC` is a `const C`
+  (`tests/conformance/class.temporary/run-braced-element-keeps-const.cpp`).
 - **List elements without a node of their list**, not yet
   clang's: a reference bound directly to a list's single element
   (`f({x})` for `const O&`) and a prvalue element of the class

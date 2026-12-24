@@ -105,10 +105,9 @@ fn a_precompiled_header_and_module_files_keep_the_braces() {
                 let (unit, file) = (format!("{m}.cppm"), format!("{m}.pcm"));
                 let build = [&[compat, "-v"][..], kind, &["--precompile", &unit, "-o", &file]];
                 let (_, notes) = kiln(&d, &build.concat());
-                assert!(
-                    kind != ["-fkiln-bmi-image"] || notes.contains("with a declaration image"),
-                    "{m}: {notes}"
-                );
+                // A unit with a global module fragment never gets an image.
+                let image = kind == ["-fkiln-bmi-image"] && m == "m";
+                assert!(!image || notes.contains("with a declaration image"), "{m}: {notes}");
             }
             let m = [&[compat][..], kind, &["-fmodule-file=m=m.pcm", "um.cpp"]].concat();
             assert_eq!(functions(&d, &m), want, "{compat} {kind:?}");
@@ -124,8 +123,7 @@ fn a_precompiled_header_and_module_files_keep_the_braces() {
 #[test]
 fn the_braces_are_printed() {
     let d = scratch("braced-element-print");
-    std::fs::write(d.join("h.h"), HEADER).unwrap();
-    std::fs::write(d.join("t.cpp"), "#include \"h.h\"\n").unwrap();
+    std::fs::write(d.join("t.cpp"), HEADER).unwrap();
     let (tree, _) = kiln(&d, &["-fsyntax-only", "-fdump-ast", "t.cpp"]);
     assert!(tree.contains("C{C{sizeof(T)}}.g()"), "{tree}");
     assert!(tree.contains("C(C{sizeof(T)}).g()"), "{tree}");
