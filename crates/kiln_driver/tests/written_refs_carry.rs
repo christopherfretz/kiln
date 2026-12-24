@@ -18327,7 +18327,9 @@ inline int first = sizeof(bv<short>);
 template <class T, bool B = isp_v<T>> constexpr int bv = 5;
 template <class T> constexpr char bv<T, true> = 1;",
     );
-    // No partial specialization is chosen: only the default says it.
+    // No partial specialization is chosen: only the default says it. With
+    // keys this module is written without a declaration image ("a dependent
+    // written name outside the image's bodies"), so it is replayed.
     let primary =
         variable("template <class T, class U = typename pick<isp_v<T>>::type> constexpr U bv = 1;");
     let explicit = variable(
@@ -18357,8 +18359,11 @@ template <> constexpr char bv<short, true> = 1;",
                 let base = ["-std=c++20", compat];
                 let part: Vec<&str> =
                     base.iter().copied().chain(with_keys.then_some(keys)).collect();
+                // The verifier turns the records on, which takes the image
+                // of `primary` away without keys too.
                 let run = |args: &[&str]| {
-                    let o = kiln_verified(&dir, args);
+                    let verified = args.contains(&keys);
+                    let o = if verified { kiln_verified(&dir, args) } else { kiln(&dir, args) };
                     assert_eq!(o.code, 0, "{args:?}:\n{}", o.stderr);
                     o
                 };
@@ -18373,8 +18378,9 @@ template <> constexpr char bv<short, true> = 1;",
                     let dump = [keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
                     let o = run(&[&base[..], &dump, route].concat());
                     if route.contains(&image) {
-                        assert!(
+                        assert_eq!(
                             o.stderr.contains("imported 'm' from its declaration image"),
+                            !(with_keys && header == primary),
                             "{}",
                             o.stderr
                         );
