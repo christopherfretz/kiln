@@ -637,7 +637,12 @@ pays nothing for it.
         unverified memo hits, isolate per-call reliance via
         `RunState::pending_rej`, upgrade the memo entry in-place to
         `MEMO_VERIFIED | own_flags`, and OR `v.flags()` into `run.rejected`
-        on verified memo hits. For cached static globals (`globals` /
+        on verified memo hits. A checked silent fold's own calls have memo
+        entries of their own (`RunState::keep_notes`, bit 29 of
+        `MemoKey::func`, beside the constant context, bit 31, and the plain
+        bit, 30), since the compiler's evaluations count what a
+        `__builtin_constant_p` conditional relied on differently (WP-5584).
+        For cached static globals (`globals` /
         `Memory::statics`), the 4-bit `FoldFlags` mask rides in unused bits
         12..15 of `Alloc::flags` (`flags::REJECTED_SHIFT` /
         `flags::REJECTED_MASK`); `Memory::check_plain` tests `Memory::check_mask`
@@ -770,7 +775,7 @@ pays nothing for it.
       | Dynamic FP environment dependence in non-manifest folds (`fp_env`, WP-3742, when `fold_c_static` is off), mutating reflection ops, host calls | `vm.rs`, `vm/meta.rs:138`, `vm/host.rs:53` | **Already a failure in silent mode** (more restrictive than manifest `evaluate`) |
       | Terminating contract violations; observe-semantic contract violations in non-manifest folds (`try_fold`/`fold_rvalue`) | `vm.rs:973` (`contract_violation`) | **Already a failure in silent mode** (observe-semantic violations in `fold_manifest` are also accepted with a warning by `evaluate`) |
       | Constant destruction check on a `constexpr` variable's `object` | `value.rs:405` (`compile_destroy`) | **Out of scope**: only applies to `EvalContext::init(var)` (`object.is_some()`), not expression folds; checked via `has_constant_destruction` |
-      | `Op::Fold` inside `__builtin_constant_p(c) ? a : b` | `vm.rs` (`Op::Fold`, `RunState::fold == 2`), `compile/builtins.rs:481` | **Out of scope** for `NON_CONSTANT_OP`: `Oven::evaluate` itself enters `Op::Fold` and accepts `Op::Cce` there (`Op::EnumCheck` is still reported) |
+      | `Op::Fold` inside `__builtin_constant_p(c) ? a : b` | `vm.rs` (`Op::Fold`, `RunState::fold == 2`), `compile/builtins.rs:481` | **Out of scope** for `NON_CONSTANT_OP`: `Oven::evaluate` itself enters `Op::Fold` and accepts `Op::Cce` there (`Op::EnumCheck` is still reported, also where the compiler's evaluations forget it: `RunState::keep_notes`, WP-5584) |
       | `Op::ContractSkip` (`contracts_off`) | `vm.rs:2457`, `lib.rs` `check_contract_init` | **Out of scope**: private to `check_contract_init`, never set in silent folds |
       | `-Wconstant-evaluated` warning suppression (`always_true_diag`) | `vm.rs:626,2355` | **Out of scope**: warning only, never causes `Oven::evaluate` to reject |
       | Compat-22 acceptances rejected by compat 19 (vector lanes, elementwise/reduction/x86 builtins, C++23 P2448R2 relaxed literal check, P2280 declared dynamic type, non-overlapping literal compare) | `compile.rs:6256,6271`, `compile/class.rs:63`, `compile/builtins.rs:1637,1678,1795`, `compile/vector.rs:174`, `compile/wide.rs:915,947`, `vm.rs:734,3571` | **Out of scope**: accepted by compat-22 `Oven::evaluate` |
@@ -3384,7 +3389,10 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   the restore forgets what was relied on inside (`Oven::drop_fold_notes`;
   `FoldConstant` drops the notes it made), so that
   `__builtin_constant_p(1) ? 1.0 / 0.0 : 0` is a constant initializer
-  and a constant expression (WP-5584). So
+  and a constant expression (WP-5584). A checked silent fold, which
+  reports to a client, forgets nothing: its own evaluation runs with
+  `RunState::keep_notes`, except in the initializer of a variable it
+  reads, whose value and flags are kept once for every reader. So
   `__builtin_constant_p(E) ? E : E` is a constant expression where `E`
   is a glvalue `reinterpret_cast` (which outside a fold is
   `Cce`'s "reinterpret_cast is not allowed in a constant expression":

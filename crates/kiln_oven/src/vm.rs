@@ -267,6 +267,14 @@ pub(crate) struct RunState {
     /// (WP-3772): memo lookups require verified entries, and `pending_rej`
     /// isolates per-call `FoldFlags`.
     pub checking: bool,
+    /// The run is a checked silent fold's own evaluation
+    /// (`Oven::try_fold_checked`, `fold_rvalue_checked`,
+    /// `fold_manifest_checked`): it reports what a `__builtin_constant_p`
+    /// conditional relied on too, which the compiler's evaluations forget
+    /// ([`crate::Oven::drop_fold_notes`]). False in the initializer of a
+    /// variable it reads, whose flags are kept for every reader. Part of
+    /// the memo key (WP-5584).
+    pub keep_notes: bool,
     /// Behaviours a checked evaluation rejects that this run relied on
     /// (spec/oven.md "Checked silent folds", WP-3772).
     pub rejected: crate::FoldFlags,
@@ -3263,9 +3271,12 @@ impl Oven {
             }
             // A call's result can depend on the evaluation context
             // (`__builtin_is_constant_evaluated` in a callee): the context
-            // is part of the key, with the plain bit (consteval blocks).
-            let func =
-                callee | u32::from(self.run.const_context) << 31 | u32::from(self.plain()) << 30;
+            // is part of the key, with the plain bit (consteval blocks) and
+            // whether the call reports what its folds relied on.
+            let func = callee
+                | u32::from(self.run.const_context) << 31
+                | u32::from(self.plain()) << 30
+                | u32::from(self.run.keep_notes) << 29;
             let mut key = MemoKey { func, args: [0; MAX_ARGS] };
             for (i, p) in f.params.iter().enumerate() {
                 key.args[i] = self.regs[nb + p.reg as usize];

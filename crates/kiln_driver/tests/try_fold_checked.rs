@@ -2524,3 +2524,142 @@ void f() {
     );
     assert!(oven.try_fold_checked(&mut bridge, ret_s, FoldPolicy::Strict).is_some());
 }
+
+/// The declaration and the initializer of the variable `name`.
+fn var_init_of(ast: &Ast, interner: &Interner, name: &str) -> (DeclId, ExprId) {
+    let sym = interner.get(name).expect("variable name");
+    (1..=ast.decls.len())
+        .map(|i| DeclId::new(i as u32))
+        .filter(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Var
+                && ast.decls.get(d).name().as_ident() == Some(sym)
+        })
+        .find_map(|d| Some((d, ast.decls.var(d)?.init?)))
+        .expect("variable with an initializer")
+}
+
+// WP-5584: the compiler forgets what a `__builtin_constant_p` conditional relied on, a checked
+// silent fold reports it. Neither may reuse the other's memoized call, whichever comes first
+// (compat 19: its compiler evaluations are checked too once a value relied on something; both
+// are manifestly constant-evaluated, so their calls have the same memo key).
+#[test]
+fn bcp_conditional_notes_reported_whoever_evaluates_first() {
+    let src = r"
+constexpr const char *p = nullptr;
+constexpr const char *np = &*p;
+constexpr int leaf(int n) { return __builtin_constant_p(n) ? (np == nullptr) + n : 0; }
+constexpr int outer(int n) { return leaf(n) + 1; }
+static int s = outer(3);
+";
+    for client_first in [false, true] {
+        let (mut ast, interner) = parse_ast_compat(src, Std::Cxx20, 19, false);
+        assert!(ast.has_eval_rejected(), "`np` relied on a rejected behaviour");
+        let (s, init) = var_init_of(&ast, &interner, "s");
+        let mut oven = Oven::new(kiln_oven::Budget::default());
+        oven.set_clang_compat(19);
+        oven.set_inlining(false);
+        let mut bridge = ClientBridge { ast: &mut ast, cxx_year: 2020 };
+        for client in [client_first, !client_first, client_first] {
+            if client {
+                let fv = oven.fold_manifest_checked(&mut bridge, init, FoldPolicy::Report).unwrap();
+                assert_eq!(scalar_int(bridge.ast, fv.value), Some(5));
+                assert_eq!(fv.flags, FoldFlags::NON_CONSTANT_OP, "client_first={client_first}");
+                let strict = oven.fold_manifest_checked(&mut bridge, init, FoldPolicy::Strict);
+                assert_eq!(strict, None, "client_first={client_first}");
+            } else {
+                let r = oven.static_init(&mut bridge, init, s, true, true);
+                let kiln_oven::StaticInitEval::Constant(v) = r else {
+                    panic!("client_first={client_first}: {r:?}")
+                };
+                assert_eq!(scalar_int(bridge.ast, v), Some(5));
+                assert_eq!(oven.last_rejected(), FoldFlags::NONE, "client_first={client_first}");
+            }
+        }
+        // Each reused its own calls, and a snapshot carries both.
+        assert!(oven.memo_hits() > 0);
+        let mut w = kiln_snap::Writer::canonical();
+        oven.snap_put(&mut w).unwrap();
+        let bytes = w.into_bytes();
+        let mut restored = Oven::new(kiln_oven::Budget::default());
+        restored.set_clang_compat(19);
+        restored.set_inlining(false);
+        restored.snap_restore(&mut kiln_snap::Reader::new(&bytes)).unwrap();
+        let hits = restored.memo_hits();
+        let fv = restored.fold_manifest_checked(&mut bridge, init, FoldPolicy::Report).unwrap();
+        assert_eq!(fv.flags, FoldFlags::NON_CONSTANT_OP);
+        assert!(restored.memo_hits() > hits);
+        let _ = restored.static_init(&mut bridge, init, s, true, true);
+        assert_eq!(restored.last_rejected(), FoldFlags::NONE);
+    }
+}
+
+// WP-5584: a variable's value and what it relied on are kept once for every reader, so a checked
+// silent fold that reads a variable reports what the compiler counts for its initializer: not
+// what a `__builtin_constant_p` conditional in it relied on, whichever of the two asks first.
+#[test]
+fn bcp_conditional_in_a_read_initializer_same_in_both_orders() {
+    let src = r"
+enum E { A, B };
+extern const int v;
+int f() { return v; }
+int g() { return __builtin_constant_p(1) ? (int)E(5) : 0; }
+extern const int w;
+int h() { return w; }
+const int v = __builtin_constant_p(1) ? (int)E(5) : 0;
+const E e = E(5);
+struct T { int m; };
+const T t = { e };
+const int w = __builtin_constant_p(1) ? t.m : 0;
+";
+    // compat 22 has no value for `&*p`.
+    let null = r"
+constexpr const char *p = nullptr;
+extern const int u;
+int k() { return u; }
+int l() { return __builtin_constant_p(1) ? (&*p == nullptr) + 4 : 0; }
+const int u = __builtin_constant_p(1) ? (&*p == nullptr) + 4 : 0;
+constexpr int local() { const int c = __builtin_constant_p(1) ? (&*p == nullptr) + 4 : 0; return c; }
+int m() { return local(); }
+";
+    let lax = FoldFlags::LAX_READ;
+    for (compat, name, want) in [
+        (22, "f", FoldFlags::NONE),
+        (22, "g", FoldFlags::ENUM_RANGE),
+        (19, "f", FoldFlags::ENUM_RANGE),
+        (19, "g", FoldFlags::ENUM_RANGE),
+        (22, "h", lax),
+        (19, "h", lax | FoldFlags::ENUM_RANGE),
+        (19, "k", FoldFlags::NONE),
+        (19, "l", FoldFlags::NON_CONSTANT_OP),
+        (19, "m", FoldFlags::NONE),
+    ] {
+        let src = if compat < 22 { format!("{src}{null}") } else { src.to_owned() };
+        for client_first in [false, true] {
+            let (mut ast, interner) = parse_ast_compat(&src, Std::Cxx20, compat, true);
+            let e = return_expr_of(&ast, &interner, name);
+            let (v, init) = var_init_of(
+                &ast,
+                &interner,
+                match name {
+                    "h" => "w",
+                    "k" | "l" | "m" => "u",
+                    _ => "v",
+                },
+            );
+            let mut oven = Oven::new(kiln_oven::Budget::default());
+            oven.set_clang_compat(compat);
+            let mut bridge = ClientBridge { ast: &mut ast, cxx_year: 2020 };
+            for client in [client_first, !client_first, client_first] {
+                let r = if client {
+                    let fv = oven.fold_rvalue_checked(&mut bridge, e, FoldPolicy::Report);
+                    fv.map(|fv| (scalar_int(bridge.ast, fv.value), fv.flags))
+                } else {
+                    let _ = oven.static_init(&mut bridge, init, v, true, true);
+                    let _ = oven.fold_rvalue(&mut bridge, e);
+                    continue;
+                };
+                assert_eq!(r, Some((Some(5), want)), "{compat} {name} {client_first}");
+            }
+        }
+    }
+}
