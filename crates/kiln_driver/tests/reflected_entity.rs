@@ -1,0 +1,1415 @@
+//! What a reflection value designates, as an identity a client compares
+//! with written-reference rows (spec/ast.md §18.12.11, WP-5663;
+//! [expr.reflect], [meta.reflection]).
+//!
+//! The sources declare the library intrinsics themselves
+//! (`reflected_entity/meta.h`), so no `<meta>` header is needed. Rows of
+//! the last name of a non-type `^^` operand are not used: each control row
+//! is the same name written without `^^`.
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+use kiln_ast::consts::{PtrBase, Scalar};
+use kiln_ast::decl::DeclKind;
+use kiln_ast::dump::AstNames;
+use kiln_ast::ids::{QualType, RawId, ReflectionId};
+use kiln_ast::reflected_entity::{AnnotatedPlace, ReflectedEntity, ReflectedPart, TypeEntity};
+use kiln_ast::types::{ArgView, PrintOptions, TypeView, print_type};
+use kiln_ast::written_refs::{RefRole, WrittenRef};
+use kiln_ast::{Ast, DeclId};
+use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::{NamespaceRename, decl_identity_key};
+use kiln_lex::{Interner, Std};
+use kiln_parse::{ConstexprLimits, ParseOptions};
+use kiln_pp::{PpOptions, Preprocessor};
+use kiln_sema::target::Target;
+use kiln_source::{FileId, SourceManager, Span, WorkDir};
+use scratch::scratch;
+
+const META: &str = include_str!("reflected_entity/meta.h");
+const TARGET: &str = "x86_64-unknown-linux-gnu";
+const FLAGS: [&str; 3] = ["-std=c++26", "-freflection", "--target=x86_64-unknown-linux-gnu"];
+
+/// Parses `source` in `dir` after `flags` with written references on.
+fn run<T: Send>(
+    dir: &Path,
+    flags: &[&str],
+    source: &str,
+    errors: bool,
+    check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
+) -> T {
+    std::fs::write(dir.join("meta.h"), META).unwrap();
+    std::fs::write(dir.join("t.cpp"), source).unwrap();
+    let mut opts = FrontEndOptions::default();
+    opts.working_directory = Some(dir.to_owned());
+    opts.written_refs = true;
+    let args: Vec<String> =
+        FLAGS.iter().chain(&["-fsyntax-only"]).chain(flags).map(|s| (*s).to_owned()).collect();
+    let args = [args, vec!["t.cpp".to_owned()]].concat();
+    let scoped = source.contains("access_context::current()");
+    let r = run_front_end("kiln++", &args, opts, |fe| {
+        assert_eq!(answers_holding_a_pattern(fe.ast) != 0, scoped);
+        check(fe)
+    })
+    .unwrap();
+    assert_eq!(r.errors != 0, errors, "{:?}", r.first_error);
+    r.value.expect("the front end ran")
+}
+
+/// How many reflections of `ast` have an answer whose `entity` or `owner`
+/// [`Ast::reflected_key`] changes: a template's pattern, or as an `owner`
+/// also a class template partial specialization. Only
+/// `access_context::current()` in a template's body gives either.
+///
+/// Checked of every answer on the way: each declaration in it is an entity
+/// key, and no other reflection has the same answer, unmapped (an
+/// annotation without an ordinal has no identity).
+fn answers_holding_a_pattern(ast: &Ast) -> usize {
+    let (mut changed, mut seen) = (0, HashMap::new());
+    for raw in 1..=u32::try_from(ast.reflections.len()).unwrap() {
+        let answer = ast.reflected_entity(ReflectionId::from_raw(raw).unwrap());
+        let (d, template) = match answer {
+            ReflectedEntity::Entity { entity, template } => (Some(entity), template),
+            ReflectedEntity::Part { owner, .. } => (Some(owner), None),
+            ReflectedEntity::Type(q) => {
+                let t = ast.type_entity(q);
+                for d in t.iter().flat_map(|t| [Some(t.entity), t.template]).flatten() {
+                    assert_eq!(ast.entity_key(d), d, "{answer:?}");
+                }
+                (None, None)
+            }
+            _ => (None, None),
+        };
+        for d in [d, template].into_iter().flatten() {
+            assert_eq!(ast.entity_key(d), d, "{answer:?}");
+        }
+        assert!(template.is_none_or(|t| ast.reflected_key(t) == t), "{answer:?}");
+        if let Some(d) = d.filter(|&d| ast.reflected_key(d) != d) {
+            changed += 1;
+            let partial = matches!(answer, ReflectedEntity::Part { .. })
+                && ast.partial_spec_info(d).is_some();
+            assert!(partial || ast.described_template(d).is_some(), "{answer:?}");
+        }
+        let listed = match answer {
+            ReflectedEntity::Part { part: ReflectedPart::Annotation { ordinal, .. }, .. } => {
+                ordinal.is_some()
+            }
+            _ => true,
+        };
+        if listed && let Some(other) = seen.insert(answer, raw) {
+            panic!("reflections {other} and {raw} both answer {answer:?}");
+        }
+    }
+    changed
+}
+
+/// Parses `meta.h`, `Gen` and `source`, without errors.
+fn parse<T: Send>(name: &str, source: &str, check: impl FnOnce(&Unit<'_>) -> T + Send) -> T {
+    let dir = scratch(name);
+    let source = format!("{PRELUDE}{source}");
+    run(&dir, &[], &source, false, |fe| {
+        check(&Unit { ast: fe.ast, sm: fe.sm, source: &source, main: fe.main_file.unwrap() })
+    })
+}
+
+const PRELUDE: &str = "#include \"meta.h\"\nusing namespace std::meta;\n\
+    constexpr auto uc = access_context::unchecked();\ntemplate<info R> struct Gen { };\n";
+
+struct Unit<'a> {
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    source: &'a str,
+    main: FileId,
+}
+
+/// The name of `d`, qualified, with a specialization's type arguments.
+fn name(ast: &Ast, d: DeclId) -> String {
+    let mut s = String::new();
+    AstNames::new(ast).write_qualified_spec_name(d, &mut s);
+    if let Some((_, spec)) = ast.spec_info(d) {
+        let mut args = Vec::new();
+        for a in ast.types.args(spec.args) {
+            args.extend(match a.view() {
+                ArgView::Pack(l) => ast.types.args(l).to_vec(),
+                _ => vec![*a],
+            });
+        }
+        let args: Vec<_> = args
+            .iter()
+            .map(|a| match a.view() {
+                ArgView::Type(t) => print(ast, t),
+                _ => "?".to_owned(),
+            })
+            .collect();
+        s = format!("{s}<{}>", args.join(", "));
+    }
+    s
+}
+
+fn print(ast: &Ast, t: QualType) -> String {
+    print_type(&ast.types, &AstNames::new(ast), t, PrintOptions::default())
+}
+
+/// The argument of the class template specialization `t` when it is one
+/// reflection.
+fn gen_arg(ast: &Ast, t: QualType) -> Option<ReflectionId> {
+    let (_, spec) = ast.spec_info(ast.types.as_record(t)?)?;
+    let [a] = ast.types.args(spec.args) else { return None };
+    let ArgView::Value { value, .. } = a.view() else { return None };
+    match ast.consts.scalar(value)? {
+        Scalar::Reflection { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
+/// The reflection in the type `Gen<...>` of variable `var`.
+fn arg(ast: &Ast, var: &str) -> ReflectionId {
+    let mut found = ast.decls.ids().filter_map(|d| {
+        let n = ast.decls.get(d);
+        let id = gen_arg(ast, n.ty().filter(|_| n.kind() == DeclKind::Var)?)?;
+        (name(ast, d).rsplit("::").next() == Some(var)).then_some(id)
+    });
+    let id = found.next().unwrap_or_else(|| panic!("no variable {var}"));
+    assert_eq!(found.next(), None, "two variables {var}");
+    id
+}
+
+/// The answer for the argument of `var`.
+fn of(ast: &Ast, var: &str) -> ReflectedEntity {
+    ast.reflected_entity(arg(ast, var))
+}
+
+/// The declaration and template of an `Entity` answer.
+fn entity(ast: &Ast, var: &str) -> (DeclId, Option<DeclId>) {
+    match of(ast, var) {
+        ReflectedEntity::Entity { entity, template } => (entity, template),
+        other => panic!("{var}: {other:?}"),
+    }
+}
+
+/// The type entity of a `Type` answer.
+fn type_of(ast: &Ast, var: &str) -> Option<TypeEntity> {
+    match of(ast, var) {
+        ReflectedEntity::Type(t) => ast.type_entity(t),
+        other => panic!("{var}: {other:?}"),
+    }
+}
+
+impl Unit<'_> {
+    /// The row of `role` at `word` in the only occurrence of `marker`.
+    fn row(&self, marker: &str, word: &str, role: RefRole) -> &WrittenRef {
+        assert_eq!(self.source.matches(marker).count(), 1, "{marker}");
+        let at = self.source.find(marker).unwrap() + marker.find(word).unwrap();
+        let lo = self.sm.loc(self.main, u32::try_from(at).unwrap());
+        let mut rows =
+            self.ast.written_refs.iter().filter(|(_, r)| r.range.lo == lo && r.role == role);
+        let (_, row) = rows.next().unwrap_or_else(|| panic!("no {role:?} row: {marker} / {word}"));
+        assert!(rows.next().is_none());
+        row
+    }
+
+    fn row_entity(&self, marker: &str, word: &str, role: RefRole) -> DeclId {
+        self.row(marker, word, role).entity.expect("a resolved name")
+    }
+}
+
+/// `answer` as text that does not depend on the parse: names, positions,
+/// contents.
+fn describe(ast: &Ast, answer: ReflectedEntity) -> String {
+    let ty = |t| print(ast, t);
+    match answer {
+        ReflectedEntity::Entity { entity, template } => {
+            let t = template.map(|t| format!(" of {}", name(ast, t))).unwrap_or_default();
+            format!("{:?} {}{t}", ast.decls.get(entity).kind(), name(ast, entity))
+        }
+        ReflectedEntity::Type(t) => {
+            let e = ast.type_entity(t).map(|e| {
+                let k = ast.decls.get(e.entity).kind();
+                let t = e.template.map(|t| format!(" of {}", name(ast, t))).unwrap_or_default();
+                format!(" = {k:?} {}{t}", name(ast, e.entity))
+            });
+            format!("type {}{}", ty(t), e.unwrap_or_default())
+        }
+        ReflectedEntity::Part { owner, part } => format!("{part:?} of {}", name(ast, owner)),
+        ReflectedEntity::Value(c) => format!("value {}", ty(ast.consts.ty(c))),
+        ReflectedEntity::Object(c) => format!("object {}", ty(ast.consts.ty(c))),
+        ReflectedEntity::MemberSpec(m) => match ast.reflections.dms(m) {
+            None => "no description".to_owned(),
+            Some(d) => format!(
+                "member {} {:?} align {:?} width {:?} nua {} annotations {:?}",
+                ty(d.ty),
+                d.name.map(|n| ast.symbols().as_str(n).to_owned()),
+                d.alignment,
+                d.bit_width,
+                d.nua,
+                d.annotations
+                    .iter()
+                    .map(|&a| describe(ast, ast.reflected_entity(a)))
+                    .collect::<Vec<_>>()
+            ),
+        },
+        ReflectedEntity::Null => "null".to_owned(),
+    }
+}
+
+#[test]
+fn types_match_their_rows() {
+    let src = "namespace n { struct S { }; enum E { e }; using IT = int; }
+template<class T> struct CT { struct N { }; enum E { k }; using Al = T; template<class U> struct I { }; };
+template<> struct CT<char> { };
+template<class T> struct CT<T *> { };
+template<class T> using AT = T *;
+using A = CT<int>; using CS = const n::S;
+Gen<^^n::S> s; Gen<^^n::E> e; Gen<^^n::IT> it; Gen<^^A> al; Gen<^^CS> cs; Gen<^^const n::S> c;
+Gen<^^CT<int>> ct; Gen<^^CT<char>> cx; Gen<^^CT<int *>> cp; Gen<^^AT<int>> at;
+Gen<^^CT<int>::N> mn; Gen<^^CT<int>::E> me; Gen<^^CT<int>::Al> ma; Gen<^^CT<int>::I<int>> mi;
+Gen<^^const A> ca;
+Gen<^^int> x1; Gen<^^n::S *> x2; Gen<^^n::S &> x3; Gen<^^n::S[2]> x4; Gen<^^n::S(int)> x5;
+";
+    parse("types", src, |u| {
+        for (var, marker, word, role) in [
+            ("s", "^^n::S> s", "S>", RefRole::Type),
+            ("e", "^^n::E> e", "E>", RefRole::Type),
+            ("it", "^^n::IT> it", "IT", RefRole::Type),
+            ("al", "^^A> al", "A", RefRole::Type),
+            ("cs", "^^CS> cs", "CS", RefRole::Type),
+            ("c", "^^const n::S> c", "S>", RefRole::Type),
+            ("ct", "^^CT<int>> ct", "CT", RefRole::Template),
+            ("cx", "^^CT<char>> cx", "CT", RefRole::Template),
+            ("cp", "^^CT<int *>> cp", "CT", RefRole::Template),
+            ("at", "^^AT<int>> at", "AT", RefRole::Template),
+            ("mn", "^^CT<int>::N> mn", "N>", RefRole::Type),
+            ("me", "^^CT<int>::E> me", "E>", RefRole::Type),
+            ("ma", "^^CT<int>::Al> ma", "Al>", RefRole::Type),
+            ("mi", "^^CT<int>::I<int>> mi", "I<", RefRole::Template),
+        ] {
+            let t = type_of(u.ast, var).unwrap_or_else(|| panic!("{var} names nothing"));
+            let row = u.row_entity(marker, word, role);
+            assert!(t.is_named_by(u.ast.reflected_key(row)), "{var}");
+            assert_eq!(t.template.is_some(), role == RefRole::Template, "{var}");
+        }
+        for x in ["x1", "x2", "x3", "x4", "x5"] {
+            assert_eq!(type_of(u.ast, x), None, "{x}");
+        }
+        // The specialization, not only its template.
+        for (var, want) in [("ct", "CT<int>"), ("cx", "CT<char>"), ("cp", "CT<int *>")] {
+            let t = type_of(u.ast, var).unwrap();
+            assert_eq!(name(u.ast, t.entity), want);
+            assert_ne!(Some(t.entity), t.template);
+        }
+        // The known limit: an alias under a qualifier of its own is not
+        // kept. The row names the alias `A`, the answer the class.
+        let ca = type_of(u.ast, "ca").unwrap();
+        assert_eq!(ca, type_of(u.ast, "ct").unwrap());
+        let row = u.row_entity("^^const A> ca", "A>", RefRole::Type);
+        assert_eq!(name(u.ast, row), "A");
+        assert!(!ca.is_named_by(u.ast.reflected_key(row)));
+    });
+}
+
+/// The templates every form below names.
+const NAMED: &str = "template<class T> struct TO; template<class T> struct TO { TO(T); TO(); static int s; TO *self; };
+  struct D : TO<int> { }; template<class T> using AT = TO<T>; template<class T> concept C = true; template<template<class> class> struct H { };
+";
+
+/// Every spelling that names a class template, one of its
+/// specializations, an alias template or a concept, with what each row on
+/// `TO`, `AT` or `C` names, in order: `template` (both `TO<int>` and
+/// `TO<char>` through their template), one specialization, or `none`.
+const FORMS: [(&str, &str); 39] = [
+    ("struct B1 : TO<int> { };", "Base template"),
+    ("struct B2 : D::TO { };", "Base TO<int>"),
+    ("struct B3 : D::TO<int> { B3() : TO<int>() { } };", "Base template, MemInit template"),
+    ("struct B4 : TO<int> { B4() : TO() { } };", "Base template, MemInit TO<int>"),
+    ("int n1 = TO<int>::s;", "Nns template"),
+    ("int n2 = D::TO::s;", "Nns TO<int>"),
+    ("int n3 = D::TO<int>::s;", "Nns template"),
+    ("template<> struct TO<char> { Gen<^^TO> *z; };", "SpecTarget template, Type TO<char>"),
+    ("template struct TO<short>;", "SpecTarget template"),
+    ("template<class T> struct TO<T &> { TO *self; };", "SpecTarget template, Type template"),
+    ("struct F1 { friend struct TO<int>; };", "Elaborated template"),
+    ("struct F2 { friend TO<int>; };", "Elaborated template"),
+    ("struct F3 { friend D::TO; };", "Elaborated TO<int>"),
+    ("struct F4 { friend struct D::TO; };", "Elaborated TO<int>"),
+    ("struct F5 { template<class U> friend struct TO; };", "Elaborated template"),
+    ("template<class T> struct TO;", "Elaborated template"),
+    ("TO<int> t1;", "Template template"),
+    ("D::TO<int> t2;", "Template template"),
+    ("TO t3{1};", "Template template"),
+    ("auto *t4 = new TO(1);", "Template template"),
+    ("auto t5 = TO(1);", "Template template"),
+    ("H<TO> t6;", "Template template"),
+    ("D::TO t7;", "Type TO<int>"),
+    ("Gen<^^D::TO> g1;", "Type TO<int>"),
+    ("Gen<^^TO<int>> g2;", "Template template"),
+    ("struct Z { struct Y : TO<int> { Gen<^^TO> *z; }; };", "Base template, Type TO<int>"),
+    ("struct U1 : D { using D::TO; };", "UsingDecl TO<int>"),
+    ("namespace q { using ::TO; }", "UsingDecl template"),
+    // An inherited constructor, a destructor: functions, not the type.
+    ("struct U2 : TO<int> { using TO<int>::TO; };", "Base template, Nns template, UsingDecl none"),
+    ("void d(TO<int> *p) { p->~TO(); }", "Template template, Member none, Type TO<int>"),
+    ("struct B5 : AT<int> { B5() : AT<int>() { } };", "Base AT, MemInit AT"),
+    ("int n4 = AT<int>::s;", "Nns AT"),
+    ("AT<int> t8;", "Template AT"),
+    ("AT t9{1};", "Template AT"),
+    ("H<AT> t10;", "Template AT"),
+    ("template<class T> using AT = TO<T>;", "Template template, Redecl AT"),
+    ("template<C T> struct K1 { };", "Concept C"),
+    ("C auto k2 = 1;", "Concept C"),
+    ("bool k3 = C<int>;", "Concept C"),
+];
+
+const FORM_ARGS: &str = "extern Gen<^^TO<int>> ti; extern Gen<^^TO<char>> tc; extern Gen<^^TO> tt;
+extern Gen<^^AT<int>> ai; extern Gen<^^AT> at; extern Gen<^^C> co;
+";
+
+fn forms() -> String {
+    let lines = FORMS.map(|(line, _)| line).join("\n");
+    format!("{lines}\n{FORM_ARGS}")
+}
+
+/// What the rows on `TO`, `AT` and `C` in the one line `line` of the
+/// program name: the public comparison, with every answer it can match.
+fn names_in(ast: &Ast, sm: &SourceManager, line: &str) -> String {
+    let ty = |var| type_of(ast, var).unwrap();
+    let (int, char, alias) = (ty("ti"), ty("tc"), ty("ai"));
+    let [to, at, concept] = ["tt", "at", "co"].map(|var| entity(ast, var).0);
+    let mut out = Vec::new();
+    for (_, row) in ast.written_refs.iter() {
+        let span = Span::new(sm.spelling_loc(row.range.lo), sm.spelling_loc(row.range.hi));
+        let Some((file, lo, hi)) = sm.editable_file_range(span) else { continue };
+        let (text, lo, hi) = (sm.text(file), lo as usize, hi as usize);
+        let start = text[..lo].rfind('\n').map_or(0, |i| i + 1);
+        if text[start..].lines().next() != Some(line) || !["TO", "AT", "C"].contains(&&text[lo..hi])
+        {
+            continue;
+        }
+        let key = ast.reflected_key(row.entity.expect("a resolved name"));
+        let is = [int.is_named_by(key), char.is_named_by(key), key == to];
+        let who = match is {
+            [true, true, true] => "template",
+            [true, false, false] => "TO<int>",
+            [false, true, false] => "TO<char>",
+            [false, false, false] if alias.is_named_by(key) && key == at => "AT",
+            [false, false, false] if key == concept => "C",
+            [false, false, false] => "none",
+            _ => panic!("{line}: {is:?}"),
+        };
+        out.push(format!("{:?} {who}", row.role));
+    }
+    out.join(", ")
+}
+
+fn check_forms(ast: &Ast, sm: &SourceManager) {
+    let got = FORMS.map(|(line, _)| (line, names_in(ast, sm, line)));
+    assert_eq!(got, FORMS.map(|(line, want)| (line, want.to_owned())));
+}
+
+/// The one row rule for types, over every form: neither the role nor
+/// `found` says whether a row has the template or the specialization, so
+/// `is_named_by` asks both.
+#[test]
+fn every_form_of_a_type_name_matches_its_type() {
+    parse("forms", &format!("{NAMED}{}", forms()), |u| {
+        check_forms(u.ast, u.sm);
+        // The injected name inside the primary template.
+        let line = NAMED.lines().next().unwrap();
+        assert_eq!(names_in(u.ast, u.sm, line), "Redecl template, Type template");
+    });
+}
+
+#[test]
+fn every_form_from_a_restored_pch() {
+    let header = format!("{PRELUDE}{NAMED}{}", forms());
+    restored(&scratch("forms-pch"), &header, check_forms);
+}
+
+/// The forms written in the importer, over the imported templates.
+#[test]
+fn every_form_in_an_importer() {
+    let dir = scratch("forms-importer");
+    std::fs::write(dir.join("meta.h"), META).unwrap();
+    let named = NAMED.replace('\n', " ");
+    let unit = format!(
+        "module;\n#include \"meta.h\"\nexport module k;\n\
+         export template<std::meta::info R> struct Gen {{ }};\nexport extern \"C++\" {{ {named} }}\n"
+    );
+    std::fs::write(dir.join("k.cppm"), unit).unwrap();
+    kiln(&dir, &["--precompile", "k.cppm", "-o", "k.pcm"]);
+    let user = format!("import k;\n{}", forms());
+    run(&dir, &["-fmodule-file=k=k.pcm"], &user, false, |fe| check_forms(fe.ast, fe.sm));
+}
+
+/// The row of a redeclaration or friend declaration of a template has the
+/// template's pattern as its entity: `reflected_key` answers the template.
+/// A row that targets a specialization has the template itself.
+#[test]
+fn rows_of_a_template_declaration_name_the_template() {
+    let src = "template<class T> struct TO; template<class T> void ft(T); template<class T> void fg(T);
+struct S { template<class T> static int sv; template<class T> void sm(T); }; template<class T> int vt = 0; template<class T> using AT = T;
+Gen<^^TO> to; Gen<^^ft> f; Gen<^^S::sv> sv; Gen<^^S::sm> sm; Gen<^^AT> at; Gen<^^ft<char>> fc; Gen<^^vt<char>> vc;
+struct F { template<class U> friend struct TO; };
+struct G { template<class U> friend void ft(U); };
+template<class T> struct TO { };
+template<class T> void ft(T) { }
+template<class T> int S::sv = 0;
+template<class T> void S::sm(T) { }
+template<class T> using AT = T;
+template<> void ft<short>(short);
+template void ft<int>(int);
+struct E { friend void ft<long>(long); };
+template<> int vt<short> = 1;
+";
+    parse("patterns", src, |u| {
+        for (var, marker, word, role, pattern) in [
+            ("to", "friend struct TO;", "TO", RefRole::Elaborated, true),
+            ("to", "struct TO { };", "TO", RefRole::Redecl, true),
+            ("f", "friend void ft(U)", "ft", RefRole::Elaborated, false),
+            ("f", "void ft(T) { }", "ft", RefRole::Redecl, true),
+            ("sv", "S::sv = 0", "sv", RefRole::Redecl, true),
+            ("sm", "S::sm(T) { }", "sm", RefRole::Redecl, true),
+            ("at", "\ntemplate<class T> using AT", "AT", RefRole::Redecl, true),
+        ] {
+            let row = u.row_entity(marker, word, role);
+            let (template, none) = entity(u.ast, var);
+            assert_eq!((u.ast.reflected_key(row), none), (template, None), "{marker}");
+            assert_eq!(u.ast.entity_key(row) != template, pattern, "{marker}: the pattern");
+        }
+        for (var, marker, word, role) in [
+            ("fc", "void ft<short>", "ft", RefRole::SpecTarget),
+            ("fc", "template void ft<int>", "ft", RefRole::SpecTarget),
+            ("fc", "friend void ft<long>", "ft", RefRole::Elaborated),
+            ("vc", "int vt<short>", "vt", RefRole::SpecTarget),
+        ] {
+            let row = u.row(marker, word, role);
+            let key = u.ast.reflected_key(row.entity.unwrap());
+            assert_eq!((entity(u.ast, var).1, row.found), (Some(key), None), "{marker}");
+        }
+    });
+}
+
+/// A row inside or on a partial specialization names the template: of a
+/// class template, of a member class template and of a variable template.
+#[test]
+fn rows_of_a_partial_specialization_name_the_template() {
+    let src = "template<class T> struct TO { }; template<class T> struct TO<T *> { TO *in1; };
+struct O { template<class T> struct M; }; template<class T> struct O::M { }; template<class T> struct O::M<T *> { M *in2; };
+template<class A> struct W { template<class T> struct N { }; template<class T> struct N<T *> { N *in3; }; };
+struct S { template<class T> static int sv; template<class T> static int sv<T *>; };
+template<class T> int S::sv = 0; template<class T> int S::sv<T *> = 1;
+Gen<^^TO> to; Gen<^^O::M> m; Gen<^^S::sv> sv; Gen<^^TO<int *>> ti; Gen<^^O::M<int *>> mi; Gen<^^W<int>::N<int *>> ni;
+";
+    parse("partials", src, |u| {
+        let row = |marker, word| u.row_entity(marker, word, RefRole::Type);
+        for (var, ty, marker, word) in [("to", "ti", "TO *in1", "TO"), ("m", "mi", "M *in2", "M")] {
+            let (template, row) = (entity(u.ast, var).0, row(marker, word));
+            assert!(u.ast.partial_spec_info(row).is_some(), "{marker}");
+            assert_eq!(u.ast.reflected_key(row), template, "{marker}");
+            assert!(type_of(u.ast, ty).unwrap().is_named_by(u.ast.reflected_key(row)));
+        }
+        // In a pattern the template is the pattern's own.
+        let n = u.ast.reflected_key(row("N *in3", "N"));
+        assert_eq!(u.ast.decls.get(n).kind(), DeclKind::ClassTemplate);
+        assert!(!type_of(u.ast, "ni").unwrap().is_named_by(n));
+        let mut rows = 0;
+        for (_, r) in u.ast.written_refs.iter() {
+            let named = r.entity.filter(|&d| name(u.ast, d).starts_with("S::sv"));
+            if let Some(d) = named.filter(|_| r.role != RefRole::Template) {
+                rows += 1;
+                assert_eq!(u.ast.reflected_key(d), entity(u.ast, "sv").0, "{:?}", r.role);
+            }
+        }
+        assert!(rows >= 3, "{rows} rows on `sv`");
+    });
+}
+
+/// The type of the injected name inside a template (`TO *in1;`) is the
+/// pattern's or the partial specialization's own. No `^^` gives it, but
+/// `type_entity` takes any type.
+#[test]
+fn a_patterns_own_type_is_named_by_its_row() {
+    let src =
+        "template<class T> struct TO { TO *in1; }; template<class T> struct TO<T *> { TO *in2; };
+struct O { template<class T> struct M { M *in3; }; };
+template<class A> struct W { template<class T> struct N { N *in4; }; };
+TO<int> c1; O::M<int> c2; W<int>::N<int> c3; Gen<^^TO> to; Gen<^^O::M> m; Gen<^^TO<int>> ti;
+";
+    parse("own-type", src, |u| {
+        let key = |marker, word, role| u.ast.reflected_key(u.row_entity(marker, word, role));
+        // The type of the member `field` of the class its row names.
+        let own = |marker: &str, word, field: &str| {
+            let class = u.row_entity(marker, word, RefRole::Type);
+            let mut fields = u.ast.decls.ids().filter(|&d| {
+                let n = u.ast.decls.get(d);
+                n.kind() == DeclKind::Field
+                    && n.ctx() == Some(class)
+                    && name(u.ast, d).ends_with(field)
+            });
+            let ty = u.ast.decls.get(fields.next().expect("the member")).ty().unwrap();
+            assert_eq!(fields.next(), None, "{field}");
+            let ty = u.ast.types.pointee_sugared(ty).unwrap();
+            (class, u.ast.type_entity(ty).expect("the class"))
+        };
+        let (to, m) = (entity(u.ast, "to").0, entity(u.ast, "m").0);
+        for (marker, word, field, template) in [
+            ("TO *in1", "TO", "in1", Some(to)),
+            ("TO *in2", "TO", "in2", Some(to)),
+            ("M *in3", "M", "in3", Some(m)),
+            ("N *in4", "N", "in4", None),
+        ] {
+            let (class, own) = own(marker, word, field);
+            let row = key(marker, word, RefRole::Type);
+            assert_eq!(own.entity, class, "{field}");
+            assert!(own.is_named_by(row), "{field}: its own row, {own:?}");
+            assert_eq!(own.template, Some(template.unwrap_or(row)), "{field}");
+            assert_eq!(own.is_named_by(to), template == Some(to), "{field}");
+            let c1 = key("TO<int> c1", "TO", RefRole::Template);
+            assert_eq!(own.is_named_by(c1), template == Some(to), "{field}");
+        }
+        assert_eq!(key("M<int> c2", "M", RefRole::Template), m);
+        // `N` of the pattern `W` and `N` of `W<int>` are two templates.
+        let c3 = key("N<int> c3", "N", RefRole::Template);
+        assert_ne!(c3, key("N *in4", "N", RefRole::Type));
+        // The three types of `TO` stay apart.
+        let ids = [own("TO *in1", "TO", "in1").1, own("TO *in2", "TO", "in2").1];
+        assert_ne!(ids[0].entity, ids[1].entity);
+        assert!(!ids.contains(&type_of(u.ast, "ti").unwrap()));
+    });
+}
+
+/// The one way a template's pattern gets into an answer: no `^^` gives it
+/// (`in1`, `dep`), the scope of `access_context::current()` in the
+/// template's body does. To compare such an `entity` or `owner` with a row,
+/// both go through `reflected_key`.
+#[test]
+fn a_scope_inside_a_template_is_the_pattern() {
+    let src = "template<class T> void ft(int p) { Gen<access_context::current().scope_()> g1;
+  Gen<parameters_of(access_context::current().scope_())[0]> g2; (void)p; Gen<^^ft> in1; }
+struct O { template<class T> void m(int q) { Gen<access_context::current().scope_()> g3; } };
+template<class T> struct W { static Gen<access_context::current().scope_()> g4; static Gen<^^W> dep; };
+template<class T> struct W<T *> { static Gen<access_context::current().scope_()> g5; };
+template<class T> [[=1]] void an() { Gen<annotations_of(access_context::current().scope_())[0]> g6; }
+Gen<^^ft> t1; Gen<^^O::m> t3; Gen<^^W> t4; Gen<^^an> t6;
+";
+    parse("scope", src, |u| {
+        assert_eq!(answers_holding_a_pattern(u.ast), 5, "three scopes, a parameter, an annotation");
+        let template = |var| entity(u.ast, var).0;
+        assert_eq!(template("in1"), template("t1"));
+        let dep = u.ast.decls.ids().find(|&d| name(u.ast, d) == "W::dep").unwrap();
+        assert_eq!(gen_arg(u.ast, u.ast.decls.get(dep).ty().unwrap()), None, "dependent");
+        for (var, t) in [("g1", "t1"), ("g3", "t3")] {
+            let (e, _) = entity(u.ast, var);
+            assert_ne!(e, template(t), "{var}: `^^` of the template is another reflection");
+            assert_eq!(u.ast.reflected_key(e), template(t), "{var}");
+        }
+        for var in ["g4", "g5"] {
+            assert!(type_of(u.ast, var).unwrap().is_named_by(template("t4")), "{var}");
+        }
+        for (var, t) in [("g2", "t1"), ("g6", "t6")] {
+            let ReflectedEntity::Part { owner, .. } = of(u.ast, var) else { panic!("{var}") };
+            assert_eq!(u.ast.reflected_key(owner), template(t), "{var}");
+        }
+        let p = u.row_entity("(void)p", "p", RefRole::Expr);
+        let ReflectedEntity::Part { owner, part } = of(u.ast, "g2") else { panic!() };
+        let i = u.ast.decls.param(p).unwrap().index;
+        assert_eq!(part, ReflectedPart::Param(i.into()));
+        let f = u.ast.decls.get(p).ctx().unwrap();
+        assert_eq!(u.ast.reflected_key(f), u.ast.reflected_key(owner));
+    });
+}
+
+/// The two keys in the answer for a pattern's own type. The type refers to
+/// the declaration that defines the class, and that is not the entity's
+/// key when a friend declared the template first (`Ft`, the partial
+/// specialization of `Ft` for its template only) or when the pattern or the
+/// partial specialization was declared before (`Q`, `N`).
+#[test]
+fn a_patterns_own_type_is_keyed() {
+    let src = "template<class T> struct X { template<class U> friend struct Ft; }; template<class U> struct Ft { Ft *in1; };
+template<class U> struct Ft<U *> { Ft *in2; };
+template<class T> struct Q; template<class T> struct Q<T *>; template<class T> struct Q<T *> { Q *in3; }; template<class T> struct Q { Q *in4; };
+template<class A> struct W { template<class T> struct N { }; }; template<> template<class T> struct W<short>::N { N *in5; };
+Gen<^^Ft> f; Gen<^^Q> q; Gen<^^W<short>::N> n;
+";
+    parse("own-type-keys", src, |u| {
+        let ast = u.ast;
+        for (field, marker, var, entity_moves, template_moves) in [
+            ("in1", "Ft *in1", "f", true, true),
+            ("in2", "Ft *in2", "f", false, true),
+            ("in3", "Q *in3", "q", true, false),
+            ("in4", "Q *in4", "q", true, true),
+            ("in5", "N *in5", "n", true, true),
+        ] {
+            let d = ast.decls.ids().find(|&d| name(ast, d).ends_with(field)).unwrap();
+            let ty = ast.types.pointee_sugared(ast.decls.get(d).ty().unwrap()).unwrap();
+            let class = ast.types.as_record(ty).unwrap();
+            let own = ast
+                .described_template(class)
+                .unwrap_or_else(|| ast.partial_spec_info(class).unwrap().1.template);
+            // The case is one where the key is another declaration.
+            assert_eq!(ast.entity_key(class) != class, entity_moves, "{field}");
+            assert_eq!(ast.entity_key(own) != own, template_moves, "{field}");
+            let t = ast.type_entity(ty).unwrap();
+            let template = entity(ast, var).0;
+            assert_eq!((t.entity, t.template), (ast.entity_key(class), Some(template)), "{field}");
+            let row = u.row_entity(marker, marker.split(' ').next().unwrap(), RefRole::Type);
+            assert!(t.is_named_by(ast.reflected_key(row)), "{field}");
+        }
+    });
+}
+
+/// Which dependent types name something: an alias and the
+/// injected-class-name do.
+#[test]
+fn dependent_types() {
+    let src = "template<class T> struct TO { }; template<class T> using AT = TO<T>;
+template<class T> struct V { using X = T; T *d1; typename T::x *d2; TO<T> *d3; V<T> *d4; AT<T> *d5; X *d6; V *d7; };
+";
+    parse("dependent", src, |u| {
+        let names = ["d1", "d2", "d3", "d4", "d5", "d6", "d7"].map(|field| {
+            let d = u.ast.decls.ids().find(|&d| name(u.ast, d) == format!("V::{field}")).unwrap();
+            let ty = u.ast.types.pointee_sugared(u.ast.decls.get(d).ty().unwrap()).unwrap();
+            u.ast.type_entity(ty).map(|t| name(u.ast, t.entity))
+        });
+        let want = [None, None, None, None, Some("AT"), Some("V::X"), Some("V")];
+        assert_eq!(names, want.map(|n| n.map(str::to_owned)));
+    });
+}
+
+/// A class template and its partial specializations: their bases and
+/// annotations are different parts by the `owner` of the answer, and only
+/// by that. `reflected_key`, which is for a comparison with a row, gives
+/// all of them the template.
+#[test]
+fn parts_of_partial_specializations_differ_by_the_unmapped_owner() {
+    let src = "struct B { }; struct B2 { };
+template<class T> struct [[=1]] W : B { void f() { constexpr info c = parent_of(access_context::current().scope_()); Gen<bases_of(c, uc)[0]> b0; Gen<annotations_of(c)[0]> a0; } };
+template<class T> struct [[=1]] W<T *> : B { void f() { constexpr info c = parent_of(access_context::current().scope_()); Gen<bases_of(c, uc)[0]> b1; Gen<annotations_of(c)[0]> a1; } };
+template<class T> struct [[=1]] W<T &> : B2 { void f() { constexpr info c = parent_of(access_context::current().scope_()); Gen<bases_of(c, uc)[0]> b2; Gen<annotations_of(c)[0]> a2; } };
+Gen<^^W> w;
+";
+    parse("partial-parts", src, |u| {
+        let w = entity(u.ast, "w").0;
+        let annotation = ReflectedPart::Annotation { on: AnnotatedPlace::Entity, ordinal: Some(0) };
+        for (vars, want) in
+            [(["b0", "b1", "b2"], ReflectedPart::Base(0)), (["a0", "a1", "a2"], annotation)]
+        {
+            let parts = vars.map(|var| part(u.ast, var));
+            assert_eq!(parts.map(|(_, p)| p), [want; 3]);
+            let [primary, pointer, reference] = parts.map(|(owner, _)| owner);
+            assert!(primary != pointer && primary != reference && pointer != reference);
+            assert_eq!(u.ast.described_template(primary), Some(w));
+            assert!([pointer, reference].iter().all(|&d| u.ast.partial_spec_info(d).is_some()));
+            assert_eq!(parts.map(|(owner, _)| u.ast.reflected_key(owner)), [w; 3]);
+        }
+    });
+}
+
+/// The keys inside a type's answer: a class template that a friend
+/// declared first, and an alias declared twice.
+#[test]
+fn a_types_template_and_alias_are_entity_keys() {
+    let src = "template<class T> struct X { template<class U> friend struct Ft; }; template<class U> struct Ft { };
+Gen<^^Ft<int>> a; Gen<^^Ft> b; void control() { Ft<int> y; }
+struct S { }; typedef S TS; typedef S TS; TS tsv; Gen<^^TS> g;
+";
+    parse("type-keys", src, |u| {
+        let a = type_of(u.ast, "a").unwrap();
+        let ft = entity(u.ast, "b").0;
+        let row = u.row_entity("Ft<int> y", "Ft", RefRole::Template);
+        assert_ne!(ft, u.ast.first(row), "the key is not the first declaration of the chain");
+        assert_eq!(a.template, Some(ft));
+        assert_eq!(u.ast.reflected_key(row), ft);
+        assert!(a.is_named_by(ft));
+        // `tsv` is written after the second declaration of `TS`.
+        let tsv = u.ast.decls.ids().find(|&d| name(u.ast, d) == "tsv").unwrap();
+        let ts = u.ast.type_entity(u.ast.decls.get(tsv).ty().unwrap());
+        assert_eq!(ts, type_of(u.ast, "g"));
+    });
+}
+
+/// A type with written sugar (not a reflection's) names what it names
+/// under it.
+#[test]
+fn type_entity_looks_through_written_sugar() {
+    let src = "namespace n { struct S { }; using A = S; template<class T> using AT = T; }
+using n::S; using n::A;
+n::S v1; S v2; struct S v3; const S v4{}; n::A v5; A v6; const A v7{}; n::AT<S> v8; S (v9);
+n::A (*p1); __attribute__((address_space(1))) n::A *p2; template<class T> struct W { T sub; }; W<S> w; template<class T> using P = T *; P<n::A> p3;
+";
+    parse("sugar", src, |u| {
+        let of = |var: &str| {
+            let names = |&d: &DeclId| name(u.ast, d) == var;
+            let d = u.ast.decls.ids().find(names).unwrap_or_else(|| panic!("{var}"));
+            let mut t = u.ast.decls.get(d).ty().unwrap();
+            if let TypeView::Pointer(p) = u.ast.types.view(t.ty()) {
+                assert_eq!(u.ast.type_entity(t), None, "{var}");
+                t = p;
+            }
+            name(u.ast, u.ast.type_entity(t).unwrap().entity)
+        };
+        for v in ["v1", "v2", "v3", "v4", "v9", "W<S>::sub"] {
+            assert_eq!(of(v), "n::S", "{v}");
+        }
+        for v in ["v5", "v6", "v7", "p1", "p2"] {
+            assert_eq!(of(v), "n::A", "{v}");
+        }
+        assert_eq!(of("v8"), "n::AT");
+        // A substituted template parameter keeps the alias it stands for.
+        let p3 = u.ast.decls.ids().find(|&d| name(u.ast, d) == "p3").unwrap();
+        let a = u.ast.types.pointee_sugared(u.ast.decls.get(p3).ty().unwrap()).unwrap();
+        assert_eq!(name(u.ast, u.ast.type_entity(a).unwrap().entity), "n::A");
+    });
+}
+
+const DECLARATIONS: &str = "namespace n { void f(int); int v; enum E { en }; struct S { int m; static int s; void g(); };
+  template<class T> void ft(T) { } template<class T> int vt = 0; template<class T> struct CT { int m; static int s; void g(); template<class U> void mt(U) { } }; }
+template<> void n::ft<char>(char) { }
+template<class T> int n::vt<T *> = 1;
+namespace al = n;
+Gen<^^n::f> f; Gen<^^n::v> v; Gen<^^n::en> en; Gen<^^n::S::m> m; Gen<^^n::S::s> s; Gen<^^n::S::g> g;
+Gen<^^n::ft<int>> fi; Gen<^^n::ft<char>> fc; Gen<^^n::vt<int>> vi; Gen<^^n::vt<int *>> vp;
+Gen<^^n::CT<int>::m> cm; Gen<^^n::CT<int>::s> cs; Gen<^^n::CT<int>::g> cg; Gen<^^n::CT<int>::mt<int>> cmt;
+Gen<^^n> ns; Gen<^^al> na; Gen<^^::> tu;
+void control() {
+  n::f(1); (void)n::v; (void)n::en; (void)&n::S::m; (void)&n::S::s; (void)&n::S::g;
+  n::ft<int>(1); n::ft<char>('c'); (void)n::vt<int>; (void)n::vt<int *>;
+  (void)&n::CT<int>::m; (void)&n::CT<int>::s; (void)&n::CT<int>::g; n::CT<int>().mt<int>(1);
+  (void)al::v;
+}
+";
+
+/// Each declaration kind against the row of the same name written without
+/// `^^`: `entity` is the row's entity, `template` its `found`.
+#[test]
+fn declarations_match_their_control_rows() {
+    parse("decls", DECLARATIONS, |u| {
+        for (var, marker, word) in [
+            ("f", "n::f(1)", "f"),
+            ("v", "(void)n::v;", "v;"),
+            ("en", "(void)n::en", "en"),
+            ("m", "&n::S::m", "m"),
+            ("s", "&n::S::s", "s"),
+            ("g", "&n::S::g", "g"),
+            ("cm", "&n::CT<int>::m", "m"),
+            ("cs", "&n::CT<int>::s", "s"),
+            ("cg", "&n::CT<int>::g", "g"),
+        ] {
+            let row = u.row(marker, word, RefRole::Expr);
+            let want = u.ast.reflected_key(row.entity.unwrap());
+            assert_eq!(entity(u.ast, var), (want, None), "{var}");
+        }
+        for (var, marker, word, role) in [
+            ("fi", "n::ft<int>(1)", "ft", RefRole::Expr),
+            ("fc", "n::ft<char>('c')", "ft", RefRole::Expr),
+            ("vi", "(void)n::vt<int>;", "vt", RefRole::Expr),
+            ("vp", "(void)n::vt<int *>;", "vt", RefRole::Expr),
+            ("cmt", "n::CT<int>().mt<int>(1)", "mt", RefRole::Member),
+        ] {
+            let row = u.row(marker, word, role);
+            let key = |d: Option<DeclId>| u.ast.reflected_key(d.unwrap());
+            assert_eq!(entity(u.ast, var), (key(row.entity), Some(key(row.found))), "{var}");
+        }
+        let nns = |marker| u.ast.reflected_key(u.row_entity(marker, marker, RefRole::Nns));
+        assert_eq!(entity(u.ast, "ns"), (nns("n::f(1)"), None));
+        assert_eq!(entity(u.ast, "na"), (nns("al::v"), None), "the alias, not its namespace");
+        assert_ne!(entity(u.ast, "na"), entity(u.ast, "ns"));
+        assert_eq!(entity(u.ast, "tu"), (u.ast.tu, None));
+    });
+}
+
+/// The raw id of a row is not the entity's: a friend of a class template
+/// declared the function first and the call names its latest declaration
+/// (three ids), and an anonymous union's member is named through its
+/// `IndirectField` (two). `reflected_key` answers both; each step of it
+/// alone fails one of them.
+#[test]
+fn rows_compare_through_reflected_key_only() {
+    let src = "template<class T> struct X { friend void ff(int); };
+void ff(int); void ff(int);
+struct O { union { int ua; int ub; }; };
+Gen<^^ff> f; Gen<^^O::ua> m;
+void control() { ff(1); (void)&O::ua; }
+";
+    parse("raw", src, |u| {
+        let ast = u.ast;
+        let (f, m) = (entity(ast, "f").0, entity(ast, "m").0);
+        let row_f = u.row_entity("ff(1)", "ff", RefRole::Expr);
+        let row_m = u.row_entity("&O::ua", "ua", RefRole::Expr);
+        assert!(row_f != f && row_f != ast.first(row_f) && ast.first(row_f) != f, "three ids");
+        assert_ne!(row_m, m, "two ids");
+        assert_eq!(ast.decls.get(row_m).kind(), DeclKind::IndirectField);
+        assert_eq!(ast.decls.get(m).kind(), DeclKind::Field);
+        assert_eq!((ast.reflected_key(row_f), ast.reflected_key(row_m)), (f, m));
+        assert_eq!(ast.entity_key(row_f), f);
+        assert_ne!(ast.entity_key(row_m), m, "the entity key alone is not enough");
+        assert_eq!(ast.indirect_field_leaf(row_f), None, "nor is the leaf alone");
+    });
+}
+
+/// `template` is compared with a row's `found`, which is the using-shadow
+/// when a using-declaration brought the template in.
+#[test]
+fn a_shadow_in_found_is_looked_through() {
+    let src = "namespace n { template<class T> void ft(T) { } }
+Gen<^^n::ft<int>> f;
+void control() { using n::ft; ft<int>(1); }
+";
+    parse("shadow", src, |u| {
+        let row = u.row("; ft<int>(1)", "ft", RefRole::Expr);
+        let found = row.found.unwrap();
+        assert_eq!(u.ast.decls.get(found).kind(), DeclKind::UsingShadow);
+        let want = (u.ast.reflected_key(row.entity.unwrap()), Some(u.ast.reflected_key(found)));
+        assert_eq!(entity(u.ast, "f"), want);
+    });
+}
+
+fn part(ast: &Ast, var: &str) -> (DeclId, ReflectedPart) {
+    match of(ast, var) {
+        ReflectedEntity::Part { owner, part } => (owner, part),
+        other => panic!("{var}: {other:?}"),
+    }
+}
+
+#[test]
+fn parameters() {
+    let src = "template<class... Ts> void pk(int a, Ts... ts, int z) { (void)z; }
+namespace n { void one(int a, int b); void one(int c, int d) { (void)d; } }
+namespace o { void one(long k) { (void)k; } }
+consteval info nth(info ns, int i) { return members_of(ns, uc)[i]; }
+namespace both { void h(int a, int b); void h(long k) { (void)k; } }
+Gen<parameters_of(^^n::one)[0]> n0; Gen<parameters_of(^^n::one)[1]> n1; Gen<parameters_of(^^o::one)[0]> o0;
+Gen<parameters_of(nth(^^both, 0))[0]> h0; Gen<parameters_of(nth(^^both, 1))[0]> h1;
+Gen<parameters_of(^^pk<char, long>)[3]> pz; Gen<parameters_of(^^pk<char, long>)[1]> p1;
+void w(int a);
+void w(int b) { constexpr info r = variable_of(parameters_of(^^w)[0]); Gen<r> var; Gen<parameters_of(^^w)[0]> par; (void)b; }
+";
+    parse("params", src, |u| {
+        let ast = u.ast;
+        let (n, p1) = part(ast, "n1");
+        assert_eq!(p1, ReflectedPart::Param(1));
+        assert_eq!(part(ast, "n0"), (n, ReflectedPart::Param(0)));
+        // From a row to the part: the row names the definition's `ParmVar`.
+        let to_part = |marker: &str, word: &str| {
+            let p = u.row_entity(marker, word, RefRole::Expr);
+            let i = ast.decls.param(p).unwrap().index;
+            let f = ast.decls.get(p).ctx().unwrap();
+            (ast.reflected_key(f), ReflectedPart::Param(u32::from(i)), f)
+        };
+        let (f, i, def) = to_part("(void)d; } }", "d;");
+        assert_eq!((f, i), (n, ReflectedPart::Param(1)));
+        assert_ne!(def, n, "the definition is a later declaration");
+        // Two overloads' parameters.
+        let (h0, h1) = (part(ast, "h0"), part(ast, "h1"));
+        assert_eq!((h0.1, h1.1), (ReflectedPart::Param(0), ReflectedPart::Param(0)));
+        assert_ne!(h0.0, h1.0);
+        assert_ne!(part(ast, "o0").0, n);
+        // The elements of a pack are counted.
+        assert_eq!(part(ast, "p1").1, ReflectedPart::Param(1));
+        assert_eq!(part(ast, "pz").1, ReflectedPart::Param(3));
+        assert_eq!(name(ast, part(ast, "pz").0), "pk<char, long>");
+        // `variable_of` is the definition's variable, an entity.
+        let b = u.row_entity("par; (void)b;", "b", RefRole::Expr);
+        assert_eq!(entity(ast, "var"), (b, None));
+        assert_eq!(part(ast, "par").1, ReflectedPart::Param(0));
+    });
+}
+
+/// The owner of a part is keyed as an entity is: here a friend of a class
+/// template declared the function first.
+#[test]
+fn the_owner_of_a_part_is_an_entity_key() {
+    let src = "template<class T> struct X { friend void ff(int); };
+void ff([[=1]] int);
+Gen<^^ff> f; Gen<parameters_of(^^ff)[0]> p; Gen<annotations_of(parameters_of(^^ff)[0])[0]> a;
+void control() { ff(1); }
+";
+    parse("owner", src, |u| {
+        let f = entity(u.ast, "f").0;
+        let row = u.row_entity("ff(1)", "ff", RefRole::Expr);
+        assert_ne!(f, u.ast.first(row), "the key is not the first declaration of the chain");
+        assert_eq!(part(u.ast, "p"), (f, ReflectedPart::Param(0)));
+        let on = AnnotatedPlace::Param(0);
+        assert_eq!(part(u.ast, "a"), (f, ReflectedPart::Annotation { on, ordinal: Some(0) }));
+    });
+}
+
+#[test]
+fn bases() {
+    let src = "struct A { }; struct B { }; struct D; struct D : A, virtual B { };
+template<class... Ts> struct P : Ts... { }; struct Q : D { };
+Gen<bases_of(^^D, uc)[0]> d0; Gen<bases_of(^^D, uc)[1]> d1; Gen<bases_of(^^P<A, B>, uc)[1]> p1;
+Gen<bases_of(^^Q, uc)[0]> q0; Gen<^^D> d; Gen<^^P<A, B>> p;
+";
+    parse("bases", src, |u| {
+        let class = |var| type_of(u.ast, var).unwrap().entity;
+        assert_eq!(part(u.ast, "d0"), (class("d"), ReflectedPart::Base(0)));
+        assert_eq!(part(u.ast, "d1"), (class("d"), ReflectedPart::Base(1)));
+        assert_eq!(part(u.ast, "p1"), (class("p"), ReflectedPart::Base(1)));
+        assert_eq!(part(u.ast, "q0").1, ReflectedPart::Base(0));
+        assert_ne!(part(u.ast, "q0"), part(u.ast, "d0"));
+    });
+}
+
+#[test]
+fn annotations_say_where_they_are() {
+    let src = "struct [[=1]] F; struct [[=2]] [[=3]] F { };
+struct B { }; struct B2 { }; struct [[=4]] D : [[=5]] B, [[=6]] [[=7]] B2 { };
+void fp([[=8]] int p, int); void fp([[=9]] int q, [[=10]] int r) { }
+[[=11]] void fn(); [[=12]] void fn();
+[[=13]] inline int sa = 0, sb = 0;
+template<class T> struct [[=14]] CT : [[=15]] T { };
+template<class... Ts> void pk([[=16]] Ts... ts) { }
+consteval info ann(info r, int i) { return annotations_of(r)[i]; }
+consteval info base(int i) { return bases_of(^^D, uc)[i]; }
+consteval info par(info f, int i) { return parameters_of(f)[i]; }
+Gen<ann(^^F, 0)> f0; Gen<ann(^^F, 1)> f1; Gen<ann(^^F, 2)> f2;
+Gen<ann(^^D, 0)> d0; Gen<ann(base(0), 0)> b0; Gen<ann(base(1), 0)> b10; Gen<ann(base(1), 1)> b11;
+Gen<ann(par(^^fp, 0), 0)> p0; Gen<ann(par(^^fp, 0), 1)> p1; Gen<ann(par(^^fp, 1), 0)> q0;
+Gen<ann(^^fn, 0)> n0; Gen<ann(^^fn, 1)> n1;
+Gen<ann(^^sa, 0)> a0; Gen<ann(^^sb, 0)> a1;
+Gen<ann(^^CT<B>, 0)> c0; Gen<ann(bases_of(^^CT<B>, uc)[0], 0)> cb;
+Gen<ann(par(^^pk<int, long>, 0), 0)> k0; Gen<ann(par(^^pk<int, long>, 1), 0)> k1;
+";
+    parse("annots", src, |u| {
+        use AnnotatedPlace::{Base, Entity, Param};
+        for (var, owner, place, ordinal) in [
+            ("f0", "F", Entity, 0),
+            ("f1", "F", Entity, 1),
+            ("f2", "F", Entity, 2),
+            ("d0", "D", Entity, 0),
+            ("b0", "D", Base(0), 0),
+            ("b10", "D", Base(1), 0),
+            ("b11", "D", Base(1), 1),
+            ("p0", "fp", Param(0), 0),
+            ("p1", "fp", Param(0), 1),
+            ("q0", "fp", Param(1), 0),
+            ("n0", "fn", Entity, 0),
+            ("n1", "fn", Entity, 1),
+            ("a0", "sa", Entity, 0),
+            ("c0", "CT<B>", Entity, 0),
+            ("cb", "CT<B>", Base(0), 0),
+            ("k0", "pk<int, long>", Param(0), 0),
+            ("k1", "pk<int, long>", Param(1), 0),
+        ] {
+            let (o, p) = part(u.ast, var);
+            assert_eq!(name(u.ast, o), owner, "{var}");
+            assert_eq!(o, u.ast.entity_key(o), "{var}");
+            let ordinal = Some(ordinal);
+            assert_eq!(p, ReflectedPart::Annotation { on: place, ordinal }, "{var}");
+        }
+        assert_ne!(of(u.ast, "d0"), of(u.ast, "b0"), "ordinal 0 of the class and of its base");
+        // One attribute of two declarators is one annotation, the first's.
+        assert_eq!(arg(u.ast, "a0"), arg(u.ast, "a1"));
+    });
+}
+
+/// The annotations of a base-specifier are kept under the class's first
+/// declaration, which is not the definition here.
+#[test]
+fn an_annotated_base_of_a_class_declared_before() {
+    let src = "struct B { }; struct D; struct D : [[=5]] B { };
+Gen<annotations_of(bases_of(^^D, uc)[0])[0]> a;
+";
+    parse("annotated-base", src, |u| {
+        let on = AnnotatedPlace::Base(0);
+        let want = ReflectedPart::Annotation { on, ordinal: Some(0) };
+        assert_eq!(part(u.ast, "a").1, want);
+    });
+}
+
+/// An explicit specialization replaces the annotation of a parameter by a
+/// new one: the earlier reflection has no ordinal, though the parameter
+/// has annotations.
+#[test]
+fn a_replaced_parameter_annotation_has_no_ordinal() {
+    let src = "template<class T> void sp([[=17]] T, int);
+constexpr info early = annotations_of(parameters_of(^^sp<char>)[0])[0];
+template<> void sp<char>([[=18]] char, [[=19]] int);
+Gen<early> gone; Gen<annotations_of(parameters_of(^^sp<char>)[0])[0]> a0; Gen<annotations_of(parameters_of(^^sp<char>)[0])[1]> a1;
+";
+    parse("replaced", src, |u| {
+        let on = AnnotatedPlace::Param(0);
+        for (var, ordinal) in [("gone", None), ("a0", Some(0)), ("a1", Some(1))] {
+            assert_eq!(part(u.ast, var).1, ReflectedPart::Annotation { on, ordinal }, "{var}");
+        }
+    });
+}
+
+/// An explicit specialization drops the annotations instantiated from the
+/// pattern; a reflection of one taken before has no position any more.
+#[test]
+fn a_dropped_annotation_has_no_ordinal() {
+    let src = "template<class T> [[=1]] void ft(T);
+constexpr info early = annotations_of(^^ft<char>)[0];
+template<> [[=2]] void ft<char>(char);
+Gen<early> gone; Gen<annotations_of(^^ft<char>)[0]> own; Gen<annotations_of(^^ft<int>)[0]> other;
+";
+    parse("dropped", src, |u| {
+        let place = |ordinal| ReflectedPart::Annotation { on: AnnotatedPlace::Entity, ordinal };
+        let gone = part(u.ast, "gone");
+        assert_eq!((name(u.ast, gone.0).as_str(), gone.1), ("ft<char>", place(None)));
+        assert_eq!(part(u.ast, "own"), (gone.0, place(Some(0))));
+        assert_eq!(part(u.ast, "other").1, place(Some(0)));
+        assert_ne!(part(u.ast, "other").0, gone.0);
+    });
+}
+
+#[test]
+fn values_objects_and_the_variable_are_three() {
+    let src = "inline int v = 0; inline int arr[2] = {};
+Gen<reflect_object(v)> o; Gen<reflect_constant(&v)> p; Gen<^^v> d; Gen<reflect_constant(7)> seven;
+struct L { int a; }; Gen<reflect_constant(L{3})> l; Gen<reflect_object(arr[1])> el; Gen<info{}> null;
+";
+    parse("values", src, |u| {
+        let ast = u.ast;
+        let [object, value, var] = ["o", "p", "d"].map(|x| of(ast, x));
+        assert!(object != value && object != var && value != var, "{object:?} {value:?} {var:?}");
+        let var = entity(ast, "d").0;
+        let ReflectedEntity::Object(c) = object else { panic!("{object:?}") };
+        let Some(Scalar::Pointer { base, offset: 0, .. }) = ast.consts.scalar(c) else {
+            panic!("a pointer")
+        };
+        assert_eq!(base, PtrBase::Decl(var));
+        assert!(matches!(value, ReflectedEntity::Value(_)), "{value:?}");
+        let ReflectedEntity::Value(seven) = of(ast, "seven") else { panic!("a value") };
+        assert!(matches!(ast.consts.scalar(seven), Some(Scalar::Int { .. })));
+        // A class value is its template parameter object, whose content is
+        // readable; an array element is a subobject.
+        let ReflectedEntity::Object(l) = of(ast, "l") else { panic!("an object") };
+        let Some(Scalar::Pointer { base: PtrBase::Decl(l), .. }) = ast.consts.scalar(l) else {
+            panic!("a pointer to a declaration")
+        };
+        assert!(ast.templates.param_object_value(l).is_some());
+        assert!(matches!(of(ast, "el"), ReflectedEntity::Object(_)));
+        assert_eq!(of(ast, "null"), ReflectedEntity::Null);
+        // An id the table did not hand out.
+        let past = ReflectionId::from_raw(u32::MAX).unwrap();
+        assert_eq!(ast.reflected_entity(past), ReflectedEntity::Null);
+    });
+}
+
+/// Entities nobody wrote have an answer, equal to that of the direct `^^`
+/// where there is one.
+#[test]
+fn unwritten_entities() {
+    let src = "namespace n { struct S { int m; }; using A = S; template<class T> struct CT { }; template<class T> int vt = 0; }
+extern n::A av;
+consteval info sub(info t) { info a[1] = {^^int}; return substitute(t, a); }
+Gen<sub(^^n::CT)> sc; Gen<^^n::CT<int>> dc; Gen<sub(^^n::vt)> sv; Gen<^^n::vt<int>> dv;
+Gen<type_of(^^av)> ty; Gen<dealias(^^n::A)> da; Gen<^^n::S> s; Gen<^^n::A> a;
+Gen<members_of(^^n::S, uc)[0]> m0; Gen<^^n::S::m> m; Gen<members_of(^^n::S, uc)[1]> ctor;
+struct { int um; } un; Gen<^^decltype(un)> u; enum { ue }; Gen<^^decltype(ue)> ute;
+";
+    parse("unwritten", src, |u| {
+        let ast = u.ast;
+        for (a, b) in [("sc", "dc"), ("sv", "dv"), ("da", "s"), ("m0", "m")] {
+            assert_eq!(of(ast, a), of(ast, b), "{a}");
+        }
+        assert_eq!(type_of(ast, "ty"), type_of(ast, "s"));
+        assert_ne!(type_of(ast, "a"), type_of(ast, "s"), "an alias is not its target");
+        assert_eq!(name(ast, type_of(ast, "a").unwrap().entity), "n::A");
+        let ctor = entity(ast, "ctor").0;
+        assert_eq!(ast.decls.get(ctor).kind(), DeclKind::CXXConstructor);
+        assert_eq!(ast.written_refs.iter().filter(|(_, r)| r.entity == Some(ctor)).count(), 0);
+        for (var, kind) in [("u", DeclKind::CXXRecord), ("ute", DeclKind::Enum)] {
+            let t = type_of(ast, var).unwrap();
+            assert_eq!((ast.decls.get(t.entity).kind(), t.template), (kind, None), "{var}");
+        }
+    });
+}
+
+#[test]
+fn look_alikes_are_distinct() {
+    let src = "template<class T> void ft(T); template<class T> int vt = 0; template<class T> struct CT { };
+template<class T> using AT = CT<T>; struct S { }; using A = S; template<class T> concept C = true;
+Gen<^^ft> f; Gen<^^ft<int>> fi; Gen<^^vt> v; Gen<^^vt<int>> vi; Gen<^^CT> c; Gen<^^CT<int>> ci;
+Gen<^^AT> t; Gen<^^AT<int>> ti; Gen<^^S> s; Gen<^^A> a; Gen<^^C> cc;
+";
+    parse("alikes", src, |u| {
+        let ast = u.ast;
+        for (whole, spec) in [("f", "fi"), ("v", "vi")] {
+            let (t, none) = entity(ast, whole);
+            let (e, template) = entity(ast, spec);
+            assert_eq!((none, template), (None, Some(t)), "{spec}");
+            assert_ne!(e, t);
+        }
+        for (whole, spec) in [("c", "ci"), ("t", "ti")] {
+            let t = entity(ast, whole).0;
+            assert_eq!(type_of(ast, spec).unwrap().template, Some(t), "{spec}");
+            assert_ne!(of(ast, whole), of(ast, spec));
+        }
+        assert_ne!(type_of(ast, "s"), type_of(ast, "a"));
+        assert_ne!(type_of(ast, "ci"), type_of(ast, "ti"));
+        assert_eq!(ast.decls.get(entity(ast, "cc").0).kind(), DeclKind::Concept);
+    });
+}
+
+#[test]
+fn info_variables_at_every_scope() {
+    let src = "struct S { }; void f();
+constexpr info ns = ^^S; struct K { static constexpr info cl = ^^f; };
+Gen<ns> g1; Gen<K::cl> g2; Gen<^^S> s; Gen<^^f> f0;
+void body() { constexpr info bl = ^^S; static constexpr info sl = ^^f; Gen<bl> g3; Gen<sl> g4; }
+";
+    parse("vars", src, |u| {
+        for (var, direct) in [("g1", "s"), ("g3", "s"), ("g2", "f0"), ("g4", "f0")] {
+            assert_eq!(arg(u.ast, var), arg(u.ast, direct));
+            assert_eq!(of(u.ast, var), of(u.ast, direct));
+        }
+        assert_ne!(of(u.ast, "s"), of(u.ast, "f0"));
+    });
+}
+
+/// Every kind once, declared so that a module interface can export it.
+const EVERY_KIND: &str = "namespace n { struct [[=1]] S { int m; void g(); }; enum E { en }; using A = S; void f(int a, [[=2]] int b); extern int v;
+  template<class T> struct CT { }; template<class T> void ft(T); template<class T> int vt = 0; template<class T> using AT = CT<T>; template<class T> concept C = true;
+  struct D : [[=3]] S { }; struct O { union { int ua; int ub; }; }; }
+namespace al = n;
+template<info R> struct Gen { };
+constexpr inline auto uc = access_context::unchecked();
+extern Gen<^^n::S> k01; extern Gen<^^n::A> k02; extern Gen<^^const n::S> k03; extern Gen<^^n::S *> k04; extern Gen<^^n::E> k05;
+extern Gen<^^n::CT<int>> k06; extern Gen<^^n::AT<int>> k07; extern Gen<^^n::f> k08; extern Gen<^^n::v> k09; extern Gen<^^n::en> k10;
+extern Gen<^^n::S::m> k11; extern Gen<^^n::S::g> k12; extern Gen<^^n::ft<int>> k13; constexpr inline info vti = ^^n::vt<int>; extern Gen<vti> k14; extern Gen<^^n::CT> k15;
+extern Gen<^^n::ft> k16; extern Gen<^^n::vt> k17; extern Gen<^^n::AT> k18; extern Gen<^^n::C> k19; extern Gen<^^n> k20; extern Gen<^^al> k21;
+extern Gen<^^n::O::ua> k22; extern Gen<bases_of(^^n::D, uc)[0]> k23; extern Gen<parameters_of(^^n::f)[1]> k24;
+extern Gen<annotations_of(^^n::S)[0]> k25; extern Gen<annotations_of(bases_of(^^n::D, uc)[0])[0]> k26; extern Gen<annotations_of(parameters_of(^^n::f)[1])[0]> k27;
+extern Gen<reflect_constant(7)> k28; extern Gen<reflect_object(n::v)> k29; extern Gen<info{}> k30;
+extern Gen<data_member_spec(^^n::A, {.name = \"a\", .alignment = 16})> k31;
+extern Gen<data_member_spec(^^int, {.bit_width = 3})> k32;
+extern Gen<data_member_spec(^^n::S, {.name = \"b\", .no_unique_address = true})> k33;
+";
+
+const EVERY_ANSWER: [&str; 33] = [
+    "type S = CXXRecord n::S",
+    "type A = TypeAlias n::A",
+    "type const S = CXXRecord n::S",
+    "type S *",
+    "type E = Enum n::E",
+    "type CT<int> = CXXRecord n::CT<int> of n::CT",
+    "type AT<int> = TypeAliasTemplate n::AT of n::AT",
+    "Function n::f",
+    "Var n::v",
+    "EnumConstant n::en",
+    "Field n::S::m",
+    "CXXMethod n::S::g",
+    "Function n::ft<int> of n::ft",
+    "Var n::vt<int> of n::vt",
+    "ClassTemplate n::CT",
+    "FunctionTemplate n::ft",
+    "VarTemplate n::vt",
+    "TypeAliasTemplate n::AT",
+    "Concept n::C",
+    "Namespace n",
+    "NamespaceAlias al",
+    "Field n::O::(anonymous union)::ua",
+    "Base(0) of n::D",
+    "Param(1) of n::f",
+    "Annotation { on: Entity, ordinal: Some(0) } of n::S",
+    "Annotation { on: Base(0), ordinal: Some(0) } of n::D",
+    "Annotation { on: Param(1), ordinal: Some(0) } of n::f",
+    "value int",
+    "object int *",
+    "null",
+    "member S Some(\"a\") align Some(16) width None nua false annotations []",
+    "member int None align None width Some(3) nua false annotations []",
+    "member S Some(\"b\") align None width None nua true annotations []",
+];
+
+fn every_answer(ast: &Ast) -> Vec<String> {
+    (1..=EVERY_ANSWER.len()).map(|i| describe(ast, of(ast, &format!("k{i:02}")))).collect()
+}
+
+fn header() -> String {
+    format!("#pragma once\n#include \"meta.h\"\nusing namespace std::meta;\n{EVERY_KIND}")
+}
+
+/// Runs `kiln++` in `dir`: its standard error.
+fn kiln(dir: &Path, flags: &[&str]) -> String {
+    let exe = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let out = Command::new(exe)
+        .args(FLAGS)
+        .args(flags)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .expect("kiln++");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{flags:?}\n{err}");
+    err.into_owned()
+}
+
+/// The finished `-fsyntax-only` parse, and one with an error after the
+/// declarations: every kind answers, the descriptions of data members
+/// included.
+#[test]
+fn every_kind_after_a_finished_parse_and_one_with_errors() {
+    let dir = scratch("every");
+    let got = run(&dir, &[], &header(), false, |fe| every_answer(fe.ast));
+    assert_eq!(got, EVERY_ANSWER);
+    let bad = format!("{}int bad = undeclared;\nstruct T {{ }};\n", header());
+    let got = run(&dir, &[], &bad, true, |fe| every_answer(fe.ast));
+    assert_eq!(got, EVERY_ANSWER);
+}
+
+/// Precompiles `header`, restores the snapshot in this process and gives
+/// `check` the finished tree of a unit that adds one declaration to it.
+fn restored(dir: &Path, header: &str, check: impl FnOnce(&Ast, &SourceManager)) {
+    std::fs::write(dir.join("meta.h"), META).unwrap();
+    std::fs::write(dir.join("k.h"), header).unwrap();
+    let flags =
+        ["-fkiln-written-refs", "-fkiln-pch-snapshot", "-x", "c++-header", "k.h", "-o", "k.pch"];
+    kiln(dir, &flags);
+    let pch = std::fs::read(dir.join("k.pch")).unwrap();
+    let layout = kiln_driver::pch_fuzz::layout(&pch).expect("pch layout");
+    let section = &pch[layout.snapshot().expect("snapshot section")];
+    let start = kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
+    let mut r = kiln_snap::Reader::new(&section[start..]);
+    let sm: SourceManager = r.get().expect("SourceManager");
+    sm.set_work_dir(WorkDir::at(dir).unwrap());
+    let interner: Arc<Interner> = r.get().expect("Interner");
+    let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    engine.snap_restore(&mut r).expect("DiagEngine");
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx26));
+    pp.snap_restore(&mut r).expect("Preprocessor");
+    let opts = ParseOptions {
+        std: Std::Cxx26,
+        reflection: true,
+        written_refs: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::from_triple(TARGET).unwrap();
+    let limits = ConstexprLimits::default();
+    let mut sema =
+        kiln_parse::new_sema(Arc::clone(&interner), &engine, target.clone(), &opts, limits);
+    sema.snap_restore(&mut r).expect("Sema");
+    pp.snap_restore_record(&mut r).expect("PpRecord");
+    let next = sm.add_virtual("use.cpp", "int after_pch;\n".to_owned()).unwrap();
+    pp.enter_next_main_file(next).expect("enter main");
+    let (tu, _) = kiln_parse::continue_preprocessed(sema, pp, &target, &opts);
+    assert_eq!(engine.error_count(), 0);
+    assert_eq!(answers_holding_a_pattern(&tu.ast), 0);
+    check(&tu.ast, &sm);
+}
+
+#[test]
+fn every_kind_from_a_restored_pch() {
+    restored(&scratch("every-pch"), &header(), |ast, _| {
+        assert_eq!(every_answer(ast), EVERY_ANSWER);
+    });
+}
+
+/// The importer of a named module. An interface with a reflection has no
+/// declaration image, whatever the flags: its importer parses it.
+#[test]
+fn every_kind_in_an_importer() {
+    let dir = scratch("every-importer");
+    std::fs::write(dir.join("meta.h"), META).unwrap();
+    let unit = format!(
+        "module;\n#include \"meta.h\"\nexport module k;\nusing namespace std::meta;\n\
+         export {{\n{EVERY_KIND}}}\n"
+    );
+    std::fs::write(dir.join("k.cppm"), unit).unwrap();
+    kiln(&dir, &["--precompile", "k.cppm", "-o", "k.pcm"]);
+    let user = "import k;\nauto *use = &k01;\n";
+    let got = run(&dir, &["-fmodule-file=k=k.pcm"], user, false, |fe| every_answer(fe.ast));
+    assert_eq!(got, EVERY_ANSWER);
+}
+
+/// A description that is not in the table is refused, not guessed.
+#[test]
+fn a_member_spec_without_its_description_is_refused() {
+    let sm = SourceManager::new();
+    let source = format!("{META}{}Gen<data_member_spec(^^int, {{.name = \"a\"}})> d;\n", {
+        PRELUDE.strip_prefix("#include \"meta.h\"\n").unwrap()
+    });
+    let source = source.replace("#pragma once\n", "");
+    let file = sm.add_virtual("t.cpp", source).unwrap();
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { std: Std::Cxx26, reflection: true, ..ParseOptions::default() };
+    let target = Target::from_triple(TARGET).unwrap();
+    let limits = ConstexprLimits::default();
+    let mut tu = kiln_parse::parse_tu(&sm, &interner, file, &engine, target, &opts, limits);
+    assert_eq!(engine.error_count(), 0);
+    let whole = describe(&tu.ast, of(&tu.ast, "d"));
+    assert_eq!(whole, "member int Some(\"a\") align None width None nua false annotations []");
+    tu.ast.reflections.set_dms(Vec::new());
+    assert_eq!(describe(&tu.ast, of(&tu.ast, "d")), "no description");
+}
+
+/// Two reflections are equal exactly when their answers are: over every
+/// reflection of the two large sources above.
+#[test]
+fn distinct_reflections_have_distinct_answers() {
+    let dir = scratch("distinct");
+    for source in [header(), format!("{PRELUDE}{DECLARATIONS}")] {
+        run(&dir, &[], &source, false, |fe| {
+            let n = u32::try_from(fe.ast.reflections.len()).unwrap();
+            assert!(n >= 17, "{n}");
+            let mut seen = HashMap::new();
+            for raw in 1..=n {
+                let answer = fe.ast.reflected_entity(ReflectionId::from_raw(raw).unwrap());
+                if let Some(other) = seen.insert(answer, raw) {
+                    panic!("reflections {other} and {raw} both answer {answer:?}");
+                }
+            }
+        });
+    }
+}
+
+/// `legacy` moves into `now` between two parses. The key of the reflected
+/// entity follows the move, and does not meet the entity of the same name
+/// in another namespace.
+#[test]
+fn a_move_maps_one_to_one() {
+    let pre =
+        "namespace legacy { struct T { }; void f(); } namespace other { struct T { }; void f(); }
+Gen<^^legacy::T> a; Gen<^^other::T> b; Gen<^^legacy::f> fa; Gen<^^other::f> fb;
+void control() { legacy::T t; other::T o; legacy::f(); other::f(); }
+";
+    let post = pre
+        .replace(
+            "namespace legacy { struct T { }; void f(); }",
+            "namespace now { namespace legacy { struct T { }; void f(); } }",
+        )
+        .replace("legacy::", "now::legacy::");
+    let keys = |test, source: &str, rename: Option<NamespaceRename<'_>>| {
+        let q = if source.contains("now::") { "now::legacy::" } else { "legacy::" };
+        parse(test, source, |u| {
+            let row =
+                |marker: String, word, role| u.ast.reflected_key(u.row_entity(&marker, word, role));
+            let rows = [
+                row(format!("{q}T t;"), "T t", RefRole::Type),
+                row("other::T o;".to_owned(), "T o", RefRole::Type),
+                row(format!("{q}f();"), "f()", RefRole::Expr),
+                row("other::f();".to_owned(), "f()", RefRole::Expr),
+            ];
+            let answers = [
+                type_of(u.ast, "a").unwrap().entity,
+                type_of(u.ast, "b").unwrap().entity,
+                entity(u.ast, "fa").0,
+                entity(u.ast, "fb").0,
+            ];
+            assert_eq!(answers, rows);
+            answers.map(|d| decl_identity_key(u.ast, u.sm, d, rename).expect("a key"))
+        })
+    };
+    let rename = NamespaceRename { from: &["legacy"], to: &["now", "legacy"] };
+    let moved = keys("move-pre", pre, Some(rename));
+    let after = keys("move-post", &post, None);
+    let before = keys("move-same", pre, None);
+    for (i, k) in moved.iter().enumerate() {
+        for (j, l) in after.iter().enumerate() {
+            assert_eq!(k == l, i == j, "{i} {j}");
+        }
+        assert_eq!(before[i] == after[i], i % 2 == 1, "only `legacy` moved");
+    }
+}

@@ -306,9 +306,10 @@ pub(crate) struct WrittenWalkScratch {
     /// `member_qualifier_first` in the object's class rather than in the
     /// enclosing namespace scope (WP-5497).
     pub nns_member_class_found: bool,
-    /// True when the most recent identifier NNS component was an unrooted first
-    /// component after `.`/`->` on a type-dependent object (WP-5523).
-    pub nns_dep_member_first: bool,
+    /// Set when the most recent identifier NNS component was an unrooted first
+    /// component after `.`/`->` that a specialization can look up again: why
+    /// it can (WP-5523, WP-5764).
+    pub nns_dep_member_first: Option<DepMemberFirst>,
     /// True while `note_written_type_found` is recording an elaborated-type-specifier
     /// referring to an existing tag (`struct S *p;`, role `Type`), which stays
     /// outside plain scope-walk route recording (WP-5497).
@@ -319,13 +320,26 @@ pub(crate) struct WrittenWalkScratch {
     /// typo-corrected template names), which stay `NotInScope` and must not
     /// trigger invariant P (WP-5497).
     pub non_plain_walk_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
-    /// Unrooted first NNS rows after `.`/`->` on a type-dependent object; any
-    /// subsequent component rooted at one of these entries also skips qualified
-    /// route recording (WP-5523).
-    pub dep_member_nns_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
+    /// Unrooted first NNS rows after `.`/`->` that a specialization can look
+    /// up again, with what is known of the object; they and any later component rooted at one
+    /// get definition-only routes instead of routes (WP-5523, WP-5764).
+    pub dep_member_nns_entries:
+        FxHashMap<kiln_ast::written_refs::WrittenRefId, kiln_ast::written_refs::DefOnlyObject>,
     /// What the `->` of the member access being rebuilt was applied to,
     /// opened and read by `Substituter::expr` (WP-5603).
     pub applied_arrow: AppliedArrow,
+}
+
+/// The first component of a member-access qualifier that a specialization
+/// can look up again (WP-5523, WP-5764).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DepMemberFirst {
+    pub object: kiln_ast::written_refs::DefOnlyObject,
+    /// A type found here gets definition-only routes too, as a namespace
+    /// does: the type of the object's class is not dependent (it is the
+    /// pattern of a class template), the condition under which WP-5497
+    /// recorded a route.
+    pub names_type: bool,
 }
 
 /// What the written `->` of a member access was applied to while the access

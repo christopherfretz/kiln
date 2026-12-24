@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 358)
+u32 FORMAT_VERSION                      little-endian (now 369)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -567,7 +567,7 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
-Version 358 (WP-5603) changes no type. It reads `failed` for every failed
+Version 369 (WP-5603) changes no type. It reads `failed` for every failed
 root slot of a failed partial match, also before an argument slot, and
 carries the `->` row of a failed member access (spec/ast.md §18.14.10 and
 §18.14.12). A snapshot of an earlier version holds the earlier roots, so
