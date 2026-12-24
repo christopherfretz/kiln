@@ -503,6 +503,11 @@ fn an_operand_charges_a_key_as_its_name_does() {
         struct M { template <class U> static int mt(decltype(lam(1), 1L)); };\n\
         struct N { template <class U> static int nt(long); };\n\
         int S::f(decltype(lam(1), 1L)) { return 0; }\n\
+        template <class T, int N = lam(1)> struct cd {}; template <class T, int N = 1> struct ce {};\n\
+        template <class T, decltype(lam(1)) N = 1> struct ct {};\n\
+        template <class T> requires (lam(1) > 0) struct cr {};\n\
+        struct O { template <class T, int N = lam(1)> struct mc {}; };\n\
+        template <class Z> struct OT { template <class T, int N = lam(1)> struct mc {}; };\n\
         template <unsigned long R> struct P {};\n";
     // The operand, its control and the argument for `T`; certified or not.
     let cases = [
@@ -526,6 +531,16 @@ fn an_operand_charges_a_key_as_its_name_does() {
         ("^^L", "L<int>", "int", true),
         ("^^x", "x", "int", false),
         ("^^x1", "x1", "int", true),
+        // A class template's head: nothing else reads it, because `^^cd`
+        // forms no specialization.
+        ("^^cd", "cd<int> *", "int", false),
+        ("^^ce", "ce<int> *", "int", true),
+        ("^^ct", "ct<int> *", "int", false),
+        ("^^cr", "cr<int> *", "int", false),
+        ("^^cd<int>", "cd<int> *", "int", false),
+        ("^^O::mc", "O::mc<int> *", "int", false),
+        ("^^OT<int>::mc", "OT<int>::mc<int> *", "int", false),
+        ("^^T::template mc", "typename T::template mc<int> *", "O", false),
         ("^^T::x", "T::x", "E", false),
         ("^^T::x1", "T::x1", "F", true),
         ("^^T::f", "&T::f", "S", false),

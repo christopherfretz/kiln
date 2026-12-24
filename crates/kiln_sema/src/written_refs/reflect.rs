@@ -52,9 +52,15 @@ impl Sema<'_, '_> {
 
     /// `^^` names `target`, which reads its declaration as any other use of
     /// the name does ([`Sema::probe_named_extent`]; spec/ast.md §18.14.11).
+    /// A class template has no other reader here: `^^C` forms no
+    /// specialization, whose name would read the template's head.
     pub(crate) fn probe_reflect_operand(&mut self, target: Target) {
         if let Target::Decl(d, _) = target {
-            self.probe_named_extent(d);
+            if self.kind_of(d) == DeclKind::ClassTemplate {
+                self.note_class_template_head_bit(d);
+            } else {
+                self.probe_named_extent(d);
+            }
         }
     }
 
