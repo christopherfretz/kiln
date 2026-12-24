@@ -2731,7 +2731,7 @@ impl Sema<'_, '_> {
     /// statement itself is no such use ([`Self::default_use_discarded`]).
     pub(crate) fn var_use_held_back(&self, v: DeclId) -> bool {
         let user = self.fn_saved.last().and_then(|s| s.func.as_ref());
-        if self.func.is_none() && user.is_some_and(|f| f.discarded > 0) {
+        if self.func.is_none() && user.is_some_and(|f| f.discarded > 0 || f.in_discarded_class) {
             return false;
         }
         match self.inst.undefined_var_uses.get(&v) {
