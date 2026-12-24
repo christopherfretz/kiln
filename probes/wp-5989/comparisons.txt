@@ -1,0 +1,22 @@
+Three comparisons of the runner with a plain cargo test of the same commit (test-cmp.py SERIAL PARALLEL), x86_64, 2026-12-24, 4 reserved job slots, 8 threads per program.
+
+== kiln_source,kiln_lex,kiln_pp,kiln_oven
+serial 1163 test lines, 1163 by the result lines, {'ok': 1155, 'ignored': 8} 67 programs
+parallel 1163 test lines, 1163 by the result lines, {'ok': 1155, 'ignored': 8} 67 programs
+SAME
+[test-par] 67 test programs, side by side as job slots allow, 8 threads each
+[test-par] 67 test programs, 0 failed; 40 s for 91 s of test programs, 4 at once at most
+
+== kiln_parse
+serial 1653 test lines, 1653 by the result lines, {'ok': 1641, 'ignored': 12} 89 programs
+parallel 1653 test lines, 1653 by the result lines, {'ok': 1641, 'ignored': 12} 89 programs
+SAME
+[test-par] 89 test programs, side by side as job slots allow, 8 threads each
+[test-par] 89 test programs, 0 failed; 659 s for 1292 s of test programs, 4 at once at most
+
+== kiln_driver
+serial 4408 test lines, 4408 by the result lines, {'ok': 4386, 'ignored': 22} 135 programs
+parallel 4408 test lines, 4408 by the result lines, {'ok': 4386, 'ignored': 22} 135 programs
+SAME
+[test-par] 136 test programs, side by side as job slots allow, 8 threads each
+[test-par] 136 test programs, 0 failed; 748 s for 2971 s of test programs, 4 at once at most
