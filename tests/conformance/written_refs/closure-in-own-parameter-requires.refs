@@ -1,0 +1,18 @@
+8:29-8:30  type  'D' -> D@8:17 in=d@8:31
+8:43-8:44  expr  'd' -> d@8:31 in=call@8:24
+8:44-8:45  operator  '(' -> (dependent) close=8:46 in=call@8:24 search=operator():per-instantiation(member,conversions)
+8:44-8:45  operator  '(' -> S<int>::(lambda)::operator()<int>@10:31 found=S<int>::(lambda)::operator()@10:31 spec=call<S<int>::(lambda at closure-in-own-parameter-requires.cpp:10:31)>@8:24 how=member routes=none search=operator():member+conversions
+10:57-10:58  type  'X' -> X@10:19 in=S::(lambda)::operator()@10:31
+10:103-10:104  type  'X' -> X@10:19 in=(anonymous)@10:104
+10:115-10:119  expr  'call' -> (dependent) in=S::no@10:100 def=1+adl
+10:115-10:119  expr  'call' def=call@8:24
+10:115-10:119  expr  'call' -> call<S<int>::(lambda at closure-in-own-parameter-requires.cpp:10:31)>@8:24 found=call@8:24 spec=S<int>::no<int, (lambda){}>@10:100 how=both adl-ns=:: adl-cls=(anonymous)@10:31,S@9:27 adl-bring=::<-(anonymous)@10:31,S@9:27 routes=ord(::->call@8:24),adl-ns(::->call@8:24)
+10:120-10:121  expr  'V' -> V@10:81 in=S::no@10:100
+12:9-12:10  nns  'S' -> S@9:27 in=a@12:5 routes=ord(::->S@9:27)
+12:17-12:19  expr  'no' -> S<int>::no<int, (lambda){}>@10:100 found=S<int>::no@10:100 q=12:9 in=a@12:5
+keys  key=sat:S::no(type-parameter-1-0) -> int template<type-parameter-1-0, (decltype(S::(enclosing function)::value-parameter-1-1@10:81::(lambda #1)))value-parameter-1-1>::value-parameter-1-1@10:81::(lambda #2)::operator()@10:31<int> rows=0 unaccounted=? cert=0
+keys  key=sat:S::no(type-parameter-1-0) -> int template<type-parameter-1-0, (decltype(S::(enclosing function)::value-parameter-1-1@10:81::(lambda #1)))value-parameter-1-1>::value-parameter-1-1@10:81::(lambda #2)::operator()@10:31<int> skipped=? unrecorded=? text-only=0 through=0
+keys  key=sat:S::no(type-parameter-1-0) -> int template<type-parameter-1-0, (decltype(S::(enclosing function)::value-parameter-1-1@10:81::(lambda #1)))value-parameter-1-1>::value-parameter-1-1@10:81::(lambda #2)::operator()@10:31<int> place=spec:operator@8:44 in=call<S<int>::(lambda at closure-in-own-parameter-requires.cpp:10:31)>@8:24
+keys  key=sat:S::no(type-parameter-1-0) -> int template<type-parameter-1-0, (decltype(S::(enclosing function)::value-parameter-1-1@10:81::(lambda #1)))value-parameter-1-1>::value-parameter-1-1@10:81::(lambda #2)::operator()@10:31<int> root[0]=sizeof(int) == 4
+token-less  10:63  builtin-conversion -> (builtin) in=S::(lambda)::operator()@10:31 how=builtin
+token-less  10:85  converting-ctor -> S<int>::(lambda)::(lambda)@10:31 in=S<int>::no@10:100 spec=S<int>::no<int, (lambda){}>@10:100 how=member

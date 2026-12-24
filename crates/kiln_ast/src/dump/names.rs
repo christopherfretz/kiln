@@ -1,7 +1,7 @@
 //! Names, values and value shapes over an [`Ast`]: the [`TypeNames`] and
 //! [`PrintEnv`] implementations the dump prints types and values with.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 
 use kiln_source::symbol::Symbol;
@@ -26,11 +26,45 @@ use crate::types::{
 /// (no stack exhaustion on adversarial input).
 const MAX_DEPTH: u32 = 64;
 
-/// The active function signatures in a substitution-key name.
+/// How often one declaration may be named inside its own name, with no
+/// function or parameter frame between, before that is a cycle. The same
+/// frames give the same text, so a second time is one already; the rest is
+/// room for a printer that changes a setting on the way.
+const MAX_SELF_NAMES: usize = 16;
+
+/// The declarations whose text a key printer is writing, innermost first.
 #[derive(Debug)]
-pub struct SubstFunctionFrame<'a> {
-    function: DeclId,
+pub struct KeyFrame<'a> {
+    decl: DeclId,
+    kind: KeyFrameKind,
+    /// The scope of a parameter was asked for inside its own type.
+    cyclic: Cell<bool>,
     parent: Option<&'a Self>,
+}
+
+/// What a [`KeyFrame`] is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyFrameKind {
+    /// A function's signature: inside it the function is
+    /// `(enclosing function)`.
+    Function,
+    /// A template parameter as a scope: inside its type the parameter is
+    /// its position.
+    Param,
+    /// Any declaration's whole name; ends no recursion, finds one that
+    /// nothing ends.
+    Name,
+}
+
+impl<'a> KeyFrame<'a> {
+    fn new(decl: DeclId, kind: KeyFrameKind, parent: Option<&'a Self>) -> Self {
+        KeyFrame { decl, kind, cyclic: Cell::new(false), parent }
+    }
+
+    /// The frame of `kind` for `decl` among `frames`.
+    fn find(frames: Option<&'a Self>, decl: DeclId, kind: KeyFrameKind) -> Option<&'a Self> {
+        std::iter::successors(frames, |f| f.parent).find(|f| f.decl == decl && f.kind == kind)
+    }
 }
 
 /// The [`TypeNames`] and [`PrintEnv`] of an [`Ast`], optionally with the
@@ -90,8 +124,9 @@ pub struct AstNames<'a> {
     pub subst_key_args: bool,
     /// The source and owner ordinals shared by substitution-key names.
     pub subst_names: Option<&'a crate::diag_names::SubstKeyNames>,
-    /// Recursion guard for a signature that contains one of its own types.
-    pub subst_function_frame: Option<&'a SubstFunctionFrame<'a>>,
+    /// The names being written: a signature or a parameter's type can
+    /// contain a type that is named by them.
+    pub key_frames: Option<&'a KeyFrame<'a>>,
     /// Print template parameters inside a canonical expression profile
     /// by position while keeping the spellings of other names.
     pub positional_template_parms: bool,
@@ -155,7 +190,7 @@ impl<'a> AstNames<'a> {
             key: false,
             subst_key_args: false,
             subst_names: None,
-            subst_function_frame: None,
+            key_frames: None,
             positional_template_parms: false,
             param_positions: false,
             spans: None,
@@ -183,7 +218,7 @@ impl<'a> AstNames<'a> {
             key: false,
             subst_key_args: false,
             subst_names: None,
-            subst_function_frame: None,
+            key_frames: None,
             positional_template_parms: false,
             param_positions: false,
             spans: None,
@@ -270,6 +305,10 @@ impl<'a> AstNames<'a> {
 
     /// [`Self::decl_key`] into `out`.
     pub(crate) fn write_key_decl(&self, d: DeclId, out: &mut String) {
+        self.naming_key(d, out, |names, out| names.write_key_decl_unguarded(d, out));
+    }
+
+    fn write_key_decl_unguarded(&self, d: DeclId, out: &mut String) {
         let kind = self.ast.decls.get(d).kind();
         if kind.is_function() {
             self.write_key_scope(self.key_context(d), 0, out);
@@ -308,14 +347,15 @@ impl<'a> AstNames<'a> {
 
     /// The semantic component of a function or function template key.
     pub(crate) fn write_subst_function_decl(&self, d: DeclId, out: &mut String) {
-        let names = Self { key: true, ..*self };
-        if let Some((origin, owner)) = self.subst_friend_origin(d) {
-            names.write_key_scope(Some(owner), 0, out);
-            names.write_key_function(origin, out);
-        } else {
-            names.write_key_scope(self.key_context(d), 0, out);
-            names.write_key_function(d, out);
-        }
+        AstNames { key: true, ..*self }.naming_key(d, out, |names, out| {
+            if let Some((origin, owner)) = names.subst_friend_origin(d) {
+                names.write_key_scope(Some(owner), 0, out);
+                names.write_key_function(origin, out);
+            } else {
+                names.write_key_scope(self.key_context(d), 0, out);
+                names.write_key_function(d, out);
+            }
+        });
     }
 
     /// Include the scope of a local type or a defining friend in a
@@ -323,13 +363,14 @@ impl<'a> AstNames<'a> {
     /// with the class supplying its lexical scope and any enclosing arguments.
     pub(crate) fn write_subst_scoped_decl(&self, d: DeclId, out: &mut String) -> bool {
         if let Some((origin, owner)) = self.subst_friend_origin(d) {
-            let names = AstNames { key: true, ..*self };
-            names.write_key_scope(Some(owner), 0, out);
-            if self.ast.decls.get(origin).kind().is_function() {
-                names.write_key_function(origin, out);
-            } else {
-                names.write_key_component(origin, out);
-            }
+            AstNames { key: true, ..*self }.naming_key(d, out, |names, out| {
+                names.write_key_scope(Some(owner), 0, out);
+                if names.ast.decls.get(origin).kind().is_function() {
+                    names.write_key_function(origin, out);
+                } else {
+                    names.write_key_component(origin, out);
+                }
+            });
             return true;
         }
         let mut cur = Some(d);
@@ -401,8 +442,10 @@ impl<'a> AstNames<'a> {
     /// The key printer's name of declaration `d`: its whole scope
     /// ([`Self::write_key_scope`]) and its own component.
     pub(crate) fn write_key_name(&self, d: DeclId, out: &mut String) {
-        self.write_key_scope(self.key_context(d), 0, out);
-        self.write_key_component(d, out);
+        self.naming_key(d, out, |names, out| {
+            names.write_key_scope(names.key_context(d), 0, out);
+            names.write_key_component(d, out);
+        });
     }
 
     fn key_context(&self, d: DeclId) -> Option<DeclId> {
@@ -616,8 +659,8 @@ impl<'a> AstNames<'a> {
             | DeclKind::TemplateTemplateParm
                 if self.subst_key_args =>
             {
-                self.write_name(c, out);
-                if parent == n.ctx() {
+                let without_type = self.write_key_parameter_scope(c, out);
+                if without_type || parent == n.ctx() {
                     self.write_key_decl_position(c, out);
                 }
                 out.push_str("::");
@@ -633,6 +676,47 @@ impl<'a> AstNames<'a> {
             }
             _ => {}
         }
+    }
+
+    /// Template parameter `d` as the scope of a closure: its depth and
+    /// index, and a value parameter's type before them. A type that
+    /// contains a closure of `d` itself (`decltype([] {}) V`) is left out,
+    /// wherever the naming began, because that closure's name begins with
+    /// this scope. Then the result is true, and the caller adds where `d`
+    /// is declared: two such function templates can differ in nothing else.
+    fn write_key_parameter_scope(&self, d: DeclId, out: &mut String) -> bool {
+        if let Some(frame) = KeyFrame::find(self.key_frames, d, KeyFrameKind::Param) {
+            frame.cyclic.set(true);
+            self.write_template_parameter_position(d, out);
+            return true;
+        }
+        let frame = KeyFrame::new(d, KeyFrameKind::Param, self.key_frames);
+        let at = out.len();
+        AstNames { key_frames: Some(&frame), ..*self }.write_name(d, out);
+        if frame.cyclic.get() {
+            out.truncate(at);
+            self.write_template_parameter_position(d, out);
+        }
+        frame.cyclic.get()
+    }
+
+    /// Runs `f`, which writes the name of `d` to `out`, with these names
+    /// knowing that they do. No name contains itself; a program or a new
+    /// kind of owner for which one does is an internal error here, not an
+    /// exhausted stack. Nesting has no limit.
+    fn naming_key(&self, d: DeclId, out: &mut String, f: impl FnOnce(&AstNames<'_>, &mut String)) {
+        let outer = std::iter::successors(self.key_frames, |f| f.parent)
+            .take_while(|f| f.kind == KeyFrameKind::Name)
+            .filter(|f| f.decl == d)
+            .count();
+        if outer > MAX_SELF_NAMES {
+            let node = self.ast.decls.get(d);
+            let mut at = String::new();
+            self.write_key_decl_position(d, &mut at);
+            panic!("the key name of {:?} {d:?}{at} contains itself", node.kind());
+        }
+        let frame = KeyFrame::new(d, KeyFrameKind::Name, self.key_frames);
+        f(&AstNames { key_frames: Some(&frame), ..*self }, out);
     }
 
     /// A template parameter's declaration context is the scope where its
@@ -667,20 +751,13 @@ impl<'a> AstNames<'a> {
         }
         let ast = self.ast;
         let c = ast.first(c);
-        let mut parent = self.subst_function_frame;
-        while let Some(frame) = parent {
-            if frame.function == c {
-                out.push_str("(enclosing function)");
-                return;
-            }
-            parent = frame.parent;
+        if KeyFrame::find(self.key_frames, c, KeyFrameKind::Function).is_some() {
+            out.push_str("(enclosing function)");
+            return;
         }
-        let frame = SubstFunctionFrame { function: c, parent: self.subst_function_frame };
-        let names = AstNames {
-            subst_function_frame: Some(&frame),
-            expr_types: PrintOptions::CANONICAL,
-            ..*self
-        };
+        let frame = KeyFrame::new(c, KeyFrameKind::Function, self.key_frames);
+        let names =
+            AstNames { key_frames: Some(&frame), expr_types: PrintOptions::CANONICAL, ..*self };
         let info = ast.template_info(c).or_else(|| {
             ast.described_template(c)
                 .or_else(|| ast.spec_info(c).map(|(_, s)| s.template))
@@ -830,6 +907,21 @@ impl<'a> AstNames<'a> {
         }
     }
 
+    /// Template parameter `d` by kind, depth, index and pack
+    /// (`value-parameter-1-0[pack]`).
+    fn write_template_parameter_position(&self, d: DeclId, out: &mut String) {
+        let Some(p) = self.ast.template_parm(d) else { return };
+        let kind = match self.ast.decls.get(d).kind() {
+            DeclKind::NonTypeTemplateParm => "value",
+            DeclKind::TemplateTemplateParm => "template",
+            _ => "type",
+        };
+        let _ = write!(out, "{kind}-parameter-{}-{}", p.depth, p.index);
+        if p.pack {
+            out.push_str("[pack]");
+        }
+    }
+
     /// Appends the unqualified name of `d` as the dump prints it
     /// (clang's `NamedDecl::printName`): identifiers, `operator+`, the
     /// class name for constructors, `~S`, `operator int`,
@@ -855,24 +947,16 @@ impl<'a> AstNames<'a> {
             }
         }
         if (self.subst_key_args || self.positional_template_parms)
-            && let Some(p) = self.ast.template_parm(d)
+            && self.ast.template_parm(d).is_some()
         {
-            let kind = match n.kind() {
-                DeclKind::NonTypeTemplateParm => {
-                    if let Some(ty) = n.ty() {
-                        out.push('(');
-                        write_type(&self.ast.types, self, ty, PrintOptions::CANONICAL, out);
-                        out.push(')');
-                    }
-                    "value"
-                }
-                DeclKind::TemplateTemplateParm => "template",
-                _ => "type",
-            };
-            let _ = write!(out, "{kind}-parameter-{}-{}", p.depth, p.index);
-            if p.pack {
-                out.push_str("[pack]");
+            if n.kind() == DeclKind::NonTypeTemplateParm
+                && let Some(ty) = n.ty()
+            {
+                out.push('(');
+                write_type(&self.ast.types, self, ty, PrintOptions::CANONICAL, out);
+                out.push(')');
             }
+            self.write_template_parameter_position(d, out);
             return;
         }
         if let Some(sink) = self.spans {

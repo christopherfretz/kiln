@@ -1,0 +1,98 @@
+8:39-8:40  type  'D' -> D@8:17 in=d@8:41
+8:53-8:54  expr  'd' -> d@8:41 in=call@8:34
+8:54-8:55  operator  '(' -> (dependent) close=8:56 in=call@8:34 search=operator():per-instantiation(member,conversions)
+8:54-8:55  operator  '(' -> (lambda)::operator()@12:31 spec=call<(lambda at closure-in-own-parameter.cpp:12:31)>@8:34 how=member routes=none search=operator():member+conversions
+8:54-8:55  operator  '(' -> (lambda)::operator()@12:62 spec=call<(lambda at closure-in-own-parameter.cpp:12:62)>@8:34 how=member routes=none search=operator():member+conversions
+8:54-8:55  operator  '(' -> (lambda)::operator()@13:20 spec=call<(lambda at closure-in-own-parameter.cpp:13:20)>@8:34 how=member routes=none search=operator():member+conversions
+9:40-9:41  type  'A' -> A@9:17 in=P::a@9:42
+9:45-9:46  type  'B' -> B@9:26 in=P::b@9:47
+12:34-12:35  type  'X' -> X@12:17 in=(anonymous)@12:35
+12:65-12:66  type  'X' -> X@12:17 in=(anonymous)@12:66
+12:20-12:21  template  'P' -> P@9:36 in=al@14:7 routes=ord(::->P@9:36)
+13:23-13:24  type  'X' -> X@12:17 in=(anonymous)@13:24
+14:25-14:26  expr  'V' -> V@12:84 in=al@14:7
+14:27-14:28  member  'a' -> (dependent) in=al@14:7
+14:27-14:28  member  'a' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::a@9:42 spec=al@14:7
+14:27-14:28  member  'a' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::a@9:42 key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #3), al::value-parameter-0-1@12:84::(lambda #4)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #2){}>
+14:27-14:28  member  'a' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::a@9:42 key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #5), al::value-parameter-0-1@12:84::(lambda #6)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #3){}>
+14:27-14:28  member  'a' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::a@9:42 key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #7), al::value-parameter-0-1@12:84::(lambda #8)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #4){}>
+14:40-14:41  expr  'V' -> V@12:84 in=al@14:7
+14:42-14:43  member  'b' -> (dependent) in=al@14:7
+14:42-14:43  member  'b' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::b@9:47 spec=al@14:7
+14:42-14:43  member  'b' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::b@9:47 key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #3), al::value-parameter-0-1@12:84::(lambda #4)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #2){}>
+14:42-14:43  member  'b' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::b@9:47 key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #5), al::value-parameter-0-1@12:84::(lambda #6)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #3){}>
+14:42-14:43  member  'b' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::b@9:47 key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #7), al::value-parameter-0-1@12:84::(lambda #8)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #4){}>
+14:14-14:15  template  'P' -> P@9:36 in=al@14:7 routes=ord(::->P@9:36)
+14:56-14:57  expr  'W' -> W@13:41 in=al@14:7
+14:12-14:13  template  'P' -> P@9:36 in=al@14:7 routes=ord(::->P@9:36)
+15:15-15:19  expr  'call' -> call<(lambda at closure-in-own-parameter.cpp:12:31)>@8:34 found=call@8:34 in=static_assert@15:1 how=both adl-ns=:: adl-cls=(anonymous)@12:31 adl-bring=::<-(anonymous)@12:31 routes=ord(::->call@8:34),adl-ns(::->call@8:34)
+15:20-15:22  template  'al' -> al@14:7 in=static_assert@15:1 routes=ord(::->al@14:7)
+15:30-15:31  member  'a' -> P<P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>, (lambda at closure-in-own-parameter.cpp:13:20)>::a@9:42 in=static_assert@15:1
+15:32-15:33  member  'a' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::a@9:42 in=static_assert@15:1
+15:43-15:47  expr  'call' -> call<(lambda at closure-in-own-parameter.cpp:12:62)>@8:34 found=call@8:34 in=static_assert@15:1 how=both adl-ns=:: adl-cls=(anonymous)@12:62 adl-bring=::<-(anonymous)@12:62 routes=ord(::->call@8:34),adl-ns(::->call@8:34)
+15:48-15:50  template  'al' -> al@14:7 in=static_assert@15:1 routes=ord(::->al@14:7)
+15:58-15:59  member  'a' -> P<P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>, (lambda at closure-in-own-parameter.cpp:13:20)>::a@9:42 in=static_assert@15:1
+15:60-15:61  member  'b' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::b@9:47 in=static_assert@15:1
+15:71-15:75  expr  'call' -> call<(lambda at closure-in-own-parameter.cpp:13:20)>@8:34 found=call@8:34 in=static_assert@15:1 how=both adl-ns=:: adl-cls=(anonymous)@13:20 adl-bring=::<-(anonymous)@13:20 routes=ord(::->call@8:34),adl-ns(::->call@8:34)
+15:76-15:78  template  'al' -> al@14:7 in=static_assert@15:1 routes=ord(::->al@14:7)
+15:86-15:87  member  'b' -> P<P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>, (lambda at closure-in-own-parameter.cpp:13:20)>::b@9:47 in=static_assert@15:1
+18:38-18:39  type  'X' -> X@18:17 in=(anonymous)@18:39
+18:76-18:77  type  'X' -> X@18:17 in=(anonymous)@18:77
+19:38-19:39  type  'X' -> X@19:17 in=(anonymous)@19:39
+19:76-19:77  type  'X' -> X@19:17 in=(anonymous)@19:77
+21:80-21:81  type  'X' -> X@21:17 in=cc@21:68
+21:98-21:99  expr  'V' -> V@21:52 in=cc@21:68
+22:15-22:17  concept  'cc' -> cc@21:68 in=static_assert@22:1 routes=ord(::->cc@21:68)
+24:38-24:39  type  'X' -> X@24:17 in=(anonymous)@24:39
+24:88-24:89  type  'X' -> X@24:17 in=(anonymous)@24:89
+24:100-24:101  expr  'V' -> V@24:57 in=ptr@24:84
+25:15-25:18  expr  'ptr' -> ptr<int, nullptr>@24:84 found=ptr@24:84 in=static_assert@25:1 adl-ns= routes=ord(::->ptr@24:84)
+28:40-28:41  type  'T' -> T@27:17 in=(anonymous)@28:41
+28:43-28:44  type  'X' -> X@28:19 in=(anonymous)@28:44
+28:99-28:100  type  'X' -> X@28:19 in=(anonymous)@28:100
+28:111-28:112  expr  'V' -> V@28:62 in=S::no@28:96
+30:15-30:16  nns  'S' -> S@27:27 in=static_assert@30:1 routes=ord(::->S@27:27)
+30:23-30:25  expr  'no' -> S<int>::no<char, nullptr>@28:96 found=S<int>::no@28:96 q=30:15 in=static_assert@30:1
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #3), al::value-parameter-0-1@12:84::(lambda #4)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #2){}> rows=2 unaccounted=0 cert=1
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #3), al::value-parameter-0-1@12:84::(lambda #4)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #2){}> place=written:template@15:20
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #3), al::value-parameter-0-1@12:84::(lambda #4)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #2){}> made=spec:14:27-14:28 member 'a' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::a@9:42 spec=al@14:7
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #3), al::value-parameter-0-1@12:84::(lambda #4)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #2){}> made=spec:14:42-14:43 member 'b' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::b@9:47 spec=al@14:7
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #3), al::value-parameter-0-1@12:84::(lambda #4)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #2){}> root[0]=P<P<decltype(P<(lambda), (lambda)>{{}, {}}.a), decltype(P<(lambda), (lambda)>{{}, {}}.b)>, decltype((lambda){})>
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #5), al::value-parameter-0-1@12:84::(lambda #6)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #3){}> rows=2 unaccounted=0 cert=1
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #5), al::value-parameter-0-1@12:84::(lambda #6)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #3){}> place=written:template@15:48
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #5), al::value-parameter-0-1@12:84::(lambda #6)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #3){}> made=spec:14:27-14:28 member 'a' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::a@9:42 spec=al@14:7
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #5), al::value-parameter-0-1@12:84::(lambda #6)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #3){}> made=spec:14:42-14:43 member 'b' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::b@9:47 spec=al@14:7
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #5), al::value-parameter-0-1@12:84::(lambda #6)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #3){}> root[0]=P<P<decltype(P<(lambda), (lambda)>{{}, {}}.a), decltype(P<(lambda), (lambda)>{{}, {}}.b)>, decltype((lambda){})>
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #7), al::value-parameter-0-1@12:84::(lambda #8)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #4){}> rows=2 unaccounted=0 cert=1
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #7), al::value-parameter-0-1@12:84::(lambda #8)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #4){}> place=written:template@15:76
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #7), al::value-parameter-0-1@12:84::(lambda #8)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #4){}> made=spec:14:27-14:28 member 'a' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::a@9:42 spec=al@14:7
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #7), al::value-parameter-0-1@12:84::(lambda #8)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #4){}> made=spec:14:42-14:43 member 'b' -> P<(lambda at closure-in-own-parameter.cpp:12:31), (lambda at closure-in-own-parameter.cpp:12:62)>::b@9:47 spec=al@14:7
+keys  key=alias:al@14:7<int, P<al::value-parameter-0-1@12:84::(lambda #7), al::value-parameter-0-1@12:84::(lambda #8)>{{}, {}}, al::value-parameter-0-2@13:41::(lambda #4){}> root[0]=P<P<decltype(P<(lambda), (lambda)>{{}, {}}.a), decltype(P<(lambda), (lambda)>{{}, {}}.b)>, decltype((lambda){})>
+keys  key=constexpr-body:ptr@24:84<int, (const ptr(type-parameter-0-0) -> int template<type-parameter-0-0, (const decltype((enclosing function)::value-parameter-0-1@24:57::(lambda #1)) *)value-parameter-0-1>::value-parameter-0-1@24:57::(lambda #2) *)nullptr> rows=0 unaccounted=0 cert=1
+keys  key=constexpr-body:ptr@24:84<int, (const ptr(type-parameter-0-0) -> int template<type-parameter-0-0, (const decltype((enclosing function)::value-parameter-0-1@24:57::(lambda #1)) *)value-parameter-0-1>::value-parameter-0-1@24:57::(lambda #2) *)nullptr> place=written:expr@25:15
+keys  key=nttp-type:al@14:7<int>#1 rows=0 unaccounted=1 diverged cert=0
+keys  key=nttp-type:al@14:7<int>#1 place=written:template@15:20
+keys  key=nttp-type:al@14:7<int>#1 place=written:template@15:48
+keys  key=nttp-type:al@14:7<int>#1 place=written:template@15:76
+keys  key=nttp-type:al@14:7<int>#1 root[0]=P<decltype(...), decltype(...)>
+token-less  15:28  converting-ctor -> (lambda)::(lambda)@12:31 in=static_assert@15:1 how=member
+token-less  15:28  converting-ctor -> (lambda)::(lambda)@12:62 in=static_assert@15:1 how=member
+token-less  15:28  converting-ctor -> (lambda)::(lambda)@13:20 in=static_assert@15:1 how=member
+token-less  15:56  converting-ctor -> (lambda)::(lambda)@12:31 in=static_assert@15:1 how=member
+token-less  15:56  converting-ctor -> (lambda)::(lambda)@12:62 in=static_assert@15:1 how=member
+token-less  15:56  converting-ctor -> (lambda)::(lambda)@13:20 in=static_assert@15:1 how=member
+token-less  15:84  converting-ctor -> (lambda)::(lambda)@12:31 in=static_assert@15:1 how=member
+token-less  15:84  converting-ctor -> (lambda)::(lambda)@12:62 in=static_assert@15:1 how=member
+token-less  15:84  converting-ctor -> (lambda)::(lambda)@13:20 in=static_assert@15:1 how=member
+token-less  21:86  builtin-conversion -> (builtin) in=cc@21:68 how=builtin
+token-less  21:104  builtin-conversion -> (builtin) in=cc@21:68 how=builtin
+token-less  24:61  builtin-conversion -> (builtin) in=ptr@24:84 spec=ptr<int, nullptr>@24:84 how=builtin
+token-less  24:100  builtin-conversion -> (builtin) in=ptr@24:84 spec=ptr<int, nullptr>@24:84 how=builtin
+token-less  24:102  builtin-conversion -> (builtin) in=ptr@24:84 spec=ptr<int, nullptr>@24:84 how=builtin
+token-less  24:105  builtin-conversion -> (builtin) in=ptr@24:84 spec=ptr<int, nullptr>@24:84 how=builtin
+token-less  25:18  builtin-conversion -> (builtin) in=static_assert@25:1 how=builtin
+token-less  28:66  builtin-conversion -> (builtin) in=S<int>::no@28:96 spec=S<int>::no<char, nullptr>@28:96 how=builtin
+token-less  28:111  builtin-conversion -> (builtin) in=S::no@28:96 spec=S<int>::no<char, nullptr>@28:96 how=builtin
+token-less  28:113  builtin-conversion -> (builtin) in=S::no@28:96 spec=S<int>::no<char, nullptr>@28:96 how=builtin
+token-less  28:116  builtin-conversion -> (builtin) in=S::no@28:96 spec=S<int>::no<char, nullptr>@28:96 how=builtin
+token-less  30:25  builtin-conversion -> (builtin) in=static_assert@30:1 how=builtin

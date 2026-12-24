@@ -20760,7 +20760,15 @@ canonical target or value; and expression printer coverage includes
 `new`, `delete`, and parenthesized initializer lists (`ParenListExpr`).
 An unnamed tag identifies its first
 declarator or enumerator when available. A closure identifies its owner
-and numbered instance. An owner distinguishes repeated declarations in
+and numbered instance. A template parameter as an owner displays its
+type before its depth and index. A type that contains one of the
+parameter's own closures (`decltype([] {}) V`) is left out there, for its
+text would begin with the same owner, and the place where the parameter is
+declared follows instead (`value-parameter-0-0@4:28::(lambda #1)`,
+WP-6265); two function templates can differ in nothing else. No name
+contains itself otherwise: a declaration that is named inside its own name
+more than 16 times, with no function signature or parameter between, is an internal
+error that gives its place. An owner distinguishes repeated declarations in
 the same scope by their ordinal. When the owner does not identify the
 type, the header uses the written-reference position format, including
 macro locations when applicable. Numbers for closures in default

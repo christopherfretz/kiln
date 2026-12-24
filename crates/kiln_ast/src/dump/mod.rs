@@ -471,7 +471,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 key: false,
                 subst_key_args: false,
                 subst_names: None,
-                subst_function_frame: None,
+                key_frames: None,
                 positional_template_parms: false,
                 param_positions: false,
                 spans: None,
