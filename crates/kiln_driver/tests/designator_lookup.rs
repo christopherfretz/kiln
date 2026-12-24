@@ -35,7 +35,7 @@ fn lookup_in_a_unit_with_static_init_facts() {
          int use() { V<long> q; return q.f() + V<int>::m; }",
         &["-std=c++20", "-fkiln-static-init-facts"],
         |tu| {
-            let found = designator_lookup(tu, "use()", DesignatorOptions::default());
+            let found = designator_lookup(tu, "::use()", DesignatorOptions::default());
             assert_eq!(found.unwrap().len(), 1);
         },
     );
