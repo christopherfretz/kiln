@@ -267,6 +267,13 @@ pub(crate) struct RunState {
     /// (WP-3772): memo lookups require verified entries, and `pending_rej`
     /// isolates per-call `FoldFlags`.
     pub checking: bool,
+    /// The run is a checked silent fold's own evaluation
+    /// (`Oven::try_fold_checked`, `fold_rvalue_checked`,
+    /// `fold_manifest_checked`): it reports what a `__builtin_constant_p`
+    /// conditional relied on too, which the compiler's evaluations forget
+    /// ([`crate::Oven::drop_fold_notes`]). False in the initializer of a
+    /// variable it reads, whose flags are kept for every reader (WP-5584).
+    pub keep_notes: bool,
     /// Behaviours a checked evaluation rejects that this run relied on
     /// (spec/oven.md "Checked silent folds", WP-3772).
     pub rejected: crate::FoldFlags,

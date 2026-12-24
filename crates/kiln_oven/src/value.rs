@@ -2666,6 +2666,7 @@ impl Oven {
             self.run.contracts_off,
             self.run.depth_base,
             self.run.maxd,
+            self.run.keep_notes,
             self.run.rejected,
         );
         let saved_lax = (self.run.lax, self.mem.lax);
@@ -2699,6 +2700,7 @@ impl Oven {
         // Its own initialization: its contract assertions are evaluated
         // ([expr.const.init]/4.1 ignores only the variable's own).
         self.run.contracts_off = false;
+        self.run.keep_notes = false;
         self.run.rejected = crate::FoldFlags::NONE;
         self.mem.clear_rejected();
         // Computing a variable's value for a read is a hidden, second
@@ -2758,6 +2760,7 @@ impl Oven {
             self.run.contracts_off,
             self.run.depth_base,
             self.run.maxd,
+            self.run.keep_notes,
             self.run.rejected,
         ) = saved;
         (self.run.lax, self.mem.lax) = saved_lax;
@@ -2928,6 +2931,7 @@ impl Oven {
                 oven.run.ub_check,
                 oven.run.contracts_off,
                 oven.run.checking,
+                oven.run.keep_notes,
                 oven.mem.check_mask,
                 oven.run.rejected,
                 oven.run.lax,
@@ -2958,6 +2962,7 @@ impl Oven {
             oven.run.charge_var_init = false;
             oven.run.var_limit = None;
             oven.run.checking = true;
+            oven.run.keep_notes = false;
             oven.mem.set_checking(true);
             oven.run.rejected = crate::FoldFlags::NONE;
             // Derive lax mode solely from the variable's own evaluation mode
@@ -2987,6 +2992,7 @@ impl Oven {
                 oven.run.ub_check,
                 oven.run.contracts_off,
                 oven.run.checking,
+                oven.run.keep_notes,
                 oven.mem.check_mask,
                 oven.run.rejected,
                 oven.run.lax,

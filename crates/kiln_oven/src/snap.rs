@@ -38,7 +38,7 @@
 //! | `clang_compat`, `cxx_year` | configuration | `-fclang-compat=`, `-std=` (sema also sets both before every evaluation) |
 //! | `hooks` | configuration + transient | the trace and profile switches and sink (`-ftime-trace`, `-fconstexpr-stats`, `-fconstexpr-profile`); no call mark open |
 //! | `step_stop`, `sess` | transient, at rest | the step budget; no evaluation session open (spec/eval-session.md §11) |
-//! | `cev_warn_next`, `ub_check_next`, `contracts_off_next`, `potential_next`, `plain_next`, `void_next`, `addr_next`, `unchecked_next` | transient, at rest | set by a caller just before one evaluation: false / `None` |
+//! | `cev_warn_next`, `ub_check_next`, `contracts_off_next`, `potential_next`, `plain_next`, `void_next`, `addr_next`, `unchecked_next`, `keep_notes_next` | transient, at rest | set by a caller just before one evaluation: false / `None` |
 //! | `fold_float_ub`, `addr_int`, `fold_leaks`, `fold_notes`, `fold_c_static` | transient, at rest | set by codegen around its folds: false |
 //! | `srcloc_root`, `bound_obj`, `let_pending` | transient, at rest | `None`, empty |
 //! | `stack`, `cleanups`, `ctx_depth` | transient, at rest | empty, 0: no evaluation runs |
@@ -176,6 +176,7 @@ impl Oven {
         }
         let next = [
             ("checking_next", self.checking_next),
+            ("keep_notes_next", self.keep_notes_next),
             ("cev_warn_next", self.cev_warn_next),
             ("ub_check_next", self.ub_check_next),
             ("contracts_off_next", self.contracts_off_next),
@@ -252,6 +253,7 @@ impl Oven {
             host: _,
             cxx_year: _,
             checking_next: _,
+            keep_notes_next: _,
             has_unverified_vars: _,
             last_rejected: _,
             type_rej_cache: _,
