@@ -492,7 +492,7 @@ impl Client {
             let spawned =
                 std::thread::Builder::new().name("jobserver".into()).spawn(move || helper(&p));
             if let Err(e) = spawned {
-                let warning = pool.failed(&mut st, format!("cannot start jobserver helper ({e})"));
+                let warning = pool.failed(&mut st, &format!("cannot start jobserver helper ({e})"));
                 drop(st);
                 say_warning(warning);
                 st = pool.lock();
@@ -593,7 +593,7 @@ impl Pool {
     /// warning, which the caller prints once the lock is released
     /// ([`say_warning`]): a message that blocks must hold up nobody.
     #[must_use]
-    fn failed(&self, st: &mut State, why: String) -> Option<String> {
+    fn failed(&self, st: &mut State, why: &str) -> Option<String> {
         if std::mem::replace(&mut st.broken, true) {
             return None;
         }
@@ -606,7 +606,7 @@ impl Pool {
     #[must_use]
     fn write_failed(&self, st: &mut State, e: &std::io::Error) -> Option<String> {
         let path = self.path.display();
-        self.failed(st, format!("lost a jobserver token: write to {path} failed ({e})"))
+        self.failed(st, &format!("lost a jobserver token: write to {path} failed ({e})"))
     }
 
     /// Waits for one token from the job server. The read blocks: with looks
@@ -723,7 +723,7 @@ fn helper(pool: &Pool) {
                 };
                 let path = pool.path.display();
                 let warning =
-                    pool.failed(&mut st, format!("jobserver read from {path} failed ({why})"));
+                    pool.failed(&mut st, &format!("jobserver read from {path} failed ({why})"));
                 drop(st);
                 say_warning(warning);
                 return;

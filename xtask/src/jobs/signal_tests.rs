@@ -213,6 +213,22 @@ pub(super) fn has_thread(pid: u32, name: &str) -> bool {
         .any(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.trim_end() == name))
 }
 
+fn probe_command(case: &Case, dir: &Path, pool: &Path) -> Command {
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--exact", "jobs::signal_tests::probe", "--nocapture", "--test-threads=1", "-q"])
+        .env(PROBE, case.phase)
+        .env(PROBE_DIR, dir)
+        .env("MAKEFLAGS", format!("--jobserver-auth=fifo:{}", pool.display()))
+        .env_remove(LIMITS)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    if let Some((reap, term, bound)) = case.limits {
+        cmd.env(LIMITS, format!("{reap},{term},{bound}"));
+    }
+    cmd
+}
+
 fn run(case: &Case) -> Outcome {
     let tag = format!(
         "{}-{}-{}{}{}{}",
@@ -234,19 +250,7 @@ fn run(case: &Case) -> Outcome {
     let mut server = case.terminal.then(|| Server::start(POOL, &[]).expect("a terminal"));
     let pool = server.as_ref().map_or(&fifo, |s| &s.path);
 
-    let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.args(["--exact", "jobs::signal_tests::probe", "--nocapture", "--test-threads=1", "-q"])
-        .env(PROBE, case.phase)
-        .env(PROBE_DIR, &dir)
-        .env("MAKEFLAGS", format!("--jobserver-auth=fifo:{}", pool.display()))
-        .env_remove(LIMITS)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    if let Some((reap, term, bound)) = case.limits {
-        cmd.env(LIMITS, format!("{reap},{term},{bound}"));
-    }
-    let mut child = cmd.spawn().unwrap();
+    let mut child = probe_command(case, &dir, pool).spawn().unwrap();
     let pid = child.id();
     let mut pipe = child.stderr.take();
     let marker = marker(&dir);
