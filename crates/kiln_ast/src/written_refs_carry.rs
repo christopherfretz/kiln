@@ -1870,6 +1870,23 @@ impl Ast {
         })
     }
 
+    /// The list of trivial checks (§18.14.4, WP-6214): strictly sorted, each
+    /// entry a declaration and an argument list of this AST, and none in a
+    /// table without keys.
+    fn check_trivial_checks(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        use crate::ids::{RawId as _, space};
+        let checks = &s.subst_trivial_checks;
+        if !(s.keys_on || checks.is_empty()) || !checks.windows(2).all(|w| w[0] < w[1]) {
+            return Err("a trivial check out of order");
+        }
+        let bounds = self.id_bounds();
+        let in_space = |sp: usize, i: u32| i != 0 && i as usize <= bounds[sp];
+        let known = |&(d, args): &(DeclId, ArgListId)| {
+            in_space(space::DECL, d.raw()) && in_space(space::ARG_LIST, args.raw())
+        };
+        checks.iter().all(known).then_some(()).ok_or("a trivial check's handle out of range")
+    }
+
     /// The untyped payload of each carried substitution key (§18.14.5): a
     /// `DefaultArg`'s parameter is a declaration, a `PartialMatch`'s
     /// deduced list 0 or an argument list, both in this AST's arenas; and
@@ -1937,10 +1954,7 @@ impl Ast {
         if !tagged(&s.subst_deduction_failed_regions, false) {
             return Err("a failed deduction region out of order or out of range");
         }
-        let checks = &s.subst_trivial_checks;
-        if !(s.keys_on || checks.is_empty()) || !checks.windows(2).all(|w| w[0] < w[1]) {
-            return Err("a trivial check out of order");
-        }
+        self.check_trivial_checks(s)?;
         if !s.subst_fn_sig_keys.iter().all(|(d, _)| in_space(space::DECL, d.index())) {
             return Err("a function signature key's specialization declaration out of range");
         }
@@ -1962,13 +1976,6 @@ impl Ast {
         });
         if !spelling_ok {
             return Err("a key spelling's handle out of range");
-        }
-        let trivial_ok = s.subst_trivial_checks.iter().all(|&(d, args)| {
-            in_space(space::DECL, crate::ids::RawId::raw(d))
-                && in_space(space::ARG_LIST, crate::ids::RawId::raw(args))
-        });
-        if !trivial_ok {
-            return Err("a trivial check's handle out of range");
         }
         let ded_ok = s.subst_deduction_inputs.iter().all(|d| {
             in_space(space::DECL, crate::ids::RawId::raw(d.template))
@@ -2990,7 +2997,7 @@ mod tests {
 
     /// An AST with one argument list (`<>`), for keys (ids are
     /// range-checked against the reading AST).
-    fn with_args() -> (Ast, crate::ids::ArgListId) {
+    fn with_args() -> (Ast, ArgListId) {
         let mut ast = new_ast();
         let l = ast.types.arg_list(&[]);
         (ast, l)
@@ -3341,7 +3348,7 @@ mod tests {
         }
     }
 
-    fn with_deduction_template() -> (Ast, crate::ids::ArgListId, DeclId) {
+    fn with_deduction_template() -> (Ast, ArgListId, DeclId) {
         let (mut ast, args) = with_args();
         let head = crate::DeclHead::new(ast.tu, DeclName::EMPTY, Loc::INVALID);
         let param = ast.builder().template_type_parm(head, 0, 0, false, false);
@@ -3711,7 +3718,7 @@ mod tests {
         // argument lists, expressions or types; payload bits a tag does
         // not use.
         let bad_slots = [
-            RootSlot::args(crate::ids::ArgListId::new(999)),
+            RootSlot::args(ArgListId::new(999)),
             RootSlot { tag: RootTag::Args, a: l.index(), b: 1 },
             RootSlot { tag: RootTag::NotReached, a: 1, b: 0 },
         ];

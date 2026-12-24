@@ -269,7 +269,7 @@ fn two_modules_with_the_same_check() {
 
 /// An image from the version before the list is refused: the module is
 /// replayed, and its checks are made again. (The PCH: `section_header` in
-/// pch_snapshot.rs.)
+/// `pch_snapshot.rs`.)
 #[test]
 fn an_image_without_the_list_is_replayed() {
     use kiln_pp::bmi;
