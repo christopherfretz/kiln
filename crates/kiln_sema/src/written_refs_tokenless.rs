@@ -337,7 +337,7 @@ impl Sema<'_, '_> {
     ) -> (AdlSetId, Arc<CallLookup>) {
         let l = self
             .kept_call_lookup(dn, loc, args)
-            .unwrap_or_else(|| self.made_call_lookup(dn, vec![dn], args, loc));
+            .unwrap_or_else(|| self.made_call_lookup(dn, &[dn], args, loc));
         let set = self.adl_set_of_lookup(&l);
         (self.ast.written_refs.intern_adl(set), l)
     }

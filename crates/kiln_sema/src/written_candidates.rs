@@ -93,7 +93,9 @@ impl CallLookups {
         v.push(l);
     }
 
-    /// Forgets the records of the frames deeper than `depth`.
+    /// Forgets the records of the frames deeper than `depth`. This only
+    /// saves memory: a record is found by its operands, and an expression
+    /// is an operand of one construct.
     pub(crate) fn leave(&mut self, depth: usize) {
         while self.0.last().is_some_and(|l| l.depth > depth) {
             self.0.pop();
@@ -180,27 +182,30 @@ impl Sema<'_, '_> {
         }
         let rewrites = ops.len() == 2 && self.std >= kiln_lex::Std::Cxx20;
         let names = search_names(op, rewrites).into_iter().flatten().map(DeclName::operator);
-        self.made_call_lookup(DeclName::operator(op), names.collect(), ops, loc)
+        let names: Vec<_> = names.collect();
+        self.made_call_lookup(DeclName::operator(op), &names, ops, loc)
     }
 
     /// A lookup made at a row's site for a resolution that left none.
     pub(crate) fn made_call_lookup(
         &mut self,
         name: DeclName,
-        names: Vec<DeclName>,
+        names: &[DeclName],
         ops: &[ExprId],
         loc: Loc,
     ) -> Arc<CallLookup> {
         let decls = self.inst_oper_mark(loc).unwrap_or(self.ast.decls.len());
         let assoc = self.adl_associated_set_with_bringers(ops, loc);
         let mut adl = Vec::with_capacity(names.len());
-        for &n in &names {
+        for &n in names {
             let mut all = Vec::new();
             let _ = self.adl_lookup_in(n, &assoc, &mut Vec::new(), false, Some(&mut all));
             adl.push((n, all));
         }
+        // The set is marked in any case; the other causes are named beside
+        // it for the reader, who tells them apart.
         let held: Vec<Cand> = adl.iter().flat_map(|(_, l)| l.iter().copied()).collect();
-        let flags = FOUND_INCOMPLETE_UNRECORDED | self.adl_unsearched(&names, ops, &assoc, &held);
+        let flags = FOUND_INCOMPLETE_UNRECORDED | self.adl_unsearched(names, ops, &assoc, &held);
         Arc::new(CallLookup {
             depth: 0,
             loc,

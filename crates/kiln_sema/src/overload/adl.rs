@@ -172,8 +172,9 @@ impl Sema<'_, '_> {
     /// ([basic.lookup.argdep]/3), as g++ takes it and clang does not: the
     /// class template specializations with dependent arguments in the type
     /// of a function template of an overload set, the class of a non-static
-    /// member function in the address of a set, and the namespace of a
-    /// closure type `assoc` left out as a template's (WP-6086).
+    /// member function a set names, with `&` or without it (a static one of
+    /// the set may be meant), and the namespace of a closure type `assoc`
+    /// left out as a template's (WP-6086).
     fn named_by_arguments(&self, args: &[ExprId], assoc: &AssocSet) -> AssocSet {
         let mut more = AssocSet::default();
         let meta = || self.std_meta_assoc();
@@ -185,14 +186,12 @@ impl Sema<'_, '_> {
                 }
                 continue;
             }
-            let addr = x != self.ignore_parens(a);
             for d in self.overload_members(x) {
                 let d = self.templated_or_self(self.ast.strip_shadow(d));
                 if let Some(t) = self.ast.decls.get(d).ty() {
                     kiln_ast::assoc::add_type_named(&self.ast, t, &mut more, &meta);
                 }
-                if addr
-                    && self.is_implicit_object_member(d)
+                if self.is_implicit_object_member(d)
                     && let Some(c) = self.ast.decls.get(d).ctx()
                 {
                     kiln_ast::assoc::add_class_associated(&self.ast, c, &mut more, &meta);
@@ -206,7 +205,7 @@ impl Sema<'_, '_> {
     /// names.
     fn overload_members(&self, x: ExprId) -> Vec<DeclId> {
         if self.ast.exprs.get(x).kind() == kiln_ast::expr::ExprKind::UnresolvedLookupExpr {
-            return self.ast.unresolved_decls(x).to_vec();
+            return self.ast.unresolved_decls(x);
         }
         self.member_overload(x)
             .and_then(|m| self.ovl.members.get(&m))

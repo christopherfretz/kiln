@@ -19195,7 +19195,12 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
-            self.note_repeat_candidates(existing, &s.rows);
+            // Only the verifier's repeat with dependent arguments
+            // (`shadow_dependent`) finds its key here: another scope records
+            // when its key is not committed, and while it is open a second
+            // one of the same key does not record. Substituting dependent
+            // arguments that fails is an error of the program, not a trial,
+            // so its candidates are not added (spec/ast.md §18.14.12).
             let committed = self.ast.written_refs.subst_rows(existing);
             let binding_differs = s.rows.iter().any(|r| {
                 let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
@@ -20329,17 +20334,15 @@ impl Sema<'_, '_> {
     /// The same for one lookup of `entry` in a repeat that records no rows
     /// (a `Skip` scope), whose associated set `set` makes; nothing in any
     /// other scope. A trial in such a scope looks up at the same point as
-    /// the repeat itself, so what it finds need not be told apart. The
-    /// matches an image build runs again are not the importer's: their keys
-    /// come from the image (spec/ast.md §18.14.5).
+    /// the repeat itself, so what it finds need not be told apart. Nor need
+    /// the matches an image build runs again: a unit with a dependent name
+    /// outside function bodies, as a key's rows with candidates have, gets
+    /// no image.
     pub(crate) fn note_skip_repeat_candidates(
         &mut self,
         entry: WrittenRefId,
         set: impl FnOnce(&mut Self) -> kiln_ast::written_refs::AdlSet,
     ) {
-        if self.key_scopes.image_builds != 0 {
-            return;
-        }
         let Some(owner) = self.written_key_owner() else { return };
         let s = &self.key_scopes.scopes[owner.0 as usize];
         if s.mode != KeyMode::Skip {
@@ -23852,7 +23855,7 @@ pub(crate) mod tests {
         });
     }
 
-    fn entry(sema: &mut Sema<'_, '_>) -> WrittenRefId {
+    pub(crate) fn entry(sema: &mut Sema<'_, '_>) -> WrittenRefId {
         sema.ast
             .written_refs
             .push(WrittenRef {
@@ -23869,7 +23872,7 @@ pub(crate) mod tests {
             .expect("on")
     }
 
-    fn row(w: WrittenRefId, d: DeclId) -> SubstRef {
+    pub(crate) fn row(w: WrittenRefId, d: DeclId) -> SubstRef {
         SubstRef {
             entry: w,
             entity: Some(d),

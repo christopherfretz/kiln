@@ -588,7 +588,7 @@ struct O { template <class T> struct V {}; };
 struct G {};
 void od(int);
 namespace n {
-struct S { void m(int); void m(long); template <class T> void one(T); static void s(int); static void s(long); };
+struct S { void m(int); void m(long); template <class T> void one(T); template <class T> auto deduced(T) { return 1; } static void s(int); static void s(long); static void mix(int); void mix(long); };
 struct D : S {};
 }
 int touch(void (n::S::*)(int), int);
@@ -615,6 +615,10 @@ int touch(void (n::S::*)(int), int);
         ("", "touch(&n::S::m, 1)"),
         ("", "touch(&n::D::m, 1)"),
         ("", "touch(&n::S::one, 1)"),
+        ("", "touch(&n::S::deduced<int>, 1)"),
+        // The static one is meant; g++ takes the class of the other all the same.
+        ("", "touch(n::S::mix, 1)"),
+        ("", "touch(&n::S::mix, 1)"),
     ];
     let whole = [
         ("template <class T> void od(T, T *);", "touch(od, 1)"),
@@ -624,6 +628,8 @@ int touch(void (n::S::*)(int), int);
         ("template <class T = acme::E> void od(T *);", "touch(od, 1)"),
         ("", "touch(n::S::s, 1)"),
         ("", "touch(&n::S::s, 1)"),
+        // Its type is known before the lookup, and names the class.
+        ("", "touch(&n::S::one<int>, 1)"),
         // Another operand has the namespace searched already.
         ("void od(acme::E); template <class T> void od(acme::Box<T>);", "touch(od, 1)"),
     ];
@@ -665,6 +671,8 @@ template <class T> int spec(T);
         friend("friend int touch(E);"),
         friend("friend int o::other(int);"),
         friend("friend int o::M::touch(int);"),
+        // Names a specialization, which no lookup finds.
+        friend("friend int o::touch<int>(int, int *);"),
         friend("friend o::M;"),
         // Ordinary lookup finds it.
         friend("friend int ::touch(...);"),
@@ -884,7 +892,7 @@ fn sets(dump: &str, at: &str) -> Vec<String> {
         let mut out = parts.next().unwrap().to_owned();
         for p in parts {
             // `<file>:<line>:<column>`, then what follows it.
-            out.push_str(&p[p.find([',', ')']).unwrap()..]);
+            out.push_str(&p[p.find([',', ')', '~']).unwrap()..]);
         }
         out
     };
@@ -947,6 +955,31 @@ template <class T> int operator<<(B, T);
 template <class T> int h(long);
 int x = sizeof(B{} << h<c::K>);
 ";
+    /// Neither `operator co_await` takes the awaiter.
+    const AWAIT: &str = "\
+namespace std {
+template <class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class = void> struct coroutine_handle {
+  static coroutine_handle from_address(void *) noexcept;
+  operator coroutine_handle<>() const noexcept;
+};
+}
+namespace n {
+struct Ready {
+  bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; void await_resume() noexcept;
+};
+struct X {};
+Ready operator co_await(X);
+}
+n::Ready operator co_await(n::X &);
+struct task {
+  struct promise_type {
+    task get_return_object(); void return_void(); void unhandled_exception();
+    n::Ready initial_suspend() noexcept; n::Ready final_suspend() noexcept;
+  };
+};
+task one() { co_await n::Ready{}; }
+";
     // The default argument is instantiated between the resolution of
     // `S - S` and its row, and resolves more operators than are kept.
     let many = format!(
@@ -956,7 +989,8 @@ int x = sizeof(B{} << h<c::K>);
         " << 1".repeat(130)
     );
     let both = "ord(cf,cf)+adl()";
-    let cases: [(&str, &str, &[&str]); 9] = [
+    let await_both = "ord(operator co_await)+adl(n::operator co_await)";
+    let cases: [(&str, &str, &[&str]); 10] = [
         (LEADING_RETURN, "  'cf' -> ", &[both, both]),
         (RANGE_FOR, "  range-ne -> ", &["ord(operator!=)+adl(n::operator!=)"]),
         (RANGE_FOR, "  range-inc -> ", &["ord()+adl(n::operator++)"]),
@@ -966,6 +1000,7 @@ int x = sizeof(B{} << h<c::K>);
         (MEMBER_TEMPLATE_ID, "  'two' -> ", &["ord(two)+adl()+incomplete:template-id"]),
         (OPERATOR_OPERAND, "  '<<' -> ", &["ord(operator<<)+incomplete:template-id"]),
         (&many, "  '-' -> ", &["ord(operator-)"]),
+        (AWAIT, "  operator-co-await -> ", &[await_both, await_both]),
     ];
     let dir = scratch("wp5763-own-path");
     for (src, at, expect) in cases {
@@ -1011,6 +1046,82 @@ export inline int f() { int s = 0; for (int v : n::R{}) s += v; return s; }
         for (role, op) in [("range-ne", "!="), ("range-inc", "++"), ("range-deref", "*")] {
             let expect = format!("ord(operator{op})+adl(n::operator{op})");
             assert_eq!(sets(&used.stdout, &format!("  {role} -> ")), [expect], "{compat}");
+        }
+    }
+}
+
+/// Two candidates found through a using-declaration in a function body. The
+/// image carries the shadow of the selected one only; the other reaches the
+/// importer as the function itself, not as a lost candidate.
+#[test]
+fn a_module_image_keeps_a_candidate_whose_shadow_it_lacks() {
+    let dir = scratch("wp5763-image-shadow");
+    let unit = "export module s;\nnamespace n { struct X {}; int size(X); int size(int); }\n\
+                export inline int f() { using n::size; return size(1); }\n";
+    std::fs::write(dir.join("s.cppm"), unit).unwrap();
+    std::fs::write(dir.join("imp.cpp"), "import s;\nint g;\n").unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let made = ["-std=c++20", compat, "-fkiln-bmi-image", "-fkiln-written-refs"];
+        kiln(&dir, &[&made[..], &["--precompile", "s.cppm", "-o", "s.pcm"]].concat());
+        let read = ["-v", "-fmodule-file=s=s.pcm", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let used = kiln(&dir, &[&made[..], &read[..], &["imp.cpp"]].concat());
+        assert!(used.stderr.contains("imported 's' from its declaration image"));
+        assert_eq!(
+            sets(&used.stdout, "expr  'size' -> "),
+            ["ord(n::size,n::size~size)+adl()"],
+            "{compat}"
+        );
+    }
+}
+
+/// A repeat of a substitution whose key is made already keeps no rows; what
+/// its lookups found beside is added to the key's (spec/ast.md §18.14.12).
+/// In the file a client reads, which no verifier has changed, and in a dump
+/// of the source, which has one.
+#[test]
+fn a_repeated_substitution_adds_what_it_found() {
+    /// The specialization of `h` is made and rejected twice: `Wrap<U> &&`
+    /// does not take a `const` rvalue.
+    const REJECTED: &str = "\
+struct X {};
+int g(X);
+template <class T> struct Wrap {};
+template <class W, class U, bool V = requires { g(U{}); }> int h(W, Wrap<U> &&);
+template <class W, class U> int h(W, const Wrap<U> &);
+int use1(const Wrap<X> &a) { return h<int>(0, static_cast<const Wrap<X> &&>(a)); }
+int g(X, int, int);
+int use2(const Wrap<X> &b) { return h<int>(0, static_cast<const Wrap<X> &&>(b)); }
+";
+    let alias = |expr: &str, later: &str| {
+        format!(
+            "namespace acme {{ struct E {{}}; int touch(E); int operator+(E, E); }}\n\
+             template <bool> struct on {{}};\n\
+             template <class T> using Big = typename on<(sizeof({expr}) > 100)>::type;\n\
+             template <class T, class = Big<T>> int al(T);\nint al(...);\n\
+             int a = al(acme::E{{}});\nnamespace acme {{ {later} }}\nint b = al(acme::E{{}});\n"
+        )
+    };
+    let call = alias("touch(T{})", "int touch(E, long);");
+    let operator = alias("T{} + T{}", "template <class T> int operator+(E, T *);");
+    let dir = scratch("wp5763-repeats");
+    std::fs::write(dir.join("use.cpp"), "int used;\n").unwrap();
+    for (src, name, expect) in [
+        (REJECTED, "  'g' -> ", "adl(g,g)"),
+        (&call, "  'touch' -> ", "adl(acme::touch,acme::touch)"),
+        (&operator, "  '+' -> ", "adl(acme::operator+,acme::operator+)"),
+    ] {
+        std::fs::write(dir.join("t.h"), src).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let made = ["-std=c++20", compat, "-w", "-fkiln-written-ref-keys"];
+            kiln(&dir, &[&made[..], &["-x", "c++-header", "t.h", "-o", "t.h.pch"]].concat());
+            let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+            for from in [&["-include-pch", "t.h.pch"][..], &["-include", "t.h"]] {
+                let out = kiln(&dir, &[&made[..], &dump[..], from, &["use.cpp"]].concat());
+                let keyed =
+                    out.stdout.lines().filter(|l| l.contains(" key=") && !l.starts_with("keys"));
+                let keyed = keyed.collect::<Vec<_>>().join("\n");
+                assert_eq!(sets(&keyed, name), [expect], "{compat} {from:?}:\n{src}");
+            }
         }
     }
 }

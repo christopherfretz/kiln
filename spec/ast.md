@@ -19698,8 +19698,10 @@ absent.
     ([basic.lookup.argdep]/3 associates it; clang 19 and 22 and kiln
     leave function templates out, g++ 13, 14 and 16 search what their
     types name): `an_overload_set_that_names_more_is_marked`;
-  - an argument is the address of a set of overloaded non-static member
-    functions, `&S::m`: g++ searches the namespace of the class
+  - an argument is a set of member functions, one of them non-static:
+    `&S::m` with `m` overloaded, `&S::m<int>` of a member template whose
+    return type is deduced, or `S::m` where the static one is meant: g++
+    searches the namespace of the class
     (`an_overload_set_that_names_more_is_marked`);
   - an associated class befriends a function or function template of the
     searched name that the set does not hold, in a namespace that is

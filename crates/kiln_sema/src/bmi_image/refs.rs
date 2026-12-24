@@ -963,15 +963,10 @@ impl Writer<'_, '_, '_> {
             set.namespaces().iter().chain(set.classes()).chain(set.enums()).copied().collect();
         let bringer_ends = set.bringer_ends_raw().to_vec();
         let bringer_ids: Vec<DeclId> = set.bringers_raw().to_vec();
-        let candidates: Vec<FoundDecl> =
-            set.found().map_or(Vec::new(), |f| self.s.ast.written_refs.found_set(f).decls.to_vec());
         let found = set.found();
         let list = all.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
         let bringers =
             bringer_ids.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
-        for e in candidates {
-            let _ = self.ref_key_word(e.decl);
-        }
         let found = found.map_or(NONE, |f| self.ref_candidates(f, memos, out));
         let i = out.sets.len() as u32;
         out.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers, found });
@@ -6606,10 +6601,7 @@ impl Sema<'_, '_> {
         let decls: Vec<FoundDecl> = f
             .decls
             .iter()
-            .filter_map(|&[d, g]| {
-                let raw_d = dec(d)?;
-                Some(FoundDecl { decl: self.ast.first(raw_d), found: dec(g).unwrap_or(raw_d) })
-            })
+            .filter_map(|&[d, g]| Some(FoundDecl { decl: self.ast.first(dec(d)?), found: dec(g)? }))
             .collect();
         let lost = decls.len() != f.decls.len();
         let flags = f.flags | if lost { FOUND_INCOMPLETE_UNMAPPED } else { 0 };
