@@ -1,20 +1,39 @@
-// [class.prop]/1, [special]/6, [expr.prim.lambda.closure]/13: the copy
-// assignment operator of a closure type with a capture is deleted, so it is
-// no eligible member and does not keep the closure type from being
-// trivially copyable, whatever the capture's class assigns with (WP-5832;
-// the rule for deleted members is WP-1452's, docs/status/deviations.md).
+// [class.prop]/1, [expr.prim.lambda.closure]/13: a closure type with a
+// capture has a deleted copy assignment operator. Where a capture's class
+// has a non-trivial one, no compiler calls the closure type trivially
+// copyable, nor a class that holds it. The standard library's layouts
+// depend on the answer (WP-5832).
 //@ std: c++20
 //@ expect: compile-ok
-//@ skip(clang): clang counts a deleted member as eligible
-//@ skip(gcc): so does g++ here
 struct Assign { int i; Assign &operator=(const Assign &); };
 struct Copy { int i; Copy(const Copy &); };
+struct Plain { int i; };
 extern Assign a;
 extern Copy c;
+extern Plain p;
 inline auto with_assign = [a = a] {};
 inline auto with_copy = [c = c] {};
-struct Deleted { Assign a; Deleted(const Deleted &) = default; Deleted &operator=(const Deleted &) = delete; };
-static_assert(!__is_trivially_copyable(Assign));
-static_assert(__is_trivially_copyable(Deleted));
-static_assert(__is_trivially_copyable(decltype(with_assign)));
+inline auto with_plain = [p = p] {};
+inline auto by_reference = [&r = a] {};
+inline auto nested = [l = with_assign] {};
+using L = decltype(with_assign);
+struct Member { L l; };
+struct Array { L l[2]; };
+struct Base : L {};
+struct Deeper { Base b[2]; };
+struct PlainMember { decltype(with_plain) l; };
+template <class T> constexpr bool copyable = __is_trivially_copyable(T);
+
+static_assert(!__is_trivially_copyable(L));
+static_assert(!__is_trivially_copyable(L[2]));
+static_assert(!copyable<L>);
 static_assert(!__is_trivially_copyable(decltype(with_copy)));
+static_assert(!__is_trivially_copyable(decltype(nested)));
+static_assert(!__is_trivially_copyable(Member));
+static_assert(!__is_trivially_copyable(Array));
+static_assert(!__is_trivially_copyable(Base));
+static_assert(!__is_trivially_copyable(Deeper));
+static_assert(__is_trivially_copyable(decltype(with_plain)));
+static_assert(__is_trivially_copyable(PlainMember));
+static_assert(__is_trivially_copyable(decltype(by_reference)));
+static_assert(!__is_assignable(L &, const L &));

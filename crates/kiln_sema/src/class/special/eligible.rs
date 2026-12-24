@@ -114,7 +114,8 @@ impl Sema<'_, '_> {
     /// one is trivial, and its destructor is trivial and not deleted.
     /// Unlike clang, a class whose copy and move members are all deleted
     /// is not trivially copyable, and a deleted non-trivial member does
-    /// not make it non-trivially copyable.
+    /// not make it non-trivially copyable; closure types are the
+    /// exception (`holds_nontrivial_closure`).
     pub(crate) fn is_trivially_copyable_class(&self, r: DeclId) -> bool {
         use SpecialKind as K;
         let mut any = false;
@@ -125,7 +126,34 @@ impl Sema<'_, '_> {
             }
             any |= e.any;
         }
-        any && self.has_trivial_nondeleted_dtor(r)
+        any && self.has_trivial_nondeleted_dtor(r) && !self.holds_nontrivial_closure(r)
+    }
+
+    /// Whether complete class `r` is, or has as a base class or member
+    /// (elements of arrays included), a closure type that clang does not
+    /// call trivially copyable, while clang does not call `r` trivially
+    /// copyable either. The deleted copy assignment operator of a closure
+    /// with a capture ([expr.prim.lambda.closure]/13) counts by its
+    /// triviality here, unlike the deleted member of another class: the
+    /// standard library chooses the layout of `std::function` by this
+    /// property, and objects of other compilers share it (WP-5832).
+    fn holds_nontrivial_closure(&self, r: DeclId) -> bool {
+        let d = self.class_def(r);
+        let bits = self.defn_bits(d);
+        if bits.contains(DefinitionBits::TRIVIALLY_COPYABLE) {
+            return false;
+        }
+        if bits.contains(DefinitionBits::LAMBDA) {
+            return true;
+        }
+        let holds = |q| {
+            let e = self.base_element(q);
+            self.defined_record(e).is_some_and(|m| self.holds_nontrivial_closure(m))
+        };
+        self.ast.decls.bases(d, &self.ast.lists).iter().any(|b| holds(b.ty))
+            || self.ast.members(d).any(|m| {
+                self.kind_of(m) == DeclKind::Field && self.ast.decls.get(m).ty().is_some_and(holds)
+            })
     }
 
     /// [class.prop]/2: complete class `r` is trivial: trivially copyable,
