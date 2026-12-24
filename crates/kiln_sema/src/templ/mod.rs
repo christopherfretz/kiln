@@ -613,13 +613,6 @@ pub struct TemplState {
     /// Not in a snapshot: transient, `None` at a snapshot point.
     #[snap(skip)]
     pub(crate) member_dependent_chain: Option<kiln_ast::ids::NnsId>,
-    /// The object of [`Sema::begin_member_qualifier`] is the element of a
-    /// dependent array (`a->N::Q::m()`), whose class clang does not know:
-    /// a later component missing from what the definition found leaves the
-    /// specifier dependent, as for `member_dependent_chain`. Taken by the
-    /// first component. Not in a snapshot: transient.
-    #[snap(skip)]
-    pub(crate) member_array_element: bool,
     /// The components of member qualifiers an instantiation rebuilt
     /// after looking their first component up in the object's class
     /// (`t.acme::B::f()` with the object's member `acme`), recorded with

@@ -337,7 +337,7 @@ impl Sema<'_, '_> {
         let scope = self.templ.member_scope.take();
         let scope_dep = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
         let chain = self.templ.member_dependent_chain.take();
-        let array_element = std::mem::take(&mut self.templ.member_array_element);
+        let array_element = std::mem::take(&mut self.written_walk_prov.member_array_element);
         let dep_member_qual =
             if prefix.is_none() { self.def_only_site(scope_dep, scope) } else { None };
         // The object's class is known, but an instantiation can find another
@@ -483,7 +483,7 @@ impl Sema<'_, '_> {
             Some(bt)
         };
         self.templ.member_dependent_chain = None;
-        self.templ.member_array_element =
+        self.written_walk_prov.member_array_element =
             arrow && self.ast.types.is_array(bt) && self.ast.types.is_dependent(bt);
         self.templ.member_scope = obj.and_then(|o| {
             if let Some(r) = self.current_instantiation_record(o) {
@@ -557,7 +557,7 @@ impl Sema<'_, '_> {
         SavedMemberQualifier {
             scope: self.templ.member_scope.take(),
             chain: self.templ.member_dependent_chain.take(),
-            array_element: std::mem::take(&mut self.templ.member_array_element),
+            array_element: std::mem::take(&mut self.written_walk_prov.member_array_element),
             dependent: std::mem::take(&mut self.written_walk_prov.member_scope_dependent),
         }
     }
@@ -567,7 +567,7 @@ impl Sema<'_, '_> {
     pub fn restore_member_qualifier(&mut self, saved: SavedMemberQualifier) {
         self.templ.member_scope = saved.scope;
         self.templ.member_dependent_chain = saved.chain;
-        self.templ.member_array_element = saved.array_element;
+        self.written_walk_prov.member_array_element = saved.array_element;
         self.written_walk_prov.member_scope_dependent = saved.dependent;
     }
 
@@ -589,7 +589,7 @@ impl Sema<'_, '_> {
     pub fn end_member_qualifier(&mut self) {
         self.templ.member_scope = None;
         self.templ.member_dependent_chain = None;
-        self.templ.member_array_element = false;
+        self.written_walk_prov.member_array_element = false;
         self.written_walk_prov.member_scope_dependent = false;
     }
 
