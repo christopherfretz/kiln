@@ -301,7 +301,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 242 (WP-5603) reads `failed` for every failed root slot of a
 /// failed partial match, also before an argument slot, and carries the
 /// `->` row of a failed member access. Older images hold the earlier roots.
-pub const IMAGE_VERSION: u32 = 242;
+/// Version 256 (WP-5556): constants that a source-location builtin inside a
+/// macro invocation went into (array bounds, template arguments, `constexpr`
+/// variables) are those of the invocation's last token. Older images hold
+/// those of its start and must replay.
+pub const IMAGE_VERSION: u32 = 256;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

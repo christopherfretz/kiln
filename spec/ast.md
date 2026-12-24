@@ -2891,7 +2891,12 @@ architecture enforcing **Invariant I**:
       lambda as `(unnamed ... at F:L:C)` / `(lambda at F:L:C)` via
       `AstNames::pos_observer`) flows through `Sema::pos_read_presumed` /
       `Sema::note_pos_read`, recording an 8-byte `PosRead { loc, channel }`
-      when extents are enabled.
+      when extents are enabled. `loc` is the position whose coordinates were
+      read: for a source-location builtin in a macro invocation that is the
+      invocation's last token (§5.8 "Position", WP-5556), so a respelling
+      inside the invocation that moves only its `)` is a change
+      (`exact_path_oracle.rs`
+      `builtin_in_a_macro_invocation_reads_its_last_token`).
     - *Rule C-lint:* `crates/kiln_ast/clippy.toml`,
       `crates/kiln_sema/clippy.toml`, `crates/kiln_oven/clippy.toml`, and
       `crates/kiln_codegen/clippy.toml` disallow direct calls to
@@ -11252,6 +11257,105 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   initialization's location and context). Consumers (Oven, codegen) take
   the values of the outermost `CXXDefaultArgExpr`/`CXXDefaultInitExpr` in
   scope that has an entry, else the `SourceLocExpr`'s own.
+- **Position** (WP-5556): the presumed file, line and column of the
+  value are those of the LAST token of the outermost macro invocation
+  around the use, as clang (`SourceLocExpr`, `getExpansionRange(Loc)
+  .getEnd()`; its exceptions are in (d)): the closing `)` of a function-like macro's invocation,
+  the name of an object-like macro. Without a macro it is the token
+  itself. The use is the builtin's own location, or, for a default
+  argument or default member initializer, the call's or construction's
+  (above): the invocation around THAT decides, not one around the
+  default. That holds for every expression that an evaluation of the
+  initializer evaluates, at run time as in constant evaluation: also for
+  an element of an array, a condition, or a builtin's argument, which
+  codegen may replace by a constant (spec/codegen.md, `Folds::uses`),
+  and for an index of `__builtin_offsetof` (`Sema::differs_per_use`).
+  Three things in an initializer are not evaluated for the use and keep
+  their own place. As in clang, a builtin written directly in an
+  immediate invocation takes the end of ITS OWN invocation, and the body
+  of a lambda is written where it is. A compound literal of array type
+  outside a function is one static object, initialized once and not in
+  each use ((e) below). The mask of `__builtin_shufflevector` is fixed
+  where it is written, which is a gap. A statement expression (GCC
+  rejects one here) keeps its own place too, but that is a gap: clang
+  takes the use for all of it except a constant variable's initializer
+  (docs/status/deviations.md; WP-5746).
+  A last token with a line splice right before it
+  starts at the splice (`)` after `\` newline is at the `\`; after
+  `??/` where trigraphs are on), as every token does.
+  `SourceManager::expansion_last_token_loc` finds the token and
+  `Sema::record_source_loc` is its only user.
+  *Which features take which end*, each by its own oracle: the six
+  builtins, and so `std::source_location::current()`, follow clang and
+  take the invocation's END. A contract assertion's location
+  (spec/contracts.md), `std::meta::source_location_of` and the `where()`
+  of a `std::meta::exception` that a reflection function throws
+  (spec/reflection.md) exist only in GCC, and follow GCC 16.1, which
+  gives the invocation's START. An exception the program constructs
+  itself (`throw std::meta::exception(u8"x", ^^int)`) is not one of
+  these: its `where()` is the constructor's default argument
+  `std::source_location::current()`, an ordinary call at the place of
+  construction, so it has the END, as for any class with such a
+  constructor. GCC 16.1 gives the START there, as its `current()` always
+  does (docs/status/deviations.md). `__LINE__` is the preprocessor's and
+  is unchanged. Written directly in a macro argument it has its own line;
+  otherwise the line of the closing `)` (an object-like macro's name) of
+  the outermost invocation it comes from, not counting invocations whose
+  argument it is written or produced in. After a line splice kiln takes
+  the physical line of that `)`, clang the splice's.
+  *Where kiln keeps the use and clang does not* (each row of
+  docs/status/deviations.md, WP-5556, has the program and every
+  compiler's answer):
+  (a) The initializer of a lambda's init-capture. For a default member
+  initializer or default argument that holds `[x =
+  std::source_location::current()]`, [support.srcloc.cons]/2 asks for the
+  location of the constructor, aggregate initialization or invocation
+  that uses the initializer whenever the call of `current()` is a
+  subexpression of it, and [intro.execution]/3 names the initializers of
+  the init-captures among a *lambda-expression*'s immediate
+  subexpressions (Note 1 of /4 leaves out the body). The text settles
+  only this spelling. `[x = __builtin_LINE()]` and `[x = loc()]`, with a
+  function `loc` that has `current()` as its default argument, take the
+  use in kiln because the three spellings are treated alike.
+  (b) A builtin written directly in the initializer, as an array element
+  or inside an expression that folds (`__builtin_LINE() < 9 ? 1 : 2`):
+  the use, in every evaluation and in the storage of a `constexpr`
+  object.
+  (c) The body of a lambda in a class template's default member
+  initializer: a call written there has its own place, in every
+  instantiation, as in a class that is no template.
+  (d) At clang 19's level these have their place as at clang 22's, where
+  clang 19 has no place (line 0, column 0): a call of a function object
+  (`operator()`, `operator[]`) in a macro invocation in a template, and,
+  in a macro invocation or not, the call of the allocation function
+  (`void *operator new(std::size_t, SL = SL::current())`) by a
+  *new-expression* without placement arguments outside a template.
+  (e) A compound literal of array type (GNU) in an initializer outside a
+  function (`struct A { P p = ((const P[1]){ pos() })[0]; };`) is one
+  static object for the whole program, which is initialized once: its
+  elements have the place they are written in, as in GCC. In clang they
+  have the use's. A literal of class type, and one of array type in a
+  class of a function, are objects of each evaluation and have the use's.
+  *Another token than clang's*, outside a macro invocation only: the
+  allocation function's call by a *new-expression* with placement
+  arguments outside a template has the column of `new` (of `::` in
+  `::new`), in clang that of the `(` of the placement arguments; a call
+  `f()` of a function object `f` in a template has the column of `f`, in
+  clang, and in kiln outside a template, that of the `(`; a subscript
+  `x[i]` of such an object in a template has the place of the `[`, in
+  clang that right after `x`, another one when they are not adjacent.
+  Diagnostics, debug locations, `[[clang::annotate]]`, sanitizer
+  locations and the `(lambda at F:L:C)` names keep the start
+  (`SourceManager::expansion_loc`), as in clang.
+  Tests: `tests/conformance/support.srcloc/macro-end-*`, `use-fold-*`,
+  `use-array-new*`, `use-deep-run.cpp`, `use-lifetime-observe-run.cpp`
+  and `use-differs-*` there,
+  `basic.contract.eval/run-macro-site.cpp`,
+  `meta.reflection.names/source-location-of-macro-run.cpp`,
+  `meta.reflection.exception/where-macro-run.cpp`,
+  `meta.reflection.exception/where-macro-constructed-run.cpp` and
+  `-19-run.cpp`,
+  `tests/codegen/builtins_srcloc_macro.cpp`.
 
 #### 5.8.1 Kiln-made strings and their makers (WP-3000)
 Some string objects no `StringLiteral` of the source spells are made by

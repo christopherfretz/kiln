@@ -32,6 +32,7 @@ tests/conformance/basic.contract.eval/run-evaluation-exception.cpp unrecorded-se
 tests/conformance/basic.contract.eval/run-lambda-capture.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-lambda-template-post.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-lambda-template-pre.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-macro-site.cpp unrecorded-selection=30
 tests/conformance/basic.contract.eval/run-quick-enforce.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-stacktrace-links-cxx26.cpp unrecorded-selection=574
 tests/conformance/basic.def.odr/odr-use/clang19/m08-protocols-clean.cpp unrecorded-selection=32
@@ -282,6 +283,9 @@ tests/conformance/meta.reflection.define.aggregate/define-aggregate-nested-later
 tests/conformance/meta.reflection.define.aggregate/define-aggregate-nested-later-point.cpp unswept:spec-replay=1 unrecorded-selection=205
 tests/conformance/meta.reflection.define.aggregate/define-aggregate-nested-memo.cpp unswept:spec-replay=1 unrecorded-selection=205
 tests/conformance/meta.reflection.define.aggregate/real-meta-options.cpp unswept:spec-replay=1 unrecorded-selection=219
+tests/conformance/meta.reflection.exception/where-macro-constructed-19-run.cpp unswept:spec-replay=1 unrecorded-selection=187
+tests/conformance/meta.reflection.exception/where-macro-constructed-run.cpp unswept:spec-replay=1 unrecorded-selection=169
+tests/conformance/meta.reflection.exception/where-macro-run.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/meta.reflection.extract/binding-local-kiln.cpp unswept:spec-replay=1 unrecorded-selection=200
 tests/conformance/meta.reflection.extract/binding-local.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/meta.reflection.extract/function-instantiate-in-template-run.cpp unswept:spec-replay=1 unrecorded-selection=193
@@ -310,6 +314,7 @@ tests/conformance/meta.reflection.names/display-string-of-values-ratio.cpp unswe
 tests/conformance/meta.reflection.names/has-identifier-param-point.cpp unswept:spec-replay=1 unrecorded-selection=194
 tests/conformance/meta.reflection.names/identifier-base-and-pack-parameter.cpp unswept:spec-replay=1 unrecorded-selection=194
 tests/conformance/meta.reflection.names/source-location-of-include-path.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.names/source-location-of-macro-run.cpp unswept:spec-replay=1 unrecorded-selection=170
 tests/conformance/meta.reflection.names/string-identity-srcloc.cpp unswept:spec-replay=1 unrecorded-selection=195
 tests/conformance/meta.reflection.queries/constant-of-explicit-object-run.cpp unswept:spec-replay=1 unrecorded-selection=205
 tests/conformance/meta.reflection.queries/constant-of-explicit-object.cpp unswept:spec-replay=1 unrecorded-selection=205
@@ -417,6 +422,9 @@ tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand
 tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrecorded-selection=1
 tests/conformance/stringbuf.virtuals/libcxx-intmax-payload-compile-mem.cpp unswept:spec-replay=5 unrecorded-selection=179
 tests/conformance/support.c.headers.other/stddef-global-nullptr-t-ok.cpp unrecorded-selection=1
+tests/conformance/support.srcloc/macro-end-coroutine-run.cpp unrecorded-selection=33
+tests/conformance/support.srcloc/macro-end-table-19-run.cpp unrecorded-selection=143
+tests/conformance/support.srcloc/macro-end-table-run.cpp unrecorded-selection=73
 tests/conformance/temp.alias/nested-name-alias-of-member-typedef-controls.cpp unrecorded-selection=2
 tests/conformance/temp.arg.general/default-after-instantiation-dependent-argument.cpp unrecorded-selection=1
 tests/conformance/temp.arg.general/member-template-default-using-typename-run.cpp unrecorded-selection=2
