@@ -1415,8 +1415,9 @@ effective value: `-std=`, the target triple, `-f[no-]exceptions`,
 `-fkiln-reflection-mangling=` and `-fclang-compat=`. Options a unit is
 isolated from (`-D`, `-I`, warnings) or that only affect the object file
 (`-O`, `-g`, `-fPIC`) are not part of it. Nor are `-f[no-]finite-loops`,
-`-flifetime-dse=` and `-fstack-reuse=`: an imported inline function is
-compiled with the importer's value (WP-6267).
+`-flifetime-dse=`, `-fstack-reuse=`, `-f[no-]optimize-sibling-calls` and
+`-falign-functions=`: an imported inline function is compiled with the
+importer's value (WP-6144, WP-6267).
 
 On import (and for a module file given as the main input), each field
 that differs is an error, then one fatal error, as clang 19/22 do:

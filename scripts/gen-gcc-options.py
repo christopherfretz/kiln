@@ -195,7 +195,6 @@ VALUES = {
     "-falign-jumps=": ["1", "16", "64:32"],
     "-falign-labels=": ["1", "16", "64:32"],
     "-falign-loops=": ["1", "16", "64:32"],
-    "-flifetime-dse=": ["0", "1", "2"],
     "-finline-stringops=": ["memset", "memcpy,memcmp"],
     "-flifetime-dse=": ["0", "1", "2"],
     "-flto-partition=": ["none", "one", "balanced", "1to1", "max"],

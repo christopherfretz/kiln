@@ -1772,8 +1772,8 @@ else depends on them: precompiled headers, modules and the exact path
 are reused between commands that differ only in them, their
 `clang-context-hash` is the same, and a `-MJ` fragment, which names kiln as
 its program, leaves them out, and GCC's own spellings of honoured ones too
-(`-falign-functions=<n>:<m>`, `-flifetime-dse`, `-fstack-reuse=`). The run script of a crash
-report has the
+(`-falign-functions=<n>:<m>`, `-malign-functions=`, `-flifetime-dse`,
+`-fstack-reuse=`). The run script of a crash report has the
 command as it was written.
 
 `Args::parse_command` parses a command in an environment and a directory
