@@ -19,6 +19,7 @@ int outer_bound(int a) {
   --calls;
   return __builtin_constant_p(({ V v; a; }));
 }
+int literal(int a) { return __builtin_constant_p(((int[2]){a, a})[0]); }
 
 int plain() { return __builtin_constant_p(D{3}.k); }
 int conditional(int a) { return __builtin_constant_p((a > 5 ? D{1} : D{2}).k); }
@@ -33,6 +34,7 @@ int variable(int a) { return __builtin_constant_p(({ int v[call(a)]; a; })); }
 int inner(int a) { return __builtin_constant_p(({ int v[2][call(a)]; a; })); }
 int type_definition(int a) { return __builtin_constant_p(({ typedef int V[call(a)]; a; })); }
 int alias(int a) { return __builtin_constant_p(({ using V = int[call(a)]; a; })); }
+int unknown_bound(int a) { return __builtin_constant_p(({ typedef int V[][call(a)]; a; })); }
 int in_loop(int a) { return __builtin_constant_p(({ for (int v[call(a)]; a > 5;) ; a; })); }
 
 // The next argument is still the first one.
@@ -46,9 +48,11 @@ int argument(int count, ...) {
 }
 
 int main() {
-  printf("%d%d%d%d %d ", unselected(3), unevaluated(3), plain_bound(3), outer_bound(3), calls);
+  printf("%d%d%d%d%d %d ", unselected(3), unevaluated(3), plain_bound(3), outer_bound(3),
+         literal(3), calls);
   printf("%d%d%d%d%d%d%d%d ", plain(), conditional(3), base(), member(), array(), in_default(),
          generic(3), chosen(3));
-  printf("%d%d%d%d%d ", variable(3), inner(3), type_definition(3), alias(3), in_loop(3));
+  printf("%d%d%d%d%d%d ", variable(3), inner(3), type_definition(3), alias(3),
+         unknown_bound(3), in_loop(3));
   printf("%d %d\n", argument(2, 1, 2), calls);
 }

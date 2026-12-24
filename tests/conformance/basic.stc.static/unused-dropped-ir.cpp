@@ -1,8 +1,8 @@
 // [basic.stc.static]/2, [class.base.init]/9 (WP-5909): a variable nothing uses
 // is dropped when its initialization cannot do anything: a constant or a
-// plain read as default member initializer, a cast to a pointer that may fail,
-// or a call only in an operand that is not selected or not evaluated
-// ([expr.typeid]/4). The last three are emitted: a volatile read and a
+// plain read as default member initializer, the address of an array literal, a
+// cast to a pointer that may fail, or a call only in an operand that is not
+// selected or not evaluated ([expr.typeid]/4). The last three are emitted: a volatile read and a
 // failed cast to a reference do something.
 //@ expect: ir
 //@ std: c++20
@@ -26,6 +26,8 @@ struct Cast { Derived *f = dynamic_cast<Derived *>(pointer); };
 static Cast cast{};
 struct Type { const std::type_info &f = typeid(call()); int g = plain; };
 static Type type{};
+struct Destroyed { int k; ~Destroyed(); };
+static Destroyed *literal = (Destroyed[2]){{1}, {2}};
 
 struct Volatile { int f = vol; };
 static Volatile kept_volatile{};

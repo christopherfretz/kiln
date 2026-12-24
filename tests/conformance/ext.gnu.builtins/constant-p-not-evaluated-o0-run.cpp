@@ -4,5 +4,5 @@
 //@ expect: run
 //@ std: c++20
 //@ args: -O0 -Wno-everything
-//@ stdout: 0000 0 00000000 00000 1 0
+//@ stdout: 00000 0 00000000 000000 1 0
 #include "Inputs/constant-p-not-evaluated.h"
