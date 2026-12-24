@@ -18642,8 +18642,12 @@ names, qualifiers ignored: the class, enumeration or class template
 specialization, with its `template`; for an alias the alias, never its
 target; for an alias template specialization, which has no declaration,
 the alias template in both fields. `None` for `int`, `S *`, `S &`, arrays
-and function types, and for a dependent type that is no alias and not the
-injected-class-name: `T`, `typename T::x`, `TO<T>`.
+and function types, and for a dependent type that names no declaration of
+the template itself: `T`, `typename T::x`, `TO<T>`, `typename V<T *>::N`,
+and in `V`'s own body `V<T>` and, with a member class `N`,
+`typename N::NN` (`N` can be explicitly specialized); an alias, the
+injected-class-name and a member or local class or enumeration (no
+template specialization) have an answer.
 
 **Comparing with a row.** Every `DeclId` in an answer is an entity key
 (§4.4, "The entity key"). A row's `entity` and `found` are what lookup
@@ -18659,17 +18663,22 @@ entity while the reflection holds the template. Compare through
 `Ast::reflected_key(d)`, which looks through all of these, never the raw
 row id.
 
-An answer computed in a template's own body from
-`std::meta::access_context::current()` can have the template's pattern, or
-a class template partial specialization, as its `entity` or `owner`. No
-`^^` gives either: in a template's body `^^ft` is the template, and `^^W`
-of the class's own name is dependent and has no value. That scope is not
-dependent: in `template<class T> void ft(int p)` it is the pattern of
-`ft`, and the first of its `parameters_of` has that pattern as its
-`owner`. It is another reflection than `^^ft`, so the answer keeps the
-pattern. A row names the template for both, so to compare an answer with a
-row pass its `entity` and `owner` through `reflected_key` as well. No
-other answer is changed by that.
+An answer can have the template's pattern, or a class template partial
+specialization, as its `entity` or `owner`: for example one computed in a
+template's own body from what is current there (the three calls), or from
+`parent_of` a non-dependent alias declared there (`using X = int;`, not
+`using X = T;`). `reflected_key` changes no answer that holds neither.
+
+The three calls are `std::meta::access_context::current()`,
+`std::meta::current_function()` and `std::meta::current_class()`. No `^^`
+gives a pattern or a partial specialization itself: in a template's body
+`^^ft` is the template, and `^^W` of the class's own name is dependent and
+has no value. What is current is not dependent: in
+`template<class T> void ft(int p)` it is the pattern of `ft`, and the
+first of its `parameters_of` has that pattern as its `owner`. It is
+another reflection than `^^ft`, so the answer keeps the pattern. A row
+names the template for both, so to compare an answer with a row pass its
+`entity` and `owner` through `reflected_key` as well.
 
 **Comparing two answers.** `reflected_key` is for a comparison with a row
 only. Two answers are compared with each other, and an answer is written,
@@ -18731,7 +18740,15 @@ properties are those of the redeclaration chain (`Ast::first`, §4.4).
   A destructor's name has a second row of role `Type` that does (§18.4).
 - An attribute before several declarators (`[[=1]] int a, b;`) is one
   annotation. Its `owner` is the entity of the first declarator, also when
-  it is an element of `annotations_of(^^b)`.
+  it is an element of `annotations_of(^^b)`. In an instance of a template
+  each declarator has an annotation of its own, whose `owner` is that
+  declarator's entity. A non-dependent typedef in a template
+  (`[[=1]] typedef int LX, LY;`) is no such case: `^^LY` in the body, that
+  of an instance too, names the template's own declaration, so the
+  annotation is the template's one, owned by the template's `LX`.
+- A namespace alias that is declared again is another declaration (§4.2):
+  `^^al` before and after it have two answers, and a row names the
+  declaration that lookup found there.
 - Two refusals: `dms(m) == None` (a query while the parse runs, or a
   table a caller replaced), and an annotation with ordinal `None`: it is
   in no list, because an explicit specialization dropped or replaced the
