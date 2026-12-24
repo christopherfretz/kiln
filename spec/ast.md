@@ -14100,6 +14100,15 @@ for written label uses.
 | `UdSuffix` | `ud-suffix` | `12[_k]` `1.5[_f]` `'x'[_c]` `"ab"[_s]` `R"(r)"[_s]` | 6 |
 | `Label` | `label` | `goto [l];` `&&[l]` `asm goto ("" : : : : [out]);` | WP-3688 |
 
+The target of a `redecl` row is the first declaration of the entity's
+redeclaration chain (`Ast::first`). Two declarations that kiln does not link
+into one chain have separate rows; which declarations are linked is the
+redeclaration rule's matter. A redeclaration that does not define the entity
+(`struct S;`) and a friend have role `elaborated`, also with the first
+declaration as target. A target can have no file (a predeclared
+`operator new`): "no position" does not mean "not merged". Test:
+crates/kiln_driver/tests/written_refs_redecl_target.rs (WP-6068).
+
 Not in the table: a declaration's own name at its declaration (an
 unqualified first declaration, including a first `friend class Y;`, and
 label declarations `l:` and `__label__ a, b;`, which are §19
