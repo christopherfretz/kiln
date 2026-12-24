@@ -2674,6 +2674,15 @@ impl Substituter<'_, '_, '_> {
         if failed {
             self.sema.invalidate(e);
         }
+        // An enumeration is declared before its enumerator list
+        // ([basic.scope.pdecl]), so `e` is recorded as the instance of `d`
+        // before the enumerators are substituted: a value that names the
+        // enumeration names `e` (WP-5944). The callers do not record it.
+        if n.ctx().is_some_and(|c| self.sema.kind_of(c) == DeclKind::CXXRecord) {
+            self.member_link(e, d);
+        } else {
+            self.locals.insert(d, DeclOrPack::Decl(e));
+        }
         // clang `VisitEnumDecl` -> `InstantiateAttrs`, ahead of the
         // definition (a `packed` one's underlying type).
         self.class_attrs(e, d);
