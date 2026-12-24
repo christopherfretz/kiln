@@ -48958,11 +48958,11 @@ template int use_dep<S>(int);
 }
 
 /// WP-5796: two files, one with `T = S` and one with `T = N`. The constraint
-/// of a member of a local class in a generic lambda in a function's
-/// constraint has the same key name in both and another outcome, so neither
-/// key is certified. Where the name has `T` (a body, a lambda that is not
-/// generic, a member of a class template), the names differ and the keys are
-/// certified.
+/// of a member of a local class in a generic lambda (or of the generic lambda)
+/// in a function's constraint has the same key name in both and another
+/// outcome, so neither key is certified. Where the name has `T` (a body, a
+/// lambda that is not generic, a member of a class template), the names
+/// differ and the keys are certified.
 #[test]
 fn satisfaction_key_without_the_outer_arguments_is_not_certified() {
     const LOCAL: &str = "{ struct L { static constexpr bool f(int) requires (T::v) { return true; } \
@@ -48980,6 +48980,15 @@ fn satisfaction_key_without_the_outer_arguments_is_not_certified() {
             "template<class X> struct M;\n\
              template<> struct M<int> { template<class T> static int g(T *) requires ([](auto) LOCAL(0)); };\n\
              template<class T> auto d(T *p) -> decltype(M<int>::g(p));",
+        ),
+        (
+            "clause of a lambda",
+            "constexpr auto q = []<class T>(T *) requires ([](auto) LOCAL(0)) { return 1; };\n\
+             template<class T> auto d(T *p) -> decltype(q(p));",
+        ),
+        (
+            "generic lambda with a clause",
+            "template<class T> int d(T *) requires (requires { [](auto) requires (T::v) {}(0); });",
         ),
     ];
     let named = [
@@ -49013,10 +49022,11 @@ fn satisfaction_key_without_the_outer_arguments_is_not_certified() {
              void use() {{ d(({arg} *)nullptr); }}\n",
             decl.replace("LOCAL", LOCAL)
         );
+        let checked = if decl.contains("LOCAL") { "::L::f(int)" } else { "::operator()@" };
         let (_, dump) = wp5109_parse(&src, compat, true);
         dump.lines()
             .filter_map(|l| l.strip_prefix("keys  key=sat:"))
-            .filter(|l| l.contains("::L::f(int)"))
+            .filter(|l| l.contains(checked))
             .filter_map(|l| l.split_once(" rows="))
             .map(|(k, rest)| {
                 (k.to_owned(), rest.contains(" unsatisfied"), rest.ends_with(" cert=1"))

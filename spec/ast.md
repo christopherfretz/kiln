@@ -21841,8 +21841,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   static bool f() requires (T::v); }; ... }(0))`, the generic lambda is in the pattern, so the key of
   `L::f` has the generic lambda's arguments and not `T`: two checks with different `T` have the same
   name and can have different outcomes. The key opens charged one miss (`Sema::sat_key_omits_arguments`:
-  the entity is in a closure type in a function template's pattern, and fewer levels are named than
-  substituted), so neither is certified, nor is a key that delegates to it. In a function body and in
+  the entity is in a function template's pattern, and a specialization or another pattern is between
+  the two), so neither is certified, nor is a key that delegates to it. In a function body and in
   a member of a class template the specialization around the lambda is in the name, and in a lambda
   that is not generic the arguments shown are `T`: no charge. The same shape in a concept, a class,
   alias or partial specialization's constraint, a default template argument or a non-template

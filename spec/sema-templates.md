@@ -12011,7 +12011,11 @@ explicit specialization errors remain. The blockers are:
     `NotChecked` for a function of a pattern, whose arguments are not
     known. Each caller names what it does with `NotChecked` (WP-5796):
     a use in a pattern keeps the function, because the expression is
-    formed again, and the clause checked, at the instantiation. A
+    formed again, and the clause checked, at the instantiation. While no
+    pattern is parsed or rebuilt, a function with known arguments is
+    checked even when its context is a pattern: the local class of a
+    statement expression in a lambda's own requires-clause is in the
+    lambda's pattern, and nothing instantiates that again. A
     non-templated function's clause (already an error, `non-templated
     function cannot have a requires clause`) is still checked, with no
     template arguments, as clang does (`ConceptState::
