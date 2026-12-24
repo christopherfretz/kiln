@@ -1,0 +1,9 @@
+c++ -std=c++20 -pedantic-errors <file> && ./a.out
+7: Named<X> is not instantiated.
+50: it is.
+
+file                                        g++ 13  g++ 14  g++ 16.1  clang++ 19  clang++ 22
+argument-of-concept.cpp                          7       7         7          50          50
+argument-of-concept-nothing-skipped.cpp          7       7         7          50          50
+operand-in-clause.cpp                            7       7         7           7           7
+concept-behind-false-conjunct.cpp                7       7         7           7           7
