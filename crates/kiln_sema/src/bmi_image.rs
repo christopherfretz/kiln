@@ -312,7 +312,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// or place where they are written) and not by name: an older image can lack
 /// the flag for two parameters of one name, and can hold it for a mere
 /// difference in names.
-pub const IMAGE_VERSION: u32 = 260;
+/// Version 263 (WP-6087) keeps the layout. `T{y}` with a prvalue `y` of the
+/// class is a marked cast over `y` (`ExprFlags::ELIDED_LIST`); an older image
+/// holds `y` alone, which matches and mangles as `y`.
+pub const IMAGE_VERSION: u32 = 263;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

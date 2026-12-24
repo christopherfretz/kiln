@@ -752,8 +752,10 @@ const VERSIONED: u32 = u32::MAX;
 /// comparison (WP-5557).
 /// Version 17 also requires the position of a source-location builtin in a
 /// macro invocation to be that of the invocation's last token (WP-5556).
-const VERSION: u32 = 17;
-const EVAL_POLICY_VERSION: u32 = 17;
+/// Version 28 tells `T{y}` with a prvalue `y` of the class from `y` in the
+/// written expressions of an instantiation key (WP-6087).
+const VERSION: u32 = 28;
+const EVAL_POLICY_VERSION: u32 = 28;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

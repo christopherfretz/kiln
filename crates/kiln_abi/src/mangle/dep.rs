@@ -2498,6 +2498,18 @@ impl Mangler<'_, '_> {
         let ast = self.ast;
         let node = ast.exprs.get(expr);
         match node.kind() {
+            // `T{y}` that is `y` itself (no `InitListExpr` between).
+            ExprKind::CXXFunctionalCastExpr
+                if let Some(element) = ast.exprs.elided_list_element(expr) =>
+            {
+                self.out.push_str("tl");
+                self.ty(node.ty());
+                if !self.expression(element) {
+                    return false;
+                }
+                self.out.push('E');
+                true
+            }
             ExprKind::CXXFunctionalCastExpr => {
                 let mut sub = self.skip_implicit(ast.exprs.operand(expr));
                 if ast.exprs.get(sub).kind() == ExprKind::CXXConstructExpr

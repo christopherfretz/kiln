@@ -2111,6 +2111,21 @@ impl Sema<'_, '_> {
         ) {
             return None;
         }
+        if self.ast.exprs.elided_list_element(x).is_some() {
+            // `T{y}` that is `y` itself: clang asks its `InitListExpr`,
+            // which only knows the class (WP-6087).
+            let class = self.ast.types.as_record(self.ast.exprs.get(x).ty())?;
+            let attr = *self.ast.attrs.get(self.find_attr(class, AttrKind::NODISCARD)?);
+            let text = ExprId::from_raw(attr.a).and_then(|m| self.string_msg(m));
+            let name = format!("'{}'", self.nodiscard_shown(&attr));
+            return Some(if self.clang_compat >= 22 {
+                self.unused_type_warning("0", class, name, text, loc)
+            } else if let Some(text) = text {
+                (DiagId::sema_unused_result_msg, loc, vec![name, text])
+            } else {
+                (DiagId::sema_unused_result, loc, vec![name])
+            });
+        }
         let inner = self.ignore_imp_casts(self.ast.exprs.operand(x));
         match self.ast.exprs.get(inner).kind() {
             ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr | ExprKind::CXXMemberCallExpr => {

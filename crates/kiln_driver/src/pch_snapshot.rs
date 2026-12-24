@@ -769,6 +769,11 @@ const DEFAULTED_MEMBER_LOCATIONS_POLICY: &str = "1";
 const DESIGNATED_INIT_PROFILES: &str = "designated initializer profiles";
 const DESIGNATED_INIT_PROFILES_POLICY: &str = "1";
 
+/// The producer keeps `T{y}` as a marked cast over a prvalue `y` of the
+/// class (`ExprFlags::ELIDED_LIST`); an older one stored `y` alone.
+const ELIDED_LIST_CASTS: &str = "elided list casts";
+const ELIDED_LIST_CASTS_POLICY: &str = "1";
+
 /// The producer cleared the temporary parameter-index flag after normalization.
 const ATTRIBUTE_PARAMETER_INDICES: &str = "attribute parameter indices";
 const ATTRIBUTE_PARAMETER_INDEX_POLICY: &str = "1";
@@ -894,6 +899,7 @@ fn identity_and_list(
     add(DECLTYPE_MEMBER_VALIDATION, DECLTYPE_MEMBER_POLICY.to_owned());
     add(DEFAULTED_MEMBER_LOCATIONS, DEFAULTED_MEMBER_LOCATIONS_POLICY.to_owned());
     add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
+    add(ELIDED_LIST_CASTS, ELIDED_LIST_CASTS_POLICY.to_owned());
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add(SOURCE_LOCATION_POSITIONS, SOURCE_LOCATION_POSITIONS_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
@@ -1554,6 +1560,9 @@ fn snapshot_head(
     }
     if component(&id, DESIGNATED_INIT_PROFILES) != Some(DESIGNATED_INIT_PROFILES_POLICY) {
         return Err((Refusal::configuration("designated initializer profiles differ"), false));
+    }
+    if component(&id, ELIDED_LIST_CASTS) != Some(ELIDED_LIST_CASTS_POLICY) {
+        return Err((Refusal::configuration("elided list casts differ"), false));
     }
     if component(&id, ATTRIBUTE_PARAMETER_INDICES) != Some(ATTRIBUTE_PARAMETER_INDEX_POLICY) {
         return Err((Refusal::configuration("attribute parameter indices differ"), false));

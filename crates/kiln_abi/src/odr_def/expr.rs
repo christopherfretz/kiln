@@ -320,7 +320,8 @@ impl DefHasher<'_> {
             | K::BuiltinBitCastExpr => {
                 self.expr_tag(k);
                 self.byte(n.aux());
-                self.byte(n.value_category() as u8);
+                let braced = x.elided_list_element(e).is_some();
+                self.byte(n.value_category() as u8 | (u8::from(braced) << 7));
                 self.ty(n.ty());
                 self.stack.push(Work::OptExpr(id(n.a())));
             }

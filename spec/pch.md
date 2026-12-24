@@ -663,6 +663,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing decltype member validation policy | warning `-Wpch-snapshot-unused` (`decltype member validation differs`), replay even with `-fno-validate-pch` |
 | another or missing defaulted member macro location policy | warning `-Wpch-snapshot-unused` (`defaulted member macro locations differ`), replay even with `-fno-validate-pch` |
 | another or missing designated initializer profiles policy | warning `-Wpch-snapshot-unused` (`designated initializer profiles differ`), replay even with `-fno-validate-pch` |
+| another or missing elided list cast policy | warning `-Wpch-snapshot-unused` (`elided list casts differ`), replay even with `-fno-validate-pch` |
 | another or missing default argument key origin policy in C++ | warning `-Wpch-snapshot-unused` (`default argument key origins differ`), replay even with `-fno-validate-pch` |
 | another or missing attribute parameter index policy | warning `-Wpch-snapshot-unused`, replay even with `-fno-validate-pch` |
 | another or missing written-reference dependent lookup policy | warning `-Wpch-snapshot-unused` (`written-reference dependent lookup differs`), replay even with `-fno-validate-pch` |
@@ -702,6 +703,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | decltype member validation | `1` since WP-4549 | the producer checked each decltype operand for uses of non-static member functions without an object (spec/sema-class.md §2.5) |
 | defaulted member macro locations | `1` since WP-4548 | the recorded end of a member defaulted in its class through a macro (spec/ast.md §26.2) |
 | designated initializer profiles | `1` since WP-4552 | the written designators and braces in stored dependent expression profiles (spec/types.md §7.2) |
+| elided list casts | `1` since WP-6087 | the marked cast that `T{y}` with a prvalue `y` of the class is in stored expressions (spec/ast.md §21.2), and with it their profiles and mangled names |
 | source-location positions | `1` since WP-5556 | the position of a source-location builtin in a macro invocation, whose values are stored in the AST (spec/ast.md §5.8 "Position"), including when the producer lacks a commit ID |
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |

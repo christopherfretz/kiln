@@ -455,25 +455,32 @@ impl Sema<'_, '_> {
     }
 
     /// The result `x` of `T{...}` built by `list_construct` from `l`, with
-    /// its temporary bound. A prvalue `y` of the class in `T{y}`
-    /// ([dcl.init.general]/16.6.1) is a temporary already, bound when it
-    /// was built: binding it again (around `(C{})`) destroys the object
-    /// twice (WP-6087). `T{y}` whose copy is elided to `y`'s conversion
-    /// function (`operator T()`, [dcl.init.list]/3.7, [class.copy.elision])
-    /// keeps, as clang, a no-op functional cast to the written type `T`
-    /// over the conversion, so an instantiation of a pattern holding it
-    /// converts to `T` again (not to the enclosing initialization's type).
+    /// its temporary bound. `T{y}` whose copy is elided keeps, as clang, a
+    /// no-op functional cast to the written type `T`:
+    /// - over `y`'s conversion function (`operator T()`,
+    ///   [dcl.init.list]/3.7, [class.copy.elision]), so an instantiation of
+    ///   a pattern holding it converts to `T` again (not to the enclosing
+    ///   initialization's type);
+    /// - over a prvalue `y` of the class (`T{T{}}`, `T{(T{})}`,
+    ///   [dcl.init.general]/16.6.1), which initializes the object itself:
+    ///   without the cast no node had the written extent of `T{y}`
+    ///   (spec/ast.md §21.2, WP-6087). It is marked, for `T(y)` is
+    ///   another expression ([`ExprFlags::ELIDED_LIST`]).
     fn finish_list_construct(&mut self, x: ExprId, ty: QualType, l: &InitList, loc: Loc) -> ExprId {
         let element = matches!(
             l.items.as_slice(),
             [InitItem { value: InitValue::Expr(y), .. }] if *y == x
         );
-        let elided = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
+        let converted = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
             && self.ast.types.as_record(ty).is_some();
+        // The element is a temporary already, bound when it was built;
+        // binding it again (around `(C{})`) destroys the object twice.
         let x = if element { x } else { self.maybe_bind_temporary(x) };
-        if !elided {
-            return x;
-        }
+        let flags = match (converted, element) {
+            (true, _) => ExprFlags::NONE,
+            (false, true) => ExprFlags::ELIDED_LIST,
+            (false, false) => return x,
+        };
         self.builder().functional_cast(
             CastKind::NoOp,
             x,
@@ -482,7 +489,7 @@ impl Sema<'_, '_> {
             None,
             loc,
             l.rbrace,
-            ExprFlags::NONE,
+            flags,
         )
     }
 

@@ -474,7 +474,12 @@ oracle's major (spec/harness.md "Two-oracle policy"). At level 22:
   name), and under 22 the spelling as written (`'gnu::warn_unused_result'`,
   `'__gnu__::warn_unused_result'`, `'_Clang::warn_unused_result'`;
   `nodiscard_shown`). A discarded temporary is diagnosed for every
-  spelling under 22, for `[[nodiscard]]` alone under 19. Attributes on a block-scope
+  spelling under 22, for `[[nodiscard]]` alone under 19. A discarded `T{y}`
+  with a prvalue `y` of the class is reported at `T` as a value returned, for
+  the class's attribute only, as clang asks its `InitListExpr` (WP-6087,
+  `unused_through_cast`,
+  `tests/conformance/dcl.attr.nodiscard/braced-temporary-of-the-class-clang22.cpp`).
+  Attributes on a block-scope
   using-declaration or using-directive are diagnosed as statement
   attributes (`act_on_decl_stmt_attrs`).
 - **Template notes** (WP-377). A conversion error in a non-type template

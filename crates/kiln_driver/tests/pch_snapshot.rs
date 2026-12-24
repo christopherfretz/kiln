@@ -451,6 +451,27 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-6087: a snapshot that holds `T{T{}}` as `T{}` is not used, even
+    /// when the schema and the build agree.
+    #[test]
+    fn old_elided_list_casts_replay() {
+        let d = built("old-elided-list-casts", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old_versions = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "elided list casts", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: elided list casts differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// [support.srcloc.cons], WP-5556: a snapshot whose source-location
     /// values are those of a macro invocation's start is not used, even
     /// when the schema and the build agree.

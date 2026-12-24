@@ -2304,6 +2304,10 @@ an error (§3.4).
   bound when it was built, also inside parentheses (`C{(C{})}` was destroyed
   twice, WP-6087,
   `tests/conformance/class.temporary/run-braced-parenthesized-temporary-destroyed-once-cxx17.cpp`).
+  The no-op `CXXFunctionalCastExpr` that `T{y}` then is (spec/ast.md §21.2)
+  passes the bound temporary on, so a list around it (`take({C{C{2}}})`) does
+  not bind it either (WP-6087,
+  `tests/conformance/class.temporary/run-braced-element-destroyed-once.cpp`).
 - A by-value class parameter is a temporary the caller destroys at the end of
   the full-expression ([expr.call]/7; clang `shouldBindAsTemporary` is true
   for a parameter entity). This holds however the parameter is initialized:

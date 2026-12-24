@@ -29127,7 +29127,8 @@ This section is the promise kiln makes, and where it makes none.
   holds (operands, `ExprArena::end_loc` and its cold side table of
   closing tokens, the qualified-name begins of `templates.expr_begin`).
   No node grew and no stored location was added; one per-kind flag bit
-  (`ExprFlags::DESIGNATED` on `InitListExpr`, 21.2) is new, carried in
+  (`ExprFlags::DESIGNATED` on `InitListExpr`, 21.2; since WP-6087 also
+  `ExprFlags::ELIDED_LIST` on `CXXFunctionalCastExpr`) is new, carried in
   the node's bits as every flag is, so the module image and the PCH
   snapshot keep their layout (no format bump). Sema records a few more
   closing tokens and qualifier begins in the tables it already has (the
@@ -29250,7 +29251,9 @@ This section is the promise kiln makes, and where it makes none.
   `>>`, `>=` or `>>=` ([temp.names]/4; `>>>` lexes as `>>` then `>`)
   ends at that one character. The parser records each such `>` (the
   first character, and the second of a `>>` whose rest is a `>`) in
-  `Ast::split_greaters`, the set sema's `token_end` reads; the client
+  `Ast::split_greaters`, the set sema's `token_end` reads. A `new`
+  without an initializer ends at its type's last token, also when that is
+  the second `>` of a split `>>` (`new B<Id<21>>`, WP-6087). The client
   extents measure their last token with `kiln_lex::token_range_split`
   over it (spec/lex.md "End of a token"). The set is part of the AST's
   PCH snapshot and of a module image (spec/modules.md §11.11, `splits`
@@ -29277,7 +29280,21 @@ This section is the promise kiln makes, and where it makes none.
   the `}`; in a `T{x}` temporary the copy begins at `T`, as clang's
   `CXXTemporaryObjectExpr`, and for a non-aggregate class it is one
   (WP-5987, at `-fclang-compat<22` too; an aggregate's is a
-  `CXXConstructExpr` under a functional cast). A `T{...}` keeps its own end. Not yet
+  `CXXConstructExpr` under a functional cast). A `T{...}` keeps its own end.
+- **Element of the class** (WP-6087): a prvalue `y` of the class `T` in
+  `T{y}` initializes the object itself since C++17 ([dcl.init.list]/3,
+  [dcl.init.general]/16.6.1), so there is no constructor call for the
+  braces. `T{y}` (`C{C{}}`, `C{(C{})}`, also a class template's) is, as in
+  clang, a no-op `CXXFunctionalCastExpr` from `T` to the `}` over `y`;
+  clang has a transparent `InitListExpr` between them, kiln marks the cast
+  (`ExprFlags::ELIDED_LIST`, `ExprArena::elided_list_element`). The mark is
+  part of the expression's identity: `T{y}`, `T(y)` and `y` are three
+  expressions in overload declarations ([temp.over.link]/5), and
+  `T{y}` is printed with its braces and mangled `tl <T> <y> E`
+  (spec/abi.md, "Member access"). At C++14 with
+  `-fclang-compat=22`, where the copy is a constructor call, the
+  functional cast around it is not kept yet.
+- **List elements without a node of their list**, not yet
   clang's: a reference bound directly to a list's single element
   (`f({x})` for `const O&`) and a prvalue element of the class
   (`g({O{x}})`), where clang keeps a transparent `InitListExpr` around
@@ -29605,6 +29622,8 @@ a valid file range by construction (`ExprExtents::written_range`).
 `instantiated_sizeof_and_pack_index_keep_pattern_written_extents`,
 `inherited_specialization_default_keeps_its_pattern_extent`,
 `dependent_construct_instantiations_keep_extents`,
+`a_new_expression_without_initializer_ends_at_its_types_last_token`,
+`a_braced_prvalue_of_the_class_has_its_own_node`,
 `rewritten_comparison_semantic_forms_cover_written_extent`,
 `expansion_statement_expression_extents`, and the
 macro cases: an argument, a whole invocation, a part of a body, a

@@ -1175,10 +1175,20 @@ impl Substituter<'_, '_, '_> {
                         .sema
                         .with_selection_place(cast_place, |s| s.act_on_list_cast(ty, &l, loc)));
                 }
+                let braced = self.sema.ast.exprs.elided_list_element(e).is_some();
                 let o = self.expr(o)?;
-                Ok(self
-                    .sema
-                    .with_selection_place(cast_place, |s| s.act_on_cast(style, ty, o, loc, end)))
+                Ok(self.sema.with_selection_place(cast_place, |s| {
+                    if !braced {
+                        return s.act_on_cast(style, ty, o, loc, end);
+                    }
+                    // `T{y}` that is `y` itself is written with braces.
+                    let item = InitItem { designator: Vec::new(), value: InitValue::Expr(o) };
+                    s.act_on_list_cast(
+                        ty,
+                        &InitList { items: vec![item], lbrace: loc, rbrace: end },
+                        loc,
+                    )
+                }))
             }
             ExprKind::CompoundLiteralExpr => {
                 // WP-180: clang's `TransformCompoundLiteralExpr` rebuilds

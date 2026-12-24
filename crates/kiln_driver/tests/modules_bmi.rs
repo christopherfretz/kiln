@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12). The importer
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12), WP-6087 (17). The importer
 /// validates older constant sections and re-evaluates their source under
 /// the current policy.
 #[test]
@@ -353,7 +353,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11, 12] {
+    for version in [7u32, 8, 9, 10, 11, 12, 17] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -2275,16 +2275,16 @@ fn kind2_older_image_replays_capsule() {
 }
 
 /// Images 225, 231 and 242 hold the source-location values of the start of a
-/// macro invocation: they are replayed from the source capsule, which gives
-/// today's (WP-5556). The numbers are written out, so the test fails if
+/// macro invocation (WP-5556), and 260 holds `T{T{}}` as `T{}` (WP-6087):
+/// they are replayed from the source capsule, which gives today's. The numbers are written out, so the test fails if
 /// `MODULE_IMAGE_VERSION` goes back to one of them.
 #[test]
-fn kind2_images_225_231_and_242_replay_capsule() {
+fn kind2_images_225_231_242_and_260_replay_capsule() {
     use kiln_pp::bmi;
     let d = setup_im("image-225-231-242");
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
-    for older in [225u32, 231, 242] {
+    for older in [225u32, 231, 242, 260] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
