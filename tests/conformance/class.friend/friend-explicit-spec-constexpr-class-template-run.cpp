@@ -29,7 +29,7 @@ template <class T> struct Dependent {
   friend int f<T>(T);
   friend constexpr int g<T>(T);
   friend int B::m<T>(T) const;
-  friend int B::m(T) const;
+  friend int B::n(T);
   friend B::B(T);
   friend B::operator T *() const;
 };
@@ -42,12 +42,12 @@ template <class T> struct NonDependent {
   friend B::operator int *() const;
   struct Member {
     friend int f<int>(int);
-    friend int B::n(int);
+    friend int B::m<int>(int) const;
     friend B::B(int);
   };
 };
 Dependent<int> d;
-NonDependent<char> n;
+NonDependent<char> nd;
 NonDependent<char>::Member nm;
 template <class T> int local() {
   struct L {
