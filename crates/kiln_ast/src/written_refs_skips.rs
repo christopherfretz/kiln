@@ -159,6 +159,41 @@ impl SkipCommit<'_> {
     }
 }
 
+/// Why a substitution that a key's evaluation reached is exempt from its
+/// certificate (spec/ast.md §18.14.11): both kinds are made by the completion
+/// of a class.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum ExemptReason {
+    /// It was made for the condition of a `static_assert` of the class.
+    StaticAssert = 0,
+    /// It was made for the type of a member alias or member alias template,
+    /// and the key does not read that member.
+    UnreadMember = 1,
+}
+
+impl ExemptReason {
+    /// Every reason, in the order of its number.
+    pub const ALL: [ExemptReason; 2] = [Self::StaticAssert, Self::UnreadMember];
+
+    /// The word the dump prints.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::StaticAssert => "static-assert",
+            Self::UnreadMember => "unread-member",
+        }
+    }
+}
+
+/// A key that another key's evaluation reached at an exempt place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct ExemptReach {
+    /// The key that was reached.
+    pub target: SubstDelegation,
+    /// Why it is exempt.
+    pub reason: ExemptReason,
+}
+
 /// One key's stored record: its run of skipped places and two counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub(super) struct KeySkipRec {
@@ -203,6 +238,46 @@ impl WrittenRefs {
         pool.extend_from_slice(skips.names);
         let rec = KeySkipRec { lo, len, unrecorded: skips.unrecorded, charged: skips.charged };
         self.subst.key_skips.insert(id, rec);
+    }
+
+    /// Stores the keys that the evaluation of key `id` reached at an exempt
+    /// place.
+    pub fn set_subst_exempt(&mut self, id: SubstKeyId, reached: &[ExemptReach]) {
+        if !reached.is_empty() {
+            self.subst.key_exempt.insert(id, reached.into());
+        }
+    }
+
+    /// The keys the evaluation of key `id` reached at an exempt place, as
+    /// stored: whether one counts depends on the unit that reads it.
+    pub fn subst_exempt_reaches(&self, id: SubstKeyId) -> &[ExemptReach] {
+        self.subst.key_exempt.get(&id).map_or(&[], |r| r)
+    }
+
+    /// The keys the certificate of key `id` leaves out, by reason: those its
+    /// evaluation reached at an exempt place (§18.14.11) and that are not
+    /// certified, or not in this unit's table and not provably free of
+    /// lookups. Nothing for a key without a certificate. `certified` is
+    /// [`Self::subst_certified`].
+    pub fn subst_exempt(
+        &self,
+        ast: &crate::Ast,
+        certified: &[bool],
+        id: SubstKeyId,
+    ) -> Vec<(ExemptReason, u32)> {
+        if !certified[id.index()] {
+            return Vec::new();
+        }
+        let reached = self.subst_exempt_reaches(id);
+        let open = |d: SubstDelegation| match self.subst_delegation_key(d) {
+            Some(k) => !certified[k.index()],
+            None => !self.is_delegation_trivial(ast, d),
+        };
+        ExemptReason::ALL
+            .into_iter()
+            .map(|r| (r, reached.iter().filter(|e| e.reason == r && open(e.target)).count() as u32))
+            .filter(|&(_, n)| n != 0)
+            .collect()
     }
 
     /// The places key `id` itself skipped.
@@ -589,6 +664,45 @@ mod tests {
         assert_eq!(t.subst_skips(&ast, a).expect("a record").skipped, Some(1));
         assert_eq!(of(t.subst_text_only(&ast)), [true, false, true]);
         assert_eq!(of(t.subst_certified(&ast)), [false; 3]);
+    }
+
+    /// What a certificate leaves out is said only beside a certificate, and
+    /// only while the key that was reached has none: a key committed later
+    /// decides it.
+    #[test]
+    fn exempt_reaches_are_counted_while_open() {
+        let ast = ast();
+        let mut t = table();
+        let arm = entry(&mut t);
+        let names = [SkippedName::entry(arm, SkipReason::Conjunct)];
+        let one = SkipCommit { names: &names, unrecorded: 0, charged: 1 };
+        let open = commit(&mut t, 1, &[], 1, one);
+        let clean = commit(&mut t, 2, &[], 0, SkipCommit::default());
+        let later = SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: DeclId::new(7),
+            args: ArgListId::new(9),
+            extra: 0,
+        };
+        let reached = [
+            (t.subst_key(open).delegation(), ExemptReason::StaticAssert),
+            (t.subst_key(clean).delegation(), ExemptReason::StaticAssert),
+            (t.subst_key(open).delegation(), ExemptReason::UnreadMember),
+            (later, ExemptReason::UnreadMember),
+        ]
+        .map(|(target, reason)| ExemptReach { target, reason });
+        let a = commit(&mut t, 3, &[], 0, SkipCommit::default());
+        let b = commit(&mut t, 4, &[], 1, one);
+        for id in [a, b] {
+            t.set_subst_exempt(id, &reached);
+        }
+        let exempt = |t: &WrittenRefs, id| t.subst_exempt(&ast, &t.subst_certified(&ast), id);
+        use ExemptReason::{StaticAssert, UnreadMember};
+        assert_eq!(exempt(&t, a), [(StaticAssert, 1), (UnreadMember, 2)]);
+        assert_eq!(exempt(&t, b), []);
+        let _ = commit(&mut t, 9, &[], 0, SkipCommit::default());
+        assert_eq!(exempt(&t, a), [(StaticAssert, 1), (UnreadMember, 1)]);
+        assert_eq!(t.subst_exempt_reaches(a), reached);
     }
 
     /// A rollback that drops a skipped entry drops its key; the record of a

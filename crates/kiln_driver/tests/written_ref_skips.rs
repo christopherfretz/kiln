@@ -11,6 +11,7 @@ mod scratch;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 use scratch::scratch;
@@ -58,6 +59,8 @@ struct Key {
     through: bool,
     reasons: BTreeMap<String, u32>,
     at: Vec<(String, String)>,
+    /// What the certificate leaves out, by reason.
+    exempt: BTreeMap<String, u32>,
 }
 
 fn dump(tag: &str, source: &str, std: &str, level: u32) -> String {
@@ -94,7 +97,11 @@ fn keys(dump: &str) -> BTreeMap<String, Key> {
                 .map(|(_, v)| v.split(' ').next().unwrap().to_owned())
         };
         let text = |name: &str| line.split_once(&format!(" {name}=")).map(|(k, _)| k.to_owned());
-        if let Some(k) = text("skipped-reason") {
+        if let Some(k) = text("exempt") {
+            let v = word("exempt").unwrap();
+            let (r, n) = v.rsplit_once(':').unwrap();
+            out.entry(k).or_default().exempt.insert(r.to_owned(), n.parse().unwrap());
+        } else if let Some(k) = text("skipped-reason") {
             let v = word("skipped-reason").unwrap();
             let (r, n) = v.rsplit_once(':').unwrap();
             out.entry(k).or_default().reasons.insert(r.to_owned(), n.parse().unwrap());
@@ -878,6 +885,12 @@ fn substituted_for_a_static_assert() {
                 assert_eq!(certs("sat:Later@"), [if kept { "1" } else { "0" }], "{tag}: {keys:?}");
                 let over: &[&str] = if kept { &["1"] } else { &[] };
                 assert_eq!(certs("alias:Over@"), over, "{tag}: {keys:?}");
+                // The key that completed the class says what it leaves out.
+                for (k, v) in &keys {
+                    let n = u32::from(ok && k.starts_with("sat:First@"));
+                    let exempt = v.exempt.get("static-assert").copied().unwrap_or(0);
+                    assert_eq!((exempt, v.exempt.len()), (n, n as usize), "{tag}: {k}");
+                }
             }
         }
     }
@@ -904,7 +917,11 @@ fn substituted_for_an_unread_member() {
             let tag = format!("skips-unread-{n}-{level}");
             let keys = keys(&dump(&tag, &source, "20", level));
             for (name, cert) in [("sat:Other@", "1"), ("sat:Reads@", "0"), ("sat:Through@", "0")] {
-                assert_eq!(only(&keys, name, &tag).cert, cert, "{tag}: {name}: {keys:?}");
+                let key = only(&keys, name, &tag);
+                assert_eq!(key.cert, cert, "{tag}: {name}: {keys:?}");
+                let exempt = key.exempt.get("unread-member").copied().unwrap_or(0);
+                let n = u32::from(name == "sat:Other@");
+                assert_eq!((exempt, key.exempt.len()), (n, n as usize), "{tag}: {name}: {keys:?}");
             }
         }
     }
@@ -934,4 +951,173 @@ fn skipped_with_given_arguments() {
             assert_eq!(state, ("0", Some("1"), Some(&1)), "{tag}: {form}: {of:?}");
         }
     }
+}
+
+/// A header with everything a key's record can hold, and a unit that uses
+/// its keys and makes some of its own.
+const HEADER: &str = "\
+struct A { using x = int; static constexpr bool v = false; };
+template <class T, class = typename ei<T::v>::type, class U = typename T::x> int f(T);
+template <class T, class = typename ei<T::v>::type> auto g(T) -> typename T::x;
+template <class T> int h(T, typename T::none, T *);
+int g(...); int h(...);
+template <class T> struct R { static constexpr int n = sizeof(f(T{})) + sizeof(g(T{})) + sizeof(h(T{}, 0, 0)); };
+struct Fw {};
+template <class T> struct SA { static_assert(P<T>::value, \"\"); static constexpr int n = 1; };
+template <class T> concept First = SA<T>::n == 1;
+template <class T> struct It { using a = int; using x = Ic<T>; };
+template <class I> concept Other = requires { typename I::a; };
+inline int k = R<A>::n + First<Fw> + Other<It<int>>;
+";
+const UNIT: &str = "\
+struct B : A {};
+struct Gw {};
+int z = R<A>::n + R<B>::n + First<Fw> + First<Gw> + Other<It<int>> + Other<It<char>>;
+";
+
+/// The key lines of one run in `dir`, which must succeed.
+fn kiln_in(dir: &Path, level: u32, args: &[&str]) -> BTreeMap<String, Key> {
+    let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
+        .args(["--driver-mode=g++", "--target=aarch64-unknown-linux-gnu", "-w", "-std=c++20"])
+        .arg(format!("-fclang-compat={level}"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    keys(&String::from_utf8(out.stdout).unwrap())
+}
+
+const KEYS: &str = "-fkiln-written-ref-keys";
+const DUMP: [&str; 3] = ["-fsyntax-only", KEYS, "-fkiln-dump-written-refs"];
+
+/// A precompiled header and a module file keep what the keys skipped, could
+/// not record and left out: the unit's dump is the one of the same text
+/// included (§18.10.1, §18.14.15).
+#[test]
+fn carried_through_a_header_and_a_module() {
+    let text = format!("{COMMON}{COMMON_OF_KIND}{OPEN}{HEADER}");
+    for level in [19, 22] {
+        let dir = scratch(&format!("skips-carried-{level}"));
+        let kiln = |args: &[&[&str]]| kiln_in(&dir, level, &args.concat());
+        fs::write(dir.join("h.h"), &text).unwrap();
+        fs::write(dir.join("u.cpp"), UNIT).unwrap();
+        let included = kiln(&[&DUMP, &["-include", "h.h", "u.cpp"]]);
+        let _ = kiln(&[&[KEYS, "-x", "c++-header", "h.h", "-o", "h.pch"]]);
+        let carried = kiln(&[&DUMP, &["-include-pch", "h.pch", "u.cpp"]]);
+        for holds in [
+            |k: &Key| k.skipped.is_some() && !k.at.is_empty() && !k.reasons.is_empty(),
+            |k: &Key| k.parameter_only != 0,
+            |k: &Key| k.exempt.contains_key("static-assert"),
+            |k: &Key| k.exempt.contains_key("unread-member"),
+        ] {
+            assert!(included.values().filter(|k| holds(k)).count() >= 2, "{included:?}");
+        }
+        assert_eq!(included, carried, "precompiled header, level {level}");
+
+        // The same lines in both forms, so that the positions agree.
+        fs::write(dir.join("m.cppm"), format!("\n\n{text}")).unwrap();
+        fs::write(dir.join("t.cpp"), format!("#include \"m.cppm\"\n{UNIT}")).unwrap();
+        let included = kiln(&[&DUMP, &["t.cpp"]]);
+        fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{text}}}\n")).unwrap();
+        fs::write(dir.join("t.cpp"), format!("import m;\n{UNIT}")).unwrap();
+        let _ = kiln(&[&[KEYS, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]]);
+        let carried = kiln(&[&DUMP, &["-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "t.cpp"]]);
+        assert_eq!(included, carried, "module, level {level}");
+    }
+}
+
+/// A key a precompiled header made without keys has no account: how much it
+/// skipped is unknown, and the key that relies on it has no certificate and
+/// does not claim that skipped text is all that is missing.
+#[test]
+fn made_by_a_header_without_keys() {
+    let header = "\
+template <class T, bool B> struct ei { using type = T; };
+template <class T> struct ei<T, false> {};
+template <class T> struct N { static constexpr bool v = false; };
+template <class T> using Id2 = typename ei<T, N<T>::v>::type;
+template <class T> concept Has = requires { typename Id2<T>; };
+struct A {};
+inline bool h = Has<A>;
+";
+    for level in [19, 22] {
+        let dir = scratch(&format!("skips-no-keys-{level}"));
+        fs::write(dir.join("h.h"), header).unwrap();
+        fs::write(dir.join("u.cpp"), "template <class T> concept Up = !Has<T>;\nbool u = Up<A>;\n")
+            .unwrap();
+        let state = |keys: &BTreeMap<String, Key>, name: &str| {
+            let k = only(keys, name, "no keys");
+            let word = |w: &Option<String>| w.clone().unwrap_or_default();
+            (k.cert.clone(), word(&k.skipped), word(&k.unrecorded), k.text_only, k.through)
+        };
+        let is = |cert: &str, skipped: &str, unrecorded: &str, text_only, through| {
+            (cert.to_owned(), skipped.to_owned(), unrecorded.to_owned(), text_only, through)
+        };
+        let with = [&DUMP[..], &["-include", "h.h", "u.cpp"]].concat();
+        let with = kiln_in(&dir, level, &with);
+        assert_eq!(state(&with, "sat:Has@"), is("0", "1", "0", true, false));
+        assert_eq!(state(&with, "sat:Up@"), is("0", "0", "0", true, true));
+        let _ = kiln_in(&dir, level, &["-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let without = [&DUMP[..], &["-include-pch", "h.pch", "u.cpp"]].concat();
+        let without = kiln_in(&dir, level, &without);
+        assert_eq!(state(&without, "sat:Has@"), is("0", "?", "?", false, false));
+        assert_eq!(state(&without, "sat:Up@"), is("0", "0", "0", false, true));
+    }
+}
+
+/// The same with the host's `<memory>` and `<functional>`: hundreds of keys
+/// that skip, and the header's own instantiations among them.
+#[test]
+fn carried_for_standard_headers() {
+    const HEADERS: &str = "#include <memory>\n#include <functional>\n";
+    const USE: &str = "\
+std::shared_ptr<int> p = std::make_shared<int>(1);
+struct D { int i; };
+std::unique_ptr<D> q = std::make_unique<D>();
+int one(int);
+std::function<int(int)> f = one;
+";
+    let own = "inline auto mk() { return std::make_shared<int>(1); }\n\
+               inline std::function<int(int)> ff(int (*p)(int)) { return p; }\n";
+    let dir = scratch("skips-std");
+    let file = |name: &str, text: String| fs::write(dir.join(name), text).unwrap();
+    let run = |args: &[&[&str]]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .args(["--driver-mode=g++", "-w", "-std=c++20", KEYS])
+            .args(args.concat())
+            .current_dir(&*dir)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), keys(&String::from_utf8(out.stdout).unwrap()), err)
+    };
+    file("h.h", format!("{HEADERS}{own}"));
+    file("u.cpp", USE.to_owned());
+    let (ok, included, err) = run(&[&DUMP, &["-include", "h.h", "u.cpp"]]);
+    if !ok {
+        eprintln!("no usable standard library, skipped: {err}");
+        return;
+    }
+    let skipping = included.values().filter(|k| !k.at.is_empty()).count();
+    assert!(skipping >= 20, "{skipping} keys");
+    let (ok, _, err) = run(&[&["-x", "c++-header", "h.h", "-o", "h.pch"]]);
+    assert!(ok, "{err}");
+    let (ok, carried, err) = run(&[&DUMP, &["-include-pch", "h.pch", "u.cpp"]]);
+    assert!(ok, "{err}");
+    assert!(included == carried, "precompiled header");
+    // The module's own instantiations, on the same lines as in the text.
+    file("m.h", format!("\n{HEADERS}\n{own}"));
+    file("t.cpp", format!("#include \"m.h\"\n\n\n{USE}"));
+    let (ok, included, err) = run(&[&DUMP, &["t.cpp"]]);
+    assert!(ok, "{err}");
+    let own = own.replace("inline", "export inline");
+    file("m.cppm", format!("module;\n{HEADERS}export module m;\n{own}"));
+    file("t.cpp", format!("import m;\n{HEADERS}{USE}"));
+    let image = "-fkiln-bmi-image";
+    let (ok, _, err) = run(&[&[image, "--precompile", "m.cppm", "-o", "m.pcm"]]);
+    assert!(ok, "{err}");
+    let (ok, carried, err) = run(&[&DUMP, &[image, "-fmodule-file=m=m.pcm", "t.cpp"]]);
+    assert!(ok, "{err}");
+    assert!(included == carried, "module");
 }

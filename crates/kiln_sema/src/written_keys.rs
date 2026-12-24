@@ -29,14 +29,14 @@ use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, NoexceptValue, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionParamKind,
-    DeductionStep, DelegationRole, DependentLookupKind, ExtentChargeEvent, ExtentDropDeclKind,
-    ExtentDropHolder, FailReason, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete,
-    QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart, RootSlot, RouteSetId,
-    SPEC_BUILTIN, SPEC_DEAD, SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SkipCommit, SkipReason,
-    SpecMiss, SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation,
-    SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId,
-    WrittenRefs,
+    DeductionStep, DelegationRole, DependentLookupKind, ExemptReach, ExtentChargeEvent,
+    ExtentDropDeclKind, ExtentDropHolder, FailReason, InstReach, OuterBoundEntry, PatternNode,
+    PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart,
+    RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT,
+    SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SkipCommit,
+    SkipReason, SpecMiss, SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit,
+    SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TokenLessId,
+    WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -1166,6 +1166,9 @@ pub(crate) struct KeyScope {
     pub(crate) spelling: Option<kiln_ast::written_refs::KeySpelling>,
     /// Append-only accounting events (reaches, credits, not-reached, reach-short).
     pub(crate) events: Vec<ScopeEvent>,
+    /// The keys reached at a place the certificate leaves out (§18.14.11,
+    /// WP-5745), once each.
+    exempt: Vec<ExemptReach>,
     /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
     pub(crate) delegations: Vec<SubstDelegation>,
     /// Role tag parallel to `delegations` (§18.14.12, WP-5479).
@@ -1855,6 +1858,10 @@ pub(crate) struct KeyScopes {
     /// extent are suppressed without suppressing nested keys or classes
     /// (WP-5026).
     no_value_extents: Vec<u32>,
+    /// The instantiation depth of every member alias (template) of a class
+    /// being completed whose type is being substituted, innermost last
+    /// (§18.14.11, WP-5745).
+    member_aliases: Vec<u32>,
     /// Depth of unobservable implicit constructor/destructor exception-spec
     /// resolutions (`resolve_exception_spec` on a ctor/dtor with no written
     /// `noexcept(expr)`), suppressing only `OnDemandPart::ExceptionSpec`
@@ -2182,6 +2189,7 @@ impl KeyScopes {
             && self.deduced_default_attempts.is_empty()
             && self.extents.is_empty()
             && self.no_value_extents.is_empty()
+            && self.member_aliases.is_empty()
             && self.unobservable_exc_depth == 0
             && self.trait_init_frames.is_empty()
             && self.trait_init_memo.is_empty()
@@ -2885,6 +2893,7 @@ impl Sema<'_, '_> {
             rows,
             root,
             events,
+            exempt: Vec::new(),
             delegations,
             delegation_roles,
             delegation_set: FxHashMap::default(),
@@ -2990,6 +2999,7 @@ impl Sema<'_, '_> {
             rows,
             root,
             events,
+            exempt: Vec::new(),
             delegations,
             delegation_roles,
             delegation_set: FxHashMap::default(),
@@ -3388,6 +3398,14 @@ impl Sema<'_, '_> {
                 self.key_scope_delegate_to(parent, s.kind, s.template, s.args, s.extra);
             }
         }
+        let owner_key = key.or(s.existing_key).or_else(|| {
+            matches!(close, CloseKind::Completed(_) | CloseKind::Failed { .. })
+                .then(|| self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra))
+                .flatten()
+        });
+        if owner_key.is_none() {
+            self.pass_exempt(&s);
+        }
         if key.is_none()
             && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
             && !s.delegations.is_empty()
@@ -3409,11 +3427,6 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let owner_key = key.or(s.existing_key).or_else(|| {
-            matches!(close, CloseKind::Completed(_) | CloseKind::Failed { .. })
-                .then(|| self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra))
-                .flatten()
-        });
         let shadow =
             s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
         self.settle_made_by(&s.events, owner_key, shadow);
@@ -3583,6 +3596,7 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return;
         }
+        self.note_exempt_reach(identity);
         let target = self.charge_target();
         if target.holder != ExtentHolder::Extent || target.suppressed {
             return;
@@ -6667,6 +6681,9 @@ impl Sema<'_, '_> {
         let shadow =
             s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
         self.settle_made_by(&s.events, key, shadow);
+        if key.is_none() {
+            self.pass_exempt(&s);
+        }
         self.finish_scope_attempt_keys(
             id,
             s.serial,
@@ -19366,6 +19383,7 @@ impl Sema<'_, '_> {
             },
         );
         if let Some(key_id) = id {
+            self.ast.written_refs.set_subst_exempt(key_id, &s.exempt);
             if let Some(sp) = s.spelling {
                 self.ast.written_refs.set_subst_spelling(key_id, sp);
             }
@@ -24888,7 +24906,8 @@ mod tests {
             });
 
             // 1b. Committed Failed -> same reason but different failing entry
-            //     marks diverged (L1).
+            //     marks diverged (L1). The other entry is outside the region, so
+            //     that the first run did not skip it (WP-5745).
             with_sema(|s| {
                 let t = s.ast.tu;
                 let w1 = entry(s);
@@ -24901,7 +24920,7 @@ mod tests {
                 };
                 s.ast
                     .written_refs
-                    .set_subst_region(t, &[RegionSpan { lo: 0, hi: 2, part, index: 0 }]);
+                    .set_subst_region(t, &[RegionSpan { lo: 0, hi: 1, part, index: 0 }]);
                 let id = s.key_scope_open(kind, t, args, extra, None).unwrap();
                 s.key_scope_unresolved_or_poison(w1, sref(s, id.0));
                 let k = s
@@ -29448,6 +29467,55 @@ mod tests {
                 assert_eq!(results[0], want, "{kind:?}: X completed under the key");
                 assert_eq!(results[1], want, "{kind:?}: X reused");
             }
+        });
+    }
+
+    /// A lookup without a row denies the certificate during the evaluation
+    /// too, not only in the finished table, and so does a key that has one.
+    #[test]
+    fn unrecorded_denies_the_settled_verdict() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{SubstAccountCommit, SubstDelegation, SubstOutcome};
+        with_sema(|s| {
+            let ft = dummy_fn_template(s, 1);
+            let list = |s: &mut Sema<'_, '_>, t| s.ast.types.arg_list(&[TemplateArg::ty(t)]);
+            let args = [kiln_ast::QualType::INT, kiln_ast::QualType::CHAR].map(|t| list(s, t));
+            let mut verdicts = Vec::new();
+            for (kind, unrecorded) in [(SubstKind::Alias, 0), (SubstKind::VarInit, 1)] {
+                let on = SubstDelegation { kind, template: ft, args: args[0], extra: 0 };
+                let mut commit = |args, delegations: &[SubstDelegation], unrecorded| {
+                    s.ast
+                        .written_refs
+                        .commit_subst_with_account(
+                            kind,
+                            SubstOutcome::Substituted,
+                            ft,
+                            args,
+                            0,
+                            &[],
+                            &[],
+                            SubstAccountCommit {
+                                unaccounted: 0,
+                                foreign: 0,
+                                misses: 0,
+                                region_decl: None,
+                                delegations,
+                                delegation_roles: &[],
+                                not_reached: &[],
+                                after_failure: &[],
+                                failure: None,
+                                diverged: false,
+                                reach_short: &[],
+                                skips: SkipCommit { names: &[], unrecorded, charged: 0 },
+                            },
+                        )
+                        .unwrap()
+                };
+                let own = commit(args[0], &[], unrecorded);
+                let reader = commit(args[1], &[on], 0);
+                verdicts.push((s.key_certified(own), s.key_certified(reader)));
+            }
+            assert_eq!(verdicts, [(true, true), (false, false)]);
         });
     }
 

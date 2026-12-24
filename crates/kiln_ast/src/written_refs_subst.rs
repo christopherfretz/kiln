@@ -2640,6 +2640,7 @@ impl WrittenRefs {
             let mut key_reach_short = Vec::new();
             let mut key_skips = FxHashMap::default();
             let mut skipped_names = Vec::new();
+            let mut key_exempt = FxHashMap::default();
             let mut key_place_incomplete = FxHashMap::default();
             let mut lost_waiters: Vec<(SubstIdentity, SubstKeyId)> = Vec::new();
             // Per old key, how many keys before it are kept: a spelling's
@@ -2724,6 +2725,9 @@ impl WrittenRefs {
                     );
                     key_skips.insert(new_id, super::skips::KeySkipRec { lo, ..rec });
                 }
+                if let Some(reached) = t.key_exempt.remove(&old_id) {
+                    key_exempt.insert(new_id, reached);
+                }
                 if let Some(&pi) = t.key_place_incomplete.get(&old_id) {
                     key_place_incomplete.insert(new_id, pi);
                 }
@@ -2769,6 +2773,7 @@ impl WrittenRefs {
             t.key_reach_short = key_reach_short;
             t.key_skips = key_skips;
             t.skipped_names = skipped_names;
+            t.key_exempt = key_exempt;
             t.key_place_incomplete = key_place_incomplete;
             t.attempt_keys = u32::try_from(
                 t.keys
@@ -3003,6 +3008,9 @@ impl WrittenRefs {
         let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
         let kskips = (size_of::<(SubstKeyId, super::skips::KeySkipRec)>() as u64) * 2;
         let skipped = size_of::<super::SkippedName>() as u64;
+        let exempt_slot = (size_of::<(SubstKeyId, Box<[super::ExemptReach]>)>() as u64) * 2;
+        let exempt_heap = t.key_exempt.values().map(|r| size_of_val(&**r) as u64).sum::<u64>();
+        let exempt_live = t.key_exempt.len() as u64 * exempt_slot + exempt_heap;
         let by_place_slot = (size_of::<(SelectionPlace, SmallIds<SubstKeyId>)>() as u64) * 2;
         let by_attempt_slot = (size_of::<(SubstKeyId, SmallIds<SelectionPlace>)>() as u64) * 2;
         let prod_place_slot = (size_of::<(SelectionPlace, SubstKeyId)>() as u64) * 2;
@@ -3060,6 +3068,7 @@ impl WrittenRefs {
             + t.key_diverged.len() as u64 * kdiverged
             + t.key_skips.len() as u64 * kskips
             + t.skipped_names.len() as u64 * skipped
+            + exempt_live
             + t.deduction_passed.len() as u64 * deleg * 2
             + t.deduction_failed_regions.len() as u64 * deleg * 2
             + t.attempts_by_place.len() as u64 * by_place_slot
@@ -3099,6 +3108,8 @@ impl WrittenRefs {
             + t.key_diverged.capacity() as u64 * kdiverged
             + t.key_skips.capacity() as u64 * kskips
             + t.skipped_names.capacity() as u64 * skipped
+            + t.key_exempt.capacity() as u64 * exempt_slot
+            + exempt_heap
             + t.deduction_passed.capacity() as u64 * deleg * 2
             + t.deduction_failed_regions.capacity() as u64 * deleg * 2
             + t.attempts_by_place.capacity() as u64 * by_place_slot
@@ -3628,6 +3639,9 @@ impl WrittenRefs {
                 let mut body = String::new();
                 let verdicts = (text_only[id.index()], through[id.index()]);
                 self.dump_skip_lines(ast, id, &key, verdicts, pos, &mut body);
+                for (reason, n) in self.subst_exempt(ast, &certified, id) {
+                    let _ = writeln!(body, "keys  {key} exempt={}:{n}", reason.spelling());
+                }
                 if self.subst.entity_dump {
                     self.dump_entity_line(ast, sm, canon, id, &key, &mut body);
                 }

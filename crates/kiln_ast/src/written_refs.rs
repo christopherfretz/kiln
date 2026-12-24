@@ -75,7 +75,7 @@ pub use search::{
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
 };
-pub use skips::{KeySkips, SkipCommit, SkipReason, SkippedName};
+pub use skips::{ExemptReach, ExemptReason, KeySkips, SkipCommit, SkipReason, SkippedName};
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };
@@ -2173,6 +2173,9 @@ struct SubstTable {
     key_skips: FxHashMap<SubstKeyId, skips::KeySkipRec>,
     /// The skipped places, one contiguous run per key of `key_skips`.
     skipped_names: Vec<SkippedName>,
+    /// The keys each key reached at a place its certificate leaves out
+    /// (§18.14.11, WP-5745), stored only when there are any.
+    key_exempt: FxHashMap<SubstKeyId, Box<[ExemptReach]>>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],

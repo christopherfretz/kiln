@@ -13,9 +13,10 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
 use kiln_ast::types::{ArgView, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    DeductionExtra, DeductionStep, FailReason, REF_BUILTIN, REF_DEPENDENT, RefRole, RegionPart,
-    RegionSpan, SPEC_BUILTIN, SUBST_NO_ACCOUNT, SkipReason, SkippedName, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, WrittenRefId, WrittenRefs,
+    DeductionExtra, DeductionStep, ExemptReach, ExemptReason, FailReason, REF_BUILTIN,
+    REF_DEPENDENT, RefRole, RegionPart, RegionSpan, SPEC_BUILTIN, SUBST_NO_ACCOUNT, SkipReason,
+    SkippedName, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, WrittenRefId,
+    WrittenRefs,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
@@ -556,7 +557,7 @@ impl Sema<'_, '_> {
     fn bound_in_deduction(&self, s: &KeyScope, out: &mut FxHashSet<WrittenRefId>) {
         let refs = &self.ast.written_refs;
         out.extend(s.rows.iter().filter(|r| is_bound_row(r)).map(|r| r.entry));
-        let same = |d: &&kiln_ast::written_refs::SubstDelegation| {
+        let same = |d: &&SubstDelegation| {
             d.kind == SubstKind::Deduction && d.template == s.template && d.args == s.args
         };
         let mut work: Vec<SubstKeyId> = s
@@ -830,11 +831,7 @@ impl Sema<'_, '_> {
 
     /// The end of the first template-id in the region of `s` that names the
     /// template of child key `d`.
-    fn child_site_end(
-        &self,
-        s: &KeyScope,
-        d: kiln_ast::written_refs::SubstDelegation,
-    ) -> Option<Loc> {
+    fn child_site_end(&self, s: &KeyScope, d: SubstDelegation) -> Option<Loc> {
         let refs = &self.ast.written_refs;
         let of = |t: DeclId| self.ast.first(WrittenRefs::subst_written_decl(&self.ast, t));
         let want = of(d.template);
@@ -1083,4 +1080,88 @@ fn failed_part(s: &KeyScope) -> Option<(RegionPart, u16)> {
 fn is_bound_row(r: &kiln_ast::written_refs::SubstRef) -> bool {
     use kiln_ast::written_refs::{SUBST_DEPENDENT, SUBST_EXPANDED};
     r.flags & (SUBST_EXPANDED | SUBST_DEPENDENT) == 0 && is_qualifying_subst_row(r)
+}
+
+/// The substitutions a certificate leaves out: those made by the completion
+/// of a class, for the condition of a `static_assert` of it or for the type
+/// of a member alias (spec/ast.md §18.14.11).
+impl Sema<'_, '_> {
+    /// Marks that the type of a member alias (template) of a class being
+    /// completed is substituted; ended with [`Self::end_member_alias`].
+    pub(crate) fn begin_member_alias(&mut self) -> bool {
+        let active = self.records_written_refs() && self.ast.written_refs.subst_keys_on();
+        if active {
+            self.key_scopes.member_aliases.push(self.inst.stack.len() as u32);
+        }
+        active
+    }
+
+    /// Ends what [`Self::begin_member_alias`] began.
+    pub(crate) fn end_member_alias(&mut self, active: bool) {
+        if active {
+            let _ = self.key_scopes.member_aliases.pop();
+        }
+    }
+
+    /// The innermost open key scope and why a substitution made now is
+    /// exempt from its certificate. `None` when it is not exempt: no class
+    /// member of either kind began since that scope opened.
+    fn exempt_place(&self) -> Option<(usize, ExemptReason)> {
+        let ks = &self.key_scopes;
+        if ks.no_value_extents.is_empty() && ks.member_aliases.is_empty() {
+            return None;
+        }
+        let (frame, scope) =
+            self.inst.stack.frames.iter().enumerate().rev().find_map(|(i, f)| {
+                let scope = f.key_scope.checked_sub(1)? as usize;
+                (scope < ks.scopes.len()).then_some((i as u32, scope))
+            })?;
+        let assert = ks.no_value_extents.iter().any(|&len| {
+            len.checked_sub(1)
+                .and_then(|i| ks.extents.get(i as usize))
+                .is_some_and(|e| e.depth > frame)
+        });
+        if assert {
+            return Some((scope, ExemptReason::StaticAssert));
+        }
+        let alias = ks.member_aliases.iter().any(|&depth| depth > frame);
+        alias.then_some((scope, ExemptReason::UnreadMember))
+    }
+
+    /// The substitution `target` was committed or used: it is noted when it
+    /// happens at an exempt place.
+    pub(super) fn note_exempt_reach(&mut self, target: SubstDelegation) {
+        if let Some((scope, reason)) = self.exempt_place() {
+            self.key_scopes.scopes[scope].add_exempt(ExemptReach { target, reason });
+        }
+    }
+
+    /// Scope `s` closed without a key: what it noted belongs to the scope
+    /// around it, and at an exempt place everything `s` relied on does.
+    pub(super) fn pass_exempt(&mut self, s: &KeyScope) {
+        if s.exempt.is_empty()
+            && self.key_scopes.no_value_extents.is_empty()
+            && self.key_scopes.member_aliases.is_empty()
+        {
+            return;
+        }
+        if let Some((scope, reason)) = self.exempt_place() {
+            for &target in &s.delegations {
+                self.key_scopes.scopes[scope].add_exempt(ExemptReach { target, reason });
+            }
+        }
+        if let Some(around) = self.key_scopes.scopes.last_mut() {
+            for &reach in &s.exempt {
+                around.add_exempt(reach);
+            }
+        }
+    }
+}
+
+impl KeyScope {
+    fn add_exempt(&mut self, reach: ExemptReach) {
+        if !self.exempt.contains(&reach) {
+            self.exempt.push(reach);
+        }
+    }
 }

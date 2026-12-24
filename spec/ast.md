@@ -20450,6 +20450,14 @@ although an account they opened stays open.
   the member up, the member's account is charged to it. The records decide
   this, not the text of the pattern.
 
+The dump says how many substitutions a certificate leaves out:
+`keys  key=<text> exempt=static-assert:<n>` and
+`keys  key=<text> exempt=unread-member:<n>` count, for a key with `cert=1`,
+the distinct uncertified keys that its evaluation reached at such a place. The
+line stands at the key whose evaluation completed the class, not at the keys
+that rely on it, and only the first run that commits a key can fill it. A key
+that is evaluated when the class is complete already has nothing to leave out.
+
 A form for which either condition cannot be decided mechanically is counted. A
 failed lookup in an unread member that belongs to no key is not listed
 anywhere.
@@ -24551,6 +24559,21 @@ with a skipped place has one more line:
 ```
 keys  key=<text> entities files=[<string>,...] namespaces=[<string>,...] complete=<0|1>
 ```
+
+**Carriage.** A PCH snapshot (`FORMAT_VERSION = 365`) and a module image
+(`IMAGE_VERSION = 301`) carry with each key its skipped places, the
+`unrecorded` count, the part of the stored account that stands for skipped
+places, and the keys its certificate leaves out (§18.14.11). In the snapshot
+the records are sorted by key and their runs tile the pool in that order. The
+image has them on the key, behind key flags `8` (skipped: the two counts, then
+per place an entry index or `NONE`, the offset of an operand without an entry
+or `NONE`, and the reason) and `16` (left out: each key as a delegation
+without its flags, and the reason). A place whose operand has no offset in the
+module file's text is carried without a position and prints `skipped-at=?`. A
+key with a skipped entry or a left-out key that the image cannot name is left
+out of the image, like one with such a row. `through`, `text-only`, the place
+`unknown` of an absent key and the number behind `exempt=` are computed in the
+unit that reads them. An importer that already has a key keeps its own record.
 
 **Limits.** A run that commits no key (§18.14.3) leaves no trace here, and
 neither does the edge its caller omits (WP-5753); only the operands and
