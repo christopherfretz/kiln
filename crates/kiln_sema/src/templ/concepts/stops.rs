@@ -14,7 +14,7 @@ use kiln_ast::templates::Requirement;
 use kiln_ast::types::{ArgView, Nns, TypeView, UnaryTransformKind};
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
-use kiln_source::Loc;
+use kiln_source::{Loc, Span};
 
 use crate::Sema;
 use crate::templ::args::ArgLookup;
@@ -40,9 +40,10 @@ pub(super) struct RequiresParams<'a> {
 }
 
 impl Substituter<'_, '_, '_> {
-    /// Where the substitution of requirement `r` failed, when it is a place
-    /// at which every supported compiler stops, whatever it chose before. A
-    /// closed list, each entry shown by a program for each compiler:
+    /// Where the substitution of requirement `r` failed and where `next`,
+    /// the one behind it, begins, when every supported compiler stops there,
+    /// whatever it chose before. A closed list, each entry shown by a
+    /// program for each compiler:
     ///
     /// - a name that is not found, `T::n`, `typename T::n` or `t.n`, in a
     ///   type that is no class or in an ordinary class
@@ -54,22 +55,24 @@ impl Substituter<'_, '_, '_> {
         r: Requirement,
         failed: Failed,
         params: &RequiresParams<'_>,
-    ) -> Option<Loc> {
-        let (id, at) = failed?;
+        next: Option<&Requirement>,
+    ) -> Option<Span> {
+        let (id, lo) = failed?;
+        let stop = Span { lo, hi: self.requirement_begin(*next?, true) };
         let e = match r {
             Requirement::Type(t, _) => {
                 let TypeView::DependentName { nns, .. } = self.sema.ast.types.view(t.ty()) else {
                     return None;
                 };
                 let missing = id == DiagId::sema_typename_nested_not_found;
-                return self.has_no_such_member(self.qualifier_type(nns)?, missing).then_some(at);
+                return self.has_no_such_member(self.qualifier_type(nns)?, missing).then_some(stop);
             }
             Requirement::Simple(e) | Requirement::Compound { expr: e, .. } => e,
             Requirement::Nested(_) => return None,
         };
-        let missing = |loc: Loc| id == DiagId::sema_no_member && loc == at;
+        let missing = |loc: Loc| id == DiagId::sema_no_member && loc == lo;
         (self.misses_a_name(e, &missing, params) || self.is_mismatched_comparison(e, params))
-            .then_some(at)
+            .then_some(stop)
     }
 
     /// Whether `e` has a name that no supported compiler finds. Looks only

@@ -13,7 +13,7 @@ use kiln_ast::types::{TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
-use kiln_source::{Loc, Span};
+use kiln_source::Loc;
 
 use super::DeferredRequires;
 use super::stops::{Failed, RequiresParams};
@@ -227,10 +227,7 @@ impl Substituter<'_, '_, '_> {
                         // expansion: another one can go further.
                         if !deferred && !dependent && self.pack_index.is_none() {
                             let params = RequiresParams { written: &params, formed: &new_params };
-                            stop = self
-                                .every_compiler_stops(r, failed, &params)
-                                .zip(items.get(i + 1))
-                                .map(|(lo, &r)| Span { lo, hi: self.requirement_begin(r, true) });
+                            stop = self.every_compiler_stops(r, failed, &params, items.get(i + 1));
                         }
                         break;
                     }
@@ -318,7 +315,7 @@ impl Substituter<'_, '_, '_> {
     /// or `{`). Without `object`, one that begins with the object of a
     /// dependent member access begins at the member's name: a lookup there
     /// needed the object.
-    fn requirement_begin(&self, r: Requirement, object: bool) -> Loc {
+    pub(super) fn requirement_begin(&self, r: Requirement, object: bool) -> Loc {
         let mut e = match r {
             Requirement::Simple(x) | Requirement::Nested(x) => x,
             Requirement::Compound { expr, .. } => expr,
