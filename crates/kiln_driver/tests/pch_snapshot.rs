@@ -676,6 +676,56 @@ int folds() { return sv[1][1].a + ov[1].in[1].k + ev[1].k; }
         }
     }
 
+    /// [expr.alignof], [class.union.general]/2, WP-5906: a prefix carries the
+    /// value of an `alignof` and `alignas` operand written before the
+    /// definition of an opaque enumeration, and the active members of the
+    /// unions of an array. The program is the one compiled from the text.
+    #[test]
+    fn alignof_before_definition_and_arrays_of_unions() {
+        let d = scratch("alignof_before_definition");
+        std::fs::write(
+            d.join("h.h"),
+            r"enum E : char;
+int plain() { return alignof(E); }
+inline int in_inline() { return alignof(E[2]); }
+inline int of_expression(E &e) { return __alignof__(e); }
+template <class T> int in_template() { return alignof(E) + sizeof(T); }
+template <class T> int of_parameter() { return alignof(T); }
+struct Aligned { char a; alignas(E) char b; };
+union U { int i; char c; };
+constexpr U letter(char c) { U u{0}; u.c = c; return u; }
+constexpr U table[3] = {{1}, letter('b'), {3}};
+constexpr U grid[2][2] = {{{1}, letter('c')}, {letter('d'), {4}}};
+constexpr int read(const U (&t)[3]) { auto [p, q, r] = t; return p.i + (q.c == 'b') + r.i; }
+constexpr U (*huge)[1L << 40] = nullptr;
+",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            r"enum __attribute__((aligned(8))) E : char { X };
+static_assert(table[1].c == 'b' && table[2].i == 3 && grid[1][0].c == 'd' && read(table) == 5);
+constexpr int copied() { auto [a, b] = grid; return a[0].i + (a[1].c == 'c') + (b[0].c == 'd') + b[1].i; }
+static_assert(copied() == 7 && !huge);
+int main() {
+  E e = X;
+  return plain() == 1 && in_inline() == 1 && of_expression(e) == 1 && in_template<char>() == 2 &&
+         of_parameter<E>() == 8 && sizeof(Aligned) == 2 && alignof(E) == 8 ? 0 : 1;
+}
+",
+        )
+        .unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let base = ["-std=c++20", level, "-Wno-enum-alignment-changed", "-o", "t"];
+            ok(&d, &[&base[..], &["-include", "h.h", "t.cpp"]].concat());
+            assert!(Command::new(d.join("t")).status().unwrap().success(), "{level} text");
+            ok(&d, &["-std=c++20", level, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let o = ok(&d, &[&base[..], &["-include-pch", "h.pch", "-v", "t.cpp"]].concat());
+            assert_eq!(note(&o), USED, "{}", o.stderr);
+            assert!(Command::new(d.join("t")).status().unwrap().success(), "{level} snapshot");
+        }
+    }
+
     /// [expr.sizeof], [expr.alignof], C17 6.5.3.4, WP-5906. A prefix can carry
     /// the size 0 of an array whose element was completed after its first use
     /// and the alignment 1 of `T[]`, in C++ and in C.

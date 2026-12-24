@@ -813,6 +813,72 @@ int array[size == sizeof(rows[0]) ? 1 : -1];
     }
 }
 
+/// The value of an `alignof` and `alignas` operand written in the unit, before
+/// the importer defines the opaque enumeration it names, and the active
+/// members of the unions of an exported array ([expr.alignof],
+/// [class.union.general]/2, WP-5906): in a program linked from a module file
+/// of each kind, and from the declaration image alone.
+#[test]
+fn alignof_before_definition_and_arrays_of_unions_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("alignof-before-definition");
+    std::fs::write(
+        d.join("al.cppm"),
+        r#"export module al;
+extern "C++" { export enum E : char; }
+export int plain() { return alignof(E); }
+export inline int in_inline() { return alignof(E[2]); }
+export inline int of_expression(E &e) { return __alignof__(e); }
+export template <class T> int in_template() { return alignof(E) + sizeof(T); }
+export template <class T> int of_parameter() { return alignof(T); }
+export struct Aligned { char a; alignas(E) char b; };
+export union U { int i; char c; };
+export constexpr U letter(char c) { U u{0}; u.c = c; return u; }
+export constexpr U table[3] = {{1}, letter('b'), {3}};
+export constexpr U grid[2][2] = {{{1}, letter('c')}, {letter('d'), {4}}};
+export constexpr int read(const U (&t)[3]) { auto [p, q, r] = t; return p.i + (q.c == 'b') + r.i; }
+export constexpr U (*huge)[1L << 40] = nullptr;
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        r"import al;
+enum __attribute__((aligned(8))) E : char { X };
+static_assert(table[1].c == 'b' && table[2].i == 3 && grid[1][0].c == 'd' && read(table) == 5);
+constexpr int copied() { auto [a, b] = grid; return a[0].i + (a[1].c == 'c') + (b[0].c == 'd') + b[1].i; }
+static_assert(copied() == 7 && !huge);
+int main() {
+  E e = X;
+  return plain() == 1 && in_inline() == 1 && of_expression(e) == 1 && in_template<char>() == 2 &&
+         of_parameter<E>() == 8 && sizeof(Aligned) == 2 && alignof(E) == 8 ? 0 : 1;
+}
+",
+    )
+    .unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (kind, blank) in [
+            ("-fkiln-bmi-kind=1", false),
+            ("-fkiln-bmi-kind=2", false),
+            ("-fkiln-bmi-image", false),
+            ("-fkiln-bmi-image", true),
+        ] {
+            ok(&d, &[level, kind, "--precompile", "al.cppm", "-o", "al.pcm"]);
+            ok(&d, &[level, "-c", "al.pcm", "-o", "al.o"]);
+            if blank {
+                let mut c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
+                assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+                let text = &mut c.files[0].text;
+                *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+                std::fs::write(d.join("al.pcm"), bmi::write(&c)).unwrap();
+            }
+            ok(&d, &[level, kind, "-fmodule-file=al=al.pcm", "u.cpp", "al.o", "-o", "u"]);
+            let status = Command::new(d.join("u")).status().unwrap();
+            assert!(status.success(), "{level} {kind} blank: {blank}");
+        }
+    }
+}
+
 /// A unit that reverts a trait keyword (`struct __is_void`, spec/parse.md
 /// §1 "Trait keywords") writes no declaration image, so its importers
 /// replay it and see the name as an identifier, as clang 22's do
@@ -2242,7 +2308,9 @@ fn kind2_declaration_image_fallback() {
 /// also the version 225 of a kiln that had the same layout and another
 /// lookup for a template's defaulted comparison (WP-5557), and 231, the last
 /// version without definition-only routes (WP-5764), and 238, whose stored
-/// layouts of arrays and atomic types can be wrong (WP-5906).
+/// layouts of arrays and atomic types can be wrong (WP-5906), and 250, whose
+/// `sizeof` and `alignof` records are a word shorter, once the version is
+/// above it.
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2250,7 +2318,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, 238, version - 1] {
+    for older in [225, 231, 238, 250, version - 1].into_iter().filter(|&v| v < version) {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();

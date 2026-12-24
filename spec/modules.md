@@ -6283,7 +6283,9 @@ refused top-level declaration in source order, "refused: <example>:
 version 238; an older image can hold values, class layouts and template
 arguments computed from the size 0 of an array whose element was completed
 after its first use, the alignment 1 of an array of unknown bound, or an
-atomic type laid out before its class. Version 231 (WP-5557) requires a template's defaulted comparisons to use
+atomic type laid out before its class. A `UnaryExprOrTypeTraitExpr` holds
+the alignment an `alignof` keeps (`ExprArena::fixed_alignof`) in its second
+word. Version 231 (WP-5557) requires a template's defaulted comparisons to use
 the operators unqualified lookup finds at the `= default`, with the layout
 of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
