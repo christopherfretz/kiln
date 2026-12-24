@@ -1838,7 +1838,11 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
   builtins, `__builtin_clear_padding`, the constant evaluator's `memcpy`,
   code generation and the note that explains a failed
   `is_trivially_copyable` requirement. Debug info (`DIFlagNonTrivial`) reads
-  clang's answer. Where a byte copy
+  clang's answer. What follows clang's `isPODType` (`Ast::copies_as_pod`: the
+  "is a POD" shortcut of `__has_trivial_*` and `__has_nothrow_*`, the `va_arg`
+  and `extern "C"` warnings, the constant initializer of a local array) also
+  wants no copy or move member that its constraints rule out, unless clang
+  calls the class trivially copyable all the same. Where a byte copy
   replaces a call (a defaulted copy or assignment), the called member's own
   triviality decides.
 - **Trivial** (`is_trivial_class`, `__is_trivial`): trivially copyable and

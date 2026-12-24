@@ -2785,11 +2785,9 @@ pub(crate) fn is_pod(ast: &kiln_ast::Ast, q: QualType) -> bool {
     }
     match ast.types.as_record(q) {
         Some(r) => {
-            let b = ast
-                .definition(r)
-                .and_then(|d| ast.decls.record(d))
-                .map_or(DefinitionBits::empty(), |r| r.defn);
-            b.contains(DefinitionBits::TRIVIALLY_COPYABLE)
+            let Some(d) = ast.definition(r) else { return false };
+            let b = ast.decls.record(d).map_or(DefinitionBits::empty(), |r| r.defn);
+            ast.copies_as_pod(d)
                 && b.contains(DefinitionBits::TRIVIAL_DEFAULT_CTOR)
                 && b.contains(DefinitionBits::STANDARD_LAYOUT)
         }

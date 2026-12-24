@@ -1334,7 +1334,7 @@ impl Sema<'_, '_> {
                 let b = self.bits_of(r);
                 self.has_special(r, SpecialKind::DefaultCtor)
                     && self.has_trivial(r, SpecialKind::DefaultCtor)
-                    && b.contains(DefinitionBits::TRIVIALLY_COPYABLE)
+                    && self.ast.copies_as_pod(self.class_def(r))
                     && b.contains(DefinitionBits::STANDARD_LAYOUT)
             }
             None => false,

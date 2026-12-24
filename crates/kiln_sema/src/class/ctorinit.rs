@@ -1278,7 +1278,7 @@ impl Sema<'_, '_> {
                 let bits = self.defn_bits(d);
                 bits.contains(DefinitionBits::COMPLETE)
                     && bits.contains(DefinitionBits::STANDARD_LAYOUT)
-                    && bits.contains(DefinitionBits::TRIVIALLY_COPYABLE)
+                    && self.ast.copies_as_pod(d)
                     && bits.contains(DefinitionBits::TRIVIAL_DEFAULT_CTOR)
             }),
         }

@@ -338,7 +338,7 @@ impl Sema<'_, '_> {
         let b = rec.defn;
         rec.bases == kiln_ast::ListId::EMPTY
             && b.contains(B::COMPLETE)
-            && b.contains(B::TRIVIALLY_COPYABLE)
+            && self.ast.copies_as_pod(r)
             && b.contains(B::STANDARD_LAYOUT)
             && !b.contains(B::HAS_PRIVATE_FIELDS)
             && !b.contains(B::HAS_PROTECTED_FIELDS)

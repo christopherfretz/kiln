@@ -2455,6 +2455,24 @@ impl Ast {
         self.members(class).filter(|&d| self.is_own_member(d))
     }
 
+    /// The part of clang's `isPODType` about copies, for class definition
+    /// `class`: trivially copyable, and clang counts a copy or move member
+    /// that its constraints rule out as not trivial. By the wording such a
+    /// member does not matter, so `TRIVIALLY_COPYABLE` alone would change
+    /// `__has_trivial_*`, `__has_nothrow_*`, the `va_arg` warning and the
+    /// form of the generated code away from clang (spec/sema-class.md
+    /// §4.7.3).
+    pub fn copies_as_pod(&self, class: DeclId) -> bool {
+        let Some(bits) = self.decls.record(class).map(|r| r.defn) else { return false };
+        bits.contains(crate::decl::DefinitionBits::TRIVIALLY_COPYABLE)
+            && (bits.copies_trivially_in_clang()
+                || !self.own_members(class).any(|m| {
+                    self.decls.function(m).is_some_and(|f| {
+                        f.spec.not_selected() && f.params != crate::ids::ListId::EMPTY
+                    })
+                }))
+    }
+
     /// Whether `d` belongs to a failed silent substitution of one of the
     /// no-entity kinds (1, 2, 3, 5: `FunctionSignature`, `ExplicitSpecifier`,
     /// `VariablePartialAmbiguity`, `LocalOfFailedSignature`; spec/ast.md
