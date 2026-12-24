@@ -1,8 +1,10 @@
 // [stmt.if]/2, [temp.inst]/11 (WP-5852): from clang 22 a default argument
 // or default member initializer used in a discarded statement is discarded
 // with it, also through the initializers instantiated for it, in a
-// variable's initializer and in the member functions of a local class. An unevaluated operand, a lambda and a function defined
-// for the use have an evaluation context of their own. In clang 19 every initializer has: nothing here is discarded.
+// variable's initializer and in the member functions of a local class, one
+// nested in such a function too. An unevaluated operand, a lambda and a
+// function defined for the use have an evaluation context of their own. In
+// clang 19 every initializer has: nothing here is discarded.
 //@ expect: run
 //@ std: c++17
 extern "C" int printf(const char *, ...);
@@ -54,6 +56,12 @@ inline void in_function() {
       static int s() { return gd(Id<8>()); }
       G<Id<9>> a;
       Q() : a{} {}
+      int nested() {
+        struct R {
+          int s() { return gd(Id<23>()); }
+        };
+        return 0;
+      }
     };
     vd(Id<17>());
     V<18>{};
@@ -72,8 +80,8 @@ struct Outer {
   }();
 };
 // Used at both levels.
-constexpr int last = 22;
-constexpr bool live_at(int i) { return (i >= 13 && i <= 16) || i >= 19; }
+constexpr int last = 23;
+constexpr bool live_at(int i) { return (i >= 13 && i <= 16) || (i >= 19 && i <= 22); }
 inline void live() {
   if constexpr (false) {
     (void)sizeof(gd(Id<13>()));
