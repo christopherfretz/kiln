@@ -533,7 +533,7 @@ fn late_variables_keep_the_queries() {
             let r = run_front_end_unit("kiln++", &line, o, |unit| {
                 let found = {
                     let view = unit.front_end();
-                    designator_lookup(&view, "early", DesignatorOptions::default())
+                    designator_lookup(&view, "::early", DesignatorOptions::default())
                         .map(|d| d.len())
                 };
                 let marks = unit.into_static_init_facts().unwrap();
