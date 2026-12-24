@@ -121,7 +121,7 @@ impl<'a> Reach<'a> {
             ArgView::Type(t) => self.mark_qual(t),
             ArgView::Expr { expr, profile } => {
                 self.mark_expr(expr);
-                if let Some(p) = profile
+                if let Some(p) = self.ast.types.structural_profile(profile)
                     && let Some(e) = self.ast.types.profile_expr(p)
                 {
                     self.mark_expr(e);

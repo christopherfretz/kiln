@@ -17,6 +17,11 @@ use crate::ids::{
 use crate::mem::{HeapSize, MemReport, MemRow};
 use kiln_source::symbol::Symbol;
 
+/// Opens the profile of an argument's converted constant
+/// ([`TypeContext::converted_expr_arg`]); no word an expression's profile
+/// begins with has this high byte.
+const CONVERTED: u32 = 0xFD00_0000;
+
 /// Language options that change which types are distinct.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
 pub struct TypeOptions {
@@ -1615,6 +1620,46 @@ impl TypeContext {
     /// canonical dependent types).
     pub fn profile_expr(&self, p: ProfileId) -> Option<ExprId> {
         self.profiles.first_expr(p)
+    }
+
+    /// The template argument written as the non-dependent expression
+    /// `written` for a concept's non-type parameter, with the constant
+    /// `value` of type `ty` it converts to ([temp.arg.nontype]/2): it
+    /// prints, mangles and substitutes as the expression and compares as
+    /// the value ([`TypeContext::canonical_arg`]), so `C<T, 1>` in two
+    /// template-heads is one constraint (spec/types.md §7.2, WP-6030).
+    pub fn converted_expr_arg(
+        &mut self,
+        written: ExprId,
+        ty: QualType,
+        value: ConstValueId,
+    ) -> TemplateArg {
+        let words = [CONVERTED, self.canonical(ty).to_raw(), crate::ids::RawId::raw(value)];
+        TemplateArg::expr(written, Some(self.profile(&words, written, TypeFlags::NONE)))
+    }
+
+    /// The type and constant of a profile
+    /// [`TypeContext::converted_expr_arg`] made, `None` for an
+    /// expression's own.
+    pub fn converted_value(&self, p: ProfileId) -> Option<(QualType, ConstValueId)> {
+        match *self.profile_words(p) {
+            [CONVERTED, ty, value] => {
+                Some((QualType::from_raw(ty)?, ConstValueId::try_new(value)?))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `a` is an argument [`TypeContext::converted_expr_arg`] made.
+    pub fn is_converted_expr(&self, a: TemplateArg) -> bool {
+        matches!(a.view(), ArgView::Expr { profile: Some(p), .. } if self.converted_value(p).is_some())
+    }
+
+    /// `profile` unless it only holds an argument's converted constant
+    /// ([`TypeContext::converted_expr_arg`]): the profile of the
+    /// expression itself.
+    pub fn structural_profile(&self, profile: Option<ProfileId>) -> Option<ProfileId> {
+        profile.filter(|&p| self.converted_value(p).is_none())
     }
 
     /// The written argument list of the specialization type that created

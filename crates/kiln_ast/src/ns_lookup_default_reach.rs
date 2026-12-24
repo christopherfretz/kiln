@@ -2633,7 +2633,7 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
             ArgView::Type(t) => self.visit_type_at(t, None, ctx, loc, seen),
             ArgView::Expr { expr, profile } => {
                 self.push_expr(expr, loc);
-                if let Some(p) = profile
+                if let Some(p) = self.ast.types.structural_profile(profile)
                     && let Some(e) = self.ast.types.profile_expr(p)
                 {
                     self.push_expr(e, loc);

@@ -639,7 +639,9 @@ fn anchored(ast: &crate::Ast, own: &[crate::ids::DeclId], args: ArgListId) -> bo
                     match a.view() {
                         ArgView::Type(q) => stack.push(Item::Ty(q)),
                         ArgView::Pack(p) => stack.push(Item::Args(p)),
-                        ArgView::Expr { profile: Some(_), expr } => {
+                        ArgView::Expr { profile, expr }
+                            if types.structural_profile(profile).is_some() =>
+                        {
                             let e = ast.exprs.get(expr);
                             if e.kind() != crate::expr::ExprKind::DeclRefExpr
                                 || !param(ast.exprs.decl(expr))

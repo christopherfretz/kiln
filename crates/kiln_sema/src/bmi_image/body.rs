@@ -325,6 +325,9 @@ fn push_cold_qt(cold: &mut u32, v: &mut Vec<Fv>, bit: u32, qt: Option<&QualType>
 /// body that [`F::TA`] does not hold.
 const TA_ARG: &str =
     "a template argument the image does not carry: an explicit argument of a name in a body";
+/// The first word of an [`F::TA`] argument that is an expression whose
+/// converted value comes next (`requires C<T, 1>`, WP-6030).
+const TA_CONVERTED: u32 = 7;
 
 /// What a declaration field may name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1289,7 +1292,8 @@ fn shadow_end(img: &Image, w: u32) -> Option<u32> {
 
 /// Whether declaration word `w` names something of class `dc`.
 /// Each pack header of an [`F::TA`] token's arguments `w` (three words
-/// each) is followed by as many elements, none of them a pack (WP-1358).
+/// each) is followed by as many elements, none of them a pack (WP-1358),
+/// and each converted expression by its value (WP-6030).
 fn ta_packs_ok(w: &[u32]) -> bool {
     let chunks: Vec<&[u32]> = w.chunks(3).collect();
     let mut k = 0;
@@ -1302,11 +1306,18 @@ fn ta_packs_ok(w: &[u32]) -> bool {
             let n = a[1] as usize;
             if a[2] != 0
                 || chunks.len() - k - 1 < n
-                || chunks[k + 1..k + 1 + n].iter().any(|e| e[0] == 6 || e.len() != 3)
+                || chunks[k + 1..k + 1 + n]
+                    .iter()
+                    .any(|e| matches!(e[0], 6 | TA_CONVERTED) || e.len() != 3)
             {
                 return false;
             }
             k += 1 + n;
+        } else if a[0] == TA_CONVERTED {
+            if chunks.get(k + 1).is_none_or(|v| v.len() != 3 || v[0] != 5) {
+                return false;
+            }
+            k += 2;
         } else {
             k += 1;
         }
@@ -1627,6 +1638,7 @@ pub(super) fn validate_section(
                         // A pack's header, checked by `ta_packs_ok`.
                         6 => true,
                         1 => (a[1] as usize) < e_lim && a[2] <= 1,
+                        TA_CONVERTED => (a[1] as usize) < e_lim && a[2] == 0,
                         // A return-type requirement's invented parameter.
                         2 => !texpr && super::requires::invented_ok(img, a[1], a[2]),
                         // A template (WP-1342).
@@ -2823,7 +2835,9 @@ impl Writer<'_, '_, '_> {
     /// Explicit template arguments `l` as an [`F::TA`] token (WP-1279):
     /// three words per argument; a pack (WP-1358: a literal operator
     /// template's characters, `378691210s` in libstdc++'s `<chrono>`) is
-    /// a header (6, its length, 0) and its elements.
+    /// a header (6, its length, 0) and its elements, and a concept's
+    /// constant argument ([`TA_CONVERTED`], its expression, 0) and the
+    /// value it converts to.
     fn targ_words(&mut self, l: Option<kiln_ast::ArgListId>, out: &mut Vec<u32>) -> W<()> {
         use kiln_ast::types::ArgView;
         let Some(l) = l else {
@@ -2839,6 +2853,12 @@ impl Writer<'_, '_, '_> {
                 for e in elems {
                     self.targ_word(e, &mut words)?;
                 }
+            } else if let ArgView::Expr { expr, profile: Some(p) } = a.view()
+                && let Some((ty, value)) = self.s.ast.types.converted_value(p)
+            {
+                let e = *self.bs.emap.get(&expr).ok_or("a malformed body")?;
+                words.extend([TA_CONVERTED, e, 0]);
+                self.targ_word(kiln_ast::types::TemplateArg::value(ty, value), &mut words)?;
             } else {
                 self.targ_word(a, &mut words)?;
             }
@@ -2861,6 +2881,9 @@ impl Writer<'_, '_, '_> {
                 }
             }
             ArgView::Expr { expr, profile } => {
+                if profile != self.s.ast.types.structural_profile(profile) {
+                    return Err(TA_ARG);
+                }
                 let e = *self.bs.emap.get(&expr).ok_or("a malformed body")?;
                 out.extend([1, e, u32::from(profile.is_some())]);
             }
@@ -4046,7 +4069,22 @@ impl Sema<'_, '_> {
                 // A pack's header (WP-1358): its length, its elements next.
                 let mut conv: Vec<Result<kiln_ast::types::TemplateArg, u32>> =
                     Vec::with_capacity(w.len() / 3);
+                let mut written = None;
                 for a in w[1..].chunks(3) {
+                    // The value the expression before it converts to.
+                    if let Some(e) = written.take() {
+                        let q = self.image_ty(img, tys, ids, QRef { ty: a[1], quals: 0 });
+                        let v = built.consts[a[2] as usize];
+                        conv.push(Ok(self.ast.types.converted_expr_arg(e, q, v)));
+                        continue;
+                    }
+                    if a[0] == TA_CONVERTED {
+                        written = Some(
+                            ExprId::from_raw(built.ebase + a[1])
+                                .unwrap_or_else(|| unreachable!("validated operand")),
+                        );
+                        continue;
+                    }
                     conv.push(if a[0] == 6 {
                         Err(a[1])
                     } else if a[0] == 5 {
@@ -4347,7 +4385,7 @@ impl Sema<'_, '_> {
 mod tests {
     use super::super::tests::sample;
     use super::super::{decode, encode};
-    use super::{ExprRec, NONE};
+    use super::{ExprRec, NONE, TA_CONVERTED, ta_packs_ok};
 
     /// The kind byte of `GenericSelectionExpr`.
     fn generic_kind() -> u8 {
@@ -4373,6 +4411,29 @@ mod tests {
             words,
         });
         img
+    }
+
+    /// A concept's constant argument is an expression and its value, in this
+    /// order and outside a pack (WP-6030). A file that breaks the pair is
+    /// refused before its words are read.
+    #[test]
+    fn a_converted_argument_needs_its_value() {
+        let (ty, expr, value, pack) = ([0, 1, 0], [TA_CONVERTED, 0, 0], [5, 1, 0], [6, 1, 0]);
+        let ok = |w: &[[u32; 3]]| ta_packs_ok(&w.concat());
+        assert!(ok(&[]));
+        assert!(ok(&[ty, expr, value]));
+        assert!(ok(&[expr, value, expr, value, ty]));
+        assert!(ok(&[expr, value, pack, value]));
+        assert!(!ok(&[expr]), "no value");
+        assert!(!ok(&[ty, value, expr]), "the value first");
+        assert!(!ok(&[expr, ty]), "a type for the value");
+        assert!(!ok(&[expr, expr, value]), "two expressions for one value");
+        assert!(!ok(&[expr, pack, value]), "a pack for the value");
+        assert!(!ok(&[pack, expr, value]), "a pair in a pack");
+        assert!(!ok(&[pack, expr]), "an expression in a pack");
+        for cut in 1..6 {
+            assert!(!ta_packs_ok(&[expr, value].concat()[..cut]), "{cut} words");
+        }
     }
 
     /// WP-1132: a `_Generic` record round-trips; its operand list and its

@@ -2767,10 +2767,10 @@ impl Printer<'_> {
             ArgView::Expr { expr, .. } if self.names.key_arguments() => {
                 self.names.write_key_arg_expr(expr, &mut self.out);
             }
-            ArgView::Expr { expr, profile: Some(_) } => {
+            ArgView::Expr { expr, profile } if self.ctx.structural_profile(profile).is_some() => {
                 self.names.write_profiled_arg_expr(expr, &mut self.out);
             }
-            ArgView::Expr { expr, profile: None } => self.expr(expr),
+            ArgView::Expr { expr, .. } => self.expr(expr),
             ArgView::Profile(p) => {
                 if let Some(expr) = self.ctx.profile_expr(p) {
                     if self.names.key_arguments() {

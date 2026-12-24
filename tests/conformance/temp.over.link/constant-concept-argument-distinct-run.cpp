@@ -1,0 +1,53 @@
+// [temp.over.link]/6: constraints that give a concept different constants,
+// constants of different types, or a dependent argument written in another
+// way declare different templates; equal constants written in different
+// ways declare one, as clang 19 and 22 and GCC 13 and 16 have it (WP-6030).
+//@ expect: run
+//@ std: c++20
+//@ stdout: 1 4 | 4 8 | 1 | 7 8 9 | 4 8 | 10 11 12 13
+template <class T, int N> concept Size = sizeof(T) == N;
+template <class T, auto N> concept Same = sizeof(T) == sizeof(N);
+
+template <class T> requires Size<T, 1> int f(T) { return 1; }
+template <class T> requires Size<T, 4> int f(T) { return 4; }
+
+template <class T> requires Same<T, 1> int g(T) { return 4; }
+template <class T> requires Same<T, 1LL> int g(T) { return 8; }
+
+// `N + 1` and `1 + N` are not equivalent: two templates, both viable.
+template <class T, int N> int *pick(T) requires Size<T, N + 1>;
+template <class T, int N> int *pick(T) requires Size<T, 1 + N>;
+template <class T> concept OnePick = requires(T t) { pick<T, 3>(t); };
+
+// One template: its default argument and its definition belong together.
+template <class T> requires Size<T, 5 - 1> int i(T, int = 7);
+template <class T> requires Size<T, 4> int i(T, int n) { return n; }
+
+// The same for the elements of a pack.
+template <class T, int... N> concept Any = ((sizeof(T) == N) || ...);
+template <class T> requires Any<T, 1, 5 - 1> int j(T, int = 8);
+template <class T> requires Any<T, 1, 4> int j(T, int n) { return n; }
+template <Any<1, 5 - 1> T> int k(T, int = 9);
+template <Any<1, 4> T> int k(T, int n) { return n; }
+
+// The type of the parameter, or of the elements of its pack, is an argument
+// before it.
+int x, y;
+template <class T, class U, U N> concept Of = sizeof(T) == sizeof(U);
+template <class T, class U, U... N> concept AllOf = sizeof(T) == sizeof(U) && sizeof...(N) == 2;
+template <class T> requires Of<T, int, 1> int l(T) { return 4; }
+template <class T> requires Of<T, long long, 1> int l(T) { return 8; }
+template <class T> requires Of<T, const int *, &x> int m(T, int = 10);
+template <class T> requires Of<T, const int *, &(x)> int m(T, int n) { return n; }
+template <class T> requires AllOf<T, int, 1, 5 - 1> int n(T, int = 11);
+template <class T> requires AllOf<T, int, 1, 4> int n(T, int n) { return n; }
+template <AllOf<int, 1, 5 - 1> T> int o(T, int = 12);
+template <AllOf<int, 1, 4> T> int o(T, int n) { return n; }
+template <class T> requires AllOf<T, const int *, &x, &y> int p(T) { return 0; }
+template <class T> requires AllOf<T, const int *, &(x), &y> && true int p(T) { return 13; }
+
+extern "C" int printf(const char *, ...);
+int main() {
+  printf("%d %d | %d %d | %d | %d %d %d | %d %d | %d %d %d %d\n", f('a'), f(0), g(0), g(0LL),
+         !OnePick<int>, i(0), j(0), k(0), l(0), l(0LL), m(&x), n(0), o(0), p(&x));
+}

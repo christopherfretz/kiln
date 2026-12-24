@@ -311,7 +311,11 @@ impl TypeContext {
             ArgView::TemplateExpansion { name, num_expansions } => {
                 TemplateArg::template_expansion(self.canonical_template_name(name), num_expansions)
             }
-            ArgView::Expr { profile: Some(p), .. } => TemplateArg::profile(p),
+            // An argument converted already compares as its value.
+            ArgView::Expr { profile: Some(p), .. } => match self.converted_value(p) {
+                Some((ty, value)) => self.canonical_arg(TemplateArg::value(ty, value)),
+                None => TemplateArg::profile(p),
+            },
             ArgView::Null | ArgView::Profile(_) | ArgView::Expr { profile: None, .. } => a,
             ArgView::Pack(l) => TemplateArg::pack(self.canonical_args(l)),
         }

@@ -290,6 +290,75 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The arguments `args` written for concept `c`'s parameters after the
+    /// ones `before` gives, each non-dependent expression for a non-type
+    /// parameter with the constant it converts to
+    /// ([`kiln_ast::types::TypeContext::converted_expr_arg`]), so that
+    /// `C<T, 1>` in two template-heads, or `C<T, 2 - 1>`, is one
+    /// constraint. By the letter of [temp.over.link]/6 `2 - 1` and `1`
+    /// are functionally equivalent but not equivalent; clang and GCC
+    /// compare the converted arguments (WP-6030). One that cannot be
+    /// converted yet (its parameter's type depends on a dependent argument
+    /// before it) or at all compares as its expression does
+    /// ([temp.over.link]/5), and a dependent argument stays as it is.
+    /// `converted` holds the arguments the caller converted; any other is
+    /// converted here, quietly.
+    pub(crate) fn note_converted_concept_args(
+        &mut self,
+        c: DeclId,
+        before: &[TemplateArg],
+        args: &[TemplateArg],
+        converted: Option<&[TemplateArg]>,
+    ) -> Vec<TemplateArg> {
+        use kiln_ast::types::ArgView;
+        let mut out = args.to_vec();
+        let constant = |s: &Self, a: &TemplateArg| match a.view() {
+            ArgView::Expr { expr, .. } => {
+                s.ast.exprs.get(expr).deps().is_none() && !s.is_err_expr(expr)
+            }
+            _ => false,
+        };
+        if !args.iter().any(|a| constant(self, a)) {
+            return out;
+        }
+        let known = self.kind_of(c) == DeclKind::Concept && !self.concept_definition_pending(c);
+        let params = if known { self.template_params(c) } else { Vec::new() };
+        let pack = params.iter().position(|&p| self.ast.template_parm(p).is_some_and(|x| x.pack));
+        let mut prior = before.to_vec();
+        for (i, a) in args.iter().enumerate() {
+            let at = before.len() + i;
+            let ArgView::Expr { expr, .. } = a.view() else {
+                prior.push(*a);
+                continue;
+            };
+            if !constant(self, a) {
+                prior.push(*a);
+                continue;
+            }
+            let fixed = pack.map_or(prior.len(), |k| k.min(prior.len()));
+            // The caller's check leaves the argument of a parameter whose
+            // type names an earlier one (`class U, U V`) as it is written.
+            let value = converted
+                .and_then(|done| done.get(i).copied())
+                .filter(|v| matches!(v.view(), ArgView::Value { .. }))
+                .or_else(|| {
+                    params
+                        .get(pack.map_or(at, |k| k.min(at)))
+                        .copied()
+                        .filter(|&p| self.kind_of(p) == DeclKind::NonTypeTemplateParm)
+                        .and_then(|p| self.converted_mapping_arg(c, p, expr, &prior[..fixed]))
+                });
+            out[i] = match value.map(|v| v.view()) {
+                Some(ArgView::Value { ty, value }) => {
+                    self.ast.types.converted_expr_arg(expr, ty, value)
+                }
+                _ => TemplateArg::expr(expr, Some(self.ast.profile_expr(expr))),
+            };
+            prior.push(value.unwrap_or(out[i]));
+        }
+        out
+    }
+
     /// [temp.constr.normal]/1.4: the normal form of concept-id `e` is the
     /// normal form of its concept's constraint with the arguments as the
     /// parameter mapping.

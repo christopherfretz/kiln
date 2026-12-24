@@ -298,7 +298,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
-pub const IMAGE_VERSION: u32 = 238;
+/// Version 257 (WP-6030) carries the value a concept's constant argument
+/// converts to in an argument list of a body (kind 7, its expression, and the
+/// value after it). Older images cannot establish that two such arguments are
+/// the same constant.
+pub const IMAGE_VERSION: u32 = 257;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -4697,6 +4701,13 @@ impl Writer<'_, '_, '_> {
                         .get(&self.s.ast.first(c))
                         .ok_or("a placeholder constrained by a concept outside the image")?,
                 };
+                // The record holds the written expression alone, and the
+                // value it converts to is part of the type's identity
+                // (WP-6030).
+                let types = &self.s.ast.types;
+                if args.is_some_and(|l| types.args(l).iter().any(|&a| types.is_converted_expr(a))) {
+                    return Err("a placeholder's type-constraint with a constant argument");
+                }
                 let args = match args {
                     Some(l) => self.written_arg_recs(l)?,
                     None => Vec::new(),

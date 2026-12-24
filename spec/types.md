@@ -826,6 +826,19 @@ canonical form of a dependent type must identify *equivalent* types:
   equivalent iff their profiles are equal; functionally-equivalent-but-not-equivalent
   expressions are ill-formed NDR and are not diagnosed (as clang).
   The canonical node keeps the first expression seen for printing.
+- a concept-id's or type-constraint's non-dependent expression for a
+  non-type parameter (`requires C<T, 1>`, `C<1> T`, `C<1> auto`) is an
+  `Expr` argument whose profile holds the constant it converts to
+  (`TypeContext::converted_expr_arg`): it prints, mangles and substitutes
+  as written, and `canonical_arg` gives the `Value`. So two heads that
+  write `C<T, 1>` are equivalent, and so are `C<T, 1>` and `C<T, 2 - 1>`:
+  by the letter of [temp.over.link]/6 those are functionally equivalent
+  but not equivalent; clang and GCC compare the converted arguments, and
+  kiln follows them. `C<T, 1>` and `C<T, 1L>` differ for an `auto`
+  parameter. An argument whose parameter's type depends on a dependent
+  argument before it (`C<T, T, 1>`) compares by its own profile, and a
+  dependent argument always does (WP-6030;
+  `temp.over.link/constant-concept-argument-*.cpp`);
 - After substitution in an instantiation, the same constructors run on
   the substituted operands and produce non-dependent canonical types; no
   separate "dependent to concrete" mapping exists.

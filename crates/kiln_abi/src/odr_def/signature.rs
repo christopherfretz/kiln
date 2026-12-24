@@ -507,13 +507,16 @@ impl DefHasher<'_> {
                     self.template_name(name);
                     self.u32(num_expansions.map_or(u32::MAX, |x| x));
                 }
-                ArgView::Profile(p) | ArgView::Expr { profile: Some(p), .. } => {
+                ArgView::Profile(p) => {
                     self.byte(5);
                     self.profile(p);
                 }
-                ArgView::Expr { expr, profile: None } => {
+                ArgView::Expr { expr, profile } => {
                     self.byte(5);
-                    self.opt_expr_now(Some(expr));
+                    match ast.types.structural_profile(profile) {
+                        Some(p) => self.profile(p),
+                        None => self.opt_expr_now(Some(expr)),
+                    }
                 }
                 ArgView::Pack(p) => {
                     self.byte(6);

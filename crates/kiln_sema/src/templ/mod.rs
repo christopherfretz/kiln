@@ -1287,6 +1287,7 @@ impl Sema<'_, '_> {
         extra: &[TemplateArg],
         loc: Loc,
     ) -> ExprId {
+        let extra = &self.note_converted_concept_args(concept, &[TemplateArg::ty(ty)], extra, None);
         let mut args = Vec::with_capacity(extra.len() + 1);
         args.push(TemplateArg::ty(ty));
         args.extend_from_slice(extra);

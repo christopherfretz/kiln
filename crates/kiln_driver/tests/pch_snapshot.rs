@@ -486,6 +486,38 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [temp.over.link]/6, WP-6030. A PCH of a build that did not store the
+    /// value of a constant concept argument would take a definition in the
+    /// consumer for another template: it is replayed.
+    #[test]
+    fn old_constant_concept_arguments_replay() {
+        let d = scratch("old-constant-concept-arguments");
+        std::fs::write(
+            d.join("h.h"),
+            "template <class T, int N> concept S = sizeof(T) >= N;\n\
+             template <S<1> T> int f(T);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            "template <S<1> T> int f(T) { return 1; }\nint u = f(0);\n",
+        )
+        .unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "constant concept arguments", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            let replay = ok(&d, &args);
+            assert_eq!(note(&replay), "not used: constant concept arguments differ");
+            assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.

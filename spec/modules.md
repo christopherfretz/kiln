@@ -3708,6 +3708,21 @@ template parameter.
   pack), not inside an expression section. `TT<args>` of a template
   template parameter is a dependent `TyRec::Tst` naming the parameter's
   record, its arguments as written, no underlying type.
+- *Constant concept arguments* (`IMAGE_VERSION` 257, WP-6030). In a
+  body's template argument list (`F::TA`) a concept's non-dependent
+  constant argument (`requires C<T, 1>`, spec/types.md §7.2) is kind 7
+  (its expression record, 0), and the next argument is the value it
+  converts to (kind 5: type, constant). `ta_packs_ok` refuses a file where
+  that value is missing or is not the next argument, or where kind 7 is an
+  element of a pack. The importer puts both back
+  (`TypeContext::converted_expr_arg`), so that a definition or
+  redeclaration in the importing unit matches; from an image of an older
+  version, which has the expression alone, it would not. A
+  type-constraint of a placeholder (`C<1> auto`) has no place for the
+  value: "a placeholder's type-constraint with a constant argument" falls
+  back to the source. Tests:
+  `temp.over.link/constant-concept-argument-module-run.cpp`,
+  `a_converted_argument_needs_its_value`.
 - *Constrained templates* ([temp.constr.decl]). A class or variable
   template whose parameters are constrained or whose head has a
   requires-clause, and every partial specialization with either, is

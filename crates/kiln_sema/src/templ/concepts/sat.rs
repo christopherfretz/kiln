@@ -1985,10 +1985,13 @@ impl Sema<'_, '_> {
         // the definition (spec/sema-templates.md §5.3).
         let dep = self.ast.types.arg_list_flags(written).intersects(TypeFlags::DEPENDENT)
             || args.iter().any(|&a| self.is_pack_expansion_arg(a));
+        let mut written = written;
         let converted = if dep {
             // Checked against the parameters even so (clang
             // `CheckTemplateArgumentList`; spec/sema-templates.md §3.2).
-            self.check_dependent_template_args_at(c, &args, arg_locs, loc)?;
+            let conv = self.check_dependent_template_args_at(c, &args, arg_locs, loc)?;
+            let args = self.note_converted_concept_args(c, &[], &args, conv.as_deref());
+            written = self.ast.types.arg_list(&args);
             None
         } else {
             Some(self.check_template_args(c, &args, arg_locs, loc)?)

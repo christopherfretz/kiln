@@ -662,7 +662,12 @@ impl Sema<'_, '_> {
                 };
                 let (c, args) = match &ds.auto_constraint {
                     Some((c, a)) if a.is_empty() => (Some(*c), None),
-                    Some((c, a)) => (Some(*c), Some(self.ast.types.arg_list(a))),
+                    // The constrained type is not known yet.
+                    Some((c, a)) => {
+                        let t = kiln_ast::types::TemplateArg::ty(QualType::DEPENDENT);
+                        let a = self.note_converted_concept_args(*c, &[t], a, None);
+                        (Some(*c), Some(self.ast.types.arg_list(&a)))
+                    }
                     None => (None, None),
                 };
                 self.ast.types.auto_type(kw, None, c, args, false)
