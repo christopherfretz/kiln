@@ -805,6 +805,14 @@ const ONE_DECL: &[(&str, &str)] = &[
          int h(int); template <class R> bs<firstn<R, sizeof(h(1))>> g(R &&);",
     ),
     (
+        "one overload set, found in another order",
+        "namespace y { int h(int); } namespace z { int h(char *); }
+         namespace p { using y::h; using z::h;
+           template <class A> bs<firstn<A, sizeof(h(A()))>> f(A &&); }
+         namespace q { using z::h; using y::h;
+           template <class R> bs<firstn<R, sizeof(h(R()))>> g(R &&); }",
+    ),
+    (
         "a variable declared again",
         "extern int v; template <class A> bs<firstn<A, sizeof(v)>> f(A &&);
          extern int v; template <class R> bs<firstn<R, sizeof(v)>> g(R &&);",
@@ -883,6 +891,17 @@ const TWO_DECLS: &[(&str, &str)] = &[
         "an overload declared between the uses",
         "int h(int); template <class A> bs<firstn<A, sizeof(h(A()))>> f(A &&);
          long h(char *); template <class R> bs<firstn<R, sizeof(h(R()))>> g(R &&);",
+    ),
+    (
+        "a kind without a rule, one text with two values",
+        "template <class A> bs<firstn<A, __builtin_LINE()>> f(A &&);
+         template <class R> bs<firstn<R, __builtin_LINE()>> g(R &&);",
+    ),
+    (
+        "two members in an offsetof, which prints `...`",
+        "template <class T> struct M { int m; int k; };
+         template <class A> bs<firstn<A, __builtin_offsetof(M<A>, m)>> f(A &&);
+         template <class R> bs<firstn<R, __builtin_offsetof(M<R>, k)>> g(R &&);",
     ),
     (
         "a template template parameter with another default",

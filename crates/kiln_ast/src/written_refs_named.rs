@@ -210,7 +210,9 @@ impl Walk<'_> {
         match self.ast.types.nns_view(n) {
             Nns::Global => {}
             // The name after it says which namespace.
-            Nns::Namespace { prefix, .. } => self.stack.extend(prefix.map(Work::Nns)),
+            Nns::Namespace { prefix, .. } | Nns::Identifier { prefix, .. } => {
+                self.stack.extend(prefix.map(Work::Nns));
+            }
             Nns::NamespaceAlias { prefix, alias, .. } => {
                 self.decl(alias);
                 self.stack.extend(prefix.map(Work::Nns));
@@ -219,7 +221,6 @@ impl Walk<'_> {
                 self.stack.push(Work::Type(ty));
                 self.stack.extend(prefix.map(Work::Nns));
             }
-            Nns::Identifier { prefix, .. } => self.stack.extend(prefix.map(Work::Nns)),
             Nns::Splice(e) => self.stack.push(Work::Expr(e)),
         }
     }
@@ -286,6 +287,7 @@ impl Walk<'_> {
             | TypeView::PackExpansion { pattern: x, .. }
             | TypeView::UnaryTransform { base: x, .. }
             | TypeView::Attributed { modified: x, .. }
+            | TypeView::PackIndexing { selected: Some(x), .. }
             | TypeView::Decayed { adjusted: x, .. } => self.stack.push(Work::Type(x)),
             // As the printer: a dependent argument as written, else its
             // canonical type, whose names are what the text holds.
@@ -346,7 +348,6 @@ impl Walk<'_> {
             TypeView::DependentTemplateSpecialization { nns, args, .. } => {
                 self.stack.extend([Work::Args(args), Work::Nns(nns)]);
             }
-            TypeView::PackIndexing { selected: Some(x), .. } => self.stack.push(Work::Type(x)),
             TypeView::PackIndexing { pattern, index, .. } => {
                 self.stack.push(Work::Type(pattern));
                 self.operand(index);
@@ -413,14 +414,14 @@ impl Walk<'_> {
     #[allow(clippy::too_many_lines, reason = "one arm per expression kind")]
     fn expr(&mut self, e: ExprId) {
         let ast = self.ast;
-        let x = &ast.exprs;
-        let n = *x.get(e);
+        let exprs = &ast.exprs;
+        let node = *exprs.get(e);
         if let Some(&orig) = ast.templates.pack_index_origin.get(e) {
             self.stack.push(Work::Expr(orig));
             return;
         }
-        let written = |e| x.cast_written_type(e).unwrap_or(n.ty());
-        match n.kind() {
+        let written = |e| exprs.cast_written_type(e).unwrap_or(node.ty());
+        match node.kind() {
             // ----- values that name nothing
             K::IntegerLiteral
             | K::FloatingLiteral
@@ -435,16 +436,16 @@ impl Walk<'_> {
 
             // ----- names
             K::DeclRefExpr | K::MemberExpr => {
-                if n.kind() == K::MemberExpr {
+                if node.kind() == K::MemberExpr {
                     self.children(e);
-                    self.stack.extend(x.dtor_written_type(e).map(Work::Type));
-                    self.stack.extend(x.conv_written_type(e).map(Work::Type));
+                    self.stack.extend(exprs.dtor_written_type(e).map(Work::Type));
+                    self.stack.extend(exprs.conv_written_type(e).map(Work::Type));
                 }
-                self.decl(x.decl(e));
+                self.decl(exprs.decl(e));
                 self.name_extra(e);
             }
             K::UnresolvedLookupExpr => {
-                self.found(ast.lists.iter::<DeclId>(ListId::new(n.b())));
+                self.found(ast.lists.iter::<DeclId>(ListId::new(node.b())));
                 self.stack.extend(ast.templates.expr_targs.get(e).copied().map(Work::Args));
                 self.stack.extend(ast.templates.expr_nns.get(e).copied().map(Work::Nns));
             }
@@ -452,7 +453,7 @@ impl Walk<'_> {
             // object name anything here (spec/ast.md §18.14.13).
             K::DependentScopeDeclRefExpr => {
                 self.stack.extend(ast.templates.expr_targs.get(e).copied().map(Work::Args));
-                self.stack.extend(NnsId::from_raw(n.a()).map(Work::Nns));
+                self.stack.extend(NnsId::from_raw(node.a()).map(Work::Nns));
             }
             K::CXXDependentScopeMemberExpr => {
                 self.stack.extend(ast.templates.expr_targs.get(e).copied().map(Work::Args));
@@ -460,24 +461,29 @@ impl Walk<'_> {
                 self.children(e);
             }
             K::SizeOfPackExpr => {
-                if let Some(d) = DeclId::from_raw(n.a()) {
+                if let Some(d) = DeclId::from_raw(node.a()) {
                     self.decl(d);
                 }
                 self.stack
                     .extend(ast.templates.size_of_pack_partial.get(e).copied().map(Work::Args));
             }
             K::ConceptSpecializationExpr => {
-                if let Some(c) = DeclId::from_raw(n.a()) {
+                if let Some(c) = DeclId::from_raw(node.a()) {
                     self.decl(c);
                 }
-                self.stack.extend(x.concept_spec_args(e).map(Work::Args));
+                self.stack.extend(exprs.concept_spec_args(e).map(Work::Args));
             }
-            K::AddrLabelExpr => self.decl(x.addr_label(e)),
-            K::CXXDefaultArgExpr => self.decl(x.default_arg_param(e)),
-            K::CXXDefaultInitExpr => self.decl(x.default_init_field(e)),
+            K::AddrLabelExpr => self.decl(exprs.addr_label(e)),
+            K::CXXDefaultArgExpr => self.decl(exprs.default_arg_param(e)),
+            K::CXXDefaultInitExpr => self.decl(exprs.default_init_field(e)),
 
             // ----- operators and other nodes that are their operands
-            K::SubstNonTypeTemplateParmExpr
+            K::UnaryExprOrTypeTraitExpr if node.has(ExprFlags::ARG_IS_TYPE) => {
+                self.stack.extend(exprs.trait_type_arg(e).map(Work::Type));
+            }
+            K::UnaryExprOrTypeTraitExpr
+            | K::CXXConstructExpr
+            | K::SubstNonTypeTemplateParmExpr
             | K::UnaryOperator
             | K::BinaryOperator
             | K::CompoundAssignOperator
@@ -504,16 +510,18 @@ impl Walk<'_> {
             | K::PackExpansionExpr
             | K::CXXFoldExpr
             | K::IntegerPackExpr => self.children(e),
-            K::InitListExpr => match x.syntactic_list(e) {
+            K::InitListExpr => match exprs.syntactic_list(e) {
                 Some(s) => self.stack.push(Work::Expr(s)),
                 None => self.children(e),
             },
-            K::OpaqueValueExpr => self.stack.extend(x.opaque_source(e).map(Work::Expr)),
-            K::PseudoObjectExpr => self.stack.push(Work::Expr(x.pseudo_syntactic(e, &ast.lists))),
-            K::CXXRewrittenBinaryOperator => self.exprs(x.rewritten_written(e).1),
+            K::OpaqueValueExpr => self.stack.extend(exprs.opaque_source(e).map(Work::Expr)),
+            K::PseudoObjectExpr => {
+                self.stack.push(Work::Expr(exprs.pseudo_syntactic(e, &ast.lists)));
+            }
+            K::CXXRewrittenBinaryOperator => self.exprs(exprs.rewritten_written(e).1),
             K::PackIndexingExpr => {
                 self.stack.extend(
-                    [n.b(), n.a()].into_iter().filter_map(ExprId::from_raw).map(Work::Expr),
+                    [node.b(), node.a()].into_iter().filter_map(ExprId::from_raw).map(Work::Expr),
                 );
             }
 
@@ -532,43 +540,41 @@ impl Walk<'_> {
                 self.children(e);
                 self.stack.push(Work::Type(written(e)));
             }
-            K::CXXConstructExpr => self.children(e),
             K::CXXUnresolvedConstructExpr => {
                 self.children(e);
-                self.stack.push(Work::Type(x.unresolved_construct_type(e)));
+                self.stack.push(Work::Type(exprs.unresolved_construct_type(e)));
             }
             K::CompoundLiteralExpr => {
                 self.children(e);
-                self.stack.push(Work::Type(x.compound_literal_written_type(e)));
+                self.stack.push(Work::Type(exprs.compound_literal_written_type(e)));
             }
             K::CXXNewExpr => {
                 self.children(e);
-                let t = x.cast_written_type(e).unwrap_or(x.new_extra(e).allocated_ty);
+                let t = exprs.cast_written_type(e).unwrap_or(exprs.new_extra(e).allocated_ty);
                 self.stack.push(Work::Type(t));
             }
             K::CXXPseudoDestructorExpr => {
-                let (base, _, destroyed) = x.pseudo_destructor(e);
+                let (base, _, destroyed) = exprs.pseudo_destructor(e);
                 self.stack.extend([Work::Type(destroyed), Work::Expr(base)]);
             }
-            K::CXXTypeidExpr => match x.typeid_operand(e) {
+            K::CXXTypeidExpr => match exprs.typeid_operand(e) {
                 TypeidOperand::Type(t) => self.stack.push(Work::Type(t)),
                 TypeidOperand::Expr(o) => self.stack.push(Work::Expr(o)),
             },
-            K::UnaryExprOrTypeTraitExpr if n.has(ExprFlags::ARG_IS_TYPE) => {
-                self.stack.extend(x.trait_type_arg(e).map(Work::Type));
-            }
-            K::UnaryExprOrTypeTraitExpr => self.children(e),
             K::TypeTraitExpr => {
-                self.stack.extend(ast.lists.iter::<QualType>(x.type_trait_args(e)).map(Work::Type));
+                self.stack
+                    .extend(ast.lists.iter::<QualType>(exprs.type_trait_args(e)).map(Work::Type));
             }
             K::ArrayTypeTraitExpr => {
-                self.stack.extend(x.array_trait(e).dim.map(Work::Expr));
-                self.stack.push(Work::Type(x.array_trait_type(e)));
+                self.stack.extend(exprs.array_trait(e).dim.map(Work::Expr));
+                self.stack.push(Work::Type(exprs.array_trait_type(e)));
             }
-            K::ExpressionTraitExpr => self.stack.push(Work::Expr(x.expression_trait_operand(e))),
+            K::ExpressionTraitExpr => {
+                self.stack.push(Work::Expr(exprs.expression_trait_operand(e)));
+            }
             K::OffsetOfExpr => {
                 self.children(e);
-                if let Some((t, nodes)) = x.offsetof_designator(e) {
+                if let Some((t, nodes)) = exprs.offsetof_designator(e) {
                     self.stack.push(Work::Type(t));
                     for n in nodes {
                         match *n {
@@ -577,7 +583,7 @@ impl Walk<'_> {
                             OffsetofNode::Index { .. } => {}
                         }
                     }
-                } else if let Some((t, parts)) = x.offsetof_pattern(e) {
+                } else if let Some((t, parts)) = exprs.offsetof_pattern(e) {
                     // The text holds no member name (WP-5738).
                     self.stack.push(Work::Type(t));
                     for p in parts {
@@ -611,15 +617,15 @@ impl Walk<'_> {
                 }
             }
             K::CXXSpliceExpr => {
-                self.stack.extend(x.splice_template_args(e).map(Work::Args));
-                self.stack.push(Work::Expr(x.splice_operand(e)));
-                self.stack.extend(x.splice_base(e).map(|(b, _)| Work::Expr(b)));
+                self.stack.extend(exprs.splice_template_args(e).map(Work::Args));
+                self.stack.push(Work::Expr(exprs.splice_operand(e)));
+                self.stack.extend(exprs.splice_base(e).map(|(b, _)| Work::Expr(b)));
             }
             K::CXXReflectExpr => {
-                if let Some(v) = x.reflect_value(e) {
+                if let Some(v) = exprs.reflect_value(e) {
                     self.out.extend([Tag::Value as u32, v.raw()]);
                 }
-                if let Some(name) = x.reflect_dependent_name(e) {
+                if let Some(name) = exprs.reflect_dependent_name(e) {
                     self.stack.push(Work::Expr(name));
                     return;
                 }
@@ -643,16 +649,16 @@ impl Walk<'_> {
 
             // ----- no rule: equal only at the same place
             K::GenericSelectionExpr => {
-                if let GenericControl::Type(t, _) = x.generic_control(e, &ast.lists) {
+                if let GenericControl::Type(t, _) = exprs.generic_control(e, &ast.lists) {
                     self.stack.push(Work::Type(t));
                 }
-                for a in x.generic_assocs(e, &ast.lists) {
+                for a in exprs.generic_assocs(e, &ast.lists) {
                     self.stack.extend(a.ty.map(Work::Type));
                 }
                 self.place(e);
             }
             K::LambdaExpr => {
-                self.decl(x.lambdas.get(x.lambda_id(e)).closure);
+                self.decl(exprs.lambdas.get(exprs.lambda_id(e)).closure);
                 self.place(e);
             }
             K::VAArgExpr | K::ConvertVectorExpr => {
