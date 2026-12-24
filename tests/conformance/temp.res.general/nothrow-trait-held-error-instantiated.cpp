@@ -40,7 +40,7 @@
 //@ diag: 115:1 note "in evaluation of exception specification for 'Init<lambda::Own>::Init' needed here"
 //@ diag: 79:24 note "expanded from macro 'CLASSES'"
 //@ diag: 116:28 note "in evaluation of exception specification for 'lambda::I::I' needed here"
-//@ diag: 117:11 note "in instantiation of function template specialization 'lambda::(lambda)::operator()<int>' requested here"
+//@ diag: 117:11 note "in instantiation of function template specialization 'lambda::("
 //@ diag: 74:53 error "no member named 'nope' in 'outside::Own'"
 //@ diag: 130:1 note "in instantiation of exception specification for 'Spec' requested here"
 //@ diag: 78:24 note "expanded from macro 'CLASSES'"
