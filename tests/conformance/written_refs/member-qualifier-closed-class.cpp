@@ -20,7 +20,7 @@ template <class T> struct O {
     int f() { return u.N::B::m(); }
   };
 };
-// A member class of a local class has none either.
+// Nor has one of a local class; `l.f` is of dependent type all the same (WP-6021).
 template <class T> int member_of_local(T) {
   struct L { struct F : B1 {}; F f; };
   L l;

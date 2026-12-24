@@ -5306,7 +5306,7 @@ here because the GCC cases reaching them are template tests:
   3. The definition's answer is final when the class was not open.
 
   An object's class is open when an instantiation can find another
-  member `N` in it:
+  member `N` in it, or when the class itself is not settled:
   - the object is of a dependent type other than the current
     instantiation (`T`, `T *`, `S<T>` outside `S`); or
   - it is of a class declared in a template (a member class, or a local
@@ -5316,11 +5316,58 @@ here because the GCC cases reaching them are template tests:
     access, or is a member class (an explicit specialization can replace
     it), or has a base, at any depth, that is dependent, incomplete or
     itself open. A local class's own member `N` closes it: nothing in a
-    base can hide it.
+    base can hide it; or
+  - the object, of a class of the template, is given by an expression
+    whose type is not settled at the definition, although kiln computes
+    it (WP-6021, `Sema::is_unsettled_object`; next paragraph).
+
+  *Settled objects* (WP-6021). Kiln gives `h.p` with
+  `struct H { S *p; };` in `S` the type `S *`. An explicit specialization
+  of `H` can declare `p` differently, so by [temp.dep.type]/1.3 and /10.3
+  the object of `h.p->N::f()` is not known to be of the current
+  instantiation, and clang gives the expression `<dependent type>`. `N` is
+  therefore looked up again in the instantiation, whatever class the
+  object has. An expression whose value is an `S` or an `S *` is unsettled
+  when it is
+  - a member access `x.m` or `x->m`, `m` a static or non-static data
+    member, whose `x` is unsettled, or is of a class that is not the
+    current instantiation where the access is written: a member class of
+    the template that does not enclose the access, a local or unnamed
+    class or union that does not enclose it, or any class derived from
+    these. Only semantic enclosure counts: a friend defined in `H` is not
+    in `H`. An anonymous union's or struct's member is a member of the
+    class that holds the union;
+  - `&e`, or an assignment, comma, conditional or other binary operator
+    with an operand that is unsettled or of a dependent type
+    (`(*&p)->`, `((void)0, p)->`), also where `p` itself is settled;
+  - `a[i]` with an unsettled `a`, or with an `i` that is unsettled or of a
+    dependent type.
+
+  Parentheses, `*e`, `++e`, `e++`, `--e`, `e--`, `__extension__ e`, a
+  statement expression (by its last expression) and a selected `_Generic`
+  association are as their operand. Everything else that has the class's
+  type names it and is settled: `this`, a variable or parameter, an
+  explicit cast (`static_cast<S *>(h.p)->`), `new S`, `S()`. In the member
+  functions of `H`, of its nested classes and in their lambdas `H` is the
+  current instantiation, and `p->N::f()` and `h.p->N::f()` are settled.
+  A settled object's qualifier must find its first name at the
+  definition; that of an unsettled one need not (`h.p->A::f()` in a class
+  template that has no `A` and no base). The rule is read in clang 19's
+  source (`LookupMemberExpr`, `CreateBuiltinUnaryOp`,
+  `CreateOverloadedBinOp`, `computeDeclContext`); for clang 22 it is
+  inferred from equal answers. g++ 13, 14 and 16.1 keep the definition's `N` for
+  all of these objects (docs/status/deviations.md).
+
+  Known difference (WP-6102): three objects that clang settles are looked
+  up again in kiln: `q->self->` with `q` declared as `C<T> *` in `C` (the
+  class written with its own arguments), `h->p->` with an `H<U> *h` in the
+  member class template `H` itself, and `a[z]->` with `z` an unscoped
+  enumerator of the class template.
 
   The class that encloses the access (`this->N::f()`; `p->N::f()` in `S`
   with `p` a variable or parameter declared as `S *`, or a data member of
-  `S` itself) is the current instantiation, or as a local class
+  `S` itself named through a settled object) is the current instantiation,
+  or as a local class
   cannot change without its member function, and is not open: the
   definition's `N` stands, also when the class has a dependent base with
   another `N`. So it does for the pattern of a class template, partial
@@ -5332,19 +5379,12 @@ here because the GCC cases reaching them are template tests:
   where `U` becomes `T`; `C<T, I + 0>`) name an unknown specialization,
   and `N` is looked up again.
 
-  Known difference (WP-6021): the definition's `N` stands in kiln also for
-  an object of the enclosing class that is reached through a data member of
-  a member class or a local class: `h.p->`, `(h.p)->`, `(*h.p).`,
-  `hp->p->`, `h.a[0]->` and `H{this}.p->` with
-  `struct H { S *p; S *a[2]; };` in `S`, and `l.p->` with a local
-  `struct L { S *p; } l;`. clang 19 and 22 look `N` up again for these
-  seven; g++ 13, 14 and 16.1 keep the definition's
-  (docs/status/deviations.md).
-
   *How the instantiation tells.* Nothing is stored at the definition. The
   substitution compares the type that the pattern's object has with the
   class that it becomes (`Substituter::relook_applies`): the object was
-  the current instantiation if the class encloses the instantiated
+  the current instantiation if the pattern's expression is settled (asked
+  again there, with the classes that enclose the instantiated function:
+  `Substituter::was_current`), the class encloses the instantiated
   function (`Sema::encloses_with_friends`: for a friend, the class it is
   defined in) and the written arguments are those of the template or
   partial specialization from which the class is instantiated
@@ -5361,8 +5401,8 @@ here because the GCC cases reaching them are template tests:
   stands for an `x` that is the current instantiation (`C &x`, `C<T> &x`,
   `C<T *> &x` in the partial specialization `C<T *>`), whatever its
   `operator->` returns, and `N` is looked up again for an `x` of type
-  `SP<T>`, or `SP<C>` in `C`. clang 19 and 22 do the same, except for the
-  objects of WP-6021 above
+  `SP<T>`, or `SP<C>` in `C`, or an unsettled `x` (`h.c->N::B::m()` with a
+  member `C &c` of a member class). clang 19 and 22 do the same
   (`Sema::pattern_object`, `Substituter::names_pattern_of`).
 
   An access on an open class is a
@@ -5381,7 +5421,9 @@ here because the GCC cases reaching them are template tests:
   and a qualified name is dependent when its lookup context is the current
   instantiation, has a dependent base, and the lookup finds nothing
   (/5.4): `N` of `l.N::B::m()` with `struct L : T {} l;`. g++ 13, 14 and
-  16.1 look nothing up again for any of these objects.
+  16.1 look nothing up again for any of these objects. For `h.p->` the text
+  supports the second lookup: [temp.dep.type]/1.3 makes `H` the current
+  instantiation only in its own definition.
 
   By the letter of /5.4, `N` of `this->N::B::m()` in a class template with
   a dependent base is dependent too, and a base's `N` would be found in the
@@ -5424,7 +5466,8 @@ here because the GCC cases reaching them are template tests:
   `p4-member-qualifier-destructor-diag.cpp`,
   `tests/conformance/class.local/member-class-defined-later*-run.cpp`,
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`,
-  `spec-member-qualifier-open-class.cpp`.
+  `spec-member-qualifier-open-class.cpp`,
+  `spec-member-qualifier-data-member.cpp` (also `-pch`, `-image`).
 - **A resolved `MemberExpr` naming a member function template
   specialization** is rebuilt from the member name and the template
   arguments *as written* ([temp.arg.explicit]/4; clang

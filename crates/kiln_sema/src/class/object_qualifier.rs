@@ -3,9 +3,11 @@
 //! of a member access's qualifier", WP-5792).
 
 use kiln_ast::decl::DeclKind;
+use kiln_ast::expr::{ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::ids::NnsId;
 use kiln_ast::types::TypeView;
-use kiln_ast::{DeclId, QualType};
+use kiln_ast::written_refs::DependentBaseAnswer;
+use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
@@ -131,30 +133,203 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the first name of the qualifier of `x.N::m` (`arrow`:
-    /// `x->N::m`), with `x` of type `bt`, is looked up again in the object's
-    /// class at instantiation although that class is known: `x` is of a
-    /// member or local class of a template in which the instantiation can
-    /// find another `N` ([`Sema::is_open_object_class`]). `qual` is the
-    /// qualifier as the definition resolved it. An object of a type that
+    /// `x->N::m`) is looked up again in the object's class at instantiation
+    /// although that class is known: `x` is of a member or local class of a
+    /// template in which the instantiation can find another `N`
+    /// ([`Sema::is_open_object_class`]), or was reached in a way that an
+    /// instantiation can change ([`Sema::is_unsettled_object`]). `qual` is
+    /// the qualifier as the definition resolved it. An object of a type that
     /// names no class yet (`T`) is not this query's.
-    pub(crate) fn object_class_qualifier_open(
-        &self,
-        bt: QualType,
-        arrow: bool,
-        qual: NnsId,
-    ) -> bool {
-        let Some(c) = self.plain_object_class(bt, arrow) else { return false };
+    pub(crate) fn object_class_qualifier_open(&self, x: ExprId, arrow: bool, qual: NnsId) -> bool {
+        let unsettled = self.is_unsettled_object(x, arrow);
+        let class = self.plain_object_class(self.ety(x), arrow);
+        if !unsettled && class.is_none() {
+            return false;
+        }
         let mut root = qual;
         while let Some(p) = self.ast.types.nns_prefix(root) {
             root = p;
         }
         // `::N::m`, `TB<int>::m`, `decltype(e)::m`: no name that the class is
         // searched for again.
-        self.nns_component_decl(root).is_some_and(|n| self.is_open_object_class(c, Some(n)))
+        self.nns_component_decl(root).is_some_and(|n| {
+            unsettled || class.is_some_and(|c| self.is_open_object_class(c, Some(n)))
+        })
+    }
+
+    /// Whether the object of `x.` (`arrow`: `x->`), of a class of a template,
+    /// is one whose type clang does not know at the definition, although it
+    /// is computed here ([`Self::is_unsettled_expr`]).
+    pub(crate) fn is_unsettled_object(&self, x: ExprId, arrow: bool) -> bool {
+        self.is_unsettled_object_in(x, arrow, &|ty| {
+            self.current_instantiation_record(ty)
+                .is_some_and(|c| self.is_template_pattern_class(c) || self.encloses(c, self.ctx))
+        })
+    }
+
+    /// [`Sema::is_unsettled_object`] with `current` telling which dependent
+    /// class types are the current instantiation: an instantiation asks for
+    /// its pattern's expression, whose classes do not enclose the context.
+    pub(crate) fn is_unsettled_object_in(
+        &self,
+        x: ExprId,
+        arrow: bool,
+        current: &dyn Fn(QualType) -> bool,
+    ) -> bool {
+        if self.is_err_expr(x) {
+            return false;
+        }
+        let t = &self.ast.types;
+        let bt = self.ety(x);
+        let obj = match t.pointee(bt).or_else(|| t.element(bt)) {
+            Some(o) if arrow => o,
+            _ => bt,
+        };
+        t.is_dependent(obj) && self.is_unsettled_expr(x, current)
+    }
+
+    /// Whether expression `e` has clang's `<dependent type>` although its
+    /// type is computed here (clang's `LookupMemberExpr`,
+    /// `CreateOverloadedUnaryOp`, `CreateOverloadedBinOp`):
+    ///
+    /// - a member `x.m` of an `x` that is itself such an expression, or whose
+    ///   class is not the current instantiation (`h.p` with a member class
+    ///   `H` or a local class): a specialization of `H` can declare another
+    ///   `m` ([temp.dep.type]/10.3);
+    /// - the result of `&` or of a binary or conditional operator on an
+    ///   operand of dependent type or itself such an expression;
+    /// - an element at such an index.
+    ///
+    /// Parentheses, `*`, `++`, `--` and a statement expression keep the
+    /// property of their operand. `false` for what names its type: `this`,
+    /// a variable, a cast, a new-expression.
+    fn is_unsettled_expr(&self, mut e: ExprId, current: &dyn Fn(QualType) -> bool) -> bool {
+        let x = &self.ast.exprs;
+        let t = &self.ast.types;
+        let type_dependent =
+            |e: ExprId| t.is_dependent(self.ety(e)) || self.is_unsettled_expr(e, current);
+        loop {
+            e = match x.get(e).kind() {
+                ExprKind::ParenExpr
+                | ExprKind::ConstantExpr
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ExprWithCleanups => x.operand(e),
+                ExprKind::UnaryOperator if x.unary_op(e) == UnaryOp::AddrOf => {
+                    return type_dependent(x.operand(e));
+                }
+                ExprKind::UnaryOperator => x.operand(e),
+                ExprKind::BinaryOperator => return x.operands(e).into_iter().any(type_dependent),
+                ExprKind::ConditionalOperator => {
+                    return x.cond_arms(e).into_iter().any(type_dependent);
+                }
+                ExprKind::CompoundAssignOperator | ExprKind::BinaryConditionalOperator => {
+                    return t.is_dependent(self.ety(e));
+                }
+                ExprKind::ArraySubscriptExpr => {
+                    let [a, b] = x.operands(e);
+                    let is_index = |i: ExprId| {
+                        let ty = self.ety(i);
+                        !t.is_pointer(ty) && !t.is_array(ty)
+                    };
+                    let (array, index) = if is_index(a) { (b, a) } else { (a, b) };
+                    if type_dependent(index) {
+                        return true;
+                    }
+                    array
+                }
+                ExprKind::StmtExpr => match self.stmt_expr_result(x.stmt_expr_body(e)) {
+                    Some(r) => r,
+                    None => return false,
+                },
+                ExprKind::GenericSelectionExpr => match x.selected_operand(e) {
+                    Some(r) => r,
+                    None => return false,
+                },
+                ExprKind::MemberExpr => {
+                    let b = x.operand(e);
+                    let bt = self.ety(b);
+                    let class = if x.get(e).has(ExprFlags::ARROW) {
+                        t.pointee(bt).unwrap_or(bt)
+                    } else {
+                        bt
+                    };
+                    // `m` of an anonymous union is a member of its class.
+                    let anonymous =
+                        t.as_record(class).is_some_and(|c| self.ast.is_anonymous_record(c));
+                    if !anonymous && t.is_dependent(class) && !current(class) {
+                        return true;
+                    }
+                    b
+                }
+                _ => return false,
+            };
+        }
+    }
+
+    /// Whether the unsettled object `x` ([`Self::is_unsettled_object`]) has
+    /// the class computed for it in every instantiation that explicitly
+    /// specializes no member class on the way: `x` is reached from a settled
+    /// expression through data members, `*` and built-in subscripts only,
+    /// and each member is declared in the class of its object, or that class
+    /// has no base of dependent type. `e.p` with `struct Dep : T, virtual K`
+    /// and `p` in `K` is not such an object: a `p` of `T` can hide it
+    /// ([class.member.lookup]/4).
+    pub(crate) fn is_object_through_members(&self, x: ExprId) -> bool {
+        let t = &self.ast.types;
+        let current = |ty| {
+            self.current_instantiation_record(ty)
+                .is_some_and(|c| self.is_template_pattern_class(c) || self.encloses(c, self.ctx))
+        };
+        let unsettled = |e| self.is_unsettled_expr(e, &current);
+        let ex = &self.ast.exprs;
+        let mut e = x;
+        loop {
+            e = match ex.get(e).kind() {
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => ex.operand(e),
+                ExprKind::UnaryOperator if ex.unary_op(e) == UnaryOp::Deref => ex.operand(e),
+                ExprKind::ArraySubscriptExpr => {
+                    let [a, b] = ex.operands(e);
+                    let plain = |i: ExprId| !t.is_dependent(self.ety(i)) && !unsettled(i);
+                    match (plain(a), plain(b)) {
+                        (false, true) => a,
+                        (true, false) => b,
+                        _ => return false,
+                    }
+                }
+                ExprKind::MemberExpr => {
+                    let mut b = ex.operand(e);
+                    // The object as written, not converted to the member's class.
+                    while ex.get(b).kind() == ExprKind::ImplicitCastExpr {
+                        b = ex.operand(b);
+                    }
+                    let bt = self.ety(b);
+                    let class = t.pointee(bt).or_else(|| t.element(bt)).unwrap_or(bt);
+                    let Some(c) = self.current_instantiation_record(class).or(t.as_record(class))
+                    else {
+                        return false;
+                    };
+                    let def = self.ast.definition(c).unwrap_or(c);
+                    let own = self
+                        .ast
+                        .decls
+                        .get(ex.decl(e))
+                        .ctx()
+                        .is_some_and(|x| self.ast.first(x) == self.ast.first(c));
+                    if !own && self.dependent_base_answer(def, 0) != DependentBaseAnswer::No {
+                        return false;
+                    }
+                    b
+                }
+                _ => return !unsettled(e),
+            };
+        }
     }
 
     /// What the class of the object of `x.N::m` (`arrow`: `x->N::m`), with
-    /// `x` of type `bt` in a template's pattern, is to the lookup of `N` in
+    /// `x` of type `bt` in a template's pattern and not
+    /// [unsettled](Sema::is_unsettled_object), is to the lookup of `N` in
     /// an instantiation.
     ///
     /// `x->` on a class object `x` is decided by the class of `x`, not by

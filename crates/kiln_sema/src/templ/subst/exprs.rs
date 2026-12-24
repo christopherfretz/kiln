@@ -3201,7 +3201,61 @@ impl Substituter<'_, '_, '_> {
     /// `BuildCXXNestedNameSpecifier` with the current instantiation as
     /// the lookup context).
     fn pattern_object_dependent(&self, base: ExprId, arrow: bool) -> PatternObject {
+        if self.sema.is_unsettled_object_in(base, arrow, &|ty| self.was_current(ty)) {
+            return PatternObject::Dependent;
+        }
         self.sema.pattern_object(self.sema.ety(base), arrow)
+    }
+
+    /// Whether dependent class type `ty` of the pattern being instantiated was
+    /// the current instantiation there: a template's pattern, or a member or
+    /// local class one of whose instantiations encloses the context (not the
+    /// class that a friend is defined in, as clang's
+    /// `isCurrentInstantiation`).
+    fn was_current(&self, ty: QualType) -> bool {
+        let ast = &self.sema.ast;
+        let class = ast.types.as_record(ty);
+        if class.is_some_and(|c| self.sema.is_template_pattern_class(c)) {
+            return true;
+        }
+        let mut cur = Some(self.sema.ctx);
+        for _ in 0..10_000 {
+            let Some(d) = cur else { return false };
+            if self.sema.kind_of(d) == DeclKind::CXXRecord {
+                let found = match class {
+                    Some(c) => self.is_instantiated_from(d, c),
+                    None => self.names_pattern_of(ty, d),
+                };
+                if found {
+                    return true;
+                }
+            }
+            cur = ast
+                .decls
+                .cold
+                .closure_owner
+                .get(d)
+                .copied()
+                .or_else(|| ast.decls.get(d).ctx());
+        }
+        false
+    }
+
+    /// Whether class `d` is `pattern` or an instantiation of it, at any
+    /// number of steps.
+    fn is_instantiated_from(&self, d: DeclId, pattern: DeclId) -> bool {
+        let ast = &self.sema.ast;
+        let mut cur = d;
+        for _ in 0..64 {
+            if ast.first(cur) == ast.first(pattern) {
+                return true;
+            }
+            match self.pattern_of_inst_class(cur) {
+                Some(p) if p != cur => cur = p,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Whether the qualifier of a member access whose pattern object was
