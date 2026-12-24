@@ -748,7 +748,7 @@ fn block_scope_names_are_carried() {
     let refused = "no declaration image: a written name of a declaration the image does not carry";
     carried_or("def_only_carried_block", body, &export(body), use_of, 11, Some(refused));
     let aliases: String =
-        body.lines().filter(|l| !l.contains("{ using P::")).map(|l| format!("{l}\n")).collect();
+        body.split_inclusive('\n').filter(|l| !l.contains("{ using P::")).collect();
     carried("def_only_carried_alias", &aliases, &export(&aliases), use_of, 6);
 }
 
