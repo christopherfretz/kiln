@@ -2331,6 +2331,10 @@ impl Substituter<'_, '_, '_> {
                     arrow,
                     loc,
                 ) {
+                    // No row for the `->` of this refusal (spec/ast.md
+                    // §18.14.12), though its `operator->` was called above.
+                    self.sema.written_walk_prov.applied_arrow =
+                        crate::lookup::AppliedArrow::Unapplied;
                     self.note_deferred_this(None, this_at);
                     return Ok(self.sema.recover_err(&[base], loc));
                 }
@@ -3303,6 +3307,9 @@ impl Substituter<'_, '_, '_> {
         let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
         let place = self.sema.expr_row_performer(e);
         self.sema.with_selection_place(place, |s| {
+            // Here, for the access is then formed on the result of the
+            // `operator->` calls (`note_applied_arrow` keeps the first).
+            s.note_applied_arrow(base, arrow);
             let (base, arrow) = s.member_arrow_base(base, loc, op, arrow)?;
             let bt = s.ety(base);
             let obj = if arrow { s.ast.types.pointee(bt) } else { Some(bt) };

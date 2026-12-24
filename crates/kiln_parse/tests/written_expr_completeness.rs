@@ -1030,8 +1030,11 @@ fn regression_gate_written_refs_corpus_orphans() {
     // attempt that no walk reaches, the same without its fix (WP-5648). 126
     // since failed-attempt-arrow-object.cpp: nine `x->T::template size` and
     // seven `x->` of an overloaded `operator->`, again nodes of an attempt
-    // and the same without its fix (WP-5648).
-    const MAX_EXTENT_ORPHANS: usize = 126;
+    // and the same without its fix (WP-5648). 128 since WP-5792 applies the
+    // `operator->` of `dv<U>()->D::m` before it looks up `D`: the two calls
+    // of failed-attempt-arrow.cpp's section (7) (lines 152 and 154), nodes of
+    // a refused attempt.
+    const MAX_EXTENT_ORPHANS: usize = 128;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
