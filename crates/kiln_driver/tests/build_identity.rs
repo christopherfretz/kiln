@@ -66,9 +66,10 @@ fn every_feature_is_marked_or_harmless() {
 }
 
 /// Files outside the crates' `src` that only test code includes.
-const TEST_ONLY: [&str; 3] = [
+const TEST_ONLY: [&str; 4] = [
     "crates/kiln_driver/pch-snapshot-format.txt",
     "crates/kiln_driver/tests/fixtures/partial_argument_range.hpp",
+    "crates/kiln_driver/tests/fixtures/pseudo_dtor_forms.hpp",
     "crates/kiln_driver/tests/using_declaration_routes/dependent.cpp",
 ];
 
