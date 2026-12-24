@@ -2732,8 +2732,11 @@ impl Sema<'_, '_> {
         }
         // A vector type is destroyed like a scalar (clang
         // `BuildPseudoDestructorExpr` accepts `isVectorType`; libstdc++'s
-        // `is_destructible` probes `declval<T&>().~T()`).
-        if !self.is_scalar(obj_ty) && !self.is_vector_type(obj_ty) {
+        // `is_destructible` probes `declval<T&>().~T()`). An enumeration in
+        // its own list is incomplete, so not of a scalar type yet.
+        if (!self.is_scalar(obj_ty) && !self.is_vector_type(obj_ty))
+            || self.is_open_enum_instance(obj_ty)
+        {
             let msg = self
                 .diag(DiagId::sema_pseudo_dtor_base_not_scalar, op_loc)
                 .arg(self.ty_arg(obj_ty));
@@ -3414,7 +3417,12 @@ impl Sema<'_, '_> {
                  other member access)"
             );
         };
-        let named = method.map(|d| CallCallee { decl: d, overloadable: false, enable_if: true });
+        let named = method.map(|d| CallCallee {
+            decl: d,
+            overloadable: false,
+            enable_if: true,
+            operator: false,
+        });
         let Some(conv_args) =
             self.convert_call_args(named, callee, args, braced, &proto, loc, rparen)
         else {
@@ -3542,7 +3550,12 @@ impl Sema<'_, '_> {
             return self.recover_err(kids, loc);
         };
         let f = conv::decay(self, r);
-        let named = Some(CallCallee { decl: m, overloadable: false, enable_if: !resolved });
+        let named = Some(CallCallee {
+            decl: m,
+            overloadable: false,
+            enable_if: !resolved,
+            operator: false,
+        });
         let conv_args = self.convert_call_args(named, r, kids, all_braced, &proto, loc, rparen);
         let Some(conv_args) = conv_args else {
             self.note_call_recovery(Some(proto.ret()));

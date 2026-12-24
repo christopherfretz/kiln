@@ -1680,6 +1680,22 @@ pub fn implicit_convert(
         s.commit_template_id_use(e);
         return Ok(r);
     }
+    // An enumeration in its own instantiated list is incomplete, so no
+    // object of it is assigned or initialized (WP-5944). An argument is
+    // checked against its parameter by the call
+    // (`require_param_not_open_enum`), a cast by itself. A `return` does not
+    // ask, as in clang: the function's definition did, if its return type is
+    // written and not deduced.
+    if matches!(ctx, ConvCtx::Assignment | ConvCtx::Initialization | ConvCtx::DirectInitialization)
+        && s.is_open_enum_instance(to)
+    {
+        let id = if ctx == ConvCtx::Assignment {
+            DiagId::sema_incomplete_type_required
+        } else {
+            DiagId::sema_init_incomplete_type
+        };
+        return Err(ConvError::new(id, vec![s.ty_arg(to)]));
+    }
     // A function template-id resolved early to a specialization the
     // target does not ask for: the target resolves it first, and the
     // perform step below re-runs that resolution (spec/sema-lambda.md

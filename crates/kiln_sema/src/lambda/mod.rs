@@ -1567,6 +1567,15 @@ impl Sema<'_, '_> {
                 s.init_cap_vars = vars;
             }
         }
+        // clang `ActOnStartOfFunctionDef`: the return type of a definition is
+        // complete ([dcl.fct.def.general]/2), here an enumeration in its own
+        // list.
+        if self.is_open_enum_instance(ret) {
+            let at = self.ast.decls.get(f).loc();
+            let msg = self.diag(DiagId::sema_func_def_incomplete_result, at).arg(self.ty_arg(ret));
+            self.emit(msg);
+            self.invalidate(f);
+        }
         for p in params {
             if let Some(sym) = self.ast.decls.get(p).name().as_ident() {
                 self.check_shadow(p, sym);

@@ -692,7 +692,9 @@ impl Types {
 
     /// Whether `t` is a record with no layout (`provisional_slots`: incomplete
     /// or declined by a client bridge's `ensure_layout`) or an array thereof.
-    /// A provisional enumeration has `int`'s.
+    /// A provisional enumeration has `int`'s. No program is known to ask for
+    /// one: `sizeof` and `alignof` of an enumeration in its own list are
+    /// errors, and after it [`Types::intern`] settled the slot.
     pub fn has_missing_layout(&self, mut t: OTy) -> bool {
         loop {
             if self.provisional_slots.contains(&t) {
@@ -1180,7 +1182,10 @@ impl Types {
         let new = self.build(bridge, c);
         self.infos[t.0 as usize] = *self.info(new);
         self.resize_arrays(t);
-        // Walks cached through the slot saw it as `int`.
+        // Walks cached through the slot saw it as `int`. No program is known
+        // to need this: an array of the enumeration made in its own list
+        // (outside a template, or a compound literal) cannot be walked
+        // there, as arithmetic on a pointer to its elements is an error.
         self.paths.clear();
         self.rebuilt = self.rebuilt.wrapping_add(1);
         true

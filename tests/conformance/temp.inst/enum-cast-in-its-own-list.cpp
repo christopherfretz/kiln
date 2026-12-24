@@ -1,10 +1,13 @@
 // [dcl.enum]/6, [temp.deduct]/8: an unscoped enumeration without a fixed
 // underlying type is incomplete until its closing brace, so in its own
-// instantiated list an expression that makes an object of it is a
-// substitution failure: a cast in any form, a call that returns it. A
-// pointer to it is fine. After the brace each of them is valid. WP-5944.
+// instantiated list a cast of another type to it, `M()`, `M{...}` and a call
+// that returns it are substitution failures. A pointer to it is fine, and so
+// is a cast of an operand that has the type already
+// (`enum-same-type-cast-in-its-own-list-run.cpp`). After the brace each of
+// them is valid. WP-5944.
 //@ std: c++20
 //@ expect: compile-ok
+//@ skip(gcc): an error, not a failed deduction, for a cast in the list
 template <class M> M make();
 template <class M> constexpr auto convert(int i) -> decltype(static_cast<M>(i), 5) { return 5; }
 template <class M> constexpr int convert(...) { return 7; }

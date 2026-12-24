@@ -104,6 +104,11 @@ impl Sema<'_, '_> {
         // A class glvalue is copied by its copy (or move) constructor
         // into the result object (clang `InitializeStmtExprResult`).
         let to = conv::strip_cv(self, ty);
+        // clang asks no complete type for the result, here an enumeration
+        // in its own list, whose initialization would be refused.
+        if self.is_open_enum_instance(to) {
+            return conv::lvalue_to_rvalue(self, e);
+        }
         let at = self.begin_loc(e);
         let collecting = self.push_attempt_collector();
         let res =

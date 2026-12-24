@@ -4,6 +4,7 @@
 // expression, in emitted code and as a member. WP-5944.
 //@ std: c++20
 //@ expect: run
+//@ skip(gcc): refuses `Rows<M>::v`, an array of the incomplete type
 extern "C" int printf(const char *, ...);
 
 template <class T> struct Wide { enum M { X = 1, Y = sizeof(M *), Z = 1LL << 40 }; };
@@ -51,6 +52,23 @@ template <class T> constexpr int block_small() {
 }
 static_assert(block_wide<int>() == 25 && block_small<int>() == 12);
 
+// The size reaches an array of arrays that was formed in the list.
+template <class U> struct Rows { static U v[2][3]; };
+template <class U> U Rows<U>::v[2][3] = {};
+template <class T> struct Nested { enum M { X = 1, Y = &Rows<M>::v != nullptr, Z = 1LL << 40 }; };
+using N = Nested<int>::M;
+constexpr N *last = &Rows<N>::v[1][2];
+constexpr N(*end)[3] = Rows<N>::v + 2;
+static_assert(end - Rows<N>::v == 2 && last == &Rows<N>::v[1][2] && last - Rows<N>::v[1] == 2);
+
+// An array type formed in the list has the final alignment, and a pointer
+// steps by the final size when no object of the enumeration was used before.
+template <class T> struct Aligned { enum __attribute__((packed)) M { X = 1, Y = (M(*)[3])nullptr == nullptr }; };
+static_assert(alignof(Aligned<int>::M[3]) == 1);
+template <class T> struct Step { enum M { X = 1, Y = (M *)nullptr == nullptr, Z = 1LL << 40 }; };
+alignas(8) char bytes[32];
+Step<int>::M *step = (Step<int>::M *)bytes + 2;
+
 int main() {
   bool ok = both<Wide<int>::M>(8) && both<Small<int>::M>(1) && both<Array<int>::M>(8) &&
             both<Null<int>::M>(8) && both<Plain::M>(8) && both<PlainSmall::M>(1) &&
@@ -60,6 +78,9 @@ int main() {
   static constexpr Holder<Wide<int>::M> h = {1, Wide<int>::Z, {Wide<int>::X, Wide<int>::Z}};
   const volatile Holder<Wide<int>::M> &r = h;
   ok = ok && (r.m >> 40) == 1 && r.a[0] == 1 && (r.a[1] >> 40) == 1 && r.a[2] == 0;
+  *last = N::Z;
+  ok = ok && (Rows<N>::v[1][2] >> 40) == 1 && Rows<N>::v[1][1] == 0;
+  ok = ok && (char *)step - bytes == 16;
   printf("%s\n", ok ? "ok" : "bad");
   return !ok;
 }

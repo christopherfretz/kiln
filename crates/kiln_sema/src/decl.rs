@@ -925,6 +925,21 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// clang `GatherArgumentsForCall`: a parameter's type is complete when
+    /// argument `a` initializes it, here for an enumeration in its own
+    /// list ([`Sema::is_open_enum_instance`]). An overloaded operator in
+    /// operator notation does not ask it, as in clang. False after a
+    /// diagnostic.
+    pub(crate) fn require_param_not_open_enum(&mut self, param: QualType, a: ExprId) -> bool {
+        if !self.is_open_enum_instance(param) {
+            return true;
+        }
+        let at = self.begin_loc(a);
+        let msg = self.diag(DiagId::sema_init_incomplete_type, at).arg(self.ty_arg(param));
+        self.emit(msg);
+        false
+    }
+
     /// An operator-function-id (literal-operator-id) declarator written
     /// with the `SpecialName::Operator` (`LiteralOperator`) form,
     /// rewritten into the `op_name` (`lit_suffix`) form every operator

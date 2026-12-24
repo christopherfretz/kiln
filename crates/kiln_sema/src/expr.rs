@@ -173,6 +173,13 @@ impl Sema<'_, '_> {
         self.ast.types.is_integral(t) || self.ast.types.as_enum(t).is_some()
     }
 
+    /// An integral or unscoped enumeration type that is complete: the
+    /// index of a subscript or of pointer arithmetic (clang's
+    /// `isIntegralOrUnscopedEnumerationType`; [`Sema::is_open_enum_instance`]).
+    pub(crate) fn is_index_operand(&self, t: QualType) -> bool {
+        conv::is_integral_or_unscoped_enum(self, t) && !self.is_open_enum_instance(t)
+    }
+
     /// A scalar type ([basic.types.general]/9): arithmetic, enumeration,
     /// pointer, pointer-to-member, `std::nullptr_t` and `std::meta::info`
     /// (P2996 [basic.fundamental]), plus GNU complex (clang `isScalarType`).
@@ -4178,6 +4185,10 @@ impl Sema<'_, '_> {
                 let ty = self.ety(x);
                 self.builder().unary(op, x, ty, loc, ExprFlags::CANNOT_OVERFLOW)
             }
+            // clang `CreateBuiltinUnaryOp`: the operand is of a scalar type,
+            // which an enumeration in its own list is not yet. `if (e)` and
+            // `e && true` only convert it, which is valid.
+            UnaryOp::LNot if self.is_open_enum_instance(tv) => bad(self, e),
             UnaryOp::LNot => match conv::contextually_convert_to_bool(self, e) {
                 Ok(x) => {
                     let ty = self.truth_ty();
@@ -5169,7 +5180,7 @@ impl Sema<'_, '_> {
         let rt = self.ast.types.as_atomic(rt).unwrap_or(rt);
         let (r2, lhs_ty, res_ty) = match op {
             BinaryOp::AddAssign | BinaryOp::SubAssign if self.ast.types.is_pointer(lt) => {
-                if !self.is_integral_or_enum(rt) || conv::is_scoped_enum(self, rt) {
+                if !self.is_index_operand(rt) {
                     return self.invalid_operands(l, r, loc);
                 }
                 if !self.check_pointer_arith(lt, loc) {
@@ -5279,8 +5290,6 @@ impl Sema<'_, '_> {
         let r2 = conv::decay(self, r);
         let (lt, rt) = (self.ety(l2), self.ety(r2));
         let (lp, rp) = (self.ast.types.is_pointer(lt), self.ast.types.is_pointer(rt));
-        let int_like =
-            |s: &Self, t: QualType| s.ast.types.is_integral(t) || conv::is_unscoped_enum(s, t);
         if lp && rp {
             if op != BinaryOp::Sub {
                 return self.invalid_operands(l, r, loc);
@@ -5328,14 +5337,14 @@ impl Sema<'_, '_> {
             let ty = self.ptrdiff_type();
             return self.builder().binary(op, l2, r2, ty, loc);
         }
-        if lp && int_like(self, rt) {
+        if lp && self.is_index_operand(rt) {
             if !self.check_pointer_arith(lt, loc) {
                 return self.recover_err(&[l2, r2], loc);
             }
             let r3 = conv::usual_unary_conversions(self, r2);
             return self.builder().binary(op, l2, r3, lt, loc);
         }
-        if rp && int_like(self, lt) && op == BinaryOp::Add {
+        if rp && self.is_index_operand(lt) && op == BinaryOp::Add {
             if !self.check_pointer_arith(rt, loc) {
                 return self.recover_err(&[l2, r2], loc);
             }
@@ -6886,7 +6895,7 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_subscript_value, loc);
             return self.recover_err(&[b, i], loc);
         };
-        if !self.ast.types.is_integral(int) && !conv::is_unscoped_enum(self, int) {
+        if !self.is_index_operand(int) {
             self.error(DiagId::sema_subscript_not_integer, loc);
             return self.recover_err(&[b, i], loc);
         }
@@ -7376,6 +7385,7 @@ impl Sema<'_, '_> {
                 && self.ast.decls.builtin_id(d).is_none()
                 && adl_single == Some(callee),
             enable_if: true,
+            operator: false,
         });
         if !self.check_x86_interrupt_call(callee) {
             return self.recover_err(&kids, loc);
@@ -7595,6 +7605,12 @@ impl Sema<'_, '_> {
         }
         let mut conv_args = Vec::with_capacity(have.max(n));
         for (i, &a) in args.iter().enumerate() {
+            if i < n
+                && named.is_none_or(|c| !c.operator)
+                && !self.require_param_not_open_enum(params[i], a)
+            {
+                return None;
+            }
             if let Some(l) = braced[i].take() {
                 if i >= n {
                     let kind = self.variadic_call_kind(named.map(|c| c.decl), callee);
@@ -9568,8 +9584,12 @@ impl Sema<'_, '_> {
         // rejected below as for any other type they cannot reach.
         let to = conv::strip_cv(self, ty);
         // clang `TryStaticCast`: the same for an enumeration that is still
-        // incomplete ([expr.static.cast]/10, WP-5944).
-        if style.allows_static() && self.is_open_enum_instance(to) {
+        // incomplete ([expr.static.cast]/10, WP-5944), unless the operand
+        // has that type already: nothing is converted then.
+        if style.allows_static()
+            && self.is_open_enum_instance(to)
+            && !self.ast.types.same_unqualified(self.ety(e), to)
+        {
             let msg = self.diag(DiagId::sema_bad_cast_incomplete, loc).arg(self.ty_arg(ty));
             self.emit(msg);
             return self.recover(ty, &[e], loc);
@@ -9899,7 +9919,8 @@ impl Sema<'_, '_> {
             return None;
         }
         let to_enum = types.as_enum(to).is_some();
-        let from_enum = types.as_enum(from).is_some();
+        // One that is still incomplete converts to no other enumeration.
+        let from_enum = types.as_enum(from).is_some() && !self.is_open_enum_instance(from);
         // integral/enum/floating -> enum ([expr.static.cast]/10).
         if to_enum {
             if types.is_integral(from) || from_enum {
@@ -10028,6 +10049,11 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return Err(());
         }
+        // An enumeration in its own list, also to itself: it is incomplete
+        // (clang's `isIntegralOrEnumerationType` is false for it).
+        if self.is_open_enum_instance(from) || self.is_open_enum_instance(to) {
+            return Ok(None);
+        }
         let (fp, tp) = (self.ast.types.is_pointer(from), self.ast.types.is_pointer(to));
         if fp && tp {
             let Some(kind) = self.reinterpret_space(from, to, style) else {
@@ -10142,6 +10168,9 @@ pub(crate) struct CallCallee {
     /// checked them, binding an explicit object member function's
     /// arguments as clang does, [`Sema::check_enable_if`]).
     pub(crate) enable_if: bool,
+    /// Whether the call is written in operator notation (`a + b`, `a(b)`
+    /// for a class object `a`), not as a call of a named function.
+    pub(crate) operator: bool,
 }
 
 /// An overload set in the order clang lists it: an unqualified lookup
