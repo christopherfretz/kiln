@@ -23727,7 +23727,13 @@ special-member, type-trait, and partial-specialization match attempts:
   the link, marks the key `PLACE_INCOMPLETE(Unplaced)`, and fails verification
   (a key of another kind than `Deduction` or `PartialMatch` is instead
   refused with the performer's unswept reason in every mode, see "Places of
-  the other key kinds" below);
+  the other key kinds" below). Known limit (WP-6148): with keys and dump on, a
+  valid unit fails this check when an instantiated template names a member
+  template by a qualified name with the `template` keyword
+  (`O<T>::template in<T>::v`) and a partial specialization of it is rejected
+  on a name (`in<U, decltype((void)U::na)>`): the row is at the name `in`, the
+  head at the keyword. With `^^U::na` it fails since WP-5613, which commits
+  the `Failed` key (`rows=0 unaccounted=1 failed cert=0`);
   (4) zero dangling `expr_attempts` hand-overs at home exit or end-of-TU; and
   (5) completeness (every committed key, of every kind since WP-4981, has
   either at least one linked selection place with no `Unplaced` flag, or an
