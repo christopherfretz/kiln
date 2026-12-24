@@ -33,6 +33,22 @@
 //! (WP-5712). In the `cdef_*` rows it is the definition of a constant of a
 //! template that comes between them, in the `bound_*` rows the bound of an
 //! array.
+//!
+//! The `trivial_object_*` rows pin the objects whose initializer is a
+//! trivial default constructor: the answers are those an evaluation gives,
+//! though none is made at the declaration.
+//!
+//! The `depth_limit*` rows are evaluations that reach the depth limit at the
+//! declaration. That leaves no verdict, and the evaluation at the end of the
+//! unit decides. The two `depth_limit*_late` rows are a known gap (WP-5891):
+//! something defined in between changes that answer. `depth_limit_late`
+//! exits with 1 where 6 is right.
+//!
+//! The `member_default_*` rows call a function in a default member
+//! initializer. kiln does not see that call as a side effect (WP-5909), so
+//! it drops the unused variables, whose recorded word `dynamic` is right,
+//! and records `early-static` for the others where `dynamic` is right. The
+//! two `*_extern` programs, whose variable is always emitted, are right.
 #![forbid(unsafe_code)]
 
 mod scratch;

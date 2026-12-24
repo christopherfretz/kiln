@@ -274,8 +274,8 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
                 (v, again)
             }
         } else if let Some(&var) = inits.get(&e) {
-            // Variables that share `e` and have no verdict (a literal) all
-            // get this one answer.
+            // Variables that share `e` and have no verdict (a literal, a
+            // trivial default constructor) all get this one answer.
             let (v, again) = fold_var_init(&mut b, oven, e, var);
             (form(&b, v), again)
         } else {
