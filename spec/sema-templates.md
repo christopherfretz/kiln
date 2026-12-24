@@ -5855,7 +5855,9 @@ after the other, oldest first:
   declaration's when it is stricter than all of the newer one's, and an
   `alignas` when the newer one has none; nothing at a step where either
   side has a dependent one. So `aligned(sizeof(T) * 8)` on the first
-  declaration alone does not align the specializations, as in clang.
+  declaration alone does not align the specializations, as in clang; g++
+  inherits it (docs/status/deviations.md; WP-6275).
+  Tests: `dcl.attr.grammar/template-redecl-dependent-aligned-*.cpp`.
 - Not merged: `visibility` and `type_visibility` (codegen reads the
   pattern's), `mode`, `abi_tag` and `preferred_name` (read from the
   template).
@@ -5901,7 +5903,8 @@ with that warning. The exceptions:
   layout attributes count as in clang: not at namespace scope, nor for a
   definition out of the class; for the next declaration in the class when the
   friend declaration is in the member's own class
-  (`Sema::take_held_friend_attrs`); not after the definition. g++ inherits
+  (`Sema::take_held_friend_attrs`); not after the definition, where it is
+  reported with the warning for a late attribute above. g++ inherits
   the dependent `aligned`, and the friend's rule above would give neither
   compiler's layout.
 - An unqualified friend that reaches a class template of an inline (or
