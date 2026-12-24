@@ -32,8 +32,13 @@ pub use crate::layout::size_align;
 
 /// True if `ty` is a complete object type (its size is known).
 pub fn is_complete_object(ast: &Ast, ty: QualType) -> bool {
+    is_complete_view(ast, ast.types.canonical_view(ty))
+}
+
+/// [`is_complete_object`] of the type with canonical view `view`.
+pub(crate) fn is_complete_view(ast: &Ast, view: TypeView) -> bool {
     let t = &ast.types;
-    match t.canonical_view(ty) {
+    match view {
         TypeView::Builtin(b) => b.is_sizeless() || t.target().builtin_size_align(b).0 != 0,
         TypeView::LValueRef(r) | TypeView::RValueRef(r) => is_complete_object(ast, r),
         TypeView::ConstantArray(a) => is_complete_object(ast, a.elem),

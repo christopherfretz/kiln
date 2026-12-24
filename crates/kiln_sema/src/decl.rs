@@ -912,10 +912,11 @@ impl Sema<'_, '_> {
             }
             return self.is_complete(elem);
         }
-        if let Some(v) = self.ast.types.as_atomic(q) {
-            return self.is_complete(v);
+        // One view for both: every use of a type comes through here.
+        match self.ast.types.canonical_view(q) {
+            TypeView::Atomic(v) => self.is_complete(v),
+            view => target::is_complete_view(&self.ast, view),
         }
-        target::is_complete_object(&self.ast, q)
     }
 
     /// An operator-function-id (literal-operator-id) declarator written
