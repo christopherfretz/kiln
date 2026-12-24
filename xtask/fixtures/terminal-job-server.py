@@ -2,14 +2,15 @@
 """A managed job server for xtask's tests: a pseudo-terminal pair whose slave
 side is the clients' path (spec/harness.md "Jobserver").
 
-usage: terminal-job-server.py TOKENS [cooked] [parmrk] [unowned] [late]
+usage: terminal-job-server.py TOKENS [cooked] [parmrk] [unowned] [late] [busy]
 
 The tokens are the bytes `a`, `b`, ... , so a client that writes back another
 byte than it read, or one more, is seen. Every byte that comes back is given out
 again. `cooked` leaves the terminal in its default mode (echo, line mode).
 `parmrk` sets that one translation: a byte 0xff is read twice.
 `unowned` does not make it this session's controlling terminal. `late` gives a
-token out again 10 ms after it came back.
+token out again 10 ms after it came back. `busy` makes the first look of
+`settle` fail as it does while a client's `read` is still open.
 
 Prints the path, then answers each line on stdin:
   settle N B  wait (30 s at most) until N tokens lie idle and B have come
@@ -67,14 +68,30 @@ def idle():
     return n[0]
 
 
+def look():
+    """The idle tokens. BlockingIOError: a client's `read` is open, which keeps
+    every other reader out, also when the tokens are there and it has not
+    woken up yet."""
+    if "busy" in options:
+        options.remove("busy")
+        raise BlockingIOError
+    return os.read(slave, 1024) if idle() else b""
+
+
 def settle(want, back):
     until = time.monotonic() + 30
-    while (idle() < want or came_back < back) and time.monotonic() < until:
-        serve(0.005)
-    until = time.monotonic() + 0.1
-    while time.monotonic() < until:
-        serve(0.005)
-    tokens = os.read(slave, 1024) if idle() else b""
+    while True:
+        while (idle() < want or came_back < back) and time.monotonic() < until:
+            serve(0.005)
+        moment = time.monotonic() + 0.1
+        while time.monotonic() < moment:
+            serve(0.005)
+        try:
+            tokens = look()
+            break
+        except BlockingIOError:
+            if time.monotonic() > until:
+                sys.exit("terminal-job-server.py: a client's read has been open for 30 s, with tokens idle")
     os.write(master, tokens)
     print("".join(sorted(tokens.decode("latin-1"))), came_back, flush=True)
 

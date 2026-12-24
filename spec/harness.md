@@ -2099,10 +2099,20 @@ it runs alongside:
     fifo of one's own the token is gone until `cargo xtask jobserver refill`.
   - The unit test binary of xtask is a client too, and does not end through
     `jobs::finish`.
-- **Signals (WP-157, WP-163, WP-434, WP-1436).** xtask catches **SIGINT and SIGTERM** on a
+- **Signals (WP-157, WP-163, WP-434, WP-1436, WP-6078).** xtask catches
+  **SIGINT, SIGTERM and SIGHUP** on a
   dedicated thread (the `signal-hook` crate), with or without a pool. The
   thread starts with the first child. The handler's `unsafe` stays inside
-  that dependency, so xtask remains `forbid(unsafe_code)`. On either signal:
+  that dependency, so xtask remains `forbid(unsafe_code)`.
+
+  SIGHUP is left alone when xtask was started with it ignored, as `nohup`
+  does: the run has to outlive its terminal. xtask reads that from the line
+  `SigIgn` of `/proc/self/status` before it installs the handler. On a system
+  without that file it does not catch SIGHUP, because it cannot tell. A hang-up
+  then ends xtask at once, if it was not started with the signal ignored, and
+  the tokens it held are lost, as they were everywhere before WP-6078.
+
+  On one of these signals:
   1. **The children die first.** Every child started through
      `util::process` (`run`, `run_with_input`, `run_measured`) is in a
      table from spawn to reap, and each is the leader of its own process
@@ -2150,7 +2160,7 @@ it runs alongside:
     on: every live child group then gets `SIGKILL`, the held tokens are
     returned, and stderr says `xtask: signal N: cleanup still running after
     15.0s; exiting anyway`;
-  - **at once on a second SIGINT or SIGTERM** that arrives 0.5 s or more
+  - **at once on a second one of these signals** that arrives 0.5 s or more
     after the first (one within 0.5 s is the same interruption delivered
     twice: `timeout(1)` signals its child and then its process group):
     every live child group gets `SIGKILL`, the held tokens are returned,
@@ -2214,6 +2224,17 @@ it runs alongside:
   (end of file, or EIO for a read that was waiting); a fifo opened read+write
   never does in practice, and the rule is the same.
   `scripts/neon-intrinsic-census.py` does the same.
+- **A killed `scripts/neon-intrinsic-census.py` (WP-6078)** gives its tokens
+  back on the same three signals, with the same rule for `nohup`, and ends with
+  status 1. Its workers wait in `read` themselves, so several reads can be open
+  at the end, and each can take a token that the end has just written back.
+  Before WP-6078 the process ended at once and those tokens were gone. Now a
+  worker that gets a token after the signal writes it back and stops, no worker
+  starts another compiler, and the process waits for the open reads by the
+  limits of "The end of the process". The small window named there is open here
+  too. A write that blocks ends the process after 5 s (SIGALRM). The compilers
+  that run are not stopped: they go on for the rest of their one file, without a
+  token.
 - The run header names the pool: `N jobs (jobserver fifo:<path>)`
   (`xtask libcxx`: `(-j N, jobserver fifo:<path>)`), with `terminal:<path>`
   for a terminal device.
@@ -3451,12 +3472,16 @@ or infrastructure error. Parse errors name their line.
   terminal device. A helper, `xtask/fixtures/terminal-job-server.py`, holds
   the server's side of a pseudo-terminal pair and hands out distinct bytes,
   so a byte that no client had read, one written twice or one kept is seen.
-  Also: a hang-up (xtask's client and `scripts/neon-intrinsic-census.py`: one
-  child at a time afterwards), a terminal in its default mode, each setting of
+  Also: a hang-up (one child at a time afterwards), a terminal in its default mode, each setting of
   raw mode, the other file types, `refill` and `status`, and an xtask that
   leads a session. Without `python3` these tests fail, unless
   `KILN_XTASK_NO_TERMINAL_TESTS` is set, which leaves them out; CI does not
   set it.
+- `xtask/src/jobs/census_tests.rs` (WP-5979, WP-6078): the client of
+  `scripts/neon-intrinsic-census.py`, loaded as a module: a hang-up, each
+  setting of raw mode, and the script killed while its workers wait, while one
+  has just read a token or gives one back, and while a compiler ends. The pool
+  must be whole afterwards.
 - `xtask/src/jobs/exit_tests.rs` (WP-5979, "Jobserver", The end of the
   process): each test re-executes the test binary as a probe whose helper has
   read a token that nobody waits for, and holds it (`KILN_XTASK_TEST_HOLD`,
@@ -3475,11 +3500,13 @@ or infrastructure error. Parse errors name their line.
   `sigterm_while_building_with_stderr_reader_gone` (the WP-1436 hang),
   `sigterm_during_ci_step`, `sigint_during_ci_step_with_stderr_reader_gone`,
   `sigterm_while_tests_run`, `sigint_while_tests_run_with_stderr_reader_gone`,
-  `sigterm_between_spawns`, `second_signal_exits_at_once` (a step ignoring
+  `sigterm_between_spawns`, `sighup_while_tests_run`,
+  `sighup_while_building_with_stderr_reader_gone`,
+  `a_run_under_nohup_goes_on_after_sighup`, `second_signal_exits_at_once` (a step ignoring
   SIGTERM, 60 s limits) and `stuck_cleanup_is_bounded` (the same with a 1 s
   bound), and `a_command_that_returns_leaves_the_tokens_to_the_cleanup`. The
   limits come from `KILN_XTASK_TEST_SIGNAL_MS`, which only the
-  test build reads. `terminal_*` repeats four of them over a terminal
+  test build reads. `terminal_*` repeats five of them over a terminal
   device. About 2 s in all.
 - `xtask/src/gen_pp.rs`: the generator's options, and idempotent generation
   over a fake header tree.
