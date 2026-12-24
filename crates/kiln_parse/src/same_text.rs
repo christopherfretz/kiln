@@ -30,17 +30,13 @@ const MULT: u64 = 0xff51_afd7_ed55_8ccd;
 pub(crate) const HOLD_MAX: usize = 1 << 14;
 
 /// The running hash of the token stream, and its identifiers.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct TextLog {
-    /// The hash of the tokens before token `first`, `first + 1`, ... as far
-    /// as they are read. (Taken when a token is read: finding a literal's
-    /// spelling is cheap then, its macro expansion being the newest.)
-    first: usize,
-    sums: Vec<u64>,
-    /// The identifiers of the tokens passed, in order, and the token up to
-    /// which they are.
-    ids: Vec<Symbol>,
+    /// The tokens before this index are in `sum`.
     upto: usize,
+    sum: u64,
+    /// The identifiers of the tokens passed, in order.
+    pub(crate) ids: Vec<Symbol>,
 }
 
 /// A place in the token stream: the running hash and the identifiers
@@ -52,75 +48,57 @@ pub(crate) struct TextMark {
 }
 
 impl TextLog {
-    /// A log that starts at token `pos`; `toks`: the ones read from there.
-    pub(crate) fn at(pos: usize, toks: &[Token], sm: &SourceManager) -> Self {
-        let mut log = TextLog { first: pos, sums: vec![0], ids: Vec::new(), upto: pos };
-        for t in toks {
-            log.read(t, sm);
+    /// A log that starts at token `pos`.
+    pub(crate) fn at(pos: usize) -> Self {
+        TextLog { upto: pos, ..TextLog::default() }
+    }
+
+    /// Whether token `i` is not hashed yet.
+    pub(crate) fn before(&self, i: usize) -> bool {
+        self.upto < i
+    }
+
+    /// Hashes on to token `to`; `toks` is the window from token `base`.
+    pub(crate) fn advance(&mut self, to: usize, base: usize, toks: &[Token], sm: &SourceManager) {
+        let Some(run) = self
+            .upto
+            .checked_sub(base)
+            .and_then(|a| toks.get(a..to.saturating_sub(base).min(toks.len())))
+        else {
+            return;
+        };
+        let mut sum = self.sum;
+        for t in run {
+            sum = add(sum, t, sm);
+            if let TokKind::Identifier(s) = t.kind {
+                self.ids.push(s);
+            }
         }
-        log
+        self.sum = sum;
+        self.upto += run.len();
     }
 
-    /// One more token is read.
-    pub(crate) fn read(&mut self, t: &Token, sm: &SourceManager) {
-        let last = self.sums.last().copied().unwrap_or(0);
-        self.sums.push(add(last, t, sm));
+    pub(crate) fn mark(&self) -> TextMark {
+        TextMark { sum: self.sum, ids: u32::try_from(self.ids.len()).unwrap_or(u32::MAX) }
     }
 
-    /// Collects the identifiers up to token `to`; `toks` is the window from
-    /// token `base`.
-    pub(crate) fn advance(&mut self, to: usize, base: usize, toks: &[Token]) {
-        let from = self.upto.checked_sub(base);
-        let Some(run) = from.and_then(|a| toks.get(a..to.checked_sub(base)?)) else { return };
-        self.ids.extend(run.iter().filter_map(|t| match t.kind {
-            TokKind::Identifier(s) => Some(s),
-            _ => None,
-        }));
+    /// Token `to` is reached over a run whose hash is `text`, which began
+    /// at the last one hashed.
+    pub(crate) fn pass(&mut self, to: usize, text: u64) {
+        let n = u32::try_from(to - self.upto).unwrap_or(u32::MAX);
+        self.sum = self.sum.wrapping_mul(MULT.wrapping_pow(n)).wrapping_add(text);
         self.upto = to;
-    }
-
-    /// The tokens before `to` leave the window.
-    pub(crate) fn release(&mut self, to: usize) {
-        let n = to.saturating_sub(self.first).min(self.sums.len() - 1);
-        self.sums.drain(..n);
-        self.first += n;
-    }
-
-    /// Token `to` is reached over tokens whose identifiers are not wanted.
-    pub(crate) fn pass(&mut self, to: usize) {
-        self.upto = to;
-    }
-
-    fn sum(&self, pos: usize) -> Option<u64> {
-        self.sums.get(pos.checked_sub(self.first)?).copied()
-    }
-
-    /// The place before token `pos`.
-    pub(crate) fn mark(&self, pos: usize) -> TextMark {
-        TextMark {
-            sum: self.sum(pos).unwrap_or(0),
-            ids: u32::try_from(self.ids.len()).unwrap_or(u32::MAX),
-        }
-    }
-
-    /// The hash of the tokens `a..b`, if they are read and in the window.
-    pub(crate) fn between(&self, a: usize, b: usize) -> Option<u64> {
-        Some(run_hash(self.sum(a)?, self.sum(b)?, u32::try_from(b.checked_sub(a)?).ok()?))
-    }
-
-    /// The identifiers passed ([`TextMark::ids`]).
-    pub(crate) fn ids(&self) -> &[Symbol] {
-        &self.ids
     }
 }
 
 /// The hash of the `n` tokens between two places.
 pub(crate) fn text_between(a: TextMark, b: TextMark, n: u32) -> u64 {
-    run_hash(a.sum, b.sum, n)
+    b.sum.wrapping_sub(a.sum.wrapping_mul(MULT.wrapping_pow(n)))
 }
 
-fn run_hash(a: u64, b: u64, n: u32) -> u64 {
-    b.wrapping_sub(a.wrapping_mul(MULT.wrapping_pow(n)))
+/// The hash of `toks`, equal to [`text_between`] their ends.
+pub(crate) fn text_of(toks: &[Token], sm: &SourceManager) -> u64 {
+    toks.iter().fold(0, |sum, t| add(sum, t, sm))
 }
 
 /// One token more. A token counts with its kind and its spelling (a
