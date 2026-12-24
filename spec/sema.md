@@ -9617,6 +9617,10 @@ for them.
     position), with the operand type as written, in
     `ColdExprData::offsetof_designator` (spec/ast.md §5, "`offsetof`'s
     designator"); an instantiation records its own.
+  - An index in a default member initializer or default argument that
+    holds a source location (`Sema::differs_per_use`, WP-5556) is
+    another one in each use: the node keeps its steps, and each
+    evaluation takes the use's index, as clang's.
   - An index that does not fold is a GNU extension clang and GCC
     accept in C and C++: the `OffsetOfExpr` keeps all its steps
     (`Builder::offsetof_steps`) and is not a constant expression. The

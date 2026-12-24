@@ -522,7 +522,16 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
-pub(crate) const FORMAT_VERSION: u32 = 362;
+/// Version 363 (WP-5596) carries the overlay of the lexical lists
+/// (`Ast::lexical_lists`).
+/// Version 369 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Earlier snapshots hold the old roots.
+/// Version 370 (WP-5749) has two new diagnostic ids (`DiagId`'s schema
+/// hash).
+/// Version 376 (WP-5579) carries the written qualifiers of
+/// pseudo-destructors (`WrittenRefsSection::pseudo_dtors`).
+pub(crate) const FORMAT_VERSION: u32 = 376;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -755,6 +764,11 @@ const DESIGNATED_INIT_PROFILES_POLICY: &str = "1";
 const ATTRIBUTE_PARAMETER_INDICES: &str = "attribute parameter indices";
 const ATTRIBUTE_PARAMETER_INDEX_POLICY: &str = "1";
 
+/// The token of a macro invocation whose position the stored values of
+/// source-location builtins have: its last one.
+const SOURCE_LOCATION_POSITIONS: &str = "source-location positions";
+const SOURCE_LOCATION_POSITIONS_POLICY: &str = "1";
+
 /// The producer's classification of dependent type member lookup in written patterns.
 const DEPENDENT_LOOKUP: &str = "written-reference dependent lookup";
 const DEPENDENT_LOOKUP_POLICY: &str = "type member";
@@ -820,6 +834,30 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The build of kiln that wrote the snapshot ([`other_build`]).
+const KILN_BUILD: &str = "kiln build";
+
+/// The text of [`KILN_BUILD`] for the build of identity `build`.
+fn kiln_build(build: &str) -> String {
+    format!("kiln {} {build}", bmi::KILN_VERSION)
+}
+
+/// Why a kiln of identity `build` does not use the snapshot whose identity
+/// is `id`, when another build wrote it (spec/driver.md "Build identity"):
+/// [`bmi::same_build`] decides, so a kiln without an identity uses none,
+/// its own included.
+fn other_build(id: &[(String, String)], build: Option<&str>) -> Option<String> {
+    let theirs = component(id, KILN_BUILD).unwrap_or_default();
+    let (version, writer) =
+        theirs.strip_prefix("kiln ").and_then(|t| t.split_once(' ')).unwrap_or_default();
+    if bmi::same_build(writer, build.unwrap_or_default()) && version == bmi::KILN_VERSION {
+        return None;
+    }
+    let Some(build) = build else { return Some("this kiln has no build identity".to_owned()) };
+    let ours = kiln_build(build);
+    Some(format!("{KILN_BUILD} differs: '{theirs}' (producer) vs '{ours}' (here)"))
+}
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -843,13 +881,14 @@ fn identity_and_list(
     add(DEFAULTED_MEMBER_LOCATIONS, DEFAULTED_MEMBER_LOCATIONS_POLICY.to_owned());
     add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
+    add(SOURCE_LOCATION_POSITIONS, SOURCE_LOCATION_POSITIONS_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
     add(
         ODR_USE_RECORDS,
         if args.records_odr_uses() { ODR_USE_RECORDS_VERSION } else { "off" }.to_owned(),
     );
-    add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
+    add(KILN_BUILD, kiln_build(crate::version::build_field()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
     add("language", format!("{std:?}"));
@@ -1195,7 +1234,7 @@ impl Refusal {
     }
 
     /// A configuration refusal (warned of).
-    fn configuration(why: impl Into<String>) -> Refusal {
+    pub(crate) fn configuration(why: impl Into<String>) -> Refusal {
         Refusal { why: why.into(), configuration: true }
     }
 }
@@ -1499,6 +1538,9 @@ fn snapshot_head(
     if component(&id, ATTRIBUTE_PARAMETER_INDICES) != Some(ATTRIBUTE_PARAMETER_INDEX_POLICY) {
         return Err((Refusal::configuration("attribute parameter indices differ"), false));
     }
+    if component(&id, SOURCE_LOCATION_POSITIONS) != Some(SOURCE_LOCATION_POSITIONS_POLICY) {
+        return Err((Refusal::configuration("source-location positions differ"), false));
+    }
     if component(&id, DEPENDENT_LOOKUP) != Some(DEPENDENT_LOOKUP_POLICY) {
         return Err((Refusal::configuration("written-reference dependent lookup differs"), false));
     }
@@ -1523,11 +1565,15 @@ fn snapshot_head(
     // the working directory only when the prefix names a file relatively
     // (spec/pch.md "Lookup-tolerant search path").
     let anywhere = lookups.absolute() && rec.files.iter().all(|f| f.spelled.starts_with('/'));
-    // The odr-use records were compared above, one way only.
+    // The odr-use records were compared above, one way only, and the
+    // build here.
+    if let Some(why) = other_build(&id, crate::version::build_id()) {
+        return Err((Refusal::configuration(why), false));
+    }
     let skip: &[&str] = if anywhere {
-        &[SEARCH_PATH, WORKING_DIRECTORY, ODR_USE_RECORDS]
+        &[SEARCH_PATH, KILN_BUILD, WORKING_DIRECTORY, ODR_USE_RECORDS]
     } else {
-        &[SEARCH_PATH, ODR_USE_RECORDS]
+        &[SEARCH_PATH, KILN_BUILD, ODR_USE_RECORDS]
     };
     let (theirs, ours) = (without(&id, skip), without(&mine, skip));
     let owned = |v: Vec<&(String, String)>| v.into_iter().cloned().collect::<Vec<_>>();
@@ -2568,6 +2614,25 @@ mod tests {
         let std = crate::input_std(&a, lang)
             .unwrap_or_else(|_| crate::toolchain::LangStd::default_for(true));
         identity(&a, &tc, std, &d)
+    }
+
+    /// WP-5749: a snapshot is used by the build that wrote it only. A
+    /// kiln without an identity uses none, one it wrote itself included.
+    #[test]
+    fn a_kiln_uses_the_snapshot_of_its_own_build_only() {
+        let of = |build: &str| vec![(KILN_BUILD.to_owned(), build.to_owned())];
+        let mine = kiln_build("abc");
+        assert_eq!(other_build(&of(&mine), Some("abc")), None);
+        let older = "kiln 0.0.1 abc".to_owned();
+        for theirs in [kiln_build("abd"), kiln_build(""), older, String::new()] {
+            let want = format!("kiln build differs: '{theirs}' (producer) vs '{mine}' (here)");
+            assert_eq!(other_build(&of(&theirs), Some("abc")), Some(want));
+        }
+        assert!(other_build(&[], Some("abc")).is_some());
+        for theirs in [kiln_build(""), mine] {
+            let why = other_build(&of(&theirs), None);
+            assert_eq!(why.as_deref(), Some("this kiln has no build identity"));
+        }
     }
 
     /// The first difference between the identities of two command lines.
