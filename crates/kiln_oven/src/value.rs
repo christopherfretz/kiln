@@ -3075,12 +3075,10 @@ impl Oven {
         }
         for u in unions {
             let at = u64::from(u.at);
-            let idx = self.types.unions(aty).iter(&self.types).filter(|&(o, _)| o == at).find_map(
-                |(_, ut)| {
-                    let i = self.types.fields(ut).iter().position(|f| f.decl == u.field)?;
-                    Some((i, ut))
-                },
-            );
+            let idx = self.types.unions(aty).filter(|&(o, _)| o == at).find_map(|(_, ut)| {
+                let i = self.types.fields(ut).iter().position(|f| f.decl == u.field)?;
+                Some((i, ut))
+            });
             if let Some((i, ut)) = idx {
                 self.mem.union_thaw(Ptr::union_key(p, u64::from(pp.off) + at, ut), i as u32);
             }

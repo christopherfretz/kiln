@@ -140,38 +140,50 @@ pub(crate) struct FieldInfo {
 }
 
 /// The union subobjects of an object ([`Types::unions`]), by offset: the
-/// list of the class at the end of its array types, once for each of the
-/// `left` elements still to come, `stride` bytes apart. A cursor, not an
-/// iterator, so that a walk may change the evaluator's memory.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Unions {
-    list: (u32, u32),
-    at: u32,
+/// `list` of the class at the end of its array types, once for the element
+/// `now` is in and once for each of the `left` ones after it, `stride` bytes
+/// apart.
+#[derive(Clone, Debug)]
+pub(crate) struct Unions<'a> {
+    now: std::slice::Iter<'a, (u64, OTy)>,
+    list: &'a [(u64, OTy)],
     base: u64,
     stride: u64,
     left: u64,
 }
 
-impl Unions {
-    /// The next one's offset and type.
+impl Iterator for Unions<'_> {
+    /// The offset and the type of the union.
+    type Item = (u64, OTy);
+
     #[inline]
-    pub fn next(&mut self, types: &Types) -> Option<(u64, OTy)> {
-        if self.at == self.list.1 {
-            // An empty list has no element left.
-            if self.left <= 1 {
-                return None;
+    fn next(&mut self) -> Option<(u64, OTy)> {
+        loop {
+            if let Some(&(o, u)) = self.now.next() {
+                return Some((self.base + o, u));
             }
-            self.left -= 1;
+            self.left = self.left.checked_sub(1)?;
             self.base += self.stride;
-            self.at = self.list.0;
+            self.now = self.list.iter();
         }
-        let (o, u) = types.union_pos[self.at as usize];
-        self.at += 1;
-        Some((self.base + o, u))
     }
 
-    pub fn iter(mut self, types: &Types) -> impl Iterator<Item = (u64, OTy)> + '_ {
-        std::iter::from_fn(move || self.next(types))
+    /// Two plain loops, for the walks of every copy and every end of a
+    /// lifetime (`for_each`).
+    #[inline]
+    fn fold<B, F: FnMut(B, (u64, OTy)) -> B>(self, init: B, mut f: F) -> B {
+        let mut acc = init;
+        for &(o, u) in self.now {
+            acc = f(acc, (self.base + o, u));
+        }
+        let mut base = self.base;
+        for _ in 0..self.left {
+            base += self.stride;
+            for &(o, u) in self.list {
+                acc = f(acc, (base + o, u));
+            }
+        }
+        acc
     }
 }
 
@@ -696,20 +708,28 @@ impl Types {
     /// memory at hand while no object of the type exists (`U (*p)[1L <<
     /// 40]`; WP-5906).
     #[inline]
-    pub fn unions(&self, mut t: OTy) -> Unions {
-        let mut left = 1u64;
+    pub fn unions(&self, t: OTy) -> Unions<'_> {
+        let i = self.info(t);
+        if matches!(i.kind, TyKind::Array { .. }) {
+            return self.unions_of_array(t);
+        }
+        let list = &self.union_pos[i.upos.0 as usize..i.upos.1 as usize];
+        Unions { now: list.iter(), list: &[], base: 0, stride: 0, left: 0 }
+    }
+
+    fn unions_of_array(&self, mut t: OTy) -> Unions<'_> {
+        let mut count = 1u64;
         while let TyKind::Array { elem, n } = self.kind(t) {
-            left = left.saturating_mul(n);
+            count = count.saturating_mul(n);
             t = elem;
         }
         let i = self.info(t);
-        let list = i.upos;
-        if list.0 == list.1 {
-            left = 0;
-        }
-        // Without an element, past the end of the list from the start.
-        let at = if left == 0 { list.1 } else { list.0 };
-        Unions { list, at, base: 0, stride: i.size, left }
+        let list = match count {
+            0 => &[][..],
+            _ => &self.union_pos[i.upos.0 as usize..i.upos.1 as usize],
+        };
+        let left = if list.is_empty() { 0 } else { count - 1 };
+        Unions { now: list.iter(), list, base: 0, stride: i.size, left }
     }
 
     /// The scalar class of `t`, if it is a scalar.
@@ -1556,7 +1576,7 @@ impl Types {
             has_mutable |= bi.has_mutable;
             has_volatile |= bi.has_volatile;
             has_const |= bi.has_const;
-            upos.extend(self.unions(bty).iter(self).map(|(o, u)| (off + o, u)));
+            upos.extend(self.unions(bty).map(|(o, u)| (off + o, u)));
             fields.push(FieldInfo {
                 decl: rd,
                 ty: bty,
@@ -1580,7 +1600,7 @@ impl Types {
             has_const |= konst || fi.has_const;
             has_ptr |= fi.has_ptr || matches!(fi.kind, TyKind::Ptr(_) | TyKind::NullPtr);
             if fi.has_union {
-                upos.extend(self.unions(fty).iter(self).map(|(o, u)| (bits / 8 + o, u)));
+                upos.extend(self.unions(fty).map(|(o, u)| (bits / 8 + o, u)));
             }
             match w {
                 Some(w) => fields.push(FieldInfo {
@@ -1672,7 +1692,7 @@ impl Types {
                 has_mutable |= vi.has_mutable;
                 has_volatile |= vi.has_volatile;
                 has_const |= vi.has_const;
-                upos.extend(self.unions(vty).iter(self).map(|(o, u)| (off + o, u)));
+                upos.extend(self.unions(vty).map(|(o, u)| (off + o, u)));
                 fields.push(FieldInfo {
                     decl: vd,
                     ty: vty,
