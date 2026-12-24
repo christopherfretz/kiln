@@ -76,14 +76,20 @@ pub(crate) enum KindHit {
 impl Sema<'_, '_> {
     /// The block-scope `extern` variable and function declarations named
     /// `name` whose target scope is namespace `ns` ([dcl.meaning.general]/3;
-    /// [`Sema::local_externs`]), in declaration order.
+    /// [`Sema::local_externs`]), in declaration order: those a redeclaration
+    /// can find ([`Sema::module_local_extern_candidate`]).
     pub(crate) fn local_externs_named(
         &self,
         ns: DeclId,
         name: Symbol,
-    ) -> impl Iterator<Item = DeclId> + '_ {
+    ) -> impl DoubleEndedIterator<Item = DeclId> + '_ {
         let ns = self.ast.first(ns);
-        self.local_externs.iter().filter(move |&&(n, s, _)| n == ns && s == name).map(|x| x.2)
+        self.local_externs
+            .iter()
+            .filter(move |&&(n, s, d)| {
+                n == ns && s == name && self.module_local_extern_candidate(d)
+            })
+            .map(|x| x.2)
     }
 
     /// The namespace whose scope is the current scope, if it is a
@@ -186,8 +192,14 @@ impl Sema<'_, '_> {
             return Some(KindHit::Shadow(s));
         }
         // A block-scope declaration redeclared in the scope is the scope's
-        // declaration, checked by the form itself.
-        let redeclared = |e: DeclId| scope.iter().any(|&d| self.ast.first(d) == self.ast.first(e));
+        // declaration, checked by the form itself. A hidden friend is not:
+        // the form does not see it.
+        let redeclared = |e: DeclId| {
+            scope.iter().any(|&d| {
+                self.ast.first(d) == self.ast.first(e)
+                    && self.ast.decls.get(d).misc().friend() != FriendKind::Undeclared
+            })
+        };
         self.local_externs_named(ns, name)
             .find(|&e| {
                 !redeclared(e)
