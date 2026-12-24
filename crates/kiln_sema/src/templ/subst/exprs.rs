@@ -1365,8 +1365,13 @@ impl Substituter<'_, '_, '_> {
             // type; a declaration of the pattern its instantiation; a
             // template template parameter its argument.
             ExprKind::CXXReflectExpr => {
+                let before = self.sema.active_attempt_evidence_mark();
+                let mut accounted = false;
                 let r = match ex(self).reflect_operand(e) {
                     Reflectee::Type(q) => {
+                        // A type's failure is its own sites' to account, as
+                        // in any other type-id.
+                        accounted = true;
                         let q = self.expansion_dealias(q);
                         let q = self.written_expr_ty(q, e, loc);
                         q.map(|q| self.sema.act_on_reflect_type_substituted(q, loc, end))
@@ -1390,7 +1395,7 @@ impl Substituter<'_, '_, '_> {
                     _ => self.reflect_dependent_name(e, loc, end),
                 };
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
-                    self.poison_req_key();
+                    self.account_reflect_failure(before, accounted, loc);
                 }
                 r
             }
@@ -2886,6 +2891,29 @@ impl Substituter<'_, '_, '_> {
             self.sema.finish_carry_node(carry_mark, kept);
         }
         res.map(|(r, _, _)| r)
+    }
+
+    /// The `^^` operand at `loc` failed to substitute; `before` marks the
+    /// failure evidence of the attempt scope until then. An attempt commits
+    /// its key as `Failed` with what the operand recorded, like any other
+    /// failed name (spec/ast.md §18.14.12). One that recorded nothing
+    /// charges a miss, unless its parts account for themselves
+    /// (`accounted`). Outside an attempt the scope is poisoned.
+    #[inline(never)]
+    fn account_reflect_failure(
+        &mut self,
+        before: Option<(crate::written_keys::KeyScopeId, u32, usize, u16, bool)>,
+        accounted: bool,
+        loc: Loc,
+    ) {
+        if before.is_none() || !self.sema.inst.stack.is_sfinae() {
+            self.poison_req_key();
+        } else if !accounted
+            && self.pack.found.is_none()
+            && !self.sema.active_attempt_has_new_evidence(before)
+        {
+            self.sema.note_failed_sfinae_lookup_miss(loc);
+        }
     }
 
     /// The operand `e` of a `^^` failed after its qualifier `nns` was

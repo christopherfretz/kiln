@@ -628,6 +628,66 @@ fn a_variable_template_id_is_found_as_its_name_is() {
     assert_eq!(wrong, "");
 }
 
+/// A deduction or a partial specialization that fails on its `^^` operand
+/// commits its key as failed, as over the same name without `^^`: no
+/// attempt is lost, and the certificate is the control's.
+#[test]
+fn an_attempt_that_fails_on_an_operand_commits_its_key() {
+    const CLASSES: &str = "struct N { }; struct Ov { static int zz(int); static int zz(long); }; \
+        struct Ty { using zz = int; }; class Pr { static int zz; }; struct Bz { static int zz; }; \
+        struct Zu : Bz { using Bz::zz; }; template<auto> struct I; template<class...> struct Q { };";
+    // Where `E` fails, and the last line, which makes it fail for `A`.
+    let deduction = "template<class T> int s(long);\nauto r = s<A>(0);";
+    let positions = [
+        ("signature", "template<class T> auto s(int) -> decltype(E);", deduction),
+        ("default argument", "template<class T, class = decltype(E)> int s(int);", deduction),
+        ("template argument", "template<class T> int s(I<(E)> *);", deduction),
+        ("noexcept operand", "template<class T> Q<decltype(noexcept(E))> s(int);", deduction),
+        (
+            "partial specialization",
+            "template<class T, class = void> struct s { }; \
+             template<class T> struct s<T, decltype(void(E))> { };",
+            "\ns<A> r;",
+        ),
+    ];
+    // The class, the operand and its control, and whether the failed key is
+    // certified. A set of overloads is listed in no row.
+    let cases = [
+        ("N", "^^T::zz", "&T::zz", true),
+        ("N", "^^T::template zz<int>", "&T::template zz<int>", true),
+        ("Ty", "^^T::zz", "&T::zz", true),
+        ("Pr", "^^T::zz", "&T::zz", true),
+        ("int", "^^T::zz", "&T::zz", true),
+        ("Zu", "^^T::zz", "", true),
+        ("Ov", "^^T::zz", "", false),
+        ("N", "^^typename T::zz", "(typename T::zz *)nullptr", true),
+        ("N", "[: ^^T::zz :]", "", true),
+    ];
+    let mut wrong = String::new();
+    for (position, pattern, rest) in positions {
+        for (class, operand, control, certified) in cases {
+            let failed = |e: &str| {
+                let src = format!("{CLASSES}\n{pattern}\n{rest}\n")
+                    .replace("(E)", &format!("({e})"))
+                    .replace("<A>", &format!("<{class}>"));
+                let (d, errors) = parse_with(&src, true, |ast, sm, file| {
+                    ast.written_refs.dump(ast, sm, Some(file))
+                });
+                let certs = d.lines().filter(|l| l.starts_with("keys ") && l.contains(" failed "));
+                let certs: Vec<bool> =
+                    certs.filter_map(|l| l.split_once(" cert=")).map(|(_, c)| c == "1").collect();
+                (certs, errors)
+            };
+            let got = failed(operand);
+            let want = (vec![certified], Vec::new());
+            if got != want || (!control.is_empty() && failed(control) != want) {
+                writeln!(wrong, "{position}, {class}, {operand}: {got:?}").unwrap();
+            }
+        }
+    }
+    assert_eq!(wrong, "");
+}
+
 /// The kinds whose control is written in another construct, beside other
 /// names.
 #[test]

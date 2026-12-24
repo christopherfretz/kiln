@@ -242,9 +242,15 @@ impl Sema<'_, '_> {
         // (`act_on_reflect_dependent`): no operand resolved in the pattern
         // gets here.
         debug_assert!(self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0);
-        // A substitution failure records nothing (§18.9.3), whatever the
-        // name found.
+        // A substitution failure names nothing (§18.9.3), whatever the name
+        // found; a failed attempt's row says what that was (§18.14.12).
         let target = if self.inst.stack.is_sfinae() && self.is_err_expr(r) {
+            match target {
+                Target::Decl(d, shadow) if self.in_failed_attempt_scope() => {
+                    self.note_last_found(r, shadow.unwrap_or(d));
+                }
+                _ => {}
+            }
             Target::Unresolved
         } else {
             target

@@ -648,6 +648,11 @@ impl Sema<'_, '_> {
     /// not designate an entity.
     pub fn reflect_overload_set(&mut self, name_loc: Loc, loc: Loc) -> ExprId {
         self.error(DiagId::sema_reflect_overload_set, name_loc);
+        // No row lists the set, so a key whose attempt fails on it is not
+        // certified (spec/ast.md §18.14.12).
+        if self.inst.stack.is_sfinae() && self.in_failed_attempt_scope() {
+            self.note_failed_sfinae_lookup_miss(name_loc);
+        }
         let info = self.meta_info_type();
         self.recover(info, &[], loc)
     }
