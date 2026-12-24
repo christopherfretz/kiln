@@ -388,3 +388,56 @@ fn check_plain_objects(
     }
     if known { Ok(()) } else { Err(RequalReason::NoEvidence) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::front_end::{FrontEndOptions, run_front_end};
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::ns_lookup::NsCounterfactual;
+
+    /// No program is known to lead here with an unknown base: the callers
+    /// refuse a dependent one before, and Sema drops an invalid one.
+    #[test]
+    fn a_class_with_an_unknown_base_does_not_lack_a_name() {
+        let src = "\
+struct None {};
+struct Has { struct acme {}; };
+template <class T> struct Unknown : T {};
+template <class T> struct Behind { struct Mid : Unknown<T> {}; struct Inner : Mid {}; };
+template <class T> struct Hides : T { struct acme {}; };
+template <class T> struct Known : None {};
+";
+        let dir = std::env::temp_dir().join(format!("kiln-object-lookup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bases.cpp");
+        std::fs::write(&path, src).unwrap();
+        let args = ["-std=c++20", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
+        let opts =
+            FrontEndOptions { written_refs: true, pp_record: true, ..FrontEndOptions::default() };
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let record = fe.pp.record().unwrap();
+            let session = RequalSession::new(ast, fe.sm, record, &NsCounterfactual::NONE);
+            let asked = |class: &str| {
+                let class = DeclName::ident(ast.symbols().intern(class));
+                let class = ast.decls.ids().find(|&d| {
+                    let d = ast.decls.get(d);
+                    d.kind() == DeclKind::CXXRecord && d.name() == class
+                });
+                let class = ast.definition(class.unwrap()).unwrap();
+                lacks_name(&session, class, ast.symbols().intern("acme"))
+            };
+            let found = Err(RequalReason::ObjectClassLookup);
+            assert_eq!(asked("None"), Ok(true));
+            assert_eq!(asked("Known"), Ok(true));
+            assert_eq!(asked("Has"), found);
+            assert_eq!(asked("Hides"), found);
+            assert_eq!(asked("Unknown"), Ok(false));
+            assert_eq!(asked("Inner"), Ok(false));
+        })
+        .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    }
+}
