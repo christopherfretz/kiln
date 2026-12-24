@@ -1,4 +1,4 @@
-// [temp.nondep]/1, [temp.res.general]/2: a member call in a template with
+// [temp.res.general]/1, /2: a member call in a template with
 // neither a dependent name nor a dependent argument calls what the definition
 // saw: a default argument that a redeclaration of the base's member adds
 // between the template and its instantiation is not used, also when the

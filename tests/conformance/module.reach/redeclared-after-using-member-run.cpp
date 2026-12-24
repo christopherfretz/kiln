@@ -1,4 +1,4 @@
-// [namespace.udecl]/9 note 4, [temp.nondep]/1: in a template of the
+// [namespace.udecl]/9 note 4, [temp.res.general]/1: in a template of the
 // importing file a call without a dependent name or argument takes the
 // newest declaration written before it. What an imported module declares is
 // written before all of the file's templates, so the default argument that

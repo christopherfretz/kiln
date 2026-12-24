@@ -1,4 +1,4 @@
-// [temp.nondep]/1: as redeclared-after-using-definition-run.cpp, for the
+// [temp.res.general]/1: as redeclared-after-using-definition-run.cpp, for the
 // calls no name is written for: of an object (`d(0)`), a subscript with two
 // arguments, and of `begin` and `end` by a range-based for statement.
 // clang 22 and 19 agree; GCC 13, 14 and 16.1 look `operator()`, `begin` and

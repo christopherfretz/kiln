@@ -1,4 +1,4 @@
-// [temp.nondep]/1, [temp.res.general]/2: while a call in a template is
+// [temp.res.general]/1, /2: while a call in a template is
 // substituted, its argument instantiates another template with a call of its
 // own. Each of the two sees the redeclarations its own form lets it see: a
 // call without a dependent name or argument, those before its template; one

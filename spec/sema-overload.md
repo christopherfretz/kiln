@@ -1379,12 +1379,12 @@ and the format-attribute and immediate-invocation checks apply
 (`act_on_call`'s `named` callee; WP-555).
 
 **Through a using-declaration** ([namespace.udecl]/9 note 4,
-[over.match.viable]/2.3; WP-5941): a using-declaration names an entity,
-so what a later redeclaration adds is seen through it from there on: a
-default argument, an array bound ([dcl.array]/8), an alignment
-([dcl.align]/6). A `UsingShadow` keeps as its target the declaration
-found at the using-declaration (written once, spec/ast.md §4.2), and
-`Found::found` stays that shadow; `Found::decls` holds, for a function,
+[over.match.viable]/2.3, N5050 [dcl.fct.default]/9 note 7; WP-5941): a
+using-declaration names an entity, so what a later redeclaration adds is
+seen through it from there on: a default argument, an array bound
+([dcl.array]/8), an alignment ([dcl.align]/6). A `UsingShadow` keeps as its
+target the declaration found at the using-declaration (written once,
+spec/ast.md §4.2), and `Found::found` stays that shadow; `Found::decls` holds, for a function,
 member function or variable found through one, the entity's newest
 declaration (`Sema::newest_in_host_scope`), as of the lookup: a call
 before the redeclaration does not see it. `found_now` applies it to what
@@ -1401,9 +1401,11 @@ An entity declared in more than one scope (an `extern "C"` function's
 declarations in two namespaces) keeps the declaration the
 using-declaration named: each scope has a set of default arguments of its
 own ([dcl.fct.default]/4), and which of them a call may use is open
-(WP-6071).
+(WP-6071). A block with a using-declaration of a function and, after it, its
+own declaration of that function calls without the default arguments the
+using-declaration brings, which is a fault (open, WP-5967).
 
-**In a template** ([temp.nondep]/1; WP-5941): the lookup of some calls is
+**In a template** ([temp.res.general]/1; WP-5941): the lookup of some calls is
 repeated at instantiation. The substitution records the call in the
 instantiation's frame (`InstCall`), and what the lookup takes depends on
 the call:
@@ -1451,7 +1453,10 @@ the call:
   names the redeclaration, so `N<T>::m(0)` sees its default argument, as
   the text asks for a dependent name. Other dependent names keep the
   older declaration, which is a fault (`auto d = t; d.m(0)`; open,
-  WP-6341).
+  WP-6341). A name that is not dependent, in a form the closed list leaves
+  out, sees the default argument too when the instantiation makes the
+  using-declaration again (`(new X)->m(0)`); such a program is ill-formed, no
+  diagnostic required (WP-6341).
 
 An allocation function that is looked up again (`new (t) D`) keeps the
 declaration the using-declaration named. A variable that is looked up
