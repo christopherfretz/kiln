@@ -1160,6 +1160,10 @@ virtual base 'A'`).
   passed on, `f(g())` or `f({g()})`, initializes the parameter itself and
   stays accepted from C++17 on, as in clang
   (`abstract-parameter-constructed.cpp`).
+  An initialized variable is checked again after deduction and after its
+  class is instantiated for the initializer (`act_on_init_inner`), because the
+  declarator could not tell: `auto x = f();`
+  (`abstract-deduced-variable.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.

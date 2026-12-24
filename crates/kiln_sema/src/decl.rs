@@ -10604,6 +10604,17 @@ impl Sema<'_, '_> {
             self.discard_initializer(&init);
             return;
         }
+        // [class.abstract]/3 for a type the declarator could not yet tell
+        // to be abstract: a deduced one, or a class template
+        // specialization instantiated just now (clang
+        // `AddInitializerToDecl`'s `RequireNonAbstractType`; of the base
+        // element type, as in `act_on_uninit`).
+        let abs = if self.ast.types.is_array(ty) { self.base_element(ty) } else { ty };
+        if self.require_non_abstract(loc, abs, crate::class::AbstractUse::Variable) {
+            self.invalidate(v);
+            self.discard_initializer(&init);
+            return;
+        }
         let braced = matches!(init, Initializer::List(_));
         let e = self.perform_var_init(v, ty, init, loc, direct);
         if self.ast.exprs.get(e).kind() == ExprKind::CXXParenListInitExpr {
