@@ -1934,7 +1934,17 @@ Redeclaration and linkage rules:
   another namespace (or at global scope) merges only the default
   arguments of the declarations in the same namespace
   (`merge_default_args_in` with the declaring context; WP-1537,
-  `dcl.fct.default/extern-c-scopes-{run,neg}.cpp`).
+  `dcl.fct.default/extern-c-scopes-{run,neg}.cpp`). A block-scope
+  declaration merges only with a declaration of its own block
+  (`redecl_in_block`, WP-5894). The block is found on the scope stack: the
+  declaration context is the enclosing function for every block of it. A
+  template's instantiation and a lambda's body open the same scopes, so they
+  need no rule of their own. clang differs in two places, where kiln follows
+  the standard, as GCC does (docs/status/deviations.md): clang takes the
+  init-statement of an `if`, `for` or `switch` and the block under it as one
+  scope, and its instantiation merges the declarations of all blocks when
+  their type is dependent and no namespace-scope declaration is visible. Tests:
+  `dcl.fct.default/block-scopes-*.cpp`, `ast/dcl.fct.default/block-scopes.cpp`.
 - **Erroneous default arguments** (WP-293; clang's
   `ActOnParamDefaultArgumentError`). A default argument parsed in place
   whose expression is erroneous — including an explicit cast that fails

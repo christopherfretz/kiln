@@ -8624,7 +8624,8 @@ impl Sema<'_, '_> {
     /// ("redefinition of default argument"; the redeclaration is then
     /// invalid, the second result), one given earlier is inherited.
     /// Declarations in different scopes (a block-scope redeclaration of
-    /// a namespace-scope function) have distinct sets. Then, with
+    /// a namespace-scope function, or of one declared in another block of
+    /// the same function) have distinct sets. Then, with
     /// `trailing`, every parameter after one with a default argument
     /// needs one (clang checks no redeclaration of an invalid function:
     /// `void f(int, int = (int)"s"); void f(int = 1, int);` reports only
@@ -8659,23 +8660,18 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut redefined = false;
-        let cur = self.ctx;
         let old = prev.and_then(|p| {
+            if block {
+                return self.redecl_in_block(p);
+            }
             self.ast.redecls_of(p).find(|&r| {
-                if block {
-                    self.ast.decls.lexical_ctx(r) == Some(cur)
-                } else {
-                    !self.lexically_local(r)
-                        && target.is_none_or(|t| {
-                            let home =
-                                |c: DeclId| self.ast.primary_context(self.ast.redecl_context(c));
-                            let t = home(t);
-                            !matches!(
-                                self.kind_of(t),
-                                DeclKind::Namespace | DeclKind::TranslationUnit
-                            ) || self.ast.decls.get(r).ctx().is_some_and(|c| home(c) == t)
-                        })
-                }
+                !self.lexically_local(r)
+                    && target.is_none_or(|t| {
+                        let home = |c: DeclId| self.ast.primary_context(self.ast.redecl_context(c));
+                        let t = home(t);
+                        !matches!(self.kind_of(t), DeclKind::Namespace | DeclKind::TranslationUnit)
+                            || self.ast.decls.get(r).ctx().is_some_and(|c| home(c) == t)
+                    })
             })
         });
         if let Some(o) = old {
@@ -8822,6 +8818,19 @@ impl Sema<'_, '_> {
         let msg =
             self.diag(DiagId::sema_default_arg_makes_ctor_special, at).arg(kind).with_note(note);
         self.emit(msg);
+    }
+
+    /// The latest declaration of the entity of `p` in the innermost open
+    /// block. The block is the scope, not the declaration context: every
+    /// block of a function has the function as its context. An
+    /// instantiated body opens the same scopes as a parsed one.
+    fn redecl_in_block(&self, p: DeclId) -> Option<DeclId> {
+        let block = self.scopes.iter().rev().find(|s| s.is_local())?;
+        let entity = self.ast.first(p);
+        let named = block.locals.iter().rev().map(|&(_, d, _)| d);
+        // Operators and literal operators.
+        let other = block.local_names.iter().rev().map(|&(_, d)| d);
+        named.chain(other).find(|&d| self.ast.first(d) == entity)
     }
 
     /// True if `d` was declared inside a function body.
