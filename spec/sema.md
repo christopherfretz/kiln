@@ -1259,7 +1259,18 @@ translation unit that fails costs about what it costs clang:
   inline namespace (`redecl_inline_ns_ctx`), whose table takes its name. A
   later declaration of the enclosing namespace, at namespace or at block
   scope (`is_block_entity_of_inline_ns`), declares another entity, and a name
-  that finds both is ambiguous, as in clang and GCC. A friend qualified
+  that finds both is ambiguous, as in clang and GCC. This is so too after the
+  inline namespace has declared its entity at namespace scope as well: a
+  block-scope declaration in a function template then still declares the
+  enclosing namespace's entity, where clang redeclares the inline
+  namespace's, and an enumerator conflicts with the enclosing namespace's own
+  function, which clang does not find (docs/status/deviations.md). An entity
+  first declared in a block of any other namespace is not meant, nor one that
+  the enclosing namespace itself has declared at namespace scope: the
+  `extern "C"` declarations of one name declare one entity, whatever
+  namespace each is in ([dcl.link]/6), so its first declaration can be in a
+  block of an unrelated namespace, and a block-scope declaration redeclares
+  the namespace's own `extern "C"` one (WP-6270). A friend qualified
   by a namespace is ambiguous where an inline namespace of it also declares
   the function and the namespace's own was first declared at block scope, as
   in GCC and not in clang (docs/status/deviations.md).

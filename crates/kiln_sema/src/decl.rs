@@ -4799,11 +4799,38 @@ impl Sema<'_, '_> {
     /// namespaces: a later friend or definition qualified by `ns` enters it
     /// in that namespace's table, and a declaration of `ns` itself declares
     /// another entity ([basic.scope.scope]/4, WP-5751).
+    ///
+    /// The `extern "C"` declarations of one name declare one entity, whatever
+    /// namespace each is in ([dcl.link]/6), so the first one can be in a block
+    /// of any namespace: one that is not in the set does not count, and
+    /// neither does the first one if `ns` has the declaration `d` of its own
+    /// outside a block (WP-6270).
     fn is_block_entity_of_inline_ns(&self, ns: DeclId, d: DeclId) -> bool {
         let first = self.ast.first(d);
-        self.ast.is_block_scope_extern(first)
-            && self.ast.enclosing_namespace_by_ctx(first)
-                != self.ast.primary_context(self.ast.redecl_context(ns))
+        if !self.ast.is_block_scope_extern(first) {
+            return false;
+        }
+        let ns = self.ast.primary_context(self.ast.redecl_context(ns));
+        let home = self.ast.enclosing_namespace_by_ctx(first);
+        home != ns
+            && self.in_inline_namespace_set(ns, home)
+            && (self.ast.is_block_scope_extern(d) || self.ast.enclosing_namespace_by_ctx(d) != ns)
+    }
+
+    /// Whether namespace `n` is `ns` or a member of its inline namespace set,
+    /// both given by their first declarations.
+    fn in_inline_namespace_set(&self, ns: DeclId, mut n: DeclId) -> bool {
+        for _ in 0..10_000 {
+            if n == ns {
+                return true;
+            }
+            if !self.ast.is_inline_namespace(n) {
+                return false;
+            }
+            let Some(c) = self.ast.decls.get(n).ctx() else { return false };
+            n = self.ast.first(self.ast.redecl_context(c));
+        }
+        false
     }
 
     /// The block-scope function and `extern` variable declarations of
@@ -4831,24 +4858,11 @@ impl Sema<'_, '_> {
     /// of its inline namespace set, as a name qualified by `ns` sees them.
     fn local_extern_redecl_set_qualified(&self, ns: DeclId, dname: DeclName) -> Vec<DeclId> {
         let ns = self.ast.first(ns);
-        let in_set = |mut n: DeclId| {
-            for _ in 0..10_000 {
-                if n == ns {
-                    return true;
-                }
-                if !self.ast.is_inline_namespace(n) {
-                    return false;
-                }
-                let Some(c) = self.ast.decls.get(n).ctx() else { return false };
-                n = self.ast.first(self.ast.redecl_context(c));
-            }
-            false
-        };
         self.local_externs
             .iter()
             .filter(|&&(n, _, x)| {
                 self.ast.decls.get(x).name() == dname
-                    && in_set(n)
+                    && self.in_inline_namespace_set(ns, n)
                     && self.module_local_extern_candidate(x)
             })
             .map(|x| x.2)
