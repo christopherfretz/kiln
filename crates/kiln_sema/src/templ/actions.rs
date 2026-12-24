@@ -43,6 +43,7 @@ pub enum TemplateIdRef {
 pub struct SavedMemberQualifier {
     scope: Option<MemberScope>,
     chain: Option<NnsId>,
+    array_element: bool,
     dependent: bool,
 }
 
@@ -336,6 +337,7 @@ impl Sema<'_, '_> {
         let scope = self.templ.member_scope.take();
         let scope_dep = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
         let chain = self.templ.member_dependent_chain.take();
+        let array_element = std::mem::take(&mut self.templ.member_array_element);
         let dep_member_qual =
             if prefix.is_none() { self.def_only_site(scope_dep, scope) } else { None };
         // The object's class is known, but an instantiation can find another
@@ -350,7 +352,10 @@ impl Sema<'_, '_> {
         {
             self.written_walk_prov.nns_dep_member_first = dep_member_qual;
             if let (Some(c), Ok((_, n))) = (open_class, r)
-                && self.nns_component_decl(n).is_some_and(|d| self.is_open_object_class(c, Some(d)))
+                && (array_element
+                    || self
+                        .nns_component_decl(n)
+                        .is_some_and(|d| self.is_open_object_class(c, Some(d))))
             {
                 self.templ.member_dependent_chain = Some(n);
             }
@@ -364,7 +369,8 @@ impl Sema<'_, '_> {
         // dependent and keeps the first component's `FirstQualifierInScope`).
         let in_chain = match prefix {
             None => {
-                matches!(scope, Some(MemberScope::Dependent))
+                array_element
+                    || matches!(scope, Some(MemberScope::Dependent))
                     || open_class.is_some_and(|c| self.is_open_object_class(c, None))
             }
             Some((_, pn)) => chain == Some(pn),
@@ -477,6 +483,8 @@ impl Sema<'_, '_> {
             Some(bt)
         };
         self.templ.member_dependent_chain = None;
+        self.templ.member_array_element =
+            arrow && self.ast.types.is_array(bt) && self.ast.types.is_dependent(bt);
         self.templ.member_scope = obj.and_then(|o| {
             if let Some(r) = self.current_instantiation_record(o) {
                 Some(MemberScope::Class(self.ast.definition(r).unwrap_or(r)))
@@ -549,6 +557,7 @@ impl Sema<'_, '_> {
         SavedMemberQualifier {
             scope: self.templ.member_scope.take(),
             chain: self.templ.member_dependent_chain.take(),
+            array_element: std::mem::take(&mut self.templ.member_array_element),
             dependent: std::mem::take(&mut self.written_walk_prov.member_scope_dependent),
         }
     }
@@ -558,6 +567,7 @@ impl Sema<'_, '_> {
     pub fn restore_member_qualifier(&mut self, saved: SavedMemberQualifier) {
         self.templ.member_scope = saved.scope;
         self.templ.member_dependent_chain = saved.chain;
+        self.templ.member_array_element = saved.array_element;
         self.written_walk_prov.member_scope_dependent = saved.dependent;
     }
 
@@ -579,6 +589,7 @@ impl Sema<'_, '_> {
     pub fn end_member_qualifier(&mut self) {
         self.templ.member_scope = None;
         self.templ.member_dependent_chain = None;
+        self.templ.member_array_element = false;
         self.written_walk_prov.member_scope_dependent = false;
     }
 
