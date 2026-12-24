@@ -61,7 +61,8 @@ template <class T> struct C : legacy::B, Base {
     return 0;
   }
 };
-// The canonical type of `V` is a `V<I>`: `self` is still a `V`, the current instantiation.
+// The canonical type of `V` is a `V<I>`: `self` is still a `V`, the current instantiation,
+// also in a friend defined in it.
 template <int I> struct V : legacy::B {
   V *self, *a[1];
   int settled(V *p) {
@@ -69,4 +70,5 @@ template <int I> struct V : legacy::B {
     p->self->legacy::B::m();
     return a[0]->legacy::B::m();
   }
+  friend int of_friend(V *p) { return p->self->legacy::B::m(); }
 };

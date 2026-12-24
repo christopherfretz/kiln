@@ -178,23 +178,29 @@
 60:40-60:46  nns  'legacy' -> legacy@13:11 in=C::settled@55:7 routes=ord(::->legacy@13:11)
 60:48-60:49  nns  'B' -> legacy::B@13:27 q=60:40 in=C::settled@55:7 routes=qual(legacy@13:11->legacy::B@13:27)
 60:51-60:52  member  'm' -> legacy::B::m@13:35 q=60:48 in=C::settled@55:7 would-be-dep
-65:29-65:35  nns  'legacy' -> legacy@13:11 in=V@65:25 routes=ord(::->legacy@13:11)
-65:37-65:38  base  'B' -> legacy::B@13:27 q=65:29 in=V@65:25 routes=qual(legacy@13:11->legacy::B@13:27)
-66:3-66:4  type  'V' -> V@65:25 in=V::self@66:6 shared=V::a@66:13 how=injected
-67:15-67:16  type  'V' -> V@65:25 in=p@67:18 how=injected
-68:5-68:9  expr  'self' -> V::self@66:6 in=V::settled@67:7 would-be-dep
-68:11-68:17  nns  'legacy' -> legacy@13:11 in=V::settled@67:7 routes=ord(::->legacy@13:11)
-68:19-68:20  nns  'B' -> legacy::B@13:27 q=68:11 in=V::settled@67:7 routes=qual(legacy@13:11->legacy::B@13:27)
-68:22-68:23  member  'm' -> legacy::B::m@13:35 q=68:19 in=V::settled@67:7 would-be-dep
-69:5-69:6  expr  'p' -> p@67:18 in=V::settled@67:7
-69:8-69:12  member  'self' -> V::self@66:6 in=V::settled@67:7 would-be-dep
-69:14-69:20  nns  'legacy' -> legacy@13:11 in=V::settled@67:7 routes=ord(::->legacy@13:11)
-69:22-69:23  nns  'B' -> legacy::B@13:27 q=69:14 in=V::settled@67:7 routes=qual(legacy@13:11->legacy::B@13:27)
-69:25-69:26  member  'm' -> legacy::B::m@13:35 q=69:22 in=V::settled@67:7 would-be-dep
-70:12-70:13  expr  'a' -> V::a@66:13 in=V::settled@67:7 would-be-dep
-70:18-70:24  nns  'legacy' -> legacy@13:11 in=V::settled@67:7 routes=ord(::->legacy@13:11)
-70:26-70:27  nns  'B' -> legacy::B@13:27 q=70:18 in=V::settled@67:7 routes=qual(legacy@13:11->legacy::B@13:27)
-70:29-70:30  member  'm' -> legacy::B::m@13:35 q=70:26 in=V::settled@67:7 would-be-dep
+66:29-66:35  nns  'legacy' -> legacy@13:11 in=V@66:25 routes=ord(::->legacy@13:11)
+66:37-66:38  base  'B' -> legacy::B@13:27 q=66:29 in=V@66:25 routes=qual(legacy@13:11->legacy::B@13:27)
+67:3-67:4  type  'V' -> V@66:25 in=V::self@67:6 shared=V::a@67:13 how=injected
+68:15-68:16  type  'V' -> V@66:25 in=p@68:18 how=injected
+73:24-73:25  type  'V' -> V@66:25 in=p@73:27 how=injected
+69:5-69:9  expr  'self' -> V::self@67:6 in=V::settled@68:7 would-be-dep
+69:11-69:17  nns  'legacy' -> legacy@13:11 in=V::settled@68:7 routes=ord(::->legacy@13:11)
+69:19-69:20  nns  'B' -> legacy::B@13:27 q=69:11 in=V::settled@68:7 routes=qual(legacy@13:11->legacy::B@13:27)
+69:22-69:23  member  'm' -> legacy::B::m@13:35 q=69:19 in=V::settled@68:7 would-be-dep
+70:5-70:6  expr  'p' -> p@68:18 in=V::settled@68:7
+70:8-70:12  member  'self' -> V::self@67:6 in=V::settled@68:7 would-be-dep
+70:14-70:20  nns  'legacy' -> legacy@13:11 in=V::settled@68:7 routes=ord(::->legacy@13:11)
+70:22-70:23  nns  'B' -> legacy::B@13:27 q=70:14 in=V::settled@68:7 routes=qual(legacy@13:11->legacy::B@13:27)
+70:25-70:26  member  'm' -> legacy::B::m@13:35 q=70:22 in=V::settled@68:7 would-be-dep
+71:12-71:13  expr  'a' -> V::a@67:13 in=V::settled@68:7 would-be-dep
+71:18-71:24  nns  'legacy' -> legacy@13:11 in=V::settled@68:7 routes=ord(::->legacy@13:11)
+71:26-71:27  nns  'B' -> legacy::B@13:27 q=71:18 in=V::settled@68:7 routes=qual(legacy@13:11->legacy::B@13:27)
+71:29-71:30  member  'm' -> legacy::B::m@13:35 q=71:26 in=V::settled@68:7 would-be-dep
+73:39-73:40  expr  'p' -> p@73:27 in=of_friend@73:14
+73:42-73:46  member  'self' -> V::self@67:6 in=of_friend@73:14 would-be-dep
+73:48-73:54  nns  'legacy' -> legacy@13:11 in=of_friend@73:14 routes=ord(::->legacy@13:11)
+73:56-73:57  nns  'B' -> legacy::B@13:27 q=73:48 in=of_friend@73:14 routes=qual(legacy@13:11->legacy::B@13:27)
+73:59-73:60  member  'm' -> legacy::B::m@13:35 q=73:56 in=of_friend@73:14 would-be-dep
 token-less  33:43  builtin-conversion -> (builtin) in=C::r@33:9 how=builtin
 token-less  42:42  builtin-conversion -> (builtin) in=C::unknown@30:7 how=builtin
 token-less  47:9  builtin-conversion -> (builtin) in=C::unknown@30:7 how=builtin
