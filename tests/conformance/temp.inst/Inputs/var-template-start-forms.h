@@ -17,7 +17,7 @@ EXPORT struct Addresses { const int *member, *variable, *inline_member; };
   int &c = const_cast<int &>((const int &)I<N>::m); return a + b + c
 #define COPY(N) int a = X<N>::m; int b = v<N>; int c = I<N>::m; return a + b + c
 EXPORT namespace off {
-inline int lambda() { [](auto) { return SUM(1); }; return 0; }
+inline int lambda() { (void)[](auto) { return SUM(1); }; return 0; }
 inline int discarded_lambda() { if constexpr (false) { [](auto) { return SUM(2); }; } return 0; }
 inline auto global_lambda = [](auto) { return SUM(3); };
 template<class U> int function() { return SUM(4); }
