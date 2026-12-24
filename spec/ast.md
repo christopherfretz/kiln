@@ -14667,7 +14667,11 @@ Stage-3 recording sites (WP-1932; all in `kiln_parse`, entries made by
   from the first dependent type on is `DEPENDENT`, as is one into a class
   not complete at the definition (the table instantiates nothing), and a
   name not found there, with every name after it, is `UNRESOLVED`
-  (WP-2471);
+  (WP-2471). Only the parse records them: a substitution rebuilds the
+  expression with `Sema::rebuild_builtin_offsetof`, which has no entry to
+  add even when no instantiation is open (the check that a partial
+  specialization is more specialized than its primary template,
+  [temp.spec.partial.general]/9.2, and partial ordering; WP-5613);
 - deduction guides (WP-2100; `note_declarator_ref` on a
   `SpecialName::DeductionGuide` declarator), role `template`: the
   guide's own name names the class template ([temp.deduct.guide]/1),
@@ -16640,8 +16644,15 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   instantiated member template. An implicit deduction guide's default argument
   uses its guide template as described in §18.9.2.
   `at` is the written occurrence (or the substitution's anchor if no occurrence
-  is available). A translation-unit miss with neither takes the nearest frame's
-  valid point of instantiation, if any. An overload set awaits concrete
+  is available). The name of a dependent reflect-expression's operand
+  (`size` of `^^T::size`) has no entry, so its concrete resolution is a
+  miss, and a failed attempt that ends on it counts one too, at the name, with
+  keys on and off, also when the name fails in a requirement (WP-5613). The
+  miss of a completed partial match is at the partial's template-id, whether or
+  not the name is in a requirement. A key counts one miss for all the reflected
+  names it resolved, and none when it has another miss: the value of an
+  expression that reads the name is one. A translation-unit miss with neither
+  takes the nearest frame's valid point of instantiation, if any. An overload set awaits concrete
   selection before its pending miss is recorded. A module declaration image
   writes a miss (frame `instantiation`) for a row of a complete class
   specialization it carries whose declarations it cannot carry, at the
@@ -20117,6 +20128,22 @@ arguments do **not** guarantee the same substitution run: point-of-use lookup
 completion, or fresh closure creation can change bindings, outcomes, or roots
 across repeated runs of the same concrete or dependent identity (§18.14.3,
 §18.14.12, WP-4665).
+A deduction that fails on a function template's signature runs again at
+the next call with the same arguments, and each run makes the closures
+written in the signature anew. In a key such a closure is identified by the
+function template, the canonical arguments of the attempt, the
+lambda-expression and which of the closures the signature makes from it, so
+that a closure of a repeat stands for the first attempt's and a key that
+names it is the first attempt's key (`kiln_ast::written_refs::attempts`,
+WP-5613). The arguments of a key are followed through class types, their
+template arguments and members, pointers, references, arrays, pointers to
+members, function types and packs. They are not followed through the value
+of a non-type argument, a template template argument, an enumeration, or a
+declaration in the closure's body: two equal attempts then have two keys
+with one header, which the header check rejects (WP-6011). A closure that
+belongs to the pattern, as one in a parameter's type can, has a new ordinal
+in every attempt (WP-5677). The map is derived from the closures' owners, so
+nothing of it is carried in a snapshot or an image.
 Keys generally use concrete arguments. Default and alias substitutions
 can also record a completed definition-time run with dependent
 arguments; a later concrete substitution records its own key. The rules
@@ -20404,9 +20431,10 @@ root relook, an implicit dependent member qualifier, an ambiguous
 occurrence choice, or a bound qualifier prefix that still holds an
 unsubstituted component (such as a member-rooted qualifier before relook)
 — explicitly poison the enclosing key scope (when not in a pack-expansion
-probe) so no incomplete key is committed, while requirements that fail
-after all names resolve (such as wrong call arity, calling a data member,
-private access, deleted constructors, or `sizeof` of a function type)
+probe) so no incomplete key is committed (but a rejected partial match and
+a failed or rejected deduction commit one, §18.14.3), while requirements
+that fail after all names resolve (such as wrong call arity, calling a data
+member, private access, deleted constructors, or `sizeof` of a function type)
 still commit their keys with complete rows.
 
 #### 18.14.3 Key scopes
@@ -20457,7 +20485,26 @@ substitution in progress, each with a private row buffer
   and failed `PartialMatch`, `Alias`, `DefaultArg`, `Deduction`, and
   `NttpType` attempts can record unresolved keyed rows (§18.14.2,
   §18.14.12); failing sites that cannot record their failing name or
-  qualifier prefix still poison the scope.
+  qualifier prefix still poison the scope. Poisoning a `Satisfaction` scope
+  counts a miss on it instead, as the check can still finish with an answer. A
+  poisoned `PartialMatch` commits no key when the match completes; when it is
+  rejected, its `Failed` key counts a miss for the poison. The key of a
+  poisoned `Deduction` that failed or was rejected does the same, also when
+  its constraints reject it and the poison is all it recorded. A poisoned
+  `Alias`, `DefaultArg` or `NttpType` that completes commits its key with the
+  miss counted, because the completion verifier below requires a key
+  (WP-5613). A `PartialMatch` or `Deduction` that is poisoned, or in which a
+  reflect-expression did not resolve, commits no key where another identity
+  can have its header: where the header prints `...` for an expression that
+  has no printed form (the operand of `^^`, a splice, a compound literal, a
+  `throw`), or a closure by its ordinal. The name that failed, or a closure
+  that the attempt ends before making, can be the only difference between two
+  overloads. An attempt that goes on after a nested one failed so keeps its
+  own key. The attempt without a key keeps its `discarded-no-key` misses and
+  always charges its recording caller one miss, since what it read is in no
+  key. With no such caller nothing is charged and nothing is wrong.
+  The `...` of a pack expansion, a fold or a variadic parameter list is a part
+  of the header and withholds nothing.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
@@ -20765,7 +20812,17 @@ the same scope by their ordinal. When the owner does not identify the
 type, the header uses the written-reference position format, including
 macro locations when applicable. Numbers for closures in default
 arguments follow instantiation order. Enclosing template specializations
-include their canonical arguments. A friend defined in a class carries the
+include their canonical arguments. A closure written in the argument list
+of a partial specialization belongs to that partial specialization
+([expr.prim.lambda.closure]/2), so a name inside the closure (a parameter
+of its call operator) leads back to the list being printed. The rule for
+every scope a header prints is the same: a declaration whose signature,
+template arguments, type or default argument is being printed is not
+printed again inside it. The inner mention of a function prints
+`(enclosing function)`, that of a template parameter or function parameter
+`(enclosing parameter)`, and that of a specialization or a partial
+specialization its name with `<(enclosing arguments)>` for the list
+(WP-5613). A friend defined in a class carries the
 defining class, including its canonical arguments in a specialization. The verifier checks that the printed headers of committed
 keys are unique. Every key prints, after the entries,
 in the `keys` block: one line
@@ -20861,8 +20918,16 @@ it adds no `specs()` row and removes none.
 Turning keys on leaves the main entries and specialization rows
 unchanged. A partial-specialization match with no ordinary row owner may
 replace its `SpecMiss` with a keyed row for the same resolution or a miss
-on its `PartialMatch` key (§18.14.11). A lookup with an ordinary row
-owner retains its `SpecMiss` even if a substitution key counts it.
+on its `PartialMatch` key (§18.14.11). The `discarded-no-key` miss of a
+failed function template deduction or partial specialization match may be
+replaced in the same way when the attempt commits a `Failed` key: by a keyed
+row for the same occurrence or, when the name that failed has no entry
+(`size` of `^^T::size`), by a miss that the key counts. The key gives no
+position for it, and the count is a lower bound: it is at least 1 whenever
+such a name failed, and several such names that fail in requirements of one
+attempt may be counted once. An attempt that commits no key keeps its
+`SpecMiss` (WP-5613). A lookup with an ordinary row owner retains its
+`SpecMiss` even if a substitution key counts it.
 For a retained `SpecMiss` at the same `(spec, at)`, turning keys on may
 promote `SpecMiss::frame` in **exactly two directions** (§18.9.4, WP-4794):
 `keyless-frame` -> `instantiation` and `discarded-no-key` ->
@@ -23190,8 +23255,10 @@ its pattern node) still poisons the scope. A failed `Deduction` or
 `PartialMatch` attempt whose scope buffered evidence (a row, delegation or
 miss) but commits no key although none of a new closure, a diagnosed error,
 the depth limit, dependent arguments, a shadow replay or the attempt-key
-table limit applies — that is, it lost its key to a recording gap such as a
-poisoned scope — charges one miss to its recording enclosing key. A `Failed` key carries its reached rows
+table limit applies — that is, it lost its key to a recording gap — charges
+one miss to its recording enclosing key. A poisoned scope is no such gap: its
+key is committed with the miss, or withheld because its header is not its own
+(§18.14.3, WP-5613). A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
 unqualified call can carry its ADL set. The `found` field records the
@@ -23243,8 +23310,7 @@ the key (and retain per-occurrence `SpecMiss` records when discarded). An attemp
 discarded before reaching any evidence needs no key. An unattributed SFINAE
 lookup failure (such as a missing pattern node or a distance-guessed
 occurrence) records a miss on the active key scope and marks the active
-deduction attempt, and a poisoned partial match marks the active deduction
-attempt, so the caller never reports `unaccounted=0` without evidence
+deduction attempt, and a poisoned partial match does the same, so the caller never reports `unaccounted=0` without evidence
 (WP-4704). A repeat of the same
 `PartialMatch`, `Satisfaction`, `Alias`, `DefaultArg`, `NttpType`, or `Deduction` identity compares its
 outcome class, concrete binding coverage, requirement failures, canonical
@@ -23438,7 +23504,11 @@ identity names neither. A `Deduce`-step failure is not compared with a
 later run's `Signature` pass, whose identity differs. An `Explicit` step
 is never recorded as passed, because the identity does not name the
 written argument it checked. A pass at the identity its own attempt
-ended at is left to that attempt's repeat comparison. With every
+ended at is left to that attempt's repeat comparison. The attempts of a
+template whose signature holds a closure follow the same rule: one that
+differs from the first (a class completed in between) marks the shared key
+of §18.14.1 `diverged` (WP-5613). An equal repeat can mark it too, when a row
+or the root names a specialization over the repeat's own closure (WP-6011). With every
 argument explicit under `-fclang-compat` 22 and later, the
 explicit-argument pass shares its identity with the associated
 constraint check that follows, so only that check records it. A
@@ -23510,8 +23580,8 @@ key `diverged`. When the matched key has the same `explicit_count`, every
 buffered row and delegation from the replay's explicit-argument and
 default-argument steps must already appear in that committed key, the
 replay's buffered miss count must not exceed the committed key's
-`subst_misses`, and the scope must remain valid (stable, non-dependent,
-unpoisoned, non-fatal, with no new diagnostics), or else the committed key
+`subst_misses` (a poison counts as a miss), and the scope must remain valid
+(stable, non-dependent, non-fatal, with no new diagnostics), or else the committed key
 is marked `diverged`; if `extra` differs and the replay buffered no
 evidence, an invalid scope yields no key (`None`). When the matched key has
 a different `explicit_count`, the replay has a distinct key identity and
@@ -24178,7 +24248,13 @@ special-member, type-trait, and partial-specialization match attempts:
   the link, marks the key `PLACE_INCOMPLETE(Unplaced)`, and fails verification
   (a key of another kind than `Deduction` or `PartialMatch` is instead
   refused with the performer's unswept reason in every mode, see "Places of
-  the other key kinds" below);
+  the other key kinds" below). Known limit (WP-6148): with keys and dump on, a
+  valid unit fails this check when an instantiated template names a member
+  template by a qualified name with the `template` keyword
+  (`O<T>::template in<T>::v`) and a partial specialization of it is rejected
+  on a name (`in<U, decltype((void)U::na)>`): the row is at the name `in`, the
+  head at the keyword. With `^^U::na` it fails since WP-5613, which commits
+  the `Failed` key (`rows=0 unaccounted=1 failed cert=0`);
   (4) zero dangling `expr_attempts` hand-overs at home exit or end-of-TU; and
   (5) completeness (every committed key, of every kind since WP-4981, has
   either at least one linked selection place with no `Unplaced` flag, or an

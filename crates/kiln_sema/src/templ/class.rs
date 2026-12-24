@@ -920,7 +920,7 @@ impl Sema<'_, '_> {
                             self.key_scope_set_spelling_root(k, u);
                         }
                     } else {
-                        self.key_scope_poison_missing_root(k);
+                        self.key_scope_note_missing_root(k);
                     }
                 } else if (r.is_err() || sfinae_trapped) && self.inst.stack.is_sfinae() {
                     self.replay_member_alias_type_rows(k, &pairs, true);

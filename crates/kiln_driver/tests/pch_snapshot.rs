@@ -700,6 +700,48 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5613: a snapshot of an earlier producer says of a name in a
+    /// reflect-expression neither that it has no row nor that the key of the
+    /// match misses it. It is replayed, with and without keys.
+    #[test]
+    fn old_written_reference_misses_replay() {
+        let d = scratch("old-written-misses");
+        std::fs::write(
+            d.join("h.h"),
+            "struct S { int size; };\n\
+             template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+             template<class T> struct P<T, decltype((void)^^T::size)> {\n\
+             \x20 static constexpr int v = 1;\n};\n\
+             template<class T> consteval bool whole() { return ^^T::size == ^^S::size; }\n\
+             static_assert(P<S>::v == 1 && whole<S>());\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        for written in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+            let on = ["-std=c++26", "-freflection", written];
+            ok(&d, &[&on[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            let old = |value| with_identity_component(&pch, "written-reference misses", value);
+            let differs = "not used: written-reference misses differ";
+            for (bytes, why) in [(&pch, USED), (&old(None), differs), (&old(Some("0")), differs)] {
+                std::fs::write(d.join("h.pch"), bytes).unwrap();
+                let dump = ["-Xclang", "-fno-validate-pch", "-fkiln-dump-written-refs"];
+                let o = ok(&d, &consume(&[&on[..], &dump].concat()));
+                assert_eq!(note(&o), why);
+                let has = |start: &str, end: &str| {
+                    o.stdout.lines().any(|l| l.starts_with(start) && l.ends_with(end))
+                };
+                assert!(has("spec-miss  h.h:6:", "frame=instantiation"), "{}", o.stdout);
+                assert_eq!(
+                    has("keys  key=partial:P@h.h:3:26<S, void> ", " unaccounted=1 cert=0"),
+                    written == "-fkiln-written-ref-keys",
+                    "{}",
+                    o.stdout
+                );
+            }
+        }
+    }
+
     /// WP-4637: old C++ snapshots can omit a member-template default's origin
     /// even when the schema and the producer record match.
     #[test]
