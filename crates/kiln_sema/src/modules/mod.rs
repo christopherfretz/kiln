@@ -1172,6 +1172,31 @@ impl Sema<'_, '_> {
         o.exported || self.ast.entity_is_exported(d)
     }
 
+    /// [`Sema::module_redecl_candidate`] for a block-scope function or
+    /// `extern` variable declaration `d` ([`Sema::local_externs`]): one
+    /// attached to another named module declares an entity with module
+    /// linkage there, which only that module redeclares. An instantiated
+    /// declaration, `d` or the new one, counts as written where its template
+    /// is ([temp.friend]/1, [`Sema::module_check_links`]).
+    pub(crate) fn module_local_extern_candidate(&self, d: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active {
+            return true;
+        }
+        let d = self.ast.instantiated_from(d).unwrap_or(d);
+        let o = mt.owner(d);
+        let same = if let Some(f) = self.inst.stack.frames.last() {
+            let at = f.template;
+            mt.owner(at).unit == o.unit
+                || mt.purview_module(d).is_some_and(|m| mt.purview_module(at) == Some(m))
+        } else {
+            let at = &self.ambient().module_ambient;
+            at.cur() == o.unit || at.same.get(usize::from(o.unit)).copied().unwrap_or(false)
+        };
+        same || !internal(self, d)
+            && (self.ast.module_attachment(d).is_none() || self.ast.entity_is_exported(d))
+    }
+
     /// A redeclaration in the current unit of `prev`, an entity of the
     /// global module declared only by units it does not see
     /// ([module.global.frag]/1: the global module is one module), that

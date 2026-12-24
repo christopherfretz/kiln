@@ -486,6 +486,71 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [basic.link]/8, WP-5751. A prefix can carry a friend without the
+    /// earlier block-scope declaration of its function: the consumer replays,
+    /// so the assembler name and the attributes of that declaration are kept.
+    /// The old snapshot is the one of a header of the same length without the
+    /// declaration, in the header's PCH. With the current policy it is used
+    /// and gives the old answer, which shows that the policy alone refuses it.
+    #[test]
+    fn old_redeclaration_chain_policy_replays() {
+        for (name, block, has) in [
+            ("label", "int h(A) __asm__(\"lab\");", "@lab("),
+            ("const", "__attribute__((const)) int h(A);", "memory(none)"),
+            ("noreturn", "__attribute__((noreturn)) int h(A);", "noreturn"),
+        ] {
+            let d = scratch(&format!("old-chains-{name}"));
+            std::fs::write(d.join("t.cpp"), "int g() { return h(S()); }\n").unwrap();
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                let build = |body: &str| {
+                    std::fs::write(
+                        d.join("h.h"),
+                        format!(
+                            "struct A {{}};\ninline void f() {{ {body} }}\n\
+                             struct S : A {{ friend int h(A); }};\n"
+                        ),
+                    )
+                    .unwrap();
+                    let o = ok(
+                        &d,
+                        &["-std=c++20", compat, "-v", "-x", "c++-header", "h.h", "-o", "h.pch"],
+                    );
+                    assert_eq!(note(&o), "written", "{}", o.stderr);
+                    std::fs::read(d.join("h.pch")).unwrap()
+                };
+                let without = build(&" ".repeat(block.len()));
+                let pch = build(block);
+                let snapshot = std::cell::RefCell::new(Vec::new());
+                with_section(&without, |bytes| {
+                    *snapshot.borrow_mut() = bytes.to_vec();
+                    bytes.to_vec()
+                });
+                let linked_policy = with_section(&pch, |_| snapshot.borrow().clone());
+                let old = with_identity_component(&linked_policy, "redeclaration chains", None);
+                for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+                    for (file, why, kept) in [
+                        (&pch, USED, true),
+                        (&linked_policy, USED, false),
+                        (&old, "not used: redeclaration chains differ", true),
+                    ] {
+                        std::fs::write(d.join("h.pch"), file).unwrap();
+                        let mut args = vec!["-std=c++20", compat, "-v", "-include-pch", "h.pch"];
+                        args.extend_from_slice(flags);
+                        args.extend_from_slice(&["-S", "-emit-llvm", "t.cpp", "-o", "-"]);
+                        let o = ok(&d, &args);
+                        assert_eq!(note(&o), why, "{name} {compat} {flags:?}");
+                        assert_eq!(
+                            o.stdout.contains(has),
+                            kept,
+                            "{name} {compat} {flags:?} {why}:\n{}",
+                            o.stdout
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.

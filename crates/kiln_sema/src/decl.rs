@@ -4401,8 +4401,13 @@ impl Sema<'_, '_> {
         if let Some(p) = self.find_prev(name, qualifier) {
             return Some(p);
         }
-        if qualifier.is_some() {
-            return None;
+        if let Some(q) = qualifier {
+            // A block-scope declaration ([basic.link]/8, WP-5751).
+            return self
+                .local_extern_redecl_set_qualified(q, DeclName::ident(name))
+                .into_iter()
+                .rev()
+                .find(|&d| !self.primary_template_head() && !self.is_invalid_decl(d));
         }
         let ns = self.enclosing_namespace()?;
         if self.in_local_scope()
@@ -4507,7 +4512,12 @@ impl Sema<'_, '_> {
                 .map(|(d, _)| d)
                 .collect();
             hidden.retain(|x| !visible.contains(x));
-            return Ok(self.pick_prev_function_first(&hidden, new));
+            if let Some(p) = self.pick_prev_function_first(&hidden, new) {
+                return Ok(Some(p));
+            }
+            // Last, a block-scope declaration ([basic.link]/8, WP-5751).
+            let local = self.local_extern_redecl_set_qualified(q, dname);
+            return Ok(self.pick_prev_function_first(&local, new));
         }
         let Some(ns) = self.enclosing_namespace() else { return Ok(None) };
         let mut cands: Vec<DeclId> = Vec::new();
@@ -4540,18 +4550,7 @@ impl Sema<'_, '_> {
                 },
             ));
         }
-        let ns = self.ast.first(ns);
-        let ident = dname.as_ident();
-        cands.extend(
-            self.local_externs
-                .iter()
-                .filter(|&&(n, s, x)| {
-                    n == ns
-                        && ident.is_none_or(|name| s == name)
-                        && self.ast.decls.get(x).name() == dname
-                })
-                .map(|x| x.2),
-        );
+        cands.extend(self.local_extern_redecl_set(ns, dname));
         cands.sort_unstable();
         cands.dedup();
         Ok(self.pick_prev_function(&cands, new))
@@ -4778,6 +4777,55 @@ impl Sema<'_, '_> {
     /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
     pub(crate) fn latest_non_directive(&self, d: DeclId) -> DeclId {
         self.ast.latest_non_directive(d)
+    }
+
+    /// The block-scope function and `extern` variable declarations of
+    /// `dname` whose target scope is namespace `ns`, in declaration order
+    /// ([basic.link]/8, [dcl.meaning.general]/3.5): a redeclaration outside
+    /// their block finds them, name lookup does not (clang's
+    /// `IDNS_LocalExtern`). Those of a template pattern are not among them
+    /// ([`Sema::note_local_extern`]).
+    fn local_extern_redecl_set(&self, ns: DeclId, dname: DeclName) -> Vec<DeclId> {
+        let ns = self.ast.first(ns);
+        let ident = dname.as_ident();
+        self.local_externs
+            .iter()
+            .filter(|&&(n, s, x)| {
+                n == ns
+                    && ident.is_none_or(|name| s == name)
+                    && self.ast.decls.get(x).name() == dname
+                    && self.module_local_extern_candidate(x)
+            })
+            .map(|x| x.2)
+            .collect()
+    }
+
+    /// [`Sema::local_extern_redecl_set`] of namespace `ns` and the members
+    /// of its inline namespace set, as a name qualified by `ns` sees them.
+    fn local_extern_redecl_set_qualified(&self, ns: DeclId, dname: DeclName) -> Vec<DeclId> {
+        let ns = self.ast.first(ns);
+        let in_set = |mut n: DeclId| {
+            for _ in 0..10_000 {
+                if n == ns {
+                    return true;
+                }
+                if !self.ast.is_inline_namespace(n) {
+                    return false;
+                }
+                let Some(c) = self.ast.decls.get(n).ctx() else { return false };
+                n = self.ast.first(self.ast.redecl_context(c));
+            }
+            false
+        };
+        self.local_externs
+            .iter()
+            .filter(|&&(n, _, x)| {
+                self.ast.decls.get(x).name() == dname
+                    && in_set(n)
+                    && self.module_local_extern_candidate(x)
+            })
+            .map(|x| x.2)
+            .collect()
     }
 
     /// The declarations of `dname` in namespace `ctx` an unqualified friend
@@ -7120,6 +7168,11 @@ impl Sema<'_, '_> {
                         }
                     }
                 }
+                if found.is_empty()
+                    && let Some(q) = d.qualifier
+                {
+                    found = self.local_extern_redecl_set_qualified(q, dname);
+                }
                 !found.is_empty()
                     && found.iter().all(|&x| {
                         let k = self.kind_of(self.ast.strip_shadow(x));
@@ -7235,6 +7288,10 @@ impl Sema<'_, '_> {
                 );
                 if non_dep && !invalid_redecl {
                     pattern_prev = self.pattern_friend_prev(ctx, dname, new_fn);
+                    if pattern_prev.is_none() {
+                        let local = self.local_extern_redecl_set(ctx, dname);
+                        pattern_prev = self.pick_pattern_friend_prev(&local, new_fn);
+                    }
                 }
                 // [dcl.inline]/6 holds now too (clang `MergeFunctionDecl`),
                 // after the attributes are merged (WP-1850).
@@ -7276,7 +7333,14 @@ impl Sema<'_, '_> {
                 invalid_redecl |=
                     self.friend_befriends_using_target(&shadows, new_fn, d.name_loc());
             }
-            prev
+            // Else the entity's block-scope declaration, which only this
+            // lookup sees ([basic.link]/8, WP-5751).
+            if prev.is_none() && !invalid_redecl {
+                let local = self.local_extern_redecl_set(ctx, dname);
+                self.pick_prev_function(&local, new_fn)
+            } else {
+                prev
+            }
         } else if friend
             && !method
             && let Some(q) = d.qualifier
@@ -11888,13 +11952,13 @@ impl Sema<'_, '_> {
         if let Some(&(_, m)) = hidden_matches.first() {
             return QualifiedFriendMatch::Matched(m);
         }
-        match self
-            .pick_prev_function_first(&direct, new_fn)
+        // Last, a block-scope declaration of the entity, which only this
+        // lookup sees ([basic.link]/8, WP-5751).
+        let local = self.local_extern_redecl_set_qualified(q, dname);
+        self.pick_prev_function_first(&direct, new_fn)
             .or_else(|| self.pick_prev_function_first(&hidden, new_fn))
-        {
-            Some(p) => QualifiedFriendMatch::Matched(p),
-            None => QualifiedFriendMatch::None,
-        }
+            .or_else(|| self.pick_prev_function_first(&local, new_fn))
+            .map_or(QualifiedFriendMatch::None, QualifiedFriendMatch::Matched)
     }
 
     /// The direct table includes hidden friends, even when the

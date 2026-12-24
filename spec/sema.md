@@ -1242,7 +1242,35 @@ translation unit that fails costs about what it costs clang:
   block-scope declaration in it and a later one in its enclosing
   namespace nor the reverse link, as in clang. Test:
   tests/conformance/basic.link/local-extern-namespace-blocks.cpp
-  (WP-1293). A declaration in a function template pattern is not recorded: only its instantiations
+  (WP-1293). A friend declaration redeclares one too (WP-5751): an
+  unqualified friend after the lookup in its namespace found nothing
+  (`local_extern_redecl_set`), a friend qualified by a namespace after
+  that and the hidden friends found nothing, where the block-scope
+  declarations of the qualifier's inline namespaces count as well
+  (`local_extern_redecl_set_qualified`, also for a function or variable
+  defined by a qualified name), and a friend of a class template
+  both in its pattern and in each instantiation. The friend is then
+  checked against that declaration and merges with it as with any other
+  previous declaration; neither becomes visible to name lookup by it. A
+  block-scope declaration attached to another named module is no
+  candidate ([basic.link]/8, `module_local_extern_candidate`): outside
+  that module the name is another function. An instantiation counts as
+  written where its template is. Two answers follow the standard and not
+  clang, after a namespace-scope declaration too: a deleted friend is not a
+  first declaration ([dcl.fct.def.delete]/4), and a friend in a module's
+  purview does not redeclare a function of the global module fragment
+  ([basic.link]/11; docs/status/deviations.md). Two other differences from
+  clang do not depend on the earlier declaration's scope and are kept, both
+  as in GCC (docs/status/deviations.md): an assembler label written on the
+  friend declaration itself is dropped without a warning, and a friend of a
+  class template whose return type differs from the earlier declaration's is
+  rejected only when the class is instantiated ([temp.res.general]/6: a
+  template with no valid specialization is ill-formed, no diagnostic
+  required). Tests:
+  tests/conformance/class.friend/after-block-declaration-*.cpp,
+  tests/conformance/module.unit/block-extern-attachment-friend.cpp,
+  crates/kiln_driver/tests/friend_forms_carry.rs.
+  A declaration in a function template pattern is not recorded: only its instantiations
   redeclare the entity ([temp.spec.general]/2), so the pattern's `extern
   T e;` is never the previous declaration of `extern int e;` in
   `f<int>`, and a namespace-scope declaration after the pattern does not

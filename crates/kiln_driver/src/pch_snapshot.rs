@@ -795,6 +795,11 @@ const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 const DEFAULTED_CMP_LOOKUP: &str = "defaulted comparison lookup";
 const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 
+/// The producer linked a friend, and a qualified definition, to the earlier
+/// block-scope declaration of its entity (WP-5751).
+const REDECLARATION_CHAINS: &str = "redeclaration chains";
+const REDECLARATION_CHAIN_POLICY: &str = "1";
+
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot
 /// without them; one that does not accepts either.
@@ -864,6 +869,7 @@ fn identity_and_list(
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DEFAULTED_CMP_LOOKUP, DEFAULTED_CMP_LOOKUP_POLICY.to_owned());
+        add(REDECLARATION_CHAINS, REDECLARATION_CHAIN_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
@@ -1258,6 +1264,7 @@ fn cxx_policy_difference(
                 DEFAULTED_CMP_LOOKUP_POLICY,
                 "defaulted comparison lookup differs",
             ),
+            (REDECLARATION_CHAINS, REDECLARATION_CHAIN_POLICY, "redeclaration chains differ"),
             (
                 DESTRUCTOR_WRITTEN_TYPES,
                 DESTRUCTOR_WRITTEN_TYPES_POLICY,
