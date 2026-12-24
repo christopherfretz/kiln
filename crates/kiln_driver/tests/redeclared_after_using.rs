@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{RefRole, RouteKind, WrittenRefId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use scratch::scratch;
@@ -89,16 +88,90 @@ fn row(fe: &FrontEnd<'_, '_>, src: &str, phrase: &str, name: &str) -> WrittenRef
     id
 }
 
-/// How lookup found `d`: directly, or through a using-shadow, whose target
-/// stays the declaration the using-declaration named.
-fn describe(fe: &FrontEnd<'_, '_>, d: DeclId) -> &'static str {
-    let ast = fe.ast;
-    if ast.decls.get(d).kind() != DeclKind::UsingShadow {
-        return "direct";
+/// `d` as `line N`, or `using at line N of line M` for a using-shadow whose
+/// target is the declaration at line M.
+fn describe(fe: &FrontEnd<'_, '_>, d: DeclId) -> String {
+    let line = |d: DeclId| fe.sm.line_col(fe.ast.decls.get(d).loc()).unwrap().line;
+    let target = fe.ast.strip_shadow(d);
+    if target == d {
+        format!("line {}", line(d))
+    } else {
+        format!("using at line {} of line {}", line(d), line(target))
     }
-    let target = ast.strip_shadow(d);
-    if target == ast.latest(target) { "shadow of the newest" } else { "shadow of an older" }
 }
+
+/// What each row must say, read off the program (`NAMES`' first line is
+/// empty, so `namespace p` is line 2), not off kiln's output:
+/// - the entity is the declaration whose default argument (or bound) the use
+///   needs, so the later one: 22 for `f`, 23 for `g`, 24 for `x`, 26 for `n`;
+/// - a using-shadow names the declaration there was at its using-declaration:
+///   4 for `f`, 6 for `g`, 8 for `x`, 14 for `n`. `using q::f;` in `r` brings
+///   in what `q::f` names, also 4 ([namespace.udecl]/1);
+/// - `p::f(0)`: `p` declares `f` itself, so one direct route;
+/// - `q::f`, `r::f`, `q::x`: the qualifying namespace holds the name only
+///   through its using-declaration (11, 19, 12), so one route;
+/// - `q::n`: `q` holds the using-declaration (17), and its inline namespace
+///   `v` the function ([namespace.qual]/2 searches both), so two routes;
+/// - `f(0)`, `n(0)` in `q`: the same scopes by ordinary lookup, and nothing by
+///   argument-dependent lookup for an `int`;
+/// - `g(p::T{})`: ordinary lookup finds the global using-declaration (20),
+///   argument-dependent lookup the function in `p`, `T`'s namespace;
+/// - with two routes `found` is one of the two, both true: the using-shadow
+///   for `n`, whose entry in `q` is newer than that of `v::n` (a
+///   redeclaration keeps its entry's place), and for `g`, whose ordinary
+///   lookup comes first. clang names the redeclaration for `n`.
+const EXPECTED_ROWS: &[(&str, &str, &str, &str, &[&str])] = &[
+    (
+        "q::f(0)",
+        "f",
+        "line 22",
+        "using at line 11 of line 4",
+        &["qualified using at line 11 of line 4"],
+    ),
+    (
+        "r::f(0)",
+        "f",
+        "line 22",
+        "using at line 19 of line 4",
+        &["qualified using at line 19 of line 4"],
+    ),
+    (
+        "q::n(0)",
+        "n",
+        "line 26",
+        "using at line 17 of line 14",
+        &["qualified line 26", "qualified using at line 17 of line 14"],
+    ),
+    (
+        "g(p::T{})",
+        "g",
+        "line 23",
+        "using at line 20 of line 6",
+        &["adl line 23", "ordinary using at line 20 of line 6"],
+    ),
+    ("p::f(0)", "f", "line 22", "-", &["qualified line 22"]),
+    (
+        "{ static_assert(f(0)",
+        "f(0)",
+        "line 22",
+        "using at line 11 of line 4",
+        &["ordinary using at line 11 of line 4"],
+    ),
+    (
+        "static_assert(n(0)",
+        "n(0)",
+        "line 26",
+        "using at line 17 of line 14",
+        &["ordinary line 26", "ordinary using at line 17 of line 14"],
+    ),
+    (
+        "sizeof(q::x)",
+        "x",
+        "line 24",
+        "using at line 12 of line 8",
+        &["qualified using at line 12 of line 8"],
+    ),
+];
 
 #[test]
 fn rows_name_what_lookup_found() {
@@ -107,28 +180,19 @@ fn rows_name_what_lookup_found() {
     let path = dir.join("rows.cpp");
     std::fs::write(&path, &src).unwrap();
     for compat in [22, 19] {
-        let got = front_end(&path, compat, |fe| {
+        front_end(&path, compat, |fe| {
             let ast = fe.ast;
-            let mut out = Vec::new();
-            for (phrase, name) in [
-                ("q::f(0)", "f"),
-                ("r::f(0)", "f"),
-                ("q::n(0)", "n"),
-                ("g(p::T{}) ==", "g"),
-                ("p::f(0)", "f"),
-                ("{ static_assert(f(0)", "f"),
-                ("static_assert(n(0)", "n"),
-                ("sizeof(q::x)", "x"),
-            ] {
+            for &(phrase, name, entity, found, want) in EXPECTED_ROWS {
                 let id = row(fe, &src, phrase, name);
                 let r = ast.written_refs.get(id);
-                let entity = r.entity.unwrap();
+                let e = r.entity.unwrap();
+                let got_found = r.found.map_or_else(|| "-".to_owned(), |d| describe(fe, d));
                 let mut routes: Vec<String> = ast
                     .written_refs
                     .routes(id)
                     .iter()
                     // The set holds the routes to the other overloads too.
-                    .filter(|r| ast.first(ast.strip_shadow(r.found)) == ast.first(entity))
+                    .filter(|r| ast.first(ast.strip_shadow(r.found)) == ast.first(e))
                     .map(|route| {
                         let by = match route.kind {
                             RouteKind::Ordinary { .. } => "ordinary",
@@ -139,32 +203,15 @@ fn rows_name_what_lookup_found() {
                     })
                     .collect();
                 routes.sort();
-                out.push(format!(
-                    "{phrase} | entity {} | found {} | {}",
-                    if entity == ast.first(entity) { "first" } else { "later" },
-                    r.found.map_or("-", |d| describe(fe, d)),
-                    routes.join(", ")
-                ));
+                assert_eq!(
+                    (describe(fe, e).as_str(), got_found.as_str(), routes),
+                    (entity, found, want.iter().map(|&s| s.to_owned()).collect()),
+                    "{phrase} at level {compat}"
+                );
             }
-            out
         });
-        assert_eq!(got, EXPECTED_ROWS, "level {compat}: {got:#?}");
     }
 }
-
-/// The entity is the redeclaration the call uses, as in a direct call's row;
-/// `found` and the routes stay what lookup found, both routes where both
-/// contribute.
-const EXPECTED_ROWS: &[&str] = &[
-    "q::f(0) | entity later | found shadow of an older | qualified shadow of an older",
-    "r::f(0) | entity later | found shadow of an older | qualified shadow of an older",
-    "q::n(0) | entity later | found shadow of an older | qualified direct, qualified shadow of an older",
-    "g(p::T{}) == | entity later | found shadow of an older | adl direct, ordinary shadow of an older",
-    "p::f(0) | entity later | found - | qualified direct",
-    "{ static_assert(f(0) | entity later | found shadow of an older | ordinary shadow of an older",
-    "static_assert(n(0) | entity later | found shadow of an older | ordinary direct, ordinary shadow of an older",
-    "sizeof(q::x) | entity later | found shadow of an older | qualified shadow of an older",
-];
 
 fn kiln(dir: &Path, args: &[&str]) -> (i32, String) {
     let exe: PathBuf = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");

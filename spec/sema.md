@@ -951,7 +951,9 @@ translation unit that fails costs about what it costs clang:
   `written_refs::unqualified_template_id_adl_flags`.
 - **Using-shadows** (§4.8) are looked through. `Found` has two parallel
   vectors:
-  - `decls`: the entities, shadows stripped (`AstBuilder::strip_shadow`).
+  - `decls`: the entities, shadows stripped (`AstBuilder::strip_shadow`)
+    and, for a function or variable, the shadow's target replaced by the
+    entity's newest visible declaration (spec/sema-overload.md §7).
   - `found`: what lookup actually found (the `UsingShadow`, or the
     declaration itself), clang's `FoundDecl`; `Found::shadow(i)` gives
     the shadow, if any.
