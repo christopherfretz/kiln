@@ -38,6 +38,16 @@ pub(crate) enum SpecialFriendKind {
 #[derive(Clone, Copy)]
 struct PerSpec(Option<DeclId>);
 
+/// How a special member friend is checked against the member it names.
+#[derive(Clone, Copy)]
+struct SpecialFriendChecks {
+    /// Its exception specification is compared once it is parsed, at the
+    /// end of the class.
+    late_exc: bool,
+    /// The member must be accessible.
+    access: bool,
+}
+
 /// Outcome of attempting to match `friend R A::f(params)` against a
 /// member function template specialization of `A`.
 enum MemberTemplateSpecFriend {
@@ -2106,28 +2116,7 @@ impl Sema<'_, '_> {
             return None;
         }
         if head.is_some() || per_spec {
-            // A member of the current instantiation (`friend M::M(T);`
-            // for a member class `M`) also befriends the pattern's member,
-            // for the access checks in the template definition.
-            let pattern = if self.kind_of(class) != DeclKind::CXXRecord {
-                None
-            } else if let Some(h) = head {
-                self.match_special_template(class, kind, ty, h)
-            } else {
-                self.match_special_member(class, kind, ty, at, false).ok()
-            };
-            // The friend keeps its type, matched per specialization from
-            // its row (spec/ast.md §23); the pattern's member is its
-            // candidate.
-            let fd = self.builder().friend(record, at, FriendTarget::Type { ty, owned_tag: None });
-            if let Some(p) = pattern {
-                let first = self.ast.first(p);
-                self.push_friend(first);
-            }
-            let entity = pattern.map(|p| self.ast.first(p));
-            self.record_friend_binding(fd, FriendBindingRule::Qualified, entity, false);
-            self.record_special_friend_form(fd, ds, d, (kind, head), Some(PerSpec(entity)));
-            return Some(fd);
+            return Some(self.befriend_special_per_spec(record, ds, d, (kind, head), class, ty));
         }
         let fd = self.befriend_special_member_inner(
             record,
@@ -2135,7 +2124,7 @@ impl Sema<'_, '_> {
             (kind, Some(constexpr)),
             ty,
             at,
-            d.late_noexcept.is_some(),
+            SpecialFriendChecks { late_exc: d.late_noexcept.is_some(), access: true },
         )?;
         if !def {
             let member = match self.ast.decls.friend_target(fd) {
@@ -2146,6 +2135,43 @@ impl Sema<'_, '_> {
         }
         self.record_special_friend_form(fd, ds, d, (kind, None), None);
         Some(fd)
+    }
+
+    /// The friend `d` of special member `kind` (own head `head`) of `class`
+    /// that is matched in each specialization of the class template it is
+    /// in, by its type `ty`.
+    fn befriend_special_per_spec(
+        &mut self,
+        record: DeclId,
+        ds: &DeclSpec,
+        d: &Declarator,
+        (kind, head): (SpecialFriendKind, Option<TemplateParamListId>),
+        class: DeclId,
+        ty: QualType,
+    ) -> DeclId {
+        let at = d.name_loc();
+        // A member of the current instantiation (`friend M::M(T);`
+        // for a member class `M`) also befriends the pattern's member,
+        // for the access checks in the template definition.
+        let pattern = if self.kind_of(class) != DeclKind::CXXRecord {
+            None
+        } else if let Some(h) = head {
+            self.match_special_template(class, kind, ty, h)
+        } else {
+            self.match_special_member(class, kind, ty, at, false).ok()
+        };
+        // The friend keeps its type, matched per specialization from
+        // its row (spec/ast.md §23); the pattern's member is its
+        // candidate.
+        let fd = self.builder().friend(record, at, FriendTarget::Type { ty, owned_tag: None });
+        if let Some(p) = pattern {
+            let first = self.ast.first(p);
+            self.push_friend(first);
+        }
+        let entity = pattern.map(|p| self.ast.first(p));
+        self.record_friend_binding(fd, FriendBindingRule::Qualified, entity, false);
+        self.record_special_friend_form(fd, ds, d, (kind, head), Some(PerSpec(entity)));
+        fd
     }
 
     /// The row of special member friend `fd` of `kind` with own head
@@ -2201,8 +2227,10 @@ impl Sema<'_, '_> {
         (kind, cx): (SpecialFriendKind, Option<ConstexprKind>),
         ty: QualType,
         at: Loc,
+        dependent_class: bool,
     ) -> Option<DeclId> {
-        self.befriend_special_member_inner(record, class, (kind, cx), ty, at, false)
+        let checks = SpecialFriendChecks { late_exc: false, access: !dependent_class };
+        self.befriend_special_member_inner(record, class, (kind, cx), ty, at, checks)
     }
 
     fn befriend_special_member_inner(
@@ -2212,14 +2240,17 @@ impl Sema<'_, '_> {
         (kind, cx): (SpecialFriendKind, Option<ConstexprKind>),
         ty: QualType,
         at: Loc,
-        late_exc: bool,
+        checks: SpecialFriendChecks,
     ) -> Option<DeclId> {
         let (found, name) = match self.match_special_member(class, kind, ty, at, true) {
             Ok(target) => {
                 // The member itself, not a redeclaration, so checked in a
                 // class template's definition too (clang).
-                self.check_friend_spec_access(target, at);
-                let missing_exc = !late_exc && self.check_friend_exc_spec(target, kind, ty, at);
+                if checks.access {
+                    self.check_friend_spec_access(target, at);
+                }
+                let missing_exc =
+                    !checks.late_exc && self.check_friend_exc_spec(target, kind, ty, at);
                 if let Some(cx) = cx
                     && !missing_exc
                     && self.friend_specifier_compared(target)
@@ -3139,7 +3170,15 @@ impl Sema<'_, '_> {
         if late_exc && !self.in_template() {
             self.resolve_exception_spec(m.spec, loc);
         }
-        self.check_friend_spec_access(m.spec, loc);
+        // No access to a member of a class that depends on a template
+        // parameter is asked for (docs/status/deviations.md).
+        let dependent_class =
+            self.ast.decls.friend_form_row(pattern).and_then(|r| r.qualifier).is_some_and(|n| {
+                self.ast.types.nns_flags(n).intersects(kiln_ast::types::TypeFlags::DEPENDENT)
+            });
+        if !dependent_class {
+            self.check_friend_spec_access(m.spec, loc);
+        }
         let fd = self.befriend_spec(record, m.spec, loc);
         let binding = self.ast.friend_binding(pattern);
         let via = binding.via.or_else(|| self.friend_overload_via(pattern, templates, m.template));
@@ -3207,8 +3246,14 @@ impl Sema<'_, '_> {
         }
         let spec = m.spec;
         let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
+        // Neither the access nor the exception specification of a member
+        // of a class that depends on a template parameter
+        // (docs/status/deviations.md).
+        let compared = !d.dependent_friend_class;
         if !self.check_friend_spec_written(ds, d, Some(spec))
-            || d.late_noexcept.is_none() && !self.check_spec_exc_spec(spec, ty, loc, fix_at)
+            || compared
+                && d.late_noexcept.is_none()
+                && !self.check_spec_exc_spec(spec, ty, loc, fix_at)
         {
             self.templ.cur = None;
             return MemberTemplateSpecFriend::Rejected;
@@ -3217,7 +3262,9 @@ impl Sema<'_, '_> {
             // Compared once replayed (`act_on_friend_exception_spec`).
             self.resolve_exception_spec(spec, loc);
         }
-        self.check_friend_spec_access(spec, loc);
+        if compared {
+            self.check_friend_spec_access(spec, loc);
+        }
         self.check_friend_spec_constexpr(spec, ds, loc);
         self.templ.cur = None;
         let fd = self.befriend_spec(record, spec, loc);

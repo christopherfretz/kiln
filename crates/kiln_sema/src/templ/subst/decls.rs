@@ -1305,6 +1305,9 @@ impl Substituter<'_, '_, '_> {
                     None => self.friend_member_class(d, loc),
                 }
             };
+            let first = self.sema.ast.first(d);
+            dr.dependent_friend_class =
+                self.friend_class_dependent(form.map(|(n, _, _)| n), Some(first));
         }
         if matches!(
             self.sema.ast.decls.get(d).name().kind(),
@@ -1513,6 +1516,8 @@ impl Substituter<'_, '_, '_> {
                 self.sema.ast.decls.set_ty(f, t);
                 self.sema.unparsed_exc.insert(f);
             }
+        } else if dr.dependent_friend_class && self.sema.ast.spec_info(f).is_some() {
+            // Not compared (`declare_member_template_spec_friend`).
         } else if lazy_exc && friend.is_some() && self.sema.ast.spec_info(f).is_some() {
             // The friend names a specialization of a member function
             // template by its type (`friend int B::m(T) noexcept(E);`):
@@ -2896,6 +2901,22 @@ impl Substituter<'_, '_, '_> {
         Ok(last)
     }
 
+    /// Whether the friend written with `qualifier`, or without one naming
+    /// `member`, names a member of a class that depends on a template
+    /// parameter (`O<T>`, `O<T>::I`).
+    fn friend_class_dependent(
+        &self,
+        qualifier: Option<kiln_ast::NnsId>,
+        member: Option<DeclId>,
+    ) -> bool {
+        match qualifier {
+            Some(n) => self.sema.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT),
+            None => member
+                .and_then(|m| self.sema.declaring_class(m))
+                .is_some_and(|c| self.sema.in_dependent_class(c)),
+        }
+    }
+
     /// Adopts any prototype `ParmVar`s created while substituting a friend
     /// declaration's type (e.g., `decltype(p)` naming a pattern friend
     /// parameter) onto the instantiated `Friend` declaration (or `record` on
@@ -2962,12 +2983,20 @@ impl Substituter<'_, '_, '_> {
             if self.sema.in_dependent_class(c) { self.find_instantiated_decl(c, loc)? } else { c }
         };
         let cx = row.specs.constexpr_kind();
+        let dependent_class = self.friend_class_dependent(row.qualifier, row.entity);
         let res = if let Some(h) = head {
             // Its head keeps the pattern's parameters: equivalence does
             // not look at their depth.
             Some(self.sema.befriend_special_template(record, class, (kind, cx), ty, h, loc))
         } else {
-            self.sema.befriend_special_member(record, class, (kind, Some(cx)), ty, loc)
+            self.sema.befriend_special_member(
+                record,
+                class,
+                (kind, Some(cx)),
+                ty,
+                loc,
+                dependent_class,
+            )
         };
         self.adopt_subst_friend_params(after, record, res);
         Ok(res)

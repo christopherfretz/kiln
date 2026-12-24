@@ -333,16 +333,28 @@ deduction, is checked further, whatever its specifiers
   friend is written when it depends on nothing, and in each instantiation of
   its class.
 
+The last two do not apply to a friend whose class depends on a template
+parameter (`friend int O<T>::I::m(T);`, `friend O<T>::O(T);`): kiln, like
+clang, asks for no access there and does not compare the exception
+specification of a member template's specialization that the type deduces
+(deviation, docs/status/deviations.md). What is still checked: the access to a
+non-template member function (`friend int O<T>::g(T);`), and the exception
+specification of a non-template member, of a special member and of a
+template-id. clang checks the access and the exception specification of a
+specialization of `O<T>`'s own member template, `friend int O<T>::m(T);`,
+which kiln does not, and does not compare the exception specification of a
+friend `O<T>::O(T)`, which kiln does. A friend `friend int O<int>::I::m(T);`
+names a class that depends on nothing and is checked.
+
 All four apply to a friend that names a non-template constructor, destructor
 or conversion function too. A friend that depends on a template parameter only
 in its `noexcept` is compared in each instantiation; clang rejects it at the
 definition whatever the value, and misses a difference in a friend `B::m(T *)`
-whose `noexcept` reads `T`. clang checks neither the access nor the exception
-specification of a friend `O<T>::I::m(T)`, nor of a constructor `O<T>::O(T)`.
-Tests:
+whose `noexcept` reads `T`. Tests:
 `class.friend/friend-spec-{default-arg,default-arg-ctor,requires}.cpp`,
 `class.friend/friend-spec-{exception-spec,exception-spec-dependent}.cpp`,
-`class.friend/friend-spec-{private,private-ok}.cpp`.
+`class.friend/friend-spec-{private,private-ok}.cpp`,
+`class.friend/friend-spec-{dependent-class,dependent-class-member,concrete-class}.cpp`.
 
 `constinit` on any function or friend function declaration is diagnosed with
 clang's `"constinit can only be used in variable declarations"` ([dcl.constinit]/1,
