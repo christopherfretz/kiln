@@ -637,7 +637,7 @@ impl Sema<'_, '_> {
             if d.spec_id.is_none()
                 && self.in_template()
                 && let Some(&t) = templates.first()
-                && self.match_function_spec_quiet(&templates, name, ty, sloc).is_none()
+                && self.match_function_spec_quiet(&templates, name, ty, sloc).is_err()
             {
                 if self.at_explicit_head() {
                     self.templ.explicit_spec = None;

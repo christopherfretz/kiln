@@ -573,6 +573,7 @@ impl Substituter<'_, '_, '_> {
                     entity: spec,
                     template: t,
                     poi,
+                    operand: Loc::INVALID,
                     sfinae: Some(false),
                     args: None,
                     start: None,
