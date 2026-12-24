@@ -1,12 +1,11 @@
 // The answer of a definition-only record (spec/ast.md §18.16.9) on a member qualifier in a
-// class without a dependent base (WP-6021). `local`: the object is of the class `C` itself
-// and is reached through data members of local classes, which nothing can specialize:
-// `dependent-object,base=no`. `member`: at least one member on the way is of a member
-// class, which an explicit specialization can replace: `base=no`, which does not speak
-// about explicit specializations (`H::in` too). `unknown`: the object's type depends on a
-// template parameter, or an operator gives it, or a member found in a base of a class with
-// a dependent base, which a member of the dependent base can hide: `dependent-
-// object,base=unknown`, never `base=no`.
+// class without a dependent base (WP-6021). Only in `local` it is
+// `dependent-object,base=no`: the object is of the class `C` itself and is reached through
+// data members of local classes, which nothing can specialize. All others are
+// `dependent-object,base=unknown`. `member`, `H::in`: a member on the way is of a member
+// class, which an explicit specialization can replace. `unknown`: the object's type
+// depends on a template parameter, or an operator gives it, or a member found in a base of
+// a class with a dependent base, which a member of the dependent base can hide.
 //@ args: --target=x86_64-unknown-linux-gnu -fkiln-written-ref-keys
 //@ std: c++20
 //@ written-refs: spec-member-qualifier-dependent-object-answer.refs

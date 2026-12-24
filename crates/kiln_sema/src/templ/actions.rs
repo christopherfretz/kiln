@@ -556,8 +556,7 @@ impl Sema<'_, '_> {
             None => dependent.then_some(unknown),
             Some(MemberScope::Class(c)) => {
                 // Of the current instantiation without a dependent base, but
-                // unsettled: a specialization of the member class that
-                // declares it can still change the object's class
+                // reached through data members of local classes only
                 // ([`Self::is_object_through_members`]).
                 let site = self
                     .member_class_def_only_site(c)

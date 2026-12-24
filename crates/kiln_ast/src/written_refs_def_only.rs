@@ -25,8 +25,7 @@ pub enum DefOnlySite {
     /// The object's type is dependent and not the current instantiation
     /// (`t.legacy::B::m()`). With [`DependentBaseAnswer::No`]: the object is
     /// of the current instantiation, which has no dependent base, but is
-    /// reached through a data member that an explicit specialization of a
-    /// member class can declare differently (`h.p->legacy::B::m()`,
+    /// reached through data members of local classes (`l.p->legacy::B::m()`,
     /// WP-6021).
     DependentObject,
     /// The object's class is a templated class that is not the current

@@ -1,12 +1,11 @@
 // The definition-only routes (spec/ast.md §18.16.9) of a member qualifier on an unsettled
-// object whose class has no dependent base (WP-6021). The object of `h.p->` is a `C`:
-// `dependent-object` with `base=no`, a pair that only such an object has. `base=no` does not
-// speak about explicit specializations: that of `H` for `C<int>` gives `h.p` another class,
-// which the rows with `spec=` tell (`Other::legacy`, `OB::m`). `templated-class,base=no`,
-// which an `M` has reached directly or through `H`, treats `h.m` alike. The routes of the two
-// kinds of record have the same form (`both`). In a local class (`l.p->`), which nothing can
-// specialize, `base=no` is weaker than necessary. `this->`, a cast and an object of a class
-// that is not dependent (`h.d->`) have proven routes.
+// object whose class has no dependent base (WP-6021). The object of `h.p->` is a `C`, but
+// an explicit specialization of `H` can give it another class, as that for `C<int>` does:
+// `dependent-object` with `base=unknown`, and rows with `spec=` for `Other::legacy` and
+// `OB::m`. An `M` has `templated-class,base=no`, reached directly or through `H`; it does
+// not speak about explicit specializations (`h.m`). In a local class (`l.p->`), which
+// nothing can specialize, it is `dependent-object` with `base=no`. `this->`, a cast and an
+// object of a class that is not dependent (`h.d->`) have proven routes.
 //@ args: --target=x86_64-unknown-linux-gnu -fkiln-written-ref-keys
 //@ written-refs: spec-member-qualifier-data-member-no-dependent-base.refs
 namespace legacy { struct B { int m(); }; }

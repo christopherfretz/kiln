@@ -26809,17 +26809,18 @@ record `DependentObject`.
 
 The pair `DependentObject` with the answer `No` means exactly this: *the
 object is of the current instantiation, whose class has no dependent base, and
-is reached from an expression of known class only through data members of
-member or local classes of the enclosing templates (and `*` or a built-in
-subscript on them), so its class is the same in every instantiation in which
-none of the member classes on the path is explicitly specialized.* An object whose type
-depends on a template parameter in any other way never has it
+is reached from an expression of known class only through data members of local
+classes of the enclosing templates (and `*` or a built-in subscript on them),
+so its class is the same in every instantiation.* The record is weaker than
+necessary: the routes would be proven. An object whose type depends on a
+template parameter never has the pair
 (`tests/conformance/written_refs/spec-member-qualifier-dependent-object-answer.cpp`
-lists the forms), nor has one that another operator gives (`(*&p)->`,
-`(c ? p : q)->`), nor one named by a member that is found in a base of a
-class with a dependent base, where a member of the dependent base can hide it
-([class.member.lookup]/4): these have `Unknown`. The routes of the pair have
-the same form as in a `TemplatedClass` record with `No`
+lists the forms). Nor has one that is reached through a data member of a member
+class, which an explicit specialization can declare differently, one that
+another operator gives (`(*&p)->`, `(c ? p : q)->`), or one named by a member
+that is found in a base of a class with a dependent base, where a member of the
+dependent base can hide it ([class.member.lookup]/4): these have `Unknown`. The
+routes of the pair have the same form as in a `TemplatedClass` record with `No`
 (`tests/conformance/written_refs/spec-member-qualifier-data-member-no-dependent-base.cpp`
 pins both). In
 
@@ -26831,9 +26832,8 @@ template <class T> struct C : legacy::B {
 template <> struct C<int>::H { Other *p; };
 ```
 
-`C<int>::g` finds a member `legacy` of `Other`, as in clang 19 and 22. Where
-every such member is one of a local class, which cannot be specialized, the
-record is weaker than necessary: the routes would be proven.
+`C<int>::g` finds a member `legacy` of `Other`, as in clang 19 and 22, so the
+record of `h.p->` has `Unknown`.
 
 **Whether the object's class has a dependent base**
 (`object_dependent_base`). `site` does not say it: `TemplatedClass` covers a
@@ -26844,11 +26844,7 @@ definition's); in the second one it cannot. Only `No` says that no dependent
 base is written, `Unknown` is to be read like `Yes`, and `No` speaks of the
 template's definition: an explicit specialization of a member class
 (`template <> struct A<int>::P { ... };`) can have other bases and members. A
-local class cannot be specialized. For an object reached through a data member
-(`h.m->` with `struct H { P *m; };`) `TemplatedClass` with `No`, too, speaks
-only of the instantiations in which none of the member classes on the path is
-explicitly specialized. Unlike `DependentObject` with `No` it is also written
-where a member of a dependent base can hide the member on the path.
+local class cannot be specialized.
 
 - `Yes`: the class, or a base of it at any depth, has a base of dependent
   type. The type is read as written: a member or local class of the template

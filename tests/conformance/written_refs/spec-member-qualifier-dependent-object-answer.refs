@@ -1,655 +1,655 @@
-14:20-14:21  type  'T' -> T@14:17 in=declval@14:24
-15:31-15:37  nns  'legacy' -> legacy@13:11 in=C@15:27 routes=ord(::->legacy@13:11)
-15:39-15:40  base  'B' -> legacy::B@13:27 q=15:31 in=C@15:27 routes=qual(legacy@13:11->legacy::B@13:27)
-16:11-16:12  type  'C' -> C@15:27 in=C::Self@16:13 how=injected
-17:14-17:20  nns  'legacy' -> legacy@13:11 in=C::H@17:10 routes=ord(::->legacy@13:11)
-17:22-17:23  base  'B' -> legacy::B@13:27 q=17:14 in=C::H@17:10 routes=qual(legacy@13:11->legacy::B@13:27)
-17:26-17:27  type  'C' -> C@15:27 in=C::H::p@17:29 how=injected
-17:32-17:33  type  'T' -> T@15:17 in=C::H::t@17:34
-17:37-17:38  type  'T' -> T@15:17 in=C::H::tp@17:40
-17:46-17:47  type  'T' -> T@15:17 in=C::H::other@17:52
-17:44-17:45  template  'C' -> C@15:27 in=C::H::other@17:52 how=injected
-17:59-17:60  type  'H' -> C::H@17:10 in=C::H::hp@17:62 how=injected
-17:66-17:67  type  'C' -> C@15:27 in=C::H::f@17:69 how=injected
-17:74-17:75  type  'T' -> T@15:17 in=C::H::g@17:76
-17:91-17:92  type  'C' -> C@15:27 in=C::H::r@17:94 how=injected
-17:97-17:101  type  'Self' -> C::Self@16:13 in=C::H::s@17:103
-17:108-17:109  type  'T' -> T@15:17 in=C::H::w@17:112
-17:106-17:107  template  'C' -> C@15:27 in=C::H::w@17:112 how=injected
-17:122-17:123  type  'C' -> C@15:27 in=C::H::st@17:125 how=injected
-17:137-17:138  type  'C' -> C@15:27 in=C::H::(anonymous union at spec-member-qualifier-dependent-object-answer.cpp:17:129)::u@17:140 how=injected
-17:157-17:158  type  'H' -> C::H@17:10 in=C::H::K::h@17:160 how=injected
-17:173-17:174  type  'K' -> C::H::K@17:153 in=k@17:175
-18:16-18:17  base  'T' -> T@15:17 in=C::Dep@18:10
-18:20-18:21  type  'C' -> C@15:27 in=C::Dep::p@18:23 how=injected
-19:14-19:15  type  'C' -> C@15:27 in=C::K::p@19:17 how=injected
-20:14-20:15  base  'T' -> T@15:17 in=C::V@20:10
-20:25-20:26  base  'K' -> C::K@19:10 in=C::V@20:10
-21:15-21:16  base  'V' -> C::V@20:10 in=C::VV@21:10
-22:14-22:15  base  'V' -> C::V@20:10 in=C::W@22:10
-22:24-22:25  nns  'K' -> C::K@19:10 in=C::W::p@22:27
-22:27-22:28  using-decl  'p' -> C::K::p@19:17 q=22:24 in=C::W::p@22:27
-23:25-23:26  type  'V' -> C::V@20:10 in=C::Y::q@23:36
-23:33-23:34  member  'p' -> C::K::p@19:17 in=C::Y::q@23:36 would-be-dep
-23:48-23:49  nns  'V' -> C::V@20:10 in=C::Y::z@23:53
-23:51-23:52  type  'Q' -> (dependent) q=23:48 in=C::Y::z@23:53 dep-lookup=type-member
-24:34-24:35  type  'C' -> C@15:27 in=C::HT::p@24:37 how=injected
-24:40-24:41  type  'U' -> U@24:19 in=C::HT::u@24:43
-25:14-25:15  type  'C' -> C@15:27 in=C::A::a@25:16 how=injected
-25:22-25:23  type  'C' -> C@15:27 in=C::A::b@25:25 how=injected
-26:14-26:15  type  'T' -> T@15:17 in=C::oh@26:23
-26:12-26:13  nns  'C' -> C@15:27 in=C::oh@26:23 how=injected
-26:20-26:21  type  'H' -> (dependent) q=26:12 in=C::oh@26:23 dep-lookup=type-member
-46:14-46:15  type  'H' -> C::H@17:10 in=h@46:16
-46:19-46:22  type  'Dep' -> C::Dep@18:10 in=e@46:23
-46:26-46:27  type  'A' -> C::A@25:10 in=k@46:28
-64:34-64:35  type  'T' -> T@15:17 in=t@64:36
-64:39-64:40  type  'T' -> T@15:17 in=tp@64:42
-64:46-64:47  type  'H' -> C::H@17:10 in=h@64:48
-64:51-64:52  type  'U' -> U@64:19 in=u@64:53
-64:56-64:57  type  'C' -> C@15:27 in=c@64:58 how=injected
-64:61-64:62  type  'C' -> C@15:27 in=p@64:64 how=injected
-64:67-64:68  type  'C' -> C@15:27 in=a@64:70 how=injected
-64:75-64:76  type  'T' -> T@15:17 in=tm@64:81
-64:77-64:78  nns  'C' -> C@15:27 in=tm@64:81 how=injected
-64:96-64:97  type  'T' -> T@15:17 in=oh@64:104
-64:94-64:95  nns  'C' -> C@15:27 in=oh@64:104 how=injected
-64:102-64:103  type  'H' -> (dependent) q=64:94 in=oh@64:104 dep-lookup=type-member
-64:110-64:111  type  'U' -> U@64:19 in=cu@64:114
-64:108-64:109  template  'C' -> C@15:27 in=cu@64:114 how=injected
-64:127-64:128  nns  'T' -> T@15:17 in=x@64:132
-64:130-64:131  type  'X' -> (dependent) q=64:127 in=x@64:132 dep-lookup=type-member
-64:135-64:136  type  'V' -> C::V@20:10 in=v2@64:137
-64:141-64:143  type  'VV' -> C::VV@21:10 in=vv@64:144
-64:148-64:149  type  'W' -> C::W@22:10 in=w2@64:150
-64:154-64:155  type  'Y' -> C::Y@23:10 in=y@64:156
-64:159-64:161  template  'HT' -> C::HT@24:29 in=hi@64:167
-64:174-64:175  type  'U' -> U@64:19 in=hu@64:177
-64:171-64:173  template  'HT' -> C::HT@24:29 in=hu@64:177
-64:181-64:182  type  'A' -> C::A@25:10 in=k@64:183
-136:3-136:4  type  'C' -> C@15:27 in=C::self@136:6 how=injected
-28:16-28:17  type  'C' -> C@15:27 in=C::L::p@28:19 how=injected
-28:22-28:23  type  'L' -> L@28:12 in=C::L::lp@28:25 how=injected
-28:29-28:30  type  'C' -> C@15:27 in=C::L::r@28:32 how=injected
-28:35-28:39  type  'Self' -> C::Self@16:13 in=C::L::s@28:41
-28:46-28:47  type  'T' -> T@15:17 in=C::L::w@28:50
-28:44-28:45  template  'C' -> C@15:27 in=C::L::w@28:50 how=injected
-28:53-28:54  type  'C' -> C@15:27 in=C::L::a@28:55 how=injected
-28:61-28:62  type  'C' -> C@15:27 in=C::L::b@28:64 how=injected
-28:78-28:79  type  'C' -> C@15:27 in=C::L::(anonymous union at spec-member-qualifier-dependent-object-answer.cpp:28:70)::u@28:81 how=injected
-28:98-28:99  type  'C' -> C@15:27 in=C::L::F::p@28:101 how=injected
-29:5-29:6  type  'L' -> L@28:12 in=C::l@29:8
-30:18-30:19  base  'T' -> T@15:17 in=Dep@30:12
-30:22-30:23  type  'C' -> C@15:27 in=C::Dep::p@30:25 how=injected
-31:5-31:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-31:8-31:9  member  'p' -> C::L::p@28:19 in=C::local@27:7 would-be-dep
-31:11-31:17  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-31:19-31:20  nns  'B' -> legacy::B@13:27 q=31:11 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-31:22-31:23  member  'm' -> (dependent) q=31:19 in=C::local@27:7 def=1+base
-31:22-31:23  member  'm' def=legacy::B::m@13:35
-32:5-32:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-32:8-32:10  member  'lp' -> C::L::lp@28:25 in=C::local@27:7 would-be-dep
-32:12-32:13  member  'p' -> C::L::p@28:19 in=C::local@27:7 would-be-dep
-32:15-32:21  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-32:23-32:24  nns  'B' -> legacy::B@13:27 q=32:15 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-32:26-32:27  member  'm' -> (dependent) q=32:23 in=C::local@27:7 def=1+base
-32:26-32:27  member  'm' def=legacy::B::m@13:35
-33:5-33:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-33:8-33:9  member  'r' -> C::L::r@28:32 in=C::local@27:7 would-be-dep
-33:10-33:16  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-33:18-33:19  nns  'B' -> legacy::B@13:27 q=33:10 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-33:21-33:22  member  'm' -> (dependent) q=33:18 in=C::local@27:7 def=1+base
-33:21-33:22  member  'm' def=legacy::B::m@13:35
-34:5-34:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-34:8-34:9  member  's' -> C::L::s@28:41 in=C::local@27:7 would-be-dep
-34:11-34:17  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-34:19-34:20  nns  'B' -> legacy::B@13:27 q=34:11 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-34:22-34:23  member  'm' -> (dependent) q=34:19 in=C::local@27:7 def=1+base
-34:22-34:23  member  'm' def=legacy::B::m@13:35
-35:5-35:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-35:8-35:9  member  'w' -> C::L::w@28:50 in=C::local@27:7 would-be-dep
-35:11-35:17  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-35:19-35:20  nns  'B' -> legacy::B@13:27 q=35:11 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-35:22-35:23  member  'm' -> (dependent) q=35:19 in=C::local@27:7 def=1+base
-35:22-35:23  member  'm' def=legacy::B::m@13:35
-36:5-36:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-36:8-36:9  member  'a' -> C::L::a@28:55 in=C::local@27:7 would-be-dep
-36:11-36:17  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-36:19-36:20  nns  'B' -> legacy::B@13:27 q=36:11 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-36:22-36:23  member  'm' -> (dependent) q=36:19 in=C::local@27:7 def=1+base
-36:22-36:23  member  'm' def=legacy::B::m@13:35
-37:5-37:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-37:8-37:9  member  'a' -> C::L::a@28:55 in=C::local@27:7 would-be-dep
-37:13-37:19  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-37:21-37:22  nns  'B' -> legacy::B@13:27 q=37:13 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-37:24-37:25  member  'm' -> (dependent) q=37:21 in=C::local@27:7 def=1+base
-37:24-37:25  member  'm' def=legacy::B::m@13:35
-38:5-38:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-38:8-38:9  member  'b' -> C::L::b@28:64 in=C::local@27:7 would-be-dep
-38:14-38:20  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-38:22-38:23  nns  'B' -> legacy::B@13:27 q=38:14 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-38:25-38:26  member  'm' -> (dependent) q=38:22 in=C::local@27:7 def=1+base
-38:25-38:26  member  'm' def=legacy::B::m@13:35
-39:5-39:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-39:8-39:9  member  'u' -> C::L::(anonymous union at spec-member-qualifier-dependent-object-answer.cpp:28:70)::u@28:81 in=C::local@27:7 would-be-dep
-39:11-39:17  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-39:19-39:20  nns  'B' -> legacy::B@13:27 q=39:11 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-39:22-39:23  member  'm' -> (dependent) q=39:19 in=C::local@27:7 def=1+base
-39:22-39:23  member  'm' def=legacy::B::m@13:35
-40:5-40:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-40:8-40:9  member  'f' -> C::L::f@28:106 in=C::local@27:7 would-be-dep
-40:10-40:11  member  'p' -> C::L::F::p@28:101 in=C::local@27:7 would-be-dep
-40:13-40:19  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-40:21-40:22  nns  'B' -> legacy::B@13:27 q=40:13 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-40:24-40:25  member  'm' -> (dependent) q=40:21 in=C::local@27:7 def=1+base
-40:24-40:25  member  'm' def=legacy::B::m@13:35
-41:7-41:8  expr  'l' -> C::l@29:8 in=C::local@27:7
-41:10-41:11  member  'p' -> C::L::p@28:19 in=C::local@27:7 would-be-dep
-41:13-41:19  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-41:21-41:22  nns  'B' -> legacy::B@13:27 q=41:13 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-41:24-41:25  member  'm' -> (dependent) q=41:21 in=C::local@27:7 def=1+base
-41:24-41:25  member  'm' def=legacy::B::m@13:35
-42:5-42:6  expr  'l' -> C::l@29:8 in=C::local@27:7
-42:8-42:9  member  'p' -> C::L::p@28:19 in=C::local@27:7 would-be-dep
-42:13-42:19  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-42:21-42:22  nns  'B' -> legacy::B@13:27 q=42:13 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-42:24-42:25  member  'm' -> (dependent) q=42:21 in=C::local@27:7 def=1+base
-42:24-42:25  member  'm' def=legacy::B::m@13:35
-43:5-43:6  expr  'e' -> C::e@30:30 in=C::local@27:7
-43:7-43:8  member  'p' -> C::Dep::p@30:25 in=C::local@27:7 would-be-dep
-43:10-43:16  nns  'legacy' -> legacy@13:11 in=C::local@27:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-43:18-43:19  nns  'B' -> legacy::B@13:27 q=43:10 in=C::local@27:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-43:21-43:22  member  'm' -> (dependent) q=43:18 in=C::local@27:7 def=1+base
-43:21-43:22  member  'm' def=legacy::B::m@13:35
-47:16-47:17  type  'C' -> C@15:27 in=C::L::p@47:19 how=injected
-47:22-47:23  type  'H' -> C::H@17:10 in=C::L::h@47:25
-48:5-48:6  expr  'h' -> h@46:16 in=C::member@46:7
-48:7-48:8  member  'p' -> C::H::p@17:29 in=C::member@46:7 would-be-dep
-48:10-48:16  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-48:18-48:19  nns  'B' -> legacy::B@13:27 q=48:10 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-48:21-48:22  member  'm' -> (dependent) q=48:18 in=C::member@46:7 def=1+base
-48:21-48:22  member  'm' def=legacy::B::m@13:35
-49:5-49:6  expr  'h' -> h@46:16 in=C::member@46:7
-49:7-49:9  member  'hp' -> C::H::hp@17:62 in=C::member@46:7 would-be-dep
-49:11-49:12  member  'p' -> C::H::p@17:29 in=C::member@46:7 would-be-dep
-49:14-49:20  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-49:22-49:23  nns  'B' -> legacy::B@13:27 q=49:14 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-49:25-49:26  member  'm' -> (dependent) q=49:22 in=C::member@46:7 def=1+base
-49:25-49:26  member  'm' def=legacy::B::m@13:35
-50:5-50:6  expr  'h' -> h@46:16 in=C::member@46:7
-50:7-50:8  member  'r' -> C::H::r@17:94 in=C::member@46:7 would-be-dep
-50:9-50:15  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-50:17-50:18  nns  'B' -> legacy::B@13:27 q=50:9 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-50:20-50:21  member  'm' -> (dependent) q=50:17 in=C::member@46:7 def=1+base
-50:20-50:21  member  'm' def=legacy::B::m@13:35
-51:5-51:6  expr  'h' -> h@46:16 in=C::member@46:7
-51:7-51:8  member  's' -> C::H::s@17:103 in=C::member@46:7 would-be-dep
-51:10-51:16  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-51:18-51:19  nns  'B' -> legacy::B@13:27 q=51:10 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-51:21-51:22  member  'm' -> (dependent) q=51:18 in=C::member@46:7 def=1+base
-51:21-51:22  member  'm' def=legacy::B::m@13:35
-52:5-52:6  expr  'h' -> h@46:16 in=C::member@46:7
-52:7-52:8  member  'w' -> C::H::w@17:112 in=C::member@46:7 would-be-dep
-52:10-52:16  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-52:18-52:19  nns  'B' -> legacy::B@13:27 q=52:10 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-52:21-52:22  member  'm' -> (dependent) q=52:18 in=C::member@46:7 def=1+base
-52:21-52:22  member  'm' def=legacy::B::m@13:35
-53:5-53:6  expr  'h' -> h@46:16 in=C::member@46:7
-53:7-53:9  member  'st' -> C::H::st@17:125 in=C::member@46:7 would-be-dep
-53:11-53:17  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-53:19-53:20  nns  'B' -> legacy::B@13:27 q=53:11 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-53:22-53:23  member  'm' -> (dependent) q=53:19 in=C::member@46:7 def=1+base
-53:22-53:23  member  'm' def=legacy::B::m@13:35
-54:5-54:6  expr  'h' -> h@46:16 in=C::member@46:7
-54:7-54:8  member  'u' -> C::H::(anonymous union at spec-member-qualifier-dependent-object-answer.cpp:17:129)::u@17:140 in=C::member@46:7 would-be-dep
-54:10-54:16  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-54:18-54:19  nns  'B' -> legacy::B@13:27 q=54:10 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-54:21-54:22  member  'm' -> (dependent) q=54:18 in=C::member@46:7 def=1+base
-54:21-54:22  member  'm' def=legacy::B::m@13:35
-55:5-55:6  expr  'e' -> e@46:23 in=C::member@46:7
-55:7-55:8  member  'p' -> C::Dep::p@18:23 in=C::member@46:7 would-be-dep
-55:10-55:16  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-55:18-55:19  nns  'B' -> legacy::B@13:27 q=55:10 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-55:21-55:22  member  'm' -> (dependent) q=55:18 in=C::member@46:7 def=1+base
-55:21-55:22  member  'm' def=legacy::B::m@13:35
-56:5-56:6  expr  'l' -> C::l@47:30 in=C::member@46:7
-56:7-56:8  member  'h' -> C::L::h@47:25 in=C::member@46:7 would-be-dep
-56:10-56:11  member  'p' -> C::H::p@17:29 in=C::member@46:7 would-be-dep
-56:13-56:19  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-56:21-56:22  nns  'B' -> legacy::B@13:27 q=56:13 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-56:24-56:25  member  'm' -> (dependent) q=56:21 in=C::member@46:7 def=1+base
-56:24-56:25  member  'm' def=legacy::B::m@13:35
-57:7-57:8  expr  'h' -> h@46:16 in=C::member@46:7
-57:9-57:10  member  'p' -> C::H::p@17:29 in=C::member@46:7 would-be-dep
-57:12-57:18  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-57:20-57:21  nns  'B' -> legacy::B@13:27 q=57:12 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-57:23-57:24  member  'm' -> (dependent) q=57:20 in=C::member@46:7 def=1+base
-57:23-57:24  member  'm' def=legacy::B::m@13:35
-58:5-58:6  expr  'h' -> h@46:16 in=C::member@46:7
-58:7-58:8  member  'p' -> C::H::p@17:29 in=C::member@46:7 would-be-dep
-58:12-58:18  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-58:20-58:21  nns  'B' -> legacy::B@13:27 q=58:12 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-58:23-58:24  member  'm' -> (dependent) q=58:20 in=C::member@46:7 def=1+base
-58:23-58:24  member  'm' def=legacy::B::m@13:35
-59:5-59:6  expr  'k' -> k@46:28 in=C::member@46:7
-59:7-59:8  member  'a' -> C::A::a@25:16 in=C::member@46:7 would-be-dep
-59:10-59:16  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-59:18-59:19  nns  'B' -> legacy::B@13:27 q=59:10 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-59:21-59:22  member  'm' -> (dependent) q=59:18 in=C::member@46:7 def=1+base
-59:21-59:22  member  'm' def=legacy::B::m@13:35
-60:5-60:6  expr  'k' -> k@46:28 in=C::member@46:7
-60:7-60:8  member  'a' -> C::A::a@25:16 in=C::member@46:7 would-be-dep
-60:12-60:18  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-60:20-60:21  nns  'B' -> legacy::B@13:27 q=60:12 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-60:23-60:24  member  'm' -> (dependent) q=60:20 in=C::member@46:7 def=1+base
-60:23-60:24  member  'm' def=legacy::B::m@13:35
-61:5-61:6  expr  'k' -> k@46:28 in=C::member@46:7
-61:7-61:8  member  'b' -> C::A::b@25:25 in=C::member@46:7 would-be-dep
-61:13-61:19  nns  'legacy' -> legacy@13:11 in=C::member@46:7 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-61:21-61:22  nns  'B' -> legacy::B@13:27 q=61:13 in=C::member@46:7 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-61:24-61:25  member  'm' -> (dependent) q=61:21 in=C::member@46:7 def=1+base
-61:24-61:25  member  'm' def=legacy::B::m@13:35
-65:17-65:18  base  'T' -> T@15:17 in=LV@65:12
-65:28-65:29  base  'K' -> C::K@19:10 in=LV@65:12
-66:16-66:17  type  'C' -> C@15:27 in=C::L::p@66:19 how=injected
-66:22-66:23  type  'T' -> T@15:17 in=C::L::t@66:25
-66:28-66:29  type  'L' -> L@66:12 in=C::L::l@66:31 how=injected
-67:5-67:6  expr  'l' -> C::l@66:36 in=C::unknown@64:26
-67:7-67:8  member  't' -> C::L::t@66:25 in=C::unknown@64:26 would-be-dep
-67:10-67:16  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-67:18-67:19  nns  'B' -> legacy::B@13:27 q=67:10 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-67:21-67:22  member  'm' -> (dependent) q=67:18 in=C::unknown@64:26
-68:8-68:9  expr  'l' -> C::l@66:36 in=C::unknown@64:26
-68:10-68:11  member  'p' -> C::L::p@66:19 in=C::unknown@64:26 would-be-dep
-68:14-68:20  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-68:22-68:23  nns  'B' -> legacy::B@13:27 q=68:14 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-68:25-68:26  member  'm' -> (dependent) q=68:22 in=C::unknown@64:26 def=1+base
-68:25-68:26  member  'm' def=legacy::B::m@13:35
-69:6-69:7  expr  'l' -> C::l@66:36 in=C::unknown@64:26
-69:8-69:9  member  'p' -> C::L::p@66:19 in=C::unknown@64:26 would-be-dep
-69:16-69:22  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-69:24-69:25  nns  'B' -> legacy::B@13:27 q=69:16 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-69:27-69:28  member  'm' -> (dependent) q=69:24 in=C::unknown@64:26
-69:14-69:16  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-70:5-70:6  expr  'l' -> C::l@66:36 in=C::unknown@64:26
-70:7-70:8  member  'l' -> C::L::l@66:31 in=C::unknown@64:26 would-be-dep
-70:10-70:11  member  'l' -> C::L::l@66:31 in=C::unknown@64:26 would-be-dep
-70:13-70:14  member  't' -> C::L::t@66:25 in=C::unknown@64:26 would-be-dep
-70:16-70:22  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-70:24-70:25  nns  'B' -> legacy::B@13:27 q=70:16 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-70:27-70:28  member  'm' -> (dependent) q=70:24 in=C::unknown@64:26
-71:5-71:7  expr  'v2' -> v2@64:137 in=C::unknown@64:26
-71:8-71:9  member  'p' -> C::K::p@19:17 in=C::unknown@64:26 would-be-dep
-71:11-71:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-71:19-71:20  nns  'B' -> legacy::B@13:27 q=71:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-71:22-71:23  member  'm' -> (dependent) q=71:19 in=C::unknown@64:26 def=1+base
-71:22-71:23  member  'm' def=legacy::B::m@13:35
-72:5-72:7  expr  'vv' -> vv@64:144 in=C::unknown@64:26
-72:8-72:9  member  'p' -> C::K::p@19:17 in=C::unknown@64:26 would-be-dep
-72:11-72:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-72:19-72:20  nns  'B' -> legacy::B@13:27 q=72:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-72:22-72:23  member  'm' -> (dependent) q=72:19 in=C::unknown@64:26 def=1+base
-72:22-72:23  member  'm' def=legacy::B::m@13:35
-73:5-73:7  expr  'w2' -> w2@64:150 in=C::unknown@64:26
-73:8-73:9  member  'p' -> C::K::p@19:17 found=C::W::p@22:27 in=C::unknown@64:26 would-be-dep routes=member(C::W@22:10->C::W::p@22:27)
-73:11-73:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-73:19-73:20  nns  'B' -> legacy::B@13:27 q=73:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-73:22-73:23  member  'm' -> (dependent) q=73:19 in=C::unknown@64:26 def=1+base
-73:22-73:23  member  'm' def=legacy::B::m@13:35
-74:5-74:7  expr  'lv' -> C::lv@65:34 in=C::unknown@64:26
-74:8-74:9  member  'p' -> C::K::p@19:17 in=C::unknown@64:26 would-be-dep
-74:11-74:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-74:19-74:20  nns  'B' -> legacy::B@13:27 q=74:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-74:22-74:23  member  'm' -> (dependent) q=74:19 in=C::unknown@64:26 def=1+base
-74:22-74:23  member  'm' def=legacy::B::m@13:35
-75:5-75:6  expr  'y' -> y@64:156 in=C::unknown@64:26
-75:7-75:8  member  'q' -> C::Y::q@23:36 in=C::unknown@64:26 would-be-dep
-75:10-75:16  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-75:18-75:19  nns  'B' -> legacy::B@13:27 q=75:10 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-75:21-75:22  member  'm' -> (dependent) q=75:18 in=C::unknown@64:26
-75:8-75:10  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-76:5-76:6  expr  'y' -> y@64:156 in=C::unknown@64:26
-76:7-76:8  member  'z' -> C::Y::z@23:53 in=C::unknown@64:26 would-be-dep
-76:10-76:16  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-76:18-76:19  nns  'B' -> legacy::B@13:27 q=76:10 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-76:21-76:22  member  'm' -> (dependent) q=76:18 in=C::unknown@64:26
-76:8-76:10  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-77:5-77:7  expr  'hi' -> hi@64:167 in=C::unknown@64:26
-77:8-77:9  member  'p' -> (dependent) in=C::unknown@64:26
-77:11-77:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-77:19-77:20  nns  'B' -> legacy::B@13:27 q=77:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-77:22-77:23  member  'm' -> (dependent) q=77:19 in=C::unknown@64:26
-77:9-77:11  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-78:5-78:7  expr  'hi' -> hi@64:167 in=C::unknown@64:26
-78:8-78:9  member  'u' -> (dependent) in=C::unknown@64:26
-78:11-78:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-78:19-78:20  nns  'B' -> legacy::B@13:27 q=78:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-78:22-78:23  member  'm' -> (dependent) q=78:19 in=C::unknown@64:26
-78:9-78:11  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-79:5-79:7  expr  'hu' -> hu@64:177 in=C::unknown@64:26
-79:8-79:9  member  'p' -> (dependent) in=C::unknown@64:26
-79:11-79:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-79:19-79:20  nns  'B' -> legacy::B@13:27 q=79:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-79:22-79:23  member  'm' -> (dependent) q=79:19 in=C::unknown@64:26
-79:9-79:11  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-80:5-80:6  expr  'k' -> k@64:183 in=C::unknown@64:26
-80:7-80:8  member  'a' -> C::A::a@25:16 in=C::unknown@64:26 would-be-dep
-80:9-80:10  expr  't' -> t@64:36 in=C::unknown@64:26
-80:12-80:18  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-80:20-80:21  nns  'B' -> legacy::B@13:27 q=80:12 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-80:23-80:24  member  'm' -> (dependent) q=80:20 in=C::unknown@64:26
-81:5-81:6  expr  'k' -> k@64:183 in=C::unknown@64:26
-81:7-81:8  member  'b' -> C::A::b@25:25 in=C::unknown@64:26 would-be-dep
-81:9-81:10  expr  'h' -> h@64:48 in=C::unknown@64:26
-81:11-81:12  member  'p' -> C::H::p@17:29 in=C::unknown@64:26 would-be-dep
-81:15-81:16  expr  'p' -> p@64:64 in=C::unknown@64:26
-81:19-81:25  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-81:27-81:28  nns  'B' -> legacy::B@13:27 q=81:19 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-81:30-81:31  member  'm' -> (dependent) q=81:27 in=C::unknown@64:26
-81:17-81:19  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-82:8-82:9  expr  'p' -> p@64:64 in=C::unknown@64:26
-82:12-82:18  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-82:20-82:21  nns  'B' -> legacy::B@13:27 q=82:12 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-82:23-82:24  member  'm' -> (dependent) q=82:20 in=C::unknown@64:26 def=1+base
-82:23-82:24  member  'm' def=legacy::B::m@13:35
-83:8-83:9  expr  'h' -> h@64:48 in=C::unknown@64:26
-83:10-83:11  member  'p' -> C::H::p@17:29 in=C::unknown@64:26 would-be-dep
-83:14-83:20  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-83:22-83:23  nns  'B' -> legacy::B@13:27 q=83:14 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-83:25-83:26  member  'm' -> (dependent) q=83:22 in=C::unknown@64:26 def=1+base
-83:25-83:26  member  'm' def=legacy::B::m@13:35
-84:6-84:7  expr  'h' -> h@64:48 in=C::unknown@64:26
-84:8-84:9  member  'p' -> C::H::p@17:29 in=C::unknown@64:26 would-be-dep
-84:16-84:22  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-84:24-84:25  nns  'B' -> legacy::B@13:27 q=84:16 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-84:27-84:28  member  'm' -> (dependent) q=84:24 in=C::unknown@64:26
-84:14-84:16  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-85:9-85:10  expr  'p' -> p@64:64 in=C::unknown@64:26
-85:13-85:19  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-85:21-85:22  nns  'B' -> legacy::B@13:27 q=85:13 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-85:24-85:25  member  'm' -> (dependent) q=85:21 in=C::unknown@64:26
-85:11-85:13  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-86:6-86:7  expr  'p' -> p@64:64 in=C::unknown@64:26
-86:10-86:11  expr  'p' -> p@64:64 in=C::unknown@64:26
-86:14-86:15  expr  'h' -> h@64:48 in=C::unknown@64:26
-86:16-86:17  member  'p' -> C::H::p@17:29 in=C::unknown@64:26 would-be-dep
-86:20-86:26  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-86:28-86:29  nns  'B' -> legacy::B@13:27 q=86:20 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-86:31-86:32  member  'm' -> (dependent) q=86:28 in=C::unknown@64:26
-86:18-86:20  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-87:6-87:7  expr  'p' -> p@64:64 in=C::unknown@64:26
-87:10-87:11  expr  'h' -> h@64:48 in=C::unknown@64:26
-87:12-87:13  member  'p' -> C::H::p@17:29 in=C::unknown@64:26 would-be-dep
-87:16-87:22  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-87:24-87:25  nns  'B' -> legacy::B@13:27 q=87:16 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-87:27-87:28  member  'm' -> (dependent) q=87:24 in=C::unknown@64:26
-87:14-87:16  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-88:5-88:6  expr  'a' -> a@64:70 in=C::unknown@64:26
-88:7-88:8  expr  'h' -> h@64:48 in=C::unknown@64:26
-88:9-88:10  member  'p' -> C::H::p@17:29 in=C::unknown@64:26 would-be-dep
-88:13-88:14  expr  'p' -> p@64:64 in=C::unknown@64:26
-88:17-88:23  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-88:25-88:26  nns  'B' -> legacy::B@13:27 q=88:17 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-88:28-88:29  member  'm' -> (dependent) q=88:25 in=C::unknown@64:26
-88:15-88:17  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-89:5-89:6  expr  't' -> t@64:36 in=C::unknown@64:26
-89:7-89:13  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-89:15-89:16  nns  'B' -> legacy::B@13:27 q=89:7 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-89:18-89:19  member  'm' -> (dependent) q=89:15 in=C::unknown@64:26
-90:5-90:7  expr  'tp' -> tp@64:42 in=C::unknown@64:26
-90:9-90:15  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-90:17-90:18  nns  'B' -> legacy::B@13:27 q=90:9 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-90:20-90:21  member  'm' -> (dependent) q=90:17 in=C::unknown@64:26
-91:5-91:6  expr  'h' -> h@64:48 in=C::unknown@64:26
-91:7-91:8  member  't' -> C::H::t@17:34 in=C::unknown@64:26 would-be-dep
-91:9-91:15  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-91:17-91:18  nns  'B' -> legacy::B@13:27 q=91:9 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-91:20-91:21  member  'm' -> (dependent) q=91:17 in=C::unknown@64:26
-92:5-92:6  expr  'h' -> h@64:48 in=C::unknown@64:26
-92:7-92:9  member  'tp' -> C::H::tp@17:40 in=C::unknown@64:26 would-be-dep
-92:11-92:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-92:19-92:20  nns  'B' -> legacy::B@13:27 q=92:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-92:22-92:23  member  'm' -> (dependent) q=92:19 in=C::unknown@64:26
-93:5-93:6  expr  'h' -> h@64:48 in=C::unknown@64:26
-93:7-93:12  member  'other' -> C::H::other@17:52 in=C::unknown@64:26 would-be-dep
-93:14-93:20  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-93:22-93:23  nns  'B' -> legacy::B@13:27 q=93:14 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-93:25-93:26  member  'm' -> (dependent) q=93:22 in=C::unknown@64:26
-94:5-94:6  expr  'h' -> h@64:48 in=C::unknown@64:26
-94:7-94:8  member  't' -> C::H::t@17:34 in=C::unknown@64:26 would-be-dep
-94:9-94:10  member  'p' -> (dependent) in=C::unknown@64:26
-94:12-94:18  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-94:20-94:21  nns  'B' -> legacy::B@13:27 q=94:12 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-94:23-94:24  member  'm' -> (dependent) q=94:20 in=C::unknown@64:26
-94:10-94:12  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-95:13-95:14  type  'T' -> T@15:17 in=C::unknown@64:26
-95:5-95:12  expr  'declval' -> (dependent) in=C::unknown@64:26 def=1+adl
-95:5-95:12  expr  'declval' def=declval@14:24
-95:18-95:24  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-95:26-95:27  nns  'B' -> legacy::B@13:27 q=95:18 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-95:29-95:30  member  'm' -> (dependent) q=95:26 in=C::unknown@64:26
-96:13-96:14  type  'T' -> T@15:17 in=C::unknown@64:26
-96:5-96:12  expr  'declval' -> (dependent) in=C::unknown@64:26 def=1+adl
-96:5-96:12  expr  'declval' def=declval@14:24
-96:19-96:25  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-96:27-96:28  nns  'B' -> legacy::B@13:27 q=96:19 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-96:30-96:31  member  'm' -> (dependent) q=96:27 in=C::unknown@64:26
-96:17-96:19  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-97:5-97:6  expr  'x' -> x@64:132 in=C::unknown@64:26
-97:7-97:13  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-97:15-97:16  nns  'B' -> legacy::B@13:27 q=97:7 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-97:18-97:19  member  'm' -> (dependent) q=97:15 in=C::unknown@64:26
-98:5-98:6  expr  'x' -> x@64:132 in=C::unknown@64:26
-98:7-98:8  member  'p' -> (dependent) in=C::unknown@64:26
-98:10-98:16  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-98:18-98:19  nns  'B' -> legacy::B@13:27 q=98:10 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-98:21-98:22  member  'm' -> (dependent) q=98:18 in=C::unknown@64:26
-98:8-98:10  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-99:5-99:7  expr  'oh' -> oh@64:104 in=C::unknown@64:26
-99:8-99:9  member  'p' -> (dependent) in=C::unknown@64:26
-99:11-99:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-99:19-99:20  nns  'B' -> legacy::B@13:27 q=99:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-99:22-99:23  member  'm' -> (dependent) q=99:19 in=C::unknown@64:26
-99:9-99:11  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-100:11-100:13  member  'oh' -> C::oh@26:23 in=C::unknown@64:26 would-be-dep
-100:17-100:18  member  'p' -> (dependent) in=C::unknown@64:26
-100:15-100:17  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-100:20-100:26  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-100:28-100:29  nns  'B' -> legacy::B@13:27 q=100:20 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-100:31-100:32  member  'm' -> (dependent) q=100:28 in=C::unknown@64:26
-100:18-100:20  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-101:5-101:6  expr  'h' -> h@64:48 in=C::unknown@64:26
-101:7-101:8  member  'f' -> C::H::f@17:69 in=C::unknown@64:26 would-be-dep
-101:12-101:18  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-101:20-101:21  nns  'B' -> legacy::B@13:27 q=101:12 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-101:23-101:24  member  'm' -> (dependent) q=101:20 in=C::unknown@64:26
-101:10-101:12  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-102:5-102:6  expr  'h' -> h@64:48 in=C::unknown@64:26
-102:7-102:8  member  'g' -> C::H::g@17:76 in=C::unknown@64:26 would-be-dep
-102:11-102:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-102:19-102:20  nns  'B' -> legacy::B@13:27 q=102:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-102:22-102:23  member  'm' -> (dependent) q=102:19 in=C::unknown@64:26
-103:5-103:6  expr  'h' -> h@64:48 in=C::unknown@64:26
-103:7-103:8  member  'd' -> C::H::d@17:86 in=C::unknown@64:26 would-be-dep
-103:11-103:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-103:19-103:20  nns  'B' -> legacy::B@13:27 q=103:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-103:22-103:23  member  'm' -> (dependent) q=103:19 in=C::unknown@64:26
-104:14-104:15  expr  'h' -> h@64:48 in=C::v@104:10
-104:16-104:17  member  'p' -> C::H::p@17:29 in=C::v@104:10 would-be-dep
-105:5-105:6  expr  'v' -> C::v@104:10 in=C::unknown@64:26
-105:8-105:14  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-105:16-105:17  nns  'B' -> legacy::B@13:27 q=105:8 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-105:19-105:20  member  'm' -> (dependent) q=105:16 in=C::unknown@64:26
-105:6-105:8  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-106:16-106:17  expr  'h' -> h@64:48 in=C::w@106:11
-106:18-106:19  member  'p' -> C::H::p@17:29 in=C::w@106:11 would-be-dep
-107:5-107:6  expr  'w' -> C::w@106:11 in=C::unknown@64:26
-107:7-107:13  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-107:15-107:16  nns  'B' -> legacy::B@13:27 q=107:7 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-107:18-107:19  member  'm' -> (dependent) q=107:15 in=C::unknown@64:26
-108:14-108:15  expr  'h' -> h@64:48 in=C::z@108:19
-108:16-108:17  member  'p' -> C::H::p@17:29 in=C::z@108:19 would-be-dep
-108:23-108:24  expr  'h' -> h@64:48 in=C::z@108:19
-108:25-108:26  member  'p' -> C::H::p@17:29 in=C::z@108:19 would-be-dep
-109:5-109:6  expr  'z' -> C::z@108:19 in=C::unknown@64:26
-109:8-109:14  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-109:16-109:17  nns  'B' -> legacy::B@13:27 q=109:8 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-109:19-109:20  member  'm' -> (dependent) q=109:16 in=C::unknown@64:26
-109:6-109:8  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-110:5-110:7  expr  'cu' -> cu@64:114 in=C::unknown@64:26
-110:9-110:15  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-110:17-110:18  nns  'B' -> legacy::B@13:27 q=110:9 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-110:20-110:21  member  'm' -> (dependent) q=110:17 in=C::unknown@64:26
-111:5-111:7  expr  'cu' -> cu@64:114 in=C::unknown@64:26
-111:9-111:13  member  'self' -> (dependent) in=C::unknown@64:26
-111:17-111:23  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-111:25-111:26  nns  'B' -> legacy::B@13:27 q=111:17 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-111:28-111:29  member  'm' -> (dependent) q=111:25 in=C::unknown@64:26
-111:15-111:17  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-112:13-112:15  expr  'tm' -> tm@64:81 in=C::unknown@64:26
-112:17-112:23  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-112:25-112:26  nns  'B' -> legacy::B@13:27 q=112:17 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-112:28-112:29  member  'm' -> (dependent) q=112:25 in=C::unknown@64:26
-113:6-113:7  expr  't' -> t@64:36 in=C::unknown@64:26
-113:9-113:10  expr  'p' -> p@64:64 in=C::unknown@64:26
-113:7-113:8  operator  ',' -> (dependent) in=C::unknown@64:26 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-113:13-113:19  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-113:21-113:22  nns  'B' -> legacy::B@13:27 q=113:13 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-113:24-113:25  member  'm' -> (dependent) q=113:21 in=C::unknown@64:26
-113:11-113:13  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-114:6-114:7  expr  'p' -> p@64:64 in=C::unknown@64:26
-114:10-114:11  expr  't' -> t@64:36 in=C::unknown@64:26
-114:8-114:9  operator  '+' -> (dependent) in=C::unknown@64:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-114:14-114:20  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-114:22-114:23  nns  'B' -> legacy::B@13:27 q=114:14 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-114:25-114:26  member  'm' -> (dependent) q=114:22 in=C::unknown@64:26
-114:12-114:14  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-115:6-115:7  expr  'p' -> p@64:64 in=C::unknown@64:26
-115:10-115:11  expr  'p' -> p@64:64 in=C::unknown@64:26
-115:14-115:15  expr  't' -> t@64:36 in=C::unknown@64:26
-115:18-115:24  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-115:26-115:27  nns  'B' -> legacy::B@13:27 q=115:18 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-115:29-115:30  member  'm' -> (dependent) q=115:26 in=C::unknown@64:26
-115:16-115:18  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-116:6-116:7  expr  't' -> t@64:36 in=C::unknown@64:26
-116:10-116:11  expr  'p' -> p@64:64 in=C::unknown@64:26
-116:8-116:9  operator  '=' -> (dependent) in=C::unknown@64:26 search=operator=:per-instantiation(member)
-116:14-116:20  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-116:22-116:23  nns  'B' -> legacy::B@13:27 q=116:14 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-116:25-116:26  member  'm' -> (dependent) q=116:22 in=C::unknown@64:26
-116:12-116:14  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-117:5-117:6  expr  'a' -> a@64:70 in=C::unknown@64:26
-117:7-117:8  expr  't' -> t@64:36 in=C::unknown@64:26
-117:11-117:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-117:19-117:20  nns  'B' -> legacy::B@13:27 q=117:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-117:22-117:23  member  'm' -> (dependent) q=117:19 in=C::unknown@64:26
-117:9-117:11  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-118:5-118:6  expr  'a' -> a@64:70 in=C::unknown@64:26
-118:7-118:8  expr  'u' -> u@64:53 in=C::unknown@64:26
-118:11-118:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-118:19-118:20  nns  'B' -> legacy::B@13:27 q=118:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-118:22-118:23  member  'm' -> (dependent) q=118:19 in=C::unknown@64:26
-118:9-118:11  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-119:5-119:6  expr  'a' -> a@64:70 in=C::unknown@64:26
-119:7-119:8  expr  'h' -> h@64:48 in=C::unknown@64:26
-119:9-119:10  member  't' -> C::H::t@17:34 in=C::unknown@64:26 would-be-dep
-119:13-119:19  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-119:21-119:22  nns  'B' -> legacy::B@13:27 q=119:13 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-119:24-119:25  member  'm' -> (dependent) q=119:21 in=C::unknown@64:26
-119:11-119:13  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-120:7-120:8  expr  'c' -> c@64:58 in=C::unknown@64:26
-120:6-120:7  operator  '&' -> (dependent) in=C::unknown@64:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
-120:11-120:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-120:19-120:20  nns  'B' -> legacy::B@13:27 q=120:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-120:22-120:23  member  'm' -> (dependent) q=120:19 in=C::unknown@64:26
-120:9-120:11  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-121:8-121:9  expr  'h' -> h@64:48 in=C::unknown@64:26
-121:10-121:11  member  'p' -> C::H::p@17:29 in=C::unknown@64:26 would-be-dep
-121:6-121:7  operator  '&' -> (dependent) in=C::unknown@64:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
-121:14-121:20  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-121:22-121:23  nns  'B' -> legacy::B@13:27 q=121:14 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-121:25-121:26  member  'm' -> (dependent) q=121:22 in=C::unknown@64:26
-121:12-121:14  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-122:6-122:7  expr  'c' -> c@64:58 in=C::unknown@64:26
-122:9-122:10  expr  'p' -> p@64:64 in=C::unknown@64:26
-122:7-122:8  operator  ',' -> (dependent) in=C::unknown@64:26 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-122:13-122:19  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-122:21-122:22  nns  'B' -> legacy::B@13:27 q=122:13 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-122:24-122:25  member  'm' -> (dependent) q=122:21 in=C::unknown@64:26
-122:11-122:13  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-123:6-123:7  expr  'h' -> h@64:48 in=C::unknown@64:26
-123:9-123:10  expr  'p' -> p@64:64 in=C::unknown@64:26
-123:7-123:8  operator  ',' -> (dependent) in=C::unknown@64:26 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-123:13-123:19  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-123:21-123:22  nns  'B' -> legacy::B@13:27 q=123:13 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-123:24-123:25  member  'm' -> (dependent) q=123:21 in=C::unknown@64:26
-123:11-123:13  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-124:6-124:7  expr  'p' -> p@64:64 in=C::unknown@64:26
-124:9-124:10  expr  'c' -> c@64:58 in=C::unknown@64:26
-124:7-124:8  operator  ',' -> (dependent) in=C::unknown@64:26 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-124:12-124:18  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-124:20-124:21  nns  'B' -> legacy::B@13:27 q=124:12 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-124:23-124:24  member  'm' -> (dependent) q=124:20 in=C::unknown@64:26
-125:6-125:7  expr  'c' -> c@64:58 in=C::unknown@64:26
-125:10-125:11  expr  'c' -> c@64:58 in=C::unknown@64:26
-125:8-125:9  operator  '=' -> (dependent) in=C::unknown@64:26 search=operator=:per-instantiation(member)
-125:13-125:19  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-125:21-125:22  nns  'B' -> legacy::B@13:27 q=125:13 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-125:24-125:25  member  'm' -> (dependent) q=125:21 in=C::unknown@64:26
-126:6-126:7  expr  'c' -> c@64:58 in=C::unknown@64:26
-126:8-126:9  operator  '+' -> (dependent) in=C::unknown@64:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-126:14-126:20  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-126:22-126:23  nns  'B' -> legacy::B@13:27 q=126:14 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-126:25-126:26  member  'm' -> (dependent) q=126:22 in=C::unknown@64:26
-126:12-126:14  operator  '->' -> (dependent) in=C::unknown@64:26 search=operator->:per-instantiation(member)
-127:7-127:8  expr  'c' -> c@64:58 in=C::unknown@64:26
-127:6-127:7  operator  '*' -> (dependent) in=C::unknown@64:26 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
-127:10-127:16  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-127:18-127:19  nns  'B' -> legacy::B@13:27 q=127:10 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-127:21-127:22  member  'm' -> (dependent) q=127:18 in=C::unknown@64:26
-128:8-128:9  expr  'c' -> c@64:58 in=C::unknown@64:26
-128:6-128:8  operator  '++' -> (dependent) in=C::unknown@64:26 search=operator++:unqualified+per-instantiation(member,adl) def=0+adl
-128:11-128:17  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-128:19-128:20  nns  'B' -> legacy::B@13:27 q=128:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-128:22-128:23  member  'm' -> (dependent) q=128:19 in=C::unknown@64:26
-129:5-129:6  expr  'c' -> c@64:58 in=C::unknown@64:26
-129:6-129:7  operator  '[' -> (dependent) close=129:8 in=C::unknown@64:26 search=operator[]:per-instantiation(member)
-129:10-129:16  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-129:18-129:19  nns  'B' -> legacy::B@13:27 q=129:10 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-129:21-129:22  member  'm' -> (dependent) q=129:18 in=C::unknown@64:26
-130:8-130:9  expr  't' -> t@64:36 in=C::unknown@64:26
-130:14-130:20  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-130:22-130:23  nns  'B' -> legacy::B@13:27 q=130:14 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-130:25-130:26  member  'm' -> (dependent) q=130:22 in=C::unknown@64:26
-131:17-131:18  type  'T' -> T@15:17 in=C::unknown@64:26
-131:22-131:23  expr  'h' -> h@64:48 in=C::unknown@64:26
-131:24-131:25  member  'p' -> C::H::p@17:29 in=C::unknown@64:26 would-be-dep
-131:28-131:34  nns  'legacy' -> legacy@13:11 in=C::unknown@64:26 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-131:36-131:37  nns  'B' -> legacy::B@13:27 q=131:28 in=C::unknown@64:26 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-131:39-131:40  member  'm' -> (dependent) q=131:36 in=C::unknown@64:26
+13:20-13:21  type  'T' -> T@13:17 in=declval@13:24
+14:31-14:37  nns  'legacy' -> legacy@12:11 in=C@14:27 routes=ord(::->legacy@12:11)
+14:39-14:40  base  'B' -> legacy::B@12:27 q=14:31 in=C@14:27 routes=qual(legacy@12:11->legacy::B@12:27)
+15:11-15:12  type  'C' -> C@14:27 in=C::Self@15:13 how=injected
+16:14-16:20  nns  'legacy' -> legacy@12:11 in=C::H@16:10 routes=ord(::->legacy@12:11)
+16:22-16:23  base  'B' -> legacy::B@12:27 q=16:14 in=C::H@16:10 routes=qual(legacy@12:11->legacy::B@12:27)
+16:26-16:27  type  'C' -> C@14:27 in=C::H::p@16:29 how=injected
+16:32-16:33  type  'T' -> T@14:17 in=C::H::t@16:34
+16:37-16:38  type  'T' -> T@14:17 in=C::H::tp@16:40
+16:46-16:47  type  'T' -> T@14:17 in=C::H::other@16:52
+16:44-16:45  template  'C' -> C@14:27 in=C::H::other@16:52 how=injected
+16:59-16:60  type  'H' -> C::H@16:10 in=C::H::hp@16:62 how=injected
+16:66-16:67  type  'C' -> C@14:27 in=C::H::f@16:69 how=injected
+16:74-16:75  type  'T' -> T@14:17 in=C::H::g@16:76
+16:91-16:92  type  'C' -> C@14:27 in=C::H::r@16:94 how=injected
+16:97-16:101  type  'Self' -> C::Self@15:13 in=C::H::s@16:103
+16:108-16:109  type  'T' -> T@14:17 in=C::H::w@16:112
+16:106-16:107  template  'C' -> C@14:27 in=C::H::w@16:112 how=injected
+16:122-16:123  type  'C' -> C@14:27 in=C::H::st@16:125 how=injected
+16:137-16:138  type  'C' -> C@14:27 in=C::H::(anonymous union at spec-member-qualifier-dependent-object-answer.cpp:16:129)::u@16:140 how=injected
+16:157-16:158  type  'H' -> C::H@16:10 in=C::H::K::h@16:160 how=injected
+16:173-16:174  type  'K' -> C::H::K@16:153 in=k@16:175
+17:16-17:17  base  'T' -> T@14:17 in=C::Dep@17:10
+17:20-17:21  type  'C' -> C@14:27 in=C::Dep::p@17:23 how=injected
+18:14-18:15  type  'C' -> C@14:27 in=C::K::p@18:17 how=injected
+19:14-19:15  base  'T' -> T@14:17 in=C::V@19:10
+19:25-19:26  base  'K' -> C::K@18:10 in=C::V@19:10
+20:15-20:16  base  'V' -> C::V@19:10 in=C::VV@20:10
+21:14-21:15  base  'V' -> C::V@19:10 in=C::W@21:10
+21:24-21:25  nns  'K' -> C::K@18:10 in=C::W::p@21:27
+21:27-21:28  using-decl  'p' -> C::K::p@18:17 q=21:24 in=C::W::p@21:27
+22:25-22:26  type  'V' -> C::V@19:10 in=C::Y::q@22:36
+22:33-22:34  member  'p' -> C::K::p@18:17 in=C::Y::q@22:36 would-be-dep
+22:48-22:49  nns  'V' -> C::V@19:10 in=C::Y::z@22:53
+22:51-22:52  type  'Q' -> (dependent) q=22:48 in=C::Y::z@22:53 dep-lookup=type-member
+23:34-23:35  type  'C' -> C@14:27 in=C::HT::p@23:37 how=injected
+23:40-23:41  type  'U' -> U@23:19 in=C::HT::u@23:43
+24:14-24:15  type  'C' -> C@14:27 in=C::A::a@24:16 how=injected
+24:22-24:23  type  'C' -> C@14:27 in=C::A::b@24:25 how=injected
+25:14-25:15  type  'T' -> T@14:17 in=C::oh@25:23
+25:12-25:13  nns  'C' -> C@14:27 in=C::oh@25:23 how=injected
+25:20-25:21  type  'H' -> (dependent) q=25:12 in=C::oh@25:23 dep-lookup=type-member
+45:14-45:15  type  'H' -> C::H@16:10 in=h@45:16
+45:19-45:22  type  'Dep' -> C::Dep@17:10 in=e@45:23
+45:26-45:27  type  'A' -> C::A@24:10 in=k@45:28
+63:34-63:35  type  'T' -> T@14:17 in=t@63:36
+63:39-63:40  type  'T' -> T@14:17 in=tp@63:42
+63:46-63:47  type  'H' -> C::H@16:10 in=h@63:48
+63:51-63:52  type  'U' -> U@63:19 in=u@63:53
+63:56-63:57  type  'C' -> C@14:27 in=c@63:58 how=injected
+63:61-63:62  type  'C' -> C@14:27 in=p@63:64 how=injected
+63:67-63:68  type  'C' -> C@14:27 in=a@63:70 how=injected
+63:75-63:76  type  'T' -> T@14:17 in=tm@63:81
+63:77-63:78  nns  'C' -> C@14:27 in=tm@63:81 how=injected
+63:96-63:97  type  'T' -> T@14:17 in=oh@63:104
+63:94-63:95  nns  'C' -> C@14:27 in=oh@63:104 how=injected
+63:102-63:103  type  'H' -> (dependent) q=63:94 in=oh@63:104 dep-lookup=type-member
+63:110-63:111  type  'U' -> U@63:19 in=cu@63:114
+63:108-63:109  template  'C' -> C@14:27 in=cu@63:114 how=injected
+63:127-63:128  nns  'T' -> T@14:17 in=x@63:132
+63:130-63:131  type  'X' -> (dependent) q=63:127 in=x@63:132 dep-lookup=type-member
+63:135-63:136  type  'V' -> C::V@19:10 in=v2@63:137
+63:141-63:143  type  'VV' -> C::VV@20:10 in=vv@63:144
+63:148-63:149  type  'W' -> C::W@21:10 in=w2@63:150
+63:154-63:155  type  'Y' -> C::Y@22:10 in=y@63:156
+63:159-63:161  template  'HT' -> C::HT@23:29 in=hi@63:167
+63:174-63:175  type  'U' -> U@63:19 in=hu@63:177
+63:171-63:173  template  'HT' -> C::HT@23:29 in=hu@63:177
+63:181-63:182  type  'A' -> C::A@24:10 in=k@63:183
+135:3-135:4  type  'C' -> C@14:27 in=C::self@135:6 how=injected
+27:16-27:17  type  'C' -> C@14:27 in=C::L::p@27:19 how=injected
+27:22-27:23  type  'L' -> L@27:12 in=C::L::lp@27:25 how=injected
+27:29-27:30  type  'C' -> C@14:27 in=C::L::r@27:32 how=injected
+27:35-27:39  type  'Self' -> C::Self@15:13 in=C::L::s@27:41
+27:46-27:47  type  'T' -> T@14:17 in=C::L::w@27:50
+27:44-27:45  template  'C' -> C@14:27 in=C::L::w@27:50 how=injected
+27:53-27:54  type  'C' -> C@14:27 in=C::L::a@27:55 how=injected
+27:61-27:62  type  'C' -> C@14:27 in=C::L::b@27:64 how=injected
+27:78-27:79  type  'C' -> C@14:27 in=C::L::(anonymous union at spec-member-qualifier-dependent-object-answer.cpp:27:70)::u@27:81 how=injected
+27:98-27:99  type  'C' -> C@14:27 in=C::L::F::p@27:101 how=injected
+28:5-28:6  type  'L' -> L@27:12 in=C::l@28:8
+29:18-29:19  base  'T' -> T@14:17 in=Dep@29:12
+29:22-29:23  type  'C' -> C@14:27 in=C::Dep::p@29:25 how=injected
+30:5-30:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+30:8-30:9  member  'p' -> C::L::p@27:19 in=C::local@26:7 would-be-dep
+30:11-30:17  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+30:19-30:20  nns  'B' -> legacy::B@12:27 q=30:11 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+30:22-30:23  member  'm' -> (dependent) q=30:19 in=C::local@26:7 def=1+base
+30:22-30:23  member  'm' def=legacy::B::m@12:35
+31:5-31:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+31:8-31:10  member  'lp' -> C::L::lp@27:25 in=C::local@26:7 would-be-dep
+31:12-31:13  member  'p' -> C::L::p@27:19 in=C::local@26:7 would-be-dep
+31:15-31:21  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+31:23-31:24  nns  'B' -> legacy::B@12:27 q=31:15 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+31:26-31:27  member  'm' -> (dependent) q=31:23 in=C::local@26:7 def=1+base
+31:26-31:27  member  'm' def=legacy::B::m@12:35
+32:5-32:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+32:8-32:9  member  'r' -> C::L::r@27:32 in=C::local@26:7 would-be-dep
+32:10-32:16  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+32:18-32:19  nns  'B' -> legacy::B@12:27 q=32:10 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+32:21-32:22  member  'm' -> (dependent) q=32:18 in=C::local@26:7 def=1+base
+32:21-32:22  member  'm' def=legacy::B::m@12:35
+33:5-33:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+33:8-33:9  member  's' -> C::L::s@27:41 in=C::local@26:7 would-be-dep
+33:11-33:17  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+33:19-33:20  nns  'B' -> legacy::B@12:27 q=33:11 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+33:22-33:23  member  'm' -> (dependent) q=33:19 in=C::local@26:7 def=1+base
+33:22-33:23  member  'm' def=legacy::B::m@12:35
+34:5-34:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+34:8-34:9  member  'w' -> C::L::w@27:50 in=C::local@26:7 would-be-dep
+34:11-34:17  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+34:19-34:20  nns  'B' -> legacy::B@12:27 q=34:11 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+34:22-34:23  member  'm' -> (dependent) q=34:19 in=C::local@26:7 def=1+base
+34:22-34:23  member  'm' def=legacy::B::m@12:35
+35:5-35:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+35:8-35:9  member  'a' -> C::L::a@27:55 in=C::local@26:7 would-be-dep
+35:11-35:17  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+35:19-35:20  nns  'B' -> legacy::B@12:27 q=35:11 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+35:22-35:23  member  'm' -> (dependent) q=35:19 in=C::local@26:7 def=1+base
+35:22-35:23  member  'm' def=legacy::B::m@12:35
+36:5-36:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+36:8-36:9  member  'a' -> C::L::a@27:55 in=C::local@26:7 would-be-dep
+36:13-36:19  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+36:21-36:22  nns  'B' -> legacy::B@12:27 q=36:13 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+36:24-36:25  member  'm' -> (dependent) q=36:21 in=C::local@26:7 def=1+base
+36:24-36:25  member  'm' def=legacy::B::m@12:35
+37:5-37:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+37:8-37:9  member  'b' -> C::L::b@27:64 in=C::local@26:7 would-be-dep
+37:14-37:20  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+37:22-37:23  nns  'B' -> legacy::B@12:27 q=37:14 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+37:25-37:26  member  'm' -> (dependent) q=37:22 in=C::local@26:7 def=1+base
+37:25-37:26  member  'm' def=legacy::B::m@12:35
+38:5-38:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+38:8-38:9  member  'u' -> C::L::(anonymous union at spec-member-qualifier-dependent-object-answer.cpp:27:70)::u@27:81 in=C::local@26:7 would-be-dep
+38:11-38:17  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+38:19-38:20  nns  'B' -> legacy::B@12:27 q=38:11 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+38:22-38:23  member  'm' -> (dependent) q=38:19 in=C::local@26:7 def=1+base
+38:22-38:23  member  'm' def=legacy::B::m@12:35
+39:5-39:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+39:8-39:9  member  'f' -> C::L::f@27:106 in=C::local@26:7 would-be-dep
+39:10-39:11  member  'p' -> C::L::F::p@27:101 in=C::local@26:7 would-be-dep
+39:13-39:19  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+39:21-39:22  nns  'B' -> legacy::B@12:27 q=39:13 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+39:24-39:25  member  'm' -> (dependent) q=39:21 in=C::local@26:7 def=1+base
+39:24-39:25  member  'm' def=legacy::B::m@12:35
+40:7-40:8  expr  'l' -> C::l@28:8 in=C::local@26:7
+40:10-40:11  member  'p' -> C::L::p@27:19 in=C::local@26:7 would-be-dep
+40:13-40:19  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+40:21-40:22  nns  'B' -> legacy::B@12:27 q=40:13 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+40:24-40:25  member  'm' -> (dependent) q=40:21 in=C::local@26:7 def=1+base
+40:24-40:25  member  'm' def=legacy::B::m@12:35
+41:5-41:6  expr  'l' -> C::l@28:8 in=C::local@26:7
+41:8-41:9  member  'p' -> C::L::p@27:19 in=C::local@26:7 would-be-dep
+41:13-41:19  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+41:21-41:22  nns  'B' -> legacy::B@12:27 q=41:13 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+41:24-41:25  member  'm' -> (dependent) q=41:21 in=C::local@26:7 def=1+base
+41:24-41:25  member  'm' def=legacy::B::m@12:35
+42:5-42:6  expr  'e' -> C::e@29:30 in=C::local@26:7
+42:7-42:8  member  'p' -> C::Dep::p@29:25 in=C::local@26:7 would-be-dep
+42:10-42:16  nns  'legacy' -> legacy@12:11 in=C::local@26:7 def-only=dependent-object,base=no:ord(::->legacy@12:11)
+42:18-42:19  nns  'B' -> legacy::B@12:27 q=42:10 in=C::local@26:7 def-only=dependent-object,base=no:qual(legacy@12:11->legacy::B@12:27)
+42:21-42:22  member  'm' -> (dependent) q=42:18 in=C::local@26:7 def=1+base
+42:21-42:22  member  'm' def=legacy::B::m@12:35
+46:16-46:17  type  'C' -> C@14:27 in=C::L::p@46:19 how=injected
+46:22-46:23  type  'H' -> C::H@16:10 in=C::L::h@46:25
+47:5-47:6  expr  'h' -> h@45:16 in=C::member@45:7
+47:7-47:8  member  'p' -> C::H::p@16:29 in=C::member@45:7 would-be-dep
+47:10-47:16  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+47:18-47:19  nns  'B' -> legacy::B@12:27 q=47:10 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+47:21-47:22  member  'm' -> (dependent) q=47:18 in=C::member@45:7 def=1+base
+47:21-47:22  member  'm' def=legacy::B::m@12:35
+48:5-48:6  expr  'h' -> h@45:16 in=C::member@45:7
+48:7-48:9  member  'hp' -> C::H::hp@16:62 in=C::member@45:7 would-be-dep
+48:11-48:12  member  'p' -> C::H::p@16:29 in=C::member@45:7 would-be-dep
+48:14-48:20  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+48:22-48:23  nns  'B' -> legacy::B@12:27 q=48:14 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+48:25-48:26  member  'm' -> (dependent) q=48:22 in=C::member@45:7 def=1+base
+48:25-48:26  member  'm' def=legacy::B::m@12:35
+49:5-49:6  expr  'h' -> h@45:16 in=C::member@45:7
+49:7-49:8  member  'r' -> C::H::r@16:94 in=C::member@45:7 would-be-dep
+49:9-49:15  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+49:17-49:18  nns  'B' -> legacy::B@12:27 q=49:9 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+49:20-49:21  member  'm' -> (dependent) q=49:17 in=C::member@45:7 def=1+base
+49:20-49:21  member  'm' def=legacy::B::m@12:35
+50:5-50:6  expr  'h' -> h@45:16 in=C::member@45:7
+50:7-50:8  member  's' -> C::H::s@16:103 in=C::member@45:7 would-be-dep
+50:10-50:16  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+50:18-50:19  nns  'B' -> legacy::B@12:27 q=50:10 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+50:21-50:22  member  'm' -> (dependent) q=50:18 in=C::member@45:7 def=1+base
+50:21-50:22  member  'm' def=legacy::B::m@12:35
+51:5-51:6  expr  'h' -> h@45:16 in=C::member@45:7
+51:7-51:8  member  'w' -> C::H::w@16:112 in=C::member@45:7 would-be-dep
+51:10-51:16  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+51:18-51:19  nns  'B' -> legacy::B@12:27 q=51:10 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+51:21-51:22  member  'm' -> (dependent) q=51:18 in=C::member@45:7 def=1+base
+51:21-51:22  member  'm' def=legacy::B::m@12:35
+52:5-52:6  expr  'h' -> h@45:16 in=C::member@45:7
+52:7-52:9  member  'st' -> C::H::st@16:125 in=C::member@45:7 would-be-dep
+52:11-52:17  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+52:19-52:20  nns  'B' -> legacy::B@12:27 q=52:11 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+52:22-52:23  member  'm' -> (dependent) q=52:19 in=C::member@45:7 def=1+base
+52:22-52:23  member  'm' def=legacy::B::m@12:35
+53:5-53:6  expr  'h' -> h@45:16 in=C::member@45:7
+53:7-53:8  member  'u' -> C::H::(anonymous union at spec-member-qualifier-dependent-object-answer.cpp:16:129)::u@16:140 in=C::member@45:7 would-be-dep
+53:10-53:16  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+53:18-53:19  nns  'B' -> legacy::B@12:27 q=53:10 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+53:21-53:22  member  'm' -> (dependent) q=53:18 in=C::member@45:7 def=1+base
+53:21-53:22  member  'm' def=legacy::B::m@12:35
+54:5-54:6  expr  'e' -> e@45:23 in=C::member@45:7
+54:7-54:8  member  'p' -> C::Dep::p@17:23 in=C::member@45:7 would-be-dep
+54:10-54:16  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+54:18-54:19  nns  'B' -> legacy::B@12:27 q=54:10 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+54:21-54:22  member  'm' -> (dependent) q=54:18 in=C::member@45:7 def=1+base
+54:21-54:22  member  'm' def=legacy::B::m@12:35
+55:5-55:6  expr  'l' -> C::l@46:30 in=C::member@45:7
+55:7-55:8  member  'h' -> C::L::h@46:25 in=C::member@45:7 would-be-dep
+55:10-55:11  member  'p' -> C::H::p@16:29 in=C::member@45:7 would-be-dep
+55:13-55:19  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+55:21-55:22  nns  'B' -> legacy::B@12:27 q=55:13 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+55:24-55:25  member  'm' -> (dependent) q=55:21 in=C::member@45:7 def=1+base
+55:24-55:25  member  'm' def=legacy::B::m@12:35
+56:7-56:8  expr  'h' -> h@45:16 in=C::member@45:7
+56:9-56:10  member  'p' -> C::H::p@16:29 in=C::member@45:7 would-be-dep
+56:12-56:18  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+56:20-56:21  nns  'B' -> legacy::B@12:27 q=56:12 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+56:23-56:24  member  'm' -> (dependent) q=56:20 in=C::member@45:7 def=1+base
+56:23-56:24  member  'm' def=legacy::B::m@12:35
+57:5-57:6  expr  'h' -> h@45:16 in=C::member@45:7
+57:7-57:8  member  'p' -> C::H::p@16:29 in=C::member@45:7 would-be-dep
+57:12-57:18  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+57:20-57:21  nns  'B' -> legacy::B@12:27 q=57:12 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+57:23-57:24  member  'm' -> (dependent) q=57:20 in=C::member@45:7 def=1+base
+57:23-57:24  member  'm' def=legacy::B::m@12:35
+58:5-58:6  expr  'k' -> k@45:28 in=C::member@45:7
+58:7-58:8  member  'a' -> C::A::a@24:16 in=C::member@45:7 would-be-dep
+58:10-58:16  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+58:18-58:19  nns  'B' -> legacy::B@12:27 q=58:10 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+58:21-58:22  member  'm' -> (dependent) q=58:18 in=C::member@45:7 def=1+base
+58:21-58:22  member  'm' def=legacy::B::m@12:35
+59:5-59:6  expr  'k' -> k@45:28 in=C::member@45:7
+59:7-59:8  member  'a' -> C::A::a@24:16 in=C::member@45:7 would-be-dep
+59:12-59:18  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+59:20-59:21  nns  'B' -> legacy::B@12:27 q=59:12 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+59:23-59:24  member  'm' -> (dependent) q=59:20 in=C::member@45:7 def=1+base
+59:23-59:24  member  'm' def=legacy::B::m@12:35
+60:5-60:6  expr  'k' -> k@45:28 in=C::member@45:7
+60:7-60:8  member  'b' -> C::A::b@24:25 in=C::member@45:7 would-be-dep
+60:13-60:19  nns  'legacy' -> legacy@12:11 in=C::member@45:7 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+60:21-60:22  nns  'B' -> legacy::B@12:27 q=60:13 in=C::member@45:7 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+60:24-60:25  member  'm' -> (dependent) q=60:21 in=C::member@45:7 def=1+base
+60:24-60:25  member  'm' def=legacy::B::m@12:35
+64:17-64:18  base  'T' -> T@14:17 in=LV@64:12
+64:28-64:29  base  'K' -> C::K@18:10 in=LV@64:12
+65:16-65:17  type  'C' -> C@14:27 in=C::L::p@65:19 how=injected
+65:22-65:23  type  'T' -> T@14:17 in=C::L::t@65:25
+65:28-65:29  type  'L' -> L@65:12 in=C::L::l@65:31 how=injected
+66:5-66:6  expr  'l' -> C::l@65:36 in=C::unknown@63:26
+66:7-66:8  member  't' -> C::L::t@65:25 in=C::unknown@63:26 would-be-dep
+66:10-66:16  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+66:18-66:19  nns  'B' -> legacy::B@12:27 q=66:10 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+66:21-66:22  member  'm' -> (dependent) q=66:18 in=C::unknown@63:26
+67:8-67:9  expr  'l' -> C::l@65:36 in=C::unknown@63:26
+67:10-67:11  member  'p' -> C::L::p@65:19 in=C::unknown@63:26 would-be-dep
+67:14-67:20  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+67:22-67:23  nns  'B' -> legacy::B@12:27 q=67:14 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+67:25-67:26  member  'm' -> (dependent) q=67:22 in=C::unknown@63:26 def=1+base
+67:25-67:26  member  'm' def=legacy::B::m@12:35
+68:6-68:7  expr  'l' -> C::l@65:36 in=C::unknown@63:26
+68:8-68:9  member  'p' -> C::L::p@65:19 in=C::unknown@63:26 would-be-dep
+68:16-68:22  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+68:24-68:25  nns  'B' -> legacy::B@12:27 q=68:16 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+68:27-68:28  member  'm' -> (dependent) q=68:24 in=C::unknown@63:26
+68:14-68:16  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+69:5-69:6  expr  'l' -> C::l@65:36 in=C::unknown@63:26
+69:7-69:8  member  'l' -> C::L::l@65:31 in=C::unknown@63:26 would-be-dep
+69:10-69:11  member  'l' -> C::L::l@65:31 in=C::unknown@63:26 would-be-dep
+69:13-69:14  member  't' -> C::L::t@65:25 in=C::unknown@63:26 would-be-dep
+69:16-69:22  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+69:24-69:25  nns  'B' -> legacy::B@12:27 q=69:16 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+69:27-69:28  member  'm' -> (dependent) q=69:24 in=C::unknown@63:26
+70:5-70:7  expr  'v2' -> v2@63:137 in=C::unknown@63:26
+70:8-70:9  member  'p' -> C::K::p@18:17 in=C::unknown@63:26 would-be-dep
+70:11-70:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+70:19-70:20  nns  'B' -> legacy::B@12:27 q=70:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+70:22-70:23  member  'm' -> (dependent) q=70:19 in=C::unknown@63:26 def=1+base
+70:22-70:23  member  'm' def=legacy::B::m@12:35
+71:5-71:7  expr  'vv' -> vv@63:144 in=C::unknown@63:26
+71:8-71:9  member  'p' -> C::K::p@18:17 in=C::unknown@63:26 would-be-dep
+71:11-71:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+71:19-71:20  nns  'B' -> legacy::B@12:27 q=71:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+71:22-71:23  member  'm' -> (dependent) q=71:19 in=C::unknown@63:26 def=1+base
+71:22-71:23  member  'm' def=legacy::B::m@12:35
+72:5-72:7  expr  'w2' -> w2@63:150 in=C::unknown@63:26
+72:8-72:9  member  'p' -> C::K::p@18:17 found=C::W::p@21:27 in=C::unknown@63:26 would-be-dep routes=member(C::W@21:10->C::W::p@21:27)
+72:11-72:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+72:19-72:20  nns  'B' -> legacy::B@12:27 q=72:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+72:22-72:23  member  'm' -> (dependent) q=72:19 in=C::unknown@63:26 def=1+base
+72:22-72:23  member  'm' def=legacy::B::m@12:35
+73:5-73:7  expr  'lv' -> C::lv@64:34 in=C::unknown@63:26
+73:8-73:9  member  'p' -> C::K::p@18:17 in=C::unknown@63:26 would-be-dep
+73:11-73:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+73:19-73:20  nns  'B' -> legacy::B@12:27 q=73:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+73:22-73:23  member  'm' -> (dependent) q=73:19 in=C::unknown@63:26 def=1+base
+73:22-73:23  member  'm' def=legacy::B::m@12:35
+74:5-74:6  expr  'y' -> y@63:156 in=C::unknown@63:26
+74:7-74:8  member  'q' -> C::Y::q@22:36 in=C::unknown@63:26 would-be-dep
+74:10-74:16  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+74:18-74:19  nns  'B' -> legacy::B@12:27 q=74:10 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+74:21-74:22  member  'm' -> (dependent) q=74:18 in=C::unknown@63:26
+74:8-74:10  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+75:5-75:6  expr  'y' -> y@63:156 in=C::unknown@63:26
+75:7-75:8  member  'z' -> C::Y::z@22:53 in=C::unknown@63:26 would-be-dep
+75:10-75:16  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+75:18-75:19  nns  'B' -> legacy::B@12:27 q=75:10 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+75:21-75:22  member  'm' -> (dependent) q=75:18 in=C::unknown@63:26
+75:8-75:10  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+76:5-76:7  expr  'hi' -> hi@63:167 in=C::unknown@63:26
+76:8-76:9  member  'p' -> (dependent) in=C::unknown@63:26
+76:11-76:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+76:19-76:20  nns  'B' -> legacy::B@12:27 q=76:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+76:22-76:23  member  'm' -> (dependent) q=76:19 in=C::unknown@63:26
+76:9-76:11  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+77:5-77:7  expr  'hi' -> hi@63:167 in=C::unknown@63:26
+77:8-77:9  member  'u' -> (dependent) in=C::unknown@63:26
+77:11-77:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+77:19-77:20  nns  'B' -> legacy::B@12:27 q=77:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+77:22-77:23  member  'm' -> (dependent) q=77:19 in=C::unknown@63:26
+77:9-77:11  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+78:5-78:7  expr  'hu' -> hu@63:177 in=C::unknown@63:26
+78:8-78:9  member  'p' -> (dependent) in=C::unknown@63:26
+78:11-78:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+78:19-78:20  nns  'B' -> legacy::B@12:27 q=78:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+78:22-78:23  member  'm' -> (dependent) q=78:19 in=C::unknown@63:26
+78:9-78:11  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+79:5-79:6  expr  'k' -> k@63:183 in=C::unknown@63:26
+79:7-79:8  member  'a' -> C::A::a@24:16 in=C::unknown@63:26 would-be-dep
+79:9-79:10  expr  't' -> t@63:36 in=C::unknown@63:26
+79:12-79:18  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+79:20-79:21  nns  'B' -> legacy::B@12:27 q=79:12 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+79:23-79:24  member  'm' -> (dependent) q=79:20 in=C::unknown@63:26
+80:5-80:6  expr  'k' -> k@63:183 in=C::unknown@63:26
+80:7-80:8  member  'b' -> C::A::b@24:25 in=C::unknown@63:26 would-be-dep
+80:9-80:10  expr  'h' -> h@63:48 in=C::unknown@63:26
+80:11-80:12  member  'p' -> C::H::p@16:29 in=C::unknown@63:26 would-be-dep
+80:15-80:16  expr  'p' -> p@63:64 in=C::unknown@63:26
+80:19-80:25  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+80:27-80:28  nns  'B' -> legacy::B@12:27 q=80:19 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+80:30-80:31  member  'm' -> (dependent) q=80:27 in=C::unknown@63:26
+80:17-80:19  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+81:8-81:9  expr  'p' -> p@63:64 in=C::unknown@63:26
+81:12-81:18  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+81:20-81:21  nns  'B' -> legacy::B@12:27 q=81:12 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+81:23-81:24  member  'm' -> (dependent) q=81:20 in=C::unknown@63:26 def=1+base
+81:23-81:24  member  'm' def=legacy::B::m@12:35
+82:8-82:9  expr  'h' -> h@63:48 in=C::unknown@63:26
+82:10-82:11  member  'p' -> C::H::p@16:29 in=C::unknown@63:26 would-be-dep
+82:14-82:20  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+82:22-82:23  nns  'B' -> legacy::B@12:27 q=82:14 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+82:25-82:26  member  'm' -> (dependent) q=82:22 in=C::unknown@63:26 def=1+base
+82:25-82:26  member  'm' def=legacy::B::m@12:35
+83:6-83:7  expr  'h' -> h@63:48 in=C::unknown@63:26
+83:8-83:9  member  'p' -> C::H::p@16:29 in=C::unknown@63:26 would-be-dep
+83:16-83:22  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+83:24-83:25  nns  'B' -> legacy::B@12:27 q=83:16 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+83:27-83:28  member  'm' -> (dependent) q=83:24 in=C::unknown@63:26
+83:14-83:16  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+84:9-84:10  expr  'p' -> p@63:64 in=C::unknown@63:26
+84:13-84:19  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+84:21-84:22  nns  'B' -> legacy::B@12:27 q=84:13 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+84:24-84:25  member  'm' -> (dependent) q=84:21 in=C::unknown@63:26
+84:11-84:13  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+85:6-85:7  expr  'p' -> p@63:64 in=C::unknown@63:26
+85:10-85:11  expr  'p' -> p@63:64 in=C::unknown@63:26
+85:14-85:15  expr  'h' -> h@63:48 in=C::unknown@63:26
+85:16-85:17  member  'p' -> C::H::p@16:29 in=C::unknown@63:26 would-be-dep
+85:20-85:26  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+85:28-85:29  nns  'B' -> legacy::B@12:27 q=85:20 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+85:31-85:32  member  'm' -> (dependent) q=85:28 in=C::unknown@63:26
+85:18-85:20  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+86:6-86:7  expr  'p' -> p@63:64 in=C::unknown@63:26
+86:10-86:11  expr  'h' -> h@63:48 in=C::unknown@63:26
+86:12-86:13  member  'p' -> C::H::p@16:29 in=C::unknown@63:26 would-be-dep
+86:16-86:22  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+86:24-86:25  nns  'B' -> legacy::B@12:27 q=86:16 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+86:27-86:28  member  'm' -> (dependent) q=86:24 in=C::unknown@63:26
+86:14-86:16  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+87:5-87:6  expr  'a' -> a@63:70 in=C::unknown@63:26
+87:7-87:8  expr  'h' -> h@63:48 in=C::unknown@63:26
+87:9-87:10  member  'p' -> C::H::p@16:29 in=C::unknown@63:26 would-be-dep
+87:13-87:14  expr  'p' -> p@63:64 in=C::unknown@63:26
+87:17-87:23  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+87:25-87:26  nns  'B' -> legacy::B@12:27 q=87:17 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+87:28-87:29  member  'm' -> (dependent) q=87:25 in=C::unknown@63:26
+87:15-87:17  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+88:5-88:6  expr  't' -> t@63:36 in=C::unknown@63:26
+88:7-88:13  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+88:15-88:16  nns  'B' -> legacy::B@12:27 q=88:7 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+88:18-88:19  member  'm' -> (dependent) q=88:15 in=C::unknown@63:26
+89:5-89:7  expr  'tp' -> tp@63:42 in=C::unknown@63:26
+89:9-89:15  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+89:17-89:18  nns  'B' -> legacy::B@12:27 q=89:9 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+89:20-89:21  member  'm' -> (dependent) q=89:17 in=C::unknown@63:26
+90:5-90:6  expr  'h' -> h@63:48 in=C::unknown@63:26
+90:7-90:8  member  't' -> C::H::t@16:34 in=C::unknown@63:26 would-be-dep
+90:9-90:15  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+90:17-90:18  nns  'B' -> legacy::B@12:27 q=90:9 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+90:20-90:21  member  'm' -> (dependent) q=90:17 in=C::unknown@63:26
+91:5-91:6  expr  'h' -> h@63:48 in=C::unknown@63:26
+91:7-91:9  member  'tp' -> C::H::tp@16:40 in=C::unknown@63:26 would-be-dep
+91:11-91:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+91:19-91:20  nns  'B' -> legacy::B@12:27 q=91:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+91:22-91:23  member  'm' -> (dependent) q=91:19 in=C::unknown@63:26
+92:5-92:6  expr  'h' -> h@63:48 in=C::unknown@63:26
+92:7-92:12  member  'other' -> C::H::other@16:52 in=C::unknown@63:26 would-be-dep
+92:14-92:20  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+92:22-92:23  nns  'B' -> legacy::B@12:27 q=92:14 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+92:25-92:26  member  'm' -> (dependent) q=92:22 in=C::unknown@63:26
+93:5-93:6  expr  'h' -> h@63:48 in=C::unknown@63:26
+93:7-93:8  member  't' -> C::H::t@16:34 in=C::unknown@63:26 would-be-dep
+93:9-93:10  member  'p' -> (dependent) in=C::unknown@63:26
+93:12-93:18  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+93:20-93:21  nns  'B' -> legacy::B@12:27 q=93:12 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+93:23-93:24  member  'm' -> (dependent) q=93:20 in=C::unknown@63:26
+93:10-93:12  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+94:13-94:14  type  'T' -> T@14:17 in=C::unknown@63:26
+94:5-94:12  expr  'declval' -> (dependent) in=C::unknown@63:26 def=1+adl
+94:5-94:12  expr  'declval' def=declval@13:24
+94:18-94:24  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+94:26-94:27  nns  'B' -> legacy::B@12:27 q=94:18 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+94:29-94:30  member  'm' -> (dependent) q=94:26 in=C::unknown@63:26
+95:13-95:14  type  'T' -> T@14:17 in=C::unknown@63:26
+95:5-95:12  expr  'declval' -> (dependent) in=C::unknown@63:26 def=1+adl
+95:5-95:12  expr  'declval' def=declval@13:24
+95:19-95:25  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+95:27-95:28  nns  'B' -> legacy::B@12:27 q=95:19 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+95:30-95:31  member  'm' -> (dependent) q=95:27 in=C::unknown@63:26
+95:17-95:19  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+96:5-96:6  expr  'x' -> x@63:132 in=C::unknown@63:26
+96:7-96:13  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+96:15-96:16  nns  'B' -> legacy::B@12:27 q=96:7 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+96:18-96:19  member  'm' -> (dependent) q=96:15 in=C::unknown@63:26
+97:5-97:6  expr  'x' -> x@63:132 in=C::unknown@63:26
+97:7-97:8  member  'p' -> (dependent) in=C::unknown@63:26
+97:10-97:16  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+97:18-97:19  nns  'B' -> legacy::B@12:27 q=97:10 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+97:21-97:22  member  'm' -> (dependent) q=97:18 in=C::unknown@63:26
+97:8-97:10  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+98:5-98:7  expr  'oh' -> oh@63:104 in=C::unknown@63:26
+98:8-98:9  member  'p' -> (dependent) in=C::unknown@63:26
+98:11-98:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+98:19-98:20  nns  'B' -> legacy::B@12:27 q=98:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+98:22-98:23  member  'm' -> (dependent) q=98:19 in=C::unknown@63:26
+98:9-98:11  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+99:11-99:13  member  'oh' -> C::oh@25:23 in=C::unknown@63:26 would-be-dep
+99:17-99:18  member  'p' -> (dependent) in=C::unknown@63:26
+99:15-99:17  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+99:20-99:26  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+99:28-99:29  nns  'B' -> legacy::B@12:27 q=99:20 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+99:31-99:32  member  'm' -> (dependent) q=99:28 in=C::unknown@63:26
+99:18-99:20  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+100:5-100:6  expr  'h' -> h@63:48 in=C::unknown@63:26
+100:7-100:8  member  'f' -> C::H::f@16:69 in=C::unknown@63:26 would-be-dep
+100:12-100:18  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+100:20-100:21  nns  'B' -> legacy::B@12:27 q=100:12 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+100:23-100:24  member  'm' -> (dependent) q=100:20 in=C::unknown@63:26
+100:10-100:12  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+101:5-101:6  expr  'h' -> h@63:48 in=C::unknown@63:26
+101:7-101:8  member  'g' -> C::H::g@16:76 in=C::unknown@63:26 would-be-dep
+101:11-101:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+101:19-101:20  nns  'B' -> legacy::B@12:27 q=101:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+101:22-101:23  member  'm' -> (dependent) q=101:19 in=C::unknown@63:26
+102:5-102:6  expr  'h' -> h@63:48 in=C::unknown@63:26
+102:7-102:8  member  'd' -> C::H::d@16:86 in=C::unknown@63:26 would-be-dep
+102:11-102:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+102:19-102:20  nns  'B' -> legacy::B@12:27 q=102:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+102:22-102:23  member  'm' -> (dependent) q=102:19 in=C::unknown@63:26
+103:14-103:15  expr  'h' -> h@63:48 in=C::v@103:10
+103:16-103:17  member  'p' -> C::H::p@16:29 in=C::v@103:10 would-be-dep
+104:5-104:6  expr  'v' -> C::v@103:10 in=C::unknown@63:26
+104:8-104:14  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+104:16-104:17  nns  'B' -> legacy::B@12:27 q=104:8 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+104:19-104:20  member  'm' -> (dependent) q=104:16 in=C::unknown@63:26
+104:6-104:8  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+105:16-105:17  expr  'h' -> h@63:48 in=C::w@105:11
+105:18-105:19  member  'p' -> C::H::p@16:29 in=C::w@105:11 would-be-dep
+106:5-106:6  expr  'w' -> C::w@105:11 in=C::unknown@63:26
+106:7-106:13  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+106:15-106:16  nns  'B' -> legacy::B@12:27 q=106:7 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+106:18-106:19  member  'm' -> (dependent) q=106:15 in=C::unknown@63:26
+107:14-107:15  expr  'h' -> h@63:48 in=C::z@107:19
+107:16-107:17  member  'p' -> C::H::p@16:29 in=C::z@107:19 would-be-dep
+107:23-107:24  expr  'h' -> h@63:48 in=C::z@107:19
+107:25-107:26  member  'p' -> C::H::p@16:29 in=C::z@107:19 would-be-dep
+108:5-108:6  expr  'z' -> C::z@107:19 in=C::unknown@63:26
+108:8-108:14  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+108:16-108:17  nns  'B' -> legacy::B@12:27 q=108:8 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+108:19-108:20  member  'm' -> (dependent) q=108:16 in=C::unknown@63:26
+108:6-108:8  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+109:5-109:7  expr  'cu' -> cu@63:114 in=C::unknown@63:26
+109:9-109:15  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+109:17-109:18  nns  'B' -> legacy::B@12:27 q=109:9 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+109:20-109:21  member  'm' -> (dependent) q=109:17 in=C::unknown@63:26
+110:5-110:7  expr  'cu' -> cu@63:114 in=C::unknown@63:26
+110:9-110:13  member  'self' -> (dependent) in=C::unknown@63:26
+110:17-110:23  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+110:25-110:26  nns  'B' -> legacy::B@12:27 q=110:17 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+110:28-110:29  member  'm' -> (dependent) q=110:25 in=C::unknown@63:26
+110:15-110:17  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+111:13-111:15  expr  'tm' -> tm@63:81 in=C::unknown@63:26
+111:17-111:23  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+111:25-111:26  nns  'B' -> legacy::B@12:27 q=111:17 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+111:28-111:29  member  'm' -> (dependent) q=111:25 in=C::unknown@63:26
+112:6-112:7  expr  't' -> t@63:36 in=C::unknown@63:26
+112:9-112:10  expr  'p' -> p@63:64 in=C::unknown@63:26
+112:7-112:8  operator  ',' -> (dependent) in=C::unknown@63:26 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+112:13-112:19  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+112:21-112:22  nns  'B' -> legacy::B@12:27 q=112:13 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+112:24-112:25  member  'm' -> (dependent) q=112:21 in=C::unknown@63:26
+112:11-112:13  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+113:6-113:7  expr  'p' -> p@63:64 in=C::unknown@63:26
+113:10-113:11  expr  't' -> t@63:36 in=C::unknown@63:26
+113:8-113:9  operator  '+' -> (dependent) in=C::unknown@63:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+113:14-113:20  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+113:22-113:23  nns  'B' -> legacy::B@12:27 q=113:14 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+113:25-113:26  member  'm' -> (dependent) q=113:22 in=C::unknown@63:26
+113:12-113:14  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+114:6-114:7  expr  'p' -> p@63:64 in=C::unknown@63:26
+114:10-114:11  expr  'p' -> p@63:64 in=C::unknown@63:26
+114:14-114:15  expr  't' -> t@63:36 in=C::unknown@63:26
+114:18-114:24  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+114:26-114:27  nns  'B' -> legacy::B@12:27 q=114:18 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+114:29-114:30  member  'm' -> (dependent) q=114:26 in=C::unknown@63:26
+114:16-114:18  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+115:6-115:7  expr  't' -> t@63:36 in=C::unknown@63:26
+115:10-115:11  expr  'p' -> p@63:64 in=C::unknown@63:26
+115:8-115:9  operator  '=' -> (dependent) in=C::unknown@63:26 search=operator=:per-instantiation(member)
+115:14-115:20  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+115:22-115:23  nns  'B' -> legacy::B@12:27 q=115:14 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+115:25-115:26  member  'm' -> (dependent) q=115:22 in=C::unknown@63:26
+115:12-115:14  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+116:5-116:6  expr  'a' -> a@63:70 in=C::unknown@63:26
+116:7-116:8  expr  't' -> t@63:36 in=C::unknown@63:26
+116:11-116:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+116:19-116:20  nns  'B' -> legacy::B@12:27 q=116:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+116:22-116:23  member  'm' -> (dependent) q=116:19 in=C::unknown@63:26
+116:9-116:11  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+117:5-117:6  expr  'a' -> a@63:70 in=C::unknown@63:26
+117:7-117:8  expr  'u' -> u@63:53 in=C::unknown@63:26
+117:11-117:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+117:19-117:20  nns  'B' -> legacy::B@12:27 q=117:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+117:22-117:23  member  'm' -> (dependent) q=117:19 in=C::unknown@63:26
+117:9-117:11  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+118:5-118:6  expr  'a' -> a@63:70 in=C::unknown@63:26
+118:7-118:8  expr  'h' -> h@63:48 in=C::unknown@63:26
+118:9-118:10  member  't' -> C::H::t@16:34 in=C::unknown@63:26 would-be-dep
+118:13-118:19  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+118:21-118:22  nns  'B' -> legacy::B@12:27 q=118:13 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+118:24-118:25  member  'm' -> (dependent) q=118:21 in=C::unknown@63:26
+118:11-118:13  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+119:7-119:8  expr  'c' -> c@63:58 in=C::unknown@63:26
+119:6-119:7  operator  '&' -> (dependent) in=C::unknown@63:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+119:11-119:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+119:19-119:20  nns  'B' -> legacy::B@12:27 q=119:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+119:22-119:23  member  'm' -> (dependent) q=119:19 in=C::unknown@63:26
+119:9-119:11  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+120:8-120:9  expr  'h' -> h@63:48 in=C::unknown@63:26
+120:10-120:11  member  'p' -> C::H::p@16:29 in=C::unknown@63:26 would-be-dep
+120:6-120:7  operator  '&' -> (dependent) in=C::unknown@63:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+120:14-120:20  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+120:22-120:23  nns  'B' -> legacy::B@12:27 q=120:14 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+120:25-120:26  member  'm' -> (dependent) q=120:22 in=C::unknown@63:26
+120:12-120:14  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+121:6-121:7  expr  'c' -> c@63:58 in=C::unknown@63:26
+121:9-121:10  expr  'p' -> p@63:64 in=C::unknown@63:26
+121:7-121:8  operator  ',' -> (dependent) in=C::unknown@63:26 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+121:13-121:19  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+121:21-121:22  nns  'B' -> legacy::B@12:27 q=121:13 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+121:24-121:25  member  'm' -> (dependent) q=121:21 in=C::unknown@63:26
+121:11-121:13  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+122:6-122:7  expr  'h' -> h@63:48 in=C::unknown@63:26
+122:9-122:10  expr  'p' -> p@63:64 in=C::unknown@63:26
+122:7-122:8  operator  ',' -> (dependent) in=C::unknown@63:26 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+122:13-122:19  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+122:21-122:22  nns  'B' -> legacy::B@12:27 q=122:13 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+122:24-122:25  member  'm' -> (dependent) q=122:21 in=C::unknown@63:26
+122:11-122:13  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+123:6-123:7  expr  'p' -> p@63:64 in=C::unknown@63:26
+123:9-123:10  expr  'c' -> c@63:58 in=C::unknown@63:26
+123:7-123:8  operator  ',' -> (dependent) in=C::unknown@63:26 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+123:12-123:18  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+123:20-123:21  nns  'B' -> legacy::B@12:27 q=123:12 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+123:23-123:24  member  'm' -> (dependent) q=123:20 in=C::unknown@63:26
+124:6-124:7  expr  'c' -> c@63:58 in=C::unknown@63:26
+124:10-124:11  expr  'c' -> c@63:58 in=C::unknown@63:26
+124:8-124:9  operator  '=' -> (dependent) in=C::unknown@63:26 search=operator=:per-instantiation(member)
+124:13-124:19  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+124:21-124:22  nns  'B' -> legacy::B@12:27 q=124:13 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+124:24-124:25  member  'm' -> (dependent) q=124:21 in=C::unknown@63:26
+125:6-125:7  expr  'c' -> c@63:58 in=C::unknown@63:26
+125:8-125:9  operator  '+' -> (dependent) in=C::unknown@63:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+125:14-125:20  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+125:22-125:23  nns  'B' -> legacy::B@12:27 q=125:14 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+125:25-125:26  member  'm' -> (dependent) q=125:22 in=C::unknown@63:26
+125:12-125:14  operator  '->' -> (dependent) in=C::unknown@63:26 search=operator->:per-instantiation(member)
+126:7-126:8  expr  'c' -> c@63:58 in=C::unknown@63:26
+126:6-126:7  operator  '*' -> (dependent) in=C::unknown@63:26 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+126:10-126:16  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+126:18-126:19  nns  'B' -> legacy::B@12:27 q=126:10 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+126:21-126:22  member  'm' -> (dependent) q=126:18 in=C::unknown@63:26
+127:8-127:9  expr  'c' -> c@63:58 in=C::unknown@63:26
+127:6-127:8  operator  '++' -> (dependent) in=C::unknown@63:26 search=operator++:unqualified+per-instantiation(member,adl) def=0+adl
+127:11-127:17  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+127:19-127:20  nns  'B' -> legacy::B@12:27 q=127:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+127:22-127:23  member  'm' -> (dependent) q=127:19 in=C::unknown@63:26
+128:5-128:6  expr  'c' -> c@63:58 in=C::unknown@63:26
+128:6-128:7  operator  '[' -> (dependent) close=128:8 in=C::unknown@63:26 search=operator[]:per-instantiation(member)
+128:10-128:16  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+128:18-128:19  nns  'B' -> legacy::B@12:27 q=128:10 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+128:21-128:22  member  'm' -> (dependent) q=128:18 in=C::unknown@63:26
+129:8-129:9  expr  't' -> t@63:36 in=C::unknown@63:26
+129:14-129:20  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+129:22-129:23  nns  'B' -> legacy::B@12:27 q=129:14 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+129:25-129:26  member  'm' -> (dependent) q=129:22 in=C::unknown@63:26
+130:17-130:18  type  'T' -> T@14:17 in=C::unknown@63:26
+130:22-130:23  expr  'h' -> h@63:48 in=C::unknown@63:26
+130:24-130:25  member  'p' -> C::H::p@16:29 in=C::unknown@63:26 would-be-dep
+130:28-130:34  nns  'legacy' -> legacy@12:11 in=C::unknown@63:26 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+130:36-130:37  nns  'B' -> legacy::B@12:27 q=130:28 in=C::unknown@63:26 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+130:39-130:40  member  'm' -> (dependent) q=130:36 in=C::unknown@63:26
+131:26-131:27  expr  'g' -> g@131:14 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@131:5
+131:29-131:35  nns  'legacy' -> legacy@12:11 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@131:5 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+131:37-131:38  nns  'B' -> legacy::B@12:27 q=131:29 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@131:5 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+131:40-131:41  member  'm' -> (dependent) q=131:37 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@131:5
+131:27-131:29  operator  '->' -> (dependent) in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@131:5 search=operator->:per-instantiation(member)
+131:47-131:48  expr  'p' -> p@63:64 in=C::unknown@63:26
+131:46-131:47  operator  '(' -> (dependent) close=131:48 in=C::unknown@63:26 search=operator():per-instantiation(member,conversions)
 132:26-132:27  expr  'g' -> g@132:14 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5
-132:29-132:35  nns  'legacy' -> legacy@13:11 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-132:37-132:38  nns  'B' -> legacy::B@13:27 q=132:29 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-132:40-132:41  member  'm' -> (dependent) q=132:37 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5
-132:27-132:29  operator  '->' -> (dependent) in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5 search=operator->:per-instantiation(member)
-132:47-132:48  expr  'p' -> p@64:64 in=C::unknown@64:26
-132:46-132:47  operator  '(' -> (dependent) close=132:48 in=C::unknown@64:26 search=operator():per-instantiation(member,conversions)
-133:26-133:27  expr  'g' -> g@133:14 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@133:5
-133:28-133:29  member  'p' -> (dependent) in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@133:5
-133:31-133:37  nns  'legacy' -> legacy@13:11 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@133:5 def-only=dependent-object,base=unknown:ord(::->legacy@13:11)
-133:39-133:40  nns  'B' -> legacy::B@13:27 q=133:31 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@133:5 def-only=dependent-object,base=unknown:qual(legacy@13:11->legacy::B@13:27)
-133:42-133:43  member  'm' -> (dependent) q=133:39 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@133:5
-133:29-133:31  operator  '->' -> (dependent) in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@133:5 search=operator->:per-instantiation(member)
-133:49-133:50  expr  'h' -> h@64:48 in=C::unknown@64:26
-133:48-133:49  operator  '(' -> (dependent) close=133:50 in=C::unknown@64:26 search=operator():per-instantiation(member,conversions)
-138:26-138:27  type  'T' -> T@138:17 in=C::H::in@138:33
-138:24-138:25  nns  'C' -> C@15:27 in=C::H::in@138:33 routes=ord(::->C@15:27)
-138:30-138:31  nns  'H' -> C::H@17:10 q=138:24 in=C::H::in@138:33
-138:36-138:37  type  'K' -> C::H::K@17:153 in=k@138:38
-138:50-138:51  expr  'k' -> k@138:38 in=C::H::in@138:33
-138:52-138:53  member  'h' -> C::H::K::h@17:160 in=C::H::in@138:33 would-be-dep
-138:55-138:61  nns  'legacy' -> legacy@13:11 in=C::H::in@138:33 def-only=dependent-object,base=no:ord(::->legacy@13:11)
-138:63-138:64  nns  'B' -> legacy::B@13:27 q=138:55 in=C::H::in@138:33 def-only=dependent-object,base=no:qual(legacy@13:11->legacy::B@13:27)
-138:66-138:67  member  'm' -> (dependent) q=138:63 in=C::H::in@138:33 def=1+base
-138:66-138:67  member  'm' def=legacy::B::m@13:35
-138:33-138:35  redecl  'in' -> C::H::in@17:170 q=138:30 in=C::H::in@138:33
+132:28-132:29  member  'p' -> (dependent) in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5
+132:31-132:37  nns  'legacy' -> legacy@12:11 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+132:39-132:40  nns  'B' -> legacy::B@12:27 q=132:31 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+132:42-132:43  member  'm' -> (dependent) q=132:39 in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5
+132:29-132:31  operator  '->' -> (dependent) in=C::unknown(type-parameter-0-0, type-parameter-0-0 *, H, type-parameter-1-0, C<type-parameter-0-0>, C<type-parameter-0-0> *, C<type-parameter-0-0> **, type-parameter-0-0 C<type-parameter-0-0>::*, typename C<type-parameter-0-0 *>::H, C<type-parameter-1-0> *, typename type-parameter-0-0::X, V, VV, W, Y, HT<int>, HT<type-parameter-1-0>, A)::(lambda)::operator()@132:5 search=operator->:per-instantiation(member)
+132:49-132:50  expr  'h' -> h@63:48 in=C::unknown@63:26
+132:48-132:49  operator  '(' -> (dependent) close=132:50 in=C::unknown@63:26 search=operator():per-instantiation(member,conversions)
+137:26-137:27  type  'T' -> T@137:17 in=C::H::in@137:33
+137:24-137:25  nns  'C' -> C@14:27 in=C::H::in@137:33 routes=ord(::->C@14:27)
+137:30-137:31  nns  'H' -> C::H@16:10 q=137:24 in=C::H::in@137:33
+137:36-137:37  type  'K' -> C::H::K@16:153 in=k@137:38
+137:50-137:51  expr  'k' -> k@137:38 in=C::H::in@137:33
+137:52-137:53  member  'h' -> C::H::K::h@16:160 in=C::H::in@137:33 would-be-dep
+137:55-137:61  nns  'legacy' -> legacy@12:11 in=C::H::in@137:33 def-only=dependent-object,base=unknown:ord(::->legacy@12:11)
+137:63-137:64  nns  'B' -> legacy::B@12:27 q=137:55 in=C::H::in@137:33 def-only=dependent-object,base=unknown:qual(legacy@12:11->legacy::B@12:27)
+137:66-137:67  member  'm' -> (dependent) q=137:63 in=C::H::in@137:33 def=1+base
+137:66-137:67  member  'm' def=legacy::B::m@12:35
+137:33-137:35  redecl  'in' -> C::H::in@16:170 q=137:30 in=C::H::in@137:33

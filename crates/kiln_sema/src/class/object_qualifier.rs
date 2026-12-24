@@ -210,16 +210,16 @@ impl Sema<'_, '_> {
             |e: ExprId| t.is_dependent(self.ety(e)) || self.is_unsettled_expr(e, current);
         loop {
             e = match x.get(e).kind() {
-                ExprKind::ParenExpr
+                ExprKind::UnaryOperator if x.unary_op(e) == UnaryOp::AddrOf => {
+                    return type_dependent(x.operand(e));
+                }
+                ExprKind::UnaryOperator
+                | ExprKind::ParenExpr
                 | ExprKind::ConstantExpr
                 | ExprKind::ImplicitCastExpr
                 | ExprKind::MaterializeTemporaryExpr
                 | ExprKind::CXXBindTemporaryExpr
                 | ExprKind::ExprWithCleanups => x.operand(e),
-                ExprKind::UnaryOperator if x.unary_op(e) == UnaryOp::AddrOf => {
-                    return type_dependent(x.operand(e));
-                }
-                ExprKind::UnaryOperator => x.operand(e),
                 ExprKind::BinaryOperator => return x.operands(e).into_iter().any(type_dependent),
                 ExprKind::ConditionalOperator => {
                     return x.cond_arms(e).into_iter().any(type_dependent);
@@ -269,11 +269,11 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the unsettled object `x` ([`Self::is_unsettled_object`]) has
-    /// the class computed for it in every instantiation that explicitly
-    /// specializes no member class on the way: `x` is reached from a settled
+    /// the class computed for it in every instantiation: `x` is reached from a settled
     /// expression through data members, `*` and built-in subscripts only,
     /// and each member is declared in the class of its object, or that class
-    /// has no base of dependent type. `e.p` with `struct Dep : T, virtual K`
+    /// has no base of dependent type and is no member class that an explicit
+    /// specialization can replace. `e.p` with `struct Dep : T, virtual K`
     /// and `p` in `K` is not such an object: a `p` of `T` can hide it
     /// ([class.member.lookup]/4).
     pub(crate) fn is_object_through_members(&self, x: ExprId) -> bool {
@@ -311,6 +311,9 @@ impl Sema<'_, '_> {
                         return false;
                     };
                     let def = self.ast.definition(c).unwrap_or(c);
+                    if self.is_specializable_member_class(def) && !self.encloses(def, self.ctx) {
+                        return false;
+                    }
                     let own = self
                         .ast
                         .decls
