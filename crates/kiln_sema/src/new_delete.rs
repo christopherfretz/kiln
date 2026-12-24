@@ -2744,6 +2744,28 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether an element of type `elem` that the initializer of an array
+    /// new-expression leaves out can be initialized: from `{}`
+    /// ([dcl.init.aggr]/5), value-initialized for a parenthesized one
+    /// (`paren`, [dcl.init.general]/16.5). Not for a class whose default
+    /// constructor is missing, deleted, inaccessible or, for `{}`, explicit.
+    fn can_init_omitted_element(&mut self, elem: QualType, paren: bool, at: Loc) -> bool {
+        if self.ast.types.as_record(self.base_element(elem)).is_none() {
+            return true;
+        }
+        let r = self.in_constraint_trial(at, |s| {
+            let expr_mark = s.ast.exprs.len();
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let e = if paren { s.paren_value_init(elem, at) } else { s.filler(elem, at) };
+                s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                !s.is_err_expr(e)
+            })
+        });
+        matches!(r, Some((true, Ok(()))))
+    }
+
     /// The semantic initializer of a new-expression ([expr.new]/23) and,
     /// for `new T[]{...}`, the bound the initializer gives.
     #[allow(clippy::too_many_lines, reason = "one arm per form of new-initializer")]
@@ -2760,14 +2782,14 @@ impl Sema<'_, '_> {
         // bound that holds a source location (`new int[SL::current().line()]
         // {1, 2}`) is another one in each use: the list is built, with its
         // filler, as for a runtime bound (WP-5556). As in clang the bound
-        // where it is written still limits the list. A class that has no
-        // default constructor for the filler keeps the list of that bound.
-        let base = self.base_element(elem);
+        // where it is written still limits the list. A class whose left-out
+        // elements cannot be initialized keeps the list of that bound, which
+        // is valid when the list has an element for each (WP-6073).
         if let Some(n) = const_bound
             && matches!(first, Some((Some(bound), _)) if self.differs_per_use(bound))
             && !matches!(&init, NewInit::None)
             && !matches!(&init, NewInit::Paren(v, ..) if v.is_empty())
-            && self.ast.types.as_record(base).is_none_or(|r| self.has_default_ctor_cheap(r))
+            && self.can_init_omitted_element(elem, matches!(&init, NewInit::Paren(..)), at)
         {
             let (e, completed) =
                 self.new_initializer(elem, array_form, first, None, init.clone(), at)?;

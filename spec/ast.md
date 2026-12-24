@@ -11270,6 +11270,13 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   an element of an array, a condition, or a builtin's argument, which
   codegen may replace by a constant (spec/codegen.md, `Folds::uses`),
   and for an index of `__builtin_offsetof` (`Sema::differs_per_use`).
+  The bound of an array *new-expression* in such an initializer differs
+  per use when it holds a source location, so the list keeps an
+  initializer for the elements it leaves out, unless they cannot be
+  initialized (a default constructor that is missing, deleted,
+  inaccessible or, for a braced list, explicit). Then the list is the one
+  of the bound where it is written, valid with a value for each element
+  (WP-6073; `use-array-new-unusable*`).
   Three things in an initializer are not evaluated for the use and keep
   their own place. As in clang, a builtin written directly in an
   immediate invocation takes the end of ITS OWN invocation, and the body
