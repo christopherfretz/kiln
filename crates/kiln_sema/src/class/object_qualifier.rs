@@ -501,6 +501,7 @@ impl Sema<'_, '_> {
     /// Whether `d` is a variable or data member whose type is not deduced.
     fn is_declared_with_type(&self, d: DeclId) -> bool {
         matches!(self.kind_of(d), DeclKind::Var | DeclKind::ParmVar | DeclKind::Field)
+            // A safeguard: a type deduced from a dependent one is dependent.
             && self.ast.decls.var(d).is_none_or(|v| v.spec.placeholder() == VarPlaceholder::None)
     }
 
