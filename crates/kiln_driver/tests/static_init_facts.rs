@@ -161,7 +161,7 @@ fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
 }
 
 fn fact(init: StaticInit, destruction: StaticDestruction) -> StaticInitFact {
-    StaticInitFact { init, destruction: Some(destruction) }
+    StaticInitFact { init, late: false, destruction: Some(destruction) }
 }
 
 use StaticDestruction::{Constant as DConst, Registered, Trivial};
@@ -425,4 +425,105 @@ fn ext_vector_bool_splat() {
     assert_eq!(got.get("cu128t"), Some(&fact(Constant, Trivial)));
     assert_eq!(got.get("cbit"), Some(&fact(Constant, Trivial)));
     assert_eq!(got.get("cbut"), Some(&fact(Constant, Trivial)));
+}
+
+/// The elements of a GNU flexible array member are judged with the object:
+/// g++ starts the same variables. clang compiles only those whose elements
+/// fold, and calls no such structure constant-initialized; `required` it
+/// rejects, g++ gives 30. `late` is 1 in kiln and 2 in g++ (WP-5804).
+#[test]
+fn flexible_array_member_elements() {
+    let src = "constexpr int f();\n\
+               int g();\n\
+               extern const int k;\n\
+               struct F { int n; int a[]; };\n\
+               F constants = {1, {1, 2}};\n\
+               F folded = {1, {1.0 / 0.0 > 0, 2}};\n\
+               F object_folded = {1.0 / 0.0 > 0, {1, 2}};\n\
+               F call = {1, {g(), 2}};\n\
+               F object_call = {g(), {1, 2}};\n\
+               F undefined = {1, {f(), 2}};\n\
+               F object_undefined = {f(), {1, 2}};\n\
+               F constant_undefined = {1, {k, 2}};\n\
+               static F internal = {1, {f(), 2}};\n\
+               F late = {1, {__builtin_constant_p(f()) ? 1 : 2, 2}};\n\
+               extern const int k = 7;\n\
+               constexpr int f() { return __builtin_is_constant_evaluated() ? 30 : 55; }\n\
+               constexpr F required = {1, {f(), 2}};\n\
+               union U { char c[]; int a[]; };\n\
+               U whole = {.a = {1, 2}};\n\
+               U whole_folded = {.a = {1.0 / 0.0 > 0, 2}};\n\
+               U whole_call = {.a = {g(), 2}};\n\
+               int use() { return internal.n + *required.a; }\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let (_dir, ir) = check(
+            src,
+            &[level],
+            &[
+                ("constants", fact(EarlyStatic, Trivial)),
+                ("required", fact(Constant, Trivial)),
+                ("whole", fact(Constant, Trivial)),
+                ("whole_folded", fact(EarlyStatic, Trivial)),
+                ("whole_call", fact(Dynamic, Trivial)),
+                ("folded", fact(EarlyStatic, Trivial)),
+                ("object_folded", fact(EarlyStatic, Trivial)),
+                ("call", fact(Dynamic, Trivial)),
+                ("object_call", fact(Dynamic, Trivial)),
+                ("undefined", fact(Dynamic, Trivial)),
+                ("object_undefined", fact(Dynamic, Trivial)),
+                ("constant_undefined", fact(Dynamic, Trivial)),
+                ("internal", fact(Dynamic, Trivial)),
+                ("late", fact(EarlyStatic, Trivial)),
+            ],
+        );
+        assert_eq!(ir.matches("define internal void @__cxx_global_var_init").count(), 7, "{ir}");
+        assert!(
+            ir.lines().any(|l| l.starts_with("@_ZL8required = ") && l.contains("[i32 30, i32 2]"))
+        );
+        assert!(
+            ir.contains("global { i32, [2 x i32] } { i32 1, [2 x i32] [i32 1, i32 2] }"),
+            "{ir}"
+        );
+        assert!(ir.lines().any(|l| l.starts_with("@folded = ") && l.contains("[i32 1, i32 2]")));
+    }
+}
+
+/// An importer decides an inline variable of a module that clang folds but
+/// does not call constant as the module did, from the module's declaration
+/// image and from its text.
+#[test]
+fn imported_variables() {
+    let s = Scratch::new("facts_import");
+    let interface = s.write(
+        "M.cppm",
+        "export module M;\n\
+         constexpr int ice() { return __builtin_is_constant_evaluated() ? 100 : 0; }\n\
+         struct L { double v; int n; constexpr L(double x) : v(x), n(ice() + 1) {} };\n\
+         constexpr int a[2] = {3, 4};\n\
+         constexpr const int &at(double x) { return a[x / 0.0 > 0]; }\n\
+         export inline L object(1.0 / 0.0);\n\
+         export inline L constant(1.0);\n\
+         export inline double scalar = 1.0 / 0.0 > 0 ? ice() + 1 : 0;\n\
+         export inline const int integer = (1.0 / 0.0 > 0) + ice();\n\
+         export inline const int &element = at(1);\n",
+    );
+    let pcm = s.path("M.pcm");
+    let import = format!("-fmodule-file=M={pcm}");
+    for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+        let mut c = Command::new(kiln());
+        c.args(["-std=c++26", "-w", image, "-x", "c++-module", "--precompile"]);
+        let o = c.arg(&interface).arg("-o").arg(&pcm).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        check(
+            "import M;\nint main() { return object.n + constant.n + scalar + integer + element; }\n",
+            &[image, &import],
+            &[
+                ("object", fact(EarlyStatic, Trivial)),
+                ("constant", fact(Constant, Trivial)),
+                ("scalar", fact(EarlyStatic, Trivial)),
+                ("integer", fact(EarlyStatic, Trivial)),
+                ("element", fact(EarlyStatic, Trivial)),
+            ],
+        );
+    }
 }

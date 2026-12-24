@@ -49,8 +49,11 @@ panic and never silently wrong IR.
   it yields becomes the static initializer (clang
   `ConstantEmitter::tryEmitPrivateForVarInit`, which emits a non-constant
   initializer it can fold; WP-415): `int g = __builtin_is_constant_evaluated()
-  ? x : 7;` is the global `i32 7` with no dynamic initializer, and a
-  re-folded initializer is never registered for constant destruction.
+  ? x : 7;` is the global `i32 7` with no dynamic initializer. Such a
+  variable is not destroyed as a constant-initialized one: the object is
+  indeterminate ("Constant destruction"), except that a `const` one that is
+  not constant only because of what clang notes (spec/ast.md §25.1) holds
+  the re-folded value.
   A variable sema evaluated at its declaration and found not constant is
   not evaluated in a constant context again, whatever is defined after it,
   and the results are per variable where the instantiations of a template

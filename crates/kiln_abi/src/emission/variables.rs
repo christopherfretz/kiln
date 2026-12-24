@@ -116,6 +116,45 @@ impl Emit<'_> {
         self.var_is_inline(d) || inst == Some(VariableInstantiation::Implicit)
     }
 
+    /// Whether other object files can define variable `d` too: this unit
+    /// emits its storage with `linkonce_odr`, `weak_odr` or `weak` linkage.
+    /// An inline or instantiated variable, one that is GNU `weak`, and a
+    /// static local of a function that is any of them; not one with internal
+    /// linkage or in a function with internal linkage. The linker keeps one
+    /// of the objects, whoever wrote it, so its initialization has to agree
+    /// with the others' (spec/ast.md §25.1).
+    pub fn shared_storage(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let mut local = false;
+        let mut c = ast.decls.get(d).ctx();
+        while let Some(x) = c {
+            let n = ast.decls.get(x);
+            if n.kind().is_function() {
+                local = true;
+                if self.shared_function(x) {
+                    return true;
+                }
+            }
+            c = n.ctx();
+        }
+        let first = ast.first(d);
+        !local
+            && !mangle::is_internal_symbol(ast, d)
+            && (self.var_is_inline(d)
+                || self.var_instantiation_linkage(first).is_some()
+                || ast.is_weak_decl(first))
+    }
+
+    /// Whether other object files can define function `x` too.
+    fn shared_function(&self, x: DeclId) -> bool {
+        use super::{Always, Emission, OnUse};
+        matches!(
+            self.definition(x),
+            Emission::OnUse(OnUse::Inline | OnUse::NotUserProvided | OnUse::ImplicitInstantiation)
+                | Emission::Always(Always::WeakOdr | Always::Weak)
+        )
+    }
+
     /// The variable instantiation kind used to choose object linkage.
     pub fn var_instantiation_linkage(&self, first: DeclId) -> Option<VariableInstantiation> {
         let ast = self.ast;

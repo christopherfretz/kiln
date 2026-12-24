@@ -296,7 +296,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template's defaulted comparisons to use the operators unqualified lookup
 /// finds at the `= default`: stored bodies, types and rows of an older image
 /// can name the operator argument-dependent lookup alone selected.
-/// Version 234 (WP-5584) has the layout of version 225; an inline variable's
+/// Version 238 (WP-5764) carries the definition-only routes of member-access
+/// qualifier components (`def_only`, after `formed`) in `refs`.
+/// Version 245 (WP-5584) has the layout of version 238; an inline variable's
 /// stored value changed, and with it the start-up word an importer gives the
 /// variable (the word itself is not stored). The value is decided at the
 /// declaration, so a variable whose initializer uses something defined later
@@ -1387,9 +1389,11 @@ fn var_spec(bits: u32) -> Option<VarSpec> {
             _ => VarPlaceholder::GnuAutoType,
         })
         // The verdicts taken at the declaration (WP-5804): the importer
-        // does not take them again.
+        // does not take them again. It folds a storage that waits for the
+        // end of the unit at the end of its own.
         .with_init_final(bit(24))
-        .with_dtor_final(bit(25));
+        .with_dtor_final(bit(25))
+        .with_init_noted(bit(26));
     (spec.bits() == bits & !specinit::INIT_SECT).then_some(spec)
 }
 
@@ -7864,7 +7868,7 @@ impl Sema<'_, '_> {
                 let _ = self.builder().set_var_init(v, built.expr(init));
             }
             if eval < body::NOT_CONST && eval & body::FOLDED != 0 {
-                self.ast.decls.set_folded(v, built.consts[(eval & !body::FOLDED) as usize]);
+                self.ast.decls.load_folded(v, built.consts[(eval & !body::FOLDED) as usize]);
             } else if eval != NONE {
                 let value = (eval != body::NOT_CONST).then(|| built.consts[eval as usize]);
                 self.ast.decls.load_eval(v, value);

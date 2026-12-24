@@ -1,5 +1,5 @@
 // `f<int>` asks for m<int> while `v` is being initialized: a variable template.
-// The verdict on m<int> is taken at its instantiation there: it is started, as in clang (WP-5804).
+// The verdict on m<int> is taken at its instantiation there: no constant. Its storage is folded again: data, which clang starts (WP-5804).
 extern const int v;
 template <class T> const int m = v + 1;
 template <class T> constexpr int f() { return __builtin_constant_p(m<T>) ? 1 : 4; }

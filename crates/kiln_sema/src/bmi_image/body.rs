@@ -3464,22 +3464,28 @@ impl Writer<'_, '_, '_> {
         // A static-initialization fact is not carried: an importer that
         // records them records its own (spec/ast.md §25.5).
         let spec = vd.spec.without_static_init_fact();
-        let bits = spec.bits();
+        let mut bits = spec.bits();
         if var_spec(bits) != Some(spec) {
             return Err("a variable with specifiers the image does not carry");
         }
         let ty = self.qref(ast.decls.get(d).ty().ok_or("a malformed variable")?)?;
         let eval = match vd.eval.state() {
             VarEvalState::NotEvaluated => NONE,
-            VarEvalState::NotConstant => match vd.eval.folded() {
-                None => NOT_CONST,
-                Some(c) => {
-                    FOLDED
-                        | self
-                            .cnst(c)?
-                            .ok_or("a folded initializer whose value the image does not carry")?
+            VarEvalState::NotConstant => {
+                match vd.eval.folded().map(|c| self.cnst(c)).transpose()? {
+                    Some(Some(c)) => FOLDED | c,
+                    // The importer folds the storage where it emits the variable; a
+                    // value that is the storage's alone it folds again.
+                    c if c.is_some() && spec.is_init_final() || self.s.importer_folds(d) => {
+                        bits = spec.with_init_noted(true).bits();
+                        NOT_CONST
+                    }
+                    None => NOT_CONST,
+                    Some(None) => {
+                        return Err("a folded initializer whose value the image does not carry");
+                    }
                 }
-            },
+            }
             // An aggregate value is recomputed by the importer on use.
             VarEvalState::Value(c) => self.cnst(c)?.unwrap_or(NONE),
             VarEvalState::Evaluating => return Err("a variable under evaluation"),

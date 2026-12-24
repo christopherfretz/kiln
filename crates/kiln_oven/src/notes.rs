@@ -4,9 +4,9 @@
 
 use std::fmt::Write as _;
 
-use kiln_ast::decl::DeclKind;
 use kiln_ast::decl::builtin as id;
-use kiln_ast::dump::AstNames;
+use kiln_ast::decl::{DeclKind, VarEvalState};
+use kiln_ast::dump::{AstNames, Late, reaches_late};
 use kiln_ast::expr::{ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::lambda::ClosureThunk;
 use kiln_ast::types::TypeNames as _;
@@ -45,6 +45,54 @@ const MAX_ELEMS: u64 = 10;
 
 /// clang 22's `note_constexpr_dereferencing_null`.
 const NULL_DEREF_22: &str = "dereferencing a null pointer is not allowed in a constant expression";
+
+/// Nodes visited to find a late definition for a note.
+const LATE_BUDGET: u32 = 10_000;
+
+/// Finds an entity declared before variable `at` and defined after it.
+struct CameLate<'a> {
+    ast: &'a Ast,
+    at: DeclId,
+    found: Option<DeclId>,
+}
+
+impl Late for CameLate<'_> {
+    fn loc(&mut self, _: Loc) -> bool {
+        false
+    }
+
+    fn decl(&mut self, x: DeclId) -> bool {
+        // An entity first declared later is part of the initializer itself (a
+        // lambda) or was instantiated since.
+        if x > self.at && self.ast.first(x) < self.at {
+            self.found = Some(x);
+        }
+        self.found.is_some()
+    }
+}
+
+/// Why variable `d` is not constant though its initializer would be now: an
+/// entity the initializer reaches was defined only after it, and the verdict
+/// at its declaration is final (spec/ast.md §25.1). None for an imported
+/// declaration, whose order is not that of the text.
+fn came_late(ast: &Ast, d: DeclId) -> Option<Note> {
+    if ast.lang_c || ast.modules.active && ast.modules.owner(ast.first(d)).unit != 0 {
+        return None;
+    }
+    let (at, init) = ast.redecls_of(d).find_map(|r| {
+        let v = ast.decls.var(r)?;
+        Some((r, v.init.filter(|_| v.eval.state() == VarEvalState::NotConstant)?))
+    })?;
+    let mut late = CameLate { ast, at, found: None };
+    reaches_late(ast, at, init, LATE_BUDGET, &mut late);
+    let x = late.found?;
+    let text = format!(
+        "kiln: '{}' was defined only after '{}' was initialized",
+        name_of(ast, x),
+        name_of(ast, d)
+    );
+    Some(Note::new(ast.decls.get(x).loc(), text))
+}
 
 /// Delimits a raw `Loc` in a note under construction
 /// ([`Oven::render`] replaces it with `F:L:C`).
@@ -1956,6 +2004,7 @@ impl Oven {
                 } else if quals.is_const() && integral
                     || ast.decls.var(r).is_some_and(|v| v.spec.is_constexpr())
                 {
+                    extra.extend(came_late(ast, r));
                     format!("initializer of '{name}' is not a constant expression")
                 } else if quals.is_const() || !integral {
                     format!(
@@ -2030,6 +2079,7 @@ impl Oven {
                     } else if vi.usable && vi.init.is_none() {
                         format!("initializer of '{name}' is unknown")
                     } else if vi.usable {
+                        extra.extend(came_late(ast, d));
                         format!("initializer of '{name}' is not a constant expression")
                     } else if vi.is_const || {
                         // clang `findCompleteObject`: only a non-const

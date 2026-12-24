@@ -8,8 +8,8 @@
 // after, where the initializer is constant (30), as in `t<long>`. A destructor
 // made `constexpr` by a later definition is registered (`d`).
 // A variable that clang emits later, at the end of its namespace or of the
-// unit, it folds there, where kiln and g++ initialize it dynamically (WP-5804,
-// docs/status/deviations.md). Those forms are in
+// unit, it folds there; kiln does so only if other object files can define it
+// too, and g++ never (WP-5804, docs/status/deviations.md). Those forms are in
 // crates/kiln_driver/tests/late_definition_init/table.txt with both answers
 // (`block_01`, `block_04`, `block_17`, `btw_auto_const`), and with the run
 // results and the recorded words of all forms.

@@ -2979,11 +2979,15 @@ architecture enforcing **Invariant I**:
        C++26 `std::meta::info` values across `P` and `P'` under `R` (`Null`,
        `Type` preserving top-level alias/typedef identity per `[expr.reflect]/6`,
        `Decl`/`Namespace`/`NamespaceAlias`, `Template`, `Value`/`Object`,
-       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and populated
-       `DataMemberSpec`), failing closed (`ReferentUnmapped`) only for
-       unpopulated Oven-only `DataMemberSpec` handles (not mirrored into
-       `ReflectionTable::dms` under `-fsyntax-only`) and base-specifier or
-       unattached `Annotation` handles.
+       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and
+       `DataMemberSpec`), failing closed (`ReferentUnmapped`) for an entity
+       `R` does not map, a base-specifier, unattached or unevaluated
+       `Annotation`, nesting past the depth cap, and a `DataMemberSpec`
+       whose description is not in `ReflectionTable::dms`. Every finished
+       parse has all its descriptions there: under `-fsyntax-only`, with
+       errors, after a PCH restore and in an importer (WP-5663,
+       `crates/kiln_driver/tests/reflected_entity.rs`). The table is empty
+       only while a parse runs, or after a caller replaced it.
     2. **`R-layout` (`SealedLayoutCache` + trait evaluator + `layout_lint`):**
        `Sema`'s `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs`
        behind one private wrapper (`SealedLayoutCache`, transparent `Snap` impl
@@ -12681,10 +12685,12 @@ and a `const` non-volatile integral or enumeration variable with static
 storage (`fix_const_int_init`: a namespace-scope one, an out-of-line
 static data member definition, `const int S::y = 2;`), and in C++ any
 other variable of static or thread storage (`settle_static_init`,
-WP-5584, §25.1) and any automatic `const` non-volatile object or reference
-(`settle_automatic`, WP-5804) whose initializer is not a scalar literal; one
-that relied on an out-of-range enumeration value is not constant at compat >=
-22, as for a static variable (§25.1). The check runs where the initializer is: at the declaration, or, for a member of a
+WP-5584, §25.1) whose initializer is neither a scalar literal nor a
+trivial default constructor of an object without a destructor to run, and any
+automatic `const` non-volatile object or reference (`settle_automatic`,
+WP-5804) whose initializer is not a scalar literal; one that relied on an
+out-of-range enumeration value is not constant at compat >= 22, as for a static
+variable (§25.1). The check runs where the initializer is: at the declaration, or, for a member of a
 class template specialization or a variable template specialization,
 when the initializer is instantiated (at its first use, at the end of
 the translation unit, or by an evaluation session's on-demand read). So
@@ -14745,7 +14751,15 @@ After `exp=` (§18.6), in this order and each only when present:
   for an empty complete route set (member or built-in selection), or
   comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
   (a directive chain joined by `>`, §18.16.4, WP-3961),
-  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`.
+  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`;
+- `def-only=<site>,base=<answer>:<routes>` (§18.16.9, WP-5764): the entry's
+  definition-only routes. `<site>` is `dependent-object`,
+  `templated-class` or `dependent-base`; `<answer>`, whether the object's
+  class has a dependent base, is `yes`, `no` or `unknown`; `<routes>` is
+  spelled like the
+  value of `routes=` (`incomplete`, `none`, or `ord(...)` / `qual(...)`
+  items). No line has both fields, and the field never contains the text
+  `routes=`.
 
 #### 18.7.6 Cost
 
@@ -18433,6 +18447,136 @@ reasons in the driver's `written_ref_keys` unit tests; the formed record's
 rollback, drop path and validation in `kiln_ast`
 (`formed_records_follow_rollback_drop_and_validate`) and its module image
 carriage in `kiln_sema` (`formed_records_round_trip_and_validate`).
+
+#### 18.12.11 The entity of a reflection value (WP-5663)
+
+`Ast::reflected_entity(id) -> ReflectedEntity` gives what a reflection
+value designates ([expr.reflect]; spec/reflection.md §2.2), as identities
+a client can compare with a row (§18.2) or write. The id comes from a
+`Scalar::Reflection`: a template argument (`Gen<^^legacy::T>`), a
+`constexpr std::meta::info` variable, an element of a constant. It reads
+the finished tables only: nothing is recorded for it, and no PCH or
+module image format knows it.
+
+| answer | for |
+|---|---|
+| `Entity { entity, template }` | a declaration, namespace, namespace alias (the alias), template or concept; `^^::` is the translation unit. `template` is the primary template when `entity` is a function or variable template specialization, a partial specialization's or an explicit one included |
+| `Type(q)` | every type, as the reflection holds it: a top-level alias is kept |
+| `Part { owner, part }` | `Base(i)`: a direct base-specifier of the class; `Param(i)`: a parameter of the function (`parameters_of`), pack elements counted one by one in an instance; `Annotation { on, ordinal }`: an annotation `on` the owner itself (`Entity`), its `Base(i)` or its `Param(i)`, at `ordinal` among those of that place over all declarations of the owner, first to latest |
+| `Value(c)` | `reflect_constant` of a value: the constant |
+| `Object(c)` | an object: the pointer constant that designates it. `reflect_object(v)`, `reflect_constant(&v)` and `^^v` are three reflections and have three answers |
+| `MemberSpec(m)` | a `data_member_spec` result: `reflections.dms(m)` has the type, name (`None`: an unnamed bit-field), alignment, width, `[[no_unique_address]]` and annotations |
+| `Null` | the null reflection, or an id the table did not hand out |
+
+`Ast::type_entity(q) -> Option<TypeEntity>` gives the declaration a type
+names, qualifiers ignored: the class, enumeration or class template
+specialization, with its `template`; for an alias the alias, never its
+target; for an alias template specialization, which has no declaration,
+the alias template in both fields. `None` for `int`, `S *`, `S &`, arrays
+and function types, and for a dependent type that is no alias and not the
+injected-class-name: `T`, `typename T::x`, `TO<T>`.
+
+**Comparing with a row.** Every `DeclId` in an answer is an entity key
+(§4.4, "The entity key"). A row's `entity` and `found` are what lookup
+found: `ff` in `ff(1)` may name a later redeclaration, or the entity's
+key may be a friend of a class template that declared it first (three
+different ids for one function), `&O::ua` names an anonymous union's
+member through its `IndirectField` while the reflection holds the member,
+and a row that redeclares or befriends a template (`template<class T>
+struct TO;`, `template<class U> friend struct TO;`, `template<class T>
+void ft(T) { }`, `template<class T> int S::sv = 0;`, a repeated
+`template<class T> using AT = ...;`) has the template's pattern as its
+entity while the reflection holds the template. Compare through
+`Ast::reflected_key(d)`, which looks through all of these, never the raw
+row id.
+
+An answer computed in a template's own body from
+`std::meta::access_context::current()` can have the template's pattern, or
+a class template partial specialization, as its `entity` or `owner`. No
+`^^` gives either: in a template's body `^^ft` is the template, and `^^W`
+of the class's own name is dependent and has no value. That scope is not
+dependent: in `template<class T> void ft(int p)` it is the pattern of
+`ft`, and the first of its `parameters_of` has that pattern as its
+`owner`. It is another reflection than `^^ft`, so the answer keeps the
+pattern. A row names the template for both, so to compare an answer with a
+row pass its `entity` and `owner` through `reflected_key` as well. No
+other answer is changed by that.
+
+**Comparing two answers.** `reflected_key` is for a comparison with a row
+only. Two answers are compared with each other, and an answer is written,
+by their fields as they are, unmapped: `reflected_key` gives a class
+template and all its partial specializations one identity. With
+`template<class T> struct W : B`, `struct W<T *> : B` and
+`struct W<T &> : B2`, the first base of each is `Base(0)` of three
+different `owner`s, which `reflected_key` would make one; the same holds
+for the annotations of partial specializations. No row names a base or an
+annotation, so no row rule below maps the `owner` of either.
+
+In the row rules below, `entity` and `owner` stand for the mapped ones:
+
+- `Entity`: `entity == reflected_key(row.entity)`, and with a `template`
+  also `template == reflected_key(row.found)`. A row that targets a
+  specialization of a function or variable template (`template<> void
+  ft<char>(char);`, `template void ft<int>(int);`, `friend void
+  ft<int>(int);`, `template<> int vt<char>;`) has the template as its
+  entity and no `found`: `template == reflected_key(row.entity)` says that
+  it names the template, not which specialization;
+- `Type(q)`: `type_entity(q).is_named_by(reflected_key(row.entity))`. This
+  is the one rule for types: true when the row names the type's entity or
+  its template. Neither the row's role nor its `found` tells which of the
+  two a row has, the spelling does: with template arguments it is the
+  template (`TO<int>::s`, `struct B : TO<int>`), as the
+  injected-class-name the specialization (`D::TO::s` with `struct D :
+  TO<int>`, `struct B : D::TO`, `^^TO` inside `struct Z : TO<int>` or
+  inside `template<> struct TO<char>`), and both occur under the roles
+  `Base`, `MemInit`, `Nns`, `Elaborated` and `UsingDecl`. A match on the
+  template says "this row names the type's template": the arguments, like
+  the qualifiers, are compared through `q`. The injected-class-name inside
+  the primary template or a partial specialization (`template<class T>
+  struct TO<T &> { TO *self; };`) names the template `TO` in this sense,
+  not which partial specialization. The type of `self` is the pattern's or
+  the partial specialization's own, and `type_entity` gives it that
+  template too, through the same lookup as `reflected_key`. Two types are
+  compared with each other by `q`: two specializations of one alias
+  template have equal `type_entity`s, as do `S` and `const S`;
+- `Param(i)` of `owner`: each declaration of a function has its own
+  `ParmVar`s and a row names one of them, so the way is from the row to
+  the part: row entity `p` is that parameter when `decls.param(p).index`
+  is `i` and `reflected_key` of its context is `owner`. Rows of a template's
+  pattern name the pattern's parameters, which a pack shifts. The other
+  parts have no row.
+
+A row in a template's pattern names the pattern's entities, an argument
+of an instance the instance's. An entity nobody wrote (`^^::`, an unnamed
+class, an implicit member, a result of `substitute`) has an answer and no
+row. The key is for identity only: linkage, attachment and the other
+properties are those of the redeclaration chain (`Ast::first`, §4.4).
+
+**Limits.**
+
+- An alias under a qualifier of its own is not kept
+  (`Ast::reflection_type`): with `using TS = S;`, the row of `^^const TS`
+  names `TS` and the answer's type entity is `S`.
+- A row on a constructor's or destructor's name (`using TO<int>::TO;`,
+  `p->~TO()`) has that function as its entity and does not name the type.
+  A destructor's name has a second row of role `Type` that does (§18.4).
+- An attribute before several declarators (`[[=1]] int a, b;`) is one
+  annotation. Its `owner` is the entity of the first declarator, also when
+  it is an element of `annotations_of(^^b)`.
+- Two refusals: `dms(m) == None` (a query while the parse runs, or a
+  table a caller replaced), and an annotation with ordinal `None`: it is
+  in no list, because an explicit specialization dropped or replaced the
+  annotations instantiated from the pattern after it was reflected. A
+  parameter's annotation is replaced: `annotations_of` of the parameter
+  then lists a new one with the same value, so the refusal does not say
+  that the place has no annotation.
+- No id in an answer is stable across parses. Declarations have
+  `decl_identity_key` (§18.12.10); constants, types and descriptions are
+  written by their content.
+- Constant time without allocation, except that an annotation is searched
+  for among those of its owner's declarations, bases or parameters.
+
+Tests: `crates/kiln_driver/tests/reflected_entity.rs`.
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
@@ -24761,7 +24905,12 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   scanned/failed nested-name-specifier entries all retain the recorded
   `UsingShadow` in `found`), concept names (concept-ids and type-constraints
   retain the recorded `UsingShadow` in `found`), and unscoped enumerators
-  (WP-4536, WP-5214, WP-5497);
+  (WP-4536, WP-5214, WP-5497). A `using enum` shadow ([enum.udecl]/1) that
+  is a member of a scope the unqualified walk visits is a route like a
+  using-declaration's, whether its enumeration is scoped, unscoped or a
+  class member: `Route::found` is the shadow, and the scope, steps and
+  flags are those of `using E::a;` in its place, at block scope too
+  (WP-5587);
 - a resolved, unqualified, non-member, non-built-in written name in role
   `Type`, `Nns` (type or template component), `Template`, `Base`, `Concept`,
   `MemInit`, or `Expr` naming a namespace-scope variable (`Var`), namespace-scope
@@ -24897,10 +25046,12 @@ although a `Complete` route on such a qualifier does not imply that
 requalification certifies the row when the access itself stays dependent —
 while names inside a member-access qualifier's template-argument list or
 `decltype(...)` specifier and `::`-rooted qualifiers after `.`/`->` keep
-their routes; WP-5523),
+their routes; WP-5523; the components that lost their routes by this rule
+have definition-only routes instead, §18.16.9),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
-(including `using enum` of a scoped enumeration) stay `NotInScope`.
+that are named through the enumeration (`E::a`), inside its own definition, or
+by class lookup through a member `using enum`, stay `NotInScope`.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -25595,7 +25746,14 @@ performs lookup or instantiates a declaration.
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
   A `using enum` introducer ([enum.udecl]) has no declaration identity
-  key, so a binding through it is `Unknown`.
+  key, so a binding through it is `Unknown`. The reasons are:
+
+  | reason | when |
+  |---|---|
+  | `NoBinding` | the row has no recorded binding, or its tokens are inexact |
+  | `MissingOrigin` | the lookup kept no route to the raw declaration, as for a class member that class lookup found |
+  | `Ambiguous` | the recorded lookup was ambiguous |
+  | `Unkeyable(d)` | `d`, a declaration on the route, has no identity key; for a name that an unqualified or qualified namespace lookup or a block found through `using enum`, `d` is the using-enum-declaration (WP-5587) |
 
 Every name role uses complete, unambiguous route evidence for the
 winner. Ordinary unqualified lookup and qualified lookup can both find
@@ -26268,6 +26426,148 @@ runs on a shared host, and 10 to 66 ms with an empty set. All four
 answered `No`.
 
 The tests are in `using_declaration_routes/stay_declarations.rs`.
+
+#### 18.16.9 Definition-only routes (WP-5764)
+
+The first name of a member-access qualifier (`this->legacy::B::m()`) is
+looked up in the class of the object first ([basic.lookup.qual.general]/2).
+Where that class is dependent or can get members from a dependent base, a
+specialization can find something else there than the definition context
+found, so neither that component nor one behind it has lookup routes
+(§18.16.1, WP-5523). `WrittenRefs::def_only_routes(id)` returns what the
+definition context did find, for a client that wants to propose a new
+spelling:
+
+```rust
+pub struct DefOnlyRoutes {
+    pub site: DefOnlySite,           // why the routes are not proven
+    pub object_dependent_base: DependentBaseAnswer, // Unknown, Yes or No
+    pub complete: bool,              // else a route could not be computed
+    pub ambiguous: bool,             // `routes` lead to different entities
+    pub routes: Box<[DefOnlyRoute]>, // in lookup order; empty unless complete
+}
+pub struct DefOnlyRoute {
+    pub found: DeclId,               // as lookup returned it, like Route::found
+    pub scope: DeclId,               // first component: where `found` appears, a
+                                     // namespace or, for a block, the function;
+                                     // later ones: the namespace before it
+    pub steps: Box<[QualStep]>,      // the namespace steps from scope to found
+}
+```
+
+**What they say.** The target is what lookup in the definition context
+finds, nothing else: it is no statement about any specialization, and no
+guess at one. In
+
+```cpp
+namespace legacy { struct B { int m(); }; }
+namespace AL = legacy;
+template <class T> int g(T t) { return t.AL::B::m(); }
+```
+
+the definition-only route of `AL` is the namespace alias also where `T` has
+a member `AL` and `g<T>` calls a member of that. A client proves the
+result of an edit some other way, per specialization.
+
+**Which entries.** Those whose routes WP-5523 removed, with the one
+exception named below: the unrooted
+first component of a qualifier after `.` or `->` for which one of the forms
+below holds and which lookup outside the object's class found at namespace
+scope or in a block, and every component rooted at it that a namespace holds.
+In a block these are a namespace alias
+(`namespace Z = legacy; this->Z::B::m()`) and a using-declaration of a class
+template (`using legacy::TB; this->TB<int>::m()`); `scope` is then the
+function, not a namespace. A typedef, an alias declaration or a
+using-declaration of a class in a block gives no record. A first component
+that names a namespace or a namespace alias has a record in each form. One
+that names a type or a template (`this->AL::m()` with
+`using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
+object's class is not a dependent type, which is so for the pattern of a
+class template and not for an object of dependent type (`t.AL::m()`) or a
+member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
+condition of WP-5497, under which such a component had a route until
+WP-5523. The other ones had none, with one exception that has no record: a
+class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
+holds a qualified name or a `decltype` had a route, while `t.X<Tag>::k()` had
+none. That was an accident of how the argument is spelled. The form is
+decided once, for the first component, and is the same for all components
+behind it. Where several hold, the first in this order is recorded:
+
+- `DependentObject`: the object's type is dependent and not the current
+  instantiation (`t.legacy::B::m()`);
+- `TemplatedClass`: the object's class is declared in a dependent context
+  and is not the current instantiation: a local class of a template, or a
+  nested, sibling or not yet defined member class. A local class with a
+  dependent base, used outside its own members, has this form;
+- `DependentBase`: the object's class is the current instantiation and has a
+  base of dependent type, itself or through a base (`this->`, `(*this).`).
+
+**Whether the object's class has a dependent base**
+(`object_dependent_base`). `site` does not say it: `TemplatedClass` covers a
+local `struct L : T, legacy::B {}` and a local `struct L : legacy::B {}`. In
+the first one a specialization can find `legacy` in `T`, so `l.legacy::B::m()`
+can call another function than the definition's (clang calls `T`'s, g++ the
+definition's); in the second one it cannot. Only `No` says that no dependent
+base is written, `Unknown` is to be read like `Yes`, and `No` speaks of the
+template's definition: an explicit specialization of a member class
+(`template <> struct A<int>::P { ... };`) can have other bases and members. A
+local class cannot be specialized.
+
+- `Yes`: the class, or a base of it at any depth, has a base of dependent
+  type. The type is read as written: a member or local class of the template
+  is a dependent type ([temp.dep.type]), and `A<T>` in the base clause of
+  `template <class T> struct A<T>::O : A<T>` is one too, so `struct R : P {}`
+  in a class template answers `Yes` also where the member class `P` has no
+  dependent base.
+- `No`: every base at every depth is recorded, and none is of dependent type.
+- `Unknown`: the object's type is dependent (`DependentObject` always), or the
+  class or a base has no definition yet, is still being defined, or is
+  invalid.
+
+The answer is decided with the site form, for the first component, and is the
+same for all components behind it. An incomplete record has it too.
+
+A component that the object's class itself provided (an
+injected-class-name, a member type) has no definition-only routes, like it
+has no routes for a concrete object. A `::`-rooted qualifier, a name inside
+a template argument list or a `decltype(...)` specifier, and a qualifier on
+an object that is none of the three have proven routes and no
+definition-only ones.
+
+**Ambiguous lookup.** A record with `ambiguous` set is complete and lists the
+routes of every candidate, so `complete` alone does not say that they lead to
+one entity. It exists only in an ill-formed program, for a component behind a
+namespace that has an entry although its name is ambiguous: a class template
+or an alias template (`t.both::TT<int>::m()`), and a class name before a
+destructor (`t->both::B::~B()`), where two using-directives of `both` find
+different ones. Any other ambiguous component has an incomplete record or
+none. Several routes to one entity are not ambiguous. The dump does not print
+the flag.
+
+**Kept apart from proven routes.** The records have their own table, types
+and storage. For such an entry `routes(id)` is empty, `route_set_id(id)` is
+`None` and `route_state(id)` is `NotInScope`, so invariant P, the
+requalification queries and their certificates, the using-declaration and
+using-directive evidence, and the accounts of keys answer as if there were
+no record. No entry has both kinds. Computing a definition-only route
+interns nothing in the pools of the proven routes: the ids of every other
+row, route and key do not depend on it.
+
+**Carriage.** PCH snapshots carry the table (`WrittenRefsSection::def_only`,
+`FORMAT_VERSION` 362) and module declaration images do (`def_only` in
+`refs`, `IMAGE_VERSION` 238); a replayed module records it again. A
+section with an entry out of range or out of order, an entry that also has
+routes, an unknown site form or dependent-base answer, or an incomplete record with routes is
+refused. A record naming a declaration that the image does not carry is
+written as incomplete, and never makes the image unavailable.
+
+Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
+`crates/kiln_ast/src/written_refs_carry.rs`
+(`def_only_routes_stay_apart_and_validate`, `def_only_routes_intern_nothing`,
+`def_only_enums_refuse_unknown_values`),
+`crates/kiln_sema/src/bmi_image/refs.rs`
+(`def_only_routes_round_trip_and_validate`,
+`def_only_flags_survive_writer_and_importer`).
 
 ### 18.17 Lookup-time marks (WP-3918)
 
@@ -29371,15 +29671,41 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     or gives a NaN (`1.0 / 0.0`) is not constant, nor at compat >= 22
     one that converts an out-of-range value to an unscoped enumeration
     without a fixed underlying type (clang `VarDecl::evaluateValueImpl`:
-    it noted something), except in the forms of known difference 4 below;
+    it noted something), whatever `v`'s type (class objects, arrays and
+    references too);
   - otherwise, when `v`'s type is arithmetic, enumeration, pointer,
-    pointer to member, vector, or `e` is an initializer list, and `e`
-    folds outside a constant context where `v` is emitted (below; clang
-    `ConstantEmitter::tryEmitPrivateForVarInit`; integer-pointer casts
-    allowed): *early static* ([basic.start.static]/3), the folded value
-    is emitted and no initializer runs. A static local in a function
-    whose floating-point environment a fold must not assume is never
-    folded so;
+    pointer to member, vector, or `e` is an initializer list, or `e` had
+    a value and is not constant only because of such a behaviour, and `e`
+    folds outside a constant context where `v`
+    is emitted (below; clang `ConstantEmitter::tryEmitPrivateForVarInit`;
+    integer-pointer casts allowed): *early static*
+    ([basic.start.static]/3), the folded value is emitted and no
+    initializer runs. A static local in a function whose floating-point
+    environment a fold must not assume is never folded so;
+  - an array whose elements a constructor initializes has no value in
+    that fold once anything evaluated before its end relied on such a
+    behaviour (clang `ArrayExprEvaluator::VisitCXXConstructExpr`: "any
+    diagnostic is considered an error"), so with `struct F { double d =
+    1.0 / 0.0; };` the array `F f[2];` is *dynamic*, and so is an object
+    with such a member, while `F f;` is *early static*. In an initializer
+    list the array is folded, as clang folds the list element by element
+    without recording diagnostics: `F f[2]{};` is *early static*. What an
+    arm of `__builtin_constant_p(c) ? a : b` relies on is forgotten when
+    nothing before it relied on such a behaviour;
+  - a reference is folded so too (`const int &r = a[x / 0.0 > 0];` is
+    *early static*), but a temporary that such an initializer extends has
+    no value in that fold (clang `VisitMaterializeTemporaryExpr`) and loses
+    that of the failed evaluation: `const F &x = F();` is *dynamic*, and the object
+    `x` refers to is initialized outside a constant context (clang folds
+    that object alone, `GetAddrOfGlobalTemporary`; kiln initializes it at
+    run time, with the same value);
+  - an initializer list that gives elements to a flexible array member
+    (GNU): a structure is never *constant* (clang's evaluator has no value
+    for it: "flexible array initialization is not yet supported"), so the
+    members and the elements are folded outside a constant context and the
+    object is *early static*, or *dynamic* with a run-time element. A
+    union, and a `constexpr` or `constinit` structure, which kiln accepts,
+    are judged with their elements as any other list is;
   - otherwise *dynamic*: an initializer runs at program start (a
     namespace-scope or static member variable, ordered or unordered per
     [basic.start.dynamic]), on first use (a static local, guarded), or
@@ -29405,9 +29731,17 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   The verdict is `v`'s own: the instantiations of a template that share
   one non-dependent initializer can differ (`kiln_codegen`
   `Folds::get_var`). `fold::prepass` evaluates in C++ only a variable
-  sema left `NotEvaluated`: a scalar literal, signed or converted, is not
-  evaluated at the declaration, as nothing declared later changes its
-  answer.
+  sema left `NotEvaluated`. Two initializers are not evaluated at the
+  declaration, as nothing declared later changes their answer: a scalar
+  literal, signed or converted, and a trivial default constructor of an
+  object that needs no destruction (`P p;`, `P p = P();`, `P a[1000];`).
+  An evaluation of the second would keep the layout and the evaluator's
+  description of every class in the object until the end of the unit. With
+  a destructor the object is evaluated, because its destruction is judged
+  at the declaration too. A `const` object that divides by zero has its
+  value from the fold there (clang `VarDecl::evaluateValue` evaluates
+  again outside a constant context), so `const H h(1.0 / 0.0);` whose
+  `constexpr` destructor reads a member is not registered.
 - **What is no verdict.** An evaluation that stops at a step, depth or memory
   limit is one: not constant. So the limits are part of what a stored verdict
   depends on (§25.5). Two reasons are none, and a later read evaluates the
@@ -29445,51 +29779,192 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   and another compiler takes that: `constexpr int f(); template <class
   T> struct X { static int m; }; template <class T> int X<T>::m = f();
   int x = X<int>::m;` with `f` defined last is *constant* in kiln and
-  clang, dynamic in g++. The fact does not say so. A reason on
-  *constant* is reserved for it (§25.3).
-- **Where the fold outside a constant context runs.** At the declaration too,
-  once: the value `e` folds to there is written with the verdict
-  (`VarEval::folded`), and code generation emits it and every later fold reads
-  it. One that does not fold marks the variable (`VarSpec::is_init_final`, bit
-  24, `Ast::is_init_final`): it is *dynamic*. A fold that reads another
-  variable without a value fails, so *early static* means that nothing defined
-  later was needed. The unit's kind, the enclosing namespace and linkage make
-  no difference, nor does where the variable is emitted. An importer takes the
-  verdict from the module file or takes it again at the declaration in the
-  replayed text (§25.5).
-- **Known differences from clang.** (1) In clang the verdict is not taken at
-  the declaration alone. Its evaluator caches the result of the first
-  evaluation that anything asks for, and tries a variable without one again.
-  Of a variable of static storage nothing asks at the declaration of a `const`
-  integer whose initializer names something not yet defined, so in the program
-  above clang finds `m` constant (5) if nothing read it before `v` was defined
-  and not constant if something did, a warning included. And the fold outside
-  a constant context runs where clang emits the variable: at the end of the
-  outermost namespace, linkage specification or `export` block, or of the
-  unit for an inline or internal one that is not used before, the static local
-  of an inline function or of a template and what a named module declares. So
-  `namespace N { constexpr int f(); int v = f(); constexpr int f() { return 1;
-  } }` starts with `v` 1 in clang and at start-up in kiln. The value is the
-  same when the program does not look before `v` is initialized. kiln follows
-  the text ([expr.const]: usable in constant expressions is decided by the
-  initializing declaration) and g++, which starts each of these variables
-  (docs/status/deviations.md; `crates/kiln_driver/tests/late_definition_init`
-  has a row for each form). (2) The fold outside a constant
+  clang, dynamic in g++. The fact says so with a mark,
+  `StaticInitFact::late` (` static-init-late` in the dump).
+- **The mark `late`.** A marked *constant* is **not decided**: the
+  variable has a value at the end of the unit, but from its first point
+  of instantiation the initializer reaches something declared or defined
+  after that point, so another compiler, or another order of
+  instantiation, can start the variable. A reader takes it as undecided.
+  Code generation and the linkage names describe kiln's own object and go
+  by the word; the dump prints the mark. The mark speaks about the word
+  alone: what a reader has proved about the variable by other means
+  stands. It is set only on *constant*, for a variable whose
+  initialization was decided at the end of the unit (`kiln_sema`
+  `static_init_mark.rs`, `kiln_ast` `dump::reaches_late`).
+  - The first point: while the facts are recorded, each reference to an
+    instantiated function or variable, and each use of a vtable, is
+    recorded with its place, or with the instantiation it is made in; the
+    first need of a variable is where the earliest chain of instantiations
+    that leads to it starts. A default argument or default member
+    initializer is built once, and what it names is needed at every use of
+    it. At a need inside a class or enumeration that is
+    being defined, it and those around it are incomplete, and no body of
+    a member function is seen. A variable with no recorded need is marked.
+  - What is reached: the functions called or named, with their bodies;
+    the variables and their initializers; the classes of every
+    expression, trait operand and template argument with their bases and
+    members, and with their destructors where an expression has the
+    type; after a virtual call the virtual functions of every class
+    reached. Reaching an entity whose substitution or unevaluated
+    operand found, by argument-dependent lookup, a function declared
+    after the first point marks too: a constraint can depend on it. The
+    answer of a satisfaction check is kept, so what the check found
+    counts for everything that uses the answer later.
+  - In doubt it marks: a reflection (its queries are not followed), more
+    than 200000 nodes, a use in a member function's body that reaches the
+    body of a member function written after it, although the first point
+    is after the class.
+  - Not seen: a constraint or substitution that succeeds only because of
+    something declared after the first point which neither an argument nor
+    argument-dependent lookup names: `template <class T> int v =
+    pick<T>();`, where the constraint of one `pick` asks for the size of
+    a class completed after the first use of `v<int>`, is 2 in clang and
+    kiln and 1 in g++, unmarked. Nor a class or function specialization
+    that something else instantiated first, after that point: what
+    argument-dependent lookup found for its choice is kept with the
+    specialization, not for its later uses (WP-6112;
+    `mark_not_seen_reused`: 2 in clang and kiln, 1 in g++, unmarked).
+  - Behind a precompiled header the first point of what the header
+    declared is not known: the snapshot does not hold the needs, and the
+    place of an instantiation it left for the end of the unit can come
+    after an earlier need. Such a variable is judged from the end of its
+    own definition on, as if every class around it were open, and is
+    marked too when it reaches anything that the header instantiated. So
+    a unit marks at least what it marks with the header included as text,
+    and more: a variable whose initializer reaches something the header
+    defines between the variable and its first use, or a specialization
+    the header instantiated.
+- **Where the fold outside a constant context runs.** Once at the
+  declaration for every variable; again, for the storage only, where clang
+  emits a variable that other object files can define too (below). clang emits a
+  variable that must be emitted (one whose linkage is not discardable,
+  or that is `used`, or whose destruction is not constant) at its
+  declaration, or, inside a namespace, a braced linkage specification or
+  an `export` block, at the end of the outermost of these; an
+  instantiation is always emitted at its declaration. A static local is
+  emitted there when every function around it is (not an inline,
+  internal or implicitly instantiated one, unless `used` or a
+  constructor function); one in an explicitly instantiated function at
+  the instantiation, also inside a namespace. A variable that must be
+  emitted only because its initializer may have side effects (a call written in it has, also
+  a call of a constructor) keeps the evaluation of its declaration,
+  except an aggregate with an initializer list, which clang folds
+  element by element where it emits the variable. Such a list has side
+  effects only when it does not fold at the declaration: `static S s =
+  {__builtin_constant_p(f()) + (1.0 / 0.0 > 0)};` waits for its use. An
+  object whose destructor is `constexpr` and not trivial keeps the
+  evaluation of its declaration too (the check of the destructor makes
+  it), also a static local of an inline function or of a template
+  function, there from the instantiation of the body, with the same
+  exception. A *constant* list that waits for its use is folded again by
+  clang as well: with `struct S { int n; }; static S s =
+  {__builtin_constant_p(f())};` and `f` defined after it clang emits 1,
+  kiln and g++ 0, the value at the declaration. clang also reads a
+  member of a `const` object with such a list and such a destructor as
+  the value of the declaration while the object holds the later one; in
+  kiln both are the value of the declaration (docs/status/deviations.md).
+  Kiln does not see the side effects of a call that is reached only
+  through a default member initializer, in any subobject (a member, a
+  base class, a union, an aggregate whose braces are left out, a member
+  whose constructor takes the call as a default argument): with `struct
+  B { int b = f(); }; struct D : B {}; static D d{};` clang starts `d`,
+  also when it is not used; kiln drops an unused one and folds a shared
+  one at the end of the unit (known difference, WP-5909).
+  A class object that waits is folded whatever its initializer is, as in
+  clang, at the declaration and where it is emitted: `inline P *g() { static P
+  p = P{f()}; return &p; }` with `f` defined later is *early static*. One whose
+  destructor is `constexpr` and not trivial does not wait (above), and one
+  emitted at its declaration has only the folds named under (3). So with
+  `constexpr int f(); int v = f();` and `f` defined after it, `v` is *dynamic*
+  at file scope, *dynamic* when a namespace holds all three, and *early static*
+  there when it is `inline`.
+- **What is final and what is folded again** (WP-5804). Whether a variable is
+  constant-initialized is decided once, at its declaration or instantiation,
+  and every read in the unit uses that answer; only the storage of a variable
+  that other object files can define too (inline, templated or weak) is folded
+  again, where clang emits it.
+  - *Which variables.* Those this unit emits with `linkonce_odr`, `weak_odr` or
+    `weak` linkage (`kiln_abi` `Emit::shared_storage`): an inline variable, an
+    instantiated static data member or variable template specialization, a
+    variable with the attribute `weak`, and a static or `thread_local` local of
+    a function that is inline, instantiated or `weak`, member functions and
+    lambdas included. Not one with internal linkage or in a function with
+    internal linkage, whatever clang does with it: no other object file has
+    the variable, so nothing has to agree with it.
+  - *Where.* `Sema::emission` gives the place: the declaration, the end of the
+    outermost namespace, linkage specification or `export` block, or the end of
+    the unit. Where it is the declaration (an explicit instantiation at
+    file scope, `inline int m = f();`, whose call can have side effects, a
+    `used` variable) the storage is decided there too: *dynamic*.
+  - *Why.* clang's object reads the data without a guard. If this unit started
+    the variable and its object came first in the link, clang's code would
+    read zero.
+  - *Reads* have no value even when the storage does: after `extern const int
+    v; inline const int n = v + 1; extern const int v = 4;` `n` is data (5),
+    `int k = n;` is initialized at start-up, `__builtin_constant_p(n)` is
+    false, and `static_assert(n == 5)` is an error. The second fold reads other
+    variables the same way: `inline const int b = n + 1;` is *dynamic*.
+  - *A value that was folded at the declaration* (`VarEval::folded`) is the
+    storage's and that of every read. It is not folded again.
+  - *The fact* (§25.2) is that of the storage: *early static* where the
+    second fold gave a value, else *dynamic*; never *constant*.
+  - *The bits.* `is_init_final` (24) says that every read fails;
+    `is_init_noted` (26) beside it says that the storage is still to be folded.
+    A reader of the bits asks for bit 26 first. Bit 24 alone is *dynamic*.
+- **Named modules.** In the purview of a named module the variables that
+  must be emitted wait for the end of the unit (static locals do not), an
+  explicitly instantiated static data member included (known difference
+  5). An
+  interface unit at `-fclang-compat=19` marks none. The global module
+  fragment of an implementation unit is treated at that level as that of
+  an interface unit (the kind of the unit is not known yet). A variable
+  read back from an imported unit is never marked, whether the importer
+  reads the module's image or its text.
+- **Known differences from clang.** (1) clang tries an initializer again at
+  each later read until one attempt fails, and keeps that failure
+  (`VarDecl::evaluateValue`), and folds it outside a constant context where it
+  emits the variable. So:
+  - a variable of this unit only whose initializer needs something defined later
+    is started here and data in clang: `namespace N { constexpr int f(); int v =
+    f(); constexpr int f() { return 1; } }`. The value is the same when the
+    program does not look before `v` is initialized;
+  - a read after that definition has a value in clang and none here, unless
+    something, a warning included, read the variable before;
+  - a shared `const` variable that is read before that definition is data here
+    and started in clang, with the same value, so a tool that needs every
+    start-up initializer clang runs must not trust *early static*;
+  - code that needs the value (`int a[n];`, `enum { e = n };`) is accepted by
+    clang and is an error here (docs/status/deviations.md).
+
+  (2) A shared variable whose initializer needs a definition that only one unit
+  has (`extern const int v; inline int &g() { static int m = v + 1; return m;
+  }` in a header, `extern const int v = 4;` in one unit) is data there and
+  started in the others. At -O2 the unit that has it as data reads it without a
+  guard, so it reads zero when another unit's object comes first in the link; in
+  clang too (WP-6104). g++ starts every such variable: linked with g++'s object
+  first, a unit of kiln or of clang reads zero. (3) The fold outside a constant
   context runs in kiln for the types and forms named above; clang folds
-  any initializer, so `static P v = P{f(), 2};` in a function template
-  is *dynamic* in kiln (the same value). (3) An index before the start of an array of unknown bound
-  (`&a[-1] - a`) does not fold in kiln, nor does one past the bound of a
-  completed array, which clang folds too: *dynamic* (WP-4443). (4) A
-  variable that is neither of a type named above nor initialized by an
-  initializer list (a class object initialized through a constructor, `L
-  l(1.0 / 0.0);` or `D d;` with a default member initializer, or a
-  reference) has no second fold in kiln, so one whose value relied on a
-  floating division by zero, a NaN or, at compat >= 22, an out-of-range
-  enumeration value stays *constant*, with the value of the constant
-  evaluation: clang calls it not constant and folds it again, where
-  `__builtin_is_constant_evaluated()` is false. The storage is static in
-  both for an object; clang initializes such a reference dynamically
-  (WP-5683, the second fold for every type).
+  any initializer, so `P v = P{__builtin_is_constant_evaluated() ?
+  run() : 5};` at file scope is *dynamic* in kiln (WP-5683). (4) An index before
+  the start of an array of unknown bound (`&a[-1] - a`) does not fold in kiln,
+  nor does one past the bound of a completed array, which clang folds too:
+  *dynamic* (WP-4443). An element of an array completed later is read by the
+  fold at the end of the unit in kiln: `inline H *g() { static H p(a[1]);
+  return &p; }` after `extern const int a[];` is *early static*, where clang
+  keeps the type without a bound and starts `p`, with the same value. (5) A
+  static data member of a class template that is explicitly instantiated in a
+  named module's unit, in its purview or its global module fragment, before
+  something its initializer needs is defined waits in kiln for the end of the
+  unit, where it is *early static*. clang emits it at the instantiation,
+  so it is dynamic, at 19 in an implementation unit, at 22 also in an
+  interface unit compiled in one step (not when clang compiles the
+  `.pcm`, nor an interface unit at 19) (WP-5723). (6)
+  `__builtin_constant_p` in an initializer that runs at start-up is
+  answered in kiln at the end of the unit: with `constexpr int f(); int a
+  = g() + (__builtin_constant_p(f()) ? 10 : 20);` and `f` defined next,
+  clang and g++ add 20 and kiln 10. The same holds for the elements given to a
+  flexible array member (WP-5804).
 - C has no dynamic initialization, no verdict here and no mark.
 - **Destruction** ([basic.start.term]):
   - a trivially destructible type, or a reference: *trivial*, except a
@@ -29527,7 +30002,8 @@ Each variable is evaluated at most once for the verdict, at its
 declaration (§25.1), which writes `VarData.eval` (`Value(id)` or
 `NotConstant`, a resource limit included), as clang's
 `CheckCompleteVariableDeclaration` caches it. One still `NotEvaluated`
-at the end of the unit (a scalar literal, a variable read back from an
+at the end of the unit (a scalar literal, an object of a trivial default
+constructor that needs no destruction, a variable read back from an
 imported unit's image, one whose evaluation was refused a host call) is
 evaluated and written then. Code
 generation emits a *constant* variable's value from `eval`, and reruns
@@ -29542,8 +30018,9 @@ variable that is only zero-initialized.
 Not decided, `NotEvaluated(why)` (code generation then decides on its
 own as before): `invalid` (an invalid declaration), `init-errors` (an
 initializer with errors), `stack` (too little native stack, or a
-variable caught mid-evaluation), `flexible-array-member` (a GNU flexible
-array member given elements: folded apart from the object),
+variable caught mid-evaluation), `flexible-array-member` (no longer
+given: the elements of a GNU flexible array member are judged with the
+object, §25.1),
 `fp-environment` (a static local whose initializer is not constant, in a
 unit with an environment-dependent floating-point state). `step-limit`,
 `depth-limit` and `memory-limit` keep their numbers and are no longer
@@ -29552,36 +30029,38 @@ value-dependent initializer has no fact.
 
 ### 25.3 Storage
 
-`kiln_ast::static_init::StaticInitFact { init: StaticInit, destruction:
-Option<StaticDestruction> }`, in spare bits 16 to 23 of `VarSpec`
+`kiln_ast::static_init::StaticInitFact { init: StaticInit, late: bool,
+destruction: Option<StaticDestruction> }`, in spare bits 16 to 23 of `VarSpec`
 (`VarSpec::static_init_fact`, `DeclArena::set_static_init_fact`): bits 16
 to 18 the initialization (0 none, 1 constant, 2 early static, 3 dynamic,
 4 not evaluated), 19 to 21 the reason, 22 and 23 the destruction (0
 undecided, 1 trivial, 2 constant, 3 registered). A reason is written only
-with *not evaluated*. Bit 19 with *constant* is reserved: the verdict was
-taken at the end of the unit and another point of instantiation gives
-another one (§25.1, the limit). It is always 0 today; using it moves no
-other encoding. Bits 24 and 25 are `is_init_final` and `is_dtor_final`
-(§25.1), set with the option on or off, `is_init_final` for automatic
+with *not evaluated*. Bit 19 with *constant* is `late`: the word is not
+decided (§25.1, the mark). Bits 24 and 25 are `is_init_final` and
+`is_dtor_final`, bit 26 is `is_init_noted` (§25.1: the storage is still to be
+folded), set with the option on or off, `is_init_final` for automatic
 variables too. No node grows; a round-trip unit
 test covers the encoding.
 
 ### 25.4 Dump
 
 With the option on, a `VarDecl` line with a fact ends in
-` static-init=<constant|early-static|dynamic|not-evaluated(<why>)>` and,
-when decided, ` static-destroy=<trivial|constant|registered>`. Off, the
+` static-init=<constant|early-static|dynamic|not-evaluated(<why>)>`,
+when decided ` static-destroy=<trivial|constant|registered>`, and
+` static-init-late` for a *constant* with the mark. Off, the
 dump is unchanged.
 
 ### 25.5 Snapshots and modules
 
 The option is not part of a snapshot's identity (spec/pch.md
-"Identity"). A prefix records no facts, so a snapshot holds none; it does
-hold the verdicts of the prefix's variables (`VarData.eval`, bits 24 and
-25, carried raw), so a snapshot written before WP-5804, which has none or
+"Identity"). A prefix records no facts, so a snapshot holds none, nor the
+needs the prefix recorded for the mark, which do not keep the snapshot from
+being written (§25.1 says what the unit that goes on takes instead); it does
+hold the verdicts of the prefix's variables (`VarData.eval`, bits 24 to
+26, carried raw), so a snapshot written before WP-5804, which has none or
 others, is refused by the `static initialization verdicts` component
 (`FORMAT_VERSION` unchanged). A module image carries `eval` as §9.2 says and
-bits 24 and 25, and never the facts: its writer masks them
+bits 24 to 26, and never the facts: its writer masks them
 (`VarSpec::without_static_init_fact`), and an importer's own definitions
 get its own facts. An image written before WP-5804 has no verdict for a
 variable that is not constant, so it is refused by its version
@@ -29596,6 +30075,24 @@ All three depend on the evaluation limits the verdicts were taken under, which
 are part of a snapshot's identity and of a module file's fingerprint
 (spec/modules.md §11.4).
 
+What a reader of an image sees of such a variable (§25.1 "What is final"): bits
+24 and 26, both, and no value. A reader's own evaluations take bit 24: every
+read fails, so `__builtin_constant_p(n)` is false in the importer as in the
+unit that wrote the file. If the importer emits the variable, it takes bit 26:
+it folds the storage at the end of its own unit, where the later definition is
+visible, and records the fact from that fold. The value is not stored: a
+definition that only the importer has can still give one. A precompiled header
+restores the bits as they are; the unit that reads it folds where it would
+have without the header. Bit 24 without 26 means *dynamic* in every reader.
+
+An image sets bit 26 also for such a variable that the writing unit started at
+its declaration (`export inline int v = f();`): an importer emits it at the end
+of its own unit, as after reading the module's text, and has it as data.
+
+The image has no form for a value of class or array type. A variable that only
+the storage holds such a value for is written with bit 26 and no value, so the
+importer folds it again.
+
 ### 25.6 Self-check
 
 `KILN_STATIC_INIT_FACTS=1` in the environment turns the option on for
@@ -29608,7 +30105,10 @@ Tests: `crates/kiln_ast/src/static_init.rs` (encoding round trip),
 same with the option on and off, `Ast::static_init_value`),
 `crates/kiln_driver/tests/late_definition_init.rs` (§25.1: programs whose
 initializer uses something defined later, with clang's IR and exit code,
-the words, each program split into a precompiled header, module units).
+the words and the marks, each program split into a precompiled header
+with the option off and, for the marks, on,
+module units), `crates/kiln_driver/tests/static_init_rejected.rs` (the
+second fold).
 
 ## 26. Written extents of statements (WP-3702)
 

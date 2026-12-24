@@ -13,17 +13,18 @@
 //! name | exit code | static data | static-init words
 //! ```
 //!
-//! The exit code and the static data (each variable's initial value, the
+//! A name with `@22` or `@19` is the program's row at that compatibility level
+//! only. The exit code and the static data (each variable's initial value, the
 //! number of dynamic initializer functions and of guard variables) are
 //! those of clang 19 and 22, which agree on every program here. A line
 //! `name ! static data ! why`, or `name ! exit code ! static data ! why`,
 //! lists a program whose static data, or both, kiln gives differently. Most
-//! are WP-5804 (`final_verdict.rs`): clang folds an initializer that is not
-//! constant again where it emits the variable, which can be the end of the
-//! namespace or of the unit, and finds the later definition; kiln's verdict
-//! at the declaration is final, and like g++ it starts the variable. The
-//! words are the recorded facts (`-fkiln-static-init-facts`) in the order of
-//! the dump.
+//! are WP-5804 (`final_verdict.rs`, `shared_storage.rs`): kiln's verdict at
+//! the declaration is final for every read, and a variable that no other
+//! object file defines is started where clang folds it again and finds the
+//! later definition. The words are the recorded facts
+//! (`-fkiln-static-init-facts`) in the order of the dump; `constant-late` is
+//! a `constant` with the mark `static-init-late`.
 //!
 //! The rows under `# The limit` hold today's answer for a variable that is
 //! instantiated at the end of the unit: its verdict is taken there, where
@@ -35,6 +36,21 @@
 //! (WP-5712). In the `cdef_*` rows it is the definition of a constant of a
 //! template that comes between them, in the `bound_*` rows the bound of an
 //! array.
+//!
+//! The `trivial_object_*` rows pin the objects whose initializer is a
+//! trivial default constructor: the answers are those an evaluation gives,
+//! though none is made at the declaration.
+//!
+//! The `depth_limit*` rows are evaluations that reach the depth limit at the
+//! declaration: not constant (WP-5804). `depth_limit_late` exits with 1
+//! where 6 is right, for a reason without a limit (WP-5891): start-up code
+//! answers `__builtin_constant_p` with what the end of the unit has.
+//!
+//! The `member_default_*` rows call a function in a default member
+//! initializer. kiln does not see that call as a side effect (WP-5909), so
+//! it drops the unused variables, whose recorded word `dynamic` is right,
+//! and records `early-static` for the others where `dynamic` is right. The
+//! two `*_extern` programs, whose variable is always emitted, are right.
 #![forbid(unsafe_code)]
 
 #[path = "late_definition_init/final_verdict.rs"]
@@ -42,6 +58,8 @@ mod final_verdict;
 #[path = "late_definition_init/never_constant.rs"]
 mod never_constant;
 mod scratch;
+#[path = "late_definition_init/shared_storage.rs"]
+mod shared_storage;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -51,7 +69,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const TRIPLE: &str = "--target=x86_64-unknown-linux-gnu";
 const FACTS: &str = "-fkiln-static-init-facts";
 
+const LEVELS: [&str; 2] = ["-fclang-compat=22", "-fclang-compat=19"];
+
 struct Row {
+    /// The program, with `@22` or `@19` for a row of that level only.
     name: String,
     exit: i32,
     data: String,
@@ -91,9 +112,9 @@ fn rows() -> Vec<Row> {
     }
     for r in &mut rows {
         if let Some((exit, data)) = deviations.remove(&r.name) {
-            assert_ne!(r.data, data, "{}: a deviation that is none", r.name);
-            r.data = data;
-            r.exit = exit.unwrap_or(r.exit);
+            let exit = exit.unwrap_or(r.exit);
+            assert!((r.exit, &r.data) != (exit, &data), "{}: a deviation that is none", r.name);
+            (r.exit, r.data) = (exit, data);
         }
     }
     assert!(deviations.is_empty(), "deviations without a program: {deviations:?}");
@@ -123,8 +144,19 @@ fn each(f: impl Fn(&Row) -> Vec<String> + Sync) {
     assert!(bad.is_empty(), "{} wrong answers:\n{}", bad.len(), bad.join("\n"));
 }
 
+impl Row {
+    fn program(&self) -> &str {
+        self.name.split('@').next().unwrap()
+    }
+
+    /// Whether the row holds at `level`.
+    fn at(&self, level: &str) -> bool {
+        self.name.split_once('@').is_none_or(|(_, l)| level.ends_with(l))
+    }
+}
+
 fn source(r: &Row) -> String {
-    dir().join(format!("{}.cpp", r.name)).to_str().unwrap().to_owned()
+    dir().join(format!("{}.cpp", r.program())).to_str().unwrap().to_owned()
 }
 
 fn kiln(args: &[&str]) -> Command {
@@ -177,9 +209,13 @@ fn every_program_has_a_row() {
         .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
         .collect();
     files.sort();
-    let mut names: Vec<_> = rows().into_iter().map(|r| r.name).collect();
-    names.sort();
-    assert_eq!(files, names);
+    let rows = rows();
+    for level in LEVELS {
+        let at = rows.iter().filter(|r| r.at(level));
+        let mut names: Vec<_> = at.map(|r| r.program().to_owned()).collect();
+        names.sort();
+        assert_eq!(names, files, "{level}");
+    }
 }
 
 /// The emitted static data is clang's, at both compatibility levels, with
@@ -188,7 +224,7 @@ fn every_program_has_a_row() {
 fn static_data() {
     each(|r| {
         let mut bad = Vec::new();
-        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for level in LEVELS.into_iter().filter(|l| r.at(l)) {
             for facts in [None, Some(FACTS)] {
                 let mut a = vec![TRIPLE, level, "-S", "-emit-llvm", "-o", "-"];
                 a.extend(facts);
@@ -219,6 +255,7 @@ fn exit_codes() {
         ]
         .into_iter()
         .enumerate()
+        .filter(|(_, a)| r.at(a[0]))
         {
             let exe = dir.join(format!("{}.{i}", r.name));
             let src = source(r);
@@ -240,7 +277,7 @@ fn exit_codes() {
 fn recorded_words() {
     each(|r| {
         let mut bad = Vec::new();
-        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for level in LEVELS.into_iter().filter(|l| r.at(l)) {
             let src = source(r);
             let dump = output(&[TRIPLE, level, "-fsyntax-only", FACTS, "-fdump-ast", &src]);
             let word = |l: &str, key: &str| {
@@ -256,7 +293,8 @@ fn recorded_words() {
                     } else {
                         l.split(" '").next()?.rsplit(' ').next()?
                     };
-                    Some(format!("{name} {init}/{destroy}"))
+                    let late = if l.contains(" static-init-late") { "-late" } else { "" };
+                    Some(format!("{name} {init}{late}/{destroy}"))
                 })
                 .collect();
             let got = got.join(", ");
@@ -268,6 +306,286 @@ fn recorded_words() {
     });
 }
 
+/// The variables of `args`' dump whose *constant* has the mark
+/// `static-init-late`, and those whose *constant* has none.
+fn marks(args: &[&str]) -> [Vec<String>; 2] {
+    let mut a = vec![TRIPLE, "-fsyntax-only", FACTS, "-fdump-ast=all-files"];
+    a.extend(args);
+    let dump = output(&a);
+    let mut out = [vec![], vec![]];
+    for l in dump.lines().filter(|l| l.contains(" static-init=constant")) {
+        let name = l.split(" '").next().unwrap().rsplit(' ').next().unwrap();
+        out[usize::from(!l.contains(" static-init-late"))].push(name.to_owned());
+    }
+    for v in &mut out {
+        v.sort();
+        v.dedup();
+    }
+    out
+}
+
+/// Code generation reads a reference that is not constant only because of what
+/// clang notes through the value of the fold, as clang does. A constant
+/// expression does not read it, but may name it (P2280R4), before and after
+/// such a fold.
+#[test]
+fn reads_of_a_noted_reference() {
+    let dir = scratch::scratch("late_definition_init_reference");
+    let src = dir.join("a.cpp").to_str().unwrap().to_owned();
+    let text = "constexpr int a[2] = {3, 4};\nconst int &r = a[1.0 / 0.0 > 0];\n\
+                static_assert((&r, true));\nint f() { return r; }\n\
+                static_assert(__builtin_constant_p(r) < 2 && (&r, true));\n\
+                int g() { static const int *p = &r; return *p; }\n";
+    for level in LEVELS {
+        std::fs::write(&src, text).unwrap();
+        for facts in [&[][..], &[FACTS]] {
+            let mut args = vec![TRIPLE, level, "-S", "-emit-llvm", "-o", "-", &src];
+            args.extend(facts);
+            let ir = output(&args);
+            assert_eq!(ir.lines().filter(|l| *l == "  ret i32 4").count(), 1, "{level}\n{ir}");
+            assert!(!ir.contains("__cxa_guard_acquire"), "{level}\n{ir}");
+        }
+        std::fs::write(&src, format!("{text}static_assert(r == 4);\n")).unwrap();
+        let o = kiln(&[level, "-fsyntax-only", &src]).output().unwrap();
+        assert!(!o.status.success(), "{level}: accepted");
+    }
+}
+
+/// The two members of `shared_init_two_members` share an initializer. A read
+/// of the first through an object, which is not constant-initialized, loads
+/// it as in clang; the second reads as its value.
+#[test]
+fn reads_through_an_object() {
+    let src = dir().join("shared_init_two_members.cpp").to_str().unwrap().to_owned();
+    for level in LEVELS {
+        for facts in [&[][..], &[FACTS]] {
+            let mut args = vec![TRIPLE, level, "-S", "-emit-llvm", "-o", "-", &src];
+            args.extend(facts);
+            let ir = output(&args);
+            let body = |name: &str| {
+                let start = ir.find(&format!("@{name}(")).unwrap();
+                ir[start..].split("\n}").next().unwrap().to_owned()
+            };
+            let (first, second) = (body("_Z1uv"), body("_Z1wv"));
+            assert!(first.contains("load i32, ptr @_ZN1XIiE1mE"), "{level}\n{first}");
+            assert!(second.contains("ret i32 10"), "{level}\n{second}");
+        }
+    }
+}
+
+/// The clang of each level inlines `g` and reads the constant `p` without a
+/// guard; either object file can give the program its `p`, so kiln's holds
+/// the constant too.
+#[test]
+fn linked_with_an_object_of_clang() {
+    let dir = scratch::scratch("late_definition_init_link");
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let class = "constexpr int f();\nstruct P { int n; };\n\
+                 inline P *g() { static P p = P{f()}; return &p; }\n\
+                 constexpr int f() { return 10; }\n";
+    let (a, b, x) = (file("a.cpp"), file("b.cpp"), file("x"));
+    std::fs::write(&a, format!("{class}int side() {{ return 0; }}\nP *(*keep)() = g;\n")).unwrap();
+    std::fs::write(&b, format!("{class}int side();\nint main() {{ return g()->n + side(); }}\n"))
+        .unwrap();
+    for (level, clang) in LEVELS.into_iter().zip(["clang++-22", "clang++-19"]) {
+        if Command::new(clang).arg("--version").output().is_err() {
+            eprintln!("skipping: {clang} not found");
+            continue;
+        }
+        let (ours, theirs) = (file("a.o"), file("b.o"));
+        output(&[level, "-c", &a, "-o", &ours]);
+        let ok = |args: &[&str]| {
+            assert!(Command::new(clang).args(args).status().unwrap().success(), "{clang} {args:?}");
+        };
+        ok(&["-O1", "-c", &b, "-o", &theirs]);
+        for order in [[&ours, &theirs], [&theirs, &ours]] {
+            ok(&[order[0], order[1], "-o", &x]);
+            assert_eq!(Command::new(&x).status().unwrap().code(), Some(10), "{level} {order:?}");
+        }
+    }
+}
+
+/// An initializer the walk gives up on has the mark: one with a reflection,
+/// whose queries it does not follow, and one with too many nodes.
+#[test]
+fn mark_in_doubt() {
+    let dir = scratch::scratch("late_definition_init_doubt");
+    let src = dir.join("a.cpp").to_str().unwrap().to_owned();
+    let get = |text: &str, flags: &[&str]| {
+        std::fs::write(&src, text).unwrap();
+        let mut a = flags.to_vec();
+        a.push(&src);
+        marks(&a)
+    };
+    let text = "template <class T> int v = sizeof(T) + (^^T == ^^int);\n\
+                template <class T> int w = sizeof(T);\n\
+                int g() { return v<int> + w<int>; }\n";
+    assert_eq!(get(text, &["-std=c++26", "-freflection"]), [vec!["v"], vec!["w"]]);
+    for (n, want) in [(1000, [vec![], vec!["big", "v"]]), (200_000, [vec!["v"], vec!["big"]])] {
+        let text = format!(
+            "constexpr char big[] = {{{}}};\ntemplate <class T> int v = big[sizeof(T)];\n\
+             int g() {{ return v<int>; }}\n",
+            vec!["1"; n].join(",")
+        );
+        assert_eq!(get(&text, &[]), want, "{n} elements");
+    }
+}
+
+/// A use in a precompiled header is the first need of what the unit
+/// instantiates at its end, a vtable's too; what the header defines before
+/// it is not late.
+#[test]
+fn mark_with_precompiled_header() {
+    let dir = scratch::scratch("late_definition_init_mark_pch");
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let (header, pch, main) = (file("a.h"), file("a.pch"), file("a.cpp"));
+    std::fs::write(
+        &header,
+        "constexpr int late(int);\n\
+         constexpr int early(int x) { return x; }\n\
+         template <class T> int v = late(T());\n\
+         template <class T> int w = early(T());\n\
+         template <class T> int through = late(T());\n\
+         extern const int defined_after;\n\
+         template <class T> int reads = defined_after + early(T());\n\
+         template <class T> int function() { return through<T>; }\n\
+         struct S { int n = 1; };\n\
+         template <class T> int implicit = T().n;\n\
+         template <class T> struct V { virtual int g() { return m; } static int m; };\n\
+         template <class T> int V<T>::m = late(T());\n\
+         V<int> object;\n\
+         inline int g() { return v<int> + w<int> + reads<int> + function<int>(); }\n\
+         constexpr int between(int);\n\
+         template <class T> int first_in_unit = between(T());\n\
+         constexpr int between(int x) { return x; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &main,
+        "template <class T> int own = early(T());\n\
+         constexpr int late(int) { return 5; }\n\
+         const int defined_after = 5;\n\
+         template <class T> int after = late(T());\n\
+         int h() { return g() + v<int> + w<int> + w<long> + own<int> + after<int> + through<int> + implicit<S> \
+         + first_in_unit<int>; }\n",
+    )
+    .unwrap();
+    output(&[TRIPLE, "-x", "c++-header", &header, "-o", &pch]);
+    let want = [
+        vec!["m", "reads", "through", "v"],
+        vec!["after", "defined_after", "first_in_unit", "implicit", "object", "own", "w"],
+    ];
+    assert_eq!(marks(&["-include", &header, &main]), want);
+    assert_eq!(marks(&["-include-pch", &pch, &main]), want);
+}
+
+/// Precompiles `header` with the facts on; the snapshot must be written.
+fn precompile_with_facts(level: &str, header: &str, pch: &str) {
+    let o = kiln(&[TRIPLE, level, FACTS, "-v", "-x", "c++-header", header, "-o", pch]).output();
+    let o = o.unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success() && err.contains("': snapshot written"), "{level}: {err}");
+}
+
+/// The option does not keep a header from its snapshot, whatever the header
+/// needs an instantiation of. The unit that goes on from it marks what the
+/// unit marks with the header as text, and more.
+#[test]
+fn snapshot_with_the_facts() {
+    let dir = scratch::scratch("late_definition_init_facts_snapshot");
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let (header, pch, main) = (file("h.h"), file("h.pch"), file("a.cpp"));
+    std::fs::write(
+        &header,
+        "constexpr int late(int);\n\
+         template <class T> struct V { virtual int f() { return 1; } };\n\
+         inline V<int> v;\n\
+         inline int use() { V<long> q; return q.f(); }\n\
+         template <class T> int needed = late(T());\n\
+         template <class T> int open = sizeof(T);\n\
+         struct S { static constexpr int *use = &open<S>; int x[2]; };\n\
+         struct Q {\n\
+           template <class T> static inline int inside = sizeof(T);\n\
+           static constexpr int *use = &inside<Q>; int x[2];\n\
+         };\n\
+         constexpr int between();\n\
+         template <class T> int more = between();\n\
+         constexpr int between() { return 1; }\n\
+         inline int g() { return needed<int> + more<int>; }\n",
+    )
+    .unwrap();
+    std::fs::write(&main, "constexpr int late(int) { return 5; }\nint main() { return g(); }\n")
+        .unwrap();
+    for level in LEVELS {
+        precompile_with_facts(level, &header, &pch);
+        // `open` and `inside` are needed while their class is incomplete,
+        // `more` only after `between` is defined: no such place is in the
+        // snapshot.
+        let [text, _] = marks(&[level, "-include", &header, &main]);
+        assert_eq!(text, ["inside", "needed", "open"], "{level}");
+        let [snapshot, _] = marks(&[level, "-include-pch", &pch, &main]);
+        assert_eq!(snapshot, ["inside", "more", "needed", "open"], "{level}");
+    }
+}
+
+/// A snapshot does not hold where the header needed a variable first. What
+/// goes on from it marks every variable that the unit marks with the header
+/// as text, wherever it is split; it marks more, never less.
+#[test]
+fn precompiled_prefix_keeps_the_marks() {
+    let dir = scratch::scratch("late_definition_init_mark_splits");
+    let mut splits = 0;
+    let programs = std::fs::read_dir(self::dir()).unwrap().map(|f| f.unwrap().path());
+    let mut programs: Vec<PathBuf> = programs
+        .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("mark_"))
+        .collect();
+    programs.sort();
+    for p in programs {
+        let text = std::fs::read_to_string(&p).unwrap();
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+        let (header, pch, main) = (file("h.h"), file("h.pch"), file("a.cpp"));
+        for n in 1..lines.len() {
+            let head = lines[..n].concat();
+            if head.matches('{').count() != head.matches('}').count() {
+                continue;
+            }
+            std::fs::write(&header, head).unwrap();
+            std::fs::write(&main, lines[n..].concat()).unwrap();
+            let unit = kiln(&[TRIPLE, "-fsyntax-only", "-x", "c++-header", &header]).output();
+            if !unit.unwrap().status.success() {
+                continue;
+            }
+            precompile_with_facts(LEVELS[0], &header, &pch);
+            let [text, _] = marks(&["-include", &header, &main]);
+            let [snapshot, _] = marks(&["-include-pch", &pch, &main]);
+            let missing: Vec<&String> = text.iter().filter(|v| !snapshot.contains(v)).collect();
+            assert!(missing.is_empty(), "{}, {n} lines precompiled: {missing:?}", p.display());
+            splits += 1;
+        }
+    }
+    assert!(splits > 100, "{splits}");
+}
+
+/// `X<int>::m` is decided where it is used first: the unit's constant is
+/// then none, for the array bound as for the start-up (the row
+/// `first_use_static_member`). g++ rejects the program too, clang takes the
+/// value of the end of the unit (docs/status/deviations.md).
+#[test]
+fn first_use_settles_a_static_member() {
+    let dir = scratch::scratch("late_definition_init_first_use");
+    let src = dir.join("a.cpp").to_str().unwrap().to_owned();
+    let text = std::fs::read_to_string(self::dir().join("first_use_static_member.cpp")).unwrap();
+    let (text, _) = text.split_once("int main").unwrap();
+    std::fs::write(&src, format!("{text}int arr[X<int>::m];\n")).unwrap();
+    for level in LEVELS {
+        let o = kiln(&[level, "-fsyntax-only", &src]).output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success(), "{level}: accepted");
+        assert!(err.contains("variable length array declaration not allowed"), "{level}: {err}");
+    }
+}
+
 /// A program split after any of its declarations into a precompiled header and
 /// the rest compiles as it does with the header included as text: what was
 /// decided at a declaration of the prefix is kept in the snapshot.
@@ -276,6 +594,10 @@ fn precompiled_prefix() {
     let dir = scratch::scratch("late_definition_init_pch");
     each(|r| {
         let mut bad = Vec::new();
+        // One pass per program.
+        if !r.at(LEVELS[0]) {
+            return bad;
+        }
         let text = std::fs::read_to_string(source(r)).unwrap();
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         let file = |ext: &str| dir.join(format!("{}.{ext}", r.name)).to_str().unwrap().to_owned();
@@ -288,6 +610,12 @@ fn precompiled_prefix() {
             }
             std::fs::write(&header, head).unwrap();
             std::fs::write(&main, lines[n..].concat()).unwrap();
+            // No unit of its own: what is instantiated at its end needs a
+            // class or a function that only the rest defines.
+            let unit = kiln(&[TRIPLE, "-fsyntax-only", "-x", "c++", &header]).output().unwrap();
+            if !unit.status.success() {
+                continue;
+            }
             output(&[TRIPLE, "-x", "c++-header", &header, "-o", &pch]);
             let ir = |how: &str, prefix: &str| {
                 output(&[TRIPLE, how, prefix, "-S", "-emit-llvm", "-o", "-", &main])
@@ -319,28 +647,35 @@ fn module_value(src: &Path, text: &str, flags: &[&str]) -> (String, String) {
     (got.clone(), v.rsplit(' ').next().unwrap().to_owned())
 }
 
-/// A named module does not differ from another unit: `v` is started, whether
-/// clang emits it at the end of the unit, where it sees the later definition
-/// and has 55 as data, or not (WP-5804).
+/// In a unit of a named module clang emits more variables at the end of the
+/// unit, where it sees the later definition and has 55 as data. kiln starts
+/// those that no other object file defines, as anywhere (WP-5804). It has
+/// clang's data for an inline variable, which clang starts at level 22, and
+/// for a static local of an inline function.
 #[test]
 fn module_units() {
     let dir = scratch::scratch("late_definition_init_module");
     let late = "constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }";
-    for (name, form, use_) in [
-        ("ext-const", "extern const int v; const int v=f(0);", "&v"),
-        ("ext", "int v=f(0);", "&v"),
-        ("internal-const", "static const int v=f(0);", "&v"),
-        ("internal", "static int v=f(0);", "&v"),
-        ("inline-const", "inline const int v=f(0);", "&v"),
-        ("inline", "inline int v=f(0);", "&v"),
-        ("tls", "thread_local int v=f(0);", "&v"),
-        ("static-tls", "static thread_local int v=f(0);", "&v"),
-        ("member-const", "struct S{ static const int v; }; const int S::v=f(0);", "&S::v"),
-        ("member", "struct S{ static int v; }; int S::v=f(0);", "&S::v"),
-        ("member-inline", "struct S{ static inline int v=f(0); };", "&S::v"),
-        ("local-const", "const int*g(){ static const int v=f(0); return &v; }", "g()"),
-        ("local", "int*g(){ static int v=f(0); return &v; }", "g()"),
-        ("local-inline", "inline int*g(){ static int v=f(0); return &v; }", "g()"),
+    for (name, form, use_, shared) in [
+        ("ext-const", "extern const int v; const int v=f(0);", "&v", ["0", "0"]),
+        ("ext", "int v=f(0);", "&v", ["0", "0"]),
+        ("internal-const", "static const int v=f(0);", "&v", ["0", "0"]),
+        ("internal", "static int v=f(0);", "&v", ["0", "0"]),
+        ("inline-const", "inline const int v=f(0);", "&v", ["0", "55"]),
+        ("inline", "inline int v=f(0);", "&v", ["0", "55"]),
+        ("tls", "thread_local int v=f(0);", "&v", ["0", "0"]),
+        ("static-tls", "static thread_local int v=f(0);", "&v", ["0", "0"]),
+        (
+            "member-const",
+            "struct S{ static const int v; }; const int S::v=f(0);",
+            "&S::v",
+            ["0", "0"],
+        ),
+        ("member", "struct S{ static int v; }; int S::v=f(0);", "&S::v", ["0", "0"]),
+        ("member-inline", "struct S{ static inline int v=f(0); };", "&S::v", ["0", "55"]),
+        ("local-const", "const int*g(){ static const int v=f(0); return &v; }", "g()", ["0", "0"]),
+        ("local", "int*g(){ static int v=f(0); return &v; }", "g()", ["0", "0"]),
+        ("local-inline", "inline int*g(){ static int v=f(0); return &v; }", "g()", ["55", "55"]),
     ] {
         let decl = format!("constexpr int f(int); {form}");
         let use_ = format!("int use(){{ const int*p={use_}; return *p; }}");
@@ -355,10 +690,11 @@ fn module_units() {
             ),
         ] {
             let src = dir.join(format!("{name}-{unit}.cppm"));
-            for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            for (level, want) in LEVELS.into_iter().zip(shared) {
                 let (all, got) = module_value(&src, &text, &[level]);
-                assert_eq!(got, "0", "{name} {unit} {level}: {all}");
-                assert!(all.contains("init 1") || all.contains("guard 1"), "{name} {unit}: {all}");
+                assert_eq!(got, want, "{name} {unit} {level}: {all}");
+                let started = all.contains("init 1") || all.contains("guard 1");
+                assert_eq!(started, want == "0", "{name} {unit} {level}: {all}");
             }
         }
     }
@@ -377,10 +713,10 @@ fn module_units() {
     }
 }
 
-/// An importer has the verdict the module unit took on an inline variable,
-/// from the module's declaration image and from its text: it starts it (55),
-/// as g++. clang folds the initializer again at the end of the importer's
-/// unit and has 55 as data (WP-5804).
+/// An importer folds the storage of an inline variable of the module at the end
+/// of its unit, from the module's declaration image and from its text, as clang
+/// does: another importer's object has 55 as data too. The verdict of the
+/// module unit stays (WP-5804): `v` is no constant for the importer.
 #[test]
 fn imported_inline_variable() {
     let dir = scratch::scratch("late_definition_init_import");
@@ -400,8 +736,11 @@ fn imported_inline_variable() {
             output(&[TRIPLE, image, "-x", "c++-module", "--precompile", &interface, "-o", &pcm]);
             let text = "import M;\nint main() { const int *p = &v; return *p; }\n";
             let (all, got) = module_value(Path::new(&main), text, &[image, &import]);
-            assert_eq!(got, "0", "{ty} {image}: {all}");
-            assert!(all.contains("guard 1"), "{ty} {image}: {all}");
+            assert_eq!(got, "55", "{ty} {image}: {all}");
+            assert!(all.contains("guard 0"), "{ty} {image}: {all}");
+            let text = "import M;\nstatic_assert(!__builtin_constant_p(v));\n";
+            std::fs::write(&main, text).unwrap();
+            output(&[TRIPLE, image, "-fsyntax-only", &import, &main]);
             // The row is about the image only if the importer used it.
             let o = kiln(&[TRIPLE, image, "-v", "-fsyntax-only", &import, &main]).output().unwrap();
             let notes = String::from_utf8_lossy(&o.stderr);
@@ -412,7 +751,7 @@ fn imported_inline_variable() {
     }
 }
 
-/// A module file whose declaration image has version 225, the last one before
+/// A module file whose declaration image has version 238, the last one before
 /// variables got their verdict at the declaration: such an image can hold 30
 /// for `v`, so an importer refuses it and replays the source the file holds.
 /// The number is written out so that the test fails if the version goes back.
@@ -432,18 +771,18 @@ fn image_from_before_the_verdict_is_refused() {
     output(&[TRIPLE, image, "-x", "c++-module", "--precompile", &interface, "-o", &pcm]);
     let mut capsule = bmi::read_file(Path::new(&pcm)).unwrap();
     let section = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
-    section.bytes[..4].copy_from_slice(&225u32.to_le_bytes());
+    section.bytes[..4].copy_from_slice(&238u32.to_le_bytes());
     std::fs::write(&pcm, bmi::write(&capsule)).unwrap();
 
     let text = "import M;\nint main() { const int *p = &v; return *p; }\n";
     let import = format!("-fmodule-file=M={pcm}");
     let (all, got) = module_value(Path::new(&main), text, &[image, &import]);
-    assert_eq!(got, "0", "{all}");
+    assert_eq!(got, "55", "{all}");
     let o = kiln(&[TRIPLE, image, "-v", "-fsyntax-only", &import, &main]).output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.success(), "{err}");
     let want = format!(
-        "replayed 'M': its declaration image version is 225, expected {}",
+        "replayed 'M': its declaration image version is 238, expected {}",
         kiln_sema::MODULE_IMAGE_VERSION
     );
     assert!(err.contains(&want), "{err}");

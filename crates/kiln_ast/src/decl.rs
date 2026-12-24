@@ -1112,8 +1112,8 @@ pub enum VarPlaceholder {
 /// `VarData.spec`: `storage(3) tls(2) init_style(2) constexpr(1)
 /// constinit(1) inline(1) nrvo(1) exception_var(1) cxx_for_range(1)
 /// inline_implied(1) placeholder(2) static_init_fact(8)
-/// init_final(1) dtor_final(1)` (the fact recorded by sema at the end of
-/// the unit when asked to, the last two bits at the variable's declaration,
+/// init_final(1) dtor_final(1) init_noted(1)` (the fact recorded by sema at the end of
+/// the unit when asked to, the last three bits at the variable's declaration,
 /// spec/ast.md §25).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarSpec(u32);
@@ -1214,9 +1214,9 @@ impl VarSpec {
     }
 
     /// The specifiers without a static-initialization fact: what a module
-    /// image carries (an importer that records facts records its own; the
-    /// verdicts [`Self::is_init_final`] and [`Self::is_dtor_final`] are
-    /// carried).
+    /// image carries. An importer that records facts records its own; the
+    /// verdicts [`Self::is_init_final`], [`Self::is_dtor_final`] and
+    /// [`Self::is_init_noted`] are carried.
     #[must_use]
     pub const fn without_static_init_fact(self) -> Self {
         VarSpec(self.0 & !crate::static_init::FACT_MASK)
@@ -1254,6 +1254,15 @@ bit_accessors!(VarSpec:
     /// seen later (spec/ast.md §25.1; set by sema,
     /// [`DeclArena::set_dtor_final`]).
     is_dtor_final / with_dtor_final = 25;
+    /// With [`VarEvalState::NotConstant`]: code generation folds the
+    /// variable's initializer where clang emits the variable, for its
+    /// storage only. Beside [`Self::is_init_final`] no read has a value: a
+    /// variable that other object files can define too (inline, templated or
+    /// weak), which does not fold at its declaration and is emitted later.
+    /// Without it, a reference that relied on a behaviour that is not
+    /// constant (spec/ast.md §25.1; set by sema,
+    /// [`DeclArena::set_init_noted`]).
+    is_init_noted / with_init_noted = 26;
 );
 
 /// The state of a variable's constant evaluation (spec/ast.md §9.2), 4
@@ -1283,7 +1292,9 @@ impl VarEval {
     const EVALUATING_WORD: VarEval = VarEval(Self::EVALUATING);
 
     /// The value the initializer of a variable that is not constant folds
-    /// to at its declaration, if it folds.
+    /// to, if it folds: at its declaration, or, with
+    /// [`VarSpec::is_init_final`], where the variable is emitted, for its
+    /// storage only.
     pub fn folded(self) -> Option<ConstValueId> {
         (self.0 & Self::FOLDED != 0 && self.0 < Self::NOT_CONSTANT)
             .then(|| ConstValueId::new(self.0 & !Self::FOLDED))
@@ -3454,6 +3465,36 @@ impl DeclArena {
         d.spec = d.spec.with_init_final(true);
     }
 
+    /// Notes that the storage of variable `v`, not constant, is folded where
+    /// it is emitted ([`VarSpec::is_init_noted`]).
+    pub fn set_init_noted(&mut self, v: DeclId) {
+        let d = self.var_mut(v);
+        debug_assert!(
+            d.eval.state() == VarEvalState::NotConstant && d.eval.folded().is_none(),
+            "a fold of a variable with a value"
+        );
+        d.spec = d.spec.with_init_noted(true);
+    }
+
+    /// The fold noted by [`Self::set_init_noted`] ran: the storage of
+    /// variable `v` holds `value`, else it is initialized dynamically. No
+    /// read sees the value ([`VarSpec::is_init_final`] stays).
+    ///
+    /// # Panics
+    /// If `v` does not wait for that fold.
+    pub fn set_storage_fold(&mut self, v: DeclId, value: Option<ConstValueId>) {
+        let d = self.var_mut(v);
+        assert!(
+            d.spec.is_init_noted() && d.spec.is_init_final() && d.eval.folded().is_none(),
+            "a fold of a variable with a verdict"
+        );
+        d.spec = d.spec.with_init_noted(false);
+        if let Some(c) = value {
+            assert!(c.index() < VarEval::FOLDED, "ConstValueId collides with VarEval::FOLDED");
+            d.eval = VarEval(VarEval::FOLDED | c.index());
+        }
+    }
+
     /// Settles variable `v`'s destruction as registered
     /// ([`VarSpec::is_dtor_final`]).
     pub fn set_dtor_final(&mut self, v: DeclId) {
@@ -3529,6 +3570,20 @@ impl DeclArena {
                 && !d.spec.is_init_final(),
             "a second verdict on a variable's initializer"
         );
+        assert!(value.index() < VarEval::FOLDED, "ConstValueId collides with VarEval::FOLDED");
+        d.eval = VarEval(VarEval::FOLDED | value.index());
+    }
+
+    /// The value of a module image for variable `v`, not evaluated here, that
+    /// is not constant and folds to `value` ([`VarEval::folded`]). The
+    /// specifiers read with it may say [`VarSpec::is_init_final`]: the value
+    /// is then its storage's only.
+    ///
+    /// # Panics
+    /// If `v` has a verdict.
+    pub fn load_folded(&mut self, v: DeclId, value: ConstValueId) {
+        let d = self.var_mut(v);
+        assert_eq!(d.eval.state(), VarEvalState::NotEvaluated, "a second verdict");
         assert!(value.index() < VarEval::FOLDED, "ConstValueId collides with VarEval::FOLDED");
         d.eval = VarEval(VarEval::FOLDED | value.index());
     }

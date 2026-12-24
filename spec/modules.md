@@ -6305,8 +6305,9 @@ refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
 **Versioning and the fingerprint.** Version 305 (WP-5804) carries the
-verdicts of the declarations: bits 24 and 25 of a variable's specifiers
-(`VarSpec::is_init_final`, `is_dtor_final`; spec/ast.md §25.1), and in its
+verdicts of the declarations: bits 24, 25 and 26 of a variable's specifiers
+(`VarSpec::is_init_final`, `is_dtor_final`, `is_init_noted`; spec/ast.md
+§25.1, §25.5 for what an importer does with each), and in its
 evaluation word bit 31 with a constant's index for an initializer that is not
 constant and folded to that value there (`VarEval::folded`). An importer does
 not take a verdict again, with one exception. The image holds no value of a
@@ -6322,8 +6323,8 @@ that defines `v` before the import gets 1 from every module file, also for a
 scalar: the module's source is replayed ("its image declares 'v', already
 seen"), its `v` is a redeclaration of the importer's variable, and the
 evaluation sees that definition (WP-5896). Version
-234 (WP-5584) has the layout of
-version 225; an inline variable's stored value changed, and with it the
+245 (WP-5584) has the layout of
+version 238; an inline variable's stored value changed, and with it the
 start-up word an importer gives the variable (the word itself is not stored).
 The value is decided at the declaration (spec/ast.md §25.1), so a variable
 whose initializer uses something defined later in the unit is not

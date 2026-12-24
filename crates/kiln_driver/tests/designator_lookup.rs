@@ -25,6 +25,22 @@ fn parse_with_args(src: &str, options: &[&str], check: impl FnOnce(&FrontEnd<'_,
     assert_eq!(report.value, Some(()));
 }
 
+/// The static-initialization facts leave the finished unit's state usable.
+#[test]
+fn lookup_in_a_unit_with_static_init_facts() {
+    parse_with_args(
+        "template <class T> struct V { virtual int f() { return 1; } static int m; };
+         template <class T> int V<T>::m = sizeof(T);
+         inline V<int> v;
+         int use() { V<long> q; return q.f() + V<int>::m; }",
+        &["-std=c++20", "-fkiln-static-init-facts"],
+        |tu| {
+            let found = designator_lookup(tu, "::use()", DesignatorOptions::default());
+            assert_eq!(found.unwrap().len(), 1);
+        },
+    );
+}
+
 #[test]
 fn inline_designation_and_exact_parameter_selection() {
     parse(

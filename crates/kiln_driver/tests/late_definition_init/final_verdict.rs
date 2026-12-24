@@ -634,13 +634,11 @@ fn a_file_written_under_other_limits() {
     }
 }
 
-/// Open (WP-5683): the reference a tuple-like structured binding holds keeps
-/// the value of the constant evaluation where clang folds outside a constant
-/// context (CWG 3135). Pinned as it is today: `constexpr int k = b;` is
-/// accepted with 1000 and `b` is 1000 at run time; clang rejects the first
-/// and has 5000 for the second.
+/// The reference a tuple-like structured binding holds is not constant when
+/// its initializer divides by zero, and `b` is 5000 at run time: the value
+/// outside a constant context, as in clang 22 and 19.
 #[test]
-fn a_binding_keeps_the_value_of_the_constant_evaluation() {
+fn a_binding_is_no_constant_after_a_division_by_zero() {
     let dir = scratch::scratch("final_verdict_binding_value");
     let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
     w(
@@ -658,11 +656,14 @@ fn a_binding_keeps_the_value_of_the_constant_evaluation() {
            else return 1. / 0. > 0 ? (__builtin_is_constant_evaluated() ? 1000 : 5000) : 0; }\n\
          constexpr T t{1};\nconst auto &[a, b] = t;\n",
     );
-    w("k.cpp", "#include \"t.h\"\nconstexpr int k = b;\nstatic_assert(k == 1000);\n");
-    w("run.cpp", "#include \"t.h\"\nint main() { return a == 7 && b == 1000 ? 6 : 5; }\n");
+    w("k.cpp", "#include \"t.h\"\nconstexpr int k = b;\n");
+    w("run.cpp", "#include \"t.h\"\nint main() { return a == 7 && b == 5000 ? 6 : 5; }\n");
     for level in LEVELS {
         let flags = ["-std=c++20", "-w", level];
-        ok(&dir, &[&flags[..], &["-fsyntax-only", "k.cpp"]].concat());
+        let o = kiln(&dir, &[&flags[..], &["-fsyntax-only", "k.cpp"]].concat());
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success(), "{level}: accepted");
+        assert!(err.contains("initializer of 'b' is not a constant expression"), "{level}: {err}");
         assert_eq!(exit(&dir, &[&flags[..], &["run.cpp"]].concat()), 6, "{level}");
     }
 }

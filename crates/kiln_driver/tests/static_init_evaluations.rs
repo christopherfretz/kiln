@@ -2,7 +2,9 @@
 //! (spec/ast.md §25.1, WP-5584): once, at the declaration, when it is
 //! constant; twice when it is not, the second time by the fold outside a
 //! constant context (WP-5712), at the declaration too (WP-5804). Code
-//! generation reads the first answer instead of evaluating again.
+//! generation reads the first answer instead of evaluating again, except for
+//! the storage of a variable that other object files can define too, which it
+//! folds once more where it emits the variable (WP-5804).
 //!
 //! `-fconstexpr-stats` counts the steps of all evaluations: a call of `work`
 //! dominates them.
@@ -17,8 +19,8 @@ const WORK: &str = "constexpr long work(long n) {\n  long s = 0;\n  \
                     for (long i = 0; i < n; ++i) s += i & 3;\n  return s;\n}\n\
                     extern int rt;\nconstexpr long N = 1000;\n";
 
-/// The evaluation steps of a run in mode `mode`.
-fn steps(dir: &Path, src: &str, mode: &[&str]) -> u64 {
+/// What `-fconstexpr-stats` writes for a run in mode `mode`.
+fn stats(dir: &Path, src: &str, mode: &[&str]) -> String {
     let file = dir.join("main.cpp");
     std::fs::write(&file, format!("{WORK}{src}\n")).unwrap();
     let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
@@ -28,8 +30,14 @@ fn steps(dir: &Path, src: &str, mode: &[&str]) -> u64 {
         .arg(&file)
         .output()
         .unwrap();
-    let err = String::from_utf8_lossy(&o.stderr);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(o.status.success(), "{src}: {err}");
+    err
+}
+
+/// The evaluation steps of a run in mode `mode`.
+fn steps(dir: &Path, src: &str, mode: &[&str]) -> u64 {
+    let err = stats(dir, src, mode);
     let count = |what: &str| -> u64 {
         let line = err.lines().find(|l| l.starts_with(what)).unwrap_or_else(|| panic!("{err}"));
         let n = line.split(' ').find_map(|w| {
@@ -109,35 +117,85 @@ fn aggregate_element_once_more() {
 /// instantiation can change it (`late_definition_init/btw_*.cpp`). So the
 /// evaluations grow with the instantiations, constant or not. WP-5712 is to
 /// lower these numbers where nothing can have changed. The template's own
-/// variable is not evaluated.
+/// variable is not evaluated. The static local's storage is folded a third
+/// time where code generation emits the function; the other two are emitted at
+/// their instantiation.
 #[test]
 fn once_per_instantiation() {
     let forms = [
-        ("template <class T, int N> long f() { static long a = @; return a; }", "f<int, #>()"),
+        ("template <class T, int N> long f() { static long a = @; return a; }", "f<int, #>()", 3),
         (
             "template <class T, int N> struct X { static long m; };\n\
              template <class T, int N> long X<T, N>::m = @;",
             "X<int, #>::m",
+            2,
         ),
-        ("template <class T, int N> long v = @;", "v<int, #>"),
+        ("template <class T, int N> long v = @;", "v<int, #>", 2),
     ];
     let mut programs = Vec::new();
-    for (template, use_) in forms {
+    for (template, use_, dynamic_emit) in forms {
         for n in [1, 5, 20] {
             let uses: Vec<_> = (0..n).map(|i| use_.replace('#', &i.to_string())).collect();
-            for (init, times) in [("work(N0)", 1), ("work(N0) + rt", 2)] {
+            for (init, syntax, emit) in [("work(N0)", 1, 1), ("work(N0) + rt", 2, dynamic_emit)] {
                 programs.push((
                     format!(
                         "constexpr long N0 = N;\n{}\nlong u() {{ return {}; }}",
                         template.replace('@', init),
                         uses.join(" + ")
                     ),
-                    times * n,
-                    times * n,
+                    syntax * n,
+                    emit * n,
                 ));
             }
         }
     }
     let programs: Vec<_> = programs.iter().map(|(s, a, b)| (s.as_str(), *a, *b)).collect();
     check("static_init_evaluations_template", &programs);
+}
+
+/// A trivial default constructor is not evaluated at the declaration unless
+/// the object needs destruction; each form next to it is.
+#[test]
+fn trivial_construction_not_evaluated() {
+    let dir = scratch::scratch("static_init_evaluations_trivial");
+    let trials = |src: &str| -> u64 {
+        let err = stats(&dir, src, &["-fsyntax-only"]);
+        let line = err.lines().find(|l| l.starts_with("constexpr: trials")).unwrap();
+        line.split(' ').find_map(|w| w.strip_prefix("count=")).unwrap().parse().unwrap()
+    };
+    let none = trials("");
+    let class = "struct P { int a, b; }; struct E {}; union U { int i; float f; };\n\
+                 struct B : P, E { P m[2]; U u; }; struct M { mutable int m; };\n";
+    for src in [
+        "P p;",
+        "static P p; P *q() { return &p; }",
+        "thread_local P p;",
+        "inline P p;",
+        "P a[1000];",
+        "P a[3][4];",
+        "extern P a[]; P a[3];",
+        "E e;",
+        "U u;",
+        "B b;",
+        "M m;",
+        "P p = P();",
+        "struct S { static P m; static inline B i; }; P S::m;",
+        "P &f() { static P l; return l; }",
+        "template <class T> T v; P *q = nullptr; int f() { return v<P>.a; }",
+    ] {
+        assert_eq!(trials(&format!("{class}{src}")), none, "{src}");
+    }
+    for src in [
+        "struct D { ~D(); int v; }; D d;",
+        "struct D { ~D(); int v; }; D d[2];",
+        "struct D { ~D(); }; struct H { D d; int v; }; H h;",
+        "struct I { int v = 1; }; I i;",
+        "struct I { mutable int v = 1; }; I i;",
+        "struct I { int v; I() : v(rt) {} }; I i;",
+        "struct I { int &r = rt; }; I i;",
+        "struct V { virtual void f(); int v; }; V v;",
+        "P p{};",
+    ] {
+        assert!(trials(&format!("{class}{src}")) > none, "{src}");
+    }
 }

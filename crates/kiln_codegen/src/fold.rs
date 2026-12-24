@@ -10,14 +10,14 @@
 
 use kiln_abi::Target;
 use kiln_ast::consts::ConstStore;
-use kiln_ast::decl::{DeclFlags, DeclKind, VarStorage};
+use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarStorage};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{RecordLayout, TypeFlags, TypeView};
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
 use kiln_diag::Diag;
-use kiln_oven::{Oven, SemaBridge, Subobject, SubobjectId};
+use kiln_oven::{Oven, SemaBridge, StaticInitEval, Subobject, SubobjectId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 /// The folded values of the expressions codegen may ask about.
@@ -213,6 +213,8 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             c.fams,
         )
     };
+    // The initializer lists by their flexible array member's elements.
+    let objects: FxHashMap<ExprId, ExprId> = fams.iter().map(|&(init, x)| (x, init)).collect();
     let mut b =
         Bridge { ast, abi: target, cxx_year: oven.cxx_year(), aligns: FxHashMap::default() };
     let mut folds = Folds::default();
@@ -274,12 +276,22 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
                 (v, again)
             }
         } else if let Some(&var) = inits.get(&e) {
-            // Variables that share `e` and have no verdict (a literal) all
-            // get this one answer.
+            // Variables that share `e` and have no verdict (a literal, a
+            // trivial default constructor) all get this one answer.
             let (v, again) = fold_var_init(&mut b, oven, e, var);
             (form(&b, v), again)
         } else {
-            let v = oven.fold_rvalue(&mut b, e);
+            let object = objects.get(&e).filter(|_| !b.ast.lang_c);
+            let v = if let Some(init) = object {
+                // The elements follow their object, which is decided first.
+                let again = refolded.contains(init)
+                    || shared.get(init).is_some_and(|vars| {
+                        vars.iter().any(|&d| var_refolded.contains(&b.ast.first(d)))
+                    });
+                oven.static_elements(&mut b, e, again)
+            } else {
+                oven.fold_rvalue(&mut b, e)
+            };
             (form(&b, v), false)
         };
         oven.set_fold_c_static(false);
@@ -297,7 +309,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
     // the elements from it, the active member from the list).
     for &e in inits.keys() {
         if folds.get(e).is_none()
-            && let Some(x) = flexible_elements_init(b.ast, e)
+            && let Some(x) = b.ast.flexible_elements_init(e)
             && let Some(v) = folds.get(x)
             && b.ast.types.as_record(b.ast.exprs.get(e).ty()).is_some_and(|r| {
                 b.ast.decls.record(r).is_some_and(|d| d.tag == kiln_ast::decl::TagKind::Union)
@@ -382,10 +394,9 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             None if b.ast.is_dtor_final(d) => continue,
             None => {}
         }
-        let value = init
-            .filter(|e| !refolded.contains(e) && !var_refolded.contains(&first))
-            .and_then(|e| folds.get_var(b.ast, d, e));
-        let const_context = is_static && (init.is_none() || value.is_some());
+        let value = init.and_then(|e| folds.get_var(b.ast, d, e));
+        let again = init.is_some_and(|e| refolded.contains(&e)) || var_refolded.contains(&first);
+        let const_context = is_static && (init.is_none() || value.is_some() && !again);
         if oven.has_constant_destruction(&mut b, d, value, const_context) {
             folds.const_destroyed.insert(first);
         }
@@ -423,8 +434,8 @@ fn no_verdict(ast: &Ast, d: DeclId) -> bool {
 /// The folded value of `e`, the initializer of variable `var` (the
 /// declaration that holds it), and whether only the fallback fold gave it:
 /// the variable is then initialized statically, but not
-/// constant-initialized, so neither its uses nor its destruction see the
-/// value.
+/// constant-initialized, so its uses do not see the value, and only a
+/// `const` object's destruction does.
 fn fold_var_init(
     b: &mut Bridge<'_>,
     oven: &mut Oven,
@@ -438,10 +449,11 @@ fn fold_var_init(
         // evaluated again (none for a trivial default construction
         // whose object did not fold: zero-initialized all the same).
         Some(StaticInit::Constant) => return (sema_any_value(b.ast, var), false),
-        // Not constant-initialized, initialized statically: with the value
-        // sema's decision folded at the declaration.
+        // Not constant-initialized, initialized statically: the value of
+        // sema's fold, at the declaration or where the variable is emitted,
+        // else the same fallback fold sema's decision ran.
         Some(StaticInit::EarlyStatic) => {
-            let v = b.ast.folded_init(var).or_else(|| oven.fold_static_fallback(b, e));
+            let v = b.ast.static_fold(var).or_else(|| oven.fold_static_fallback(b, e, var));
             return (v, v.is_some());
         }
         Some(StaticInit::Dynamic) => return (None, false),
@@ -457,11 +469,14 @@ fn fold_var_init(
     if let Some(v) = sema_any_value(b.ast, var) {
         return (Some(v), false);
     }
-    if b.ast.is_init_final(var) {
-        return (None, false);
-    }
-    if let Some(v) = b.ast.folded_init(var) {
+    if let Some(v) = b.ast.static_fold(var) {
         return (Some(v), true);
+    }
+    // The storage of a variable that other object files can define too waits
+    // for the fold here, though no read has a value (WP-5804).
+    let noted = b.ast.decls.var(var).is_some_and(|v| v.spec.is_init_noted());
+    if !noted && b.ast.is_init_final(var) {
+        return (None, false);
     }
     // So is its answer that the initializer is not constant, whatever the
     // variable's storage: a definition seen after the variable does not
@@ -472,8 +487,20 @@ fn fold_var_init(
             .decls
             .var(var)
             .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotConstant);
-    if !not_constant && let Some(v) = oven.fold_constant_init(b, e, var) {
-        return (Some(v), false);
+    let refolds = is_scalar(b.ast, var) || is_init_list(b.ast, e);
+    if !not_constant {
+        // A static variable without a verdict (one an imported unit
+        // declares): decided as sema does.
+        if !b.ast.lang_c && has_static_duration(b.ast, var) {
+            return match oven.static_init(b, e, var, refolds, true) {
+                StaticInitEval::Constant(v) => (Some(v), false),
+                StaticInitEval::Folded(v) => (Some(v), true),
+                StaticInitEval::Noted | StaticInitEval::NotConstant(_) => (None, false),
+            };
+        }
+        if let Some(v) = oven.fold_constant_init(b, e, var) {
+            return (Some(v), false);
+        }
     }
     // clang `ConstantEmitter::tryEmitPrivateForVarInit`: an
     // initializer that is not constant is folded again outside
@@ -481,15 +508,14 @@ fn fold_var_init(
     // is false, a cast only a fold performs continues), where the
     // variable is emitted, and a value makes it a static initializer all
     // the same. Scalars, vectors and initializer lists (spec/codegen.md
-    // "Static initialization").
-    if !is_scalar(b.ast, var) && !is_init_list(b.ast, e) {
+    // "Static initialization"), and an initializer of any type that sema's
+    // evaluation gave a value, not constant only because of what clang notes.
+    if !refolds && !noted {
         return (None, false);
     }
     // An address cast to an integer stays one
     // (`static intptr_t i = (intptr_t)&g;`, C23 6.6p9).
-    oven.set_fold_addr_int(true);
-    let v = oven.fold_rvalue(b, e);
-    oven.set_fold_addr_int(false);
+    let v = oven.fold_static_fallback(b, e, var);
     (v, v.is_some())
 }
 
@@ -544,33 +570,6 @@ fn array_lists(
 /// is the initialization's value only if the variable really is
 /// constant-initialized (`int y = std::is_constant_evaluated();` is 0 at
 /// run time), so the folder decides that itself.
-/// GNU: the initializer of the flexible array member that the list
-/// `init` of a static object gives elements (WP-1286). The Oven builds
-/// the object without them; they are folded on their own and
-/// `Cg::record_elems` appends them past the object.
-pub(crate) fn flexible_elements_init(ast: &Ast, init: ExprId) -> Option<ExprId> {
-    if ast.exprs.get(init).kind() != ExprKind::InitListExpr {
-        return None;
-    }
-    let r = ast.types.as_record(ast.exprs.get(init).ty())?;
-    let def = ast.definition(r)?;
-    let (parts, _, active) = crate::expr::agg_init_parts(ast, init);
-    // A union's flexible array member (GNU) is the member the list
-    // initializes; a structure's is its last member.
-    let last = if ast.decls.record(def).is_some_and(|x| x.tag == kiln_ast::decl::TagKind::Union) {
-        active?
-    } else {
-        ast.decls.members(def).filter(|&m| ast.decls.get(m).kind() == DeclKind::Field).last()?
-    };
-    let lt = ast.decls.get(last).ty()?;
-    let x = *parts.last()?;
-    let sized = matches!(
-        ast.types.canonical_view(ast.exprs.get(x).ty()),
-        TypeView::ConstantArray(c) if c.size > 0
-    );
-    (matches!(ast.types.canonical_view(lt), TypeView::IncompleteArray(_)) && sized).then_some(x)
-}
-
 /// The initialization kind sema recorded for variable `d` (spec/ast.md
 /// §25), when the unit records them and it was decided.
 fn recorded_init(ast: &Ast, d: DeclId) -> Option<StaticInit> {
@@ -597,6 +596,15 @@ fn sema_any_value(ast: &Ast, d: DeclId) -> Option<ConstValueId> {
         kiln_ast::decl::VarEvalState::Value(c) => Some(c),
         _ => None,
     }
+}
+
+/// Whether variable `d` has static or thread storage duration
+/// ([basic.stc.static], [basic.stc.thread]).
+fn has_static_duration(ast: &Ast, d: DeclId) -> bool {
+    let Some(v) = ast.decls.var(d) else { return false };
+    v.spec.tls() != TlsKind::None
+        || matches!(v.spec.storage(), VarStorage::Static | VarStorage::Extern)
+        || !ast.decls.get(d).ctx().is_some_and(|c| ast.decls.get(c).kind().is_function())
 }
 
 /// Whether variable `d` has a scalar type (arithmetic, enumeration,
@@ -682,7 +690,7 @@ struct Collect<'a> {
     arr_lists: Vec<(ExprId, Option<ExprId>)>,
     /// GNU: the variable initializers that give a flexible array member
     /// elements, each with those elements' initializer
-    /// ([`flexible_elements_init`]).
+    /// ([`Ast::flexible_elements_init`]).
     fams: Vec<(ExprId, ExprId)>,
     /// The innermost enclosing initializer that covers the expressions
     /// being walked: an array list, or a variable initializer whose value
@@ -790,7 +798,7 @@ impl Collect<'_> {
             };
         if fold {
             self.out.push(init);
-            if let Some(x) = flexible_elements_init(ast, init) {
+            if let Some(x) = ast.flexible_elements_init(init) {
                 self.out.push(x);
                 self.fams.push((init, x));
             }
