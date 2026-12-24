@@ -10309,8 +10309,12 @@ impl Sema<'_, '_> {
     ) -> bool {
         if !matches!(self.ast.types.canonical_view(ty), TypeView::ConstantArray(_))
             || self.ast.types.is_dependent(ty)
-            || self.require_complete(self.bounded_array_element(ty), loc)
         {
+            return false;
+        }
+        let place = Some(self.decl_type_performer(v));
+        let elem = self.bounded_array_element(ty);
+        if self.completing_in(place, loc, |s| s.require_complete(elem, loc)) {
             return false;
         }
         let msg = self.diag(DiagId::sema_typecheck_decl_incomplete_type, loc).arg(self.ty_arg(ty));

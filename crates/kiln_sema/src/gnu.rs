@@ -305,6 +305,7 @@ impl Sema<'_, '_> {
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
     ) -> ExprId {
@@ -334,7 +335,10 @@ impl Sema<'_, '_> {
         let mut invalid = false;
         let mut out =
             OffsetofOut { indices: &mut indices, steps: &mut steps, nodes: &mut nodes, noted: 0 };
-        if !self.offsetof_steps(loc, ty, comps, &mut out, &mut invalid) {
+        let ok = self.completing_in(place, loc, |s| {
+            s.offsetof_steps(loc, ty, comps, &mut out, &mut invalid)
+        });
+        if !ok {
             // Every member name after the error names nothing
             // (spec/ast.md §18.2, §18.4; WP-2471).
             let noted = out.noted;

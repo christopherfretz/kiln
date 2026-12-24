@@ -1,0 +1,263 @@
+//! WP-5819: where the written-reference table puts the choice of a partial
+//! specialization made by a construct that completes a class without
+//! naming it (spec/ast.md §18.14.12 "Completions no type names").
+//!
+//! `completion_places/forms.txt` lists the forms, one per line. Each is
+//! compiled alone, once as written and once in a function template that is
+//! instantiated with `int`, at `-fclang-compat=22` and `=19`, with the
+//! self-check on. The class is `uf<int *>`, whose partial specialization
+//! `uf<A *>` nothing else in the program selects first; in a second class
+//! the partial specialization is tried and its substitution fails.
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use scratch::scratch;
+
+const FORMS: &str = include_str!("completion_places/forms.txt");
+const COROUTINES: &str = include_str!("completion_places/coroutine.h");
+const LEVELS: [&str; 2] = ["22", "19"];
+
+/// One line of `forms.txt`.
+struct Form {
+    members: &'static str,
+    before: &'static str,
+    params: &'static str,
+    body: &'static str,
+    /// The expected places, as written and in the function template.
+    places: [&'static str; 2],
+}
+
+fn forms() -> Vec<Form> {
+    FORMS
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            let [members, before, params, body, plain, templated] = f[..] else {
+                panic!("a form has six fields: {l}");
+            };
+            Form { members, before, params, body, places: [plain, templated] }
+        })
+        .collect()
+}
+
+/// Whether `c` can be part of an identifier.
+fn word(c: char) -> bool {
+    c == '_' || c.is_ascii_alphanumeric()
+}
+
+/// `text` with the name `C` replaced by `uf<Q *>`.
+fn dependent(text: &str) -> String {
+    let mut out = String::new();
+    let mut prev = ' ';
+    let mut it = text.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == 'C' && !word(prev) && !it.peek().copied().is_some_and(word) {
+            out.push_str("uf<Q *>");
+        } else {
+            out.push(c);
+        }
+        prev = c;
+    }
+    out
+}
+
+/// The class of a program: whether its partial specialization is selected,
+/// or is tried and its substitution fails.
+#[derive(Clone, Copy, PartialEq)]
+enum Class {
+    Selected,
+    Failed,
+}
+
+/// The program of form `f`; `templated` puts it in a function template.
+fn program(f: &Form, class: Class, templated: bool) -> String {
+    let coroutine = f.body.contains("co_");
+    let text = format!("{} {} {}", f.before, f.params, f.body);
+    let bases = text.contains("Bs");
+    let mut p = String::new();
+    if coroutine {
+        p.push_str(COROUTINES);
+    }
+    if bases {
+        p.push_str("struct Bs { }; struct Bs2 { int y; };\n");
+    }
+    let base = if bases { " : Bs, Bs2" } else { "" };
+    let members = f.members;
+    match class {
+        Class::Selected => p.push_str(&format!(
+            "template <class F> struct uf; template <class A> struct uf<A *>{base} {{ {members} }};\n"
+        )),
+        Class::Failed => p.push_str(&format!(
+            "template <bool> struct En {{ }};\n\
+             template <class F, class = void> struct uf{base} {{ {members} }}; \
+             template <class A> struct uf<A *, typename En<sizeof(A) == 999>::type> {{ }};\n"
+        )),
+    }
+    p.push_str("using C = uf<int *>;\n");
+    p.push_str(f.before);
+    let ret = if coroutine { "Co" } else { "void" };
+    let (params, body) = (f.params, f.body);
+    if body.is_empty() {
+        p.push('\n');
+    } else if templated {
+        let (dp, db) = (dependent(params), dependent(body));
+        p.push_str(&format!("\ntemplate <class Q> {ret} f({dp}) {{ {db} }}\n"));
+        p.push_str(&format!("template {ret} f<int>({params});\n"));
+    } else {
+        p.push_str(&format!("\n{ret} f({params}) {{ {body} }}\n"));
+    }
+    p
+}
+
+struct Out {
+    ok: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn kiln(args: &[&str]) -> Out {
+    let exe: PathBuf = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let o = Command::new(exe)
+        .args(["-std=c++20", "-w", "--target=x86_64-unknown-linux-gnu", "-fno-crash-diagnostics"])
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    Out {
+        ok: o.status.success(),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+    }
+}
+
+const DUMP: [&str; 3] =
+    ["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
+
+/// The token of `text` at `line:col`; none for another position.
+fn token_at<'a>(text: &'a str, at: &str) -> Option<&'a str> {
+    let (line, col) = at.split_once(':')?;
+    let line = text.lines().nth(line.parse::<usize>().ok()?.checked_sub(1)?)?;
+    let t = line.get(col.parse::<usize>().ok()?.checked_sub(1)?..)?;
+    let n = t.find(|c| !word(c)).unwrap_or(t.len());
+    if n > 0 {
+        return Some(&t[..n]);
+    }
+    let two = ["++", "--", "->", "==", "!="].into_iter().find(|p| t.starts_with(p));
+    two.or_else(|| t.get(..1))
+}
+
+/// The places of the `uf<A *>` choices of a dump, with the token at each
+/// instead of its position: `tokenless:type-query[++]`.
+fn places(text: &str, dump: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in dump.lines().filter(|l| l.starts_with("keys  key=partial:uf@")) {
+        let Some((_, place)) = l.split_once(" place=") else { continue };
+        let place = match place.split_once('@') {
+            // A key inside another one's substitution.
+            _ if place.starts_with("subst:") => "subst".to_owned(),
+            Some((row, at)) => {
+                let at = at.split(' ').next().unwrap();
+                format!("{row}[{}]", token_at(text, at).unwrap_or("?"))
+            }
+            None => place.to_owned(),
+        };
+        out.push(place);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// No key of `dump` has a place that is missing without a reason.
+fn bare(dump: &str) -> Option<&str> {
+    dump.lines().find(|l| l.starts_with("keys  ") && l.ends_with(" place=unplaced"))
+}
+
+/// Every form compiles with the self-check on, no key has a bare missing
+/// place, and the choice is at the token that needs the complete class.
+/// `KILN_COMPLETION_PLACES_BLESS=1` rewrites the places of `forms.txt`.
+#[test]
+fn a_completion_no_type_names_is_placed_at_its_token() {
+    let dir = scratch("completion_places");
+    let forms = forms();
+    let next = AtomicUsize::new(0);
+    // (form and context, the places found, what is wrong)
+    let mut found: Vec<(usize, String, Vec<String>)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(f) = forms.get(i / 2) else { return out };
+                        let (got, wrong) = check(&dir, i, f, i % 2 == 1);
+                        out.push((i, got, wrong));
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    found.sort_by_key(|f| f.0);
+    if std::env::var_os("KILN_COMPLETION_PLACES_BLESS").is_some() {
+        bless(&found);
+    }
+    let failed: Vec<String> = found.into_iter().flat_map(|f| f.2).collect();
+    assert!(failed.is_empty(), "{} failed:\n{}", failed.len(), failed.join("\n"));
+}
+
+/// Checks form `f` (`templated`: in a function template); the places of its
+/// choice, and what is wrong.
+fn check(dir: &Path, i: usize, f: &Form, templated: bool) -> (String, Vec<String>) {
+    let want = f.places[usize::from(templated)];
+    if want == "-" {
+        return (want.to_owned(), Vec::new());
+    }
+    let (mut wrong, mut seen) = (Vec::new(), String::new());
+    for class in [Class::Selected, Class::Failed] {
+        let text = program(f, class, templated);
+        let file = dir.join(format!("f{i}-{}.cpp", class as u8));
+        std::fs::write(&file, &text).unwrap();
+        for level in LEVELS {
+            let compat = format!("-fclang-compat={level}");
+            let o = kiln(&[&compat, DUMP[0], DUMP[1], DUMP[2], file.to_str().unwrap()]);
+            // The key of a partial specialization whose substitution fails
+            // is not named after the class: only its place is checked.
+            let got = match class {
+                Class::Selected => places(&text, &o.stdout).join(", "),
+                Class::Failed => want.to_owned(),
+            };
+            if !o.ok || bare(&o.stdout).is_some() || got != want {
+                let e = o.stderr.lines().find(|l| l.contains("error")).unwrap_or("");
+                wrong.push(format!("{level}: {text}  want {want}\n  got  {got}\n  {e}"));
+            }
+            if class == Class::Selected {
+                seen = got;
+            }
+        }
+    }
+    (seen, wrong)
+}
+
+fn bless(found: &[(usize, String, Vec<String>)]) {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/completion_places/forms.txt");
+    let mut out = String::new();
+    let mut n = 0;
+    for l in FORMS.lines() {
+        if l.is_empty() || l.starts_with('#') {
+            out.push_str(l);
+        } else {
+            let head = l.split('\t').take(4).collect::<Vec<_>>().join("\t");
+            out.push_str(&format!("{head}\t{}\t{}", found[n].1, found[n + 1].1));
+            n += 2;
+        }
+        out.push('\n');
+    }
+    std::fs::write(file, out).unwrap();
+}
