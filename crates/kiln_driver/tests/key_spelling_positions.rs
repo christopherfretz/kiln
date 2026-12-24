@@ -606,15 +606,20 @@ fn a_member_templates_parameter_survives_a_pch() {
 }
 
 /// The same with the first run, or both, in a module. A class template with
-/// such a member gets no declaration image and is replayed; the function
-/// templates are read from the image.
+/// such a member gets no declaration image and is replayed ("an expression in
+/// a type naming a later class member", "a member redeclared in a
+/// specialization"); a class that is no template and the function templates
+/// are read from the image.
 /// `kiln++ -v`, which says whether the image was used, is a run of its own on
 /// the files and arguments of the parse.
 #[test]
 fn a_member_templates_parameter_survives_a_module() {
     let dir = scratch("spelling-members-module");
     let base = ["-std=c++20", TARGET, "-fclang-compat=22", "-fkiln-bmi-image"];
-    let cases = MEMBER_USES.iter().map(|c| (c, false)).chain(FREE_USES.iter().map(|c| (c, true)));
+    let cases = MEMBER_USES
+        .iter()
+        .map(|c| (c, !c.0.starts_with("template")))
+        .chain(FREE_USES.iter().map(|c| (c, true)));
     for (&(decls, a, b, real), image) in cases {
         for (unit, user) in [(a.to_owned(), b), (format!("{a}\n{b}"), "")] {
             // An out-of-class definition cannot be exported.
