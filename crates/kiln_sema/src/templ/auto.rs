@@ -824,15 +824,20 @@ impl Sema<'_, '_> {
     /// one constraint in a template-head
     /// ([`Sema::note_converted_concept_args`]; spec/types.md §7.2,
     /// WP-6030).
-    pub(crate) fn placeholder_args_as_written(&mut self, args: &[TemplateArg]) -> Vec<TemplateArg> {
-        args.iter()
+    pub(crate) fn placeholder_args_as_written(
+        &mut self,
+        args: &[TemplateArg],
+    ) -> kiln_ast::ids::ArgListId {
+        let args: Vec<TemplateArg> = args
+            .iter()
             .map(|a| match a.view() {
                 ArgView::Expr { expr, profile: None } if !self.is_err_expr(expr) => {
                     TemplateArg::expr(expr, Some(self.ast.profile_expr(expr)))
                 }
                 _ => *a,
             })
-            .collect()
+            .collect();
+        self.ast.types.arg_list(&args)
     }
 
     /// The type-constraint arguments `l` of a canonical placeholder type,

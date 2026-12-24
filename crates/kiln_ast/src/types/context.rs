@@ -1657,6 +1657,21 @@ impl TypeContext {
         profile.filter(|&p| self.converted_value(p).is_none())
     }
 
+    /// Whether `a` and `b` are both `auto` itself, each with or without a
+    /// type-constraint and top-level cv-qualifiers. As the type of a
+    /// non-type template parameter they are one type (clang's
+    /// `getUnconstrainedType`): the type-constraint is the parameter's
+    /// ([temp.param]/5) and the caller compares it
+    /// ([temp.over.link]/6, WP-6030). The constraint of another
+    /// placeholder (`C decltype(auto)`, `C auto *`) is only in the type.
+    pub fn same_auto_but_constraint(&self, a: QualType, b: QualType) -> bool {
+        let pack = |q: QualType| match self.view(self.canonical(q).ty()) {
+            TypeView::Auto { keyword: AutoKeyword::Auto, deduced: None, pack, .. } => Some(pack),
+            _ => None,
+        };
+        pack(a).is_some_and(|p| pack(b) == Some(p))
+    }
+
     /// The written argument list of the specialization type that created
     /// the canonical dependent specialization type `canonical`, when its
     /// arguments include a value-dependent expression: the list whose

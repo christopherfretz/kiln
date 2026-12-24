@@ -854,9 +854,13 @@ canonical form of a dependent type must identify *equivalent* types:
   when it is written twice, and `C<1> auto f(T)` and `C<2 - 1> auto f(T)`
   are two, which their mangled names tell apart. Clang does the same; GCC
   takes them for one. A check converts the expression when the type is
-  deduced (`Sema::placeholder_args_of`). The constraint that
-  `template <C<1> auto V>` adds to the head compares by value, as above
-  (WP-6030);
+  deduced (`Sema::placeholder_args_of`). In a template-head, two
+  parameters `C<1> auto V` and `C<2 - 1> auto V` are one: their types
+  compare as `auto` (`TypeContext::same_auto_but_constraint`, clang's
+  `getUnconstrainedType`), and the constraint that each adds to the head
+  compares by value, as above. The constraint of `C<1> decltype(auto) V`,
+  `C<1> auto *V` or `C<1> auto &V` is only in the type, so these compare
+  by the expression; clang supports none of the three (WP-6030);
 - After substitution in an instantiation, the same constructors run on
   the substituted operands and produce non-dependent canonical types; no
   separate "dependent to concrete" mapping exists.

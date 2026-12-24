@@ -401,6 +401,8 @@ impl Sema<'_, '_> {
                 if let (Some(tx), Some(ty)) = (tx, ty)
                     && !invalid
                     && !self.nttp_types_equivalent(tx, ty)
+                    && !(self.ast.types.same_auto_but_constraint(tx, ty)
+                        && (which == 0 || self.opt_exprs_equivalent(ix.constraint, iy.constraint)))
                 {
                     let d = self
                         .diag(DiagId::sema_template_nontype_parm_different_type, lx)

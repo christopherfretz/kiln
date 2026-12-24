@@ -1063,7 +1063,9 @@ fn heads_equivalent(ast: &Ast, a: TemplateParamListId, b: TemplateParamListId) -
             DeclKind::NonTypeTemplateParm => match (ast.decls.get(x).ty(), ast.decls.get(y).ty()) {
                 (Some(tx), Some(ty)) => {
                     let (ca, cb) = (ast.types.canonical(tx), ast.types.canonical(ty));
-                    if ast.types.is_reference(ca) || ast.types.is_reference(cb) {
+                    if ast.types.same_auto_but_constraint(ca, cb) {
+                        true
+                    } else if ast.types.is_reference(ca) || ast.types.is_reference(cb) {
                         ca == cb
                     } else {
                         ca.without_quals() == cb.without_quals()

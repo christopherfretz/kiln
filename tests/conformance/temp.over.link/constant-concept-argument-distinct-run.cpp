@@ -5,7 +5,7 @@
 // have it (WP-6030).
 //@ expect: run
 //@ std: c++20
-//@ stdout: 1 4 | 4 8 | 1 | 7 8 9 | 4 8 | 10 11 12 13 | 1 14
+//@ stdout: 1 4 | 4 8 | 1 | 7 8 9 | 4 8 | 10 11 12 13 | 1 14 | 15 16 17 18
 template <class T, int N> concept Size = sizeof(T) == N;
 template <class T, auto N> concept Same = sizeof(T) == sizeof(N);
 
@@ -56,8 +56,19 @@ template <class T> concept OneTwo = requires(T t) { two(t); };
 template <class T> Size<5 - 1> auto one(T, int = 14);
 template <class T> Size<5 - 1> auto one(T, int n) { return n; }
 
+// The placeholder type of a template parameter is `auto` there, and its
+// type-constraint is one of the head's: `4` and `5 - 1` are one template.
+template <Size<4> auto V> int q(int = 15);
+template <Size<5 - 1> auto V> int q(int n) { return n; }
+template <Size<4> auto V> struct W;
+template <Size<5 - 1> auto V> struct W { int m(); };
+template <Size<4> auto V> int W<V>::m() { return 16; }
+template <Size<4> auto V> int r() { return 17; }
+template <Size<1> auto V> int r() { return 18; }
+
 extern "C" int printf(const char *, ...);
 int main() {
-  printf("%d %d | %d %d | %d | %d %d %d | %d %d | %d %d %d %d | %d %d\n", f('a'), f(0), g(0), g(0LL),
-         !OnePick<int>, i(0), j(0), k(0), l(0), l(0LL), m(&x), n(0), o(0), p(&x), !OneTwo<int>, one(0));
+  printf("%d %d | %d %d | %d | %d %d %d | %d %d | %d %d %d %d | %d %d | %d %d %d %d\n", f('a'), f(0), g(0), g(0LL),
+         !OnePick<int>, i(0), j(0), k(0), l(0), l(0LL), m(&x), n(0), o(0), p(&x), !OneTwo<int>, one(0),
+         q<1>(), W<1>().m(), r<1>(), r<'a'>());
 }

@@ -662,10 +662,7 @@ impl Sema<'_, '_> {
                 };
                 let (c, args) = match &ds.auto_constraint {
                     Some((c, a)) if a.is_empty() => (Some(*c), None),
-                    Some((c, a)) => {
-                        let a = self.placeholder_args_as_written(a);
-                        (Some(*c), Some(self.ast.types.arg_list(&a)))
-                    }
+                    Some((c, a)) => (Some(*c), Some(self.placeholder_args_as_written(a))),
                     None => (None, None),
                 };
                 self.ast.types.auto_type(kw, None, c, args, false)

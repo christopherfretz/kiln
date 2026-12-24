@@ -1050,7 +1050,8 @@ impl Sema<'_, '_> {
                     let (tx, ty) = (self.ast.decls.get(x).ty(), self.ast.decls.get(y).ty());
                     match (tx, ty) {
                         (Some(tx), Some(ty)) => {
-                            self.nttp_types_equivalent_shifted(tx, ty, type_shift)
+                            self.ast.types.same_auto_but_constraint(tx, ty)
+                                || self.nttp_types_equivalent_shifted(tx, ty, type_shift)
                         }
                         _ => false,
                     }
