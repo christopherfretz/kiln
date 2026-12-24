@@ -1305,7 +1305,8 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `entity` is a function template other than a lambda's: clang
-    /// substitutes its constraints without checking their selections again.
+    /// 22 substitutes its constraints without checking their selections
+    /// again. clang 19 checks them; kiln does not at that level either.
     pub(crate) fn constraint_access_unchecked(&self, entity: DeclId) -> bool {
         self.ast
             .template_info(entity)

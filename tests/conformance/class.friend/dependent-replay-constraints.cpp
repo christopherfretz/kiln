@@ -22,27 +22,21 @@ public:
   D();
 };
 
-// A constraint of a member template does not make R<long> an error: the
-// substitution of a function template's constraints checks no access again.
+// A constraint of a member template does not make R<long> an error. (What the
+// constraint of a function template gives: dependent-replay-constraints-template.cpp.)
 template <class Z> struct R {
-  int lead(int);
   template <class T> requires (sizeof(C(1)) > 0) int lead(T);
   char lead(...);
-  int trail(int);
   template <class T> int trail(T) requires (sizeof((D(), 1)) > 0);
   char trail(...);
-  int both(int);
   template <class T> requires (sizeof(T) > 0 && sizeof(new C(1)) > 0) int both(T);
   char both(...);
-  int del(int);
   template <class T> requires (sizeof((delete dv<D *>(), 1)) > 0) int del(T);
   char del(...);
 
   // The other parts of a member function template.
-  int param(int, int);
   template <class T> int param(T, decltype(C(1), 1));
   char param(...);
-  int deflt(int);
   template <class T, class V = decltype(C(1))> int deflt(T);
   char deflt(...);
 
@@ -54,10 +48,10 @@ template <class Z> struct R {
   static char plain_dtor(...);
 };
 static_assert(sizeof(dv<R<int>>().lead(1L)) == sizeof(int));
-static_assert(sizeof(dv<R<long>>().lead(1L)) == sizeof(int));
-static_assert(sizeof(dv<R<long>>().trail(1L)) == sizeof(int));
-static_assert(sizeof(dv<R<long>>().both(1L)) == sizeof(int));
-static_assert(sizeof(dv<R<long>>().del(1L)) == sizeof(int));
+static_assert(sizeof(dv<R<int>>().trail(1L)) == sizeof(int));
+static_assert(sizeof(dv<R<int>>().both(1L)) == sizeof(int));
+static_assert(sizeof(dv<R<int>>().del(1L)) == sizeof(int));
+static_assert(sizeof(dv<R<int>>().param(1L, 1)) == sizeof(int));
 static_assert(sizeof(dv<R<long>>().param(1L, 1)) == sizeof(int));
 static_assert(sizeof(dv<R<long>>().deflt(1L)) == sizeof(int));
 static_assert(sizeof(R<int>::plain(1)) == sizeof(int));

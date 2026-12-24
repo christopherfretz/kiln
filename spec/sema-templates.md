@@ -4157,10 +4157,11 @@ reports a dropped statement, part or declaration lookup.
   is not recorded for the class at all, unless a constraint has it. A held
   selection in an atomic constraint is checked while the atom is substituted
   (`Sema::replay_constraint_access`): a failure leaves it unsatisfied, never
-  an error of the class. Like clang, which substitutes a function template's
-  constraints without these checks, this is not done for a function template
-  other than a lambda's call operator, nor (clang 22; clang 19 checks) for a
-  requires-expression in its constraint. The held selections of a member
+  an error of the class. This is not done for a function template other than
+  a lambda's call operator, as in clang 22, which substitutes a function
+  template's constraints without these checks. clang 19 has them: there the
+  constraint is unsatisfied, but at level 19 kiln follows clang 19 only for a
+  requires-expression in it. The held selections of a member
   function's declaration are replayed with its body, but none for a member
   of a local class, and at level 19 none in a constraint: clang 19 checks
   those again except for a constructor, so kiln accepts more there (WP-6009; `class.friend/dependent-replay-constraints*.cpp`,
