@@ -2017,7 +2017,8 @@ impl Sema<'_, '_> {
             clauses.push(head.requires);
         }
         let mut checks = self.held_checks(ctx, lo, self.stmt_begin_loc(body));
-        // clang 19 does not check a constraint's again here.
+        // clang 19 does not check a constructor's constraint again here. It
+        // does for other members, which kiln leaves out at that level.
         if self.diags.clang_compat() < 22 {
             for r in clauses.into_iter().flatten().map(|e| self.expr_range(e)) {
                 checks.retain(|c| c.loc < r.lo || c.loc > r.hi);

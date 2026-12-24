@@ -4161,9 +4161,9 @@ reports a dropped statement, part or declaration lookup.
   constraints without these checks, this is not done for a function template
   other than a lambda's call operator, nor (clang 22; clang 19 checks) for a
   requires-expression in its constraint. The held selections of a member
-  function's declaration are replayed with its body; those of its
-  constraints only as clang 22 does, not at level 19, and none for a member
-  of a local class (WP-6009; `class.friend/dependent-replay-constraints*.cpp`,
+  function's declaration are replayed with its body, but none for a member
+  of a local class, and at level 19 none in a constraint: clang 19 checks
+  those again except for a constructor, so kiln accepts more there (WP-6009; `class.friend/dependent-replay-constraints*.cpp`,
   `dependent-replay-declarators*.cpp`). clang also rejects the class
   `R<long>` for the constraint of a member variable template that is not
   used, for an enumerator of a scoped enumeration that is, and for the type
