@@ -303,14 +303,14 @@ impl Sema<'_, '_> {
     /// it is parsed ([`Sema::end_member_qualifier`]). A first name that the
     /// definition did not find is an error if no instantiation can find it
     /// either: on an object of a member or local class that is the current
-    /// instantiation and has no dependent base (`this->A::m()`). `Err` after
+    /// instantiation and has no dependent base (`this->A::m()`). `false` after
     /// that error.
     pub fn check_member_qualifier(
         &mut self,
         base: ExprId,
         arrow: bool,
         q: Option<Qualifier>,
-    ) -> Result<Option<Qualifier>, ()> {
+    ) -> bool {
         if let Some(q) = q
             && let Some(name) = self.nns_unknown_root(q.nns)
             && self.is_closed_current_object(base, arrow)
@@ -319,11 +319,9 @@ impl Sema<'_, '_> {
             self.nns_start = Some(q.loc);
             let found = self.act_on_nested_name_component(None, name, q.loc, false);
             self.nns_start = None;
-            if found.is_none() {
-                return Err(());
-            }
+            return found.is_some();
         }
-        Ok(q)
+        true
     }
 
     /// The first name of the specifier `n` if the definition did not find it.
