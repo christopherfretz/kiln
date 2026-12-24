@@ -4,6 +4,7 @@
 //@ std: c++20
 //@ header-unit: "Inputs/nested-default-init.h"
 //@ strict-diags
+//@ args: -Wno-experimental-header-units
 import "Inputs/nested-default-init.h";
 int again() {
   G<Id<6>> z{};
