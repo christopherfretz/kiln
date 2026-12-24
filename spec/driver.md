@@ -120,7 +120,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fsyntax-only` | parse and check (see "Syntax checking") |
 | `-verify[=<prefixes>]`, `-verify-ignore-unexpected[=<levels>]` | check the diagnostics of any job against `expected-*` comments (see "-verify") |
 | `-Xclang <arg>` | `<arg>` is parsed as a driver option (kiln has no separate `cc1`), so `-Xclang -verify` is `-verify` |
-| `-fdump-ast[=ids,locs,canonical,implicit,all-files]`, `-fdump-ast-filter=<s>` | the AST dump (`spec/ast-dump.md`) to the output. `-fdump-ast` is an action, as clang's `-cc1 -ast-dump`: with `-E`, `-M`, `-c`, `-S` or a link the job is `-fsyntax-only`, its dump goes to standard output whatever the `-o`, and nothing else is written or linked (WP-1745). `-fdump-ast-filter=` alone dumps nothing |
+| `-fdump-ast[=ids,locs,canonical,implicit,all-files,lexical]`, `-fdump-ast-filter=<s>` | the AST dump (`spec/ast-dump.md`) to the output. `-fdump-ast` is an action, as clang's `-cc1 -ast-dump`: with `-E`, `-M`, `-c`, `-S` or a link the job is `-fsyntax-only`, its dump goes to standard output whatever the `-o`, and nothing else is written or linked (WP-1745). `-fdump-ast-filter=` alone dumps nothing |
 | `-fkiln-cfg-stats` | with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR; WP-1745); `-E` has no CFG: one line per function body sema analyzes, `cfg-stats: '<function>' status=<Ok\|TooLarge\|...> blocks=N elems=N edges=N bytes=N build_ns=N`, to the output (spec/sema.md §7.5.1); a measurement aid, not a stable format |
 | `-fkiln-memory-report` | with `-fsyntax-only` or codegen: after the diagnostics (and after `-fkiln-instantiation-report`'s rows), one line per memory row to stderr, `memory: <name> count=N live=N reserved=N`, then `memory: total live=N reserved=N` (the sum over the rows, leaving out the derived `instantiation.*` rows and the `.capacity` rows, which are shown for information: `oven.mem.capacity`, whose bytes the exact `oven.heap-peak` and `oven.static-peak` rows stand for, spec/oven.md "Memory report: the Oven's peaks"). `-E` prints no report (a follow-up). The rows are their producers' (`Ast::memory` with the type context's `types.*`, `Sema::memory`, `Oven::memory`), in that order; the driver adds one itself, `pp.record` (count the expansions, bytes `PpRecord::bytes`, capacity), when the preprocessing record is kept (WP-2110). Taken when parsing ends, before codegen. A measurement aid, not a stable format (WP-663) |
 | `-fpermissive` | GCC's; its effects: `C::C` used as a type names the class with no diagnostic (GCC's permerror, clang's error by default; [class.qual]/2, WP-1539), and in C++26 the arithmetic between different enumeration types, or an enumeration and a floating type (P2864, an error), is diagnosed with the C++20/23 deprecation warning and its group (`-Wdeprecated-enum-enum-conversion`, ...) instead. GCC 16.1 makes it a pedwarn (a warning even without the flag); kiln keeps clang's error by default |
@@ -1496,6 +1496,16 @@ and stored line were changed to this layout. Not covered:
 - `-isysroot` does not move `/usr/include`, for any program.
 - A driver whose packager changed the options in the stored line to others
   that are also valid.
+- A target's directory in the other GCC's place in a prefix. Only a sysroot
+  is checked for it. For a GCC with its headers in its own prefix kiln takes
+  the directories that exist, as Clang does, and `-v` has no note where the
+  real driver chooses otherwise (WP-6120): Debian's GCC 4.6, whose target
+  headers are nested, in a prefix that also has
+  `include/x86_64-linux-gnu/c++/4.6` (kiln reads that one); Debian's
+  `g++-13` with only the nested directory (the real driver stops, kiln
+  compiles); and a native `g++-13` with the amd64 cross library package in
+  the same prefix (kiln reads the cross package's directory, which has the
+  same content today).
 
 **`<prefix>/include`.** A GCC whose prefix is neither `/usr` nor
 `/usr/local` also lists its `<prefix>/include`, just before `/usr/include`.
@@ -2487,6 +2497,8 @@ driver's environment (`Args::env`: the process's for the executable,
 | variable | read by | verdict |
 |---|---|---|
 | `KILN_WREF_RAW` | the written-reference dump (`WrittenRefs::set_raw_dump`, set by the job before the closure runs) | routed: changes the dump a closure renders (`#<raw location> ` before each line); `front_end.rs` test `developer_switches_follow_the_environment` |
+| `KILN_VERIFY_LEXICAL_LISTS` | the lexical list check (`env::verify_lexical_lists`, read where the parser's options are made) | routed: `1` makes every declaration that is in two lexical lists, or in none without a reason spec/ast.md §6.1 lists, and every class or enumeration that is not listed at its point of declaration, an error at the end of the unit (spec/ast.md §6.1); `cargo xtask test` sets it |
+| `KILN_FAULT_LEXICAL_LISTS` | a test switch (`env::fault_lexical_lists`, read with the above) | routed: a class of this name that an elaborated-type-specifier first declares is left out of the overlay of the lexical lists, a fault the check of `KILN_VERIFY_LEXICAL_LISTS` reports; without the check nothing is reported (spec/ast.md §6.1) |
 | `KILN_VERIFY_ODR_USES` | the odr-use check (`env::verify_odr_uses`, read through `Args::verify_odr_uses`) | routed: `1` turns the odr-use records on (as `-fkiln-odr-uses`, also for a PCH producer) and checks them at the end of the unit against its definitions (V1) and, in a compile to code, against the module (V2); each fault is the error `drv_verify_odr_uses` (spec/ast.md §29.6.10, WP-5141). A module built in process for an importer is not checked |
 | `KILN_VERIFY_WRITTEN_REFS` | the written-reference range check (`env::verify_written_refs`, read where the parser's options are made) | routed: `1` turns the table on and makes every entry whose range breaks the range contract an error at the end of the unit (spec/ast.md §18.2.1, WP-3866); it turns the table on for a PCH producer too, so `tests/conformance/written_refs/pch-off.cpp`, whose premise is a producer without the table, fails under it (expected: no other test changes) |
 | `KILN_FN_NAMES_VERIFY` | the function-name span table's self-check (`env::fn_names_verify`, read where the parser's options are made) | routed: `1` turns the table on and makes a failed self-check an error (spec/ast.md §24.7) |
@@ -2982,8 +2994,9 @@ lookup on the edited program `P'`:
   recorded `R-value` (`Sema::with_oven<R: EvalAnswer>`, sealed via private
   `sealed::Sealed` supertrait; `()` and stub answers `PreparedStub`/`FrameObject`
   record only that a call happened, while `Scalar::Reflection` values project
-  under `R` with only unpopulated Oven-only `DataMemberSpec` and
-  base-specifier/unattached `Annotation` failing closed as `ReferentUnmapped`),
+  under `R`, a base-specifier or unattached `Annotation` and a
+  `DataMemberSpec` without a description (none after a finished parse)
+  failing closed as `ReferentUnmapped`),
   `R-layout` (sealed `SealedLayoutCache` + type traits + `offsetof`, enforced
   with zero bypasses by `xtask/src/layout_lint.rs`), and `R-sat` (sealed
   `SealedSatCache`), stored-value equality (`Var` constant init, `EnumConstant`
@@ -3492,7 +3505,10 @@ files in a per-user cache, built there on first use (spec/modules.md
   each case prints one line on standard error
   (`kiln++: module cache: cannot create '<dir>': <reason>; building 'std'
   from its source`), as do a miss (`building 'std' into '<pcm>'`) and a
-  hit (`using '<pcm>' for 'std'`).
+  hit (`using '<pcm>' for 'std'`, said once the module file was read). An
+  entry that is found and cannot be read prints the reason and `building
+  'std' from its source`, never `using`, and is built again
+  (spec/modules.md §11.12).
 - **Concurrency.** A hit takes no lock. Racing compiles on a miss take
   the entry's `<name>.lock` (an advisory lock the kernel releases when
   its holder dies); one builds and publishes, the others wait and use
@@ -3667,7 +3683,8 @@ replays are in spec/pch.md.
 - **`-include-pch <dir>`** uses the first file in `<dir>` that is a kiln
   PCH whose language options, target and macros match the compile (the
   checks of Diagnostics steps 1-4, silently; with `-fno-validate-pch` the
-  first readable record). clang takes the directory's order; kiln takes
+  first readable record), and one of another build of kiln only when no
+  PCH of this build does. clang takes the directory's order; kiln takes
   file names in sorted order, so the choice is reproducible. With none:
   `error: no suitable precompiled header file found in directory
   '<dir>'`.
@@ -3721,7 +3738,11 @@ says "precompiled file"):
      header built by clang; kiln reads only its own precompiled headers`.
    - A corrupt record: `fatal error: malformed or corrupted AST file:
      '<why> in kiln PCH record 'p.pch''`.
-2. **Language options.** For the first option that differs: `error: C++20
+2. **Clang level, then language options.** A PCH built at another
+   `-fclang-compat` level is `error: PCH file built from a different
+   branch (<theirs>) than the compiler (<ours>)`. Another build of kiln is
+   no error: the header is processed again, with a warning (spec/pch.md
+   "Consumer"). For the first option that differs: `error: C++20
    was enabled in PCH file but is currently disabled` (a bool), or
    `error: OptimizationLevel differs in precompiled file 'p.pch' vs.
    current file` (a value). In clang 19, `-O` shows up as
@@ -4754,9 +4775,13 @@ and `codegen`.
   Thread model: posix
   InstalledDir: <dir of the executable>
   LLVM backend: <major> (<llvm dir>)
+  Build: <12 digits> (<commit>)
   ```
 
-  The last line (WP-1016) names the installation "LLVM discovery"
+  The `Build:` line is always the last (WP-5749): the first 12 digits of
+  the build identity ("Build identity") and `GIT_SHA` when it is known, or
+  `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
+  (WP-1016) names the installation "LLVM discovery"
   selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
   22)`. It never says `clang version` (the identity rule, "Identity").
 
@@ -4814,6 +4839,126 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
   else none; a build without git or `.git` records nothing and succeeds.
   `long_version()` is `<v> (<sha>)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
+
+### Build identity
+
+Every file kiln stores and reads back holds results of the build that
+wrote it, and what a constant evaluates to or which function a call
+chooses can change with any change of kiln, without a change of a file's
+layout or of the version. So each carries the identity of its build, and
+a kiln reads only the files of its own identity (WP-5749). Equal
+identities mean the same sources, but for a binary built while they were
+being changed (the limit below).
+
+- `kiln_driver::version::build_id()` is the one source of the identity: a
+  digest of kiln's own sources, which `crates/kiln_driver/build.rs` makes
+  (`src/source_digest.rs`) and records in the binary. It covers the
+  manifest, build script and `src` tree of every `kiln_*` crate, the
+  workspace's manifest, lock file and toolchain file, all of `resource/`
+  (the predefined macros' data and the builtin headers, which kiln reads
+  when it runs), and the pointer width and byte order of the machine
+  kiln is built for. So it needs no git, tells uncommitted changes apart,
+  and is the same for a copy of the sources in another directory, for a
+  debug and a release build, and for another program that links the same
+  kiln. Tests, hidden files, the time, the host and the build directory are
+  not in it. Any change of a covered byte is another identity, one of a
+  comment or of line endings too: that costs a rebuild, never a wrong
+  answer. A distribution that patches kiln's sources has its own identity.
+- A limit: the digest is of the files as they are when the build script
+  runs, not of the bytes the compiler reads. A binary built while a source
+  file changed can hold the new code and the digest from before the change,
+  and then reads the files of the build before it, until the next `cargo
+  build`, which sees the change and makes both again. Only a tree that
+  nobody edits during the build gives an identity that names the binary's
+  code.
+- `None` when a `kiln_*` crate another one depends on is not beside the
+  driver's (one crate vendored alone), or `resource/` is not beside
+  `crates/` (a packaged source tree without it): the build warns, and
+  `--version` says `Build: none`.
+- **The data beside the binary** (`resource/`, "Toolchain") is found when
+  kiln runs, and `KILN_RESOURCE_DIR`, `-resource-dir` or an edit can put
+  other data there than the build's digest is of. So the identity alone
+  does not cover it:
+  - *Predefined macros* (`predefines/<triple>.<std>.txt`): compared. A
+    module file, with or without a declaration image, records the digest of
+    the text its writer read (the fingerprint field `predefines`,
+    spec/modules.md §11.4), and a kiln that read another text refuses the
+    file as another build's. A precompiled header's snapshot holds the
+    macros themselves and is not used when they differ (spec/pch.md); a
+    replay of it reads the consumer's. The cache of `std` has them in its
+    key. What the command line changes (`-D`, `-U`, `-O2`, `-march=`,
+    `-ffast-math`) is not data: a module file is accepted across such
+    options, as before, and keeps its writer's macros.
+  - *Builtin headers* (`include/`, `include-clang22/`): not compared for a
+    module file, a limit (WP-5998). It needs `KILN_RESOURCE_DIR` or
+    `-resource-dir` pointed at other headers, or headers edited in place;
+    a kiln built from another `resource/` is refused by its digest. A
+    module file holds the text its writer read, so with `CHAR_BIT` 16 in
+    the writer's `limits.h` and 8 in the importer's,
+
+    ```cpp
+    module;
+    #include <limits.h>
+    export module m;
+    export struct Bits { unsigned char b[64 / CHAR_BIT]; };
+    export constexpr int bits = CHAR_BIT;
+    ```
+
+    an importer gets `bits == 16` and `sizeof(Bits) == 4` where its own
+    `limits.h` gives 8 and 8: another value and another layout, without a
+    message. clang 22 does the same with `-resource-dir`. A type that both
+    define differently is a redefinition error. A precompiled header's
+    snapshot does compare the headers: the paths its lookups give, and for
+    each file, a system header too, the size, then the time, then the
+    contents. So it is not used, with a warning, and the header is read
+    again. The cache of `std` compares each header's size and modification
+    time.
+  - `share/*_ignorelist.txt` is read for `-fsanitize=` when code is
+    generated, which no stored file holds a result of.
+    `include-paths/` is reference data that kiln does not read.
+- A cargo feature that changes what a program means is named after the
+  digest: `+odr-verify-mutation` (`kiln_sema::ODR_VERIFY_MUTATION`), which
+  drops records on purpose. The others are not named: `op-stats`, `split`,
+  `inst-work-counter` and `pp-profile` only count or time,
+  `leaf-check` compares two answers and stops on a difference,
+  `std-intern` keeps the same types in another table, and `dist` leaves
+  out the source tree's path. `tests/build_identity.rs` fails for a
+  feature that is in neither list, for a file outside the `src` trees
+  that is compiled in and not in the digest, and for a file of
+  `resource/` that is not.
+- A limit: when kiln is a git dependency of another workspace, that
+  workspace's lock file chooses the version of `hashbrown`, the one crate
+  from outside that the driver links, and a build script cannot see the
+  choice. It reads and writes no byte of a stored file: the tables it
+  keeps are rebuilt from the rows when a file is read.
+- The default GCC and LLVM directories a packager compiles in
+  (`KILN_DEFAULT_GCC`, `KILN_DEFAULT_LLVM_DIR`) are not in the identity.
+  They act through the search list, which a precompiled header and the
+  cache of `std` compare. For a module file the search list is not
+  compared: it holds the headers it was built with.
+- `kiln_pp::bmi::same_build(writer, reader)` is the one comparison: the
+  module file, the cache's stamp, the precompiled header's record and its
+  snapshot each call it on the two identities, after the kiln versions. No
+  identity equals nothing, another missing one included: such a build
+  refuses every stored file, its own too, and does not use the cache of
+  `std`.
+- `kiln_pp` and the crates above it do not have the identity compiled in;
+  the driver hands it down in `ModuleOptions::build`. A program that uses
+  `kiln_pp` or `kiln_parse` without the driver sets the field itself; left
+  empty, every module file is refused, with an error that names the field.
+  A program that links the driver and calls `front_end::run_front_end` has
+  the driver's identity: it reads the module files of the `kiln++` built
+  from the same sources, and no others.
+
+| the file | where the identity is | another build's file |
+|---|---|---|
+| a module file, with its constants and declaration image | its header; the predefined macros' data in its fingerprint | a fatal error (spec/modules.md §11.4) |
+| an entry of the `std` cache | its stamp, and the module file's own | a miss: built again and written over, without a message but for `-v` (spec/modules.md §11.12) |
+| a precompiled header's record | its `kiln` line (`unknown` for none) | the header is processed again, with `-Wpch-snapshot-unused` naming both builds, or the missing identity of the reader (spec/pch.md) |
+| a precompiled header's snapshot | its `kiln build` component | the header is processed again, with `-Wpch-snapshot-unused` (spec/pch.md) |
+
+The kiln version and the format versions are compared first, so a file of
+another version or layout keeps its own message.
 
 ## Identity (operator decision Q3, WP-920)
 

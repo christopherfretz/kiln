@@ -841,6 +841,9 @@ fn cxx_headers_elsewhere() {
         "--prefix /old --with-gxx-include-dir=/old/include/c++/13".to_owned(),
         "--pref=/old --with-gxx-include-dir=/old/include/c++/13/".to_owned(),
         "--with-gxx-include-dir=/usr/local/include/c++/13".to_owned(),
+        // The last of a repeated option counts, and one dash is enough.
+        "--with-gxx-include-dir=/other --with-gxx-include-dir=/usr/local/include/c++/13".to_owned(),
+        "-prefix=/old -with-gxx-include-dir=/old/include/c++/13".to_owned(),
         "--with-gxx-include-dir=/other --without-gxx-include-dir".to_owned(),
         "--with-gxx-include-dir=/other : (reconfigured) ../src/configure".to_owned(),
         "--with-gxx-include-dir=no --with-sysroot".to_owned(),

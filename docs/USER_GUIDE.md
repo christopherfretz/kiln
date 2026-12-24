@@ -286,7 +286,8 @@ compile with different options is an error naming each option, as in
 clang. A missing, damaged or clang-built module file is a fatal error,
 never a crash. Module files may only be read by the kiln build that wrote
 them ([STABILITY.md](STABILITY.md#not-covered-may-change-in-any-release)).
-Rebuild them when you upgrade kiln.
+Rebuild them when you upgrade kiln: another build's file is the fatal
+error `module file 'm.pcm' was written by another build of kiln (...)`.
 
 **Dependency scanning.** `kiln-scan-deps` is kiln's clang-scan-deps:
 `kiln-scan-deps -format=p1689 -- kiln++ <flags> -c m.cppm` prints the
@@ -343,18 +344,20 @@ spec/modules.md §11.12).
   compile, as it does on a miss.
 - **Precedence.** `-fmodule-file=std=<file>` or a `std.pcm` in a
   `-fprebuilt-module-path` directory wins over the cache.
-- **Staleness.** An edited libc++ header or a damaged module file is a
-  miss, and the entry is rebuilt.
+- **Staleness.** An edited libc++ header is a miss, and the entry is
+  rebuilt. So is an entry whose module file is damaged or was written by
+  another build of kiln.
 - **Failure is not an error.** An unwritable cache directory or a failed
   build falls back to building the module from its source.
 - **Parallel builds** share the cache. One compile builds a missing
   entry and the others wait for it, for at most 120 seconds, then build
   the module themselves.
-- **`-v`** prints one line per lookup on standard error:
+- **`-v`** says on standard error what became of each lookup:
 
   ```
   kiln++: module cache: using '<entry>/std.pcm' for 'std'
   kiln++: module cache: building 'std' into '<entry>/std.pcm'
+  kiln++: module cache: module file '<entry>/std.pcm' is corrupt: <reason>; building 'std' from its source
   kiln++: module cache: cannot create '<dir>': <reason>; building 'std' from its source
   kiln++: module cache: waiting for another compile building 'std'
   kiln++: module cache: pruning '<root>'
@@ -431,13 +434,19 @@ then fails and writes no PCH, and a consumer that would replay fails).
 `-Wno-pch-snapshot-unused` silences it.
 
 **Errors.** A PCH whose record does not match the compile is an error,
-with clang's wording: another kiln version (`PCH file built from a
-different branch`), other language options, another target, a `-D`
+with clang's wording: another `-fclang-compat` level (`PCH file built
+from a different branch`), other language options, another target, a `-D`
 that the PCH defines differently, or a non-system header that changed
 (`has been modified since the precompiled header was built`). Rebuild
 the PCH. A PCH from kiln 1.0 or 1.1 is rejected as `uses an older
-format`, one from a later record format as newer, and one from another
-kiln build as `built from a different branch`; none is ever misread.
+format`, and one from a later record format as newer. A PCH from another
+kiln build, of the same version or not, is no error when nothing else
+differs: kiln warns (`-Wpch-snapshot-unused`), names both builds and
+processes the header again, so the result is that of including the
+header. None is ever misread.
+With `-include-pch <directory>`, kiln takes the first matching PCH of its
+own build in the directory, by file name, and one of another build, with
+that warning, only when there is no such PCH.
 kiln never reads a clang PCH, nor clang a kiln one.
 
 **Trust.** A PCH is a trusted build artifact, as clang's is: it is tied
