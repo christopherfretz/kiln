@@ -336,6 +336,13 @@ pub struct CodegenOptions {
     pub stack_reuse: StackReuse,
     /// GCC's `-flifetime-dse=`.
     pub lifetime_dse: LifetimeDse,
+    /// `-fno-optimize-sibling-calls` (clang `CodeGenOpts.DisableTailCalls`):
+    /// every function is `"disable-tail-calls"="true"`.
+    pub disable_tail_calls: bool,
+    /// `-falign-functions=<n>` (clang `LangOpts.FunctionAlignment`): the
+    /// alignment of the functions without an `aligned` attribute, a power of
+    /// two above 1.
+    pub function_align: Option<u64>,
     /// `-fno-builtin` / `-ffreestanding` (clang `LangOpts.NoBuiltin`):
     /// every function and call site is `"no-builtins"`, a call site also
     /// `nobuiltin`, and no library function is lowered as its builtin
@@ -909,6 +916,8 @@ impl Default for CodegenOptions {
             finite_loops: None,
             stack_reuse: StackReuse::All,
             lifetime_dse: LifetimeDse::BothEnds,
+            disable_tail_calls: false,
+            function_align: None,
             no_builtin: false,
             no_builtin_fns: Vec::new(),
             target_cpu: None,

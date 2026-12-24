@@ -7,6 +7,7 @@
 //!    `-f[no-]wrapv-pointer`, `-f[no-]strict-overflow`,
 //!    `-f[no-]c++-static-destructors[=…]`,
 //!    `-f[no-]delete-null-pointer-checks`, `-f[no-]finite-loops`,
+//!    `-f[no-]optimize-sibling-calls`, `-falign-functions=`,
 //!    `-f[no-]function-sections`,
 //!    `-f[no-]data-sections`, `-mtune=`, `-mcmodel=`, and WP-813's
 //!    hardening and instrumentation flags: `-fcf-protection[=…]`,
@@ -77,6 +78,9 @@ fn auto_radix_u32(v: &str) -> Option<u32> {
     u32::from_str_radix(digits, radix).ok()
 }
 
+/// The largest value of `-falign-functions=`, clang's and GCC's.
+pub(crate) const MAX_FUNCTION_ALIGN: u32 = 65536;
+
 /// The code generation flags of a command line (the last of each pair
 /// wins).
 #[allow(clippy::struct_excessive_bools)]
@@ -125,6 +129,14 @@ pub struct CodegenFlags {
     pub stack_reuse: StackReuse,
     /// The last of `-f[no-]lifetime-dse[=<n>]` of a GCC driver's command.
     pub lifetime_dse: LifetimeDse,
+    /// The last of `-foptimize-sibling-calls` (false) /
+    /// `-fno-optimize-sibling-calls`.
+    pub disable_tail_calls: bool,
+    /// The last `-falign-functions=<n>`, in bytes.
+    pub align_functions: Option<u32>,
+    /// The last `-malign-functions=<n>` of a GCC driver's command
+    /// ([`crate::gcc_options`]), in bytes. Any `-falign-functions=` beats it.
+    pub malign_functions: Option<u32>,
     /// The last of `-ffunction-sections` / `-fno-function-sections`.
     pub function_sections: bool,
     /// The last of `-fdata-sections` / `-fno-data-sections`.
@@ -325,6 +337,8 @@ impl CodegenFlags {
             }
             "-ffinite-loops" => set(&mut self.finite_loops, true),
             "-fno-finite-loops" => set(&mut self.finite_loops, false),
+            "-foptimize-sibling-calls" => self.disable_tail_calls = false,
+            "-fno-optimize-sibling-calls" => self.disable_tail_calls = true,
             "-ffunction-sections" => self.function_sections = true,
             "-fno-function-sections" => self.function_sections = false,
             "-fdata-sections" => self.data_sections = true,
@@ -424,6 +438,12 @@ impl CodegenFlags {
                     }
                 };
             }
+            // GCC's `<n>:<m>` is [`crate::gcc_options::Honoured`].
+            "-falign-functions" => match v.parse() {
+                Ok(n) if n <= MAX_FUNCTION_ALIGN => self.align_functions = Some(n),
+                _ if v.contains(':') => return None,
+                _ => return Some(Err(ArgError::InvalidInt(arg.to_owned(), v.to_owned()))),
+            },
             // WP-1419: checked against the target ([`Self::code_model_error`]).
             "-mcmodel" => self.mcmodel = Some(v.to_owned()),
             "-mlarge-data-threshold" => {
@@ -542,6 +562,13 @@ impl CodegenFlags {
     /// `-fno-delete-null-pointer-checks` is in effect.
     pub fn null_pointer_is_valid(&self) -> bool {
         self.delete_null_pointer_checks == Some(false)
+    }
+
+    /// The alignment that `-falign-functions=` or `-malign-functions=` asks
+    /// for: the next power of two.
+    pub fn function_align(&self) -> Option<u64> {
+        let bytes = self.align_functions.or(self.malign_functions)?;
+        (bytes > 1).then(|| u64::from(bytes.next_power_of_two()))
     }
 
     /// The hardening and instrumentation options for a target (`x86`:

@@ -286,6 +286,7 @@ These flags are the exceptions: they are accepted and have no effect.
 | `-fdiagnostics-show-template-tree` | accepted; diagnostics are printed without the tree | [WP-901](BACKLOG.md) (deferred) |
 | `-f[no-]merge-all-constants` | accepted; a `const` local array or class is still copied to the stack (clang makes it a static global), which only shares less constant data | WP-1417 |
 | `-F <dir>` | warning; framework directories do not exist on Linux | — |
+| `-fno-aggressive-loop-optimizations` (read only when the command's program is a GCC driver) | read and ignored, like GCC's options that only choose how code is generated. At `-O2` and above kiln concludes from an array's bound how often some loops run, with the option as without it: with `int a[4]`, `for (int i = 0; i < n; i++) { a[i] = 1; c++; if (i >= 6) break; }` ends for `n` = 8 with `c` = 8, and with 7 in `g++ -fno-aggressive-loop-optimizations`. Only a loop that runs past the end of an array can tell, and for this one `-O1` avoids it. Details: spec/driver.md, "Options of a GCC driver's command" | — |
 | `-fstack-usage`, `-m64`, `-pipe` and a few more | accepted silently; listed in spec/driver.md, "Codegen flags" (`-f[no-]common` takes effect in C, for tentative definitions) | — |
 
 `-ffat-lto-objects` is rejected: fat objects are [WP-899](BACKLOG.md).

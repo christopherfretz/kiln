@@ -3284,17 +3284,20 @@ impl<'a> Cg<'a> {
     /// `target-features` ([`Self::feature_map`]), and its
     /// `disable_tail_calls` attribute gives `"disable-tail-calls"="true"`
     /// on a declaration and a definition alike (clang
-    /// `ConstructAttributeList`, not on a call site; WP-682).
+    /// `ConstructAttributeList`, not on a call site; WP-682), as
+    /// `-fno-optimize-sibling-calls` does on every function (WP-6144).
     pub(crate) fn target_attrs_of(&self, out: &mut Vec<Attr>, d: Option<DeclId>) {
         self.size_attrs(out);
         self.class_b_default_attrs(out, d);
         self.no_builtin_attrs(out, d);
         self.branch_protection_attrs(out, d);
         self.default_fn_attrs(out);
-        if let Some(d) = d
-            && (self.has_fn_attr(d, kiln_ast::attr::AttrKind::DISABLE_TAIL_CALLS)
-                || self.ast.attrs.has_kind(kiln_ast::attr::AttrKind::X86_INTERRUPT)
-                    && self.has_fn_attr(d, kiln_ast::attr::AttrKind::X86_INTERRUPT))
+        if self.opts.disable_tail_calls
+            || d.is_some_and(|d| {
+                self.has_fn_attr(d, kiln_ast::attr::AttrKind::DISABLE_TAIL_CALLS)
+                    || self.ast.attrs.has_kind(kiln_ast::attr::AttrKind::X86_INTERRUPT)
+                        && self.has_fn_attr(d, kiln_ast::attr::AttrKind::X86_INTERRUPT)
+            })
         {
             out.push(Attr::string("disable-tail-calls", "true"));
         }

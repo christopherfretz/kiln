@@ -194,10 +194,9 @@ fn render_args(argv: &[String]) -> Vec<String> {
         let Some((opt, value)) = split_valued(arg, argv.get(i).map(String::as_str)) else {
             // The fragment's program is kiln, for which the options that
             // only a GCC driver has are unknown.
-            if crate::gcc_options::Honoured::new(arg).is_some() {
-                continue;
+            if crate::gcc_options::Honoured::new(arg).is_none() {
+                v.push(arg.to_owned());
             }
-            v.push(arg.to_owned());
             continue;
         };
         let (value, joined) = match value {

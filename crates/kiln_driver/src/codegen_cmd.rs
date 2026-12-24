@@ -237,6 +237,8 @@ fn codegen_flag_options(a: &Args, cpu: Option<String>, x86: bool) -> CodegenOpti
         finite_loops: f.finite_loops,
         stack_reuse: f.stack_reuse,
         lifetime_dse: f.lifetime_dse,
+        disable_tail_calls: f.disable_tail_calls,
+        function_align: f.function_align(),
         no_builtin: a.no_builtin(),
         no_builtin_fns: a.no_builtin_fns(),
         target_cpu: cpu,
