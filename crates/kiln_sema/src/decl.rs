@@ -19474,7 +19474,7 @@ impl Sema<'_, '_> {
         true
     }
 
-    fn is_ambiguous_nested_lookup(&self, found: &crate::lookup::Found) -> bool {
+    pub(crate) fn is_ambiguous_nested_lookup(&self, found: &crate::lookup::Found) -> bool {
         if found.decls.len() < 2 || found.ambiguity.is_some() {
             return false;
         }

@@ -752,8 +752,10 @@ const VERSIONED: u32 = u32::MAX;
 /// comparison (WP-5557).
 /// Version 17 also requires the position of a source-location builtin in a
 /// macro invocation to be that of the invocation's last token (WP-5556).
-const VERSION: u32 = 17;
-const EVAL_POLICY_VERSION: u32 = 17;
+/// Version 18 also requires the lookup of a member access's qualifier in the
+/// object's class at the instantiation (WP-5792).
+const VERSION: u32 = 18;
+const EVAL_POLICY_VERSION: u32 = 18;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

@@ -327,7 +327,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// missing place of a key is a defect. An older image can hold such a key for
 /// valid code, which the self-check of a dump rejects: its source capsule is
 /// replayed instead.
-pub const IMAGE_VERSION: u32 = 264;
+/// Version 265 (WP-5792) has the layout of version 264 and requires the
+/// written qualifier of a destructor name (`x.N::B::~B()`) and the lookup of
+/// a member access's qualifier in the object's class at the instantiation:
+/// stored patterns, bodies and values of an older image can name what the
+/// definition found.
+pub const IMAGE_VERSION: u32 = 265;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

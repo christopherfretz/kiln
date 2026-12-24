@@ -2536,6 +2536,12 @@ fn verify_routes_and_bringers_with(
                     QualLink::Global | QualLink::Specifier | QualLink::Entry(_) => return false,
                 }
             }
+            // The routes are recorded as the definition's (§18.16.9), also
+            // for a member that is resolved: `u.N::B::m()` on an object
+            // whose class no instantiation can change (WP-5792).
+            if refs.def_only_routes(start).is_some() {
+                return true;
+            }
             if dep_member_locs.is_empty() {
                 return false;
             }
@@ -2547,7 +2553,9 @@ fn verify_routes_and_bringers_with(
                 return true;
             }
             let term_row = refs.get(term);
-            if term_row.role == RefRole::Type && refs.tilde(term).is_none() {
+            // `F` of `t->N::F::~F()`: a type, or a qualifier component for a
+            // template-id.
+            if matches!(term_row.role, RefRole::Type | RefRole::Nns) && refs.tilde(term).is_none() {
                 for (next_id, next) in refs.iter().skip(term.index() + 1) {
                     if next.enclosing != term_row.enclosing {
                         break;

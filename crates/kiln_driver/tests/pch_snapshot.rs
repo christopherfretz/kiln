@@ -569,6 +569,84 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [basic.lookup.qual.general]/2-3, WP-5792. A snapshot of a kiln that
+    /// kept the definition's answer has the same layout: the value of a
+    /// constant whose member access has a qualifier, and a destructor call
+    /// without its qualifier. The header changes after the build so that the
+    /// snapshot holds the old answers and the replay gives the new ones.
+    #[test]
+    fn old_member_qualifier_lookup_replays() {
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = scratch(&format!("old-member-qualifier-lookup-{}", &compat[15..]));
+            let header = "template <int I> struct Lg { static constexpr int f() { return I; } };\n\
+                 struct B1 { int *p; ~B1() { *p = 1; } };\n\
+                 struct B2 { int *p; ~B2() { *p = 2; } };\n\
+                 namespace N { using B = Lg<1>; using D = B1; }\n\
+                 struct HN { struct N { using B = Lg<2>; using D = B2; }; };\n\
+                 template <class T> constexpr int h() {\n\
+                 struct L : T, Lg<1>, Lg<2> {}; L l{}; return l.N::B::f(); }\n\
+                 constexpr int v = h<HN>();\n\
+                 template <class T> void destroy(T *t) { t->N::D::~D(); }\n";
+            std::fs::write(
+                d.join("t.cpp"),
+                "struct X : B1, B2, HN {};\nvoid use(X *x) { destroy(x); }\nint g = v;\n",
+            )
+            .unwrap();
+            let old_answers =
+                header.replace("using B = Lg<2>; using D = B2;", "using B = Lg<1>; using D = B1;");
+            assert_ne!(old_answers, header);
+            std::fs::write(d.join("h.h"), old_answers).unwrap();
+            let write = [
+                "-std=c++20",
+                compat,
+                "-fkiln-pch-snapshot",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ];
+            ok(&d, &write);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            // The same size and time: the snapshot's file check sees no change.
+            let time = std::fs::metadata(d.join("h.h")).unwrap().modified().unwrap();
+            std::fs::write(d.join("h.h"), header).unwrap();
+            let h = std::fs::File::options().write(true).open(d.join("h.h")).unwrap();
+            h.set_modified(time).unwrap();
+            let read = [
+                "-std=c++20",
+                compat,
+                "-include-pch",
+                "h.pch",
+                "-v",
+                "-Xclang",
+                "-fno-validate-pch",
+                "-S",
+                "-emit-llvm",
+                "t.cpp",
+                "-o",
+                "t.ll",
+            ];
+            let answers = || {
+                let ir = std::fs::read_to_string(d.join("t.ll")).unwrap();
+                [1, 2].map(|n| {
+                    (
+                        ir.contains(&format!("global i32 {n}")),
+                        ir.contains(&format!("call void @_ZN2B{n}D")),
+                    )
+                })
+            };
+            assert_eq!(note(&ok(&d, &read)), USED);
+            assert_eq!(answers(), [(true, true), (false, false)], "the snapshot's answers");
+            for old in [None, Some("0")] {
+                let old = with_identity_component(&pch, "member qualifier lookup", old);
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                assert_eq!(note(&ok(&d, &read)), "not used: member qualifier lookup differs");
+                assert_eq!(answers(), [(false, false), (true, true)], "{compat}");
+            }
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.
