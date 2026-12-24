@@ -530,7 +530,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 370 (WP-5749) has two new diagnostic ids (`DiagId`'s schema
 /// hash).
 /// Version 384 (WP-5816) adds the `sema_deduced_incomplete_pack`
-/// diagnostic id.
+/// diagnostic id and `DeducedArgs::empty_packs`, which is not encoded.
 pub(crate) const FORMAT_VERSION: u32 = 384;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

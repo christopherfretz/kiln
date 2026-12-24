@@ -30,3 +30,10 @@ static_assert(sizeof(f(List<int>(), nullptr)) == 1);
 static_assert(sizeof(f(List<int>(), 0)) == 1);
 static_assert(sizeof(f(List<int, int>(), nullptr, nullptr)) == 2);
 }
+
+// A reference and `const void *`: neither names a template parameter.
+namespace reference_pack {
+template <class... P> char f(List<P...>, typename Box<P>::type *const &...);
+template <class... P> char (&f(List<P...>, const void *))[2];
+static_assert(sizeof(f(List<int>(), {})) == 2);
+}

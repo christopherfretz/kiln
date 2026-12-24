@@ -578,7 +578,8 @@ Version 370 (WP-5749) has two new diagnostic ids, which change the
 schema hash; the layout is that of version 369.
 
 Version 384 (WP-5816) adds the `sema_deduced_incomplete_pack` diagnostic
-id. A snapshot holds the prefix's calls as they were resolved, so one of an
+id and the field `DeducedArgs::empty_packs`, which is not encoded
+(`#[snap(skip)]`) but part of the schema hash. A snapshot holds the prefix's calls as they were resolved, so one of an
 older version can hold an overload that WP-5816 no longer chooses; the
 version refuses it too.
 
