@@ -398,8 +398,7 @@ impl Sema<'_, '_> {
                 | TypeView::LValueRef(x)
                 | TypeView::RValueRef(x)
                 | TypeView::MemberPointer { pointee: x, .. } => types.push((x, false)),
-                TypeView::Atomic(x) => types.push((x, object)),
-                TypeView::IncompleteArray(x) => types.push((x, object)),
+                TypeView::Atomic(x) | TypeView::IncompleteArray(x) => types.push((x, object)),
                 TypeView::ConstantArray(a) => {
                     if !object {
                         let Some(bound) = a.size_expr else { return NO };

@@ -321,9 +321,17 @@ impl Sema<'_, '_> {
 
     /// Marks declaration `to`, declared by `ds` and `d`, if something
     /// written on it is off the lists and did not reach it.
+    #[inline]
     pub(crate) fn note_lost_attrs(&mut self, to: DeclId, ds: &DeclSpec, d: &Declarator) {
+        if d.asm_label.is_some() || !d.attrs.is_empty() || !ds.attrs.is_empty() {
+            self.note_written_attrs(to, ds, d);
+        }
+    }
+
+    /// [`Self::note_lost_attrs`] of a declaration with attributes or a label.
+    fn note_written_attrs(&mut self, to: DeclId, ds: &DeclSpec, d: &Declarator) {
         self.note_lost_label(to, d);
-        if ds.attrs.is_empty() && d.attrs.is_empty() {
+        if !ds.attrs.iter().chain(&d.attrs).any(|&a| self.is_unlisted_attr(a)) {
             return;
         }
         let kept: Vec<AttrId> = self.ast.lists.iter(self.ast.attrs.of_decl(to)).collect();

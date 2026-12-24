@@ -914,6 +914,24 @@ pub(super) fn validate_attrs(img: &Image) -> Res<()> {
 pub(super) type AttrExprs = Vec<(AttrId, u32, u32, u32, (u32, u32))>;
 
 impl Sema<'_, '_> {
+    /// Reads record `rec`'s builtin identity, and whether it lost a written
+    /// attribute, into `d`.
+    fn image_decl_marks(&mut self, a: &Attrs, rec: u32, d: DeclId) {
+        let lo = a.builtins.partition_point(|b| b.decl < rec);
+        for b in a.builtins[lo..].iter().take_while(|b| b.decl == rec) {
+            let cold = &mut self.ast.decls.cold;
+            let map = match b.map {
+                0 => &mut cold.builtin_id,
+                1 => &mut cold.lib_builtin,
+                _ => &mut cold.gnu_lib_twin,
+            };
+            let _ = map.insert(d, b.id);
+        }
+        if a.dropped.binary_search(&rec).is_ok() {
+            self.ast.attrs.mark_dropped(d);
+        }
+    }
+
     /// Attaches record `rec`'s attributes and builtin identity to `d`,
     /// noting the expression arguments in `pending`.
     #[allow(clippy::too_many_arguments)] // the reader's state, one part each
@@ -928,19 +946,7 @@ impl Sema<'_, '_> {
         qt: &mut dyn FnMut(&mut Self, super::QRef) -> kiln_ast::QualType,
     ) {
         let a = &img.attrs;
-        let lo = a.builtins.partition_point(|b| b.decl < rec);
-        for b in a.builtins[lo..].iter().take_while(|b| b.decl == rec) {
-            let cold = &mut self.ast.decls.cold;
-            let map = match b.map {
-                0 => &mut cold.builtin_id,
-                1 => &mut cold.lib_builtin,
-                _ => &mut cold.gnu_lib_twin,
-            };
-            let _ = map.insert(d, b.id);
-        }
-        if a.dropped.binary_search(&rec).is_ok() {
-            self.ast.attrs.mark_dropped(d);
-        }
+        self.image_decl_marks(a, rec, d);
         let lo = a.recs.partition_point(|r| r.decl < rec);
         let mut ids = Vec::new();
         for r in a.recs[lo..].iter().take_while(|r| r.decl == rec) {

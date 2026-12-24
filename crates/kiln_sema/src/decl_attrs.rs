@@ -580,12 +580,12 @@ impl Sema<'_, '_> {
     /// attributes, and the standard and GNU attributes whose subject is
     /// wrong.
     pub(crate) fn check_decl_attrs(&mut self, d: DeclId, attrs: &mut Vec<AttrId>) {
-        let unlisted: Vec<AttrId> =
-            attrs.iter().copied().filter(|&a| self.is_unlisted_attr(a)).collect();
-        self.check_decl_attrs_of(d, attrs);
-        if !unlisted.is_empty() {
-            self.note_dropped_attrs(d, &unlisted, attrs);
+        if !attrs.iter().any(|&a| self.is_unlisted_attr(a)) {
+            return self.check_decl_attrs_of(d, attrs);
         }
+        let written = attrs.clone();
+        self.check_decl_attrs_of(d, attrs);
+        self.note_dropped_attrs(d, &written, attrs);
     }
 
     /// The checks of [`Sema::check_decl_attrs`].
