@@ -8,11 +8,10 @@ int who;
 B<int> b; const B<int> cb{}; D d; const D cd{}; short sh; int in; const int cin_ = 1; int arr[3]; int fn(int) { return 0; }
 int nfn(int) noexcept { return 0; } enum E1 { e1 }; enum class E2 { x }; E1 ev; E2 fv; struct BF { int bits : 5; } bf;
 struct L {
-int operator+(B<int>) { who = 1; return 0; }
-
+int operator<=>(B<int>) { who = 1; return 0; }
+template <class T> auto operator<(B<T>) -> decltype(sizeof(Set<T>), bool()) { who = 2; return bool(); }
 };
 
-template <class T, class = typename Set<T>::type> int operator+(L&, B<T>) { who = 2; return int(); }
-L l;
-int main() { (void)(l + b); return who * 60 + (&hook != nullptr ? 50 : 7); }
 
+L l;
+int main() { (void)(l < b); return who * 60 + (&hook != nullptr ? 50 : 7); }
