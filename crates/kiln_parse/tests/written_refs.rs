@@ -20,6 +20,8 @@ mod declarator_ids;
 mod expr_ids;
 #[path = "written_refs/namespace_routes.rs"]
 mod namespace_routes;
+#[path = "written_refs/pseudo_dtor_links.rs"]
+mod pseudo_dtor_links;
 #[path = "written_refs/udir_paths.rs"]
 mod udir_paths;
 
@@ -15844,8 +15846,8 @@ static_assert(!CanAdd<legacy::WithAdl>);
 /// complete `Failed` key with an `(unresolved)` row for `Q` (WP-5030); a
 /// mismatched `~decltype(typename T::D{})()` resolved every name before its
 /// destructor check failed and commits a complete `Failed` key (WP-5029); and
-/// `->~X()` on a class without `operator->` commits a charged `Failed` key
-/// (`unaccounted > 0`, fail-closed, WP-5030).
+/// `->~X()` on a class without `operator->` commits a complete `Failed` key
+/// with an `(unresolved)` row for the `->` (WP-5603).
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -15974,18 +15976,20 @@ static_assert(!CReqLate<int> && !CReqArrow<NoArrow>);
         "CADtorDecltype<WrongD> must not charge a committed key:\n{dump}"
     );
     // AArrowDtor<NoArrow> (`(*(T*)0)->~X()` on a class with no `operator->`)
-    // has no lookup row, but the unrecorded `operator '->'` and the `T` it left
-    // out: a failed key of its own (WP-5745), which its caller Satisfaction key
-    // links, so the caller is not certified (fail-closed, WP-5030).
+    // records its `->` as `(unresolved)` (WP-5603) and leaves out the `T`
+    // behind it (WP-5745): a failed key with one charge, which its caller
+    // Satisfaction key links (§18.14.12), so the caller is not certified.
     assert!(
-        dump.contains("keys  key=sat:CAArrowDtor@26:27<NoArrow> rows=0 unaccounted=1 unsatisfied"),
-        "CAArrowDtor<NoArrow> must stay charged:\n{dump}"
+        dump.contains(
+            "keys  key=alias:AArrowDtor@20:25<NoArrow> rows=1 unaccounted=1 failed cert=0"
+        ),
+        "AArrowDtor<NoArrow> must commit a charged Failed key:\n{dump}"
     );
     assert!(
         dump.contains(
-            "keys  key=alias:AArrowDtor@20:25<NoArrow> rows=0 unaccounted=2 failed cert=0"
+            "20:55-20:57  operator  '->' -> (unresolved) key=alias:AArrowDtor@20:25<NoArrow>"
         ),
-        "AArrowDtor<NoArrow> must commit a charged Failed key:\n{dump}"
+        "AArrowDtor<NoArrow> must record its `->`:\n{dump}"
     );
     assert!(
         dump.contains(
@@ -15993,14 +15997,19 @@ static_assert(!CReqLate<int> && !CReqArrow<NoArrow>);
         ),
         "CAArrowDtor<NoArrow> must link it:\n{dump}"
     );
+    assert!(
+        !dump.contains("unaccounted-delegation=alias:AArrowDtor@20:25<NoArrow>"),
+        "CAArrowDtor<NoArrow> must link the committed key:\n{dump}"
+    );
     // Inside a `requires`-expression requirement, both forms still poison their
-    // Satisfaction keys (fail-closed, WP-4254 / WP-5029 / WP-5030).
+    // Satisfaction keys (fail-closed, WP-4254 / WP-5029 / WP-5030); the `->`
+    // itself has its row (WP-5603).
     assert!(
         dump.contains("keys  key=sat:CReqLate@27:27<int> rows=1 unaccounted=2 unsatisfied"),
         "CReqLate<int> must stay charged:\n{dump}"
     );
     assert!(
-        dump.contains("keys  key=sat:CReqArrow@28:27<NoArrow> rows=0 unaccounted=3 unsatisfied"),
+        dump.contains("keys  key=sat:CReqArrow@28:27<NoArrow> rows=1 unaccounted=2 unsatisfied"),
         "CReqArrow<NoArrow> must stay charged:\n{dump}"
     );
 }

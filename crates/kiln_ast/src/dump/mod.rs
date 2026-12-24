@@ -29,6 +29,7 @@ use std::io;
 use kiln_source::{FileId, Loc, SourceManager};
 
 pub use names::AstNames;
+pub(crate) use names::{write_param_position, write_replaced_param_position};
 pub use pretty::pretty_function;
 
 use crate::Ast;
@@ -43,6 +44,7 @@ use crate::expr::{
     ExprDeps, ExprFlags, ExprKind, GenericControl, NonOdrUse, ObjectKind, StringKind, ValueCategory,
 };
 use crate::ids::{AttrId, DeclId, ExprId, ListId, QualType, RawId, StmtId, StringLitId, TypeId};
+use crate::lexical_lists::LexicalList;
 use crate::stmt::{IfKind, StmtKind};
 use crate::templates::{Requirement, SpecKind};
 use crate::types::{
@@ -80,6 +82,9 @@ pub struct DumpOptions<'a> {
     pub implicit: bool,
     /// Include top-level declarations of files other than `main_file`.
     pub all_files: bool,
+    /// After the dump, print the lexical lists that differ from the lists the
+    /// tree is printed from (spec/ast.md §6.1).
+    pub lexical: bool,
     /// Print only the matching declarations, each as its own tree.
     pub filter: Option<Filter>,
     /// The source manager the AST's locations refer to. Without it no
@@ -102,6 +107,7 @@ impl std::fmt::Debug for DumpOptions<'_> {
             .field("canonical_types", &self.canonical_types)
             .field("implicit", &self.implicit)
             .field("all_files", &self.all_files)
+            .field("lexical", &self.lexical)
             .field("filter", &self.filter)
             .field("sources", &self.sources.is_some())
             .field("main_file", &self.main_file)
@@ -117,9 +123,10 @@ impl std::fmt::Debug for DumpOptions<'_> {
 pub fn dump<W: io::Write>(ast: &Ast, opts: &DumpOptions<'_>, out: W) -> io::Result<()> {
     let mut d = Dumper::new(ast, opts, out);
     match &opts.filter {
-        Some(f) => d.dump_filtered(f),
-        None => d.dump_tree(Node::Decl(ast.tu)),
+        Some(f) => d.dump_filtered(f)?,
+        None => d.dump_tree(Node::Decl(ast.tu))?,
     }
+    if opts.lexical { d.dump_lexical_lists() } else { Ok(()) }
 }
 
 /// The dump of `ast` as a string (what `kiln -fdump-ast` prints).
@@ -466,6 +473,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 subst_names: None,
                 subst_function_frame: None,
                 positional_template_parms: false,
+                param_positions: false,
                 spans: None,
                 plain_ast: false,
                 exact_floats: false,
@@ -511,6 +519,78 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             return sm.line_col(n.loc()).is_none_or(|lc| lc.file == main);
         }
         true
+    }
+
+    /// The `lexical` section: one line per list of [`Ast::lexical_members`],
+    /// [`Ast::stmt_lexical_decls`] and [`Ast::stmt_declared_classes`] that holds
+    /// a placed class or lost one to another list, complete. Then how many
+    /// declarations of the unit are in no list, by reason.
+    fn dump_lexical_lists(&mut self) -> io::Result<()> {
+        writeln!(self.out, "LexicalLists:")?;
+        let ast = self.ast;
+        for list in ast.changed_lexical_lists() {
+            let (scope, head) = match list {
+                LexicalList::Members(c) => (Some(c), "members of".to_owned()),
+                LexicalList::DeclStmt(s) | LexicalList::Stmt(s) => {
+                    let id = if self.opts.ids { format!("#s{}", s.index()) } else { String::new() };
+                    let tags = ast.lexical_list(list).into_iter();
+                    let f = tags
+                        .filter(|&d| ast.is_lexically_placed_tag(d))
+                        .find_map(|d| ast.decls.lexical_ctx(d));
+                    (f, format!("{:?}{id} in", ast.stmts.get(s).kind()))
+                }
+            };
+            let Some(scope) = scope else { continue };
+            if !self.in_main_file(scope) {
+                continue;
+            }
+            let entries: Vec<String> = ast
+                .lexical_list(list)
+                .into_iter()
+                .filter(|&d| self.shown(scope, d) && !ast.decls.get(d).misc().expl_inst_directive())
+                .map(|d| self.lexical_entry(d))
+                .collect();
+            let scope = self.lexical_entry(scope);
+            writeln!(self.out, "  {head} {scope}: {}", entries.join(", "))?;
+        }
+        for (why, n) in ast.check_lexical_lists().1 {
+            let gap = if why.is_gap() { " (gap)" } else { "" };
+            writeln!(self.out, "  in no list, {why:?}{gap}: {n}")?;
+        }
+        if let Some(check) = ast.lexical_text_check() {
+            writeln!(self.out, "  compared with the text: {}", check.compared)?;
+            for (why, n) in &check.skips {
+                writeln!(self.out, "  not compared with the text, {why:?}: {n}")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The name of `d` in the `lexical` section, and its id with `ids`.
+    fn lexical_entry(&self, d: DeclId) -> String {
+        let mut name = String::new();
+        if d == self.ast.tu {
+            name.push_str("the translation unit");
+        } else if self.names.is_unnamed(d) {
+            let _ = write!(name, "({:?})", self.ast.decls.get(d).kind());
+        } else {
+            self.names.write_filter_name(d, None, &mut name);
+        }
+        if self.opts.ids {
+            let _ = write!(name, "#d{}", d.index());
+        }
+        name
+    }
+
+    /// Whether `d` is written in the main file, or no file is left out.
+    fn in_main_file(&self, d: DeclId) -> bool {
+        let loc = self.ast.decls.get(d).loc();
+        let (Some(sm), Some(main)) = (self.opts.sources, self.opts.main_file) else { return true };
+        if self.opts.all_files || !loc.is_valid() {
+            return true;
+        }
+        #[expect(clippy::disallowed_methods, reason = "position: ast dump output")]
+        sm.line_col(loc).is_none_or(|lc| lc.file == main)
     }
 
     fn dump_filtered(&mut self, f: &Filter) -> io::Result<()> {

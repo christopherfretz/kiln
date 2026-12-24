@@ -959,7 +959,9 @@ impl Sema<'_, '_> {
         }
         // A lambda's conversion function shares the call operator's
         // trailing requires-clause ([expr.prim.lambda.closure]/9); the
-        // parameters that clause may name are the call operator's.
+        // parameters that clause may name are the call operator's. The
+        // implicit `operator==` of a defaulted `operator<=>` shares that
+        // function's ([class.compare.default]/4).
         let param_fn = if self.kind_of(f) == kiln_ast::decl::DeclKind::CXXConversion
             && let Some(c) = self.ast.decls.get(f).ctx()
             && let Some(l) = self.ast.closure_lambda(c)
@@ -967,7 +969,7 @@ impl Sema<'_, '_> {
         {
             op
         } else {
-            f
+            self.implicit_equality_source(f).unwrap_or(f)
         };
         let params = self.ast.decls.function(param_fn).map_or(0, |x| self.ast.lists.len(x.params));
         let this_ty = function_of(self, entity).and_then(|g| {

@@ -1344,7 +1344,7 @@ keys  key=partial:FitsChar@437:27<E9, void> skipped-at=437:36 reason=unknown
 keys  key=partial:FitsChar@437:27<E9, void> fail=sema_init_list_variable_narrowing
 keys  key=partial:FitsChar@437:27<E9, void> place=subst:alias:QNarrow@440:26<E9>
 keys  key=partial:FitsChar@437:27<E9, void> root[0]=E9
-keys  key=partial:FitsChar@437:27<E9, void> root[1]=decltype(void(CharBox{qDeclval<E9>()}))
+keys  key=partial:FitsChar@437:27<E9, void> root[1]=failed
 keys  key=partial:FitsChar@437:27<E9, void> unaccounted-misses=1
 keys  key=partial:Pick@27:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@27:37<false, Meta, Other> place=spec-entry:nns@30:55 in=TrB<long>@30:27

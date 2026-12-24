@@ -122,6 +122,9 @@ pub struct DiagNames<'s> {
     key_arguments: bool,
     subst_names: Option<&'s SubstKeyNames>,
     positional_arg_profiles: bool,
+    /// Every template parameter prints by position
+    /// ([`with_param_positions`](Self::with_param_positions)).
+    param_positions: bool,
 }
 
 impl<'s> DiagNames<'s> {
@@ -146,7 +149,17 @@ impl<'s> DiagNames<'s> {
             key_arguments: false,
             subst_names: None,
             positional_arg_profiles: false,
+            param_positions: false,
         }
+    }
+
+    /// Names a template parameter by its position (depth, index and
+    /// pack-ness) wherever it appears, canonical or not, instead of by its
+    /// name (spec/ast.md §18.14.13): text for
+    /// [`same_but_parm_names`](crate::types::same_but_parm_names), not to
+    /// show.
+    pub(crate) fn with_param_positions(self) -> Self {
+        Self { param_positions: true, ..self }
     }
 
     /// Displays positional parameter identities and pack boundaries in keys.
@@ -203,6 +216,13 @@ impl<'s> DiagNames<'s> {
     /// whose canonical profile can retain the first use's parameter name.
     pub(crate) fn for_dependent_alias_root(self) -> Self {
         Self { positional_arg_profiles: true, ..self }
+    }
+
+    fn positional_expr_names(&self) -> crate::dump::AstNames<'s> {
+        crate::dump::AstNames {
+            param_positions: self.param_positions,
+            ..crate::dump::AstNames::new(self.ast)
+        }
     }
 
     fn key_expression_names(&self) -> crate::dump::AstNames<'s> {
@@ -269,6 +289,7 @@ impl<'s> DiagNames<'s> {
             key_arguments: false,
             subst_names: None,
             positional_arg_profiles: false,
+            param_positions: false,
         }
     }
 
@@ -722,6 +743,9 @@ impl TypeNames for DiagNames<'_> {
         {
             return;
         }
+        if self.param_positions && crate::dump::write_param_position(self.ast, decl, out) {
+            return;
+        }
         let k = self.ast.decls.get(decl).kind();
         let anon_record = !scoped
             && self
@@ -782,6 +806,10 @@ impl TypeNames for DiagNames<'_> {
             return;
         }
         if self.ast.templates.pack_index_origin.contains(expr) {
+            if self.param_positions {
+                self.positional_expr_names().write_expr(expr, out);
+                return;
+            }
             TypeNames::write_expr(self.ast, expr, out);
             return;
         }
@@ -792,6 +820,11 @@ impl TypeNames for DiagNames<'_> {
             ExprKind::DeclRefExpr => {
                 if let Some(q) = self.ast.exprs.decl_ref_extra(expr).and_then(|x| x.qualifier) {
                     crate::types::write_nns(&self.ast.types, self, q, out);
+                }
+                if self.param_positions
+                    && crate::dump::write_param_position(self.ast, self.ast.exprs.decl(expr), out)
+                {
+                    return;
                 }
                 out.push_str(&self.simple(self.ast.exprs.decl(expr)).unwrap_or_default());
             }
@@ -809,6 +842,7 @@ impl TypeNames for DiagNames<'_> {
             // preserving `dedup_nns_template_kw` for dependent
             // nested-name-specifiers inside the expression (WP-4875).
             _ => crate::dump::AstNames {
+                param_positions: self.param_positions,
                 dedup_nns_template_kw: self.clang_compat >= 22,
                 ..crate::dump::AstNames::new(self.ast)
             }
@@ -830,6 +864,7 @@ impl TypeNames for DiagNames<'_> {
             return;
         }
         crate::dump::AstNames {
+            param_positions: self.param_positions,
             exact_floats: self.exact_floats,
             ..crate::dump::AstNames::new(self.ast)
         }
@@ -843,6 +878,7 @@ impl TypeNames for DiagNames<'_> {
             return;
         }
         crate::dump::AstNames {
+            param_positions: self.param_positions,
             exact_floats: self.exact_floats,
             ..crate::dump::AstNames::new(self.ast)
         }
@@ -857,7 +893,16 @@ impl TypeNames for DiagNames<'_> {
         out.push_str(self.ast.symbols().as_str(sym));
     }
 
+    fn param_positions(&self) -> bool {
+        self.param_positions
+    }
+
     fn write_template_param(&self, associated: DeclId, index: u32, out: &mut String) {
+        if self.param_positions
+            && crate::dump::write_replaced_param_position(self.ast, associated, index, out)
+        {
+            return;
+        }
         self.ast.write_replaced_param(associated, index, out);
     }
 }

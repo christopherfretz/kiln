@@ -1,8 +1,9 @@
 //! What a key takes out of its account behind a failure it records
 //! (spec/ast.md §18.14.15, "Behind a failure", WP-5745): the lookups that
 //! need the operand that failed, and the parts behind a failure that ends
-//! the substitution for every supported compiler. Everything else that was
-//! left out counts, above all an operand beside the one that failed.
+//! the substitution for every supported compiler. Everything else that kiln
+//! finds left out counts, above all an operand beside the one that failed.
+//! The forms in which it finds none are named there under "Known false certificates".
 //!
 //! The answers of the other compilers were taken with clang 19.1 and 22 and
 //! g++ 13.3, 14.2 and 16.1, with a control program for each form whose

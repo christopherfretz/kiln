@@ -13,6 +13,7 @@ mod anon;
 mod contracts;
 mod decls;
 mod exprs;
+mod friend_defaults;
 mod lambda;
 mod local;
 mod shared;
