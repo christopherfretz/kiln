@@ -518,6 +518,29 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [stmt.if]/2, WP-5852: the uses that a chain of default member
+    /// initializers holds back are stored once each, so a prefix whose chain
+    /// a discarded statement uses first is no larger than one where it is
+    /// used later. With every mention kept, 22 levels take 50 MB.
+    #[test]
+    fn held_back_default_initializer_uses_stay_small() {
+        let d = scratch("held-back-default-initializer-uses");
+        let size = |discarded: bool| {
+            let first = if discarded { "if constexpr (false) S<22>{};" } else { "" };
+            let text = format!(
+                "template <int N> int f();\n\
+                 template <int N> struct S {{ int a = S<N - 1>{{}}.a + f<N>(); }};\n\
+                 template <> struct S<0> {{ int a = 0; }};\n\
+                 inline int u() {{ {first} return S<22>{{}}.a; }}\n"
+            );
+            std::fs::write(d.join("h.h"), text).unwrap();
+            ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            std::fs::metadata(d.join("h.pch")).unwrap().len()
+        };
+        let (live, held) = (size(false), size(true));
+        assert!(held < live + 64 * 1024, "{held} bytes, {live} without the discarded use");
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.

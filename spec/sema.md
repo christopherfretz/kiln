@@ -8221,7 +8221,10 @@ respectively. The reflection case is pinned in
   constexpr int *p = &X<T>::m;` is then an undefined reference to
   `X<int>::m` (`temp.inst/discarded-default-init-variable-run.cpp`). The
   uses of a discarded initializer written inside another one join that
-  one's stored uses.
+  one's stored uses. Each use (entity and location) is stored once, in the
+  order of the first mentions: a list kept with every mention doubles with
+  each level of a chain `S<N>` whose initializer uses `S<N - 1>{}`
+  (`tests/stress/discarded-default-init-chain.cpp`).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
   after the pending instantiations and the delegating-constructor
   cycles, before the unused-file-scope warnings), and only when no

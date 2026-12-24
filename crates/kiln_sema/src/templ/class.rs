@@ -3501,6 +3501,12 @@ impl Sema<'_, '_> {
             && *at == cur
         {
             if uses.last() != Some(&(d, loc)) {
+                if uses.len() == uses.capacity() {
+                    // Before the list grows: at least half of what it may
+                    // hold is then free, so this costs a constant per use.
+                    keep_first_uses(uses);
+                    uses.reserve(uses.len().max(4));
+                }
                 uses.push((d, loc));
             }
             return true;
@@ -3516,7 +3522,10 @@ impl Sema<'_, '_> {
     }
 
     /// Ends a default argument, storing the uses with its converted
-    /// expression if parsing and conversion succeeded.
+    /// expression if parsing and conversion succeeded: each once. An
+    /// initializer that uses another one twice in a discarded statement
+    /// is given that one's list twice ([`Sema::queue_default_arg_uses`]),
+    /// so lists that kept it would double with every level of nesting.
     pub fn end_default_arg_uses(
         &mut self,
         saved: Option<super::DefaultArgUses>,
@@ -3526,7 +3535,9 @@ impl Sema<'_, '_> {
         if let (Some(e), Some((_, uses))) = (arg, uses)
             && !uses.is_empty()
         {
-            self.inst.deferred_default_uses.entry(e).or_default().extend(uses);
+            let stored = self.inst.deferred_default_uses.entry(e).or_default();
+            stored.extend(uses);
+            keep_first_uses(stored);
         }
     }
 
@@ -3653,6 +3664,16 @@ impl Sema<'_, '_> {
             .and_then(|x| x.default_arg)
             .or_else(|| self.ast.decls.field(p).and_then(|x| x.init))?;
         self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
+    }
+}
+
+/// Drops the repeated uses of a default initializer. Marking one a second
+/// time does nothing, so the order in which definitions become pending is
+/// that of the first mentions.
+fn keep_first_uses(uses: &mut Vec<(DeclId, Loc)>) {
+    if uses.len() > 1 {
+        let mut seen = kiln_source::fx::FxHashSet::default();
+        uses.retain(|&u| seen.insert(u));
     }
 }
 
