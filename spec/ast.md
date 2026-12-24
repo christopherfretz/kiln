@@ -21520,7 +21520,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   initializer charges too, for a reader of either type: over-reporting. The walk takes a key (`ConstexprBody`, `VarInit` or
   `PartialMatch`) as the account of a part when the key is certified, and reads a pending body bit as
   clear; the variable's bit is then pending on them (`LateNode::Extent`, below), so a late charge
-  reaches its readers. A defaulted comparison has a body only once a use outside a template has defined
+  reaches its readers. An initializer that an importer runs again while it builds a module's declaration
+  image comes before that module's keys: relying on one charges the variable, where the module's text
+  leaves it complete (over-reporting, `extent-var-init-module-key-image.cpp`). A defaulted comparison has a body only once a use outside a template has defined
   it, so a variable's walk charges for the comparison from its class alone, whatever the variable's type
   and whatever uses the unit has: when it compares a base, or a member (or array element) of class or
   enumeration type, whose own operator can run a body. A defaulted `!=`, `<`, `>`, `<=` or `>=` is read
