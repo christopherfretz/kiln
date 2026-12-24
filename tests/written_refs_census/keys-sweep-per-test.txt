@@ -105,6 +105,7 @@ tests/conformance/dcl.attr.grammar/template-redecl-class-pch.cpp unrecorded-sele
 tests/conformance/dcl.attr.grammar/template-redecl-class-run.cpp unrecorded-selection=3
 tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-aarch64.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.grammar/template-redecl-friend-layout-x86-64.cpp unrecorded-selection=1
+tests/conformance/dcl.attr.grammar/template-redecl-friend-unused.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.grammar/template-redecl-mixed-ir-aarch64.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.grammar/template-redecl-mixed-ir-x86-64.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.no-builtin/wildcard-std-move-run.cpp unrecorded-selection=31
