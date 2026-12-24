@@ -1,0 +1,1 @@
+extern "C" int puts(const char *); struct R { R() { puts("R"); } ~R() { puts("~R"); } }; struct G { R r; int k = 0; }; template <class T> int f() { static G &&a{}; return a.k; } int main() { return f<int>(); }
