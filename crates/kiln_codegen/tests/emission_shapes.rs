@@ -361,6 +361,101 @@ fn unused_instantiation_members_and_no_symbol() {
     assert_ne!(Emission::Unknown(Unknown::Invalid), Emission::Unknown(Unknown::Module));
 }
 
+/// The answers for the functions named `name`, in declaration order.
+fn answers(u: &Unit, name: &str) -> Vec<Emission> {
+    let ast = &u.tu.ast;
+    ast.decls
+        .ids()
+        .filter(|&d| ast.first(d) == d && ast.decls.get(d).kind().is_function())
+        .filter(|&d| mangle::decl_name(ast, d) == name)
+        .map(|d| ast.fn_emission(d, u.o))
+        .collect()
+}
+
+/// [basic.link]/6: a block-scope declaration in a template redeclares the
+/// function of the enclosing namespace. One dependent redeclaration, before
+/// or after the definition, does not make that function dependent (WP-5913).
+#[test]
+fn a_function_redeclared_in_a_template_keeps_its_answer() {
+    const PLACES: [&str; 5] = [
+        "template <class T> int t() { int h(); return h(); }",
+        "template <class T> int t() { int h(); return h(); } int go() { return t<int>(); }",
+        "template <class T> struct A { int m() { int h(); return h(); } };",
+        "int go() { auto l = [](auto) { int h(); return h(); }; return l(1); }",
+        "template <class T> int t() {
+           if constexpr (sizeof(T) == 999) { int h(); return h(); }
+           return 0;
+         } int go() { return t<int>(); }",
+    ];
+    for place in PLACES {
+        for (decl, def, want, letter) in [
+            ("int h();", "int h() { return 1; }", Emission::Always(Always::Strong), 'T'),
+            (
+                "inline int h();",
+                "inline int h() { return 1; } int k() { return h(); }",
+                Emission::OnUse(OnUse::Inline),
+                'W',
+            ),
+            (
+                "static int h();",
+                "static int h() { return 1; } int k() { return h(); }",
+                Emission::OnUse(OnUse::Internal),
+                't',
+            ),
+            (
+                "int h();",
+                "int k() { return h(); }",
+                Emission::Elsewhere(Elsewhere::NoDefinition),
+                'U',
+            ),
+        ] {
+            let internal = decl.starts_with("static");
+            // An instantiation of a block-scope declaration of a `static`
+            // function is refused today, and so is one declared after it.
+            if internal && place.contains("go()") {
+                continue;
+            }
+            let sym = if internal { "_ZL1hv" } else { "_Z1hv" };
+            for src in [format!("{decl}\n{place}\n{def}"), format!("{decl}\n{def}\n{place}")] {
+                let u = lower(&src, None);
+                assert_eq!(answers(&u, "h"), [want], "{src}");
+                check(&u, sym, want, letter);
+            }
+        }
+    }
+}
+
+/// What the rule must keep out: a friend DEFINED in a class template that
+/// is never instantiated (its context is the namespace, so only its own
+/// declaration is dependent), and an overload whose dependent signature is
+/// another function than the one of the same name at namespace scope.
+#[test]
+fn dependent_functions_of_a_template_have_no_symbol() {
+    const DEPENDENT: Emission = Emission::NoSymbol(NoSymbol::Dependent);
+    const STRONG: Emission = Emission::Always(Always::Strong);
+    let u = lower("template <class T> struct A { friend int f(A *) { return 1; } };", None);
+    assert_eq!(answers(&u, "f"), [DEPENDENT]);
+    let u = lower("template <class T> struct A { friend int f(); };", None);
+    assert_eq!(answers(&u, "f"), [DEPENDENT]);
+    for tail in ["", " int go() { return t<long>(); }"] {
+        let u = lower(
+            &format!(
+                "int h();
+                 template <class T> int t() {{ int h(T); return h(T()); }}
+                 int h() {{ return 1; }}{tail}"
+            ),
+            None,
+        );
+        let got = answers(&u, "h");
+        assert_eq!(got[..2], [STRONG, DEPENDENT], "{tail}");
+        if !tail.is_empty() {
+            assert_eq!(got[2..], [Emission::Elsewhere(Elsewhere::NoDefinition)]);
+            assert_eq!(nm(&u.module, "_Z1hl"), 'U');
+        }
+        assert_eq!(nm(&u.module, "_Z1hv"), 'T');
+    }
+}
+
 /// The linkage of function `name` in the module.
 fn linkage(m: &Module, name: &str) -> Linkage {
     m.func(m.get_function(name).unwrap_or_else(|| panic!("no function {name}"))).linkage
