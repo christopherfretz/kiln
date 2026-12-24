@@ -878,25 +878,7 @@ fn finish_tu<'a, 'sm>(
         s.ast.written_refs.note_unit_errors();
     }
     finish_instantiation_verdict(&mut s, opts);
-    if opts.verify_subst_failed {
-        s.report_subst_failed_violations();
-    }
-    if opts.verify_written_refs {
-        s.report_written_ref_faults();
-        s.report_duplicate_written_key_headers(src.preprocessor().main_file());
-    }
-    if opts.decl_order_verify {
-        s.report_decl_order_violations(src.source_manager());
-    }
-    if opts.verify_lexical_lists {
-        s.report_lexical_list_faults(src.source_manager());
-    }
-    if opts.verify_held_vars && !s.has_errors() {
-        s.report_held_var_faults();
-    }
-    if opts.verify_odr_uses {
-        s.report_odr_use_faults();
-    }
+    report_self_checks(&mut s, &mut src, opts);
     // A fatal error after the end-of-unit work (a self-check above)
     // stopped nothing that was left (WP-5444).
     let stop = unit_stop.or_else(|| {
@@ -973,6 +955,29 @@ fn finish_tu<'a, 'sm>(
         stop,
     };
     (tu, src.into_preprocessor())
+}
+
+/// The self-checks `opts` asks for at the end of a unit: an error per fault.
+fn report_self_checks(s: &mut Sema<'_, '_>, src: &mut TokenSource<'_, '_>, opts: &ParseOptions) {
+    if opts.verify_subst_failed {
+        s.report_subst_failed_violations();
+    }
+    if opts.verify_written_refs {
+        s.report_written_ref_faults();
+        s.report_duplicate_written_key_headers(src.preprocessor().main_file());
+    }
+    if opts.decl_order_verify {
+        s.report_decl_order_violations(src.source_manager());
+    }
+    if opts.verify_lexical_lists {
+        s.report_lexical_list_faults(src.source_manager());
+    }
+    if opts.verify_held_vars && !s.has_errors() {
+        s.report_held_var_faults();
+    }
+    if opts.verify_odr_uses {
+        s.report_odr_use_faults();
+    }
 }
 
 /// Captures front-end provenance before Sema decides whether it can seal.
