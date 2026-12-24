@@ -1266,11 +1266,13 @@ translation unit that fails costs about what it costs clang:
   declaration there, and the definition is an error, as in clang and GCC.
 
   In modules, every redeclaration and kind check asks the same question
-  (`module_local_extern_candidate`). An importer that is no module unit gets
-  clang's answers; a module unit also finds, and [basic.link]/11 then
-  rejects, what clang does not look for: a declaration of the global module
-  in another unit. Block-scope declaration D, by the place of its function
-  (of its function's template, for an instantiation):
+  (`module_local_extern_candidate`). The answers follow clang for an importer
+  that is no module unit and sees D's unit. Two declarations are found, and
+  [basic.link]/11 then rejects, that clang does not look for: one in a unit
+  that the current one does not see (a partition or a module that is imported
+  there but not exported again), and, for a module unit, one of the global
+  module in another unit. Block-scope declaration D, by the place of its
+  function (of its function's template, for an instantiation):
 
   | D is in a function of | found by |
   |---|---|
