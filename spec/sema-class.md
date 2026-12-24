@@ -262,7 +262,7 @@ A friend declaration that names a function template *specialization*
 ([temp.friend]/1.2, /1.3) does not take part in that agreement: it neither
 gives the specialization `constexpr` or `consteval` nor takes one away,
 whatever it writes, and the specialization has what its template (or its
-explicit specialization) declares. That holds for a template-id
+explicit specialization) declares (WP-5928). That holds for a template-id
 (`friend int f<T>(T);`, `friend int B::f<int>(int);`) and for a member,
 constructor or conversion function specialization the friend's type deduces
 (`friend int B::f(int);`, `friend B::B(int);`), in an ordinary class and in a
@@ -276,10 +276,25 @@ template <class T> constexpr int data(const M<T> &);
 template <class T> struct M { friend int data<T>(const M &); T v; };
 ```
 
-Deviations (docs/status/deviations.md): clang accepts the friend, compares it
-only with an explicit specialization declared before it, and takes its
-specifier for the specialization, so that `data(m)` is no longer constant;
-GCC accepts it in a class template with kiln's meaning and rejects it in an
+One friend that names a specialization is compared
+(`friend_specifier_compared`): in a class that is no part of a template (an
+explicit specialization of a class template is none either), one that names an
+*explicit specialization declared before it* writes what that declares, as
+clang and GCC require:
+
+```cpp
+template <class T> constexpr int f(T x) { return x; }
+struct A { friend int f<int>(int); };        // valid
+template <> constexpr int f<int>(int x) { return x + 1; }
+struct B { friend int f<int>(int); };        // error
+template <class T> struct C { friend int f<int>(int); }; // valid
+```
+
+Deviations (docs/status/deviations.md): clang accepts the friend and takes its
+specifier for the specialization, so that `data(m)` is no longer constant, and
+makes the last comparison in a class template too; GCC 14 and 16 accept the
+friend in a class template with kiln's meaning (GCC 13 not where the type
+deduces a member's specialization) and reject every friend that differs in an
 ordinary class. Every other friend is an ordinary redeclaration and is
 compared: a function, a function template, a non-template member (of a class
 template specialization too), a member template, a constructor (WP-3846,
@@ -287,6 +302,8 @@ WP-5928, `class.friend/friend-spec-constexpr-{instantiated,uninstantiated}.cpp`,
 `class.friend/friend-spec-constexpr-{keeps-template,ordinary-class,library-form,pch,module}-run.cpp`,
 `class.friend/friend-spec-constexpr-added-not-constant.cpp`,
 `class.friend/friend-spec-consteval-stays-immediate.cpp`,
+`class.friend/friend-explicit-spec-constexpr-redecl.cpp`,
+`class.friend/friend-explicit-spec-constexpr-class-template-run.cpp`,
 `class.friend/friend-nonspec-constexpr-redecl.cpp`).
 
 `constinit` on any function or friend function declaration is diagnosed with
