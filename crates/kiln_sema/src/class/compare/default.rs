@@ -121,7 +121,9 @@ impl Sema<'_, '_> {
             let mut own = own.filter(|&d| self.fn_operator(d) == called);
             return match (own.next(), own.next()) {
                 // Primary: no further step.
-                (Some(g), None) => !self.is_defaulted_cmp(g) || self.defaulted_cmp_may_run_bodies(g),
+                (Some(g), None) => {
+                    !self.is_defaulted_cmp(g) || self.defaulted_cmp_may_run_bodies(g)
+                }
                 _ => true,
             };
         }
