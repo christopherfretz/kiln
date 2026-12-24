@@ -1466,3 +1466,136 @@ static_assert(::acme::g(legacy::Box<int>{}) == 2);\n";
     }
     assert_eq!(restored, direct);
 }
+
+/// Each `FunctionDecl` of `names` in a `-fdump-ast=ids` dump, in dump order,
+/// as the position in that list of its previous declaration (`-` without one).
+fn function_chains(dump: &str, names: &[&str]) -> Vec<String> {
+    let rows: Vec<(&str, Option<&str>)> = dump
+        .lines()
+        .filter(|l| l.contains("FunctionDecl #d"))
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .filter(|words| names.iter().any(|n| words.contains(n)))
+        .map(|words| {
+            let id = *words.iter().find(|w| w.starts_with("#d")).unwrap();
+            (id, words.iter().find_map(|w| w.strip_prefix("prev=")))
+        })
+        .collect();
+    let place = |p: &str| {
+        rows.iter().position(|r| r.0 == p).map_or_else(|| "?".to_owned(), |i| i.to_string())
+    };
+    rows.iter().map(|r| r.1.map_or_else(|| "-".to_owned(), place)).collect()
+}
+
+const BLOCK_THEN_FRIEND: &str = "struct A { int v; };\n\
+inline int other() { int hook(A); return 1; }\n\
+struct S { friend int hook(A); };\n\
+template <class T> struct R { friend int hook(A); };\n\
+inline R<int> r;\n";
+
+/// [basic.link]/8 (WP-5751): a friend declaration redeclares the function an
+/// earlier block-scope declaration declared, also when the block or the
+/// friend comes from a precompiled header or a module.
+#[test]
+fn friend_after_block_declaration_chain_survives_pch_and_module() {
+    let dir = scratch("friend-after-block-chain");
+    let user = "struct Q { friend int hook(A); };\nR<long> rl;\nint hook(A) { return 0; }\n";
+    std::fs::write(dir.join("p.h"), BLOCK_THEN_FRIEND).unwrap();
+    std::fs::write(dir.join("use.cpp"), user).unwrap();
+    std::fs::write(
+        dir.join("m.cppm"),
+        format!("export module m;\nexport extern \"C++\" {{\n{BLOCK_THEN_FRIEND}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("um.cpp"), format!("import m;\n{user}")).unwrap();
+    // The block's, S's, R's, R<int>'s, R<long>'s, Q's and the definition, as
+    // the dump prints them: R<long>'s redeclares Q's, printed after it.
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |args: &[&str]| {
+            let (code, out, err) = kiln(&dir, &[&["-std=c++20", compat], args].concat());
+            assert_eq!(code, 0, "{err}");
+            (out, err)
+        };
+        let dump = ["-fsyntax-only", "-fdump-ast=ids,all-files"];
+        let direct = run(&[&dump[..], &["-include", "p.h", "use.cpp"]].concat()).0;
+        let want = function_chains(&direct, &["hook"]);
+        assert_eq!(want, ["-", "0", "1", "1", "5", "3", "4"], "{direct}");
+
+        run(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+        let (restored, err) = run(&[&dump[..], &["-include-pch", "p.pch", "use.cpp"]].concat());
+        assert!(err.contains("snapshot-timing: restore"), "{err}");
+        assert_eq!(function_chains(&restored, &["hook"]), want, "{restored}");
+
+        // The block-scope declaration keeps this module from having an image.
+        let (_, err) = run(&["-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert!(err.contains("no declaration image: "), "{err}");
+        for file in ["-fmodule-file=m=m.pcm", "-fmodule-file=m=m.cppm"] {
+            let (out, _) = run(&[&dump[..], &["-fkiln-bmi-image", file, "um.cpp"]].concat());
+            assert_eq!(function_chains(&out, &["hook"]), want, "{file}\n{out}");
+        }
+    }
+}
+
+/// The same with the friends in a module read from its declaration image and
+/// the block-scope declaration in the importer, and the reverse: a block-scope
+/// declaration attached to the module is another entity ([module.unit]/7,
+/// [basic.link]/8), so the importer's friend and its other declarations of the
+/// name do not redeclare it (WP-5751).
+#[test]
+fn friend_after_block_declaration_with_a_module_image() {
+    let dir = scratch("friend-after-block-image");
+    std::fs::write(
+        dir.join("m.cppm"),
+        "export module m;\nexport extern \"C++\" {\nstruct A { int v; };\n\
+         template <class T> struct R { friend int hook(A); };\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("um.cpp"),
+        "import m;\nint other() { int hook(A); return 1; }\n\
+         struct S { friend int hook(A); };\nR<int> r;\nint hook(A) { return 0; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("p.cppm"),
+        "export module p;\nint other() { int hook(int); return hook(0); }\n\
+         export struct A { int v; };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("up.cpp"),
+        "import p;\nstruct S { friend long hook(int); };\n\
+         template <class T> struct R { friend long hook(int); };\nR<int> r;\n\
+         void f() { long hook(int); }\nlong hook(int);\nA a;\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |args: &[&str]| {
+            let (code, out, err) =
+                kiln(&dir, &[&["-std=c++20", compat, "-v", "-fkiln-bmi-image"], args].concat());
+            assert_eq!(code, 0, "{err}");
+            (out, err)
+        };
+        for (m, main) in [("m", "um.cpp"), ("p", "up.cpp")] {
+            let (cppm, pcm) = (format!("{m}.cppm"), format!("{m}.pcm"));
+            let (_, err) = run(&["--precompile", &cppm, "-o", &pcm]);
+            assert!(err.contains("with a declaration image of "), "{err}");
+            let mut chains = Vec::new();
+            for file in [&pcm, &cppm] {
+                let (out, err) = run(&[
+                    "-fsyntax-only",
+                    "-fdump-ast=ids",
+                    &format!("-fmodule-file={m}={file}"),
+                    main,
+                ]);
+                assert_eq!(
+                    err.contains(&format!("imported '{m}' from its declaration image")),
+                    *file == pcm,
+                    "{err}"
+                );
+                chains.push(function_chains(&out, &["hook"]));
+            }
+            assert_eq!(chains[0], chains[1], "{m}");
+            assert_eq!(chains[0].iter().filter(|c| *c == "-").count(), 1, "{m}: {chains:?}");
+        }
+    }
+}
