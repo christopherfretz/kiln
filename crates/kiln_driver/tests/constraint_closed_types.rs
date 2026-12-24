@@ -385,6 +385,55 @@ fn a_type_named_in_the_clause_is_counted() {
     }
 }
 
+/// A trait about a type that the clause names itself counts as well, unless
+/// the trait does not look into the type (WP-6214). The key of the check has
+/// to say so: an alias that asks for the concept counts with any such trait.
+#[test]
+fn a_trait_about_a_type_named_in_the_clause_is_counted() {
+    let dir = scratch("constraint-closed-types-named-trait");
+    let ask = |clause: &str| {
+        let source = format!(
+            "template<class> struct Tr {{ using type = int; }};\ntemplate<class> struct Y {{}};\n#ifdef FLIP\n\
+             template<> struct Tr<int> {{ using type = char; }};\n\
+             template<> struct Y<int> {{ virtual ~Y(); Y(const Y &); int i; }};\n\
+             #endif\n\
+             struct Q {{}}; struct D : Y<int> {{}}; struct M {{ Y<int> m; }};\n\
+             enum G : Tr<int>::type {{}}; enum U : int {{}};\n\
+             template<class T> concept K = {clause} && sizeof(T) > 0;\nbool b = K<int>;\n"
+        );
+        let [at_22, at_19] = ["22", "19"].map(|level| {
+            [false, true].map(|flip| {
+                let text = dump(&dir, &source, level, flip);
+                let mut keys = text.lines().filter(|l| l.starts_with("keys  key=sat:K@"));
+                let key = keys.find(|l| l.contains(" rows=")).map(str::to_owned);
+                key.map(|k| (k.ends_with(" cert=1"), !k.contains(" unsatisfied ")))
+            })
+        });
+        assert_eq!(at_22, at_19, "{source}");
+        at_22
+    };
+    // `Y<int>` in a base, a member and an array; an underlying type.
+    for clause in [
+        "!__is_polymorphic(D)",
+        "__is_empty(D)",
+        "__is_standard_layout(M)",
+        "__is_trivially_copyable(M[2])",
+        "__is_layout_compatible(G, U)",
+    ] {
+        assert_eq!(ask(clause), [Some((false, true)), Some((false, false))], "{clause}");
+    }
+    // A trivial check has no key.
+    for clause in [
+        "!__is_polymorphic(Q)",
+        "__is_empty(Q)",
+        "__is_layout_compatible(U, U)",
+        "__is_same(D, D)",
+        "__is_enum(G)",
+    ] {
+        assert_eq!(ask(clause), [None, None], "{clause}");
+    }
+}
+
 /// Known gap, WP-6079, of a concept and a written head: a clause that asks
 /// through a variable template (`same_as` asks `is_same_v`). A specialization of the variable changes the
 /// answer, and the key of a closed type is certified with both. For a type
