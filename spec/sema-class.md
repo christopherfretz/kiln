@@ -3288,7 +3288,13 @@ Constructors, destructors, conversion functions, `= default` and
   declares copy/move assignment for `operator=` and the destructor for a
   destructor name. It runs in the class of a qualified id-expression and
   in the class of a member access. It also runs in the nominated class of
-  a member using-declaration. An unqualified `operator=` runs
+  a member using-declaration, and in the class a qualified friend
+  declaration names. Such a friend may be a member template
+  (`template<class U> friend M& M::operator=(const U&);`): the implicit
+  operator is then declared while the friend's template head is current,
+  so `mark_pattern_next` is called only right before the friend itself is
+  built, or the implicit operator would take the mark and be no member
+  (WP-6009). An unqualified `operator=` runs
   `declare_implicit_named_in_scope` over the enclosing class scopes.
   An implicit member (and its parameters) is in a dependent context
   exactly when its class is ([temp.dep]/1): `Sema::declare_implicit_member`

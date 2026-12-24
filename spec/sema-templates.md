@@ -12261,7 +12261,15 @@ requires-clause scope.**
   function template whose specialization the type deduces
   ([temp.friend]/1.2, [temp.deduct.decl]) befriends that one
   specialization (`declare_member_template_spec_friend`); a matching
-  non-template member wins. A non-dependent friend specialization of a
+  non-template member wins. The implicit copy and move assignment
+  operators of a complete `A` are such members: `declare_implicit_named`
+  declares them before the lookup, so
+  `friend constexpr M& M::operator=(const M&) noexcept;` beside a member
+  template `operator=` befriends the implicit operator and grants the
+  template's specialization nothing (WP-6009,
+  `temp.friend/implicit-assignment-friend-{run,denied}.cpp`). In the body
+  of `A` itself none exists yet and the specialization is the friend. A
+  non-dependent friend specialization of a
   class member, with or without template arguments, is access-checked
   ([class.friend]/9), the "declared private here" note at the friend as
   clang puts it (`check_friend_access_noted`; WP-1507,

@@ -1689,9 +1689,6 @@ impl Sema<'_, '_> {
                 MemberTemplateSpecFriend::NoMatch => {}
             }
         }
-        if head.is_some() {
-            self.mark_pattern_next();
-        }
         // An unqualified friend of a local class may redeclare a member
         // of an enclosing local class ([class.friend]/11): declared as
         // if qualified by that class.
@@ -3068,6 +3065,9 @@ impl Sema<'_, '_> {
         let Some(def) = self.ast.definition(class) else {
             return MemberTemplateSpecFriend::NoMatch;
         };
+        // The implicit copy or move assignment operator is a non-template
+        // member too, also when nothing has used it yet.
+        self.declare_implicit_named(def, name);
         let found: Vec<DeclId> = self.ast.lookup_local(def, name).iter().collect();
         let templates = self.function_templates_in(&found);
         if templates.is_empty()
