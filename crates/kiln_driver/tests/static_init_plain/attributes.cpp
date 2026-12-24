@@ -81,6 +81,16 @@ P a1 = &v;                                                //= a1 yes
 F a2 = f;                                                 //= a2 yes
 F a3 = g;                                                 //= a3 yes
 int a4 = k;                                               //= a4 yes
+// The ones that need arguments of their own.
+A(externally_visible) A(access(read_only, 1)) A(alloc_size(2)) A(alloc_align(2)) A(flatten)
+A(format(printf, 1, 3)) A(no_icf) A(optimize(2)) void *h(const char *, int, ...);
+A(format_arg(1)) const char *i(const char *);
+A(require_constant_initialization) int w = 1;             //= w yes
+extern "C" int abs(int); // `builtin`, by its name
+void *(*a6)(const char *, int, ...) = h;                  //= a6 yes
+const char *(*a7)(const char *) = i;                      //= a7 yes
+P a8 = &w;                                                //= a8 yes
+int (*a9)(int) = abs;                                     //= a9 yes
 // An attribute of a type says nothing about the address of an object.
 struct A(nosuch) A(packed) T { char c; int i; };
 extern T object;

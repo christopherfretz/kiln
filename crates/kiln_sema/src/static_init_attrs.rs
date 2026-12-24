@@ -85,7 +85,6 @@ const HARMLESS_NAMES: &[&str] = &[
     "acquire_shared_capability",
     "always_inline",
     "artificial",
-    "capability",
     "cold",
     "const",
     "deprecated",

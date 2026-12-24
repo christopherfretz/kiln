@@ -30243,7 +30243,7 @@ same question.
 
 | Harmless attributes | Why |
 |---------------------|-----|
-| `deprecated`, `unused`, `maybe_unused`, `nodiscard`, `warn_unused_result`, `nonstring`, `analyzer_noreturn`, `access`, `format`, `format_arg`, `sentinel`, `no_specializations`, `no_thread_safety_analysis`, `capability`, `scoped_lockable`, `acquire_capability`, `release_capability`, `try_acquire_capability` (also with `_shared_`), `requires_capability` | They feed warnings and analyses. |
+| `deprecated`, `unused`, `maybe_unused`, `nodiscard`, `warn_unused_result`, `nonstring`, `analyzer_noreturn`, `access`, `format`, `format_arg`, `sentinel`, `no_specializations`, `no_thread_safety_analysis`, `scoped_lockable`, `acquire_capability`, `release_capability`, `try_acquire_capability` (also with `_shared_`), `requires_capability` | They feed warnings and analyses. |
 | `noreturn`, `const`, `pure`, `cold`, `hot`, `nothrow`, `leaf`, `malloc`, `alloc_size`, `alloc_align`, `assume_aligned`, `nonnull`, `returns_nonnull`, `returns_twice` | They say what a call does. No call is on the list. |
 | `always_inline`, `noinline`, `flatten`, `artificial`, `nodebug`, `min_vector_width`, `noclone`, `noipa`, `no_icf`, `optimize` | They say how the function's code is made. The function stays one symbol. |
 | `used`, `externally_visible` | The symbol is kept in the object file. |
@@ -30274,8 +30274,18 @@ when it compiles, not whether they are there. `scalar_storage_order` is no
 exception: it reverses the bytes of a stored scalar, which g++ does for a
 constant in the object file too, and a read of a member is off the list.
 
+The attributes that make several versions of one function
+(`target_clones`, `target_version`, `cpu_dispatch`, `cpu_specific`) take
+every address of the unit off the list, wherever they are: this compiler
+does not join each such declaration to every other of its name (a friend, a
+block-scope declaration, an `extern "C"` name in two namespaces, a
+`target_version` twin it hides), and a resolver then chooses the address
+when the program is loaded. A friend with `target` does the same.
+
 An `asm("name")` label takes the address off the list, for the name can be
-that of a weak symbol; a read of the constant stays.
+that of a weak symbol; a read of the constant stays. A label that this
+compiler ignores (on a friend, a specialization or an explicit
+instantiation) counts as a lost attribute, for reads too.
 
 Pragmas and file-scope `asm` texts can name an entity by its symbol, in a
 form no lookup here finds: g++ applies `#pragma weak _Z1gv` to `g`. They

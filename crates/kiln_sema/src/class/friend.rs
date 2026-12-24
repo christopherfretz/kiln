@@ -1757,7 +1757,8 @@ impl Sema<'_, '_> {
         }
         self.note_lost_attrs(f, ds, d);
         if self.has_version_attr(ds, d) {
-            // Other declarations of its name are not joined to it.
+            // Other declarations of its name are not joined to it (`target`;
+            // the other kinds count wherever they are, `fmv_attribute`).
             self.ast.attrs.add_unit_effects(kiln_ast::attr::UnitEffects::ADDRESSES);
         }
         // Read by the attribute checks above only; the redeclaration

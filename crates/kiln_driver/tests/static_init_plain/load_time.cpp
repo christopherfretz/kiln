@@ -146,11 +146,9 @@ template <class T> int g() { return 1; }
 template <> WEAK int g<char>() { return 2; }
 template <class T> WEAK int h() { return 1; }
 template <> int h<char>() { return 2; }
-template <class T> struct X { __attribute__((target_clones("avx2", "default"))) static int clones() { return 1; } };
 F a1 = f<int>;                                            //= a1 other
 F a2 = later<int>;                                        //= a2 other
 F a3 = g<int>;                                            //= a3 yes
 F a4 = g<char>;                                           //= a4 other
 F a5 = h<char>;                                           //= a5 other
-F a6 = X<int>::clones;                                    //= a6 other
 } // namespace functions

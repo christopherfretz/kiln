@@ -338,10 +338,9 @@ fn addresses_chosen_at_load_time() {
                int resolved() __attribute__((ifunc(\"pick\")));\n}\n\
                __attribute__((target(\"default\"))) int versions() { return 0; }\n\
                __attribute__((target(\"sse4.2\"))) int versions() { return 1; }\n\
-               __attribute__((target_clones(\"avx2\", \"default\"))) int clones() { return 2; }\n\
                __attribute__((target(\"avx2\"))) int one_target();\n\
                int imported() __attribute__((weak_import));\n\
-               int (*a)() = resolved; int (*b)() = versions; int (*c)() = clones;\n\
+               int (*a)() = resolved; int (*b)() = versions;\n\
                int (*d)() = imported; int (*e)() = one_target;\n\
                int defined() __attribute__((weak_import)); int defined() { return 3; }\n\
                int (*f)() = defined;\n\
@@ -353,19 +352,16 @@ fn addresses_chosen_at_load_time() {
     let versions = "int f() { return 0; }\n\
                     int (*a)() = f;\n\
                     __attribute__((target_version(\"sve\"))) int f() { return 1; }\n\
-                    int (*b)() = f;\n\
-                    __attribute__((target_clones(\"sve\", \"default\"))) int g() { return 2; }\n\
-                    int (*c)() = g;\n";
+                    int (*b)() = f;\n";
     for level in LEVELS {
         let args = ["-std=c++20", "--target=aarch64-linux-gnu", level];
-        for (name, want) in [("a", "other"), ("b", "other"), ("c", "other")] {
+        for (name, want) in [("a", "other"), ("b", "other")] {
             assert_eq!(word(versions, &args, name), want, "{name}");
         }
         let args = ["-std=c++20", "--target=x86_64-linux-gnu", level];
         for (name, want) in [
             ("a", "other"),
             ("b", "other"),
-            ("c", "other"),
             ("d", "other"),
             ("e", "other"),
             ("f", "other"),
@@ -431,7 +427,7 @@ fn every_known_attribute() {
             let a = format!("__attribute__(({name}{args}))");
             let src = format!(
                 "{a} extern int v; int *a = &v;\n{a} void *f(void *); void *(*b)(void *) = f;\n\
-                 {a} constexpr int k = 5; int c = k;\nint *base = &c;\n"
+                 {a} constexpr int k = 5; int c = k;\nconstexpr int u = 6; int base = u;\n"
             );
             std::fs::write(&main, src).unwrap();
             let target = "--target=x86_64-linux-gnu";
@@ -463,6 +459,35 @@ fn pragmas_and_file_scope_asm() {
         assert_eq!(word(&src, args, "before"), word(&src, args, "a"), "{line}");
         (word(&src, args, "a"), word(&src, args, "c"))
     };
+    // Every pragma of the lists.
+    let lines = |pragmas: &str| -> String {
+        pragmas.split('|').map(|p| format!("#pragma {}\n", p.trim())).collect()
+    };
+    let mut unscoped = lines(
+        "STDC FP_CONTRACT ON | align=reset | bss_seg() | code_seg() | const_seg() | data_seg() | \
+         comment(lib, \"x\") | region x | endregion | float_control(precise, on) | intrinsic(f) | \
+         mark x | ms_struct off | options align=reset | pack() | section(\"x\") | unused(v) | \
+         warning(disable: 1) | GCC aarch64 \"x\" | GCC diagnostic push | GCC diagnostic pop | \
+         GCC novector | GCC push_options | GCC optimize(\"O2\") | GCC target(\"avx2\") | \
+         GCC reset_options | GCC pop_options | GCC visibility push(hidden) | GCC visibility pop | \
+         clang __debug nosuch | clang attribute push | clang attribute pop | \
+         clang diagnostic push | clang diagnostic pop | clang fp contract(off) | \
+         clang max_tokens_here 1000000 | clang max_tokens_total 1000000 | clang optimize on | \
+         clang section bss=\"\"",
+    );
+    for directive in "atomic barrier cancel cancellation critical distribute flush for loop masked \
+         master ordered parallel section sections simd single target task taskgroup taskloop \
+         taskwait taskyield teams"
+        .split_whitespace()
+    {
+        unscoped += &format!("#pragma omp {directive}\n");
+    }
+    let loops: String = "unroll|nounroll|unroll_and_jam|nounroll_and_jam|GCC ivdep|GCC nounroll|\
+         GCC unroll 1|clang loop vectorize(enable)"
+        .split('|')
+        .map(|p| format!("#pragma {p}\n    for (int i = 0; i < 9; ++i) {{}}\n"))
+        .collect();
+    let statements = format!("void loops() {{\n{loops}}}");
     for level in LEVELS {
         let args = ["-std=c++17", level];
         for line in [
@@ -476,6 +501,8 @@ fn pragmas_and_file_scope_asm() {
             "#pragma region x",
             "asm(\".globl _Zx\");",
             "asm(\"\");",
+            &unscoped,
+            &statements,
             // The one entity with the symbol is known, and weak itself.
             "extern \"C\" int named();\n#pragma weak named",
             "extern int named;\n#pragma weak named",
@@ -535,6 +562,24 @@ fn one_load_time_attribute_in_the_unit() {
              int g();",
             end,
         ),
+        // The later declarations are not joined to the one with the versions.
+        (
+            "int (*h())() { __attribute__((target_clones(\"avx2\", \"default\"))) int g(); return g; }\n\
+             int g();",
+            end,
+        ),
+        (
+            "namespace A { extern \"C\" __attribute__((target_clones(\"avx2\", \"default\"))) int g(); }\n\
+             namespace B { extern \"C\" int g(); }\nusing B::g;",
+            end,
+        ),
+        (
+            "template <class T> struct X { __attribute__((target_clones(\"avx2\", \"default\"))) static int g() { return 1; } };",
+            "int (*a)() = X<int>::g;",
+        ),
+        // So a version of one function counts for the address of every other.
+        ("__attribute__((target_clones(\"avx2\", \"default\"))) int h(); int g();", end),
+        ("__attribute__((cpu_dispatch(ivybridge, generic))) int h(); int g();", end),
         ("int g(); __attribute__((target_version(\"avx2\"))) int g();", end),
         ("__attribute__((cpu_specific(ivybridge))) int g() { return 0; }", end),
         ("__attribute__((cpu_dispatch(ivybridge, generic))) int g();", end),
