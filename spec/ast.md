@@ -20581,7 +20581,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   comes back when the key reaches the records of the class (WP-5834). The
   list also counts checks whose answer no template can change.
   `std::same_as<D, int>` counts, because `is_same_v<D, int>` behind it cannot
-  be told from `is_base_of_v<D, int>` where the check is.
+  be told from `is_base_of_v<D, int>` where the check is. For a closed type the
+  variable is not read either: a specialization of `is_same_v` changes the
+  answer, and the check is certified with both (WP-6079).
 - **Forms with and without a region.**
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).
@@ -21839,9 +21841,10 @@ Over-reporting is acceptable; under-reporting is a defect.
 
   **Known limits of rule S (WP-5143).** An out-of-line member declaration whose qualifier is chosen by
   a missed read among classes that are not specializations of one class template (non-template classes
-  named through an alias, as F20's `GI3s`, or specializations of different templates) charges only the
-  class that receives the member in this world: a reader of the other class stays certified while the
-  value flips.
+  named through an alias, as F20's `GMB` and `GOB`, or specializations of different templates) charges
+  only the class that receives the member in this world: a reader of the other class through a partial
+  specialization's arguments stays certified while the value flips. A reader through a constraint
+  (`GI3s`) is counted in both worlds (WP-5645).
 
   A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
