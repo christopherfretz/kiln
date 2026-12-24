@@ -1204,9 +1204,10 @@ impl Cg<'_> {
         let lp = self.f.fir.create_block();
         let cont = self.f.fir.create_block();
         let end = self.gep(base_ty, begin, vec![num], true);
+        let mut skip = None;
         if self.cint(num).is_none() {
             let empty = self.icmp(IntPredicate::Eq, cur, end);
-            self.cond_br(empty, cont, lp);
+            skip = Some(self.cond_br(empty, cont, lp));
         }
         self.emit_block(lp, false);
         let phi = self.f.fir.push(Op::Phi { ty: LTy::PTR, inc: vec![(cur, entry)] }, LTy::PTR);
@@ -1228,10 +1229,15 @@ impl Cg<'_> {
         self.ub_checked(|s| s.init_to_lvalue(init, lv, false))?;
         // clang leaves the list's partial-array cleanup in the loop body,
         // after the first element's initializer.
+        let mut flag = None;
         if let Some(p) = partial.take() {
             let d = Fir::last_inst(p.dominator);
             self.deactivate_cleanup_block(p.depth, d);
             self.f.fir.erase(d);
+            // Still on the stack: switched off by its flag alone.
+            if self.f.cl.depth() >= p.depth {
+                flag = self.f.cl.stack[p.depth - 1].active_flag;
+            }
         }
         let one = self.icn(LTy::I32, 1);
         let next = self.gep(elem_ty, phi, vec![one], true);
@@ -1241,6 +1247,17 @@ impl Cg<'_> {
             return err(loc, "array new loop without an insertion point");
         };
         self.f.fir.add_incoming(Fir::last_inst(phi), next, cb);
+        // Without an element left to fill, the loop does not run and the
+        // list has initialized the array: the cleanup is switched off on
+        // that edge too. (clang leaves it on: the elements are destroyed
+        // at the end of the full-expression and again by `delete[]`.)
+        if let (Some(br), Some(flag)) = (skip, flag) {
+            let done = self.f.fir.create_block();
+            self.f.fir.set_successor(br, cont, done);
+            self.emit_block(done, false);
+            let off = V::C(self.m.const_bool(false));
+            self.store(off, flag.v, 1, false);
+        }
         self.emit_block(cont, false);
         Ok(())
     }
