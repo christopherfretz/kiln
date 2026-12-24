@@ -1175,7 +1175,8 @@ virtual base 'A'`).
   class before (`abstract-class-instantiated-by-initializer.cpp`).
   The notes `unimplemented pure virtual method` go with the first error about
   the class; a substitution failure is none, so it neither has them nor uses
-  them up (`abstract-note-after-failed-substitution.cpp`).
+  them up (`abstract-note-after-failed-substitution.cpp`,
+  and for an error a type trait holds back `abstract-note-after-held-error.cpp`).
   The conditional operator's copy of an lvalue operand into a prvalue result
   is checked at the operand (`abstract-conditional-copy.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
