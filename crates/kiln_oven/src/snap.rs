@@ -396,7 +396,9 @@ impl Oven {
     /// setters for its options) but has not used. Every field is decoded
     /// and validated before any is assigned, so on an error the Oven is
     /// unchanged. The AST, type and constant ids the state holds are the
-    /// producer's: the AST must be restored from the same snapshot.
+    /// producer's: the AST must be restored from the same snapshot. The
+    /// caller must not restore bytes from a build whose
+    /// [`Oven::SNAP_SCHEMA_HASH`] differs: the restore does not check it.
     ///
     /// # Errors
     /// Bad or truncated input; an Oven already used; a snapshot whose

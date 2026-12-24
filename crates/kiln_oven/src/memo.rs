@@ -17,7 +17,11 @@ pub(crate) const MAX_ARGS: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
 pub(crate) struct MemoKey {
-    pub func: u32,
+    /// The function's number; the top three bits are the evaluation context
+    /// (`RunState`'s `const_context`, plain and `keep_notes`). Its name is in
+    /// the schema hash, which tells a reader that compares it
+    /// (`Oven::SNAP_SCHEMA_HASH`) from entries made without the third bit.
+    pub func_ctx: u32,
     pub args: [u128; MAX_ARGS],
 }
 
@@ -166,7 +170,7 @@ impl Memo {
             }
         }
         // The key's top three bits are the evaluation context (vm.rs).
-        if self.entries.iter().any(|e| (e.key.func & !(7 << 29)) as usize >= nfuncs) {
+        if self.entries.iter().any(|e| (e.key.func_ctx & !(7 << 29)) as usize >= nfuncs) {
             return Err("memo entry of an unknown function");
         }
         let (mut i, mut prev, mut seen) = (self.head, NONE, 0usize);
@@ -256,7 +260,7 @@ mod tests {
     use super::*;
 
     fn k(n: u128) -> MemoKey {
-        MemoKey { func: 0, args: [n, 0, 0, 0] }
+        MemoKey { func_ctx: 0, args: [n, 0, 0, 0] }
     }
 
     // spec/oven.md "Memoization": the cache is a bounded LRU.

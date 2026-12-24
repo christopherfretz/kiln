@@ -639,8 +639,8 @@ pays nothing for it.
         `MEMO_VERIFIED | own_flags`, and OR `v.flags()` into `run.rejected`
         on verified memo hits. A checked silent fold's own calls have memo
         entries of their own (`RunState::keep_notes`, bit 29 of
-        `MemoKey::func`, beside the constant context, bit 31, and the plain
-        bit, 30), since the compiler's evaluations count what a
+        `MemoKey::func_ctx`, beside the constant context, bit 31, and the
+        plain bit, 30), since the compiler's evaluations count what a
         `__builtin_constant_p` conditional relied on differently (WP-5584).
         For cached static globals (`globals` /
         `Memory::statics`), the 4-bit `FoldFlags` mask rides in unused bits
