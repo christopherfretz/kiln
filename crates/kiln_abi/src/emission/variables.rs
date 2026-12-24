@@ -251,7 +251,9 @@ impl Emit<'_> {
                 // drops a variable initialized by one, but which declaration
                 // the attribute is from is not decided well enough here to
                 // lose an initialization over it.
-                ExprKind::VAArgExpr
+                // The destructor of a temporary bound here is one too.
+                ExprKind::CXXBindTemporaryExpr
+                | ExprKind::VAArgExpr
                 | ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
@@ -270,9 +272,8 @@ impl Emit<'_> {
                     exprs.children_into(x, &ast.lists, &mut stack);
                 }
                 ExprKind::ExprWithCleanups if exprs.cleanups_have_side_effects(x) => return true,
-                // The temporary is destroyed. An array compound literal is
-                // bound to none (clang binds it).
-                ExprKind::CXXBindTemporaryExpr => return true,
+                // An array compound literal is destroyed too, though no
+                // temporary is bound to it (clang binds one).
                 ExprKind::CompoundLiteralExpr
                     if exprs.get(x).value_category() == ValueCategory::PRValue
                         && ast.needs_destruction(exprs.get(x).ty()) =>

@@ -56,9 +56,9 @@ impl Record<'_> {
             let handed_over = inst != Some(VariableInstantiation::Implicit)
                 || self.instantiated_vars.contains(&d)
                 || self.emit.walk_reaches_var(d);
-            let retained = ast.inherited_attr(def, AttrKind::USED).is_some()
-                || handed_over
-                    && ast.static_init_fact(def).is_some_and(|fact| {
+            let retained = handed_over
+                && (ast.inherited_attr(def, AttrKind::USED).is_some()
+                    || ast.static_init_fact(def).is_some_and(|fact| {
                         fact.destruction == Some(StaticDestruction::Registered)
                             || fact.init == StaticInit::Dynamic
                                 && ast
@@ -66,7 +66,7 @@ impl Record<'_> {
                                     .var(def)
                                     .and_then(|v| v.init)
                                     .is_some_and(|i| self.emit.may_have_side_effects(i))
-                    });
+                    }));
             return if retained {
                 Emission::Always(Always::Retained)
             } else if inst.is_some() {

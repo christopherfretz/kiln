@@ -135,9 +135,9 @@ fn an_unused_member_of_a_class_template_instance_is_not_retained() {
     }
 }
 
-/// An instance of a variable template is no member: it is started without
-/// an instantiation in the lists the member rule asks. A thread-local
-/// instance has a wrapper only where a use instantiated it.
+/// An instance of a variable template is in its namespace's member list: it is
+/// started also where no use hands it over. A thread-local instance has a
+/// wrapper only where a use instantiated it.
 #[test]
 fn an_unused_instance_of_a_variable_template_is_retained() {
     let dir = scratch::scratch("abi-unused-variable-templates");
@@ -254,14 +254,15 @@ fn an_importer_retains_the_members_the_interface_instantiated() {
     }
 }
 
-/// Declarations and uses, the symbol, and whether the object defines it. The
-/// walk of the unit finds the instances listed in a class or a namespace, also
-/// those no use hands over (WP-5909).
-const INSTANCES: &[(&str, &str, bool)] = &[
+/// Declarations and uses, the symbol, and whether kiln and whether clang
+/// define it. The walk of the unit finds the instances listed in a class or a
+/// namespace, also those no use hands over (WP-5909).
+const INSTANCES: &[(&str, &str, bool, bool)] = &[
     (
         "struct S { template <class T> static inline auto v = e(); };\n\
       inline void u() { (void)&S::v<int>; }",
         "_ZN1S1vIiEE",
+        true,
         true,
     ),
     (
@@ -269,17 +270,20 @@ const INSTANCES: &[(&str, &str, bool)] = &[
       inline void u() { (void)&S::v<int>; }",
         "_ZN1S1vIiEE",
         true,
+        true,
     ),
     (
         "struct S { template <class T> static inline thread_local int v = e(); };\n\
       inline void u() { (void)&S::v<int>; }",
         "_ZN1S1vIiEE",
         true,
+        true,
     ),
     (
         "struct S { template <class T> static inline RD v{1}; };\n\
       inline void u() { (void)&S::v<int>; }",
         "_ZN1S1vIiEE",
+        true,
         true,
     ),
     (
@@ -288,11 +292,13 @@ const INSTANCES: &[(&str, &str, bool)] = &[
       inline void u() { (void)&S::v<int *>; }",
         "_ZN1S1vIPiEE",
         true,
+        true,
     ),
     (
         "struct S { template <class T> static inline auto v = e(); };\n\
       int u() { return S::v<int>; }",
         "_ZN1S1vIiEE",
+        true,
         true,
     ),
     (
@@ -300,11 +306,13 @@ const INSTANCES: &[(&str, &str, bool)] = &[
       int u = S::v<int>;",
         "_ZN1S1vIiEE",
         true,
+        true,
     ),
     (
         "struct S { struct N { template <class T> static inline auto v = e(); }; };\n\
       inline void u() { (void)&S::N::v<int>; }",
         "_ZN1S1N1vIiEE",
+        true,
         true,
     ),
     (
@@ -312,13 +320,46 @@ const INSTANCES: &[(&str, &str, bool)] = &[
       inline void u() { (void)&S::v<int>; }",
         "_ZN1S1vIiEE",
         false,
+        false,
     ),
-    // Only measured.
+    // Only measured: kiln emits the first two, clang none (WP-6004).
+    (
+        "struct S { template <class T> static inline auto v = e(); };\n\
+      int size = sizeof(S::v<int>);",
+        "_ZN1S1vIiEE",
+        true,
+        false,
+    ),
+    (
+        "struct S { template <class T> [[gnu::used]] static inline int v = 3; };\n\
+      int size = sizeof(S::v<int>);",
+        "_ZN1S1vIiEE",
+        true,
+        false,
+    ),
+    (
+        "struct S { template <class T> static inline int v = e(); };\n\
+      int size = sizeof(S::v<int>);",
+        "_ZN1S1vIiEE",
+        false,
+        false,
+    ),
+    // `used` keeps no instance that is in no list.
+    (
+        "template <class U> struct S {\n\
+      template <class T> [[gnu::used]] static inline int v = 3; };\n\
+      int size = sizeof(S<int>::v<int>);",
+        "_ZN1SIiE1vIiEE",
+        false,
+        false,
+    ),
+    // Only measured, but both need the initializer for the bound.
     (
         "template <class T> struct S { static int v[]; };\n\
       template <class T> int S<T>::v[] = {e(), e()};\n\
       int size = sizeof(S<int>::v);",
         "_ZN1SIiE1vE",
+        true,
         true,
     ),
     (
@@ -327,6 +368,7 @@ const INSTANCES: &[(&str, &str, bool)] = &[
       int size = sizeof(S<int>::v);",
         "_ZN1SIiE1vE",
         false,
+        false,
     ),
     // The definition a use instantiated at once ([temp.inst]/7): in no list.
     (
@@ -334,11 +376,13 @@ const INSTANCES: &[(&str, &str, bool)] = &[
       inline int u() { return S<int>::v; }",
         "_ZN1SIiE1vE",
         true,
+        true,
     ),
     (
         "template <class T> struct S { static inline const int v = e(); };\n\
       S<int> s;",
         "_ZN1SIiE1vE",
+        false,
         false,
     ),
     (
@@ -346,6 +390,7 @@ const INSTANCES: &[(&str, &str, bool)] = &[
       template <class T> const int S<T>::v = e();\n\
       inline int u() { return S<int>::v; }",
         "_ZN1SIiE1vE",
+        true,
         true,
     ),
 ];
@@ -357,7 +402,7 @@ fn an_instance_is_retained_where_the_object_has_it() {
     let dir = scratch::scratch("abi-instances");
     let path = dir.join("a.cpp");
     let obj = dir.join("a.o");
-    for &(text, symbol, by_object) in INSTANCES {
+    for &(text, symbol, by_kiln, by_clang) in INSTANCES {
         let source = format!("{COMMON}{text}\n");
         std::fs::write(&path, &source).unwrap();
         for compat in [19, 22] {
@@ -378,12 +423,12 @@ fn an_instance_is_retained_where_the_object_has_it() {
                     let defined = object(&clang, &[]);
                     assert_eq!(
                         defined.contains_key(symbol),
-                        by_object,
+                        by_clang,
                         "{clang} {target}:\n{source}"
                     );
                 }
                 let defined = object(env!("CARGO_BIN_EXE_kiln"), &[&level]);
-                assert_eq!(defined.contains_key(symbol), by_object, "kiln {target}:\n{source}");
+                assert_eq!(defined.contains_key(symbol), by_kiln, "kiln {target}:\n{source}");
                 let more = ["-w".to_owned(), target.clone()];
                 let tu = parse(&path, compat, None, &more, |fe| linkage_names(fe, None));
                 let entity = tu
