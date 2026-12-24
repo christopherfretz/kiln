@@ -7948,11 +7948,14 @@ guides.
    A mismatch of two parameters that are no packs still counts, and so
    does every mismatch when one of the templates has several function
    parameter packs: the types left for the trailing pack then include those
-   of another pack. Such calls are ambiguous, as in clang; between a
-   template without a pack and one with two GCC chooses the first
-   (docs/status/deviations.md,
-   `tests/conformance/temp.func.order/non-deduced-pack-row-ambiguous.cpp`).
-   Known limit: patterns of one pack each that do not match are ambiguous
+   of another pack. The calls of
+   `tests/conformance/temp.func.order/non-deduced-pack-row-ambiguous.cpp`
+   are ambiguous for it, as in clang; between a template without a pack and
+   one with two GCC chooses the first (docs/status/deviations.md).
+   Known limits: for some templates with packs in a row the comparison
+   still prefers one where clang finds the call ambiguous (`typename
+   Box<P>::type *..., int (*...)[sizeof(P)]` beside the same two packs in
+   the other order; GCC prefers the other template there). Patterns of one pack each that do not match are ambiguous
    too where clang and GCC choose one, `int (*...)[sizeof(P)]` beside
    `const typename Box<P>::type *...` (WP-6242).
    A template parameter of the deduced template left without a value
