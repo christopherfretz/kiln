@@ -24333,7 +24333,8 @@ special-member, type-trait, and partial-specialization match attempts:
      reason, since it is a replayed pattern node no site gave a performer; outside
      a substitution the same attempt is still `Unplaced` and fails verification.
      A token-less conversion row (`converting-ctor`, `conversion-function`,
-     `builtin-conversion`, `conditional-arm`, or `selected-ctor`) built while substituting an
+     `builtin-conversion`, `conditional-arm`, or `selected-ctor`), or a
+     `type-query` row (`++p`, `sizeof(*p)`; WP-5819), built while substituting an
      alias template, a default template argument or a constraint whose
      delegation opened no key scope (such as a `?:` arm or condition, a
      constructor argument, an explicit cast, the built-in `?:` candidates of
@@ -24551,6 +24552,42 @@ special-member, type-trait, and partial-specialization match attempts:
   its own ceilings in `tests/written_refs_census/keys-sweep-per-test.txt`
   (WP-4965), which a CI shard can check exactly (spec/harness.md
   "Keys-sweep ratchet").
+- **Completions no type names (WP-5819):** some constructs need a complete
+  class although no type is written there: `++p` and `p--` on a pointer
+  ([expr.pre.incr], [expr.post.incr]), the built-in `p[i]` ([expr.sub]), a
+  range-`for` whose iterators are pointers or whose range is an array
+  ([stmt.ranged]), pointer or pointer-to-member arms of `?:` ([expr.type]),
+  a class condition of `switch` ([stmt.switch]), a discarded volatile
+  glvalue ([expr.context]), an `asm` operand, and the coroutine whose
+  promise is tried with the parameters ([dcl.fct.def.coroutine]). When that
+  completion chooses a partial specialization, the choice belongs to the
+  token that needs the complete class, never to the declaration of the
+  pointer:
+  - the token's own row, when it has one: the operator row an instantiation
+    has for a dependent operator, the range-`for` head (`range-begin`; the
+    instantiation of a range that is not dependent has no such row of its own
+    and gives `decl-init` at the `:`), `co_await` (`operator-co-await`, or the
+    row of the `await_transform` or `yield_value` call that made the operand),
+    the name of a builtin (`__builtin_launder`, the atomic builtins), and the
+    written type of `__builtin_offsetof(C, m)`, `__builtin_va_arg(v, C)` and a
+    non-type template parameter;
+  - else an on-demand `type-query` row at the token, as `sizeof(*p)` has.
+  Keys of other kinds make no row there and keep the place of the enclosing
+  construct. In an instantiation the row is the specialization's, so each
+  specialization has its own. A constraint that opens no key scope (a
+  requires-expression whose only requirement is such an operation) has a row
+  held by the template, which cannot own the choice: it is refused as
+  `unswept:spec-replay`, as at a conversion row (reason 3 above). Pointer
+  `+`, `-`, `+=`, `-=`, and a base conversion for a comparison of or an
+  assignment between pointers or pointers to members, or for the object of
+  `r.*m` or `p->*m`, still refuse the choice as `unswept:hook` (a dependent
+  `r.*m` that is instantiated has its operator row). A PCH snapshot or a
+  module image from before WP-5819 can hold the key without its place: the
+  snapshot is processed again (spec/pch.md "Identity"), and the source of a
+  module whose image is older than version 251 is replayed (spec/modules.md
+  §11.11). A completion no site places stays `Unplaced`, a defect. The hidden
+  `-fkiln-omit-completion-places-for-testing` (spec/driver.md) makes such a
+  key on purpose.
 - **Places of the other key kinds (WP-4981):** an `Alias`, `DefaultArg`,
   `Satisfaction` or `NttpType` key is placed by the same rule and the same
   sink as an attempt, so every key kind that can appear as a `Subst(k)` place
@@ -24588,7 +24625,7 @@ special-member, type-trait, and partial-specialization match attempts:
   - *Reasons:* a key of these kinds without a complete place list carries
     one of eight reasons, from these paths only: `class-definition`
     (the class-definition backstop); `unswept:spec-replay` (the substitution
-    backstop, a refused held conversion row, or a `SpecReplay` performer with
+    backstop, a refused held conversion or `type-query` row, or a `SpecReplay` performer with
     no row or a misheaded one); `unswept:hook` (outside a substitution, a
     shed on-demand site, or a `Hook`, `Conversion` or `ExprRow` performer with
     no row or a misheaded one); `unswept:ambient` (a collector of another
@@ -26263,7 +26300,7 @@ can query `Ast::token_less_for(cause)` directly:
 | `LambdaCapture` (`lambda-capture`) | `Decl(Field)` (the closure's implicit capture field; retargeted from the init-capture `Var` when built) | each lambda capture owns its own capture initialization, completion, and closure special-member selections apart from any captured variable's earlier declaration; `loc` is the capture name (or capture-default for implicit captures); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`); `index` = 0-based capture ordinal |
 | `DecltypeScope` (`decltype-scope`) | `None` | a `decltype(e)::` or `template [: r :]<args>::` nested-name-specifier has no written class name of its own; `loc` is the `decltype` / `template` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `ReturnInit` (`return-init`) | `None` | a `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (or GNU statement-expression `({ ...; e; })` result copy-initialization) has no written type ref apart from its own statement; `loc` is the `return` keyword (or result expression start for GNU statement expressions); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
-| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs, and with or without keys when a trait's evaluation looked up non-member operators (§18.16.7, WP-5437); a failed deduction's replacement row is at its call instead (else at the expression converted or an enclosing place, else without a position), with `index` naming the trait (§18.16.7) | `None` (`None`) |
+| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; also a token that needs a complete class although no type is written there and no row of its own can hold the choice (`++p`, `p[i]`, `?:`, `switch`, `asm`, a coroutine keyword; §18.14.12 "Completions no type names", WP-5819), with `loc` at that token; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs, and with or without keys when a trait's evaluation looked up non-member operators (§18.16.7, WP-5437); a failed deduction's replacement row is at its call instead (else at the expression converted or an enclosing place, else without a position), with `index` naming the trait (§18.16.7) | `None` (`None`) |
 | `ThrowInit` (`throw-init`) | `None` | a `throw e;` exception-object copy-initialization, completion, or destructor check has no written type ref of its own; `loc` is the `throw` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `NewInit` (`new-init`) | `None` | a placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) has no written type ref of its own; `loc` is the allocated type specifier (`auto`/`decltype`); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `SelectedCtor` (`selected-ctor`) | `Expr` (`CXXConstructExpr` or `CXXTemporaryObjectExpr`) | records the constructor selected at a direct-initialization, direct-list-initialization, mem-initializer, default/value-initialization, explicit/functional cast, `new T(...)`, `catch (T e)`, or same-class variable copy-initialization site whose `TypeHead` performer (`Written` or `SpecEntry`) does not itself record a selected function; `loc` is the construct's head token; emitted on demand **only** when `-fkiln-written-ref-keys` is enabled, a valid constructor is selected, and at least one selection attempt occurs (zero rows in keys-off mode, for attempt-free sites, or when no constructor is selected; WP-5013) | selected `CXXConstructor` (`found` = ctor template when specialized, `Member`) |
@@ -27557,7 +27594,12 @@ non-member operators without a row:
 These are `ImplicitLookup` gaps when those operator names can reach a
 moved declaration. A `type-query` row is read by the keyword spelled at
 its location: `sizeof`, `alignof`, `__alignof`, `__datasizeof` and
-`typeid` complete types. Every other trait reads types and classes
+`typeid` complete types, and so do the tokens of §18.14.12 "Completions
+no type names" (`++`, `--`, `[`, `?`, `*`, `switch`, `asm`, a coroutine
+keyword, `decltype` as the type of a non-type template parameter,
+`__builtin_offsetof`, `__builtin_va_arg`): their built-in operator looks up
+nothing, an overloaded one has an operator row, and a trait that the
+completion runs has its own row. Every other trait reads types and classes
 (their bits, layout, bases and fields), selects special members as class
 members, or forms an initialization (`__is_constructible`,
 `__is_convertible`, the reference-from-temporary traits), an assignment

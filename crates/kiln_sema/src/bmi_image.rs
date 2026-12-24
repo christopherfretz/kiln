@@ -322,7 +322,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 263 (WP-5763) carries the candidates each resolved call and
 /// operator had (`AdlSetRec::found`, `cand_rows`, `token_less_cand_rows`) in
 /// `refs`: an older image has none, which would read as "not recorded".
-pub const IMAGE_VERSION: u32 = 263;
+/// Version 264 (WP-5819) has the layout of version 263. In it, a choice made by
+/// a completion that no type names (`++p`, `p[1]`) has a place, so the bare
+/// missing place of a key is a defect. An older image can hold such a key for
+/// valid code, which the self-check of a dump rejects: its source capsule is
+/// replayed instead.
+pub const IMAGE_VERSION: u32 = 264;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

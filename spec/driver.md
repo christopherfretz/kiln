@@ -178,6 +178,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fcrash-diagnostics[=compiler\|all\|off]`, `-fno-crash-diagnostics` | whether an internal compiler error writes the crash reproducer (default on; `=off` and the negative turn it off, the last wins); see "Internal compiler errors" (WP-911) |
 | `-fcrash-diagnostics-dir=<dir>` | where the crash reproducer is written (default `$TMPDIR`, else `/tmp`) (WP-911) |
 | `-fkiln-crash-for-testing=<phase>` | hidden (kiln's tests): panic on purpose in `<phase>`; see "Internal compiler errors" (WP-911) |
+| `-fkiln-omit-completion-places-for-testing` | hidden (kiln's tests): the choice of a partial specialization made by a completion that no type names (`++p`, `p[1]`; spec/ast.md §18.14.12) gets no place of its own; see "Omitted completion places" (WP-5819) |
 | `-fkiln-host-call-test-handler` | hidden (kiln's tests only, not a supported interface): register the test host-call handler, which makes `__builtin_kiln_host_call` visible (spec/host-calls.md §7). An error with a precompiled header or module interface output (WP-1990) |
 | `-fkiln-bmi-kind=<1\|2>` | hidden (kiln's tests and measurements): the kind of module file `--precompile` / `-fmodule-output` writes. `1`: the source capsule only; `2` (the default): the capsule plus the carried constant results when at least one is carried, else kind 1. `-v` names the kind written and why (spec/modules.md §11.11). Any other value is `invalid value`; the last one wins (WP-985) |
 | `-fkiln-discard-trials-log=<path>`, `-fkiln-discard-trials-skip=<path>` | hidden (kiln's tests and measurements): the two passes of the discarded-only marks' over-mark check (spec/ast.md §18.14.14); `-log` writes the identity of every overload trial, `D|` discarded or `V|` viable, and `-skip` reads such a log and skips every trial that was discarded and never viable. Outside the PCH identity and an implicit module's cache key; the last one (with `-fkiln-discard-marks=`) wins (WP-5127) |
@@ -4786,6 +4787,26 @@ and `codegen`.
 - An unknown phase is `invalid value`. The flag is not listed in
   `--help`.
 
+### Omitted completion places
+
+The hidden `-fkiln-omit-completion-places-for-testing` (WP-5819) gives the
+tests of keys with a bare missing place (spec/ast.md §18.14.12) a program
+that has one. While it is on, a check that completes a class at a token
+without a type (`++p`, `p[1]`, pointer arms of `?:`) does not collect the
+choices made there, so a choice no enclosing construct holds is `unplaced`.
+
+- It can only take a place away: a key can lose its certificate and its
+  `unaccounted` count can rise; no key gains a certificate and no count
+  falls. A program without such a completion has the same dump.
+- It has no value and no effect without `-fkiln-written-ref-keys`. It is
+  not listed in `--help`.
+- It never reaches a compile without it. A PCH snapshot made with it has the
+  identity component "written-reference completion places" (spec/pch.md), and
+  a module file has the fingerprint field `completion-places`
+  (spec/modules.md §11.4), so a compile that differs in the option replays
+  the header, also with `-fno-validate-pch`, and refuses the module file. The
+  module cache keeps such a build apart.
+
 ## `-v`, `--version`, `--help`
 
 - `--version` prints to standard output:
@@ -4832,7 +4853,8 @@ and `codegen`.
   evaluation, kiln development, information). `[kiln]` opens the
   description of an option clang does not have. It is a summary: this
   section's "Options" is the complete list, and hidden options
-  (`--driver-mode=`, `-fkiln-crash-for-testing=`) are not in it.
+  (`--driver-mode=`, `-fkiln-crash-for-testing=`,
+  `-fkiln-omit-completion-places-for-testing`) are not in it.
 - Every option `--help` names is accepted: a unit test expands each
   listed form (`[...]` with and without, `<...>` with a sample value),
   parses it with an input, and requires no argument error and no

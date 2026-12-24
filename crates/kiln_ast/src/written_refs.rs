@@ -1471,7 +1471,7 @@ pub enum TokenLessRole {
     DecltypeScope = 31,
     /// `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (at `return`), or GNU statement-expression result copy-initialization.
     ReturnInit = 32,
-    /// `sizeof(e)`, `alignof(e)`, `typeid(e)`, or type-query / type-trait operand without a written type ref (at the keyword).
+    /// `sizeof(e)`, `alignof(e)`, `typeid(e)`, or type-query / type-trait operand without a written type ref (at the keyword), or a token that completes a class no type names (`++p`, `p[i]`, `?:`, `switch`; at that token, WP-5819).
     TypeQuery = 33,
     /// `throw e;` exception-object copy-initialization, completion, or destructor check (at `throw`).
     ThrowInit = 34,

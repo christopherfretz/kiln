@@ -1235,7 +1235,8 @@ impl Substituter<'_, '_, '_> {
                 let (list, written, ty_loc) = ex(self).va_arg(e);
                 let ty = self.written_expr_ty(written, e, ty_loc)?;
                 let list = self.expr(list)?;
-                Ok(self.sema.act_on_va_arg(list, ty, ty_loc, loc, end))
+                let place = self.sema.expr_type_performer(e);
+                Ok(self.sema.act_on_va_arg(list, ty, ty_loc, place, loc, end))
             }
             // clang `TransformChooseExpr`: all three operands, then
             // `ActOnChooseExpr` again.
@@ -1293,7 +1294,8 @@ impl Substituter<'_, '_, '_> {
                         f @ crate::OffsetofComponent::Field { .. } => f,
                     });
                 }
-                Ok(self.sema.rebuild_builtin_offsetof(loc, operand, &out, end))
+                let place = self.sema.expr_type_performer(e);
+                Ok(self.sema.rebuild_builtin_offsetof(loc, operand, place, &out, end))
             }
             ExprKind::ShuffleVectorExpr => {
                 // clang `TransformShuffleVectorExpr`: the operands, rebuilt

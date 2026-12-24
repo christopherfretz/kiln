@@ -1412,7 +1412,9 @@ effective value: `-std=`, the target triple, `-f[no-]exceptions`,
 `-f[no-]sized-deallocation`, `-f[no-]aligned-allocation` and
 `-fnew-alignment=` (WP-1485), `-ffreestanding`, `-f[no-]short-enums`
 (WP-1461), `-f[no-]reflection`,
-`-fkiln-reflection-mangling=` and `-fclang-compat=`. Options a unit is
+`-fkiln-reflection-mangling=` and `-fclang-compat=`. A module file built with
+the hidden `-fkiln-omit-completion-places-for-testing` has one more field,
+`completion-places` (WP-5819). Options a unit is
 isolated from (`-D`, `-I`, warnings) or that only affect the object file
 (`-O`, `-g`, `-fPIC`) are not part of it.
 
@@ -6308,7 +6310,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 263 (WP-5763) carries the
+**Versioning and the fingerprint.** Version 264 (WP-5819) has the layout of
+version 263. The choice of a completion that no type names has a place in it
+(spec/ast.md §18.14.12); an older image can hold the key of valid code without
+one, which the self-check of a dump rejects. Version 263 (WP-5763) carries the
 candidates each resolved call and operator had (spec/ast.md §18.13.11); an
 older image has none, which would read as "not recorded", so its interface
 is replayed.
