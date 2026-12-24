@@ -2286,7 +2286,15 @@ impl Parser<'_, '_> {
             let mut decl_locus = self.prev_end();
             if !self.at(Punct::Colon) {
                 let saved = self.member_ds_range.replace(ds_range);
+                let lo = if d.typed { ds.loc } else { self.loc() };
                 self.parse_declarator_in_group(&ds, &mut d);
+                if d.is_function_declarator()
+                    && !d.friend
+                    && !is_typedef
+                    && tmpl_kind != Some(TemplateDeclKind::Template)
+                {
+                    self.s.hold_declarator_selections(lo);
+                }
                 self.member_ds_range = saved;
                 decl_locus = self.prev_end();
                 if tmpl_kind == Some(TemplateDeclKind::ExplicitSpecialization) {

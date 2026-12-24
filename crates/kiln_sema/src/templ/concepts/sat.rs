@@ -1100,7 +1100,16 @@ impl Sema<'_, '_> {
         // so neither shared nor dependent-rebuilt immediate calls in unselected
         // branches are treated as immediate invocations.
         let r = self.constraint_subst(entity, levels, loc, |sub| {
-            let x = sub.constant_operand(e).ok()?;
+            // A concept's atoms are those of the constraint that names it.
+            let outer = sub.sema.held_part;
+            if sub.sema.constraint_access_unchecked(entity) {
+                sub.sema.enter_held_part(crate::HeldPart::Constraint);
+            } else if sub.sema.kind_of(entity) != kiln_ast::decl::DeclKind::Concept {
+                sub.sema.held_part = None;
+            }
+            let x = sub.constant_operand(e);
+            sub.sema.exit_held_part(outer);
+            let x = x.ok()?;
             sub.sema.replay_constraint_access(entity, e).then_some(x)
         });
         let Some((r, st)) = r else {

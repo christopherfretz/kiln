@@ -1253,14 +1253,37 @@ impl Sema<'_, '_> {
         self.held_part = saved;
     }
 
-    /// Whether a selection deferred to entity `key` belongs to the
-    /// [`HeldPart`] being parsed, not to a body within it with an
+    /// The [`HeldPart`] being parsed that a selection deferred to entity
+    /// `key` belongs to, if it is not in a body within the part with an
     /// instantiation of its own.
-    fn in_held_part(&mut self, key: DeclId) -> bool {
-        let Some((part, at)) = self.held_part else { return false };
+    fn held_part_of(&mut self, key: DeclId) -> Option<HeldPart> {
+        let (part, at) = self.held_part?;
         let ec = self.effective_context_at(at);
-        self.dependent_access_key(&ec) == Some(key)
-            && (part == HeldPart::Constraint || !self.kind_of(key).is_function())
+        (self.dependent_access_key(&ec) == Some(key)).then_some(part)
+    }
+
+    /// The part of a cast that each instantiation builds again
+    /// ([`HeldPart::Rebuilt`]).
+    pub(crate) fn enter_rebuilt_cast(&mut self) -> Option<(HeldPart, DeclId)> {
+        let constraint = matches!(
+            self.held_part,
+            Some((HeldPart::Constraint | HeldPart::Rebuilt { constraint: true }, _))
+        );
+        self.enter_held_part(HeldPart::Rebuilt { constraint })
+    }
+
+    /// Holds the selections since `lo`, in the return type or declarator
+    /// of a member function that is no template: they are the function's
+    /// ([`Sema::held_checks_of`]), not its class's.
+    pub fn hold_declarator_selections(&mut self, lo: Loc) {
+        let k = self.ast.first(self.ctx);
+        let Some(mut checks) = self.dependent_access.remove(&k) else { return };
+        for c in &mut checks {
+            if c.loc >= lo && self.is_selection(c) {
+                c.object_class = None;
+            }
+        }
+        self.dependent_access.insert(k, checks);
     }
 
     /// The held selections written in `lo..=hi` of a declaration in
@@ -1281,21 +1304,27 @@ impl Sema<'_, '_> {
         all.iter().filter(held).map(object).collect()
     }
 
+    /// Whether `entity` is a function template other than a lambda's: clang
+    /// substitutes its constraints without checking their selections again.
+    pub(crate) fn constraint_access_unchecked(&self, entity: DeclId) -> bool {
+        self.ast
+            .template_info(entity)
+            .and_then(|i| i.pattern)
+            .is_some_and(|p| self.kind_of(p).is_function() && self.lambda_of_call_op(p).is_none())
+    }
+
     /// Re-runs, while atomic constraint `e` of `entity` is substituted,
     /// the held selections in it: whether all passed
-    /// ([temp.constr.atomic]/3). Like clang, which substitutes a function
-    /// template's constraints without checking these again, only for a
-    /// non-template function, a lambda, and a class, variable or alias
-    /// template.
+    /// ([temp.constr.atomic]/3). For a function, a lambda, and a class,
+    /// variable or alias template
+    /// ([`Sema::constraint_access_unchecked`]).
     pub(crate) fn replay_constraint_access(&mut self, entity: DeclId, e: ExprId) -> bool {
         let pattern = self.inst.concepts.member_constraints.get(&entity).map_or(entity, |m| m.0);
-        let skipped = match self.ast.template_info(pattern) {
-            Some(i) => i.pattern.is_some_and(|p| {
-                self.kind_of(p).is_function() && self.lambda_of_call_op(p).is_none()
-            }),
-            None => !self.kind_of(pattern).is_function(),
-        };
-        if skipped || self.kind_of(pattern) == DeclKind::Concept {
+        let kind = self.kind_of(pattern);
+        if kind == DeclKind::Concept
+            || self.constraint_access_unchecked(entity)
+            || self.ast.template_info(pattern).is_none() && !kind.is_function()
+        {
             return true;
         }
         let span = self.expr_range(e);
@@ -1319,7 +1348,13 @@ impl Sema<'_, '_> {
         } else if let Some(body) = self.requires_body_ctx() {
             self.dependent_access.entry(body).or_default().push(c);
         } else if let Some(k) = self.dependent_access_key(ec) {
-            let held = self.is_selection(&c) && self.in_held_part(k);
+            let part = if self.is_selection(&c) { self.held_part_of(k) } else { None };
+            let held = match part {
+                Some(HeldPart::Rebuilt { .. }) if !self.kind_of(k).is_function() => return,
+                Some(HeldPart::Constraint | HeldPart::Rebuilt { constraint: true }) => true,
+                Some(HeldPart::Deferred) => !self.kind_of(k).is_function(),
+                _ => false,
+            };
             let c = AccessCheck { object_class: c.object_class.filter(|_| !held), ..c };
             self.dependent_access.entry(k).or_default().push(c);
         }
@@ -1964,18 +1999,31 @@ impl Sema<'_, '_> {
 
     /// The held selections in the declaration of `f`, a member function's
     /// pattern: its definition's instantiation checks them, as clang's
-    /// dependent diagnostics of the function.
+    /// dependent diagnostics of the function. Not those of a member of a
+    /// local class, which the enclosing function's instantiation makes
+    /// whether its constraint is satisfied or not.
     fn held_checks_of(&mut self, f: DeclId) -> Vec<AccessCheck> {
         let n = self.ast.decls.get(f);
-        let (ctx, mut lo) = (n.ctx().filter(|&c| self.ast.decls.record(c).is_some()), n.loc());
-        let Some(body) = self.ast.decls.function(f).and_then(|x| x.body) else {
+        let ctx = n.ctx().filter(|&c| self.dependent_access.contains_key(&self.ast.first(c)));
+        let Some(body) = self.ast.decls.function(f).and_then(|x| x.body).filter(|_| ctx.is_some())
+        else {
             return Vec::new();
         };
+        let mut lo = self.type_spec_locs.get(&f).copied().unwrap_or_else(|| n.loc());
+        let mut clauses = vec![self.ast.templates.trailing_requires.get(f).copied()];
         if let Some(i) = self.ast.described_template(f).and_then(|t| self.ast.template_info(t)) {
-            lo = lo.min(self.ast.templates.param_list(i.params).template_loc);
+            let head = self.ast.templates.param_list(i.params);
+            lo = lo.min(head.template_loc);
+            clauses.push(head.requires);
         }
-        let hi = self.stmt_begin_loc(body);
-        self.held_checks(ctx, lo, hi)
+        let mut checks = self.held_checks(ctx, lo, self.stmt_begin_loc(body));
+        // clang 19 does not check a constraint's again here.
+        if self.diags.clang_compat() < 22 {
+            for r in clauses.into_iter().flatten().map(|e| self.expr_range(e)) {
+                checks.retain(|c| c.loc < r.lo || c.loc > r.hi);
+            }
+        }
+        checks
     }
 
     /// The `RequiresExprBody` of the innermost requires-expression whose
@@ -2014,7 +2062,13 @@ impl Sema<'_, '_> {
     /// one still passes only speculatively (a partial substitution); else
     /// whether all passed.
     pub(crate) fn replay_requires_access(&mut self, body: DeclId) -> Option<bool> {
-        let Some(checks) = self.dependent_access.get(&body).cloned() else { return Some(true) };
+        let Some(mut checks) = self.dependent_access.get(&body).cloned() else {
+            return Some(true);
+        };
+        // In a function template's constraint (clang 22; clang 19 checks).
+        if self.held_part.is_some() && self.diags.clang_compat() >= 22 {
+            checks.retain(|c| !self.is_selection(c));
+        }
         let records = self.effective_context().records;
         let saved = self.requires_access_replay.replace(false);
         let mut ok = true;

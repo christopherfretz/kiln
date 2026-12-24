@@ -1324,7 +1324,8 @@ pub struct Sema<'a, 'sm> {
     /// While [`Sema::replay_requires_access`] runs: set when a replayed
     /// check passes only speculatively again (instead of recording it).
     pub(crate) requires_access_replay: Option<bool>,
-    /// The [`class::HeldPart`] being parsed and its context.
+    /// The [`class::HeldPart`] being parsed and its context; while an atomic
+    /// constraint is substituted, set for a function template's.
     pub(crate) held_part: Option<(HeldPart, DeclId)>,
     /// The entity a failed initialization names in place of "a variable"
     /// (clang `InitializedEntity::EK_Temporary` "a value" for `T{x}`,

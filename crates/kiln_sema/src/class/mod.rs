@@ -230,10 +230,17 @@ pub enum HeldPart {
     /// A requires-clause or the arguments of a type-constraint: checked
     /// where the constraint is.
     Constraint,
-    /// A part of a member the class's instantiation does not form (a
-    /// function parameter, a template parameter, a scoped enumeration's
-    /// enumerator), or a cast its instantiation builds again.
+    /// A part of a member the class's instantiation does not form: a
+    /// function parameter, a template parameter, a member alias template's
+    /// type, a scoped enumeration's enumerator.
     Deferred,
+    /// A functional or C-style cast of a value-dependent operand, which
+    /// each instantiation of a class builds again; `constraint`: in a
+    /// [`HeldPart::Constraint`].
+    Rebuilt {
+        /// In a constraint.
+        constraint: bool,
+    },
 }
 
 /// Whether the current full-expression needs an `ExprWithCleanups`

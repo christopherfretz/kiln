@@ -1007,7 +1007,11 @@ impl Parser<'_, '_> {
             self.next_tag_site =
                 Some(if template { TagSite::AliasTemplate } else { TagSite::Alias });
             let outer = std::mem::replace(&mut self.parsing_alias_template_rhs, template);
+            let held = template.then(|| self.s.enter_held_part(HeldPart::Deferred));
             let parsed = self.parse_type_id_full(Some(&mut attrs), DeclSite::Alias);
+            if let Some(h) = held {
+                self.s.exit_held_part(h);
+            }
             self.parsing_alias_template_rhs = outer;
             if template {
                 // Clang leaves an alias template's `ParsingDeclRAIIObject`

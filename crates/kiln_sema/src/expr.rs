@@ -9309,9 +9309,8 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let again = matches!(style, CastStyle::Functional | CastStyle::CStyle)
             && self.expr_is_value_dependent(e)
-            && self.ast.types.as_record(ty).is_some()
-            && !self.held_part.is_some_and(|h| h.0 == crate::HeldPart::Constraint);
-        let held = again.then(|| self.enter_held_part(crate::HeldPart::Deferred));
+            && self.ast.types.as_record(ty).is_some();
+        let held = again.then(|| self.enter_rebuilt_cast());
         let x = self.build_cast(style, ty, e, loc, rparen);
         if let Some(h) = held {
             self.exit_held_part(h);
