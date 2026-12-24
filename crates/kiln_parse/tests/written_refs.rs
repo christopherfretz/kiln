@@ -48975,10 +48975,21 @@ fn satisfaction_key_without_the_outer_arguments_is_not_certified() {
             "template<class X> struct M { template<class T> static int g(T *) requires ([](auto) LOCAL(0)); };\n\
              template<class T> auto d(T *p) -> decltype(M<int>::g(p));",
         ),
+        (
+            "member template of an explicit specialization",
+            "template<class X> struct M;\n\
+             template<> struct M<int> { template<class T> static int g(T *) requires ([](auto) LOCAL(0)); };\n\
+             template<class T> auto d(T *p) -> decltype(M<int>::g(p));",
+        ),
     ];
     let named = [
         ("body", "template<class T> constexpr bool d(T *) { return [](auto) LOCAL(0); }"),
         ("lambda", "template<class T> int d(T *) requires ([] LOCAL());"),
+        (
+            "lambda, member template",
+            "template<class X> struct M { template<class T> static int g(T *) requires ([] LOCAL()); };\n\
+             template<class T> auto d(T *p) -> decltype(M<int>::g(p));",
+        ),
         (
             "member",
             "template<class T> struct M { static int g(int) requires ([](auto) LOCAL(0)); static char g(...); };\n\
