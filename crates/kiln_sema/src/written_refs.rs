@@ -505,6 +505,27 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Links the `CXXPseudoDestructorExpr` `e` to the names it was written
+    /// with: `qualifier`, the last component before the `::~`, and `name`,
+    /// the entry of the type name after the `~` (spec/ast.md §18.11.1,
+    /// WP-5579). Nothing for a destructor call (a `MemberExpr` has its own
+    /// qualifier).
+    pub fn note_written_pseudo_dtor(
+        &mut self,
+        e: Option<ExprId>,
+        qualifier: RefQualifier,
+        name: Option<WrittenRefId>,
+    ) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(e) = e else { return };
+        let x = self.peel_written_expr(e);
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr {
+            self.ast.written_refs.note_pseudo_dtor_link(x, qualifier, name);
+        }
+    }
+
     /// Records the written destructor type-name row (`RefRole::Type`, with
     /// `tilde`, a typed companion link to `member_id`, and the same lookup
     /// mark as `member_id`) alongside the tilde `Member` (or `Expr` for
@@ -2566,7 +2587,7 @@ impl Sema<'_, '_> {
 
         let refs = &self.ast.written_refs;
         let key = refs.subst_key(id);
-        if key.unaccounted() == Some(0) {
+        if refs.subst_lookup_account(id) == Some(0) {
             return;
         }
         // An unlinked delegation can make the whole key incomplete. A
@@ -3036,7 +3057,7 @@ impl Sema<'_, '_> {
                 }
             }
 
-            let Some(stored) = k.unaccounted() else {
+            let Some(stored) = wr.subst_lookup_account(id) else {
                 // `0xFFFF` ("no account"): only valid when no region spans exist
                 // for `region_decl` (e.g. imported from a keys-off prefix/BMI).
                 // `Deduction` keys always have a numeric account.
@@ -3152,11 +3173,13 @@ impl Sema<'_, '_> {
                     .count();
                 let misses = usize::from(wr.subst_misses(id));
                 let diverged = usize::from(wr.subst_diverged(id));
+                let place = usize::from(wr.subst_place_charged(id));
                 let recomputed = u16::try_from(
                     reach_short
                         .saturating_add(misses)
                         .saturating_add(unlinked)
-                        .saturating_add(diverged),
+                        .saturating_add(diverged)
+                        .saturating_add(place),
                 )
                 .unwrap_or(SUBST_UNACCOUNTED_MAX)
                 .min(SUBST_UNACCOUNTED_MAX);
@@ -3164,14 +3187,15 @@ impl Sema<'_, '_> {
                     emit_err(
                         at,
                         format!(
-                            "deduction key {} unaccounted mismatch: stored {} != recomputed {} (reach_short={}, misses={}, unlinked={}, diverged={})",
+                            "deduction key {} unaccounted mismatch: stored {} != recomputed {} (reach_short={}, misses={}, unlinked={}, diverged={}, place={})",
                             id.index(),
                             stored,
                             recomputed,
                             reach_short,
                             misses,
                             unlinked,
-                            diverged
+                            diverged,
+                            place
                         ),
                     );
                 }
@@ -3355,11 +3379,13 @@ impl Sema<'_, '_> {
                 .count();
             let misses = usize::from(wr.subst_misses(id));
             let diverged = usize::from(wr.subst_diverged(id));
+            let place = usize::from(wr.subst_place_charged(id));
             let recomputed = u16::try_from(
                 unacc_region
                     .saturating_add(misses)
                     .saturating_add(unlinked)
-                    .saturating_add(diverged),
+                    .saturating_add(diverged)
+                    .saturating_add(place),
             )
             .unwrap_or(SUBST_UNACCOUNTED_MAX)
             .min(SUBST_UNACCOUNTED_MAX);
@@ -3367,14 +3393,15 @@ impl Sema<'_, '_> {
                 emit_err(
                     at,
                     format!(
-                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={})",
+                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={}, place={})",
                         id.index(),
                         stored,
                         recomputed,
                         unacc_region,
                         misses,
                         unlinked,
-                        diverged
+                        diverged,
+                        place
                     ),
                 );
             }
@@ -3386,7 +3413,7 @@ impl Sema<'_, '_> {
 
     /// WP-4979: a failed function template deduction or partial
     /// specialization match whose scope buffered evidence and whose key was
-    /// lost only to a recording gap ([`Sema::key_scope_droppable`]) charges
+    /// lost only to a recording gap ([`Sema::key_scope_lost_attempt`]) charges
     /// the key whose answer depended on it. One that did neither is lost: no
     /// key, no miss on an enclosing key, and the unit's keys still claim to be
     /// complete.
@@ -3412,7 +3439,9 @@ impl Sema<'_, '_> {
     /// 1. Every reached occurrence of a failed attempt has a covering keyed row
     ///    or a `SpecMiss`.
     /// 2. No `SpecMiss` remains at an occurrence covered by failed key(s) when
-    ///    no uncovered attempt or non-attempt miss justifies it.
+    ///    no uncovered attempt or non-attempt miss justifies it. A miss loaded
+    ///    from a snapshot or a declaration image is justified: the unit that
+    ///    wrote it had the attempts, and ran this check if it verified.
     fn verify_failed_attempt_evidence(&self) {
         use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
@@ -3551,8 +3580,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let name = self.decl_name(attempt.owner);
-            let key_claims_complete =
-                attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+            let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_reached_accounted(k));
             let has_miss = wr
                 .spec_misses()
                 .iter()
@@ -3600,8 +3628,7 @@ impl Sema<'_, '_> {
         }
         let wr = &self.ast.written_refs;
         let sm = self.diags.sm();
-        let key_claims_complete =
-            attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+        let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_reached_accounted(k));
         // Post-order stack of `(node_id, verified_subtree_deficit)` for
         // strictly nested child nodes already verified against `WrittenRefs`.
         let mut verified_children: Vec<(u32, u32)> = Vec::new();
@@ -3696,9 +3723,9 @@ impl Sema<'_, '_> {
             return;
         }
         let mut all_complete = FxHashMap::<DeclId, bool>::default();
-        for (id, key) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
+        for (id, _) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
             let decl = wr.subst_region_decl(&self.ast, id);
-            let complete = key.unaccounted() == Some(0);
+            let complete = wr.subst_reached_accounted(id);
             all_complete.entry(decl).and_modify(|all| *all &= complete).or_insert(complete);
         }
         for miss in wr.spec_misses() {

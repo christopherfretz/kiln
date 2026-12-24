@@ -8,7 +8,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use kiln_source::{ExpansionKind, FileId, FileKind, LineCol, LoadError, Loc, SourceManager, Span};
+use kiln_source::{
+    ExpansionKind, FileId, FileKind, InclusionRoot, LineCol, LoadError, Loc, SourceManager, Span,
+};
 
 /// A scratch directory under cargo's per-target temp dir, removed on drop.
 struct TempDir(PathBuf);
@@ -796,6 +798,83 @@ fn cpp_include_inclusion_ranges_alias_the_buffer() {
     assert_eq!(sm.include_loc(m), from2);
     // The include stack is followed through the includer's own range.
     assert_eq!(sm.include_loc(from1), Loc::INVALID);
+}
+
+// spec: source.md "Inclusion chains" (WP-6058): the directives innermost
+// first, and an end that is the main file only when the manager was told.
+#[test]
+fn cpp_include_chain_and_where_it_ends() {
+    use InclusionRoot::{CommandLine, MainFile, Unknown};
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("main.cpp", "\n #include \"mid.h\"\n#include X\n".into()).unwrap();
+    let mid = sm.add_virtual("mid.h", "#include \"h\"\n# /**/ include \"h\"\n".into()).unwrap();
+    let h = sm.add_virtual("h", "int a;\n".into()).unwrap();
+    let pre = sm.add_virtual("<built-in>", "#include \"mid.h\"\n".into()).unwrap();
+    let include = |file, from: Loc| sm.add_inclusion(file, from).unwrap();
+    let in_mid = include(mid, sm.loc(main, 11));
+    let in_h = include(h, in_mid.with_offset(9));
+    let hashes = vec![in_mid, sm.loc(main, 2)];
+
+    // Not told which file is the main file: no claim. The `#`s are read
+    // back from the text.
+    assert_eq!(sm.inclusion_chain(in_h), (hashes.clone(), Unknown));
+    assert_eq!(sm.inclusion_chain(sm.loc(main, 0)), (vec![], Unknown));
+    sm.set_main_file(main);
+    assert_eq!(sm.inclusion_chain(in_h), (hashes.clone(), MainFile));
+    assert_eq!(sm.inclusion_chain(sm.loc(main, 0)), (vec![], MainFile));
+    // The end of the file, and a macro whose expansion is in it.
+    assert_eq!(sm.inclusion_chain(in_h.with_offset(7)), (hashes.clone(), MainFile));
+    let name = Span::new(in_h.with_offset(4), in_h.with_offset(5));
+    let m = sm.add_expansion(sm.loc(main, 2), 1, name, ExpansionKind::Macro { name }).unwrap();
+    assert_eq!(sm.inclusion_chain(m), (hashes, MainFile));
+
+    // A `#` that the text does not show cuts the chain, unless recorded.
+    let hidden = include(h, in_mid.with_offset(28));
+    assert_eq!(sm.inclusion_chain(hidden), (vec![], Unknown));
+    let hash = in_mid.with_offset(13);
+    sm.set_inclusion_directive(hidden, hash);
+    assert_eq!(sm.inclusion_chain(hidden), (vec![hash, sm.loc(main, 2)], MainFile));
+
+    // Predefines: this run's command line, or somebody else's.
+    let forced = include(mid, sm.loc(pre, 9));
+    let below = include(h, forced.with_offset(9));
+    assert_eq!(sm.inclusion_chain(below), (vec![forced], Unknown));
+    sm.add_command_line_buffer(pre);
+    assert_eq!(sm.inclusion_chain(below), (vec![forced], CommandLine(sm.loc(pre, 9))));
+    assert_eq!(sm.inclusion_chain(sm.loc(pre, 0)), (vec![], Unknown));
+
+    // Below a buffer in its own range, and a chain cut before it.
+    let own = sm.add_virtual("p.h", "#include \"h\"\n# /**/ include \"h\"\n".into()).unwrap();
+    let whole = include(h, sm.loc(own, 9));
+    let cut = include(h, sm.loc(own, 28));
+    assert_eq!(sm.inclusion_chain(whole), (vec![sm.loc(own, 0)], Unknown));
+    assert_eq!(sm.inclusion_chain(cut), (vec![], Unknown));
+
+    // A file in its own range, a lost entry of the main file, no location.
+    assert_eq!(sm.inclusion_chain(sm.loc(h, 0)), (vec![], Unknown));
+    assert_eq!(sm.inclusion_chain(Loc::INVALID), (vec![], Unknown));
+    sm.note_own_range_entry(main);
+    assert_eq!(sm.inclusion_chain(sm.loc(main, 0)), (vec![], Unknown));
+}
+
+// spec: source.md "Inclusion chains" (WP-6058): only the main file's own
+// range is the main file. Another range of the same buffer without an
+// includer is an entry nobody recorded.
+#[test]
+fn cpp_include_chain_in_a_second_range_of_the_main_file() {
+    use InclusionRoot::{MainFile, Unknown};
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("self.h", "#include \"h\"\n".into()).unwrap();
+    let h = sm.add_virtual("h", "int a;\n".into()).unwrap();
+    sm.set_main_file(main);
+    let own = sm.loc(main, 0);
+    let second = sm.add_inclusion_as(main, Loc::INVALID, None).unwrap();
+    assert_ne!(second, own);
+    for (start, end) in [(own, MainFile), (second, Unknown)] {
+        assert_eq!(sm.inclusion_chain(start.with_offset(3)), (vec![], end));
+        let below = sm.add_inclusion(h, start.with_offset(9)).unwrap();
+        assert_eq!(sm.inclusion_chain(below), (vec![start], end));
+    }
 }
 
 // spec: source.md "Ranges are half-open and the mapping is monotone",

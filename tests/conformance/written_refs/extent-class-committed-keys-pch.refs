@@ -564,6 +564,7 @@ keys  key=alias:MS@23:26<CDC<long>> place=written:template@56:14
 keys  key=alias:MS@23:26<CDC<long>> made=spec:23:42-23:43 expr 's' -> CDC<long>::s@extent_class_committed_keys_pch.h:33:71 spec=MS@23:26
 keys  key=alias:MS@23:26<CDC<long>> root[0]=IC<int, CDC<long>::s>
 keys  key=alias:MS@23:26<CE<long>> rows=1 unaccounted=0 cert=1
+keys  key=alias:MS@23:26<CE<long>> exempt=unread-member:1
 keys  key=alias:MS@23:26<CE<long>> place=written:template@49:13
 keys  key=alias:MS@23:26<CE<long>> made=spec:23:42-23:43 expr 's' -> CE<long>::s@extent_class_committed_keys_pch.h:30:71 spec=MS@23:26
 keys  key=alias:MS@23:26<CE<long>> root[0]=IC<int, CE<long>::s>
@@ -750,10 +751,12 @@ keys  key=alias:NX@extent_class_committed_keys_pch.h:9:26<long> place=written:te
 keys  key=alias:NX@extent_class_committed_keys_pch.h:9:26<long> made=spec:extent_class_committed_keys_pch.h:9:48-extent_class_committed_keys_pch.h:9:52 type 'type' -> TrB<long>::type@extent_class_committed_keys_pch.h:7:39 spec=NX@extent_class_committed_keys_pch.h:9:26
 keys  key=alias:NX@extent_class_committed_keys_pch.h:9:26<long> root[0]=typename TrB<long>::type
 keys  key=alias:NX@extent_class_committed_keys_pch.h:9:26<long> unaccounted-misses=1
-keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 skipped-at=extent_class_committed_keys_pch.h:37:50 reason=needs-failed-operand
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 fail=sema_undeclared_var_use at=extent_class_committed_keys_pch.h:37:45
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 place=spec:expr@extent_class_committed_keys_pch.h:39:40 in=LA@extent_class_committed_keys_pch.h:39:26
-keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 rows=1 unaccounted=0 failed behind-failure=1 cert=1
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 skipped-at=extent_class_committed_keys_pch.h:45:50 reason=needs-failed-operand
 keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 fail=sema_undeclared_var_use at=extent_class_committed_keys_pch.h:45:45
 keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 place=spec:expr@extent_class_committed_keys_pch.h:47:40 in=LB@extent_class_committed_keys_pch.h:47:26
 keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 place=written:expr@86:11

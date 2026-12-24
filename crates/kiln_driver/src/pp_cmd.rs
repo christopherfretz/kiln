@@ -23,6 +23,7 @@ use kiln_source::{FileId, Loc, Overlay, SourceManager, Span};
 
 use crate::args::Args;
 use crate::deps::{DepCallbacks, DepList, on_search_event};
+use crate::gcc_selection::GccSelection;
 use crate::toolchain::{LangStd, SystemIncludes, Toolchain};
 use crate::{SharedWriter, make_engine, time};
 
@@ -1238,6 +1239,7 @@ impl Job<'_> {
                 interner: &interner,
                 engine: &engine,
                 target: &target,
+                gcc: GccSelection::of(self.args, self.toolchain),
                 lang: &self.std,
                 asm: self.asm,
                 main,

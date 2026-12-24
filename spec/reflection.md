@@ -672,6 +672,28 @@ before. Tested by
   v.emplace_back(x);` and then a call of the same intrinsic template with
   `v` (an lvalue `vector<V>&`, read by layout) in `p`'s place. `V` is
   `info` for `Range` and `std::ranges::range_value_t<R>` for `Elems`. The
+  body is held by no declaration: when the evaluator is done with it
+  (`SemaBridge::body_done`: compiled, or not wanted), its variables are
+  retired (spec/ast.md §5.1; WP-5619), so `__kiln_elemsK`,
+  `__kiln_elemK_D`, `__rangeN`, `__beginN` and `__endN` have no
+  initializer; a later need builds the body again. What its loops called
+  is kept: `Ast::eval_loops(f)`, `f` the specialization the call names,
+  gives for each range-based `for` of the first body made for `f` the
+  `begin-expr`, the `end-expr`, `__begin != __end`, `++__begin` and
+  `*__begin` (the initializer of the loop variable), by parameter and for
+  one parameter from the outer loop inwards. The names in them that are
+  retired variables' are the only places that name those. The table is
+  carried in a PCH. It has an entry only where a body was made:
+  `None` says that this unit made none for `f` (a unit that only holds
+  the result of a call evaluated elsewhere has no table, and must ask the
+  unit that evaluated it), while an empty list is a body without a loop
+  (a call through a pointer, whose range is read by layout). A module
+  file carries no table; but it does not carry the result of an
+  evaluation that changed the AST either (spec/modules.md §11.11), and
+  the first call that needs the body is one, so an importer of such a
+  module evaluates it and has its own table. The
+  expressions name the functions selected, not the candidates or the
+  scopes argument-dependent lookup visited. The
   range is therefore traversed exactly once, as a range-based `for`
   traverses it (one `ranges::begin`, one `ranges::end`, then `==`, `*`,
   `++` per element), so a single-pass input range works. The vector is an
