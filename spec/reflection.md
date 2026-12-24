@@ -174,6 +174,10 @@ the IS equality ([expr.eq]):
 - **Annotations** are distinct per occurrence, even with equal values
   (§7; GCC 16.1 agrees; WP-481).
 
+The identity of the designated entity for a tooling client, comparable
+with the rows of the written-reference table, is
+`Ast::reflected_entity` (spec/ast.md §18.12.11).
+
 ### 2.4 Lifetime
 - Ids are valid for the whole translation unit: the table and every arena
   it points into are append-only (spec/ast.md §2.4). An id may therefore

@@ -411,13 +411,19 @@ int array[bound == 24 ? 1 : -1];
         std::fs::write(d.join("h.pch"), with_section(&pch, <[u8]>::to_vec)).unwrap();
         assert_eq!(note(&ok(&d, &consume(&["-fkiln-pch-snapshot"]))), USED);
         let old = format!("its section has format version 0, expected {}", format_version());
-        let cases: [(&str, Box<Edit>); 3] = [
+        // The last version without definition-only routes (WP-5764).
+        let without = format!("its section has format version 353, expected {}", format_version());
+        let cases: [(&str, Box<Edit>); 4] = [
             ("its section is truncated (no header)", Box::new(|b: &[u8]| b[..5].to_vec())),
             (
                 "its section is not a kiln snapshot (bad magic)",
                 Box::new(|b: &[u8]| [b"FOREIGN!".as_slice(), &b[8..]].concat()),
             ),
             (&old, Box::new(|b: &[u8]| [&b[..8], &[0, 0, 0, 0][..], &b[12..]].concat())),
+            (
+                &without,
+                Box::new(|b: &[u8]| [&b[..8], &353_u32.to_le_bytes()[..], &b[12..]].concat()),
+            ),
         ];
         for (why, edit) in cases {
             std::fs::write(d.join("h.pch"), with_section(&pch, edit)).unwrap();
