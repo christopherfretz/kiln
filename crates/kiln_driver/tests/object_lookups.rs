@@ -387,16 +387,8 @@ fn a_new_first_name_on_the_current_instantiation() {
             "template <class T> struct C : IB, $B { int f(C *p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }",
         ),
         (
-            "written_out",
-            "template <class T> struct C : IB, $B { int f(C<T> &r) { return r.In::IB::m(); } }; int g() { C<int> c; return c.f(c); }",
-        ),
-        (
             "reference",
             "template <class T> struct C : IB, $B { int f(C &r) { return r.In::IB::m(); } }; int g() { C<int> c; return c.f(c); }",
-        ),
-        (
-            "pointer_written_out",
-            "template <class T> struct C : IB, $B { int f(C<T> *p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }",
         ),
         (
             "pointer_member",
@@ -447,7 +439,8 @@ fn a_new_first_name_on_the_current_instantiation() {
 }
 
 /// Another specialization of the class around the access is no current
-/// instantiation, and a dependent base of the class or of one around it can
+/// instantiation, one written out (`C<T>`) is an object of dependent type like
+/// any other, and a dependent base of the class or of one around it can
 /// have the new name.
 #[test]
 fn objects_beside_the_current_instantiation_refuse() {
@@ -456,6 +449,16 @@ fn objects_beside_the_current_instantiation_refuse() {
         (
             "other_specialization",
             "template <class T> struct C : IB { int f(C<T *> *q) { return q->In::IB::m(); } }; int g() { C<int> c; C<int *> q; return c.f(&q); }",
+            R::DependentMemberQualifier,
+        ),
+        (
+            "written_out",
+            "template <class T> struct C : IB, None { int f(C<T> &r) { return r.In::IB::m(); } }; int g() { C<int> c; return c.f(c); }",
+            R::DependentMemberQualifier,
+        ),
+        (
+            "pointer_written_out",
+            "template <class T> struct C : IB, None { int f(C<T> *p) { return p->In::IB::m(); } }; int g() { C<int> c; return c.f(&c); }",
             R::DependentMemberQualifier,
         ),
         (
