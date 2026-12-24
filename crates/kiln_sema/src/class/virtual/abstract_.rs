@@ -42,8 +42,12 @@ impl Sema<'_, '_> {
 
     /// clang `DiagnoseAbstractType`: a note per unimplemented pure
     /// virtual function of `class`, on the first abstract-class
-    /// diagnostic for it only.
+    /// diagnostic for it only. A substitution failure prints no note, so it
+    /// is not that first diagnostic.
     pub(crate) fn pure_virtual_notes(&mut self, mut msg: Diag, class: DeclId) -> Diag {
+        if self.inst.stack.is_sfinae() {
+            return msg;
+        }
         let first = self.ast.first(class);
         let Some(def) = self.ast.definition(first) else { return msg };
         if !self.abstract_noted.insert(first) {

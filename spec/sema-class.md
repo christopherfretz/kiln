@@ -1173,6 +1173,9 @@ virtual base 'A'`).
   An init-capture's class is instantiated before the check, so
   `[x = ref_to_specialization()]` is rejected even when nothing completed the
   class before (`abstract-class-instantiated-by-initializer.cpp`).
+  The notes `unimplemented pure virtual method` go with the first error about
+  the class; a substitution failure is none, so it neither has them nor uses
+  them up (`abstract-note-after-failed-substitution.cpp`).
   The conditional operator's copy of an lvalue operand into a prvalue result
   is checked at the operand (`abstract-conditional-copy.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
