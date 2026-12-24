@@ -2973,11 +2973,15 @@ architecture enforcing **Invariant I**:
        C++26 `std::meta::info` values across `P` and `P'` under `R` (`Null`,
        `Type` preserving top-level alias/typedef identity per `[expr.reflect]/6`,
        `Decl`/`Namespace`/`NamespaceAlias`, `Template`, `Value`/`Object`,
-       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and populated
-       `DataMemberSpec`), failing closed (`ReferentUnmapped`) only for
-       unpopulated Oven-only `DataMemberSpec` handles (not mirrored into
-       `ReflectionTable::dms` under `-fsyntax-only`) and base-specifier or
-       unattached `Annotation` handles.
+       `BaseSpec`, `FnParam`, declaration-attached `Annotation`, and
+       `DataMemberSpec`), failing closed (`ReferentUnmapped`) for an entity
+       `R` does not map, a base-specifier, unattached or unevaluated
+       `Annotation`, nesting past the depth cap, and a `DataMemberSpec`
+       whose description is not in `ReflectionTable::dms`. Every finished
+       parse has all its descriptions there: under `-fsyntax-only`, with
+       errors, after a PCH restore and in an importer (WP-5663,
+       `crates/kiln_driver/tests/reflected_entity.rs`). The table is empty
+       only while a parse runs, or after a caller replaced it.
     2. **`R-layout` (`SealedLayoutCache` + trait evaluator + `layout_lint`):**
        `Sema`'s `layout_cache` is sealed in `crates/kiln_sema/src/layout.rs`
        behind one private wrapper (`SealedLayoutCache`, transparent `Snap` impl
@@ -9946,9 +9950,27 @@ Ownership projection fails closed:
   edited view (after rename and re-home; in an opening split, the namespace of
   each one's segment): one namespace answers it, more than one refuses with
   `QualifierUnstable`. In a session with any `NsCounterfactual::remove` or
-  `add` entry such a row refuses with `NotNamespaceMember`: removal and
-  addition are not modelled for these names. The answer states membership at
-  the end of the unit, not visibility at the row. Shadows of namespace members
+  `add` entry such a row never has an owner: removal and addition are not
+  modelled for these names, and whether the session removes or adds one of the
+  `using`-declarations, using-directives, or enumerations involved is not
+  consulted for them. The row refuses with `QualifierUnstable` (WP-5642) when
+  its routes, compared as in any other session, reach two namespaces, where the
+  place of such a shadow is the edited namespace of its `using`-declaration if
+  a rename or re-home moves that namespace (a namespace that keeps its path has
+  moved too when the edited view merges it with others under another
+  representative, as when one namespace is re-homed to that path and another is
+  renamed to it); when the declarations that its own `using`-declaration
+  introduces have no common namespace (a type and an enumerator of one name;
+  the type follows its own `remove` / `add` entries); or when the edited view
+  itself refuses with that reason (an inline-namespace collision). In every
+  other case, a `NoEvidence` of the edited view included, it refuses with
+  `NotNamespaceMember`, unless a route recorded before the first such shadow
+  refuses, which gives its own reason. Stated limit: the comparison takes the
+  routes in recorded order and ends with `NotNamespaceMember` at the first such
+  shadow whose namespace stays in place (a translation unit always does), so
+  with two moved routes and an unmoved one the refusal depends on whether the
+  unmoved one is recorded last. The answer states membership at the end of the
+  unit, not visibility at the row. Shadows of namespace members
   keep the moved-shadow rule of WP-5242: when the owning `Using` or `UsingEnum`
   declaration moves with a renamed, re-homed, or split namespace in the session
   (including inside an inline or nested namespace of a renamed, re-homed, or
@@ -18430,6 +18452,136 @@ rollback, drop path and validation in `kiln_ast`
 (`formed_records_follow_rollback_drop_and_validate`) and its module image
 carriage in `kiln_sema` (`formed_records_round_trip_and_validate`).
 
+#### 18.12.11 The entity of a reflection value (WP-5663)
+
+`Ast::reflected_entity(id) -> ReflectedEntity` gives what a reflection
+value designates ([expr.reflect]; spec/reflection.md §2.2), as identities
+a client can compare with a row (§18.2) or write. The id comes from a
+`Scalar::Reflection`: a template argument (`Gen<^^legacy::T>`), a
+`constexpr std::meta::info` variable, an element of a constant. It reads
+the finished tables only: nothing is recorded for it, and no PCH or
+module image format knows it.
+
+| answer | for |
+|---|---|
+| `Entity { entity, template }` | a declaration, namespace, namespace alias (the alias), template or concept; `^^::` is the translation unit. `template` is the primary template when `entity` is a function or variable template specialization, a partial specialization's or an explicit one included |
+| `Type(q)` | every type, as the reflection holds it: a top-level alias is kept |
+| `Part { owner, part }` | `Base(i)`: a direct base-specifier of the class; `Param(i)`: a parameter of the function (`parameters_of`), pack elements counted one by one in an instance; `Annotation { on, ordinal }`: an annotation `on` the owner itself (`Entity`), its `Base(i)` or its `Param(i)`, at `ordinal` among those of that place over all declarations of the owner, first to latest |
+| `Value(c)` | `reflect_constant` of a value: the constant |
+| `Object(c)` | an object: the pointer constant that designates it. `reflect_object(v)`, `reflect_constant(&v)` and `^^v` are three reflections and have three answers |
+| `MemberSpec(m)` | a `data_member_spec` result: `reflections.dms(m)` has the type, name (`None`: an unnamed bit-field), alignment, width, `[[no_unique_address]]` and annotations |
+| `Null` | the null reflection, or an id the table did not hand out |
+
+`Ast::type_entity(q) -> Option<TypeEntity>` gives the declaration a type
+names, qualifiers ignored: the class, enumeration or class template
+specialization, with its `template`; for an alias the alias, never its
+target; for an alias template specialization, which has no declaration,
+the alias template in both fields. `None` for `int`, `S *`, `S &`, arrays
+and function types, and for a dependent type that is no alias and not the
+injected-class-name: `T`, `typename T::x`, `TO<T>`.
+
+**Comparing with a row.** Every `DeclId` in an answer is an entity key
+(§4.4, "The entity key"). A row's `entity` and `found` are what lookup
+found: `ff` in `ff(1)` may name a later redeclaration, or the entity's
+key may be a friend of a class template that declared it first (three
+different ids for one function), `&O::ua` names an anonymous union's
+member through its `IndirectField` while the reflection holds the member,
+and a row that redeclares or befriends a template (`template<class T>
+struct TO;`, `template<class U> friend struct TO;`, `template<class T>
+void ft(T) { }`, `template<class T> int S::sv = 0;`, a repeated
+`template<class T> using AT = ...;`) has the template's pattern as its
+entity while the reflection holds the template. Compare through
+`Ast::reflected_key(d)`, which looks through all of these, never the raw
+row id.
+
+An answer computed in a template's own body from
+`std::meta::access_context::current()` can have the template's pattern, or
+a class template partial specialization, as its `entity` or `owner`. No
+`^^` gives either: in a template's body `^^ft` is the template, and `^^W`
+of the class's own name is dependent and has no value. That scope is not
+dependent: in `template<class T> void ft(int p)` it is the pattern of
+`ft`, and the first of its `parameters_of` has that pattern as its
+`owner`. It is another reflection than `^^ft`, so the answer keeps the
+pattern. A row names the template for both, so to compare an answer with a
+row pass its `entity` and `owner` through `reflected_key` as well. No
+other answer is changed by that.
+
+**Comparing two answers.** `reflected_key` is for a comparison with a row
+only. Two answers are compared with each other, and an answer is written,
+by their fields as they are, unmapped: `reflected_key` gives a class
+template and all its partial specializations one identity. With
+`template<class T> struct W : B`, `struct W<T *> : B` and
+`struct W<T &> : B2`, the first base of each is `Base(0)` of three
+different `owner`s, which `reflected_key` would make one; the same holds
+for the annotations of partial specializations. No row names a base or an
+annotation, so no row rule below maps the `owner` of either.
+
+In the row rules below, `entity` and `owner` stand for the mapped ones:
+
+- `Entity`: `entity == reflected_key(row.entity)`, and with a `template`
+  also `template == reflected_key(row.found)`. A row that targets a
+  specialization of a function or variable template (`template<> void
+  ft<char>(char);`, `template void ft<int>(int);`, `friend void
+  ft<int>(int);`, `template<> int vt<char>;`) has the template as its
+  entity and no `found`: `template == reflected_key(row.entity)` says that
+  it names the template, not which specialization;
+- `Type(q)`: `type_entity(q).is_named_by(reflected_key(row.entity))`. This
+  is the one rule for types: true when the row names the type's entity or
+  its template. Neither the row's role nor its `found` tells which of the
+  two a row has, the spelling does: with template arguments it is the
+  template (`TO<int>::s`, `struct B : TO<int>`), as the
+  injected-class-name the specialization (`D::TO::s` with `struct D :
+  TO<int>`, `struct B : D::TO`, `^^TO` inside `struct Z : TO<int>` or
+  inside `template<> struct TO<char>`), and both occur under the roles
+  `Base`, `MemInit`, `Nns`, `Elaborated` and `UsingDecl`. A match on the
+  template says "this row names the type's template": the arguments, like
+  the qualifiers, are compared through `q`. The injected-class-name inside
+  the primary template or a partial specialization (`template<class T>
+  struct TO<T &> { TO *self; };`) names the template `TO` in this sense,
+  not which partial specialization. The type of `self` is the pattern's or
+  the partial specialization's own, and `type_entity` gives it that
+  template too, through the same lookup as `reflected_key`. Two types are
+  compared with each other by `q`: two specializations of one alias
+  template have equal `type_entity`s, as do `S` and `const S`;
+- `Param(i)` of `owner`: each declaration of a function has its own
+  `ParmVar`s and a row names one of them, so the way is from the row to
+  the part: row entity `p` is that parameter when `decls.param(p).index`
+  is `i` and `reflected_key` of its context is `owner`. Rows of a template's
+  pattern name the pattern's parameters, which a pack shifts. The other
+  parts have no row.
+
+A row in a template's pattern names the pattern's entities, an argument
+of an instance the instance's. An entity nobody wrote (`^^::`, an unnamed
+class, an implicit member, a result of `substitute`) has an answer and no
+row. The key is for identity only: linkage, attachment and the other
+properties are those of the redeclaration chain (`Ast::first`, §4.4).
+
+**Limits.**
+
+- An alias under a qualifier of its own is not kept
+  (`Ast::reflection_type`): with `using TS = S;`, the row of `^^const TS`
+  names `TS` and the answer's type entity is `S`.
+- A row on a constructor's or destructor's name (`using TO<int>::TO;`,
+  `p->~TO()`) has that function as its entity and does not name the type.
+  A destructor's name has a second row of role `Type` that does (§18.4).
+- An attribute before several declarators (`[[=1]] int a, b;`) is one
+  annotation. Its `owner` is the entity of the first declarator, also when
+  it is an element of `annotations_of(^^b)`.
+- Two refusals: `dms(m) == None` (a query while the parse runs, or a
+  table a caller replaced), and an annotation with ordinal `None`: it is
+  in no list, because an explicit specialization dropped or replaced the
+  annotations instantiated from the pattern after it was reflected. A
+  parameter's annotation is replaced: `annotations_of` of the parameter
+  then lists a new one with the same value, so the refusal does not say
+  that the place has no annotation.
+- No id in an answer is stable across parses. Declarations have
+  `decl_identity_key` (§18.12.10); constants, types and descriptions are
+  written by their content.
+- Constant time without allocation, except that an annotation is searched
+  for among those of its owner's declarations, bases or parameters.
+
+Tests: `crates/kiln_driver/tests/reflected_entity.rs`.
+
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
 Stage 6: the written tokens whose overload resolution or literal
@@ -24757,7 +24909,12 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   scanned/failed nested-name-specifier entries all retain the recorded
   `UsingShadow` in `found`), concept names (concept-ids and type-constraints
   retain the recorded `UsingShadow` in `found`), and unscoped enumerators
-  (WP-4536, WP-5214, WP-5497);
+  (WP-4536, WP-5214, WP-5497). A `using enum` shadow ([enum.udecl]/1) that
+  is a member of a scope the unqualified walk visits is a route like a
+  using-declaration's, whether its enumeration is scoped, unscoped or a
+  class member: `Route::found` is the shadow, and the scope, steps and
+  flags are those of `using E::a;` in its place, at block scope too
+  (WP-5587);
 - a resolved, unqualified, non-member, non-built-in written name in role
   `Type`, `Nns` (type or template component), `Template`, `Base`, `Concept`,
   `MemInit`, or `Expr` naming a namespace-scope variable (`Var`), namespace-scope
@@ -24897,7 +25054,8 @@ their routes; WP-5523; the components that lost their routes by this rule
 have definition-only routes instead, §18.16.9),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
-(including `using enum` of a scoped enumeration) stay `NotInScope`.
+that are named through the enumeration (`E::a`), inside its own definition, or
+by class lookup through a member `using enum`, stay `NotInScope`.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -25592,7 +25750,14 @@ performs lookup or instantiates a declaration.
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
   A `using enum` introducer ([enum.udecl]) has no declaration identity
-  key, so a binding through it is `Unknown`.
+  key, so a binding through it is `Unknown`. The reasons are:
+
+  | reason | when |
+  |---|---|
+  | `NoBinding` | the row has no recorded binding, or its tokens are inexact |
+  | `MissingOrigin` | the lookup kept no route to the raw declaration, as for a class member that class lookup found |
+  | `Ambiguous` | the recorded lookup was ambiguous |
+  | `Unkeyable(d)` | `d`, a declaration on the route, has no identity key; for a name that an unqualified or qualified namespace lookup or a block found through `using enum`, `d` is the using-enum-declaration (WP-5587) |
 
 Every name role uses complete, unambiguous route evidence for the
 winner. Ordinary unqualified lookup and qualified lookup can both find
@@ -26282,12 +26447,13 @@ pub struct DefOnlyRoutes {
     pub site: DefOnlySite,           // why the routes are not proven
     pub object_dependent_base: DependentBaseAnswer, // Unknown, Yes or No
     pub complete: bool,              // else a route could not be computed
-    pub ambiguous: bool,
+    pub ambiguous: bool,             // `routes` lead to different entities
     pub routes: Box<[DefOnlyRoute]>, // in lookup order; empty unless complete
 }
 pub struct DefOnlyRoute {
     pub found: DeclId,               // as lookup returned it, like Route::found
-    pub scope: DeclId,               // first component: where `found` appears;
+    pub scope: DeclId,               // first component: where `found` appears, a
+                                     // namespace or, for a block, the function;
                                      // later ones: the namespace before it
     pub steps: Box<[QualStep]>,      // the namespace steps from scope to found
 }
@@ -26311,9 +26477,14 @@ result of an edit some other way, per specialization.
 exception named below: the unrooted
 first component of a qualifier after `.` or `->` for which one of the forms
 below holds and which lookup outside the object's class found at namespace
-scope, and every component rooted at it that a namespace holds. A first
-component that names a namespace or a namespace alias has a record in each
-form. One that names a type or a template (`this->AL::m()` with
+scope or in a block, and every component rooted at it that a namespace holds.
+In a block these are a namespace alias
+(`namespace Z = legacy; this->Z::B::m()`) and a using-declaration of a class
+template (`using legacy::TB; this->TB<int>::m()`); `scope` is then the
+function, not a namespace. A typedef, an alias declaration or a
+using-declaration of a class in a block gives no record. A first component
+that names a namespace or a namespace alias has a record in each form. One
+that names a type or a template (`this->AL::m()` with
 `using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
 object's class is not a dependent type, which is so for the pattern of a
 class template and not for an object of dependent type (`t.AL::m()`) or a
@@ -26367,6 +26538,16 @@ a template argument list or a `decltype(...)` specifier, and a qualifier on
 an object that is none of the three have proven routes and no
 definition-only ones.
 
+**Ambiguous lookup.** A record with `ambiguous` set is complete and lists the
+routes of every candidate, so `complete` alone does not say that they lead to
+one entity. It exists only in an ill-formed program, for a component behind a
+namespace that has an entry although its name is ambiguous: a class template
+or an alias template (`t.both::TT<int>::m()`), and a class name before a
+destructor (`t->both::B::~B()`), where two using-directives of `both` find
+different ones. Any other ambiguous component has an incomplete record or
+none. Several routes to one entity are not ambiguous. The dump does not print
+the flag.
+
 **Kept apart from proven routes.** The records have their own table, types
 and storage. For such an entry `routes(id)` is empty, `route_set_id(id)` is
 `None` and `route_state(id)` is `NotInScope`, so invariant P, the
@@ -26389,7 +26570,8 @@ Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
 (`def_only_routes_stay_apart_and_validate`, `def_only_routes_intern_nothing`,
 `def_only_enums_refuse_unknown_values`),
 `crates/kiln_sema/src/bmi_image/refs.rs`
-(`def_only_routes_round_trip_and_validate`).
+(`def_only_routes_round_trip_and_validate`,
+`def_only_flags_survive_writer_and_importer`).
 
 ### 18.17 Lookup-time marks (WP-3918)
 
