@@ -4,8 +4,9 @@
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_source::FileId;
+use kiln_diag::DiagId;
 use kiln_source::symbol::Symbol;
+use kiln_source::{FileId, Loc};
 
 use super::{UnitKind, internal};
 use crate::Sema;
@@ -211,6 +212,23 @@ impl Sema<'_, '_> {
         let cur = usize::from(self.module_current_unit());
         self.ast.modules.units.get(cur).is_some_and(|u| u.kind != UnitKind::Header)
             && !self.text_tops(lo, hi).into_iter().any(|d| self.module_visible(d))
+    }
+
+    /// The main file's declaration at `at`, after an import, is passed over
+    /// for `lo..hi`, which has other tokens: warns that the imported one is
+    /// used.
+    pub fn module_warn_text_kept(&mut self, lo: u32, hi: u32, at: Loc) {
+        let Some(&name) = self.module_text_decl(lo, hi).names.iter().flatten().next() else {
+            return;
+        };
+        let u = &self.ast.modules.units[usize::from(self.ast.modules.owner(DeclId::new(lo)).unit)];
+        let unit = match &u.module {
+            Some(m) => format!("module {m}"),
+            None => format!("header unit {}", u.key.trim_start_matches('"')),
+        };
+        let name = self.ast.symbols().as_str(name).to_owned();
+        let msg = self.diag(DiagId::sema_module_text_differs, at).arg(name).arg(unit);
+        self.emit(msg);
     }
 
     /// The text at `lo..hi` of `f` has other tokens in another unit: what a

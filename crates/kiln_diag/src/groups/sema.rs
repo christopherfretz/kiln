@@ -151,6 +151,8 @@ MissingDeclarations = "missing-declarations" [];
 MissingExceptionSpec = "missing-exception-spec" [];
 MissingNoreturn = "missing-noreturn" [];
 MissingTemplateKeyword = "missing-template-keyword" [];
+// WP-5893: kiln-only (one header, other tokens in a module and its importer).
+ModuleTextMismatch = "module-text-mismatch" [];
 NestedAnonTypes = "nested-anon-types" [];
 NewReturnsNull = "new-returns-null" [];
 NonCTypedefForLinkage = "non-c-typedef-for-linkage" [];

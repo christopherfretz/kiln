@@ -360,6 +360,9 @@ impl Parser<'_, '_> {
         note(&mut self.s);
         for r in &recs {
             if !self.text_differs(r, unit) {
+                if unit == 0 {
+                    self.s.module_warn_text_kept(r.lo, r.hi, self.loc());
+                }
                 return Some((first, None));
             }
         }

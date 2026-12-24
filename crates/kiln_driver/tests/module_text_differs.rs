@@ -104,3 +104,43 @@ fn shared_entities() {
         accepted(&format!("{name}-modules"), &[(&a, &file_a), (&b, &file_b)], &[&modules]);
     }
 }
+
+/// Where one entity has other tokens in the importer, the module's
+/// definition is used, and the importer's own text after the import is told
+/// so: not what is another entity, nor what comes before the import.
+#[test]
+fn the_importer_is_told() {
+    let dir = scratch("module-text-differs-warning");
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    write(
+        "h.h",
+        "inline int defined() { return VALUE; }\n\
+         static int own() { return VALUE; }\n",
+    );
+    write(
+        "m.cppm",
+        "module;\n#define VALUE 1\n#include \"h.h\"\nexport module m;\n\
+         export int from_module() { return defined() + own(); }\n",
+    );
+    let text = "#define VALUE 2\n#include \"h.h\"\n";
+    let use_ = "int use = defined() + own() + from_module();\n";
+    write("after.cpp", &format!("import m;\n{text}{use_}"));
+    write("before.cpp", &format!("{text}import m;\n{use_}"));
+    write("same.cpp", &format!("import m;\n#define VALUE 1\n#include \"h.h\"\n{use_}"));
+    let warning = "h.h:1:1: warning: 'defined' has different tokens here than in module m; \
+                   the declaration of module m is used [-Wmodule-text-mismatch]";
+    let (code, err) = kiln(&dir, &["--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert_eq!(code, Some(0), "{err}");
+    for (file, flags, n) in [
+        ("after.cpp", &["-Wmodule-text-mismatch"][..], 1),
+        ("after.cpp", &[][..], 0),
+        ("before.cpp", &["-Wmodule-text-mismatch"][..], 0),
+        ("same.cpp", &["-Wmodule-text-mismatch"][..], 0),
+    ] {
+        let args = [&["-fmodule-file=m=m.pcm", "-fsyntax-only", file], flags].concat();
+        let (code, err) = kiln(&dir, &args);
+        assert_eq!(code, Some(0), "{file} {flags:?}:\n{err}");
+        assert_eq!(err.matches(warning).count(), n, "{file} {flags:?}:\n{err}");
+        assert_eq!(err.matches("warning: ").count(), n, "{file} {flags:?}:\n{err}");
+    }
+}

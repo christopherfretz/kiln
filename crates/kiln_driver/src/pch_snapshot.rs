@@ -527,7 +527,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 369 (WP-5603) reads `failed` for every failed root slot of a
 /// failed partial match, also before an argument slot, and carries the
 /// `->` row of a failed member access. Earlier snapshots hold the old roots.
-/// Version 370 (WP-5749) has a new diagnostic id (`DiagId`'s schema
+/// Version 370 (WP-5749) has two new diagnostic ids (`DiagId`'s schema
 /// hash).
 /// Version 376 (WP-5579) carries the written qualifiers of
 /// pseudo-destructors (`WrittenRefsSection::pseudo_dtors`).
@@ -535,7 +535,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// the counting probes of an expansion statement
 /// (`ExpansionData::count`, `count_form`) and the loops of a body made to
 /// iterate a range argument (`eval_loops`).
-/// Version 396 (WP-5893) has a new diagnostic id (`DiagId`'s schema
+/// Version 396 (WP-5893) has two new diagnostic ids (`DiagId`'s schema
 /// hash).
 pub(crate) const FORMAT_VERSION: u32 = 396;
 /// The length of the magic and the format version.
