@@ -45,8 +45,8 @@ fn is_code_generation(option: &str) -> bool {
 /// Whether `option`, one that is ignored, is a spelling of GCC's promise to
 /// keep the stores around an object's lifetime. It is the exception to the
 /// rule that no program can tell: kiln does not keep the promise for a
-/// replaced global `operator new` or `operator delete` (docs/KNOWN_ISSUES.md
-/// "Flags and attributes").
+/// replaced global `operator new` or `operator delete`
+/// (`docs/KNOWN_ISSUES.md` "Flags and attributes").
 pub(crate) fn has_limit(option: &str) -> bool {
     matches!(option, "-fno-lifetime-dse" | "-flifetime-dse=0" | "-flifetime-dse=1")
 }

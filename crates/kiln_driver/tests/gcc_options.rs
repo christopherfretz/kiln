@@ -466,7 +466,7 @@ fn a_context_hash_does_not_depend_on_them() {
 /// `-fno-lifetime-dse` keeps the stores before an object's constructor and
 /// those of its destructor. kiln's code does, for a class's own allocation
 /// functions and for storage the program gives. (Not for a replaced global
-/// `operator new` or `operator delete`: docs/KNOWN_ISSUES.md.)
+/// `operator new` or `operator delete`: `docs/KNOWN_ISSUES.md`.)
 #[test]
 fn stores_around_a_lifetime() {
     const COMMON: &str = r#"
@@ -539,7 +539,7 @@ fn stores_around_a_lifetime() {
     }
 }
 
-/// The known limit of the option (docs/KNOWN_ISSUES.md "Flags and
+/// The known limit of the option (`docs/KNOWN_ISSUES.md` "Flags and
 /// attributes"), pinned as it is: g++ prints 77 with the option. WP-6267 is
 /// to make it 77 here too; then this test joins the one above.
 #[test]

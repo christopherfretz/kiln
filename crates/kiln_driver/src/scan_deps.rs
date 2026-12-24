@@ -405,6 +405,7 @@ fn scan_command(
         args.errors.retain(|error| !matches!(error, crate::args::ArgError::WindowsResponseFiles));
         args
     };
+    let words = expanded.as_ref().map_or(cargs, |e| &e.words);
     args.scan_deps = true;
     // The make and full formats list every header whatever the command
     // asks.
@@ -453,11 +454,7 @@ fn scan_command(
         Format::Full => {
             let base = base.to_string_lossy();
             results.units.push(Some(FullCommand {
-                context_hash: command_hash(
-                    &args,
-                    expanded.as_ref().map_or(cargs, |e| &e.words),
-                    s.program_gcc.as_deref(),
-                ),
+                context_hash: command_hash(&args, words, s.program_gcc.as_deref()),
                 named_module: match &s.unit {
                     Some((n, Some(_))) => Some(n.clone()),
                     _ => None,
