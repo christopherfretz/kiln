@@ -1008,9 +1008,9 @@ impl Cg<'_> {
         r
     }
 
-    /// [except.ctor]/3 for the explicit elements of `new T[n]{...}`: an
-    /// EH cleanup destroying `[begin, *array.init.end)`
-    /// (`pushIrregularPartialArrayCleanup`, only when `needsEHCleanup`).
+    /// [except.ctor]/3 for the explicit elements of `new T[n]{...}`: a
+    /// normal and EH cleanup destroying `[begin, *array.init.end)`
+    /// (`pushIrregularPartialArrayCleanup`, with and without exceptions).
     fn push_new_partial(&mut self, base: QualType, begin: V, record: DeclId) -> NewPartial {
         let z = V::C(self.m.const_bool(false));
         let dominator =
@@ -1030,7 +1030,7 @@ impl Cg<'_> {
             elem,
             record,
         };
-        self.push_full_expr_cleanup(Cleanup::IrregularPartialArray(Box::new(p)), false, true);
+        self.push_full_expr_cleanup(Cleanup::IrregularPartialArray(Box::new(p)), true, true);
         self.add_aux_allocas(mark);
         NewPartial { depth: self.f.cl.depth(), dominator, slot, align: al }
     }
@@ -1101,7 +1101,7 @@ impl Cg<'_> {
                 }
                 n_init = n_init.wrapping_mul(count);
             }
-            if let Some(record) = self.destructed_class(base).filter(|_| self.opts.exceptions) {
+            if let Some(record) = self.destructed_class(base) {
                 *partial = Some(self.push_new_partial(base, begin, record));
             }
             let start_align = cur_align;

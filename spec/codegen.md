@@ -4464,8 +4464,10 @@ off and sema rejects `try`/`throw`).
   the elements of an array being constructed
   (`RegularPartialArrayDestroy`), the elements of an array initialized
   from a braced list (`IrregularPartialArrayDestroy`, reading
-  `arrayinit.endOfInit`; only with exceptions on, as clang's
-  `needsEHCleanup`), and each base and member of a braced aggregate
+  `arrayinit.endOfInit`; a normal cleanup too, with exceptions on or off,
+  as clang 19 and 22 push it: a jump out of a statement expression in a
+  later element, or destroying the coroutine suspended there, destroys the
+  elements initialized so far, WP-5995), and each base and member of a braced aggregate
   initialization (`pushDestroyAndDeferDeactivation`; all of these are
   deactivated, innermost first, once the object is complete, using a
   placeholder for clang's dominating instruction). An element slot of
@@ -5305,13 +5307,15 @@ operand (`T({...})`; its sema is WP-200's).
   `new T[n](...)`).
 - **Array cookies** (§7g) were re-verified for `new T[n]` with a
   non-trivial destructor. What was missing is the EH cleanup of a
-  braced-list `new T[n]{...}` (clang `EmitNewArrayInitializer`): with
-  exceptions on and a destructed element, an `array.init.end` slot (no
+  braced-list `new T[n]{...}` (clang `EmitNewArrayInitializer`): with a
+  destructed element, an `array.init.end` slot (no
   initial store) holds the current element pointer, stored before each
   explicit element, before the constructor filler loop and right after the
   `phi` of the generic loop; an `IrregularPartialArrayDestroy` over the
   base element type (no extra zero GEPs for a multidimensional array)
-  destroys `[begin, *slot)` on unwind and is deactivated on every exit.
+  destroys `[begin, *slot)` on unwind and when a later element leaves by a
+  jump (a normal cleanup too since WP-5995), and is deactivated once the
+  elements are initialized.
   Inside a conditional (nothrow `new`), `begin` is saved to a slot first
   (`IrregularPartialArray::saved`).
 - **Auxiliary allocas** (clang `AddAuxAllocas` / `AllocaTrackerRAII`;
@@ -5319,7 +5323,7 @@ operand (`T({...})`; its sema is WP-200's).
   `erase_with_users`): allocas created while pushing an irregular partial
   array cleanup belong to it; when the cleanup is popped with neither a
   normal nor an EH entry, they are erased with every user, so a list that
-  cannot throw has no `arrayinit.endOfInit` / `array.init.end` traffic.
+  can neither throw nor be left has no `arrayinit.endOfInit` / `array.init.end` traffic.
 - **Allocation attributes on virtual calls**: a virtual call takes the
   allocation attributes of the method it names (`allocsize`, `noalias` for
   `malloc`, ret `align N` for a constant `alloc_align`); a non-constant
