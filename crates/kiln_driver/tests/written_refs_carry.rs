@@ -20811,3 +20811,142 @@ fn an_uncalled_function_arrow_stays_charged_in_a_module_image() {
     assert!(used.stderr.contains("imported 'm' from its declaration image"), "{}", used.stderr);
     assert_eq!(uncalled_arrow_keys(&used, "m.cppm"), text);
 }
+
+/// A template with a use that leaves a `spec-miss`, for the tests below: its
+/// name, its text and what a use of it with the argument `A` reads. The header
+/// uses the last argument named here, the unit another one, whose failed key
+/// covers the place of the miss.
+struct CarriedMiss {
+    name: &'static str,
+    text: &'static str,
+    header_use: &'static str,
+    unit_uses: &'static [&'static str],
+}
+
+/// The three kinds of attempt whose key `T::sf->size` charges until WP-5897
+/// makes its row, and one that has no key at all, since its arguments hold the
+/// closure type of a default argument.
+const CARRIED_MISSES: [CarriedMiss; 4] = [
+    CarriedMiss {
+        name: "partial",
+        text: "template <class T, class = void> struct g { static constexpr int v = 1; };\n\
+               template <class T> struct g<T, void_t<decltype(T::sf->size)>> { static constexpr int v = 2; };\n",
+        header_use: "g<F>::v",
+        unit_uses: &["g<Fn>::v", "g<Fp>::v"],
+    },
+    CarriedMiss {
+        name: "signature",
+        text: "template <class T> decltype(T::sf->size) g(int);\n\
+               template <class T> char g(...);\n",
+        header_use: "sizeof(g<F>(0))",
+        unit_uses: &["sizeof(g<Fn>(0))", "sizeof(g<Fp>(0))"],
+    },
+    CarriedMiss {
+        name: "default",
+        text: "template <class T, bool N = requires { T::sf->size; } || T::nope> int g(int);\n\
+               template <class T> char g(...);\n",
+        header_use: "sizeof(g<F>(0))",
+        unit_uses: &["sizeof(g<Fn>(0))", "sizeof(g<Fp>(0))"],
+    },
+    CarriedMiss {
+        name: "closure",
+        text: "template <class T, class L = decltype([] {}), class = typename T::type> int g(int);\n\
+               template <class T, class = void> char g(...);\n",
+        header_use: "sizeof(g<F>(0))",
+        unit_uses: &["sizeof(g<F, int>(0))", "sizeof(g<Fp, int>(0))"],
+    },
+];
+
+/// The classes of [`CARRIED_MISSES`]'s uses, but for `Fp`, which the unit has.
+const CARRIED_MISS_ARGS: &str = "\
+template <class...> using void_t = void;\n\
+struct S { int size; };\n\
+struct F { static S *sf(); };\n\
+struct No {};\n\
+struct Fn { static No sf; };\n";
+
+/// The verifier takes a miss that came with a PCH snapshot as justified: the
+/// attempt that left it is the header's, and the unit, whose own attempt with
+/// another argument has a failed key for the same place, does not have it
+/// (spec/ast.md §18.14.12, WP-6033). The dump is that of the textual include.
+#[test]
+fn a_miss_from_a_pch_snapshot_is_justified_beside_a_failed_key() {
+    let dir = scratch("carried-miss-pch");
+    for c in &CARRIED_MISSES {
+        let CarriedMiss { name, text, header_use, unit_uses } = c;
+        std::fs::write(
+            dir.join("p.h"),
+            format!("{CARRIED_MISS_ARGS}{text}inline int f() {{ return {header_use}; }}\n"),
+        )
+        .unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let compile = |args: &[&str]| {
+                let common = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+                let out = kiln(&dir, &[&common[..], args].concat());
+                assert_eq!(out.code, 0, "{name} {compat} {args:?}: {}", out.stderr);
+                out
+            };
+            compile(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+            let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+            for unit_use in *unit_uses {
+                let unit = format!("struct Fp {{ static S *sf; }};\nint x = {unit_use};\n");
+                std::fs::write(dir.join("use.cpp"), unit).unwrap();
+                let text = compile(&[&dump[..], &["-include", "p.h", "use.cpp"]].concat());
+                let miss = |l: &str| l.starts_with("spec-miss  p.h:") && l.contains(" spec=g@");
+                assert!(text.stdout.lines().any(miss), "{name} {compat}: {}", text.stdout);
+                let used = compile(&[&dump[..], &["-include-pch", "p.pch", "use.cpp"]].concat());
+                assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+                assert_eq!(used.stdout, text.stdout, "{name} {compat} {unit_use}");
+            }
+        }
+    }
+}
+
+/// As [`a_miss_from_a_pch_snapshot_is_justified_beside_a_failed_key`], for a
+/// module's declaration image. Only the default argument can be asked: a module
+/// whose partial specialization or signature holds a dependent expression has
+/// no image, and is replayed (WP-6033).
+#[test]
+fn a_miss_from_a_module_image_is_justified_beside_a_failed_key() {
+    let dir = scratch("carried-miss-image");
+    for c in &CARRIED_MISSES {
+        let CarriedMiss { name, text, header_use, unit_uses } = c;
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!(
+                "export module m;\nexport {{\n{CARRIED_MISS_ARGS}{text}\
+                 inline int f() {{ return {header_use}; }}\n}}\n"
+            ),
+        )
+        .unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let compile = |args: &[&str]| {
+                let common = ["-std=c++20", compat, "-fkiln-written-ref-keys", "-fkiln-bmi-image"];
+                let out = kiln(&dir, &[&common[..], args].concat());
+                assert_eq!(out.code, 0, "{name} {compat} {args:?}: {}", out.stderr);
+                out
+            };
+            compile(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+            compile(&["-fno-kiln-bmi-image", "--precompile", "m.cppm", "-o", "replay.pcm"]);
+            let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+            for unit_use in *unit_uses {
+                let unit =
+                    format!("import m;\nstruct Fp {{ static S *sf; }};\nint x = {unit_use};\n");
+                std::fs::write(dir.join("use.cpp"), unit).unwrap();
+                let used = compile(&[&dump[..], &["-fmodule-file=m=m.pcm", "use.cpp"]].concat());
+                let miss = |l: &str| l.starts_with("spec-miss  m.cppm:") && l.contains(" spec=g@");
+                assert!(used.stdout.lines().any(miss), "{name} {compat}: {}", used.stdout);
+                let from_image = used.stderr.contains("imported 'm' from its declaration image");
+                assert_eq!(from_image, *name == "default", "{name} {compat}: {}", used.stderr);
+                let replayed =
+                    compile(&[&dump[..], &["-fmodule-file=m=replay.pcm", "use.cpp"]].concat());
+                assert!(
+                    !replayed.stderr.contains("from its declaration image"),
+                    "{}",
+                    replayed.stderr
+                );
+                assert_eq!(used.stdout, replayed.stdout, "{name} {compat} {unit_use}");
+            }
+        }
+    }
+}

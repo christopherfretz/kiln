@@ -22998,7 +22998,11 @@ from the row store (committed `WrittenRefs` rows and open committing `KeyScope`
 buffers) rather than reading `recorded_lookups` or `charged_lookups`—and actual
 `WrittenRefs` rows/`SpecMiss` entries without consulting `kept_reached`); rejects spurious `SpecMiss` rows at occurrences
 covered by failed keys when no uncovered attempt or non-attempt miss justifies
-them; reports such a key-less failed `Deduction` or `PartialMatch` attempt
+them (a miss loaded from a PCH snapshot or a declaration image counts as
+justified, since the attempts behind it are not carried: the file's writer
+checks them, when it verifies; WP-6033. The table keeps one miss per
+`(spec, at)`, so a spurious miss of the unit's own at a loaded one's place is
+not seen); reports such a key-less failed `Deduction` or `PartialMatch` attempt
 (evidence buffered, withheld only by a recording gap) that charged no
 recording enclosing key, since at top level nothing reads it (WP-4979); and
 shadow-compares `Skip` repeats of committed failed `PartialMatch`,
