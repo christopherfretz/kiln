@@ -424,9 +424,21 @@ fn rows_without_a_place() {
 /// An importable module unit runs its unordered variables before its own
 /// initializer, which holds every priority; its importer's list has the
 /// importer's variables and the discardable ones of the module, not those
-/// the module's object file defines.
+/// the module's object file defines. The importer replays the module file
+/// or reads its declaration image.
 #[test]
 fn a_module_unit_and_its_importer() {
+    let image = ["-fkiln-bmi-image", "-fkiln-bmi-kind=2"];
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        module_unit_and_importer(&["-std=c++20", level], false);
+        module_unit_and_importer(&[&["-std=c++20", level], &image[..]].concat(), true);
+    }
+}
+
+/// [`a_module_unit_and_its_importer`] with `flags` on both sides; `image`:
+/// the importer has to build the module's declarations from its image, in
+/// the executable and in the library.
+fn module_unit_and_importer(flags: &[&str], image: bool) {
     let s = scratch::scratch("startup-module");
     let interface = "export module m;\n\
                      export struct P { P(int); };\n\
@@ -440,18 +452,27 @@ fn a_module_unit_and_its_importer() {
     // Compiles to code, with the check of the order.
     let run = |args: &[&str]| {
         let mut c = Command::new(kiln());
-        let o = c.args(["-w", "-std=c++20", "-fkiln-static-init-facts"]).args(args);
+        let o = c.args(["-w", "-v", "-fkiln-static-init-facts"]).args(flags).args(args);
         let o = o.output().unwrap();
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{flags:?}: {err}");
+        err
     };
     run(&["--precompile", &interface, "-o", &pcm]);
     let object = s.join("out.ll").to_str().unwrap().to_owned();
     run(&["-S", "-emit-llvm", &interface, "-o", &object]);
-    run(&["-S", "-emit-llvm", &import, &user, "-o", &object]);
+    let err = run(&["-S", "-emit-llvm", &import, &user, "-o", &object]);
+    let used = err.contains("imported 'm' from its declaration image");
+    assert_eq!(used, image, "{flags:?}: {err}");
+    let line = cl(&[flags, &[&import]].concat(), &user);
+    let used = run_front_end("kiln++", &line, FrontEndOptions::default(), |view| {
+        view.pp.image_imports().iter().any(|i| i.key == "m" && i.replayed.is_none())
+    });
+    assert_eq!(used.unwrap().value, Some(image), "{flags:?}");
     let order = |extra: &[&str], main: &str| {
-        let extra = [&["-std=c++20"], extra].concat();
+        let extra = [flags, extra].concat();
         let off = ask(&cl(&extra, main), false);
-        assert_eq!(off, ask(&cl(&extra, main), true));
+        assert_eq!(off, ask(&cl(&extra, main), true), "{flags:?}");
         let short = |(s, p, e): (String, _, _)| {
             let known = ["ordered", "priority", "in", "own"];
             (known.into_iter().find(|k| s.ends_with(k)).expect("a name"), p, e)
@@ -465,9 +486,9 @@ fn a_module_unit_and_its_importer() {
         always("priority", StartPhase::Prioritized(200)),
         always("ordered", StartPhase::Ordered),
     ];
-    assert_eq!(interface, want);
+    assert_eq!(interface, want, "{flags:?}");
     let want = [always("in", StartPhase::Unordered), always("own", StartPhase::Ordered)];
-    assert_eq!(order(&[&import], &user), want);
+    assert_eq!(order(&[&import], &user), want, "{flags:?}");
 }
 
 /// Every refusal the entry can reach, each with its reason and none with
