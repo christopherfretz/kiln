@@ -383,7 +383,11 @@ impl Sema<'_, '_> {
     /// using-shadow gives way to the entity's newest one
     /// ([`Sema::newest_in_host_scope`]). `found` keeps the shadow, whose
     /// own target stays the declaration the using-declaration named.
-    #[inline]
+    ///
+    /// Inline in each of its callers: every lookup ends here, few have a
+    /// using-declaration, and a call costs more than the test.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     fn found_now(&self, mut filtered: kiln_ast::lookup::FilteredLookup) -> Found {
         if filtered.decls != filtered.found || !filtered.also.is_empty() {
             self.redirect_found(&mut filtered);
