@@ -633,7 +633,8 @@ impl Sema<'_, '_> {
     /// argument itself, those in a type argument, a template name's
     /// qualifier, a pack's elements. A converted value is a leaf. `false`
     /// for a canonical profile (no expression) and for a member template of a
-    /// class template specialization: as an argument it keeps no qualifier.
+    /// class template specialization that lost its qualifier: the default of
+    /// a lambda's own template parameter. A written argument keeps it.
     fn arg_operands(&self, a: TemplateArg, held: &mut Vec<ExprId>, depth: u32) -> bool {
         if depth > MAX_TYPE_DEPTH {
             return false;

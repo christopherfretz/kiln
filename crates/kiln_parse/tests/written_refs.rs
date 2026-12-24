@@ -49911,8 +49911,9 @@ static_assert(C<short> == (sizeof({ask}) == 4));
 /// WP-5599: where a constraint writes a member template of a class
 /// specialization, the qualifier (`pick<isp_v<long>>`) is kept. So the key
 /// leads to what the qualifier names, and one that names nothing leaves the
-/// key certified. In the last three forms the member template is an argument
-/// of a class whose value is used: the key is charged and still leads there.
+/// key certified. The default of a lambda's own template parameter keeps no
+/// qualifier, which charges. In the last three forms the member template is
+/// an argument of a class whose value is used: charged, and it leads there.
 #[test]
 fn wp5599_member_template_leads_to_its_qualifier() {
     const Q: &str = "pick<isp_v<long>>";
@@ -49924,6 +49925,12 @@ fn wp5599_member_template_leads_to_its_qualifier() {
         (format!("requires {{ typename {Q}::template tt<T>; }}"), leads(true, true)),
         (format!("sizeof(two<short, {Q}::template tt>) > 2"), leads(true, true)),
         ("pick<true>::template tt<T>::v".to_owned(), leads(true, false)),
+        (
+            format!(
+                "requires {{ []<template <class> class U = {Q}::template tt>() -> U<T> {{ return {{}}; }}(); }}"
+            ),
+            leads(false, false),
+        ),
         (format!("ho<{Q}::template tt>::v && sizeof(T) == 2"), leads(false, true)),
         (format!("Ho<{Q}::template tt>::template Inner<T>::v"), leads(false, true)),
         (
