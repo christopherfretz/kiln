@@ -756,7 +756,7 @@ struct U : acme::In::IB, HasAcme { int h(); }; X x, xs[1]; X &r = x; Y y; P p; X
     let line = |code: &str| format!("{objects} {code}");
     // The code (clang: 1 before, 2 after for the refused ones), and the
     // answers for `In::` or `::acme::In::` to `acme::In::`.
-    let cases: [(&str, &str, Result<(), RequalReason>); 18] = [
+    let cases: [(&str, &str, Result<(), RequalReason>); 21] = [
         ("dot", "int f() { return x.In::IB::m(); }", hides),
         ("arrow", "int f() { return (&x)->In::IB::m(); }", hides),
         ("reference", "int f() { return r.In::IB::m(); }", hides),
@@ -770,6 +770,21 @@ struct U : acme::In::IB, HasAcme { int h(); }; X x, xs[1]; X &r = x; Y y; P p; X
         // Refused before the class is asked: `acme` is hidden inside `U`.
         ("this", "int U::h() { return this->In::IB::m(); }", Err(RequalReason::NoEvidence)),
         ("rooted", "int f() { return x.::acme::In::IB::m(); }", hides),
+        (
+            "field",
+            "namespace acme::In { struct FB { int d; }; } struct FX : acme::In::FB, HasAcme {}; FX fx; int f() { return fx.In::FB::d; }",
+            hides,
+        ),
+        (
+            "field_arrow",
+            "namespace acme::In { struct FB { int d; }; } struct FX : acme::In::FB, HasAcme {}; FX fx; int f() { return (&fx)->In::FB::d; }",
+            hides,
+        ),
+        (
+            "static_field",
+            "namespace acme::In { struct FB { static int s; }; } struct FX : acme::In::FB, HasAcme {}; FX fx; int f() { return fx.In::FB::s; }",
+            hides,
+        ),
         ("no_member", "int f() { return y.In::IB::m(); }", ok),
         ("dtor_no_member", "void f() { y.In::IB::~IB(); }", ok),
         (
