@@ -14308,7 +14308,7 @@ row: it is compared with what the reflection holds through
 | operator, conversion and literal operator function | `expr` | the function |
 | destructor `^^S::~S` | `expr`, with a companion `type` entry (as `p->S::~S()`) | the destructor; the type-name |
 | function or variable template `^^ft`, `^^vt` | `expr` | the template: the reflection holds it, so there is no `found` |
-| `^^ft<int>`, `^^vt<int>` | `expr` | as `&ft<int>`, `vt<int>` |
+| `^^ft<int>`, `^^vt<int>` | `expr` | as `&ft<int>`, `vt<int>`; through a using-declaration with `found` and the route through it |
 | class or alias template, template template parameter | `template` | the template |
 | concept | `concept` | the concept |
 | namespace, namespace alias | `nns` | the namespace, or the alias (not what it names) |
@@ -14329,16 +14329,25 @@ its `DependentScopeDeclRefExpr`, and every specialization that
 substitutes it has its entry (§18.9.4, `note_written_spec_reflect`) with
 the entity the operand's lookup finds there. For `^^T::M` without
 `typename`, where `M` is a type, the operand is ill-formed and the
-entry names `M`; in the immediate context of a substitution it records
-nothing (§18.9.3). Member names of the current instantiation are
-resolved in the pattern, as the control's. `^^D::a`, where a dependent
-base of `D` would declare `a`, is rejected at the definition and has an
-`UNRESOLVED` entry; accepting it is WP-5654.
+entry names `M`. An operand that fails in the immediate context of a
+substitution names nothing (§18.9.3): its entry is `(unresolved)`, and in
+a failed attempt it says what lookup found (`found`, §18.14.12). Member
+names of the current instantiation are resolved in the pattern, as the
+control's. `^^D::a`, where a dependent base of `D` would declare `a`, is
+rejected at the definition and has an `UNRESOLVED` entry; accepting it is
+WP-5654.
 
-A key whose pattern holds a dependent operand (`info R = ^^T::a` as a
-default argument, or in a constraint) lists the operand's entry and is not
+**Keys.** A key whose pattern holds a dependent operand lists the
+operand's entry. A key that needs the value of the reflection (`auto R =
+^^T::a` as a default argument, `requires (^^T::a != ^^int)`) is not
 certified (§18.14.11): one unaccounted miss stays, as for the type-id
-operand `^^typename T::M`.
+operand `^^typename T::M`. A key that needs only its type (`requires {
+^^T::a; }`, `decltype(^^T::a)`) is. A deduction or a partial
+specialization that fails on the operand commits its `Failed` key with
+the operand's row (§18.14.12), as over the same name without `^^`; an
+operand that failed and recorded nothing, or that names an overload set,
+which no row lists, charges the key a miss. A requirement that fails on
+the operand is not certified.
 
 **Splices.** The operand of a splice is an ordinary constant expression,
 so `[: ^^X :]` has the entry of `^^X`, whatever the splice stands for: a
@@ -21944,8 +21953,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   applied to the extent at the end of the decl-specifiers, before an initializer and at the end of
   each declarator, so it charges the part that made it. A use charges where it names
   such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
-  an overload candidate, a concept-id, an alias template-id, the operand of `^^` (WP-5560), and a
-  typedef or alias written as a
+  an overload candidate, a concept-id, an alias template-id, the operand of `^^` where a key's own
+  pattern writes it (WP-5560; for a class template, which `^^C` does not specialize, what the head reads;
+  see below for what is not covered), and a typedef or alias written as a
   nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it
   at the `::`; every typedef or alias in the component's sugar chain is read, and one named through a
   using-declaration charges too, though only the shadow is diagnosed for deprecation): an enumerator reads its enumeration (whose
@@ -21978,6 +21988,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   declaration (type-name, nested-name-specifier component, id-expression, using-declaration, overload
   candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
   non-dependent function body under a written return type (outside a `constexpr` body extent).
+  Two reads are not charged, so a certificate says nothing about them (WP-5985). (1) The entity of a
+  reflection that is a template argument: `A<^^d>` is certified whatever `d` reads, while `A<&d>` is
+  charged. (2) What the initializer of a variable template or of a static data member of a class
+  template names, when the initializer is not value-dependent: a key that reads a variable
+  initialized with `sizeof(^^ft<T>)` is certified whatever `ft` reads, and so is, without `^^`, one
+  initialized with `sizeof(((void)&ft<T>, 1ul))`.
   Template patterns are held through pattern bits (WP-5068, WP-5089, WP-5106, WP-5125, WP-5095):
   class-template member declarations (each member declaration's own extent, including hidden friends
   and member templates), function-template and member-function default arguments (per-parameter
