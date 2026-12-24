@@ -106,7 +106,7 @@ runs right. Its profile can hold a false count.
   %none = icmp eq i64 %tag, -9223372036854775807
   %d = load i32, ptr %p, align 8, !range !0   ; not written when %none
   %has = trunc nuw i32 %d to i1
-  %kind = select i1 %has, i32 2, i32 1
+  %kind = select i1 %has, i32 5, i32 17
   %k = select i1 %none, i32 0, i32 %kind
   ```
 
@@ -118,7 +118,9 @@ runs right. Its profile can hold a false count.
   held. One such counter in `HeaderSearch::resolve` came to 8.9e12 where
   the whole training counts 1.5e10. With 99.8 % of all counts in one
   block, LLVM took every other block for cold, and the profile-guided
-  build kept a fraction of its gain, with no error anywhere.
+  build kept a fraction of its gain, with no error anywhere. (The two
+  constants matter: LLVM 22 can turn a `select` of 2 and 1 into an
+  addition first, and then it has nothing to count.)
 
   kiln avoids the shape in the place where it was seen
   (`HeaderSearch::record` in `crates/kiln_pp/src/resolver.rs` is not

@@ -3209,10 +3209,14 @@ switch and the step-by-step path cannot drift:
    with the sum of itself and all smaller ones, not of the whole
    profile, so that several damaged counters do not hide each other. A
    profile with counts for fewer than 10,000 blocks is refused too: it
-   is not one of the training (112,000). The check reads the counters
-   only; it does not see a false count below the limit. What such a
-   count comes from: docs/KNOWN_ISSUES.md "Profile counters". A profile
-   merged by hand after `pgo-train` is not checked.
+   is not one of the training (112,000). So is a merged file that
+   `llvm-profdata` cannot read back. The check reads the counters only;
+   it does not see a false count below the limit. Many of those together
+   can still hide each other: it takes about 50 before that matters (45
+   blocks just under the limit leave 90 % of the true counts hot, 80
+   leave 40 %). What such a count comes from: docs/KNOWN_ISSUES.md
+   "Profile counters". A profile merged by hand after `pgo-train` is not
+   checked.
 4. *Final build:* the same plan in the normal target directory with
    `-Cprofile-use=<absolute path>` and
    `-Cllvm-args=-pgo-warn-missing-function`; xtask hides those per-function
