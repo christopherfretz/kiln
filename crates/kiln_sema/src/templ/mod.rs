@@ -826,6 +826,22 @@ pub(crate) enum MemberScope {
 /// and the deferred uses recorded while building the argument.
 pub type DefaultArgUses = (Option<DeclId>, Vec<(DeclId, Loc)>);
 
+/// How the current part of a default argument or default member
+/// initializer is built (WP-6073). An instantiation it leads to sets it
+/// aside.
+#[derive(Debug, Default)]
+pub(crate) struct InitBuild {
+    /// While one is substituted: the function whose body was current when
+    /// that started.
+    pub(crate) substituted: Option<Option<DeclId>>,
+    /// Inside a GNU statement expression.
+    pub(crate) in_stmt_expr: bool,
+    /// While the initializer of the elements that a list leaves out is
+    /// built without marking what it uses ([`Sema::without_marks`]): the
+    /// instantiation depth it is built at.
+    pub(crate) unmarked_at: Option<usize>,
+}
+
 /// The instantiation engine's state (spec/sema-templates.md §11.2).
 #[derive(Debug, Default, kiln_snap::Snap)]
 pub struct InstState {

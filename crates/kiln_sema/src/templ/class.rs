@@ -40,7 +40,7 @@ struct SavedState {
     pending_odr: Vec<kiln_ast::ExprId>,
     potential_caps: Vec<kiln_ast::ExprId>,
     defining: Vec<DeclId>,
-    substituted_init: Option<super::DefaultArgUses>,
+    init_build: super::InitBuild,
     enums: Vec<crate::decl::EnumBuild>,
     braced_args: Vec<(kiln_ast::ExprId, crate::init::InitList)>,
     prototype_params: Vec<crate::decl::PrototypeFrame>,
@@ -184,7 +184,7 @@ impl Sema<'_, '_> {
             pending_odr: std::mem::take(&mut self.pending_odr),
             potential_caps: std::mem::take(&mut self.potential_caps),
             defining: self.suspend_defining(),
-            substituted_init: self.substituted_init.take(),
+            init_build: std::mem::take(&mut self.init_build),
             enums: std::mem::take(&mut self.enums),
             braced_args: std::mem::take(&mut self.braced_args),
             prototype_params: std::mem::take(&mut self.prototype_params),
@@ -241,7 +241,7 @@ impl Sema<'_, '_> {
         self.potential_caps = saved.potential_caps;
         self.restore_immediate_state(saved.imm);
         self.resume_defining(saved.defining);
-        self.substituted_init = saved.substituted_init;
+        self.init_build = saved.init_build;
         self.enums = saved.enums;
         self.braced_args = saved.braced_args;
         self.prototype_params = saved.prototype_params;
@@ -3552,12 +3552,21 @@ impl Sema<'_, '_> {
 
     /// A call uses parameter `p`'s default argument, as `u` if it has an
     /// expression. Outside a dependent declaration context, queue the
-    /// instantiations deferred while building it, except those that only
-    /// elements serve which `u` leaves no array new-expression to build
-    /// ([`Sema::unbuilt_element_ctors`]).
+    /// instantiations deferred while building it, and those for the
+    /// elements that `u` leaves an array new-expression to build
+    /// ([`Sema::mark_omitted_elements`]).
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId, u: Option<kiln_ast::ExprId>) {
-        let Some(uses) = self.deferred_default_arg_uses(p) else { return };
+        if self.unmarked() {
+            return;
+        }
+        let u = u.filter(|_| self.holds_located_array_new(p));
+        if u.is_none() && self.deferred_default_arg_uses(p).is_none() {
+            return;
+        }
         if self.in_discarded_statement() {
+            if let Some(u) = u {
+                self.mark_omitted_elements(u, p, true);
+            }
             return;
         }
         if self.in_template() {
@@ -3570,23 +3579,36 @@ impl Sema<'_, '_> {
                 ctx = self.ast.redecl_context(parent);
             }
             if self.is_dependent_decl_context(ctx) {
+                if let Some(u) = u {
+                    self.mark_omitted_elements(u, p, true);
+                }
                 return;
             }
         }
-        // Clang marks these references at the call even when the call
-        // is written in another default argument. Replay them without
-        // transferring the inner argument's uses to the outer one.
-        let mut uses = uses.to_vec();
+        self.replay_default_arg_uses(p);
         if let Some(u) = u {
-            let unbuilt = self.unbuilt_element_ctors(u, p);
-            uses.retain(|&(f, _)| !unbuilt.contains(&f));
+            self.mark_omitted_elements(u, p, false);
         }
-        let saved = self.inst.default_arg_uses.take();
-        let kind = if self.kind_of(p) == DeclKind::Field {
+    }
+
+    /// The kind of the odr-use records made where `p`'s default argument
+    /// or default member initializer is used.
+    pub(crate) fn default_use_kind(&self, p: DeclId) -> kiln_ast::odr_uses::OdrUseKind {
+        if self.kind_of(p) == DeclKind::Field {
             kiln_ast::odr_uses::OdrUseKind::DefaultMemberInit
         } else {
             kiln_ast::odr_uses::OdrUseKind::DefaultArg
-        };
+        }
+    }
+
+    /// Queues what [`Sema::defer_default_use`] recorded for `p`. Clang
+    /// marks these references at the call even when the call is written in
+    /// another default argument: they are replayed without transferring the
+    /// inner argument's uses to the outer one.
+    pub(crate) fn replay_default_arg_uses(&mut self, p: DeclId) {
+        let Some(uses) = self.deferred_default_arg_uses(p).map(<[_]>::to_vec) else { return };
+        let saved = self.inst.default_arg_uses.take();
+        let kind = self.default_use_kind(p);
         for (f, at) in uses {
             self.mark_used_as(f, Some(at), kind);
             self.note_used_for_instantiation(f, at);
@@ -4218,7 +4240,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.sema.act_on_failed_field_init(field);
         }
-        self.sema.end_substituted_init(substituted, field);
+        self.sema.end_substituted_init(substituted);
     }
 
     /// A member class is declared with its class; its definition is

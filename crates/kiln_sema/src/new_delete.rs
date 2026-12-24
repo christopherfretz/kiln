@@ -65,6 +65,27 @@ pub struct NewTypeId {
     pub parenthesized: bool,
 }
 
+/// The list of an array new-expression whose bound holds a source location
+/// ([`Sema::located_array_list`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LocatedList {
+    pub(crate) bound: ExprId,
+    pub(crate) init: ExprId,
+    /// The initializer of the elements it leaves out.
+    pub(crate) filler: ExprId,
+}
+
+/// For what [`Sema::mark_omitted_in`] marks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OmittedMarks {
+    /// A use of the default argument of this parameter or of the default
+    /// member initializer of this field.
+    UseOf(DeclId),
+    /// The constants of an initializer, a template or a discarded
+    /// statement being built ([`Sema::for_constants`]).
+    Constants,
+}
+
 /// The new-initializer ([expr.new]/1).
 #[derive(Clone, Debug)]
 pub enum NewInit {
@@ -2757,7 +2778,9 @@ impl Sema<'_, '_> {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
-                let e = if paren { s.paren_value_init(elem, at) } else { s.filler(elem, at) };
+                let e = s.without_marks(|s| {
+                    if paren { s.paren_value_init(elem, at) } else { s.filler(elem, at) }
+                });
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
                 !s.is_err_expr(e)
@@ -2766,55 +2789,165 @@ impl Sema<'_, '_> {
         matches!(r, Some((true, Ok(()))))
     }
 
-    /// The constructors that `u`, a use of `p`'s default argument or
-    /// default member initializer, would call only for elements that no
-    /// array new-expression in it leaves out: the bound holds a source
-    /// location, and its value for this use ([`Sema::const_int_at`]) is not
-    /// larger than the list (WP-6073). None where the place of the use is
-    /// not known yet: inside another default argument or default member
-    /// initializer, and in a template.
-    pub(crate) fn unbuilt_element_ctors(&mut self, u: ExprId, p: DeclId) -> Vec<DeclId> {
-        let mut unbuilt = Vec::new();
-        if self.ast.exprs.source_loc_values(u).is_none()
-            || self.in_template()
-            || self.in_default_init()
-        {
-            return unbuilt;
+    /// Marks what `u`, a use of `p`'s default argument or default member
+    /// initializer, needs for the elements that the lists of its array
+    /// new-expressions leave out, which [`Sema::omitted_element_init`] left
+    /// unmarked (WP-6073): none for a list that has a value for each
+    /// element at this use ([`Sema::const_int_at`]). Inside another default
+    /// argument or default member initializer the uses of that one do it;
+    /// here, as for `constants`, only constants need them.
+    pub(crate) fn mark_omitted_elements(&mut self, u: ExprId, p: DeclId, constants: bool) {
+        let Some(root) = self.default_use_root(u, p) else { return };
+        let place = self.ast.exprs.source_loc_values(u).is_some().then_some(u);
+        let unevaluated = std::mem::replace(&mut self.unevaluated, 0);
+        if constants || self.leaves_marks_to_use() {
+            self.for_constants(|s| s.mark_omitted_in(root, false, place, OmittedMarks::Constants));
+        } else {
+            let place = place.filter(|_| !self.in_default_init());
+            let saved = self.inst.default_arg_uses.take();
+            self.mark_omitted_in(root, false, place, OmittedMarks::UseOf(p));
+            self.inst.default_arg_uses = saved;
         }
-        let Some(root) = self.default_use_root(u, p) else { return unbuilt };
-        let mut needed = Vec::new();
-        let mut stack = vec![root];
-        while let Some(x) = stack.pop() {
-            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
-            match self.ast.exprs.get(x).kind() {
-                ExprKind::CXXConstructExpr
-                | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::CXXInheritedCtorInitExpr => {
-                    needed.push(self.ast.exprs.constructor(x));
+        self.unevaluated = unevaluated;
+    }
+
+    /// Defines what the elements that `list` leaves out need where it is
+    /// written, in a default argument or default member initializer, as far
+    /// as a constant expression in it can evaluate it. As in clang
+    /// (`MarkFunctionReferenced`) a constexpr function is defined at once.
+    fn define_omitted_for_constants(&mut self, list: ExprId) {
+        let ex = &self.ast.exprs;
+        let filler = match ex.get(list).kind() {
+            ExprKind::CXXParenListInitExpr => ex.paren_list_filler(list),
+            ExprKind::InitListExpr => ex.init_list(list).array_filler,
+            _ => None,
+        };
+        if let Some(filler) = filler.filter(|_| self.leaves_marks_to_use()) {
+            self.for_constants(|s| s.mark_omitted_in(filler, true, None, OmittedMarks::Constants));
+        }
+    }
+
+    /// Runs `mark`, dropping the uses it defers: only what is defined at
+    /// once stays.
+    fn for_constants(&mut self, mark: impl FnOnce(&mut Self)) {
+        let saved = self.begin_default_arg_uses();
+        mark(self);
+        self.inst.default_arg_uses = saved;
+    }
+
+    /// Marks what the elements need that array new-expressions in `e`
+    /// leave out at the use `place` of the initializer, of all lists if it
+    /// is not known, and what `e` itself uses if `marked`.
+    fn mark_omitted_in(
+        &mut self,
+        e: ExprId,
+        marked: bool,
+        place: Option<ExprId>,
+        marks: OmittedMarks,
+    ) {
+        let mut seen = Vec::new();
+        // With each expression whether what it uses is to be marked.
+        let mut stack = vec![(e, marked)];
+        let mut kids = Vec::new();
+        while let Some((x, mark)) = stack.pop() {
+            let k = self.ast.exprs.get(x).kind();
+            let nested = match k {
+                // Unevaluated operands ([expr.context]/1).
+                ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::RequiresExpr
+                | ExprKind::ConceptSpecializationExpr => continue,
+                ExprKind::CXXTypeidExpr if !self.ast.exprs.typeid_potentially_evaluated(x) => {
+                    continue;
                 }
-                ExprKind::CXXNewExpr => {
-                    let new = *self.ast.exprs.new_extra(x);
-                    let (Some(bound), Some(init)) = (new.array_size, new.init) else { continue };
-                    let Some((len, filler)) = self.runtime_array_list(init) else { continue };
-                    if self.srcloc_kinds_in(bound) == 0
-                        || self.const_int_at(bound, u).is_none_or(|n| n > len as i128)
-                    {
-                        continue;
-                    }
-                    // The list without its filler, and the other operands.
-                    stack.retain(|&k| k != init);
-                    stack.extend(self.array_list_inits(init));
-                    self.constructors_in(filler, &mut unbuilt);
+                ExprKind::CXXDefaultArgExpr => Some(self.ast.exprs.default_arg_param(x)),
+                ExprKind::CXXDefaultInitExpr => Some(self.ast.exprs.default_init_field(x)),
+                _ => None,
+            };
+            if let Some(d) = nested {
+                if mark && matches!(marks, OmittedMarks::UseOf(_)) {
+                    self.replay_default_arg_uses(d);
                 }
-                _ => {}
+                if self.holds_located_array_new(d) && !seen.contains(&d) {
+                    seen.push(d);
+                    stack.extend(self.default_use_root(x, d).map(|e| (e, false)));
+                }
+                continue;
             }
+            if mark {
+                self.mark_omitted_element_use(x, marks);
+            }
+            if k == ExprKind::CXXNewExpr
+                && let Some(list) = self.located_array_list(x)
+            {
+                let inits = self.array_list_inits(list.init);
+                let len = inits.len() as i128;
+                let full =
+                    place.and_then(|u| self.const_int_at(list.bound, u)).is_some_and(|n| n <= len);
+                kids.extend(inits);
+                kids.push(list.bound);
+                if let Some(l) = self.ast.exprs.new_extra(x).placement {
+                    kids.extend(self.ast.lists.iter::<ExprId>(l));
+                }
+                if !full {
+                    stack.push((list.filler, true));
+                }
+            } else {
+                self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
+            }
+            stack.extend(kids.drain(..).map(|e| (e, mark)));
         }
-        unbuilt.retain(|f| !needed.contains(f));
-        unbuilt
+    }
+
+    /// Marks the constructor or destructor that `x`, part of the
+    /// initializer of an element that a list leaves out, uses.
+    fn mark_omitted_element_use(&mut self, x: ExprId, marks: OmittedMarks) {
+        let f = match self.ast.exprs.get(x).kind() {
+            ExprKind::CXXConstructExpr
+            | ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXInheritedCtorInitExpr => self.ast.exprs.constructor(x),
+            ExprKind::CXXBindTemporaryExpr => self.ast.exprs.bound_destructor(x),
+            _ => return,
+        };
+        let loc = self.eloc(x);
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXConstructExpr
+            && self.zero_initializes_only(f, self.ast.exprs.construct_info(x).zeroing)
+        {
+            return;
+        }
+        let OmittedMarks::UseOf(p) = marks else {
+            self.mark_function_referenced(f, loc);
+            if self.in_template() {
+                self.note_used_for_instantiation(f, loc);
+            }
+            return;
+        };
+        let kind = self.default_use_kind(p);
+        self.mark_function_referenced_as(f, loc, kind);
+        if self.in_template() {
+            // The use in a template is one of a known class.
+            self.mark_used_as(f, Some(loc), kind);
+            self.note_used_for_instantiation(f, loc);
+        }
+    }
+
+    /// The list of array new-expression `x` whose bound holds a source
+    /// location, if it has an initializer for the elements it leaves out.
+    pub(crate) fn located_array_list(&mut self, x: ExprId) -> Option<LocatedList> {
+        let new = *self.ast.exprs.new_extra(x);
+        let (bound, init) = (new.array_size?, new.init?);
+        let ex = &self.ast.exprs;
+        let filler = match ex.get(init).kind() {
+            ExprKind::CXXParenListInitExpr => ex.paren_list_filler(init),
+            ExprKind::InitListExpr => ex.init_list(init).array_filler,
+            _ => None,
+        }?;
+        (self.srcloc_kinds_in(bound) != 0).then_some(LocatedList { bound, init, filler })
     }
 
     /// The elements written in the list `e` of an array new-expression.
-    fn array_list_inits(&self, e: ExprId) -> Vec<ExprId> {
+    pub(crate) fn array_list_inits(&self, e: ExprId) -> Vec<ExprId> {
         let l = match self.ast.exprs.get(e).kind() {
             ExprKind::CXXParenListInitExpr => self.ast.exprs.paren_list_inits(e),
             _ => self.ast.exprs.init_list_inits(e),
@@ -2822,30 +2955,22 @@ impl Sema<'_, '_> {
         self.ast.lists.iter(l).collect()
     }
 
-    /// The number of elements written in the list `e` of an array
-    /// new-expression, and the initializer of those it leaves out.
-    fn runtime_array_list(&self, e: ExprId) -> Option<(usize, ExprId)> {
-        let x = &self.ast.exprs;
-        let filler = match x.get(e).kind() {
-            ExprKind::CXXParenListInitExpr => x.paren_list_filler(e),
-            ExprKind::InitListExpr => x.init_list(e).array_filler,
-            _ => None,
-        }?;
-        Some((self.array_list_inits(e).len(), filler))
-    }
-
-    /// The constructors that `e` calls.
-    fn constructors_in(&self, e: ExprId, out: &mut Vec<DeclId>) {
-        let mut stack = vec![e];
-        while let Some(x) = stack.pop() {
-            if matches!(
-                self.ast.exprs.get(x).kind(),
-                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
-            ) {
-                out.push(self.ast.exprs.constructor(x));
-            }
-            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+    /// Runs `f`, which builds the initializer of the elements that the list
+    /// of an array new-expression with bound `first` leaves out. In a
+    /// default argument or default member initializer a bound that holds a
+    /// source location tells at each use whether there are any: what they
+    /// use is marked there ([`Sema::mark_omitted_elements`]), not here.
+    fn omitted_element_init(
+        &mut self,
+        first: Option<(Option<ExprId>, Loc)>,
+        f: impl FnOnce(&mut Self) -> ExprId,
+    ) -> ExprId {
+        if self.leaves_marks_to_use()
+            && matches!(first, Some((Some(bound), _)) if self.differs_per_use(bound))
+        {
+            return self.without_marks(f);
         }
+        f(self)
     }
 
     /// The semantic initializer of a new-expression ([expr.new]/23) and,
@@ -2873,11 +2998,13 @@ impl Sema<'_, '_> {
             && !matches!(&init, NewInit::Paren(v, ..) if v.is_empty())
             && self.can_init_omitted_element(elem, matches!(&init, NewInit::Paren(..)), at)
         {
-            let (e, completed) = self.deferring_to_init_use(|s| {
-                s.new_initializer(elem, array_form, first, None, init.clone(), at)
-            })?;
+            let (e, completed) =
+                self.new_initializer(elem, array_form, first, None, init.clone(), at)?;
             let len = e.and_then(|e| self.ast.types.array_size(self.ast.exprs.get(e).ty()));
             if len.is_none_or(|len| len <= n) {
+                if let Some(e) = e.filter(|_| len.is_some_and(|len| len < n)) {
+                    self.define_omitted_for_constants(e);
+                }
                 return Ok((e, completed));
             }
         }
@@ -2980,7 +3107,11 @@ impl Sema<'_, '_> {
                 if self.is_err_expr(e) {
                     return Err(());
                 }
-                let e = if const_bound.is_none() { self.with_array_filler(e, rbrace) } else { e };
+                let e = if const_bound.is_none() {
+                    self.with_array_filler(e, first, rbrace)
+                } else {
+                    e
+                };
                 // `new T[]{...}`: the bound is the initializer's length.
                 let completed = if matches!(first, Some((None, _))) {
                     let ety = self.ast.exprs.get(e).ty();
@@ -3049,7 +3180,7 @@ impl Sema<'_, '_> {
                 let l = self.ast.exprs.paren_list_inits(e);
                 self.ast.lists.iter(l).collect()
             };
-            let filler = self.paren_value_init(elem, at);
+            let filler = self.omitted_element_init(first, |s| s.paren_value_init(elem, at));
             self.builder().paren_list_init(ety, &inits, Some(filler), at, r)
         } else {
             e
@@ -3062,7 +3193,12 @@ impl Sema<'_, '_> {
     /// `InitListChecker` always gives it an array filler (the elements
     /// past the initializers are value-initialized at run time), except
     /// when it is initialized from a string literal.
-    fn with_array_filler(&mut self, e: ExprId, rbrace: Loc) -> ExprId {
+    fn with_array_filler(
+        &mut self,
+        e: ExprId,
+        first: Option<(Option<ExprId>, Loc)>,
+        rbrace: Loc,
+    ) -> ExprId {
         let n = *self.ast.exprs.get(e);
         if n.kind() != ExprKind::InitListExpr || !self.ast.types.is_array(n.ty()) {
             return e;
@@ -3084,7 +3220,7 @@ impl Sema<'_, '_> {
         }
         let elem = self.ast.types.element(n.ty()).unwrap_or(QualType::ERROR);
         let filler = self.with_omitted_init(crate::init::OmittedInit::Trailing(rbrace), |s| {
-            s.filler(elem, rbrace)
+            s.omitted_element_init(first, |s| s.filler(elem, rbrace))
         });
         self.builder().init_list(
             n.ty(),

@@ -2247,7 +2247,7 @@ impl Substituter<'_, '_, '_> {
     fn default_arg_one(&mut self, a: DeclId, b: DeclId) {
         let substituted = self.sema.begin_substituted_init();
         self.subst_default_arg(a, b);
-        self.sema.end_substituted_init(substituted, b);
+        self.sema.end_substituted_init(substituted);
     }
 
     fn subst_default_arg(&mut self, a: DeclId, b: DeclId) {

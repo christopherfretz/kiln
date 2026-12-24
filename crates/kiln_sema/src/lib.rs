@@ -782,12 +782,9 @@ pub struct Sema<'a, 'sm> {
     /// aside (`in_inst_context`): still incomplete there ([class.mem.general]/8;
     /// `struct W { Y<W> y; };` instantiating `Y<W>`'s field `W t`).
     pub(crate) suspended_defining: Vec<DeclId>,
-    /// While a default argument or default member initializer is
-    /// substituted: the function whose body was current then, and the uses
-    /// deferred to the uses of the initializer
-    /// ([`Sema::deferring_to_init_use`]). An instantiation it leads to
-    /// sets it aside.
-    pub(crate) substituted_init: Option<templ::DefaultArgUses>,
+    /// How the current part of a default argument or default member
+    /// initializer is built.
+    pub(crate) init_build: templ::InitBuild,
     /// Set while a member access resolved in a template's pattern is
     /// formed again for an instantiation; taken by the next object
     /// completeness check ([`Sema::member_object`]).
@@ -1952,7 +1949,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             imm: consteval::ImmState::default(),
             defining: Vec::new(),
             suspended_defining: Vec::new(),
-            substituted_init: None,
+            init_build: templ::InitBuild::default(),
             pattern_member_access: false,
             invalid_defining: kiln_source::fx::FxHashSet::default(),
             enums: Vec::new(),

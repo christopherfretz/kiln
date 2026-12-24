@@ -3632,6 +3632,10 @@ pub(crate) struct SrcLocCache {
 /// The bit of `SourceLocKind::SourceLocStruct` in a kinds mask.
 const SRC_LOC_STRUCT_BIT: u8 = 1 << SourceLocKind::SourceLocStruct as u8;
 
+/// The bit beside the kinds of `Srcloc::param_kinds`: the initializer holds
+/// an array new-expression with a bound and an initializer.
+const ARRAY_NEW_BIT: u8 = 1 << 7;
+
 /// The mask of `SourceLocKind` bits whose value depends on file, line,
 /// column, or enclosing scope (everything except `__builtin_FUNCTION`).
 const SRC_LOC_POS_MASK: u8 = (1 << SourceLocKind::File as u8)
@@ -4326,6 +4330,19 @@ impl Sema<'_, '_> {
     /// `param`'s default member initializer) evaluates (a mask of
     /// `1 << kind`), through nested default arguments and initializers.
     fn default_arg_srcloc_kinds(&mut self, param: DeclId) -> u8 {
+        self.default_arg_srcloc_bits(param) & !ARRAY_NEW_BIT
+    }
+
+    /// Whether `param`'s default argument (or default member initializer)
+    /// holds an array new-expression with an initializer and evaluates a
+    /// source-location builtin: only then its bound can differ per use.
+    pub(crate) fn holds_located_array_new(&mut self, param: DeclId) -> bool {
+        let bits = self.default_arg_srcloc_bits(param);
+        bits & ARRAY_NEW_BIT != 0 && bits != ARRAY_NEW_BIT
+    }
+
+    /// [`Sema::default_arg_srcloc_kinds`] with [`ARRAY_NEW_BIT`].
+    fn default_arg_srcloc_bits(&mut self, param: DeclId) -> u8 {
         if let Some(&k) = self.srcloc.param_kinds.get(&param) {
             return k;
         }
@@ -4334,7 +4351,7 @@ impl Sema<'_, '_> {
         let Some(init) = self.default_init_of(param) else {
             return 0;
         };
-        let kinds = self.srcloc_kinds_in(init);
+        let kinds = self.srcloc_bits_in(init);
         self.srcloc.param_kinds.insert(param, kinds);
         kinds
     }
@@ -4351,62 +4368,59 @@ impl Sema<'_, '_> {
     /// default member initializer that is parsed, converted or substituted.
     pub(crate) fn in_default_init(&self) -> bool {
         let current = self.func.as_ref().map(|s| s.decl);
-        [&self.substituted_init, &self.inst.default_arg_uses]
-            .into_iter()
-            .any(|x| x.as_ref().is_some_and(|(owner, _)| *owner == current))
+        self.init_build.substituted == Some(current)
+            || self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current)
     }
 
     /// Begins the substitution of a default argument or default member
     /// initializer, for [`Sema::in_default_init`]. Unlike
     /// [`Sema::begin_default_arg_uses`] it defers no instantiation, a
-    /// substituted initializer being one that is used, except those of
-    /// [`Sema::deferring_to_init_use`].
-    pub(crate) fn begin_substituted_init(&mut self) -> Option<crate::templ::DefaultArgUses> {
-        let current = self.func.as_ref().map(|s| s.decl);
-        self.substituted_init.replace((current, Vec::new()))
+    /// substituted initializer being one that is used.
+    pub(crate) fn begin_substituted_init(&mut self) -> crate::templ::InitBuild {
+        let substituted = Some(self.func.as_ref().map(|s| s.decl));
+        let new = crate::templ::InitBuild { substituted, ..Default::default() };
+        std::mem::replace(&mut self.init_build, new)
     }
 
-    /// Ends the substitution of the default argument or default member
-    /// initializer of `d`, and restores `saved`: the deferred uses are
-    /// replayed where the initializer is used, if there is one.
-    pub(crate) fn end_substituted_init(
-        &mut self,
-        saved: Option<crate::templ::DefaultArgUses>,
-        d: DeclId,
-    ) {
-        let ended = std::mem::replace(&mut self.substituted_init, saved);
-        if let Some((_, uses)) = ended.filter(|(_, uses)| !uses.is_empty())
-            && let Some(e) = self.default_root(d)
-        {
-            self.inst.deferred_default_uses.entry(e).or_default().extend(uses);
-        }
+    /// Ends the substitution that [`Sema::begin_substituted_init`] began.
+    pub(crate) fn end_substituted_init(&mut self, saved: crate::templ::InitBuild) {
+        self.init_build = saved;
     }
 
-    /// Runs `f`, which builds the list of an array new-expression whose
-    /// bound differs per use. In a substituted default argument or default
-    /// member initializer the uses in it are deferred, as they are in a
-    /// parsed one: each use of the initializer tells whether the list
-    /// leaves an element out ([`Sema::unbuilt_element_ctors`]).
-    pub(crate) fn deferring_to_init_use<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let current = self.func.as_ref().map(|s| s.decl);
-        let active = |x: &Option<crate::templ::DefaultArgUses>| {
-            x.as_ref().is_some_and(|(owner, _)| *owner == current)
-        };
-        if !active(&self.substituted_init) || active(&self.inst.default_arg_uses) {
-            return f(self);
-        }
-        let saved = self.begin_default_arg_uses();
+    /// Whether the expression being built is part of a default argument or
+    /// default member initializer that [`Sema::mark_omitted_elements`]
+    /// visits at each use. It does not visit a GNU statement expression.
+    pub(crate) fn leaves_marks_to_use(&self) -> bool {
+        self.in_default_init() && !self.init_build.in_stmt_expr
+    }
+
+    /// Runs `f`, which builds the initializer of the elements that the list
+    /// of an array new-expression leaves out, without marking the functions
+    /// it uses: nothing is instantiated or implicitly defined for them. An
+    /// instantiation `f` runs is deeper and marks as usual.
+    pub(crate) fn without_marks<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let depth = self.inst.stack.len();
+        let saved = self.init_build.unmarked_at.replace(depth);
         let r = f(self);
-        let ended = std::mem::replace(&mut self.inst.default_arg_uses, saved);
-        if let (Some((_, uses)), Some((_, all))) = (ended, self.substituted_init.as_mut()) {
-            all.extend(uses);
-        }
+        self.init_build.unmarked_at = saved;
         r
+    }
+
+    /// Whether what is built now marks no function
+    /// ([`Sema::without_marks`]).
+    pub(crate) fn unmarked(&self) -> bool {
+        self.init_build.unmarked_at.is_some_and(|depth| depth == self.inst.stack.len())
     }
 
     /// The source-location builtins evaluated in `e` (a mask of
     /// `1 << kind`), through nested default arguments and initializers.
     pub(crate) fn srcloc_kinds_in(&mut self, e: ExprId) -> u8 {
+        self.srcloc_bits_in(e) & !ARRAY_NEW_BIT
+    }
+
+    /// [`Sema::srcloc_kinds_in`], with [`ARRAY_NEW_BIT`] if `e` holds an
+    /// array new-expression with a bound and an initializer.
+    fn srcloc_bits_in(&mut self, e: ExprId) -> u8 {
         let mut kinds = 0u8;
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {
@@ -4416,13 +4430,21 @@ impl Sema<'_, '_> {
                 }
                 ExprKind::CXXDefaultArgExpr => {
                     let p = self.ast.exprs.default_arg_param(x);
-                    kinds |= self.default_arg_srcloc_kinds(p);
+                    kinds |= self.default_arg_srcloc_bits(p);
                 }
                 ExprKind::CXXDefaultInitExpr => {
                     let f = self.ast.exprs.default_init_field(x);
-                    kinds |= self.default_arg_srcloc_kinds(f);
+                    kinds |= self.default_arg_srcloc_bits(f);
                 }
-                _ => self.ast.exprs.children_into(x, &self.ast.lists, &mut stack),
+                k => {
+                    if k == ExprKind::CXXNewExpr {
+                        let new = self.ast.exprs.new_extra(x);
+                        if new.array_size.is_some() && new.init.is_some() {
+                            kinds |= ARRAY_NEW_BIT;
+                        }
+                    }
+                    self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+                }
             }
         }
         kinds

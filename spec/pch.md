@@ -577,7 +577,7 @@ its header is replayed (`tests/pch_snapshot.rs`
 Version 370 (WP-5749) has two new diagnostic ids, which change the
 schema hash; the layout is that of version 369.
 
-Version 388 (WP-6073) adds the transient field `Sema::substituted_init`
+Version 388 (WP-6073) adds the transient field `Sema::init_build`
 (spec/ast.md §5.8 "Position"). It is not written; only the schema hash
 changes.
 

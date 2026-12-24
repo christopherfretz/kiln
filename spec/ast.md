@@ -11282,14 +11282,29 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   inaccessible or, for a braced list, explicit). Then the list is the one
   of the bound where it is written, valid with a value for each element
   (WP-6073; `use-array-new-unusable*`). A use with a larger bound is then
-  refused, as clang refuses the initializer. The constructor that the
-  elements left out need is instantiated only for a use that has such
-  elements: `Sema::queue_default_arg_uses` evaluates the bound for the
-  use and replays the initializer's deferred uses without it
-  (`Sema::unbuilt_element_ctors`, `use-array-new-unbuilt*`). Inside
-  another default argument or default member initializer, where the place
-  of the use is not known yet, and where constant evaluation and codegen
-  would have different bounds, all of them are replayed.
+  refused, as clang refuses it. What the elements left out need
+  is marked, and so instantiated or implicitly defined, only for a use
+  that has such elements (`use-array-new-unbuilt*`,
+  `use-array-new-unneeded-run.cpp`). Their initializer is built without a
+  mark (`Sema::without_marks`): it is itself the record, apart from the
+  deferred uses of the rest, which are replayed for every use
+  (`use-array-new-needed-run.cpp`). At each use
+  `Sema::mark_omitted_elements` walks the default argument or default
+  member initializer, evaluates each such bound for the use, and marks
+  the initializer of the elements left out where the bound is larger than
+  the list, is no constant, or would differ between constant evaluation
+  and codegen. A use inside another default argument or default member
+  initializer is left to the uses of that one, whose walk continues into
+  it: the outermost one gives the place. A constant expression (a braced
+  `char` member, an array bound) can need them where nothing is marked:
+  in the initializer itself, in a template or in a discarded statement.
+  There the constexpr functions that elements left out at that place need
+  are defined at once, as clang defines every constexpr function it marks
+  (`Sema::for_constants`, `use-array-new-written-run.cpp`). A statement
+  expression, which the walk does not enter, marks at once. Building the
+  initializer still instantiates a default member initializer of an
+  aggregate and a default argument that overload resolution needs
+  (docs/status/deviations.md).
   Three things in an initializer are not evaluated for the use and keep
   their own place. As in clang, a builtin written directly in an
   immediate invocation takes the end of ITS OWN invocation, and the body
@@ -11359,11 +11374,12 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   (f) An array member that the initializer list leaves out, in an
   initializer written directly in a default argument (`struct In { SL s =
   SL::current(); }; struct A { In v[2]; }; int g(int e =
-  A{}.v[1].s.line())`): the use, as for every other member and as in a
-  default member initializer. In clang 22 its elements have the place
-  they are written in (WP-6073).
+  A{}.v[1].s.line())`), and in `A a = {}` as a default argument or a
+  member's initializer: the use, as for every other member. In clang 22
+  its elements have the place they are written in (WP-6073).
   (g) The operand of `typeid`, a glvalue of polymorphic type
-  (`typeid(*p(line()))`): the use (WP-6073).
+  (`typeid(*p(line()))`, where `line` has the default argument
+  `SL::current()`): the use (WP-6073).
   *Another token than clang's*, outside a macro invocation only: the
   allocation function's call by a *new-expression* with placement
   arguments outside a template has the column of `new` (of `::` in

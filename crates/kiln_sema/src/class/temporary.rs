@@ -193,18 +193,26 @@ impl Sema<'_, '_> {
     /// references a trivial default constructor but performs only
     /// zero-initialization (clang `SK_ConstructorInitialization`).
     pub(crate) fn mark_constructor_referenced(&mut self, ctor: DeclId, loc: Loc, zeroing: bool) {
-        if zeroing
-            && self.special_kind_of(ctor) == Some(SpecialKind::DefaultCtor)
-            && self.fn_spec(ctor).is_trivial()
-        {
+        if self.zero_initializes_only(ctor, zeroing) {
             self.note_function_reference(ctor, loc);
         } else {
             self.mark_function_referenced(ctor, loc);
         }
     }
 
+    /// Whether a value-initialization (`zeroing`) that selected `ctor`
+    /// performs only zero-initialization.
+    pub(crate) fn zero_initializes_only(&self, ctor: DeclId, zeroing: bool) -> bool {
+        zeroing
+            && self.special_kind_of(ctor) == Some(SpecialKind::DefaultCtor)
+            && self.fn_spec(ctor).is_trivial()
+    }
+
     fn note_function_reference(&mut self, f: DeclId, loc: Loc) {
         self.ast.decls.set_flags(f, DeclFlags::REFERENCED);
+        if self.unmarked() {
+            return;
+        }
         self.define_cmp_on_use(f, loc);
         self.exc_spec_needed(f, loc);
         self.require_annotations(f, loc);
@@ -235,7 +243,7 @@ impl Sema<'_, '_> {
     /// record its mark makes.
     pub(crate) fn mark_function_referenced_as(&mut self, f: DeclId, loc: Loc, kind: OdrUseKind) {
         self.note_function_reference(f, loc);
-        if self.unevaluated > 0 {
+        if self.unevaluated > 0 || self.unmarked() {
             return;
         }
         if self.in_template() {

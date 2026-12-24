@@ -32,6 +32,7 @@ pub struct StmtExprScope {
     tid_uses: Vec<crate::class::PendingTidUse>,
     imm: crate::consteval::SavedImm,
     cleanup: crate::class::CleanupState,
+    in_stmt_expr: bool,
 }
 
 /// What [`Sema::offsetof_steps`] builds for one `__builtin_offsetof`:
@@ -73,6 +74,7 @@ impl Sema<'_, '_> {
             tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             imm: self.take_immediate_state(false),
             cleanup: std::mem::take(&mut self.cleanup),
+            in_stmt_expr: std::mem::replace(&mut self.init_build.in_stmt_expr, true),
         }
     }
 
@@ -143,6 +145,7 @@ impl Sema<'_, '_> {
         let inner = std::mem::replace(&mut self.special.pending_tid_uses, scope.tid_uses);
         self.special.pending_tid_uses.extend(inner);
         self.restore_immediate_state(scope.imm);
+        self.init_build.in_stmt_expr = scope.in_stmt_expr;
         // clang's `PopExpressionEvaluationContext`: `Cleanup.mergeFrom(
         // ParentCleanup)` (the statements' own full-expressions have
         // already consumed theirs).

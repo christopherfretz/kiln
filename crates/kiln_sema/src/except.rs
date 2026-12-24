@@ -875,7 +875,7 @@ impl Sema<'_, '_> {
     /// incomplete ([class.mem.general]/7; libc++ `counted_iterator`'s
     /// `iter_swap`). A member of a still-dependent specialization is
     /// substituted at once.
-    pub(crate) fn lazy_exc_spec(&self, d: DeclId, p: &FuncProto) -> bool {
+    pub(crate) fn lazy_exc_spec(&mut self, d: DeclId, p: &FuncProto) -> bool {
         let tmpl = self.ast.described_template(d).is_some();
         self.ast.templates.dependent_depth <= u32::from(tmpl)
             && !self.ast.decls.get(self.ctx).has(DeclFlags::DEPENDENT_CTX)

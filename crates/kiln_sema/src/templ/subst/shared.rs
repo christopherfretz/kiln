@@ -288,6 +288,16 @@ impl Sema<'_, '_> {
             // The children, pushed onto the stack: `stack[base..]`.
             let base = stack.len();
             self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+            if kind == ExprKind::CXXNewExpr
+                && self.leaves_marks_to_use()
+                && let Some(list) = self.located_array_list(x)
+            {
+                stack.truncate(base);
+                stack.extend(self.ast.exprs.new_extra(x).array_size);
+                let placement = self.ast.exprs.new_extra(x).placement;
+                stack.extend(placement.into_iter().flat_map(|l| self.ast.lists.iter::<ExprId>(l)));
+                stack.extend(self.array_list_inits(list.init));
+            }
             self.note_shared_call_kids(
                 x,
                 kind,
@@ -415,24 +425,22 @@ impl Sema<'_, '_> {
     /// Replaying an omitted argument marks the declarations it uses even
     /// in an unevaluated operand (clang's `CheckCXXDefaultArgExpr`).
     pub(crate) fn replay_shared_unevaluated_defaults(&mut self, e: ExprId) {
-        for p in self.deferred_default_args_in(e) {
-            self.queue_default_arg_uses(p, None);
+        for (p, u) in self.deferred_default_args_in(e) {
+            self.queue_default_arg_uses(p, Some(u));
         }
     }
 
     /// Omitted arguments in the expression whose references were recorded
-    /// for replay, without visiting nested function bodies.
-    pub(crate) fn deferred_default_args_in(&self, e: ExprId) -> Vec<DeclId> {
+    /// for replay, or that may leave elements of an array new-expression
+    /// out, without visiting nested function bodies.
+    pub(crate) fn deferred_default_args_in(&mut self, e: ExprId) -> Vec<(DeclId, ExprId)> {
         let mut params = Vec::new();
-        if self.inst.deferred_default_uses.is_empty() {
-            return params;
-        }
         let mut stack = self.take_walk_stack(e);
         while let Some(x) = stack.pop() {
             if self.ast.exprs.get(x).kind() == ExprKind::CXXDefaultArgExpr {
                 let p = self.ast.exprs.default_arg_param(x);
-                if self.deferred_default_arg_uses(p).is_some() {
-                    params.push(p);
+                if self.deferred_default_arg_uses(p).is_some() || self.holds_located_array_new(p) {
+                    params.push((p, x));
                 }
             } else {
                 let base = stack.len();
