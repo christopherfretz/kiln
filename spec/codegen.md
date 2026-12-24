@@ -3761,6 +3761,13 @@ pointer, a VTT or a virtual call reports a `CodegenError` naming WP-080.
   branch fixups, the `cleanup.dest.slot` switch, and the single-exit
   rewrite. Destructors run in this order: member destructors in reverse
   declaration order, then base destructors.
+  - A cleanup that only its active flag switched off is popped like an
+    active one when the fall-through of an inner cleanup already branches
+    to its entry and forward `goto`s need that entry: index 0 gets a case
+    of the exit switch and code generation goes on there. **Deviation
+    (WP-5995):** clang 19 and 22 give the switch no such case (the path
+    without the `goto` ends in `unreachable`) and crash when a statement
+    follows (`T a[2] = {mk(Tmp()), ({ if (c) goto out; T{}; })};`).
   - `ExprWithCleanups` opens a full-expression scope.
   - `CXXBindTemporaryExpr` and `MaterializeTemporaryExpr` push
     destructor cleanups. Lifetime-extended temporaries move to the
@@ -5314,8 +5321,9 @@ operand (`T({...})`; its sema is WP-200's).
   `phi` of the generic loop; an `IrregularPartialArrayDestroy` over the
   base element type (no extra zero GEPs for a multidimensional array)
   destroys `[begin, *slot)` on unwind and when a later element leaves by a
-  jump (a normal cleanup too since WP-5995), and is deactivated once the
-  elements are initialized.
+  jump (a normal cleanup too since WP-5995). It is deactivated after the
+  last initializer; where the generic loop fills the rest, after the first
+  element of that loop and on the edge that skips the loop (below).
   Inside a conditional (nothrow `new`), `begin` is saved to a slot first
   (`IrregularPartialArray::saved`).
 - **Auxiliary allocas** (clang `AddAuxAllocas` / `AllocaTrackerRAII`;
@@ -5437,7 +5445,13 @@ triples), `eh_array_destroy_throwing_global.cpp` (x86_64 exact);
   the caller's full-expression (spec/sema.md §5.10).
 - **`new T[n]{...}` generic loop:** the list's irregular partial-array
   cleanup is deactivated in the loop body after the first element's
-  initializer (clang `EmitNewArrayInitializer`). clang's
+  initializer (clang `EmitNewArrayInitializer`). With a run-time bound the
+  loop is skipped when the list has written every element. **Deviation
+  (WP-5995):** when a cleanup of the full-expression lies above it (a live
+  temporary, an awaiter), so that only its active flag switches it off,
+  the flag is cleared on the skip edge too. clang 19 and 22 clear it in the
+  loop only and destroy the elements at the end of the full-expression and
+  again by `delete[]`. clang's
   `pushRegularPartialArrayCleanup` for a non-list `new T[n](...)` /
   `new T[n]` loop is reachable only for an element initializer that is
   neither a `CXXConstructExpr` nor a memsettable value-initialization
