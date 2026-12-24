@@ -1,67 +1,75 @@
-//! The declarations two spellings of one substitution key name
-//! (spec/ast.md §18.14.13, WP-5693).
+//! What two spellings of one substitution key name (spec/ast.md §18.14.13,
+//! WP-5693).
 //!
-//! Two runs of a key can print one text and name different declarations
-//! (`first<A, t>` where each run's `t` is a typedef of its own namespace).
-//! [`named_decls`] lists what a record's arguments and root name, as words
-//! that are equal exactly when the declarations are the same, so "names the
+//! Two runs of a key can print one text and mean different things (`first<A,
+//! t>` where each run's `t` is a typedef of its own namespace, `sizeof(h(A()))`
+//! where the lookup sets of `h` differ, two expressions that both print
+//! `...`). [`Named::of`] takes a record's arguments and root apart into words
+//! that say all of it, and [`Named::same_as`] compares them, so "names the
 //! same" is an equivalence relation: whether a key is order-dependent cannot
 //! depend on which of its runs made the record.
 //!
-//! Template parameters are not listed: the text holds them by position. Of
-//! a type's sugar the walk reads what the printer prints and no more: two
-//! spellings of one text do not differ in a name that neither shows. Where
-//! the printer leaves something out, the walk lists it: the number that a
-//! substituted `sizeof...(P)` stands for, the answer of a `requires { }`, the
-//! type of a substituted `1`, the values and types in a `...`. For
-//! `requires { }` and `...` it also lists the place where they are written.
-//! Every `match` here names every kind. A kind added later does not compile
-//! until it has a rule; one without a rule of its own is equal only to an
-//! expression written at the same place.
-
-use kiln_source::Loc;
+//! The walk is total. Each header, side record and view is taken apart
+//! without `..`, each `match` names every variant, and each field is either
+//! compared or named here with the reason why it is not. What has no rule is
+//! a [limit](Walk::limit): it is equal to the very same node only, so that a
+//! form nobody thought of counts as a difference. A form is left out where two
+//! runs that differ in it have the same meaning now and an edit that parts
+//! them changes something that is compared.
+//!
+//! The words of a node come before those of its parts and hold the number of
+//! them, so equal words are equal trees.
 
 use crate::Ast;
-use crate::decl::DeclKind;
+use crate::attr::AttrKind;
+use crate::decl::{DeclFlags, DeclKind, ParamData, PayloadClass};
 use crate::expr::{
-    ExprFlags, ExprKind as K, GenericControl, OffsetofComponent, OffsetofNode, TypeidOperand,
+    CastKind, CompoundAssignExtra, DeclRefExtra, Designator, ExprKind as K, ExprParts,
+    InitListExtra, NewExtra, OffsetofComponent, OffsetofNode, OverloadedMember,
 };
 use crate::ids::{ArgListId, DeclId, ExprId, ListId, NnsId, QualType, RawId, TemplateNameId};
-use crate::reflect::Reflectee;
-use crate::templates::Requirement;
+use crate::roles::{Role, expr_roles};
+use crate::templates::{ExprTemplateParts, Requirement, TemplateParmInfo};
 use crate::types::{
-    ArgView, ExcSpec, ExprOperand, Nns, TemplateArg, TemplateName, TypeOfOperand, TypeView,
+    ArgView, ConstArray, ExcSpec, ExprOperand, FuncProto, Nns, TemplateArg, TemplateName, TypeKind,
+    TypeOfOperand, TypeView, VectorKind,
 };
 
 /// Nodes one record's walk visits before it gives up.
 const MAX_NODES: u32 = 1 << 20;
 
-/// The tag words of [`named_decls`].
+/// The words that say what follows, where a type's or an expression's kind
+/// does not: above every kind.
 #[derive(Clone, Copy)]
 #[repr(u32)]
 enum Tag {
     /// A declaration: its first one.
-    Decl = 1,
-    /// A typedef or alias: its name and the type it denotes.
+    Decl = 0x1000,
+    /// A typedef or alias.
     Alias,
-    /// A function parameter: its type and where it is written.
+    /// A function parameter.
     Parm,
-    /// The declarations an unresolved name's lookup found.
-    Found,
-    /// A using-declaration a name came through.
-    Through,
-    /// A constant value.
+    /// A template parameter: compared through [`Named::parms`].
+    TemplateParm,
+    /// A constant.
     Value,
-    /// The canonical form of an expression.
-    Profile,
-    /// A default argument of a template template parameter's own list.
-    Default,
-    /// A member's name, where the text does not hold it.
-    Member,
-    /// An expression without a rule: where it is written.
-    Place,
-    /// The walk gave up: equal to nothing but the same record.
-    GaveUp,
+    /// A form without a rule, or a walk that gave up.
+    Limit,
+    /// The other forms of an argument.
+    NullArg,
+    TypeArg,
+    TemplateArg,
+    TemplateExpansionArg,
+    ExprArg,
+    PackArg,
+    /// The forms of a nested-name-specifier.
+    Global,
+    Namespace,
+    TypeQualifier,
+    NameQualifier,
+    /// The forms of a template name.
+    QualifiedTemplate,
+    TemplateNamed,
 }
 
 enum Work {
@@ -73,167 +81,382 @@ enum Work {
     Template(TemplateNameId),
 }
 
-/// The words of the declarations named by argument list `args` and type
-/// `root`.
-pub(super) fn named_decls(ast: &Ast, args: ArgListId, root: Option<QualType>) -> Vec<u32> {
-    let mut w = Walk { ast, out: Vec::new(), stack: Vec::new(), hidden: false };
-    w.stack.push(Work::Args(args));
-    w.stack.extend(root.map(Work::Type));
-    let mut left = MAX_NODES;
-    while let Some(x) = w.stack.pop() {
-        if left == 0 {
-            w.out.extend([Tag::GaveUp as u32, args.raw(), root.map_or(0, QualType::to_raw)]);
-            break;
+/// A template parameter that a record names.
+struct Parm {
+    kind: DeclKind,
+    /// Its depth, its index and whether it is a pack.
+    at: (u32, u32, bool),
+    /// Its declaration, unless only the canonical type is left.
+    decl: Option<DeclId>,
+}
+
+/// What a record's arguments and root name.
+pub(super) struct Named {
+    words: Vec<u32>,
+    parms: Vec<Parm>,
+}
+
+impl Named {
+    /// What the argument list `args` and the type `root` name.
+    pub(super) fn of(ast: &Ast, args: ArgListId, root: Option<QualType>) -> Named {
+        let named = Named { words: Vec::new(), parms: Vec::new() };
+        let mut w = Walk { ast, named, stack: Vec::new() };
+        w.push(Work::Args(args));
+        if let Some(q) = w.opt(root) {
+            w.push(Work::Type(q));
         }
-        left -= 1;
-        match x {
-            Work::Expr(e) => w.expr(e),
-            Work::Type(q) => {
-                if w.hidden {
-                    w.out.extend([Tag::Value as u32, ast.types.canonical(q).to_raw()]);
-                }
-                w.ty(q);
+        let mut left = MAX_NODES;
+        while let Some(x) = w.stack.pop() {
+            if left == 0 {
+                w.limit(args.raw());
+                w.limit(root.map_or(0, QualType::to_raw));
+                break;
             }
-            Work::Args(l) => w.stack.extend(ast.types.args(l).iter().rev().copied().map(Work::Arg)),
-            Work::Arg(a) => w.arg(a),
-            Work::Nns(n) => w.nns(n),
-            Work::Template(n) => w.template(n),
+            left -= 1;
+            match x {
+                Work::Expr(e) => w.expr(e),
+                Work::Type(q) => w.ty(q),
+                Work::Args(l) => w.args(l),
+                Work::Arg(a) => w.arg(a),
+                Work::Nns(n) => w.nns(n),
+                Work::Template(n) => w.template(n),
+            }
         }
+        w.named
     }
-    w.out
+
+    /// Whether `other` names the same: equal words, and template parameters
+    /// of one position or written at one place.
+    pub(super) fn same_as(&self, ast: &Ast, other: &Named) -> bool {
+        let same = |(p, q): (&Parm, &Parm)| {
+            p.kind == q.kind
+                && (p.at == q.at
+                    || p.decl.zip(q.decl).is_some_and(|(p, q)| ast.same_written_parm(p, q)))
+        };
+        self.words == other.words
+            && self.parms.len() == other.parms.len()
+            && self.parms.iter().zip(&other.parms).all(same)
+    }
 }
 
 struct Walk<'a> {
     ast: &'a Ast,
-    out: Vec<u32>,
+    named: Named,
     stack: Vec<Work>,
-    /// The walk has met an expression whose parts the text does not hold.
-    /// From there on it lists values and types too.
-    hidden: bool,
 }
 
 impl Walk<'_> {
-    fn exprs(&mut self, l: ListId) {
-        self.stack.extend(self.ast.lists.iter::<ExprId>(l).map(Work::Expr));
+    fn emit(&mut self, words: &[u32]) {
+        self.named.words.extend_from_slice(words);
     }
 
-    fn loc(&mut self, l: Loc) {
-        let raw = l.to_raw();
-        self.out.push(raw);
+    fn push(&mut self, w: Work) {
+        self.stack.push(w);
+    }
+
+    /// Whether `x` is there; `x`.
+    fn opt<T>(&mut self, x: Option<T>) -> Option<T> {
+        self.emit(&[u32::from(x.is_some())]);
+        x
+    }
+
+    /// A form without a rule: node `id` is equal to itself only.
+    fn limit(&mut self, id: u32) {
+        self.emit(&[Tag::Limit as u32, id]);
+    }
+
+    /// The canonical type of `q`.
+    fn canon(&mut self, q: QualType) {
+        self.emit(&[self.ast.types.canonical(q).to_raw()]);
     }
 
     /// Declaration `d`. Only the first declaration counts, so a
-    /// redeclaration names the same one. A typedef or alias counts by its
-    /// name and the type it denotes, wherever it is declared (the flag says
-    /// that two runs differ, not that an edit cannot part them). A function
-    /// parameter is the same in a pattern and in
-    /// its instantiations when it has one type there.
+    /// redeclaration names the same one.
     fn decl(&mut self, d: DeclId) {
         let ast = self.ast;
         let first = ast.first(d);
         let n = ast.decls.get(first);
         match n.kind() {
-            DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm => {}
-            DeclKind::TemplateTemplateParm => self.parm_defaults(first),
-            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
-                // No type name gets here: lookup through a using-declaration
-                // gives the type of its target, and Sema makes no `Using`
-                // type.
-                let target = ast.strip_shadow(d);
-                let ctx = ast.decls.get(d).ctx().map_or(0, |c| ast.first(c).raw());
-                self.out.extend([Tag::Through as u32, ctx]);
-                if target != d {
-                    self.decl(target);
+            kind @ (DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm) => {
+                let Some(p) = ast.template_parm(first) else { return self.limit(first.raw()) };
+                let TemplateParmInfo {
+                    depth,
+                    index,
+                    pack,
+                    // `typename` and `class` mean the same.
+                    typename_kw: _,
+                    // Limits what the parameter can stand for: the argument
+                    // list it stands in for is the key's, which is one.
+                    constraint: _,
+                    // Its defaults: `parm_defaults`. The forms and the kind
+                    // limit what stands for it, as `constraint`.
+                    params: _,
+                    ttp_kind: _,
+                } = *p;
+                let at = (u32::from(depth), u32::from(index), pack);
+                self.template_parm(kind, at, Some(first));
+                if kind == DeclKind::NonTypeTemplateParm
+                    && let Some(q) = n.ty()
+                {
+                    self.canon(q);
                 }
             }
+            // A typedef counts by its name and the type it denotes, wherever
+            // it is declared (the flag says that two runs differ, not that an
+            // edit cannot part them), and by its declaration when an attribute
+            // on it, or on a typedef it is made of, can say more than the type
+            // (`aligned`).
             DeclKind::Typedef | DeclKind::TypeAlias if let Some(q) = n.ty() => {
                 let name = n.name().as_ident().map_or(0, |s| s.index() + 1);
-                self.out.extend([Tag::Alias as u32, name, ast.types.canonical(q).to_raw()]);
+                self.emit(&[Tag::Alias as u32, name]);
+                self.canon(q);
+                let plain = self.plain_typedef(d) && self.plain_sugar(q);
+                self.emit(&[if plain { 0 } else { first.raw() }]);
             }
-            DeclKind::ParmVar
-                if n.loc().is_valid()
-                    && let Some(q) = n.ty() =>
-            {
-                self.out.extend([Tag::Parm as u32, ast.types.canonical(q).to_raw()]);
-                self.loc(n.loc());
+            // A function parameter names its type; two of one position are the
+            // same one, in a redeclaration and in an instantiation too, neither
+            // of which knows the first declaration while its type is formed.
+            DeclKind::ParmVar if let (Some(q), Some(p)) = (n.ty(), ast.decls.param(first)) => {
+                // The type before its adjustment is lost to every use, a
+                // default argument is a use's (`CXXDefaultArgExpr`).
+                // Of `flags`, that it is a pack is in the type (an
+                // expansion); the others limit a call, not the parameter.
+                let ParamData { default_arg: _, original_ty: _, index, flags: _ } = *p;
+                self.emit(&[Tag::Parm as u32]);
+                self.canon(q);
+                self.emit(&[p.scope_depth()]);
+                self.emit(&[u32::from(index)]);
             }
-            _ => self.out.extend([Tag::Decl as u32, first.raw()]),
+            _ => self.emit(&[Tag::Decl as u32, first.raw()]),
+        }
+    }
+
+    fn template_parm(&mut self, kind: DeclKind, at: (u32, u32, bool), decl: Option<DeclId>) {
+        self.emit(&[Tag::TemplateParm as u32]);
+        self.named.parms.push(Parm { kind, at, decl });
+        if kind == DeclKind::TemplateTemplateParm {
+            self.parm_defaults(decl);
         }
     }
 
     /// The default arguments in template template parameter `d`'s own list:
     /// `X<>` names them.
-    fn parm_defaults(&mut self, d: DeclId) {
+    fn parm_defaults(&mut self, d: Option<DeclId>) {
         let ast = self.ast;
-        let Some(l) = ast.template_parm(d).and_then(|p| p.params) else { return };
-        let l = ast.templates.param_list(l).params;
+        let tt = &ast.templates;
+        let l = d.and_then(|d| ast.template_parm(d)).and_then(|p| p.params);
+        let l = l.map_or(ListId::EMPTY, |l| tt.param_list(l).params);
         for p in ast.lists.iter::<DeclId>(l) {
-            let tt = &ast.templates;
             let owner = tt.inherited_defaults.get(p).copied().unwrap_or(p);
             if let Some(&a) = tt.defaults.get(owner) {
                 let c = ast.types.canonical_arg(a);
-                self.out.extend([Tag::Default as u32, c.kind as u32, c.a, c.b]);
+                self.emit(&[c.kind as u32, c.a, c.b]);
             }
         }
+        // Ends the list; no argument has this kind.
+        self.emit(&[u32::MAX]);
     }
 
-    /// The declarations lookup found for an unresolved name: a set, each by
-    /// its first declaration.
-    fn found(&mut self, l: impl Iterator<Item = DeclId>) {
+    /// Whether typedef `d` has no attribute that can change an answer. The
+    /// list holds what is ignored (spec/ast.md §18.14.13), so an attribute
+    /// that is not on it, a new one included, counts.
+    fn plain_typedef(&self, d: DeclId) -> bool {
         let ast = self.ast;
-        let mut v: Vec<u32> = l.map(|d| ast.first(ast.strip_shadow(d)).raw()).collect();
+        ast.self_and_prev(d).filter(|&r| ast.decls.get(r).has(DeclFlags::HAS_ATTRS)).all(|r| {
+            ast.lists.iter::<crate::ids::AttrId>(ast.attrs.of_decl(r)).all(|a| {
+                matches!(
+                    ast.attrs.get(a).kind,
+                    AttrKind::NODEBUG
+                        | AttrKind::MAYBE_UNUSED
+                        | AttrKind::UNUSED
+                        | AttrKind::DEPRECATED
+                )
+            })
+        })
+    }
+
+    /// Whether no sugar in `q` has such an attribute: through typedefs,
+    /// arrays, pointers and references, down to a canonical type.
+    fn plain_sugar(&self, q: QualType) -> bool {
+        let types = &self.ast.types;
+        let mut x = q;
+        for _ in 0..256 {
+            if types.is_canonical(x.ty()) {
+                return true;
+            }
+            x = match types.view(x.ty()) {
+                TypeView::Typedef { decl, .. } if !self.plain_typedef(decl) => return false,
+                TypeView::Attributed { .. } => return false,
+                TypeView::QualifiedArray { base, .. } => QualType::unqual(base),
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::IncompleteArray(e)
+                | TypeView::Pointer(e)
+                | TypeView::LValueRef(e)
+                | TypeView::RValueRef(e) => e,
+                _ => {
+                    let d = self.ast.layout_desugar_once(x);
+                    if d.ty() == x.ty() {
+                        return true;
+                    }
+                    d
+                }
+            };
+        }
+        false
+    }
+
+    /// The declarations a lookup found: a set, each by its first declaration
+    /// and by the class whose using-declaration it came through, which can
+    /// limit its access. A namespace's using-declaration says nothing more.
+    fn found(&mut self, l: impl Iterator<Item = (DeclId, DeclId)>) {
+        let ast = self.ast;
+        let mut v: Vec<[u32; 2]> = l
+            .map(|(d, found)| {
+                let through = Some(found).filter(|&f| ast.strip_shadow(f) != f);
+                let class = through
+                    .and_then(|f| ast.decls.get(f).ctx())
+                    .filter(|&c| ast.decls.get(c).kind().payload() == PayloadClass::Record);
+                [ast.first(ast.strip_shadow(d)).raw(), class.map_or(0, |c| ast.first(c).raw() + 1)]
+            })
+            .collect();
         v.sort_unstable();
         v.dedup();
-        self.out.extend([Tag::Found as u32, v.len() as u32]);
-        self.out.extend(v);
+        self.emit(&[v.len() as u32]);
+        self.emit(v.as_flattened());
+    }
+
+    fn args(&mut self, l: ArgListId) {
+        let v = self.ast.types.args(l);
+        self.emit(&[v.len() as u32]);
+        for &a in v.iter().rev() {
+            self.push(Work::Arg(a));
+        }
     }
 
     fn arg(&mut self, a: TemplateArg) {
         match a.view() {
-            ArgView::Null => {}
-            ArgView::Type(q) => self.stack.push(Work::Type(q)),
-            ArgView::Value { ty, value } => self.value(ty, value.raw()),
-            ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
-                self.stack.push(Work::Template(n));
+            ArgView::Null => self.emit(&[Tag::NullArg as u32]),
+            ArgView::Type(q) => {
+                self.emit(&[Tag::TypeArg as u32]);
+                self.push(Work::Type(q));
             }
-            ArgView::Expr { expr, .. } => self.stack.push(Work::Expr(expr)),
-            ArgView::Profile(p) => self.out.extend([Tag::Profile as u32, p.raw()]),
-            ArgView::Pack(l) => self.stack.push(Work::Args(l)),
+            ArgView::Value { ty, value } => {
+                let c = self.ast.types.canonical(ty);
+                match self.ast.consts.scalar(value) {
+                    Some(crate::consts::Scalar::Int { bits, .. }) if bits.width() <= 64 => {
+                        self.value(c, bits.words()[0]);
+                    }
+                    Some(crate::consts::Scalar::Bool { value, .. }) => {
+                        self.value(c, u64::from(value));
+                    }
+                    // Values hold their type and are interned: the same one
+                    // is the same value.
+                    _ => self.limit(value.raw()),
+                }
+            }
+            ArgView::Template(n) => {
+                self.emit(&[Tag::TemplateArg as u32]);
+                self.push(Work::Template(n));
+            }
+            ArgView::TemplateExpansion { name, num_expansions: None } => {
+                self.emit(&[Tag::TemplateExpansionArg as u32]);
+                self.push(Work::Template(name));
+            }
+            // A pattern of which only an outer pack is substituted.
+            ArgView::TemplateExpansion { name, num_expansions: Some(n) } => {
+                self.emit(&[n]);
+                self.limit(name.raw());
+            }
+            // The profile is the canonical form of the expression.
+            ArgView::Expr { expr, profile: _ } => {
+                if !self.literal_arg(expr) {
+                    self.emit(&[Tag::ExprArg as u32]);
+                    self.push(Work::Expr(expr));
+                }
+            }
+            ArgView::Profile(p) => self.limit(p.raw()),
+            ArgView::Pack(l) => {
+                self.emit(&[Tag::PackArg as u32]);
+                self.push(Work::Args(l));
+            }
         }
     }
 
-    /// Values are interned, so one word tells two apart. A value whose type
-    /// the text tells prints all there is of it.
-    fn value(&mut self, ty: QualType, value: u32) {
-        let c = self.ast.types.canonical(ty);
-        if self.hidden || !self.shows_type(c) {
-            self.out.extend([Tag::Value as u32, c.to_raw(), value]);
+    /// Constant `value` of type `to`. What a converted one was written as says
+    /// nothing more: an argument that can still choose is not converted.
+    fn value(&mut self, to: QualType, value: u64) {
+        self.emit(&[Tag::Value as u32, value as u32, (value >> 32) as u32]);
+        self.emit(&[to.to_raw()]);
+    }
+
+    /// Argument `e`, when it is a literal and nothing else: it says what its
+    /// converted value does.
+    fn literal_arg(&mut self, e: ExprId) -> bool {
+        let ast = self.ast;
+        let exprs = &ast.exprs;
+        let to = ast.types.canonical(exprs.get(e).ty());
+        let mut x = e;
+        loop {
+            let n = exprs.get(x);
+            if !self.header_only(x) {
+                return false;
+            }
+            x = match n.kind() {
+                K::ConstantExpr => ExprId::new(n.a()),
+                K::SubstNonTypeTemplateParmExpr => exprs.subst_replacement(x),
+                K::ImplicitCastExpr if exprs.cast_kind(x) == CastKind::IntegralCast => {
+                    ExprId::new(n.a())
+                }
+                K::IntegerLiteral | K::CXXBoolLiteralExpr | K::CharacterLiteral => {
+                    let v = match n.kind() {
+                        K::IntegerLiteral => exprs.int_value(x),
+                        _ => Some(u64::from(n.a())),
+                    };
+                    let Some(v) = v else { return false };
+                    self.value(to, v);
+                    return true;
+                }
+                _ => return false,
+            };
         }
     }
 
     fn operand(&mut self, o: ExprOperand) {
         match o {
-            ExprOperand::Expr(e) => self.stack.push(Work::Expr(e)),
-            ExprOperand::Profile(p) => self.out.extend([Tag::Profile as u32, p.raw()]),
+            ExprOperand::Expr(e) => self.push(Work::Expr(e)),
+            ExprOperand::Profile(p) => self.limit(p.raw()),
         }
     }
 
     fn nns(&mut self, n: NnsId) {
-        match self.ast.types.nns_view(n) {
-            Nns::Global => {}
-            // The name after it says which namespace.
-            Nns::Namespace { prefix, .. } | Nns::Identifier { prefix, .. } => {
-                self.stack.extend(prefix.map(Work::Nns));
+        let ast = self.ast;
+        let prefix = match ast.types.nns_view(n) {
+            Nns::Global => return self.emit(&[Tag::Global as u32]),
+            Nns::Namespace { prefix, ns } => {
+                self.emit(&[Tag::Namespace as u32, ast.first(ns).raw()]);
+                prefix
             }
-            Nns::NamespaceAlias { prefix, alias, .. } => {
-                self.decl(alias);
-                self.stack.extend(prefix.map(Work::Nns));
+            // The namespace is the alias's.
+            Nns::NamespaceAlias { prefix, alias, ns: _ } => {
+                self.emit(&[Tag::Namespace as u32, ast.first(alias).raw()]);
+                prefix
             }
-            Nns::Type { prefix, ty, .. } => {
-                self.stack.push(Work::Type(ty));
-                self.stack.extend(prefix.map(Work::Nns));
+            // `template` before a name that is one means nothing more.
+            Nns::Type { prefix, ty, template_kw: _ } => {
+                self.emit(&[Tag::TypeQualifier as u32]);
+                self.push(Work::Type(ty));
+                prefix
             }
-            Nns::Splice(e) => self.stack.push(Work::Expr(e)),
+            Nns::Identifier { prefix, name } => {
+                self.emit(&[Tag::NameQualifier as u32, name.index()]);
+                prefix
+            }
+            Nns::Splice(_) => return self.limit(n.raw()),
+        };
+        if let Some(p) = self.opt(prefix) {
+            self.push(Work::Nns(p));
         }
     }
 
@@ -241,527 +464,665 @@ impl Walk<'_> {
         let ast = self.ast;
         match ast.types.template_name_view(n) {
             TemplateName::Template(d) => self.decl(d),
-            TemplateName::Qualified { nns, underlying, .. } => {
-                self.stack.extend([Work::Template(underlying), Work::Nns(nns)]);
+            TemplateName::Qualified { nns, template_kw: _, underlying } => {
+                self.emit(&[Tag::QualifiedTemplate as u32]);
+                self.push(Work::Template(underlying));
+                self.push(Work::Nns(nns));
             }
-            TemplateName::DependentIdentifier { nns, .. }
-            | TemplateName::DependentOperator { nns, .. } => self.stack.push(Work::Nns(nns)),
-            TemplateName::TemplateTemplateParm { decl, .. } => self.parm_defaults(decl),
-            // The text holds their positions.
-            TemplateName::CanonTemplateTemplateParm { .. }
-            | TemplateName::SubstTemplateTemplateParmPack { .. } => {}
-            TemplateName::SubstTemplateTemplateParm { replacement, .. } => {
-                self.stack.push(Work::Template(replacement));
+            TemplateName::DependentIdentifier { nns, name } => {
+                self.emit(&[Tag::TemplateNamed as u32, name.index()]);
+                self.push(Work::Nns(nns));
             }
-            TemplateName::Using { shadow, .. } => self.decl(shadow),
-            TemplateName::Overloaded(set) => {
-                self.found(ast.types.name_decls(set).iter().copied());
+            TemplateName::TemplateTemplateParm { decl, depth, index, pack } => {
+                let at = (depth, index, pack);
+                self.template_parm(DeclKind::TemplateTemplateParm, at, Some(decl));
             }
-            TemplateName::Splice { expr, .. } => self.stack.push(Work::Expr(expr)),
-            TemplateName::SpliceProfile(p) => self.out.extend([Tag::Profile as u32, p.raw()]),
+            // No rule: names are interned, as types are.
+            TemplateName::DependentOperator { .. }
+            | TemplateName::CanonTemplateTemplateParm { .. }
+            | TemplateName::Using { .. }
+            | TemplateName::Overloaded(_)
+            | TemplateName::SubstTemplateTemplateParm { .. }
+            | TemplateName::SubstTemplateTemplateParmPack { .. }
+            | TemplateName::Splice { .. }
+            | TemplateName::SpliceProfile(_) => self.limit(n.raw()),
         }
     }
 
-    /// A class: a specialization is its template and the arguments it
-    /// prints, as a template-id naming it is.
-    fn record(&mut self, d: DeclId) {
+    /// Whether `n` is a chain of namespaces: the declaration named after them
+    /// says which they are.
+    fn namespaces_only(&self, n: NnsId) -> bool {
+        let mut n = Some(n);
+        while let Some(x) = n {
+            n = match self.ast.types.nns_view(x) {
+                Nns::Global => None,
+                Nns::Namespace { prefix, ns: _ } => prefix,
+                _ => return false,
+            };
+        }
+        true
+    }
+
+    /// The type `q` is written with, without the sugar that says nothing.
+    fn written(&self, mut q: QualType) -> QualType {
         let ast = self.ast;
-        let Some((template, args)) = ast.spec_info(d).map(|(_, s)| (s.template, s.print_args))
-        else {
-            return self.decl(d);
-        };
-        self.decl(template);
-        self.stack.push(Work::Args(ast.templates.args_as_written(d).unwrap_or(args)));
+        let types = &ast.types;
+        let mut cv = q.quals_bits();
+        loop {
+            q = match types.view(q.ty()) {
+                // As the printer and the ABI: a dependent argument, and one
+                // that keeps its alignment, as written, else its canonical
+                // type. What it replaced is gone.
+                TypeView::SubstTemplateTypeParm {
+                    replacement: x,
+                    associated,
+                    index: _,
+                    pack_index: _,
+                } => {
+                    let keeps = ast.subst_keeps_layout_sugar(associated) && !self.plain_sugar(x);
+                    if keeps || types.is_dependent(x) { x } else { types.canonical(x) }
+                }
+                TypeView::Elaborated { keyword, nns, named }
+                    if keyword == crate::types::TagKeyword::None
+                        && nns.is_none_or(|n| self.namespaces_only(n)) =>
+                {
+                    named
+                }
+                TypeView::InjectedClassName { pattern: _, injected } => injected,
+                TypeView::Paren(x) => x,
+                // A parameter's type is the adjusted one.
+                TypeView::Decayed { original: _, adjusted } => adjusted,
+                _ => return QualType::new(q.ty(), cv),
+            };
+            cv |= q.quals_bits();
+        }
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per TypeView variant")]
     fn ty(&mut self, q: QualType) {
         let ast = self.ast;
         let types = &ast.types;
+        let q = self.written(q);
+        let kind = match types.kind(q.ty()) {
+            // One specialization, and one parameter, written in two ways.
+            TypeKind::Record => TypeKind::TemplateSpecialization,
+            TypeKind::CanonTemplateTypeParm => TypeKind::TemplateTypeParm,
+            k => k,
+        };
+        self.emit(&[kind as u32]);
+        self.emit(&[u32::from(q.quals_bits())]);
         match types.view(q.ty()) {
-            // Positions, which the text holds, and types that name nothing.
-            // A width or an array's size prints as its number.
-            TypeView::Invalid
-            | TypeView::Builtin(_)
-            | TypeView::BitInt { .. }
-            | TypeView::CanonTemplateTypeParm { .. }
-            | TypeView::TemplateTypeParm(_)
-            | TypeView::SubstTemplateTypeParmPack { .. } => {}
-            TypeView::DependentBitInt { width, .. } => self.operand(width),
+            // The node says it all: these hold no name, or a canonical form.
+            TypeView::Invalid | TypeView::Builtin(_) | TypeView::DependentDecltype(_) => {
+                self.emit(&[q.ty().raw()]);
+            }
             TypeView::Pointer(x)
             | TypeView::LValueRef(x)
             | TypeView::RValueRef(x)
             | TypeView::IncompleteArray(x)
-            | TypeView::Paren(x)
             | TypeView::Complex(x)
-            | TypeView::Atomic(x)
-            | TypeView::ExtQual { base: x, .. }
-            | TypeView::PackExpansion { pattern: x, .. }
-            | TypeView::UnaryTransform { base: x, .. }
-            | TypeView::Attributed { modified: x, .. }
-            | TypeView::PackIndexing { selected: Some(x), .. }
-            | TypeView::Decayed { adjusted: x, .. } => self.stack.push(Work::Type(x)),
-            // As the printer: a dependent argument as written, else its
-            // canonical type, whose names are what the text holds.
-            TypeView::SubstTemplateTypeParm { replacement: x, .. } => {
-                let x = if ast.types.is_dependent(x) { x } else { types.canonical(x) };
-                self.stack.push(Work::Type(x));
-            }
-            TypeView::QualifiedArray { base, .. } => {
-                self.stack.push(Work::Type(QualType::unqual(base)));
-            }
+            | TypeView::Atomic(x) => self.push(Work::Type(x)),
             TypeView::MemberPointer { pointee, class } => {
-                self.stack.extend([Work::Type(QualType::unqual(class)), Work::Type(pointee)]);
+                self.push(Work::Type(QualType::unqual(class)));
+                self.push(Work::Type(pointee));
             }
-            TypeView::ConstantArray(a) => self.stack.push(Work::Type(a.elem)),
-            TypeView::VariableArray { elem, size } => {
-                self.stack.extend([Work::Type(elem), Work::Expr(size)]);
+            TypeView::ConstantArray(ConstArray { elem, size, size_expr }) => {
+                self.emit(&[size as u32, (size >> 32) as u32]);
+                // The number says what the bound does, unless an argument can
+                // make it ill-formed.
+                let bound = size_expr.filter(|&e| ast.exprs.get(e).is_instantiation_dependent());
+                if let Some(e) = self.opt(bound) {
+                    self.push(Work::Expr(e));
+                }
+                self.push(Work::Type(elem));
             }
-            TypeView::Vector { elem, .. } => self.stack.push(Work::Type(elem)),
-            TypeView::DependentSizedArray { elem, size }
-            | TypeView::DependentVector { elem, size, .. }
-            | TypeView::DependentAddrSpace { pointee: elem, space: size } => {
-                self.stack.push(Work::Type(elem));
+            TypeView::DependentSizedArray { elem, size } => {
+                self.push(Work::Type(elem));
                 self.operand(size);
             }
+            // The number says what the written size does.
+            TypeView::Vector { elem, count, kind: VectorKind::Generic, size_expr: _ } => {
+                self.emit(&[count]);
+                self.push(Work::Type(elem));
+            }
             TypeView::Function(p) => {
-                match types.exc_spec(&p) {
-                    ExcSpec::None
-                    | ExcSpec::Nothrow
-                    | ExcSpec::DynamicNone
-                    | ExcSpec::NothrowAttr
-                    | ExcSpec::BasicNoexcept => {}
-                    ExcSpec::NoexceptExpr { expr, .. } => self.stack.push(Work::Expr(expr)),
-                    ExcSpec::Dynamic(l) => {
-                        self.stack
-                            .extend(types.type_list_types(l).iter().rev().copied().map(Work::Type));
-                    }
-                    ExcSpec::DependentNoexcept(p) => {
-                        self.out.extend([Tag::Profile as u32, p.raw()]);
-                    }
-                    ExcSpec::Deferred(d) => self.decl(d),
+                // `info` holds the qualifiers, the calling convention and
+                // every attribute of the type; `params`,
+                // `n_params` and `exc` are read through their accessors.
+                let FuncProto { ret, info, abis, params: _, n_params: _, exc: _ } = p;
+                self.emit(&[info]);
+                self.emit(&[u32::from(abis)]);
+                let params = types.params(&p);
+                self.emit(&[params.len() as u32]);
+                for &x in params.iter().rev() {
+                    self.push(Work::Type(x));
                 }
-                self.stack.extend(types.params(&p).iter().rev().copied().map(Work::Type));
-                self.stack.push(Work::Type(p.ret()));
+                self.push(Work::Type(ret));
+                self.exc_spec(types.exc_spec(&p), q);
             }
-            TypeView::Record(d) => self.record(d),
-            TypeView::Enum(d) | TypeView::UnresolvedUsing(d) => self.decl(d),
-            TypeView::Typedef { decl, .. } => self.decl(decl),
-            TypeView::Using { shadow, .. } => self.decl(shadow),
-            TypeView::Elaborated { nns, named, .. } => {
-                self.stack.push(Work::Type(named));
-                self.stack.extend(nns.map(Work::Nns));
+            // A class is named by its declaration, a specialization by its
+            // template and the arguments it prints, as a template-id is.
+            TypeView::Record(d) => match ast.spec_info(d) {
+                Some((_, s)) => {
+                    self.push(Work::Args(ast.templates.args_as_written(d).unwrap_or(s.print_args)));
+                    self.decl(s.template);
+                }
+                None => self.decl(d),
+            },
+            TypeView::Enum(d) | TypeView::UnresolvedUsing(d) | TypeView::TemplateTypeParm(d) => {
+                self.decl(d);
             }
-            TypeView::TemplateSpecialization { name, args, .. } => {
-                self.stack.extend([Work::Args(args), Work::Template(name)]);
+            TypeView::Typedef { decl, underlying: _ } => self.decl(decl),
+            // `struct k` and `k` are one class; a keyword that is there is in
+            // the text.
+            TypeView::Elaborated { keyword: _, nns, named } => {
+                self.push(Work::Type(named));
+                if let Some(n) = self.opt(nns) {
+                    self.push(Work::Nns(n));
+                }
             }
-            TypeView::InjectedClassName { injected, .. } => self.stack.push(Work::Type(injected)),
-            TypeView::DependentName { nns, .. } => self.stack.push(Work::Nns(nns)),
-            TypeView::DependentTemplateSpecialization { nns, args, .. } => {
-                self.stack.extend([Work::Args(args), Work::Nns(nns)]);
+            TypeView::QualifiedArray { quals, base } => {
+                self.emit(&[u32::from(quals.bits())]);
+                self.push(Work::Type(QualType::unqual(base)));
             }
-            TypeView::PackIndexing { pattern, index, .. } => {
-                self.stack.push(Work::Type(pattern));
+            TypeView::CanonTemplateTypeParm { depth, index, pack } => {
+                self.template_parm(DeclKind::TemplateTypeParm, (depth, index, pack), None);
+            }
+            // The type an alias stands for follows from the template.
+            TypeView::TemplateSpecialization { name, args, underlying: _, alias: _ } => {
+                self.push(Work::Args(args));
+                self.push(Work::Template(name));
+            }
+            TypeView::DependentName { keyword, nns, name } => {
+                self.emit(&[keyword as u32]);
+                self.emit(&[name.index()]);
+                self.push(Work::Nns(nns));
+            }
+            TypeView::DependentTemplateSpecialization { keyword, nns, name, args } => {
+                self.emit(&[keyword as u32]);
+                self.emit(&[name.index()]);
+                self.push(Work::Args(args));
+                self.push(Work::Nns(nns));
+            }
+            TypeView::PackExpansion { pattern, num_expansions: None } => {
+                self.push(Work::Type(pattern));
+            }
+            // The type selected follows from the pattern and the index.
+            TypeView::PackIndexing { pattern, index, selected: _ } => {
+                self.push(Work::Type(pattern));
                 self.operand(index);
             }
-            TypeView::Decltype { expr, .. } => self.stack.push(Work::Expr(expr)),
-            TypeView::DependentDecltype(p) => self.out.extend([Tag::Profile as u32, p.raw()]),
-            TypeView::TypeOf { operand, .. } => match operand {
-                TypeOfOperand::Expr(e) => self.stack.push(Work::Expr(e)),
-                TypeOfOperand::Type(t) => self.stack.push(Work::Type(t)),
-                TypeOfOperand::Profile(p) => self.out.extend([Tag::Profile as u32, p.raw()]),
-            },
-            TypeView::Auto { deduced: Some(x), .. }
-            | TypeView::DeducedTemplateSpecialization { deduced: Some(x), .. }
-                if x != QualType::DEPENDENT =>
-            {
-                self.stack.push(Work::Type(x));
-            }
-            TypeView::Auto { concept, args, .. } => {
-                self.stack.extend(args.map(Work::Args));
-                if let Some(c) = concept {
-                    self.decl(c);
+            // The type follows from the expression.
+            TypeView::Decltype { expr, underlying: _ } => self.push(Work::Expr(expr)),
+            TypeView::TypeOf { operand, underlying: _, unqual } => {
+                self.emit(&[u32::from(unqual)]);
+                match operand {
+                    TypeOfOperand::Expr(e) => self.push(Work::Expr(e)),
+                    TypeOfOperand::Type(t) => self.push(Work::Type(t)),
+                    TypeOfOperand::Profile(p) => self.limit(p.raw()),
                 }
             }
-            TypeView::DeducedTemplateSpecialization { name, .. } => {
-                self.stack.push(Work::Template(name));
+            // The type follows from the operator and its operand.
+            TypeView::UnaryTransform { kind, base, result: _ } => {
+                self.emit(&[kind as u32]);
+                self.push(Work::Type(base));
             }
-            TypeView::Splice { operand, .. } => self.operand(operand),
+            // The expression that it stands in has the deduced type.
+            TypeView::DeducedTemplateSpecialization { name, deduced: _ } => {
+                self.push(Work::Template(name));
+            }
+            TypeView::SubstTemplateTypeParm { .. }
+            | TypeView::InjectedClassName { .. }
+            | TypeView::Paren(_)
+            | TypeView::Decayed { .. } => unreachable!("Walk::written sees through these"),
+            // No rule: types are interned, so the same node is the same type,
+            // made of the same declarations.
+            TypeView::BitInt { .. }
+            | TypeView::DependentBitInt { .. }
+            | TypeView::Vector { .. }
+            // An expansion of which only an outer pack is substituted.
+            | TypeView::PackExpansion { .. }
+            | TypeView::Using { .. }
+            | TypeView::Auto { .. }
+            | TypeView::VariableArray { .. }
+            | TypeView::DependentVector { .. }
+            | TypeView::ExtQual { .. }
+            | TypeView::DependentAddrSpace { .. }
+            | TypeView::SubstTemplateTypeParmPack { .. }
+            | TypeView::Attributed { .. }
+            | TypeView::Splice { .. } => self.limit(q.ty().raw()),
         }
     }
 
-    /// What every named use of a declaration can carry beside it: a
-    /// qualifier, the written template arguments, the shadow it came through.
-    fn name_extra(&mut self, e: ExprId) {
+    /// Exception specification `x` of function type `of`.
+    fn exc_spec(&mut self, x: ExcSpec, of: QualType) {
+        match x {
+            ExcSpec::None => self.emit(&[0]),
+            ExcSpec::Nothrow => self.emit(&[1]),
+            ExcSpec::DynamicNone => self.emit(&[2]),
+            ExcSpec::NothrowAttr => self.emit(&[3]),
+            ExcSpec::BasicNoexcept => self.emit(&[4]),
+            // The value is the expression's.
+            ExcSpec::NoexceptExpr { expr, value: _ } => {
+                self.emit(&[5]);
+                self.push(Work::Expr(expr));
+            }
+            // `throw(X)`, which C++17 removed, a canonical form, and one
+            // that is not instantiated: no rule.
+            ExcSpec::Dynamic(_) | ExcSpec::DependentNoexcept(_) | ExcSpec::Deferred(_) => {
+                self.limit(of.ty().raw());
+            }
+        }
+    }
+
+    /// Operand word `raw` of an expression, which means `role`
+    /// ([`crate::roles`]).
+    fn word(&mut self, role: &Role, raw: u32) {
         let ast = self.ast;
-        let x = ast.exprs.decl_ref_extra(e);
-        let m = ast.member_access_name(e);
-        let args = m.and_then(|m| m.template_args).or(x.and_then(|x| x.template_args));
-        let nns = m.and_then(|m| m.qualifier).or(x.and_then(|x| x.qualifier));
-        self.stack.extend(args.map(Work::Args));
-        self.stack.extend(nns.map(Work::Nns));
-        if let Some(f) = x.and_then(|x| x.found_decl)
-            && ast.strip_shadow(f) != f
-        {
-            self.decl(f);
+        match *role {
+            // Nothing, or where it is written.
+            Role::Zero | Role::Loc => {}
+            Role::Bool
+            | Role::Enum { ty: _, max: _ }
+            | Role::Value(_)
+            | Role::Bits(_)
+            // Interned: one word tells two apart.
+            | Role::Symbol
+            | Role::DeclName
+            | Role::StringLit
+            | Role::ConstValue => self.emit(&[raw]),
+            Role::Expr => self.push(Work::Expr(ExprId::new(raw))),
+            Role::Decl => self.decl(DeclId::new(raw)),
+            Role::Type => match QualType::from_raw(raw) {
+                Some(q) => self.push(Work::Type(q)),
+                None => self.limit(raw),
+            },
+            Role::Nns => self.push(Work::Nns(NnsId::new(raw))),
+            Role::ArgList => self.push(Work::Args(ArgListId::new(raw))),
+            Role::Opt(r) => {
+                self.emit(&[u32::from(raw != 0)]);
+                if raw != 0 {
+                    self.word(r, raw);
+                }
+            }
+            Role::List(r) => {
+                let l = ast.lists.get(ListId::new(raw));
+                self.emit(&[l.len() as u32]);
+                for &x in l.iter().rev() {
+                    self.word(r, x);
+                }
+            }
+            // A condition is resolved before; the others are in no word of a
+            // kind that has a rule.
+            Role::Cond { when: _, then: _, otherwise: _ }
+            | Role::Stmt
+            | Role::Attr
+            | Role::TypeId
+            | Role::Profile
+            | Role::TemplateName
+            | Role::Reflection
+            | Role::Lambda
+            | Role::Annotation
+            | Role::Builtin
+            | Role::Side(_)
+            | Role::Record(_) => self.limit(raw),
         }
     }
 
-    fn children(&mut self, e: ExprId) {
-        let c = self.ast.exprs.children(e, &self.ast.lists);
-        self.stack.extend(c.into_iter().rev().map(Work::Expr));
+    /// Whether nothing is stored for `e` beside its header.
+    fn header_only(&self, e: ExprId) -> bool {
+        self.ast.exprs.parts(e).header_only() && self.ast.templates.expr_parts(e).is_empty()
     }
 
-    /// Where `e` is written, with its parts hidden.
-    fn hide_at(&mut self, e: ExprId) {
-        self.out.push(Tag::Place as u32);
-        self.loc(self.ast.begin_loc(e));
-        self.hidden = true;
+    fn exprs(&mut self, l: impl DoubleEndedIterator<Item = ExprId> + ExactSizeIterator) {
+        self.emit(&[l.len() as u32]);
+        for e in l.rev() {
+            self.push(Work::Expr(e));
+        }
     }
 
-    /// Whether the text of a constant tells its canonical type `c`: the
-    /// printer has a suffix or prefix for these. It prints `1` for a `short`,
-    /// `'\x01'` for a `signed char` and an `unsigned char`, `nullptr` for a
-    /// null pointer of any type and `&x` for a `void *` made of it.
-    fn shows_type(&self, c: QualType) -> bool {
-        use crate::types::BuiltinType as B;
-        matches!(
-            self.ast.types.builtin(c),
-            Some(
-                B::Bool
-                    | B::Char
-                    | B::WChar
-                    | B::Char8
-                    | B::Char16
-                    | B::Char32
-                    | B::Int
-                    | B::UInt
-                    | B::Long
-                    | B::ULong
-                    | B::LongLong
-                    | B::ULongLong
-                    | B::Float
-                    | B::Double
-                    | B::LongDouble
-                    | B::NullPtr
-            )
-        )
-    }
-
-    /// The value of a literal that the text does not hold.
-    fn literal(&mut self, e: ExprId) {
-        let exprs = &self.ast.exprs;
-        let n = exprs.get(e);
-        let ty = self.ast.types.canonical(n.ty()).to_raw();
-        self.out.extend([Tag::Value as u32, ty, u32::from(n.aux()), n.a(), n.b()]);
-    }
-
-    /// An expression without a rule of its own: where it is written, and
-    /// everything written in it.
-    fn place(&mut self, e: ExprId) {
-        self.hide_at(e);
-        let mut v = Vec::new();
-        self.ast.expr_written_exprs(e, &mut v);
-        self.stack.extend(v.into_iter().rev().map(Work::Expr));
-        self.children(e);
-    }
-
-    #[allow(clippy::too_many_lines, reason = "one arm per expression kind")]
+    #[allow(clippy::too_many_lines, reason = "one arm per ExprKind variant")]
     fn expr(&mut self, e: ExprId) {
         let ast = self.ast;
         let exprs = &ast.exprs;
-        let node = *exprs.get(e);
-        // `ts...[0]` is printed for the element it selected.
-        if let Some(&orig) = ast.templates.pack_index_origin.get(e) {
-            self.hidden = true;
-            self.stack.push(Work::Expr(orig));
-        }
-        let written = |e| exprs.cast_written_type(e).unwrap_or(node.ty());
-        // Printed as `...`, whatever is in them.
-        if let K::BinaryConditionalOperator
-        | K::ImplicitValueInitExpr
-        | K::CXXParenListInitExpr
-        | K::ArrayInitLoopExpr
-        | K::CompoundLiteralExpr
-        | K::DesignatedInitUpdateExpr
-        | K::OpaqueValueExpr
-        | K::CXXThrowExpr
-        | K::CXXTypeidExpr
-        | K::CXXReflectExpr
-        | K::CXXSpliceExpr = node.kind()
-        {
-            self.hide_at(e);
-        }
+        let node = exprs.get(e);
+        // A wrapper that writes nothing: its operand says it all.
         match node.kind() {
-            // ----- values that name nothing
-            // `sizeof...(P)` is printed for the number of elements.
-            K::IntegerLiteral
+            K::ConstantExpr if self.header_only(e) => {
+                return self.push(Work::Expr(ExprId::new(node.a())));
+            }
+            K::SubstNonTypeTemplateParmExpr if self.header_only(e) => {
+                let r = exprs.subst_replacement(e);
+                let x = exprs.get(r);
+                if ast.types.canonical(x.ty()) == ast.types.canonical(node.ty())
+                    && x.value_category() == node.value_category()
+                {
+                    return self.push(Work::Expr(r));
+                }
+            }
+            _ => {}
+        }
+        let ExprParts {
+            kind,
+            bits,
+            aux,
+            ty,
+            a,
+            b,
+            name,
+            overload,
+            designators,
+            syntactic,
+            array_trait,
+            at_use,
+            union_field,
+            written_type,
+            destroyed_type,
+            conversion_type,
+            offsetof_pattern,
+            offsetof_nodes,
+            rewritten,
+            fp_round,
+            fp_env,
+        } = exprs.parts(e);
+        let ExprTemplateParts {
+            args,
+            qualifier,
+            operators,
+            pack_of_size,
+            partial_pack,
+            pack_element_of,
+            pack_index,
+            destroyed_name,
+            destroyed_scope,
+            template_kw,
+            using_owner,
+            member_found,
+        } = ast.templates.expr_parts(e);
+        // No rule: a value that belongs to the place of the use, a default
+        // argument built anew for its use, an extended temporary, and an
+        // implicit member of which only the class is known.
+        let extended = kind == K::MaterializeTemporaryExpr && b != 0;
+        let owner_only = using_owner.is_some() && member_found.is_none();
+        if at_use || rewritten.is_some() || extended || owner_only || partial_pack.is_some() {
+            return self.limit(e.raw());
+        }
+
+        let roles = expr_roles(kind);
+        // ----- what every kind has
+        self.emit(&[kind as u32]);
+        // Not the bits that say how the declaration was found.
+        self.emit(&[u32::from(bits & !roles.flag_roles.spelling_only)]);
+        self.canon(ty);
+
+        // ----- what a kind can carry
+        if let Some(l) = self.opt(args) {
+            self.push(Work::Args(l));
+        }
+        if let Some(n) = self.opt(qualifier) {
+            self.push(Work::Nns(n));
+        }
+        if let Some(c) = self.opt(operators) {
+            self.found(c.iter().map(|c| (c.decl, c.found)));
+        }
+        if let Some(d) = self.opt(pack_of_size) {
+            self.decl(d);
+        }
+        if let Some(x) = self.opt(pack_element_of) {
+            self.push(Work::Expr(x));
+        }
+        // The index is in the pack-index expression just walked.
+        let _ = pack_index;
+        self.emit(&[destroyed_name.map_or(0, |s| s.index() + 1)]);
+        if let Some(q) = self.opt(destroyed_scope) {
+            self.push(Work::Type(q));
+        }
+        self.emit(&[u32::from(template_kw)]);
+        if let Some(l) = self.opt(member_found) {
+            self.found(ast.lists.iter::<DeclId>(l).map(|d| (d, d)));
+        }
+        if let Some(&DeclRefExtra { qualifier, template_args, found_decl }) = self.opt(name) {
+            if let Some(n) = self.opt(qualifier) {
+                self.push(Work::Nns(n));
+            }
+            if let Some(l) = self.opt(template_args) {
+                self.push(Work::Args(l));
+            }
+            // The using-declaration it was found through, by the place; what
+            // it names is the declaration that this expression names.
+            let through = found_decl.filter(|&d| ast.strip_shadow(d) != d);
+            let ctx = through.and_then(|d| ast.decls.get(d).ctx());
+            self.emit(&[ctx.map_or(0, |c| ast.first(c).raw())]);
+        }
+        // The naming class is the object's, or the qualifier's.
+        if let Some(&OverloadedMember { qualifier, template_args, naming_class: _ }) =
+            self.opt(overload)
+        {
+            if let Some(n) = self.opt(qualifier) {
+                self.push(Work::Nns(n));
+            }
+            if let Some(l) = self.opt(template_args) {
+                self.push(Work::Args(l));
+            }
+        }
+        if let Some(x) = self.opt(syntactic) {
+            self.push(Work::Expr(x));
+        }
+        // The value follows from the type and the dimension.
+        if let Some(x) = self.opt(array_trait.and_then(|t| t.dim)) {
+            self.push(Work::Expr(x));
+        }
+        // Always the first one: the only member of a union that parentheses
+        // initialize.
+        let _ = union_field;
+        if let Some(q) = self.opt(destroyed_type) {
+            self.push(Work::Type(q));
+        }
+        if let Some(q) = self.opt(conversion_type) {
+            self.push(Work::Type(q));
+        }
+        self.emit(&[fp_round.map_or(0, |r| r as u32 + 1)]);
+        self.emit(&[u32::from(fp_env)]);
+
+        // ----- the kind's own words
+        let words = crate::roles::Words { flags: bits, aux: u16::from(aux), a, b };
+        let role_a = roles.a.resolve(words);
+        let role_b = roles.b.resolve(words);
+        let role_aux = roles.aux.resolve(words);
+        match kind {
+            // ----- what follows from the rest is not compared, here as below
+            // The type says it all.
+            K::CXXNullPtrLiteralExpr | K::GNUNullExpr | K::ImplicitValueInitExpr => {}
+            // Of a literal, `aux` is the prefix, which the type and the value
+            // show; of a name, whether the use is an odr-use, which the
+            // expression around it says (`name` above is `b`); of a trait
+            // with a dimension, the trait.
+            K::CXXBoolLiteralExpr
             | K::FloatingLiteral
             | K::CharacterLiteral
             | K::StringLiteral
-            | K::CXXBoolLiteralExpr => {
-                if self.hidden || ast.templates.size_of_pack_origin.contains(e) {
-                    self.literal(e);
-                }
-            }
-            K::CXXNullPtrLiteralExpr
-            | K::GNUNullExpr
-            | K::CXXThisExpr
-            | K::ArrayInitIndexExpr
-            | K::NoInitExpr => {}
-
-            // ----- names
-            K::DeclRefExpr | K::MemberExpr => {
-                if node.kind() == K::MemberExpr {
-                    self.children(e);
-                    self.stack.extend(exprs.dtor_written_type(e).map(Work::Type));
-                    self.stack.extend(exprs.conv_written_type(e).map(Work::Type));
-                }
-                self.decl(exprs.decl(e));
-                self.name_extra(e);
-            }
-            K::UnresolvedLookupExpr => {
-                self.found(ast.lists.iter::<DeclId>(ListId::new(node.b())));
-                self.stack.extend(ast.templates.expr_targs.get(e).copied().map(Work::Args));
-                self.stack.extend(ast.templates.expr_nns.get(e).copied().map(Work::Nns));
-            }
-            // Looked up when it is instantiated: only its qualifier and its
-            // object name anything here (spec/ast.md §18.14.13).
-            K::DependentScopeDeclRefExpr => {
-                self.stack.extend(ast.templates.expr_targs.get(e).copied().map(Work::Args));
-                self.stack.extend(NnsId::from_raw(node.a()).map(Work::Nns));
-            }
-            K::CXXDependentScopeMemberExpr => {
-                self.stack.extend(ast.templates.expr_targs.get(e).copied().map(Work::Args));
-                self.stack.extend(ast.templates.expr_nns.get(e).copied().map(Work::Nns));
-                self.children(e);
-            }
-            K::SizeOfPackExpr => {
-                if let Some(d) = DeclId::from_raw(node.a()) {
-                    self.decl(d);
-                }
-                self.stack
-                    .extend(ast.templates.size_of_pack_partial.get(e).copied().map(Work::Args));
-            }
-            K::ConceptSpecializationExpr => {
-                if let Some(c) = DeclId::from_raw(node.a()) {
-                    self.decl(c);
-                }
-                self.stack.extend(exprs.concept_spec_args(e).map(Work::Args));
-            }
-            K::AddrLabelExpr => self.decl(exprs.addr_label(e)),
-            K::CXXDefaultArgExpr => self.decl(exprs.default_arg_param(e)),
-            K::CXXDefaultInitExpr => self.decl(exprs.default_init_field(e)),
-
-            // ----- operators and other nodes that are their operands
-            K::UnaryExprOrTypeTraitExpr if node.has(ExprFlags::ARG_IS_TYPE) => {
-                self.stack.extend(exprs.trait_type_arg(e).map(Work::Type));
-            }
-            // Printed as the constant alone.
-            K::SubstNonTypeTemplateParmExpr => {
-                let c = ast.types.canonical(node.ty());
-                if !self.shows_type(c) {
-                    self.out.extend([Tag::Value as u32, c.to_raw()]);
-                }
-                self.children(e);
-            }
-            K::UnaryExprOrTypeTraitExpr
-            | K::CXXConstructExpr
-            | K::UnaryOperator
-            | K::BinaryOperator
-            | K::CompoundAssignOperator
-            | K::ConditionalOperator
-            | K::BinaryConditionalOperator
-            | K::ArraySubscriptExpr
+            | K::DeclRefExpr
+            | K::ArrayTypeTraitExpr
+            // `b` is the evaluated value or a place.
+            | K::ConstantExpr
+            | K::CXXNoexceptExpr
+            | K::CXXTypeidExpr
             | K::ParenExpr
+            // `b` is the operands and `aux` the operator, both of which are in
+            // the comparison's own form, `a`.
+            | K::CXXRewrittenBinaryOperator
+            // The kind and the base path follow from the types and the value
+            // categories, the destructor and a filler from the type, a
+            // deallocation function from the type and the flags, a storage
+            // duration from the expression around it.
+            | K::ImplicitCastExpr
+            | K::CXXBindTemporaryExpr
+            | K::CXXParenListInitExpr
+            | K::CXXDeleteExpr
+            | K::MaterializeTemporaryExpr
+            // Nothing else is there.
+            | K::ParenListExpr
+            | K::CXXThrowExpr
+            | K::SizeOfPackExpr
+            | K::PackExpansionExpr => self.word(role_a, a),
+            // `a` is the parameter that was replaced.
+            K::SubstNonTypeTemplateParmExpr => self.word(role_b, b),
+            // `aux` is the radix, whether the use is an odr-use, the
+            // operator (the callee's name), or an answer kept when it was
+            // computed.
+            K::IntegerLiteral
+            | K::MemberExpr
+            | K::CXXOperatorCallExpr
+            | K::ConceptSpecializationExpr
+            | K::DependentScopeDeclRefExpr
+            | K::ArraySubscriptExpr
             | K::CallExpr
             | K::CXXMemberCallExpr
-            | K::CXXOperatorCallExpr
-            | K::ParenListExpr
-            | K::ImplicitCastExpr
-            | K::CXXStdInitializerListExpr
-            | K::ArrayInitLoopExpr
-            | K::DesignatedInitUpdateExpr
-            | K::DesignatedInitExpr
-            | K::MaterializeTemporaryExpr
-            | K::CXXBindTemporaryExpr
-            | K::ExprWithCleanups
-            | K::ConstantExpr
-            | K::CXXDeleteExpr
-            | K::CXXThrowExpr
-            | K::CXXNoexceptExpr
-            | K::PackExpansionExpr
-            | K::CXXFoldExpr
-            | K::IntegerPackExpr => self.children(e),
-            K::InitListExpr => match exprs.syntactic_list(e) {
-                Some(s) => self.stack.push(Work::Expr(s)),
-                None => self.children(e),
-            },
-            K::OpaqueValueExpr => self.stack.extend(exprs.opaque_source(e).map(Work::Expr)),
-            K::PseudoObjectExpr => {
-                self.stack.push(Work::Expr(exprs.pseudo_syntactic(e, &ast.lists)));
+            | K::PackIndexingExpr => {
+                self.word(role_b, b);
+                self.word(role_a, a);
             }
-            K::CXXRewrittenBinaryOperator => self.exprs(exprs.rewritten_written(e).1),
-            K::PackIndexingExpr => {
-                self.stack.extend(
-                    [node.b(), node.a()].into_iter().filter_map(ExprId::from_raw).map(Work::Expr),
-                );
+            // `b` is the answer.
+            K::TypeTraitExpr
+            | K::ExpressionTraitExpr
+            | K::UnaryExprOrTypeTraitExpr
+            | K::UnaryOperator
+            | K::CXXThisExpr => {
+                self.word(role_aux, u32::from(aux));
+                self.word(role_a, a);
             }
-
-            // ----- with a type written in them
-            K::CStyleCastExpr
-            | K::CXXFunctionalCastExpr
-            | K::CXXStaticCastExpr
+            K::BinaryOperator
+            | K::CXXDependentScopeMemberExpr
+            | K::CXXPseudoDestructorExpr
+            | K::CXXFoldExpr => {
+                self.word(role_aux, u32::from(aux));
+                self.word(role_b, b);
+                self.word(role_a, a);
+            }
+            // The class, the arguments and the form of the initialization
+            // choose the constructor, `a`.
+            K::CXXConstructExpr => {
+                self.word(role_aux, u32::from(aux));
+                self.word(role_b, b);
+            }
+            K::CXXTemporaryObjectExpr => {
+                self.word(role_aux, u32::from(aux));
+                self.word(role_b, b);
+                self.push(Work::Type(written_type.unwrap_or(ty)));
+            }
+            // The two operands between stand for the first.
+            K::BinaryConditionalOperator => {
+                let [common, _, _, els] = exprs.binary_conditional_operands(e, &ast.lists);
+                self.push(Work::Expr(common));
+                self.push(Work::Expr(els));
+            }
+            // Whether lookup by argument follows is said by what was found.
+            K::UnresolvedLookupExpr => {
+                self.word(role_a, a);
+                self.found(ast.unresolved_found_pairs(e).map(|(d, f)| (d, f.unwrap_or(d))));
+            }
+            // These two can mean another cast once a class is complete.
+            K::CStyleCastExpr | K::CXXFunctionalCastExpr => {
+                self.word(role_aux, u32::from(aux));
+                self.word(role_a, a);
+                self.push(Work::Type(written_type.unwrap_or(ty)));
+            }
+            // `b` is a compound literal's own object, `aux` whether a braced
+            // list is what `a` holds.
+            K::CXXStaticCastExpr
             | K::CXXConstCastExpr
             | K::CXXReinterpretCastExpr
             | K::CXXDynamicCastExpr
             | K::BuiltinBitCastExpr
-            | K::CXXTemporaryObjectExpr
             | K::CXXScalarValueInitExpr
-            | K::ImplicitValueInitExpr
-            | K::CXXParenListInitExpr => {
-                self.children(e);
-                self.stack.push(Work::Type(written(e)));
+            | K::CXXUnresolvedConstructExpr
+            | K::CompoundLiteralExpr => {
+                self.word(role_a, a);
+                self.push(Work::Type(written_type.unwrap_or(ty)));
             }
-            K::CXXUnresolvedConstructExpr => {
-                self.children(e);
-                self.stack.push(Work::Type(exprs.unresolved_construct_type(e)));
+            K::ConditionalOperator => {
+                self.word(role_a, a);
+                self.exprs(exprs.cond_arms(e).into_iter());
             }
-            K::CompoundLiteralExpr => {
-                self.children(e);
-                self.stack.push(Work::Type(exprs.compound_literal_written_type(e)));
+            K::CompoundAssignOperator => {
+                // The types computed in follow from the operands'.
+                let CompoundAssignExtra { rhs, lhs_ty: _, result_ty: _ } =
+                    *exprs.compound_assign(e);
+                self.word(role_aux, u32::from(aux));
+                self.word(role_a, a);
+                self.push(Work::Expr(rhs));
             }
+            K::InitListExpr => {
+                // The filler follows from the type.
+                let InitListExtra { array_filler: _, union_field, rbrace: _ } =
+                    *exprs.init_list(e);
+                self.word(role_a, a);
+                if let Some(d) = self.opt(union_field) {
+                    self.decl(d);
+                }
+            }
+            K::DesignatedInitExpr => {
+                self.word(role_a, a);
+                let l = designators.unwrap_or_default();
+                self.emit(&[l.len() as u32]);
+                for d in l {
+                    match *d {
+                        Designator::Field { name, loc: _ } => self.emit(&[0, name.index()]),
+                        Designator::Index { index, loc: _ } => {
+                            self.emit(&[1]);
+                            self.push(Work::Expr(index));
+                        }
+                        Designator::Range { first, last, loc: _, ellipsis: _ } => {
+                            self.emit(&[2]);
+                            self.push(Work::Expr(first));
+                            self.push(Work::Expr(last));
+                        }
+                    }
+                }
+            }
+            // The parameter whose default it is: one of another declaration of
+            // the function can have another default. `b` is the user.
+            K::CXXDefaultArgExpr => self.emit(&[a]),
             K::CXXNewExpr => {
-                self.children(e);
-                let t = exprs.cast_written_type(e).unwrap_or(exprs.new_extra(e).allocated_ty);
-                self.stack.push(Work::Type(t));
+                let NewExtra {
+                    allocated_ty,
+                    array_size,
+                    init,
+                    placement,
+                    operator_new,
+                    operator_delete,
+                    type_loc: _,
+                } = *exprs.new_extra(e);
+                // `aux`, the form of the initializer, is the initializer's.
+                self.push(Work::Type(written_type.unwrap_or(allocated_ty)));
+                if let Some(x) = self.opt(array_size) {
+                    self.push(Work::Expr(x));
+                }
+                if let Some(x) = self.opt(init) {
+                    self.push(Work::Expr(x));
+                }
+                self.word(&Role::List(&Role::Expr), placement.unwrap_or(ListId::EMPTY).raw());
+                if let Some(d) = self.opt(operator_new) {
+                    self.decl(d);
+                }
+                // At most one function deallocates for `operator_new`.
+                self.emit(&[u32::from(operator_delete.is_some())]);
             }
-            K::CXXPseudoDestructorExpr => {
-                let (base, _, destroyed) = exprs.pseudo_destructor(e);
-                self.stack.extend([Work::Type(destroyed), Work::Expr(base)]);
-            }
-            K::CXXTypeidExpr => match exprs.typeid_operand(e) {
-                TypeidOperand::Type(t) => self.stack.push(Work::Type(t)),
-                TypeidOperand::Expr(o) => self.stack.push(Work::Expr(o)),
-            },
-            K::TypeTraitExpr => {
-                self.stack
-                    .extend(ast.lists.iter::<QualType>(exprs.type_trait_args(e)).map(Work::Type));
-            }
-            K::ArrayTypeTraitExpr => {
-                self.stack.extend(exprs.array_trait(e).dim.map(Work::Expr));
-                self.stack.push(Work::Type(exprs.array_trait_type(e)));
-            }
-            K::ExpressionTraitExpr => {
-                self.stack.push(Work::Expr(exprs.expression_trait_operand(e)));
-            }
+            // The offset (`b`), and whether there is one (`aux`), follow.
             K::OffsetOfExpr => {
-                self.hidden = true;
-                self.children(e);
-                if let Some((t, nodes)) = exprs.offsetof_designator(e) {
-                    self.stack.push(Work::Type(t));
-                    for n in nodes {
-                        match *n {
-                            OffsetofNode::Base { class } => self.decl(class),
-                            OffsetofNode::Field { field, .. } => self.decl(field),
-                            OffsetofNode::Index { .. } => self.hide_at(e),
-                        }
-                    }
-                } else if let Some((t, parts)) = exprs.offsetof_pattern(e) {
-                    // The text holds no member name (WP-5738).
-                    self.stack.push(Work::Type(t));
-                    for p in parts {
-                        match *p {
-                            OffsetofComponent::Field { name, .. } => {
-                                self.out.extend([Tag::Member as u32, name.index()]);
-                            }
-                            OffsetofComponent::Index { index, .. } => {
-                                self.hide_at(e);
-                                self.stack.push(Work::Expr(index));
-                            }
-                        }
-                    }
+                self.word(role_a, a);
+                if let Some((t, parts)) = self.opt(offsetof_pattern) {
+                    self.push(Work::Type(*t));
+                    self.offsetof_pattern(parts);
+                }
+                if let Some((t, nodes)) = self.opt(offsetof_nodes) {
+                    self.push(Work::Type(*t));
+                    self.offsetof_nodes(nodes);
                 }
             }
-            K::RequiresExpr => {
-                let Some(r) = ast.requires_of(e) else { return self.place(e) };
-                // Substitution keeps the answer and drops the requirements, and
-                // `requires { }` is printed for every one of them.
-                if ast.templates.requirements(r).is_empty() {
-                    let answer = exprs.satisfied(e).map_or(2, u32::from);
-                    self.out.extend([Tag::Value as u32, answer]);
-                    return self.place(e);
-                }
-                for p in ast.lists.iter::<DeclId>(r.params) {
-                    self.stack.extend(ast.decls.get(p).ty().map(Work::Type));
-                }
-                for req in ast.templates.requirements(r) {
-                    match *req {
-                        Requirement::Simple(s) | Requirement::Nested(s) => {
-                            self.stack.push(Work::Expr(s));
-                        }
-                        Requirement::Type(t, _) => self.stack.push(Work::Type(t)),
-                        Requirement::Compound { expr, constraint, .. } => {
-                            self.stack.push(Work::Expr(expr));
-                            self.stack.extend(constraint.map(Work::Expr));
-                        }
-                    }
-                }
-            }
-            K::CXXSpliceExpr => {
-                self.stack.extend(exprs.splice_template_args(e).map(Work::Args));
-                self.stack.push(Work::Expr(exprs.splice_operand(e)));
-                self.stack.extend(exprs.splice_base(e).map(|(b, _)| Work::Expr(b)));
-            }
-            K::CXXReflectExpr => {
-                if let Some(v) = exprs.reflect_value(e) {
-                    self.out.extend([Tag::Value as u32, v.raw()]);
-                }
-                if let Some(name) = exprs.reflect_dependent_name(e) {
-                    self.stack.push(Work::Expr(name));
-                    return;
-                }
-                self.stack.extend(ast.templates.expr_targs.get(e).copied().map(Work::Args));
-                self.stack.extend(ast.templates.expr_nns.get(e).copied().map(Work::Nns));
-                match ast.reflect_operand(e) {
-                    Reflectee::Type(t) => self.stack.push(Work::Type(t)),
-                    Reflectee::Template(t) => self.stack.push(Work::Template(t)),
-                    Reflectee::Decl(d) | Reflectee::Namespace(d) | Reflectee::NamespaceAlias(d) => {
-                        self.decl(d);
-                    }
-                    Reflectee::Null
-                    | Reflectee::Value(_)
-                    | Reflectee::Object(_)
-                    | Reflectee::BaseSpec(..)
-                    | Reflectee::DataMemberSpec(_)
-                    | Reflectee::Annotation(_)
-                    | Reflectee::FnParam(..) => self.place(e),
-                }
-            }
+            K::RequiresExpr => self.requires(e),
 
-            // ----- no rule: equal only at the same place
-            K::GenericSelectionExpr => {
-                if let GenericControl::Type(t, _) = exprs.generic_control(e, &ast.lists) {
-                    self.stack.push(Work::Type(t));
-                }
-                for a in exprs.generic_assocs(e, &ast.lists) {
-                    self.stack.extend(a.ty.map(Work::Type));
-                }
-                self.place(e);
-            }
-            K::LambdaExpr => {
-                self.decl(exprs.lambdas.get(exprs.lambda_id(e)).closure);
-                self.place(e);
-            }
-            // Its statements are not walked: each substitution builds its own.
-            K::StmtExpr => {
-                self.out.extend([Tag::Place as u32, exprs.stmt_expr_body(e).raw()]);
-                self.place(e);
-            }
-            K::VAArgExpr | K::ConvertVectorExpr => {
-                self.stack.push(Work::Type(written(e)));
-                self.place(e);
-            }
+            // ----- no rule: equal to the very same expression only
             K::UserDefinedLiteral
             | K::ImaginaryLiteral
             | K::EmbedExpr
@@ -771,15 +1132,102 @@ impl Walk<'_> {
             | K::SubstNonTypeTemplateParmPackExpr
             | K::FunctionParmPackExpr
             | K::CXXInheritedCtorInitExpr
+            | K::CXXDefaultInitExpr
+            | K::ArrayInitLoopExpr
+            | K::ArrayInitIndexExpr
+            | K::NoInitExpr
+            | K::OpaqueValueExpr
+            | K::ExprWithCleanups
+            | K::CXXStdInitializerListExpr
+            | K::DesignatedInitUpdateExpr
+            | K::PseudoObjectExpr
+            | K::LambdaExpr
+            | K::StmtExpr
+            | K::AddrLabelExpr
             | K::CoawaitExpr
             | K::DependentCoawaitExpr
             | K::CoyieldExpr
             | K::ChooseExpr
+            | K::VAArgExpr
             | K::AtomicExpr
             | K::ShuffleVectorExpr
+            | K::ConvertVectorExpr
             | K::ExtVectorElementExpr
+            | K::GenericSelectionExpr
+            | K::CXXReflectExpr
+            | K::CXXSpliceExpr
             | K::RecoveryExpr
-            | K::CXXExpansionSelectExpr => self.place(e),
+            | K::CXXExpansionSelectExpr
+            | K::IntegerPackExpr => self.limit(e.raw()),
+        }
+    }
+
+    /// The designator of a dependent `offsetof`, as written. The indices are
+    /// the expression's operands.
+    fn offsetof_pattern(&mut self, parts: &[OffsetofComponent]) {
+        self.emit(&[parts.len() as u32]);
+        for p in parts {
+            let name = match *p {
+                OffsetofComponent::Field { name, start: _, end: _ } => name.index() + 1,
+                OffsetofComponent::Index { index: _, start: _, end: _ } => 0,
+            };
+            self.emit(&[name]);
+        }
+    }
+
+    /// The members another `offsetof` names; the bases between follow.
+    fn offsetof_nodes(&mut self, nodes: &[OffsetofNode]) {
+        self.emit(&[nodes.len() as u32]);
+        for n in nodes {
+            match *n {
+                OffsetofNode::Field { field, start: _, end: _ } => self.decl(field),
+                OffsetofNode::Base { class: _ }
+                | OffsetofNode::Index { position: _, start: _, end: _ } => self.emit(&[0]),
+            }
+        }
+    }
+
+    fn requires(&mut self, e: ExprId) {
+        let ast = self.ast;
+        // The body is a declaration of its own that holds the parameters.
+        let Some(r) = ast.requires_of(e) else { return self.limit(e.raw()) };
+        let reqs = ast.templates.requirements(r);
+        self.emit(&[ast.lists.len(r.params) as u32]);
+        for p in ast.lists.iter::<DeclId>(r.params) {
+            if let Some(q) = self.opt(ast.decls.get(p).ty()) {
+                self.push(Work::Type(q));
+            }
+        }
+        self.emit(&[reqs.len() as u32]);
+        // Substitution keeps the answer and drops the requirements: then the
+        // answer and the place where they are written are what is left. (The
+        // answer is not compared beside the requirements: it follows.)
+        if reqs.is_empty() {
+            self.emit(&[ast.exprs.satisfied(e).map_or(2, u32::from)]);
+            self.emit(&[ast.begin_loc(e).to_raw()]);
+        }
+        for req in reqs {
+            match *req {
+                Requirement::Simple(x) => {
+                    self.emit(&[0]);
+                    self.push(Work::Expr(x));
+                }
+                Requirement::Nested(x) => {
+                    self.emit(&[1]);
+                    self.push(Work::Expr(x));
+                }
+                Requirement::Type(t, _) => {
+                    self.emit(&[2]);
+                    self.push(Work::Type(t));
+                }
+                Requirement::Compound { expr, noexcept, constraint } => {
+                    self.emit(&[3, u32::from(noexcept.is_some())]);
+                    self.push(Work::Expr(expr));
+                    if let Some(c) = self.opt(constraint) {
+                        self.push(Work::Expr(c));
+                    }
+                }
+            }
         }
     }
 }

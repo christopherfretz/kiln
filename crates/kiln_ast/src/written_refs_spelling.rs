@@ -19,7 +19,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use crate::ids::{ArgListId, QualType, TypeId};
 use crate::types::{ArgView, Nns, TypeContext, TypeOfOperand, TypeView};
 
-use super::named::named_decls;
+use super::named::Named;
 use super::{RootTag, SubstKeyId, SubstKind, WrittenRefs};
 
 /// What a key's opening site knew of the template-id it converted
@@ -68,8 +68,8 @@ impl KeySpelling {
     ///   (depth, index, pack-ness, and a constant parameter's type), or by
     ///   where it is written, and not by its name;
     /// - have their `decltype` operands at the same source positions;
-    /// - name the same declarations ([`named_decls`]): two typedefs of one
-    ///   name print alike and are two.
+    /// - name the same ([`Named`]): a text does not say which `h` a call
+    ///   finds, nor what a `...` stands for.
     ///
     /// The key fixes the canonical arguments, so nothing a run makes can
     /// depend on a parameter's name (WP-5693). How the arguments were
@@ -83,7 +83,8 @@ impl KeySpelling {
         let ((a, at), (b, bt)) = (printed(ast, self), printed(ast, other));
         at == bt
             && crate::types::same_but_parm_names(&a, &b, |p, q| ast.same_written_parm(p, q))
-            && named_decls(ast, self.args, self.root) == named_decls(ast, other.args, other.root)
+            && Named::of(ast, self.args, self.root)
+                .same_as(ast, &Named::of(ast, other.args, other.root))
     }
 }
 

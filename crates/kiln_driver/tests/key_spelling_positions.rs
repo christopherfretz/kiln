@@ -12,6 +12,7 @@
 //! through that entry; its records come from a keys-only parse too.
 #![forbid(unsafe_code)]
 
+mod key_spelling_rows;
 mod scratch;
 
 use std::fmt::Write as _;
@@ -1638,10 +1639,10 @@ fn cxx26(dir: &Path, body: &str) -> Vec<(String, String, bool)> {
 
 /// Uses whose comparison reads a place, and whether a module that holds them
 /// gets a declaration image.
-const PLACES: &[(&str, bool)] = &[
-    ("firstn<A, requires { A(); }>", false),
-    ("first<A, decltype(A())>", true),
-    ("firstn<A, sizeof((A[]){1})>", false),
+const PLACES: &[(&str, bool, bool)] = &[
+    ("firstn<A, requires { A(); }>", false, true),
+    ("first<A, decltype(A())>", true, true),
+    ("firstn<A, sizeof((A[]){1})>", false, false),
 ];
 
 /// A place read from a PCH, from a replayed module and from a module's image
@@ -1652,7 +1653,7 @@ const PLACES: &[(&str, bool)] = &[
 fn a_place_is_one_place_in_a_pch_and_in_a_module() {
     let dir = scratch("spelling-places");
     let (first, again) = ("f<int, char> *x;", "f<int, long> *y;");
-    for &(u, has_image) in PLACES {
+    for &(u, has_image, counts) in PLACES {
         let f = |name: &str| format!("template <class A, class B> using {name} = bs<{u}>;");
         let decls = format!("{SHARED}{SHARED_DROPS}{}\n", f("f"));
         std::fs::write(dir.join("t.h"), format!("{decls}extern {first}\n")).unwrap();
@@ -1661,9 +1662,10 @@ fn a_place_is_one_place_in_a_pch_and_in_a_module() {
         let base = ["-std=c++20", TARGET];
         let mk = ["-fkiln-written-ref-keys", "-x", "c++-header", "t.h", "-o", "t.pch"];
         kiln(&dir, &[&base[..], &mk].concat());
-        for (user, real) in
-            [(again.to_owned(), false), (format!("{} {}", f("g"), again.replace("f<", "g<")), true)]
-        {
+        for (user, real) in [
+            (again.to_owned(), false),
+            (format!("{} {}", f("g"), again.replace("f<", "g<")), counts),
+        ] {
             std::fs::write(dir.join("use.cpp"), format!("{user}\n")).unwrap();
             let read = ["-fkiln-dump-written-ref-spellings", "-fsyntax-only", "-v"];
             let o = kiln(&dir, &[&base[..], &read, &["-include-pch", "t.pch", "use.cpp"]].concat());
@@ -1692,7 +1694,7 @@ fn a_place_is_not_in_a_record() {
     let uses = PLACES
         .iter()
         .enumerate()
-        .map(|(i, (u, _))| {
+        .map(|(i, (u, ..))| {
             format!(
                 "template <class A, class B> bs<{u}> f{i}(A);
                  template <class A, class B> bs<{u}> g{i}(A);
@@ -1723,4 +1725,144 @@ fn a_place_is_not_in_a_record() {
         dumps.push((pch.stdout, text.stdout));
     }
     assert_eq!(dumps[0], dumps[1]);
+}
+
+/// What the rows' forms are written with, on top of a head that has `bs` and
+/// `first`.
+const ROWS: &str = "\
+template <class T, int N> using firstn = T;
+template <class T, template <class...> class X> using firstx = T;
+";
+/// What the forms name, besides a row's own declarations.
+const NAMED: &str = "\
+namespace z {
+  struct K { int m; int n; K(); K(int); K(int, int); };
+  extern K k;
+  struct M { int a; int b; int x[4]; };
+  struct S { };
+  union U { int a; int b; };
+}
+";
+
+/// The use of `bs` by the template parameter `p` that prints `...` for the
+/// expression `x`: a conditional with an omitted operand has no text.
+fn hidden(p: &str, x: &str) -> String {
+    format!("bs<firstn<{p}, (sizeof(({x})) ?: 1) + sizeof({p})>>")
+}
+
+/// Checks the one record of `bs`'s key in `body`, at 22 its alias's and at 19
+/// the default argument's, which a parse with keys only compares there too.
+fn check_row(dir: &Path, what: &str, std: u32, body: &str, real: bool) {
+    let file = dir.join("t.cpp");
+    let std = format!("-std=c++{std}");
+    for (compat, head, key) in [(22, HEAD, "alias:bs"), (19, SHARED, "default:bs")] {
+        std::fs::write(&file, format!("{head}{ROWS}{body}\n")).unwrap();
+        let level = format!("-fclang-compat={compat}");
+        let r = parse(&[&std, TARGET, &level, "-w", "-fsyntax-only", file.to_str().unwrap()]);
+        // An instantiated row has the pattern's key and `int`'s.
+        let l: Vec<_> = r.iter().filter(|r| r.0 == key).collect();
+        assert!(!l.is_empty(), "{what} at {compat}: no {key}: {r:?}");
+        let texts: std::collections::BTreeSet<_> = l.iter().map(|r| &r.1).collect();
+        assert_eq!(texts.len(), l.len(), "{what} at {compat}: {l:?}");
+        assert_eq!(l.iter().any(|r| r.2), real, "{what} at {compat}: {l:?}");
+    }
+}
+
+/// Each thing that the comparison reads, on its own: the two forms print one
+/// text. A walk that does not read it fails the row (the pull request says how
+/// that was shown).
+#[test]
+fn every_part_of_a_form_counts() {
+    let dir = scratch("spelling-parts");
+    for (what, decls, [p, q], [x, y], real) in key_spelling_rows::PAIRS {
+        let (x, y) = (hidden("A", &x.replace('$', "A")), hidden("R", &y.replace('$', "R")));
+        let body = format!(
+            "{NAMED}{decls}
+             namespace p {{ {p} template <class A> {x} f(A &&); }}
+             namespace q {{ {q} template <class R> {y} f(R &&); }}"
+        );
+        check_row(&dir, what, 20, &body, *real);
+    }
+}
+
+#[test]
+fn every_part_of_a_unit_counts() {
+    let dir = scratch("spelling-units");
+    for &(what, std, unit, real) in key_spelling_rows::UNITS {
+        let mut body = NAMED.to_owned();
+        for (i, part) in unit.split('$').enumerate() {
+            match part.split_once(':') {
+                Some((p, x)) if i % 2 == 1 => body += &hidden(p, x),
+                _ => body += part,
+            }
+        }
+        check_row(&dir, what, std, &body, real);
+    }
+}
+
+/// The programs that an edit of one declaration parts, with the parameters
+/// under two names and under one.
+#[test]
+fn an_edit_that_parts_two_forms_marks_the_record() {
+    let dir = scratch("spelling-edits");
+    for &(what, unit, real) in key_spelling_rows::EDITS {
+        for (a, b) in [("A", "R"), ("A", "A")] {
+            check_row(&dir, what, 20, &unit.replace("@1", a).replace("@2", b), real);
+        }
+    }
+}
+
+/// A form is read to its end, however deep: here one number, 70 levels down.
+#[test]
+fn a_difference_deep_in_a_form_marks_the_record() {
+    let dir = scratch("spelling-deep");
+    for (last, real) in [("3", true), ("2", false)] {
+        let deep = |x: &str| format!("{}{x}{}", "(".repeat(70), " + 1)".repeat(70));
+        let body = format!(
+            "template <class A> {} f(A &&);
+             template <class R> {} g(R &&);",
+            hidden("A", &deep("2")),
+            hidden("R", &deep(last))
+        );
+        check_row(&dir, "70 levels", 20, &body, real);
+    }
+}
+
+/// One typedef, declared twice with one name and one type: an attribute that
+/// changes no answer leaves the record unmarked, any other one marks it.
+#[test]
+fn an_attribute_of_a_typedef_counts_unless_it_is_known_to_be_harmless() {
+    let dir = scratch("spelling-attributes");
+    for (attr, real) in [
+        ("nodebug", false),
+        ("unused", false),
+        ("deprecated", false),
+        ("aligned(4)", true),
+        ("may_alias", true),
+        // Not an attribute of the typedef: the type is another one.
+        ("vector_size(16)", false),
+        ("annotate(\"a\")", true),
+    ] {
+        // On the typedef that is used, and on one it is made of.
+        for t in [
+            format!("typedef int t __attribute__(({attr}));"),
+            format!("typedef int u __attribute__(({attr})); typedef u *t;"),
+        ] {
+            let body = format!(
+                "namespace p {{ {t} template <class A> bs<first<A, t>> f(A &&); }}
+                 namespace q {{ {t} template <class A> bs<first<A, t>> f(A &&); }}"
+            );
+            check_row(&dir, &t, 20, &body, real);
+        }
+    }
+    let two = |p: &str, q: &str| {
+        format!(
+            "namespace p {{ {p} template <class A> bs<first<A, t>> f(A &&); }}
+             namespace q {{ {q} template <class A> bs<first<A, t>> f(A &&); }}"
+        )
+    };
+    let t = "typedef int t [[maybe_unused]];";
+    check_row(&dir, t, 20, &two(t, t), false);
+    let t = "typedef int t __attribute__((vector_size(16)));";
+    check_row(&dir, t, 20, &two(t, &t.replace("16", "8")), true);
 }

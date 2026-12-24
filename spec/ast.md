@@ -24167,32 +24167,48 @@ name of a declaration without a template position (a function parameter), and
 a `decltype` operand at another source position flag the record. A canonical template template parameter does not hold its
 own list and so never equals a named one, which can flag a key at compat 19.
 
-Two texts that print alike can name different declarations, so the
-comparison also reads which declarations each one names
-(`written_refs_named.rs`): with `namespace p { typedef int t; }` and
-`namespace q { typedef long t; }`, `bs<first<A, t>>` in a template of `p` and
-in one of `q` spell one key and print one text, and the record is flagged. It
-lists, in one order, every type name, class, enumeration, template, concept,
-function, variable, constant, enumerator, member and namespace alias that the
-text of the arguments and the root names, inside expressions too. Only what
-the printer writes counts: a substituted argument that is not dependent prints
-its canonical type (`char *`, not `remove_cvref_t<char *&>`), a deduced type
-the type it was deduced to, an array its size as a number, and a name behind
-such a text is no difference:
+Two texts that print alike can mean different things, so the comparison also
+walks both forms (`written_refs_named.rs`): with
+`namespace p { typedef int t; }` and `namespace q { typedef long t; }`,
+`bs<first<A, t>>` in a template of `p` and in one of `q` spell one key and
+print one text, and the record is flagged. The walk is **total and fails
+closed**. It takes every expression header, side record, type, qualifier,
+template name and argument apart without a catch-all, so a new field or kind
+does not compile until it is compared or named with the reason why it is not;
+a form that has no rule is equal to the very same node only (the interned type,
+the one expression); and a walk that reaches a million nodes gives up and
+counts as a difference. It goes as deep as the form does, on a stack of its
+own. A field stays out for one reason only: that it follows from what is
+compared (the kind of an implicit cast from its two types), so that an edit
+which parts two runs by it parts them by the other too. The rules that say more
+than "every part counts":
 
 - a declaration is its first declaration, so a redeclaration is the same;
 - a typedef or alias counts by its name and the canonical type it denotes,
   wherever it is declared; functions, variables, classes and templates count
   strictly. Two typedefs of one name and one type, or a member typedef of two
   specializations, do not flag the key (libstdc++'s classes hold many:
-  `iterator`, `value_type`);
-- a function parameter is where it is written and its type, a class
-  specialization its template and its arguments. Like all of these it is a
-  property of one spelling, so whether a key is flagged does not depend on
-  which of its runs made the record;
-- a name whose lookup found a set (`h(A())`) is that set, by first
-  declarations, without order or repetition: a function declared between two
-  uses makes two sets, since another one can be chosen;
+  `iterator`, `value_type`). An attribute can make a typedef say more than its
+  canonical type does: `alignof(t)` is 16 for
+  `typedef int t __attribute__((aligned(16)))`, for a typedef of `t`, and for
+  what a typedef of `t *` points to. A typedef that has an attribute, or is
+  made of one that has, therefore counts by its declaration. The attributes
+  **that are ignored** are a closed list, so one that is not on it counts:
+  `nodebug` (which debug information is written), `maybe_unused` and `unused`
+  (a warning about a name without a use), `deprecated` (a warning at a use);
+  none of them is part of an expression's or a type's meaning. `vector_size`
+  needs no such rule: it is no attribute of the typedef but makes another type,
+  which is compared as one;
+- a function parameter is its canonical type, the depth of its function scope
+  and its index: a parameter of a redeclaration, of a friend declaration and of
+  a definition outside the class is the one of the first declaration;
+- `this` and `*this` count by their class;
+- a name, an operator or a member whose lookup found a set (`h(A())`,
+  `k + A()`, `this->h(A())`) is that set, by first declarations, without order
+  or repetition, each with the class whose using-declaration it came through: a
+  function declared between two uses makes two sets, since another one can be
+  chosen. A comparison that is written `a != b` and made of an `==` counts by
+  that `==`;
 - a name that came through a using-declaration is its target and the scope
   of the using-declaration (a type name is its type, however it was found);
 - a template template parameter also counts the default arguments of its own
@@ -24203,23 +24219,42 @@ such a text is no difference:
   instantiation names what was found: with a member template `b` in each of
   two namespaces, `bs<first<int, typename b<T>::m::x>>` prints one text in
   both and is flagged, since `b` is two declarations;
-- `__builtin_offsetof` prints `...` (WP-5738) and counts by its type and
-  members;
-- where the text leaves something out, what it leaves out counts:
-  `sizeof...(U)` of a pack with elements by its value, `N...[0]` by the
-  element, a substituted constant whose text does not tell its type (`1` for
-  a `short`, `nullptr` for an `int *`) by that type, a requires-expression
-  whose requirements substitution dropped (`requires { }`) by its answer and
-  the place where it is written, and an expression printed as `...` (a
-  compound literal, `x ?: y`, `throw`, `typeid`) by its place and the values
-  and types in it. A place is compared inside one parse and never stored. For
-  a `short` parameter a written `vt<1>` and a substituted `vt<N>` are thereby
-  flagged without need, as they are for a `long` one, where the texts differ;
-- an expression kind without a rule (a lambda, a statement expression, a
-  generic selection) is equal only to one written at the same place, with the
-  same values and types in it. The walk names every kind of expression, type,
-  qualifier, template name and argument, so a kind added later does not
-  compile until it has a rule.
+- what substitution replaced is gone: an argument that is not dependent counts
+  by its canonical type, as it prints (`char *`, not
+  `remove_cvref_t<char *&>`), unless it keeps an alignment; a constant that
+  replaced a parameter is that constant;
+- a converted constant argument that is a literal is its value and the type it
+  was converted to: for a `long` parameter, `1` and `1L` are one argument;
+- a requires-expression whose requirements substitution dropped
+  (`requires { }`) counts by its answer and the place where it is written, a
+  place that is compared inside one parse and never stored.
+
+**Without a rule** (flagged when the two nodes are not one, so possibly without
+need; no key of the headers of libstdc++ 13 and 14 or of libc++ is flagged for
+one of them):
+
+- expressions: a literal with a user-defined or imaginary suffix, `#embed`,
+  `__func__`, `__builtin_LINE()` and its like, a default argument that holds
+  one, a lambda, a statement expression, a coroutine operator, a generic
+  selection, `__builtin_choose_expr`, `va_arg`, `__builtin_shufflevector`,
+  `__builtin_convertvector`, a named vector element, an atomic builtin,
+  `__integer_pack`, a label's address, a reflection or a splice, a
+  `std::initializer_list` made from braces, an expression that destroys
+  temporaries at its end, a temporary whose lifetime a variable extends, a
+  member of an enclosing class template found before the class is known, and a
+  pack of which only a part is substituted;
+- types: `_BitInt`, vectors other than GCC's, variable array types, address
+  spaces, attributed types, a placeholder type, a pack expansion of which only
+  an outer pack is substituted; an exception specification `throw(X)` and one
+  that is not instantiated;
+- template names: a dependent operator template (`T::template operator+`), a
+  template template parameter in canonical form or replaced by its argument, a
+  template found through a using-declaration, a splice.
+
+**What the tree does not keep** cannot be compared: `new decltype(auto)(1)`
+is `new int(1)`, a conversion function named with a type that does not depend
+on a parameter is that function, and a destructor's qualifier is dropped unless
+it is dependent. The two forms mean the same.
 
 The flag says that two runs of one parse spelled the key differently. It is no
 part of the key's account and does not enter `cert=`: a flagged key can read
