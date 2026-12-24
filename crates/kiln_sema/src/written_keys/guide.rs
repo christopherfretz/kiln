@@ -58,9 +58,9 @@ impl Sema<'_, '_> {
         let extent = self.begin_member_extent(self.ast.tu, observed);
         // The two bits are read under the extent, so that a pending one
         // (WP-5121) leaves the guide's own bit pending.
-        let class_missed = self.guide_source_missed(class);
-        let ctor_missed = ctor.is_some_and(|c| self.guide_source_missed(c));
-        let outer = self.inst_template(class) != class;
+        let class_missed = self.guide_source_missed(class) && !kiln_ast::mutant::kiln_mut("i-class");
+        let ctor_missed = ctor.is_some_and(|c| self.guide_source_missed(c)) && !kiln_ast::mutant::kiln_mut("i-ctor");
+        let outer = self.inst_template(class) != class && !kiln_ast::mutant::kiln_mut("ii");
         if let Some(e) = self.key_scopes.extents.last_mut() {
             e.kind = ExtentKind::Guide { outer, missed: class_missed || ctor_missed };
         }
@@ -100,7 +100,7 @@ impl Sema<'_, '_> {
                 .ast
                 .instantiated_from(first)
                 .map(|f| self.ast.first(f))
-                .filter(|&f| f != first);
+                .filter(|&f| f != first && !kiln_ast::mutant::kiln_mut("chain"));
         }
         // A longer chain is not read to its end: a bit there would be lost.
         true
@@ -129,7 +129,7 @@ impl Sema<'_, '_> {
     /// specialization, whose own clause the guide checks without the
     /// enclosing arguments (WP-5676).
     pub(super) fn guide_account_withheld(&self, g: DeclId) -> bool {
-        if !self.templ.ctad_origin.contains_key(&g) {
+        if !self.templ.ctad_origin.contains_key(&g) || kiln_ast::mutant::kiln_mut("withheld") {
             return false;
         }
         let Some(f) = self.pattern_of(g) else { return false };
