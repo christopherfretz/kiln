@@ -28,10 +28,11 @@
 //! key is carried whole or left out and counted: the importer then lists
 //! it as a gap, since it does not make the key again.
 
-use super::body::PARAM;
+use super::body::{PARAM, PSEUDO_DTOR_LEFT_OUT};
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
 use crate::written_keys::{LateEdge, LateNode};
+use kiln_ast::expr::ExprKind;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
@@ -50,7 +51,10 @@ use kiln_ast::written_refs::{
     TemplateIdRecognitionBasis, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
     UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
-use kiln_ast::written_refs::{CallerEvent, FormedType, InstReach, LookupMark, MARK_IMPORTED};
+use kiln_ast::written_refs::{
+    CallerEvent, DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer,
+    FormedType, InstReach, LookupMark, MARK_IMPORTED,
+};
 use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -110,6 +114,9 @@ const REF_PATH_BYTES: usize = 4 + 1;
 const PATTERN_PATH_BYTES: usize = 8 + 1;
 const DECLARED_BYTES: usize = 2 * 4;
 const FORMED_BYTES: usize = 2 * 4 + 1;
+/// The smallest definition-only record and one of its routes.
+const DEF_ONLY_BYTES: usize = 4 + 3 + 4;
+const DEF_ONLY_ROUTE_BYTES: usize = 3 * 4;
 /// `formed` kinds (spec/ast.md §18.12.10 (b), WP-5450).
 const FORMED_CLASS: u8 = 0;
 const FORMED_DEPENDENT: u8 = 1;
@@ -117,6 +124,7 @@ const FORMED_NO_CLASS: u8 = 2;
 const FORMED_FAILED: u8 = 3;
 const PROTO_PARAM_BYTES: usize = 4 * 4 + 5 + 2 + 2;
 const DTOR_COMPANION_BYTES: usize = 2 * 4;
+const PSEUDO_DTOR_BYTES: usize = 3 * 4;
 const STMT_ORD_ROUTE_BYTES: usize = 3 * 4;
 const STMT_UDIR_BYTES: usize = 3 * 4;
 const STMT_ORIGIN_BYTES: usize = 2 * 4;
@@ -153,6 +161,22 @@ pub(super) struct AdlSetRec {
     list: Vec<u32>,
     bringer_ends: Vec<u32>,
     bringers: Vec<u32>,
+}
+
+/// The definition-only routes of one entry (spec/ast.md §18.16.9,
+/// WP-5764). The namespace steps are written out: nothing here refers to
+/// the pools of the proven routes.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(super) struct DefOnlyRec {
+    entry: u32,
+    /// Index in [`DefOnlySite::ALL`].
+    site: u8,
+    /// Index in [`DependentBaseAnswer::ALL`].
+    base: u8,
+    /// `ROUTES_COMPLETE`, `ROUTES_AMBIGUOUS`.
+    flags: u8,
+    /// `(found, scope, steps)` declaration words.
+    routes: Vec<(u32, u32, Vec<QualStepRec>)>,
 }
 
 /// One lookup route in a route set: `tag` (`0 = Ordinary`, `1 = AdlNamespace`,
@@ -400,6 +424,9 @@ pub(super) struct RefsRec {
     /// (spec/ast.md §18.12.10 (b), WP-5450). A class the image does not
     /// carry is written `FORMED_DEPENDENT` (fail closed).
     formed: Vec<(u32, u8, u32)>,
+    /// The definition-only routes of member-access qualifier components,
+    /// strictly sorted by entry (spec/ast.md §18.16.9, WP-5764).
+    def_only: Vec<DefOnlyRec>,
     /// Carried function-prototype `ParmVar`s and their canonical text-owning
     /// declarations (spec/ast.md §18.3.2, WP-4702).
     proto_params: Vec<ProtoParamRec>,
@@ -407,6 +434,11 @@ pub(super) struct RefsRec {
     /// `Member`/`Expr` rows (`[companion, primary]`, strictly sorted in both
     /// columns with `primary < companion`; spec/ast.md §18.4, WP-4721).
     dtor_companions: Vec<[u32; 2]>,
+    /// The written qualifier and the destroyed type's name of each carried
+    /// pseudo-destructor written with a qualifier (`[expr, component, name]`,
+    /// strictly sorted by `expr`): `component` is an entry or [`Q_SPEC`],
+    /// `name` an entry or [`NONE`] (spec/ast.md §18.11.1, WP-5579).
+    pseudo_dtors: Vec<[u32; 3]>,
     /// Dependent range-for ordinary lookup routes (`[stmt_word, cand_word, route_set_idx]`,
     /// sorted; spec/ast.md §18.15.2, WP-4786).
     stmt_ord_routes: Vec<[u32; 3]>,
@@ -930,6 +962,40 @@ impl Writer<'_, '_, '_> {
         })
     }
 
+    fn ref_qual_step(&self, step: QualStep) -> Option<QualStepRec> {
+        match step {
+            QualStep::Udir(d) => self.ref_word(d).map(QualStepRec::Udir),
+            QualStep::Inline(d) => self.ref_word(d).map(QualStepRec::Inline),
+            QualStep::AnonRecord(d) => self.ref_word(d).map(QualStepRec::AnonRecord),
+        }
+    }
+
+    /// The definition-only routes of `entry`, incomplete when the image
+    /// does not carry a declaration they name: they are no evidence that
+    /// would be worth refusing the image for.
+    fn ref_def_only(&self, entry: u32, set: &DefOnlyRoutes) -> DefOnlyRec {
+        let routes: Option<Vec<_>> = set
+            .routes
+            .iter()
+            .map(|r| {
+                let steps = r.steps.iter().map(|&step| self.ref_qual_step(step));
+                Some((
+                    self.ref_word(r.found)?,
+                    self.ref_word(r.scope)?,
+                    steps.collect::<Option<_>>()?,
+                ))
+            })
+            .collect();
+        let (site, base) = (set.site as u8, set.object_dependent_base as u8);
+        match routes {
+            Some(routes) if set.complete => {
+                let flags = ROUTES_COMPLETE | if set.ambiguous { ROUTES_AMBIGUOUS } else { 0 };
+                DefOnlyRec { entry, site, base, flags, routes }
+            }
+            _ => DefOnlyRec { entry, site, base, flags: 0, routes: Vec::new() },
+        }
+    }
+
     fn ref_qual_path(
         &self,
         path: QualPath,
@@ -948,11 +1014,7 @@ impl Writer<'_, '_, '_> {
             .written_refs
             .qual_path_steps(path)
             .iter()
-            .map(|&step| match step {
-                QualStep::Udir(d) => self.ref_word(d).map(QualStepRec::Udir),
-                QualStep::Inline(d) => self.ref_word(d).map(QualStepRec::Inline),
-                QualStep::AnonRecord(d) => self.ref_word(d).map(QualStepRec::AnonRecord),
-            })
+            .map(|&step| self.ref_qual_step(step))
             .collect::<Option<Vec<_>>>()?;
         let i = out.route_qual_paths.len() as u32;
         out.route_qual_paths.push(steps);
@@ -1116,6 +1178,7 @@ impl Writer<'_, '_, '_> {
 
     /// The section (after every other: its declarations are records
     /// already written, its expressions those of bodies already walked).
+    #[allow(clippy::too_many_lines, reason = "one step per list of the section, in order")]
     pub(super) fn refs_section(&mut self) -> W<()> {
         const UNCARRIED: &str = "a written name of a declaration the image does not carry";
         if !self.s.ast.written_refs.is_on() {
@@ -1171,6 +1234,7 @@ impl Writer<'_, '_, '_> {
                 out.declared.push([entry, decl]);
             }
             out.formed.extend(t.formed(id).map(|f| self.formed_rec(entry, f)));
+            out.def_only.extend(t.def_only_routes(id).map(|set| self.ref_def_only(entry, set)));
             out.entries.push(EntryRec {
                 words,
                 role: r.role as u8,
@@ -1191,13 +1255,8 @@ impl Writer<'_, '_, '_> {
         self.ref_found(&map, &mut found_memo, &mut out)?;
         self.ref_groups(&mut out)?;
         self.ref_leads(&map, &mut out)?;
-        for &(companion, primary) in t.dtor_companions() {
-            match (map[companion.index()], map[primary.index()]) {
-                (NONE, NONE) => {}
-                (c, p) if c != NONE && p != NONE => out.dtor_companions.push([c, p]),
-                _ => return Err("a written destructor companion crossing the preamble boundary"),
-            }
-        }
+        self.ref_dtor_companions(&map, &mut out)?;
+        self.ref_pseudo_dtors(&map, &mut out)?;
         for &(head, lo, hi) in t.arg_lists() {
             let mut img_lo = NONE;
             let mut img_hi = 0u32;
@@ -1222,6 +1281,58 @@ impl Writer<'_, '_, '_> {
         self.ref_friend_heads(&map, &mut out)?;
         self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
+        Ok(())
+    }
+
+    /// The companion destructor `Type` rows and their primary rows
+    /// (spec/ast.md §18.4).
+    fn ref_dtor_companions(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
+        for &(companion, primary) in self.s.ast.written_refs.dtor_companions() {
+            match (map[companion.index()], map[primary.index()]) {
+                (NONE, NONE) => {}
+                (c, p) if c != NONE && p != NONE => out.dtor_companions.push([c, p]),
+                _ => return Err("a written destructor companion crossing the preamble boundary"),
+            }
+        }
+        Ok(())
+    }
+
+    /// The written qualifiers of the pseudo-destructors of the image's
+    /// bodies (spec/ast.md §18.11.1). One the image does not have, outside
+    /// the preamble the importer replays, fails the image, wherever it is
+    /// written: a type or another written form the image goes on without
+    /// (an array bound, a specialization's arguments), or a body it leaves
+    /// out. No place is excused, because what a body holds can reach the
+    /// importer another way: in a deduced return type, or in the arguments
+    /// of a specialization first named there. One in a type's expression
+    /// has failed the image already if the walk came to it
+    /// ([`super::body::BodyState::pseudo_dtor_refused`]).
+    fn ref_pseudo_dtors(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
+        const PREAMBLE: &str = "a pseudo-destructor qualified by a name of the preamble";
+        let entry = |id: WrittenRefId| match map[id.index()] {
+            NONE => Err(PREAMBLE),
+            w => Ok(w),
+        };
+        // The expression as written is the first at its location: one an
+        // instantiation made from it comes later, and shares its fate.
+        let mut written: FxHashSet<Loc> = FxHashSet::default();
+        for &(e, l) in self.s.ast.written_refs.pseudo_dtor_links() {
+            let at = self.s.ast.exprs.get(e).loc();
+            let first = written.insert(at);
+            let Ok(expr) = self.expr_word(e) else {
+                if first && !self.ref_in_preamble(at) {
+                    return Err(PSEUDO_DTOR_LEFT_OUT);
+                }
+                continue;
+            };
+            let component = match l.qualifier.link() {
+                QualLink::Entry(q) => entry(q)?,
+                _ => Q_SPEC,
+            };
+            let name = l.name.map_or(Ok(NONE), entry)?;
+            out.pseudo_dtors.push([expr, component, name]);
+        }
+        out.pseudo_dtors.sort_unstable();
         Ok(())
     }
 
@@ -2739,16 +2850,7 @@ fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
     }
     b.len(t.route_qual_paths.len());
     for path in &t.route_qual_paths {
-        b.len(path.len());
-        for &step in path {
-            let (tag, word) = match step {
-                QualStepRec::Udir(w) => (0, w),
-                QualStepRec::Inline(w) => (1, w),
-                QualStepRec::AnonRecord(w) => (2, w),
-            };
-            b.u8(tag);
-            b.u32(word);
-        }
+        encode_qual_steps(b, path);
     }
     b.len(t.route_sets.len());
     for rs in &t.route_sets {
@@ -2875,11 +2977,30 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         b.u8(kind);
         b.u32(decl);
     }
+    b.len(t.def_only.len());
+    for set in &t.def_only {
+        b.u32(set.entry);
+        b.u8(set.site);
+        b.u8(set.base);
+        b.u8(set.flags);
+        b.len(set.routes.len());
+        for (found, scope, steps) in &set.routes {
+            b.u32(*found);
+            b.u32(*scope);
+            encode_qual_steps(b, steps);
+        }
+    }
     encode_proto_params(b, &t.proto_params);
     b.len(t.dtor_companions.len());
     for &[companion, primary] in &t.dtor_companions {
         b.u32(companion);
         b.u32(primary);
+    }
+    b.len(t.pseudo_dtors.len());
+    for &[expr, component, name] in &t.pseudo_dtors {
+        b.u32(expr);
+        b.u32(component);
+        b.u32(name);
     }
     b.len(t.stmt_ord_routes.len());
     for &[stmt, cand, rs] in &t.stmt_ord_routes {
@@ -3363,17 +3484,7 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         t.route_chains.push(words);
     }
     for _ in 0..r.count(4)? {
-        let n = r.count(QUAL_STEP_BYTES)?;
-        let mut steps = Vec::with_capacity(n);
-        for _ in 0..n {
-            steps.push(match r.u8()? {
-                0 => QualStepRec::Udir(r.u32()?),
-                1 => QualStepRec::Inline(r.u32()?),
-                2 => QualStepRec::AnonRecord(r.u32()?),
-                _ => return bad("bad namespace lookup path step"),
-            });
-        }
-        t.route_qual_paths.push(steps);
+        t.route_qual_paths.push(decode_qual_steps(r)?);
     }
     for _ in 0..r.count(ROUTE_SET_BYTES)? {
         let flags = r.u8()?;
@@ -3507,6 +3618,33 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     Ok(Refs::Table(Box::new(t)))
 }
 
+fn encode_qual_steps(b: &mut Wr, steps: &[QualStepRec]) {
+    b.len(steps.len());
+    for &step in steps {
+        let (tag, word) = match step {
+            QualStepRec::Udir(w) => (0, w),
+            QualStepRec::Inline(w) => (1, w),
+            QualStepRec::AnonRecord(w) => (2, w),
+        };
+        b.u8(tag);
+        b.u32(word);
+    }
+}
+
+fn decode_qual_steps(r: &mut Rd<'_>) -> Res<Vec<QualStepRec>> {
+    let n = r.count(QUAL_STEP_BYTES)?;
+    let mut steps = Vec::with_capacity(n);
+    for _ in 0..n {
+        steps.push(match r.u8()? {
+            0 => QualStepRec::Udir(r.u32()?),
+            1 => QualStepRec::Inline(r.u32()?),
+            2 => QualStepRec::AnonRecord(r.u32()?),
+            _ => return bad("bad namespace lookup path step"),
+        });
+    }
+    Ok(steps)
+}
+
 #[allow(clippy::too_many_lines, reason = "decodes refs tail subtables in fixed wire order")]
 fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(REF_PATH_BYTES)? {
@@ -3521,6 +3659,15 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(FORMED_BYTES)? {
         t.formed.push((r.u32()?, r.u8()?, r.u32()?));
     }
+    for _ in 0..r.count(DEF_ONLY_BYTES)? {
+        let (entry, site, base, flags) = (r.u32()?, r.u8()?, r.u8()?, r.u8()?);
+        let n = r.count(DEF_ONLY_ROUTE_BYTES)?;
+        let mut routes = Vec::with_capacity(n);
+        for _ in 0..n {
+            routes.push((r.u32()?, r.u32()?, decode_qual_steps(r)?));
+        }
+        t.def_only.push(DefOnlyRec { entry, site, base, flags, routes });
+    }
     for _ in 0..r.count(PROTO_PARAM_BYTES)? {
         t.proto_params.push(ProtoParamRec {
             ctx: r.u32()?,
@@ -3534,6 +3681,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(DTOR_COMPANION_BYTES)? {
         t.dtor_companions.push([r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(PSEUDO_DTOR_BYTES)? {
+        t.pseudo_dtors.push([r.u32()?, r.u32()?, r.u32()?]);
     }
     for _ in 0..r.count(STMT_ORD_ROUTE_BYTES)? {
         t.stmt_ord_routes.push([r.u32()?, r.u32()?, r.u32()?]);
@@ -3886,6 +4036,26 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     Ok(())
 }
 
+/// The definition-only records name entries without routes, once each, and
+/// only a complete record lists routes or is ambiguous (spec/ast.md
+/// §18.16.9, WP-5764).
+fn def_only_ok(img: &Image, t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
+    t.def_only.windows(2).all(|w| w[0].entry < w[1].entry)
+        && t.def_only.iter().all(|set| {
+            t.entries.get(set.entry as usize).is_some_and(|e| e.words[8] == NONE)
+                && usize::from(set.site) < DefOnlySite::ALL.len()
+                && usize::from(set.base) < DependentBaseAnswer::ALL.len()
+                && set.flags & !(ROUTES_COMPLETE | ROUTES_AMBIGUOUS) == 0
+                && (set.flags & ROUTES_COMPLETE != 0 || (set.flags == 0 && set.routes.is_empty()))
+                && set.routes.iter().all(|(found, scope, steps)| {
+                    let mut seen = FxHashSet::default();
+                    word_ok(*found)
+                        && word_ok(*scope)
+                        && steps.iter().all(|&s| seen.insert(s) && qual_step_ok(img, s))
+                })
+        })
+}
+
 fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
     let d_ok = |w: u32| w == NONE || word_ok(w);
     let path_ok = |w: u32| w == NONE || (w as usize) < t.route_qual_paths.len();
@@ -3935,28 +4105,30 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
     ok_sets && ok_route_sets && ok_chains
 }
 
+fn is_namespace(img: &Image, w: u32) -> bool {
+    img.decls.get(w as usize).is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
+}
+
+fn qual_step_ok(img: &Image, step: QualStepRec) -> bool {
+    match step {
+        QualStepRec::Udir(w) => img
+            .decls
+            .get(w as usize)
+            .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. })),
+        QualStepRec::Inline(w) => is_namespace(img, w) && img.scopes.is_inline_namespace(w),
+        QualStepRec::AnonRecord(w) => super::anon::anon_class(img, w),
+    }
+}
+
 fn qual_paths_ok(img: &Image, t: &RefsRec) -> bool {
-    let namespace = |w: u32| {
-        img.decls.get(w as usize).is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
-    };
     let mut unique_paths = FxHashSet::default();
     t.route_qual_paths.iter().all(|path| {
         !path.is_empty() && unique_paths.insert(path.as_slice()) && {
             let mut seen = FxHashSet::default();
-            path.iter().all(|&step| {
-                seen.insert(step)
-                    && match step {
-                        QualStepRec::Udir(w) => img
-                            .decls
-                            .get(w as usize)
-                            .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. })),
-                        QualStepRec::Inline(w) => namespace(w) && img.scopes.is_inline_namespace(w),
-                        QualStepRec::AnonRecord(w) => super::anon::anon_class(img, w),
-                    }
-            })
+            path.iter().all(|&step| seen.insert(step) && qual_step_ok(img, step))
         }
     }) && t.route_sets.iter().flat_map(|set| &set.routes).all(|r| match r.tag {
-        4 => r.a == LEX_TU || namespace(r.a),
+        4 => r.a == LEX_TU || is_namespace(img, r.a),
         5 => member_route_class_ok(img, r.a),
         _ => true,
     })
@@ -4214,6 +4386,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     && has_tilde(companion)
                     && has_tilde(primary)
             });
+    let ok_pseudo_dtors = pseudo_dtors_ok(img, t, has_tilde);
     let place_produced: u8 = 0x80;
     let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
         && t.place_attempts.windows(2).all(|w| {
@@ -4368,7 +4541,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ref_paths_ok(img, t, &word_ok, ne)
         && ok_declared
         && ok_formed
+        && def_only_ok(img, t, &word_ok)
         && ok_dtor_companions
+        && ok_pseudo_dtors
         && ok_place_attempts
         && ok_deduction_inputs
         && ok_place_incomplete
@@ -4385,6 +4560,25 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     } else {
         bad("bad written references")
     }
+}
+
+/// The pseudo-destructor links: each of its own carried pseudo-destructor,
+/// a component before the `~` of a role a qualifier has, and the destroyed
+/// type's name after it, with its `~`.
+fn pseudo_dtors_ok(img: &Image, t: &RefsRec, has_tilde: impl Fn(u32) -> bool) -> bool {
+    let role = |entry: u32| t.entries.get(entry as usize).and_then(|e| RefRole::from_u8(e.role));
+    t.pseudo_dtors.windows(2).all(|w| w[0][0] < w[1][0])
+        && t.pseudo_dtors.iter().all(|&[expr, component, name]| {
+            img.bodies.exprs.get(expr as usize).is_some_and(|e| {
+                super::body::EXPR_KINDS.get(usize::from(e.kind))
+                    == Some(&ExprKind::CXXPseudoDestructorExpr)
+            }) && (component == Q_SPEC
+                || role(component).is_some_and(RefRole::supports_pseudo_dtor_qualifier))
+                && (name == NONE
+                    || role(name) == Some(RefRole::Type)
+                        && has_tilde(name)
+                        && (component == Q_SPEC || component < name))
+        })
 }
 
 /// The operator search records: a known operator and known flags; bits
@@ -4587,11 +4781,15 @@ fn keys_ok(
             return k.root.is_empty() && k.unaccounted != SUBST_NO_ACCOUNT;
         }
         if kind == SubstKind::PartialMatch {
+            // The slots after one that trapped an error but returned a result
+            // are substituted, so `Failed` can stand before or between the
+            // argument slots of a failed match (WP-5603).
             let failed = outcome == SubstOutcome::Failed;
-            if k.root.iter().skip_while(|x| matches!(x, SlotRec::Args(_))).any(|x| {
-                !matches!(x, SlotRec::Type(_) | SlotRec::NotReached(0))
-                    && (!failed || !matches!(x, SlotRec::Failed))
-            }) {
+            let failed_ok = |x: &SlotRec| failed && matches!(x, SlotRec::Failed);
+            let arg = |x: &SlotRec| matches!(x, SlotRec::Args(_)) || failed_ok(x);
+            let ty = |x: &SlotRec| matches!(x, SlotRec::Type(_) | SlotRec::NotReached(0));
+            let mut types = k.root.iter().skip_while(|x| arg(x));
+            if types.any(|x| !ty(x) && !failed_ok(x)) {
                 return false;
             }
         }
@@ -5012,6 +5210,7 @@ impl Sema<'_, '_> {
             };
             self.ast.written_refs.note_formed(pushed[entry as usize], f);
         }
+        self.image_def_only(t, &pushed, &dec);
         let spec_ids = self.image_specs(t, &pushed, (&dec, &set, &route_ids));
         self.image_spec_misses(t, &dec, &loc);
         self.mark_imported_specs(&spec_ids);
@@ -5041,6 +5240,14 @@ impl Sema<'_, '_> {
             self.ast
                 .written_refs
                 .set_dtor_companion(pushed[companion as usize], pushed[primary as usize]);
+        }
+        for &[expr, component, name] in &t.pseudo_dtors {
+            let qualifier = match component {
+                Q_SPEC => RefQualifier::SPECIFIER,
+                q => RefQualifier::entry(pushed[q as usize]),
+            };
+            let name = (name != NONE).then(|| pushed[name as usize]);
+            self.ast.written_refs.note_pseudo_dtor_link(cx.built.expr(expr), qualifier, name);
         }
         let mut found_ids = vec![None; t.found_sets.len()];
         self.image_found(t, &pushed, &dec, &mut found_ids);
@@ -5318,6 +5525,56 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn image_qual_step(
+        &self,
+        step: QualStepRec,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) -> Option<QualStep> {
+        Some(match step {
+            QualStepRec::Udir(w) => QualStep::Udir(dec(w)?),
+            QualStepRec::Inline(w) => QualStep::Inline(self.ast.first(dec(w)?)),
+            QualStepRec::AnonRecord(w) => QualStep::AnonRecord(self.ast.primary_context(dec(w)?)),
+        })
+    }
+
+    /// The definition-only routes of the image's entries (spec/ast.md
+    /// §18.16.9, WP-5764), incomplete where a declaration is not in the
+    /// importing unit.
+    fn image_def_only(
+        &mut self,
+        t: &RefsRec,
+        pushed: &[WrittenRefId],
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) {
+        for rec in &t.def_only {
+            let object = DefOnlyObject {
+                site: DefOnlySite::ALL[usize::from(rec.site)],
+                dependent_base: DependentBaseAnswer::ALL[usize::from(rec.base)],
+            };
+            let route = |(found, scope, steps): &(u32, u32, Vec<QualStepRec>)| {
+                Some(DefOnlyRoute {
+                    found: dec(*found)?,
+                    scope: self.ast.first(dec(*scope)?),
+                    steps: steps
+                        .iter()
+                        .map(|&step| self.image_qual_step(step, dec))
+                        .collect::<Option<_>>()?,
+                })
+            };
+            let set = match rec.routes.iter().map(route).collect::<Option<_>>() {
+                Some(routes) if rec.flags & ROUTES_COMPLETE != 0 => DefOnlyRoutes {
+                    site: object.site,
+                    object_dependent_base: object.dependent_base,
+                    complete: true,
+                    ambiguous: rec.flags & ROUTES_AMBIGUOUS != 0,
+                    routes,
+                },
+                _ => DefOnlyRoutes::incomplete(object),
+            };
+            self.ast.written_refs.set_def_only_routes(pushed[rec.entry as usize], set);
+        }
+    }
+
     fn image_qual_paths(
         &mut self,
         t: &RefsRec,
@@ -5328,15 +5585,7 @@ impl Sema<'_, '_> {
             .map(|path| {
                 let steps = path
                     .iter()
-                    .map(|&step| {
-                        Some(match step {
-                            QualStepRec::Udir(w) => QualStep::Udir(dec(w)?),
-                            QualStepRec::Inline(w) => QualStep::Inline(self.ast.first(dec(w)?)),
-                            QualStepRec::AnonRecord(w) => {
-                                QualStep::AnonRecord(self.ast.primary_context(dec(w)?))
-                            }
-                        })
-                    })
+                    .map(|&step| self.image_qual_step(step, dec))
                     .collect::<Option<Vec<_>>>()?;
                 Some(self.ast.written_refs.intern_qual_steps(&steps))
             })
@@ -6660,7 +6909,19 @@ mod tests {
             reason: FailReason::CHILD.raw(),
             after_failure: 0,
         });
-        partial.root[1] = SlotRec::Failed;
+        // An argument slot after a failed one, then a failed slot after a
+        // parameter type slot and after a not-reached one (WP-5603).
+        let (arg, ty) = (partial.root[0].clone(), partial.root[1].clone());
+        assert!(matches!((&arg, &ty), (SlotRec::Args(_), SlotRec::Type(_))));
+        partial.root = vec![
+            arg.clone(),
+            SlotRec::Failed,
+            arg,
+            ty,
+            SlotRec::Failed,
+            SlotRec::NotReached(0),
+            SlotRec::Failed,
+        ];
         partial.delegations[0].linked = true;
 
         let mut deduction = t.keys[1].clone();
@@ -6767,6 +7028,9 @@ mod tests {
             ("deduction of a non-template", |t| t.keys[3].template = LEX_TU),
             ("deduction without a numeric account", |t| t.keys[3].unaccounted = SUBST_NO_ACCOUNT),
             ("root on a deduction", |t| t.keys[3].root.push(SlotRec::Failed)),
+            ("a failed match's argument slot after a not-reached slot", |t| {
+                t.keys[2].root.swap(2, 3);
+            }),
             ("unknown delegated deduction step", |t| t.keys[1].delegations[0].extra = 0),
             ("delegated deduction index out of range", |t| t.keys[1].delegations[0].extra += 1),
             ("nonzero partial-match delegation payload", |t| t.keys[1].delegations[1].extra = 1),
@@ -7302,6 +7566,99 @@ mod tests {
         }
     }
 
+    /// WP-5764: definition-only routes keep their own steps and are refused
+    /// beside routes, with an unknown site form, answer or flag, and when an
+    /// incomplete record lists routes.
+    #[test]
+    fn def_only_routes_round_trip_and_validate() {
+        type Corrupt = (&'static str, fn(&mut RefsRec));
+        let mut img = with_ref_paths();
+        let dir = img.decls.len() as u32 - 1;
+        let t = table(&mut img);
+        assert_eq!(t.entries[0].words[8], NONE);
+        let route = (1, LEX_TU, vec![QualStepRec::Udir(dir)]);
+        t.def_only = vec![
+            DefOnlyRec { entry: 0, site: 2, base: 1, flags: ROUTES_COMPLETE, routes: vec![route] },
+            DefOnlyRec { entry: 3, site: 0, base: 0, flags: 0, routes: Vec::new() },
+        ];
+        t.entries[3].words[8] = NONE;
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        table(&mut img).def_only[0].flags |= ROUTES_AMBIGUOUS;
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let corrupt: [Corrupt; 12] = [
+            ("unsorted", |t| t.def_only.swap(0, 1)),
+            ("twice", |t| t.def_only[1].entry = 0),
+            ("past the entries", |t| t.def_only[1].entry = 4),
+            ("beside routes", |t| t.entries[0].words[8] = 0),
+            ("unknown site form", |t| t.def_only[0].site = 3),
+            ("unknown dependent-base answer", |t| t.def_only[1].base = 3),
+            ("unknown flag", |t| t.def_only[0].flags |= 4),
+            ("incomplete with routes", |t| t.def_only[0].flags = 0),
+            ("incomplete and ambiguous", |t| t.def_only[1].flags = ROUTES_AMBIGUOUS),
+            ("found past the records", |t| t.def_only[0].routes[0].0 = 1000),
+            ("non-directive step", |t| t.def_only[0].routes[0].2[0] = QualStepRec::Udir(0)),
+            ("repeated step", |t| {
+                let step = t.def_only[0].routes[0].2[0];
+                t.def_only[0].routes[0].2.push(step);
+            }),
+        ];
+        for (what, mutate) in corrupt {
+            let mut bad = img.clone();
+            mutate(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "{what}");
+            assert!(decode_with(&bytes, false).is_ok(), "{what}: skipped when recording off");
+        }
+    }
+
+    /// WP-5764: the writer and the importer keep `complete` and `ambiguous`.
+    /// No module file is written for the ill-formed unit an ambiguous record
+    /// needs, so the two are called directly.
+    #[test]
+    fn def_only_flags_survive_writer_and_importer() {
+        use kiln_ast::Ast;
+        use kiln_ast::types::{TargetTypes, TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("m.cppm", String::new()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = TargetTypes::default();
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.clone()));
+        let mut s = Sema::new(ast, &engine, target);
+        let tu = s.ast.tu;
+        s.ast.written_refs.set_on(true);
+        let entry = WrittenRef {
+            range: Span::new(Loc::INVALID, Loc::INVALID),
+            entity: None,
+            found: None,
+            enclosing: None,
+            role: RefRole::Nns,
+            flags: 0,
+            extra_flags: 0,
+            how: RefLookup::default(),
+            qualifier: RefQualifier::NONE,
+        };
+        let id = s.ast.written_refs.push(entry).unwrap();
+        for (complete, ambiguous) in [(true, true), (true, false), (false, false)] {
+            let route = DefOnlyRoute { found: tu, scope: tu, steps: Box::default() };
+            let set = DefOnlyRoutes {
+                site: DefOnlySite::TemplatedClass,
+                object_dependent_base: DependentBaseAnswer::No,
+                complete,
+                ambiguous,
+                routes: if complete { [route].into() } else { Box::default() },
+            };
+            let Ok(writer) = Writer::new(&s, main, false) else { panic!("no writer") };
+            let rec = writer.ref_def_only(0, &set);
+            let t = RefsRec { def_only: vec![rec], ..RefsRec::default() };
+            s.image_def_only(&t, &[id], &|w| (w == LEX_TU).then_some(tu));
+            assert_eq!(s.ast.written_refs.def_only_routes(id), Some(&set));
+        }
+    }
+
     #[test]
     fn dtor_companions_round_trip_and_validate() {
         type Corrupt = fn(&mut RefsRec);
@@ -7342,6 +7699,56 @@ mod tests {
             let bytes = encode(&bad);
             assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
             assert!(decode_with(&bytes, false).is_ok());
+        }
+    }
+
+    #[test]
+    fn pseudo_dtors_round_trip_and_validate() {
+        type Corrupt = fn(&mut RefsRec);
+        let mut img = with_table();
+        // `p->S::~Q()`, with `p` the sample's parameter.
+        let kind = super::super::body::EXPR_KINDS
+            .iter()
+            .position(|&k| k == ExprKind::CXXPseudoDestructorExpr)
+            .unwrap() as u8;
+        let p = 1;
+        let void = QRef { ty: BuiltinType::Void as u32, quals: 0 };
+        let mut dtor = img.bodies.exprs[p as usize].clone();
+        dtor.kind = kind;
+        dtor.cold = 0;
+        dtor.bits = 0;
+        dtor.ty = void;
+        dtor.words = vec![p, BuiltinType::Int as u32, 0];
+        // The two below the bodies' own: no body names them.
+        let first = img.bodies.exprs.len() as u32;
+        img.bodies.exprs.extend([dtor.clone(), dtor]);
+        let t = table(&mut img);
+        t.entries[1].role = RefRole::Template as u8;
+        t.entries[2].role = RefRole::Type as u8;
+        t.leads = vec![[2, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE]];
+        t.pseudo_dtors = vec![[first, 1, 2], [first + 1, Q_SPEC, NONE]];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+
+        let bad_cases: &[(&str, Corrupt)] = &[
+            ("an expression twice", |t| t.pseudo_dtors[1][0] = t.pseudo_dtors[0][0]),
+            ("out of order", |t| t.pseudo_dtors.swap(0, 1)),
+            ("another expression", |t| t.pseudo_dtors[0][0] = 1),
+            ("an expression out of range", |t| t.pseudo_dtors[1][0] += 1),
+            ("a component out of range", |t| t.pseudo_dtors[0][1] = 4),
+            ("no component", |t| t.pseudo_dtors[0][1] = NONE),
+            ("a `::` before the `~`", |t| t.pseudo_dtors[0][1] = Q_GLOBAL),
+            ("a name out of range", |t| t.pseudo_dtors[0][2] = 4),
+            ("a name before its component", |t| t.pseudo_dtors[0][1] = 3),
+            ("a component of another role", |t| t.entries[1].role = RefRole::Expr as u8),
+            ("a name of another role", |t| t.entries[2].role = RefRole::Nns as u8),
+            ("a name without its `~`", |t| t.leads[0][2] = NONE),
+        ];
+        for &(why, corrupt) in bad_cases {
+            let mut bad = img.clone();
+            corrupt(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
+            assert!(decode_with(&bytes, false).is_ok(), "{why}");
         }
     }
 
