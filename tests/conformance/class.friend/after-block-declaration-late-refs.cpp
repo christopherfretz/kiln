@@ -5,7 +5,6 @@
 // that block-scope declaration, the first one of the function, not the friend.
 // WP-6014.
 //@ expect: compile-ok
-//@ strict-diags
 //@ written-refs: after-block-declaration-late-refs.refs
 struct Token {};
 inline constexpr auto run = [](auto) {

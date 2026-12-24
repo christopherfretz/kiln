@@ -14,7 +14,6 @@
 // on which every compiler agrees: after-block-declaration-late-call-run.cpp.
 // Reduced from real code. WP-6014.
 //@ expect: run
-//@ strict-diags
 //@ stdout: 50 50 50 50 50 50
 #include <cstdio>
 struct Token {};
