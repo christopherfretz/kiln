@@ -477,7 +477,7 @@ impl Sema<'_, '_> {
     /// so the longer list has every parameter the shorter one has.
     #[inline(never)]
     pub(crate) fn scope_has_more_defaults(&self, d: DeclId, than: DeclId) -> bool {
-        if d == than || self.same_host_scope(d, than) {
+        if d == than {
             return false;
         }
         match self.fn_min_args(d).cmp(&self.fn_min_args(than)) {
