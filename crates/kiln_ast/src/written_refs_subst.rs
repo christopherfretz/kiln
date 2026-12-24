@@ -519,6 +519,29 @@ impl WrittenRefs {
     ) -> impl Iterator<Item = (WrittenRefId, RegionPart, u16)> + '_ {
         let kind = self.subst_key(id).kind;
         let decl = self.subst_region_decl(ast, id);
+        let extra_defaults = self.redeclared_default_spans(ast, decl, kind);
+        let entries = &self.entries;
+        self.subst_region_for(decl, kind).chain(extra_defaults.into_iter().flat_map(move |s| {
+            let lo = (s.lo as usize).min(entries.len());
+            let hi = (s.hi as usize).min(entries.len());
+            (lo..hi).filter_map(move |i| {
+                region_entry_needs_account(s.part, &entries[i]).then_some((
+                    WrittenRefId::from_index(i),
+                    s.part,
+                    s.index,
+                ))
+            })
+        }))
+    }
+
+    /// The default template argument spans that redeclarations of function
+    /// template `decl` add to the region of its `Deduction` keys.
+    fn redeclared_default_spans(
+        &self,
+        ast: &crate::Ast,
+        decl: DeclId,
+        kind: SubstKind,
+    ) -> Vec<RegionSpan> {
         let mut extra_defaults: Vec<RegionSpan> = Vec::new();
         if kind == SubstKind::Deduction && ast.latest(decl) != decl {
             let own = self.subst_region_spans(decl);
@@ -542,18 +565,23 @@ impl WrittenRefs {
             }
             extra_defaults.sort_unstable_by_key(|s| (s.index, s.lo, s.hi));
         }
-        let entries = &self.entries;
-        self.subst_region_for(decl, kind).chain(extra_defaults.into_iter().flat_map(move |s| {
-            let lo = (s.lo as usize).min(entries.len());
-            let hi = (s.hi as usize).min(entries.len());
-            (lo..hi).filter_map(move |i| {
-                region_entry_needs_account(s.part, &entries[i]).then_some((
-                    WrittenRefId::from_index(i),
-                    s.part,
-                    s.index,
-                ))
-            })
-        }))
+        extra_defaults
+    }
+
+    /// Whether `entry` is written in the region of committed key `id`,
+    /// dependent or not. [`Self::subst_region`] yields only the entries that
+    /// need an account (WP-6088).
+    pub fn subst_region_contains(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+        entry: WrittenRefId,
+    ) -> bool {
+        let kind = self.subst_key(id).kind;
+        let decl = self.subst_region_decl(ast, id);
+        let within = |s: &RegionSpan| (s.lo as usize..s.hi as usize).contains(&entry.index());
+        self.subst_region_spans(decl).iter().any(|s| s.part.belongs_to(kind) && within(s))
+            || self.redeclared_default_spans(ast, decl, kind).iter().any(within)
     }
 
     /// Records the `outer_bound` entries (with their enclosing class

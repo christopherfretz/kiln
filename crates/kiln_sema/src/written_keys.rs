@@ -26586,6 +26586,104 @@ mod tests {
         });
     }
 
+    /// WP-6088: a `Deduction` key may have a row on a resolved name of a
+    /// member's qualifier or destructor name in its region, and on no other
+    /// resolved name there, nor on one outside it.
+    #[test]
+    fn verifier_accepts_rows_on_relooked_member_qualifiers_only() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, FailReason, REF_MEMBER, REF_UNRESOLVED, RegionPart,
+            RegionSpan, SubstAccountCommit, SubstFail, SubstOutcome,
+        };
+
+        with_diagnostics(|s, sink| {
+            // `t.A::m`, a parameter of type `P`, `Q` after the region, and
+            // `t.N::B::~B()`.
+            let f = s.diags.sm().add_virtual("q.cpp", "A m P Q N B ~B".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let mut add = |off, role, qualifier, flags| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(lo(off), lo(off + 1)),
+                        entity: (flags & REF_DEPENDENT == 0).then_some(tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier,
+                        role,
+                        flags,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+            let none = RefQualifier::NONE;
+            let a = add(0, RefRole::Nns, none, 0);
+            let m = add(2, RefRole::Member, RefQualifier::entry(a), REF_DEPENDENT | REF_MEMBER);
+            let p = add(4, RefRole::Type, none, 0);
+            let q = add(6, RefRole::Type, none, 0);
+            let n = add(8, RefRole::Nns, none, 0);
+            let b = add(10, RefRole::Type, RefQualifier::entry(n), 0);
+            let d = add(13, RefRole::Type, RefQualifier::entry(n), 0);
+            s.ast.written_refs.set_tilde(d, lo(12));
+            let span = |x: WrittenRefId, y: WrittenRefId, part| RegionSpan {
+                lo: x.index() as u32,
+                hi: y.index() as u32 + 1,
+                part,
+                index: 0,
+            };
+            s.ast.written_refs.set_subst_region(
+                tu,
+                &[span(a, p, RegionPart::ParamType), span(n, d, RegionPart::ReturnType)],
+            );
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let rows = [a, m, p, q, n, b, d].map(|entry| SubstRef {
+                entry,
+                entity: None,
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: REF_UNRESOLVED,
+                how: RefLookup::None,
+            });
+            s.set_verify_written_substitutions(true);
+            let _ = s.ast.written_refs.commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Failed,
+                tu,
+                args,
+                DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
+                &rows,
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    failure: Some(SubstFail {
+                        entry: Some(d),
+                        child: SubstFail::NO_CHILD,
+                        reason: FailReason::MISMATCH,
+                    }),
+                    ..SubstAccountCommit::default()
+                },
+            );
+            s.report_written_ref_faults();
+            let outside: Vec<String> = sink
+                .take()
+                .into_iter()
+                .map(|d| d.message)
+                .filter(|m| m.contains("outside its recorded region"))
+                .collect();
+            assert_eq!(outside.len(), 2, "{outside:?}");
+            for (w, m) in [p, q].into_iter().zip(&outside) {
+                assert!(m.contains(&format!("row entry {} is", w.index())), "{outside:?}");
+            }
+        });
+    }
+
     /// WP-4670 PR 5: verifier checks failure-point presence/bounds,
     /// `after_failure` ordering, reached-occurrence coverage (keyed row or
     /// `SpecMiss`), and absence of spurious `SpecMiss` rows on covered

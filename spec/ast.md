@@ -23132,7 +23132,17 @@ redeclared defaults, `Constraint`, `Explicit`, `ReturnType`, `ParamType`, and
 and native BMI declaration images (`IMAGE_VERSION` 178). When a recorded
 `Deduction` region is present, `KILN_VERIFY_WRITTEN_REFS=1` verifies that
 every non-expanded row and failure entry of the key lies in
-`subst_region(ast, id)`. Because deduction executes in non-lexical phases,
+`subst_region(ast, id)`, with one exception: a component of a member
+qualifier, or a name of its destructor name, that the definition resolved and
+the substitution found as something else in the object's class (`A` of
+`dv<T *>()->A::size`, §18.9.1) has a row on an entry that is not dependent.
+A row on any other resolved name is still a fault.
+`subst_region` yields only the entries that need an account, so it does not
+have this one; `WrittenRefs::subst_region_contains(ast, id, entry)` says that
+it is written in the region. A reader that wants every lookup of the key
+reads `subst_rows(id)`, not the rows of the region's entries (WP-6088;
+`tests/conformance/written_refs/failed-deduction-member-qualifier-relooked.cpp`).
+Because deduction executes in non-lexical phases,
 omits unused template defaults, defers non-local `noexcept(expr)` per DR1330,
 and delegates associated constraints to `Satisfaction` keys, `Deduction` keys
 keep their reach-driven account and leave `subst_not_reached` /

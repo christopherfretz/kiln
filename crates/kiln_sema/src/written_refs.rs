@@ -3176,6 +3176,7 @@ impl Sema<'_, '_> {
                     for r in wr.subst_rows(id) {
                         if r.flags & SUBST_EXPANDED == 0
                             && region_entries.binary_search(&r.entry).is_err()
+                            && !self.is_relooked_region_entry(id, r.entry)
                         {
                             emit_err(
                                 at,
@@ -3191,6 +3192,7 @@ impl Sema<'_, '_> {
                     if let Some(failure) = wr.subst_fail(id)
                         && let Some(entry) = failure.entry
                         && region_entries.binary_search(&entry).is_err()
+                        && !self.is_relooked_region_entry(id, entry)
                         && !wr
                             .subst_rows(id)
                             .iter()
@@ -3459,6 +3461,51 @@ impl Sema<'_, '_> {
         self.verify_partial_match_miss_consistency();
         self.verify_failed_attempt_evidence();
         self.verify_dropped_attempts();
+    }
+
+    /// Whether `entry` is a name that the definition resolved in the qualifier
+    /// of a member access (`A` of `t.A::m`) or in a member's destructor name
+    /// (`N` and both `B` of `t.N::B::~B()`), written in the region of key
+    /// `id`. It is not dependent, so it needs no account and
+    /// [`WrittenRefs::subst_region`] does not have it, but a substitution that
+    /// finds something else by the name in the object's class has a row for it
+    /// (spec/ast.md §18.9.1, §18.14.11; WP-6088). A row on any other resolved
+    /// name is a fault.
+    ///
+    /// [`WrittenRefs::subst_region`]: kiln_ast::written_refs::WrittenRefs::subst_region
+    fn is_relooked_region_entry(
+        &self,
+        id: kiln_ast::written_refs::SubstKeyId,
+        entry: kiln_ast::written_refs::WrittenRefId,
+    ) -> bool {
+        let refs = &self.ast.written_refs;
+        let e = *refs.get(entry);
+        let of_member = |m, member: &kiln_ast::written_refs::WrittenRef| {
+            let dtor = refs.tilde(m).is_some();
+            if !dtor && member.flags & REF_MEMBER == 0 {
+                return false;
+            }
+            // The type-name before the `~` follows the same component as the
+            // one after it.
+            let after_component = matches!(member.qualifier.link(), QualLink::Entry(_));
+            if dtor && (m == entry || after_component && member.qualifier == e.qualifier) {
+                return true;
+            }
+            let mut link = member.qualifier;
+            // As deep as `note_written_spec_qualifiers` records.
+            (0..64).any(|_| match link.link() {
+                QualLink::Entry(q) => {
+                    link = refs.get(q).qualifier;
+                    q == entry
+                }
+                _ => false,
+            })
+        };
+        e.flags & REF_DEPENDENT == 0
+            && refs.subst_region_contains(&self.ast, id, entry)
+            && refs.iter().any(|(m, member)| {
+                of_member(m, member) && refs.subst_region_contains(&self.ast, id, m)
+            })
     }
 
     /// WP-4979: a failed function template deduction or partial
