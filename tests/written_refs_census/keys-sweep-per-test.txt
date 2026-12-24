@@ -504,6 +504,7 @@ tests/conformance/temp.inst/discarded-default-init-start-run.cpp unrecorded-sele
 tests/conformance/temp.inst/layout-specialization-names.cpp unrecorded-selection=1
 tests/conformance/temp.inst/member-elaborated-qualifier-nested-run.cpp unswept:spec-replay=1
 tests/conformance/temp.inst/member-elaborated-qualifier-specialization-run.cpp unrecorded-selection=2
+tests/conformance/temp.inst/nested-default-init-between-uses-run.cpp unrecorded-selection=6
 tests/conformance/temp.inst/nested-default-init-header-unit-run.cpp unrecorded-selection=7
 tests/conformance/temp.inst/nested-default-init-module-run.cpp unrecorded-selection=11
 tests/conformance/temp.inst/nested-default-init-pch-run.cpp unrecorded-selection=7
