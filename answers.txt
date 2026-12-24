@@ -1,0 +1,19 @@
+WP-6288. Each program is three files, fN.h, fN.a.cpp, fN.b.cpp:
+  <compiler> -std=c++20 -w fN.a.cpp fN.b.cpp -o t && ./t
+Expected output: f0 "6 7 8", all others "5 5".
+kiln: main e72057bf5, -fclang-compat=22 and 19, x86_64, libstdc++ 14. g++ is 16.1.
+
+      clang 22  clang 19  g++ 16.1  kiln 22  kiln 19
+f0    ok        ok        ok        ok       does not link
+f1    ok        ok        ok        ok       ok
+f2    ok        ok        ok        ok       ok
+f3    ok        ok        ok        ok       ok
+f4    ok        no link   ok        ok       does not link
+f5    ok        ok        ok        ok       does not link
+f6    ok        ok        refused   ok       does not link
+f7    ok        no link   ok        ok       does not link
+
+Linker message (f0, f5, f7 with kiln at 19): `.rodata._ZTAXtl3$_0EE' referenced in section `.text' of ...:
+defined in discarded section. f4 and f6: the same with _ZTAXtlUliE_EE.
+Symbols of f0 with a non-inline use(): clang 22 and 19 define linkonce_odr _ZN2clIiXtlZ3usevEUliE_EEE1mEv,
+kiln at 22 and 19 defines internal _ZN2clIiXtl3$_0EEE1mEv.
