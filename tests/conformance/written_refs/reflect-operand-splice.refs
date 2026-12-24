@@ -71,11 +71,11 @@
 33:38-33:39  nns  'q' -> q@13:11 in=E@33:33 routes=ord(::->q@13:11)
 33:41-33:42  nns  'n' -> q::n@13:25 q=33:38 in=E@33:33 routes=qual(q@13:11->q::n@13:25)
 33:44-33:45  type  'E' -> q::n::E@13:50 q=33:41 op=^^ in=E@33:33 routes=qual(q::n@13:25->q::n::E@13:50)
-33:58-33:59  expr  'e' -> q::n::e@13:54 found=e@33:33 in=i@33:54
+33:58-33:59  expr  'e' -> q::n::e@13:54 found=e@33:33 in=i@33:54 routes=ord(enumeration@33:6->e@33:33)
 34:41-34:42  nns  'q' -> q@13:11 in=E@34:47 routes=ord(::->q@13:11)
 34:44-34:45  nns  'n' -> q::n@13:25 q=34:41 in=E@34:47 routes=qual(q@13:11->q::n@13:25)
 34:47-34:48  using-decl  'E' -> q::n::E@13:50 q=34:44 in=E@34:47 routes=qual(q::n@13:25->q::n::E@13:50)
-34:58-34:59  expr  'e' -> q::n::e@13:54 found=e@34:47 in=i@34:54
+34:58-34:59  expr  'e' -> q::n::e@13:54 found=e@34:47 in=i@34:54 routes=ord(enumeration_control@34:6->e@34:47)
 37:5-37:6  expr  'f' -> f@9:5 op=^^ in=argument1@37:8 routes=ord(::->f@9:5)
 37:1-37:2  template  'G' -> G@36:37 in=argument1@37:8 routes=ord(::->G@36:37)
 37:23-37:24  nns  'q' -> q@13:11 in=argument2@37:29 routes=ord(::->q@13:11)
