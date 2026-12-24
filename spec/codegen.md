@@ -5450,8 +5450,11 @@ triples), `eh_array_destroy_throwing_global.cpp` (x86_64 exact);
   (WP-5995):** when a cleanup of the full-expression lies above it (a live
   temporary, an awaiter), so that only its active flag switches it off,
   the flag is cleared on the skip edge too. clang 19 and 22 clear it in the
-  loop only and destroy the elements at the end of the full-expression and
-  again by `delete[]`. clang's
+  loop only: where a jump makes the cleanup a normal one they destroy the
+  elements at the end of the full-expression and again by `delete[]`, and a
+  jump or an exception later in the full-expression destroys them although
+  the new-expression is complete (for a bound of 0, whatever the unset slot
+  points past). clang's
   `pushRegularPartialArrayCleanup` for a non-list `new T[n](...)` /
   `new T[n]` loop is reachable only for an element initializer that is
   neither a `CXXConstructExpr` nor a memsettable value-initialization
@@ -5465,6 +5468,7 @@ triples), `eh_array_destroy_throwing_global.cpp` (x86_64 exact);
 
 Tests: `tests/codegen/array_temporary.cpp`, `array_temporary_global.cpp`
 (x86_64 exact), `default_arg_temporary.cpp`,
+`default_arg_temporary_new_list.cpp` (deviation, WP-5995),
 `explicit_instantiation_base_dtors.cpp`; `run` tests
 `class.temporary/run-array-temporary`,
 `dcl.fct.default/run-default-arg-temporary`; constexpr tests
