@@ -641,7 +641,7 @@ mod tests {
         let mut t = table();
         let arm = entry(&mut t);
         let plain = SkippedName::operand(Loc::from_raw(9), SkipReason::ParameterOnly);
-        let both = [SkippedName::entry(arm, SkipReason::RestOfDeclaration), plain];
+        let both = [SkippedName::entry(arm, SkipReason::Conjunct), plain];
         let one = SkipCommit { names: &both[1..], unrecorded: 0, charged: 0 };
         let a = commit(&mut t, 1, &[], 0, one);
         let edge = t.subst_key(a).delegation();
@@ -657,8 +657,14 @@ mod tests {
         assert_eq!(t.subst_skipped_names(a), [plain]);
         let got = t.subst_skips(&ast, b).expect("a record");
         assert_eq!(got.skipped, Some(1));
-        assert_eq!(got.reasons, [(SkipReason::RestOfDeclaration, 1)]);
+        assert_eq!(got.reasons, [(SkipReason::Conjunct, 1)]);
         assert_eq!(got.parameter_only, 1);
+        // Behind a recorded failure at which every compiler stops: the same.
+        let behind = [SkippedName::entry(arm, SkipReason::RestOfDeclaration)];
+        let c = commit(&mut t, 4, &[], 0, SkipCommit { names: &behind, unrecorded: 0, charged: 0 });
+        assert!(t.subst_certified(&ast)[c.index()]);
+        let got = t.subst_skips(&ast, c).expect("a record");
+        assert_eq!((got.skipped, got.reasons.len(), got.behind_failure), (Some(0), 0, 1));
     }
 
     /// A relied-on key that is not in the table is one unknown skipped place
