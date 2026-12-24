@@ -4,15 +4,16 @@
 // it (WP-5869).
 //@ std: c++20
 //@ expect: compile-fail
-//@ diag: 22:17 error "parameter type 'A' is an abstract class"
-//@ diag: 17:16 note "unimplemented pure virtual method 'f' in 'A'"
-//@ diag: 23:19 error "parameter type 'A' is an abstract class"
-//@ diag: 24:23 error "parameter type 'const A' is an abstract class"
-//@ diag: 25:26 error "parameter type 'Lazy<int>' is an abstract class"
-//@ diag: 20:16 note "unimplemented pure virtual method 'f' in 'Lazy'"
-//@ diag: 26:27 error "parameter type 'A' is an abstract class"
-//@ diag: 27:54 error "parameter type 'A' is an abstract class"
-//@ diag: 29:15 note "in instantiation of function template specialization 'dependent<A>' requested here"
+//@ diag: 23:17 error "parameter type 'A' is an abstract class"
+//@ diag: 18:16 note "unimplemented pure virtual method 'f' in 'A'"
+//@ diag: 24:19 error "parameter type 'A' is an abstract class"
+//@ diag: 25:23 error "parameter type 'const A' is an abstract class"
+//@ diag: 26:26 error "parameter type 'Lazy<int>' is an abstract class"
+//@ diag: 21:16 note "unimplemented pure virtual method 'f' in 'Lazy'"
+//@ diag: 27:27 error "parameter type 'A' is an abstract class"
+//@ diag: 28:54 error "parameter type 'A' is an abstract class"
+//@ diag: 29 error "parameter type 'A' is an abstract class"
+//@ diag: 30:15 note "in instantiation of function template specialization 'dependent<A>' requested here"
 struct A {
   virtual void f() = 0;
 };
