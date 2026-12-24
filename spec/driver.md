@@ -4579,12 +4579,13 @@ and `codegen`.
   Build: <12 digits> (<commit>)
   ```
 
-  The `Build:` line is always the last (WP-5749): the first 12 digits of
-  the build identity ("Build identity") and `GIT_SHA`, or `(unknown)` when
-  the build found no commit (WP-6076); without an identity `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
-  (WP-1016) names the installation "LLVM discovery"
-  selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
-  22)`. It never says `clang version` (the identity rule, "Identity").
+  The `Build:` line is always the last (WP-5749): the first 12 digits of the
+  build identity ("Build identity") and `GIT_SHA`, or `(unknown)` when the
+  build found no commit (WP-6076); without an identity `Build: none`. `-v`
+  has the identity in full. The `LLVM backend:` line (WP-1016) names the
+  installation "LLVM discovery" selected; with none, `LLVM backend: none
+  (kiln supports LLVM 19 and 22)`. It never says `clang version` (the
+  identity rule, "Identity").
 
 - `-v` prints the same to standard error, plus the selected clang
   compatibility level and its source (`Clang compat: <major> (flag|program
@@ -4630,17 +4631,17 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
 - `MAJOR`, `MINOR`, `PATCH` are `__KILN_MAJOR__`, `__KILN_MINOR__`,
   `__KILN_PATCH__` ("Predefines") and `MAJOR` names the installed
   resource directory `lib/kiln/<major>` ("Installation layout");
-- `GIT_SHA` is the 12-digit commit the binary was built from, recorded
-  by `crates/kiln_driver/build.rs`: `$KILN_GIT_SHA` at build time when it
-  is 7-40 hex digits, else `git rev-parse --short=12 HEAD` when the
-  workspace is the root of a git work tree (a source archive unpacked
-  inside another repository does not take that repository's commit),
-  else none, which `--version` and a crash report call `unknown`; a build
-  without git or `.git` succeeds. `$KILN_GIT_SHA` wins in each case.
-  The commit is right after each commit, checkout, reset, merge, rebase
-  or other update of `HEAD`, and a build without one runs no script and
-  compiles nothing ("When the commit is read" below; WP-6076).
-  `long_version()` is `<v> (<sha>)` or `<v> (unknown)`. The identity text is "Identity"
+- `GIT_SHA` is the 12-digit commit the binary was built from, recorded by
+  `crates/kiln_driver/build.rs`: `$KILN_GIT_SHA` at build time when it is
+  7-40 hex digits, else `git rev-parse --short=12 HEAD` when the workspace
+  is the root of a git work tree (a source archive unpacked inside another
+  repository does not take that repository's commit), else none, which
+  `--version` and a crash report call `unknown`; a build without git or
+  `.git` succeeds. `$KILN_GIT_SHA` wins in each case. The commit is right
+  after each commit, checkout, reset, merge, rebase or other update of
+  `HEAD`, and a build without one runs no script and compiles nothing
+  ("When the commit is read" below; WP-6076). `long_version()` is
+  `<v> (<sha>)` or `<v> (unknown)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
 
 ### When the commit is read
@@ -4661,21 +4662,21 @@ gives them.
 | the `reftable` format | `reftable/tables.list` of the work tree and of the repository |
 
 The reflog is the branch's and not `HEAD`'s, which does not record an
-update of the branch from another work tree. A directory is also shared: a new or
-changed branch in it runs the script although `HEAD` is the same, until
-the branch's next commit gives it a file. With `reftable` that is so for
-each update of any branch in any work tree. `git reflog expire` rewrites
-the reflog and costs one run. A commit made while kiln is being built is
-in the next build.
+update of the branch from another work tree. A directory is also shared: a
+new or changed branch in it runs the script although `HEAD` is the same,
+until the branch's next commit gives it a file. With `reftable` that is so
+for each update of any branch in any work tree. `git reflog expire`
+rewrites the reflog and costs one run. A commit made while kiln is being
+built is in the next build.
 
 `git` is asked about the repository the sources are in: `GIT_DIR`,
-`GIT_WORK_TREE` and `GIT_COMMON_DIR` do not count, which a hook of
-another repository has set. So a checkout of kiln whose git directory only
-these variables name has no commit of its own: such a build sets
-`KILN_GIT_SHA`. Not seen until something else runs the script: a source tree that
-becomes a git repository (or in which git starts to work) after the
-build, and a symbolic ref between `HEAD` and the branch that is pointed
-at another branch.
+`GIT_WORK_TREE` and `GIT_COMMON_DIR` do not count, which a hook of another
+repository has set. So a checkout of kiln whose git directory only these
+variables name has no commit of its own: such a build sets `KILN_GIT_SHA`.
+Not seen until something else runs the script: a source tree that becomes a
+git repository (or in which git starts to work) after the build, and a
+symbolic ref between `HEAD` and the branch that is pointed at another
+branch.
 
 ### Build identity
 
