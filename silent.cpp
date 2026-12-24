@@ -1,3 +1,4 @@
+// kiln is RIGHT here (22, like clang 22 / 19 and g++ 13 / 14): this form shows no wrong value.
 int g(int a, int b);
 void other() { int g(int a, int b = 1); }
 template <class T> int f() { int g(int a, int b); return requires(T t) { g(t); } ? 9 : 2; }
