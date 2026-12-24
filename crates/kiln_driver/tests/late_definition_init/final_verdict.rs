@@ -386,6 +386,48 @@ fn a_class_or_an_array_from_an_image_is_evaluated_again() {
     }
 }
 
+/// The limit on nested evaluations (512). A variable folded at its
+/// declaration needs none, but an image does not hold the value of a class
+/// object, so its reader evaluates the whole chain. Reading `c0` stops at the
+/// limit and is not constant; that must not stay with the variables it went
+/// through, which are constant when they are read by themselves.
+///
+/// Without the image `k` is 1, as in clang. It becomes 1 here too once an
+/// image holds these values; the limit then needs another test.
+#[test]
+fn a_chain_past_the_nesting_limit_leaves_its_members_constant() {
+    use std::fmt::Write;
+    let dir = scratch::scratch("final_verdict_nesting");
+    let mut m = String::from("export module m;\nexport extern \"C++\" {\nstruct W { int x; };\n");
+    m.push_str("inline constexpr W c600 = {1};\n");
+    for i in (0..600).rev() {
+        writeln!(m, "inline constexpr W c{i} = {{c{}.x + 1}};", i + 1).unwrap();
+    }
+    m.push_str("}\n");
+    std::fs::write(dir.join("m.cppm"), m).unwrap();
+    let importer = "import m;
+int k = __builtin_constant_p(c0.x) ? 1 : 2;
+static_assert(c600.x == 1);
+static_assert(c300.x == 301);
+static_assert(c100.x == 501);
+int main() { return c0.x == 601 && c100.x == 501 ? k : 99; }
+";
+    std::fs::write(dir.join("i.cpp"), importer).unwrap();
+    let write = ["-fkiln-bmi-kind=2", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"];
+    for level in LEVELS {
+        ok(&dir, &[&["-std=c++20", level][..], &write].concat());
+        ok(&dir, &["-std=c++20", level, "-c", "m.pcm", "-o", "m.o"]);
+        for (image, k) in [("-fkiln-bmi-image", 2), ("-fno-kiln-bmi-image", 1)] {
+            let read = ["-std=c++20", level, "-v", image, "-fmodule-file=m=m.pcm", "i.cpp", "m.o"];
+            let (_, err) = ok(&dir, &[&read[..], &["-o", "a.exe"]].concat());
+            let image_read = err.contains("imported 'm' from its declaration image");
+            assert_eq!(image_read, k == 2, "{level} {image}: {err}");
+            let got = Command::new(dir.join("a.exe")).status().unwrap().code();
+            assert_eq!(got, Some(k), "{level} {image}");
+        }
+    }
+}
+
 /// Open (WP-5896): a variable that the importer defines before the import is
 /// the module's too, and the initializers of the module, whose source is
 /// replayed, see that definition. In the module `v` has none, so 3 is right

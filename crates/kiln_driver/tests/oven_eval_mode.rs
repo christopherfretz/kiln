@@ -880,8 +880,9 @@ int r_spend_then_const() {{ return spend_then_const(); }}
 
 /// A chain of 512 `const` variables needs no nested evaluation: each is
 /// folded at its declaration (spec/ast.md §25.1), so a read of the first
-/// gives the value however long the chain is, and no read reaches the limit
-/// on nested evaluations.
+/// gives the value however long the chain is. The limit on nested evaluations
+/// is tested where a reader still evaluates a chain, in
+/// `late_definition_init` (`a_chain_past_the_nesting_limit_...`).
 #[test]
 fn const_chain_is_folded_at_its_declarations() {
     let mut src = format!(
