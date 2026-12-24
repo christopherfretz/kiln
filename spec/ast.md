@@ -14731,7 +14731,15 @@ After `exp=` (§18.6), in this order and each only when present:
   for an empty complete route set (member or built-in selection), or
   comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
   (a directive chain joined by `>`, §18.16.4, WP-3961),
-  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`.
+  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`;
+- `def-only=<site>,base=<answer>:<routes>` (§18.16.9, WP-5764): the entry's
+  definition-only routes. `<site>` is `dependent-object`,
+  `templated-class` or `dependent-base`; `<answer>`, whether the object's
+  class has a dependent base, is `yes`, `no` or `unknown`; `<routes>` is
+  spelled like the
+  value of `routes=` (`incomplete`, `none`, or `ord(...)` / `qual(...)`
+  items). No line has both fields, and the field never contains the text
+  `routes=`.
 
 #### 18.7.6 Cost
 
@@ -25029,7 +25037,8 @@ although a `Complete` route on such a qualifier does not imply that
 requalification certifies the row when the access itself stays dependent —
 while names inside a member-access qualifier's template-argument list or
 `decltype(...)` specifier and `::`-rooted qualifiers after `.`/`->` keep
-their routes; WP-5523),
+their routes; WP-5523; the components that lost their routes by this rule
+have definition-only routes instead, §18.16.9),
 block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
 that are named through the enumeration (`E::a`), inside its own definition, or
@@ -26408,6 +26417,148 @@ runs on a shared host, and 10 to 66 ms with an empty set. All four
 answered `No`.
 
 The tests are in `using_declaration_routes/stay_declarations.rs`.
+
+#### 18.16.9 Definition-only routes (WP-5764)
+
+The first name of a member-access qualifier (`this->legacy::B::m()`) is
+looked up in the class of the object first ([basic.lookup.qual.general]/2).
+Where that class is dependent or can get members from a dependent base, a
+specialization can find something else there than the definition context
+found, so neither that component nor one behind it has lookup routes
+(§18.16.1, WP-5523). `WrittenRefs::def_only_routes(id)` returns what the
+definition context did find, for a client that wants to propose a new
+spelling:
+
+```rust
+pub struct DefOnlyRoutes {
+    pub site: DefOnlySite,           // why the routes are not proven
+    pub object_dependent_base: DependentBaseAnswer, // Unknown, Yes or No
+    pub complete: bool,              // else a route could not be computed
+    pub ambiguous: bool,             // `routes` lead to different entities
+    pub routes: Box<[DefOnlyRoute]>, // in lookup order; empty unless complete
+}
+pub struct DefOnlyRoute {
+    pub found: DeclId,               // as lookup returned it, like Route::found
+    pub scope: DeclId,               // first component: where `found` appears, a
+                                     // namespace or, for a block, the function;
+                                     // later ones: the namespace before it
+    pub steps: Box<[QualStep]>,      // the namespace steps from scope to found
+}
+```
+
+**What they say.** The target is what lookup in the definition context
+finds, nothing else: it is no statement about any specialization, and no
+guess at one. In
+
+```cpp
+namespace legacy { struct B { int m(); }; }
+namespace AL = legacy;
+template <class T> int g(T t) { return t.AL::B::m(); }
+```
+
+the definition-only route of `AL` is the namespace alias also where `T` has
+a member `AL` and `g<T>` calls a member of that. A client proves the
+result of an edit some other way, per specialization.
+
+**Which entries.** Those whose routes WP-5523 removed, with the one
+exception named below: the unrooted
+first component of a qualifier after `.` or `->` for which one of the forms
+below holds and which lookup outside the object's class found at namespace
+scope or in a block, and every component rooted at it that a namespace holds.
+In a block these are a namespace alias
+(`namespace Z = legacy; this->Z::B::m()`) and a using-declaration of a class
+template (`using legacy::TB; this->TB<int>::m()`); `scope` is then the
+function, not a namespace. A typedef, an alias declaration or a
+using-declaration of a class in a block gives no record. A first component
+that names a namespace or a namespace alias has a record in each form. One
+that names a type or a template (`this->AL::m()` with
+`using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
+object's class is not a dependent type, which is so for the pattern of a
+class template and not for an object of dependent type (`t.AL::m()`) or a
+member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
+condition of WP-5497, under which such a component had a route until
+WP-5523. The other ones had none, with one exception that has no record: a
+class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
+holds a qualified name or a `decltype` had a route, while `t.X<Tag>::k()` had
+none. That was an accident of how the argument is spelled. The form is
+decided once, for the first component, and is the same for all components
+behind it. Where several hold, the first in this order is recorded:
+
+- `DependentObject`: the object's type is dependent and not the current
+  instantiation (`t.legacy::B::m()`);
+- `TemplatedClass`: the object's class is declared in a dependent context
+  and is not the current instantiation: a local class of a template, or a
+  nested, sibling or not yet defined member class. A local class with a
+  dependent base, used outside its own members, has this form;
+- `DependentBase`: the object's class is the current instantiation and has a
+  base of dependent type, itself or through a base (`this->`, `(*this).`).
+
+**Whether the object's class has a dependent base**
+(`object_dependent_base`). `site` does not say it: `TemplatedClass` covers a
+local `struct L : T, legacy::B {}` and a local `struct L : legacy::B {}`. In
+the first one a specialization can find `legacy` in `T`, so `l.legacy::B::m()`
+can call another function than the definition's (clang calls `T`'s, g++ the
+definition's); in the second one it cannot. Only `No` says that no dependent
+base is written, `Unknown` is to be read like `Yes`, and `No` speaks of the
+template's definition: an explicit specialization of a member class
+(`template <> struct A<int>::P { ... };`) can have other bases and members. A
+local class cannot be specialized.
+
+- `Yes`: the class, or a base of it at any depth, has a base of dependent
+  type. The type is read as written: a member or local class of the template
+  is a dependent type ([temp.dep.type]), and `A<T>` in the base clause of
+  `template <class T> struct A<T>::O : A<T>` is one too, so `struct R : P {}`
+  in a class template answers `Yes` also where the member class `P` has no
+  dependent base.
+- `No`: every base at every depth is recorded, and none is of dependent type.
+- `Unknown`: the object's type is dependent (`DependentObject` always), or the
+  class or a base has no definition yet, is still being defined, or is
+  invalid.
+
+The answer is decided with the site form, for the first component, and is the
+same for all components behind it. An incomplete record has it too.
+
+A component that the object's class itself provided (an
+injected-class-name, a member type) has no definition-only routes, like it
+has no routes for a concrete object. A `::`-rooted qualifier, a name inside
+a template argument list or a `decltype(...)` specifier, and a qualifier on
+an object that is none of the three have proven routes and no
+definition-only ones.
+
+**Ambiguous lookup.** A record with `ambiguous` set is complete and lists the
+routes of every candidate, so `complete` alone does not say that they lead to
+one entity. It exists only in an ill-formed program, for a component behind a
+namespace that has an entry although its name is ambiguous: a class template
+or an alias template (`t.both::TT<int>::m()`), and a class name before a
+destructor (`t->both::B::~B()`), where two using-directives of `both` find
+different ones. Any other ambiguous component has an incomplete record or
+none. Several routes to one entity are not ambiguous. The dump does not print
+the flag.
+
+**Kept apart from proven routes.** The records have their own table, types
+and storage. For such an entry `routes(id)` is empty, `route_set_id(id)` is
+`None` and `route_state(id)` is `NotInScope`, so invariant P, the
+requalification queries and their certificates, the using-declaration and
+using-directive evidence, and the accounts of keys answer as if there were
+no record. No entry has both kinds. Computing a definition-only route
+interns nothing in the pools of the proven routes: the ids of every other
+row, route and key do not depend on it.
+
+**Carriage.** PCH snapshots carry the table (`WrittenRefsSection::def_only`,
+`FORMAT_VERSION` 362) and module declaration images do (`def_only` in
+`refs`, `IMAGE_VERSION` 238); a replayed module records it again. A
+section with an entry out of range or out of order, an entry that also has
+routes, an unknown site form or dependent-base answer, or an incomplete record with routes is
+refused. A record naming a declaration that the image does not carry is
+written as incomplete, and never makes the image unavailable.
+
+Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
+`crates/kiln_ast/src/written_refs_carry.rs`
+(`def_only_routes_stay_apart_and_validate`, `def_only_routes_intern_nothing`,
+`def_only_enums_refuse_unknown_values`),
+`crates/kiln_sema/src/bmi_image/refs.rs`
+(`def_only_routes_round_trip_and_validate`,
+`def_only_flags_survive_writer_and_importer`).
 
 ### 18.17 Lookup-time marks (WP-3918)
 
