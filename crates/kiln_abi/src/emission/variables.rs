@@ -20,6 +20,13 @@ pub enum VariableInstantiation {
     Implicit,
 }
 
+/// What [`Emit::side_effects`] takes for the operand of
+/// `__builtin_constant_p`: see [`Emit::may_have_side_effects_outside_bodies`].
+struct ConstantPOperand<'a> {
+    bodies: &'a mut Vec<StmtId>,
+    std_builtin: &'a dyn Fn(DeclId) -> bool,
+}
+
 impl Emit<'_> {
     /// For the extending variable `vfirst` of a lifetime-extended
     /// temporary: `Some(true)` when an imported named-module unit defines
@@ -202,15 +209,24 @@ impl Emit<'_> {
         bodies: &mut Vec<StmtId>,
         std_builtin: &dyn Fn(DeclId) -> bool,
     ) -> bool {
-        self.side_effects(e, Some((bodies, std_builtin)))
+        self.side_effects(e, Some(ConstantPOperand { bodies, std_builtin }))
     }
 
-    /// Whether call `x` names a function that is `const` or `pure` by a
-    /// declaration visible there, or by clang's table for a builtin (sema
-    /// gives a builtin's declaration the attributes).
-    fn calls_const_or_pure(&self, x: ExprId, std_builtin: &dyn Fn(DeclId) -> bool) -> bool {
+    /// Whether `x` is a call that names a function that is `const` or `pure`
+    /// by a declaration visible there, or by clang's table for a builtin
+    /// (sema gives a builtin's declaration the attributes).
+    fn calls_const_or_pure(&self, x: ExprId, operand: &ConstantPOperand<'_>) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
+        if !matches!(
+            exprs.get(x).kind(),
+            ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::UserDefinedLiteral
+        ) {
+            return false;
+        }
         // clang `Expr::getReferencedDeclOfCallee`.
         let mut c = exprs.callee(x);
         let f = loop {
@@ -230,7 +246,7 @@ impl Emit<'_> {
                 _ => return false,
             }
         };
-        std_builtin(f)
+        (operand.std_builtin)(f)
             || ast.self_and_prev(f).any(|d| {
                 ast.lists
                     .iter::<AttrId>(ast.attrs.of_decl(d))
@@ -238,14 +254,9 @@ impl Emit<'_> {
             })
     }
 
-    /// Without `operand`, whose parts are those of
-    /// [`Emit::may_have_side_effects_outside_bodies`], a statement expression
-    /// is an effect, and so is a call to a `const` or `pure` function.
-    fn side_effects(
-        &self,
-        e: ExprId,
-        mut operand: Option<(&mut Vec<StmtId>, &dyn Fn(DeclId) -> bool)>,
-    ) -> bool {
+    /// Without `operand` a statement expression is an effect, and so is a
+    /// call to a `const` or `pure` function.
+    fn side_effects(&self, e: ExprId, mut operand: Option<ConstantPOperand<'_>>) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let mut stack = vec![e];
@@ -289,17 +300,10 @@ impl Emit<'_> {
                     return true;
                 }
                 ExprKind::StmtExpr => match &mut operand {
-                    Some((bodies, _)) => bodies.push(exprs.stmt_expr_body(x)),
+                    Some(o) => o.bodies.push(exprs.stmt_expr_body(x)),
                     None => return true,
                 },
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral
-                    if operand
-                        .as_ref()
-                        .is_some_and(|(_, std)| self.calls_const_or_pure(x, std)) =>
-                {
+                _ if operand.as_ref().is_some_and(|o| self.calls_const_or_pure(x, o)) => {
                     exprs.children_into(x, &ast.lists, &mut stack);
                 }
                 // Without `operand` every call, also one to a `const` or
