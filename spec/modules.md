@@ -1850,7 +1850,9 @@ build tools pass (spec/driver.md "Dependency scanning"):
   FNV-1a 64-bit hash of the kiln version, the GCC installation when the
   compile's program chose it (spec/driver.md "GCC installation",
   WP-5681), and the compile's arguments without its inputs, `-o`, the
-  dependency-file options and their values, printed in uppercase base 36,
+  dependency-file options and their values, and the options of GCC's that
+  were ignored (spec/driver.md "Options of a GCC driver's command",
+  WP-6144), printed in uppercase base 36,
   so two compiles that would build the same module agree.
 
 Deviations: the `-format=make` output names files as kiln's `-M` does

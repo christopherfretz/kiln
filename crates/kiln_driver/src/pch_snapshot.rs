@@ -559,6 +559,7 @@ fn excluded(args: &Args) -> Args {
         // installation (the search path) are compared.
         argv0: d.argv0,
         launcher: d.launcher,
+        gcc_ignored_options: d.gcc_ignored_options,
         program: d.program,
         version: d.version,
         verbose: d.verbose,

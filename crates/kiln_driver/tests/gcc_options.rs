@@ -1,0 +1,449 @@
+//! spec/driver.md "Options of a GCC driver's command" (WP-6144): with a GCC
+//! driver as its program, a command may have GCC's code-generation options.
+//! kiln reads, ignores and records them. The drivers here cannot run.
+
+mod gcc_driver_file;
+mod scratch;
+
+use std::collections::HashMap;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use gcc_driver_file::{gcc_driver, install, installation, other_program};
+use kiln_diag::SharedBuffer;
+use kiln_driver::args::Args;
+use kiln_driver::env::Environment;
+use kiln_driver::front_end::{FrontEndOptions, run_front_end, run_preprocess};
+use kiln_driver::gcc_selection::gcc_selection;
+use kiln_driver::{Io, SharedWriter, run_as};
+use kiln_source::WorkDir;
+use scratch::{ScratchDir, scratch};
+
+const X86: &str = "x86_64-linux-gnu";
+const TABLE: &str = include_str!("../src/gcc_options.txt");
+/// Its triple is the target of every command.
+const TARGET: &str = "--target=x86_64-linux-gnu";
+
+/// A directory with GCC 13 in `gcc` and an empty program `main.cpp`.
+struct Host {
+    _guard: ScratchDir,
+    root: PathBuf,
+    gxx: String,
+    main: String,
+}
+
+fn text(path: &Path) -> String {
+    path.to_str().unwrap().to_owned()
+}
+
+fn strings(words: &[&str]) -> Vec<String> {
+    words.iter().map(|&w| w.to_owned()).collect()
+}
+
+fn host(name: &str) -> Host {
+    let guard = scratch(name);
+    let root = fs::canonicalize(&*guard).unwrap();
+    let gxx = root.join("gcc/bin/g++");
+    install(&gxx, &gcc_driver("13.3.0", X86));
+    installation(&root.join("gcc"), X86, "13", 13);
+    let main = root.join("main.cpp");
+    fs::write(&main, "int main() {}\n").unwrap();
+    Host { _guard: guard, gxx: text(&gxx), main: text(&main), root }
+}
+
+/// The driver's status and standard error.
+fn run(program: &str, words: &[&str]) -> (i32, String) {
+    let err = SharedBuffer::new();
+    let io = Io {
+        stdout: Box::new(SharedBuffer::new()),
+        stderr: SharedWriter::new(err.clone()),
+        stdin: Box::new(std::io::empty()),
+    };
+    let code = run_as(program, &strings(words), io);
+    (code, err.contents())
+}
+
+impl Host {
+    /// Compiles the empty program without output.
+    fn check(&self, program: &str, words: &[&str]) -> (i32, String) {
+        run(program, &[&[TARGET, "-fsyntax-only", &*self.main], words].concat())
+    }
+
+    /// The options that a command of this host's `g++` ignores. All the
+    /// others in it are known.
+    fn ignored(&self, words: &[&str]) -> Vec<String> {
+        let (code, err) = self.check(&self.gxx, words);
+        assert_eq!((code, &*err), (0, ""), "{words:?}");
+        Args::parse_as(&self.gxx, &strings(words)).gcc_ignored_options
+    }
+}
+
+#[test]
+fn a_database_of_gcc_13() {
+    let host = host("gcc-options-database");
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let words = [level, "-fno-lifetime-dse"];
+        assert_eq!(host.check(&host.gxx, &words), (0, String::new()));
+        for program in ["kiln++", "clang++", "g++-not-there"] {
+            let (code, err) = host.check(program, &words);
+            assert_eq!(code, 1, "{program}");
+            assert_eq!(err, format!("{program}: error: unknown argument: '-fno-lifetime-dse'\n"));
+        }
+    }
+}
+
+#[test]
+fn forms() {
+    let host = host("gcc-options-forms");
+    for words in [
+        &["-flifetime-dse"][..],
+        &["-fno-lifetime-dse"],
+        &["-flifetime-dse=1"],
+        &["-fipa-pta", "-fno-ipa-pta", "-fipa-pta"],
+        &["-minline-all-stringops", "-mno-inline-all-stringops", "-mstringop-strategy=libcall"],
+        &["--param=inline-unit-growth=40", "--param=max-inline-insns-auto=5"],
+    ] {
+        assert_eq!(host.ignored(words), words);
+    }
+    // The value of `--param` as the next word is consumed.
+    let words =
+        ["-fgcse", "--param", "inline-unit-growth=40", "--param=inline-unit-growth=41", "-fweb"];
+    let expected =
+        ["-fgcse", "--param inline-unit-growth=40", "--param=inline-unit-growth=41", "-fweb"];
+    assert_eq!(host.ignored(&words), expected);
+}
+
+/// The text with a GCC driver as the program is the one without.
+#[test]
+fn still_unknown() {
+    let host = host("gcc-options-unknown");
+    for option in [
+        // GCC has no such spelling.
+        "-fno-lifetime-dse=1",
+        "-flifetime-dse=",
+        "-flifetime-ds",
+        "-flifetime-dse2",
+        "-fno-no-lifetime-dse",
+        "-mno-stringop-strategy=libcall",
+        "--param=inline-unit-growth",
+        "--param=inline-unit-growth=",
+        "--param=not-a-parameter=1",
+        "--param=",
+        "-fnot-an-option",
+        // GCC's options of the second kind: they change the program's
+        // meaning, or what the front end sees.
+        "-fnon-call-exceptions",
+        "-fsignaling-nans",
+        "-fsingle-precision-constant",
+        "-fstrict-volatile-bitfields",
+        "-fshort-wchar",
+        "-fgnu-tm",
+        "-fcx-method=stdc",
+        "-fkeep-inline-functions",
+        "--param=ssp-buffer-size=4",
+    ] {
+        let error = |program: &str| format!("{program}: error: unknown argument: '{option}'\n");
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            assert_eq!(host.check(&host.gxx, &[level, option]), (1, error("g++")));
+            assert_eq!(host.check("clang++", &[level, option]), (1, error("clang++")));
+        }
+    }
+    // The next word stays an input when the parameter is not in the table.
+    let (_, err) = host.check(&host.gxx, &["--param", "not-a-parameter=1"]);
+    assert_eq!(
+        err,
+        "g++: error: unknown argument: '--param'\n\
+         g++: error: no such file or directory: 'not-a-parameter=1'\n"
+    );
+    // At the end of the command the value is missing.
+    let (_, err) = host.check(&host.gxx, &["--param"]);
+    assert_eq!(err, "g++: error: argument to '--param' is missing (expected 1 value)\n");
+    let (_, err) = host.check("clang++", &["--param"]);
+    assert_eq!(err, "clang++: error: unknown argument: '--param'\n");
+}
+
+/// Options for the front end, the preprocessor and the assembler are not
+/// GCC's driver options, and a response file's words are.
+#[test]
+fn forwarded_words() {
+    let host = host("gcc-options-forwarded");
+    for words in [
+        &["-Xclang", "-fno-lifetime-dse"][..],
+        &["-Wp,-fno-lifetime-dse"],
+        &["-Xpreprocessor", "-fno-lifetime-dse"],
+    ] {
+        let (code, err) = host.check(&host.gxx, words);
+        assert_eq!(code, 1, "{words:?}");
+        assert_eq!(err, "g++: error: unknown argument: '-fno-lifetime-dse'\n", "{words:?}");
+    }
+    let assembler = ["-Wa,-fno-lifetime-dse", "-Xassembler", "-fno-lifetime-dse"];
+    assert_eq!(Args::parse_as(&host.gxx, &strings(&assembler)).gcc_ignored_options, [""; 0]);
+
+    let file = host.root.join("options.rsp");
+    fs::write(&file, "-fgcse --param inline-unit-growth=40").unwrap();
+    let at = format!("@{}", file.display());
+    let (code, err) = host.check(&host.gxx, &[&at, "-fweb", "-v"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(lines(&err), ["-fgcse", "--param inline-unit-growth=40", "-fweb"]);
+}
+
+/// An option kiln knows keeps its meaning, also when the table has it or
+/// another form of it.
+#[test]
+fn known_options_come_first() {
+    let host = host("gcc-options-known");
+    let known = [
+        "-fno-tree-vectorize",
+        "-ftree-slp-vectorize",
+        "-fno-semantic-interposition",
+        "-fno-omit-frame-pointer",
+        "-momit-leaf-frame-pointer",
+        "-mno-vzeroupper",
+        "-fno-strict-aliasing",
+        "-fno-inline",
+        "-fno-math-errno",
+        "-fwrapv",
+        "-ffast-math",
+    ];
+    assert_eq!(host.ignored(&known), [""; 0]);
+    let with = |program: &str| {
+        let args = Args::parse_as(program, &strings(&known));
+        (args.argv, args.codegen, args.fp, args.errors)
+    };
+    assert_eq!(format!("{:?}", with(&host.gxx)), format!("{:?}", with("clang++")));
+
+    // clang's own error for GCC's spelling.
+    for program in [&*host.gxx, "clang++"] {
+        let (code, err) = host.check(program, &["-fno-trapv"]);
+        assert_eq!(code, 1);
+        let wanted = "unknown argument '-fno-trapv'; did you mean '-fno-wrapv'?";
+        assert!(err.contains(wanted), "{err}");
+    }
+}
+
+/// `-v`'s lines for the ignored options.
+fn lines(verbose: &str) -> Vec<&str> {
+    verbose
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("GCC option '")?
+                .strip_suffix("' of the command's program read and ignored")
+        })
+        .collect()
+}
+
+#[test]
+fn record() {
+    let host = host("gcc-options-record");
+    let words =
+        ["-fgcse", "-O2", "--param", "inline-unit-growth=40", "-fno-lifetime-dse", "-fgcse"];
+    let expected = ["-fgcse", "--param inline-unit-growth=40", "-fno-lifetime-dse", "-fgcse"];
+    let (code, err) = host.check(&host.gxx, &[&words[..], &["-v"]].concat());
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(lines(&err), expected);
+    // No other line of `-v` changes.
+    let (_, without) = host.check(&host.gxx, &["-O2", "-v"]);
+    let rest: Vec<&str> = err.lines().filter(|l| !l.starts_with("GCC option '")).collect();
+    assert_eq!(rest, without.lines().collect::<Vec<_>>());
+
+    let command = |words: &[&str]| strings(&[&[TARGET, &*host.main], words].concat());
+    let args = Args::parse_as(&host.gxx, &command(&words));
+    assert_eq!(args.argv, command(&["-O2"]));
+    let mut selection = gcc_selection(&args);
+    assert_eq!(selection.ignored_options, expected);
+    selection.ignored_options.clear();
+    assert_eq!(selection, gcc_selection(&Args::parse_as(&host.gxx, &command(&["-O2"]))));
+}
+
+/// The library entries look for the program with their own environment and
+/// directory, and in a launcher's command it is the compiler.
+#[test]
+fn the_program() {
+    let host = host("gcc-options-program");
+    install(&host.root.join("other/g++"), &other_program());
+    install(&host.root.join("script/g++"), b"#!/bin/sh\n");
+    install(&host.root.join("gcc/bin/compiler"), &gcc_driver("13.3.0", X86));
+    symlink("bin/g++", host.root.join("gcc/mycxx")).unwrap();
+    let ask = |program: &str, words: &[&str], path: &str| {
+        let words = |mode: &str| {
+            strings(&[&[TARGET, mode, "-fno-lifetime-dse", &*host.main], words].concat())
+        };
+        let options = || {
+            let mut options = FrontEndOptions::default();
+            options.environment = Environment::fixed([("PATH", path)]);
+            options.working_directory = Some(host.root.clone());
+            options.stderr = Some(SharedWriter::new(SharedBuffer::new()));
+            options
+        };
+        let parsed = run_front_end(program, &words("-fsyntax-only"), options(), |fe| {
+            fe.gcc.ignored_options.clone()
+        });
+        let parsed = parsed.unwrap().value;
+        let read = run_preprocess(program, &words("-E"), options(), |unit| {
+            unit.gcc.ignored_options.clone()
+        });
+        assert_eq!(read.unwrap().value, parsed);
+        let args = Args::parse_command(
+            program,
+            &words("-c"),
+            false,
+            &Environment::fixed([("PATH", path)]),
+            &WorkDir::at(&host.root).unwrap(),
+        );
+        let recorded = gcc_selection(&args).ignored_options;
+        assert_eq!(recorded, parsed.clone().unwrap_or_default(), "{program}");
+        parsed
+    };
+    let bin = text(&host.root.join("gcc/bin"));
+    let ignored = Some(vec!["-fno-lifetime-dse".to_owned()]);
+    assert_eq!(ask("g++", &[], &bin), ignored);
+    assert_eq!(ask("gcc/bin/g++", &[], ""), ignored);
+    // The name of the file it leads to is a GCC driver's.
+    assert_eq!(ask("gcc/mycxx", &[], ""), ignored);
+    // A GCC driver whose installation is not used.
+    assert_eq!(ask("g++", &["--gcc-toolchain=/none"], &bin), ignored);
+
+    assert_eq!(ask("g++", &[], ""), None);
+    assert_eq!(ask("other/g++", &[], ""), None);
+    assert_eq!(ask("script/g++", &[], ""), None);
+    assert_eq!(ask("gcc/bin/compiler", &[], ""), None);
+
+    let words = [&*host.gxx, TARGET, "-fsyntax-only", "-fno-lifetime-dse", &*host.main];
+    assert_eq!(run("ccache", &words), (0, String::new()));
+}
+
+/// Two commands that differ only in ignored options share a precompiled
+/// header, its snapshot too; an option that kiln knows still counts.
+#[test]
+fn a_pch_does_not_depend_on_them() {
+    let host = host("gcc-options-pch");
+    let header = text(&host.root.join("h.h"));
+    fs::write(&header, "const int mark = 1;\n").unwrap();
+    fs::write(&host.main, "static const int copy = mark;\n").unwrap();
+    let pch = text(&host.root.join("h.pch"));
+    // The snapshot's note in `-v`.
+    let note = |options: &[&str], more: &[&str]| {
+        let words = [&[TARGET, "-fkiln-pch-snapshot", "-v"], options, more].concat();
+        let (code, err) = run(&host.gxx, &words);
+        assert_eq!(code, 0, "{err}");
+        let notes: Vec<&str> =
+            err.lines().filter_map(|l| Some(l.split_once("': snapshot ")?.1)).collect();
+        assert_eq!(notes.len(), 1, "{err}");
+        notes[0].to_owned()
+    };
+    let write = ["-x", "c++-header", &*header, "-o", &*pch];
+    let read = ["-include-pch", &*pch, "-fsyntax-only", &*host.main];
+    let some = ["-fno-lifetime-dse", "--param", "inline-unit-growth=40"];
+    let sets: [&[&str]; 3] = [&[], &some, &["-fgcse"]];
+    let mut files = Vec::new();
+    for writer in sets {
+        assert_eq!(note(writer, &write), "written");
+        files.push(fs::read(&pch).unwrap());
+        for reader in sets {
+            assert_eq!(note(reader, &read), "matches; restoring it", "{writer:?} {reader:?}");
+        }
+    }
+    assert!(files.windows(2).all(|two| two[0] == two[1]));
+    let words = [&[TARGET, "-fno-lifetime-dse", "-funsigned-char"], &read[..]].concat();
+    let (code, err) = run(&host.gxx, &words);
+    assert!(code == 1 && err.contains("signed char was enabled in precompiled file"), "{err}");
+}
+
+/// The scanner's `clang-context-hash` names what a module is built with.
+#[test]
+fn a_context_hash_does_not_depend_on_them() {
+    let host = host("gcc-options-hash");
+    let hash = |options: &[&str]| {
+        let out = SharedBuffer::new();
+        let err = SharedBuffer::new();
+        let io = Io {
+            stdout: Box::new(out.clone()),
+            stderr: SharedWriter::new(err.clone()),
+            stdin: Box::new(std::io::empty()),
+        };
+        let command = [
+            &["-format=experimental-full", "--", &*host.gxx, TARGET, "-c"],
+            options,
+            &[&*host.main],
+        ];
+        let code = run_as("kiln-scan-deps", &strings(&command.concat()), io);
+        assert_eq!((code, &*err.contents()), (0, ""), "{options:?}");
+        let out = out.contents();
+        out.lines().find(|l| l.contains("\"clang-context-hash\"")).unwrap().to_owned()
+    };
+    let without = hash(&["-O2"]);
+    assert_eq!(hash(&["-fgcse", "-O2", "-fno-lifetime-dse", "-fgcse"]), without);
+    assert_eq!(hash(&["--param", "inline-unit-growth=40", "-O2", "-fweb"]), without);
+    assert_ne!(hash(&["-O1", "-fweb"]), without);
+}
+
+/// A `-MJ` fragment names kiln as its program, which does not know them.
+#[test]
+fn a_fragment_leaves_them_out() {
+    let host = host("gcc-options-mj");
+    let fragments =
+        [&["-fno-lifetime-dse", "--param", "inline-unit-growth=40"][..], &[]].map(|w| {
+            let fragment = text(&host.root.join("fragment.json"));
+            let (code, err) = host.check(&host.gxx, &[w, &["-MJ", &*fragment]].concat());
+            assert_eq!(code, 0, "{err}");
+            fs::read_to_string(fragment).unwrap()
+        });
+    assert_eq!(fragments[0], fragments[1]);
+    assert!(fragments[0].contains("-fsyntax-only"), "{}", fragments[0]);
+}
+
+/// The name of a row, for a word as GCC's `--help=<class>` lists it: the
+/// positive one, without its value.
+fn listed_name(word: &str) -> String {
+    let start = if word.starts_with("--param=") { "--param=".len() } else { 0 };
+    let end = word[start..].find('=').map_or(word.len(), |at| start + at + 1);
+    let name = word[..end].split(['<', '[']).next().unwrap();
+    for (no, yes) in [("-fno-", "-f"), ("-mno-", "-m")] {
+        if let Some(rest) = name.strip_prefix(no) {
+            return format!("{yes}{rest}");
+        }
+    }
+    name.to_owned()
+}
+
+/// The names of a `listing` that nobody classified.
+fn unclassified(listing: &str) -> Vec<String> {
+    let rows: HashMap<&str, &str> = TABLE
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| (line.rsplit(' ').next().unwrap(), line))
+        .collect();
+    let options = listing.lines().filter_map(|line| line.strip_prefix("  -"));
+    let names = options.map(|rest| {
+        let words = format!("-{rest}");
+        listed_name(words.split_whitespace().next().unwrap())
+    });
+    names.filter(|name| !rows.contains_key(&**name)).collect()
+}
+
+/// Every option a GCC lists has a row, `ignored` or `refused`. The GCCs
+/// asked are the ones installed and the one `KILN_GCC` names. For a new one
+/// run `scripts/gen-gcc-options.py` (spec/driver.md).
+#[test]
+fn every_listed_option_is_classified() {
+    let made_up = "  -flifetime-dse              \n  -fmade-up-option=<0,3>      Do it.\n";
+    assert_eq!(unclassified(made_up), ["-fmade-up-option="]);
+
+    let mut programs = vec!["g++-13".to_owned(), "g++-14".to_owned()];
+    programs.extend(std::env::var("KILN_GCC").ok().filter(|gcc| !gcc.is_empty()));
+    for program in programs {
+        for class in ["optimizers", "params", "common", "target"] {
+            let mut command = std::process::Command::new(&program);
+            command.arg(format!("--help={class}"));
+            command.env("LC_ALL", "C").env("COLUMNS", "200");
+            let Ok(output) = command.output() else {
+                eprintln!("skipping: no {program}");
+                break;
+            };
+            let listing = String::from_utf8(output.stdout).unwrap();
+            assert!(listing.lines().count() > 20, "{program} {class}: {listing}");
+            assert_eq!(unclassified(&listing), [""; 0], "{program} --help={class}");
+        }
+    }
+}

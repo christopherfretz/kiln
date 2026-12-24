@@ -751,6 +751,7 @@ change the state at the end of the prefix:
 |---|---|
 | the inputs, `-o`, `-c`, `-S`, `-emit-llvm`, `-fsyntax-only`, `-E`, `--precompile`, `-fmodule-output` | the main file's compile and where it goes; the prefix is the same |
 | the program as written (`argv[0]`) and a compiler launcher in front of it (`ccache g++ ...`) | what the program decides is compared by effect: the driver mode in `options`, the language, the Clang level of a versioned name in the predefined macros and `options`, and its GCC installation in the include search path (WP-5681) |
+| the options of GCC's that a GCC driver's command had and kiln ignored (spec/driver.md "Options of a GCC driver's command", WP-6144) | kiln does nothing with them |
 | `-include` | the PCH's own are matched by the record; the consumer's later ones are entered after the restore |
 | `-include-pch` and the PCH options (`-f[no-]kiln-pch-*`, `-emit-pch`, `-fno-validate-pch`) | the mechanism itself |
 | `-M*`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP`, `-MG`, `-MJ` | dependency output is written from the record's file list and the main file's |

@@ -26,7 +26,7 @@ Crate layout (each part is replaceable on its own):
 
 | module | job |
 |---|---|
-| `args` | parse argv into `Args`: no file system, no diagnostics |
+| `args` | parse argv into `Args`: no diagnostics, and no file system but for the program of a command with an option of GCC's that kiln does not know ("Options of a GCC driver's command") |
 | `toolchain` | target, `-std=`, resource dir, GCC/libc++ detection, the system search directories |
 | `pp_cmd` | one `-E` job: predefines, search list, preprocessor (WP-015's `IfEval` and `ClangFeatures`), printer, dependency list |
 | `syntax_cmd` | one `-fsyntax-only` job: parser, Sema, record-layout dump, AST dump |
@@ -1411,7 +1411,8 @@ is relative to the directory the command was started in
 `-working-directory`). A bare name is looked up on the `PATH` of the
 command's environment (`FrontEndOptions::environment`). No process is
 started, and the file is read once per command, also for the
-configuration check of "Clang configuration files".
+configuration check of "Clang configuration files". "Options of a GCC
+driver's command" reads it a second time when such an option is there.
 
 **Which installation.** The prefix is the parent of the directory that
 holds the resolved file. Below it the search above runs, limited to
@@ -1562,10 +1563,119 @@ without compiling, as `search_list(&args)` does for the search list:
   driver that was not used tests this field, not `origin`. It is `None`
   when the program's installation was used, when step 1 decided, and when
   the program has no GCC driver's name;
-- `launcher`: the launcher that was skipped ("Compiler launchers").
+- `launcher`: the launcher that was skipped ("Compiler launchers");
+- `ignored_options`: the options that kiln read and ignored because the
+  program is a GCC driver ("Options of a GCC driver's command").
 
 Tests: `crates/kiln_driver/tests/gcc_selection.rs`, and
 `gcc_selection::tests::build_default_gcc` for step 4.
+
+### Options of a GCC driver's command (WP-6144)
+
+A compilation database written for g++ 13 has options that only GCC knows,
+such as `-fno-lifetime-dse` on every unit. When the command's program is a
+GCC driver, kiln reads and ignores those that only choose how GCC generates
+code, and records them. Under any other program nothing changes: they are
+`unknown argument`, as in Clang, at both levels.
+
+**When.** All of these hold:
+
+- kiln does not know the option. One that kiln implements, ignores or
+  refuses by name keeps that meaning with every program
+  (`-fno-tree-vectorize`, `-ffast-math`, the suggestion for `-fno-trapv`).
+- The table `crates/kiln_driver/src/gcc_options.txt` has the option as
+  `ignored`, in the form it is written in: `plain`, `no` (`-fno-<x>`,
+  `-mno-<x>`) or `value` (`<name>=<value>`). The value has to be there and is
+  not checked. The versions and the target do not matter: an option of any
+  of the GCCs below is taken with every GCC driver.
+- The program is a GCC driver: "Which programs" of "GCC installation" says
+  so, whether its installation is then used or not. Its file is looked at
+  only for an option that passes the two tests above.
+
+`--param=<name>=<value>` and `--param <name>=<value>` are both read, and the
+second one takes the next word. No other option of the table has a separate
+value. `--param` as the last word of a GCC driver's command is
+`argument to '--param' is missing (expected 1 value)`. With a name that is
+not in the table it stays unknown, and the next word an input.
+
+The options are those of the driver, so words handed on (`-Xclang`, `-Wp,`,
+`-Xpreprocessor`, `-Wa,`, `-Xassembler`) are not looked up. The words of a
+response file are.
+
+**Which options.** An option is ignored when it only chooses between ways to
+compile the same program, and never when it can change what the program means
+or what the front end sees. `scripts/gen-gcc-options.py` gives each name of
+GCC's listing one verdict, by the first of these that applies:
+
+1. A family that is written down in the script is `refused`. The table names
+   it: optimization levels, `floating-point`, `semantics` (what is undefined
+   or traps: `-fstrict-enums`), `exceptions`, `abi` (layout, calls, symbols,
+   position independence, the machine), `isa`, `asm`, `hardening`, `sanitizer`,
+   `instrumentation`, `output` (dumps, reports and other actions),
+   `debug-info`, `diagnostics`, `language` and `lto`.
+2. An option that GCC lists for C++, for C or as a warning is `refused`.
+3. An option with a measured effect is `refused`: in some form, for some value
+   tried, at `-O0` or `-O2` (parameters at `-O2`), `g++ <option>` predefines
+   other macros, or answers one of the script's questions about the program
+   differently (sizes and alignments, constant evaluation, floating-point
+   values, exception specifications, feature tests). So is one that no GCC
+   accepted when it was measured.
+4. An option that `--help=optimizers` or `--help=params` lists is `ignored`,
+   and so is one that every GCC with it says does nothing.
+5. The options chosen by name in the script are `ignored`: 45 that GCC
+   lists only under `common` or `target`, such as `-fvect-cost-model` and
+   `-mbranch-cost=`.
+6. Every other one is `refused`.
+
+A refused option that kiln does not know stays an error with every program.
+An option that asks GCC to assume less (`-fno-lifetime-dse`,
+`-fno-aggressive-loop-optimizations`) is ignored like the others: kiln's
+optimizer has its own options for that, which kiln knows, such as
+`-fno-strict-aliasing`.
+
+**Where the table comes from.** The names are what these commands list, for
+GCC 13, 14, 15 and 16, each for x86-64 and for AArch64:
+
+```
+g++ --help=optimizers
+g++ --help=params
+g++ --help=common
+g++ --help=target
+```
+
+Only names, forms and versions are stored, no text of GCC's. To make it again, or
+to add a version, give the script all the compilers. `--check` compares
+the checked-in file with some of them or all, and writes nothing:
+
+```
+scripts/gen-gcc-options.py x86:13=g++-13 x86:14=g++-14 ... arm:16=<g++>
+scripts/gen-gcc-options.py --check x86:14=g++-14
+```
+
+The test `every_listed_option_is_classified` asks the installed GCCs and the
+one `KILN_GCC` names for their listings, and fails for a name that has no row.
+
+**The record.** `Args::gcc_ignored_options` and
+`GccSelection::ignored_options` have the ignored options as written, in the
+order of the command, one entry for each time an option is there. A parameter with a
+separate value is one entry, `--param inline-unit-growth=40`. `-v` prints
+for each
+
+```
+GCC option '<option>' of the command's program read and ignored
+```
+
+There is no warning. `Args::argv` does not have these options, so nothing
+else depends on them: precompiled headers, modules and the exact path
+are reused between commands that differ only in them, their
+`clang-context-hash` is the same, and a `-MJ` fragment, which names kiln as
+its program, leaves them out. The run script of a crash report has the
+command as it was written.
+
+`Args::parse_command` parses a command in an environment and a directory
+other than the process's, which a bare `g++` needs.
+
+Tests: `crates/kiln_driver/tests/gcc_options.rs`, `gcc_options::tests`.
 
 ### LLVM discovery (WP-1016)
 
@@ -4788,7 +4898,9 @@ and `codegen`.
 - `-v` prints the same to standard error, plus the selected clang
   compatibility level and its source (`Clang compat: <major> (flag|program
   name|default)`, WP-4725) and the selected GCC installation, with the
-  reason when a GCC driver's own one was not used ("GCC installation").
+  reason when a GCC driver's own one was not used ("GCC installation"),
+  and a line for each option of GCC's that was ignored ("Options of a GCC
+  driver's command").
   For each input
   it then prints clang's search-list block:
   the `ignoring nonexistent directory` and `ignoring duplicate directory`

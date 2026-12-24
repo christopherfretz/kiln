@@ -453,9 +453,8 @@ fn scan_command(
         }
         Format::Full => {
             let base = base.to_string_lossy();
-            let input_paths: Vec<&str> = args.inputs.iter().map(|i| i.path.as_str()).collect();
             results.units.push(Some(FullCommand {
-                context_hash: context_hash(cargs, &input_paths, s.program_gcc.as_deref()),
+                context_hash: command_hash(&args, cargs, s.program_gcc.as_deref()),
                 named_module: match &s.unit {
                     Some((n, Some(_))) => Some(n.clone()),
                     _ => None,
@@ -518,6 +517,28 @@ fn resolve_executable(prog: &str) -> String {
     std::env::var_os("PATH")
         .and_then(|p| std::env::split_paths(&p).map(|d| d.join(prog)).find(|c| c.is_file()))
         .map_or_else(|| prog.to_owned(), |p| p.to_string_lossy().into_owned())
+}
+
+/// The [`context_hash`] of `args`, parsed from `words`.
+fn command_hash(args: &Args, words: &[String], program_gcc: Option<&str>) -> String {
+    let inputs: Vec<&str> = args.inputs.iter().map(|i| i.path.as_str()).collect();
+    context_hash(&without_ignored(words, &args.gcc_ignored_options), &inputs, program_gcc)
+}
+
+/// The words of a command without the options in `ignored`
+/// ([`Args::gcc_ignored_options`]).
+fn without_ignored(words: &[String], ignored: &[String]) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut words = words.iter().peekable();
+    while let Some(word) = words.next() {
+        let next = words.peek().filter(|_| word == "--param");
+        if next.is_some_and(|next| ignored.contains(&format!("{word} {next}"))) {
+            words.next();
+        } else if !ignored.contains(word) {
+            kept.push(word.clone());
+        }
+    }
+    kept
 }
 
 /// The `clang-context-hash` of a command: commands that differ only in

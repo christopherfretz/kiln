@@ -7,6 +7,7 @@ use kiln_pp::{ClangCompat, CmdMacro, DirGroup, OptLevel, PicModel};
 use kiln_sema::LaxVectorConversions;
 use kiln_source::SourcePathStyle;
 
+use crate::gcc_options::GccOption;
 use crate::toolchain::StdLib;
 
 /// The language of an input (`-x`, else the file extension and the driver
@@ -878,7 +879,7 @@ impl VolatileRoots {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Args {
     /// The command line as given (for `ClangFeatures::from_args`), after
-    /// the compiler's name.
+    /// the compiler's name and without [`Self::gcc_ignored_options`].
     pub argv: Vec<String>,
     /// The compiler program spelling as supplied, including directories.
     /// After a [`Self::launcher`], the launcher's first argument.
@@ -886,6 +887,12 @@ pub struct Args {
     /// The compiler launcher in front of the compiler (`ccache g++ ...`),
     /// as written. It is skipped (WP-5681).
     pub launcher: Option<String>,
+    /// The options that kiln does not know and ignored because the program
+    /// is a GCC driver: as written, in the command's order, `--param` with
+    /// its value (`--param inline-unit-growth=40`). They are not in
+    /// [`Self::argv`] (spec/driver.md "Options of a GCC driver's command",
+    /// WP-6144).
+    pub gcc_ignored_options: Vec<String>,
     /// Whether Clang's installed directory needs facts outside the
     /// canonical executable and invocation paths.
     pub clang_install_dir_option: Option<crate::compiler_identity::ClangInstallDirOption>,
@@ -1825,13 +1832,43 @@ impl Args {
     /// which sets [`Args::program`], the default [`Args::mode`], and any
     /// default `-fclang-compat` inferred from a versioned clang program name.
     pub fn parse_as(argv0: &str, argv: &[String]) -> Args {
-        Self::parse_as_impl(argv0, argv, false, None)
+        Self::parse_here(false, argv0, argv, None)
     }
 
     /// Like [`Self::parse_as`] for words already expanded by the caller.
     /// A surviving `@word` is a literal argument.
     pub fn parse_expanded_as(argv0: &str, argv: &[String]) -> Args {
-        Self::parse_as_impl(argv0, argv, true, None)
+        Self::parse_here(true, argv0, argv, None)
+    }
+
+    /// Like [`Self::parse_as`] for a command started in `directory` with
+    /// the environment `env`, not the process's. It needs both to look at
+    /// the command's program ([`Self::gcc_ignored_options`]).
+    pub fn parse_command(
+        argv0: &str,
+        argv: &[String],
+        response_files_expanded: bool,
+        env: &crate::env::Environment,
+        directory: &kiln_source::WorkDir,
+    ) -> Args {
+        Self::parse_as_impl(argv0, argv, response_files_expanded, None, env, directory)
+    }
+
+    /// Parses in the process's environment and directory.
+    fn parse_here(
+        response_files_expanded: bool,
+        argv0: &str,
+        argv: &[String],
+        fallback_compat: Option<ClangCompat>,
+    ) -> Args {
+        Self::parse_as_impl(
+            argv0,
+            argv,
+            response_files_expanded,
+            fallback_compat,
+            &crate::env::Environment::process(),
+            &kiln_source::WorkDir::process(),
+        )
     }
 
     /// Like [`Self::parse_as`], falling back to `fallback_compat` when neither
@@ -1843,7 +1880,7 @@ impl Args {
         response_files_expanded: bool,
         fallback_compat: Option<ClangCompat>,
     ) -> Args {
-        Self::parse_as_impl(argv0, argv, response_files_expanded, fallback_compat)
+        Self::parse_here(response_files_expanded, argv0, argv, fallback_compat)
     }
 
     #[allow(clippy::too_many_lines, reason = "one pass over argv, in clang's order")]
@@ -1852,6 +1889,8 @@ impl Args {
         argv: &[String],
         response_files_expanded: bool,
         fallback_compat: Option<ClangCompat>,
+        env: &crate::env::Environment,
+        directory: &kiln_source::WorkDir,
     ) -> Args {
         let compiler = split_launcher(argv0, argv);
         let launcher = compiler.is_some().then(|| argv0.to_owned());
@@ -1891,8 +1930,12 @@ impl Args {
             program: program_basename(argv0).to_owned(),
             mode: DriverMode::from_program_name(argv0),
             predef: PredefArgs { clang_compat: DEFAULT_CLANG_COMPAT, ..PredefArgs::default() },
+            env: env.clone(),
             ..Args::default()
         };
+        let gcc_options = crate::gcc_options::of_command(argv0, directory, env);
+        // The words of `argv` that are ignored as options of GCC.
+        let mut ignored: Vec<usize> = Vec::new();
         if let Some(error) = clang_cl_error {
             a.errors.push(error);
         } else if windows_response {
@@ -2107,8 +2150,32 @@ impl Args {
                 && !a.predef_flag(arg)
                 && !a.diag_flag(arg)
             {
-                a.errors.push(ArgError::Unknown(arg.to_owned()));
+                // An option of clang's front end or of the preprocessor is
+                // not one of the GCC driver's.
+                let read = (direct && !xclang).then(|| {
+                    let next = argv.get(i).filter(|_| !forwarded[i]);
+                    gcc_options.read(arg, next.map(String::as_str))
+                });
+                match read.flatten() {
+                    None => a.errors.push(ArgError::Unknown(arg.to_owned())),
+                    Some(GccOption::MissingValue) => {
+                        a.errors.push(ArgError::MissingValue(arg.to_owned()));
+                    }
+                    Some(GccOption::Ignored(option)) => {
+                        ignored.push(i - 1);
+                        a.gcc_ignored_options.push(option);
+                    }
+                    Some(GccOption::IgnoredWithNext(option)) => {
+                        ignored.extend([i - 1, i]);
+                        i += 1;
+                        a.gcc_ignored_options.push(option);
+                    }
+                }
             }
+        }
+        // The rest of kiln sees the command without them.
+        for at in ignored.into_iter().rev() {
+            a.argv.remove(at);
         }
         if let Some(m) = quiet_from.take() {
             a.claim_no_unused(m, &argv[m.0..]);
@@ -2169,7 +2236,7 @@ impl Args {
         if a.debug.compress.is_none() {
             a.debug.compress = a.asm_check().1;
         }
-        a.resolve_work_dir(&kiln_source::WorkDir::process());
+        a.resolve_work_dir(directory);
         a
     }
 

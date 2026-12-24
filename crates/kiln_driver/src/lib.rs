@@ -43,6 +43,7 @@ pub use front_end::{
     SkippedDroppedDirReason, SkippedOpaqueReason, SkippedProbeEntry, SkippedProbeOrigin,
     SkippedProbeOutcome,
 };
+mod gcc_options;
 pub mod gcc_selection;
 mod help;
 pub mod hod;
@@ -509,6 +510,9 @@ pub(crate) fn print_version(w: &mut dyn Write, tc: &Toolchain, args: &Args, verb
     }
     if let Some(reason) = tc.gcc_program_unused.as_ref().filter(|_| verbose) {
         let _ = writeln!(w, "GCC of the command's program '{}' not used: {reason}", args.argv0);
+    }
+    for option in args.gcc_ignored_options.iter().filter(|_| verbose) {
+        let _ = writeln!(w, "GCC option '{option}' of the command's program read and ignored");
     }
     if verbose && let Some(g) = &tc.gcc {
         for c in &tc.gcc_candidates {
