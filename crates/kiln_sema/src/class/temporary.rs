@@ -24,6 +24,7 @@ use kiln_source::Loc;
 
 use super::special::SpecialKind;
 use crate::Sema;
+use crate::init::{InitItem, InitList, InitValue};
 
 mod gsl;
 mod lifetime;
@@ -162,6 +163,32 @@ impl Sema<'_, '_> {
         self.cleanup.needs = true;
         self.cleanup.side_effects = true;
         self.builder().bind_temporary(e, dtor)
+    }
+
+    /// Whether the initialization of a temporary (a by-value argument, the
+    /// object of `T{...}` or of a compound literal) from the list `l`, with
+    /// the result `init`, made an object.
+    ///
+    /// It made none if the result is the list's own element: the element is
+    /// then a prvalue of the class, which initializes the object itself
+    /// ([dcl.init.general]/16.6.1), and whatever makes the object inside it
+    /// was bound when the element was built. This is the one test for "makes
+    /// no new object", and it asks nothing about the element: parentheses, a
+    /// cast, `?:`, a comma or `_Generic` around the construction all are the
+    /// element (WP-6319). Before C++17 the copy is a constructor call, a node
+    /// of its own.
+    pub(crate) fn list_made_object(&self, init: ExprId, l: &InitList) -> bool {
+        !matches!(
+            l.items.as_slice(),
+            [InitItem { value: InitValue::Expr(element), .. }] if *element == init
+        )
+    }
+
+    /// The temporary `init` initialized from the list `l`, bound
+    /// ([`Sema::maybe_bind_temporary`]) if the initialization made an object:
+    /// a second binding would destroy the element's object twice.
+    pub(crate) fn bind_list_object(&mut self, init: ExprId, l: &InitList) -> ExprId {
+        if self.list_made_object(init, l) { self.maybe_bind_temporary(init) } else { init }
     }
 
     /// The destructor checks of a temporary of class `class` (type `ty`)

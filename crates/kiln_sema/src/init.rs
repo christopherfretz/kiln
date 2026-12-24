@@ -1540,7 +1540,7 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let e = self.init_list_entity_unbound(ty, l, entity, ctx, param);
         if ctx == ConvCtx::Argument && !self.is_err_expr(e) {
-            self.maybe_bind_temporary(e)
+            self.bind_list_object(e, l)
         } else {
             e
         }
