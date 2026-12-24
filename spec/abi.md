@@ -1937,11 +1937,12 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   static data member of a member class `L` (`L::k`, `L::D::k`) has the same
   name, `L_ZN1MI1YE1L1kEE`; for its enumerators, types and size `L` is the
   qualifier with the arguments (`Mangler::copied_qualifier`):
-  `srN1MI1YE1L1EE1e`. A dependent candidate
+  `srN1MI1YE1L1EE1e`. Two types that differ in a size with one value only
+  (`sizeof(O *) == 8`) have one name, as in clang. A dependent candidate
   of the copy is keyed with its levels (`Sub::Framed`) and is the same
   candidate as one of the rest of the signature when both are spelled the
   same without back-references. Where clang 22 resolves more by the
-  substitution, the name is another one, but still one per type: a
+  substitution, the name is another one, which still has the argument: a
   concept-id as a nested requirement whose arguments are all known or
   retained is the concept's own constraint in clang (`QltLm1EstT_` for
   `Sm<O, T>`); a member of another class template's specialization with

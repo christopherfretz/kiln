@@ -8,7 +8,8 @@
 //! type and mangles the result. Here a parameter of a substituted level is
 //! mangled as its argument and one of a level that stays with the depth
 //! it has once the others are gone. Two functions whose types differ only
-//! in the levels have two names.
+//! in the levels have two names, unless the levels only change a size that
+//! has the same value (`sizeof(O *)`): clang writes the value as well.
 //!
 //! Three forms that clang folds or resolves by the substitution are
 //! followed: `sizeof` and `alignof` of a type that is known, a member of a
