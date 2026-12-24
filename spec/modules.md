@@ -3718,9 +3718,8 @@ template parameter.
   (`TypeContext::converted_expr_arg`), so that a definition or
   redeclaration in the importing unit matches; from an image of an older
   version, which has the expression alone, it would not. A
-  type-constraint of a placeholder (`C<1> auto`) has no place for the
-  value: "a placeholder's type-constraint with a constant argument" falls
-  back to the source. Tests:
+  placeholder type (`C<1> auto`) has no value: its arguments are
+  expressions with their profile, as dependent ones are. Tests:
   `temp.over.link/constant-concept-argument-module-run.cpp`,
   `a_converted_argument_needs_its_value`.
 - *Constrained templates* ([temp.constr.decl]). A class or variable

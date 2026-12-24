@@ -545,7 +545,8 @@ enum ArgRec {
     Type(QRef),
     Value(QRef, i128),
     /// An expression as written (WP-1300, [`exprs`]): its section and
-    /// whether it has a profile (a dependent argument's).
+    /// whether it has a profile (a dependent argument's, or a constant one
+    /// of a placeholder's type-constraint).
     Expr(u32, bool),
     /// A template (WP-1342, [`tttp`]): the record of a carried template
     /// or template template parameter; 0 plain, 1 a pack expansion of
@@ -4701,13 +4702,6 @@ impl Writer<'_, '_, '_> {
                         .get(&self.s.ast.first(c))
                         .ok_or("a placeholder constrained by a concept outside the image")?,
                 };
-                // The record holds the written expression alone, and the
-                // value it converts to is part of the type's identity
-                // (WP-6030).
-                let types = &self.s.ast.types;
-                if args.is_some_and(|l| types.args(l).iter().any(|&a| types.is_converted_expr(a))) {
-                    return Err("a placeholder's type-constraint with a constant argument");
-                }
                 let args = match args {
                     Some(l) => self.written_arg_recs(l)?,
                     None => Vec::new(),

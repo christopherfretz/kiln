@@ -2801,7 +2801,7 @@ impl Sema<'_, '_> {
         else {
             return None;
         };
-        let extra = args.map(|a| self.ast.types.args(a).to_vec()).unwrap_or_default();
+        let extra = args.map(|a| self.placeholder_args_of(a)).unwrap_or_default();
         Some((keyword == kiln_ast::types::AutoKeyword::DecltypeAuto, concept.map(|c| (c, extra))))
     }
 

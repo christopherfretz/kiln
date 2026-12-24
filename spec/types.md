@@ -827,7 +827,7 @@ canonical form of a dependent type must identify *equivalent* types:
   expressions are ill-formed NDR and are not diagnosed (as clang).
   The canonical node keeps the first expression seen for printing.
 - a concept-id's or type-constraint's non-dependent expression for a
-  non-type parameter (`requires C<T, 1>`, `C<1> T`, `C<1> auto`) is an
+  non-type parameter (`requires C<T, 1>`, `C<1> T`, `void f(C<1> auto)`) is an
   `Expr` argument whose profile holds the constant it converts to
   (`TypeContext::converted_expr_arg`): it prints, mangles and substitutes
   as written, and `canonical_arg` gives the `Value`. So two heads that
@@ -838,7 +838,25 @@ canonical form of a dependent type must identify *equivalent* types:
   parameter. An argument whose parameter's type depends on a dependent
   argument before it (`C<T, T, 1>`) compares by its own profile, and a
   dependent argument always does (WP-6030;
-  `temp.over.link/constant-concept-argument-*.cpp`);
+  `temp.over.link/constant-concept-argument-*.cpp`).
+  Limit (WP-6092): such a template declared with two spellings of one
+  constant is ill-formed, no diagnostic required ([temp.over.link]), and
+  its symbol follows the first declaration, where clang's follows the
+  latest one at the first use. For `requires S<T, 1> int g(T);` defined
+  with `requires S<T, 2 - 1>`, `g(0)` is
+  `_Z1gIiQ1SIT_Li1EEEiS0_` in kiln and
+  `_Z1gIiQ1SIT_XmiLi2ELi1EEEEiS0_` in clang, so an object from clang and
+  one from kiln do not link for this pair;
+- a placeholder type (`C<1> auto f(T)`, `C<1> auto v`, the type of the
+  parameter in `template <C<1> auto V>`) keeps each expression of its
+  type-constraint with the expression's own profile and no value
+  (`Sema::placeholder_args_as_written`). `C<1> auto f(T)` is one template
+  when it is written twice, and `C<1> auto f(T)` and `C<2 - 1> auto f(T)`
+  are two, which their mangled names tell apart. Clang does the same; GCC
+  takes them for one. A check converts the expression when the type is
+  deduced (`Sema::placeholder_args_of`). The constraint that
+  `template <C<1> auto V>` adds to the head compares by value, as above
+  (WP-6030);
 - After substitution in an instantiation, the same constructors run on
   the substituted operands and produce non-dependent canonical types; no
   separate "dependent to concrete" mapping exists.

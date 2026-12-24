@@ -661,8 +661,7 @@ impl Sema<'_, '_> {
             return true;
         }
         let Some((_, t)) = self.placeholder_deduction(declared, deduced) else { return true };
-        let written: Vec<TemplateArg> =
-            extra.map(|x| self.ast.types.args(x).to_vec()).unwrap_or_default();
+        let written = extra.map(|x| self.placeholder_args_of(x)).unwrap_or_default();
         if !self.type_constraint_args_ok(c, &written, extra.is_some(), &[], auto_at) {
             return false;
         }
@@ -673,9 +672,7 @@ impl Sema<'_, '_> {
         // `C<f(R)> auto` once substituted) is converted to the concept's
         // parameter first, as a concept-id's is ([temp.arg.nontype]/2;
         // WP-1235): its satisfaction reads the parameter's value.
-        let list = if extra.is_some_and(|x| {
-            self.ast.types.args(x).iter().any(|a| matches!(a.view(), ArgView::Expr { .. }))
-        }) {
+        let list = if written.iter().any(|a| matches!(a.view(), ArgView::Expr { .. })) {
             match self.check_template_args(c, &args, &[], loc) {
                 Ok(conv) => {
                     self.discard_resolved_nttp_exprs(&args);
@@ -816,8 +813,43 @@ impl Sema<'_, '_> {
             }
         });
         let Some((c, x)) = found else { return true };
-        let written = self.ast.types.args(x).to_vec();
+        let written = self.placeholder_args_of(x);
         self.type_constraint_args_ok(c, &written, true, arg_locs, auto_at)
+    }
+
+    /// The arguments `args` written in a placeholder's type-constraint
+    /// (`C<1> auto`), each non-dependent expression with its own profile.
+    /// Clang mangles and compares a placeholder type by the expression:
+    /// `C<1> auto f(T)` and `C<2 - 1> auto f(T)` are two templates, though
+    /// one constraint in a template-head
+    /// ([`Sema::note_converted_concept_args`]; spec/types.md §7.2,
+    /// WP-6030).
+    pub(crate) fn placeholder_args_as_written(&mut self, args: &[TemplateArg]) -> Vec<TemplateArg> {
+        args.iter()
+            .map(|a| match a.view() {
+                ArgView::Expr { expr, profile: None } if !self.is_err_expr(expr) => {
+                    TemplateArg::expr(expr, Some(self.ast.profile_expr(expr)))
+                }
+                _ => *a,
+            })
+            .collect()
+    }
+
+    /// The type-constraint arguments `l` of a canonical placeholder type,
+    /// a non-dependent profile replaced by its expression, which a check
+    /// converts to the concept's parameter
+    /// ([`Sema::placeholder_args_as_written`]).
+    pub(crate) fn placeholder_args_of(&self, l: kiln_ast::ids::ArgListId) -> Vec<TemplateArg> {
+        let t = &self.ast.types;
+        t.args(l)
+            .iter()
+            .map(|&a| match a.view() {
+                ArgView::Profile(p) if t.profile_flags(p).is_empty() => {
+                    t.profile_expr(p).map_or(a, |e| TemplateArg::expr(e, Some(p)))
+                }
+                _ => a,
+            })
+            .collect()
     }
 
     /// The definition-time check of

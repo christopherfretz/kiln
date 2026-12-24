@@ -1,10 +1,11 @@
 // [temp.over.link]/6: constraints that give a concept different constants,
 // constants of different types, or a dependent argument written in another
 // way declare different templates; equal constants written in different
-// ways declare one, as clang 19 and 22 and GCC 13 and 16 have it (WP-6030).
+// ways declare one in a template-head, as clang 19 and 22 and GCC 13 and 16
+// have it (WP-6030).
 //@ expect: run
 //@ std: c++20
-//@ stdout: 1 4 | 4 8 | 1 | 7 8 9 | 4 8 | 10 11 12 13
+//@ stdout: 1 4 | 4 8 | 1 | 7 8 9 | 4 8 | 10 11 12 13 | 1 14
 template <class T, int N> concept Size = sizeof(T) == N;
 template <class T, auto N> concept Same = sizeof(T) == sizeof(N);
 
@@ -46,8 +47,17 @@ template <AllOf<int, 1, 4> T> int o(T, int n) { return n; }
 template <class T> requires AllOf<T, const int *, &x, &y> int p(T) { return 0; }
 template <class T> requires AllOf<T, const int *, &(x), &y> && true int p(T) { return 13; }
 
+// Placeholder types compare by the expression as it is written: two
+// templates in clang 19 and 22 (GCC has one), and one for the same
+// expression.
+template <class T> Size<4> auto two(T) { return 4; }
+template <class T> Size<5 - 1> auto two(T) { return 4; }
+template <class T> concept OneTwo = requires(T t) { two(t); };
+template <class T> Size<5 - 1> auto one(T, int = 14);
+template <class T> Size<5 - 1> auto one(T, int n) { return n; }
+
 extern "C" int printf(const char *, ...);
 int main() {
-  printf("%d %d | %d %d | %d | %d %d %d | %d %d | %d %d %d %d\n", f('a'), f(0), g(0), g(0LL),
-         !OnePick<int>, i(0), j(0), k(0), l(0), l(0LL), m(&x), n(0), o(0), p(&x));
+  printf("%d %d | %d %d | %d | %d %d %d | %d %d | %d %d %d %d | %d %d\n", f('a'), f(0), g(0), g(0LL),
+         !OnePick<int>, i(0), j(0), k(0), l(0), l(0LL), m(&x), n(0), o(0), p(&x), !OneTwo<int>, one(0));
 }

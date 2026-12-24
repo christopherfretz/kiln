@@ -1650,11 +1650,6 @@ impl TypeContext {
         }
     }
 
-    /// Whether `a` is an argument [`TypeContext::converted_expr_arg`] made.
-    pub fn is_converted_expr(&self, a: TemplateArg) -> bool {
-        matches!(a.view(), ArgView::Expr { profile: Some(p), .. } if self.converted_value(p).is_some())
-    }
-
     /// `profile` unless it only holds an argument's converted constant
     /// ([`TypeContext::converted_expr_arg`]): the profile of the
     /// expression itself.
