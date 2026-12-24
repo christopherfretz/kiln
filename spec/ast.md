@@ -26467,10 +26467,12 @@ until the importer forms the access itself. A substitution whose object is still
 dependent records nothing: a later one forms the access again. The row of a
 substitution that failed stays.
 
-**First components that are no plain name.** They have no rows. A template-id
-(`l.X<int>::m()`, with or without `template`) is a site, but its name is not
-looked up: an instantiated one has the gap `NOT_KNOWN`. `l.decltype(e)::m()` names nothing
-that could be looked up and is no site.
+**Not covered.** A template-id as first component (`l.X<int>::m()`, with or
+without `template`) is a site, but its name is not looked up: an instantiated
+one has the gap `NOT_KNOWN` (WP-5874), which
+the queries read like any other gap.
+
+`l.decltype(e)::m()` names nothing that could be looked up and is no site.
 
 **Contract.**
 
