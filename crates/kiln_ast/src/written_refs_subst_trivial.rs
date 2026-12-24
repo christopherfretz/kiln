@@ -581,18 +581,14 @@ fn enclosing_args(ast: &Ast, t: DeclId) -> Option<Vec<ArgListId>> {
         return Some(Vec::new());
     }
     // A friend is a member of the namespace, and is written in the class.
-    let mut found = Vec::new();
     for first in [ast.decls.get(t).ctx(), ast.decls.lexical_ctx(t)] {
-        let mut at = first;
+        let (mut at, mut found) = (first, Vec::new());
         for _ in 0..64 {
             let Some(d) = at else { break };
             found.extend(ast.spec_info(d).map(|(_, s)| s.args));
             at = ast.decls.get(d).ctx().filter(|&up| up != d);
         }
-        if at.is_some() {
-            return None;
-        }
-        if !found.is_empty() {
+        if at.is_none() && !found.is_empty() {
             return Some(found);
         }
     }
@@ -733,10 +729,9 @@ fn reads_a_definition(ast: &Ast, e: ExprId) -> Option<Need> {
             return Some(if of_a_type { Need::Layout } else { Need::All });
         }
         // What the trait reads of these types the walk looks at.
-        ExprKind::TypeTraitExpr => ast
-            .lists
-            .iter::<QualType>(ex.type_trait_args(e))
-            .all(|t| names_arguments(ast, t, 0)),
+        ExprKind::TypeTraitExpr => {
+            ast.lists.iter::<QualType>(ex.type_trait_args(e)).all(|t| names_arguments(ast, t, 0))
+        }
         // The concept has a check of its own for its arguments.
         ExprKind::ConceptSpecializationExpr => ex
             .concept_spec_args(e)

@@ -213,6 +213,10 @@ fn what_is_not_read_is_counted() {
         let found = concept_of(&dir, types, clause, arg);
         assert_eq!(found, [(false, true), (false, false)], "{types}\n{clause}");
     }
+    // The name of a function, which no template can change here.
+    let function = "int g(); struct D { char c[1 + (g != nullptr)]; };";
+    let function = concept_of(&dir, function, "sizeof(T) == 2", "D");
+    assert_eq!(function, [(false, true); 2]);
     let incomplete = concept_of(&dir, "struct D;", "requires { sizeof(T); }", "D");
     assert_eq!(incomplete, [(false, false); 2]);
     // Nor is a class that is being defined.
@@ -221,6 +225,57 @@ fn what_is_not_read_is_counted() {
         struct D { int i; char c[1 + K<D>]; };\n";
     for level in ["22", "19"] {
         assert_eq!(found(&dir, source, level, "sat:K"), [[(false, false)], [(false, false)]]);
+    }
+}
+
+/// The walks stop after a number of steps, and what is left counts.
+#[test]
+fn what_is_too_deep_to_read_is_counted() {
+    let dir = scratch("constraint-closed-types-deep");
+    let within = |depth: usize, inner: &str| {
+        let (open, close, name) =
+            ("namespace n { ".repeat(depth), "}".repeat(depth), vec!["n"; depth].join("::"));
+        format!("{open}{inner} {close}\nusing namespace {name};\n")
+    };
+    let size = "template<class V> concept K = Any<V> && sizeof(V) > 0;\nbool a = K<G>;";
+    let to_bool = "template<class V> concept K = Any<V> && requires (V p) { bool(p); };";
+    let template = "template<class T> struct H {\n\
+        template<class V> static int g(V) requires (Any<V> && sizeof(T) == 4); };";
+    let around_a_template = |n| within(n, template) + "int a = sizeof(H<int>::g(1));";
+    let around_an_enumeration = |n| within(n, "enum G : int {};") + size;
+    let around_a_class = |n| within(n, "struct G { int i; };") + size;
+    let members = |n| {
+        let fields: String = (0..n).map(|i| format!("char c{i}; ")).collect();
+        format!("struct G {{ {fields} }};\n{size}")
+    };
+    let pointers = |n| format!("{to_bool}\nbool a = K<int {}>;", "*".repeat(n));
+    let bounds = |n| {
+        let bounds = "[1]".repeat(n);
+        format!("template<class V> concept K = Any<V> && sizeof(V{bounds}) > 0;\nbool a = K<int>;")
+    };
+    let arguments = |n| {
+        let arg = format!("{}int{}", "X<".repeat(n), ">".repeat(n));
+        format!("template<class> struct X;\n{to_bool}\nbool a = K<{arg} *>;")
+    };
+    // The size that is read to its end, and the one that is not.
+    let programs: [(&dyn Fn(usize) -> String, usize, usize); 7] = [
+        (&around_a_template, 9, 70),
+        (&around_an_enumeration, 9, 70),
+        (&around_a_class, 9, 70),
+        (&members, 9, 5000),
+        (&pointers, 9, 70),
+        (&bounds, 9, 70),
+        (&arguments, 5, 12),
+    ];
+    for (i, (program, few, many)) in programs.into_iter().enumerate() {
+        for (n, certified) in [(few, true), (many, false)] {
+            let source = format!("template<class T> concept Any = true;\n{}\n", program(n));
+            let key = if i == 0 { "n::".repeat(n) + "H<int>::g" } else { "K".to_owned() };
+            for level in ["22", "19"] {
+                let answers = found(&dir, &source, level, &format!("sat:{key}"));
+                assert_eq!(answers, [[(certified, true)], [(certified, true)]], "{source}");
+            }
+        }
     }
 }
 
