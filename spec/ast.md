@@ -26299,12 +26299,16 @@ namespace. Two forms in a block give no record:
 - A typedef or an alias declaration written in the block itself
   (`using X = legacy::B; this->X::m()`). A reference to a type that a block
   declares has no routes in any position (§18.16.1).
-- A using-declaration of a class that the object's class finds itself, such
-  as the injected-class-name of its base `legacy::B` in
-  `using legacy::B; this->B::m()`. The object's class is searched first, so
-  the lookup does not use the block's declaration.
+- A using-declaration of a name that the object's class finds itself, such as
+  the injected-class-name of its base `legacy::B` in
+  `using legacy::B; this->B::m()`, or a typedef, a type alias or an alias
+  template that the class has as a member, its own or a base's
+  (`using legacy::AL; this->AL::m()` with a member `AL` of the class). The
+  object's class is searched first, so the lookup does not use the block's
+  declaration.
 
-Known limit (WP-5949): for a class template found that way
+Known limit (WP-5949): for a class template that the object's class finds as
+an injected-class-name
 (`using legacy::TB; this->TB<int>::m()` with the base `legacy::TB<int>`) the
 record has the route through the using-declaration all the same, although the
 lookup took the template from the object's class, as g++ does. For an object
