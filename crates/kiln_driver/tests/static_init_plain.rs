@@ -136,6 +136,30 @@ fn closed_list() {
     }
 }
 
+/// The list depends on the language mode in two places: the left shifts
+/// (`shifts` in `not_plain.cpp`), and a closure, which initializes its
+/// variable directly from C++17 on and through an elided constructor call
+/// before.
+#[test]
+fn older_language_modes() {
+    let src = "int a = 5, b = 1 << 30; int *p = &a; int t[4] = {1, 2}; const int k = 5; int r = k;\n\
+               struct S { int a; int *p; }; S g[2] = {{1, &a}};\n\
+               template <class T> struct X { static bool m; };\n\
+               template <class T> bool X<T>::m = false; bool *use = &X<int>::m;\n\
+               auto closure = [](int x) { return x; };\n\
+               int captured = 1; auto by_default = [=](int x) { return x; };\n";
+    for std in ["-std=c++11", "-std=c++14", "-std=c++17", "-std=c++20"] {
+        for level in LEVELS {
+            for (_, name, f) in facts_of(src, &[std, level]) {
+                let old = matches!(std, "-std=c++11" | "-std=c++14");
+                let other = name == "by_default" || name == "closure" && old;
+                assert_eq!(f.plain.name(), if other { "other" } else { "yes" }, "{std} {name}");
+                assert_eq!(f.init, StaticInit::Constant, "{std} {name}");
+            }
+        }
+    }
+}
+
 /// The forms of real code, as static data members of class templates and
 /// specializations of variable templates: both facts are quiet.
 #[test]

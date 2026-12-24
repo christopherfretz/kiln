@@ -119,6 +119,7 @@ namespace closures {
 extern int ob;
 auto l1 = [c = 1] { return c; };      //= l1 other
 auto l2 = [p = &ob] { return p; };    //= l2 other
+auto l3 = [] { return 1; };           //= l3 yes
 } // namespace closures
 
 namespace addresses {

@@ -29669,7 +29669,8 @@ one of:
   qualification conversion, a pointer to a `noexcept` function to one
   without, a derived class pointer to a non-virtual base;
 - a closure without captures and without a capture-default, as the whole
-  initializer, not called or converted.
+  initializer, not called or converted, from C++17 on (before, the variable
+  is initialized by a constructor call that compilers elide).
 
 Everything else is off the list: explicit casts, comparisons, `!`, `&&`,
 `||`, `?:`, the comma, floating values, string literals, constructors
