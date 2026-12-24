@@ -63,7 +63,12 @@ impl Substituter<'_, '_, '_> {
 
     /// Substitutes the parameters `params` of a requires-expression with
     /// body `body`, recording a failure in `recs`: the new parameters and
-    /// whether every one substituted.
+    /// whether every one substituted. A substituted type is checked and
+    /// adjusted as a function parameter's is ([`Substituter::param_type`];
+    /// [expr.prim.req.general]/4, [dcl.fct]/4-5; WP-6276): `void` makes the
+    /// expression `false`, an array or function type becomes a pointer.
+    /// A written `(void)` is the empty list ([dcl.fct]/4): its parameter
+    /// stays for the mangled name (`rQv_`, as clang's).
     fn requires_params(
         &mut self,
         body: DeclId,
@@ -72,9 +77,29 @@ impl Substituter<'_, '_, '_> {
     ) -> (Vec<DeclId>, bool) {
         let mut new_params = Vec::with_capacity(params.len());
         let mut ok = true;
+        if let &[p] = params
+            && let n = *self.sema.ast.decls.get(p)
+            && n.name().is_empty()
+            && let Some(ty) = n.ty()
+            && self.sema.ast.types.is_void(ty)
+            && self.sema.ast.types.effective_quals(ty).is_empty()
+        {
+            let depth =
+                self.sema.ast.decls.param(p).map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
+            return (vec![self.sema.builder().param(body, n.name(), n.loc(), ty, 0, depth)], true);
+        }
         for &p in params {
             let n = *self.sema.ast.decls.get(p);
-            let ty = n.ty().unwrap_or(QualType::ERROR);
+            // The type as declared (`T t[]`): the next substitution checks
+            // the array, not the pointer it became.
+            let ty = self
+                .sema
+                .ast
+                .decls
+                .param(p)
+                .and_then(|x| x.original_ty)
+                .or(n.ty())
+                .unwrap_or(QualType::ERROR);
             // The function-scope depth stays (`ParamData::scope_depth`).
             let depth =
                 self.sema.ast.decls.param(p).map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
@@ -93,19 +118,30 @@ impl Substituter<'_, '_, '_> {
                 // member template with only `T` known).
                 let r = self.sfinae(body, n.loc(), |s| {
                     s.with_leading_anchor(n.loc(), |s| {
-                        s.expand_type_pattern(pat, n.loc(), None, false, |s| {
-                            s.element_ty(pat, n.loc())
-                        })
-                        .ok()
+                        // The type of the parameter and the type as declared.
+                        let mut e = s
+                            .expand_type_pattern(pat, n.loc(), None, false, |s| {
+                                s.element_ty(pat, n.loc()).map(|t| (t, t))
+                            })
+                            .ok()?;
+                        if let Expansion::Elements(v) = &mut e {
+                            for (t, declared) in v {
+                                *t = s.param_type(*declared, n.loc()).ok()?;
+                            }
+                        }
+                        Some(e)
                     })
                 });
                 match r {
                     Some((Some(Expansion::Elements(v)), Ok(()))) => {
                         let mut decls = Vec::with_capacity(v.len());
-                        for t in v {
+                        for (t, declared) in v {
                             let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
                             let np =
                                 self.sema.builder().param(body, n.name(), n.loc(), t, idx, depth);
+                            if declared != t {
+                                self.sema.ast.decls.set_param_original_ty(np, declared);
+                            }
                             decls.push(np);
                             new_params.push(np);
                         }
@@ -113,7 +149,7 @@ impl Substituter<'_, '_, '_> {
                         self.locals.insert(p, DeclOrPack::Pack(l));
                         continue;
                     }
-                    Some((Some(Expansion::Unexpanded(x)), Ok(()))) => {
+                    Some((Some(Expansion::Unexpanded((x, _))), Ok(()))) => {
                         let t = self.sema.ast.types.pack_expansion(x, None);
                         let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
                         let np = self.sema.builder().param(
@@ -146,12 +182,18 @@ impl Substituter<'_, '_, '_> {
                 }
             }
             let r = self.sfinae(body, n.loc(), |s| {
-                s.with_leading_anchor(n.loc(), |s| s.ty(ty, n.loc()).ok())
+                s.with_leading_anchor(n.loc(), |s| {
+                    let t = s.ty(ty, n.loc()).ok()?;
+                    Some((s.param_type(t, n.loc()).ok()?, t))
+                })
             });
             match r {
-                Some((Some(t), Ok(()))) => {
+                Some((Some((t, declared)), Ok(()))) => {
                     let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
                     let np = self.sema.builder().param(body, n.name(), n.loc(), t, idx, depth);
+                    if declared != t {
+                        self.sema.ast.decls.set_param_original_ty(np, declared);
+                    }
                     self.locals.insert(p, DeclOrPack::Decl(np));
                     new_params.push(np);
                 }

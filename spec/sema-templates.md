@@ -9431,6 +9431,28 @@ requires-expression's parameter scope. Tests:
 `expr.prim.req.general/bound-member-function-substitution-failure.cpp`,
 `basic.scope.pdecl/elaborated-type-in-requires-expression.cpp`. WP-1509.
 
+The type of a parameter is determined as for a function parameter
+([expr.prim.req.general]/4, [dcl.fct]/4-5; WP-6276). A substituted type
+goes through the check that a function's parameters go through (§7.1,
+`Substituter::param_type`), each element of a pack too:
+
+- `void`, with or without cv-qualifiers, is invalid, and the
+  requires-expression is `false`. A written `requires(void)` is the empty
+  list and is not checked, as in GCC (clang makes the expression `false`
+  when it is substituted). Its parameter stays in the expression, because
+  the mangled name has it (`rQv_`), as in clang.
+- An array or function type becomes a pointer, so for `requires(T t)`
+  with `T = int[3]`, `decltype(t)` is `int *` and `++t` is valid.
+- The parameter keeps its type as declared beside the adjusted one, and
+  the next substitution starts from it: `requires(T t[])` is `false` for
+  `void`, as in clang, because "array of `void`" is invalid. GCC gives
+  `true`.
+
+The mangled name of a requires-expression in a signature (`rQ`, `rq`)
+holds the adjusted type, as in clang. An unnamed pack (`requires(T...)`)
+is parsed as in a function's parameter list. Tests:
+`expr.prim.req.general/p4-*.cpp`.
+
 A parameter pack in the parameter list (`requires(T... t, U u)`) is
 expanded like a function parameter pack (§7.2): one parameter per
 element, numbered consecutively with the other parameters. When the
