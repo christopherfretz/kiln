@@ -1258,16 +1258,23 @@ fn friend_default_argument_added_to_an_imported_declaration() {
     const FOREIGN: &str = "declaration of 'probe' in module m follows declaration in the global";
     const IMAGE: &str = "note: imported 'm' from its declaration image";
     const SEEN: &str = "note: replayed 'm': its image declares 'K', already seen";
-    // The declaration `probe` and the friend, as a template and as a function.
+    // The declaration `probe`, the friend, and a friend without a default
+    // argument, as a template and as a function.
     let forms = [
         (
             "template <class U> int probe(U, int);",
             "template <class U> friend int probe(U, int = 1) { return 1; }",
+            "template <class U> friend int probe(U, int);",
             ADDED,
         ),
-        ("int probe(int, int);", "friend int probe(T, int = 1) { return 1; }", ONLY),
+        (
+            "int probe(int, int);",
+            "friend int probe(T, int = 1) { return 1; }",
+            "friend int probe(T, int);",
+            ONLY,
+        ),
     ];
-    for (decl, friend, added) in forms {
+    for (decl, friend, plain, added) in forms {
         let class = format!("template <class T> struct K {{ {friend} }};");
         let purview = format!("export module m;\nexport {class}\n");
         let linkage = format!("export module m;\nextern \"C++\" {{ export {class} }}\n");
@@ -1278,7 +1285,7 @@ fn friend_default_argument_added_to_an_imported_declaration() {
         let after_header = "#include \"k.h\"\nK<int> a;\nimport m;\nK<int> b;\n".to_owned();
         // The module, the importer, the errors expected, and how an importer
         // of the module written with an image gets it.
-        let cells: [(&str, String, String, &[&str], &str); 10] = [
+        let cells: [(&str, String, String, &[&str], &str); 11] = [
             ("exported", format!("{purview}export {decl}\n"), use_k.clone(), &[added], IMAGE),
             ("reachable", format!("{purview}{decl}\n"), use_k.clone(), &[added], IMAGE),
             (
@@ -1294,6 +1301,15 @@ fn friend_default_argument_added_to_an_imported_declaration() {
                 purview.clone(),
                 format!("import m;\n{decl}\nK<int> k;\n"),
                 &[FOREIGN],
+                IMAGE,
+            ),
+            // The importer instantiates both friends: the earlier one is
+            // attached to `m` as well, where its class is written.
+            (
+                "earlier-friend",
+                format!("{purview}export template <class T> struct L {{ {plain} }};\n"),
+                "import m;\nL<int> l;\nK<int> k;\n".to_owned(),
+                &[added],
                 IMAGE,
             ),
             ("no-other", purview.clone(), use_k.clone(), &[], IMAGE),
