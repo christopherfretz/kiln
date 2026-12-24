@@ -1582,6 +1582,9 @@ impl Sema<'_, '_> {
                 let msg = self.diag(DiagId::sema_typecheck_decl_incomplete_type, ploc);
                 self.emit(self.incomplete_note(msg.arg(self.ty_arg(pty)), pty));
             }
+            // [class.abstract]/3 (clang `CheckParmsForFunctionDef`; the
+            // return type of a call operator is not checked there).
+            self.check_abstract_param(p);
         }
         if let Some(id) = id {
             self.declare_init_captures(id, f);

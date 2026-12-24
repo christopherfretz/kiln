@@ -1167,6 +1167,9 @@ virtual base 'A'`).
   The returned object of a function with a deduced return type is checked at
   the operand (`ConvCtx::Return`); before C++17 so is the copy of a prvalue
   into a parameter or returned object (`abstract-deduced-return.cpp`).
+  A lambda's parameters are checked as a function definition's
+  (`check_abstract_param`); its written return type is not, as in clang
+  (`abstract-lambda-parameter.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.

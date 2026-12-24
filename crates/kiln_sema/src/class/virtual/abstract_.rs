@@ -151,17 +151,23 @@ impl Sema<'_, '_> {
             .map(|x| self.ast.lists.iter::<DeclId>(x.params).collect())
             .unwrap_or_default();
         for p in params {
-            let pn = *self.ast.decls.get(p);
-            if pn.has(DeclFlags::INVALID) {
-                continue;
-            }
-            let loc = self.ast.decls.cold.begin_loc.get(p).copied().unwrap_or(pn.loc());
-            let pty = pn.ty().unwrap_or(QualType::ERROR);
-            let param_place = self.decl_type_performer(p);
-            self.with_selection_place(Some(param_place), |s| {
-                s.require_non_abstract(loc, pty, AbstractUse::Param);
-            });
+            self.check_abstract_param(p);
         }
+    }
+
+    /// Parameter `p` of a function definition ([class.abstract]/3),
+    /// reported at the start of its declaration.
+    pub(crate) fn check_abstract_param(&mut self, p: DeclId) {
+        let pn = *self.ast.decls.get(p);
+        if pn.has(DeclFlags::INVALID) {
+            return;
+        }
+        let loc = self.ast.decls.cold.begin_loc.get(p).copied().unwrap_or(pn.loc());
+        let pty = pn.ty().unwrap_or(QualType::ERROR);
+        let param_place = self.decl_type_performer(p);
+        self.with_selection_place(Some(param_place), |s| {
+            s.require_non_abstract(loc, pty, AbstractUse::Param);
+        });
     }
 
     /// clang `CheckAbstractClassUsage` at the `}` of abstract class
