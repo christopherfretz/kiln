@@ -141,6 +141,26 @@ fn shared_entities() {
     }
 }
 
+/// A constant of a header unit is still taken for one of the same name that
+/// the importer declares before the import, with any other text: accepted.
+#[test]
+fn a_header_unit_and_an_earlier_constant() {
+    let dir = scratch("module-text-differs-header-unit");
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    write("h.h", "const int v = VALUE;\n");
+    let (code, err) =
+        kiln(&dir, &["-DVALUE=1", "-xc++-user-header", "--precompile", "h.h", "-o", "h.pcm"]);
+    assert_eq!(code, Some(0), "{err}");
+    for value in ["2", "(2)"] {
+        write(
+            "u.cpp",
+            &format!("#define VALUE {value}\n#include \"h.h\"\nimport \"h.h\";\nint x = v;\n"),
+        );
+        let (code, err) = kiln(&dir, &["-fmodule-file=h.pcm", "-fsyntax-only", "u.cpp"]);
+        assert_eq!(code, Some(0), "{value}:\n{err}");
+    }
+}
+
 /// Where one entity has other tokens in the importer, the module's
 /// definition is used, and the importer's own text after the import is told
 /// so: not what is another entity, nor what comes before the import.

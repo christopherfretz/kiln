@@ -333,34 +333,36 @@ impl Parser<'_, '_> {
     /// between two types.
     fn users_of(
         &self,
-        m: &mut crate::modules::ParseModules,
-        r: &Rec,
-        d: &TextDecl,
+        mods: &mut crate::modules::ParseModules,
+        rec: &Rec,
+        decl: &TextDecl,
         unit: u16,
     ) -> Option<BTreeSet<u32>> {
-        let mut set = BTreeSet::from([r.lo]);
-        let mut work = vec![(d.names.clone()?, d.kind == TextKind::Type)];
-        let kept = m.differing.kept.get(&unit).cloned().unwrap_or_default();
+        let mut set = BTreeSet::from([rec.lo]);
+        let mut work = vec![(decl.names.clone()?, decl.kind == TextKind::Type)];
+        let kept = mods.differing.kept.get(&unit).cloned().unwrap_or_default();
         let src = self.token_source();
         let ids = src.text_ids();
-        let users = m.users(r.unit, ids);
+        let users = mods.users(rec.unit, ids);
         while let Some((names, is_type)) = work.pop() {
             for &i in names.iter().filter_map(|s| users.by_name.get(s)).flatten() {
-                let o = &users.recs[i as usize];
-                if set.contains(&o.lo) {
+                let other = &users.recs[i as usize];
+                if set.contains(&other.lo) {
                     continue;
                 }
-                let u = self.s.module_text_decl(o.lo, o.hi);
-                if u.kind == TextKind::Nothing {
+                let named = self.s.module_text_decl(other.lo, other.hi);
+                if named.kind == TextKind::Nothing {
                     continue;
                 }
-                let own = u.own
-                    && !self.s.module_text_passed(o.lo, o.hi)
-                    && !ids[o.ids.0 as usize..o.ids.1 as usize].iter().any(|s| kept.contains(s));
-                match u.names {
+                let own = named.own
+                    && !self.s.module_text_passed(other.lo, other.hi)
+                    && !ids[other.ids.0 as usize..other.ids.1 as usize]
+                        .iter()
+                        .any(|s| kept.contains(s));
+                match named.names {
                     Some(v) if own => {
-                        set.insert(o.lo);
-                        work.push((v, u.kind == TextKind::Type));
+                        set.insert(other.lo);
+                        work.push((v, named.kind == TextKind::Type));
                     }
                     _ if is_type => return None,
                     _ => {}

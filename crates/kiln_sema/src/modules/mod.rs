@@ -249,6 +249,22 @@ fn module_shown(m: Option<&str>) -> String {
 /// non-inline `const` variable there, or any declaration in an unnamed
 /// namespace ([basic.link]/3).
 fn internal(s: &Sema<'_, '_>, d: DeclId) -> bool {
+    internal_storage(s, d) || internal_const(s, d)
+}
+
+/// `const int n = 1;`, in no unnamed namespace (not the pattern of a
+/// variable template, which has no linkage of its own).
+fn internal_const(s: &Sema<'_, '_>, d: DeclId) -> bool {
+    let ast = &s.ast;
+    let first = ast.first(d);
+    ast.decls.get(first).kind() == DeclKind::Var
+        && !internal_storage(s, first)
+        && ast.described_template(first).is_none()
+        && ast.formal_linkage(first) == kiln_ast::linkage::Linkage::Internal
+}
+
+/// `static`, or in an unnamed namespace.
+fn internal_storage(s: &Sema<'_, '_>, d: DeclId) -> bool {
     let ast = &s.ast;
     let first = ast.first(d);
     let n = ast.decls.get(first);
@@ -267,13 +283,7 @@ fn internal(s: &Sema<'_, '_>, d: DeclId) -> bool {
         }
         _ => false,
     };
-    by_storage
-        || anon_ns_of(s, first).is_some()
-        // `const int n = 1;` (not the pattern of a variable template, which
-        // has no linkage of its own).
-        || (n.kind() == DeclKind::Var
-            && ast.described_template(first).is_none()
-            && ast.formal_linkage(first) == kiln_ast::linkage::Linkage::Internal)
+    by_storage || anon_ns_of(s, first).is_some()
 }
 
 /// The innermost unnamed namespace enclosing `d`.
@@ -1185,8 +1195,13 @@ impl Sema<'_, '_> {
         if o.unit == cur {
             return true;
         }
-        if internal(self, self.ast.strip_shadow(d)) {
-            return false;
+        let e = self.ast.strip_shadow(d);
+        if internal(self, e) {
+            // A header unit's constant is still taken for the importer's of
+            // the same name, as its other declarations are (spec §6).
+            let header =
+                |u: u16| mt.units.get(usize::from(u)).is_some_and(|u| u.kind == UnitKind::Header);
+            return internal_const(self, e) && (header(o.unit) || header(cur));
         }
         if o.purview
             && self.ambient().module_ambient.same.get(usize::from(o.unit)).copied().unwrap_or(false)

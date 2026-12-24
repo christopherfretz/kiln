@@ -43,6 +43,10 @@ pub(crate) struct Rec {
     pub(crate) ids: (u32, u32),
 }
 
+/// A function's signature as its body starts; `None`: not understood.
+#[derive(Clone, Copy, Debug)]
+struct Head(Option<u64>);
+
 /// The parser's module state (present once modules are active).
 #[derive(Debug, Default)]
 pub(crate) struct ParseModules {
@@ -56,7 +60,7 @@ pub(crate) struct ParseModules {
     pub(crate) counts: FxHashMap<u16, u32>,
     /// The signature of the function being defined, taken before its body
     /// while its tokens are still kept.
-    head: Option<Option<u64>>,
+    head: Option<Head>,
     pub(crate) differing: crate::same_text::Differing,
 }
 
@@ -378,7 +382,7 @@ impl Parser<'_, '_> {
         let sig = self.module_signature(f, self.token_index());
         self.token_source_mut().hold_from(usize::MAX);
         if let Some(m) = &mut self.mods {
-            m.head = Some(sig);
+            m.head = Some(Head(sig));
         }
     }
 
@@ -409,7 +413,7 @@ impl Parser<'_, '_> {
         let (count, head) = self.mods.as_ref().map_or((0, None), |m| (m.count, m.head));
         let leaf = count == st.count;
         // A function that is only declared here.
-        let sig = head.unwrap_or_else(|| {
+        let declared = || {
             let is_fn = |k| matches!(k, DeclKind::Function | DeclKind::FunctionTemplate);
             let f = (lo..hi)
                 .map(DeclId::new)
@@ -417,7 +421,8 @@ impl Parser<'_, '_> {
             (leaf && is_fn(self.s.ast.decls.get(f).kind()))
                 .then(|| self.module_signature(f, pos))
                 .flatten()
-        });
+        };
+        let sig = head.map_or_else(declared, |h| h.0);
         self.token_source_mut().hold_from(usize::MAX);
         let rec = Rec {
             end,
