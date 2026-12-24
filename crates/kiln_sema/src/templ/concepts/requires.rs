@@ -348,6 +348,10 @@ impl Substituter<'_, '_, '_> {
                 s.locals = d.locals.iter().copied().collect();
                 s.pairs.clone_from(&pairs);
                 s.entity = self.entity;
+                // For a guide too, though none is known to get here: its
+                // levels hold one for every depth up to its own
+                // (`build_alias_guide_inner`), so never fewer than are
+                // retained.
                 s.whole_requires = self.whole_requires;
                 s.set_deferred_pack(d.pack);
                 s.requires_expr(d.pattern, loc)?

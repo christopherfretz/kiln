@@ -889,6 +889,11 @@ impl Sema<'_, '_> {
         });
         let pattern = match constrained {
             Some(m) => {
+                // Not expected to fail: `m` was found in the definition
+                // `pattern_ctor_guide` looks up, whose template has a
+                // parameter list, and nothing is substituted. Without the
+                // guide its clause is unknown, so `g` is dropped rather than
+                // left unconstrained.
                 let Some(pg) = self.pattern_ctor_guide(orig, m) else { return false };
                 let clause = self
                     .pattern_of(pg)
