@@ -20,6 +20,10 @@
 //@ stdout: n rows: +1+2+3+4-4-3-2-1| +1+2+3-3-2-1|
 //@ stdout: n classes: +1+2+3+4-4-3-2-1| +1+2+3-3-2-1|
 //@ stdout: n elements in an arm: +1+2-2-1| +1-1|
+//@ stdout: jump after new[n]: +1+2-2-1| +1+2-2-1|
+//@ stdout: jump after new[0]: | |
+//@ stdout: throw after new[n]: +1+2-2-1| +1+2c-2-1|
+//@ stdout: throw after new[0]: | c|
 //@ stdout: more elements: +1+2+3-3-2-1| +1-1|
 //@ stdout: fewer: c|0
 extern "C" int printf(const char*, ...);
@@ -34,9 +38,12 @@ struct Tmp { ~Tmp() {} };
 struct Y { M a; };
 struct K { K() {} K(const K& o) : a(o.a) {} M a; };
 struct A { Y a[2]; };
+struct D { M m; D(const Tmp& = Tmp()) {} };
+struct F { D d; int x; };
 template <class T> T mk(const Tmp& = Tmp()) { return T{}; }
 void fa(const A&) {}
 int two = 2, three = 3;
+int may_throw(bool k) { if (k) throw 1; return 0; }
 #define E mk<Y>()
 #define LEAVE(T, how) ({ if (k) how; T{}; })
 // The array's block ends right after it.
@@ -57,6 +64,27 @@ void new_full_ctor(bool k) { delete[] new K[two]{mk<K>(), LEAVE(K, return)}; }
 void new_full_rows(bool k) { delete[] new Y[two][2]{{E, Y{}}, {Y{}, LEAVE(Y, return)}}; }
 void new_full_class(bool k) { delete[] new A[two]{{{E, Y{}}}, {{Y{}, LEAVE(Y, return)}}}; }
 void new_full_arm(bool k) { delete[] (two ? new Y[two]{E, LEAVE(Y, return)} : nullptr); }
+// The jump comes after the complete new-expression.
+void later_jump(bool k) {
+  Y* p;
+  (void)(p = new Y[two]{E, E}, ({ if (k) { delete[] p; return; } 0; }));
+  delete[] p;
+}
+void later_jump_none(bool k) {
+  F* p;
+  (void)(p = new F[two - 2]{}, ({ if (k) { delete[] p; return; } 0; }));
+  delete[] p;
+}
+void later_throw(bool k) {
+  Y* p;
+  try { (void)(p = new Y[two]{E, E}, may_throw(k)); } catch (int) { printf("c"); }
+  delete[] p;
+}
+void later_throw_none(bool k) {
+  F* p;
+  try { (void)(p = new F[two - 2]{}, may_throw(k)); } catch (int) { printf("c"); }
+  delete[] p;
+}
 // More elements than written.
 void new_more(bool k) { delete[] new Y[three]{E, LEAVE(Y, return)}; }
 // Fewer than written: nothing is constructed.
@@ -87,6 +115,10 @@ int main() {
   ROW("n rows", new_full_rows)
   ROW("n classes", new_full_class)
   ROW("n elements in an arm", new_full_arm)
+  ROW("jump after new[n]", later_jump)
+  ROW("jump after new[0]", later_jump_none)
+  ROW("throw after new[n]", later_throw)
+  ROW("throw after new[0]", later_throw_none)
   ROW("more elements", new_more)
   printf("fewer: ");
   try { new_few(); } catch (...) { printf("c"); }
