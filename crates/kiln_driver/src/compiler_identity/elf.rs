@@ -99,19 +99,23 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
     let mut driver = GccDriver::default();
     let mut configure_lines = 0;
     for string in strings(data) {
-        // The first byte rules out nearly every string.
-        if string[0].is_ascii_digit() {
-            if version_triplet(string).is_some() {
+        // The first byte or the length rules out nearly every string.
+        match string[0] {
+            b'0'..=b'9' if version_triplet(string).is_some() => {
                 driver.versions.push(String::from_utf8_lossy(string).into_owned());
             }
-        } else if string[0].is_ascii_lowercase() && triple_like(string) {
-            driver.triples.push(String::from_utf8_lossy(string).into_owned());
+            b'a'..=b'z' if triple_like(string) => {
+                driver.triples.push(String::from_utf8_lossy(string).into_owned());
+            }
+            b'(' if string.starts_with(b"(Debian") || string.starts_with(b"(Ubuntu") => {
+                driver.debian = true;
+            }
+            _ => {}
         }
-        if configure_line(string) {
+        if string.len() >= b"configure".len() && configure_line(string) {
             configure_lines += 1;
             driver.configured = Some(String::from_utf8_lossy(string).into_owned());
         }
-        driver.debian |= string.starts_with(b"(Debian") || string.starts_with(b"(Ubuntu");
         if read_version_next {
             version =
                 Some(version_triplet(string).filter(|&(major, _, _)| expected == Some(major)));
