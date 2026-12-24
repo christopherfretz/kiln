@@ -148,7 +148,8 @@ each with the work package that owns it.
   `deprecated`, `trivial_abi` on an ordinary class, `internal_linkage`, ...): kiln
   has them wherever the definition stands, clang by where it stands (WP-6005).
 - `warn_unused` on a class has no effect, and `warn_unused_result` on a class's
-  definition is lost when the class was declared before (WP-6008).
+  definition, or on a friend declaration of a class of the same block, is
+  lost when the class was declared before (WP-6008).
 - `abi_tag` that only a redeclaration has is accepted; clang and GCC reject it
   (WP-5801).
 - `aligned(32)` on a class template's first declaration, a dependent `aligned`

@@ -5886,10 +5886,11 @@ the definition stands (`Sema::merge_friend_attrs`), with these exceptions:
   follows the rule.
 - `trivial_abi` and `warn_unused_result`, which only clang has on a class, count
   as in clang: not on a friend declaration at namespace scope that is not the
-  first one; on a friend of a member's own class, or of a class of the same
-  block, for the next declaration in that class or block
-  (`Sema::take_held_friend_attrs`), so not for a definition out of the class
-  with none in between.
+  first one; on a friend of a member's own class for the next declaration in
+  that class (`Sema::take_held_friend_attrs`), so not for a definition out of
+  the class with none in between. On a friend of a class of the same block
+  `trivial_abi` counts; `warn_unused_result` does in clang, and is still
+  dropped here (WP-6008).
 
 No text decides. For the layout attributes and `may_alias` clang's answer
 depends on where the definition stands, with the same declarations and without

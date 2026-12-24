@@ -32,6 +32,14 @@ struct Outer {
   template <class T> struct __attribute__((packed)) Packed;
   template <class T> friend struct TRIVIAL Packed;
   template <class T> struct Packed;
+  // Another class between the friend and the definition does not take it.
+  template <class T> struct Across;
+  template <class T> friend struct TRIVIAL Across;
+  template <class T> struct Between {
+    struct Inner {};
+    Between(); ~Between(); Between(const Between &); T i;
+  };
+  template <class T> struct Across { Across(); ~Across(); Across(const Across &); T i; };
   // The definition is out of the class, or the friend in a nested one: by
   // address.
   template <class T> struct Out;
@@ -50,6 +58,8 @@ template <class T> struct Outer::Out { Out(); ~Out(); Out(const Out &); T i; };
 void take(Outer::In<int>) {}
 void take(Outer::Redeclared<int>) {}
 void take(Outer::Packed<int>) {}
+void take(Outer::Between<int>) {}
+void take(Outer::Across<int>) {}
 void take(Outer::Out<int>) {}
 void take(Outer::Nested<int>) {}
 void take(Outer::After<int>) {}
