@@ -688,6 +688,52 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
     assert_eq!(wrong, "");
 }
 
+/// The entry of a failed attempt names nothing and says what lookup found
+/// (§18.14.12); that of an unsatisfied requirement names nothing at all.
+#[test]
+fn a_failed_operand_names_nothing() {
+    let pre = "struct Bz { static int w; }; struct Zu : Bz { using Bz::w; };\n";
+    for (rest, want) in [
+        (
+            "template<class T> concept W = requires { ^^T::w; };\nconstexpr bool b = W<Zu>;\n",
+            "expr 'w' -> (unresolved) key=sat:W@2:27<Zu> unsatisfied",
+        ),
+        (
+            "template<class T> auto s(int) -> decltype(^^T::w); template<class T> int s(long);\n\
+             auto r = s<Zu>(0);\n",
+            "expr 'w' -> (unresolved) found=Zu::w@1:",
+        ),
+    ] {
+        let (d, errors) = parse_with(&format!("{pre}{rest}"), true, |ast, sm, file| {
+            ast.written_refs.dump(ast, sm, Some(file))
+        });
+        assert_eq!(errors, Vec::<String>::new());
+        let rows: Vec<_> = rows(&d, 2).into_iter().filter(|r| r.starts_with("expr 'w'")).collect();
+        assert!(rows.iter().any(|r| r.starts_with(want)), "{want}: {rows:#?}");
+        assert!(rows.iter().all(|r| !r.contains("-> Bz::w")), "{rows:#?}");
+    }
+}
+
+/// `^^u::S` of a class and `^^u::C` of a class template through a
+/// using-declaration keep it as `found=`, although the operand is
+/// ill-formed ([expr.reflect]/5).
+#[test]
+fn a_type_and_a_class_template_are_found_through_a_using_declaration() {
+    let pre = "namespace q { struct S { }; template<class T> struct C { }; } \
+        namespace u { using q::S; using q::C; } using u::S; using u::C;";
+    for (operand, want) in [
+        ("^^u::S", "found=u::S@"),
+        ("^^S", "found=S@"),
+        ("^^u::C", "found=u::C@"),
+        ("^^C", "found=C@"),
+    ] {
+        let (d, errors) = dump(&format!("{pre}\nconstexpr auto r = {operand};\n"));
+        let rows = rows(&d, 2);
+        assert_eq!(errors.len(), 1, "{operand}: {errors:?}");
+        assert!(rows.iter().any(|r| r.contains(want)), "{operand}: {rows:#?}");
+    }
+}
+
 /// The kinds whose control is written in another construct, beside other
 /// names.
 #[test]
