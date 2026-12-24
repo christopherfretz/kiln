@@ -2803,7 +2803,7 @@ impl Cg<'_> {
         let init = std::iter::once(d)
             .chain(ast.redecls_of(d))
             .find_map(|x| ast.decls.var(x).and_then(|v| v.init))?;
-        self.folds.get(init)
+        self.folds.get_var(ast, d, init)
     }
 
     /// clang `EmitDeclRefLValue` on a reference variable named without
@@ -2826,7 +2826,7 @@ impl Cg<'_> {
         else {
             return Ok(None);
         };
-        let Some(c) = self.folds.get(init) else { return Ok(None) };
+        let Some(c) = self.folds.get_var(ast, d, init) else { return Ok(None) };
         let k = self.const_value(c, dq, Some(init), true)?;
         Ok(Some(self.ref_lvalue(V::C(k), q)))
     }
@@ -2862,7 +2862,7 @@ impl Cg<'_> {
         else {
             return Ok(None);
         };
-        let Some(c) = self.folds.get(init) else { return Ok(None) };
+        let Some(c) = self.folds.get_var(ast, d, init) else { return Ok(None) };
         let k = self.const_value(c, dq, Some(init), true)?;
         let align = self.var_align(d);
         let g = self.unnamed_global_from(d, k, align);
@@ -6809,7 +6809,7 @@ impl Cg<'_> {
             // constant expressions, so a constant initializer is stored as
             // its constant (`ConstantLValueEmitter`, a byte-offset GEP)
             // rather than re-evaluated (WP-189).
-            let k = match self.folds.get(init) {
+            let k = match self.folds.get_var(self.ast, d, init) {
                 Some(c) => self.const_value(c, q, Some(init), true).ok(),
                 None => None,
             };
@@ -6832,7 +6832,7 @@ impl Cg<'_> {
             return self
                 .atomic_init(init, LV { addr, q, bf: None, vidx: None, sel: None, tb: Tb::Type });
         }
-        let fold = self.folds.get(init);
+        let fold = self.folds.get_var(self.ast, d, init);
         if self.is_aggregate(q) {
             // clang `IsConstantAggregate`: constexpr, or POD with a
             // constant initializer.

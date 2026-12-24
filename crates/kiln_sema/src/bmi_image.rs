@@ -298,7 +298,13 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
-pub const IMAGE_VERSION: u32 = 238;
+/// Version 245 (WP-5584) has the layout of version 238; an inline variable's
+/// stored value changed, and with it the start-up word an importer gives the
+/// variable (the word itself is not stored). The value is decided at the
+/// declaration, so a variable whose initializer uses something defined later
+/// in the unit is not constant-initialized; an older image holds the value
+/// computed at the end of the unit, which an importer would emit.
+pub const IMAGE_VERSION: u32 = 245;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

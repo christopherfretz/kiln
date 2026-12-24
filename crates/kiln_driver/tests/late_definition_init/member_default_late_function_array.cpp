@@ -1,0 +1,5 @@
+constexpr int e();
+struct G { int f = e(); };
+static G a[2]{};
+constexpr int e() { return __builtin_is_constant_evaluated() ? 30 : 55; }
+int main() { return a[1].f; }

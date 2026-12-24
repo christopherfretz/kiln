@@ -2068,9 +2068,9 @@ fn stage2_r7_reflection_metafunction_matrix() {
 /// Client Amendment A3: explicit matrix boundary cell where a semantic result
 /// changes *strictly* at the §6 item 7 never-computed-results boundary under
 /// `-fsyntax-only` (marked `ExpectedOutsidePromise`):
-/// 1. A non-`constexpr` namespace-scope variable `int g_runtime = f();` whose
-///    constant initializer is NOT evaluated by `Sema` under `-fsyntax-only`
-///    (verified in §10 audit #5).
+/// 1. A non-`constexpr` namespace-scope variable `int g_runtime = f();`, whose
+///    stored verdict (WP-5584, spec/ast.md §25.1) no constant expression reads
+///    and which is not part of its identity.
 /// 2. A non-`constexpr` function body `int fn_local_s() { S s; (void)s; return 0; }`
 ///    whose stack-frame layout of `S` is computed only by codegen, never by
 ///    `Sema` under `-fsyntax-only`.
@@ -2085,7 +2085,7 @@ fn stage2_r7_a3_never_computed_boundary_cell() {
         "struct S;\n",
         "struct S { char c; int i; char d; };\n",
         "constexpr int f() { return 1; }\n",
-        "// ExpectedOutsidePromise (A3 / §6 item 7): never evaluated under -fsyntax-only\n",
+        "// ExpectedOutsidePromise (A3 / §6 item 7): value read by no constant expression\n",
         "int g_runtime = f();\n",
         "int fn_local_s() { S s; (void)s; return 0; }\n",
         "// Inside the promise: evaluated under -fsyntax-only -> MUST be evicted\n",
@@ -2125,10 +2125,10 @@ fn stage2_r7_a3_never_computed_boundary_cell() {
         let g_const = find_by(fe.ast, DeclKind::Var, "g_const");
         let s_sz = find_by(fe.ast, DeclKind::Var, "s_sz");
 
-        // Confirm under -fsyntax-only that `g_runtime` truly has NO evaluated const_init.
+        // `g_runtime` holds the value of its initializer, which is not compared.
         assert!(
-            matches!(fe.ast.decls.var(g_runtime).unwrap().eval.state(), VarEvalState::NotEvaluated),
-            "A3 precondition: non-constexpr `g_runtime` is NotEvaluated under -fsyntax-only"
+            matches!(fe.ast.decls.var(g_runtime).unwrap().eval.state(), VarEvalState::Value(_)),
+            "A3 precondition: non-constexpr `g_runtime` holds the value taken at its declaration"
         );
 
         let f1 = "char c; int i; char d;";
@@ -2157,8 +2157,8 @@ fn stage2_r7_a3_never_computed_boundary_cell() {
                 u.decl_map.get(s_sz).is_none(),
                 "inside promise: `constexpr unsigned long s_sz = sizeof(S)` MUST be evicted"
             );
-            // ExpectedOutsidePromise (A3 / §6 item 7): never computed under -fsyntax-only,
-            // so `DeclMap` leaves them MAPPED (named non-promise in spec/ast.md & spec/driver.md).
+            // ExpectedOutsidePromise (A3 / §6 item 7): never computed under -fsyntax-only
+            // or read by no constant expression, so `DeclMap` leaves them MAPPED (named non-promise in spec/ast.md & spec/driver.md).
             assert!(
                 u.decl_map.get(g_runtime).is_some(),
                 "A3 boundary cell (ExpectedOutsidePromise): non-constexpr `g_runtime` stays MAPPED"

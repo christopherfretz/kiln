@@ -138,7 +138,7 @@ impl Cg<'_> {
             return true;
         }
         if let Some(init) = ast.decls.var(d).and_then(|v| v.init)
-            && self.folds.get(init).is_none()
+            && self.folds.get_var(ast, d, init).is_none()
             && self.may_have_side_effects(init)
         {
             return true;
@@ -622,7 +622,7 @@ impl Cg<'_> {
         let ty = ast.decls.get(d).ty().expect("var type");
         let init = v.init.filter(|&i| !ast.is_trivial_default_construction(i));
         self.relabel_static_local(d, g, init)?;
-        let perform = init.is_some_and(|e| self.folds.get(e).is_none());
+        let perform = init.is_some_and(|e| self.folds.get_var(ast, d, e).is_none());
         let dtor = !ast.types.is_reference(ty) && self.var_destructed_class(d, ty).is_some();
         // C never initializes a static dynamically (C23 6.7.11p4): sema's
         // `check_c_static_init` runs the same fold, so an initializer it
@@ -655,7 +655,8 @@ impl Cg<'_> {
         let (Some(&owner), Some(f)) = (self.label_statics.get(&first), self.f.func) else {
             return Ok(());
         };
-        let Some((e, c)) = init.and_then(|e| self.folds.get(e).map(|c| (e, c))) else {
+        let Some((e, c)) = init.and_then(|e| self.folds.get_var(self.ast, d, e).map(|c| (e, c)))
+        else {
             return Ok(());
         };
         if owner == f || self.f.structor != Some(Structor::Complete) {
@@ -676,7 +677,7 @@ impl Cg<'_> {
         let ast = self.ast;
         let ty = ast.decls.get(d).ty().expect("var type");
         let init = init.filter(|&i| !ast.is_trivial_default_construction(i));
-        init.is_some_and(|e| self.folds.get(e).is_none())
+        init.is_some_and(|e| self.folds.get_var(ast, d, e).is_none())
             || (!ast.types.is_reference(ty) && self.var_destructed_class(d, ty).is_some())
     }
 

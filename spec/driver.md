@@ -2823,9 +2823,10 @@ lookup on the edited program `P'`:
   `UnmappedReason::OwnerUnmapped`. **Named non-promise (A3 / §6 item 7):**
   results never computed by `Sema` under `-fsyntax-only`—such as codegen-only
   object/stack layouts in non-`constexpr` function bodies (`int f() { S s;
-  return 0; }`) and non-`constexpr` namespace-scope variable initializers
-  (`int g = fn();`)—are explicitly outside `DeclMap`'s value-equality promise
-  (pinned by `crates/kiln_driver/tests/exact_path_matrix.rs::stage2_r7_a3_never_computed_boundary_cell`).
+  return 0; }`)—and the values of non-`constexpr` namespace-scope variable
+  initializers (`int g = fn();`), which no constant expression reads, are
+  explicitly outside `DeclMap`'s value-equality promise (pinned by
+  `crates/kiln_driver/tests/exact_path_matrix.rs::stage2_r7_a3_never_computed_boundary_cell`).
 - **Mandatory configuration equivalence, D1–D6 input-drift detection, and PCH refusal:**
   `P'` runs through `run_front_end` with the exact `argv0`, expanded
   `command_line`, `options.environment`, `options.working_directory`, and

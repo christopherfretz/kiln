@@ -67,6 +67,7 @@ impl Sema<'_, '_> {
                 self.mark_function_referenced(d, loc);
             }
         } else if self.ast.decls.get(d).kind() == DeclKind::Var {
+            self.define_shared_constant_var(d, loc);
             // A variable named in the pattern is odr-used by
             // the instantiation, decided at its full-expression
             // as for a fresh reference ([basic.def.odr]/5).
@@ -83,6 +84,63 @@ impl Sema<'_, '_> {
             // instantiation's full-expression (`build_decl_ref`).
             self.pending_odr.push(x);
         }
+    }
+
+    /// A shared name of variable `d`, a static data member or variable
+    /// template specialization that may be usable in constant expressions,
+    /// instantiates the definition its template has got since the pattern
+    /// was parsed, as a fresh reference does
+    /// ([`Self::note_var_referenced`]): the instantiation may read its
+    /// value ([temp.inst]/7; clang rebuilds the name and marks it again).
+    fn define_shared_constant_var(&mut self, d: DeclId, loc: Loc) {
+        let missing = self.inst.member_defs.contains(&d)
+            || self.is_implicit_var_spec(d)
+                && self.ast.decls.var(d).is_some_and(|v| v.init.is_none());
+        if missing && self.might_be_constant_var(d) {
+            self.note_var_referenced(d, loc);
+        }
+    }
+
+    /// A use of the default argument or default member initializer of `p`
+    /// names again the variables it names, also in the default arguments
+    /// and initializers inside it ([`Self::define_shared_constant_var`];
+    /// clang `MarkDeclarationsReferencedInExpr`).
+    pub(crate) fn define_default_constant_vars(&mut self, p: DeclId) {
+        if self.in_template() || self.unevaluated > 0 {
+            return;
+        }
+        let Some(root) = self.default_arg_or_init(p) else { return };
+        let mut stack = self.take_walk_stack(root);
+        // Once each: a default argument can name its own function, or name
+        // another one twice, which can do so too.
+        let mut seen = FxHashSet::default();
+        while let Some(x) = stack.pop() {
+            let nested = match self.ast.exprs.get(x).kind() {
+                ExprKind::ExpressionTraitExpr
+                | ExprKind::RequiresExpr
+                | ExprKind::ConceptSpecializationExpr
+                | ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::LambdaExpr => continue,
+                ExprKind::CXXTypeidExpr if !self.ast.exprs.typeid_potentially_evaluated(x) => {
+                    continue;
+                }
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    let d = self.ast.exprs.decl(x);
+                    if self.ast.decls.get(d).kind() == DeclKind::Var {
+                        self.define_shared_constant_var(d, self.eloc(x));
+                    }
+                    None
+                }
+                ExprKind::CXXDefaultArgExpr => Some(self.ast.exprs.default_arg_param(x)),
+                ExprKind::CXXDefaultInitExpr => Some(self.ast.exprs.default_init_field(x)),
+                _ => None,
+            };
+            let nested = nested.filter(|&n| n != p && seen.insert(n));
+            stack.extend(nested.and_then(|n| self.default_arg_or_init(n)));
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+        }
+        self.put_walk_stack(stack);
     }
 
     /// The shared name `x` used again ([`Self::reference_shared_decl`]),
