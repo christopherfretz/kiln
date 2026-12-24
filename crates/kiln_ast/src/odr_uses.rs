@@ -506,6 +506,7 @@ impl OdrUses {
     /// expression there. A search at each retirement would be quadratic in
     /// the length of the initializer.
     pub fn forget_dmi_marks(&mut self, from: usize, gone: impl Fn(DeclId) -> bool) {
+        crate::expr::note_search_steps((self.dmi.len() - from) as u64);
         if self.dmi[from..].iter().any(|m| gone(m.entity)) {
             let marks = self.dmi.split_off(from);
             self.dmi.extend(marks.into_iter().filter(|m| !gone(m.entity)));
