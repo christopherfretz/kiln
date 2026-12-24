@@ -17,7 +17,8 @@
 //! A member whose declaration is repeated where kiln keeps no pair opens
 //! the groups of that member ([`EnclosingIndex::member_open`]).
 
-use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::Loc;
+use kiln_source::fx::FxHashMap;
 
 use super::{
     CoverageGap, OpenWhy, PatternPart, SelectionCoverageIndex, alias, head_of, is_template_parm,
@@ -71,14 +72,34 @@ pub(super) struct EnclosingIndex {
 /// member's declaration.
 struct Befriended {
     fd: DeclId,
-    /// None if a module image did not carry the friend's written form.
-    name: Option<DeclName>,
-    /// The member of the primary template that the friend's name and type
-    /// select, if there is one.
-    bound: Option<DeclId>,
+    /// The friend's name and type select a member of the primary template.
+    selects: bool,
     /// The qualifier's last component is the class template itself, and not
     /// a class inside it (`A<T>::N::`).
     direct: bool,
+}
+
+/// The befriended members of a class template by name: `None` if a module
+/// image did not carry the friend's written form.
+type BefriendedMembers = FxHashMap<(DeclId, Option<NameKey>), Vec<Befriended>>;
+
+/// A member's name as a repeated declaration of it has it. The name of a
+/// special member holds the type of its class, so only its kind counts.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum NameKey {
+    Name(DeclName),
+    Special(DeclNameKind),
+}
+
+impl NameKey {
+    fn of(name: DeclName) -> Self {
+        match name.kind() {
+            kind @ (DeclNameKind::Constructor
+            | DeclNameKind::Destructor
+            | DeclNameKind::Conversion) => NameKey::Special(kind),
+            _ => NameKey::Name(name),
+        }
+    }
 }
 
 impl EnclosingIndex {
@@ -224,18 +245,6 @@ fn parent_class(ast: &Ast, d: DeclId) -> Option<DeclId> {
 fn specialized_template(ast: &Ast, c: DeclId) -> Option<DeclId> {
     let partial = ast.partial_spec_info(c).map(|(_, info)| info.template);
     partial.or_else(|| ast.spec_info(c).map(|(_, info)| info.template)).map(|t| ast.first(t))
-}
-
-/// Whether a friend's name `friend` can be the name of member `member`. The
-/// name of a special member holds the type of its class.
-fn may_name(friend: Option<DeclName>, member: DeclName) -> bool {
-    friend.is_none_or(|f| {
-        let special = matches!(
-            f.kind(),
-            DeclNameKind::Constructor | DeclNameKind::Destructor | DeclNameKind::Conversion
-        );
-        f == member || special && f.kind() == member.kind()
-    })
 }
 
 /// The class templates the components of qualifier `cur` name.
@@ -391,7 +400,7 @@ impl WrittenRefs {
     /// declaration of `m`, and its sites are not covered
     /// (`FriendTemplateDecl`): the groups of both are open.
     fn open_befriended(&self, ast: &Ast, out: &mut EnclosingIndex) {
-        let mut befriended: FxHashMap<DeclId, Vec<Befriended>> = FxHashMap::default();
+        let mut befriended = BefriendedMembers::default();
         let mut friends: Vec<DeclId> = ast
             .decls
             .friend_forms()
@@ -436,12 +445,22 @@ impl WrittenRefs {
                     FriendFormAnswer::None => target.map(|t| ast.decls.get(t).name()),
                 };
                 let bound = ast.decls.cold.friend_bindings.get(fd).and_then(|b| b.bound);
-                befriended.entry(class_entity(ast, class)).or_default().push(Befriended {
+                if let Some(member) = bound {
+                    let member = class_entity(ast, member);
+                    out.open_members.entry(member).or_insert((fd, OpenWhy::NoRegion));
+                }
+                let f = Befriended {
                     fd,
-                    name,
-                    bound: bound.map(|b| class_entity(ast, b)),
+                    selects: bound.is_some(),
                     direct: names_class_template(ast, written),
-                });
+                };
+                // Friends that differ in nothing else open the same members.
+                let same = befriended
+                    .entry((class_entity(ast, class), name.map(NameKey::of)))
+                    .or_default();
+                if !same.iter().any(|g| (g.selects, g.direct) == (f.selects, f.direct)) {
+                    same.push(f);
+                }
             }
             if let Some(t) = target {
                 classes.extend(enclosing_heads(ast, t).into_iter().map(|(class, _)| class));
@@ -464,30 +483,41 @@ impl WrittenRefs {
         specialized: &FxHashMap<DeclId, Vec<DeclId>>,
         out: &mut EnclosingIndex,
     ) {
-        if specialized.is_empty() {
-            return;
-        }
-        let mut found = FxHashSet::default();
-        let mut by_name = Vec::new();
-        for (d, _) in self.subst_regions() {
-            let member = class_entity(ast, d);
-            let class = parent_class(ast, member).map(|c| class_entity(ast, c));
-            for &by in class.and_then(|c| specialized.get(&c)).into_iter().flatten() {
+        // By the class, the name and the position, so that one pass over the
+        // members is enough for any number of specializations.
+        let mut at: FxHashMap<(DeclId, NameKey, Loc), (DeclId, bool)> = FxHashMap::default();
+        for (&class, list) in specialized {
+            for &by in list {
                 let first = ast.decls.get(ast.first(by));
-                let written = ast.decls.get(member);
-                if !may_name(Some(first.name()), written.name()) {
-                    continue;
-                }
-                if first.loc() == written.loc() {
-                    found.insert(by);
-                    out.open_members.entry(member).or_insert((by, OpenWhy::NoRegion));
-                } else {
-                    by_name.push((member, by));
-                }
+                at.entry((class, NameKey::of(first.name()), first.loc())).or_insert((by, false));
             }
         }
-        for (member, by) in by_name {
-            if !found.contains(&by) {
+        if at.is_empty() {
+            return;
+        }
+        let members = || {
+            self.subst_regions().filter_map(|(d, _)| {
+                let member = class_entity(ast, d);
+                let class = class_entity(ast, parent_class(ast, member)?);
+                Some((member, class, NameKey::of(ast.decls.get(member).name())))
+            })
+        };
+        for (member, class, name) in members() {
+            if let Some((by, found)) = at.get_mut(&(class, name, ast.decls.get(member).loc())) {
+                *found = true;
+                out.open_members.entry(member).or_insert((*by, OpenWhy::NoRegion));
+            }
+        }
+        let by_name: FxHashMap<(DeclId, NameKey), DeclId> = at
+            .iter()
+            .filter(|(_, (_, found))| !found)
+            .map(|(&(class, name, _), &(by, _))| ((class, name), by))
+            .collect();
+        if by_name.is_empty() {
+            return;
+        }
+        for (member, class, name) in members() {
+            if let Some(&by) = by_name.get(&(class, name)) {
                 out.open_members.entry(member).or_insert((by, OpenWhy::NoRegion));
             }
         }
@@ -500,19 +530,15 @@ impl WrittenRefs {
     fn open_befriended_members(
         &self,
         ast: &Ast,
-        befriended: &FxHashMap<DeclId, Vec<Befriended>>,
+        befriended: &BefriendedMembers,
         out: &mut EnclosingIndex,
     ) {
         if befriended.is_empty() {
             return;
         }
-        for bound in befriended.values().flatten() {
-            if let Some(member) = bound.bound {
-                out.open_members.entry(member).or_insert((bound.fd, OpenWhy::NoRegion));
-            }
-        }
         for (d, _) in self.subst_regions() {
             let member = class_entity(ast, d);
+            let name = NameKey::of(ast.decls.get(member).name());
             let mut specialized = false;
             let mut direct = true;
             let mut class = parent_class(ast, member);
@@ -520,11 +546,9 @@ impl WrittenRefs {
                 let template = specialized_template(ast, c);
                 specialized |= template.is_some();
                 let template = template.unwrap_or_else(|| class_entity(ast, c));
-                for f in befriended.get(&template).into_iter().flatten() {
-                    if (direct || !f.direct)
-                        && (specialized || f.bound.is_none())
-                        && may_name(f.name, ast.decls.get(member).name())
-                    {
+                let named = [Some(name), None].map(|n| befriended.get(&(template, n)));
+                for f in named.into_iter().flatten().flatten() {
+                    if (direct || !f.direct) && (specialized || !f.selects) {
                         out.open_members.entry(member).or_insert((f.fd, OpenWhy::NoRegion));
                     }
                 }

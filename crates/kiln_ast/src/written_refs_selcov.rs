@@ -1259,7 +1259,12 @@ impl WrittenRefs {
         let mut parts = FxHashMap::default();
         let mut member_args: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
         for (decl, list) in self.subst_regions() {
-            let decl_parts = Self::parts_of_decl(decl, list);
+            let mut decl_parts = Self::parts_of_decl(decl, list);
+            // An abbreviated template's constraint is a part to pair its
+            // copies. With one declaration the evidence of its site decides.
+            if !Self::redeclared(ast, decl) {
+                decl_parts.retain(|p| p.span.part != RegionPart::AbbreviatedConstraint);
+            }
             spans.extend_from_slice(&decl_parts);
             if !decl_parts.is_empty() {
                 if decl_parts.iter().any(|p| p.span.part == RegionPart::Args)
@@ -1377,7 +1382,7 @@ impl WrittenRefs {
         index.constraint_roots = index
             .spans
             .iter()
-            .filter(|p| p.span.part == RegionPart::Constraint)
+            .filter(|p| p.span.part.is_constraint())
             .filter_map(|&PatternPart { decl, span, .. }| {
                 Some(((decl, span.lo), constraint_root(self, ast, sm, decl, span)?))
             })
@@ -1540,7 +1545,7 @@ impl WrittenRefs {
             ast.types.proto_of(ty.ty()).or_else(|| ast.types.proto(ty))
         };
         Some(match part.span.part {
-            RegionPart::Constraint => {
+            RegionPart::Constraint | RegionPart::AbbreviatedConstraint => {
                 PatternRoot::Expr(*ix.constraint_roots.get(&(decl, part.span.lo))?)
             }
             RegionPart::NttpType => PatternRoot::Type(declared_type(param()?)?),
@@ -1780,7 +1785,9 @@ impl WrittenRefs {
             let Some(twin) = twin else {
                 let other_part = PatternPart { decl: other, ..*part };
                 let writes_part = match part.span.part {
-                    RegionPart::Constraint => declared_constraints(ast, other).next().is_some(),
+                    RegionPart::Constraint | RegionPart::AbbreviatedConstraint => {
+                        declared_constraints(ast, other).next().is_some()
+                    }
                     _ => self.pattern_part_root(ast, ix, &other_part).is_some(),
                 };
                 if writes_part {
@@ -2027,13 +2034,20 @@ impl WrittenRefs {
         }
         for p in &parts {
             let mut open = ix.open_keys.get(&p.decl).into_iter().flatten();
-            if let Some(&(_, key)) = open.find(|(k, _)| p.span.part.belongs_to(*k)) {
+            // The keys that substitute an abbreviated template's constraint
+            // are the ones a `Constraint` belongs to. Its satisfaction keys
+            // never have an account.
+            let kept =
+                if p.span.part.is_constraint() { RegionPart::Constraint } else { p.span.part };
+            if let Some(&(_, key)) = open.find(|(k, _)| kept.belongs_to(*k)) {
                 return incomplete(CoverageGap::KeyAccount { key });
             }
             // Conversion and default substitution are keyed on the writing
             // parameter even when the template's span classifies the site.
             let kind = match p.span.part {
-                RegionPart::NttpType | RegionPart::Constraint => SubstKind::NttpType,
+                RegionPart::NttpType
+                | RegionPart::Constraint
+                | RegionPart::AbbreviatedConstraint => SubstKind::NttpType,
                 RegionPart::DefaultArg => SubstKind::DefaultArg,
                 _ => continue,
             };

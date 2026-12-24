@@ -3159,13 +3159,15 @@ impl Sema<'_, '_> {
         // its type-constraint. Withhold `Constraint` spans whenever the head
         // is invented or contains any invented parameter so `Satisfaction`
         // keys fail closed (`unaccounted=?`) rather than claiming a complete
-        // account over an incomplete constraint set.
+        // account over an incomplete constraint set. The written constraints
+        // are kept as `AbbreviatedConstraint`, which no key reads.
         let has_invented_param = self
             .ast
             .lists
             .iter::<DeclId>(pl.params)
             .any(|p| self.ast.decls.get(p).flags().contains(DeclFlags::IMPLICIT));
         let mut spans: Vec<RegionSpan> = Vec::new();
+        let mut withheld: Vec<RegionSpan> = Vec::new();
         let mut allow_constraint = !d.lambda && !has_invented_param;
         if let Some(head) = self.templ.heads.iter().rev().find(|h| h.list == Some(list)) {
             if head.invented {
@@ -3173,6 +3175,13 @@ impl Sema<'_, '_> {
             }
             for &s in &head.region_spans {
                 if s.part == RegionPart::Constraint && !allow_constraint {
+                    let is_param_type = head
+                        .region_spans
+                        .iter()
+                        .any(|t| t.part == RegionPart::NttpType && (t.lo, t.hi) == (s.lo, s.hi));
+                    if !d.lambda && s.lo < s.hi && !is_param_type {
+                        withheld.push(RegionSpan { part: RegionPart::AbbreviatedConstraint, ..s });
+                    }
                     continue;
                 }
                 if allow_constraint
@@ -3238,6 +3247,7 @@ impl Sema<'_, '_> {
         // A member's repeated partial arguments are for coverage queries.
         // They cannot replace the empty signature marker of a deduction.
         spans.extend(self.member_partial_args_span(d));
+        spans.extend(withheld);
         if overflowed || spans.len() > usize::from(u16::MAX) {
             self.ast.written_refs.clear_subst_region(tmpl);
             return;

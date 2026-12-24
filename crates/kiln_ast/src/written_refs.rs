@@ -3768,6 +3768,12 @@ pub enum RegionPart {
     /// a placeholder type-constraint has the extent of its parameter's type,
     /// and the later part classifies the entry, as in the class's own head.
     EnclosingConstraint = 21,
+    /// The requires-clause or a type-constraint in a declaration of an
+    /// abbreviated function template (`void f(auto a) requires C<...>;`,
+    /// [dcl.fct]/22; `index` as [`RegionPart::Constraint`]). The constraints
+    /// of its invented parameters have no span, so its satisfaction keys keep
+    /// no account and no key reads this part (§18.19).
+    AbbreviatedConstraint = 22,
 }
 
 impl RegionPart {
@@ -3796,6 +3802,7 @@ impl RegionPart {
             19 => Some(RegionPart::EnclosingNttpType),
             20 => Some(RegionPart::EnclosingTtpParams),
             21 => Some(RegionPart::EnclosingConstraint),
+            22 => Some(RegionPart::AbbreviatedConstraint),
             _ => None,
         }
     }
@@ -3811,6 +3818,13 @@ impl RegionPart {
         }
     }
 
+    /// Whether the part is a declaration's own requires-clause or
+    /// type-constraint, with an account ([`RegionPart::Constraint`]) or
+    /// without ([`RegionPart::AbbreviatedConstraint`]).
+    pub const fn is_constraint(self) -> bool {
+        matches!(self, RegionPart::Constraint | RegionPart::AbbreviatedConstraint)
+    }
+
     /// Whether the part lies in a repeated class head. Such a span says
     /// nothing about the declaration's own parts.
     pub const fn is_enclosing(self) -> bool {
@@ -3824,8 +3838,8 @@ impl RegionPart {
 
     /// Whether this part belongs to a substitution key of `kind`. The
     /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`,
-    /// `Members`, `FunctionDefault` and the `Enclosing` parts, §18.19) belong
-    /// to none.
+    /// `Members`, `FunctionDefault`, the `Enclosing` parts and
+    /// `AbbreviatedConstraint`, §18.19) belong to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {

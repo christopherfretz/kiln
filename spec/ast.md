@@ -27219,7 +27219,8 @@ the same `part` and `index` in source order (a head with a type-constraint
 and a requires-clause, then a trailing requires-clause: `Constraint`
 ordinals 0, 1, 2). Twin kinds, which several declarations of an entity may
 write: `NttpType`, `TtpParams`, `Constraint`, `ReturnType`, `ParamType`,
-`Noexcept`, `Args`, `AliasType`, `DeclType`, `EnumBase`, `Contract`. Alias
+`Noexcept`, `Args`, `AliasType`, `DeclType`, `EnumBase`, `Contract`,
+`AbbreviatedConstraint`. Alias
 expansion still reads only the first declaration's type-id. Unique kinds,
 written by one declaration by rule: `DefaultArg`, `Explicit`,
 `BaseClause`, `VarInit`, `ConstexprBody`, `Body`, `Members`,
@@ -27263,7 +27264,17 @@ keys read, keys on records (on the declaration itself, never read by a key:
   compared with the class's own head and found equivalent
   ([temp.over.link]/6, [temp.class]/3): a head that does not match is
   diagnosed and has no part. No key reads them
-  (`RegionPart::belongs_to` is false), and none is ever substituted.
+  (`RegionPart::belongs_to` is false), and none is ever substituted;
+- `AbbreviatedConstraint(i)`: a requires-clause or an explicit
+  type-constraint of a function template with a parameter of a placeholder
+  type (`void f(auto a) requires C<decltype(a)>;`, [dcl.fct]/22; WP-5691),
+  with the index a `Constraint` has. The constraints of the invented
+  parameters have no span, so the spans of such a template are not
+  `Constraint` parts: its satisfaction keys stay without an account
+  (`unaccounted=?`, §18.14.11). The index reads the part only if the template
+  has more than one written declaration. With one, the site keeps the
+  answer that its substitution evidence gives. A constrained placeholder
+  in the type of a non-type parameter stays `NttpType`.
 
 A declaration of a templated function with no such span gets an empty
 `ReturnType` span, which marks its region as recorded. The index paints
@@ -27408,6 +27419,18 @@ on. This is the answer for
 
 A declaration of a member with no repeated head (`template <> void
 G<int>::m()`) writes no copy and changes nothing.
+
+**Constraints of abbreviated templates (WP-5691).** Two
+`AbbreviatedConstraint` parts pair as two `Constraint` parts do. An answer is
+never `Complete` once a key that substitutes the constraint exists, because a
+satisfaction key of the template has no account: with a specialization the
+site is `Uncovered(UnsubstitutedPart)`, as with one declaration, and after a
+check that only failed it is `Incomplete(KeyAccount)`. Before any use it is
+`Complete` with no rows. An
+abbreviated declaration does not pair with one that has a written head
+(`template <class T> void f(T a) requires C<decltype(a)>;`): both sites are
+`Incomplete(OpenGroup)` with `Shape`. A site in a `requires`-expression there
+is `Uncovered(RequiresExpr)`.
 
 **Members repeated without a pair (WP-5691).** A member whose declaration is
 repeated where kiln keeps no pair opens the groups of that member. Its sites

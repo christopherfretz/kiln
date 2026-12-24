@@ -5415,9 +5415,7 @@ mod tests {
     /// WP-4742 ([temp.deduct]/7-8, [except.spec]/13): `RegionPart` variants
     /// for `Deduction` (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`)
     /// round-trip through `from_u8`, belong only to `SubstKind::Deduction`,
-    /// `has_subst_region_for` isolates `Deduction` spans from other kinds, and
-    /// `set_subst_region` withholds the region cleanly past `u16::MAX` spans
-    /// without panicking.
+    /// and `has_subst_region_for` isolates `Deduction` spans from other kinds.
     #[test]
     fn deduction_region_parts_and_has_subst_region_for() {
         for (raw, part) in [
@@ -5443,10 +5441,11 @@ mod tests {
             (19, RegionPart::EnclosingNttpType),
             (20, RegionPart::EnclosingTtpParams),
             (21, RegionPart::EnclosingConstraint),
+            (22, RegionPart::AbbreviatedConstraint),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(22), None);
+        assert_eq!(RegionPart::from_u8(23), None);
         for part in [
             RegionPart::DeclType,
             RegionPart::EnumBase,
@@ -5457,6 +5456,7 @@ mod tests {
             RegionPart::EnclosingNttpType,
             RegionPart::EnclosingTtpParams,
             RegionPart::EnclosingConstraint,
+            RegionPart::AbbreviatedConstraint,
         ] {
             assert!(SubstKind::ALL.into_iter().all(|kind| !part.belongs_to(kind)));
         }
@@ -5513,9 +5513,18 @@ mod tests {
                 (e2, RegionPart::Noexcept, 0),
             ]
         );
+    }
 
-        // Overflowing `u16::MAX` region spans must withhold the region cleanly
-        // (clearing any prior region, no panic).
+    /// Overflowing `u16::MAX` region spans must withhold the region cleanly
+    /// (clearing any prior region, no panic).
+    #[test]
+    fn an_overflowing_subst_region_is_withheld() {
+        let mut t = table(true);
+        dep_entry(&mut t);
+        let ft = DeclId::new(2);
+        let span = RegionSpan { lo: 0, hi: 1, part: RegionPart::ReturnType, index: 0 };
+        t.set_subst_region(ft, &[span]);
+        assert!(t.has_subst_region_for(ft, SubstKind::Deduction));
         let huge = vec![
             RegionSpan { lo: 0, hi: 1, part: RegionPart::DefaultArg, index: 0 };
             usize::from(u16::MAX) + 1

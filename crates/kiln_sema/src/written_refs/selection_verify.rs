@@ -281,9 +281,7 @@ impl Sema<'_, '_> {
                 self.inst_owner(entity).and_then(|o| self.spec_args(o)).map(|(_, a)| a)
             })?
         };
-        if part.span.part == kiln_ast::written_refs::RegionPart::Constraint
-            && key.kind != SubstKind::Satisfaction
-        {
+        if part.span.part.is_constraint() && key.kind != SubstKind::Satisfaction {
             return None;
         }
         Some((entity, levels, key.args))

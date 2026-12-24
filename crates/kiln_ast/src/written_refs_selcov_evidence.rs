@@ -684,7 +684,8 @@ fn is_keyed_part(refs: &WrittenRefs, ast: &Ast, part: &PatternPart) -> bool {
         | RegionPart::FunctionDefault
         | RegionPart::EnclosingNttpType
         | RegionPart::EnclosingTtpParams
-        | RegionPart::EnclosingConstraint => false,
+        | RegionPart::EnclosingConstraint
+        | RegionPart::AbbreviatedConstraint => false,
     }
 }
 

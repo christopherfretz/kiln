@@ -4219,6 +4219,8 @@ fn repeated_class_heads_pair_with_the_class() {
 }
 
 /// Checks each program of `table` after [`REPEATED_HEAD`] at both levels.
+/// `#1` in an answer is the position of the program's second site, and
+/// `key-account` names the unit's first key.
 fn check_site_table(dir: &str, table: &[(&str, &str, &str, &[&str])]) {
     let dir = scratch(dir);
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
@@ -4248,7 +4250,8 @@ fn check_site_table(dir: &str, table: &[(&str, &str, &str, &[&str])]) {
                 let want = sites
                     .iter()
                     .enumerate()
-                    .fold((*want).to_owned(), |want, (n, at)| want.replace(&format!("#{n}"), at));
+                    .fold((*want).to_owned(), |want, (n, at)| want.replace(&format!("#{n}"), at))
+                    .replace("(key-account)", "(key-account#0)");
                 assert_eq!(section(&dump, site), [want], "{compat} {name} {site}\n{dump}");
             }
         }
@@ -4700,6 +4703,47 @@ const REPEATED_MEMBERS: &[(&str, &str, &str, &[&str])] = &[
         &["incomplete(open-group(no-region))", "incomplete(open-group(no-region))"],
     ),
     (
+        "specialization_member_class_template",
+        "template<class T> struct A {\n\
+         template<class U, decltype(ok(U{})) V> struct M {};\n\
+         template<class U, decltype(ok(U{})) V> struct Q {};\n\
+         };\n\
+         template<> template<class U, decltype(ok(U{})) V> struct A<int>::M { int i; };\n",
+        "ok(U{}",
+        &[
+            "incomplete(open-group(no-region))",
+            "incomplete(uncovered(spliced-pattern)) part=NttpType[1] rows=0",
+            "incomplete(open-group(no-region))",
+        ],
+    ),
+    // The initializers do not have to match, so the member's stays complete.
+    (
+        "specialization_member_variable_template",
+        "template<class T> struct A { template<class U> static constexpr decltype(ok(U{})) v = ok(U{}); };\n\
+         template<> template<class U> constexpr decltype(ok(U{})) A<int>::v = !ok(U{});\n",
+        "ok(U{}",
+        &[
+            "incomplete(open-group(no-region))",
+            "complete part=VarInit[0] rows=0",
+            "incomplete(open-group(no-region))",
+            "incomplete(uncovered(member-var-template)) part=VarInit[0] rows=0",
+        ],
+    ),
+    (
+        "friend_abbreviated",
+        "template<class T> struct A {\n\
+         static auto g(auto u) -> decltype(ok(u)) { return true; }\n\
+         static auto h(auto u) -> decltype(ok(u)) { return true; }\n\
+         };\n\
+         class B { template<class T> friend auto A<T>::g(auto u) -> decltype(ok(u)); };\n",
+        "ok(u",
+        &[
+            "incomplete(open-group(no-region))",
+            "complete part=ReturnType[0] rows=0",
+            "incomplete(uncovered(friend-template-decl)) rows=0",
+        ],
+    ),
+    (
         "ok_explicit_class",
         "template<class T> struct A { template<class U> static auto g(U) -> decltype(ok(U{})) { return true; } };\n\
          template<> struct A<int> { template<class U> static auto g(U) -> decltype(ok(U{})); };\n\
@@ -4811,7 +4855,8 @@ fn members_repeated_without_a_pair_are_open() {
 /// What an edit of the member alone does, the reason for the open answer:
 /// name, and whether clang 22, clang 19 and kiln reject the program in which
 /// only the member's site names `n::ok`. g++ 13 and 16 reject each of them
-/// except `friend_member_class`.
+/// except `friend_member_class`, and g++ 13 accepts
+/// `specialization_member_class_template`.
 #[test]
 fn an_edit_of_the_repeated_member_alone() {
     let dir = scratch("selection-coverage-repeated-members-edit");
@@ -4828,6 +4873,7 @@ fn an_edit_of_the_repeated_member_alone() {
         ("specialization_clause", [true, true, true]),
         ("specialization_one_overload", [true, true, true]),
         ("specialization_nested", [true, true, true]),
+        ("specialization_member_class_template", [true, true, true]),
     ] {
         let &(_, text, ..) = REPEATED_MEMBERS.iter().find(|row| row.0 == name).unwrap();
         let file = format!("{name}.cpp");
@@ -4925,6 +4971,194 @@ fn prefix_and_module_open_repeated_members() {
                 "  complete part=ReturnType[0]"
             };
             check(module, &dump, line, open, complete);
+        }
+    }
+}
+
+/// A constraint of an abbreviated function template with two declarations
+/// ([dcl.fct]/22); the columns are those of [`REPEATED_HEADS`].
+const ABBREVIATED: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "trailing",
+        "void k(auto a) requires (ok(decltype(a){}));\n\
+         void k(auto a) requires (ok(decltype(a){})) {}\n",
+        "ok(decltype",
+        &[
+            "complete part=AbbreviatedConstraint[0] twins=#1 rows=0",
+            "complete part=AbbreviatedConstraint[0] twins=#0 rows=0",
+        ],
+    ),
+    (
+        "written_head",
+        "template<class T> requires (ok(T{})) void k(T, auto);\n\
+         template<class T> requires (ok(T{})) void k(T, auto) {}\n",
+        "ok(T",
+        &[
+            "complete part=AbbreviatedConstraint[0] twins=#1 rows=0",
+            "complete part=AbbreviatedConstraint[0] twins=#0 rows=0",
+        ],
+    ),
+    (
+        "trailing_after_a_written_head",
+        "template<class T> requires (ok(T{})) void k(T, auto) requires (ok(T{}));\n\
+         template<class T> requires (ok(T{})) void k(T, auto) requires (ok(T{})) {}\n",
+        "ok(T",
+        &[
+            "complete part=AbbreviatedConstraint[0] twins=#2 rows=0",
+            "complete part=AbbreviatedConstraint[0] twins=#3 rows=0",
+            "complete part=AbbreviatedConstraint[0] twins=#0 rows=0",
+            "complete part=AbbreviatedConstraint[0] twins=#1 rows=0",
+        ],
+    ),
+    (
+        "member_of_a_class_template",
+        "template<class T> struct G { void k(auto) requires (ok(T{})); };\n\
+         template<class T> void G<T>::k(auto) requires (ok(T{})) {}\n",
+        "ok(T",
+        &[
+            "complete part=AbbreviatedConstraint[0] twins=#1 rows=0",
+            "complete part=AbbreviatedConstraint[0] twins=#0 rows=0",
+        ],
+    ),
+    // A specialization whose satisfaction key has no account.
+    (
+        "used",
+        "void k(auto a) requires (ok(decltype(a){}));\n\
+         void k(auto a) requires (ok(decltype(a){})) {}\n\
+         void use() { k(n::X{}); }\n",
+        "ok(decltype",
+        &[
+            "incomplete(uncovered(unsubstituted-part)) part=AbbreviatedConstraint[0] twins=#1 rows=2",
+            "incomplete(uncovered(unsubstituted-part)) part=AbbreviatedConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    // Such a key without a specialization.
+    (
+        "not_satisfied",
+        "void k(auto a) requires (!ok(decltype(a){}));\n\
+         void k(auto a) requires (!ok(decltype(a){})) {}\n\
+         void k(...);\n\
+         void use() { k(n::X{}); }\n",
+        "ok(decltype",
+        &[
+            "incomplete(key-account) part=AbbreviatedConstraint[0] twins=#1 rows=2",
+            "incomplete(key-account) part=AbbreviatedConstraint[0] twins=#0 rows=2",
+        ],
+    ),
+    // The other declaration's constraint is a `Constraint`: no pair.
+    (
+        "other_declaration_not_abbreviated",
+        "template<class T> void k(T a) requires (ok(decltype(a){}));\n\
+         void k(auto a) requires (ok(decltype(a){})) {}\n",
+        "ok(decltype",
+        &["incomplete(open-group(shape))", "incomplete(open-group(shape))"],
+    ),
+    // One canonical constraint, two written names: no pair.
+    (
+        "different_names",
+        "template<class> using Void = void;\n\
+         template<class> constexpr bool C = true;\n\
+         template<class T> void k(T, auto) requires C<Void<typename T::wa>>;\n\
+         template<class T> void k(T, auto) requires C<Void<typename T::wb>> {}\n",
+        "w",
+        &["incomplete(open-group(not-equivalent))", "incomplete(open-group(not-equivalent))"],
+    ),
+    (
+        "requires_expression",
+        "void k(auto a) requires requires { ok(decltype(a){}); };\n\
+         void k(auto a) requires requires { ok(decltype(a){}); } {}\n",
+        "ok(decltype",
+        &[
+            "incomplete(uncovered(requires-expr)) part=AbbreviatedConstraint[0] twins=#1 rows=0",
+            "incomplete(uncovered(requires-expr)) part=AbbreviatedConstraint[0] twins=#0 rows=0",
+        ],
+    ),
+    // One declaration: the site keeps its answer without the part.
+    (
+        "one_declaration",
+        "void k(auto a) requires (ok(decltype(a){})) {}\n\
+         template<class T> struct G { void k(auto) requires (ok(decltype(T{}){})) {} };\n\
+         void use() { G<int>{}.k(1); }\n",
+        "ok(decltype",
+        &["complete rows=0", "complete part=Members[0] rows=2"],
+    ),
+];
+
+/// [dcl.fct]/22: the constraints of an abbreviated function template have
+/// parts, so its declarations pair, but no account: a site is `complete`
+/// only as long as no key substituted it.
+#[test]
+fn constraints_of_abbreviated_templates_pair_and_stay_open_when_used() {
+    check_site_table("selection-coverage-abbreviated", ABBREVIATED);
+}
+
+/// The first declaration comes from a prefix or a module.
+#[test]
+fn prefix_and_module_carry_abbreviated_constraints() {
+    let dir = scratch("selection-coverage-abbreviated-carry");
+    let free = format!("{REPEATED_HEAD}void k(auto a) requires (ok(decltype(a){{}}));\n");
+    let free_defined = "void k(auto a) requires (ok(decltype(a){})) {}\n";
+    let declared =
+        format!("{free}template<class T> struct G {{ void k(auto) requires (ok(T{{}})); }};\n");
+    let defined =
+        format!("{free_defined}template<class T> void G<T>::k(auto) requires (ok(T{{}})) {{}}\n");
+    let use_ = "void use() { k(n::X{}); }\n";
+    std::fs::write(dir.join("p.hpp"), &declared).unwrap();
+    std::fs::write(dir.join("main.cpp"), format!("{defined}{use_}")).unwrap();
+    // A member defined outside its class has no declaration image, so the
+    // second module is replayed from its source.
+    for (file, first, second) in
+        [("image.cppm", &free, free_defined), ("source.cppm", &declared, &defined)]
+    {
+        let interface = format!("export module lib;\nexport {{\n{first}}}\n{second}");
+        std::fs::write(dir.join(file), interface).unwrap();
+    }
+    std::fs::write(dir.join("import.cpp"), format!("import lib;\n{use_}")).unwrap();
+    std::fs::write(dir.join("impl.cpp"), "import lib;\nvoid use() {}\n").unwrap();
+    let coverage = |args: &[&str]| {
+        let mut all = vec!["-fsyntax-only", "-fkiln-dump-selection-coverage"];
+        all.extend_from_slice(args);
+        let out = kiln(&dir, &all);
+        let diagnostic = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {diagnostic}");
+        let dump = String::from_utf8(out.stdout).unwrap();
+        let mut lines: Vec<String> =
+            dump.lines().filter(|l| l.starts_with("coverage  ")).map(str::to_owned).collect();
+        lines.sort();
+        (lines, diagnostic)
+    };
+    let make = |args: &[&str]| {
+        let out = kiln(&dir, args);
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let answers = |lines: &[String]| {
+        let count = |s: &str| lines.iter().filter(|l| l.contains(s)).count();
+        let part = "part=AbbreviatedConstraint[0] twins=";
+        let open = format!("  incomplete(uncovered(unsubstituted-part)) {part}");
+        (count(&format!("  complete {part}")), count(&open))
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let keys = "-fkiln-written-ref-keys";
+        make(&[compat, keys, "-x", "c++-header", "p.hpp", "-o", "p.pch"]);
+        let (restored, why) = coverage(&[compat, "-v", "-include-pch", "p.pch", "main.cpp"]);
+        assert!(why.contains("matches; restoring it"), "{why}");
+        let (textual, _) = coverage(&[compat, keys, "-include", "p.hpp", "main.cpp"]);
+        assert_eq!(restored, textual, "{compat}");
+        assert_eq!(answers(&textual), (2, 2), "{textual:#?}");
+        let image = [compat, keys, "-fkiln-bmi-image"];
+        for (module, unused) in [("image", 2), ("source", 4)] {
+            let mut build = image.to_vec();
+            let source = format!("{module}.cppm");
+            build.extend(["--precompile", "-x", "c++-module", &source, "-o", "lib.pcm"]);
+            make(&build);
+            for (file, expected) in [("impl.cpp", (unused, 0)), ("import.cpp", (unused - 2, 2))] {
+                let mut read = image.to_vec();
+                read.extend(["-v", "-fmodule-file=lib=lib.pcm", file]);
+                let (imported, why) = coverage(&read);
+                let from_image = why.contains("imported 'lib' from its declaration image");
+                assert_eq!(from_image, module == "image", "{why}");
+                assert_eq!(answers(&imported), expected, "{module} {file}: {imported:#?}");
+            }
         }
     }
 }
