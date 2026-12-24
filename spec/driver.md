@@ -3900,8 +3900,18 @@ never sets `HOD_FALLBACK_LLC`/`--fallback`.
 | status 2 (declined) | today's steps, `opt` if the IR needs it then `llc`, byte-identical to `-fkiln-backend=llvm` (a module with a coroutine body: the whole `-O0` pipeline, as its `await_suspend` wrappers are `alwaysinline`; one with only handle operations: the coroutine lowering alone; then `llc`); no diagnostic (`-v`: one line ` (hod declined '<reason>'; falling back to llc)`, then the `opt` and `llc` commands) |
 | status 1, any other status, a signal, or hod cannot be started | warning `hod failed (<exit code N \| signal N \| not started>): <its first stderr line, or "no message">; falling back to llc`, then today's steps; with `KILN_HOD_STRICT=1` an error instead (`hod failed (...): ... (KILN_HOD_STRICT=1: no fallback)`), the input fails, with or without `-Werror`. The warning is `-Whod-fallback`, of clang's `DefaultWarnNoWerror` class (WP-1477): the fallback is meant to make the build succeed, so a blanket `-Werror` leaves it a warning and the llc result is the output; `-Werror=hod-fallback` makes it an error (`[-Werror,-Whod-fallback]`) and the input fails as in strict mode, with no object; `-Wno-error=hod-fallback` undoes that; `-Wno-hod-fallback` and `-w` silence it and keep the fallback |
 
-  After any non-zero status the `-o` file is removed before the
-  fallback (or the error): a stale or partial object never survives.
+  The fallback leaves the `-o` path as hod left it, and `llc` writes
+  over it as it does without hod: a device stays a device, a FIFO a FIFO,
+  a symbolic link is written through (WP-6019; before, the path was
+  removed). An input that fails after hod failed (an error here, or `opt`
+  or `llc` failing in the fallback) leaves no stale or partial object: a
+  regular file is removed; a symbolic link stays and the regular file it
+  names is emptied, as is a file that cannot be removed; anything else
+  is not touched. The default route keeps the earlier object when `opt`
+  or `llc` fails before the output is opened; here hod may already have
+  cut or half written it. A decline (hod touches no file) ends as the
+  default route does. What hod wrote to a device or a FIFO before it
+  failed has been read and cannot be taken back.
   hod's own bugs, `internal-error` and `internal-panic` (a panic hod
   contained), are status 1 in hod's contract ("Reasons", "Exit
   status"), never a decline: a warning and the fallback, or the error
@@ -3994,8 +4004,10 @@ contained-panic scope:
 | `Failed(message)` | warning `hod failed (in process): <message>; falling back to llc` (`-Whod-fallback`, as above), then the LLVM route; an error under `KILN_HOD_STRICT=1` or `-Werror=hod-fallback`, the input failed |
 | a panic (on the calling thread or a thread the back end started) | as `Failed`, the message `internal-panic: <the first panic's first line>`; the statistics reason `internal-panic` |
 
-After any answer but `Done` an existing `-o` file is removed before the
-fallback (or the error), as on the external route. **`-###`** prints
+After any answer but `Done` the `-o` path is kept for the fallback, and
+an input that fails after `Failed` or a panic leaves no object there, as
+on the external route.
+**`-###`** prints
 ` (in-process) hod "<llc arguments>"` in place of the hod command (then
 the fallback line and `llc`); **`-v`** prints the same line unquoted
 before calling the back end. **`-ftime-trace`**: the call is a

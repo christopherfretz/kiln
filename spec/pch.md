@@ -46,7 +46,8 @@ KILNPCH 2 ... end <checksum>\n        the record (UTF-8 text)
 
 The record is UTF-8 text, one field per line. Values are tab-separated,
 with `\\`, `\t`, `\n` and `\r` escaped. It is written atomically (a
-temporary file, then a rename). Lines, in order:
+temporary file, then a rename; spec/modules.md §11.3 "Written
+atomically" has the paths that are not regular files). Lines, in order:
 
 ```
 KILNPCH 2                               magic and format version
@@ -1258,6 +1259,11 @@ compared with clang++-19), `preprocess_unreadable_pch` (`-E`);
   file with a `__clangast` section, which clang also accepts.
   `-Wp,-include,<h>` is probed, since kiln splices `-Wp,` into the
   driver's arguments; clang does not probe it.
+- A symbolic link given as the PCH's `-o` stays, and the file it names is
+  replaced (`tests/output_paths.rs`). clang 22 renames its temporary file
+  over the link and leaves the file it named as it was. Deliberate
+  (WP-6019): an output path the user named never becomes another kind of
+  file; kiln's module files, as clang's, and its objects do the same.
 - `-fpch-preprocess` is an unknown argument; `-fpch-codegen` and
   `-fpch-debuginfo` are accepted and emit nothing (a PCH is not an
   object).

@@ -2183,6 +2183,9 @@ fn execute(
     let mut skip_piped = false;
     // hod wrote this input's object: its `llc` step is skipped.
     let mut hod_done = false;
+    // hod failed on this input and may have written a part of its object:
+    // the `-o` path, to discard if the LLVM route fails too.
+    let mut hod_left: Option<&str> = None;
     // spec/driver.md "Time trace": one trace per source input, from its
     // frontend step to its last step before the next input or the link.
     let trace_settings = time_trace::settings(args).ok().flatten();
@@ -2219,6 +2222,7 @@ fn execute(
         match step {
             Step::Frontend { input, dest, hod } => {
                 hod_done = false;
+                hod_left = None;
                 end_trace(trace.take(), args, diag_opts, io);
                 end_stats(&mut stats);
                 stats = stats_log.as_ref().map(|_| crate::stats::Job::start(Some(&input.path)));
@@ -2277,7 +2281,8 @@ fn execute(
                             ir = None;
                             continue;
                         }
-                        HodStep::Fallback => {
+                        HodStep::Fallback { failed } => {
+                            hod_left = crate::hod::output(llc).filter(|_| failed);
                             let t = print_checked(m, facts);
                             if let Some(j) = stats.as_mut() {
                                 j.counts = Some(crate::stats::IrCounts::of(&t));
@@ -2310,7 +2315,9 @@ fn execute(
                             ir = None;
                             continue;
                         }
-                        HodStep::Fallback => {}
+                        HodStep::Fallback { failed } => {
+                            hod_left = crate::hod::output(h).filter(|_| failed);
+                        }
                         HodStep::Failed => {
                             if let Some(t) = trace.as_mut() {
                                 t.failed = true;
@@ -2359,6 +2366,9 @@ fn execute(
                         break;
                     }
                     data = out;
+                }
+                if !ok {
+                    discard_output(args, hod_left);
                 }
                 if let Some(t) = trace.as_mut() {
                     t.failed |= !ok;
@@ -2421,6 +2431,9 @@ fn execute(
                 let ok = InputTrace::run_child(&cmd, || {
                     cmd.run(ir.as_deref(), &mut io.stdout, &io.stderr, drv)
                 });
+                if !ok {
+                    discard_output(args, hod_left);
+                }
                 if let Some(t) = trace.as_mut() {
                     t.failed |= !ok;
                 }
@@ -2474,8 +2487,9 @@ fn execute(
 enum HodStep {
     /// The object is written: skip `opt` and `llc`.
     Done,
-    /// Take today's route (`opt` as the IR needs, then `llc`).
-    Fallback,
+    /// Take today's route (`opt` as the IR needs, then `llc`): hod
+    /// `failed`, or declined, which leaves its `-o` file untouched.
+    Fallback { failed: bool },
     /// A hod failure under `KILN_HOD_STRICT=1`: reported, the input
     /// failed.
     Failed,
@@ -2486,8 +2500,9 @@ enum HodStep {
 /// 2 (declined) falls back silently (`-v`: one line naming the reason);
 /// any other status or a signal warns (`-Whod-fallback`, which a blanket
 /// `-Werror` does not promote) and falls back, or is an error with
-/// `KILN_HOD_STRICT=1` or `-Werror=hod-fallback`. A non-zero status never leaves an `-o`
-/// file behind.
+/// `KILN_HOD_STRICT=1` or `-Werror=hod-fallback`. The fallback writes
+/// over what hod left at `-o`; an input that fails after hod failed
+/// leaves no object there ([`discard_output`]).
 #[allow(clippy::too_many_arguments)]
 fn run_hod(
     cmd: &Command,
@@ -2502,7 +2517,7 @@ fn run_hod(
     // A link's objects go to its temporary directory; if it cannot be
     // made, the `llc` step reports it.
     if Phase::of(args) == Phase::Link && temp.create().is_err() {
-        return HodStep::Fallback;
+        return HodStep::Fallback { failed: false };
     }
     let obj = crate::hod::output(cmd).filter(|o| *o != "-");
     if args.verbose {
@@ -2533,7 +2548,7 @@ const IN_PROCESS_STATUS: &str = "in process";
 /// spec/driver.md "In-process back end", WP-1559). Done: the object is
 /// written where `llc -o` would have written it. Declined, failed or
 /// panicked (reason `internal-panic`): as hod's status 2, and 1
-/// ([`run_hod`]), the `-o` file removed. The back end's time is the
+/// ([`run_hod`]). The back end's time is the
 /// `CodeGenPasses` event (detail `in-process`) and the statistics
 /// log's `in-process-backend` child.
 #[allow(clippy::too_many_arguments)]
@@ -2549,9 +2564,11 @@ fn run_in_process(
 ) -> HodStep {
     use crate::backend_hook::Answer;
     use crate::hod::Outcome;
-    let Some(backend) = crate::backend_hook::registered() else { return HodStep::Fallback };
+    let Some(backend) = crate::backend_hook::registered() else {
+        return HodStep::Fallback { failed: false };
+    };
     if Phase::of(args) == Phase::Link && temp.create().is_err() {
-        return HodStep::Fallback;
+        return HodStep::Fallback { failed: false };
     }
     let obj = crate::hod::output(llc).filter(|o| *o != "-");
     if args.verbose {
@@ -2605,9 +2622,30 @@ fn run_in_process(
     not_done(outcome, obj, args, drv, io)
 }
 
+/// Leaves no object at `obj`, the `-o` path of an input that failed after
+/// hod failed on it: hod may have cut or half written what was there, so
+/// that not even an earlier compile's object can be told from a new one.
+/// A regular file is removed. The user's path is otherwise kept
+/// (WP-6019): a symbolic link to a regular file, or a file that cannot be
+/// removed (a read-only directory), is emptied; a device, a FIFO, a
+/// directory or a dangling link is not touched.
+fn discard_output(args: &Args, obj: Option<&str>) {
+    let Some(obj) = obj.filter(|o| *o != "-") else { return };
+    let path = args.fs_path(obj);
+    let own = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+    if own && std::fs::remove_file(&path).is_ok() {
+        return;
+    }
+    if std::fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+        let _ = std::fs::OpenOptions::new().write(true).truncate(true).open(&path);
+    }
+}
+
 /// A hod answer other than done ([`run_hod`], [`run_in_process`]): the
-/// `-o` file `obj` removed, then the decline's `-v` line, or the failure's
-/// warning (an error under `KILN_HOD_STRICT=1` / `-Werror=hod-fallback`).
+/// decline's `-v` line, or the failure's warning (an error under
+/// `KILN_HOD_STRICT=1` / `-Werror=hod-fallback`). A fallback keeps the
+/// `-o` path `obj` as it is, whatever it names: `llc` writes over it, as
+/// it does without hod. An error discards what is there.
 fn not_done(
     outcome: crate::hod::Outcome,
     obj: Option<&str>,
@@ -2616,11 +2654,6 @@ fn not_done(
     io: &mut Io,
 ) -> HodStep {
     use crate::hod::Outcome;
-    if let Some(o) = obj
-        && args.fs_path(o).exists()
-    {
-        let _ = std::fs::remove_file(args.fs_path(o));
-    }
     match outcome {
         Outcome::Compiled => HodStep::Done,
         Outcome::Declined(reason) => {
@@ -2628,7 +2661,7 @@ fn not_done(
                 let mut err = io.stderr.clone();
                 let _ = writeln!(err, " (hod declined '{reason}'; falling back to llc)");
             }
-            HodStep::Fallback
+            HodStep::Fallback { failed: false }
         }
         Outcome::Failed { status, message } => {
             let message = if message.is_empty() { "no message".to_owned() } else { message };
@@ -2637,6 +2670,7 @@ fn not_done(
                     .arg(status)
                     .arg(message)
                     .emit(drv);
+                discard_output(args, obj);
                 return HodStep::Failed;
             }
             // WP-1477: a blanket `-Werror` leaves it a warning (the
@@ -2644,7 +2678,12 @@ fn not_done(
             // makes it an error and the input fails, as strict mode.
             let before = drv.error_count();
             Diag::new(DiagId::drv_hod_failed, Span::INVALID).arg(status).arg(message).emit(drv);
-            if drv.error_count() > before { HodStep::Failed } else { HodStep::Fallback }
+            if drv.error_count() > before {
+                discard_output(args, obj);
+                HodStep::Failed
+            } else {
+                HodStep::Fallback { failed: true }
+            }
         }
     }
 }

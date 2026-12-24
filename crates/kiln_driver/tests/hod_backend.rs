@@ -7,11 +7,14 @@
 //! (`--llvm-dir=`) whose `llc` and `opt` only record that they ran.
 #![forbid(unsafe_code)]
 
+mod output_target;
 mod scratch;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+use output_target::{Fifo, is_link};
 
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
@@ -222,7 +225,7 @@ fn run(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     for (k, v) in env {
         c.env(k, v);
     }
-    c.output().unwrap()
+    output_target::output(&mut c)
 }
 
 fn text(b: &[u8]) -> String {
@@ -719,6 +722,13 @@ fn declined_coroutine_falls_back_and_runs() {
 fn coroutine_hod_bug_is_a_failure() {
     let d = scratch("coro-failed");
     let llvm = stub_llvm(&d);
+    // This `llc` writes its output, as the real one always does.
+    let llc = format!(
+        "while [ \"$1\" != -o ]; do shift; done\ncat > /dev/null\nprintf LLC > \"$2\"\n\
+         echo llc >> '{}/llvm.ran'",
+        d.display()
+    );
+    script(&d.join("llvm/bin/llc"), &llc);
     for (then, message) in [
         (FAIL, "hod: error: internal error: boom"),
         (
@@ -751,10 +761,11 @@ fn coroutine_hod_bug_is_a_failure() {
                  [-Whod-fallback]\n"
             )
         );
-        // The fallback ran the coroutine lowering, then `llc` (the stub
-        // writes no object, and the partial one was removed).
+        // The fallback ran the coroutine lowering, then `llc`, which wrote
+        // over the partial object.
         assert_eq!(text(&read(&d.join("llvm.ran"))), "opt\nllc\n");
-        assert!(!d.join("gen.o").exists(), "a partial object survived");
+        assert_eq!(text(&read(&d.join("gen.o"))), "LLC", "a partial object survived");
+        std::fs::remove_file(d.join("gen.o")).unwrap();
         std::fs::remove_file(d.join("llvm.ran")).unwrap();
     }
     let _ = std::fs::remove_dir_all(&d);
@@ -890,4 +901,155 @@ fn stats_log_names_the_failure_reason() {
         assert!(l.ends_with(&want), "{l}");
     }
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Every answer but done, and whether the fake wrote a part of an object
+/// first ([`FAIL`], [`KILLED`]).
+const NOT_DONE: [(&str, bool); 4] = [
+    (DECLINE, false),
+    ("echo 'hod: error: internal error: boom' >&2\nexit 1", false),
+    (FAIL, true),
+    (KILLED, true),
+];
+
+/// WP-6019: the fallback writes to the user's `-o` path as the default
+/// back end does, whatever is there: a FIFO stays a FIFO (as a device
+/// stays a device), a symbolic link is written through, a file keeps its
+/// other names, a directory is an error and stays.
+#[test]
+fn a_fallback_keeps_what_the_output_path_is() {
+    if !tools() {
+        return;
+    }
+    for (then, partial) in NOT_DONE {
+        let d = scratch("keep");
+        let hod = d.join("hod");
+        fake_hod(&hod, &d, then);
+        let flag = format!("--hod={}", hod.display());
+        let hod = ["-fkiln-backend=hod", flag.as_str()];
+        let ok = |out: &str, extra: &[&str]| {
+            let o = compile(&d, &[], extra, "inline.cpp", out);
+            assert!(o.status.success(), "{then}: {}", text(&o.stderr));
+        };
+        ok("llvm.o", &[]);
+        let want = read(&d.join("llvm.o"));
+        assert!(!want.is_empty());
+
+        let fifo = Fifo::new(&d.join("fifo.o"));
+        ok("fifo.o", &hod);
+        let got = fifo.finish();
+        // What hod wrote to a FIFO cannot be taken back.
+        let part: &[u8] = if partial { b"PARTIAL" } else { b"" };
+        assert!(got.strip_prefix(part) == Some(&want[..]), "{then}: {} bytes", got.len());
+
+        std::fs::write(d.join("real.o"), "OLD").unwrap();
+        for (link, real) in [("link.o", "real.o"), ("dangling.o", "new.o")] {
+            std::os::unix::fs::symlink(real, d.join(link)).unwrap();
+            ok(link, &hod);
+            assert!(is_link(&d.join(link)), "{then}: {link}");
+            assert_eq!(read(&d.join(real)), want, "{then}: {link}");
+        }
+
+        std::fs::write(d.join("one.o"), "OLD, and longer than the object: ".repeat(200)).unwrap();
+        std::fs::hard_link(d.join("one.o"), d.join("two.o")).unwrap();
+        ok("one.o", &hod);
+        assert_eq!(read(&d.join("one.o")), want, "{then}");
+        assert_eq!(read(&d.join("two.o")), want, "{then}: the file's other name");
+
+        std::fs::create_dir(d.join("dir.o")).unwrap();
+        let o = compile(&d, &[], &hod, "inline.cpp", "dir.o");
+        assert_eq!(o.status.code(), Some(1), "{then}");
+        assert!(d.join("dir.o").is_dir(), "{then}");
+    }
+}
+
+/// hod declined, which touches no file, then `opt` or `llc` fails before
+/// it opens the output: the earlier object stays, as on the default route.
+#[test]
+fn a_failed_fallback_after_a_decline_ends_as_the_default_route() {
+    let d = scratch("decline-fails");
+    let llvm = stub_llvm(&d);
+    let hod = d.join("hod");
+    fake_hod(&hod, &d, DECLINE);
+    let flag = format!("--hod={}", hod.display());
+    for fails in ["opt", "llc"] {
+        for t in ["opt", "llc"] {
+            let status = i32::from(t == fails);
+            script(&d.join("llvm/bin").join(t), &format!("cat > /dev/null\nexit {status}"));
+        }
+        for route in [&["-fkiln-backend=llvm"][..], &["-fkiln-backend=hod", &flag]] {
+            for link in [false, true] {
+                let (o, real) = (d.join("a.o"), d.join("real"));
+                std::fs::write(if link { &real } else { &o }, "OLD").unwrap();
+                if link {
+                    std::os::unix::fs::symlink("real", &o).unwrap();
+                }
+                let out = compile(&d, &[], &[route, &[&llvm]].concat(), "inline.cpp", "a.o");
+                assert_eq!(out.status.code(), Some(1), "{route:?}: {}", text(&out.stderr));
+                assert_eq!(is_link(&o), link, "{fails}, {route:?}");
+                assert_eq!(read(&o), b"OLD", "{fails}, {route:?}");
+                std::fs::remove_file(&o).unwrap();
+            }
+        }
+    }
+}
+
+/// The input fails after hod failed on it, by hod's failure under
+/// `KILN_HOD_STRICT=1` or `-Werror=hod-fallback`, or in the fallback
+/// (`opt` or `llc` fails before it opens the output): no object is left,
+/// partial or of an earlier compile. A regular file is removed, a link's
+/// file emptied, a FIFO and a dangling link stay as they are.
+#[test]
+fn a_failed_input_leaves_no_object_and_keeps_special_files() {
+    for (then, partial) in NOT_DONE.into_iter().filter(|(then, _)| *then != DECLINE) {
+        let d = scratch("discard");
+        let llvm = stub_llvm(&d);
+        let hod = d.join("hod");
+        fake_hod(&hod, &d, then);
+        let flag = format!("--hod={}", hod.display());
+        let strict = [("KILN_HOD_STRICT", "1")];
+        for (fails, env, extra) in [
+            ("strict", &strict[..], None),
+            ("-Werror", &[], Some("-Werror=hod-fallback")),
+            ("opt", &[], None),
+            ("llc", &[], None),
+        ] {
+            for t in ["opt", "llc"] {
+                let status = i32::from(t == fails);
+                script(&d.join("llvm/bin").join(t), &format!("cat > /dev/null\nexit {status}"));
+            }
+            let what = format!("{fails}, {then}");
+            let fail = |out: &str| {
+                let args = ["-fkiln-backend=hod", &flag, &llvm];
+                let args: Vec<&str> = args.into_iter().chain(extra).collect();
+                let o = compile(&d, env, &args, "inline.cpp", out);
+                assert_eq!(o.status.code(), Some(1), "{what}: {}", text(&o.stderr));
+            };
+            let o = d.join("a.o");
+            std::fs::write(&o, "OLD").unwrap();
+            fail("a.o");
+            assert!(!o.exists(), "{what}: a regular file");
+
+            std::fs::write(d.join("real"), "OLD").unwrap();
+            std::os::unix::fs::symlink("real", &o).unwrap();
+            fail("a.o");
+            assert!(is_link(&o), "{what}: the link");
+            assert_eq!(std::fs::read(d.join("real")).unwrap(), b"", "{what}: the link's file");
+            std::fs::remove_file(&o).unwrap();
+            std::fs::remove_file(d.join("real")).unwrap();
+
+            std::os::unix::fs::symlink("real", &o).unwrap();
+            fail("a.o");
+            assert!(is_link(&o), "{what}: a dangling link");
+            assert_eq!(read(&d.join("real")), b"", "{what}: a dangling link's file");
+            std::fs::remove_file(&o).unwrap();
+            let _ = std::fs::remove_file(d.join("real"));
+
+            let fifo = Fifo::new(&o);
+            fail("a.o");
+            let part: &[u8] = if partial { b"PARTIAL" } else { b"" };
+            assert_eq!(fifo.finish(), part, "{what}: a FIFO");
+            std::fs::remove_file(&o).unwrap();
+        }
+    }
 }

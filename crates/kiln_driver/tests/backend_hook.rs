@@ -12,6 +12,7 @@
 //! `clang++-19`; the others use a stub LLVM installation.
 #![forbid(unsafe_code)]
 
+mod output_target;
 mod scratch;
 
 use std::os::unix::fs::PermissionsExt;
@@ -19,6 +20,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use kiln_driver::backend_hook::{Answer, InProcessBackend, register};
+use output_target::{Fifo, is_link};
 
 /// Separates the arguments of one run in `KILN_HOOK_TEST_RUNS`.
 const ARG_SEP: char = '\u{1f}';
@@ -191,7 +193,7 @@ fn wrap(dir: &Path, fake: &str, env: &[(&str, &str)], runs: &[&[&str]]) -> Outpu
     for (k, v) in env {
         c.env(k, v);
     }
-    c.output().unwrap()
+    output_target::output(&mut c)
 }
 
 fn text(b: &[u8]) -> String {
@@ -435,6 +437,49 @@ fn failure_warns_and_falls_back() {
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
     assert!(!d.join("stale.o").exists());
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// WP-6019: the `-o` path keeps what it is through the fallback and
+/// through an error, as on the external route (`hod_backend.rs`).
+#[test]
+fn special_files_at_the_output_path_stay() {
+    if !tools() {
+        return;
+    }
+    for fake in ["decline", "fail", "panic"] {
+        let d = scratch("special");
+        let llvm = ["-c", "-fkiln-backend=llvm", "plain.cpp", "-o", "llvm.o"];
+        let hod = ["-c", "-fkiln-backend=hod", "plain.cpp", "-o", "a.o"];
+        let ok = |run: &[&str]| {
+            let o = wrap(&d, fake, &[], &[run]);
+            assert!(o.status.success(), "{fake}: {}", text(&o.stderr));
+        };
+        ok(&llvm);
+        let want = read(&d.join("llvm.o"));
+        assert!(!want.is_empty());
+        let a = d.join("a.o");
+        let fifo = Fifo::new(&a);
+        ok(&hod);
+        assert!(fifo.finish() == want, "{fake}");
+        std::fs::remove_file(&a).unwrap();
+        std::fs::write(d.join("real"), "OLD").unwrap();
+        std::os::unix::fs::symlink("real", &a).unwrap();
+        ok(&hod);
+        assert!(is_link(&a) && read(&d.join("real")) == want, "{fake}");
+        if fake == "decline" {
+            continue;
+        }
+        let strict = [("KILN_HOD_STRICT", "1")];
+        let o = wrap(&d, fake, &strict, &[&hod]);
+        assert_eq!(o.status.code(), Some(1), "{fake}: {}", text(&o.stderr));
+        assert!(is_link(&a), "{fake}");
+        assert_eq!(std::fs::read(d.join("real")).unwrap(), b"", "{fake}: the link's file");
+        std::fs::remove_file(&a).unwrap();
+        let fifo = Fifo::new(&a);
+        let o = wrap(&d, fake, &strict, &[&hod]);
+        assert_eq!(o.status.code(), Some(1), "{fake}: {}", text(&o.stderr));
+        assert_eq!(fifo.finish(), b"", "{fake}");
+    }
 }
 
 /// A panic in the back end, on its own thread or on a thread it started:

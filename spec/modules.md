@@ -1390,8 +1390,14 @@ virtual/in-memory buffers), and a relative one is rejected as
   compile with errors writes no module file (and removes nothing). An
   output path that exists and is not a regular file (`-o /dev/null`, a
   FIFO) is written in place, as clang does: renaming over it would
-  replace the device with a regular file (WP-1281). The same holds for
-  the `-emit-pch` record and the module cache's stamps.
+  replace the device with a regular file (WP-1281). A symbolic link
+  stays, as with clang 22's module files (WP-6019): the file it names,
+  through any number of links, is the one replaced, with the temporary
+  file beside that file. The file is written in place where no temporary
+  file can be made beside it, and when the link names no file yet; a
+  loop of links is an error. All of this holds for the `-emit-pch` record
+  too. A stamp of the module cache is also renamed into place, or written
+  in place where a file that is not a regular one is there.
 
 The format version changes whenever the layout does; the reader accepts
 only its own. `kiln_pp::bmi` holds the format because a capsule is
