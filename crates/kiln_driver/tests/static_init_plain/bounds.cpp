@@ -3,9 +3,10 @@
 // makes the array one of variable length there, and its size a number of
 // run time. `//= name word` names the expected word of variable `name`.
 // clang 19 and 22 run start-up code or guard the variable for `k1`, `k2`,
-// `s1` to `s5`, `d1`, `d2`, `i1`, `t1`; g++ 13, 14 and 16.1 for `k3`
-// (x86_64, C++17, -O0 and -O2). The rest are off the list for the same
-// rule, whether or not one of them runs code.
+// `inner1`, `s1` to `s5`, `d1`, `d2`, `i1`, `t1`; g++ 13, 14 and 16.1 for
+// `k3` (x86_64, C++17, -O0 and -O2; clang without `ops` and what follows,
+// which it refuses). The rest are off the list for the same rule, whether
+// or not one of them runs code.
 #define WEAK __attribute__((weak))
 extern const int k = 5;                                   //= k yes
 struct W { template <class T> static const int v WEAK = 2; };
@@ -26,6 +27,10 @@ int al1 = alignof(char[root]);                            //= al1 other
 int al2 = alignof(char[plain]);                           //= al2 yes
 int ptr1 = sizeof(char (*)[root]);                        //= ptr1 other
 int ptr2 = sizeof(char (*)[plain]);                       //= ptr2 yes
+int inner1 = sizeof(int[2][root]);                        //= inner1 other
+int inner2 = sizeof(int[2][plain]);                       //= inner2 yes
+int fun1 = sizeof(int (*)(int (*)[root]));                //= fun1 other
+int fun2 = sizeof(int (*)(int (*)[plain]));               //= fun2 yes
 
 // An expression in the operand: by a typedef, a reference, `decltype`,
 // `__typeof__`, `*p` and an element.
@@ -45,7 +50,12 @@ int expressions() {
     static int d3 = sizeof(d[0][0]);                      //= d3 yes
     char(*p)[W::v<int>] = nullptr;
     static int i1 = sizeof(*p);                           //= i1 other
-    return s1 + s2 + s3 + s4 + s5 + d1 + d2 + d3 + i1;
+    // The type of the variable itself, and through its name.
+    static int(*own1)[root] = nullptr;                    //= own1 other
+    static int(*own2)[plain] = nullptr;                   //= own2 yes
+    static int via1 = sizeof(decltype(own1));             //= via1 other
+    static int via2 = sizeof(decltype(own2));             //= via2 yes
+    return s1 + s2 + s3 + s4 + s5 + d1 + d2 + d3 + i1 + via1 + via2;
 }
 template <int M> int in_template() {
     const int n = (int)__builtin_sqrt(4.0) + M;

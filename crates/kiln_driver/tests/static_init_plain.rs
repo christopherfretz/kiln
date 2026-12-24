@@ -676,11 +676,14 @@ fn nesting_limit() {
         let list = |x: &str| format!("{}{x}{}", "{".repeat(n), "}".repeat(n));
         format!("int a{} = {};", "[1]".repeat(n), list("7"))
     };
+    let pointers = |n: usize| format!("int a = sizeof(int {});", "*".repeat(n));
     for level in LEVELS {
         let args = ["-std=c++20", level];
         assert_eq!(word(&nested(255), &args, "a"), "yes");
         assert_eq!(word(&nested(256), &args, "a"), "other");
         assert_eq!(word(&arrays(100), &args, "a"), "yes");
+        assert_eq!(word(&pointers(50), &args, "a"), "yes");
+        assert_eq!(word(&pointers(300), &args, "a"), "other");
     }
 }
 
