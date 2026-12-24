@@ -66,8 +66,8 @@ pub fn output(cmd: &mut Command) -> Output {
     std::thread::spawn(move || {
         let _ = done.send(child.wait_with_output());
     });
-    match wait.recv_timeout(Duration::from_secs(120)) {
-        Ok(o) => o.unwrap(),
-        Err(_) => panic!("still running after two minutes: {cmd:?}"),
-    }
+    let Ok(result) = wait.recv_timeout(Duration::from_mins(2)) else {
+        panic!("still running after two minutes: {cmd:?}");
+    };
+    result.unwrap()
 }
