@@ -3547,9 +3547,12 @@ impl Sema<'_, '_> {
         e
     }
 
-    /// A call uses parameter `p`'s default argument. Outside a dependent
-    /// declaration context, queue the instantiations deferred while building it.
-    pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
+    /// A call uses parameter `p`'s default argument, as `u` if it has an
+    /// expression. Outside a dependent declaration context, queue the
+    /// instantiations deferred while building it, except those that only
+    /// elements serve which `u` leaves no array new-expression to build
+    /// ([`Sema::unbuilt_element_ctors`]).
+    pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId, u: Option<kiln_ast::ExprId>) {
         let Some(uses) = self.deferred_default_arg_uses(p) else { return };
         if self.in_discarded_statement() {
             return;
@@ -3570,7 +3573,11 @@ impl Sema<'_, '_> {
         // Clang marks these references at the call even when the call
         // is written in another default argument. Replay them without
         // transferring the inner argument's uses to the outer one.
-        let uses = uses.to_vec();
+        let mut uses = uses.to_vec();
+        if let Some(u) = u {
+            let unbuilt = self.unbuilt_element_ctors(u, p);
+            uses.retain(|&(f, _)| !unbuilt.contains(&f));
+        }
         let saved = self.inst.default_arg_uses.take();
         let kind = if self.kind_of(p) == DeclKind::Field {
             kiln_ast::odr_uses::OdrUseKind::DefaultMemberInit

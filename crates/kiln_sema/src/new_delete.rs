@@ -2766,6 +2766,89 @@ impl Sema<'_, '_> {
         matches!(r, Some((true, Ok(()))))
     }
 
+    /// The constructors that `u`, a use of `p`'s default argument or
+    /// default member initializer, would call only for elements that no
+    /// array new-expression in it leaves out: the bound holds a source
+    /// location, and its value for this use ([`Sema::const_int_at`]) is not
+    /// larger than the list (WP-6073). None where the place of the use is
+    /// not known yet: inside another default argument or default member
+    /// initializer, and in a template.
+    pub(crate) fn unbuilt_element_ctors(&mut self, u: ExprId, p: DeclId) -> Vec<DeclId> {
+        let mut unbuilt = Vec::new();
+        let current = self.func.as_ref().map(|s| s.decl);
+        if self.ast.exprs.source_loc_values(u).is_none()
+            || self.in_template()
+            || self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current)
+        {
+            return unbuilt;
+        }
+        let Some(root) = self.default_use_root(u, p) else { return unbuilt };
+        let mut needed = Vec::new();
+        let mut stack = vec![root];
+        while let Some(x) = stack.pop() {
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+            match self.ast.exprs.get(x).kind() {
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    needed.push(self.ast.exprs.constructor(x));
+                }
+                ExprKind::CXXNewExpr => {
+                    let new = *self.ast.exprs.new_extra(x);
+                    let (Some(bound), Some(init)) = (new.array_size, new.init) else { continue };
+                    let Some((len, filler)) = self.runtime_array_list(init) else { continue };
+                    if self.srcloc_kinds_in(bound) == 0
+                        || self.const_int_at(bound, u).is_none_or(|n| n > len as i128)
+                    {
+                        continue;
+                    }
+                    // The list without its filler, and the other operands.
+                    stack.retain(|&k| k != init);
+                    stack.extend(self.array_list_inits(init));
+                    self.constructors_in(filler, &mut unbuilt);
+                }
+                _ => {}
+            }
+        }
+        unbuilt.retain(|f| !needed.contains(f));
+        unbuilt
+    }
+
+    /// The elements written in the list `e` of an array new-expression.
+    fn array_list_inits(&self, e: ExprId) -> Vec<ExprId> {
+        let l = match self.ast.exprs.get(e).kind() {
+            ExprKind::CXXParenListInitExpr => self.ast.exprs.paren_list_inits(e),
+            _ => self.ast.exprs.init_list_inits(e),
+        };
+        self.ast.lists.iter(l).collect()
+    }
+
+    /// The number of elements written in the list `e` of an array
+    /// new-expression, and the initializer of those it leaves out.
+    fn runtime_array_list(&self, e: ExprId) -> Option<(usize, ExprId)> {
+        let x = &self.ast.exprs;
+        let filler = match x.get(e).kind() {
+            ExprKind::CXXParenListInitExpr => x.paren_list_filler(e),
+            ExprKind::InitListExpr => x.init_list(e).array_filler,
+            _ => None,
+        }?;
+        Some((self.array_list_inits(e).len(), filler))
+    }
+
+    /// The constructors that `e` calls.
+    fn constructors_in(&self, e: ExprId, out: &mut Vec<DeclId>) {
+        let mut stack = vec![e];
+        while let Some(x) = stack.pop() {
+            if matches!(
+                self.ast.exprs.get(x).kind(),
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
+            ) {
+                out.push(self.ast.exprs.constructor(x));
+            }
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+        }
+    }
+
     /// The semantic initializer of a new-expression ([expr.new]/23) and,
     /// for `new T[]{...}`, the bound the initializer gives.
     #[allow(clippy::too_many_lines, reason = "one arm per form of new-initializer")]

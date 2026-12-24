@@ -4237,7 +4237,6 @@ impl Sema<'_, '_> {
         loc: Loc,
         ctx: DeclId,
     ) {
-        self.queue_default_arg_uses(field);
         let kinds = self.default_arg_srcloc_kinds(field);
         if kinds != 0 {
             if kinds & SRC_LOC_POS_MASK != 0 && self.ast.written_refs.records_ns_layout() {
@@ -4251,6 +4250,8 @@ impl Sema<'_, '_> {
                 self.mark_function_name_dependent(e, ctx);
             }
         }
+        // After the values of the use: they tell its array bounds.
+        self.queue_default_arg_uses(field, Some(e));
     }
 
     fn default_arg_has_immediate(&self, param: DeclId, depth: u32) -> bool {
@@ -4349,7 +4350,7 @@ impl Sema<'_, '_> {
 
     /// The source-location builtins evaluated in `e` (a mask of
     /// `1 << kind`), through nested default arguments and initializers.
-    fn srcloc_kinds_in(&mut self, e: ExprId) -> u8 {
+    pub(crate) fn srcloc_kinds_in(&mut self, e: ExprId) -> u8 {
         let mut kinds = 0u8;
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {

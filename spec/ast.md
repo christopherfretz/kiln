@@ -11276,7 +11276,15 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   initialized (a default constructor that is missing, deleted,
   inaccessible or, for a braced list, explicit). Then the list is the one
   of the bound where it is written, valid with a value for each element
-  (WP-6073; `use-array-new-unusable*`).
+  (WP-6073; `use-array-new-unusable*`). A use with a larger bound is then
+  refused, as clang refuses the initializer. The constructor that the
+  elements left out need is instantiated only for a use that has such
+  elements: `Sema::queue_default_arg_uses` evaluates the bound for the
+  use and replays the initializer's deferred uses without it
+  (`Sema::unbuilt_element_ctors`, `use-array-new-unbuilt*`). Inside
+  another default argument or default member initializer, where the place
+  of the use is not known yet, and where constant evaluation and codegen
+  would have different bounds, all of them are replayed.
   Three things in an initializer are not evaluated for the use and keep
   their own place. As in clang, a builtin written directly in an
   immediate invocation takes the end of ITS OWN invocation, and the body
