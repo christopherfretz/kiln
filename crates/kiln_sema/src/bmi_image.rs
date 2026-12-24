@@ -296,6 +296,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template's defaulted comparisons to use the operators unqualified lookup
 /// finds at the `= default`: stored bodies, types and rows of an older image
 /// can name the operator argument-dependent lookup alone selected.
+/// Version 238 (WP-5764) carries the definition-only routes of member-access
+/// qualifier components (`def_only`, after `formed`) in `refs`.
 /// Version 240 (WP-5556): constants that a source-location builtin inside a
 /// macro invocation went into (array bounds, template arguments, `constexpr`
 /// variables) are those of the invocation's last token. Older images hold
