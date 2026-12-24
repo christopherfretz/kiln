@@ -1496,6 +1496,16 @@ and stored line were changed to this layout. Not covered:
 - `-isysroot` does not move `/usr/include`, for any program.
 - A driver whose packager changed the options in the stored line to others
   that are also valid.
+- A target's directory in the other GCC's place in a prefix. Only a sysroot
+  is checked for it. For a GCC with its headers in its own prefix kiln takes
+  the directories that exist, as Clang does, and `-v` has no note where the
+  real driver chooses otherwise (WP-6120): Debian's GCC 4.6, whose target
+  headers are nested, in a prefix that also has
+  `include/x86_64-linux-gnu/c++/4.6` (kiln reads that one); Debian's
+  `g++-13` with only the nested directory (the real driver stops, kiln
+  compiles); and a native `g++-13` with the amd64 cross library package in
+  the same prefix (kiln reads the cross package's directory, which has the
+  same content today).
 
 **`<prefix>/include`.** A GCC whose prefix is neither `/usr` nor
 `/usr/local` also lists its `<prefix>/include`, just before `/usr/include`.
