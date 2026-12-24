@@ -2158,7 +2158,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 10. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 12. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2166,7 +2166,9 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   results produced with the substituted NTTP type check for partial matching
   (WP-4563). Version 9 also requires the check for deduced array bounds
   (WP-4562). Version 10 also requires lexical namespace lookup for
-  block-scope using-directives (WP-4655).
+  block-scope using-directives (WP-4655). Version 11 is WP-5556's.
+  Version 12 also requires the unqualified lookup at the `= default` for a
+  template's defaulted comparison (WP-5557, spec/sema-class.md §4.12).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -3512,17 +3514,48 @@ carries what sema keeps beside it: the `default` keyword's location
 (`special.cmp.default_loc`, where the synthesized body goes and its
 notes point) and the unqualified operator lookups captured at the
 `= default` (`special.cmp.lookups`, records; `NONE` when the unit
-captured none). The importer puts both back after the records and
-before the explicit instantiations, so a use defines the body as after
-a replay, an instantiation copies them from its pattern, and a
-deferred exception specification resolves the same way. Falls back:
+captured none). The importer puts both back as soon as the comparison's
+record is declared, so a use defines the body as after a replay, and a
+deferred exception specification resolves the same way. An
+instantiation reads the lookups of its pattern whenever it needs them
+(`Sema::cmp_lookups_of`), and that can be while the records are still
+read: completing a specialization the unit made evaluates the comparison
+when an array bound, a template argument, an exception specification or
+the initializer of a member of placeholder type depends on its value
+(`template <class T> struct Y { int a[I<T>{{1}} == I<T>{{1}} ? 2 : 3]; };
+inline Y<E> y;`, WP-5557; with the lookups restored after all the
+records, the importer rejected the program). Every record a lookup names
+therefore comes before the comparison's; the decoder rejects an image
+where one does not, as it does entries that are not in ascending order
+(`validate_defaulted_cmps`). The section's layout is unchanged, but what
+a unit stores is not: a kiln before WP-5557 evaluated a template's
+comparison, and wrote its bodies and rows, with the operators
+argument-dependent lookup alone finds. So the image version is 231 and
+that of the carried constants 12 (see their encoding above): an importer
+replays the source of a module file with an older image and computes the
+constants of an older section again.
+Completing the specialization also checks its comparisons and records
+their `defaulted-cmp-member` rows (spec/ast.md §18.15), without the
+routes of the lookups, which the section does not have. The unit's own
+rows have them: at the end of the import `Sema::drop_repeated_cmp_rows`
+drops a row of the import, recorded before or after the unit's (a
+specialization named before its template is defined can be completed
+last), that one of the unit's repeats in everything but the routes. (The
+unit's has no cause when the image does not carry the comparison, which
+the unit did not use; it takes the dropped row's.) A comparison the image
+carries a row of thus has that one row, complete, as after a replay. A specialization the image does not carry is the importer's own
+and keeps `routes=incomplete` (spec/ast.md §18.16.4).
+Falls back:
 an invalid one, a deduced return type ("a defaulted comparison with a
 deduced return type"), a `<=>` that declared an implicit `operator==`,
 and a captured lookup through a using-declaration or of a declaration
 outside the image. The old reason "a defaulted comparison or an
 out-of-line defaulted function" is now "an out-of-line defaulted
 function". Tests: `pch-defaulted-cmp-*.cpp`,
-`image-defaulted-cmp-run.cpp`.
+`image-defaulted-cmp-run.cpp`,
+`image-defaulted-cmp-template-{run,replay-run}.cpp`,
+`crates/kiln_driver/tests/image_defaulted_cmp.rs` (against a replay,
+with the rows), and `defcmp::tests` for damaged sections.
 
 Tests: `pch-local-static-assert-*.cpp`, `pch-local-typedef-*.cpp`,
 `pch-member-names-*.cpp`, `image-member-names-run.cpp`,
@@ -5276,7 +5309,10 @@ completed `G<int>`); a token-less row it records that one of the
 unit's rows shadows is dropped once they are appended
 (`drop_shadowed_token_less` over the rows recorded before
 `image_refs`; WP-5042, kept by WP-5050 after WP-5044 had removed it:
-the importer's extra `spec=G<int>::k` row). A
+the importer's extra `spec=G<int>::k` row); the defaulted comparisons
+of a completed specialization are checked then too, and their rows give
+way to the unit's (`drop_repeated_cmp_rows`, WP-5557, "Defaulted
+comparisons" above). A
 specialization the image does not carry that such an instantiation
 reaches, at any depth, has its rows made again (`vt<int>`'s and
 `vt<int *>`'s `typename T<X>::type`; before WP-5044 they found no
@@ -6260,7 +6296,9 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 224 (WP-5450) carries the
+**Versioning and the fingerprint.** Version 231 (WP-5557) requires a template's defaulted comparisons to use
+the operators unqualified lookup finds at the `= default`, with the layout
+of version 225 ("Defaulted comparisons" above). Version 224 (WP-5450) carries the
 formed-type record of class and alias template-id rows (`formed`, after
 `declared`) in `refs` (spec/ast.md §18.12.10). Version 223 (WP-5379) carries the
 written-attribute flags in bits 26 (`written_attrs`) and 27
