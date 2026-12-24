@@ -1343,10 +1343,10 @@ impl Sema<'_, '_> {
         self.declarator_type_invalid = false;
         let valid = !unexpanded
             && self.completing_in(place, p.type_loc, |s| s.check_nttp_type(p.ty, p.loc));
-        if !valid {
-            self.invalidate(d);
-        } else {
+        if valid {
             self.attach_nttp_type_constraint(d, adj_ty, p.type_loc, pack);
+        } else {
+            self.invalidate(d);
         }
         self.push_template_param(d);
         d

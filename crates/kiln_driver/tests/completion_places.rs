@@ -12,6 +12,7 @@
 
 mod scratch;
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -90,15 +91,18 @@ fn program(f: &Form, class: Class, templated: bool) -> String {
     let base = if bases { " : Bs, Bs2" } else { "" };
     let members = f.members;
     match class {
-        Class::Selected => p.push_str(&format!(
-            "template <class F> struct uf; template <class A> struct uf<A *>{base} {{ {members} }};\n"
-        )),
-        Class::Failed => p.push_str(&format!(
+        Class::Selected => writeln!(
+            p,
+            "template <class F> struct uf; template <class A> struct uf<A *>{base} {{ {members} }};"
+        ),
+        Class::Failed => writeln!(
+            p,
             "template <bool> struct En {{ }};\n\
              template <class F, class = void> struct uf{base} {{ {members} }}; \
-             template <class A> struct uf<A *, typename En<sizeof(A) == 999>::type> {{ }};\n"
-        )),
+             template <class A> struct uf<A *, typename En<sizeof(A) == 999>::type> {{ }};"
+        ),
     }
+    .unwrap();
     p.push_str("using C = uf<int *>;\n");
     p.push_str(f.before);
     let ret = if coroutine { "Co" } else { "void" };
@@ -107,10 +111,10 @@ fn program(f: &Form, class: Class, templated: bool) -> String {
         p.push('\n');
     } else if templated {
         let (dp, db) = (dependent(params), dependent(body));
-        p.push_str(&format!("\ntemplate <class Q> {ret} f({dp}) {{ {db} }}\n"));
-        p.push_str(&format!("template {ret} f<int>({params});\n"));
+        writeln!(p, "\ntemplate <class Q> {ret} f({dp}) {{ {db} }}").unwrap();
+        writeln!(p, "template {ret} f<int>({params});").unwrap();
     } else {
-        p.push_str(&format!("\n{ret} f({params}) {{ {body} }}\n"));
+        writeln!(p, "\n{ret} f({params}) {{ {body} }}").unwrap();
     }
     p
 }
@@ -253,7 +257,7 @@ fn bless(found: &[(usize, String, Vec<String>)]) {
             out.push_str(l);
         } else {
             let head = l.split('\t').take(4).collect::<Vec<_>>().join("\t");
-            out.push_str(&format!("{head}\t{}\t{}", found[n].1, found[n + 1].1));
+            write!(out, "{head}\t{}\t{}", found[n].1, found[n + 1].1).unwrap();
             n += 2;
         }
         out.push('\n');
@@ -513,8 +517,8 @@ fn the_testing_option_is_part_of_the_stored_identity() {
                 let args = [validate, &[DUMP[0], DUMP[2], "-include-pch", &pch, &empty]].concat();
                 let o = with(reader, &args);
                 assert_eq!(o.stderr.contains(refused), writer != reader, "{what}: {}", o.stderr);
-                let used = o.stderr.contains("matches; restoring it");
-                assert_eq!(used, writer == reader, "{what}: {}", o.stderr);
+                let restored = o.stderr.contains("matches; restoring it");
+                assert_eq!(restored, writer == reader, "{what}: {}", o.stderr);
                 assert_eq!(bare(&o.stdout).is_some(), reader, "{what}: {}", o.stdout);
                 assert_eq!(o.ok, !reader, "{what}: {}", o.stderr);
             }
