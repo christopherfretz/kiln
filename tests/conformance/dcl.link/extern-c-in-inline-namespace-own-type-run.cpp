@@ -1,6 +1,6 @@
 // [dcl.meaning.general]/3.5: a block-scope declaration in a template redeclares
-// the namespace's own function if the inline namespace's extern "C" one, which
-// a template otherwise redeclares, has another type. g++ agrees. WP-6270.
+// the namespace's own function also if the inline namespace's extern "C" one has
+// another type or exception specification. g++ agrees. WP-6270.
 //@ expect: run
 //@ stdout: 2
 //@ stdout: 2

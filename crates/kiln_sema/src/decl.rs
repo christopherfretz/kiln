@@ -4586,7 +4586,7 @@ impl Sema<'_, '_> {
             ));
         }
         let mut local = self.local_extern_redecl_set(ns, dname);
-        self.drop_other_block_entities(ns, &mut cands, &mut local, new);
+        self.drop_other_block_entities(ns, &cands, &mut local, new);
         cands.extend(local);
         cands.sort_unstable();
         cands.dedup();
@@ -4864,22 +4864,21 @@ impl Sema<'_, '_> {
         self.in_template() || self.inst.stack.in_instantiation_record()
     }
 
-    /// Drops the declarations of a function that the function declaration
-    /// `new` does not redeclare from `local`, the block-scope declarations of
-    /// namespace `ns`, and from `visible`, those that `new` finds in `ns` if
-    /// it is in a block (WP-6270). One in a template redeclares the
-    /// `extern "C"` function of an inline namespace
-    /// ([`Sema::is_block_entity_of_inline_ns`]), and an instantiation does so
-    /// also if `ns` has declared its own of that type; one outside a template
-    /// never does. As in clang, whichever comes first.
+    /// Drops from `local`, the block-scope declarations of namespace `ns`,
+    /// those of an entity that the function declaration `new` does not
+    /// redeclare, given the declarations `visible` that it finds in `ns` if
+    /// it is in a block (WP-6270). A block of `ns` can have declared `ns`'s
+    /// own function, and one in a template the `extern "C"` one of an inline
+    /// namespace ([`Sema::is_block_entity_of_inline_ns`]): neither changes
+    /// what a later declaration of the other kind means, as in clang.
     fn drop_other_block_entities(
         &mut self,
         ns: DeclId,
-        visible: &mut Vec<DeclId>,
+        visible: &[DeclId],
         local: &mut Vec<DeclId>,
         new: NewFn,
     ) {
-        if local.is_empty() && visible.len() < 2 {
+        if local.is_empty() {
             return;
         }
         if self.in_template_or_instantiation() {
@@ -4892,14 +4891,6 @@ impl Sema<'_, '_> {
                 .collect();
             if let Some(p) = self.pick_prev_function(&inline_ns, new) {
                 let entity = self.ast.first(p);
-                // Not in the pattern, which is checked against `ns`'s own one.
-                let ty = self.ast.types.canonical(new.ty);
-                let same_type = |d| {
-                    self.ast.decls.get(d).ty().is_some_and(|t| self.ast.types.canonical(t) == ty)
-                };
-                if !self.in_template() && same_type(p) {
-                    visible.retain(|&d| self.ast.first(d) == entity || !same_type(d));
-                }
                 local.retain(|&d| self.ast.first(d) == entity);
             }
         } else {

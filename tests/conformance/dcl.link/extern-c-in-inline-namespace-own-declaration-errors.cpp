@@ -1,35 +1,34 @@
 // [basic.link]/8, [dcl.link]/6: namespace a's own h stands before a template's
-// block-scope declaration of int h(int), which conflicts with it, although an
-// inline namespace has an extern "C" int h(int) that a template redeclares
-// otherwise (extern-c-in-inline-namespace-own-declaration-run.cpp): another
-// type, exception specification or storage class, deleted, constexpr. In the
-// last one the types differ in the instantiation only. The static one (a5) is
-// valid: kiln rejects it without an inline namespace too, where clang and g++
-// accept it. WP-6270.
+// block-scope declaration of int h(int), which conflicts with it: another type,
+// exception specification or storage class, deleted, constexpr. An inline
+// namespace has an extern "C" int h(int) that does not change this. In the last
+// one the types differ in the instantiation only. The static one (a5) is valid:
+// kiln rejects it without an inline namespace too, where clang and g++ accept it
+// (WP-6365). WP-6270.
 //@ expect: compile-fail
 //@ strict-diags
 //@ skip(clang): clang adds an error for the static and the deleted function, and accepts the last one
-//@ diag: 36:35 error "functions that differ only in their return type cannot be overloaded"
-//@ diag: 35:6 note "previous declaration is here"
-//@ diag: 42:35 error "functions that differ only in their return type cannot be overloaded"
-//@ diag: 41:6 note "previous declaration is here"
-//@ diag: 48:35 error "functions that differ only in their return type cannot be overloaded"
-//@ diag: 47:11 note "previous declaration is here"
-//@ diag: 54:35 error "'h4' is missing exception specification 'noexcept'"
-//@ diag: 53:5 note "previous declaration is here"
-//@ diag: 60:35 error "function declared in block scope cannot have 'static' storage class"
-//@ diag: 61:14 note "in instantiation of function template specialization 'a5::k<int>' requested here"
-//@ diag: 66:51 error "call to deleted function 'h6'"
-//@ diag: 66:35 note "candidate function has been implicitly deleted"
-//@ diag: 72:35 error "non-constexpr declaration of 'h7' follows constexpr declaration"
-//@ diag: 71:15 note "previous declaration is here"
-//@ diag: 78:35 error "non-constexpr declaration of 'h8' follows consteval declaration"
-//@ diag: 77:15 note "previous declaration is here"
-//@ diag: 84:35 error "functions that differ only in their return type cannot be overloaded"
-//@ diag: 83:6 note "previous definition is here"
-//@ diag: 90:35 error "functions that differ only in their return type cannot be overloaded"
-//@ diag: 91:14 note "in instantiation of function template specialization 'b::k<int>' requested here"
-//@ diag: 89:6 note "previous declaration is here"
+//@ diag: 35:35 error "functions that differ only in their return type cannot be overloaded"
+//@ diag: 34:6 note "previous declaration is here"
+//@ diag: 41:35 error "functions that differ only in their return type cannot be overloaded"
+//@ diag: 40:6 note "previous declaration is here"
+//@ diag: 47:35 error "functions that differ only in their return type cannot be overloaded"
+//@ diag: 46:11 note "previous declaration is here"
+//@ diag: 53:35 error "'h4' is missing exception specification 'noexcept'"
+//@ diag: 52:5 note "previous declaration is here"
+//@ diag: 59:35 error "function declared in block scope cannot have 'static' storage class"
+//@ diag: 60:14 note "in instantiation of function template specialization 'a5::k<int>' requested here"
+//@ diag: 65:51 error "call to deleted function 'h6'"
+//@ diag: 65:35 note "candidate function has been implicitly deleted"
+//@ diag: 71:35 error "non-constexpr declaration of 'h7' follows constexpr declaration"
+//@ diag: 70:15 note "previous declaration is here"
+//@ diag: 77:35 error "non-constexpr declaration of 'h8' follows consteval declaration"
+//@ diag: 76:15 note "previous declaration is here"
+//@ diag: 83:35 error "functions that differ only in their return type cannot be overloaded"
+//@ diag: 82:6 note "previous definition is here"
+//@ diag: 89:35 error "functions that differ only in their return type cannot be overloaded"
+//@ diag: 90:14 note "in instantiation of function template specialization 'b::k<int>' requested here"
+//@ diag: 88:6 note "previous declaration is here"
 namespace a1 {
 inline namespace i { extern "C" void f1() { int h1(int); } extern "C" int h1(int); }
 long h1(int);
