@@ -26629,9 +26629,9 @@ mod tests {
             let n = add(8, RefRole::Nns, none, 0);
             let b = add(10, RefRole::Type, RefQualifier::entry(n), 0);
             let d = add(13, RefRole::Type, RefQualifier::entry(n), 0);
-            s.ast.written_refs.set_tilde(d, lo(12));
             let c = add(15, RefRole::Nns, none, 0);
             let x = add(17, RefRole::Member, RefQualifier::entry(c), REF_DEPENDENT | REF_MEMBER);
+            s.ast.written_refs.set_tilde(d, lo(12));
             let span = |x: WrittenRefId, y: WrittenRefId, part| RegionSpan {
                 lo: x.index() as u32,
                 hi: y.index() as u32 + 1,
