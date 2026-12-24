@@ -216,6 +216,13 @@ struct DeclNode {        // 28 bytes
   — `DeclArena::lexical_ctx(d)` is the opening (namespace opening, linkage
   specification, class, or TU) that directly contains `d` (WP-3874,
   WP-4738).
+- `Ast::members(c)` lists the declarations written in `c` in source order,
+  so for a class also those that are not its members: a friend
+  declaration that names a member function of another class is a
+  redeclaration in that class (`ctx`) written in `c` (its lexical context).
+  `Ast::own_members(c)` leaves these out (`is_own_member(d)`: not a friend
+  and no lexical context other than `ctx`); a question about the members of
+  a class ([class.mem]) walks it (WP-5993, sema-class.md §2.4).
 - The namespace definition a namespace-scope declaration belongs to
   (each `namespace N { }` opening a context of its own, `[namespace.def]`)
   is `ctx` unless the sparse map `written_ns` (memory row `written_ns`;
