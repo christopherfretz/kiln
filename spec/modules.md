@@ -1847,10 +1847,11 @@ build tools pass (spec/driver.md "Dependency scanning"):
   `clang-module-deps`, with no newline at the end; the 19 flavour sorts
   the keys, has no named-module fields and ends with a newline. Both use
   LLVM's two-space JSON layout. `clang-context-hash` is kiln's: the
-  FNV-1a 64-bit hash of the kiln version and the compile's arguments
-  without its inputs, `-o`, the dependency-file options and their
-  values, printed in uppercase base 36, so two compiles that would build
-  the same module agree.
+  FNV-1a 64-bit hash of the kiln version, the GCC installation when the
+  compile's program chose it (spec/driver.md "GCC installation",
+  WP-5681), and the compile's arguments without its inputs, `-o`, the
+  dependency-file options and their values, printed in uppercase base 36,
+  so two compiles that would build the same module agree.
 
 Deviations: the `-format=make` output names files as kiln's `-M` does
 (`hdr.h`) where clang-scan-deps normalises them (`./hdr.h`); a
@@ -6307,7 +6308,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 259 (WP-5579) carries the
+**Versioning and the fingerprint.** Version 260 (WP-5693) keeps the layout:
+the `order_dependent` flag of a key's spelling record compares template
+parameters by identity and not by name (spec/ast.md §18.14.13), and an older
+image can lack the flag for two parameters of one name.
+Version 259 (WP-5579) carries the
 written qualifiers of pseudo-destructors (`pseudo_dtors`, after
 `dtor_companions`) in `refs` (spec/ast.md §18.11.1): the expression, the
 last component before the `::~` (an entry, or the specifier word) and the

@@ -1293,6 +1293,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdDeclData", "dtor_delete_this", D, E),
     cold("ColdDeclData", "record_pack", D, v("#pragma pack value")),
     cold("ColdDeclData", "contracts", D, SL),
+    cold("ColdDeclData", "eval_loops", D, EL),
     cold("ColdDeclData", "asm_label", D, Role::StringLit),
     cold("ColdDeclData", "alignment", D, E),
     cold("ColdDeclData", "deprecation", D, Role::StringLit),

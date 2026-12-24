@@ -531,7 +531,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// hash).
 /// Version 376 (WP-5579) carries the written qualifiers of
 /// pseudo-destructors (`WrittenRefsSection::pseudo_dtors`).
-pub(crate) const FORMAT_VERSION: u32 = 376;
+/// Version 377 (WP-5619) carries the diagnostic ID `drv_verify_held_vars`,
+/// the counting probes of an expansion statement
+/// (`ExpansionData::count`, `count_form`) and the loops of a body made to
+/// iterate a range argument (`eval_loops`).
+pub(crate) const FORMAT_VERSION: u32 = 377;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -554,6 +558,11 @@ fn excluded(args: &Args) -> Args {
         precompile: d.precompile,
         phase_args: d.phase_args,
         module_output: d.module_output,
+        // By effect: the mode (in `options`), the language, the Clang level
+        // of a versioned name (the predefined macros) and the GCC
+        // installation (the search path) are compared.
+        argv0: d.argv0,
+        launcher: d.launcher,
         program: d.program,
         version: d.version,
         verbose: d.verbose,
@@ -834,6 +843,11 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer compared a key's spellings with template parameters by
+/// identity, not by name, to set `order_dependent` (WP-5693).
+const SPELLING_COMPARISON: &str = "written-reference spelling comparison";
+const SPELLING_COMPARISON_POLICY: &str = "1";
+
 /// The build of kiln that wrote the snapshot ([`other_build`]).
 const KILN_BUILD: &str = "kiln build";
 
@@ -906,6 +920,7 @@ fn identity_and_list(
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+        add(SPELLING_COMPARISON, SPELLING_COMPARISON_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1315,6 +1330,11 @@ fn cxx_policy_difference(
                 FOLDED_OPERAND_COVERAGE,
                 FOLDED_OPERAND_COVERAGE_POLICY,
                 "written-reference folded operand coverage differs",
+            ),
+            (
+                SPELLING_COMPARISON,
+                SPELLING_COMPARISON_POLICY,
+                "written-reference spelling comparison differs",
             ),
         ] {
             if component(id, name) != Some(policy) {

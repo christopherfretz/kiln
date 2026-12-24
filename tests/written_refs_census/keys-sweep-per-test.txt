@@ -249,6 +249,7 @@ tests/conformance/ext.gnu.typeof/semantics.cpp unrecorded-selection=16
 tests/conformance/ext.kiln.host_call/host-call-buffers.cpp unswept:spec-replay=1 unrecorded-selection=130
 tests/conformance/ext.vector/dependent-alias.cpp unrecorded-selection=1
 tests/conformance/fn_names/scopes-specializations.cpp unrecorded-selection=1
+tests/conformance/format.functions/libcxx-chrono-format.cpp unswept:spec-replay=6 unrecorded-selection=315
 tests/conformance/format.functions/libcxx-format-run.cpp unswept:spec-replay=6 unrecorded-selection=272
 tests/conformance/intro.abstract/p1494-std-observable-checkpoint-run.cpp unrecorded-selection=32
 tests/conformance/lex.phases/p4143-consteval-block-complete-class-context-reflection.cpp unswept:spec-replay=1 unrecorded-selection=205
@@ -466,6 +467,7 @@ tests/conformance/temp.deduct/sfinae-memoized-narrowing.cpp unrecorded-selection
 tests/conformance/temp.dep.candidate/template-id-definition-lookup.cpp unrecorded-selection=4
 tests/conformance/temp.dep.constexpr/sizeof-type-operand-instantiation-dependent.cpp unrecorded-selection=6
 tests/conformance/temp.dep.constexpr/templated-entity-argument-matrix-run.cpp unrecorded-selection=6
+tests/conformance/temp.dep.expr/braced-temporary-of-same-class-coro-run.cpp unrecorded-selection=34
 tests/conformance/temp.dep.expr/conversion-id-void-t-module-image-run.cpp unrecorded-selection=2
 tests/conformance/temp.dep.expr/dependent-base-member-type-dependent-run.cpp unrecorded-selection=1
 tests/conformance/temp.dep.type/injected-class-name-address-of-member.cpp unrecorded-selection=1

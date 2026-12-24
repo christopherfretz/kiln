@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 369)
+u32 FORMAT_VERSION                      little-endian (now 377)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -674,6 +674,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing qualified route origins policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference qualified route origins differ`), replay even with `-fno-validate-pch` |
 | another or missing enum fact evidence policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference enum fact evidence differs`), replay even with `-fno-validate-pch` |
 | another or missing folded operand coverage policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference folded operand coverage differs`), replay even with `-fno-validate-pch` |
+| another or missing spelling comparison policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference spelling comparison differs`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -711,6 +712,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
 | written-reference enum fact evidence | `2` since WP-5111, present in C++ | extent and key accounting for reads of enum size, alignment, underlying and promoted types (spec/ast.md §18.14.11) |
 | written-reference folded operand coverage | `1` since WP-5244, present in C++ | marks dependent names inside instantiation-dependent arguments omitted from later substitution (spec/ast.md §18.19) |
+| written-reference spelling comparison | `1` since WP-5693, present in C++ | the `order_dependent` flag of a key's spelling record, set by a comparison of template parameters by identity and not by name (spec/ast.md §18.14.13) |
 | kiln build | `kiln <version> <build identity>` (spec/driver.md "Build identity"; WP-5749) | the build that wrote it; a consumer without an identity refuses every snapshot |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
@@ -749,7 +751,8 @@ change the state at the end of the prefix:
 
 | options | why |
 |---|---|
-| the inputs, `-o`, `-c`, `-S`, `-emit-llvm`, `-fsyntax-only`, `-E`, `--precompile`, `-fmodule-output`, the program name | the main file's compile and where it goes; the prefix is the same |
+| the inputs, `-o`, `-c`, `-S`, `-emit-llvm`, `-fsyntax-only`, `-E`, `--precompile`, `-fmodule-output` | the main file's compile and where it goes; the prefix is the same |
+| the program as written (`argv[0]`) and a compiler launcher in front of it (`ccache g++ ...`) | what the program decides is compared by effect: the driver mode in `options`, the language, the Clang level of a versioned name in the predefined macros and `options`, and its GCC installation in the include search path (WP-5681) |
 | `-include` | the PCH's own are matched by the record; the consumer's later ones are entered after the restore |
 | `-include-pch` and the PCH options (`-f[no-]kiln-pch-*`, `-emit-pch`, `-fno-validate-pch`) | the mechanism itself |
 | `-M*`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP`, `-MG`, `-MJ` | dependency output is written from the record's file list and the main file's |

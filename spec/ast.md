@@ -98,6 +98,7 @@ After a node is created its header and side record are immutable, except:
 |---|---|---|
 | `FunctionData.body` | once (definition parsed or instantiated) | sema |
 | `VarData.init`, `VarData.eval` | init once; eval state machine §9.2 | sema / Oven via bridge |
+| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state, its static-initialization fact (none is recorded for it later, §25.2) and its `USED` / `REFERENCED` flags: a variable sema made for a computation of its own, which no statement, binding, capture or record names, its odr-use records going with it (§5.1; WP-5619). It stays as a variable without an initializer, marked (`DeclArena::var_is_retired`); `DeclArena::var_is_synthesized` says that sema made it (not every one is implicit) | sema |
 | `RecordData` definition data, `members` | while the class is being defined; frozen at `}` (except `define_aggregate`, §10, and the row below) | sema |
 | `DeclArena::completed_records` | append-only: each class definition at its `}` (`complete_definition`; instantiations included), read as the layout dump's order (spec/abi.md §8.4; WP-324) | sema via builder |
 | `DeclArena::top_level_ends` | append-only: (last member of the TU's member list, class-completion epoch) at the end of each top-level declaration of the TU (`end_top_level_decl`, called by the parser); a TU member belongs to the first end at or after it in the list, the classes complete to codegen there (spec/codegen.md §7z; WP-492) | parser |
@@ -755,6 +756,7 @@ struct VarData {                    // 28 bytes
                                     //   inline(1) nrvo(1) exception_var(1) cxx_for_range(1) inline_implied(1)
                                     //   placeholder(2: none/auto/decltype(auto)/__auto_type, bits 14-15)
                                     //   static_init_fact(8, bits 16-23, §25.3; not in module images)
+                                    //   retired(1, bit 24, §5.1; not in module images)
     eval: VarEval,                  // u32, §9.2: 0 NotEvaluated | MAX Evaluating | MAX-1 NotConstant | else ConstValueId
     templ: TemplLink,
     local_index: u32,               // 0-based local object index (WP-4833), or VarData::NO_LOCAL_INDEX (u32::MAX)
@@ -10853,6 +10855,100 @@ struct ExprNode {        // 20 bytes
      difference-type counting literals, and `expansion_more`'s per-element
      `!=` probes in `expansion_count_elements` — and attribute argument
      expressions whose evaluated value is stored on the `AttrNode`).
+     **Initializers of retired variables** (WP-5619): a variable that
+     sema made only for such an evaluation, or in an attempt it
+     abandoned, and that no statement, binding, capture or record names,
+     loses its initializer once the evaluation is over
+     (`DeclArena::retire_init`, §2.4). It stays in the arena without an
+     initializer, through every accessor, also when read back from a PCH
+     and in a module importer; `DeclArena::var_is_synthesized` says that
+     sema made it, and `DeclArena::var_is_retired`, a mark in its
+     specifier word, that it is retired. The mark decides, not the
+     context: a statement expression of a function can stand in a default
+     member initializer, a member's default argument, `noexcept`, array
+     bound, bit-field width or alignment of a local class, in its base
+     clause, or in an enumerator, and its variables then have the class or
+     enumeration as their context, not the function. A retired variable is
+     not `USED`, has no odr-use record (`Ast::odr_use` answers as for a
+     variable nothing names, §29.6), also where a later use of the default
+     argument it was made for marks what that argument names, has no
+     static-initialization fact (§25.2), and needs no definition
+     (`-Wundefined-internal`). No declaration image holds one: the
+     writer refuses a variable with the mark (`Sema`'s `var_payload`), and
+     a carried body names none. Retired are, of an expansion statement
+     (`spec/sema.md` §7.6a): `__end`, whose `end-expr` is therefore not
+     reachable from a declaration but from the statement's `count` list
+     (below); each `__iter` that is no element's; the `__b` of its `++b`;
+     and an abandoned structured binding declaration with the `__u`
+     variables that held its bindings; and every variable that sema made
+     for a statement that failed (the for-range-declaration, which the
+     source wrote, keeps its initializer). Retired are also the variables of the body made for the
+     evaluator when a metafunction iterates a range argument
+     (`spec/reflection.md` §3.5): `__kiln_elemsK`, `__kiln_elemK_D`,
+     `__rangeN`, `__beginN` and `__endN`, the last three named from the
+     table of that body's loops (`Ast::eval_loops`) and from nowhere else;
+     and those of the body of a defaulted comparison built only to compute
+     its exception specification (`Sema::resolve_cmp_exc`). The bindings of
+     a retired declaration go with it: no statement names them either.
+     **Counting probes.** An expanded iterating expansion statement holds
+     the expressions its count was made of in `ExpansionData::count`, so
+     that a client learns which `end`, `-`, `++` and `!=` the statement
+     selected (`begin` is in the prelude's `__begin`; `+` and unary `*`
+     are in each element). The order of the entries is a contract, and
+     `ExpansionData::count_form` says which form the list has; no client
+     needs its length:
+
+     | entry | `Difference` | `Compared` | `ComparedIter` |
+     |---|---|---|---|
+     | 0 | `end-expr`, the initializer `__end` had | the same | the same |
+     | 1 | `begin - begin` (the operand of the difference type) | the same | the same |
+     | 2 | `++b` (`b` an implicit variable, never declared) | the same | the same |
+     | 3 | `end - begin` | `begin != end` | `begin != end` |
+     | 4 | | `begin + i != end` for `i` = 1; present exactly when the statement has an element (`expansions` is not empty) | `__iter != end` for `i` = 1 |
+     | 5 | | | `begin + N`, the initializer of the `__iter` that is no element's |
+
+     `Difference` is the count of a pointer to object or of a standard
+     library contiguous iterator; `ComparedIter` that of any other
+     `constexpr` statement with an element; `Compared` that of an empty
+     one, of a statement whose for-range-declaration is not `constexpr`,
+     and of one whose elements were built apart. `None` (an empty list)
+     is a pattern, and an enumerating or destructuring statement. In a
+     statement that is not `constexpr`, `begin` and `end` in entries 3 and
+     4 are `begin-expr` and `end-expr` themselves, and the `i` of entry 4
+     may be an implicit variable. An entry that is a `!=` test carries its
+     conversion to `bool`, entry 5 that to the type of `__iter`. The list belongs to the expanded
+     statement: each instantiation of a template has its own, naming the
+     functions that instantiation selected. Entries 1 and 2 are
+     unevaluated operands; the others were evaluated while the statement
+     was built. No entry is evaluated again or emitted, and no dump prints
+     them; they are unwritten (§21). An entry may name `__range`,
+     `__begin` and, in entry 4 of `ComparedIter` when the statement has two
+     or more elements, the `__iter` of element 1, which statements declare;
+     every other variable an entry names has no initializer, and the list
+     is the only place that names it.
+     **Held variables.** So in a unit without errors every block-scope
+     variable that has an initializer, whatever its context (above), is
+     declared by a statement (a `DeclStmt`, a condition, a
+     range-based `for`, a handler, an init-capture, a coroutine body, a
+     structured binding declaration for the variables of its bindings).
+     A walk from the roots reaches that statement or lambda, unless it is
+     in a statement expression or a lambda that sema substituted into and
+     did not keep: in a requires-clause, a `requires`-expression, a pack
+     element whose first attempt failed.
+     The statements of a body that sema made and discarded do not count.
+     And no expression, capture, constant or written reference that such a
+     walk reaches and no odr-use record names a retired variable, or
+     another that sema made and no statement declares, the entries of a
+     `count` list and of the `Ast::eval_loops` table excepted. `Ast::held_var_faults`
+     (`crates/kiln_ast/src/held.rs`) lists the violations;
+     `KILN_VERIFY_HELD_VARS=1` in a kiln++'s environment makes each an
+     error (`drv_verify_held_vars`), and the conformance harness sets it
+     for every compile (`spec/harness.md` "The held-variable check"). The
+     `kiln_sema` feature `held-verify-mutation` (enabled only by
+     `kiln_driver`'s tests) retires no variable of a function or class named
+     `held_verify_kept`, nor of a function or class nested in one, so that
+     a test sees both commands of the driver report one
+     (`crates/kiln_driver/tests/retired_vars.rs`).
   4. **Folded `NoOp` casts and error recovery** (replacing an inner
      `ImplicitCastExpr <NoOp>` with a combined one under write-once
      immutability, and discarded operands of `RecoveryExpr`).
@@ -10936,7 +11032,9 @@ struct ExprNode {        // 20 bytes
     `hunt_pch_snapshot_and_module_image`,
     `pattern_node_error_expr_repro_and_variants`,
     `sweep_conformance_error_reachability`).
-  Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
+  Tests: `crates/kiln_parse/tests/expansion_held.rs` and
+  `crates/kiln_driver/tests/retired_vars.rs` (retired variables),
+  `crates/kiln_parse/tests/orphan_exprs.rs`
   (`repro_constexpr_unsigned_gt_zero`, `repro_non_constexpr_binary_lvalues`,
   `repro_ordinary_call_callee_no_orphan_casts`,
   `c_mode_ordinary_call_has_zero_orphans`, `binary_arithmetic_mixed_signedness`,
@@ -16985,7 +17083,7 @@ names to be carried.
   one the unit holds elsewhere, as in a type's expression,
   `decltype(p->B::~B())`, or in the body of a function that is not
   inline, or whose names are the preamble's, fails the image, so the
-  importer replays the unit: spec/modules.md §11.11, version 241). The
+  importer replays the unit: spec/modules.md §11.11, version 259). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
@@ -19949,6 +20047,14 @@ bound to under it. The keyed table records that beside `specs()`, opt-in
 under the table: `-fkiln-written-ref-keys` (driver),
 `ParseOptions::written_ref_keys`, `FrontEndOptions::written_ref_keys`;
 it implies `-fkiln-written-refs`.
+
+A row names its target; a change inside the target is not visible in the
+row; this holds for a key with `cert=1` too. With `typedef int t; t f(int);`,
+writing `long` for `int` in place changes the type of `f` and no line of the
+dump, with keys or without. The same edit of the `x` that
+`template <class R> using ax = typename R::x;` finds changes no line of the
+key `alias:ax`. Equal dumps do not say that nothing changed, only that every
+name still finds the same declaration.
 
 The keyed table preserves the resolutions, row identities and dump lines
 of `specs()`. With keys on, `SpecRef::was_unkeyed(kind)` marks an
@@ -24542,7 +24648,7 @@ that has one, `WrittenRefs::subst_spelling(id)`):
 | `formed` | the template-id was formed by the compiler (an enclosing pattern's substitution, an implicit use) rather than written: its arguments are the substituted forms of the arguments the enclosing pattern wrote |
 | `root` | for a definition-time `Alias` or `NttpType` key, the root type as the run built it, before §18.14.10 canonicalized it (only when that changed it) |
 | `run_start` | how many keys were committed before that run's key scope opened: the keys at indices `run_start..` below the key's own were committed during its run (keys are appended in commit order) |
-| `order_dependent` | a later run of the key converted arguments, or built a root, that print differently from the record's (below) |
+| `order_dependent` | a later run of the key converted arguments, or built a root, that differ from the record's in more than the names of template parameters (below) |
 
 A key's site records it once, on its first completed run, through
 `Sema::key_scope_set_spelling` (dropped when the sugared arguments do not
@@ -24557,10 +24663,201 @@ operand positions of their `decltype`s (not how the arguments were
 obtained: a definition writes a template-id that each substitution of it
 forms again with the same forms), and sets `order_dependent` when they
 differ: the record is still deterministic for a given unit, but a
-client that reorders the definitions sees another spelling. libstdc++'s
-`ranges::borrowed_subrange_t<_Range1>` is such a known limit: its key is
-shared with other range algorithms' uses, its forms name whichever
-parameter ran first, and it is flagged.
+client that reorders the definitions sees another spelling.
+
+The comparison reads every template parameter as its position, not its name
+(WP-5693): its kind, depth, index and pack-ness, a constant parameter's
+canonical type and a template template parameter's own list in the same
+way, wherever it appears (an argument, a pack expansion, an expression, a
+`decltype` operand, a nested-name-specifier, the root); a canonical
+parameter is the parameter at its position. The key fixes the canonical
+arguments, so two parameters at one position are interchangeable for
+everything the substitution makes, whichever templates own them, and a
+difference in their names is no dependence on the order of the runs:
+libstdc++'s `ranges::borrowed_subrange_t`, whose key several range
+algorithms share under different parameter names, is not flagged.
+A position alone is not enough for a member template's parameter, whose
+depth in the class template is another than in a specialization of the
+class, and whose index is another in a deduction guide made from a
+constructor: two parameters of one canonical type also count as one when
+they are one written parameter, that is when they have one source location
+(a `Loc`, so two expansions of one macro, or two inclusions of one header,
+write two parameters), or when the first declarations of their
+templates have such parameters at their indices (a member template defined
+outside its class). The types compare strictly: a constant parameter
+`T... N` of a member template has the type `T` in the class template and
+`int` in `S<int>`, so a key that both runs form (`sizeof...(N)`) is flagged
+without need. A dependent type that equalled every type would leave the flag
+to the order of the runs: `S<int>`'s and `S<long>`'s parameters differ, and
+the class template's equals both.
+The record itself, and so every printed item, keeps the first run's names.
+Everything else compares as printed: a parameter at another position, even
+one of the same name (an argument that an alias drops shows it), another
+type or expression, another name of the same type (a typedef, an alias, a
+qualified name; the same name of the same type does not, see below), the
+name of a declaration without a template position (a function parameter), and
+a `decltype` operand at another source position flag the record. A canonical template template parameter does not hold its
+own list and so never equals a named one, which can flag a key at compat 19.
+
+Two texts that print alike can mean different things, so the comparison also
+walks both forms (`written_refs_named.rs`): with
+`namespace p { typedef int t; }` and `namespace q { typedef long t; }`,
+`bs<first<A, t>>` in a template of `p` and in one of `q` spell one key and
+print one text, and the record is flagged. The walk is **total and fails
+closed**. It takes every expression header, side record, type, qualifier,
+template name and argument apart without a catch-all, so a new field or kind
+does not compile until it is compared or named with the reason why it is not;
+a form that has no rule is equal to the very same node only (the interned type,
+the one expression); and a walk that reaches a million nodes gives up and
+counts as a difference. It goes as deep as the form does, on a stack of its
+own. A field stays out where it follows from what is compared (the kind of an
+implicit cast from its two types), so that an edit which parts two runs by it
+parts them by the other too. That does not hold for what a use fixes while a
+class is incomplete: a trait's answer (`__is_convertible(D *, B *)`), the
+answer of `noexcept(delete p)` and the function that `delete p` calls are
+compared. Nor does it hold for a dependent canonical type, for a function
+parameter's own attributes and for the access context of a
+requires-expression, which are not compared all the same ("What is not
+covered" below). The rules that say more than
+"every part counts":
+
+- a declaration is its first declaration, so a redeclaration is the same;
+- a typedef or alias counts by its name and its canonical type, wherever it is
+  declared, which says less than the typedef does when that type is dependent
+  ("What is not covered" below); functions, variables, classes and templates
+  count strictly. Two typedefs of one name and one type, or a member typedef of
+  two specializations, do not flag the key (libstdc++'s classes hold many:
+  `iterator`, `value_type`). A typedef can say more than its canonical type
+  does: `alignof(t)` is 16 for `typedef int t __attribute__((aligned(16)))`, for
+  a typedef of `t`, and for what a pointer to `t` points to or a function that
+  returns `t` gives; and before C++17 no canonical type holds the `noexcept` of
+  `typedef decltype(f) t`. A typedef therefore counts by its declaration when it
+  has an attribute or such an exception specification, or when any part of the
+  type it denotes is written with one that has. The attributes
+  **that are ignored** are a closed list, so one that is not on it counts:
+  `nodebug` (which debug information is written), `maybe_unused` and `unused`
+  (a warning about a name without a use), `deprecated` (a warning at a use);
+  none of them is part of an expression's or a type's meaning. `vector_size`
+  needs no such rule: it is no attribute of the typedef but makes another type,
+  which is compared as one;
+- a function parameter counts by its canonical type, the depth of its function
+  scope and its index, so that a parameter of a redeclaration, of a friend
+  declaration and of a definition outside the class is the one of the first
+  declaration. Its own attributes, and what a dependent type of it names, are
+  not read ("What is not covered" below);
+- an expression's type is its canonical type, and also the type as written where
+  that says more in the sense above (a name of a function parameter whose type
+  is such a typedef);
+- `this` and `*this` count by their class;
+- a name, an operator or a member whose lookup found a set (`h(A())`,
+  `k + A()`, `this->h(A())`) is that set, by first declarations, without order
+  or repetition, each with the class whose using-declaration it came through: a
+  function declared between two uses makes two sets, since another one can be
+  chosen. A comparison that is written `a != b` and made of an `==` counts by
+  that `==`;
+- a name that came through a using-declaration is its target and the scope
+  of the using-declaration (a type name is its type, however it was found);
+- a template template parameter also counts the default arguments of its own
+  list, which `X<>` names;
+- a name that is looked up only at instantiation (`typename T::x`, a member
+  of a dependent object) has no declaration in a template's own run and
+  counts as printed there; its qualifier and object are read. A run for an
+  instantiation names what was found: with a member template `b` in each of
+  two namespaces, `bs<first<int, typename b<T>::m::x>>` prints one text in
+  both and is flagged, since `b` is two declarations;
+- what substitution replaced is gone: an argument that is not dependent counts
+  by its canonical type, as it prints (`char *`, not
+  `remove_cvref_t<char *&>`), unless it keeps an alignment; a constant that
+  replaced a parameter is that constant;
+- a converted constant argument that is a literal is its value and the type it
+  was converted to: for a `long` parameter, `1` and `1L` are one argument;
+- a requires-expression whose requirements substitution dropped
+  (`requires { }`) counts by its answer and the place where it is written, a
+  place that is compared inside one parse and never stored.
+
+**Without a rule** (flagged when the two nodes are not one, so possibly without
+need; no key of the headers of libstdc++ 13 and 14 or of libc++ is flagged for
+one of them):
+
+- expressions: a literal with a user-defined or imaginary suffix, `#embed`,
+  `__func__`, `__builtin_LINE()` and its like, a default argument that holds
+  one, a lambda, a statement expression, a coroutine operator, a generic
+  selection, `__builtin_choose_expr`, `va_arg`, `__builtin_shufflevector`,
+  `__builtin_convertvector`, a named vector element, an atomic builtin,
+  `__integer_pack`, a label's address, a reflection or a splice, a
+  `std::initializer_list` made from braces, an expression that destroys
+  temporaries at its end, a temporary whose lifetime a variable extends, the
+  nodes that only a checked initializer or function body holds, a
+  member of an enclosing class template found before the class is known, and a
+  pack of which only a part is substituted;
+- types: `_BitInt`, vectors other than GCC's, variable array types, address
+  spaces, attributed types, a placeholder type, a pack expansion of which only
+  an outer pack is substituted; an exception specification `throw(X)` and one
+  that is not instantiated;
+- template names: a dependent operator template (`T::template operator+`), a
+  template template parameter in canonical form or replaced by its argument, a
+  template found through a using-declaration, a splice.
+
+**What is not covered** (WP-6126). In these forms two uses can differ and the
+record is not flagged, so **a missing flag does not prove that the runs
+agree**. The first four have one cause: a dependent type counts by its
+canonical type, and that holds an unqualified call or a dependent operator by
+its name, so `decltype(h(A()))` is one canonical type for a namespace with
+`char h(int)` and for one with `long h(int)`.
+
+1. a function parameter whose type is dependent:
+   `f(A, decltype(h(A())) x) -> bs<firstn<A, sizeof(x)>>`;
+2. a constant template parameter of such a type:
+   `template <class A, decltype(h(A())) N>` and `sizeof(N)`;
+3. a default argument in a template template parameter's own list:
+   `template <class = ic<sizeof(h(A()))>> class X`, named by `X<>`;
+4. a member typedef of two different class templates,
+   `typedef decltype(h(A())) t;` in `p::S<A>` and in `q::S<A>` (two
+   specializations of one template are WP-5889, below);
+5. a function parameter's own attribute: `char c __attribute__((aligned(16)))`
+   against `char c`, under `alignof(c)`;
+6. the access context of a requires-expression:
+   `requires (M<A> m) { m.priv; }` in a friend of `M` and outside it.
+
+Written without the parameter, as `bs<firstn<A, sizeof(h(A()))>>`, the call is
+an expression of the form and is compared. A comparison of printed text flags
+the template's own key in all six when the two templates' parameters have
+different names, but only for those names, and misses it when the names are
+equal. The key of an instantiation (`bs<int>`) can still show what the
+template's own key does not: at level 22 it is flagged for 1 to 4 and 6; at
+level 19 the alias's key is flagged for none, and the key of a default argument
+of `bs` that is formed from the parameter for 1 to 4 and 6. For 5 neither is
+flagged at either level.
+
+**What the tree does not keep** cannot be compared: `new decltype(auto)(1)`
+is `new int(1)`, a conversion function named with a type that does not depend
+on a parameter is that function, and a destructor's qualifier is dropped unless
+it is dependent. The two forms mean the same. What a named entity is given
+after a use is not in the use either: with `extern const int n;` and later
+`const int n = 3;`, `__builtin_constant_p(n)` names one variable twice, and a
+concept names one concept, so neither is a difference, though the first can
+answer 0 and then 1 (for a concept [temp.constr.atomic] forbids that).
+
+The flag says that two runs of one parse spelled the key differently. It is no
+part of the key's account and does not enter `cert=`: a flagged key can read
+`cert=1`. It says nothing about an edit, and a flag on one of two dumps is no
+statement that something changed. When an edit gives one of two such typedefs
+another type, the flag can be the only thing in the dump that changes, and at
+compat 19, through a PCH, not even that (WP-5709: a parse with keys only
+substitutes an alias once per canonical argument list, so nothing compares
+the second use). Known gap (WP-5889): with
+`template <class T, class U> requires (sizeof(U) == 4) using firstc = T;`, a
+member template `static bs<firstc<A, t>> f(A &&);` of `S<T>` and
+`typedef typename tr<T>::type t;` there, writing `long` for `int` in
+`tr<long>` makes a call of `S<long>::f` choose another function, and a header
+that holds no such call dumps the same rows, roots, edges and outcomes.
+
+Nothing of this is stored or printed: a record from a snapshot or an image
+holds declarations of the reading unit, and only the flag is carried. One
+entity that two images hold and the importer does not merge would count as
+two, which can flag a key too many, never too few; no program with two such
+images is known (a module with a global module fragment, or with a
+specialization of another module's template, has no image).
 
 | kind | recorded by | `args`, `written`, `rest` |
 |---|---|---|
@@ -24667,8 +24964,13 @@ and one the importer cannot rebuild is dropped. A newly committed
 imported key's run starts at the first key the import committed among the
 image keys from its run start on (its own index if none). An imported key
 that maps to a key the importer already has keeps the importer's record,
-compared as a later run: it is flagged `order_dependent` when the image's
-record spells differently or is flagged itself.
+compared as a later run (template parameters by position): it is flagged
+`order_dependent` when the image's record spells differently or is flagged
+itself. The flag is stored for the runs inside a unit. A
+file from before WP-5693 can lack it for two parameters of one name: a
+declaration image (`IMAGE_VERSION` below 260) is refused and its module
+replayed, and so is a snapshot without the identity component
+`written-reference spelling comparison` (spec/pch.md).
 
 **Dependent alias specialization converted arguments (WP-5197).** A
 substituted alias template specialization type
@@ -24713,11 +25015,12 @@ arguments; `subst-spelling-paths.cpp`: each recording path above, and the
 fallbacks, and partial mappings with a non-type parameter's type and
 default after the hole and a default before it;
 `subst-spelling-shared.cpp` and `-compat19.cpp`: two aliases sharing a
-default key, in both definition orders, the shared key `order-dependent`
-and, at compat 19, the second alias's root `decltype` `shared-delegation`),
+default key under two parameter names, in both definition orders, the
+shared key not `order-dependent` and, at compat 19, the second alias's root
+`decltype` `shared-delegation`),
 carried through the PCH corpus tests, and through a module's
 declaration image by `subst-spelling-module-image.cpp` (packs, `decltype`
-arguments, defaults, an `order-dependent` shared default key, and the
+arguments, defaults, a default key shared under two parameter names, and the
 importer's partial mappings of the unit's concepts with a hole before a
 non-type parameter and a default before a hole;
 `subst-spelling-module-replay.cpp` replays the unit, the same golden); `kiln_parse`'s `variant_visit_keys_are_spelled` (the
@@ -24729,6 +25032,18 @@ pack with a `decltype` element and a root type, the run start and the
 `order_dependent` flag); and `kiln_ast`'s
 `subst_spellings_round_trip_and_validation` (carriage, the flag and the
 run start included, the keyless drop, classification, corrupt records).
+`kiln_driver`'s `key_spelling_positions.rs` reads `order_dependent` from
+tables parsed with keys only: runs that differ only in names (a type,
+constant and template template parameter, a pack, an enclosing template's
+parameter, libstdc++'s `<algorithm>`), runs that really differ (index,
+depth, two parameters swapped, type, expression, a `decltype` operand that
+finds another declaration, one name at two positions, as the packs of two
+constructor templates), one text that names two declarations, by kind and in
+both orders, a name that the text does not hold, one declaration declared
+again, an edit that only the flag shows (WP-5889), one parameter at two
+depths, a member template defined outside its class, two expansions of one
+macro, a header included twice, a PCH's and a module image's record against
+a later run, and the compat 19 answer that WP-5709 changes.
 
 #### 18.14.14 Discarded-only marks (WP-5127)
 
@@ -28960,7 +29275,9 @@ This section is the promise kiln makes, and where it makes none.
   begins at a direct-list-initialized variable's name or, for a
   copy-list-initialization and an argument, at the `{`, and ends at
   the `}`; in a `T{x}` temporary the copy begins at `T`, as clang's
-  `CXXTemporaryObjectExpr`. A `T{...}` keeps its own end. Not yet
+  `CXXTemporaryObjectExpr`, and for a non-aggregate class it is one
+  (WP-5987, at `-fclang-compat<22` too; an aggregate's is a
+  `CXXConstructExpr` under a functional cast). A `T{...}` keeps its own end. Not yet
   clang's: a reference bound directly to a list's single element
   (`f({x})` for `const O&`) and a prvalue element of the class
   (`g({O{x}})`), where clang keeps a transparent `InitListExpr` around
@@ -30137,7 +30454,10 @@ definition, has static or thread storage duration, a non-dependent type,
 and no template pattern among its contexts: namespace-scope and static
 member variables, instantiated static data members of class templates,
 variable template specializations, static and `thread_local` locals
-(including those of instantiated function templates). Not in C (no
+(including those of instantiated function templates). Not for a retired
+variable (§5.1; its mark is what is asked, not its type or context),
+which has no initializer and is never emitted; every other variable has
+its fact, with or without an initializer and whoever made it. Not in C (no
 dynamic initialization) and not in a prefix (a precompiled header: the
 unit that includes it records its own). Each entity is decided once,
 on the declaration that holds its initializer (else its definition);
@@ -31055,7 +31375,9 @@ Deduction guides are excluded. Variables include static data members,
 variable template specializations and block-scope variables. Every other
 declaration answers `None`: types, templates as such, non-static data
 members, enumerators, parameters, labels and structured bindings (the
-variable a structured binding is bound to is answered). A templated
+variable a structured binding is bound to is answered). A retired
+variable (§5.1) has no record of any use, whatever its context, and
+`Sema::mark_used_on` makes none later. A templated
 entity is answered through its specializations (§29.6.5).
 
 #### 29.6.2 The answer

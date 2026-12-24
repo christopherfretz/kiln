@@ -307,7 +307,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// those of its start and must replay.
 /// Version 259 (WP-5579) carries the written qualifiers of
 /// pseudo-destructors (`pseudo_dtors`, after `dtor_companions`) in `refs`.
-pub const IMAGE_VERSION: u32 = 259;
+/// Version 260 (WP-5693) keeps the layout. The `order_dependent` flag of a
+/// key's spelling record compares template parameters by identity (position,
+/// or place where they are written) and not by name: an older image can lack
+/// the flag for two parameters of one name, and can hold it for a mere
+/// difference in names.
+pub const IMAGE_VERSION: u32 = 260;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

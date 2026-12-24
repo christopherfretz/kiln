@@ -10098,6 +10098,23 @@ Tests: `temp.inst/lambda-body-substitution-notes.cpp` and
 `expr.prim.lambda/lambda-body-substitution-failure.cpp`. Both are
 strict-diags and generated from clang 22.
 
+A class that an implicit conversion sequence completes is given no point
+of instantiation (`Sema::require_complete_operand`). Its note, and the
+note of the match of its partial specializations, names the operand
+instead, as clang does (`InstFrame::operand`; WP-5769): where the operand
+begins for its own class and for a list's target class, its operator's or
+member's place (`Sema::expr_loc`) for the class another operand is
+converted to. Only diagnostics read that place (the note, and the frame of
+the diagnostic's record, spec/diag.md §10.6). A frame between that class
+and the error that has no place itself, such as a constructor template
+deduced for a conversion in the class's body, is not given the operand's:
+its note has none, where clang names the inner operand. Tests
+`temp.inst/*-by-conversion-note*.cpp`, and for the record
+`class_completed_for_a_conversion_is_requested_at_the_operand`,
+`drained_chain_through_a_class_requested_at_the_operand` and
+`only_the_completed_class_is_requested_at_the_operand` in
+`diag_subjects.rs`.
+
 A specialization in a note (and in the other diagnostics naming a
 specialization declaration: an ambiguous or late explicit
 specialization, a redefinition) prints as clang's
