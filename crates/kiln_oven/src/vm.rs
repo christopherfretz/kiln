@@ -812,6 +812,11 @@ fn unsized_add(
         1 => run.rejected |= crate::FoldFlags::NON_CONSTANT_OP,
         _ => {}
     }
+    if extension {
+        // The second evaluation of a reference's initializer
+        // ([`Oven::refold_var_init`]) is a fold: a fold reads that value.
+        run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
+    }
     Some(Ptr::with_off(raw, u64::from(off), n == Some(new)))
 }
 
@@ -4250,7 +4255,7 @@ impl Oven {
     }
 
     /// A pointer into a variable that is an array of unknown bound here.
-    fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
+    pub(crate) fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
         self.alloc_any(Ptr::decode(raw)).is_some_and(|a| {
             self.types.kind(a.ty) == TyKind::Opaque
                 && matches!(

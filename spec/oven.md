@@ -3291,7 +3291,9 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   still fails on an index, except the one that decides how a static
   variable is initialized: it goes on and records that it relied on the
   index (`FoldFlags::FOLD_EXTENSION`), so that the variable is noted and
-  folded again (spec/ast.md §25.1). A negative index fails in both. The difference
+  folded again (spec/ast.md §25.1). The second evaluation of a
+  reference's initializer records it too, so a fold reads such a
+  reference's address (`const int &r = a[1]; const int *p = &r;`). A negative index fails in both. The difference
   of two equal addresses needs no bound and is accepted strictly
   (`a - a`). An order comparison within such an object fails if an offset
   is not 0, as clang's `LValue` has no known size to compare in.

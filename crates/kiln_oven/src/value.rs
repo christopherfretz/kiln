@@ -2264,8 +2264,15 @@ impl Oven {
         }
         let slot_ty = a.ty;
         let rejected = (a.flags & flags::REJECTED_MASK) >> flags::REJECTED_SHIFT;
-        let noted = self.is_noted(crate::FoldFlags::from_bits(rejected as u8));
+        let mut noted = self.is_noted(crate::FoldFlags::from_bits(rejected as u8));
         let ast = b.ast();
+        // The bound of an array that the initializer indexes came after the
+        // verdict: it was noted there and is not here.
+        if !noted && a.frame == crate::mem::LAX_READ {
+            noted = ast.redecls_of(d).filter_map(|r| ast.decls.var(r)).any(|v| {
+                v.spec.is_init_noted() && v.init.is_some_and(|e| names_unsized_array(ast, e))
+            });
+        }
         let Some(q) = ast.decls.get(d).ty() else { return p };
         if !ast.types.is_reference(q) {
             return p;
@@ -3413,16 +3420,32 @@ impl Oven {
         let Some(a) = self.alloc_any(rp).copied() else { return root };
         // A stored past-the-end bit (`Scalar::Pointer` `past`), else one
         // inferred: at the end of the complete object, or where no
-        // subobject of the pointee type starts.
+        // subobject of the pointee type starts. An array of unknown bound
+        // has no end.
         let past = past
-            || match pointee {
-                Some(pt) if !matches!(self.types.kind(pt), TyKind::Void | TyKind::Opaque) => {
-                    offset >= u64::from(a.size) || !self.types.has_subobject(a.ty, offset, pt)
-                }
-                _ => offset >= u64::from(a.size),
-            };
+            || !(self.types.kind(a.ty) == TyKind::Opaque && self.is_unsized_array(b.ast(), root))
+                && match pointee {
+                    Some(pt) if !matches!(self.types.kind(pt), TyKind::Void | TyKind::Opaque) => {
+                        offset >= u64::from(a.size) || !self.types.has_subobject(a.ty, offset, pt)
+                    }
+                    _ => offset >= u64::from(a.size),
+                };
         Ptr::with_off(root, offset, past)
     }
+}
+
+/// Whether an array whose bound was unknown where initializer `e` was
+/// written is named in it, whatever completed the array since.
+fn names_unsized_array(ast: &Ast, e: ExprId) -> bool {
+    let mut stack = vec![e];
+    while let Some(x) = stack.pop() {
+        let ty = ast.exprs.get(x).ty();
+        if matches!(ast.types.canonical_view(ty), kiln_ast::types::TypeView::IncompleteArray(_)) {
+            return true;
+        }
+        ast.exprs.children_into(x, &ast.lists, &mut stack);
+    }
+    false
 }
 
 fn ast_first(b: &dyn SemaBridge, d: DeclId) -> DeclId {
