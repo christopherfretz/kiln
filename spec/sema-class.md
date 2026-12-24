@@ -2487,7 +2487,7 @@ an error (§3.4).
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
   The result of list-initializing a temporary (a by-value argument, the object
   of `T{y}` or of the compound literal `(T){y}`) is bound only if the
-  initialization made an object (`Sema::list_made_object`,
+  initialization made an object (`InitList::made_object`,
   `Sema::bind_list_object`). It made none when the result is the list's element
   itself: from C++17 on the prvalue element is the object
   ([dcl.init.general]/16.6.1), and the construction inside it was bound when it
