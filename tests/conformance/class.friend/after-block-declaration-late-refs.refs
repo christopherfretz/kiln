@@ -1,0 +1,19 @@
+12:23-12:28  type  'Token' -> Token@10:8 in=(anonymous)@12:28 routes=ord(::->Token@10:8)
+13:10-13:30  expr  '__builtin_constant_p' -> __builtin_constant_p@13:10 in=(lambda)::operator()@11:29 how=builtin routes=none
+13:31-13:36  expr  'ready' -> (lambda)::operator()(type-parameter-0-0)::ready@12:17 in=(lambda)::operator()@11:29 routes=ord((lambda)::operator()@11:29->(lambda)::operator()(type-parameter-0-0)::ready@12:17)
+13:37-13:42  type  'Token' -> Token@10:8 in=(lambda)::operator()@11:29 routes=ord(::->Token@10:8)
+15:29-15:32  expr  'run' -> run@11:23 in=size@15:15 routes=ord(::->run@11:23)
+15:32-15:33  operator  '(' -> (lambda)::operator()<int>@11:29 found=(lambda)::operator()@11:29 close=15:34 in=size@15:15 how=member routes=none search=operator():member+conversions
+17:30-17:35  type  'Token' -> Token@10:8 in=(anonymous)@17:35 routes=ord(::->Token@10:8)
+20:35-20:41  template  'Holder' -> Holder@16:27 in=(anonymous)@20:48 routes=ord(::->Holder@16:27)
+22:29-22:35  expr  'accept' -> accept@19:5 in=pick@22:15 adl-ns=shop@20:11 adl-cls=shop::Item@21:25 adl-bring=shop@20:11<-shop::Item@21:25 routes=ord(::->accept@19:5)
+22:36-22:40  nns  'shop' -> shop@20:11 in=pick@22:15 routes=ord(::->shop@21:11)
+22:42-22:46  type  'Item' -> shop::Item@21:25 q=22:36 in=pick@22:15 routes=qual(shop@20:11->shop::Item@21:25)
+23:21-23:26  type  'Token' -> Token@10:8 in=(anonymous)@23:26 routes=ord(::->Token@10:8)
+23:15-23:20  redecl  'ready' -> (lambda)::operator()(int)::ready@12:17 in=ready@23:15
+24:12-24:17  expr  'ready' -> ready@23:15 in=late@24:5 how=both adl-ns=:: adl-cls=Token@10:8 adl-bring=::<-Token@10:8 routes=ord(::->ready@23:15),adl-ns(::->ready@23:15)
+24:18-24:23  type  'Token' -> Token@10:8 in=late@24:5 routes=ord(::->Token@10:8)
+token-less  13:10  builtin-conversion -> (builtin) in=(lambda)::operator()@11:29 spec=(lambda)::operator()<int>@11:29 how=builtin
+token-less  13:30  builtin-conversion -> (builtin) in=(lambda)::operator()@11:29 how=builtin
+token-less  15:22  builtin-conversion -> (builtin) in=size@15:15 how=builtin
+token-less  22:22  builtin-conversion -> (builtin) in=pick@22:15 how=builtin
