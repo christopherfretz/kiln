@@ -5350,6 +5350,14 @@ here because the GCC cases reaching them are template tests:
     `D`) or a pack of non-type parameters (`A<T, I...>`); at level 19 also
     with a template template parameter or a pack of them.
 
+  Known difference (WP-6102): kiln looks `N` up again, and clang 19 and 22
+  and g++ keep the definition's, also for a data member of the class
+  reached through an object written with its arguments (`q->self->N::` with
+  `C<T> *q` and `C *self` in `C`; with `C *q` and for `this->self->` the
+  definition's stands), for the same in a member class template
+  (`h->p->N::` with `H<U> *h`), and for an array element whose index is an
+  unscoped enumerator of the class (`a[z0].N::`).
+
   For `c->N::` on an array of the class the definition's `N` stands in
   kiln and in g++ 13, 14 and 16.1. clang 19 and 22 look it up again there,
   although `c->` is `(*c).` ([expr.ref]/2) and they keep the definition's
