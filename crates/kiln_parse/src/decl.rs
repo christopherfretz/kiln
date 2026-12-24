@@ -4162,7 +4162,7 @@ impl Parser<'_, '_> {
     pub(crate) fn parse_enum_body(&mut self, e: DeclId) {
         let open = self.bump().span.lo;
         self.s.act_on_start_enum_definition(e);
-        let scoped = self.s.ast.decls.enumeration(e).is_some_and(|x| x.is_scoped());
+        let scoped = self.s.ast.decls.enumeration(e).is_some_and(EnumData::is_scoped);
         while !self.at(Punct::RBrace) && !self.at_eof() {
             self.reject_unused_pragmas_expected("identifier");
             let Some(name) = self.ident() else {
