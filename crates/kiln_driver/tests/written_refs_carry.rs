@@ -1669,9 +1669,9 @@ fn a_failed_key_counts_names_that_fail_in_requirements_once() {
     let program = |bound: &str| {
         format!(
             "struct S {{ int size; }};\n\
-             template <class T> constexpr int f(int (*)[{bound}]) {{ return 1; }}\n\
-             template <class T> constexpr int f(...) {{ return 0; }}\n\
-             static_assert(f<int>(nullptr) == 0);\n"
+             template <class T, class = void> struct P {{ static constexpr int v = 0; }};\n\
+             template <class T> struct P<T, decltype((void)sizeof(int[{bound}]))> {{}};\n\
+             static_assert(P<int>::v == 0);\n"
         )
     };
     let one = program("requires { ^^T::size; } ? 1 : -1");
@@ -1689,7 +1689,7 @@ fn a_failed_key_counts_names_that_fail_in_requirements_once() {
             let (off, on) = (dump("-fkiln-written-refs"), dump("-fkiln-written-ref-keys"));
             let lines = |dump: &str| dump.lines().filter(|l| l.starts_with("spec-miss  ")).count();
             assert_eq!((lines(&off), lines(&on)), (misses, 0), "{level}:\n{off}\n{on}");
-            assert_eq!(failed_key_misses(&on, "f@2:34"), 1, "{level}:\n{on}");
+            assert_eq!(failed_key_misses(&on, "P@3:27"), 1, "{level}:\n{on}");
             let answer = compare_keys_dump(&off, &on);
             if misses == 1 {
                 assert_eq!(answer, Ok(()), "{level}");
