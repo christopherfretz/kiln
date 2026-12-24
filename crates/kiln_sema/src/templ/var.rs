@@ -415,10 +415,10 @@ impl Sema<'_, '_> {
             let scope = sub.decl_written_scope(pattern, ploc);
             let ty = member_ty
                 .map_or_else(|| sub.with_written_scope(scope, |sub| sub.ty(pty, ploc)), Ok);
-            // [dcl.align]/1: the pattern's alignment-specifiers, with a
+            // The pattern's attributes ([dcl.attr.grammar]/5), with a
             // dependent operand substituted (clang `InstantiateAttrs`).
             if ty.is_ok() {
-                sub.var_align_attrs(spec, pattern);
+                sub.var_spec_attrs(spec, pattern);
                 sub.var_written_types(spec, pattern, (pty, ploc), member_ty.is_some());
             }
             ty
@@ -558,6 +558,9 @@ impl Sema<'_, '_> {
             return;
         }
         self.ast.templates.update_spec(i, |s| s.from = def);
+        if let Some((_, args)) = self.spec_args(v) {
+            self.late_var_spec_attrs(v, info.from, def, &args);
+        }
         if self.ast.decls.var(def).is_some_and(|x| x.init.is_some()) {
             self.inst.member_defs.insert(v);
         }
@@ -870,6 +873,9 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             self.check_decl_attrs(v, &mut attrs);
         }
+        // Unlike a class's, an explicit or partial specialization's
+        // `alignas` is checked against its earlier declarations' (WP-5800).
+        self.finish_decl_alignment(v, &mut attrs);
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(v, &attrs);
         }

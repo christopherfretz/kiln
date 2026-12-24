@@ -476,6 +476,7 @@ impl CodegenJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            omit_completion_places: a.omit_completion_places,
             discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,
@@ -622,6 +623,7 @@ impl CodegenJob<'_> {
         if a.dump_written_refs {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
             tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
+            tu.ast.written_refs.set_entity_dump(a.dump_key_entities);
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
         if a.dump_selection_coverage {

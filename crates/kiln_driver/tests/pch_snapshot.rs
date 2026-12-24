@@ -386,6 +386,33 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5997: the snapshot of a kiln whose lookup in `S::f` stopped at the
+    /// linkage specification (format 363 is the last one) holds the call of
+    /// `g(int)`: refused, and the header, where `g(1.5)` means `M::g`, is read.
+    #[test]
+    fn lookup_past_a_block_refuses_an_older_snapshot() {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let d = scratch("stopped-at-block");
+            let header = "extern \"C++\" { struct S { static constexpr int f(); }; }\n\
+                          constexpr int g(int) { return 1; }\n\
+                          namespace M { constexpr int g(double) { return 2; } }\n\
+                          using namespace M;\n\
+                          constexpr int S::f() { return g(1.5); }\n\
+                          constexpr int cv = S::f();\n";
+            std::fs::write(d.join("h.h"), header).unwrap();
+            std::fs::write(d.join("t.cpp"), "static_assert(cv == 2 && S::f() == 2);\n").unwrap();
+            let build = ["-std=c++20", "-isystem", "sys", compat, "-fkiln-pch-snapshot"];
+            ok(&d, &[&build[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+            assert_eq!(note(&ok(&d, &consume(&[compat]))), USED);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            let older = |b: &[u8]| [&b[..8], &363_u32.to_le_bytes()[..], &b[12..]].concat();
+            std::fs::write(d.join("h.pch"), with_section(&pch, older)).unwrap();
+            let version = format_version();
+            let why = format!("not used: its section has format version 363, expected {version}");
+            assert_eq!(note(&ok(&d, &consume(&[compat]))), why);
+        }
+    }
+
     /// WP-4050, WP-4107: old closure numbers can be stored in a snapshot of the
     /// same schema from a build with the same version and no commit ID.
     #[test]
@@ -529,6 +556,40 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [class.friend]/1, WP-5993. A PCH of a build that took a befriended
+    /// member function for the class's own holds the wrong properties, layout
+    /// and constants: it is replayed, and the consumer reads the right ones.
+    #[test]
+    fn old_befriended_member_functions_replay() {
+        let d = scratch("old-befriended-member-functions");
+        std::fs::write(
+            d.join("h.h"),
+            "struct M { virtual int m(); };\n\
+             struct P { friend int M::m(); int i; };\n\
+             inline constexpr int size_p = sizeof(P);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            "static_assert(size_p == sizeof(int) && sizeof(P) == sizeof(int));\n\
+             static_assert(!__is_polymorphic(P));\n",
+        )
+        .unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "befriended member functions", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            let replay = ok(&d, &args);
+            assert_eq!(note(&replay), "not used: befriended member functions differ");
+            assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+        }
+    }
+
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
     /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
     /// `-fno-validate-pch`.
@@ -571,9 +632,8 @@ static_assert(alignof(typename [: saved :]) == 16);
             );
             assert_eq!(note(&o), why);
             assert!(
-                o.stdout
-                    .lines()
-                    .any(|l| l.starts_with("keys  key=deduce:f(") && l.ends_with(" failed cert=1")),
+                o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:f(")
+                    && l.ends_with(" failed parameter-only=1 cert=1")),
                 "{}",
                 o.stdout
             );
@@ -618,6 +678,99 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5838: an older producer's accounts do not hold the charge of a bare
+    /// missing place, so its prefix is replayed, even with
+    /// `-fno-validate-pch`.
+    #[test]
+    fn old_unplaced_key_charges_replay() {
+        let d = scratch("old-unplaced-key-charges");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> struct F;\n\
+             template<class R> struct F<R()> { int x; };\n\
+             inline void g(F<void()> *p) { ++p; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        let omit = "-fkiln-omit-completion-places-for-testing";
+        let census = "-fkiln-dump-written-ref-census";
+        // Without the option the `++` holds the choice (WP-5819).
+        let o = ok(&d, &["-std=c++20", written, census, "-fsyntax-only", "-x", "c++", "h.h"]);
+        assert!(!o.stdout.contains("census-place-incomplete unplaced"), "{}", o.stdout);
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("census kind=partial ")
+                && l.contains(" unaccounted=0 ")
+                && l.contains(" certified=1")),
+            "{}",
+            o.stdout
+        );
+        ok(&d, &["-std=c++20", written, omit, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let name = "written-reference unplaced key charges";
+        let why = "not used: written-reference unplaced key charges differ";
+        for (bytes, why) in [
+            (pch.clone(), USED),
+            (with_identity_component(&pch, name, None), why),
+            (with_identity_component(&pch, name, Some("0")), why),
+        ] {
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            let args = ["-Xclang", "-fno-validate-pch", written, omit, census];
+            let o = ok(&d, &consume(&args));
+            assert_eq!(note(&o), why);
+            assert!(o.stdout.contains("census-place-incomplete unplaced 1\n"), "{}", o.stdout);
+            assert!(
+                o.stdout.lines().any(|l| l.starts_with("census kind=partial ")
+                    && l.contains(" unaccounted=1 ")),
+                "{}",
+                o.stdout
+            );
+        }
+    }
+
+    /// WP-5819: a producer with policy `1` (WP-5838) has no place for the
+    /// completion of `++p`, so its prefix is replayed, even with
+    /// `-fno-validate-pch`. The testing option writes such keys: without its
+    /// component and with the current policy, they are what is read.
+    #[test]
+    fn unplaced_completions_of_an_older_policy_replay() {
+        let d = scratch("unplaced-completions-older-policy");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> struct F;\n\
+             template<class R> struct F<R()> { int x; };\n\
+             inline void g(F<void()> *p) { ++p; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        let omit = "-fkiln-omit-completion-places-for-testing";
+        ok(&d, &["-std=c++20", written, omit, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_identity_component(&pch, "written-reference completion places", None);
+        let name = "written-reference unplaced key charges";
+        for (value, why, placed) in [
+            ("2", USED, false),
+            ("1", "not used: written-reference unplaced key charges differ", true),
+        ] {
+            let bytes = with_identity_component(&old, name, Some(value));
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            for validate in [&[][..], &["-Xclang", "-fno-validate-pch"]] {
+                let census = [validate, &[written, "-fkiln-dump-written-ref-census"]].concat();
+                let o = ok(&d, &consume(&census));
+                assert_eq!(note(&o), why);
+                let bare = o.stdout.contains("census-place-incomplete unplaced 1\n");
+                assert_eq!(bare, !placed, "{}", o.stdout);
+                if placed {
+                    let dump = [validate, &[written, "-fkiln-dump-written-refs"]].concat();
+                    let o = ok(&d, &consume(&dump));
+                    assert_eq!(note(&o), why);
+                    assert!(o.stdout.contains("place=tokenless:type-query@"), "{}", o.stdout);
+                }
+            }
+        }
+    }
+
     /// WP-4626: carry the deferred lookup and replay an old producer's prefix.
     #[test]
     fn dependent_type_member_pattern_in_pch() {
@@ -647,6 +800,48 @@ static_assert(alignof(typename [: saved :]) == 16);
                 "{}",
                 o.stdout
             );
+        }
+    }
+
+    /// WP-5613: a snapshot of an earlier producer says of a name in a
+    /// reflect-expression neither that it has no row nor that the key of the
+    /// match misses it. It is replayed, with and without keys.
+    #[test]
+    fn old_written_reference_misses_replay() {
+        let d = scratch("old-written-misses");
+        std::fs::write(
+            d.join("h.h"),
+            "struct S { int size; };\n\
+             template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+             template<class T> struct P<T, decltype((void)^^T::size)> {\n\
+             \x20 static constexpr int v = 1;\n};\n\
+             template<class T> consteval bool whole() { return ^^T::size == ^^S::size; }\n\
+             static_assert(P<S>::v == 1 && whole<S>());\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        for written in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+            let on = ["-std=c++26", "-freflection", written];
+            ok(&d, &[&on[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            let old = |value| with_identity_component(&pch, "written-reference misses", value);
+            let differs = "not used: written-reference misses differ";
+            for (bytes, why) in [(&pch, USED), (&old(None), differs), (&old(Some("0")), differs)] {
+                std::fs::write(d.join("h.pch"), bytes).unwrap();
+                let dump = ["-Xclang", "-fno-validate-pch", "-fkiln-dump-written-refs"];
+                let o = ok(&d, &consume(&[&on[..], &dump].concat()));
+                assert_eq!(note(&o), why);
+                let has = |start: &str, end: &str| {
+                    o.stdout.lines().any(|l| l.starts_with(start) && l.ends_with(end))
+                };
+                assert!(has("spec-miss  h.h:6:", "frame=instantiation"), "{}", o.stdout);
+                assert_eq!(
+                    has("keys  key=partial:P@h.h:3:26<S, void> ", " unaccounted=1 cert=0"),
+                    written == "-fkiln-written-ref-keys",
+                    "{}",
+                    o.stdout
+                );
+            }
         }
     }
 
@@ -784,21 +979,27 @@ static_assert(alignof(typename [: saved :]) == 16);
     /// WP-4696, WP-4712, WP-4986: an older satisfaction-key policy can carry
     /// misses that policy 13 accounts for (pure dependent values and bases,
     /// `BaseClause` substitution keys) even when the layout and schema match.
+    /// One of policy 14 can certify a key whose constraint has a trait that
+    /// completes a specialization (`sat:Fo<int>`): policy 15 counts that
+    /// (WP-5645).
     #[test]
     fn old_satisfaction_key_policy_replays() {
         let d = scratch("old-satisfaction-key-policy");
-        std::fs::write(
-            d.join("h.h"),
+        let header = concat!(
             include_str!("../../../tests/conformance/written_refs/subst-pure-dependent-values.cpp"),
-        )
-        .unwrap();
+            "template<class T> struct Y { T t; };\n\
+             template<class T> concept C = sizeof(T) > 0;\n\
+             template<class T> concept Fo = C<T> && !__is_empty(Y<T>);\n\
+             inline constexpr bool q = Fo<int>;\n"
+        );
+        std::fs::write(d.join("h.h"), header).unwrap();
         std::fs::write(d.join("t.cpp"), "").unwrap();
         let keys = "-fkiln-written-ref-keys";
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let current =
-            with_identity_component(&pch, "written-reference satisfaction keys", Some("14"));
-        let old_versions = [None, Some("11"), Some("12"), Some("13")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("15"));
+        let old_versions = [None, Some("12"), Some("13"), Some("14")].map(|policy| {
             with_identity_component(&pch, "written-reference satisfaction keys", policy)
         });
         for flags in [
@@ -814,6 +1015,10 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let replayed = ok(&d, &args);
                 assert_eq!(note(&replayed), "not used: written-reference satisfaction keys differ");
                 assert!(replayed.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replayed.stderr);
+                let mut fo = replayed.stdout.lines().filter(|l| l.contains("key=sat:Fo@"));
+                let key = fo.find(|l| l.contains("<int> rows="));
+                let key = key.unwrap_or_else(|| panic!("{}", replayed.stdout));
+                assert!(key.contains(" unaccounted=1 ") && key.ends_with(" cert=0"), "{key}");
                 assert_eq!(restored.stdout, replayed.stdout);
             }
         }
@@ -904,6 +1109,14 @@ static_assert(alignof(typename [: saved :]) == 16);
         bytes
     }
 
+    /// A file name, the edit that gives a snapshot section format version
+    /// `v`, and why this kiln does not use it.
+    fn other_format(v: u32) -> (String, Box<Edit>, String) {
+        let edit = move |b: &[u8]| [&b[..8], &v.to_le_bytes()[..], &b[12..]].concat();
+        let why = format!("its section has format version {v}, expected {}", format_version());
+        (format!("v{v}.pch"), Box::new(edit), why)
+    }
+
     /// WP-5603: snapshots before version 369 hold the tree of a failed root
     /// slot. One is refused by its number, with the ordinary warning, and
     /// the replayed header gives the roots of a textual include.
@@ -985,20 +1198,18 @@ static_assert(alignof(typename [: saved :]) == 16);
         // build whose snapshotted types differ): the configuration
         // differs, so the consumer warns and replays.
         let cur = format_version();
-        let newer = cur + 1;
-        let version: Box<Edit> =
-            Box::new(move |b: &[u8]| [&b[..8], &newer.to_le_bytes()[..], &b[12..]].concat());
         let schema: Box<Edit> = Box::new(|b: &[u8]| {
             let mut b = b.to_vec();
             b[12] ^= 0x5a;
             b
         });
-        let newer_name = format!("v{newer}.pch");
-        let newer_why = format!("its section has format version {newer}, expected {cur}");
+        // 362: the last without the candidates of successful calls (WP-5763).
         for (name, edit, why) in [
-            (newer_name.as_str(), version, newer_why.as_str()),
-            ("schema.pch", schema, "written by another build (schema hash)"),
+            other_format(cur + 1),
+            other_format(362),
+            ("schema.pch".into(), schema, "written by another build (schema hash)".into()),
         ] {
+            let name = name.as_str();
             std::fs::write(d.join(name), with_section(&pch, edit)).unwrap();
             let o = compile(name, &[]);
             assert_eq!(o.code, 0, "{name}: {}", o.stderr);
