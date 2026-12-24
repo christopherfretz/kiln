@@ -50,8 +50,8 @@ int main() {
   { W w; } row("member initializer");
   { C a[2] = {C{(C{})}, C{}}; } row("array");
   { A a{C{(C{})}}; } row("aggregate");
-  { int i = C{(C{})}.v; } row("receiver");
-  { try { throw C{(C{})}; } catch (C&) {} } row("throw");
+  { int i = (C{(C{})}).v; } row("receiver");
+  { try { throw (C{(C{})}); } catch (C&) {} } row("throw");
   { (void)static_cast<C>(C{(C{})}); } row("cast");
   { C&& x = C{(C{})}; printf("live %d ", x.v); } row("C&&");
 }
