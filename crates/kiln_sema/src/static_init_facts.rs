@@ -368,7 +368,7 @@ impl Sema<'_, '_> {
             // Settled at its declaration ([`Self::settle_static_init`]):
             // with the value it folds to, or as dynamic.
             Some(VarEvalState::NotConstant) => {
-                let settled = !(static_local && fp_env) && !self.ast.is_init_final(holder);
+                let settled = !(self.ast.is_init_final(holder) || static_local && fp_env);
                 let folded = self.ast.decls.var(holder).and_then(|v| v.eval.folded());
                 if let (true, Some(c)) = (settled, folded) {
                     StaticInitEval::Folded(c)
