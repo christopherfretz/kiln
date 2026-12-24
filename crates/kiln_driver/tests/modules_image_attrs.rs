@@ -151,10 +151,12 @@ fn image_carries_member_definition_attributes() {
         "import m;\nvoid (*volatile p)() = &K<int>::f;\ntemplate struct K<char>;\n",
     )
     .unwrap();
-    ok(&d, &["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    // One target for the module and its importer: another is refused.
+    let target = "--target=x86_64-unknown-linux-gnu";
+    ok(&d, &[target, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
     let args = [
         "-v",
-        "--target=x86_64-unknown-linux-gnu",
+        target,
         "-fmodule-file=m=m.pcm",
         "-S",
         "-emit-llvm",
