@@ -1,0 +1,198 @@
+h1_spec_error
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=- 1:error: ‘nope’ is not a member of ‘int’;
+  gcc16: rc=- 1:error: ‘nope’ is not a member of ‘int’;
+  main22: rc=0 
+  1+2 at 22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  main19: rc=0 
+  1+2 at 19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+h2n_nested_dmi_nontemplate
+  clang22: rc=2 
+  clang19: rc=2 
+  gcc14: rc=2 
+  gcc16: rc=2 
+  main22: rc=2 
+  1+2 at 22: rc=2 
+  main19: rc=2 
+  1+2 at 19: rc=2 
+h2_nested_dmi
+  clang22: rc=2 
+  clang19: rc=2 
+  gcc14: rc=2 
+  gcc16: rc=2 
+  main22: rc=2 
+  1+2 at 22: rc=2 
+  main19: rc=2 
+  1+2 at 19: rc=2 
+h3_nested_nodmi
+  clang22: rc=1 
+  clang19: rc=1 
+  gcc14: rc=1 
+  gcc16: rc=1 
+  main22: rc=2 
+  1+2 at 22: rc=1 
+  main19: rc=2 
+  1+2 at 19: rc=1 
+h4_nested_default
+  clang22: rc=1 
+  clang19: rc=1 
+  gcc14: rc=1 
+  gcc16: rc=1 
+  main22: rc=2 
+  1+2 at 22: rc=1 
+  main19: rc=2 
+  1+2 at 19: rc=1 
+h5_nested_late_noexcept
+  clang22: rc=2 
+  clang19: rc=2 
+  gcc14: rc=2 
+  gcc16: rc=2 
+  main22: rc=2 
+  1+2 at 22: rc=2 
+  main19: rc=2 
+  1+2 at 19: rc=2 
+h6_member_body
+  clang22: rc=- clang++-22: error: linker command failed with exit code 1 (use -v to see invocation);
+  clang19: rc=- clang++-19: error: linker command failed with exit code 1 (use -v to see invocation);
+  gcc14: rc=- collect2: error: ld returned 1 exit status;
+  gcc16: rc=- collect2: error: ld returned 1 exit status;
+  main22: rc=- clang++: error: linker command failed with exit code 1 (use -v to see invocation);kiln++: error: linker command failed with exit code 1 (use -v to see invocation);
+  1+2 at 22: rc=- clang++: error: linker command failed with exit code 1 (use -v to see invocation);kiln++: error: linker command failed with exit code 1 (use -v to see invocation);
+  main19: rc=- clang++: error: linker command failed with exit code 1 (use -v to see invocation);kiln++: error: linker command failed with exit code 1 (use -v to see invocation);
+  1+2 at 19: rc=- clang++: error: linker command failed with exit code 1 (use -v to see invocation);kiln++: error: linker command failed with exit code 1 (use -v to see invocation);
+h7_member_spec
+  clang22: rc=2 
+  clang19: rc=2 
+  gcc14: rc=2 
+  gcc16: rc=2 
+  main22: rc=2 
+  1+2 at 22: rc=2 
+  main19: rc=2 
+  1+2 at 19: rc=2 
+h8_dmi_bad
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=0 
+  gcc16: rc=0 
+  main22: rc=0 
+  1+2 at 22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  main19: rc=0 
+  1+2 at 19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+h9_dmi_bad_member
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=- 1:error: ‘nope’ is not a member of ‘int’;
+  gcc16: rc=- 1:error: ‘nope’ is not a member of ‘int’;
+  main22: rc=0 
+  1+2 at 22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  main19: rc=0 
+  1+2 at 19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+h10_dmi_agg
+  clang22: rc=1 
+  clang19: rc=1 
+  gcc14: rc=1 
+  gcc16: rc=1 
+  main22: rc=2 
+  1+2 at 22: rc=1 
+  main19: rc=2 
+  1+2 at 19: rc=1 
+h11_defarg_bad
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=0 
+  gcc16: rc=0 
+  main22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  1+2 at 22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  main19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  1+2 at 19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+h12_self_ref
+  clang22: rc=2 
+  clang19: rc=2 
+  gcc14: rc=2 
+  gcc16: rc=2 
+  main22: rc=2 
+  1+2 at 22: rc=2 
+  main19: rc=2 
+  1+2 at 19: rc=2 
+h13_self_loop
+  clang22: rc=2 
+  clang19: rc=- 1:error: exception specification of 'Y' uses itself;
+  gcc14: rc=- 1:error: exception specification of ‘Y<U>::Y(const Y<U>&) [with U = int]’ depends on itself;
+  gcc16: rc=- 1:error: exception specification of ‘Y<U>::Y(const Y<U>&) [with U = int]’ depends on itself;
+  main22: rc=1 
+  1+2 at 22: rc=1 
+  main19: rc=1 
+  1+2 at 19: rc=1 
+h14_private_member_ctx
+  clang22: rc=- 4:error: incomplete type 'Z' used in type trait expression;
+  clang19: rc=- 4:error: incomplete type 'Z' used in type trait expression;
+  gcc14: rc=- 4:error: invalid use of incomplete type ‘class Z’;
+  gcc16: rc=- 4:error: invalid use of incomplete type ‘class Z’;
+  main22: rc=- 4:error: incomplete type 'Z' used in type trait expression;
+  1+2 at 22: rc=- 4:error: incomplete type 'Z' used in type trait expression;
+  main19: rc=- 4:error: incomplete type 'Z' used in type trait expression;
+  1+2 at 19: rc=- 4:error: incomplete type 'Z' used in type trait expression;
+h15_assign_bad
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=- 1:error: ‘nope’ is not a member of ‘int’;
+  gcc16: rc=- 1:error: ‘nope’ is not a member of ‘int’;
+  main22: rc=0 
+  1+2 at 22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  main19: rc=0 
+  1+2 at 19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+h16_discarded
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=3 
+  gcc16: rc=3 
+  main22: rc=3 
+  1+2 at 22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  main19: rc=3 
+  1+2 at 19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+h17_uninst_noexceptexpr
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=0 
+  gcc16: rc=0 
+  main22: rc=0 
+  1+2 at 22: rc=0 
+  main19: rc=0 
+  1+2 at 19: rc=0 
+h18_uninst_new
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=0 
+  gcc16: rc=0 
+  main22: rc=0 
+  1+2 at 22: rc=0 
+  main19: rc=0 
+  1+2 at 19: rc=0 
+h19_uninst_assign
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=0 
+  gcc16: rc=0 
+  main22: rc=0 
+  1+2 at 22: rc=0 
+  main19: rc=0 
+  1+2 at 19: rc=0 
+h20_uninst_unevaluated
+  clang22: rc=- 5:error: invalid application of 'sizeof' to a function type;
+  clang19: rc=- 5:error: invalid application of 'sizeof' to a function type;
+  gcc14: rc=0 
+  gcc16: rc=0 
+  main22: rc=- 5:error: invalid application of 'sizeof' to a function type;
+  1+2 at 22: rc=- 5:error: invalid application of 'sizeof' to a function type;
+  main19: rc=- 5:error: invalid application of 'sizeof' to a function type;
+  1+2 at 19: rc=- 5:error: invalid application of 'sizeof' to a function type;
+h21_uninst_dtor
+  clang22: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  clang19: rc=- 1:error: type 'int' cannot be used prior to '::' because it has no members;
+  gcc14: rc=0 
+  gcc16: rc=0 
+  main22: rc=0 
+  1+2 at 22: rc=0 
+  main19: rc=0 
+  1+2 at 19: rc=0 

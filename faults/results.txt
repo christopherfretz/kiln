@@ -1,0 +1,72 @@
+a-convertible-destructor.cpp
+  kiln 22: 1 1
+  1+2 22: 2 2
+  clang 22: 2 2
+  kiln 19: 1 1
+  1+2 19: 2 2
+  clang 19: 2 2
+  g++ 14: 2 2
+  g++ 16.1: 2 2
+b-constructible-array.cpp
+  kiln 22: 2 1
+  1+2 22: 2 2
+  clang 22: 2 2
+  kiln 19: 2 1
+  1+2 19: 2 2
+  clang 19: 2 2
+  g++ 14: 2 1
+  g++ 16.1: 2 1
+c-abstract-result.cpp
+  kiln 22: 1 1 1
+  1+2 22: 1 1 1
+  clang 22: 2 2 2
+  kiln 19: 1 1 1
+  1+2 19: 1 1 1
+  clang 19: 2 2 2
+  g++ 14: 2 2 2
+  g++ 16.1: 2 2 2
+d-has-trivial.cpp
+  kiln 22: 1 1 1 1 1 1
+  1+2 22: 1 1 1 1 1 1
+  clang 22: 2 2 2 2 2 2
+  kiln 19: 1 1 1 1 1 1
+  1+2 19: 1 1 1 1 1 1
+  clang 19: 2 2 2 2 2 2
+  g++ 14: 2
+  g++ 16.1: 2
+e-self-reference.cpp
+  kiln 22: 1
+  1+2 22: 1
+  clang 22: 2
+  kiln 19: 1
+  1+2 19: 1
+  clang 19: rejected: error: exception specification of 'Y' uses itself
+  g++ 14: rejected: error: exception specification of ‘Y<U>::Y(const Y<U>&) [with U = int]’ depends on itself
+  g++ 16.1: rejected: error: exception specification of ‘Y<U>::Y(const Y<U>&) [with U = int]’ depends on itself
+wp5832.cpp
+  kiln 22: 2 2 2 2
+  1+2 22: 1 1 1 1
+  clang 22: 1 1 1 1
+  kiln 19: 2 2 2 2
+  1+2 19: 1 1 1 1
+  clang 19: 1 1 1 1
+  g++ 14: 1 1 1 1
+  g++ 16.1: 1 1 1 1
+wp5833.cpp
+  kiln 22: rejected: error: constexpr variable 'v' must be initialized by a constant expression
+  1+2 22: rejected: error: constexpr variable 'v' must be initialized by a constant expression
+  clang 22: 1
+  kiln 19: rejected: error: constexpr variable 'v' must be initialized by a constant expression
+  1+2 19: rejected: error: constexpr variable 'v' must be initialized by a constant expression
+  clang 19: 1
+  g++ 14: 1
+  g++ 16.1: 1
+wp5868.cpp
+  kiln 22: 2 2 2
+  1+2 22: 2 2 2
+  clang 22: 1 1 1
+  kiln 19: 2 2 2
+  1+2 19: 2 2 2
+  clang 19: 1 1 1
+  g++ 14: 1 1 1
+  g++ 16.1: 1 1 1

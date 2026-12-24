@@ -1,0 +1,4 @@
+template <class U> struct Y { int i = U::nope; };
+struct Z { Y<int> y; };
+constexpr int v = __is_nothrow_constructible(Z) ? 1 : 2;
+int main() { return v; }
