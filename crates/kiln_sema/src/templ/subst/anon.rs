@@ -271,9 +271,11 @@ impl Substituter<'_, '_, '_> {
             cur = ast.prev(r);
             let mut nodes: Vec<(AttrId, AttrNode)> = own(r).collect();
             if cur.is_some() {
-                // A function type's GNU `noreturn` is the first
-                // declaration's; a later one is not merged into it.
-                nodes.retain(|(_, n)| !n.is_gnu_noreturn());
+                // The first declaration's only. GNU `noreturn` is part of
+                // the function type; declarations that differ in
+                // `enable_if` are different functions, so a later one
+                // repeats it, and it is mangled once.
+                nodes.retain(|(_, n)| !n.is_gnu_noreturn() && n.kind != AttrKind::ENABLE_IF);
             }
             if r == def {
                 taken.extend(nodes.iter().map(|&(_, n)| n));
@@ -312,11 +314,11 @@ impl Substituter<'_, '_, '_> {
         by_decl
     }
 
-    /// Whether the operand of `aligned` attribute `n` is dependent.
+    /// Whether the operand of `aligned` attribute `n` of a function is
+    /// dependent: an expression, since `alignas(type)` is an error on a
+    /// function and `aligned(type)` does not parse.
     fn dependent_alignment(&self, n: &AttrNode) -> bool {
-        QualType::from_raw(n.b).is_some_and(|t| self.sema.is_instantiation_dependent_type(t))
-            || (n.b == 0
-                && ExprId::from_raw(n.a).is_some_and(|e| self.sema.expr_is_value_dependent(e)))
+        ExprId::from_raw(n.a).is_some_and(|e| self.sema.expr_is_value_dependent(e))
     }
 
     /// Whether an instantiation never copies attribute kind `k`: clang does
@@ -329,8 +331,8 @@ impl Substituter<'_, '_, '_> {
 
     /// [`Self::subst_attr_nodes`] for the attributes `nodes` of
     /// declaration `r` of pattern `pat`. An interned type operand of a later
-    /// declaration's `aligned` can also occur in `pat` or in another
-    /// attribute: its written occurrence is looked up inside the specifier.
+    /// declaration's `aligned` can also occur in `pat` or in an earlier
+    /// attribute: its written occurrence is looked up from the specifier on.
     fn subst_redecl_attr_nodes(
         &mut self,
         spec: DeclId,
@@ -342,25 +344,18 @@ impl Substituter<'_, '_, '_> {
             return self.subst_attr_nodes(spec, r, nodes);
         }
         let mut attrs = Vec::with_capacity(nodes.len());
-        let decl_loc = self.sema.ast.decls.get(r).loc();
-        for (i, &(id, node)) in nodes.iter().enumerate() {
+        for &(id, node) in nodes {
             if node.kind != AttrKind::ALIGNED {
                 attrs.extend(self.subst_attr_nodes(spec, r, &[(id, node)]));
                 continue;
             }
-            let following = nodes.get(i + 1).map_or(decl_loc, |(_, n)| n.loc);
-            let limit = if self.sema.expansion_loc_order(node.loc)
-                < self.sema.expansion_loc_order(following)
-            {
-                following
-            } else {
-                kiln_source::Loc::INVALID
-            };
+            // No limit: a type operand is always written inside its own
+            // specifier, so the first occurrence from there is its own.
             let scope = WrittenScope {
                 anchor: node.loc,
                 side: WrittenSide::Expansion { include_end: false, or_nearest: false },
                 bound: node.loc,
-                limit,
+                limit: kiln_source::Loc::INVALID,
             };
             attrs.extend(
                 self.with_written_scope(scope, |s| s.subst_attr_nodes(spec, r, &[(id, node)])),

@@ -4,6 +4,7 @@
 // written (WP-4505). What codegen reads for the visibility is another rule
 // (spec/codegen.md "Symbol visibility"; WP-4002).
 //@ expect: ast
+//@ args: --target=x86_64-unknown-linux-gnu
 //@ skip(clang): the clang-ast normalizer does not map declaration attributes yet (checked by hand against clang 19 and 22 `-ast-dump`)
 template <class T> struct K { static void f(); static int d; };
 template <class T> __attribute__((visibility("hidden"))) void K<T>::f() {}

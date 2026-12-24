@@ -4,6 +4,7 @@
 // definition's wins over the one in the class (WP-4505). clang prints an
 // inherited attribute on the redeclaration too (`in_class`), kiln does not.
 //@ expect: ast
+//@ args: --target=x86_64-unknown-linux-gnu
 //@ skip(clang): the clang-ast normalizer does not map declaration attributes yet (checked by hand against clang 19 and 22 `-ast-dump`)
 template <class T> struct K {
   static void on_definition();

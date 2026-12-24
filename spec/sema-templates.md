@@ -5826,18 +5826,24 @@ substituted. Refinements (`Substituter::merged_redecl_attrs`):
 - `aligned`: every declaration's are taken, so the strictest counts;
   none of an earlier declaration when an operand of either is
   value-dependent (clang `mergeAlignedAttrs`).
-- `nonnull`, `format`, `enable_if`, `diagnose_if`: each that is not the
-  same attribute with the same operands; `annotate`: each with another
-  string (clang `DeclHasAttr`).
+- `nonnull`, `diagnose_if`: every declaration's, also the same one again
+  (clang `InheritEvenIfAlreadyPresent`), in the order of the declarations: a
+  note "declared 'nonnull' here" names the first. `enable_if`: the
+  first declaration's only; declarations that differ in it are different
+  functions, so a later one repeats it, and it is mangled once. `format`:
+  each with other operands (clang `mergeFormatAttr`); `annotate`: each with
+  another string (clang `DeclHasAttr`).
 - `availability`: the chain's effective set, per platform (WP-4468).
 - **Not taken by an instantiation at all:** `visibility` and
   `type_visibility` (clang does not clone them; codegen reads the
   pattern's, spec/codegen.md "Symbol visibility"), and `mode` (it is
   applied to the substituted type).
-- **GNU `noreturn` of a later declaration** (`__attribute__((noreturn))`,
-  `[[gnu::noreturn]]`): part of the function type, which is the first
-  declaration's. One on the first declaration is taken. `[[noreturn]]` is
-  an ordinary attribute here.
+- **GNU `noreturn` of a later declaration**, in either spelling
+  (`__attribute__((noreturn))`, `[[gnu::noreturn]]`;
+  `AttrNode::is_gnu_noreturn`): part of the function type, and a member's
+  type is that of the declaration in the class. One on the declaration in
+  the class is taken. `[[noreturn]]` and `_Noreturn` are ordinary
+  attributes here. Function templates: below.
 
 **Member functions of a class template** (`Substituter::member_function_attrs`,
 WP-4505). When the class specialization declares the member, it takes the
@@ -5848,18 +5854,30 @@ So `template<class T> [[gnu::constructor]] void K<T>::f() {...}` makes
 wins over `constructor(300)` in the class, and an attribute written in both
 places is there once. This is clang's behaviour; g++ makes a member a
 constructor function only when the attribute is on the declaration in the
-class. Consequences:
+class, so the same program runs other code at start-up (WP-5694 owns that
+fact). Consequences:
 
-- A definition that follows the instantiation of the class adds nothing to
-  that specialization's member; one whose body is being parsed when the
-  class is instantiated (from that body) counts.
+- A definition that follows the instantiation of the class gives that
+  specialization's member no attribute; one whose body is being parsed when
+  the class is instantiated (from that body) counts. Codegen still reads
+  some properties from the pattern's declarations, whenever they were
+  written: `used`, `retain`, `weak`, `returns_twice` and the visibility.
+  So `K<int> k;` before `__attribute__((used)) int K<T>::f() {...}` leaves
+  `K<int>::f` in `llvm.compiler.used`, and `weak` there gives it `weak`
+  linkage. clang gives it neither; WP-4002 changes that.
 - The attributes start no instantiation: a `constructor` member that is
   never odr-used is not instantiated and does not run ([temp.inst]/3).
   `used` does, as written in the class.
 - An explicit specialization of the member ([temp.expl.spec]) redeclares the
-  instantiated member and so has its attributes, without repeating them. One
-  declared before the attributed definition has none of them, and an
-  attribute of its own wins over the taken one of its kind.
+  instantiated member and so has its attributes, without repeating them,
+  except `no_builtin`, which belongs to the definition that has it (clang:
+  not an `InheritableAttr`; spec/codegen.md "no-builtin"). One declared
+  before the attributed definition has none of them, and an attribute of its
+  own wins over the taken one of its kind. Its visibility is the pattern's
+  in kiln, also `visibility("hidden")` written on the out-of-class
+  definition of the member; in clang such an attribute reaches neither the
+  specialization nor an instantiated member function, only an instantiated
+  static data member (WP-4002).
 
 **Static data members of a class template**
 (`Substituter::static_member_def_attrs`, WP-4505). The declaration in the
@@ -5877,7 +5895,15 @@ A function template specialization copies its pattern's attributes
 of another declaration of the template that it does not already carry
 (`Substituter::function_spec_attrs`, `merges_unsubstituted`; not
 `aligned`, `enable_if`, `diagnose_if`, `visibility`, `mode` or a
-dependent `constructor`/`destructor` priority). `availability` uses the
+dependent `constructor`/`destructor` priority). A GNU `noreturn` of any
+declaration seen so far is among them for an instantiation, implicit or
+explicit. An explicit specialization or a friend declaration that forms the
+specialization matches the template's first declaration (clang
+`CheckFunctionTemplateSpecialization`), so it has the GNU `noreturn` of
+that one only (`Sema::deduce_spec_match`, WP-4505); one that a use formed
+before keeps what it had. For a member template of a class template it is
+the declaration in the class that counts, for an instantiation as well.
+`availability` uses the
 same effective redeclaration merge as the member declaration. For a member
 template of a class template, the cutoff is the instantiation of the class: clang
 substitutes from the member declaration made then, so only declarations
@@ -5897,7 +5923,8 @@ runs `check_decl_attrs` + `attach_attrs`), so `[[deprecated]]`,
 member and class-template-member specializations too. It redeclares the
 specialization instantiated from the template or the member the class
 specialization declared, whose attributes stay on that earlier declaration
-and apply to it as well.
+and apply to it as well, except `no_builtin` (a function template
+specialization: removed in `declare_first_function_spec`; WP-4505).
 A use finds them on the latest declaration (`unused_call_result` looks at
 `latest(f)`; the warning names the attribute's spelling). A `noreturn`
 missing on the first declaration notes the specialization's first

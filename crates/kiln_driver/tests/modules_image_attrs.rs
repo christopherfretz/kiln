@@ -171,3 +171,35 @@ fn image_carries_member_definition_attributes() {
     }
     assert!(irs[0] == irs[1], "IR differs between the image and the replay");
 }
+
+/// WP-4505: an explicit specialization formed from the image has the GNU
+/// `noreturn` the replayed one has: not that of a later declaration of its
+/// template only. The module is gnu-explicit-specialization-module.cpp's.
+#[test]
+fn image_explicit_specialization_noreturn() {
+    const M: &str = include_str!(
+        "../../../tests/conformance/dcl.attr.noreturn/Inputs/gnu-explicit-specialization.cppm"
+    );
+    let d = scratch("image-explicit-specialization-noreturn");
+    std::fs::write(d.join("m.cppm"), M).unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import gnu_explicit_specialization;\n\
+         int a() { later<int>(); }\n\
+         int b() { first<int>(); }\n\
+         int c() { formed<int>(); }\n",
+    )
+    .unwrap();
+    let target = "--target=x86_64-unknown-linux-gnu";
+    ok(&d, &[target, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let args =
+        ["-v", target, "-fmodule-file=gnu_explicit_specialization=m.pcm", "-fsyntax-only", "u.cpp"];
+    for (flag, image) in [("-fkiln-bmi-image", true), ("-fno-kiln-bmi-image", false)] {
+        let stderr = ok(&d, &[&[flag][..], &args].concat());
+        let note = "note: imported 'gnu_explicit_specialization' from its declaration image";
+        assert_eq!(stderr.lines().any(|l| l == note), image, "{flag}:\n{stderr}");
+        let warnings: Vec<&str> = stderr.lines().filter(|l| l.contains(" warning: ")).collect();
+        let want = "u.cpp:2:25: warning: non-void function does not return a value [-Wreturn-type]";
+        assert_eq!(warnings, [want], "{flag}:\n{stderr}");
+    }
+}
