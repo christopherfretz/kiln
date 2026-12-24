@@ -104,6 +104,31 @@ F a4 = S::f<int>;                                         //= a4 other
 F a5 = C<int>::f<int>;                                    //= a5 other
 } // namespace members
 
+// On a member template of a class template: seen through its partial
+// specialization, and where the member template itself was specialized (weak
+// in clang). From there no way leads back to the class template's member, so
+// a unit with such an attribute never has it on the list, `M` included.
+namespace specialized_members {
+template <class T> struct C {
+    template <class U> WEAK static int v;                 //= v yes
+    template <class U> WEAK static int f();
+};
+template <class T> template <class U> int C<T>::v = 1;
+template <class T> template <class U> int C<T>::v<U *> = 2; //= v yes
+template <class T> template <class U> int C<T>::f() { return 1; }
+template <> template <class U> int C<int>::v = 3;
+template <> template <class U> int C<int>::f() { return 3; }
+template <class T> struct M { template <class U> static int v; }; //= v yes
+template <class T> template <class U> int M<T>::v = 1;
+template <> template <class U> int M<int>::v = 3;
+P a1 = &C<long>::v<int>;                                  //= a1 other
+P a2 = &C<long>::v<int *>;                                //= a2 other
+P a3 = &C<int>::v<int>;                                   //= a3 other
+F a4 = C<int>::f<int>;                                    //= a4 other
+P a5 = &M<long>::v<int>;                                  //= a5 yes
+P a6 = &M<int>::v<int>;                                   //= a6 other
+} // namespace specialized_members
+
 // Function templates.
 namespace functions {
 template <class T> WEAK int f() { return 1; }

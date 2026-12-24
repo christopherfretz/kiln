@@ -30157,7 +30157,11 @@ one of:
   `weak_import`, `ifunc`, `selectany`, a multiversioned function). The
   attribute counts on any declaration in the unit, of the entity itself
   and of every template, partial specialization or member template it
-  comes from; an explicit specialization counts its template's too. One
+  comes from; an explicit specialization counts its template's too. A
+  member template that was specialized itself (`template<> template<class
+  U> int X<int>::v`) no longer records the member of the class template it
+  replaces, whose attributes it can take over: its specializations are off
+  the list in every unit that has such an attribute anywhere. One
   that this compiler ignores with a warning, as after the definition, does
   not count. Nor for a reference or a `thread_local` variable. A
   `target_version` twin on AArch64 is hidden and changes nothing;

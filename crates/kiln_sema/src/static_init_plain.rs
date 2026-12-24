@@ -17,7 +17,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::lambda::CaptureDefault;
 use kiln_ast::static_init::{NotPlain, StaticInit, StaticPlain};
-use kiln_ast::templates::SpecKind;
+use kiln_ast::templates::{SpecKind, is_template_kind};
 use kiln_ast::types::{BuiltinType, TypeView};
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
 use kiln_source::Loc;
@@ -615,7 +615,21 @@ impl Sema<'_, '_> {
             self.ast.is_multiversion(o)
                 || self.ast.is_weak_imported(o)
                 || kinds.iter().any(|&k| self.ast.inherited_attr(o, k).is_some())
+                || self.is_specialized_member_template(o)
         })
+    }
+
+    /// Whether `t` is a member template of an instantiated class that was
+    /// specialized itself (`template<> template<class U> int X<int>::v`).
+    /// It no longer records the member of the class template, whose
+    /// attributes it can take over (weak in clang): they are out of reach.
+    fn is_specialized_member_template(&self, t: DeclId) -> bool {
+        let n = self.ast.decls.get(t);
+        let Some(c) = n.ctx().filter(|_| is_template_kind(n.kind())) else { return false };
+        let kind = self.ast.spec_info(c).map(|(_, s)| s.kind);
+        kind.or_else(|| self.ast.member_spec_info(c).map(|(_, m)| m.kind))
+            .is_some_and(|k| k != SpecKind::ExplicitSpecialization)
+            && self.ast.instantiated_from(t).is_none()
     }
 
     /// The first declarations of `d`'s entity and of everything it comes
