@@ -368,6 +368,9 @@ fn verify_reopened_root(
     // The caller checks the names in the definition's body.
     split.checking_ool_body.set(true);
     let edit = respell(split, replaced, target)?;
+    // `path` is the path of the row's owner with the new root in front, and
+    // `target` the same owner in the projection.
+    debug_assert_eq!(edit.namespace_prefix, path, "both roads name one namespace");
     (edit.namespace_prefix == path).then_some(()).ok_or(R::QualifierUnstable)
 }
 
