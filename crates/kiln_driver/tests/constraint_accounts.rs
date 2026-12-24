@@ -298,7 +298,9 @@ int a = f(F<Y>{}, 1);
 int a = f(F<Y>{}, 1);
 ",
         &[
-            "<int> rows=2 unaccounted=0 cert=1; made=expr 'v' -> Y::v; made=type 'x' -> Y::x; place=written:expr; root[0]=D<int, typename Y::x>; root[1]=Y::v",
+            // The arguments of the class around a friend are not found, and
+            // `T::v` asks for more than the name of `Y`.
+            "<int> rows=2 unaccounted=1 cert=0; made=expr 'v' -> Y::v; made=type 'x' -> Y::x; place=written:expr; root[0]=D<int, typename Y::x>; root[1]=Y::v",
         ],
     );
 }
@@ -900,7 +902,8 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
         ("template<class T> concept C = sizeof(T) > 0;", "Z", true),
         // The second operand is the one that has to be complete.
         ("template<class T, class U> concept C = !__is_base_of(T, U);", "A, X<int *>", true),
-        ("template<class T, class U> concept C = __is_base_of(U, T);", "DX, XB<int>", false),
+        // `DX` has a base that is made from a template.
+        ("template<class T, class U> concept C = __is_base_of(U, T);", "DX, XB<int>", true),
         ("template<class T, class U> concept C = __is_base_of(U, T);", "X<int *>, B", true),
         ("template<class T, class U> concept C = sizeof(T) > 0;", "D, X<int *>", false),
         ("template<class T, class U> concept C = sizeof(U) > 0;", "D, X<int *>", true),
@@ -1083,9 +1086,11 @@ fn a_constrained_alias_template_is_not_certified_without_a_token() {
         for (define, outcome) in [("-DHOLDS", ""), ("-DREFUSED", " unsatisfied")] {
             let text = unplaced(&dump(&dir, "c++20", level, &[define], "a.cpp"));
             for (reader, alias, arg) in [("C4", "A4", "F"), ("C5", "A5", "N")] {
+                // The answer about `F` can change when `F` is completed.
+                let read = usize::from(define == "-DREFUSED" && arg == "F");
                 let mut lines = vec![
                     format!("key=sat:{alias}<{arg}> rows=0 unaccounted=1{outcome} cert=0\n"),
-                    format!("key=sat:{reader}<{arg}> rows=0 unaccounted=0{outcome} cert=0\n"),
+                    format!("key=sat:{reader}<{arg}> rows=0 unaccounted={read}{outcome} cert=0\n"),
                     format!("key=sat:{reader}<{arg}> delegation=sat:{alias}<{arg}>\n"),
                 ];
                 if outcome.is_empty() {
@@ -1207,8 +1212,10 @@ fn a_trait_that_completes_a_member_type_counts() {
         // This counts too much: `P` is not made from a template, but the
         // check does not look at the type that a member names.
         ("__is_base_of(B, typename T::type)", "HoldsP", true, false),
-        // The form of the type completes nothing.
-        ("__is_class(typename T::type)", "HoldsD", false, false),
+        // The form of the type completes nothing, but `HoldsD` names a type
+        // made from a template, and `HoldsP` does not.
+        ("__is_class(typename T::type)", "HoldsD", true, false),
+        ("__is_class(typename T::type)", "HoldsP", false, false),
     ];
     trait_cases("member", types, &cases, None);
 }
@@ -1301,14 +1308,16 @@ fn a_selection_that_another_definition_flips_is_not_certified() {
     }
 }
 
-/// Known gap, WP-5834: a class written outside templates counts nothing as
-/// the argument itself, although a base of it is made from a template, whose
-/// specialization flips the answer. The alias is certified on both sides, as
-/// it was before WP-5645.
+/// A class written outside templates counts where a base of it is made from a
+/// template: a specialization of that template flips the answer. Before
+/// WP-5645 the alias was certified on both sides. `constraint_closed_types.rs`
+/// has the other types that are not closed.
 #[test]
-fn a_base_made_from_a_template_is_not_counted_yet() {
-    flips("__is_base_of(M, T)", "Derived", |alias, concept, _, text| {
-        assert_eq!((alias, concept), ("rows=0 unaccounted=0 cert=1", None), "{text}");
+fn a_base_made_from_a_template_is_counted() {
+    flips("__is_base_of(M, T)", "Derived", |alias, concept, unsatisfied, text| {
+        assert_eq!(alias, "rows=0 unaccounted=0 cert=0", "{text}");
+        let counted = format!("rows=0 unaccounted=1{unsatisfied} cert=0");
+        assert_eq!(concept, Some(&counted[..]), "{text}");
     });
 }
 
@@ -1375,6 +1384,109 @@ struct C {
             };
             check(head("alias:F").expect(&lines), head("sat:K"), unsatisfied, &lines);
         }
+    }
+}
+
+/// Each part of the walk over a constraint decides an account of its own: the
+/// clause of a member that is no template, a statement expression, the object
+/// type of a pseudo-destructor, `typeid`, the type of an expression, the
+/// arguments of a class around a friend and of the outermost class, a callee
+/// in parentheses, and the template arguments that are no plain class.
+#[test]
+fn each_part_of_the_walk_has_its_account() {
+    let before = "template<class T> struct X { char c; };\n\
+        template<class T> concept Any = true;\n\
+        struct D { int i; }; int ov(int); int ov(char *);\n\
+        struct Q { using x = int; operator bool() const; };\n\
+        namespace std { class type_info; }\n";
+    let counted = "unaccounted=1 cert=0";
+    let certified = "unaccounted=0 cert=1";
+    let cases = [
+        (
+            "m",
+            "template<class T> struct S {\n\
+             int m() requires (Any<T> && !__is_empty(X<T>)) { return 1; } };\n\
+             int a = S<int>().m();\n",
+            counted,
+        ),
+        (
+            "lambda",
+            "int g() { return [](auto u) requires requires {\n\
+             typename decltype(u)::x; ({ bool(u); }); } { return 1; }(Q()); }\n",
+            counted,
+        ),
+        (
+            "K",
+            "template<class A, class B> concept K = requires (A a) { a.~B(); };\n\
+             bool a = K<X<int>, int>;\n",
+            "unaccounted=1 unsatisfied cert=0",
+        ),
+        (
+            "f",
+            "int f(auto u) requires requires { typeid(X<decltype(u)>); };\n\
+             int a = sizeof(f(1));\n",
+            counted,
+        ),
+        (
+            "f",
+            "int f(auto &u) requires requires { typeid(u); };\n\
+             extern X<int> xi; int a = sizeof(f(xi));\n",
+            counted,
+        ),
+        (
+            "f",
+            "template<class V> int f(V u) requires (Any<V> && !__is_empty(decltype(V(u))));\n\
+             int a = sizeof(f(X<int>()));\n",
+            counted,
+        ),
+        (
+            "fr",
+            "template<class T> struct R {\n\
+             friend int fr(R, auto x) requires (sizeof(T) == 1) { return 1; } };\n\
+             int a = fr(R<X<int>>(), 1);\n",
+            counted,
+        ),
+        (
+            "m",
+            "template<class T> struct O { template<class V> struct I {\n\
+             int m(auto x) requires (sizeof(T) == 1) { return 1; } }; };\n\
+             int a = O<X<int>>::I<int>().m(1);\n",
+            counted,
+        ),
+        (
+            "lambda",
+            "int a = [](auto u) requires requires { (ov)(u); } { return 1; }(1);\n",
+            certified,
+        ),
+        (
+            "m",
+            "template<template<class> class TT, class T> struct R {\n\
+             int m() requires (sizeof(T) == 4) { return 1; } };\n\
+             int a = R<X, int>().m();\n",
+            counted,
+        ),
+    ];
+    let dir = scratch("constraint-accounts-walk");
+    for (of, source, expected) in cases {
+        std::fs::write(dir.join("a.cpp"), format!("{before}{source}")).unwrap();
+        for level in ["22", "19"] {
+            let found = keys(&dump(&dir, "c++20", level, &[], "a.cpp"), of);
+            let heads = found.iter().map(|k| k.split(';').next().unwrap());
+            let heads: Vec<_> = heads.filter(|h| h.ends_with(expected)).collect();
+            assert_eq!((found.len(), heads.len()), (1, 1), "{source}at level {level}: {found:?}");
+        }
+    }
+    // Neither side of these conversions is completed.
+    let source = format!(
+        "{before}template<class T, class U> requires (Any<T> && !__is_convertible(T, U))\n\
+         struct S {{}};\nS<X<int> *[2], D *> a; S<int D::*, int> b;\n"
+    );
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    for level in ["22", "19"] {
+        let found = keys(&dump(&dir, "c++20", level, &[], "a.cpp"), "S");
+        assert_eq!(found.len(), 2, "level {level}: {found:?}");
+        let head = |k: &String| k.split(';').next().unwrap().ends_with(certified);
+        assert!(found.iter().all(head), "level {level}: {found:?}");
     }
 }
 
@@ -1525,9 +1637,11 @@ fn the_size_of_a_constant_parameter_is_that_of_its_argument() {
 #[test]
 fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
     let types = "template<class T> struct P; template<class T> struct P<T *> { char c[4]; };\n\
-        struct Y { using x = int; using y = P<int *>; operator bool() const;\n\
+        struct Y { using x = int; operator bool() const;\n\
         Y() = default; Y(int); int f(int); static int s(int); };\n\
-        struct Z { using x = int; using y = P<int>; int f(int); static int s(int); };\n\
+        struct Z { using x = int; int f(int); static int s(int); };\n\
+        struct YP { using x = int; using y = P<int *>; };\n\
+        struct ZP { using x = int; using y = P<int>; };\n\
         int takes(int); extern int arr[2], n;\n\
         struct M { int m(int); }; extern M o;\n\
         template<class T> struct X { using x = T; char c; };\n\
@@ -1539,7 +1653,7 @@ fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
         ("requires __is_constructible(U, int);", "Y", "Z"),
         ("requires sizeof(U) > 1;", "X<int *>", "X<int>"),
         // No partial specialization matches: the class is incomplete.
-        ("requires sizeof(typename U::y) > 1;", "Y", "Z"),
+        ("requires sizeof(typename U::y) > 1;", "YP", "ZP"),
         // The function or array is known where the clause is written: only
         // the argument's conversion is left.
         ("::takes(u);", "Y", "Z"),
@@ -1885,6 +1999,56 @@ fn accounts_are_carried_by_a_pch_and_a_module() {
         let from_image = notes.contains("imported 'm' from its declaration image");
         assert_eq!(from_image, image.is_some(), "{file}: {notes}");
         assert_eq!(carried_keys(&imported), text, "{file}");
+    }
+}
+
+/// What a type is made of is read from a PCH and from a module interface,
+/// replayed or as an image, as in one translation unit: the bases, members
+/// and values keep what is written for them. An imported enumerator counts
+/// when no initializer is kept for it: there was none (`N`), or the interface
+/// is read from its image (`W`).
+#[test]
+fn closed_types_are_read_from_a_pch_and_a_module() {
+    const TYPES: &str = "template<class> struct Tr { using type = int; };\n\
+        template<class T> struct Y {};\n\
+        export struct D : Y<int> {};\n\
+        export struct M { typename Tr<int>::type m; };\n\
+        export enum G : typename Tr<int>::type { g };\n\
+        export enum V { v = sizeof(typename Tr<int>::type) };\n\
+        export struct B {}; export constexpr int n = 2;\n\
+        export struct P : B { int a[n]; P *p; };\n\
+        export enum F : short { f }; export enum W { w = n }; export enum N { z };\n\
+        export template<class T> concept C = sizeof(T) > 0;\n";
+    const USE: &str = "bool b = C<D> && C<M> && C<G> && C<V> && C<P> && C<F> && C<W> && C<N>;\n";
+    let heads = |text: &str| -> Vec<String> {
+        keys(text, "C").iter().map(|k| k.split(';').next().unwrap().to_owned()).collect()
+    };
+    let counted = |types: &[&str]| -> Vec<String> {
+        types.iter().map(|t| format!("<{t}> rows=0 unaccounted=1 cert=0")).collect()
+    };
+    let dir = scratch("constraint-accounts-closed-carried");
+    std::fs::write(dir.join("h.h"), TYPES.replace("export ", "")).unwrap();
+    std::fs::write(dir.join("use.cpp"), USE).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\n{TYPES}")).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{USE}")).unwrap();
+    let text = dump(&dir, "c++20", "22", &["-include", "h.h"], "use.cpp");
+    assert_eq!(heads(&text), counted(&["D", "G", "M", "V"]));
+    let on = "-fkiln-written-ref-keys";
+    build(&dir, &[on, "-x", "c++-header", "h.h", "-o", "on.pch"]);
+    let (pch, notes) = noted(&dir, &from_pch("on.pch"), "use.cpp");
+    assert!(notes.contains("'on.pch': snapshot matches; restoring it"), "{notes}");
+    assert_eq!(heads(&pch), counted(&["D", "G", "M", "V"]));
+    build(&dir, &[on, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    build(&dir, &[on, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "image.pcm"]);
+    for (file, image) in [("m.pcm", None), ("image.pcm", Some("-fkiln-bmi-image"))] {
+        let file = format!("-fmodule-file=m={file}");
+        let extra: Vec<&str> = std::iter::once(file.as_str()).chain(image).collect();
+        let (imported, notes) = noted(&dir, &extra, "import.cpp");
+        let from_image = notes.contains("imported 'm' from its declaration image");
+        assert_eq!(from_image, image.is_some(), "{file}: {notes}");
+        let mut expected = vec!["D", "G", "M", "N", "V"];
+        expected.extend(image.map(|_| "W"));
+        assert_eq!(heads(&imported), counted(&expected), "{file}");
     }
 }
 

@@ -20461,8 +20461,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   `noexcept`, operators, conditionals, folds and casts between operands of
   known type, traits that only read the form of a type (`__is_same`,
   `__is_class`, `__is_signed`), and `sizeof`, `alignof` and `typeid` of a type
-  that is complete without selecting anything. That is a built-in type, an
-  enumeration, a class written outside templates, a pointer to any type, a
+  that is complete without selecting anything. That is a built-in type, a
+  *closed* enumeration or class (the next item), a pointer to any type, a
   reference to or array of these, and a parameter whose argument is, or for a
   constant template parameter has, one of these types. The bound of an array
   is an expression, which is looked at by itself (`char[U{}]` counts,
@@ -20519,12 +20519,69 @@ Over-reporting is acceptable; under-reporting is a defect.
   other clause that selects without a token is accounted for its names and
   operators alone, and such a selection that failed is not shown (WP-5788). The substitution of an alias template or of a
   default template argument, and the operand of `^^`, are not checked for
-  selections without a token (WP-5786). In every form, a class written
-  outside templates counts nothing as the argument itself, although a base or
-  a member of it can be made from a template: `__is_base_of(M, T)` with
-  `struct D : Y<int> {}` gives no key, and a specialization `Y<int>` flips
-  the answer (WP-5834). Named by a member (`typename T::type`), the same
-  class counts.
+  selections without a token (WP-5786). A type that the constraint itself
+  names, and not through an argument, is not substituted and counts nothing:
+  with `enum G : typename Tr<int>::type {}` the check of `sizeof(G) == 4`
+  gives no key, or a certified one beside a name, although a specialization
+  of `Tr` changes the answer (WP-6056).
+- **Closed types (WP-5645).** A class or an enumeration written outside
+  templates can be made from a template all the same: `enum G : typename
+  Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or
+  `Y<int>` flips `sizeof(G) == 4` or `__is_base_of(M, D)`, and the key names
+  only `G` or `D`. So a check counts one unaccounted lookup, with a written
+  template-head and in a concept too, when a type that its arguments (or those
+  of a class around the declaration) are made of is written outside templates
+  and is not *closed*, and its constraint does more with the arguments than
+  name them. These forms only name them: a parameter; `&&`, `||`, `noexcept`,
+  `sizeof...` and a pack expansion; an operator, a conditional, a fold and a
+  cast between values whose types do not depend on a template; `decltype`; a
+  trait that only reads the form of a type and the arguments of a concept, when
+  the types written there are made of parameters, pointers, references, arrays
+  and specializations of class templates. A `sizeof` or `alignof` of such a
+  type asks for the *layout* of the arguments, points 1 to 9 below without the
+  functions and static members of a class. Any other form asks for everything.
+  The walk reads a type as it is written, because the canonical type of
+  `typename Tr<int>::type` is only `int`. This is the list of what is closed.
+  Any other type, and a class that is not complete, is not:
+  1. a built-in type;
+  2. an array of a closed type, without a bound or with a closed bound;
+  3. a pointer or a reference, for the layout; otherwise what it refers to is
+     closed as well, a class or an enumeration behind a pointer by its name
+     alone;
+  4. a pointer to member whose class and type are closed by their names;
+  5. a name that a `typedef` or an alias declaration outside templates gives
+     to a closed type. The bases of each class around that declaration, and of
+     each class that the name is qualified with, are closed, and so is an
+     alignment written there;
+  6. by its name alone, a class or an enumeration written outside templates;
+     a function type whose parameter types, result and `noexcept` operand are
+     closed;
+  7. `decltype` of a closed expression or of a variable with a closed type;
+  8. an enumeration whose alignment and whose underlying type are closed or,
+     without a fixed one, the initializers of its enumerators. An imported
+     enumerator for which no initializer is kept is not closed, because the
+     interface of a module does not tell whether one was written;
+  9. a class whose alignment, bases, non-static data members, their
+     alignments and their bit widths are closed, and which is no lambda with
+     captures. For more than the layout its other members and its friends are
+     closed too: the parameters, results, default arguments, `noexcept`,
+     `explicit` and `requires` operands of functions, default member
+     initializers, static data members with the values of constant ones,
+     member types and enumerators. A member template, a friend function
+     template, a `using enum` declaration and the attribute `enable_if` are
+     not closed.
+
+  A closed expression is a literal of integer, character or boolean type; a
+  parenthesized one; a built-in operator, a conditional and a cast to a closed
+  type between closed ones; `sizeof` and `alignof` of a closed type that is no
+  reference; an enumerator of a closed enumeration; and a variable with a
+  closed type and a closed initializer.
+  A reason to count that lies in a class made from a template is counted
+  although the specialization could be named: a certificate of such a check
+  comes back when the key reaches the records of the class (WP-5834). The
+  list also counts checks whose answer no template can change.
+  `std::same_as<D, int>` counts, because `is_same_v<D, int>` behind it cannot
+  be told from `is_base_of_v<D, int>` where the check is.
 - **Forms with and without a region.**
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).
