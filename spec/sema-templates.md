@@ -6777,7 +6777,7 @@ type is kept.
      `check_named_packs` compares each pack with the number of arguments
      (clang `PackDeductionScope::finish`). If an earlier parameter deduced
      it with another length, deduction fails with `Inconsistent` before
-     anything is substituted. A pack deduced as empty has the length 0,
+     anything is substituted, also when the function has an ellipsis. A pack deduced as empty has the length 0,
      from a template argument list (`List<P...>` against `List<>`) and from
      the parameter list of a function type (`void (*)(P...)` against
      `void ()`) alike (`empty_packs`: only the packs an expansion without
