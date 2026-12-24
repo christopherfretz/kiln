@@ -698,6 +698,41 @@ fn a_variable_template_id_is_found_as_its_name_is() {
     assert_eq!(wrong, "");
 }
 
+/// The class, the operand and its control, and whether the failed key and
+/// the key of the constraint are certified. A set of overloads is listed
+/// in no row.
+const FAILING_OPERANDS: [(&str, &str, &str, bool, bool); 21] = [
+    ("N", "^^T::zz", "&T::zz", true, true),
+    ("N", "^^T::template zz<int>", "&T::template zz<int>", true, false),
+    ("Ty", "^^T::zz", "&T::zz", true, true),
+    ("Pr", "^^T::zz", "&T::zz", true, true),
+    ("int", "^^T::zz", "&T::zz", true, false),
+    ("Zu", "^^T::zz", "", true, true),
+    ("Ov", "^^T::zz", "", false, false),
+    ("Mx", "^^T::zz", "", false, false),
+    ("int", "^^two<T>", "", false, false),
+    ("Tw", "^^T::template two<int>", "", false, false),
+    ("N", "^^typename T::zz", "(typename T::zz *)nullptr", true, true),
+    ("N", "[: ^^T::zz :]", "", true, true),
+    // A template-id found in the pattern, whose constraint fails.
+    ("N", "^^bf<T>", "&bf<T>", false, false),
+    ("N", "^^q::bf<T>", "&q::bf<T>", false, false),
+    ("N", "^^M::bf<T>", "&M::bf<T>", false, false),
+    ("N", "^^bv<T>", "bv<T>", true, true),
+    ("N", "^^q::bv<T>", "q::bv<T>", true, true),
+    ("N", "^^M::bv<T>", "M::bv<T>", true, true),
+    ("N", "^^Bc<T>", "(Bc<T> *)nullptr", true, true),
+    // The member template takes other arguments; the arguments fail.
+    ("M", "^^T::In::template ti<int>", "&T::In::template ti<int>", true, false),
+    (
+        "M",
+        "^^T::In::template tt<typename T::zz>",
+        "&T::In::template tt<typename T::zz>",
+        true,
+        false,
+    ),
+];
+
 /// A deduction or a partial specialization that fails on its `^^` operand
 /// commits its key as failed, as over the same name without `^^`: no
 /// attempt is lost, and the certificate is the control's. So is that of a
@@ -738,47 +773,13 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
             deduction,
         ),
     ];
-    // The class, the operand and its control, and whether the failed key and
-    // the key of the constraint are certified. A set of overloads is listed
-    // in no row.
-    let cases = [
-        ("N", "^^T::zz", "&T::zz", true, true),
-        ("N", "^^T::template zz<int>", "&T::template zz<int>", true, false),
-        ("Ty", "^^T::zz", "&T::zz", true, true),
-        ("Pr", "^^T::zz", "&T::zz", true, true),
-        ("int", "^^T::zz", "&T::zz", true, false),
-        ("Zu", "^^T::zz", "", true, true),
-        ("Ov", "^^T::zz", "", false, false),
-        ("Mx", "^^T::zz", "", false, false),
-        ("int", "^^two<T>", "", false, false),
-        ("Tw", "^^T::template two<int>", "", false, false),
-        ("N", "^^typename T::zz", "(typename T::zz *)nullptr", true, true),
-        ("N", "[: ^^T::zz :]", "", true, true),
-        // A template-id found in the pattern, whose constraint fails.
-        ("N", "^^bf<T>", "&bf<T>", false, false),
-        ("N", "^^q::bf<T>", "&q::bf<T>", false, false),
-        ("N", "^^M::bf<T>", "&M::bf<T>", false, false),
-        ("N", "^^bv<T>", "bv<T>", true, true),
-        ("N", "^^q::bv<T>", "q::bv<T>", true, true),
-        ("N", "^^M::bv<T>", "M::bv<T>", true, true),
-        ("N", "^^Bc<T>", "(Bc<T> *)nullptr", true, true),
-        // The member template takes other arguments; the arguments fail.
-        ("M", "^^T::In::template ti<int>", "&T::In::template ti<int>", true, false),
-        (
-            "M",
-            "^^T::In::template tt<typename T::zz>",
-            "&T::In::template tt<typename T::zz>",
-            true,
-            false,
-        ),
-    ];
     let mut wrong = String::new();
     for (position, pattern, rest) in positions {
         // The row of an unsatisfied constraint names no entity, so the control
         // has more rows; its `&` would be accounted for itself.
         let constraint = rest.contains("bool r") || pattern.contains("requires");
         let mark = if constraint { " unsatisfied" } else { " failed" };
-        for (class, operand, control, attempt, unsatisfied) in cases {
+        for (class, operand, control, attempt, unsatisfied) in FAILING_OPERANDS {
             let certified = if constraint { unsatisfied } else { attempt };
             let control = if constraint { control.trim_start_matches('&') } else { control };
             let failed = |e: &str| {
