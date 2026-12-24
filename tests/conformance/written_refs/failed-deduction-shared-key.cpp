@@ -11,7 +11,7 @@ template <class T> T dv();
 struct S { using type = S; };
 struct Q { using type = Q; };
 
-// A name that no row can hold.
+// A name that no row can hold: no key, whose header has the closure.
 template <class T>
 constexpr auto lost(T t) -> decltype([]<class U>(U) -> decltype(sizeof(int[requires { dv<U *>()->U::nope::~nope(); } ? 1 : -1])) { return 0; }(t)) {
   return 1;

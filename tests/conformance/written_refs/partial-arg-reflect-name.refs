@@ -71,12 +71,6 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 61:21-61:22  type  'S' -> S@10:8 in=static_assert@61:1 routes=ord(::->S@10:8)
 62:15-62:19  expr  'pack' -> pack@60:15 in=static_assert@62:1 how=both adl-ns=:: adl-cls=S@10:8 adl-bring=::<-S@10:8 routes=ord(::->pack@60:15),adl-ns(::->pack@60:15)
 62:21-62:22  type  'S' -> S@10:8 in=static_assert@62:1 routes=ord(::->S@10:8)
-keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *...) -> decltype((any((type-parameter-0-1[pack] *)nullptr, ...) + ... + 0)) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<int>...>#signature/e0 rows=0 unaccounted=2 failed cert=0
-keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *...) -> decltype((any((type-parameter-0-1[pack] *)nullptr, ...) + ... + 0)) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<int>...>#signature/e0 fail=sema_no_member
-keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *...) -> decltype((any((type-parameter-0-1[pack] *)nullptr, ...) + ... + 0)) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<int>...>#signature/e0 place=written:expr@62:15
-keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *...) -> decltype((any((type-parameter-0-1[pack] *)nullptr, ...) + ... + 0)) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<int>...>#signature/e0 discarded-only=candidate:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *...) -> decltype((any((type-parameter-0-1[pack] *)nullptr, ...) + ... + 0)) template<type-parameter-0-0, type-parameter-0-1[pack]>@59:16 for=written:expr@62:15@62:15
-keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *...) -> decltype((any((type-parameter-0-1[pack] *)nullptr, ...) + ... + 0)) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<int>...>#signature/e0 unaccounted-reach-short=59:48 expr 'any'
-keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *...) -> decltype((any((type-parameter-0-1[pack] *)nullptr, ...) + ... + 0)) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<int>...>#signature/e0 unaccounted-misses=1
 keys  key=partial:M<S>::in@51:29<S, void> rows=0 unaccounted=1 cert=0
 keys  key=partial:M<S>::in@51:29<S, void> place=written:nns@53:21
 keys  key=partial:M<S>::in@51:29<S, void> place=unplaced reason=unrecorded-selection

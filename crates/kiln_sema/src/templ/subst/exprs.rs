@@ -1396,6 +1396,9 @@ impl Substituter<'_, '_, '_> {
                 let unrowed = name(e);
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
                     self.poison_req_only_key();
+                    if self.pack.found.is_none() {
+                        self.sema.note_failed_reflection();
+                    }
                     // Else the operand recorded the lookup that failed
                     // (`type` of `^^typename T::type`).
                     if !self.sema.active_attempt_has_new_evidence(before) {

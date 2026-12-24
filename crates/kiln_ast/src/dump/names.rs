@@ -1,7 +1,7 @@
 //! Names, values and value shapes over an [`Ast`]: the [`TypeNames`] and
 //! [`PrintEnv`] implementations the dump prints types and values with.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 
 use kiln_source::symbol::Symbol;
@@ -136,6 +136,10 @@ pub struct AstNames<'a> {
     /// under an `Nns::Type` with `template_kw` ([`TypeNames::dedup_nns_template_kw`],
     /// WP-4875).
     pub dedup_nns_template_kw: bool,
+    /// Set when the name has a part that another entity's can share: the
+    /// placeholder of an expression ([`Self::placeholder`]) or the ordinal
+    /// of a closure ([`Self::subst_closure_ordinal`]).
+    pub shared_part: Option<&'a Cell<bool>>,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -169,6 +173,7 @@ impl<'a> AstNames<'a> {
             pos_observer: None,
             unnamed_locs: None,
             dedup_nns_template_kw: false,
+            shared_part: None,
         }
     }
 
@@ -196,6 +201,7 @@ impl<'a> AstNames<'a> {
             pos_observer: None,
             unnamed_locs: None,
             dedup_nns_template_kw: false,
+            shared_part: None,
         }
     }
 
@@ -1478,6 +1484,9 @@ impl<'a> AstNames<'a> {
         ) {
             return None;
         }
+        // Two signatures that differ only in a lambda-expression, and a
+        // repeated attempt, have closures with one ordinal.
+        self.note_shared_part();
         if let Some(names) = self.subst_names {
             return Some(names.lambda_ordinal(lambda));
         }
@@ -2002,8 +2011,7 @@ impl<'a> AstNames<'a> {
     )]
     fn expr(&self, e: ExprId, depth: u32, out: &mut String) {
         if depth > MAX_DEPTH {
-            out.push_str("...");
-            return;
+            return self.placeholder(out);
         }
         let ast = self.ast;
         let exprs = &ast.exprs;
@@ -2598,10 +2606,7 @@ impl<'a> AstNames<'a> {
             }
             // clang's `VisitRequiresExpr`.
             ExprKind::RequiresExpr => {
-                let Some(rq) = ast.requires_of(e) else {
-                    out.push_str("...");
-                    return;
-                };
+                let Some(rq) = ast.requires_of(e) else { return self.placeholder(out) };
                 out.push_str("requires ");
                 let mut parms = ast.lists.iter::<DeclId>(rq.params).peekable();
                 if parms.peek().is_some() {
@@ -2801,7 +2806,21 @@ impl<'a> AstNames<'a> {
                 });
                 self.expr(exprs.delete_operand(e), d, out);
             }
-            _ => out.push_str("..."),
+            _ => self.placeholder(out),
+        }
+    }
+
+    /// `...` for an expression this printer cannot print, unlike the one of
+    /// a pack expansion or a variadic parameter list, which is part of the
+    /// expression or the type.
+    fn placeholder(&self, out: &mut String) {
+        self.note_shared_part();
+        out.push_str("...");
+    }
+
+    fn note_shared_part(&self) {
+        if let Some(shared) = self.shared_part {
+            shared.set(true);
         }
     }
 
@@ -2872,8 +2891,7 @@ impl AstNames<'_> {
         let Some(concept) =
             DeclId::from_raw(x.a()).filter(|_| x.kind() == ExprKind::ConceptSpecializationExpr)
         else {
-            out.push_str("...");
-            return;
+            return self.placeholder(out);
         };
         self.write_name(concept, out);
         let Some(args) = crate::ids::ArgListId::from_raw(x.b()) else { return };

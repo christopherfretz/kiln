@@ -49,10 +49,16 @@ pub(super) struct AttemptClosures {
     /// Argument lists naming a closure of a repeat and the first
     /// attempt's lists.
     args: FxHashMap<ArgListId, ArgListId>,
+    /// The template that declares each parameter, for the templates read so
+    /// far, and their count.
+    parameters: FxHashMap<DeclId, DeclId>,
+    templates: u32,
 }
 
 impl AttemptClosures {
-    /// Forgets the declarations after `decls`, which a rollback drops.
+    /// Forgets the declarations after `decls`, which a rollback drops. No
+    /// compile gets here: only unit tests roll the table back
+    /// ([`super::WrittenRefs::truncate`]).
     pub(super) fn truncate(&mut self, decls: u32) {
         let live = |d: DeclId| d.index() <= decls;
         self.first.retain(|k, d| live(k.0) && live(*d));
@@ -62,6 +68,8 @@ impl AttemptClosures {
         if self.decls.len() != n {
             self.args.clear();
         }
+        self.parameters.clear();
+        self.templates = 0;
     }
 
     /// The identity `(kind, template, args, extra)` with the first
@@ -77,6 +85,8 @@ impl AttemptClosures {
             return (template, args, extra);
         }
         let decl = |d: DeclId| self.decls.get(&d).copied().unwrap_or(d);
+        // A parameter of a closure's call operator. No test has such a key: a
+        // deduction accounts for the operator's own default arguments.
         let extra = match kind {
             SubstKind::DefaultArg | SubstKind::NttpType => {
                 DeclId::try_new(extra).map_or(extra, |p| decl(p).raw())
@@ -126,6 +136,8 @@ impl Ast {
         let Some((_, info)) = self.spec_info(spec) else { return };
         let (template, args) = (self.first(info.template), info.args);
         let args = self.types.canonical_args(args);
+        // For an identity no key scope has asked for yet: the place must not
+        // depend on that. No test needs it.
         self.map_attempt_identity(template, args, None);
         let attempts = &mut self.written_refs.subst.attempts;
         let (template, args, _) = attempts.settle(SubstKind::Deduction, template, args, 0);
@@ -147,7 +159,7 @@ impl Ast {
     /// it is nested in: `forming`'s specialization for one owned by its
     /// pattern, which the specialization claims when its signature ends.
     fn closure_attempt(
-        &self,
+        &mut self,
         closure: DeclId,
         forming: Option<(DeclId, DeclId)>,
     ) -> Option<DeclId> {
@@ -166,7 +178,7 @@ impl Ast {
                 },
                 DeclKind::TemplateTypeParm
                 | DeclKind::NonTypeTemplateParm
-                | DeclKind::TemplateTemplateParm => match self.template_of_parameter(o) {
+                | DeclKind::TemplateTemplateParm => match self.indexed_template_of_parameter(o) {
                     Some(t) => o = t,
                     // The same in the head of such a lambda.
                     None => return unfinished(o),
@@ -187,6 +199,20 @@ impl Ast {
             }
         }
         None
+    }
+
+    /// [`Self::template_of_parameter`] from an index, as every closure
+    /// written in a template head asks. A template's list does not change.
+    fn indexed_template_of_parameter(&mut self, parm: DeclId) -> Option<DeclId> {
+        let Ast { templates, lists, written_refs, .. } = self;
+        let attempts = &mut written_refs.subst.attempts;
+        while let Some(t) = templates.info(attempts.templates) {
+            attempts.templates += 1;
+            for p in lists.iter::<DeclId>(templates.param_list(t.params).params) {
+                let _ = attempts.parameters.entry(p).or_insert(t.decl);
+            }
+        }
+        attempts.parameters.get(&parm).copied()
     }
 
     /// The template whose parameter list declares `parm`.
@@ -211,6 +237,8 @@ impl Ast {
         args: ArgListId,
         parameter: Option<DeclId>,
     ) {
+        // After a restore, before the unit makes a closure. No test needs it: a
+        // unit that repeats an attempt of the PCH makes its closures first.
         let unread = self.written_refs.subst.attempts.read as usize != self.exprs.lambdas.len();
         if unread {
             self.note_attempt_closure(None);
@@ -227,6 +255,7 @@ impl Ast {
         if !self.written_refs.subst.attempts.any() {
             return;
         }
+        // The parameter: as in `AttemptClosures::settle`.
         for d in std::iter::once(template).chain(parameter) {
             let first = self.first_attempt_decl(d, 0);
             if first != d {
@@ -252,6 +281,8 @@ impl Ast {
         let n = self.decls.get(d);
         let (kind, ctx) = (n.kind(), n.ctx());
         if let Some((_, info)) = self.spec_info(d) {
+            // The template differs for a call operator, the arguments for a
+            // template of the program.
             let (template, args) = (self.first(info.template), info.args);
             let args = self.types.canonical_args(args);
             let t = self.first_attempt_decl(template, depth + 1);
@@ -269,7 +300,8 @@ impl Ast {
                 | DeclKind::NonTypeTemplateParm
                 | DeclKind::TemplateTemplateParm
         ) {
-            let Some(t) = self.template_of_parameter(d) else { return d };
+            // Only for the parameter of an identity (`map_attempt_identity`).
+            let Some(t) = self.indexed_template_of_parameter(d) else { return d };
             let first = self.first_attempt_decl(t, depth + 1);
             if first == t {
                 return d;
@@ -293,12 +325,15 @@ impl Ast {
         if first == ctx {
             return d;
         }
+        // A class specialization can make its members in another order than
+        // the first one. No test does.
         if let Some(pattern) = self.instantiated_from(d)
             && let Some(x) = self.templates.find_member(first, self.first(pattern))
         {
             return x;
         }
-        // The members of a closure are made in one order.
+        // The members of a closure are made in one order, except the implicit
+        // ones, which are of another kind than the call operator.
         let same = |s: &Self, c: DeclId| -> Vec<DeclId> {
             s.members(c).filter(|&m| s.decls.get(m).kind() == kind).collect()
         };
@@ -321,14 +356,12 @@ impl Ast {
                     let x = self.first_attempt_type(q, depth + 1);
                     if x == q { a } else { TemplateArg::ty(x) }
                 }
-                ArgView::Value { ty, value } => {
-                    let x = self.first_attempt_type(ty, depth + 1);
-                    if x == ty { a } else { TemplateArg::value(x, value) }
-                }
                 ArgView::Pack(l) => {
                     let x = self.first_attempt_args(l, depth + 1);
                     if x == l { a } else { TemplateArg::pack(x) }
                 }
+                // A value holds its type, so one over a closure of the repeat
+                // is another value whatever type the argument has (WP-6011).
                 _ => a,
             })
             .collect();

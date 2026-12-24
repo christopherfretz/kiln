@@ -197,9 +197,9 @@ fn assert_misses(name: &str, hdr: &str, off: &[&str], on: &[&str], keys: &[&str]
     }
 }
 
-/// The name that fails has no entry. The failed attempt says so in both
-/// modes: with a key by the miss the key counts, without one by its line
-/// (spec/ast.md §18.9.4 "Misses", §18.14.8).
+/// The name that fails has no entry, and the key's header would print `...`
+/// for it. The failed attempt commits no key and says so by its line in both
+/// modes (spec/ast.md §18.9.4 "Misses", §18.14.3).
 #[test]
 fn a_failed_reflected_name_is_a_miss_with_keys_on_and_off() {
     let signature = "\
@@ -211,10 +211,8 @@ inline int use() { return f<int>((int *)nullptr); }
         "wp5613-miss-signature",
         signature,
         &["spec-miss  hdr.h:1:56 spec=f@hdr.h:1:34 frame=discarded-no-key"],
+        &["spec-miss  hdr.h:1:56 spec=f@hdr.h:1:34 frame=discarded-no-key"],
         &[],
-        &[
-            "keys  key=deduce:f(decltype((void)...) *) -> int template<type-parameter-0-0><int>#deduce/e1 rows=0 unaccounted=1 failed cert=0",
-        ],
     );
     let requirement = "\
 template <class T> constexpr int f(int (*)[requires { ^^T::size; } ? 1 : -1]) { return 1; }
@@ -225,10 +223,8 @@ inline int use() { return f<int>(nullptr); }
         "wp5613-miss-requirement",
         requirement,
         &["spec-miss  hdr.h:1:60 spec=f@hdr.h:1:34 frame=discarded-no-key"],
+        &["spec-miss  hdr.h:1:60 spec=f@hdr.h:1:34 frame=discarded-no-key"],
         &[],
-        &[
-            "keys  key=deduce:f(int (*)[requires { ...; } ? 1 : -1]) -> int template<type-parameter-0-0><int>#deduce/e1 rows=0 unaccounted=1 failed cert=0",
-        ],
     );
     // An attempt that makes a closure commits no key (WP-5696).
     let closure = "\
@@ -243,8 +239,8 @@ inline int use() { return f<int>((int *)nullptr); }
 }
 
 /// Such a name in a requirement leaves the substitution going, and the
-/// associated constraints reject the deduction. Its key counts the name,
-/// although nothing else was recorded.
+/// associated constraints reject the deduction. Where the header prints all of
+/// the template, the key counts the name.
 #[test]
 fn a_deduction_its_constraints_reject_counts_the_failed_name() {
     let hdr = "\
@@ -252,15 +248,26 @@ template <class T> constexpr int f(int (*)[requires { ^^T::nope; } ? 1 : 1]) req
 template <class T> constexpr int f(...) { return 0; }
 inline int use() { return f<int>(nullptr); }
 ";
-    assert_misses(
-        "wp5613-miss-rejected",
-        hdr,
-        &["spec-miss  hdr.h:1:60 spec=f@hdr.h:1:34 frame=discarded-no-key"],
-        &[],
-        &[
-            "keys  key=deduce:f(int (*)[requires { ...; } ? 1 : 1]) -> int template<type-parameter-0-0> requires((sizeof(type-parameter-0-0) == 99))<int>#CONSTRAINT/e1 rows=0 unaccounted=1 failed cert=0",
-        ],
-    );
+    let line = ["spec-miss  hdr.h:1:60 spec=f@hdr.h:1:34 frame=discarded-no-key"];
+    assert_misses("wp5613-miss-rejected", hdr, &line, &line, &[]);
+    let hdr = "\
+template <class T> T dv();
+template <class T, int = sizeof(int[requires { dv<T *>()->T::nope::~nope(); } ? 1 : 1])>
+constexpr int f(int) requires (sizeof(T) == 99) { return 1; }
+template <class T> constexpr int f(...) { return 0; }
+inline int use() { return f<int>(0); }
+";
+    for level in LEVELS {
+        let dump = dump_each_way("wp5613-rejected", &["-std=c++20"], level, true, hdr);
+        let keys = lines(&dump, " rows=");
+        assert_eq!(keys.len(), 1, "{level}:\n{dump}");
+        assert!(keys[0].starts_with("keys  key=deduce:f(int) -> int "), "{level}: {}", keys[0]);
+        assert!(
+            keys[0].ends_with("/e1 rows=2 unaccounted=1 failed cert=0"),
+            "{level}: {}",
+            keys[0]
+        );
+    }
 }
 
 /// A requirement around the name changes neither miss: the completed match
@@ -316,18 +323,21 @@ inline int use() { return f<S>(0) + f<S>(0); }
 /// The three ways a call of a function template can fail inside a closure of
 /// its signature: a name no row can hold, a reflected name, a member name.
 /// The name, the language arguments, the return type and the key's account.
+///
+/// The first two have none: the header of a key would name the closure by its
+/// number only (§18.14.3).
 const FAILED_CALLS: [(&str, &[&str], &str, &str); 3] = [
     (
         "lost",
         &["-std=c++20"],
         "decltype([]<class U>(U) -> decltype(sizeof(int[requires { dv<U *>()->U::nope::~nope(); } ? 1 : -1])) { return 0; }(t))",
-        "rows=2 unaccounted=1 failed cert=0",
+        "",
     ),
     (
         "reflect",
         &["-std=c++26", "-freflection"],
         "decltype([]<class U>(U) -> decltype((void)^^U::nope, 0) { return 0; }(t))",
-        "rows=0 unaccounted=1 failed cert=0",
+        "",
     ),
     (
         "member",
@@ -373,9 +383,11 @@ fn equal_failed_calls_share_one_key() {
             let one = dump_each_way(&format!("{test}-1"), std, level, true, &hdr(single));
             let one = key_lines(&one);
             let rows: Vec<_> = one.iter().filter(|l| l.contains(" rows=")).collect();
-            assert_eq!(rows.len(), 1, "{name} {level}:\n{one:#?}");
-            assert!(rows[0].ends_with(&format!("#signature/e0 {account}")), "{level}: {}", rows[0]);
-            assert!(rows[0].starts_with("keys  key=deduce:f<S>("), "{level}: {}", rows[0]);
+            assert_eq!(rows.len(), usize::from(!account.is_empty()), "{name} {level}:\n{one:#?}");
+            for row in rows {
+                assert!(row.ends_with(&format!("#signature/e0 {account}")), "{level}: {row}");
+                assert!(row.starts_with("keys  key=deduce:f<S>("), "{level}: {row}");
+            }
             // All in the header, then one there and two after it.
             let three = dump_each_way(&format!("{test}-3"), std, level, true, &hdr(thrice));
             assert_eq!(key_lines(&three), one, "{name} {level}, three calls");
@@ -383,6 +395,30 @@ fn equal_failed_calls_share_one_key() {
             let split = dump_split(&format!("{test}-s"), std, level, true, &hdr(single), &main);
             assert_eq!(key_lines(&split), one, "{name} {level}, calls on both sides");
         }
+    }
+}
+
+/// The closure in the head of a lambda is read before the lambda's template
+/// exists when the unit's own call makes it, and after that when it comes from
+/// a PCH: the calls on both sides still share one key.
+#[test]
+fn a_closure_in_a_lambdas_head_is_found_after_a_restore() {
+    let hdr = |calls: &str| {
+        format!(
+            "struct S {{ int size; }};\n\
+             template <class T> auto f(T t) -> decltype([]<class U, class V = \
+             decltype([](U *) {{ return 0; }})>(U u) -> decltype(u.nope) {{}}(t));\n\
+             constexpr int f(...) {{ return 0; }}\n\
+             inline int use() {{ return {calls}; }}\n"
+        )
+    };
+    let (single, main) = (hdr("f(S{})"), "int main() { return f(S{}) + use(); }\n");
+    for level in LEVELS {
+        let std = &["-std=c++20"];
+        let one = dump_each_way("wp5613-head-1", std, level, true, &single);
+        assert!(!key_lines(&one).is_empty(), "{level}:\n{one}");
+        let split = dump_split("wp5613-head-s", std, level, true, &single, main);
+        assert_eq!(key_lines(&split), key_lines(&one), "{level}, calls on both sides");
     }
 }
 
@@ -808,6 +844,207 @@ template <int = 0> struct D0 {};
                 let (dump, _) = run(&dir, &args);
                 assert!(!lines(&dump, "keys  key=").is_empty(), "{file} {level}");
             }
+        }
+    }
+}
+
+/// Two overloads can differ only in a part that a key's header has no form
+/// for: `...` for the operand of `^^`, a splice or a `throw`, and a closure's
+/// ordinal for its body. An attempt that fails on a name no row can hold
+/// commits no key there, and the name keeps its line.
+#[test]
+fn attempts_whose_header_is_not_their_own_commit_no_key() {
+    // The differing expressions; `%N` is `na` or `nb`.
+    const FORMS: [&str; 12] = [
+        "(void)^^T::%N, 0",
+        "sizeof(int[requires { ^^T::%N; } ? 1 : -1])",
+        "(void)[:^^T::%N:], 0",
+        "(void)^^T::template %N<int>, 0",
+        "(void)^^T::~%N, 0",
+        "(void)^^T::na, (void)(int[]){sizeof(%N)}, 0",
+        "(void)^^T::na, (void)(T() ?: sizeof(%N)), 0",
+        "(void)^^T::na, (throw sizeof(%N)), 0",
+        // The attempt ends before it makes the closure.
+        "(void)^^T::na, [] { return sizeof(%N); }, 0",
+        "[]<class U>(U) -> decltype((void)^^U::%N, 0) { return 0; }(dv<T>())",
+        "[]<class U>(U) -> decltype((void)^^U::na, 0) { return sizeof(%N); }(dv<T>())",
+        "[]<class U>(U) -> decltype(sizeof(int[requires { dv<U *>()->U::%N::~%N(); } ? 1 : -1])) \
+         { return 0; }(dv<T>())",
+    ];
+    // Where the signature has it.
+    const PLACES: [&str; 5] = [
+        "template <class T> constexpr int f(T, decltype(%E) = 0) { return 1; }",
+        "template <class T> constexpr auto f(T) -> decltype(%E) { return 1; }",
+        "template <class T, decltype(%E) = 0> constexpr int f(T) { return 1; }",
+        "template <class T> constexpr int f(T, int (*)(decltype(%E)) = 0) { return 1; }",
+        "template <class T> constexpr int f(T) requires (sizeof(%E) > 0) { return 1; }",
+    ];
+    let dir = scratch("wp5613-shared-header");
+    for (i, form) in FORMS.into_iter().enumerate() {
+        for (j, place) in PLACES.into_iter().enumerate() {
+            let one = |n: &str| place.replace("%E", &form.replace("%N", n));
+            let text = format!(
+                "template <class T> T dv();\nstruct S {{ int size; }};\n\
+                 struct na {{ int a; }};\nstruct nb {{ int a, b; }};\n{}\n{}\n\
+                 constexpr int f(...) {{ return 0; }}\n\
+                 static_assert(f(S{{}}) == 0);\nstatic_assert(f(S{{}}) == 0);\n",
+                one("na"),
+                one("nb"),
+            );
+            let file = format!("h{i}-{j}.cpp");
+            std::fs::write(dir.join(&file), text).unwrap();
+            for level in LEVELS {
+                // A constraint has its own key. At level 19 it is checked after
+                // the signature, and the attempt that fails on it still
+                // commits one with this header (WP-5665).
+                if j == 4 && matches!(i, 5 | 7) && level != LEVELS[0] {
+                    continue;
+                }
+                let std = ["-std=c++26", "-freflection", level, "-fsyntax-only"];
+                let (dump, _) = run(&dir, &[&std[..], &[REFS, KEYS, DUMP, &file]].concat());
+                if j != 4 {
+                    assert!(!dump.contains("keys  key=deduce:f("), "{file} {level}:\n{dump}");
+                    assert!(dump.contains("frame=discarded-no-key"), "{file} {level}:\n{dump}");
+                }
+            }
+        }
+    }
+}
+
+/// The mark of a failed reflected name is of the attempt it failed in. Each
+/// `q` and `Q` here goes on after a nested attempt that failed so, and then
+/// fails on a name of its own: it keeps its key, although the header prints
+/// `...` for the `throw`.
+#[test]
+fn a_failed_reflected_name_in_a_nested_attempt_leaves_the_outer_key() {
+    const NESTED: [&str; 3] = [
+        "template <class X> auto g(X) -> decltype((void)^^X::na, 1);\nconstexpr char g(...) { return 0; }",
+        "template <class X> auto g(X) -> decltype(sizeof(int[requires { ^^X::na; } ? 1 : -1]));\n\
+         constexpr char g(...) { return 0; }",
+        "template <class X, class = void> struct P { using type = char; };\n\
+         template <class X> struct P<X, decltype((void)^^X::na)> { using type = int; };\n\
+         template <class X> auto g(X) -> typename P<X>::type;",
+    ];
+    // In an overload set, and in a requirement that catches it.
+    const USES: [&str; 2] =
+        ["(void)g(dv<T>())", "(void)sizeof(int[requires { g(dv<T>()); } ? 1 : -1])"];
+    let dir = scratch("wp5613-nested-reflection");
+    for (i, nested) in NESTED.into_iter().enumerate() {
+        for (j, used) in USES.into_iter().enumerate() {
+            let text = format!(
+                "template <class T> T dv();\nstruct S {{ int size; }};\n{nested}\n\
+                 template <class T> auto q(T t) -> decltype({used}, (throw 0), t.nope);\n\
+                 constexpr int q(...) {{ return 0; }}\nstatic_assert(q(S{{}}) == 0);\n\
+                 template <class T, class = void> struct Q {{}};\n\
+                 template <class T> struct Q<T, decltype({used}, (throw 0), (void)T::nope)> {{}};\n\
+                 Q<S> o;\n"
+            );
+            let file = format!("n{i}-{j}.cpp");
+            std::fs::write(dir.join(&file), text).unwrap();
+            for level in LEVELS {
+                let std = ["-std=c++26", "-freflection", level, "-fsyntax-only"];
+                let (dump, _) = run(&dir, &[&std[..], &[REFS, KEYS, DUMP, &file]].concat());
+                assert!(!dump.contains("keys  key=deduce:g("), "{file} {level}:\n{dump}");
+                for key in ["deduce:q(", "partial:Q@"] {
+                    let row = lines(&dump, &format!("keys  key={key}"));
+                    let row: Vec<_> = row.iter().filter(|r| r.contains(" rows=")).collect();
+                    assert_eq!(row.len(), 1, "{file} {level} {key}:\n{dump}");
+                    assert!(row[0].contains(" failed cert=0"), "{file} {level}: {}", row[0]);
+                }
+            }
+        }
+    }
+}
+
+/// The answer of each of these depends on an attempt without a key, whose name
+/// is in no table: the caller's key counts a miss and is no certificate
+/// (spec/ast.md §18.14.12).
+#[test]
+fn the_caller_of_an_attempt_without_a_key_counts_a_miss() {
+    // What ends the attempt.
+    const ENDS: [&str; 6] = [
+        "(void)^^X::na",
+        "(void)[:^^X::na:]",
+        "(void)^^X::na, [] {}",
+        "[] {}, (void)^^X::na",
+        "(void)^^X::size, (void)sizeof(int[requires { ^^X::na; } ? 1 : -1])",
+        "[]<class U>(U) -> decltype((void)^^U::na) {}(dv<X>())",
+    ];
+    const ATTEMPTS: [&str; 2] = [
+        "template <class X> auto g(X) -> decltype(%E, 1);\nconstexpr char g(...) { return 0; }",
+        "template <class X, class = void> struct P { using type = char; };\n\
+         template <class X> struct P<X, decltype(%E, void())> { using type = int; };\n\
+         template <class X> auto g(X) -> typename P<X>::type;",
+    ];
+    const CALLERS: [(&str, &str); 6] = [
+        ("alias:", "template <class T> using A = decltype(g(dv<T>()));\nA<S> a;"),
+        ("default:", "template <class T, class U = decltype(g(dv<T>()))> struct Q {};\nQ<S> q;"),
+        ("nttp-type:", "template <class T, decltype(g(dv<T>())) N = 0> struct Q {};\nQ<S> q;"),
+        ("sat:", "template <class T> concept K = sizeof(g(dv<T>())) == 1;\nstatic_assert(K<S>);"),
+        (
+            "partial:Q",
+            "template <class T, class = void> struct Q;\n\
+             template <class T> struct Q<T, decltype((void)g(dv<T>()))> {};\nQ<S> q;",
+        ),
+        (
+            "deduce:q",
+            "template <class T> auto q(T t) -> decltype(g(t), t.nope);\n\
+             constexpr int q(...) { return 0; }\nstatic_assert(q(S{}) == 0);",
+        ),
+    ];
+    let dir = scratch("wp5613-lost-attempt");
+    for (i, end) in ENDS.into_iter().enumerate() {
+        for (j, attempt) in ATTEMPTS.into_iter().enumerate() {
+            for (k, (key, caller)) in CALLERS.into_iter().enumerate() {
+                let text = format!(
+                    "template <class T> T dv();\nstruct S {{ int size; }};\n{}\n{caller}\n",
+                    attempt.replace("%E", end)
+                );
+                let file = format!("c{i}-{j}-{k}.cpp");
+                std::fs::write(dir.join(&file), text).unwrap();
+                for level in LEVELS {
+                    let std = ["-std=c++26", "-freflection", level, "-fsyntax-only"];
+                    let (dump, _) = run(&dir, &[&std[..], &[REFS, KEYS, DUMP, &file]].concat());
+                    let row = lines(&dump, &format!("keys  key={key}"));
+                    let row = row.iter().find(|r| r.contains(" rows="));
+                    // An attempt that makes a closure has none (WP-5696).
+                    if key == "deduce:q" && matches!(i, 3 | 5) {
+                        assert!(row.is_none(), "{file} {level}:\n{dump}");
+                        continue;
+                    }
+                    let Some(row) = row else { panic!("{file} {level}: no key\n{dump}") };
+                    assert!(row.contains(" unaccounted=1 "), "{file} {level}: {row}");
+                    assert!(row.ends_with("cert=0"), "{file} {level}: {row}");
+                }
+            }
+        }
+    }
+}
+
+/// Pins a known gap (WP-6011): an equal second attempt marks the key
+/// `diverged` when a row of it names a specialization over the attempt's own
+/// closure (`fr<closure>`), although nothing changed between the two calls.
+#[test]
+fn an_equal_attempt_with_a_row_over_its_closure_marks_the_key() {
+    let once = "inline int use() { return f(S{}); }";
+    // Two calls in one full-expression would be one attempt.
+    let twice = format!("{once}\ninline int again() {{ return f(S{{}}); }}");
+    for (calls, account) in
+        [(once, "rows=1 unaccounted=0 cert=1"), (&*twice, "rows=1 unaccounted=1 diverged cert=0")]
+    {
+        let hdr = format!(
+            "struct S {{ int size; }};\n\
+             template <class A> int fr(A);\n\
+             template <class X> struct D {{ template <class Z> requires (sizeof(fr(X())) > 0) static int g(Z); }};\n\
+             template <class T> auto f(T t) -> decltype(D<decltype([](auto p) {{ return p; }})>::g(t), t.nope);\n\
+             constexpr int f(...) {{ return 0; }}\n{calls}\n"
+        );
+        for level in LEVELS {
+            let dump = dump_each_way("wp5613-own-row", &["-std=c++20"], level, true, &hdr);
+            let rows = lines(&dump, " rows=");
+            assert_eq!(rows.len(), 1, "{level} {calls}:\n{dump}");
+            assert!(rows[0].starts_with("keys  key=sat:D<"), "{level}: {}", rows[0]);
+            assert!(rows[0].ends_with(account), "{level} {calls}: {}", rows[0]);
         }
     }
 }

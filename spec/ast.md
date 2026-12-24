@@ -19418,16 +19418,22 @@ arguments do **not** guarantee the same substitution run: point-of-use lookup
 completion, or fresh closure creation can change bindings, outcomes, or roots
 across repeated runs of the same concrete or dependent identity (§18.14.3,
 §18.14.12, WP-4665).
-An identity names the program's entities, not the evaluations that reach
-them. A deduction that fails on a function template's signature runs again
-at the next call with the same arguments, and each run makes the closures
-written in the signature anew. A closure's identity in a key is therefore
-the function template, the canonical arguments of the attempt, the
-lambda-expression and which of the closures the signature makes from it:
-a closure of a repeat stands for the first attempt's, also where it is in
-the arguments of the key, and the attempts share one key
-(`kiln_ast::written_refs::attempts`, WP-5613). The map is derived from the
-closures' owners, so nothing of it is carried in a snapshot or an image.
+A deduction that fails on a function template's signature runs again at
+the next call with the same arguments, and each run makes the closures
+written in the signature anew. In a key such a closure is identified by the
+function template, the canonical arguments of the attempt, the
+lambda-expression and which of the closures the signature makes from it, so
+that a closure of a repeat stands for the first attempt's and a key that
+names it is the first attempt's key (`kiln_ast::written_refs::attempts`,
+WP-5613). The arguments of a key are followed through class types, their
+template arguments and members, pointers, references, arrays, pointers to
+members, function types and packs. They are not followed through the value
+of a non-type argument, a template template argument, an enumeration, or a
+declaration in the closure's body: two equal attempts then have two keys
+with one header, which the header check rejects (WP-6011). A closure that
+belongs to the pattern, as one in a parameter's type can, has a new ordinal
+in every attempt (WP-5677). The map is derived from the closures' owners, so
+nothing of it is carried in a snapshot or an image.
 Keys generally use concrete arguments. Default and alias substitutions
 can also record a completed definition-time run with dependent
 arguments; a later concrete substitution records its own key. The rules
@@ -19777,7 +19783,18 @@ substitution in progress, each with a private row buffer
   its constraints reject it and the poison is all it recorded. A poisoned
   `Alias`, `DefaultArg` or `NttpType` that completes commits its key with the
   miss counted, because the completion verifier below requires a key
-  (WP-5613).
+  (WP-5613). A `PartialMatch` or `Deduction` that is poisoned, or in which a
+  reflect-expression did not resolve, commits no key where another identity
+  can have its header: where the header prints `...` for an expression that
+  has no printed form (the operand of `^^`, a splice, a compound literal, a
+  `throw`), or a closure by its ordinal. The name that failed, or a closure
+  that the attempt ends before making, can be the only difference between two
+  overloads. An attempt that goes on after a nested one failed so keeps its
+  own key. The attempt without a key keeps its `discarded-no-key` misses and
+  always charges its recording caller one miss, since what it read is in no
+  key. With no such caller nothing is charged and nothing is wrong.
+  The `...` of a pack expansion, a fold or a variadic parameter list is a part
+  of the header and withholds nothing.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
@@ -22369,8 +22386,8 @@ miss) but commits no key although none of a new closure, a diagnosed error,
 the depth limit, dependent arguments, a shadow replay or the attempt-key
 table limit applies — that is, it lost its key to a recording gap — charges
 one miss to its recording enclosing key. A poisoned scope is no such gap: its
-key is committed with the miss (§18.14.3), as an attempt with no enclosing key
-has none to charge (WP-5613). A `Failed` key carries its reached rows
+key is committed with the miss, or withheld because its header is not its own
+(§18.14.3, WP-5613). A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
 unqualified call can carry its ADL set. The `found` field records the
@@ -22619,7 +22636,8 @@ written argument it checked. A pass at the identity its own attempt
 ended at is left to that attempt's repeat comparison. The attempts of a
 template whose signature holds a closure follow the same rule: one that
 differs from the first (a class completed in between) marks the shared key
-of §18.14.1 `diverged` (WP-5613). With every
+of §18.14.1 `diverged` (WP-5613). An equal repeat can mark it too, when a row
+or the root names a specialization over the repeat's own closure (WP-6011). With every
 argument explicit under `-fclang-compat` 22 and later, the
 explicit-argument pass shares its identity with the associated
 constraint check that follows, so only that check records it. A

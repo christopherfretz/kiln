@@ -43,6 +43,9 @@ fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
         || (part == RegionPart::Constraint && entry.would_be_dependent())
 }
 
+/// `d` with the first attempt's entities. A key scope settles its delegations
+/// when it closes; the calls here are for one that was added later or that no
+/// scope held, which no test has.
 fn settled_delegation(attempts: &AttemptClosures, d: SubstDelegation) -> SubstDelegation {
     let (template, args, extra) = attempts.settle(d.kind, d.template, d.args, d.extra);
     SubstDelegation { template, args, extra, ..d }
@@ -291,6 +294,8 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
+        // As the committed keys that the pass is compared with. No test has a
+        // pass of a repeat that contradicts one.
         let (template, args, _) =
             self.subst.attempts.settle(SubstKind::Deduction, template, args, extra);
         let pass = SubstDelegation { kind: SubstKind::Deduction, template, args, extra };
@@ -314,6 +319,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
+        // As in `note_deduction_passed`.
         let (template, args, _) =
             self.subst.attempts.settle(SubstKind::Deduction, template, args, extra);
         let rec = SubstDelegation {
@@ -3476,6 +3482,26 @@ impl WrittenRefs {
             }
             let _ = write!(out, "/e{}", d.explicit_count);
         }
+    }
+
+    /// Whether the header of a key with this identity has a part known to
+    /// say less than the identity: the printer's `...` for an expression it
+    /// cannot print (`^^T::a`), or a closure's ordinal, which is the same in
+    /// two signatures that differ only in the lambda-expression (§18.14.3,
+    /// WP-5613). A header with neither can still be another identity's.
+    #[must_use]
+    pub fn subst_header_has_shared_part(
+        ast: &crate::Ast,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+    ) -> bool {
+        let shared = std::cell::Cell::new(false);
+        let names = crate::diag_names::DiagNames::of_ast(ast).noting_shared_part(&shared);
+        let identity = (kind, template, ast.types.canonical_args(args), extra);
+        Self::write_key_identity(identity, ast, &names, &|_| String::new(), &mut String::new());
+        shared.get()
     }
 
     /// The keyed lines of entry `r` (`rows`), each starting with `head`

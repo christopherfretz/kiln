@@ -3357,7 +3357,7 @@ impl Sema<'_, '_> {
 
     /// WP-4979: a failed function template deduction or partial
     /// specialization match whose scope buffered evidence and whose key was
-    /// lost only to a recording gap ([`Sema::key_scope_droppable`]) charges
+    /// lost only to a recording gap ([`Sema::key_scope_lost_attempt`]) charges
     /// the key whose answer depended on it. One that did neither is lost: no
     /// key, no miss on an enclosing key, and the unit's keys still claim to be
     /// complete.

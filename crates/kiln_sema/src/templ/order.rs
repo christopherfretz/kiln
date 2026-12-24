@@ -25,6 +25,7 @@ use crate::templ::args::LevelMode;
 use crate::templ::deduce::{DeducedArgs, DeferredNttpType, TdfFlags, Tdk};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
+use crate::written_keys::LostAttempt;
 
 /// A partial specialization that matched, with its deduced arguments.
 #[derive(Clone, Copy, Debug)]
@@ -244,10 +245,9 @@ impl Sema<'_, '_> {
             None => None,
         };
         let keys_before = self.ast.written_refs.subst_key_len();
-        let droppable = key.is_some_and(|k| {
-            let stable = self.ast.exprs.lambdas.len() == lambdas;
-            self.key_scope_droppable(k, stable, Some(canonical))
-        });
+        let stable =
+            key.is_some_and(|k| r.is_some() || self.key_scope_stable(k, lambdas, Some(canonical)));
+        let lost_attempt = key.map(|k| self.key_scope_lost_attempt(k, stable, Some(canonical)));
         let key = key.and_then(|k| {
             let failure = r.is_none().then(|| {
                 let reason = if matched_args {
@@ -266,7 +266,7 @@ impl Sema<'_, '_> {
                 let reached = lookup.as_ref().map_or(&[][..], |a| a.occurrences.as_slice());
                 (reason, reached)
             });
-            self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
+            self.close_partial_match_key(k, failure, stable)
         });
         if self.ast.written_refs.subst_keys_on() {
             if let Some(ak) = key.or_else(|| {
@@ -288,26 +288,22 @@ impl Sema<'_, '_> {
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
-            let dropped = droppable
-                && key.is_none()
-                && self
-                    .ast
-                    .written_refs
-                    .subst_key_of(
-                        kiln_ast::written_refs::SubstKind::PartialMatch,
-                        self.ast.first(partial),
-                        canonical,
-                        0,
-                    )
-                    .is_none();
+            let template = self.ast.first(partial);
+            let kind = kiln_ast::written_refs::SubstKind::PartialMatch;
+            // An earlier attempt's key accounts for one lost here, but not
+            // for the name that withheld this one's.
+            let lost_attempt = lost_attempt.filter(|&l| {
+                key.is_none()
+                    && (l == LostAttempt::Withheld
+                        || self
+                            .ast
+                            .written_refs
+                            .subst_key_of(kind, template, canonical, 0)
+                            .is_none())
+            });
             self.record_discarded_partial(lookup, key, caller, was_repeat);
-            if dropped {
-                self.note_dropped_attempt(
-                    kiln_ast::written_refs::SubstKind::PartialMatch,
-                    self.ast.first(partial),
-                    caller,
-                    poi,
-                );
+            if let Some(l) = lost_attempt {
+                self.charge_lost_attempt(l, kind, template, caller, poi);
             }
         }
         r

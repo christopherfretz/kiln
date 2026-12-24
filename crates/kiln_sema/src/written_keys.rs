@@ -772,6 +772,18 @@ pub(crate) enum CloseKind<'a> {
     Aborted,
 }
 
+/// What a failed attempt without a key owes its caller
+/// ([`Sema::key_scope_lost_attempt`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LostAttempt {
+    /// Nothing: it has no evidence, or its result is unfit for any key.
+    Unfit,
+    /// A miss: it lost a name no row can hold, and its key was withheld.
+    Withheld,
+    /// A miss, and without a caller to charge it is a verifier fault.
+    Dropped,
+}
+
 /// How a function template `Deduction` key scope ended (spec/ast.md §18.14.12).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DeductionClose<'a> {
@@ -1121,6 +1133,10 @@ pub(crate) struct KeyScope {
     deferred_parent: Option<KeyScopeId>,
     /// A name of the pattern failed to resolve: the substitution fails.
     pub(crate) poisoned: bool,
+    /// A reflect-expression of the attempt did not resolve (`^^T::a`): its
+    /// name has no row, and no form in the key's header
+    /// ([`Sema::key_scope_stable`]).
+    reflection_failed: bool,
     /// The substitution completed, but no canonical root was found for it:
     /// it commits no key.
     root_missing: bool,
@@ -1483,6 +1499,7 @@ impl KeyScope {
     /// name depends on it, so the miss of the value stands for the name
     /// (§18.9.4 "Misses", WP-5613).
     fn count_name_misses(&mut self) {
+        // A scope with two misses keeps both.
         if std::mem::take(&mut self.name_misses) != 0 && !self.has_miss() {
             self.misses = 1;
         }
@@ -2888,6 +2905,7 @@ impl Sema<'_, '_> {
             shadow_failed,
             deferred_parent: None,
             poisoned: false,
+            reflection_failed: false,
             root_missing: false,
             repeats_attempt: false,
             errors: self.diags.error_count(),
@@ -2995,6 +3013,7 @@ impl Sema<'_, '_> {
             shadow_failed: false,
             deferred_parent: None,
             poisoned: false,
+            reflection_failed: false,
             root_missing: false,
             repeats_attempt: false,
             errors: self.diags.error_count(),
@@ -3070,19 +3089,45 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Whether open scope `id` can lose its key only to a recording gap
-    /// (WP-4979): it buffered evidence, and none of the reasons that make an
-    /// attempt's result unfit for a key applies — a new closure (`!stable`),
-    /// a diagnosed error, the instantiation depth limit, dependent `args`, a
-    /// shadow replay, or the attempt-key table limit (§18.14.12). Such an
-    /// attempt that still commits no key must charge its caller.
-    pub(crate) fn key_scope_droppable(
+    /// Whether the failed attempt of open scope `id` with the arguments
+    /// `args` can have a key: it made no closure since `lambdas` were made,
+    /// whose transient types cannot identify a replay's result, and, if it
+    /// lost a name no row can hold, its key's header has no part that another
+    /// key's can share. Such a name can be the only difference between
+    /// two overloads, and the header has no form for it (`^^T::a` and
+    /// `^^T::b`, §18.14.3, WP-5613).
+    pub(crate) fn key_scope_stable(
+        &self,
+        id: KeyScopeId,
+        lambdas: usize,
+        args: Option<ArgListId>,
+    ) -> bool {
+        self.ast.exprs.lambdas.len() == lambdas
+            && self.key_scopes.scopes.get(id.0 as usize).zip(args).is_none_or(|(s, args)| {
+                !(s.poisoned || s.reflection_failed)
+                    || !WrittenRefs::subst_header_has_shared_part(
+                        &self.ast, s.kind, s.template, args, s.extra,
+                    )
+            })
+    }
+
+    /// What the failed attempt of open scope `id` owes its caller if it
+    /// commits no key. It owes nothing without evidence, or when its result is
+    /// unfit for a key: a diagnosed error, the instantiation depth limit,
+    /// dependent `args`, a shadow replay, or the attempt-key table limit
+    /// (§18.14.12). Otherwise only a recording gap can lose the key of a
+    /// `stable` attempt ([`Self::key_scope_stable`], WP-4979); one that is not
+    /// stable is withheld on purpose, and the name it lost is in no key.
+    pub(crate) fn key_scope_lost_attempt(
         &self,
         id: KeyScopeId,
         stable: bool,
         args: Option<ArgListId>,
-    ) -> bool {
-        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return false };
+    ) -> LostAttempt {
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return LostAttempt::Unfit };
+        // The names that resolved too: they decide only for an attempt without
+        // a row or a child whose key a recording gap drops, and no test drops
+        // one.
         let has_evidence = !s.rows.is_empty()
             || !s.delegations.is_empty()
             || s.all_misses() != 0
@@ -3093,14 +3138,42 @@ impl Sema<'_, '_> {
                 .arg_list_flags(a)
                 .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
         });
-        has_evidence
-            && stable
-            && !dependent
+        let fit = !dependent
             && !s.shadow_dependent
             && !self.inst.fatal
             && self.diags.error_count() == s.errors
             && self.key_scopes.shadow_alias_replays == 0
-            && !self.ast.written_refs.subst_attempt_limit_reached()
+            && !self.ast.written_refs.subst_attempt_limit_reached();
+        if fit && stable && has_evidence {
+            LostAttempt::Dropped
+        } else if fit && !stable && (s.poisoned || s.reflection_failed) {
+            LostAttempt::Withheld
+        } else {
+            LostAttempt::Unfit
+        }
+    }
+
+    /// Charges the caller of a failed attempt that committed no key what it
+    /// owes ([`Self::key_scope_lost_attempt`]).
+    pub(crate) fn charge_lost_attempt(
+        &mut self,
+        lost: LostAttempt,
+        kind: SubstKind,
+        template: DeclId,
+        caller: Option<KeyScopeMark>,
+        loc: Loc,
+    ) {
+        match lost {
+            LostAttempt::Unfit => {}
+            // Guards a caller that would look complete.
+            // `record_discarded_attempt` charges the same miss, but only for
+            // what the attempt itself noted, and not every place that marks a
+            // scope notes something there. No program is known that needs
+            // this charge: 4256 compiles of generated programs reach it
+            // (levels 22 and 19), and none differs without it.
+            LostAttempt::Withheld => self.note_rejected_deduction_miss(caller),
+            LostAttempt::Dropped => self.note_dropped_attempt(kind, template, caller, loc),
+        }
     }
 
     /// Reattaches an open default-argument key to the checking frame after
@@ -3263,8 +3336,8 @@ impl Sema<'_, '_> {
     }
 
     /// Close a partial match, with the occurrences seen by a discarded run.
-    /// Attempts that create closures can keep their ordinary misses: their
-    /// transient types cannot reliably identify the result of a replay.
+    /// An attempt that is not `stable` ([`Self::key_scope_stable`]) can keep
+    /// its ordinary misses.
     pub(crate) fn close_partial_match_key(
         &mut self,
         id: KeyScopeId,
@@ -3462,6 +3535,7 @@ impl Sema<'_, '_> {
         );
         let shadow =
             s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
+        // As `pre_withheld` in `finish_recorded_key`, for the names too.
         let x4_charge = s.mode == KeyMode::Record
             && !s.shadow_failed
             && !s.shadow_dependent
@@ -6642,6 +6716,7 @@ impl Sema<'_, '_> {
         let key = match close {
             DeductionClose::Succeeded => None,
             DeductionClose::Aborted => {
+                // The names too. Only the statistics count it.
                 if self.key_scopes.shadow_alias_replays == 0
                     && (!s.rows.is_empty() || !s.delegations.is_empty() || s.all_misses() != 0)
                 {
@@ -8497,6 +8572,7 @@ impl Sema<'_, '_> {
         if let Some(atom) = replayed
             && let Some(id) = self.written_key_scope()
         {
+            // The names too, as for the run that made the atom.
             let replayed_miss = atom.misses != 0
                 || atom.name_misses != 0
                 || atom.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
@@ -12795,6 +12871,7 @@ impl Sema<'_, '_> {
         match self.extent_holder() {
             ExtentHolder::Key(id) => {
                 let s = &self.key_scopes.scopes[id.0 as usize];
+                // The names too: their miss is counted when the scope closes.
                 (s.all_misses() != 0, s.delegations.len())
             }
             ExtentHolder::Extent => (self.key_scopes.extents.last().is_some_and(|e| e.missed), 0),
@@ -19260,6 +19337,10 @@ impl Sema<'_, '_> {
         let own =
             SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
         let first = refs.settled_delegation(own);
+        // The table settles an identity itself at a lookup and at a commit;
+        // the scope does it for what is compared with a committed key before
+        // that: its region, its identity, its children and its failed child.
+        // Only the children and the rows have a test.
         if s.region_decl == s.template {
             s.region_decl = first.template;
         }
@@ -19457,6 +19538,7 @@ impl Sema<'_, '_> {
             && matches!(s.kind, SubstKind::Alias | SubstKind::DefaultArg | SubstKind::NttpType)
         {
             s.misses = s.misses.saturating_add(1);
+            // A repeat with more misses than its key is not that key's run.
             s.poisoned = existing.is_some_and(|k| s.misses > self.ast.written_refs.subst_misses(k));
         }
     }
@@ -19487,6 +19569,8 @@ impl Sema<'_, '_> {
         let mut omit_parent_edge = false;
         let mut key = None;
         if complete {
+            // For the names too: the value is withheld below as well, but its
+            // reads would be charged first.
             let pre_withheld = !s.dependent_args
                 && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
                 && (s.has_miss() || s.name_misses != 0);
@@ -21581,6 +21665,8 @@ impl Sema<'_, '_> {
                 .zip(s.delegation_roles[mark.delegations_len..].iter().copied())
                 .collect(),
             misses,
+            // Kept apart, so that the scope that replays the atom counts them
+            // as the one that made it.
             name_misses: s.name_misses.saturating_sub(mark.name_misses),
         })
     }
@@ -21625,6 +21711,7 @@ impl Sema<'_, '_> {
         }
         s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
+        // The probe's names go with its misses; it runs again for the pack.
         s.name_misses = m.name_misses;
         s.undelivered_misses = m.undelivered_misses;
         if s.inst_given.len() > m.given_len {
@@ -22316,14 +22403,31 @@ impl Sema<'_, '_> {
     /// Poisons the active recording key scope when a failing site cannot record
     /// its name or qualifier prefix (WP-4254 / WP-4670 fail-closed backstop).
     pub(crate) fn poison_requirement_key_scope(&mut self) {
-        if !self.ast.written_refs.subst_keys_on() {
-            return;
+        if let Some(k) = self.unresolved_prefix_scope() {
+            self.key_scope_poison(k);
         }
-        let Some(id) = self.written_key_scope() else { return };
+    }
+
+    /// The active recording key scope, if a site that fails there can lose
+    /// its name: a failed attempt, or any scope in a requirement.
+    fn unresolved_prefix_scope(&self) -> Option<ScopeRef> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let id = self.written_key_scope()?;
         let serial = self.key_scopes.scopes[id.0 as usize].serial;
         let k = ScopeRef { index: id.0, serial, flags: 0 };
-        if self.records_unresolved_prefix(k) {
-            self.key_scope_poison(k);
+        self.records_unresolved_prefix(k).then_some(k)
+    }
+
+    /// Marks the active recording key scope: a reflect-expression of it did
+    /// not resolve. Only that scope, as with a poison: an attempt nested in it
+    /// has a scope and a mark of its own, which end with it.
+    pub(crate) fn note_failed_reflection(&mut self) {
+        if let Some(k) = self.unresolved_prefix_scope()
+            && self.key_scopes.recording(k).is_some()
+        {
+            self.key_scopes.scopes[k.index as usize].reflection_failed = true;
         }
     }
 
