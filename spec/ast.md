@@ -23555,7 +23555,11 @@ charged (WP-6354).
 A `->` that was not applied has no row. A `->` over an operand that failed is
 not reached. After an unqualified `->`, a template argument or a conversion
 type is substituted before the `->` is applied, so when it fails
-(`dv<S *>()->template g<typename T::type>()`) the attempt has no `->` row. A member access refused because a member of the current
+(`dv<S *>()->template g<typename T::type>()`) the attempt has no `->` row. The
+same holds for a destructor name behind a dependent qualifier
+(`dv<T>()->T::N::B::~B()`) and one whose last name was not found at the
+definition (`dv<T>()->N::M::~B()`). In all of these the `->` is a missing
+place, so the key is not complete. A member access refused because a member of the current
 instantiation is found in another class than at the definition
 ([temp.dep.type]/6: `dv<U>()->D::m`) or because its using-declarations expanded
 to nothing is refused before the `->` is applied: no row, and where the `->` is
