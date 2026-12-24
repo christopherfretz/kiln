@@ -49490,8 +49490,9 @@ extern template const bool cb<unsigned long>;",
             Some("var-init:cb<unsigned long>"),
         ),
         // A static data member of a class template specialization is an
-        // instantiated variable, and has no key to lead to.
-        ("", PARTIAL, "bool(SM<unsigned long>::v)", sat, false, None),
+        // instantiated variable, and has no key to lead to: a constraint
+        // that names one gets a satisfaction key for it.
+        ("using S8 = SM<unsigned long>;", PARTIAL, "bool(S8::v)", sat, false, None),
     ] {
         for compat in [19, 22] {
             for size in [1, 8] {
@@ -49522,12 +49523,12 @@ template <class T> constexpr bool dc = __is_constructible(T);
     }
 }
 
-/// WP-5753: what WP-5599 leaves as it was. A constraint that asks another
+/// WP-6056: what WP-5599 leaves as it was. A constraint that asks another
 /// concept, and one that calls a function whose default argument names the
 /// variable, have a certified key that does not lead to the variable, though
-/// the answer follows its value. A change here is WP-5753's to make.
+/// the answer follows its value. A change here is WP-6056's to make.
 #[test]
-fn wp5753_constraint_through_a_concept_or_a_default_argument() {
+fn wp6056_constraint_through_a_concept_or_a_default_argument() {
     for constraint in [
         "CC<int>",
         "!CC<int>",
@@ -49612,6 +49613,59 @@ template <class T> constexpr bool V = isp<T>::value;
                 .collect();
             got.sort();
             assert_eq!(got, places, "compat={compat}:\n{unit}\n{}", w.dump);
+        }
+    }
+}
+
+/// WP-5599: a type requirement in the initializer of a variable template
+/// checks the constraint of `S` inside a substitution without a place, so the
+/// satisfaction key is certified and has none, whether the constraint depends
+/// on a template parameter or not. In a concept, and where `S<int>` is
+/// written, it has a place. The key still leads to the variable, or holds its
+/// row.
+#[test]
+fn wp5599_type_requirement_in_a_variable_initializer_has_no_place() {
+    for (code, place) in [
+        (
+            "template <class T> constexpr bool h = requires { typename S<T>; }; bool b = h<int>;",
+            "unplaced reason=unswept:spec-replay",
+        ),
+        (
+            "template <class T> concept h = requires { typename S<T>; }; bool b = h<int>;",
+            "subst:sat:h@4:28<int>",
+        ),
+        ("S<int> b;", "written:template@4:1"),
+    ] {
+        for constraint in ["T", "unsigned long"] {
+            for compat in [19, 22] {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) >= 1; }};
+template <class T> constexpr bool V = isp<T>::value;
+template <class T> requires V<{constraint}> struct S {{ }};
+{code}
+"
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let sat: Vec<&str> =
+                    w.dump.lines().filter_map(|l| l.strip_prefix("keys  key=sat:S@")).collect();
+                let at = |p: &str| sat.iter().any(|l| l.contains(p));
+                assert!(
+                    at("<int>")
+                        && at(" cert=1")
+                        && sat.iter().any(|l| l
+                            .replace("t.cpp:", "")
+                            .ends_with(&format!("<int> place={place}"))),
+                    "compat={compat}:\n{unit}\n{}",
+                    w.dump
+                );
+                assert_eq!(
+                    at(&format!("delegation=var-init:V@2:35<{constraint}>")),
+                    constraint != "T",
+                    "compat={compat}:\n{unit}\n{}",
+                    w.dump
+                );
+            }
         }
     }
 }
@@ -49812,13 +49866,13 @@ constexpr bool a = z<int>;",
     }
 }
 
-/// WP-5753: what a constraint without a template parameter names besides a
+/// WP-6056: what a constraint without a template parameter names besides a
 /// variable that is instantiated has a written row at the constraint, and no
 /// path by key from the partial specialization's key: the key is certified
-/// (or, for a specialization that has no account, not certified) and leads
-/// to nothing that names the entity. A change here is WP-5753's to make.
+/// and leads to nothing that names the entity. A change here is WP-6056's to
+/// make. The last two rows are withheld (not certified) instead.
 #[test]
-fn wp5753_constraint_without_a_key_path() {
+fn wp6056_constraint_without_a_key_path() {
     use std::fmt::Write as _;
     // The declaration, the constraint, the spelling its row is on, and the
     // partial specialization's key with what it reaches (`!`: not certified).
@@ -49857,6 +49911,48 @@ fn wp5753_constraint_without_a_key_path() {
                 "{constraint} compat={compat}:\n{}",
                 w.dump
             );
+        }
+    }
+}
+
+/// WP-6056: a trait builtin that asks for a constructor whose constraint has
+/// no template parameter leaves a certified key with no row, delegation or
+/// charge: an edit of what the constraint reads changes the answer and
+/// nothing in the dump. A variable template specialization is the exception:
+/// its satisfaction key opens (WP-5599), so the edit shows.
+#[test]
+fn wp6056_constructor_constraint_asked_by_a_trait() {
+    for (decl, values, constraint, shows) in [
+        ("constexpr bool cv = @;", ["true ", "false"], "cv", false),
+        ("enum { en = @ };", ["1", "0"], "en == 1", false),
+        ("struct Z { char a[@]; };", ["1", "2"], "sizeof(Z) == 1", false),
+        ("struct Z { static constexpr bool v = @; };", ["true ", "false"], "Z::v", false),
+        ("constexpr bool fn() { return @; }", ["true ", "false"], "fn()", false),
+        ("constexpr bool fn(int i = @) { return i == 1; }", ["1", "2"], "fn()", false),
+        ("", ["1", "8"], "V<char>", true),
+        ("", ["1", "8"], "requires { requires V<char>; }", true),
+    ] {
+        for compat in [19, 22] {
+            let [a, b] = values.map(|v| {
+                let size = if decl.is_empty() { v } else { "1" };
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool V = isp<T>::value;
+{}
+template <class T> struct G {{ G() requires ({constraint}) {{ }} }};
+template <class T> constexpr bool dc = __is_constructible(T);
+const int r = dc<G<int>>;
+int answer[r ? 1 : 2];
+",
+                    decl.replace('@', v)
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let dc = w.certified("var-init:dc<G<int>>");
+                assert!(shows || dc == Some(true), "{unit}\n{}", w.dump);
+                w.dump
+            });
+            assert_eq!(a != b, shows, "{constraint} compat={compat}:\n{a}\n{b}");
         }
     }
 }
