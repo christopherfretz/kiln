@@ -410,9 +410,12 @@ tests/conformance/over.match.viable/p3-friend-constraint-access.cpp unrecorded-s
 tests/conformance/over.match.viable/select.cpp unrecorded-selection=3
 tests/conformance/over.oper/arrow-in-template-run.cpp unswept:spec-replay=13 unrecorded-selection=260
 tests/conformance/range.adaptors/gnu23-ranges-misc.cpp unswept:spec-replay=1 unrecorded-selection=312
+tests/conformance/range.adjacent/gnu23-ranges-adjacent.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/range.cartesian/gnu23-ranges-cartesian.cpp unswept:spec-replay=1 unrecorded-selection=287
 tests/conformance/range.chunk/gnu23-ranges-chunk.cpp unswept:spec-replay=1 unrecorded-selection=519
 tests/conformance/range.join.with/gnu23-ranges-join.cpp unswept:spec-replay=4 unrecorded-selection=333
-tests/conformance/range.zip/gnu23-ranges-zip.cpp unswept:spec-replay=1 unrecorded-selection=618
+tests/conformance/range.zip.transform/gnu23-ranges-zip-transform.cpp unswept:spec-replay=1 unrecorded-selection=313
+tests/conformance/range.zip/gnu23-ranges-zip.cpp unswept:spec-replay=1 unrecorded-selection=372
 tests/conformance/re.alg/regex-match-libcxx.cpp unswept:spec-replay=15 unrecorded-selection=452
 tests/conformance/re.alg/regex-match-libstdcxx.cpp unswept:spec-replay=32 unswept:hook=1 unrecorded-selection=463
 tests/conformance/re.alg/regex-match-libstdcxx16.cpp unswept:spec-replay=34 unswept:hook=1 unrecorded-selection=382

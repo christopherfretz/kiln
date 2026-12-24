@@ -24,7 +24,7 @@ load, libstdc++ 14). About half of that is clang, which compiles the programs
 as the oracle. Use a release kiln: a debug build compiles them about 13 times
 as slowly.
 
-**CI does not run this directory.** 15 more programs of the same set are in
+**CI does not run this directory.** 18 more programs of the same set are in
 `tests/conformance/` as `<section>/gnu23-*.cpp`, and every CI run takes those.
 
 ## What was measured, and what was not
@@ -37,7 +37,9 @@ as slowly.
   distribution draws or the shortest digits of a `std::float16_t`. The programs
   check a property there that holds for all of them, not the value.
 - **All of that was measured on x86-64. The programs of this directory were not
-  run on aarch64.** Of the 15 in `tests/conformance/`, 13 pass there. These 19
+  run on aarch64.** Of those in `tests/conformance/`, 12 passed there as they
+  are now, 2 need x86-64, and the 4 of `<ranges>` views `zip`, `zip_transform`,
+  `adjacent` and `cartesian_product` passed as one program. These 19
   programs of the set depend on the format of `long double`, on `__int128` or
   on `__float128`, so their output on aarch64 is unknown. They carry
   `requires: target-x86_64`: unmeasured there, not passing:
@@ -50,7 +52,7 @@ as slowly.
 - `<experimental/simd>` has no program yet: kiln does not compile it. Its
   programs are added after WP-5928.
 - `<experimental/contract>` has none either: GCC 16.1 no longer has the header.
-- Clang rejects 19 of the 161 programs of the set. Most need the extended
+- Clang rejects 19 of the 164 programs of the set. Most need the extended
   floating-point types (`std::float16_t` and the others), which it does not
   have. Each says so in a `skip(clang)` line.
 
