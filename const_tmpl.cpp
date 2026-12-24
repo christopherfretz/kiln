@@ -1,0 +1,1 @@
+extern "C" int printf(const char*,...); int n; int f(); template<class T> void never() { int f() __attribute__((const)); } int main() { int a = f(); int b = f(); printf("%d %d\n", b - a, n); } __attribute__((noinline)) int f() { return n++; }

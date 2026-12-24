@@ -1,0 +1,126 @@
+DIFF externC-block.weak                 kiln=f:W/.text | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-block.section              kiln=f:G/S | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-block.hidden               kiln=f:G/HID/.text | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-block.ctor                 kiln=f:G/.text CTOR | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-block.asm                  kiln=L:G/.text | clang=f:G/.text | g++14=L:G/.text
+DIFF externC-block-in-linkage.weak      kiln=f:W/.text | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-block-in-linkage.section   kiln=f:G/S | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-block-in-linkage.hidden    kiln=f:G/HID/.text | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-block-in-linkage.ctor      kiln=f:G/.text CTOR | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-block-in-linkage.asm       kiln=L:G/.text | clang=f:G/.text | g++14=L:G/.text
+     externC-block-first.weak           kiln=f:W/.text | clang=f:W/.text | g++14=f:W/.text
+     externC-block-first.section        kiln=f:G/S | clang=f:G/S | g++14=f:G/.text
+     externC-block-first.hidden         kiln=f:G/HID/.text | clang=f:G/HID/.text | g++14=f:G/HID/.text
+     externC-block-first.ctor           kiln=f:G/.text CTOR | clang=f:G/.text CTOR | g++14=f:G/.text
+     externC-block-first.asm            kiln=L:G/.text | clang=L:G/.text | g++14=L:G/.text
+DIFF externC-two-ns.weak                kiln=f:W/.text | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-two-ns.section             kiln=f:G/S | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-two-ns.hidden              kiln=f:G/HID/.text | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-two-ns.ctor                kiln=f:G/.text CTOR | clang=f:G/.text | g++14=f:G/.text
+DIFF externC-two-ns.asm                 kiln=L:G/.text | clang=f:G/.text | g++14=f:G/.text
+     externC-two-ns-decl.weak           kiln=f:W/.text | clang=f:W/.text | g++14=f:G/.text
+     externC-two-ns-decl.section        kiln=f:G/S | clang=f:G/S | g++14=f:G/.text
+     externC-two-ns-decl.hidden         kiln=f:G/HID/.text | clang=f:G/HID/.text | g++14=f:G/.text
+     externC-two-ns-decl.ctor           kiln=f:G/.text CTOR | clang=f:G/.text CTOR | g++14=f:G/.text
+     externC-two-ns-decl.asm            kiln=L:G/.text | clang=L:G/.text | g++14=L:G/.text
+DIFF ns-block.weak                      kiln=_ZN1N1fEv:W/.text | clang=_ZN1N1fEv:G/.text | g++14=_ZN1N1fEv:G/.text
+DIFF ns-block.section                   kiln=_ZN1N1fEv:G/S | clang=_ZN1N1fEv:G/.text | g++14=_ZN1N1fEv:G/.text
+DIFF ns-block.hidden                    kiln=_ZN1N1fEv:G/HID/.text | clang=_ZN1N1fEv:G/.text | g++14=_ZN1N1fEv:G/.text
+DIFF ns-block.ctor                      kiln=_ZN1N1fEv:G/.text CTOR | clang=_ZN1N1fEv:G/.text | g++14=_ZN1N1fEv:G/.text
+DIFF ns-block.asm                       kiln=L:G/.text | clang=_ZN1N1fEv:G/.text | g++14=L:G/.text
+DIFF inline-ns-block.weak               kiln=_ZN1N1V1fEv:W/.text | clang=_ZN1N1V1fEv:G/.text | g++14=_ZN1N1V1fEv:G/.text
+DIFF inline-ns-block.section            kiln=_ZN1N1V1fEv:G/S | clang=_ZN1N1V1fEv:G/.text | g++14=_ZN1N1V1fEv:G/.text
+DIFF inline-ns-block.hidden             kiln=_ZN1N1V1fEv:G/HID/.text | clang=_ZN1N1V1fEv:G/.text | g++14=_ZN1N1V1fEv:G/.text
+DIFF inline-ns-block.ctor               kiln=_ZN1N1V1fEv:G/.text CTOR | clang=_ZN1N1V1fEv:G/.text | g++14=_ZN1N1V1fEv:G/.text
+DIFF inline-ns-block.asm                kiln=L:G/.text | clang=_ZN1N1V1fEv:G/.text | g++14=_ZN1N1V1fEv:G/.text
+DIFF friend-qualified-ns.weak           kiln=_ZN1N1fEv:W/.text | clang=_ZN1N1fEv:G/.text | g++14=_ZN1N1fEv:W/.text
+DIFF friend-qualified-ns.section        kiln=_ZN1N1fEv:G/S | clang=_ZN1N1fEv:G/.text | g++14=_ZN1N1fEv:G/S
+DIFF friend-qualified-ns.hidden         kiln=_ZN1N1fEv:G/HID/.text | clang=_ZN1N1fEv:G/.text | g++14=_ZN1N1fEv:G/HID/.text
+DIFF friend-qualified-ns.ctor           kiln=_ZN1N1fEv:G/.text CTOR | clang=_ZN1N1fEv:G/.text | g++14=_ZN1N1fEv:G/.text
+     friend-qualified-ns.asm            kiln=_ZN1N1fEv:G/.text | clang=_ZN1N1fEv:G/.text | g++14=_ZN1N1fEv:G/.text
+DIFF friend-qualified-global.weak       kiln=_Z1fv:W/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:W/.text
+DIFF friend-qualified-global.section    kiln=_Z1fv:G/S | clang=_Z1fv:G/.text | g++14=_Z1fv:G/S
+DIFF friend-qualified-global.hidden     kiln=_Z1fv:G/HID/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/HID/.text
+DIFF friend-qualified-global.ctor       kiln=_Z1fv:G/.text CTOR | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+     friend-qualified-global.asm        kiln=_Z1fv:G/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF friend-member.weak                 kiln=_ZN1Q1fEv:W/.text | clang=_ZN1Q1fEv:G/.text | g++14=_ZN1Q1fEv:G/.text
+DIFF friend-member.section              kiln=_ZN1Q1fEv:G/S | clang=_ZN1Q1fEv:G/.text | g++14=_ZN1Q1fEv:G/.text
+DIFF friend-member.hidden               kiln=_ZN1Q1fEv:G/HID/.text | clang=_ZN1Q1fEv:G/.text | g++14=_ZN1Q1fEv:G/.text
+DIFF friend-member.ctor                 kiln=_ZN1Q1fEv:G/.text CTOR | clang=_ZN1Q1fEv:G/.text | g++14=_ZN1Q1fEv:G/.text
+     friend-member.asm                  kiln=_ZN1Q1fEv:G/.text | clang=_ZN1Q1fEv:G/.text | g++14=_ZN1Q1fEv:G/.text
+DIFF friend-member-spec.weak            kiln=.text._ZN1QIiE1fEv:L/.text _ZN1QIiE1fEv:W/.text | clang= | g++14=.text._ZN1QIiE1fEv:L/.text _ZN1QIiE1fEv:W/.text
+DIFF friend-member-spec.section         kiln=_ZN1QIiE1fEv:W/S | clang= | g++14=.text._ZN1QIiE1fEv:L/.text _ZN1QIiE1fEv:W/.text
+DIFF friend-member-spec.hidden          kiln=.text._ZN1QIiE1fEv:L/.text _ZN1QIiE1fEv:W/HID/.text | clang= | g++14=.text._ZN1QIiE1fEv:L/.text _ZN1QIiE1fEv:W/.text
+DIFF friend-member-spec.ctor            kiln=.text._ZN1QIiE1fEv:L/.text _ZN1QIiE1fEv:W/.text CTOR | clang= | g++14=.text._ZN1QIiE1fEv:L/.text _ZN1QIiE1fEv:W/.text
+DIFF friend-member-spec.asm             kiln=.text._ZN1QIiE1fEv:L/.text _ZN1QIiE1fEv:W/.text | clang= | g++14=.text._ZN1QIiE1fEv:L/.text _ZN1QIiE1fEv:W/.text
+     friend-with-body.weak              kiln=.text._Z1fv:L/.text _Z1fv:W/.text | clang=.text._Z1fv:L/.text _Z1fv:W/.text | g++14=.text._Z1fv:L/.text _Z1fv:W/.text
+     friend-with-body.section           kiln=_Z1fv:W/S | clang=_Z1fv:W/S | g++14=_Z1fv:W/S
+     friend-with-body.hidden            kiln=.text._Z1fv:L/.text _Z1fv:W/HID/.text | clang=.text._Z1fv:L/.text _Z1fv:W/HID/.text | g++14=.text._Z1fv:L/.text _Z1fv:W/HID/.text
+     friend-with-body.ctor              kiln=.text._Z1fv:L/.text _Z1fv:W/.text CTOR | clang=.text._Z1fv:L/.text _Z1fv:W/.text CTOR | g++14=.text._Z1fv:L/.text _Z1fv:W/.text
+DIFF friend-with-body.asm               kiln=.text._Z1fv:L/.text _Z1fv:W/.text | clang=L:W/.text | g++14=.text._Z1fv:L/.text _Z1fv:W/.text
+     friend-with-body-T.weak            kiln=.text._Z1fv:L/.text _Z1fv:W/.text | clang=.text._Z1fv:L/.text _Z1fv:W/.text | g++14=.text._Z1fv:L/.text _Z1fv:W/.text
+     friend-with-body-T.section         kiln=_Z1fv:W/S | clang=_Z1fv:W/S | g++14=_Z1fv:W/S !! g13 .text._Z1fv:L/.text _Z1fv:W/.text g16 _Z1fv:W/S
+DIFF friend-with-body-T.hidden          kiln=.text._Z1fv:L/.text _Z1fv:W/.text | clang=.text._Z1fv:L/.text _Z1fv:W/HID/.text | g++14=.text._Z1fv:L/.text _Z1fv:W/HID/.text
+     friend-with-body-T.ctor            kiln=.text._Z1fv:L/.text _Z1fv:W/.text CTOR | clang=.text._Z1fv:L/.text _Z1fv:W/.text CTOR | g++14=.text._Z1fv:L/.text _Z1fv:W/.text
+     friend-with-body-T.asm             kiln=.text._Z1fv:L/.text _Z1fv:W/.text | clang=.text._Z1fv:L/.text _Z1fv:W/.text | g++14=.text._Z1fv:L/.text _Z1fv:W/.text
+     friend-template.weak               kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+DIFF friend-template.section            kiln=_Z1fIiEiT_:W/S | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+DIFF friend-template.hidden             kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/HID/.text | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+DIFF friend-template.ctor               kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text CTOR | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+     friend-template.asm                kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+     friend-template-first.weak         kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+     friend-template-first.section      kiln=_Z1fIiEiT_:W/S | clang=_Z1fIiEiT_:W/S | g++14=_Z1fIiEiT_:W/S !! g13 .text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text g16 _Z1fIiEiT_:W/S
+     friend-template-first.hidden       kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/HID/.text | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/HID/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/HID/.text
+     friend-template-first.ctor         kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text CTOR | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text CTOR | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+DIFF friend-template-first.asm          kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | clang=L:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+     friend-template-T.weak             kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+DIFF friend-template-T.section          kiln=_Z1fIiEiT_:W/S | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+     friend-template-T.hidden           kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+DIFF friend-template-T.ctor             kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text CTOR | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+     friend-template-T.asm              kiln=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | clang=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text | g++14=.text._Z1fIiEiT_:L/.text _Z1fIiEiT_:W/.text
+DIFF friend-dependent.weak              kiln=_Z1fi:W/.text | clang=_Z1fi:G/.text | g++14=_Z1fi:W/.text
+DIFF friend-dependent.section           kiln=_Z1fi:G/S | clang=_Z1fi:G/.text | g++14=_Z1fi:G/S !! g13 _Z1fi:G/.text g16 _Z1fi:G/S
+     friend-dependent.hidden            kiln=_Z1fi:G/.text | clang=_Z1fi:G/.text | g++14=_Z1fi:G/.text
+DIFF friend-dependent.ctor              kiln=_Z1fi:G/.text CTOR | clang=_Z1fi:G/.text | g++14=_Z1fi:G/.text
+     friend-dependent.asm               kiln=_Z1fi:G/.text | clang=_Z1fi:G/.text | g++14=_Z1fi:G/.text
+     friend-dependent-first.weak        kiln=_Z1fi:W/.text | clang=_Z1fi:W/.text | g++14=_Z1fi:W/.text
+     friend-dependent-first.section     kiln=_Z1fi:G/S | clang=_Z1fi:G/S | g++14=_Z1fi:G/S !! g13 _Z1fi:G/.text g16 _Z1fi:G/S
+DIFF friend-dependent-first.hidden      kiln=_Z1fi:G/HID/.text | clang=_Z1fi:G/.text | g++14=_Z1fi:G/.text
+     friend-dependent-first.ctor        kiln=_Z1fi:G/.text CTOR | clang=_Z1fi:G/.text CTOR | g++14=_Z1fi:G/.text
+DIFF friend-dependent-first.asm         kiln=_Z1fi:G/.text | clang=L:G/.text | g++14=_Z1fi:G/.text
+DIFF block-dependent.weak               kiln=_Z1fi:W/.text | clang=_Z1fi:G/.text | g++14=_Z1fi:G/.text
+DIFF block-dependent.section            kiln=_Z1fi:G/S | clang=_Z1fi:G/.text | g++14=_Z1fi:G/.text
+     block-dependent.hidden             kiln=_Z1fi:G/.text | clang=_Z1fi:G/.text | g++14=_Z1fi:G/.text
+DIFF block-dependent.ctor               kiln=_Z1fi:G/.text CTOR | clang=_Z1fi:G/.text | g++14=_Z1fi:G/.text
+DIFF block-dependent.asm                kiln=L:G/.text | clang=_Z1fi:G/.text | g++14=_Z1fi:G/.text
+     block-dependent-first.weak         kiln=_Z1fi:W/.text | clang=_Z1fi:W/.text | g++14=
+     block-dependent-first.section      kiln=_Z1fi:G/S | clang=_Z1fi:G/S | g++14=
+     block-dependent-first.hidden       kiln=_Z1fi:G/.text | clang=_Z1fi:G/.text | g++14=
+     block-dependent-first.ctor         kiln=_Z1fi:G/.text CTOR | clang=_Z1fi:G/.text CTOR | g++14=_Z1fi:G/.text
+     block-dependent-first.asm          kiln=L:G/.text | clang=L:G/.text | g++14=
+DIFF block-constexpr.weak               kiln=_Z1fv:W/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF block-constexpr.section            kiln=_Z1fv:G/S | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF block-constexpr.hidden             kiln=_Z1fv:G/HID/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF block-constexpr.ctor               kiln=_Z1fv:G/.text CTOR | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF block-constexpr.asm                kiln=L:G/.text | clang=_Z1fv:G/.text | g++14=L:G/.text
+DIFF default-arg-lambda.weak            kiln=_Z1fv:W/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF default-arg-lambda.section         kiln=_Z1fv:G/S | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF default-arg-lambda.hidden          kiln=_Z1fv:G/HID/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF default-arg-lambda.ctor            kiln=_Z1fv:G/.text CTOR | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF default-arg-lambda.asm             kiln=L:G/.text | clang=_Z1fv:G/.text | g++14=L:G/.text
+DIFF nsdmi-lambda.weak                  kiln=_Z1fv:W/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF nsdmi-lambda.section               kiln=_Z1fv:G/S | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF nsdmi-lambda.hidden                kiln=_Z1fv:G/HID/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF nsdmi-lambda.ctor                  kiln=_Z1fv:G/.text CTOR | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF nsdmi-lambda.asm                   kiln=L:G/.text | clang=_Z1fv:G/.text | g++14=L:G/.text
+DIFF concept.weak                       kiln=_Z1fv:W/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF concept.section                    kiln=_Z1fv:G/S | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF concept.hidden                     kiln=_Z1fv:G/HID/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF concept.ctor                       kiln=_Z1fv:G/.text CTOR | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF concept.asm                        kiln=L:G/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF two-functions.weak                 kiln=_Z1fv:W/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF two-functions.section              kiln=_Z1fv:G/S | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF two-functions.hidden               kiln=_Z1fv:G/HID/.text | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF two-functions.ctor                 kiln=_Z1fv:G/.text CTOR | clang=_Z1fv:G/.text | g++14=_Z1fv:G/.text
+DIFF two-functions.asm                  kiln=L:G/.text | clang=_Z1fv:G/.text | g++14=L:G/.text
+125 programs differ 84

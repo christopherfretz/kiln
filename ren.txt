@@ -1,0 +1,362 @@
+360 programs
+     f.A-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.A-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.A-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.A-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.b-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.b-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.B-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.B-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.B-P-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.B-P-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.P-B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.P-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.P-B-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.P-B-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF f.P-b-U.c    kiln=ren:U | clang=f:U | g++14=ren:U
+DIFF f.P-b-U.cpp  kiln=ren:U | clang=f:U | g++14=ren:U
+     f.P-U-C.c    kiln=f:U | clang=f:U | g++14=f:U
+     f.P-U-C.cpp  kiln=f:U | clang=f:U | g++14=f:U
+DIFF f.P-Bi-U.c    kiln=ren:U | clang=f:U | g++14=ren:U
+DIFF f.P-Bi-U.cpp  kiln=ren:U | clang=f:U | g++14=ren:U
+     f.P-N.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.P-N.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.P-N-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.P-N-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.C-U2.c    kiln=rej: call to undeclared function 'f'; ISO C99 and later | clang=rej: call to undeclared function 'f'; ISO C99 and later | g++14=rej: implicit declaration of function ‘f’ [-Wimplicit-f
+     f.C-U2.cpp  kiln=rej: use of undeclared identifier 'f' | clang=rej: use of undeclared identifier 'f' | g++14=rej: ‘f’ was not declared in this scope
+     f.A-C-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.A-C-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.A-b-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.A-b-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.B-B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.B-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF f.P-B-B2.c    kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+DIFF f.P-B-B2.cpp  kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     f.P-U-B2.c    kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     f.P-U-B2.cpp  kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     f.B-P-D.c    kiln=ren:D | clang=ren:D | g++14=ren:D
+     f.B-P-D.cpp  kiln=ren:D | clang=ren:D | g++14=ren:D
+     f.P-B-D.c    kiln=ren:D | clang=ren:D | g++14=ren:D
+     f.P-B-D.cpp  kiln=ren:D | clang=ren:D | g++14=ren:D
+     f.A-B-D.c    kiln=ren:D | clang=ren:D | g++14=ren:D
+     f.A-B-D.cpp  kiln=ren:D | clang=ren:D | g++14=ren:D
+     f.A-C-D.c    kiln=ren:D | clang=ren:D | g++14=ren:D
+     f.A-C-D.cpp  kiln=ren:D | clang=ren:D | g++14=ren:D
+     f.P-LB.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.P-LB.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     f.P-Tu-U.cpp  kiln=rej: declaration of 'f' has a different language linkag | clang=rej: declaration of 'f' has a different language linkag | g++14=f:U
+     f.P-Ti-U.cpp  kiln=rej: declaration of 'f' has a different language linkag | clang=rej: declaration of 'f' has a different language linkag | g++14=f:U
+     f.Ti.cpp  kiln=ren:U | clang=ren:U | g++14=
+     f.Ti-P-U.cpp  kiln=rej: declaration of 'f' has a different language linkag | clang=rej: declaration of 'f' has a different language linkag | g++14=rej: conflicting declaration of ‘int f(int)’ with ‘C’ l
+     v.A-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.A-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.A-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.A-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.b-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.b-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.B-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.B-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.B-P-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.B-P-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.P-B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.P-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.P-B-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.P-B-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF v.P-b-U.c    kiln=ren:U | clang=v:U | g++14=ren:U
+DIFF v.P-b-U.cpp  kiln=ren:U | clang=v:U | g++14=ren:U
+     v.P-U-C.c    kiln=v:U | clang=v:U | g++14=v:U
+     v.P-U-C.cpp  kiln=v:U | clang=v:U | g++14=v:U
+DIFF v.P-Bi-U.c    kiln=ren:U | clang=v:U | g++14=ren:U
+DIFF v.P-Bi-U.cpp  kiln=ren:U | clang=v:U | g++14=ren:U
+     v.P-N.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.P-N.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.P-N-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.P-N-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.C-U2.c    kiln=rej: use of undeclared identifier 'v' | clang=rej: use of undeclared identifier 'v' | g++14=rej: ‘v’ undeclared (first use in this function)
+     v.C-U2.cpp  kiln=rej: use of undeclared identifier 'v' | clang=rej: use of undeclared identifier 'v' | g++14=rej: ‘v’ was not declared in this scope
+     v.A-C-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.A-C-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.A-b-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.A-b-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.B-B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.B-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF v.P-B-B2.c    kiln=ren:U | clang=rej: cannot apply asm label to variable after its first | g++14=ren:U
+DIFF v.P-B-B2.cpp  kiln=ren:U | clang=rej: cannot apply asm label to variable after its first | g++14=ren:U
+     v.P-U-B2.c    kiln=rej: cannot apply asm label to variable after its first | clang=rej: cannot apply asm label to variable after its first | g++14=ren:U
+     v.P-U-B2.cpp  kiln=rej: cannot apply asm label to variable after its first | clang=rej: cannot apply asm label to variable after its first | g++14=ren:U
+     v.B-P-D.c    kiln=ren:D | clang=ren:D | g++14=ren:D
+     v.B-P-D.cpp  kiln=ren:D | clang=ren:D | g++14=ren:D
+     v.P-B-D.c    kiln=ren:D | clang=ren:D | g++14=ren:D
+     v.P-B-D.cpp  kiln=ren:D | clang=ren:D | g++14=ren:D
+     v.A-B-D.c    kiln=ren:D | clang=ren:D | g++14=ren:D
+     v.A-B-D.cpp  kiln=ren:D | clang=ren:D | g++14=ren:D
+     v.A-C-D.c    kiln=ren:D | clang=ren:D | g++14=ren:D
+     v.A-C-D.cpp  kiln=ren:D | clang=ren:D | g++14=ren:D
+     v.P-LB.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.P-LB.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     v.P-Tu-U.cpp  kiln=rej: declaration of 'v' has a different language linkag | clang=rej: declaration of 'v' has a different language linkag | g++14=v:U
+     v.P-Ti-U.cpp  kiln=rej: declaration of 'v' has a different language linkag | clang=rej: declaration of 'v' has a different language linkag | g++14=v:U
+     v.Ti.cpp  kiln=ren:U | clang=ren:U | g++14=v:U
+DIFF v.Ti-P-U.cpp  kiln=rej: declaration of 'v' has a different language linkag | clang=rej: cannot apply asm label to variable after its first | g++14=rej: conflicting declaration of ‘int v’ with ‘C’ linkag
+     printf.A-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.A-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.A-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.A-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF printf.b-C.c    kiln=ren:U | clang=printf:U | g++14=ren:U
+     printf.b-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.B-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.B-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.B-P-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.B-P-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.P-B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.P-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.P-B-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.P-B-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF printf.P-b-U.c    kiln=ren:U | clang=printf:U | g++14=ren:U
+DIFF printf.P-b-U.cpp  kiln=ren:U | clang=printf:U | g++14=ren:U
+     printf.P-U-C.c    kiln=printf:U | clang=printf:U | g++14=printf:U
+     printf.P-U-C.cpp  kiln=printf:U | clang=printf:U | g++14=printf:U
+DIFF printf.P-Bi-U.c    kiln=ren:U | clang=printf:U | g++14=ren:U
+DIFF printf.P-Bi-U.cpp  kiln=ren:U | clang=printf:U | g++14=ren:U
+     printf.P-N.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.P-N.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.P-N-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.P-N-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.C-U2.c    kiln=printf:U | clang=printf:U | g++14=rej: implicit declaration of function ‘printf’ [-Wimpli
+     printf.C-U2.cpp  kiln=rej: use of undeclared identifier 'printf' | clang=rej: use of undeclared identifier 'printf' | g++14=rej: ‘printf’ was not declared in this scope
+     printf.A-C-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.A-C-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.A-b-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.A-b-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF printf.B-B.c    kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     printf.B-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF printf.P-B-B2.c    kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+DIFF printf.P-B-B2.cpp  kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     printf.P-U-B2.c    kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     printf.P-U-B2.cpp  kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     printf.P-LB.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.P-LB.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     printf.P-Tu-U.cpp  kiln=rej: declaration of 'printf' has a different language l | clang=rej: declaration of 'printf' has a different language l | g++14=printf:U
+     printf.P-Ti-U.cpp  kiln=rej: declaration of 'printf' has a different language l | clang=rej: declaration of 'printf' has a different language l | g++14=printf:U
+     printf.Ti.cpp  kiln=ren:U | clang=ren:U | g++14=
+     printf.Ti-P-U.cpp  kiln=rej: declaration of 'printf' has a different language l | clang=rej: declaration of 'printf' has a different language l | g++14=rej: conflicting declaration of ‘int printf(const char*
+DIFF memcpy.A-U.c    kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.A-U.cpp  kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.A-C.c    kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.A-C.cpp  kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.B.c    kiln= | clang=ren:U | g++14=ren:U
+     memcpy.B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     memcpy.b-C.c    kiln= | clang= | g++14=ren:U
+     memcpy.b-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF memcpy.B-C.c    kiln= | clang=ren:U | g++14=ren:U
+     memcpy.B-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF memcpy.B-P-U.c    kiln= | clang=ren:U | g++14=ren:U
+     memcpy.B-P-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF memcpy.P-B.c    kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.P-B.cpp  kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.P-B-U.c    kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.P-B-U.cpp  kiln= | clang=ren:U | g++14=ren:U
+     memcpy.P-b-U.c    kiln= | clang= | g++14=ren:U
+     memcpy.P-b-U.cpp  kiln= | clang= | g++14=ren:U
+     memcpy.P-U-C.c    kiln= | clang= | g++14=memcpy:U
+     memcpy.P-U-C.cpp  kiln= | clang= | g++14=memcpy:U
+DIFF memcpy.P-Bi-U.c    kiln= | clang=memcpy:U | g++14=ren:U
+DIFF memcpy.P-Bi-U.cpp  kiln= | clang=memcpy:U | g++14=ren:U
+DIFF memcpy.P-N.c    kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.P-N.cpp  kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.P-N-U.c    kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.P-N-U.cpp  kiln= | clang=ren:U | g++14=ren:U
+     memcpy.C-U2.c    kiln= | clang= | g++14=rej: implicit declaration of function ‘memcpy’ [-Wimpli
+     memcpy.C-U2.cpp  kiln=rej: use of undeclared identifier 'memcpy' | clang=rej: use of undeclared identifier 'memcpy' | g++14=rej: ‘memcpy’ was not declared in this scope
+DIFF memcpy.A-C-U.c    kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.A-C-U.cpp  kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.A-b-U.c    kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.A-b-U.cpp  kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.B-B.c    kiln= | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     memcpy.B-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF memcpy.P-B-B2.c    kiln= | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+DIFF memcpy.P-B-B2.cpp  kiln= | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     memcpy.P-U-B2.c    kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     memcpy.P-U-B2.cpp  kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+DIFF memcpy.P-LB.c    kiln= | clang=ren:U | g++14=ren:U
+DIFF memcpy.P-LB.cpp  kiln= | clang=ren:U | g++14=ren:U
+     memcpy.P-Tu-U.cpp  kiln=rej: declaration of 'memcpy' has a different language l | clang=rej: declaration of 'memcpy' has a different language l | g++14=memcpy:U
+     memcpy.P-Ti-U.cpp  kiln=rej: declaration of 'memcpy' has a different language l | clang=rej: declaration of 'memcpy' has a different language l | g++14=memcpy:U
+     memcpy.Ti.cpp  kiln=ren:U | clang=ren:U | g++14=
+     memcpy.Ti-P-U.cpp  kiln=rej: declaration of 'memcpy' has a different language l | clang=rej: declaration of 'memcpy' has a different language l | g++14=rej: conflicting declaration of ‘void* memcpy(void*, co
+     strlen.A-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.A-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.A-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.A-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF strlen.b-C.c    kiln=ren:U | clang=strlen:U | g++14=ren:U
+     strlen.b-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.B-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.B-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.B-P-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.B-P-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.P-B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.P-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.P-B-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.P-B-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF strlen.P-b-U.c    kiln=ren:U | clang=strlen:U | g++14=ren:U
+DIFF strlen.P-b-U.cpp  kiln=ren:U | clang=strlen:U | g++14=ren:U
+     strlen.P-U-C.c    kiln=strlen:U | clang=strlen:U | g++14=strlen:U
+     strlen.P-U-C.cpp  kiln=strlen:U | clang=strlen:U | g++14=strlen:U
+DIFF strlen.P-Bi-U.c    kiln=ren:U | clang=strlen:U | g++14=ren:U
+DIFF strlen.P-Bi-U.cpp  kiln=ren:U | clang=strlen:U | g++14=ren:U
+     strlen.P-N.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.P-N.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.P-N-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.P-N-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.C-U2.c    kiln=strlen:U | clang=strlen:U | g++14=rej: implicit declaration of function ‘strlen’ [-Wimpli
+     strlen.C-U2.cpp  kiln=rej: use of undeclared identifier 'strlen' | clang=rej: use of undeclared identifier 'strlen' | g++14=rej: ‘strlen’ was not declared in this scope
+     strlen.A-C-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.A-C-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.A-b-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.A-b-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF strlen.B-B.c    kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     strlen.B-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF strlen.P-B-B2.c    kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+DIFF strlen.P-B-B2.cpp  kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     strlen.P-U-B2.c    kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     strlen.P-U-B2.cpp  kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     strlen.P-LB.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.P-LB.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     strlen.P-Tu-U.cpp  kiln=rej: declaration of 'strlen' has a different language l | clang=rej: declaration of 'strlen' has a different language l | g++14=strlen:U
+     strlen.P-Ti-U.cpp  kiln=rej: declaration of 'strlen' has a different language l | clang=rej: declaration of 'strlen' has a different language l | g++14=strlen:U
+     strlen.Ti.cpp  kiln=ren:U | clang=ren:U | g++14=
+     strlen.Ti-P-U.cpp  kiln=rej: declaration of 'strlen' has a different language l | clang=rej: declaration of 'strlen' has a different language l | g++14=rej: conflicting declaration of ‘long unsigned int strl
+     scanf.A-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.A-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.A-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.A-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF scanf.b-C.c    kiln=ren:U | clang=scanf:U | g++14=ren:U
+     scanf.b-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.B-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.B-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.B-P-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.B-P-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.P-B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.P-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.P-B-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.P-B-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF scanf.P-b-U.c    kiln=ren:U | clang=scanf:U | g++14=ren:U
+DIFF scanf.P-b-U.cpp  kiln=ren:U | clang=scanf:U | g++14=ren:U
+     scanf.P-U-C.c    kiln=scanf:U | clang=scanf:U | g++14=scanf:U
+     scanf.P-U-C.cpp  kiln=scanf:U | clang=scanf:U | g++14=scanf:U
+DIFF scanf.P-Bi-U.c    kiln=ren:U | clang=scanf:U | g++14=ren:U
+DIFF scanf.P-Bi-U.cpp  kiln=ren:U | clang=scanf:U | g++14=ren:U
+     scanf.P-N.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.P-N.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.P-N-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.P-N-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.C-U2.c    kiln=scanf:U | clang=scanf:U | g++14=rej: implicit declaration of function ‘scanf’ [-Wimplic
+     scanf.C-U2.cpp  kiln=rej: use of undeclared identifier 'scanf' | clang=rej: use of undeclared identifier 'scanf' | g++14=rej: ‘scanf’ was not declared in this scope
+     scanf.A-C-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.A-C-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.A-b-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.A-b-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF scanf.B-B.c    kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     scanf.B-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF scanf.P-B-B2.c    kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+DIFF scanf.P-B-B2.cpp  kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     scanf.P-U-B2.c    kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     scanf.P-U-B2.cpp  kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     scanf.P-LB.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.P-LB.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     scanf.P-Tu-U.cpp  kiln=rej: declaration of 'scanf' has a different language li | clang=rej: declaration of 'scanf' has a different language li | g++14=scanf:U
+     scanf.P-Ti-U.cpp  kiln=rej: declaration of 'scanf' has a different language li | clang=rej: declaration of 'scanf' has a different language li | g++14=scanf:U
+     scanf.Ti.cpp  kiln=ren:U | clang=ren:U | g++14=
+     scanf.Ti-P-U.cpp  kiln=rej: declaration of 'scanf' has a different language li | clang=rej: declaration of 'scanf' has a different language li | g++14=rej: conflicting declaration of ‘int scanf(const char*,
+DIFF abs.A-U.c    kiln= | clang=ren:U | g++14=
+DIFF abs.A-U.cpp  kiln= | clang=ren:U | g++14=
+DIFF abs.A-C.c    kiln= | clang=ren:U | g++14=
+DIFF abs.A-C.cpp  kiln= | clang=ren:U | g++14=
+DIFF abs.B.c    kiln= | clang=ren:U | g++14=
+     abs.B.cpp  kiln=ren:U | clang=ren:U | g++14=
+     abs.b-C.c    kiln= | clang= | g++14=
+     abs.b-C.cpp  kiln=ren:U | clang=ren:U | g++14=
+DIFF abs.B-C.c    kiln= | clang=ren:U | g++14=
+     abs.B-C.cpp  kiln=ren:U | clang=ren:U | g++14=
+DIFF abs.B-P-U.c    kiln= | clang=ren:U | g++14=
+     abs.B-P-U.cpp  kiln=ren:U | clang=ren:U | g++14=
+DIFF abs.P-B.c    kiln= | clang=ren:U | g++14=
+DIFF abs.P-B.cpp  kiln= | clang=ren:U | g++14=
+DIFF abs.P-B-U.c    kiln= | clang=ren:U | g++14=
+DIFF abs.P-B-U.cpp  kiln= | clang=ren:U | g++14=
+     abs.P-b-U.c    kiln= | clang= | g++14=
+     abs.P-b-U.cpp  kiln= | clang= | g++14=
+     abs.P-U-C.c    kiln= | clang= | g++14=
+     abs.P-U-C.cpp  kiln= | clang= | g++14=
+DIFF abs.P-Bi-U.c    kiln= | clang=abs:U | g++14=
+DIFF abs.P-Bi-U.cpp  kiln= | clang=abs:U | g++14=
+DIFF abs.P-N.c    kiln= | clang=ren:U | g++14=
+DIFF abs.P-N.cpp  kiln= | clang=ren:U | g++14=
+DIFF abs.P-N-U.c    kiln= | clang=ren:U | g++14=
+DIFF abs.P-N-U.cpp  kiln= | clang=ren:U | g++14=
+     abs.C-U2.c    kiln= | clang= | g++14=rej: implicit declaration of function ‘abs’ [-Wimplicit
+     abs.C-U2.cpp  kiln=rej: use of undeclared identifier 'abs' | clang=rej: use of undeclared identifier 'abs' | g++14=rej: ‘abs’ was not declared in this scope
+DIFF abs.A-C-U.c    kiln= | clang=ren:U | g++14=
+DIFF abs.A-C-U.cpp  kiln= | clang=ren:U | g++14=
+DIFF abs.A-b-U.c    kiln= | clang=ren:U | g++14=
+DIFF abs.A-b-U.cpp  kiln= | clang=ren:U | g++14=
+DIFF abs.B-B.c    kiln= | clang=rej: cannot apply asm label to function after its first | g++14=
+     abs.B-B.cpp  kiln=ren:U | clang=ren:U | g++14=
+DIFF abs.P-B-B2.c    kiln= | clang=rej: cannot apply asm label to function after its first | g++14=
+DIFF abs.P-B-B2.cpp  kiln= | clang=rej: cannot apply asm label to function after its first | g++14=
+     abs.P-U-B2.c    kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=
+     abs.P-U-B2.cpp  kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=
+DIFF abs.P-LB.c    kiln= | clang=ren:U | g++14=
+DIFF abs.P-LB.cpp  kiln= | clang=ren:U | g++14=
+     abs.P-Tu-U.cpp  kiln=rej: declaration of 'abs' has a different language link | clang=rej: declaration of 'abs' has a different language link | g++14=
+     abs.P-Ti-U.cpp  kiln=rej: declaration of 'abs' has a different language link | clang=rej: declaration of 'abs' has a different language link | g++14=
+     abs.Ti.cpp  kiln=ren:U | clang=ren:U | g++14=
+     abs.Ti-P-U.cpp  kiln=rej: declaration of 'abs' has a different language link | clang=rej: declaration of 'abs' has a different language link | g++14=rej: conflicting declaration of ‘int abs(int)’ with ‘C’
+     static.A-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.A-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.A-C.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.A-C.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.P-B.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.P-B.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.P-B-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.P-B-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF static.P-b-U.c    kiln=ren:U | clang=f:U | g++14=ren:U
+DIFF static.P-b-U.cpp  kiln=ren:U | clang=_ZL1fi:U | g++14=ren:U
+     static.P-U-C.c    kiln=f:U | clang=f:U | g++14=f:U
+     static.P-U-C.cpp  kiln=_ZL1fi:U | clang=_ZL1fi:U | g++14=f:U
+DIFF static.P-Bi-U.c    kiln=ren:U | clang=f:U | g++14=ren:U
+DIFF static.P-Bi-U.cpp  kiln=ren:U | clang=_ZL1fi:U | g++14=ren:U
+     static.P-N.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.P-N.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.P-N-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.P-N-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.A-C-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.A-C-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.A-b-U.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.A-b-U.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF static.P-B-B2.c    kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+DIFF static.P-B-B2.cpp  kiln=ren:U | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     static.P-U-B2.c    kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     static.P-U-B2.cpp  kiln=rej: cannot apply asm label to function after its first | clang=rej: cannot apply asm label to function after its first | g++14=ren:U
+     static.P-B-D.c    kiln=ren:Dl | clang=ren:Dl | g++14=ren:Dl
+     static.P-B-D.cpp  kiln=ren:Dl | clang=ren:Dl | g++14=ren:Dl
+     static.A-B-D.c    kiln=ren:Dl | clang=ren:Dl | g++14=ren:Dl
+     static.A-B-D.cpp  kiln=ren:Dl | clang=ren:Dl | g++14=ren:Dl
+     static.A-C-D.c    kiln=ren:Dl | clang=ren:Dl | g++14=ren:Dl
+     static.A-C-D.cpp  kiln=ren:Dl | clang=ren:Dl | g++14=ren:Dl
+     static.P-LB.c    kiln=ren:U | clang=ren:U | g++14=ren:U
+     static.P-LB.cpp  kiln=ren:U | clang=ren:U | g++14=ren:U
+DIFF static.P-Tu-U.cpp  kiln=ren:U | clang=_ZL1fi:U | g++14=f:U
+DIFF static.P-Ti-U.cpp  kiln=rej: function declared in block scope cannot have 'stat | clang=rej: cannot apply asm label to function after its first | g++14=f:U
+differ 97
