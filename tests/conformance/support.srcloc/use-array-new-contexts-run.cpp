@@ -14,6 +14,7 @@
 //@ stdout: lambda 5 5
 //@ stdout: template 5 5 5 5
 //@ stdout: left-out element 55 5 5
+//@ stdout: argument 55
 constexpr int line(int l = __builtin_LINE()) { return l; }
 extern "C" int printf(const char *, ...);
 template <int> struct S { int v; S() : v(5) {} S(int x) : v(x) {} };
@@ -58,9 +59,20 @@ struct A14 { S<14> *p = NEW(14); };
 struct A15 { S<15> *p = NEW(15); };
 struct A16 { S<16> *p = NEW(16); };
 struct A17 { S<17> *p = NEW(17); };
-struct Inner { S<18> v; S<18> *p = NEW(19) ? new S<18>[line() < 2000 ? 2 : 4]{3, 4} : nullptr; };
+struct Inner { S<18> v; S<18> *p = NEW(18); };
 struct Outer { Inner *p = new Inner[line() < 2000 ? 2 : 4]{{1}, {2}}; };
-struct Full { Inner *p = new Inner[line() < 2000 ? 2 : 2]{{1}, {2}}; };
+// The elements written in a full list have initializers of their own.
+struct Element { S<19> v; S<19> *p = NEW(19); };
+struct Full { Element *p = new Element[line() < 2000 ? 2 : 2]{{1}, {2}}; };
+// The default argument of the constructor, with a use and a list of its own.
+template <int N> int value() { return N; }
+struct Argument {
+  int v;
+  S<22> *p;
+  Argument(int x, int) : v(x), p(nullptr) {}
+  Argument(char c = value<5>(), S<22> *q = NEW(22)) : v(c), p(q) {}
+};
+struct Arguments { Argument *p = new Argument[line() < 2000 ? 2 : 4]{{1, 1}, {2, 2}}; };
 #line 2000
 constexpr int largeConstant = Constant{}.r;
 template <class T> int variable = A14{}.p[3].v;
@@ -89,4 +101,6 @@ int main() {
   Outer o{};
   printf("left-out element %d%d %d %d\n", o.p[3].v.v, o.p[3].p[3].v, o.p[0].p[3].v,
          Full{}.p[1].p[3].v);
+  Arguments a{};
+  printf("argument %d%d\n", a.p[3].v, a.p[3].p[3].v);
 }
