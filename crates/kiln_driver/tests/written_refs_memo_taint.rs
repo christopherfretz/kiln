@@ -101,10 +101,10 @@ impl Miss {
         if self == Self::InConcept {
             return source.to_owned();
         }
-        const BASE: &str = "__is_base_of(Meta, T)";
+        let base = "__is_base_of(Meta, T)";
         let mut out = source
-            .replace("requires(T *p) { X(p).v; } && X((T *)nullptr).v == 1", BASE)
-            .replace("noexcept(PlainNoex((T *)nullptr))", BASE)
+            .replace("requires(T *p) { X(p).v; } && X((T *)nullptr).v == 1", base)
+            .replace("noexcept(PlainNoex((T *)nullptr))", base)
             .replace(
                 "struct PickInt { using type = int; };",
                 "struct PickInt { using type = D6; };",
