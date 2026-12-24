@@ -1070,6 +1070,7 @@ keys  key=alias:RBo@182:26<BOut<long>::In> place=written:template@231:13
 keys  key=alias:RBo@182:26<BOut<long>::In> root[0]=IC<bool, __is_base_of(bm::BMB, BOut<long>::In)>
 keys  key=alias:RBo@182:26<BOut<long>::In> unaccounted-misses=1
 keys  key=alias:RBo@182:26<BPs<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:RBo@182:26<BPs<long>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:RBo@182:26<BPs<long>> delegation=partial:BSel@200:27<long, void>
 keys  key=alias:RBo@182:26<BPs<long>> place=written:template@228:13
 keys  key=alias:RBo@182:26<BPs<long>> root[0]=IC<bool, __is_base_of(bm::BMB, BPs<long>)>
@@ -1215,6 +1216,7 @@ keys  key=alias:RPtr@181:26<BOut<long>::In> made=tokenless:181:65  builtin-conve
 keys  key=alias:RPtr@181:26<BOut<long>::In> root[0]=decltype(bpick(static_cast<BOut<long>::In *>(nullptr)))
 keys  key=alias:RPtr@181:26<BOut<long>::In> unaccounted-misses=1
 keys  key=alias:RPtr@181:26<BPs<long>> rows=1 unaccounted=1 cert=0
+keys  key=alias:RPtr@181:26<BPs<long>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:RPtr@181:26<BPs<long>> delegation=partial:BSel@200:27<long, void>
 keys  key=alias:RPtr@181:26<BPs<long>> place=written:template@227:13
 keys  key=alias:RPtr@181:26<BPs<long>> made=spec:181:42-181:47 expr 'bpick' -> bpick@178:7 spec=RPtr@181:26 how=both adl-ns=::,bo@169:11 adl-cls=BPs@201:27,bo::BOB@170:8 adl-bring=::<-BPs@201:27;bo@169:11<-bo::BOB@170:8 routes=ord(::->bpick@178:7),adl-ns(::->bpick@178:7) cand=adl(bpick@177:6,bpick@178:7)
@@ -1299,6 +1301,7 @@ keys  key=base-clause:BOut::In@205:41<long> rows=2 unaccounted=0 cert=1
 keys  key=base-clause:BOut::In@205:41<long> place=unplaced reason=class-definition
 keys  key=base-clause:BOut::In@205:41<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), bm::BMB, bo::BOB>::type
 keys  key=base-clause:BPs@201:27<long> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:BPs@201:27<long> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:BPs@201:27<long> delegation=partial:BSel@200:27<long, void>
 keys  key=base-clause:BPs@201:27<long> place=spec:expr@181:42 in=RPtr@181:26
 keys  key=base-clause:BPs@201:27<long> place=spec:expr@186:42 in=RAdt@186:26
@@ -1496,7 +1499,10 @@ keys  key=default:DefV@45:41<SVb<int>>#1 delegation=base-clause:SVb@70:27<int>
 keys  key=default:DefV@45:41<SVb<int>>#1 place=written:template@75:12
 keys  key=default:DefV@45:41<SVb<int>>#1 made=spec:45:31-45:32 expr 'v' -> MB::v@35:34 spec=DefV@45:41 naming=SVb<int>@70:27
 keys  key=default:DefV@45:41<SVb<int>>#1 root[0]=1
-keys  key=partial:BSel@200:27<long, void> rows=2 unaccounted=1 failed cert=0
+keys  key=partial:BSel@200:27<long, void> rows=2 unaccounted=2 failed cert=0
+keys  key=partial:BSel@200:27<long, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:BSel@200:27<long, void> skipped-reason=unknown:1
+keys  key=partial:BSel@200:27<long, void> skipped-at=200:32 reason=unknown
 keys  key=partial:BSel@200:27<long, void> fail=mismatch
 keys  key=partial:BSel@200:27<long, void> place=subst:base-clause:BPs@201:27<long>
 keys  key=partial:BSel@200:27<long, void> root[0]=long

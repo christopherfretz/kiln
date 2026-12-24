@@ -643,7 +643,8 @@ int touch(void (n::S::*)(int), int);
 
 /// [basic.lookup.argdep]/4.2 finds a function an associated class befriends
 /// in any namespace: g++ 16 does, g++ 13 and 14, clang 19 and 22 and kiln
-/// search the associated namespaces only.
+/// search the associated namespaces only. A friend in one of those that a
+/// module does not export is `call-candidates-limit-module-friend.cpp`.
 #[test]
 fn a_friend_of_another_namespace_is_marked() {
     const HEAD: &str = "\
@@ -1242,10 +1243,20 @@ struct job { struct promise_type {
 ";
     let dir = scratch("wp5763-await");
     let bin = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
-    for (what, line) in [
-        ("handler", "job f() { try {} catch (...) { co_await n::A{}; } }"),
-        ("outside a function", "int x = co_await n::A{};"),
-        ("unevaluated", "job f() { (void)sizeof(co_await n::A{}); co_return; }"),
+    // `o::operator co_await` is the friend of a class in a namespace that is
+    // not searched ([basic.lookup.argdep]/4.2): a second mark.
+    let friend = "namespace q { struct E; } namespace o { int operator co_await(q::E); }\n\
+                  namespace q { struct E { friend int o::operator co_await(E); }; }\n";
+    let handler = format!("{friend}job f() {{ try {{}} catch (...) {{ co_await q::E{{}}; }} }}");
+    let outside = format!("{friend}int x = co_await q::E{{}};");
+    let one = "+incomplete:unrecorded";
+    let two = "+incomplete:unrecorded+incomplete:unsearched";
+    for (what, line, marks) in [
+        ("handler", "job f() { try {} catch (...) { co_await n::A{}; } }", one),
+        ("outside a function", "int x = co_await n::A{};", one),
+        ("unevaluated", "job f() { (void)sizeof(co_await n::A{}); co_return; }", one),
+        ("friend, handler", &handler, two),
+        ("friend, outside a function", &outside, two),
     ] {
         std::fs::write(dir.join("t.cpp"), format!("{head}{line}\n")).unwrap();
         for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
@@ -1259,7 +1270,208 @@ struct job { struct promise_type {
             let row = dump.lines().find(|l| l.contains("'co_await' -> (unresolved)"));
             let row = row.unwrap_or_else(|| panic!("{what} {compat}: no row:\n{dump}"));
             let set = field(row).unwrap_or_else(|| panic!("{what} {compat}: no field: {row}"));
-            assert!(set.ends_with("+incomplete:unrecorded"), "{what} {compat}: {row}");
+            assert!(set.ends_with(marks), "{what} {compat}: {row}");
+        }
+    }
+}
+
+/// `PROBE` is the start of the programs below: the return value of `main`
+/// is 50 when an overload resolution instantiated `K<int>`, 7 otherwise.
+const PROBE: &str = "\
+extern \"C\" [[gnu::weak]] int probe();
+template <class T> struct K { friend int probe() { return 1; } };
+int touch(...);
+";
+
+/// ` cand=` without positions of the one row of `src` that has `at`, and
+/// whether the program is accepted. The same at both levels, for a target
+/// whose plain `char` is unsigned, and with `-funsigned-char`.
+fn marked_set(src: &str, std: &str, at: &str) -> (String, bool) {
+    let dir = scratch("wp5763-clauses");
+    std::fs::write(dir.join("t.cpp"), src).unwrap();
+    let bin = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let mut all = Vec::new();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for target in [&[][..], &["--target=aarch64-linux-gnu"], &["-funsigned-char"]] {
+            let out = Command::new(&bin)
+                .args([std, compat, "-w", "-fsyntax-only", "-fkiln-dump-written-refs"])
+                .args(target)
+                .arg("t.cpp")
+                .current_dir(&dir)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let set = sets(&String::from_utf8_lossy(&out.stdout), at);
+            assert_eq!(set.len(), 1, "{compat} {target:?}: one row of {at}:\n{src}");
+            all.push((set.into_iter().next().unwrap(), out.status.success()));
+        }
+    }
+    let first = all.swap_remove(0);
+    assert!(all.iter().all(|x| *x == first), "{first:?} {all:?}:\n{src}");
+    first
+}
+
+/// The closure type of a parameter before an `auto` one, reached through an
+/// enumeration its body declares: the enumeration is a template's to the
+/// lookup, which leaves it out, and is followed for the mark.
+#[test]
+fn an_enumeration_of_a_closure_declared_elsewhere_is_marked() {
+    let src = format!(
+        "{PROBE}\
+namespace acme {{ int touch(int, const K<int> &); auto bf(decltype([] {{ enum Z {{ z }}; return z; }}) f, auto) {{ return f(); }} }}
+constexpr int x = sizeof(touch(acme::bf({{}}, 1)));
+"
+    );
+    let (set, ok) = marked_set(&src, "-std=c++20", "expr  'touch' -> ");
+    assert!(ok && set.ends_with("+incomplete:unsearched"), "{ok} {set}");
+}
+
+/// A function template of an overload set whose type names a class only
+/// through a pack of the enclosing specialization: a pack-index-specifier
+/// ([dcl.type.pack.index]), and the pack expanded beside another. No
+/// function fits in either call, so the program is rejected and its row
+/// read all the same.
+#[test]
+fn an_overload_set_that_names_a_class_through_a_pack_is_marked() {
+    let index = format!(
+        "{PROBE}\
+namespace acme {{ struct Q {{}}; int touch(void (*)(int), const K<int> &, ...); }}
+template <class... A> struct W {{ template <int N> static void od(A...[N]); static void od(int); }};
+constexpr int x = sizeof(touch(W<acme::Q, acme::Q>::od, 1));
+"
+    );
+    let beside = format!(
+        "{PROBE}\
+namespace acme {{ struct Q {{}}; int touch(void (*)(int), const K<int> &, ...); }}
+struct G {{ operator K<int>() const; }};
+template <class A, class B> struct Pair {{}};
+template <class... A> struct W {{ template <class... T> static void od(Pair<A, T> *...); static void od(int); }};
+constexpr int x = sizeof(touch(W<acme::Q, acme::Q>::od, G{{}}));
+"
+    );
+    for (src, std) in [(index, "-std=c++26"), (beside, "-std=c++20")] {
+        let (set, ok) = marked_set(&src, std, "expr  'touch' -> ");
+        assert!(!ok && set.ends_with("+incomplete:unsearched"), "{ok} {set}:\n{src}");
+    }
+}
+
+/// A function template of an overload set whose type names a member template
+/// of a class: the class is associated too, and its hidden friend is what
+/// g++ 13, 14 and 16.1 find and try (`main` returns 50, with clang 19 and 22
+/// and kiln 7).
+#[test]
+fn an_overload_set_that_names_a_member_template_is_marked() {
+    let src = format!(
+        "{PROBE}\
+namespace n {{ struct E {{}}; struct Q {{ template <class T> struct B {{}}; template <class F> friend int touch(void (*)(int), F, const K<int> &); }}; }}
+int touch(void (*)(int), n::E, long);
+void od(int);
+template <class T> void od(n::Q::B<T>);
+constexpr int x = sizeof(touch(od, n::E{{}}, 1));
+int main() {{ int (*volatile p)() = probe; return p ? 50 : 7; }}
+"
+    );
+    let (set, ok) = marked_set(&src, "-std=c++20", "expr  'touch' -> ");
+    assert_eq!((&*set, ok), ("ord(touch,touch)+adl()+incomplete:unsearched", true));
+}
+
+/// A set of member functions of a class that another argument associates
+/// without its bases: g++ 13, 14 and 16.1 search the namespace of the base
+/// (`main` returns 50, with clang 19 and 22 and kiln 7).
+#[test]
+fn a_set_of_member_functions_with_a_base_is_marked() {
+    let src = format!(
+        "{PROBE}\
+struct D;
+namespace acme {{ struct B {{}}; int touch(void (D::*)(int), const K<int> &, ...); }}
+struct D : acme::B {{ void m(int); void m(long); struct I {{}}; }};
+int touch(void (D::*)(int), int, D::I);
+constexpr int x = sizeof(touch(&D::m, 1, D::I{{}}));
+int main() {{ int (*volatile p)() = probe; return p ? 50 : 7; }}
+"
+    );
+    let (set, ok) = marked_set(&src, "-std=c++20", "expr  'touch' -> ");
+    assert_eq!((&*set, ok), ("ord(touch,touch)+adl(touch,touch)+incomplete:unsearched", true));
+}
+
+/// A set of member functions named through an object, `s.m`. Of the
+/// compilers only g++ (13, 14, 16.1) accepts the call, and searches the
+/// class's namespace; clang 19 and 22 and kiln reject it, and the row of the
+/// rejected call has the mark.
+#[test]
+fn a_set_of_member_functions_of_an_object_is_marked() {
+    let src = format!(
+        "{PROBE}\
+namespace acme {{ struct S {{ static void m(int); void m(long); static void m(char, int); }}; int touch(void (*)(int), const K<int> &); }}
+extern acme::S s;
+int touch(void (*)(int), int);
+constexpr int x = sizeof(touch(s.m, 1));
+"
+    );
+    let (set, ok) = marked_set(&src, "-std=c++20", "expr  'touch' -> ");
+    assert_eq!((&*set, ok), ("ord(touch,touch)+adl()+incomplete:unsearched", false));
+}
+
+/// A friend declared into another namespace under a name that only a
+/// rewritten form of the operator looks up (`!=` through `==`), and a friend
+/// of a class whose definition is not finished at the call.
+#[test]
+fn a_friend_is_marked_for_a_rewritten_operator_and_an_open_class() {
+    let rewritten = format!(
+        "{PROBE}\
+namespace q {{ struct E; }}
+namespace o {{ int operator==(q::E, const K<int> &); }}
+namespace q {{ struct E {{ friend int o::operator==(q::E, const K<int> &); }}; }}
+bool operator!=(q::E, int);
+constexpr int x = sizeof(q::E{{}} != 1);
+"
+    );
+    let open = format!(
+        "{PROBE}\
+namespace q {{ struct E; }}
+namespace o {{ int touch(q::E *, const K<int> &); }}
+namespace q {{ struct E {{ friend int o::touch(q::E *, const K<int> &); decltype(touch((E *)0, 1)) b; }}; }}
+"
+    );
+    for (src, at, want) in [
+        (rewritten, "operator  '!=' -> ", "ord(operator!=)+incomplete:unsearched"),
+        (open, "expr  'touch' -> ", "ord(touch)+adl()+incomplete:unsearched"),
+    ] {
+        let (set, ok) = marked_set(&src, "-std=c++20", at);
+        assert_eq!((&*set, ok), (want, true), "{src}");
+    }
+}
+
+/// Two calls of one pack expansion in a substitution that is made, and
+/// fails, twice: what a repeat finds is added to the key's row of the same
+/// call, never to the other's, which looked in another associated set.
+#[test]
+fn a_repeated_substitution_adds_to_the_row_of_the_same_lookup() {
+    const SRC: &str = "\
+namespace a { struct E {}; int touch(E); } namespace b { struct E {}; int touch(E); int touch(E, int); }
+template <bool> struct on {};
+template <class... T> using Big = typename on<((sizeof(touch(T{})) + ...) > 100)>::type;
+template <class... T, class = Big<T...>> int al(T...);
+int al(...);
+int x = al(a::E{}, b::E{});
+namespace a { int touch(E, long); }
+int y = al(a::E{}, b::E{});
+";
+    let dir = scratch("wp5763-repeat-pack");
+    std::fs::write(dir.join("t.cpp"), SRC).unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for target in [&[][..], &["--target=aarch64-linux-gnu"], &["-funsigned-char"]] {
+            let args = ["-std=c++20", compat, "-w", "-fsyntax-only", "-fkiln-written-ref-keys"];
+            let dump = ["-fkiln-dump-written-refs", "t.cpp"];
+            let out = kiln(&dir, &[&args[..], target, &dump[..]].concat());
+            let keyed = out.stdout.lines().filter(|l| !l.starts_with("keys"));
+            let keyed: Vec<_> = keyed.filter(|l| l.contains(" key=alias:Big@")).collect();
+            assert_eq!(
+                sets(&keyed.join("\n"), "  'touch' -> "),
+                ["adl(a::touch,a::touch)", "adl(b::touch,b::touch)"],
+                "{compat} {target:?}:\n{}",
+                out.stdout
+            );
         }
     }
 }

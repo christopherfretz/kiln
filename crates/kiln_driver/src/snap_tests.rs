@@ -43,6 +43,7 @@ mod definition_candidates;
 mod instantiation_points;
 mod namespace_introductions;
 mod partial_arg_ranges;
+mod pseudo_dtor_links;
 mod using_declaration_routes;
 mod using_directive_openings;
 mod written_declared;

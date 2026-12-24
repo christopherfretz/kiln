@@ -520,6 +520,7 @@ keys  key=alias:MS@45:26<CDC<long>> place=written:template@117:14
 keys  key=alias:MS@45:26<CDC<long>> made=spec:45:42-45:43 expr 's' -> CDC<long>::s@115:71 spec=MS@45:26
 keys  key=alias:MS@45:26<CDC<long>> root[0]=IC<int, CDC<long>::s>
 keys  key=alias:MS@45:26<CE<long>> rows=1 unaccounted=0 cert=1
+keys  key=alias:MS@45:26<CE<long>> exempt=unread-member:1
 keys  key=alias:MS@45:26<CE<long>> place=written:template@107:13
 keys  key=alias:MS@45:26<CE<long>> made=spec:45:42-45:43 expr 's' -> CE<long>::s@106:71 spec=MS@45:26
 keys  key=alias:MS@45:26<CE<long>> root[0]=IC<int, CE<long>::s>
@@ -688,10 +689,12 @@ keys  key=alias:NX@37:26<long> place=written:template@71:23
 keys  key=alias:NX@37:26<long> made=spec:37:48-37:52 type 'type' -> TrB<long>::type@35:39 spec=NX@37:26
 keys  key=alias:NX@37:26<long> root[0]=typename TrB<long>::type
 keys  key=alias:NX@37:26<long> unaccounted-misses=1
-keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 skipped-at=129:50 reason=needs-failed-operand
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 fail=sema_undeclared_var_use at=129:45
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 place=spec:expr@131:40 in=LA@131:26
-keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 rows=1 unaccounted=0 failed behind-failure=1 cert=1
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 skipped-at=150:50 reason=needs-failed-operand
 keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 fail=sema_undeclared_var_use at=150:45
 keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 place=spec:expr@152:40 in=LB@152:26
 keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 place=written:expr@159:11

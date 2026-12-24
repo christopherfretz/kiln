@@ -828,7 +828,9 @@ keys  key=alias:x_addr_ovt_A@78:26<int> made=spec:78:99-78:100 operator '+' -> (
 keys  key=alias:x_addr_ovt_A@78:26<int> root[0]=IC<int, decltype(x_addr_ovt_ret(&x_addr_ovt_f<int>))::value + 0>
 keys  key=alias:x_addr_ovt_A@78:26<int> unaccounted-misses=1
 keys  key=alias:x_addr_ovtp_A@86:26<int> rows=5 unaccounted=1 cert=0
+keys  key=alias:x_addr_ovtp_A@86:26<int> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:x_addr_ovtp_A@86:26<int> delegation=partial:PS@38:38<int, x_addr_ovtp, void>
+keys  key=alias:x_addr_ovtp_A@86:26<int> delegation=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1
 keys  key=alias:x_addr_ovtp_A@86:26<int> place=written:nns@87:15
 keys  key=alias:x_addr_ovtp_A@86:26<int> made=spec:86:102-86:103 operator '+' -> (builtin) spec=x_addr_ovtp_A@86:26 how=builtin routes=none
 keys  key=alias:x_addr_ovtp_A@86:26<int> made=spec:86:59-86:74 expr 'x_addr_ovtp_ret' -> x_addr_ovtp_ret<IC<int, 2>, int>@85:31 found=x_addr_ovtp_ret@85:31 spec=x_addr_ovtp_A@86:26 how=both adl-ns=:: adl-cls=IC@26:32 adl-bring=::<-IC@26:32 routes=ord(::->x_addr_ovtp_ret@85:31),adl-ns(::->x_addr_ovtp_ret@85:31)
@@ -846,6 +848,13 @@ keys  key=alias:x_addr_warm_A@70:26<int> made=spec:70:76-70:89 expr 'x_addr_warm
 keys  key=alias:x_addr_warm_A@70:26<int> made=spec:70:96-70:101 expr 'value' -> IC<int, 2>::value@26:56 spec=x_addr_warm_A@70:26 routes=member(IC<int, 2>@26:32->IC<int, 2>::value@26:56)
 keys  key=alias:x_addr_warm_A@70:26<int> root[0]=IC<int, decltype(x_addr_warm_ret(&x_addr_warm_f<int>))::value + 0>
 keys  key=alias:x_addr_warm_A@70:26<int> unaccounted-misses=1
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 rows=0 unaccounted=1 failed cert=0
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 skipped-reason=unknown:1
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 skipped-at=84:18 reason=unknown
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 fail=sema_template_arg_must_be_expr
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 place=spec:expr@86:59 in=x_addr_ovtp_A@86:26
+keys  key=deduce:x_addr_ovtp_f(int) -> IC<int, (int)value-parameter-0-0> template<(int)value-parameter-0-0><>#explicit0/e1 place=subst:alias:x_addr_ovtp_A@86:26<int>
 keys  key=partial:PS@38:38<int, x_addr, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PS@38:38<int, x_addr, void> fail=sema_typename_nested_not_found at=38:81
 keys  key=partial:PS@38:38<int, x_addr, void> delegation=sat:Cw@35:28<Wrap<int>>

@@ -38,7 +38,8 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> r
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=subst:deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:q(Holder, int *)@14:6 for=written:expr@16:14@16:14
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Meta)>
-keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 skipped-at=10:82 reason=parameter-only
 keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Holder::Holder(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=written:expr@16:14

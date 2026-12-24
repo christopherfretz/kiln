@@ -55,18 +55,28 @@
 36:54-36:56  operator  '->' -> (dependent) in=SpSat@36:28 search=operator->:per-instantiation(member)
 37:22-37:23  type  'Z' -> Z@18:8 in=static_assert@37:1 routes=ord(::->Z@18:8)
 37:16-37:21  concept  'SpSat' -> SpSat@36:28 in=static_assert@37:1 routes=ord(::->SpSat@36:28)
-keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 rows=1 unaccounted=1 failed cert=0
+keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 skipped-at=26:52 reason=unknown
 keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 fail=sema_splice_not_member
 keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 place=written:expr@28:22
 keys  key=deduce:sp(int) -> decltype(...) template<type-parameter-0-0><Z *>#signature/e1 discarded-only=candidate:sp(int) -> decltype(...) template<type-parameter-0-0>@26:25 for=written:expr@28:22@28:22
-keys  key=partial:Sp@22:27<Z *, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Sp@22:27<Z *, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Sp@22:27<Z *, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Sp@22:27<Z *, void> skipped-reason=unknown:1
+keys  key=partial:Sp@22:27<Z *, void> skipped-at=22:56 reason=unknown
 keys  key=partial:Sp@22:27<Z *, void> fail=sema_splice_not_member
 keys  key=partial:Sp@22:27<Z *, void> not-reached=after-failure at=22:56
 keys  key=partial:Sp@22:27<Z *, void> place=written:nns@25:16
 keys  key=partial:Sp@22:27<Z *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Sp@22:27<Z *, void> root[0]=Z *
 keys  key=partial:Sp@22:27<Z *, void> root[1]=failed
-keys  key=partial:St@32:27<Z *, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:St@32:27<Z *, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:St@32:27<Z *, void> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=partial:St@32:27<Z *, void> skipped-reason=unknown:2
+keys  key=partial:St@32:27<Z *, void> skipped-at=32:56 reason=unknown
+keys  key=partial:St@32:27<Z *, void> skipped-at=32:82 reason=unknown
 keys  key=partial:St@32:27<Z *, void> fail=sema_splice_not_member
 keys  key=partial:St@32:27<Z *, void> not-reached=after-failure at=32:56
 keys  key=partial:St@32:27<Z *, void> not-reached=after-failure at=32:82
@@ -74,13 +84,19 @@ keys  key=partial:St@32:27<Z *, void> place=written:nns@33:16
 keys  key=partial:St@32:27<Z *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:St@32:27<Z *, void> root[0]=Z *
 keys  key=partial:St@32:27<Z *, void> root[1]=failed
-keys  key=partial:Tw@24:27<Z *, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Tw@24:27<Z *, void> rows=3 unaccounted=1 failed cert=0
+keys  key=partial:Tw@24:27<Z *, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Tw@24:27<Z *, void> skipped-reason=unknown:1
+keys  key=partial:Tw@24:27<Z *, void> skipped-at=24:30 reason=unknown
 keys  key=partial:Tw@24:27<Z *, void> fail=sema_no_member at=24:58
 keys  key=partial:Tw@24:27<Z *, void> place=written:nns@25:31
 keys  key=partial:Tw@24:27<Z *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Tw@24:27<Z *, void> root[0]=Z *
 keys  key=partial:Tw@24:27<Z *, void> root[1]=failed
 keys  key=sat:SpSat@36:28<Z *> rows=1 unaccounted=2 unsatisfied cert=0
+keys  key=sat:SpSat@36:28<Z *> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:SpSat@36:28<Z *> skipped-reason=unknown:1
+keys  key=sat:SpSat@36:28<Z *> skipped-at=36:54 reason=unknown
 keys  key=sat:SpSat@36:28<Z *> place=written:concept@37:16
 keys  key=sat:SpSat@36:28<Z *> made=spec:36:47-36:49 expr 'dv' -> dv<Z *>@15:22 found=dv@15:22 spec=SpSat@36:28 adl-ns= routes=ord(::->dv@15:22)
 keys  key=sat:SpSat@36:28<Z *> root[0]=requires { }

@@ -47,13 +47,15 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, int> root[
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> place=spec-entry:nns@10:44 in=conv_v<dm::Str>@10:35
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> root[0]=integral_constant<bool, __is_convertible(dm::Str, int)>
-keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 rows=0 unaccounted=1 failed cert=0
+keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 rows=0 unaccounted=1 failed parameter-only=1 cert=0
+keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 skipped-at=11:59 reason=parameter-only
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 place=written:expr@16:22
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@11:57 for=written:expr@16:22@16:22
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 unaccounted-misses=1
-keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 rows=0 unaccounted=1 failed cert=0
+keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 rows=0 unaccounted=1 failed parameter-only=1 cert=0
+keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 skipped-at=11:59 reason=parameter-only
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=written:expr@13:22

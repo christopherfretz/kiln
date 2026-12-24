@@ -361,7 +361,7 @@ impl Sema<'_, '_> {
     pub(crate) fn check_type_aware_allocator_pairs(&mut self, r: DeclId) {
         use OverloadedOperator as O;
         let mut found: [Vec<DeclId>; 4] = Default::default();
-        for m in self.ast.members(r).collect::<Vec<_>>() {
+        for m in self.ast.own_members(r).collect::<Vec<_>>() {
             let Some(op) = self.ast.decls.get(m).name().as_operator() else { continue };
             let slot = match op {
                 O::New => 0,

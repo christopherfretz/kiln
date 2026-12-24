@@ -157,13 +157,18 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// A unit processed to its end has every table byte for byte as before
 /// WP-5444: the digests of `front_end_cut_rows.digests` were taken with
 /// the build of its first round, before any table was cut, and match it.
-/// Re-taken four times since, each time for new written-reference fields and
+/// Re-taken five times since, each time for new written-reference fields and
 /// in `refs.lines` only: WP-5457's `ns_layout_choice` line, WP-5450's
 /// `formed` table (without its lines `refs.lines` has the earlier digest on
 /// the three units where that table is empty), WP-5479's
 /// `delegation_roles`, `produced_place_links`, and `fn_sig_keys` fields on
 /// `SubstTable` (+89 bytes in `refs.lines` on all four units), WP-5764's
-/// empty `def_only` table (+18 bytes, on all four units), and WP-5763's
+/// empty `def_only` table (+18 bytes, on all four units), WP-5579's
+/// `pseudo_dtors` table, empty in all four units (+22 bytes in each),
+/// WP-5745's `entity_dump`, `key_skips`, `skipped_names` and `key_exempt`
+/// fields on `SubstTable`, all empty (+102 bytes on all four), WP-5613's
+/// `attempts` field on `SubstTable`, whose maps are empty on all four
+/// (+214 bytes in `refs.lines` on each), and WP-5763's
 /// `candidates` table and `AdlSet::found` with the found sets that only they
 /// name (+82, +1180, +960, and +82 bytes in `refs.lines`; 82 is the empty
 /// table).

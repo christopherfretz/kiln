@@ -6,7 +6,7 @@
 //!
 //! Every child either function starts is registered in a process-wide table
 //! of live children (each the leader of its own process group) until it is
-//! reaped, so that [`kill_live_children`], which the SIGINT/SIGTERM thread of
+//! reaped, so that [`kill_live_children`], which the signal thread of
 //! [`crate::jobs`] calls, can kill and reap all of them before xtask exits;
 //! after it no new child starts (spawning fails with `Interrupted`).
 //! [`run_step`] runs a cargo step the same way, but without a timeout or a
@@ -538,7 +538,7 @@ fn spawn_reader(child: &mut Child, stdout: bool) -> thread::JoinHandle<Vec<u8>> 
 /// ours line by line as it arrives and returned; without it, inherited
 /// (the returned string is empty).
 ///
-/// When the SIGINT/SIGTERM thread of [`crate::jobs`] runs, the step is the
+/// When the signal thread of [`crate::jobs`] runs, the step is the
 /// leader of its own process group and in the live-children table from
 /// spawn to reap, so [`kill_live_children`] stops cargo and everything it
 /// started (rustc, the test binaries): `SIGTERM` to the group first,
@@ -926,7 +926,7 @@ impl Drop for LiveChild<'_> {
 /// [`run_with_input`] or [`run_measured`] that is still running, stops
 /// every [`run_step`] cargo step (`SIGTERM`, then `SIGKILL` after
 /// `term_grace`), waits up to `grace` for their reaping, and makes every
-/// later spawn fail. Called once, by the SIGINT/SIGTERM thread, before the
+/// later spawn fail. Called once, by the signal thread, before the
 /// jobserver tokens are returned. Returns how many children were stopped.
 pub fn kill_live_children(grace: Duration, term_grace: Duration) -> usize {
     LIVE.shutdown(grace, term_grace)

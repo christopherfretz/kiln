@@ -37,7 +37,8 @@ keys  key=alias:A@25:26<ns::Tag> made=spec:25:54-25:55 expr 'g' -> g<ns::Tag>@21
 keys  key=alias:A@25:26<ns::Tag> made=tokenless:25:38  builtin-conversion -> (builtin) in=A@25:26 spec=A@25:26 how=builtin
 keys  key=alias:A@25:26<ns::Tag> root[0]=IC<int, sizeof(decltype(g(ns::Tag{})))>
 keys  key=alias:A@25:26<ns::Tag> unaccounted-misses=1
-keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 skipped-at=19:59 reason=needs-failed-operand
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 fail=sema_undeclared_var_use at=19:48
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 place=spec:expr@21:44 in=g<ns::Tag>@21:25
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 discarded-only=candidate:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@19:25 for=spec:expr@21:44 in=g<ns::Tag>@21:25@21:44

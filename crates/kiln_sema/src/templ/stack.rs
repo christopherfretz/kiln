@@ -254,6 +254,9 @@ pub struct InstFrame {
     pub template: DeclId,
     /// Where the instantiation was required.
     pub poi: Loc,
+    /// The place the frame's note shows when `poi` is unknown
+    /// (`CandScratch::completing`).
+    pub(crate) operand: Loc,
     /// `Some(true)` for a SFINAE context, `Some(false)` for a frame that
     /// ends one (a definition instantiated from inside SFINAE), `None`
     /// to inherit.
@@ -324,6 +327,12 @@ pub(crate) struct OriginNode {
 }
 
 impl InstFrame {
+    /// Where the frame's note points: the point of instantiation, or the
+    /// operand whose conversion completed the class.
+    fn noted_at(&self) -> Loc {
+        if self.poi.is_valid() { self.poi } else { self.operand }
+    }
+
     /// A frame that is pushed only to be shown in a diagnostic's
     /// backtrace: no arguments, meter, trace or key scope.
     fn shown(
@@ -338,6 +347,7 @@ impl InstFrame {
             entity,
             template,
             poi,
+            operand: Loc::INVALID,
             sfinae,
             args: None,
             start: None,
@@ -508,7 +518,7 @@ impl InstantiationStack {
             }
             self.origins.push(OriginNode {
                 note: f.kind.note(),
-                poi: f.poi,
+                poi: f.noted_at(),
                 entity: f.entity,
                 drain: self.drain_phase,
                 parent: link,
@@ -534,7 +544,7 @@ impl InstantiationStack {
             .filter(|f| !f.local_trial)
             .map(|f| FrameSpec {
                 note: f.kind.note(),
-                poi: f.poi,
+                poi: f.noted_at(),
                 entity: entity(f.entity),
                 phase: phase(self.drain_phase),
             })
@@ -725,7 +735,7 @@ impl InstantiationStack {
                 out.push(
                     Diag::new(
                         DiagId::note_instantiation_contexts_suppressed,
-                        kiln_source::Span::empty(f.poi),
+                        kiln_source::Span::empty(f.noted_at()),
                     )
                     .arg(k)
                     .arg(if k == 1 { "" } else { "s" }),
@@ -736,7 +746,7 @@ impl InstantiationStack {
                 continue;
             }
             let id = note(f);
-            let mut d = Diag::new(id, kiln_source::Span::empty(f.poi));
+            let mut d = Diag::new(id, kiln_source::Span::empty(f.noted_at()));
             if id.arg_count() == 1 {
                 d = d.arg(name(f).unwrap_or_default());
             }
@@ -820,6 +830,21 @@ impl Sema<'_, '_> {
         self.push_inst_frame_with_owner(FrameKind::ConstraintSubstitution, tu, tu, poi, true)
     }
 
+    /// [`InstFrame::operand`] of a frame without a point of instantiation:
+    /// the class being completed, or a match of its partial specializations.
+    fn completion_operand(&self, kind: FrameKind, entity: DeclId) -> Loc {
+        match self.cand_scratch.completing {
+            Some((class, at))
+                if class == entity
+                    || (kind == FrameKind::PartialSpecDeduction
+                        && self.inst.selecting.last() == Some(&class)) =>
+            {
+                at
+            }
+            _ => Loc::INVALID,
+        }
+    }
+
     fn push_inst_frame_with_owner(
         &mut self,
         kind: FrameKind,
@@ -893,11 +918,14 @@ impl Sema<'_, '_> {
         let start_nodes = self.ast.node_count();
         self.ast.begin_instantiation();
         crate::designator::note_designator_expansion(kind);
+        let operand =
+            if poi.is_valid() { Loc::INVALID } else { self.completion_operand(kind, entity) };
         self.inst.stack.push(InstFrame {
             kind,
             entity,
             template,
             poi,
+            operand,
             sfinae,
             args: None,
             start: self.inst.report.timed().then(Instant::now),
@@ -1458,6 +1486,7 @@ mod tests {
             entity: DeclId::new(1),
             template: DeclId::new(1),
             poi: Loc::from_raw(poi),
+            operand: Loc::INVALID,
             sfinae: None,
             args: None,
             start: None,
