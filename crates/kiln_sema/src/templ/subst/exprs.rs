@@ -399,6 +399,10 @@ impl Substituter<'_, '_, '_> {
                 self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
             } else {
                 self.sema.note_written_spec_failed(e, errors);
+                // Not in a sweep that looks for an unexpanded pack.
+                if self.pack.found.is_none() {
+                    self.sema.note_written_spec_arrow_failed(e, arrow);
+                }
                 self.sema.finish_carry_node(carry_mark, false);
             }
         }

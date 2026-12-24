@@ -900,7 +900,7 @@ impl Sema<'_, '_> {
         &mut self,
         x: ExprId,
     ) -> crate::written_keys::AttemptBuf {
-        let mut out = crate::written_keys::AttemptBuf::new();
+        let out = crate::written_keys::AttemptBuf::new();
         if self.key_scopes.expr_attempts.is_empty() {
             return out;
         }
@@ -916,7 +916,13 @@ impl Sema<'_, '_> {
         let mut kids = Vec::new();
         self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
         let Some(&first) = kids.first() else { return out };
-        let mut cur = first;
+        self.take_arrow_attempts_from(first)
+    }
+
+    /// [`Self::take_arrow_chain_attempts`] of the chain whose outermost
+    /// link is `cur`.
+    fn take_arrow_attempts_from(&mut self, mut cur: ExprId) -> crate::written_keys::AttemptBuf {
+        let mut out = crate::written_keys::AttemptBuf::new();
         for _ in 0..64 {
             let mut c = cur;
             while matches!(
@@ -1802,7 +1808,7 @@ impl Sema<'_, '_> {
         applied: AppliedArrow,
     ) -> Vec<OperSel> {
         let x = self.written_oper_peel(r);
-        let (failed_object, mut cur) = if !self.is_err_expr(x) {
+        let (failed_object, cur) = if !self.is_err_expr(x) {
             if let AppliedArrow::To { object, .. } = applied
                 && (object == QualType::BOUND_MEMBER || self.ast.types.is_function(object))
             {
@@ -1814,29 +1820,12 @@ impl Sema<'_, '_> {
         } else {
             return Vec::new();
         };
-        let mut chain = Vec::new();
-        while let Some(c) = cur.map(|c| self.written_oper_peel(c))
-            && self.ast.exprs.get(c).kind() == ExprKind::CXXOperatorCallExpr
-            && self.ast.exprs.operator_call_op(c) == OO::Arrow
-            && self.ast.exprs.get(c).loc() == at
-        {
-            chain.push(c);
-            cur = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(c)).next();
-        }
+        let chain = self.written_arrow_chain_sels(w, cur, at);
         if !chain.is_empty() {
-            return chain
-                .iter()
-                .rev()
-                .map(|&c| self.written_call_sel(w, c, 0, OO::Arrow, None))
-                .collect();
+            return chain;
         }
         if let Some(object) = failed_object {
-            let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]));
-            return vec![if self.ast.types.is_pointer(object) || self.ast.types.is_array(object) {
-                OperSel::Builtin(None, rs, None)
-            } else {
-                OperSel::Unresolved(None, rs)
-            }];
+            return vec![self.written_arrow_object_sel(object)];
         }
         if self.ast.exprs.get(x).is_type_dependent()
             && match self.ast.exprs.get(x).kind() {
@@ -1862,6 +1851,68 @@ impl Sema<'_, '_> {
                 vec![OperSel::Builtin(None, rs, None)]
             }
         }
+    }
+
+    /// The `operator->` calls of the `->` at `at` that end with the call
+    /// `cur`, in application order ([over.ref]/1).
+    fn written_arrow_chain_sels(
+        &mut self,
+        w: WrittenRefId,
+        mut cur: Option<ExprId>,
+        at: Loc,
+    ) -> Vec<OperSel> {
+        let mut chain = Vec::new();
+        while let Some(c) = cur.map(|c| self.written_oper_peel(c))
+            && self.ast.exprs.get(c).kind() == ExprKind::CXXOperatorCallExpr
+            && self.ast.exprs.operator_call_op(c) == OO::Arrow
+            && self.ast.exprs.get(c).loc() == at
+        {
+            chain.push(c);
+            cur = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(c)).next();
+        }
+        chain.iter().rev().map(|&c| self.written_call_sel(w, c, 0, OO::Arrow, None)).collect()
+    }
+
+    /// What a `->` applied to `object` selected when it called no
+    /// `operator->` and the access failed: the built-in one of a pointer
+    /// or an array, else nothing.
+    fn written_arrow_object_sel(&mut self, object: QualType) -> OperSel {
+        let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]));
+        if self.ast.types.is_pointer(object) || self.ast.types.is_array(object) {
+            OperSel::Builtin(None, rs, None)
+        } else {
+            OperSel::Unresolved(None, rs)
+        }
+    }
+
+    /// The rows of the `->` of member access `pattern` whose rebuild ended
+    /// without an expression after the `->` was applied, as `applied` says:
+    /// the qualifier, the member name or a template argument written after
+    /// it failed (spec/ast.md §18.14.12). Callers test
+    /// `WrittenRefs::has_pattern_nodes` first.
+    pub(crate) fn note_written_spec_arrow_failed(
+        &mut self,
+        pattern: ExprId,
+        applied: AppliedArrow,
+    ) {
+        let AppliedArrow::To { object, chain } = applied else { return };
+        let [Some(w), _] = self.written_oper_entries(pattern) else {
+            self.maybe_note_oper_spec_miss(pattern, None);
+            return;
+        };
+        let at = self.ast.written_refs.get(w).range.lo;
+        let mut picks = self.written_arrow_chain_sels(w, chain, at);
+        if picks.is_empty() {
+            picks.push(self.written_arrow_object_sel(object));
+        }
+        let keys = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0)));
+        let before = self.ast.written_refs.spec_len_raw();
+        self.push_written_oper_rows(w, 0, keys, pattern, pattern, &picks);
+        let after = self.ast.written_refs.spec_len_raw();
+        let Some(end) = chain else { return };
+        let head = self.oper_pattern_head(pattern, 0).unwrap_or(Loc::INVALID);
+        let attempts = self.take_arrow_attempts_from(end);
+        self.finish_spec_oper_attempts(&[(before, after, head)], attempts, end, Some(w));
     }
 
     /// Peels implicit conversions (including a user-defined conversion

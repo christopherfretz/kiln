@@ -1,0 +1,322 @@
+8:20-8:21  type  'T' -> T@8:17 in=dv@8:22
+12:13-12:14  type  'Q' -> Q@9:8 in=In::p@12:16 routes=ord(::->Q@9:8)
+13:15-13:17  base  'In' -> In@12:8 in=Good@13:8 routes=ord(::->In@12:8)
+13:41-13:43  type  'In' -> In@12:8 found=In@12:8 in=Good::N::B@13:37 how=injected
+14:15-14:19  type  'None' -> None@11:8 in=Wrap::operator->@14:21 routes=ord(::->None@11:8)
+15:16-15:20  type  'None' -> None@11:8 in=Wrap2::operator->@15:22 routes=ord(::->None@11:8)
+16:16-16:20  type  'Good' -> Good@13:8 in=WGood::operator->@16:22 routes=ord(::->Good@13:8)
+18:15-18:18  template  'Inc' -> Inc@17:27 in=WInc::operator->@18:25 routes=ord(::->Inc@17:27)
+21:16-21:20  type  'None' -> None@11:8 in=Const::operator->@21:22 routes=ord(::->None@11:8)
+21:36-21:40  type  'None' -> None@11:8 in=Const::operator->@21:42 routes=ord(::->None@11:8)
+22:35-22:39  type  'None' -> None@11:8 in=Tmpl::operator->@22:44 routes=ord(::->None@11:8)
+22:41-22:42  type  'U' -> U@22:31 in=Tmpl::operator->@22:44
+22:58-22:62  type  'None' -> None@11:8 in=Tmpl::operator->@22:64 routes=ord(::->None@11:8)
+23:42-23:46  type  'None' -> None@11:8 in=Constrained::operator->@23:76 routes=ord(::->None@11:8)
+23:65-23:66  type  'U' -> U@23:38 in=Constrained::operator->@23:76
+23:73-23:74  type  'U' -> U@23:38 in=Constrained::operator->@23:76
+23:90-23:94  type  'None' -> None@11:8 in=Constrained::operator->@23:96 routes=ord(::->None@11:8)
+24:49-24:50  type  'T' -> T@24:17 in=obj@24:25
+24:46-24:48  expr  'dv' -> (dependent) in=obj@24:25 held def=1+adl
+24:46-24:48  expr  'dv' def=dv@8:22
+24:46-24:48  expr  'dv' -> dv<Const &>@8:22 found=dv@8:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+24:46-24:48  expr  'dv' -> dv<Constrained &>@8:22 found=dv@8:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+24:46-24:48  expr  'dv' -> dv<Deleted>@8:22 found=dv@8:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Deleted>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+24:46-24:48  expr  'dv' -> dv<Inc<char> *>@8:22 found=dv@8:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+24:46-24:48  expr  'dv' -> dv<Private>@8:22 found=dv@8:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+24:46-24:48  expr  'dv' -> dv<Tmpl &>@8:22 found=dv@8:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+24:46-24:48  expr  'dv' -> dv<WInc>@8:22 found=dv@8:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+24:46-24:48  expr  'dv' -> dv<const Const &>@8:22 found=dv@8:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+24:46-24:48  expr  'dv' -> dv<const Tmpl &>@8:22 found=dv@8:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+24:55-24:56  nns  'N' -> N@10:11 in=obj@24:25 def-only=dependent-object,base=unknown:ord(::->N@10:11)
+24:55-24:56  nns  'N' -> Inc<char>::N@17:40 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 failed
+24:55-24:56  nns  'N' -> Inc<int>::N@17:40 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 failed
+24:55-24:56  nns  'N' -> None::N@11:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 failed
+24:55-24:56  nns  'N' -> None::N@11:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 failed
+24:55-24:56  nns  'N' -> None::N@11:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 failed
+24:55-24:56  nns  'N' -> None::N@11:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 failed
+24:55-24:56  nns  'N' -> None::N@11:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 failed
+24:55-24:56  nns  'N' -> None::N@11:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 failed
+24:58-24:59  type  'B' -> N::B@10:22 q=24:55 in=obj@24:25 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+24:62-24:63  type  'B' -> N::B@10:22 q=24:55 tilde=24:61 in=obj@24:25 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+24:62-24:63  type  'B' -> (unresolved) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 naming=None::N@11:22 failed
+24:62-24:63  type  'B' -> (unresolved) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 naming=None::N@11:22 failed
+24:62-24:63  type  'B' -> (unresolved) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 naming=Inc<char>::N@17:40 failed
+24:62-24:63  type  'B' -> (unresolved) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 naming=None::N@11:22 failed
+24:62-24:63  type  'B' -> (unresolved) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 naming=None::N@11:22 failed
+24:62-24:63  type  'B' -> (unresolved) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 naming=Inc<int>::N@17:40 failed
+24:62-24:63  type  'B' -> (unresolved) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 naming=None::N@11:22 failed
+24:62-24:63  type  'B' -> (unresolved) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 naming=None::N@11:22 failed
+24:53-24:55  operator  '->' -> (dependent) in=obj@24:25 search=operator->:per-instantiation(member)
+24:53-24:55  operator  '->' -> (builtin) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 how=builtin routes=none failed
+24:53-24:55  operator  '->' -> (unresolved) key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Deleted>#signature/e1 routes=none failed
+24:53-24:55  operator  '->' -> Const::operator->@21:22 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 how=member routes=none failed
+24:53-24:55  operator  '->' -> Const::operator->@21:42 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 how=member routes=none failed
+24:53-24:55  operator  '->' -> Constrained::operator->@23:96 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 how=member routes=none failed
+24:53-24:55  operator  '->' -> Private::operator->@33:23 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 how=member routes=none failed
+24:53-24:55  operator  '->' -> Tmpl::operator-><None>@22:44 found=Tmpl::operator->@22:44 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 how=member routes=none failed
+24:53-24:55  operator  '->' -> Tmpl::operator->@22:64 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 how=member routes=none failed
+24:53-24:55  operator  '->' -> WInc::operator->@18:25 key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 how=member routes=none failed
+24:65-24:66  operator  ',' -> (dependent) in=obj@24:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+26:26-26:31  type  'Const' -> Const@21:8 in=static_assert@26:1 routes=ord(::->Const@21:8)
+26:22-26:25  expr  'obj' -> obj<Const &>@25:25 found=obj@25:25 in=static_assert@26:1 adl-ns= routes=ord(::->obj@25:25) cand=ord(obj@24:25,obj@25:25)+adl()
+27:32-27:37  type  'Const' -> Const@21:8 in=static_assert@27:1 routes=ord(::->Const@21:8)
+27:22-27:25  expr  'obj' -> obj<const Const &>@25:25 found=obj@25:25 in=static_assert@27:1 adl-ns= routes=ord(::->obj@25:25) cand=ord(obj@24:25,obj@25:25)+adl()
+28:26-28:30  type  'Tmpl' -> Tmpl@22:8 in=static_assert@28:1 routes=ord(::->Tmpl@22:8)
+28:22-28:25  expr  'obj' -> obj<Tmpl &>@25:25 found=obj@25:25 in=static_assert@28:1 adl-ns= routes=ord(::->obj@25:25) cand=ord(obj@24:25,obj@25:25)+adl()
+29:32-29:36  type  'Tmpl' -> Tmpl@22:8 in=static_assert@29:1 routes=ord(::->Tmpl@22:8)
+29:22-29:25  expr  'obj' -> obj<const Tmpl &>@25:25 found=obj@25:25 in=static_assert@29:1 adl-ns= routes=ord(::->obj@25:25) cand=ord(obj@24:25,obj@25:25)+adl()
+30:26-30:37  type  'Constrained' -> Constrained@23:8 in=static_assert@30:1 routes=ord(::->Constrained@23:8)
+30:22-30:25  expr  'obj' -> obj<Constrained &>@25:25 found=obj@25:25 in=static_assert@30:1 adl-ns= routes=ord(::->obj@25:25) cand=ord(obj@24:25,obj@25:25)+adl()
+32:18-32:22  type  'None' -> None@11:8 in=Deleted::operator->@32:24 routes=ord(::->None@11:8)
+33:17-33:21  type  'None' -> None@11:8 in=Private::operator->@33:23 routes=ord(::->None@11:8)
+34:26-34:33  type  'Deleted' -> Deleted@32:8 in=static_assert@34:1 routes=ord(::->Deleted@32:8)
+34:22-34:25  expr  'obj' -> obj<Deleted>@25:25 found=obj@25:25 in=static_assert@34:1 adl-ns= routes=ord(::->obj@25:25) cand=ord(obj@24:25,obj@25:25)+adl()
+35:26-35:33  type  'Private' -> Private@33:7 in=static_assert@35:1 routes=ord(::->Private@33:7)
+35:22-35:25  expr  'obj' -> obj<Private>@25:25 found=obj@25:25 in=static_assert@35:1 adl-ns= routes=ord(::->obj@25:25) cand=ord(obj@24:25,obj@25:25)+adl()
+37:26-37:29  template  'Inc' -> Inc@17:27 in=static_assert@37:1 routes=ord(::->Inc@17:27)
+37:22-37:25  expr  'obj' -> obj<Inc<char> *>@25:25 found=obj@25:25 in=static_assert@37:1 adl-ns= routes=ord(::->obj@25:25) cand=ord(obj@24:25,obj@25:25)+adl()
+38:26-38:30  type  'WInc' -> WInc@18:8 in=static_assert@38:1 routes=ord(::->WInc@18:8)
+38:22-38:25  expr  'obj' -> obj<WInc>@25:25 found=obj@25:25 in=static_assert@38:1 adl-ns= routes=ord(::->obj@25:25) cand=ord(obj@24:25,obj@25:25)+adl()
+41:52-41:53  type  'T' -> T@41:17 in=outer@41:25
+41:49-41:51  expr  'dv' -> (dependent) in=outer@41:25 held def=1+adl
+41:49-41:51  expr  'dv' def=dv@8:22
+41:49-41:51  expr  'dv' -> dv<Wrap>@8:22 found=dv@8:22 key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
+41:58-41:59  nns  'N' -> N@10:11 in=outer@41:25 def-only=dependent-object,base=unknown:ord(::->N@10:11)
+41:61-41:62  nns  'B' -> N::B@10:22 q=41:58 in=outer@41:25 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+41:64-41:65  member  'p' -> (dependent) q=41:61 in=outer@41:25
+41:56-41:58  operator  '->' -> (dependent) in=outer@41:25 search=operator->:per-instantiation(member)
+41:56-41:58  operator  '->' -> Wrap::operator->@14:21 key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 how=member routes=none failed
+41:68-41:69  member  'q' -> (dependent) in=outer@41:25
+41:66-41:68  operator  '->' -> (dependent) in=outer@41:25 search=operator->:per-instantiation(member)
+41:69-41:70  operator  ',' -> (dependent) in=outer@41:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+43:28-43:32  type  'Wrap' -> Wrap@14:8 in=static_assert@43:1 routes=ord(::->Wrap@14:8)
+43:22-43:27  expr  'outer' -> outer<Wrap>@42:25 found=outer@42:25 in=static_assert@43:1 adl-ns= routes=ord(::->outer@42:25) cand=ord(outer@41:25,outer@42:25)+adl()
+46:30-46:31  type  'T' -> T@45:17 in=arg@46:6
+46:27-46:29  expr  'dv' -> (dependent) in=arg@46:6 held def=1+adl
+46:27-46:29  expr  'dv' def=dv@8:22
+46:27-46:29  expr  'dv' -> dv<Wrap>@8:22 found=dv@8:22 key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 adl-ns= routes=ord(::->dv@8:22) failed
+46:36-46:37  nns  'N' -> N@10:11 in=arg@46:6 def-only=dependent-object,base=unknown:ord(::->N@10:11)
+46:62-46:63  type  'U' -> U@45:26 in=arg@46:6
+46:59-46:61  expr  'dv' -> (dependent) in=arg@46:6 held def=1+adl
+46:59-46:61  expr  'dv' def=dv@8:22
+46:68-46:69  nns  'N' -> N@10:11 in=arg@46:6 def-only=dependent-object,base=unknown:ord(::->N@10:11)
+46:71-46:72  type  'B' -> N::B@10:22 q=46:68 in=arg@46:6 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+46:75-46:76  type  'B' -> N::B@10:22 q=46:68 tilde=46:74 in=arg@46:6 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+46:66-46:68  operator  '->' -> (dependent) in=arg@46:6 search=operator->:per-instantiation(member)
+46:48-46:49  nns  'W' -> N::W@10:63 q=46:36 in=arg@46:6 def-only=dependent-object,base=unknown:qual(N@10:11->N::W@10:63)
+46:82-46:86  member  'size' -> (dependent) q=46:48 in=arg@46:6 dep-lookup=type-member
+46:34-46:36  operator  '->' -> (dependent) in=arg@46:6 search=operator->:per-instantiation(member)
+46:34-46:36  operator  '->' -> Wrap::operator->@14:21 key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 how=member routes=none failed
+46:86-46:87  operator  ',' -> (dependent) in=arg@46:6 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+48:26-48:30  type  'Wrap' -> Wrap@14:8 in=static_assert@48:1 routes=ord(::->Wrap@14:8)
+48:32-48:37  type  'Wrap2' -> Wrap2@15:8 in=static_assert@48:1 routes=ord(::->Wrap2@15:8)
+48:22-48:25  expr  'arg' -> arg<Wrap, Wrap2>@47:34 found=arg@47:34 in=static_assert@48:1 adl-ns= routes=ord(::->arg@47:34) cand=ord(arg@46:6,arg@47:34)+adl()
+51:32-51:33  type  'T' -> T@50:17 in=inner@51:6
+51:29-51:31  expr  'dv' -> (dependent) in=inner@51:6 held def=1+adl
+51:29-51:31  expr  'dv' def=dv@8:22
+51:29-51:31  expr  'dv' -> dv<Wrap>@8:22 found=dv@8:22 key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 adl-ns= routes=ord(::->dv@8:22) failed
+51:61-51:62  type  'U' -> U@50:26 in=inner@51:6
+51:58-51:60  expr  'dv' -> (dependent) in=inner@51:6 held def=1+adl
+51:58-51:60  expr  'dv' def=dv@8:22
+51:58-51:60  expr  'dv' -> dv<Wrap2>@8:22 found=dv@8:22 key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 adl-ns= routes=ord(::->dv@8:22) failed
+51:67-51:68  nns  'N' -> N@10:11 in=inner@51:6 def-only=dependent-object,base=unknown:ord(::->N@10:11)
+51:67-51:68  nns  'N' -> None::N@11:22 key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 failed
+51:70-51:71  type  'B' -> N::B@10:22 q=51:67 in=inner@51:6 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+51:74-51:75  type  'B' -> N::B@10:22 q=51:67 tilde=51:73 in=inner@51:6 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+51:74-51:75  type  'B' -> (unresolved) key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 naming=None::N@11:22 failed
+51:65-51:67  operator  '->' -> (dependent) in=inner@51:6 search=operator->:per-instantiation(member)
+51:65-51:67  operator  '->' -> Wrap2::operator->@15:22 key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 how=member routes=none failed
+51:47-51:48  template  'g' -> (dependent) in=inner@51:6 held
+51:36-51:38  operator  '->' -> (dependent) in=inner@51:6 search=operator->:per-instantiation(member)
+51:81-51:82  operator  ',' -> (dependent) in=inner@51:6 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+53:28-53:32  type  'Wrap' -> Wrap@14:8 in=static_assert@53:1 routes=ord(::->Wrap@14:8)
+53:34-53:39  type  'Wrap2' -> Wrap2@15:8 in=static_assert@53:1 routes=ord(::->Wrap2@15:8)
+53:22-53:27  expr  'inner' -> inner<Wrap, Wrap2>@52:34 found=inner@52:34 in=static_assert@53:1 adl-ns= routes=ord(::->inner@52:34) cand=ord(inner@51:6,inner@52:34)+adl()
+55:59-55:60  type  'T' -> T@55:17 in=call@55:34
+55:56-55:58  expr  'dv' -> (dependent) in=call@55:34 held def=1+adl
+55:56-55:58  expr  'dv' def=dv@8:22
+55:56-55:58  expr  'dv' -> dv<WGood>@8:22 found=dv@8:22 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 adl-ns= routes=ord(::->dv@8:22) failed
+55:56-55:58  expr  'dv' -> dv<Wrap2>@8:22 found=dv@8:22 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 adl-ns= routes=ord(::->dv@8:22) failed
+55:65-55:66  nns  'N' -> N@10:11 in=call@55:34 def-only=dependent-object,base=unknown:ord(::->N@10:11)
+55:65-55:66  nns  'N' -> Good::N@13:27 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 failed
+55:68-55:69  nns  'B' -> N::B@10:22 q=55:65 in=call@55:34 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+55:68-55:69  nns  'B' -> Good::N::B@13:37 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 failed
+55:71-55:74  member  'foo' -> (dependent) q=55:68 in=call@55:34 held
+55:71-55:74  member  'foo' -> In::foo@12:23 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 failed
+55:63-55:65  operator  '->' -> (dependent) in=call@55:34 search=operator->:per-instantiation(member)
+55:63-55:65  operator  '->' -> WGood::operator->@16:22 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 how=member routes=none failed
+55:63-55:65  operator  '->' -> Wrap2::operator->@15:22 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 how=member routes=none failed
+55:78-55:79  type  'U' -> U@55:26 in=call@55:34
+55:75-55:77  expr  'dv' -> (dependent) in=call@55:34 held def=1+adl
+55:75-55:77  expr  'dv' def=dv@8:22
+55:75-55:77  expr  'dv' -> dv<Wrap>@8:22 found=dv@8:22 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 adl-ns= routes=ord(::->dv@8:22) failed
+55:84-55:85  nns  'N' -> N@10:11 in=call@55:34 def-only=dependent-object,base=unknown:ord(::->N@10:11)
+55:84-55:85  nns  'N' -> None::N@11:22 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 failed
+55:87-55:88  type  'B' -> N::B@10:22 q=55:84 in=call@55:34 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+55:91-55:92  type  'B' -> N::B@10:22 q=55:84 tilde=55:90 in=call@55:34 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+55:91-55:92  type  'B' -> (unresolved) key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 naming=None::N@11:22 failed
+55:82-55:84  operator  '->' -> (dependent) in=call@55:34 search=operator->:per-instantiation(member)
+55:82-55:84  operator  '->' -> Wrap::operator->@14:21 key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 how=member routes=none failed
+55:95-55:96  operator  ',' -> (dependent) in=call@55:34 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+57:27-57:32  type  'WGood' -> WGood@16:8 in=static_assert@57:1 routes=ord(::->WGood@16:8)
+57:34-57:38  type  'Wrap' -> Wrap@14:8 in=static_assert@57:1 routes=ord(::->Wrap@14:8)
+57:22-57:26  expr  'call' -> call<WGood, Wrap>@56:34 found=call@56:34 in=static_assert@57:1 adl-ns= routes=ord(::->call@56:34) cand=ord(call@55:34,call@56:34)+adl()
+58:27-58:32  type  'Wrap2' -> Wrap2@15:8 in=static_assert@58:1 routes=ord(::->Wrap2@15:8)
+58:34-58:38  type  'Wrap' -> Wrap@14:8 in=static_assert@58:1 routes=ord(::->Wrap@14:8)
+58:22-58:26  expr  'call' -> call<Wrap2, Wrap>@56:34 found=call@56:34 in=static_assert@58:1 adl-ns= routes=ord(::->call@56:34) cand=ord(call@55:34,call@56:34)+adl()
+60:50-60:51  type  'T' -> T@60:17 in=good@60:25
+60:47-60:49  expr  'dv' -> (dependent) in=good@60:25 held def=1+adl
+60:47-60:49  expr  'dv' def=dv@8:22
+60:47-60:49  expr  'dv' -> dv<WGood>@8:22 found=dv@8:22 spec=good<WGood>@60:25 adl-ns= routes=ord(::->dv@8:22)
+60:56-60:57  nns  'N' -> N@10:11 in=good@60:25 def-only=dependent-object,base=unknown:ord(::->N@10:11)
+60:56-60:57  nns  'N' -> Good::N@13:27 spec=good<WGood>@60:25
+60:59-60:60  nns  'B' -> N::B@10:22 q=60:56 in=good@60:25 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:22)
+60:59-60:60  nns  'B' -> Good::N::B@13:37 spec=good<WGood>@60:25
+60:62-60:63  member  'p' -> (dependent) q=60:59 in=good@60:25
+60:62-60:63  member  'p' -> In::p@12:16 spec=good<WGood>@60:25
+60:54-60:56  operator  '->' -> (dependent) in=good@60:25 search=operator->:per-instantiation(member)
+60:54-60:56  operator  '->' -> WGood::operator->@16:22 spec=good<WGood>@60:25 how=member routes=none search=operator->:member
+60:65-60:66  member  'q' -> (dependent) in=good@60:25
+60:65-60:66  member  'q' -> Q::q@9:16 spec=good<WGood>@60:25
+60:63-60:65  operator  '->' -> (dependent) in=good@60:25 search=operator->:per-instantiation(member)
+60:63-60:65  operator  '->' -> (builtin) spec=good<WGood>@60:25 how=builtin routes=none
+60:66-60:67  operator  ',' -> (dependent) in=good@60:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+60:66-60:67  operator  ',' -> (builtin) spec=good<WGood>@60:25 how=builtin routes=none
+62:27-62:32  type  'WGood' -> WGood@16:8 in=static_assert@62:1 routes=ord(::->WGood@16:8)
+62:22-62:26  expr  'good' -> good<WGood>@60:25 found=good@60:25 in=static_assert@62:1 adl-ns= routes=ord(::->good@60:25) cand=ord(good@60:25,good@61:24)+adl()
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 rows=2 unaccounted=5 failed cert=0
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped=4 unrecorded=0 text-only=0 through=0
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped-reason=unknown:4
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped-at=46:59 reason=unknown
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped-at=46:66 reason=unknown
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped-at=46:82 reason=unknown
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped-at=46:86 reason=unknown
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 fail=sema_no_member
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 place=written:expr@48:22
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 discarded-only=candidate:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1>@46:6 for=written:expr@48:22@48:22
+keys  key=deduce:arg(int) -> decltype(dv<type-parameter-0-0>()->N::W<decltype(dv<type-parameter-0-1>()->~B())>::size , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 unaccounted-misses=1
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 rows=9 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 skipped-reason=unknown:1
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 skipped-at=55:59 reason=unknown
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 skipped-at=55:95 reason=needs-failed-operand
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 fail=sema_typename_nested_not_found at=55:91
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 place=written:expr@57:22
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><WGood, Wrap>#signature/e2 discarded-only=candidate:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1>@55:34 for=written:expr@57:22@57:22
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 rows=2 unaccounted=5 failed cert=0
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 skipped=4 unrecorded=0 text-only=0 through=0
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 skipped-reason=unknown:4
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 skipped-at=55:71 reason=unknown
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 skipped-at=55:75 reason=unknown
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 skipped-at=55:82 reason=unknown
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 skipped-at=55:95 reason=unknown
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 fail=sema_no_member
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 place=written:expr@58:22
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 discarded-only=candidate:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1>@55:34 for=written:expr@58:22@58:22
+keys  key=deduce:call(int) -> decltype(dv<type-parameter-0-0>()->N::B::foo(dv<type-parameter-0-1>()->~B()) , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap2, Wrap>#signature/e2 unaccounted-misses=1
+keys  key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 rows=5 unaccounted=2 failed behind-failure=1 cert=0
+keys  key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped-reason=unknown:2
+keys  key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped-at=51:36 reason=unknown
+keys  key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped-at=51:47 reason=unknown
+keys  key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 skipped-at=51:81 reason=needs-failed-operand
+keys  key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 fail=sema_typename_nested_not_found at=51:74
+keys  key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 place=written:expr@53:22
+keys  key=deduce:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1><Wrap, Wrap2>#signature/e2 discarded-only=candidate:inner(int) -> decltype(dv<type-parameter-0-0>()->template g<decltype(dv<type-parameter-0-1>()->~B())>() , 0) template<type-parameter-0-0, type-parameter-0-1>@51:6 for=written:expr@53:22@53:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 rows=4 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 skipped-at=24:49 reason=unknown
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 skipped-at=24:65 reason=needs-failed-operand
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 fail=sema_typename_nested_not_found at=24:62
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 place=written:expr@26:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Const &>#signature/e1 discarded-only=candidate:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0>@24:25 for=written:expr@26:22@26:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 rows=4 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 skipped-at=24:49 reason=unknown
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 skipped-at=24:65 reason=needs-failed-operand
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 fail=sema_typename_nested_not_found at=24:62
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 place=written:expr@30:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Constrained &>#signature/e1 discarded-only=candidate:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0>@24:25 for=written:expr@30:22@30:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Deleted>#signature/e1 rows=2 unaccounted=1 failed cert=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Deleted>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Deleted>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Deleted>#signature/e1 skipped-at=24:65 reason=unknown
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Deleted>#signature/e1 fail=sema_ovl_deleted_oper at=24:53
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Deleted>#signature/e1 place=written:expr@34:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Deleted>#signature/e1 discarded-only=candidate:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0>@24:25 for=written:expr@34:22@34:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 rows=4 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 skipped-at=24:49 reason=unknown
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 skipped-at=24:65 reason=needs-failed-operand
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 fail=sema_typename_nested_not_found at=24:62
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 place=written:expr@37:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Inc<char> *>#signature/e1 discarded-only=candidate:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0>@24:25 for=written:expr@37:22@37:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 rows=4 unaccounted=1 failed cert=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 skipped-at=24:65 reason=unknown
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 fail=sema_access_member at=24:62
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 place=written:expr@35:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Private>#signature/e1 discarded-only=candidate:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0>@24:25 for=written:expr@35:22@35:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 rows=4 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 skipped-at=24:49 reason=unknown
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 skipped-at=24:65 reason=needs-failed-operand
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 fail=sema_typename_nested_not_found at=24:62
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 place=written:expr@28:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><Tmpl &>#signature/e1 discarded-only=candidate:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0>@24:25 for=written:expr@28:22@28:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 rows=4 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 skipped-at=24:49 reason=unknown
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 skipped-at=24:65 reason=needs-failed-operand
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 fail=sema_typename_nested_not_found at=24:62
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 place=written:expr@38:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><WInc>#signature/e1 discarded-only=candidate:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0>@24:25 for=written:expr@38:22@38:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 rows=4 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 skipped-at=24:49 reason=unknown
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 skipped-at=24:65 reason=needs-failed-operand
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 fail=sema_typename_nested_not_found at=24:62
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 place=written:expr@27:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Const &>#signature/e1 discarded-only=candidate:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0>@24:25 for=written:expr@27:22@27:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 rows=4 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 skipped-reason=unknown:1
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 skipped-at=24:49 reason=unknown
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 skipped-at=24:65 reason=needs-failed-operand
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 fail=sema_typename_nested_not_found at=24:62
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 place=written:expr@29:22
+keys  key=deduce:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0><const Tmpl &>#signature/e1 discarded-only=candidate:obj(int) -> decltype(dv<type-parameter-0-0>()->~B() , 0) template<type-parameter-0-0>@24:25 for=written:expr@29:22@29:22
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 rows=2 unaccounted=5 failed cert=0
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 skipped=4 unrecorded=0 text-only=0 through=0
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 skipped-reason=unknown:4
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 skipped-at=41:64 reason=unknown
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 skipped-at=41:66 reason=unknown
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 skipped-at=41:68 reason=unknown
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 skipped-at=41:69 reason=unknown
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 fail=sema_no_member
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 place=written:expr@43:22
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 discarded-only=candidate:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0>@41:25 for=written:expr@43:22@43:22
+keys  key=deduce:outer(int) -> decltype((dv<type-parameter-0-0>()->N::B::p)->q , 0) template<type-parameter-0-0><Wrap>#signature/e1 unaccounted-misses=1
+token-less  23:70  builtin-conversion -> (builtin) in=Constrained::operator->@23:76 how=builtin
+token-less  26:42  builtin-conversion -> (builtin) in=static_assert@26:1 how=builtin
+token-less  27:48  builtin-conversion -> (builtin) in=static_assert@27:1 how=builtin
+token-less  28:41  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin
+token-less  29:47  builtin-conversion -> (builtin) in=static_assert@29:1 how=builtin
+token-less  30:48  builtin-conversion -> (builtin) in=static_assert@30:1 how=builtin
+token-less  34:42  builtin-conversion -> (builtin) in=static_assert@34:1 how=builtin
+token-less  35:42  builtin-conversion -> (builtin) in=static_assert@35:1 how=builtin
+token-less  37:46  builtin-conversion -> (builtin) in=static_assert@37:1 how=builtin
+token-less  38:39  builtin-conversion -> (builtin) in=static_assert@38:1 how=builtin
+token-less  43:41  builtin-conversion -> (builtin) in=static_assert@43:1 how=builtin
+token-less  48:46  builtin-conversion -> (builtin) in=static_assert@48:1 how=builtin
+token-less  53:48  builtin-conversion -> (builtin) in=static_assert@53:1 how=builtin
+token-less  57:47  builtin-conversion -> (builtin) in=static_assert@57:1 how=builtin
+token-less  58:47  builtin-conversion -> (builtin) in=static_assert@58:1 how=builtin
+token-less  62:41  builtin-conversion -> (builtin) in=static_assert@62:1 how=builtin

@@ -51,6 +51,7 @@
 31:70-31:71  type  'B' -> (unresolved) key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 naming=None::N@18:26 failed
 31:70-31:71  type  'B' -> Other::N::B@21:12 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
 31:61-31:63  operator  '->' -> (dependent) in=in_return@31:25 search=operator->:per-instantiation(member)
+31:61-31:63  operator  '->' -> (builtin) key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 how=builtin routes=none failed
 31:61-31:63  operator  '->' -> (builtin) key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 how=builtin routes=none failed
 31:73-31:74  operator  ',' -> (dependent) in=in_return@31:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 33:40-33:41  type  'T' -> T@33:17 in=in_default@33:65
@@ -67,6 +68,7 @@
 33:55-33:56  type  'B' -> (unresolved) key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 naming=None::N@18:26 failed
 33:55-33:56  type  'B' -> Other::N::B@21:12 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 failed
 33:46-33:48  operator  '->' -> (dependent) in=in_default@33:65 search=operator->:per-instantiation(member)
+33:46-33:48  operator  '->' -> (builtin) key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 how=builtin routes=none failed
 33:46-33:48  operator  '->' -> (builtin) key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 how=builtin routes=none failed
 37:42-37:43  type  'T' -> T@37:17 in=id_constraint@37:85
 37:39-37:41  expr  'dv' -> (dependent) in=id_constraint@37:85 held def=1+adl
@@ -186,10 +188,10 @@ keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>()
 keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 fail=sema_qualified_member_of_unrelated at=39:83
 keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 place=written:expr@62:22
 keys  key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 discarded-only=candidate:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0>@39:25 for=written:expr@62:22@62:22
-keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 rows=3 unaccounted=1 failed cert=0
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 rows=4 unaccounted=1 failed cert=0
 keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 skipped-reason=unknown:1
-keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 skipped-at=33:46 reason=unknown
+keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 skipped-at=33:40 reason=unknown
 keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 fail=sema_typename_nested_not_found at=33:55
 keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 place=written:expr@53:57
 keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 discarded-only=candidate:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1>@33:65 for=written:expr@53:57@53:57
@@ -200,10 +202,10 @@ keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parame
 keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 fail=sema_qualified_member_of_unrelated at=33:55
 keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 place=written:expr@61:58
 keys  key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 discarded-only=candidate:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1>@33:65 for=written:expr@61:58@61:58
-keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 rows=3 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 rows=4 unaccounted=1 failed behind-failure=1 cert=0
 keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 skipped-reason=unknown:1
-keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 skipped-at=31:61 reason=unknown
+keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 skipped-at=31:55 reason=unknown
 keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 skipped-at=31:73 reason=needs-failed-operand
 keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 fail=sema_typename_nested_not_found at=31:70
 keys  key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 place=written:expr@53:22

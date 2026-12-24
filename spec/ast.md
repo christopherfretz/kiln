@@ -23540,11 +23540,22 @@ argument's are). The two exceptions are those of the `*` row: a partial match
 has keyed rows only, and an `(unresolved)` operator is recorded under a key
 only.
 
+The access can also end without any expression after its `->` was applied. The
+first name of a qualifier written after the `->` is looked up in the class of
+the object ([basic.lookup.qual.general]/2), so for a qualified name the `->` is
+applied first, to an object whose type the instantiation supplies: before the
+qualifier (`dv<T>()->N::B::size` where the class has an `N` without a `B`,
+`dv<T>()->T::N::size`), the destroyed type (`dv<T>()->N::B::~B()`), and the
+template arguments and conversion type of the member
+(`dv<T>()->N::template g<typename T::type>()`,
+`dv<T>()->N::operator typename T::type()`). When one of these fails, the `->`
+has the rows of the paragraph above, one per `operator->` called, and is not
+charged (WP-6354).
+
 A `->` that was not applied has no row. A `->` over an operand that failed is
-not reached. A template argument, a qualifier or a conversion type written
-after the `->` is substituted before the `->` is applied, so when it fails
-(`dv<S *>()->template g<typename T::type>()`) the attempt has no `->` row and
-is not charged for one. A member access refused because a member of the current
+not reached. After an unqualified `->`, a template argument or a conversion
+type is substituted before the `->` is applied, so when it fails
+(`dv<S *>()->template g<typename T::type>()`) the attempt has no `->` row. A member access refused because a member of the current
 instantiation is found in another class than at the definition
 ([temp.dep.type]/6: `dv<U>()->D::m`) or because its using-declarations expanded
 to nothing is refused before the `->` is applied: no row, and where the `->` is
