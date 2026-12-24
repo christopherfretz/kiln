@@ -545,8 +545,12 @@ impl Oven {
         addr: bool,
     ) -> u32 {
         let root = self.srcloc_root.take();
-        if let Some(at) = root {
-            if let Some(&f) = self.thunks_at.get(&(e, at, addr)) {
+        if let Some(s) = root {
+            // A fold of a part of the use's initializer is made once per
+            // use ([`Oven::fold_rvalue_in`]): neither read nor kept here.
+            if s.own_pos
+                && let Some(&f) = self.thunks_at.get(&(e, s.at, addr))
+            {
                 return f;
             }
         } else if let Some(&f) = self.thunks.get(&(e, object, addr)) {
@@ -589,7 +593,7 @@ impl Oven {
             None => None,
         };
         let mut c = Compiler::new(self, b);
-        c.srcloc = root.map(|at| SrcLocScope { at, own_pos: true });
+        c.srcloc = root;
         let entry = c.here();
         let ty = c.ety(e);
         if let Some(d) = object {
@@ -660,8 +664,10 @@ impl Oven {
         f.nregs = nregs;
         f.ret = ret;
         match root {
-            Some(at) => {
-                self.thunks_at.insert((e, at, addr), idx);
+            Some(s) => {
+                if s.own_pos {
+                    self.thunks_at.insert((e, s.at, addr), idx);
+                }
                 self.last_thunk = None;
             }
             None => {
@@ -8972,9 +8978,9 @@ fn srcloc_object(v: &kiln_ast::expr::SourceLocValues) -> kiln_ast::ConstValueId 
 /// The use whose source-location values the builtins being compiled
 /// take ([`Compiler::srcloc`]; spec/oven.md, Builtins).
 #[derive(Clone, Copy, Debug)]
-struct SrcLocScope {
+pub(crate) struct SrcLocScope {
     /// The `CXXDefaultArgExpr` / `CXXDefaultInitExpr` with the values.
-    at: ExprId,
+    pub(crate) at: ExprId,
     /// The scope is an immediate invocation of that use's default
     /// argument evaluated for the use ([`Oven::fold_immediate_in`],
     /// [`Oven::evaluate_in`]) and no default argument was entered since:
@@ -8983,7 +8989,7 @@ struct SrcLocScope {
     /// argument with the use's context, and evaluates the invocation
     /// without the use's `SourceLocExprScope`). Inside a default
     /// argument entered since, every value is the use's.
-    own_pos: bool,
+    pub(crate) own_pos: bool,
 }
 
 /// The expression a `CXXDefaultArgExpr` stands for: its parameter's

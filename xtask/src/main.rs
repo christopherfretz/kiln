@@ -137,8 +137,8 @@ fn main() -> ExitCode {
     util::process::exec_without_core_dumps();
     // An interrupted run ends with the signal's status, after the signal
     // thread's cleanup, never with the command's own (spec/harness.md
-    // "Jobserver", Signals).
-    jobs::finish(command())
+    // "Jobserver", Signals); any other ends once its job tokens are back.
+    jobs::finish(command)
 }
 
 fn command() -> ExitCode {
@@ -912,7 +912,7 @@ fn ci_verify_written_ref_fixtures(kiln: &std::path::Path) -> bool {
 
 /// Runs `cargo <step>`, echoing its stderr while scanning it, and reruns it
 /// once when it failed with `error[E0463]` ([`test::ci_should_retry`]). The
-/// step is in the live-children table, so a SIGINT/SIGTERM to xtask stops
+/// step is in the live-children table, so a signal to xtask stops
 /// cargo and its rustc and test processes too ([`util::process::run_step`]).
 fn ci_step(step: &[String]) -> bool {
     let shown = step.join(" ");

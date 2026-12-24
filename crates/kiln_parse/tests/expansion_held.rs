@@ -359,6 +359,17 @@ fn the_check_reports_an_odr_use_of_a_retired_variable() {
     }
 }
 
+/// A variable retired while its statement still declares it is a fault.
+#[test]
+fn a_declared_variable_that_is_retired_is_reported() {
+    for name in ["__range", "__begin"] {
+        let (mut ast, _, _) = unit_with_records();
+        let d = named(&ast, name);
+        ast.decls.retire_init(d);
+        assert!(!ast.held_var_faults().is_empty(), "{name}");
+    }
+}
+
 /// Retiring clears everything recorded from the initializer.
 #[test]
 fn a_retired_variable_keeps_nothing_of_its_initializer() {

@@ -28,8 +28,8 @@ inst-work-counter = []
 # kiln_parse's and kiln_codegen's dev-dependencies enable it.
 odr-verify-mutation = []
 # The mutation of the held-variable check's test: sema does not retire the
-# variables of a function named `held_verify_kept` (spec/ast.md §5.1);
-# kiln_driver's dev-dependencies enable it.
+# variables of a function or class named `held_verify_kept`, nor of one
+# nested in it (spec/ast.md §5.1); kiln_driver's dev-dependencies enable it.
 held-verify-mutation = []
 
 [lints]

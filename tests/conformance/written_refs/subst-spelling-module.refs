@@ -136,7 +136,7 @@ keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 rows=0 
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 place=written:template@spelling_mod.cppm:18:32
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 place=written:template@spelling_mod.cppm:19:32
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 root[0]=Id<A **>
-keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 spelling order-dependent arg[0]=written:A *
+keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0 *>#1 spelling arg[0]=written:A *
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0>#1 place=written:template@spelling_mod.cppm:17:42
 keys  key=default:pair_t@spelling_mod.cppm:14:44<type-parameter-0-0>#1 root[0]=Id<T *>

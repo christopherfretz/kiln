@@ -950,7 +950,7 @@ pub struct Oven {
     /// take that use's values.
     pub(crate) thunks_at: FxHashMap<(ExprId, ExprId, bool), u32>,
     /// The default argument use the next thunk is compiled in.
-    pub(crate) srcloc_root: Option<ExprId>,
+    pub(crate) srcloc_root: Option<compile::SrcLocScope>,
     /// The thunk compiled last, for a failed trial fold to reclaim
     /// (`reclaim.rs`).
     pub(crate) last_thunk: Option<reclaim::LastThunk>,
@@ -1935,6 +1935,29 @@ impl Oven {
         r
     }
 
+    /// [`Oven::fold_rvalue`] of `e`, part of the default argument or
+    /// default member initializer used by `at` (a `CXXDefaultArgExpr` /
+    /// `CXXDefaultInitExpr` with source-location values): every
+    /// source-location builtin in it takes that use's value, as in the
+    /// evaluation of the use itself (WP-5556).
+    pub fn fold_rvalue_in(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        at: ExprId,
+    ) -> Option<ConstValueId> {
+        let saved = self.enter_use(Some(at), false);
+        let r = self.fold_rvalue(bridge, e);
+        self.srcloc_root = saved;
+        r
+    }
+
+    /// Sets the scope of the next thunk ([`compile::SrcLocScope`]);
+    /// returns the one to restore.
+    fn enter_use(&mut self, at: Option<ExprId>, own_pos: bool) -> Option<compile::SrcLocScope> {
+        std::mem::replace(&mut self.srcloc_root, at.map(|at| compile::SrcLocScope { at, own_pos }))
+    }
+
     /// As [`Oven::fold_rvalue`], with [`FoldPolicy`] reliance
     /// reporting/rejection (spec/oven.md "Checked silent folds", WP-3772).
     pub fn fold_rvalue_checked(
@@ -2067,7 +2090,7 @@ impl Oven {
         e: ExprId,
         at: Option<ExprId>,
     ) -> Option<ConstValueId> {
-        let saved = std::mem::replace(&mut self.srcloc_root, at);
+        let saved = self.enter_use(at, true);
         self.addr_next = is_glvalue(bridge.ast(), e);
         let host = self.host_enter(HostMode::Allowed);
         let r = self.eval_ctx(bridge, e, None, true, false, true).0.ok();
@@ -2090,7 +2113,7 @@ impl Oven {
         ctx: EvalContext,
         at: Option<ExprId>,
     ) -> Result<ConstValueId, EvalFailure> {
-        let saved = std::mem::replace(&mut self.srcloc_root, at);
+        let saved = self.enter_use(at, true);
         let r = self.evaluate(bridge, e, ctx);
         self.srcloc_root = saved;
         r
