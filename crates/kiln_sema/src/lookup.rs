@@ -1003,10 +1003,11 @@ impl Sema<'_, '_> {
     /// re-entered namespace scope(s) on the scope stack, yet those template
     /// parameters hide members of the re-entered namespaces.
     ///
-    /// Stops at any non-namespace scope between `i` and the template
-    /// parameter scopes (such as an enclosing class or block scope of a
-    /// qualified friend declaration), so unrelated outer template parameters
-    /// do not hide members of the qualified namespace. `checked` remembers
+    /// Stops at any scope between `i` and the template parameter scopes that
+    /// is no namespace (such as an enclosing class or block scope of a
+    /// qualified friend declaration; a linkage specification or `export`
+    /// block is passed through), so unrelated outer template parameters do
+    /// not hide members of the qualified namespace. `checked` remembers
     /// the last template parameter scope index already searched for an inner
     /// namespace in the same contiguous chain so nested namespaces (`a::b::g`)
     /// scan the template heads at most once per lookup walk.
@@ -1026,7 +1027,11 @@ impl Sema<'_, '_> {
         if *checked == last_tp {
             return None;
         }
-        if !self.scopes[last_tp + 1..i].iter().rev().all(|s| s.kind == ScopeKind::Namespace) {
+        if !self.scopes[last_tp + 1..i]
+            .iter()
+            .rev()
+            .all(|s| s.kind == ScopeKind::Namespace || s.is_transparent())
+        {
             return None;
         }
         *checked = last_tp;

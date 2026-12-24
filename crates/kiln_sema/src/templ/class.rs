@@ -152,21 +152,12 @@ impl Sema<'_, '_> {
             c = self.ast.decls.get(x).ctx();
         }
         for x in chain.into_iter().rev() {
-            let s = match self.kind_of(x) {
-                DeclKind::CXXRecord => {
-                    // A class whose scope the context enters is read
-                    // (trait read sets, spec/ast.md §18.14.11).
-                    self.note_class_read(x);
-                    Scope::new(ScopeKind::Record, Some(self.ast.definition(x).unwrap_or(x)))
-                }
-                DeclKind::Namespace => Scope::new(ScopeKind::Namespace, Some(x)),
-                DeclKind::LinkageSpec | DeclKind::Export => {
-                    Scope::new(ScopeKind::LinkageSpec, Some(x))
-                }
-                // A local class's context (WP-070b): its function's
-                // scope is gone; lookup sees only the enclosing namespaces.
-                _ => continue,
-            };
+            let Some(s) = self.reentered_scope(x) else { continue };
+            if s.kind == ScopeKind::Record {
+                // A class whose scope the context enters is read
+                // (trait read sets, spec/ast.md §18.14.11).
+                self.note_class_read(x);
+            }
             self.scopes.push(s);
         }
         let saved_ctx = self.ctx;

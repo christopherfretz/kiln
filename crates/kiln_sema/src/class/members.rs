@@ -1063,9 +1063,27 @@ impl Sema<'_, '_> {
         )
     }
 
+    /// The scope that re-entering context `x` pushes, for an out-of-line
+    /// definition or an instantiation: a class or namespace scope, or a
+    /// transparent one for a linkage specification or `export` block, whose
+    /// names belong to the enclosing namespace ([dcl.link]/1,
+    /// [module.interface]/7), so lookup must not stop at it. `None` for a
+    /// context lookup does not re-enter: a local class's function, whose
+    /// scope is gone (WP-070b).
+    pub(crate) fn reentered_scope(&self, x: DeclId) -> Option<crate::scope::Scope> {
+        use crate::scope::{Scope, ScopeKind};
+        let (kind, entity) = match self.kind_of(x) {
+            DeclKind::CXXRecord => (ScopeKind::Record, self.ast.definition(x).unwrap_or(x)),
+            DeclKind::Namespace => (ScopeKind::Namespace, x),
+            DeclKind::LinkageSpec | DeclKind::Export => (ScopeKind::LinkageSpec, x),
+            _ => return None,
+        };
+        Some(Scope::new(kind, Some(entity)))
+    }
+
     /// Pushes the scopes of `ctx` and its enclosing contexts up to (not
     /// including) the first one that encloses `lexical`, outermost
-    /// first. Returns how many were pushed.
+    /// first ([`Sema::reentered_scope`]). Returns how many were pushed.
     pub(crate) fn push_scopes_between(&mut self, ctx: DeclId, lexical: DeclId) -> usize {
         let mut chain = Vec::new();
         let mut c = Some(ctx);
@@ -1076,19 +1094,12 @@ impl Sema<'_, '_> {
             chain.push(x);
             c = self.ast.decls.get(x).ctx();
         }
-        let n = chain.len();
+        let mut n = 0;
         for x in chain.into_iter().rev() {
-            let kind = if self.ast.decls.record(x).is_some() {
-                crate::scope::ScopeKind::Record
-            } else {
-                crate::scope::ScopeKind::Namespace
-            };
-            let x = if kind == crate::scope::ScopeKind::Record {
-                self.ast.definition(x).unwrap_or(x)
-            } else {
-                x
-            };
-            self.scopes.push(crate::scope::Scope::new(kind, Some(x)));
+            if let Some(s) = self.reentered_scope(x) {
+                self.scopes.push(s);
+                n += 1;
+            }
         }
         n
     }

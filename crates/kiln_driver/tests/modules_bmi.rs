@@ -2143,6 +2143,69 @@ fn kind2_older_image_replays_capsule() {
     }
 }
 
+/// WP-5997: a module as a kiln wrote it whose lookup in `S::f` stopped at the
+/// linkage specification: `cv` and the image's `S::f` hold the call of
+/// `g(int)`, the capsule's text says `g(1.5)`, which means `M::g`. The file
+/// is built from `g(1  )`, so that no offset moves.
+fn setup_stopped_at_block(name: &str, compat: &str) -> scratch::ScratchDir {
+    use kiln_pp::bmi;
+    let d = scratch(name);
+    let unit = "export module m;\n\
+                export extern \"C++\" { struct S { static constexpr int f(); }; }\n\
+                export constexpr int g(int) { return 1; }\n\
+                namespace M { constexpr int g(double) { return 2; } }\n\
+                using namespace M;\n\
+                extern \"C++\" { constexpr int S::f() { return g(1  ); } }\n\
+                export constexpr int cv = S::f();\n";
+    std::fs::write(d.join("m.cppm"), unit).unwrap();
+    ok(&d, &[compat, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    source.text = source.text.replace("g(1  )", "g(1.5)");
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    d
+}
+
+/// WP-5997, a limit until a module file names the build that wrote it
+/// (WP-5749), or the constants section has another version than 12: the
+/// importer that replays such a module takes the stored constant, 1, and
+/// parses the body again, 2. Both are pinned.
+#[test]
+fn lookup_past_a_block_keeps_the_stored_constant_of_an_older_file() {
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let d = setup_stopped_at_block("stopped-at-block-replay", compat);
+        std::fs::write(
+            d.join("u.cpp"),
+            "import m;\nstatic_assert(cv == 1);\nstatic_assert(S::f() == 2);\n",
+        )
+        .unwrap();
+        ok(&d, &[compat, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+    }
+}
+
+/// WP-5997: the declaration image of such a module (version 238 is the last
+/// one) is refused and the module replayed.
+#[test]
+#[ignore = "needs the format step of the landing merge"]
+fn lookup_past_a_block_refuses_an_older_image() {
+    use kiln_pp::bmi;
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let d = setup_stopped_at_block("stopped-at-block-image", compat);
+        let mut c = bmi::read_file(&d.join("m.pcm")).unwrap();
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&238_u32.to_le_bytes());
+        std::fs::write(d.join("m.pcm"), bmi::write(&c)).unwrap();
+        std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(S::f() == 2);\n").unwrap();
+        let args =
+            [compat, "-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"];
+        let o = kiln(&d, &args);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        let why = format!("replayed 'm': its declaration image version is 238, expected {version}");
+        assert!(o.stderr.contains(&why), "{}", o.stderr);
+    }
+}
+
 /// A damaged image section behind a valid checksum is the corrupt-file
 /// error (or, for a flip that still decodes, at worst a different
 /// module), never a panic.
