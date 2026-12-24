@@ -29685,7 +29685,12 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     arm of `__builtin_constant_p(c) ? a : b` relies on is forgotten when
     nothing before it relied on such a behaviour;
   - a reference is folded so too (`const int &r = a[x / 0.0 > 0];` is
-    *early static*), but a temporary that such an initializer extends has
+    *early static*), and so is what names it, a class object as well as a
+    scalar or another reference (`struct S { int i = r; }; S s;`): each
+    relied on the division. A `const int` whose initializer takes only the
+    address (`const int n = f(&r);`) keeps the value it has with an object
+    that is not known, *constant*, as g++ does (known difference: clang
+    folds it with the address). But a temporary that such an initializer extends has
     no value in that fold (clang `VisitMaterializeTemporaryExpr`) and loses
     that of the failed evaluation: `const F &x = F();` is *dynamic*, and the object
     `x` refers to is initialized outside a constant context (clang folds

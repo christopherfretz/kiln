@@ -407,6 +407,26 @@ fn reads_of_a_noted_reference() {
     }
 }
 
+/// A constant expression does not divide by zero, whatever a
+/// `__builtin_constant_p` beside the division answers.
+#[test]
+fn noted_values_in_constant_expressions() {
+    let dir = scratch::scratch("late_definition_init_noted");
+    let src = dir.join("a.cpp").to_str().unwrap().to_owned();
+    for text in [
+        "constexpr int c = __builtin_constant_p(1.0 / 0.0) + (1.0 / 0.0 > 1 ? 3 : 4);\n",
+        "constexpr int f(double x) {\n  int r = __builtin_constant_p(x / 0.0);\n  \
+         double y = x / 0.0;\n  return r + (y > 1);\n}\nconstexpr int d = f(1);\n",
+    ] {
+        std::fs::write(&src, text).unwrap();
+        for level in LEVELS {
+            let o = kiln(&[level, "-fsyntax-only", &src]).output().unwrap();
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert!(err.contains("must be initialized by a constant expression"), "{text}{err}");
+        }
+    }
+}
+
 /// The two members of `shared_init_two_members` share an initializer. A read
 /// of the first through an object, which is not constant-initialized, loads
 /// it as in clang; the second reads as its value.

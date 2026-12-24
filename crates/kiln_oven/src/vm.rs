@@ -134,6 +134,14 @@ pub(crate) struct RunState {
     /// (`int g;`, `extern int g;`) do not set this. Cleared alongside
     /// [`Oven::provisional`] in [`Oven::clear_provisional_globals`].
     pub has_provisional_const: bool,
+    /// The references a fold reads through their noted value
+    /// (`Oven::bind_unknown`): forgotten around the initializer of another
+    /// variable and after the operand of a `__builtin_constant_p` in a
+    /// strict evaluation.
+    pub lax_refs: Vec<u32>,
+    /// A strict evaluation that decides how a static variable is
+    /// initialized named such a reference ([`crate::Oven::static_init`]).
+    pub noted_ref: bool,
     /// Nested global initializations in progress.
     pub nesting: u32,
     /// Number of times a nested variable initialization was declined at
@@ -306,6 +314,7 @@ impl RunState {
             + self.pending_rej.capacity()
             + self.overflows.capacity() * size_of::<(u32, i128)>()
             + self.thaw_globals.capacity() * size_of::<u32>()
+            + self.lax_refs.capacity() * size_of::<u32>()
             + self.thaw_lets.capacity() * size_of::<DeclId>()
             + self.thaw_consts.capacity() * size_of::<kiln_ast::ConstValueId>()
             + set(&self.provisional_set)
@@ -1321,6 +1330,9 @@ impl Oven {
         self.run.silent = silent;
         self.run.fold = fold;
         (self.run.lax, self.mem.lax) = lax;
+        if !lax.0 {
+            self.forget_lax_refs();
+        }
         self.run.cev_warn = cev_warn;
         self.run.const_context = const_context;
         self.run.plain = plain;

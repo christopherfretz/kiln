@@ -355,6 +355,7 @@ impl Oven {
             self.globals[g as usize].state = GState::Unresolved;
         }
         self.run.provisional_set.clear();
+        self.run.lax_refs.clear();
         self.run.has_provisional_const = false;
     }
 
@@ -2236,6 +2237,14 @@ impl Oven {
         p
     }
 
+    /// Forgets the references that a fold read through their noted value
+    /// ([`Oven::bind_unknown`]), so that the next use notes it again.
+    pub(crate) fn forget_lax_refs(&mut self) {
+        while let Some(g) = self.run.lax_refs.pop() {
+            self.globals[g as usize].state = GState::Unresolved;
+        }
+    }
+
     /// P2280 (C++23 [expr.const]/10): a variable of reference type not
     /// usable in constant expressions (a parameter outside its call, an
     /// `extern` reference, one whose initializer is not constant) is
@@ -2263,11 +2272,18 @@ impl Oven {
         }
         // Not constant only because of what clang notes: a lax fold reads the
         // value, as clang's code generation does. The two modes see two
-        // objects, so neither resolution outlives its evaluation.
+        // objects, so neither resolution outlives its evaluation, nor a lax
+        // one the operand of `__builtin_constant_p` it was made in.
         if noted {
             self.mark_provisional(g);
             self.note_thaw_ephemeral(false);
-            if self.run.fold_outer && self.run.lax {
+            if self.run.lax || self.fold_leaks {
+                // The value is that of a fold, also for how a static
+                // variable is initialized ([`Oven::is_noted`]).
+                self.run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
+                self.run.impure += 1;
+                self.run.noted_ref |= !self.run.lax;
+                self.run.lax_refs.push(g);
                 return p;
             }
         }
@@ -2726,7 +2742,9 @@ impl Oven {
             std::mem::take(&mut self.run.thaw_consts),
         );
         let host = self.host_enter(mode);
+        self.forget_lax_refs();
         let r = self.unbound(|o| o.eval_at(b, init, Some(d), top));
+        self.forget_lax_refs();
         self.host_leave(host);
         (
             self.run.thaw_depth,

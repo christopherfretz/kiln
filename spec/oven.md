@@ -1120,10 +1120,16 @@ pays nothing for it.
   external object. A reference is read through that value only when
   its initializer is not constant because of what clang notes and nothing else
   (spec/ast.md §25.1; `const int &r = a[1.0 / 0.0 > 0];`: code generation
-  folds `return r;`, as clang does) and only by an evaluation that is a lax
-  fold as a whole; any other names the unknown object ("Unknown references").
+  folds `return r;`, as clang does) and only by a lax fold, the operand of
+  `__builtin_constant_p` included, and by the evaluation that decides how a
+  static variable is initialized; any other evaluation names the unknown
+  object ("Unknown references"). Whoever reads it relied on what clang notes
+  (`FoldFlags::FOLD_EXTENSION`). Where that decision is strict and fails, a
+  second, lax evaluation tells whether the initializer has a value
+  (`Oven::static_init`, `RunState::noted_ref`).
   The two see different objects, so such a reference is resolved for one
-  evaluation at a time (`Oven::bind_unknown`). `__builtin_constant_p`'s speculation is itself a lax
+  evaluation at a time, and again around the initializer of another
+  variable (`Oven::bind_unknown`, `Oven::forget_lax_refs`). `__builtin_constant_p`'s speculation is itself a lax
   fold (`RunState::lax` and `Memory::lax` set for its region, as clang's
   `EvaluateBuiltinConstantP` folds): `__builtin_constant_p(d)` of
   `const double d = 2.5;` is true. Validation:

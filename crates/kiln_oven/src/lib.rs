@@ -2237,13 +2237,24 @@ impl Oven {
             None
         };
         let host = self.host_enter(HostMode::Speculative);
-        let (r, c) = self.eval_ctx(bridge, e, var, true, false, true);
+        self.run.noted_ref = false;
+        let (mut r, mut c) = self.eval_ctx(bridge, e, var, true, false, true);
+        // A reference that clang only notes: the initializer has a value if
+        // it has one with a lax read of the reference.
+        let mut noted = false;
+        if r.is_err() && !refolds && self.run.noted_ref {
+            (self.run.lax, self.mem.lax) = (true, true);
+            r = self.eval_ctx(bridge, e, var, true, false, true).0;
+            (self.run.lax, self.mem.lax) = (false, false);
+            noted = r.is_ok();
+            c.rejected |= FoldFlags::FOLD_EXTENSION;
+        }
         self.host_leave(host);
         if let Some(prev) = saved_checking {
             self.checking_next = prev;
         }
         self.last_rejected = c.rejected;
-        let noted = r.is_ok() && self.is_noted(c.rejected);
+        noted |= r.is_ok() && self.is_noted(c.rejected);
         let r = if noted { Err(EvalFailure::silent(FailKind::NotConstant)) } else { r };
         let folds = fallback && (refolds || noted);
         let r = match r {
