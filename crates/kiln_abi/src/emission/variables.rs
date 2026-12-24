@@ -194,19 +194,21 @@ impl Emit<'_> {
     /// `__builtin_constant_p`: a call to a `const` or `pure` function is no
     /// effect by itself, its arguments may be (clang `Expr::HasSideEffects`),
     /// and the caller looks at the bodies of statement expressions, which
-    /// are added to `bodies`.
+    /// are added to `bodies`. `std_builtin` says whether a function is one
+    /// of the standard library clang has as a `const` builtin.
     pub fn may_have_side_effects_outside_bodies(
         &self,
         e: ExprId,
         bodies: &mut Vec<StmtId>,
+        std_builtin: &dyn Fn(DeclId) -> bool,
     ) -> bool {
-        self.side_effects(e, Some(bodies))
+        self.side_effects(e, Some((bodies, std_builtin)))
     }
 
     /// Whether call `x` names a function that is `const` or `pure` by a
     /// declaration visible there, or by clang's table for a builtin (sema
     /// gives a builtin's declaration the attributes).
-    fn calls_const_or_pure(&self, x: ExprId) -> bool {
+    fn calls_const_or_pure(&self, x: ExprId, std_builtin: &dyn Fn(DeclId) -> bool) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         // clang `Expr::getReferencedDeclOfCallee`.
@@ -223,20 +225,27 @@ impl Emit<'_> {
                 {
                     exprs.operand(c)
                 }
+                ExprKind::BinaryOperator if exprs.binary_op(c).is_ptr_mem() => exprs.operands(c)[1],
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => break exprs.decl(c),
                 _ => return false,
             }
         };
-        ast.self_and_prev(f).any(|d| {
-            ast.lists
-                .iter::<AttrId>(ast.attrs.of_decl(d))
-                .any(|a| matches!(ast.attrs.get(a).kind, AttrKind::CONST | AttrKind::PURE))
-        })
+        std_builtin(f)
+            || ast.self_and_prev(f).any(|d| {
+                ast.lists
+                    .iter::<AttrId>(ast.attrs.of_decl(d))
+                    .any(|a| matches!(ast.attrs.get(a).kind, AttrKind::CONST | AttrKind::PURE))
+            })
     }
 
-    /// Without `bodies` a statement expression is an effect, and so is a
-    /// call to a `const` or `pure` function.
-    fn side_effects(&self, e: ExprId, mut bodies: Option<&mut Vec<StmtId>>) -> bool {
+    /// Without `operand`, whose parts are those of
+    /// [`Emit::may_have_side_effects_outside_bodies`], a statement expression
+    /// is an effect, and so is a call to a `const` or `pure` function.
+    fn side_effects(
+        &self,
+        e: ExprId,
+        mut operand: Option<(&mut Vec<StmtId>, &dyn Fn(DeclId) -> bool)>,
+    ) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let mut stack = vec![e];
@@ -279,19 +288,21 @@ impl Emit<'_> {
                 {
                     return true;
                 }
-                ExprKind::StmtExpr => match bodies.as_deref_mut() {
-                    Some(b) => b.push(exprs.stmt_expr_body(x)),
+                ExprKind::StmtExpr => match &mut operand {
+                    Some((bodies, _)) => bodies.push(exprs.stmt_expr_body(x)),
                     None => return true,
                 },
                 ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
                 | ExprKind::UserDefinedLiteral
-                    if bodies.is_some() && self.calls_const_or_pure(x) =>
+                    if operand
+                        .as_ref()
+                        .is_some_and(|(_, std)| self.calls_const_or_pure(x, std)) =>
                 {
                     exprs.children_into(x, &ast.lists, &mut stack);
                 }
-                // Without `bodies` every call, also one to a `const` or
+                // Without `operand` every call, also one to a `const` or
                 // `pure` function: clang drops a variable initialized by
                 // one, but which declaration the attribute is from is not
                 // decided well enough here to lose an initialization over it.

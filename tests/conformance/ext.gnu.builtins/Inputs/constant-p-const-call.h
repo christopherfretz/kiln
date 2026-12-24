@@ -14,6 +14,9 @@ __attribute__((const)) int redeclared(int);
 inline int redeclared(int i) { return i + 1; }
 inline int ordinary(int i) { return i + 1; }
 template <class T> __attribute__((const)) int templated(T i) { return i + 1; }
+namespace std {
+template <class T> constexpr const T &as_const(T &x) noexcept { return x; }
+}
 struct S {
   int k;
   __attribute__((const)) int member(int i) const { return i + 1; }
@@ -34,6 +37,8 @@ F redeclared_call(int a) { return __builtin_constant_p(({ redeclared(a); })); }
 F template_call(int a) { return __builtin_constant_p(({ templated(a); })); }
 F member_call(int a) { return __builtin_constant_p(({ S{a}.member(a); })); }
 F operator_call(int a) { return __builtin_constant_p(({ S{a} + a; })); }
+F member_pointer_call(int a) { return __builtin_constant_p(({ (S{a}.*&S::member)(a); })); }
+F std_call(int a) { return __builtin_constant_p(({ std::as_const(a); })); }
 F swapped(int a) { return __builtin_constant_p(SWAP(a)) ? __builtin_bswap32(a) : -1; }
 
 // Not in one.
@@ -53,8 +58,8 @@ F trap(int a) { return __builtin_constant_p(({ if (a > 5) __builtin_trap(); a; }
 
 int main() {
   printf("%d %d %d %d %d ", swap(3), popcount(3), likely(3), absolute(3), swapped(3));
-  printf("%d%d%d%d%d%d%d ", condition(3), const_call(3), pure_call(3), redeclared_call(3),
-         template_call(3), member_call(3), operator_call(3));
+  printf("%d%d%d%d%d%d%d%d%d ", condition(3), const_call(3), pure_call(3), redeclared_call(3),
+         template_call(3), member_call(3), operator_call(3), member_pointer_call(3), std_call(3));
   printf("%d%d%d%d ", bare_swap(3), bare_const(3), bare_pure(3), bare_deref(3));
   printf("%d%d%d%d%d%d%d %d\n", argument(3), const_argument(3), bare_argument(3), increment(3),
          other(3), copy(3), trap(3), calls);

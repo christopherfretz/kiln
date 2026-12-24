@@ -3,5 +3,5 @@
 //@ expect: run
 //@ std: c++20
 //@ args: -O0 -Wno-everything
-//@ stdout: 0 0 0 0 -1 0000000 0000 0000000 0
+//@ stdout: 0 0 0 0 -1 000000000 0000 0000000 0
 #include "Inputs/constant-p-const-call.h"

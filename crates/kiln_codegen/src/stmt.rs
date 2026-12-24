@@ -412,8 +412,12 @@ impl Cg<'_> {
     /// `const` or `pure` function has those of its arguments only. A
     /// statement whose parts are not looked at here counts as an effect.
     pub(crate) fn operand_may_have_side_effects(&self, e: ExprId) -> bool {
+        let std_builtin = |d| self.is_std_builtin(d);
+        let effects = |x, stmts: &mut Vec<StmtId>| {
+            self.em().may_have_side_effects_outside_bodies(x, stmts, &std_builtin)
+        };
         let mut stmts = Vec::new();
-        if self.em().may_have_side_effects_outside_bodies(e, &mut stmts) {
+        if effects(e, &mut stmts) {
             return true;
         }
         while let Some(s) = stmts.pop() {
@@ -424,10 +428,7 @@ impl Cg<'_> {
                     | StmtKind::CoroutineBodyStmt
                     | StmtKind::CoreturnStmt
                     | StmtKind::ContractAssertStmt
-            ) || self
-                .stmt_exprs(s)
-                .into_iter()
-                .any(|x| self.em().may_have_side_effects_outside_bodies(x, &mut stmts))
+            ) || self.stmt_exprs(s).into_iter().any(|x| effects(x, &mut stmts))
             {
                 return true;
             }
