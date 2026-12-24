@@ -16,6 +16,7 @@ namespace N { struct B { int size; }; }
 struct S : A { using A = Z; };
 struct SN : N::B { struct N { using B = Z; }; };
 struct ToS { S *operator->(); using A = Z; };
+template <class T> struct Ptr { T *operator->(); };
 
 template <class T> auto ptr(int) -> decltype(dv<T *>()->A::size);
 template <class T> char ptr(...);
@@ -30,6 +31,9 @@ static_assert(sizeof(lead<S>(0)) == 1);
 template <class T> auto arrow(int) -> decltype(dv<T &>()->A::size);
 template <class T> char arrow(...);
 static_assert(sizeof(arrow<ToS>(0)) == 1);
+template <class T> auto wrap(int) -> decltype(dv<Ptr<T>>()->A::size);
+template <class T> char wrap(...);
+static_assert(sizeof(wrap<S>(0)) == 1);
 
 // Every component behind the first.
 template <class T> auto two(int) -> decltype(dv<T *>()->N::B::size);
