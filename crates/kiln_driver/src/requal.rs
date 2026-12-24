@@ -267,6 +267,7 @@ pub struct RequalSession<'a, 'c> {
     cast_operand_boundaries: OnceCell<Box<[(Loc, Loc)]>>,
     direct_call_callee_locs: OnceCell<Box<[Loc]>>,
     dependent_member_access_locs: OnceCell<Box<[Loc]>>,
+    destructor_rows: OnceCell<Box<[(usize, WrittenRefId)]>>,
     /// Member accesses with a written object, by location (WP-5770).
     member_accesses: OnceCell<Box<[(Loc, ExprId)]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
@@ -324,6 +325,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             cast_operand_boundaries: OnceCell::new(),
             direct_call_callee_locs: OnceCell::new(),
             dependent_member_access_locs: OnceCell::new(),
+            destructor_rows: OnceCell::new(),
             member_accesses: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
@@ -2300,6 +2302,27 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .as_ref()
     }
 
+    /// The rows of destructor names in order, each with the index where the
+    /// run of rows with its `enclosing` begins (WP-5770).
+    fn destructor_rows(&self) -> &[(usize, WrittenRefId)] {
+        self.destructor_rows.get_or_init(|| {
+            let refs = &self.ast.written_refs;
+            let tildes = refs.leads().iter().filter(|l| l.tilde.is_valid());
+            let mut tildes = tildes.map(|l| l.entry).peekable();
+            let (mut run, mut enclosing) = (0, None);
+            let mut rows = Vec::new();
+            for (id, row) in refs.iter() {
+                if row.enclosing != enclosing {
+                    (run, enclosing) = (id.index(), row.enclosing);
+                }
+                if tildes.next_if_eq(&id).is_some() {
+                    rows.push((run, id));
+                }
+            }
+            rows.into_boxed_slice()
+        })
+    }
+
     /// True when `id` is an unrooted member-access qualifier (`Nns`) or
     /// destructor type-name after `.` / `->` whose object is type-dependent:
     /// object-class lookup is deferred to instantiation, so definition-time
@@ -2332,22 +2355,18 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         // `p->F::~Q()` (or `p->F<args>::~Q()`) on a type-dependent object: `F`
         // is recorded as `RefRole::Type` immediately preceding `::~Q` where
         // `~Q` is a `CXXPseudoDestructorExpr` on a type-dependent base.
-        for (next_id, next) in refs.iter_from(id.index() + 1) {
-            if next.enclosing != row.enclosing {
-                break;
-            }
-            if let Some(tilde) = refs.tilde(next_id) {
-                if dep_locs.binary_search(&next.range.lo).is_ok()
-                    && let Some(between) = self.sm.span_text(Span::new(row.range.hi, tilde))
-                    && between.trim_end().ends_with("::")
-                    && !between.contains([';', ',', '(', ')', '{', '}'])
-                {
-                    return true;
-                }
-                break;
-            }
+        let destructors = self.destructor_rows();
+        let next = destructors.partition_point(|&(_, d)| d <= id);
+        let Some(&(run, next)) = destructors.get(next) else { return false };
+        if run > id.index() || dep_locs.binary_search(&refs.get(next).range.lo).is_err() {
+            return false;
         }
-        false
+        refs.tilde(next)
+            .and_then(|tilde| self.sm.span_text(Span::new(row.range.hi, tilde)))
+            .is_some_and(|between| {
+                between.trim_end().ends_with("::")
+                    && !between.contains([';', ',', '(', ')', '{', '}'])
+            })
     }
 
     /// Walks forward from a namespace `RefRole::Nns` prefix row to the first
