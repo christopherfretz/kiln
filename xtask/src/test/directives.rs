@@ -14,6 +14,9 @@ pub use crate::util::header::{
 };
 pub use crate::util::{ClangVersion, CompilerKind, parse_version};
 
+/// The standard of a C++ test without a `std:` line.
+pub const DEFAULT_CXX_STD: &str = "c++26";
+
 /// What a test expects of the compiler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expect {
@@ -1677,7 +1680,7 @@ impl Parser {
             return Err(self.errors);
         }
         let default_std = match self.lang {
-            Lang::Cxx => "c++26",
+            Lang::Cxx => DEFAULT_CXX_STD,
             Lang::C => "c17",
         };
         Ok(TestSpec {

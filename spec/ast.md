@@ -23131,7 +23131,11 @@ no key when it names nothing.
   mismatch count, per-frame `spec-misses` count (`instantiation`, `unknown`),
   or per-template `spec-misses` count rises above the committed
   baseline in any suite, naming the regressing frame or template
-  (WP-4630 / WP-4787 / WP-4788).
+  (WP-4630 / WP-4787 / WP-4788). A number of files that differs from the
+  baseline's `files=` is printed and is no failure. A file that does not compile, or
+  whose compile crashes, is killed or runs into the timeout, fails the
+  census with or without `--check`: each such file is named with how it
+  ended and the first line of stderr (WP-6312).
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the

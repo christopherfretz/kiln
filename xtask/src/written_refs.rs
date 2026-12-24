@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::test::directives::DEFAULT_CXX_STD;
 use crate::util::process;
 use crate::util::{Profile, build_kiln_with, isolate_caches, repo_root, target_dir};
 
@@ -21,6 +22,7 @@ usage: cargo xtask written-refs <census|llvm-support-cost|discard-check> [option
 Subcommand `census`:
   Compiles inputs with `-fsyntax-only -fkiln-written-ref-keys -fkiln-dump-written-ref-census`
   and aggregates per-key completeness accounts by kind, role, and reason (WP-4245 §7.2).
+  An input that does not compile fails the run (WP-6312).
 
   --std <c++20|c++23>    C++ standard (default: c++20 for explicit inputs; both
                          c++20 and c++23 for libstdcxx/libcxx; c++17 for llvm-support)
@@ -35,7 +37,8 @@ Subcommand `census`:
   --update               write verifier-independent baselines under
                          tests/written_refs_census/
   --check                fail if any unaccounted cell or spec-misses rise above
-                         tests/written_refs_census/
+                         tests/written_refs_census/; a number of files that
+                         differs from the baseline's is only printed
   --timeout <secs>       per-compile timeout in seconds (default: 180)
 
 Subcommand `llvm-support-cost`:
@@ -1320,6 +1323,7 @@ impl CensusReport {
             DivergedKeys,
         }
         let mut rep = CensusReport::default();
+        let mut has_files = false;
         let mut section = Section::Top;
         let mut cur_kind: Option<String> = None;
         for raw in text.lines() {
@@ -1413,6 +1417,7 @@ impl CensusReport {
             }
             if let Some(v) = line.strip_prefix("files=") {
                 rep.files = v.parse().map_err(|e| format!("bad files count `{v}`: {e}"))?;
+                has_files = true;
             } else if let Some(v) = line.strip_prefix("spec-misses=") {
                 rep.spec_misses = v.parse().map_err(|e| format!("bad miss count `{v}`: {e}"))?;
             } else if let Some(rest) = line.strip_prefix("spec-misses by frame:") {
@@ -1569,6 +1574,11 @@ impl CensusReport {
                 }
             }
         }
+        if !has_files {
+            return Err("the census has no `files=` line: how many files it covers is unknown \
+                        (record it again with `--update`)"
+                .to_owned());
+        }
         Ok(rep)
     }
 
@@ -1590,6 +1600,17 @@ impl CensusReport {
                 errs.push(format!("{name}: extent-drops decl `{field}` rose from {b} to {g}"));
             }
         }
+    }
+
+    /// The line `--check` prints when the census covers another number of
+    /// files than the baseline. It is no failure (WP-6312): the baseline has
+    /// no names, and as a gate one total that every new test raises would
+    /// break main after two such changes merged without a conflict. A test
+    /// that stops compiling fails the census itself.
+    fn files_note(&self, baseline: &Self, name: &str) -> Option<String> {
+        (self.files != baseline.files).then(|| {
+            format!("{name}: files={}, the baseline has files={}", self.files, baseline.files)
+        })
     }
 
     /// Checks that no unaccounted count, spec-miss count (WP-4630), or
@@ -1856,8 +1877,12 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
 
     let mut named_reports: Vec<(String, CensusReport)> = Vec::new();
     if suite == "all" || suite == "conformance" {
-        match run_conformance_written_refs(&compiler, &root, opts.verify, opts.timeout) {
-            Ok(rep) => named_reports.push(("conformance-written-refs".to_owned(), rep)),
+        let conformance = root.join("tests/conformance/written_refs");
+        match run_conformance_written_refs(&compiler, &conformance, opts.verify, opts.timeout) {
+            Ok((rep, left_out)) => {
+                eprintln!("conformance-written-refs: {}", left_out.summary(rep.files));
+                named_reports.push(("conformance-written-refs".to_owned(), rep));
+            }
             Err(e) => {
                 eprintln!("error: conformance census failed: {e}");
                 return ExitCode::FAILURE;
@@ -1977,7 +2002,12 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
                 .map_err(|e| format!("cannot read baseline {}: {e}", path.display()))
                 .and_then(|s| CensusReport::parse_text(&s))
             {
-                Ok(base) => regressions.extend(rep.check_regressions(&base, name)),
+                Ok(base) => {
+                    if let Some(note) = rep.files_note(&base, name) {
+                        eprintln!("{note}");
+                    }
+                    regressions.extend(rep.check_regressions(&base, name));
+                }
                 Err(e) => {
                     eprintln!("error: {e}");
                     return ExitCode::FAILURE;
@@ -2010,13 +2040,15 @@ fn libcxx_available() -> bool {
         || Path::new("/usr/lib/llvm-22/include/c++/v1/type_traits").is_file()
 }
 
+const VERIFIER_FAILED: &str = "kiln internal check failed (written-reference ranges)";
+
 fn run_one(
     compiler: &Path,
     file: &Path,
     extra_flags: &[String],
     verify: bool,
     timeout: Duration,
-) -> Result<(bool, String, String), String> {
+) -> Result<process::Output, String> {
     let mut cmd = Command::new(compiler);
     isolate_caches(&mut cmd);
     cmd.args(["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-ref-census"]);
@@ -2029,9 +2061,68 @@ fn run_one(
     } else {
         cmd.env_remove("KILN_VERIFY_WRITTEN_REFS");
     }
-    let out = process::run(&mut cmd, timeout)
-        .map_err(|e| format!("failed to run {}: {e}", file.display()))?;
-    Ok((out.success(), out.stdout_str(), out.stderr_str()))
+    process::run(&mut cmd, timeout).map_err(|e| format!("failed to run {}: {e}", file.display()))
+}
+
+/// The census text of one compile. A compile that failed has none: the error
+/// says how it ended (exit code, signal, timeout) and what it wrote first, or
+/// with `all` everything it wrote. Nor has a compiler that printed none.
+fn census_of_compile(
+    what: &str,
+    out: &process::Output,
+    verify: bool,
+    all: bool,
+) -> Result<String, String> {
+    let stderr = out.stderr_str();
+    if verify && stderr.contains(VERIFIER_FAILED) {
+        return Err(format!("verifier failed on {what}:\n{stderr}"));
+    }
+    if !out.success() {
+        let end = out.describe_end();
+        let first = stderr.lines().map(str::trim).find(|l| !l.is_empty());
+        return Err(match first {
+            None => format!("{what}: {end}: empty stderr"),
+            Some(_) if all => format!("{what}: {end}:\n{stderr}"),
+            Some(line) => format!("{what}: {end}: {line}"),
+        });
+    }
+    let text = out.stdout_str();
+    if !text.lines().any(|l| l.starts_with("census-")) {
+        return Err(format!("{what}: {}: no census on stdout", out.describe_end()));
+    }
+    Ok(text)
+}
+
+/// Compiles every file and sums the censuses. A file without one would lower
+/// every count and pass `--check`, so it fails the run (WP-6312); all such
+/// files are named.
+fn census_files(
+    compiler: &Path,
+    files: &[(PathBuf, Vec<String>)],
+    verify: bool,
+    timeout: Duration,
+) -> Result<CensusReport, String> {
+    let mut rep = CensusReport::default();
+    let mut failed = Vec::new();
+    for (file, flags) in files {
+        let out = run_one(compiler, file, flags, verify, timeout)?;
+        match census_of_compile(&file.display().to_string(), &out, verify, false) {
+            Ok(text) => {
+                rep.files += 1;
+                rep.ingest(&text);
+            }
+            Err(e) => failed.push(e),
+        }
+    }
+    if failed.is_empty() {
+        return Ok(rep);
+    }
+    Err(format!(
+        "{} of {} files gave no census:\n  {}",
+        failed.len(),
+        files.len(),
+        failed.join("\n  ")
+    ))
 }
 
 fn run_explicit_inputs(
@@ -2050,91 +2141,89 @@ fn run_explicit_inputs(
         }
     }
     files.sort();
-    let mut rep = CensusReport::default();
-    let flags = vec![format!("-std={std}")];
-    for f in files {
-        let (ok, stdout, stderr) = run_one(compiler, &f, &flags, verify, timeout)?;
-        if verify && stderr.contains("kiln internal check failed (written-reference ranges)") {
-            return Err(format!("verifier failed on {}:\n{stderr}", f.display()));
+    let files: Vec<_> = files.into_iter().map(|f| (f, vec![format!("-std={std}")])).collect();
+    census_files(compiler, &files, verify, timeout)
+}
+
+/// The tests the conformance census does not compile, counted by reason.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LeftOut(BTreeMap<&'static str, u64>);
+
+impl LeftOut {
+    fn summary(&self, compiled: u64) -> String {
+        let mut s = format!("{compiled} files compiled");
+        for (why, n) in &self.0 {
+            let _ = write!(s, ", {n} left out ({why})");
         }
-        if ok {
-            rep.files += 1;
-            rep.ingest(&stdout);
+        s
+    }
+}
+
+/// The census flags of a conformance test, or the reason why the census does
+/// not take it.
+fn conformance_flags(src: &str, dir: &Path) -> Result<Vec<String>, &'static str> {
+    let dir = dir.display().to_string();
+    let mut flags = Vec::new();
+    let mut std = None;
+    let mut expect_ok = true;
+    let mut skip = None;
+    for line in src.lines().take(40) {
+        let Some(rest) = line.trim().strip_prefix("//@") else { continue };
+        let rest = rest.trim();
+        if let Some(v) = rest.strip_prefix("expect:") {
+            expect_ok &= v.trim() == "compile-ok";
+        } else if let Some(v) = rest.strip_prefix("std:") {
+            std = Some(v.trim().to_owned());
+        } else if let Some(v) = rest.strip_prefix("args:").or_else(|| rest.strip_prefix("flags:")) {
+            for tok in v.split_whitespace() {
+                if ["-fmodule", "-include-pch", "-verify", "-x"].iter().any(|x| tok.contains(x)) {
+                    skip.get_or_insert("module, PCH, `-verify` or `-x` flags");
+                }
+                if tok != "-fkiln-written-ref-keys" && tok != "-fkiln-dump-written-refs" {
+                    flags.push(tok.replace("%{test_dir}", &dir));
+                }
+            }
+        } else if rest.starts_with("aux-file:") || rest.starts_with("module:") {
+            skip.get_or_insert("needs a module or a second file");
+        } else if rest.starts_with("pch:") {
+            skip.get_or_insert("needs a PCH");
+        } else if rest.starts_with("requires:") {
+            skip.get_or_insert("has a `requires:` line");
         }
     }
-    Ok(rep)
+    if !expect_ok {
+        return Err("not `expect: compile-ok`");
+    }
+    if let Some(why) = skip {
+        return Err(why);
+    }
+    if !flags.iter().any(|x| x.starts_with("-std=")) {
+        flags.push(format!("-std={}", std.as_deref().unwrap_or(DEFAULT_CXX_STD)));
+    }
+    flags.push(format!("-I{dir}"));
+    Ok(flags)
 }
 
 fn run_conformance_written_refs(
     compiler: &Path,
-    root: &Path,
+    dir: &Path,
     verify: bool,
     timeout: Duration,
-) -> Result<CensusReport, String> {
-    let dir = root.join("tests/conformance/written_refs");
+) -> Result<(CensusReport, LeftOut), String> {
+    let mut paths = Vec::new();
+    collect_cpp_files(dir, &mut paths)?;
+    paths.sort();
     let mut files = Vec::new();
-    collect_cpp_files(&dir, &mut files)?;
-    files.sort();
-    let mut rep = CensusReport::default();
-    for f in files {
-        let Ok(src) = std::fs::read_to_string(&f) else { continue };
-        let mut expect_ok = true;
-        let mut flags = Vec::new();
-        let mut std = None;
-        let mut skip = false;
-        for line in src.lines().take(40) {
-            let trimmed = line.trim();
-            if let Some(rest) = trimmed.strip_prefix("//@") {
-                let rest = rest.trim();
-                if let Some(v) = rest.strip_prefix("expect:") {
-                    if v.trim() != "compile-ok" {
-                        expect_ok = false;
-                    }
-                } else if let Some(v) = rest.strip_prefix("std:") {
-                    std = Some(v.trim().to_owned());
-                } else if let Some(v) =
-                    rest.strip_prefix("args:").or_else(|| rest.strip_prefix("flags:"))
-                {
-                    for tok in v.split_whitespace() {
-                        if tok.contains("-fmodule")
-                            || tok.contains("-include-pch")
-                            || tok.contains("-verify")
-                            || tok.contains("-x")
-                        {
-                            skip = true;
-                        }
-                        if tok != "-fkiln-written-ref-keys" && tok != "-fkiln-dump-written-refs" {
-                            flags.push(tok.to_owned());
-                        }
-                    }
-                } else if rest.starts_with("aux-file:")
-                    || rest.starts_with("module:")
-                    || rest.starts_with("pch:")
-                    || rest.starts_with("requires:")
-                {
-                    skip = true;
-                }
-            }
-        }
-        if !expect_ok || skip {
-            continue;
-        }
-        if !flags.iter().any(|x| x.starts_with("-std=")) {
-            flags.push(format!("-std={}", std.as_deref().unwrap_or("c++20")));
-        }
-        if let Some(parent) = f.parent() {
-            flags.push(format!("-I{}", parent.display()));
-        }
-        let (ok, stdout, stderr) = run_one(compiler, &f, &flags, verify, timeout)?;
-        if verify && stderr.contains("kiln internal check failed (written-reference ranges)") {
-            return Err(format!("verifier failed on {}:\n{stderr}", f.display()));
-        }
-        if ok {
-            rep.files += 1;
-            rep.ingest(&stdout);
+    let mut left_out = LeftOut::default();
+    for f in paths {
+        let src =
+            std::fs::read_to_string(&f).map_err(|e| format!("cannot read {}: {e}", f.display()))?;
+        match conformance_flags(&src, f.parent().unwrap_or(dir)) {
+            Ok(flags) => files.push((f, flags)),
+            Err(why) => *left_out.0.entry(why).or_default() += 1,
         }
     }
-    Ok(rep)
+    Ok((census_files(compiler, &files, verify, timeout)?, left_out))
 }
 
 fn run_header_tu(
@@ -2153,15 +2242,9 @@ fn run_header_tu(
     flags.extend(extra.iter().map(|s| (*s).to_owned()));
     let res = run_one(compiler, &file, &flags, verify, timeout);
     let _ = std::fs::remove_dir_all(&dir);
-    let (ok, stdout, stderr) = res?;
-    if verify && stderr.contains("kiln internal check failed (written-reference ranges)") {
-        return Err(format!("verifier failed on header TU ({std}):\n{stderr}"));
-    }
-    if !ok {
-        return Err(format!("header TU ({std}) failed to compile:\n{stderr}"));
-    }
+    let text = census_of_compile(&format!("header TU ({std})"), &res?, verify, true)?;
     let mut rep = CensusReport { files: 1, ..Default::default() };
-    rep.ingest(&stdout);
+    rep.ingest(&text);
     Ok(rep)
 }
 
@@ -2345,22 +2428,8 @@ fn run_llvm_support(
                         break;
                     }
                     let (rel, path, flags) = &jobs[idx];
-                    let outcome = match run_one(compiler, path, flags, verify, timeout) {
-                        Ok((ok, stdout, stderr)) => {
-                            if verify
-                                && stderr.contains(
-                                    "kiln internal check failed (written-reference ranges)",
-                                )
-                            {
-                                Err(format!("verifier failed on {rel}:\n{stderr}"))
-                            } else if !ok {
-                                Err(format!("failed to compile {rel}:\n{stderr}"))
-                            } else {
-                                Ok(stdout)
-                            }
-                        }
-                        Err(e) => Err(format!("{rel}: {e}")),
-                    };
+                    let outcome = run_one(compiler, path, flags, verify, timeout)
+                        .and_then(|out| census_of_compile(rel, &out, verify, true));
                     *results[idx].lock().unwrap() = Some(outcome);
                 }
             });
@@ -3708,5 +3777,135 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
                 .iter()
                 .any(|e| e.contains("naming-audit-misses"))
         );
+    }
+
+    /// A stub compiler: a shell script that sees the census command line. A
+    /// child process creates it, so no thread that forks holds it open for
+    /// writing (`ETXTBSY`).
+    #[cfg(unix)]
+    fn stub_compiler(dir: &Path, script: &str) -> PathBuf {
+        let side = dir.join("stub.txt");
+        std::fs::write(&side, script).unwrap();
+        let stub = dir.join("stub.sh");
+        let ok = Command::new("sh")
+            .args(["-c", "cp \"$1\" \"$2\" && chmod 755 \"$2\"", "sh"])
+            .args([&side, &stub])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        stub
+    }
+
+    #[cfg(unix)]
+    fn census_test_dir(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kiln-census-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("t")).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join("t").join(name), text).unwrap();
+        }
+        dir
+    }
+
+    /// WP-6312: a compile that crashes, is killed, hangs or fails without a
+    /// word is an error that names the file, how it ended and the first line
+    /// of stderr, on the conformance road, for named inputs and for a header
+    /// unit. Every failed file is named, and a file that compiles is not.
+    #[cfg(unix)]
+    #[test]
+    fn census_fails_on_a_failed_compile() {
+        let files = ["crash", "good", "hang", "killed", "mute", "other", "verifier"];
+        let files = files.map(|n| format!("{n}.cpp"));
+        let files = files.each_ref().map(|n| (n.as_str(), "int i;\n"));
+        let dir = census_test_dir("failed-compile", &files);
+        let stub = stub_compiler(
+            &dir,
+            "#!/bin/sh\nfor f; do :; done\ncase $f in\n\
+             */crash.cpp) printf '\\n  thread main panicked\\nmore\\n' >&2; exit 134;;\n\
+             */hang.cpp) exec sleep 60;;\n\
+             */killed.cpp) echo overflow >&2; kill -SEGV $$;;\n\
+             */mute.cpp|*/umbrella.cpp) exit 3;;\n\
+             */other.cpp) echo hello; exit 0;;\n\
+             */verifier.cpp) echo 'kiln internal check failed (written-reference ranges)' >&2;;\n\
+             esac\necho 'census-spec-misses 1'\n",
+        );
+        let limit = Duration::from_secs(5);
+        let check = |err: String| {
+            assert!(err.starts_with("6 of 7 files gave no census:"), "{err}");
+            assert!(err.contains("crash.cpp: exit code 134: thread main panicked\n"), "{err}");
+            assert!(err.contains("hang.cpp: timed out after 5."), "{err}");
+            assert!(err.contains("killed.cpp: killed by signal 11: overflow"), "{err}");
+            assert!(err.contains("mute.cpp: exit code 3: empty stderr"), "{err}");
+            assert!(err.contains("other.cpp: exit code 0: no census on stdout"), "{err}");
+            assert!(err.contains("verifier failed on ") && err.contains("verifier.cpp"), "{err}");
+            assert!(!err.contains("good.cpp"), "{err}");
+        };
+        let t = dir.join("t");
+        check(run_conformance_written_refs(&stub, &t, true, limit).unwrap_err());
+        check(
+            run_explicit_inputs(&stub, std::slice::from_ref(&t), "c++20", true, limit).unwrap_err(),
+        );
+        let err = run_header_tu(&stub, "", "c++23", &[], true, limit).unwrap_err();
+        assert_eq!(err, "header TU (c++23): exit code 3: empty stderr");
+        let good = [t.join("good.cpp")];
+        let rep = run_explicit_inputs(&stub, &good, "c++20", true, limit).unwrap();
+        assert_eq!((rep.files, rep.spec_misses), (1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WP-6312: the tests the conformance census does not compile are counted
+    /// by reason, never as compiled; the others get their own directory for
+    /// `%{test_dir}` and the standard of the test runner.
+    #[cfg(unix)]
+    #[test]
+    fn census_counts_the_tests_it_leaves_out() {
+        let files = [
+            ("args.cpp", "//@ args: -include %{test_dir}/a.h\n"),
+            ("bad.cpp", "//@ expect: compile-fail\n//@ requires: x\n"),
+            ("module.cpp", "//@ module: m.cppm\n"),
+            ("ok.cpp", "//@ expect: compile-ok\n//@ std: c++23\n"),
+            ("pch.cpp", "//@ pch: a.h\n"),
+            ("requires.cpp", "//@ requires: clang\n"),
+        ];
+        let dir = census_test_dir("left-out", &files);
+        let t = dir.join("t");
+        let stub = stub_compiler(
+            &dir,
+            "#!/bin/sh\necho \"$@\" >> \"$0.log\"\necho census-spec-misses 0\n",
+        );
+        let (rep, left_out) =
+            run_conformance_written_refs(&stub, &t, false, Duration::from_secs(60)).unwrap();
+        assert_eq!(rep.files, 2);
+        assert_eq!(
+            left_out.summary(rep.files),
+            "2 files compiled, 1 left out (has a `requires:` line), 1 left out (needs a PCH), \
+             1 left out (needs a module or a second file), 1 left out (not `expect: compile-ok`)"
+        );
+        let log = std::fs::read_to_string(dir.join("stub.sh.log")).unwrap();
+        let t = t.display();
+        let lines: Vec<_> = log.lines().collect();
+        assert_eq!(lines.len(), 2, "{log}");
+        assert!(lines[0].contains(&format!("-include {t}/a.h -std=c++26 -I{t} {t}/args.cpp")));
+        assert!(lines[1].contains(&format!("-std=c++23 -I{t} {t}/ok.cpp")), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WP-6312: `--check` prints a number of files that differs from the
+    /// baseline's and does not fail on it; a baseline that does not state the
+    /// number is an error.
+    #[test]
+    fn census_check_prints_another_number_of_files() {
+        let rep = CensusReport { files: 3, ..Default::default() };
+        let same = CensusReport::parse_text(&rep.format_text()).unwrap();
+        assert_eq!(rep.files_note(&same, "s"), None);
+        for files in [2, 4] {
+            let base = CensusReport { files, ..Default::default() };
+            let note = rep.files_note(&base, "s").unwrap();
+            assert_eq!(note, format!("s: files=3, the baseline has files={files}"));
+            assert!(rep.check_regressions(&base, "s").is_empty());
+        }
+        let err = CensusReport::parse_text("spec-misses=0\n").unwrap_err();
+        assert!(err.contains("no `files=` line"), "{err}");
     }
 }
