@@ -521,6 +521,8 @@ pub(crate) fn print_version(
             g.path
         );
     }
+    // Which files this kiln reads back (spec/driver.md "Build identity").
+    let _ = writeln!(w, "{}", version::build_line(verbose_compat.is_some()));
 }
 
 /// The standard of an input in `lang`, or the error to report (also the
