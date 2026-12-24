@@ -26906,7 +26906,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.
 
-**Keys without an account** (WP-5815). An answer that depends on a
+**Keys without an account** (WP-5815). A name in the region of a
 committed key of any kind is `Complete` only when that key has
 `unaccounted() == Some(0)`. A key whose declaration has no region table for
 its kind has no account (§18.14.11), and no declaration's spans lead to it:
@@ -27051,9 +27051,11 @@ adds five further checks, each fault a `drv_verify_written_refs`:
    compiled unit's declarations, keys, and caches untouched. Replays that
    cannot recover the original context do not establish a mismatch.
 4. *Quiet windows.* `suspended_instantiations() == 0`.
-5. *Open keys* (WP-5815). No entry with a row of a key whose
-   `unaccounted()` is not `Some(0)` is `Complete`; for a key without an
-   account, no entry of a `Constraint` part that holds one of its rows is.
+5. *Open keys* (WP-5815). For a key with `unaccounted() > 0`, no entry of
+   its region (the parts of its kind, §18.14.11) is `Complete`. A row of
+   the key outside the region (`foreign`) is not in the account and closes
+   nothing. For a key without an account, no entry with a row of the key is
+   `Complete`, and no entry of a `Constraint` part that holds one.
 
 **Cost and carriage.** Keys off, nothing is recorded; the one new branch
 is the quiet-window test on an instantiation frame push and a cache fill.

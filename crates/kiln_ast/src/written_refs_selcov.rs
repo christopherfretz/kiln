@@ -2205,9 +2205,12 @@ impl WrittenRefs {
     }
 
     /// Checks that no name is `Complete` that depends on a key with an open
-    /// account or none (WP-5815): a name with a row of such a key, and, for
-    /// a key without an account, a name written in the same constraint as
-    /// one of its rows.
+    /// account or none (WP-5815). An account covers the parts of the key's
+    /// kind, so for an open one these are the dependent names of those
+    /// parts; rows elsewhere (a parameter type the check of a constraint
+    /// substitutes) are not in it. A key without an account names no parts:
+    /// there, every name with a row of the key, and every name written in
+    /// the same constraint as one of its rows.
     pub fn selection_key_faults(
         &self,
         ast: &Ast,
@@ -2222,9 +2225,12 @@ impl WrittenRefs {
             if k.unaccounted() == Some(0) {
                 continue;
             }
-            let mut names: Vec<WrittenRefId> =
-                self.subst_rows(key).iter().map(|row| row.entry).collect();
-            if k.unaccounted().is_none() {
+            let names: Vec<WrittenRefId> = if k.unaccounted().is_some() {
+                self.subst_region_for(self.subst_region_decl(ast, key), k.kind)
+                    .map(|(id, ..)| id)
+                    .collect()
+            } else {
+                let mut names: Vec<_> = self.subst_rows(key).iter().map(|row| row.entry).collect();
                 let mut clauses: Vec<PatternPart> = names
                     .iter()
                     .filter_map(|&id| self.pattern_part_of(ix, id))
@@ -2236,7 +2242,8 @@ impl WrittenRefs {
                         (p.span.lo..p.span.hi).map(|i| WrittenRefId::from_index(i as usize)),
                     );
                 }
-            }
+                names
+            };
             for id in names {
                 if seen.insert(id)
                     && self.selection_coverage(ast, ix, id) == SelectionCoverage::Complete

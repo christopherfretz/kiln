@@ -264,6 +264,70 @@ fn names_outside_the_checked_constraints_stay_complete() {
     }
 }
 
+/// A key with an open account covers the parts of its kind. A row it leaves
+/// elsewhere closes nothing there, and the self-check of the dump agrees.
+#[test]
+fn a_row_outside_the_region_of_an_open_key_closes_nothing() {
+    let dir = scratch("keyless-coverage-foreign");
+    // Source, the key, the name outside its region, the names inside.
+    let cases = [
+        (
+            "namespace legacy { struct Y { int m; }; Y pick(Y);
+template<class T, class S> struct U {
+  static int f(T a, decltype(pick(a)) b) requires requires(S s) { s == a; s != a; } { return 0; }
+  static int f(const T&, char) { return 1; } }; }
+int r = legacy::U<legacy::Y, char>::f(legacy::Y{}, 'a');
+",
+            "sat:legacy::U<legacy::Y, char>::f@3:14",
+            "3:30",
+            &["3:69", "3:77"][..],
+        ),
+        (
+            "template<class A, class B> struct same { static constexpr bool value = false; };
+template<class A> struct same<A, A> { static constexpr bool value = true; };
+struct Base { struct In { int k; }; };
+template<class T> struct Box : T {
+  using typename T::In;
+  template<class U, class V = const In&> struct Q { static constexpr bool ok = same<V, const In&>::value; };
+  static constexpr bool w = Q<char>::ok;
+};
+bool r = Box<Base>::Q<char>::ok && Box<Base>::w;
+",
+            "default:Box::Q@6:49",
+            "6:94",
+            &["6:37"][..],
+        ),
+    ];
+    for (source, key, outside, inside) in cases {
+        std::fs::write(dir.join("main.cpp"), source).unwrap();
+        for compat in COMPATS {
+            let args = [
+                "-std=c++20",
+                &format!("-fclang-compat={compat}"),
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-fkiln-dump-selection-coverage",
+                "main.cpp",
+            ];
+            let dump = succeeded(kiln(&dir, &args), key);
+            let summary = dump
+                .lines()
+                .find(|l| l.starts_with(&format!("keys  key={key}")) && l.contains(" rows="))
+                .unwrap_or_else(|| panic!("no key {key}\n{dump}"));
+            assert!(summary.contains("unaccounted=1 foreign=1"), "{summary}");
+            let answer = |at: &str| {
+                let line = dump.lines().find(|l| l.starts_with(&format!("coverage  {at}  ")));
+                line.unwrap_or_else(|| panic!("no answer at {at}\n{dump}")).to_owned()
+            };
+            assert!(answer(outside).contains("  complete "), "{}", answer(outside));
+            for at in inside {
+                assert!(answer(at).contains("  incomplete("), "{}", answer(at));
+            }
+        }
+    }
+}
+
 /// The names inside a type-constraint, a macro and a disjunction, and the
 /// three programs the fault was found with.
 #[test]
