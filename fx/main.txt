@@ -1,0 +1,71 @@
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::m + x.eh::m | spec-entry:base@3:31 spec-entry:nns@3:76
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::m + x.eh::m | spec-entry:base@3:31 spec-entry:nns@3:76
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::m + p->eh::m | spec-entry:base@3:31 spec-entry:nns@3:76
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::m + p->eh::m | spec-entry:base@3:31 spec-entry:nns@3:76
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::m + this->eh::m | spec-entry:base@3:31 spec-entry:nns@3:72
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::m + this->eh::m | spec-entry:base@3:31 spec-entry:nns@3:72
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::s + x.eh::g() | spec-entry:base@3:31 spec-entry:nns@3:76
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::s + x.eh::g() | spec-entry:base@3:31 spec-entry:nns@3:76
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | sizeof(typename eh::N) + x.eh::m | spec-entry:base@3:31 spec-entry:nns@3:92
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | sizeof(typename eh::N) + x.eh::m | spec-entry:base@3:31 spec-entry:nns@3:92
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::g() + x.eh::g() | spec-entry:base@3:31 spec-entry:nns@3:76
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | eh::g() + x.eh::g() | spec-entry:base@3:31 spec-entry:nns@3:76
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | x.eh::m+eh::m | spec-entry:base@3:31 spec-entry:nns@3:84
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | x.eh::m+eh::m | spec-entry:base@3:31 spec-entry:nns@3:84
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | (*this).eh::g() | spec-entry:base@3:31 spec-entry:nns@3:73
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | (*this).eh::g() | spec-entry:base@3:31 spec-entry:nns@3:73
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | E<T>::m + x.eh::m | spec-entry:base@3:31 spec-entry:nns@3:76 spec-entry:nns@3:88
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | E<T>::m + x.eh::m | spec-entry:base@3:31 spec-entry:nns@3:76 spec-entry:nns@3:88
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | x.E<T>::m + E<T>::m | spec-entry:base@3:31 spec-entry:nns@3:78 spec-entry:nns@3:88
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | x.E<T>::m + E<T>::m | spec-entry:base@3:31 spec-entry:nns@3:78 spec-entry:nns@3:88
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | eh::m + eh::m | spec-entry:base@3:31 spec-entry:nns@3:72 spec-entry:nns@3:80
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | eh::m + eh::m | spec-entry:base@3:31 spec-entry:nns@3:72 spec-entry:nns@3:80
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | x.eh::m + x.eh::m | spec-entry:base@3:31 spec-entry:nns@3:78 spec-entry:nns@3:88
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | x.eh::m + x.eh::m | spec-entry:base@3:31 spec-entry:nns@3:78 spec-entry:nns@3:88
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | C::eh::m + x.C::eh::m | spec-entry:base@3:31 spec-entry:nns@3:79 spec-entry:nns@3:92
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | C::eh::m + x.C::eh::m | spec-entry:base@3:31 spec-entry:nns@3:79 spec-entry:nns@3:92
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | x.eh::m alone | spec-entry:base@3:31 spec-entry:nns@3:78
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | x.eh::m alone | spec-entry:base@3:31 spec-entry:nns@3:78
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | a/p1.h | 
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | a/p1.h | 
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | a/p2.h | 
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | a/p2.h | 
+BAD  L22 C++20 exit=1 misheaded=2 dump DIFFERS bytes differ | a/p3s.h | 
+BAD  L19 C++20 exit=1 misheaded=2 dump DIFFERS bytes differ | a/p3s.h | 
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | a/q7.h | spec-entry:base@3:31 spec-entry:nns@5:24
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | a/q7.h | spec-entry:base@3:31 spec-entry:nns@5:24
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | n/t8.h | spec-entry:base@3:31 spec-entry:nns@3:84
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | n/t8.h | spec-entry:base@3:31 spec-entry:nns@3:84
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/t7.h | 
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/t7.h | 
+BAD  L22 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | n/u5.h | spec-entry:base@3:31 spec-entry:nns@3:65
+BAD  L19 C++20 exit=1 misheaded=1 dump DIFFERS bytes differ | n/u5.h | spec-entry:base@3:31 spec-entry:nns@3:65
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/t1.h | spec-entry:base@3:31 spec-entry:nns@3:61 spec-entry:nns@3:69
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/t1.h | spec-entry:base@3:31 spec-entry:nns@3:61 spec-entry:nns@3:69
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/t2.h | spec-entry:base@3:31 spec-entry:nns@3:61 spec-entry:nns@3:82
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/t2.h | spec-entry:base@3:31 spec-entry:nns@3:61 spec-entry:nns@3:82
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/t3.h | spec-entry:base@3:31 spec-entry:nns@3:61 spec-entry:nns@3:71
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/t3.h | spec-entry:base@3:31 spec-entry:nns@3:61 spec-entry:nns@3:71
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/t4.h | spec-entry:member@3:52 spec-entry:nns@3:46 spec-entry:nns@3:54
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/t4.h | spec-entry:member@3:52 spec-entry:nns@3:46 spec-entry:nns@3:54
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/t5.h | spec-entry:nns@3:37 spec-entry:nns@3:45
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/t5.h | spec-entry:nns@3:37 spec-entry:nns@3:45
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/t6.h | spec-entry:nns@3:37 spec-entry:nns@3:49
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/t6.h | spec-entry:nns@3:37 spec-entry:nns@3:49
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/t9.h | spec-entry:base@3:31 spec-entry:nns@3:61 spec-entry:nns@3:95
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/t9.h | spec-entry:base@3:31 spec-entry:nns@3:61 spec-entry:nns@3:95
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/t10.h | spec-entry:base@3:31 spec-entry:nns@3:111 spec-entry:nns@3:75 spec-entry:nns@3:87
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/t10.h | spec-entry:base@3:31 spec-entry:nns@3:111 spec-entry:nns@3:75 spec-entry:nns@3:87
+BAD  L22 C++20 exit=1 misheaded=0 dump DIFFERS bytes same | n/u1.h | 
+BAD  L19 C++20 exit=1 misheaded=0 dump DIFFERS bytes same | n/u1.h | 
+BAD  L22 C++20 exit=1 misheaded=0 dump DIFFERS bytes same | n/u2.h | 
+BAD  L19 C++20 exit=1 misheaded=0 dump DIFFERS bytes same | n/u2.h | 
+BAD  L22 C++20 exit=1 misheaded=0 dump DIFFERS bytes same | n/u3.h | spec-entry:base@3:31 spec-entry:nns@5:45
+BAD  L19 C++20 exit=1 misheaded=0 dump DIFFERS bytes same | n/u3.h | spec-entry:base@3:31 spec-entry:nns@5:45
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/u6.h | spec-entry:base@3:31 spec-entry:nns@3:70
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/u6.h | spec-entry:base@3:31 spec-entry:nns@3:70
+ok   L22 C++20 exit=0 misheaded=0 dump same bytes same | n/u7.h | 
+ok   L19 C++20 exit=0 misheaded=0 dump same bytes same | n/u7.h | 
+BAD  L22 C++20 exit=1 misheaded=2 dump DIFFERS bytes differ | unordered_map explicit instantiation | spec-entry:nns@hashtable_policy.h:1787:7 spec-entry:nns@hashtable_policy.h:1401:7
+BAD  L22 C++23 exit=1 misheaded=2 dump DIFFERS bytes differ | unordered_map explicit instantiation | spec-entry:nns@hashtable_policy.h:1787:7 spec-entry:nns@hashtable_policy.h:1401:7
+BAD  L19 C++20 exit=1 misheaded=2 dump DIFFERS bytes differ | unordered_map explicit instantiation | spec-entry:nns@hashtable_policy.h:1787:7 
