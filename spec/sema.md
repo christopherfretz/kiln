@@ -1267,6 +1267,10 @@ translation unit that fails costs about what it costs clang:
   C language linkage, as in clang; with C++ language linkage it declares the
   enclosing namespace's own, where clang redeclares a definition of the inline
   namespace in an earlier part of the namespace (docs/status/deviations.md).
+  Neither changes the other: the namespace's own entity and the inline
+  namespace's stay two, whichever block-scope declaration comes first
+  (`drop_other_block_entities`, WP-6270), and a later declaration at
+  namespace scope is the namespace's own.
   An entity first declared in a block of any other namespace is not meant, nor
   one that the enclosing namespace itself has declared at namespace scope: the
   `extern "C"` declarations of one name declare one entity, whatever

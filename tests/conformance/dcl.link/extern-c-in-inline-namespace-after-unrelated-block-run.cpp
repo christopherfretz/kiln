@@ -2,7 +2,7 @@
 // extern "C" function or variable is in a block of a namespace that is no
 // inline namespace of `a` or `b`. A block-scope declaration there redeclares
 // the extern "C" declaration of the inline namespace, as it does when no block
-// declared the entity (docs/status/deviations.md). WP-6270.
+// declared the entity (docs/status/deviations.md, WP-6316). WP-6270.
 //@ expect: run
 //@ strict-diags
 //@ skip(clang): clang declares `a::h` and `b::v` there

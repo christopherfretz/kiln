@@ -4428,21 +4428,40 @@ impl Sema<'_, '_> {
             return local.iter().all(|&d| self.ast.first(d) == entity).then_some(last);
         }
         let ns = self.enclosing_namespace()?;
-        if self.in_local_scope()
-            && let Some(p) =
-                self.lookup_in(ns, name, LookupKind::Ordinary).decls.into_iter().rev().find(|&d| {
-                    matches!(self.ast.decls.get(d).kind(), DeclKind::Var | DeclKind::Function)
-                        && !self.is_block_entity_of_inline_ns(ns, d)
-                })
-        {
-            return Some(p);
+        if self.in_local_scope() {
+            let decls = self.lookup_in(ns, name, LookupKind::Ordinary).decls;
+            let var_or_fn = |d: DeclId| {
+                matches!(self.ast.decls.get(d).kind(), DeclKind::Var | DeclKind::Function)
+            };
+            if let Some(&p) = decls
+                .iter()
+                .rev()
+                .find(|&&d| var_or_fn(d) && !self.is_block_entity_of_inline_ns(ns, d))
+            {
+                // Beside an entity of another kind in `ns` itself, a
+                // declaration in a template redeclares no variable of the
+                // inline namespace: it conflicts (WP-6270).
+                let conflicts = self.is_first_in_block_of_inline_ns(ns, p)
+                    && !self.is_declared_in(ns, p)
+                    && decls.iter().any(|&d| {
+                        let k = self.kind_of(d);
+                        !var_or_fn(d)
+                            && !is_tag_kind(k)
+                            && k != DeclKind::UsingShadow
+                            && self.is_declared_in(ns, d)
+                    });
+                return (!conflicts).then_some(p);
+            }
         }
         // A variable template redeclares no block-scope variable; it
         // conflicts with one (`form_kind_conflict`, WP-3856).
         if self.primary_template_head() {
             return None;
         }
-        self.local_externs_named(ns, name).rev().find(|&d| !self.is_invalid_decl(d))
+        let plain = !self.in_template_or_instantiation();
+        self.local_externs_named(ns, name).rev().find(|&d| {
+            !self.is_invalid_decl(d) && !(plain && self.is_block_entity_of_inline_ns(ns, d))
+        })
     }
 
     /// The previous declaration a function declaration `new` redeclares
@@ -4565,7 +4584,9 @@ impl Sema<'_, '_> {
                 },
             ));
         }
-        cands.extend(self.local_extern_redecl_set(ns, dname));
+        let mut local = self.local_extern_redecl_set(ns, dname);
+        self.drop_other_block_entities(ns, &cands, &mut local, new);
+        cands.extend(local);
         cands.sort_unstable();
         cands.dedup();
         Ok(self.pick_prev_function(&cands, new))
@@ -4808,20 +4829,72 @@ impl Sema<'_, '_> {
     /// block-scope declaration also redeclares an `extern "C"` one of the
     /// inline namespace itself, as in clang.
     fn is_block_entity_of_inline_ns(&self, ns: DeclId, d: DeclId) -> bool {
+        self.is_first_in_block_of_inline_ns(ns, d)
+            && (self.ast.is_block_scope_extern(d)
+                || !self.is_declared_in(ns, d)
+                    && !(self.ast.is_extern_c(d) && self.in_template_or_instantiation()))
+    }
+
+    /// Whether the first declaration of `d`'s entity is in a block of an
+    /// inline namespace of `ns`, at any depth.
+    fn is_first_in_block_of_inline_ns(&self, ns: DeclId, d: DeclId) -> bool {
         let first = self.ast.first(d);
         if !self.ast.is_block_scope_extern(first) {
             return false;
         }
         let ns = self.ast.primary_context(self.ast.redecl_context(ns));
         let home = self.ast.enclosing_namespace_by_ctx(first);
-        if home == ns || !self.in_inline_namespace_set(ns, home) {
-            return false;
+        home != ns && self.in_inline_namespace_set(ns, home)
+    }
+
+    /// Whether `ns` is the innermost namespace around the declaration `d`.
+    fn is_declared_in(&self, ns: DeclId, d: DeclId) -> bool {
+        let ns = self.ast.primary_context(self.ast.redecl_context(ns));
+        self.ast.enclosing_namespace_by_ctx(d) == ns
+    }
+
+    /// Whether the current declaration is in a template or is made by an
+    /// instantiation.
+    fn in_template_or_instantiation(&self) -> bool {
+        self.in_template() || self.inst.stack.in_instantiation_record()
+    }
+
+    /// Drops from `local`, the block-scope declarations of namespace `ns`,
+    /// those of an entity that the function declaration `new` does not
+    /// redeclare, given the declarations `visible` that it finds in `ns` if
+    /// it is in a block (WP-6270). A block of `ns` can have declared `ns`'s
+    /// own function, and one in a template the `extern "C"` one of an inline
+    /// namespace ([`Sema::is_block_entity_of_inline_ns`]): neither changes
+    /// what a later declaration of the other kind means, as in clang.
+    fn drop_other_block_entities(
+        &mut self,
+        ns: DeclId,
+        visible: &[DeclId],
+        local: &mut Vec<DeclId>,
+        new: NewFn,
+    ) {
+        if local.is_empty() {
+            return;
         }
-        if self.ast.is_block_scope_extern(d) {
-            return true;
+        if self.in_template_or_instantiation() {
+            let inline_ns: Vec<DeclId> = visible
+                .iter()
+                .copied()
+                .filter(|&d| {
+                    self.is_first_in_block_of_inline_ns(ns, d) && !self.is_declared_in(ns, d)
+                })
+                .collect();
+            if let Some(p) = self.pick_prev_function(&inline_ns, new) {
+                let entity = self.ast.first(p);
+                local.retain(|&d| self.ast.first(d) == entity);
+            }
+        } else {
+            local.retain(|&d| {
+                let entity = self.ast.first(d);
+                !self.is_block_entity_of_inline_ns(ns, d)
+                    || visible.iter().any(|&v| self.ast.first(v) == entity)
+            });
         }
-        let templated = self.in_template() || self.inst.stack.in_instantiation_record();
-        self.ast.enclosing_namespace_by_ctx(d) != ns && !(templated && self.ast.is_extern_c(d))
     }
 
     /// Whether namespace `n` is `ns` or a member of its inline namespace set,
