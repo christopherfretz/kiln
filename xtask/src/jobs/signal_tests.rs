@@ -72,7 +72,7 @@ fn probe() {
         other => panic!("unknown probe phase {other}"),
     }
     // What `main` does once its command returns.
-    let _ = super::finish(std::process::ExitCode::SUCCESS);
+    let _ = super::finish(|| std::process::ExitCode::SUCCESS);
 }
 
 /// The `$0` of every stub shell, so a pid is only taken for ours.

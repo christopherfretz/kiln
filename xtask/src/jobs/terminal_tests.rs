@@ -63,6 +63,10 @@ impl Server {
         (tokens.to_owned(), back.parse().unwrap())
     }
 
+    pub(super) fn give(&mut self, token: &str) {
+        assert_eq!(self.tell(&format!("give {token}")), "given");
+    }
+
     fn hang_up(&mut self) {
         assert_eq!(self.tell("hangup"), "closed");
     }

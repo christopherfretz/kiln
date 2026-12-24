@@ -12,6 +12,7 @@ again. `cooked` leaves the terminal in its default mode (echo, line mode).
 Prints the path, then answers each line on stdin:
   settle N  wait (30 s at most) until N tokens lie idle, look again a moment
             later, and print them sorted, with the count that ever came back
+  give X    put the byte X in
   hangup    close both sides
 End of file on stdin ends it.
 """
@@ -80,6 +81,9 @@ while True:
         break
     if words[0] == b"settle":
         settle(int(words[1]))
+    elif words[0] == b"give":
+        os.write(master, words[1])
+        print("given", flush=True)
     elif words[0] == b"hangup":
         os.close(master)
         os.close(slave)

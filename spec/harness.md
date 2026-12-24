@@ -2067,6 +2067,26 @@ it runs alongside:
   in-flight children; the pool can only lower the effective parallelism.
 - **Release.** Tokens are released by `Drop`: on a normal exit, an error
   return, a worker panic, and a child killed by the memory cap or a timeout.
+- **The end of the process (WP-5979).** One helper thread reads tokens for
+  the workers that wait. A worker that waits also takes the implicit token
+  when that comes free first, so the helper can be reading for nobody. Before
+  WP-5979 the process could end between that read and the write that returns
+  its byte, and the token was gone. `jobs::finish` wraps every command of
+  `main`: once the command has returned or panicked, the helper begins no
+  further read, and xtask ends only when one in flight has returned its byte.
+  - **On a terminal device** the helper does not block. It looks for a token
+    every 0.5 to 4 ms while a worker waits, so no read stays open and none
+    can take a byte after the last check. xtask waits at most 2 s for a look
+    in progress (a helper that gets no CPU time for longer loses its byte).
+  - **On a fifo** the helper blocks in `read`: with looks alone, clients that
+    block would take every token first. A helper that sleeps in the read has
+    no byte, so xtask does not wait for it (Linux says so in
+    `/proc/self/task/<tid>/syscall`; elsewhere xtask waits up to 200 ms). **A
+    small window stays open:** another client can return a token between that
+    check and the end of the process, and the sleeping read then takes it.
+    Closing it needs a read that can be cancelled, which `std` does not have.
+  - The unit test binary of xtask is a client too, and does not end through
+    `jobs::finish`.
 - **Signals (WP-157, WP-163, WP-434, WP-1436).** xtask catches **SIGINT and SIGTERM** on a
   dedicated thread (the `signal-hook` crate), with or without a pool. The
   thread starts with the first child. The handler's `unsafe` stays inside
@@ -2098,7 +2118,7 @@ it runs alongside:
      whose children were reaped in step 1 went back through their normal
      `Drop`. The jobserver helper thread reads no more bytes from then on;
      a read it had in flight puts its byte straight back, and the cleanup
-     waits up to 200 ms for that before going on.
+     waits for that as at a normal end (see "The end of the process").
   3. Later token drops return nothing, and new acquisitions are free. Each
      token is therefore returned exactly once.
   4. stderr says `xtask: signal N: killed K child process(es)` and `xtask:
@@ -3416,6 +3436,12 @@ or infrastructure error. Parse errors name their line.
   Also: a hang-up, a terminal in its default mode, the other file types,
   `refill` and `status`, and an xtask that leads a session. Skipped without
   `python3`.
+- `xtask/src/jobs/exit_tests.rs` (WP-5979, "Jobserver", The end of the
+  process): each test re-executes the test binary as a probe whose helper has
+  read a token that nobody waits for, and holds it 700 ms
+  (`KILN_XTASK_TEST_HOLD_MS`, which only the test build reads) while the
+  command returns or panics. The token must be back once the process is gone,
+  over a fifo and over a terminal device. An empty pool must not delay the end.
 - `xtask/src/jobs/signal_tests.rs` (WP-1436, "Jobserver", Signals): each
   test re-executes the test binary as a probe with a 4-token fifo and `sh`
   stub children in one phase, sends the signal, and asserts the probe died
