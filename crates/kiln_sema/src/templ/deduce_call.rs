@@ -360,12 +360,23 @@ impl Sema<'_, '_> {
         loc: Loc,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<(R, Result<(), Option<Diag>>)> {
+        self.in_constraint_trial_held(loc, &mut Vec::new(), f)
+    }
+
+    /// [`Self::in_constraint_trial`], the warnings the frame held back
+    /// appended to `held`.
+    pub(crate) fn in_constraint_trial_held<R>(
+        &mut self,
+        loc: Loc,
+        held: &mut Vec<Diag>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Option<(R, Result<(), Option<Diag>>)> {
         self.in_deduction_sfinae_frame(
             FrameKind::ConstraintSubstitution,
             None,
             None,
             loc,
-            &mut Vec::new(),
+            held,
             false,
             None,
             f,

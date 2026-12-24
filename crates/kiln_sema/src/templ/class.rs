@@ -693,19 +693,18 @@ impl Sema<'_, '_> {
         }
         let dependence = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
         let dependent_args = self.ast.types.arg_list_flags(conv.canonical).intersects(dependence);
+        let dependent_sugar = self.ast.types.arg_list_flags(conv.sugared).intersects(dependence);
         // Below level 22 the key has the value of an argument that is only
         // instantiation-dependent (`sizeof(void_t<decltype(T::x)> *) != 0`),
         // so the value is what is substituted, as clang 19 does (spec §4.10,
-        // WP-5845). A use whose value fails keeps its arguments as written;
-        // nothing may be stored or read under the key for it.
+        // WP-5845). A use whose value fails or is not known yet keeps its
+        // arguments as written; nothing may be stored or read under the key
+        // for it.
         let as_written =
             self.clang_compat < 22 && self.holds_inst_dependent_value(conv.sugared, conv.canonical);
-        if as_written && let Some(u) = self.alias_type_by_value(name, tmpl, conv, loc) {
-            if check_availability
-                && let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern)
-            {
-                self.warn_alias_template_availability(tmpl, pattern, loc);
-            }
+        if as_written
+            && let Some(u) = self.alias_type_by_value(name, tmpl, conv, loc, check_availability)
+        {
             let list = self.resolved_written_arg_list(written);
             return Ok(self.alias_spec_type(name, list, u, conv, written_count));
         }
@@ -1019,9 +1018,14 @@ impl Sema<'_, '_> {
         // [dcl.init.list]/7). One that created a lambda produces a fresh closure
         // type at each use ([expr.prim.lambda.closure]/1).
         // A quiet comparison also leaves no entry for a later recording
-        // use to hit without lookup facts (§18.19).
+        // use to hit without lookup facts (§18.19). Nor does, below level
+        // 22, a use whose type argument alone is instantiation-dependent
+        // (`Q<Et<sizeof(void_t<decltype(T::x)> *) != 0, long>>`): its
+        // canonical list is that of an ordinary `Q<long>`, which has a
+        // written-reference key where this use has none (WP-5845).
         if cacheable
             && !as_written
+            && (sugared || dependent_args || !dependent_sugar)
             && !availability_checked
             && self.key_scopes.replaying_alias_root.is_none()
             && !shadow_cached_alias
@@ -1221,17 +1225,17 @@ impl Sema<'_, '_> {
     /// Whether the converted list `canonical` has the value of an argument
     /// that `sugared` has as an instantiation-dependent expression
     /// (`sizeof(void_t<decltype(T::x)> *) != 0`): the expression is not
-    /// value-dependent, but its substitution can fail.
+    /// value-dependent, but its substitution can fail. An argument of a
+    /// parameter pack keeps its expression in both lists.
     fn holds_inst_dependent_value(&self, sugared: ArgListId, canonical: ArgListId) -> bool {
         let t = &self.ast.types;
         sugared != canonical
-            && t.arg_list_flags(sugared).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
-            && t.args(sugared).iter().zip(t.args(canonical)).any(|(&s, &c)| {
-                match (s.view(), c.view()) {
-                    (ArgView::Pack(s), ArgView::Pack(c)) => self.holds_inst_dependent_value(s, c),
-                    _ => self.is_inst_dependent_value(s, c),
-                }
-            })
+            && t.arg_list_flags(sugared)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+            && t.args(sugared)
+                .iter()
+                .zip(t.args(canonical))
+                .any(|(&s, &c)| self.is_inst_dependent_value(s, c))
     }
 
     /// Whether `value` is the value of the instantiation-dependent
@@ -1247,44 +1251,170 @@ impl Sema<'_, '_> {
     }
 
     /// `sugared` with the value from `canonical` for every argument
-    /// [`Self::is_inst_dependent_value`] names.
-    fn inst_dependent_values(&mut self, sugared: ArgListId, canonical: ArgListId) -> ArgListId {
-        let sugared = self.ast.types.args(sugared).to_vec();
-        let canonical = self.ast.types.args(canonical).to_vec();
-        let out: Vec<TemplateArg> = sugared
-            .into_iter()
-            .zip(canonical)
-            .map(|(s, c)| match (s.view(), c.view()) {
-                (ArgView::Pack(sl), ArgView::Pack(cl)) => {
-                    TemplateArg::pack(self.inst_dependent_values(sl, cl))
+    /// [`Self::is_inst_dependent_value`] names. `None` when one of them
+    /// still holds an unexpanded pack and what it was converted to may be
+    /// a placeholder ([`Self::pack_value_is_evaluated`]).
+    fn inst_dependent_values(
+        &mut self,
+        sugared: ArgListId,
+        canonical: ArgListId,
+    ) -> Option<ArgListId> {
+        let mut out = self.ast.types.args(sugared).to_vec();
+        for (s, &c) in out.iter_mut().zip(self.ast.types.args(canonical)) {
+            if self.is_inst_dependent_value(*s, c) {
+                if self.ast.types.arg_flags(*s).contains(TypeFlags::UNEXPANDED_PACK)
+                    && let ArgView::Expr { expr, .. } = s.view()
+                    && !self.pack_value_is_evaluated(expr)
+                {
+                    return None;
                 }
-                _ if self.is_inst_dependent_value(s, c) => c,
-                _ => s,
-            })
-            .collect();
-        self.ast.types.arg_list(&out)
+                *s = c;
+            }
+        }
+        Some(self.ast.types.arg_list(&out))
+    }
+
+    /// Whether the value of `e`, which holds an unexpanded pack and is
+    /// not value-dependent, was evaluated: a type trait over a pack is not
+    /// and reads `false` until the expansion
+    /// (`__is_same(void_t<decltype(T::x)>, void)`). Only the forms listed
+    /// here count, with everything below them, the types they write
+    /// included (`sizeof(char[__is_same(..) + 1])`); any other keeps its
+    /// expression.
+    fn pack_value_is_evaluated(&self, e: kiln_ast::ExprId) -> bool {
+        let x = &self.ast.exprs;
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            let written = match x.get(e).kind() {
+                ExprKind::IntegerLiteral
+                | ExprKind::CXXBoolLiteralExpr
+                | ExprKind::CharacterLiteral
+                | ExprKind::ParenExpr
+                | ExprKind::InitListExpr
+                | ExprKind::UnaryOperator
+                | ExprKind::BinaryOperator
+                | ExprKind::ConditionalOperator
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::ExpressionTraitExpr => None,
+                ExprKind::CStyleCastExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::CXXStaticCastExpr => {
+                    Some(x.cast_written_type(e).unwrap_or_else(|| x.get(e).ty()))
+                }
+                ExprKind::UnaryExprOrTypeTraitExpr => x.trait_type_arg(e),
+                ExprKind::CallExpr if self.calls_plain_function(e) => {
+                    stack.extend(self.ast.lists.iter::<kiln_ast::ExprId>(x.call_args(e)));
+                    continue;
+                }
+                _ => return false,
+            };
+            x.children_into(e, &self.ast.lists, &mut stack);
+            if written.is_some_and(|t| !self.pack_type_exprs_into(t, &mut stack)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Adds to `out` the expressions that the written type `t` holds over an
+    /// unexpanded pack and that are evaluated in it: array bounds and
+    /// template arguments. `false` for a type of any other form. A type that
+    /// is itself dependent (`decltype(T::x)`) adds none: an expression whose
+    /// value needs it is value-dependent.
+    fn pack_type_exprs_into(&self, t: QualType, out: &mut Vec<kiln_ast::ExprId>) -> bool {
+        let types = &self.ast.types;
+        let mut stack = vec![TemplateArg::ty(t)];
+        while let Some(a) = stack.pop() {
+            let flags = types.arg_flags(a);
+            if !flags.contains(TypeFlags::UNEXPANDED_PACK) || flags.contains(TypeFlags::DEPENDENT) {
+                continue;
+            }
+            let t = match a.view() {
+                ArgView::Type(t) => t,
+                ArgView::Expr { expr, .. } => {
+                    out.push(expr);
+                    continue;
+                }
+                ArgView::Pack(l) => {
+                    stack.extend_from_slice(types.args(l));
+                    continue;
+                }
+                _ => return false,
+            };
+            match types.view(t.ty()) {
+                TypeView::Pointer(u)
+                | TypeView::LValueRef(u)
+                | TypeView::RValueRef(u)
+                | TypeView::Paren(u) => stack.push(TemplateArg::ty(u)),
+                TypeView::ConstantArray(a) => {
+                    stack.push(TemplateArg::ty(a.elem));
+                    out.extend(a.size_expr);
+                }
+                TypeView::TemplateSpecialization { args, .. } => {
+                    stack.extend_from_slice(types.args(args));
+                }
+                TypeView::Elaborated { nns, named, .. }
+                    if !nns.is_some_and(|n| {
+                        types.nns_flags(n).contains(TypeFlags::UNEXPANDED_PACK)
+                    }) =>
+                {
+                    stack.push(TemplateArg::ty(named));
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether `call` calls a function that is neither a member nor a
+    /// template specialization, by its name: nothing below the callee can
+    /// then hold an expression over a pack.
+    fn calls_plain_function(&self, call: kiln_ast::ExprId) -> bool {
+        self.call_callee_ref(call).map(|r| self.ast.exprs.decl(r)).is_some_and(|f| {
+            self.kind_of(f) == DeclKind::Function
+                && !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+                && self.ast.spec_info(self.ast.first(f)).is_none()
+        })
     }
 
     /// The aliased type of `tmpl` for `conv` with the values of its
     /// instantiation-dependent arguments, as a use that writes the values
-    /// has it. `None` when that substitution fails: no diagnostic, because
-    /// the use may be in a template that is never instantiated.
+    /// has it. `None` when a value is not known yet or the substitution
+    /// fails: no diagnostic, because the use may be in a template that is
+    /// never instantiated.
     fn alias_type_by_value(
         &mut self,
         name: TemplateNameId,
         tmpl: DeclId,
         conv: ConvertedArgs,
         loc: Loc,
+        check_availability: bool,
     ) -> Option<QualType> {
-        let values = self.inst_dependent_values(conv.sugared, conv.canonical);
+        let values = self.inst_dependent_values(conv.sugared, conv.canonical)?;
         let args = self.flat_template_args(values);
-        // The trial's frame owns no names and is not shown in notes.
-        let (r, failed) = self.in_constraint_trial(loc, |s| {
+        let form = |s: &mut Self| {
             s.alias_template_type_with_availability(name, tmpl, &args, &[], loc, false)
-        })?;
+        };
+        // The trial's frame owns no names and is not shown in notes.
+        let mut held = Vec::new();
+        let (r, failed) = self.in_constraint_trial_held(loc, &mut held, form)?;
         failed.ok()?;
+        let mut u = r.ok()?;
+        if check_availability
+            && let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern)
+        {
+            self.warn_alias_template_availability(tmpl, pattern, loc);
+        }
+        // The trial held back warnings (a deprecated class the alias
+        // names): formed again outside it, the alias reports them with the
+        // context notes of the use, or with the declaration being parsed,
+        // which drops them when it is deprecated itself.
+        if !held.is_empty() {
+            u = form(self).unwrap_or(u);
+        }
         // The type under the inner use's own template-id.
-        Some(self.ast.types.desugar_once(r.ok()?))
+        Some(self.ast.types.desugar_once(u))
     }
 
     /// An entry of the alias cache was made with the arguments its key
