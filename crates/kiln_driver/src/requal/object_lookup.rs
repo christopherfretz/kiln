@@ -371,7 +371,8 @@ fn check_plain_objects(
             object = ExprId::new(ast.exprs.get(object).a());
         }
         let ty = ast.exprs.get(object).ty();
-        let ty = if arrow { ast.types.pointee(ty) } else { Some(ty) };
+        // With its sugar: only that says that `C<T>` is the class around it.
+        let ty = if arrow { ast.types.pointee_sugared(ty) } else { Some(ty) };
         let Some(ty) = ty else {
             known = false;
             continue;
