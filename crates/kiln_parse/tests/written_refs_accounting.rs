@@ -2418,6 +2418,15 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
     verify_routes_and_bringers_in(path, src, None).map(|c| (c.adl, c.routes, c.bad))
 }
 
+/// A sabotage of the entries of one spelling, before they are checked.
+#[derive(Clone, Copy)]
+enum Forged<'a> {
+    /// They have no routes.
+    Unrouted(&'a str),
+    /// They name no entity.
+    Nameless(&'a str),
+}
+
 /// Verifies WP-3885 invariants A1, A2, C1, C3, and C4 on every `WrittenRef`,
 /// `SpecRef`, `SubstRef`, and `TokenLessSelection` row of one TU, and the
 /// presence invariant P (spec/ast.md §18.16.1, WP-3959): every row of an
@@ -2427,8 +2436,7 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
 /// name or namespace alias (WP-4163) and a non-function name reached
 /// through a using-directive on a written row (WP-4536). Allocation and
 /// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside P.
-/// `host`: parse with the host's libstdc++ (`-std=c++26`). `unrouted`: the
-/// entries of that spelling lose their routes first, a sabotage.
+/// `host`: parse with the host's libstdc++ (`-std=c++26`).
 fn verify_routes_and_bringers_in(
     path: &Path,
     src: &str,
@@ -2446,7 +2454,7 @@ fn verify_routes_and_bringers_with(
     src: &str,
     host: Option<&Host>,
     allow_errors: bool,
-    unrouted: Option<&str>,
+    forged: Option<Forged>,
 ) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{
@@ -2468,13 +2476,18 @@ fn verify_routes_and_bringers_with(
     if !allow_errors && engine.error_count() > 0 {
         return None;
     }
-    if let Some(word) = unrouted {
+    let mut nameless = Vec::new();
+    if let Some(Forged::Unrouted(word) | Forged::Nameless(word)) = forged {
         let of_word = |r: &kiln_ast::written_refs::WrittenRef| sm.span_text(r.range) == Some(word);
         let ids: Vec<_> =
             tu.ast.written_refs.iter().filter(|(_, r)| of_word(r)).map(|(id, _)| id).collect();
         assert!(!ids.is_empty(), "no entry {word}");
-        for id in ids {
-            tu.ast.written_refs.clear_routes(id);
+        if matches!(forged, Some(Forged::Nameless(_))) {
+            nameless = ids;
+        } else {
+            for id in ids {
+                tu.ast.written_refs.clear_routes(id);
+            }
         }
     }
 
@@ -3113,6 +3126,7 @@ fn verify_routes_and_bringers_with(
     let mut check_row = |label: &str,
                          entity: Option<kiln_ast::DeclId>,
                          failed: bool,
+                         dependent: bool,
                          how: RefLookup,
                          has_class_specifier: bool,
                          member_key_row: bool,
@@ -3171,6 +3185,7 @@ fn verify_routes_and_bringers_with(
             let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }))
                 || (has_member && (has_class_specifier || unqual_member_key_shadow));
             let dependent_alias = entity.is_none()
+                && dependent
                 && !routes.is_empty()
                 && routes.iter().all(|rt| {
                     matches!(rt.kind, RouteKind::Ordinary { .. })
@@ -3467,8 +3482,9 @@ fn verify_routes_and_bringers_with(
     for (id, r) in refs.iter() {
         check_row(
             &format!("entry#{id:?}"),
-            r.entity,
+            r.entity.filter(|_| !nameless.contains(&id)),
             r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
+            r.flags & REF_DEPENDENT != 0,
             r.how,
             r.qualifier.link() != QualLink::None
                 || r.flags & REF_MEMBER != 0
@@ -3484,6 +3500,7 @@ fn verify_routes_and_bringers_with(
             &format!("spec#{id:?}"),
             r.entity,
             r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
+            false,
             r.how,
             r.naming_class.is_some(),
             false,
@@ -3506,6 +3523,7 @@ fn verify_routes_and_bringers_with(
                 &format!("subst#{kid:?}[{i}]"),
                 r.entity,
                 r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
+                false,
                 r.how,
                 r.naming_class.is_some(),
                 member_key,
@@ -3519,6 +3537,7 @@ fn verify_routes_and_bringers_with(
         check_row(
             &format!("token_less[{i}]({:?})", r.role),
             r.entity,
+            r.is_dependent(),
             r.is_dependent(),
             r.how,
             false,
@@ -3768,11 +3787,13 @@ fn route_presence_checks_reflected_namespace_specifiers() {
 /// The per-specialization entries of a dependent namespace alias have no
 /// route, and P excuses them because the pattern's entry has the route to
 /// the alias. Without that route they are reported, and so is a namespace
-/// name of any other form.
+/// name of any other form. C1 lets the pattern's entry have routes without
+/// an entity because it is dependent: a plain alias's entry is reported
+/// when it names nothing.
 #[test]
 fn a_dependent_namespace_alias_is_excused_only_by_its_patterns_route() {
-    let check = |src: &str, unrouted| {
-        verify_routes_and_bringers_with(Path::new("alias.cpp"), src, None, false, unrouted)
+    let check = |src: &str, forged| {
+        verify_routes_and_bringers_with(Path::new("alias.cpp"), src, None, false, forged)
             .expect("the program compiles")
             .bad
     };
@@ -3782,7 +3803,7 @@ template<decltype(^^::) R> int f() { namespace Alias = [: R :]; return Alias::g;
 int x = f<^^A>() + f<^^B>();
 ";
     assert_eq!(check(alias, None), [""; 0]);
-    let bad = check(alias, Some("Alias"));
+    let bad = check(alias, Some(Forged::Unrouted("Alias")));
     let of_spec =
         |b: &&String| b.contains("spec#") && b.contains("unqualified namespace reference");
     assert_eq!(bad.iter().filter(of_spec).count(), 2, "{bad:#?}");
@@ -3791,7 +3812,15 @@ template<class T> int f(T) { return Alias::g; }
 int x = f(1);
 ";
     assert_eq!(check(plain, None), [""; 0]);
-    assert!(!check(plain, Some("Alias")).is_empty());
+    assert!(!check(plain, Some(Forged::Unrouted("Alias"))).is_empty());
+
+    assert_eq!(check(alias, Some(Forged::Nameless("Alias"))), [""; 0]);
+    let named = "namespace A { inline constexpr int g = 1; } namespace Alias = A;
+int x = Alias::g;
+";
+    assert_eq!(check(named, None), [""; 0]);
+    let bad = check(named, Some(Forged::Nameless("Alias")));
+    assert_eq!(bad.iter().filter(|b| b.contains("C1 violated")).count(), 1, "{bad:#?}");
 }
 
 /// The route invariants (A1, A2, C1, C3, C4 and the presence invariant P,
