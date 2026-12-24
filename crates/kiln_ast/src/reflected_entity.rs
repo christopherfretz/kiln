@@ -165,11 +165,14 @@ impl Ast {
     /// member.
     ///
     /// For that comparison pass the `entity` or `owner` of the answer
-    /// through it as well: an answer computed in a template's own body from
-    /// what is current there (`std::meta::access_context::current()`,
-    /// `std::meta::current_function()`, `std::meta::current_class()`) can
-    /// have the template's pattern or a class template partial
-    /// specialization there. No other answer is changed.
+    /// through it as well: an answer can have the template's pattern, or a
+    /// class template partial specialization, there. For example one
+    /// computed in a template's own body from what is current there
+    /// (`std::meta::access_context::current()`,
+    /// `std::meta::current_function()`, `std::meta::current_class()`), or
+    /// from `parent_of` a non-dependent alias declared there
+    /// (`using X = int;`, not `using X = T;`). An answer that holds neither
+    /// is not changed.
     ///
     /// Two answers are compared with each other, and an answer is written,
     /// by the unmapped `entity` and `owner`. This call gives a class
@@ -186,8 +189,10 @@ impl Ast {
     /// enumeration or alias: `int`, `S *`, `S &`, an array, a function
     /// type, and a dependent type that names no declaration of the
     /// template itself: `T`, `typename T::x`, `TO<T>`,
-    /// `typename V<T *>::N`; an alias, the injected-class-name and a member
-    /// or local class or enumeration (no template specialization) have an
+    /// `typename V<T *>::N`, and in `V`'s own body `V<T>` and, with a
+    /// member class `N`, `typename N::NN` (`N` can be explicitly
+    /// specialized); an alias, the injected-class-name and a member or
+    /// local class or enumeration (no template specialization) have an
     /// answer.
     pub fn type_entity(&self, q: QualType) -> Option<TypeEntity> {
         let mut q = q;

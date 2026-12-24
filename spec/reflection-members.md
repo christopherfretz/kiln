@@ -211,10 +211,12 @@ gone; `__kiln_define_member` (spec/reflection.md §6.3) stays.
   namespace-alias-definition admits none, so `annotations_of` and
   `annotations_of_with_type` of an alias are always empty, even when
   the aliased namespace is annotated (GCC 16.1 agrees; WP-573).
-- One annotation written on a declaration with several declarators is
-  one annotation of each entity (`[[=1]] int x, y;`: the same
-  reflection; [dcl.attr.annotation]/3). Sema maps each annotation
-  attribute to the `AnnId` it produced.
+- Outside an instance of a template, one annotation written on a
+  declaration with several declarators is one annotation of each entity
+  (`[[=1]] int x, y;`: the same reflection; [dcl.attr.annotation]/3). In
+  an instance each declarator has its own (spec/ast.md §18.12.11,
+  "Limits"). Sema maps each annotation attribute to the `AnnId` it
+  produced.
 - `annotations_of_with_type(r, t)` keeps the annotations whose type is
   `remove_const(t)` (an annotation's type is cv-unqualified, so a
   volatile `t` matches none); `t` must be a complete type or alias.
