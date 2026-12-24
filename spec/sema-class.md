@@ -338,13 +338,15 @@ parameter (`friend int O<T>::I::m(T);`, `friend O<T>::O(T);`): kiln, like
 clang, asks for no access there and does not compare the exception
 specification of a member template's specialization that the type deduces
 (deviation, docs/status/deviations.md). What is still checked: the access to a
-non-template member function (`friend int O<T>::g(T);`), and the exception
+non-template member function with an ordinary name (`friend int O<T>::g(T);`;
+not to a constructor, destructor or conversion function), and the exception
 specification of a non-template member, of a special member and of a
 template-id. clang checks the access and the exception specification of a
-specialization of `O<T>`'s own member template, `friend int O<T>::m(T);`,
-which kiln does not, and does not compare the exception specification of a
-friend `O<T>::O(T)`, which kiln does. A friend `friend int O<int>::I::m(T);`
-names a class that depends on nothing and is checked.
+specialization of `O<T>`'s own member template, `friend int O<T>::m(T);`, and
+the access to `O<T>`'s own conversion function, `friend O<T>::operator int();`
+(GCC too), which kiln does not, and does not compare the exception
+specification of a friend `O<T>::O(T)`, which kiln does. A friend `friend int
+O<int>::I::m(T);` names a class that depends on nothing and is checked.
 
 All four apply to a friend that names a non-template constructor, destructor
 or conversion function too. A friend that depends on a template parameter only

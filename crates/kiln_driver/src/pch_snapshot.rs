@@ -522,7 +522,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
-pub(crate) const FORMAT_VERSION: u32 = 362;
+/// Version 386 (WP-5928) adds the `sema_friend_spec_requires_clause`
+/// diagnostic id.
+pub(crate) const FORMAT_VERSION: u32 = 386;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
