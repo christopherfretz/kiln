@@ -2516,6 +2516,12 @@ fn verify_routes_and_bringers_with(
         // objects and `::`-rooted qualifiers return `false` here and keep
         // invariant P.
         let rooted_at_dep_member_access = |start: kiln_ast::written_refs::WrittenRefId| {
+            // The routes are recorded as the definition's (§18.16.9), also
+            // for a member that is resolved: `u.N::B::m()` on an object
+            // whose class no instantiation can change (WP-5792).
+            if refs.def_only_routes(start).is_some() {
+                return true;
+            }
             let mut cur = start;
             loop {
                 let row = refs.get(cur);
