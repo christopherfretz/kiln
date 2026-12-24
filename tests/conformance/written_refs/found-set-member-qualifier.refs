@@ -1,0 +1,186 @@
+9:81-9:82  type  'U' -> U@9:72 in=(anonymous)@9:82
+10:81-10:82  type  'U' -> U@10:72 in=(anonymous)@10:82
+11:34-11:36  type  'B2' -> B2@10:8 in=HN::N::B@11:30 routes=ord(::->B2@10:8)
+12:25-12:27  type  'B1' -> B1@9:8 in=N::B@12:21 routes=ord(::->B1@9:8)
+13:14-13:16  base  'B1' -> B1@9:8 in=Has@13:8 routes=ord(::->B1@9:8)
+13:18-13:20  base  'B2' -> B2@10:8 in=Has@13:8 routes=ord(::->B2@10:8)
+13:22-13:24  base  'HN' -> HN@11:8 in=Has@13:8 routes=ord(::->HN@11:8)
+14:16-14:18  base  'B1' -> B1@9:8 in=Plain@14:8 routes=ord(::->B1@9:8)
+17:34-17:35  type  'T' -> T@17:17 in=t@17:36
+18:14-18:15  base  'T' -> T@17:17 in=L@18:10
+18:25-18:27  base  'B1' -> B1@9:8 in=L@18:10 routes=ord(::->B1@9:8)
+19:10-19:11  expr  'l' -> l@18:31 in=open_base@17:24
+19:12-19:13  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+19:12-19:13  nns  'N' -> HN::N@11:20 spec=open_base<HasI>@17:24
+19:15-19:16  nns  'B' -> N::B@12:21 q=19:12 in=open_base@17:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
+19:15-19:16  nns  'B' -> HN::N::B@11:30 spec=open_base<HasI>@17:24
+19:18-19:19  member  'm' -> (dependent) q=19:15 in=open_base@17:24 def=1+base
+19:18-19:19  member  'm' def=B1::m@9:17
+19:18-19:19  member  'm' -> B2::m@10:17 spec=open_base<HasI>@17:24
+19:24-19:25  expr  'l' -> l@18:31 in=open_base@17:24
+19:26-19:27  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+19:26-19:27  nns  'N' -> HN::N@11:20 spec=open_base<HasI>@17:24
+19:29-19:30  nns  'B' -> N::B@12:21 q=19:26 in=open_base@17:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
+19:29-19:30  nns  'B' -> HN::N::B@11:30 spec=open_base<HasI>@17:24
+19:32-19:33  member  'd' -> (dependent) q=19:29 in=open_base@17:24 def=1+base
+19:32-19:33  member  'd' def=B1::d@9:26
+19:32-19:33  member  'd' -> B2::d@10:26 spec=open_base<HasI>@17:24
+19:22-19:23  operator  '+' -> (dependent) in=open_base@17:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+19:22-19:23  operator  '+' -> (builtin) spec=open_base<HasI>@17:24 how=builtin routes=none
+19:36-19:37  expr  'l' -> l@18:31 in=open_base@17:24
+19:38-19:39  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+19:38-19:39  nns  'N' -> HN::N@11:20 spec=open_base<HasI>@17:24
+19:41-19:42  nns  'B' -> N::B@12:21 q=19:38 in=open_base@17:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
+19:41-19:42  nns  'B' -> HN::N::B@11:30 spec=open_base<HasI>@17:24
+19:44-19:46  member  'ov' -> (dependent) q=19:41 in=open_base@17:24 def=2+base
+19:44-19:46  member  'ov' def=B1::ov@9:33
+19:44-19:46  member  'ov' def=B1::ov@9:46
+19:44-19:46  member  'ov' -> B2::ov@10:33 spec=open_base<HasI>@17:24
+19:47-19:48  expr  't' -> t@17:36 in=open_base@17:24
+19:49-19:50  member  'i' -> (dependent) in=open_base@17:24
+19:49-19:50  member  'i' -> HasI::i@48:28 spec=open_base<HasI>@17:24
+19:34-19:35  operator  '+' -> (dependent) in=open_base@17:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+19:34-19:35  operator  '+' -> (builtin) spec=open_base<HasI>@17:24 how=builtin routes=none
+19:56-19:57  expr  'l' -> l@18:31 in=open_base@17:24
+19:58-19:59  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+19:58-19:59  nns  'N' -> HN::N@11:20 spec=open_base<HasI>@17:24
+19:61-19:62  nns  'B' -> N::B@12:21 q=19:58 in=open_base@17:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
+19:61-19:62  nns  'B' -> HN::N::B@11:30 spec=open_base<HasI>@17:24
+19:64-19:65  member  't' -> (dependent) q=19:61 in=open_base@17:24 def=1+base
+19:64-19:65  member  't' def=B1::t@9:79
+19:64-19:65  member  't' -> B2::t<HasI>@10:79 found=B2::t@10:79 spec=open_base<HasI>@17:24
+19:66-19:67  expr  't' -> t@17:36 in=open_base@17:24
+19:54-19:55  operator  '+' -> (dependent) in=open_base@17:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+19:54-19:55  operator  '+' -> (builtin) spec=open_base<HasI>@17:24 how=builtin routes=none
+22:14-22:16  base  'B1' -> B1@9:8 in=A::M@22:10 routes=ord(::->B1@9:8)
+23:20-23:21  type  'M' -> A::M@22:10 in=m@23:23
+23:35-23:36  expr  'm' -> m@23:23 in=A::member_class@23:7
+23:37-23:38  nns  'N' -> N@12:11 in=A::member_class@23:7 def-only=templated-class,base=no:ord(::->N@12:11)
+23:37-23:38  nns  'N' -> HN::N@11:20 spec=A<long>::member_class@23:7
+23:40-23:41  nns  'B' -> N::B@12:21 q=23:37 in=A::member_class@23:7 def-only=templated-class,base=no:qual(N@12:11->N::B@12:21)
+23:40-23:41  nns  'B' -> HN::N::B@11:30 spec=A<long>::member_class@23:7
+23:43-23:44  member  'm' -> (dependent) q=23:40 in=A::member_class@23:7 def=1+base
+23:43-23:44  member  'm' def=B1::m@9:17
+23:43-23:44  member  'm' -> B1::m@9:17 spec=A<int>::member_class@23:7
+23:43-23:44  member  'm' -> B2::m@10:17 spec=A<long>::member_class@23:7
+25:20-25:21  nns  'A' -> A@21:27 in=A<long>::M@25:29 routes=ord(::->A@21:27)
+25:29-25:30  redecl  'M' -> A<long>::M@22:10 q=25:20 in=A<long>::M@25:29
+25:33-25:35  base  'B1' -> B1@9:8 in=A<long>::M@25:29 routes=ord(::->B1@9:8)
+25:37-25:39  base  'B2' -> B2@10:8 in=A<long>::M@25:29 routes=ord(::->B2@10:8)
+25:41-25:43  base  'HN' -> HN@11:8 in=A<long>::M@25:29 routes=ord(::->HN@11:8)
+27:14-27:16  base  'B1' -> B1@9:8 in=C::M@27:10 routes=ord(::->B1@9:8)
+27:18-27:19  base  'T' -> T@26:17 in=C::M@27:10
+28:30-28:31  type  'M' -> C::M@27:10 in=m@28:33
+28:45-28:46  expr  'm' -> m@28:33 in=C::member_class_with_base@28:7
+28:47-28:48  nns  'N' -> N@12:11 in=C::member_class_with_base@28:7 def-only=templated-class,base=yes:ord(::->N@12:11)
+28:47-28:48  nns  'N' -> HN::N@11:20 spec=C<OnlyB2>::member_class_with_base@28:7
+28:50-28:51  nns  'B' -> N::B@12:21 q=28:47 in=C::member_class_with_base@28:7 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
+28:50-28:51  nns  'B' -> HN::N::B@11:30 spec=C<OnlyB2>::member_class_with_base@28:7
+28:53-28:54  member  'm' -> (dependent) q=28:50 in=C::member_class_with_base@28:7 def=1+base
+28:53-28:54  member  'm' def=B1::m@9:17
+28:53-28:54  member  'm' -> B1::m@9:17 spec=C<HasNone>::member_class_with_base@28:7
+28:53-28:54  member  'm' -> B2::m@10:17 spec=C<OnlyB2>::member_class_with_base@28:7
+31:39-31:40  type  'T' -> T@31:17 in=(anonymous)@31:40
+32:14-32:15  base  'T' -> T@31:17 in=L@32:10
+33:10-33:11  expr  'l' -> l@32:19 in=open_dependent@31:24
+33:12-33:13  nns  'N' -> N@12:11 in=open_dependent@31:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+33:12-33:13  nns  'N' -> HN::N@11:20 spec=open_dependent<Has>@31:24
+33:15-33:16  nns  'B' -> N::B@12:21 q=33:12 in=open_dependent@31:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
+33:15-33:16  nns  'B' -> HN::N::B@11:30 spec=open_dependent<Has>@31:24
+33:18-33:19  member  'm' -> (dependent) q=33:15 in=open_dependent@31:24
+33:18-33:19  member  'm' -> B1::m@9:17 spec=open_dependent<Plain>@31:24
+33:18-33:19  member  'm' -> B2::m@10:17 spec=open_dependent<Has>@31:24
+33:24-33:25  expr  'l' -> l@32:19 in=open_dependent@31:24
+33:26-33:27  nns  'N' -> N@12:11 in=open_dependent@31:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+33:26-33:27  nns  'N' -> HN::N@11:20 spec=open_dependent<Has>@31:24
+33:29-33:30  nns  'B' -> N::B@12:21 q=33:26 in=open_dependent@31:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
+33:29-33:30  nns  'B' -> HN::N::B@11:30 spec=open_dependent<Has>@31:24
+33:32-33:33  member  'd' -> (dependent) q=33:29 in=open_dependent@31:24
+33:32-33:33  member  'd' -> B1::d@9:26 spec=open_dependent<Plain>@31:24
+33:32-33:33  member  'd' -> B2::d@10:26 spec=open_dependent<Has>@31:24
+33:22-33:23  operator  '+' -> (dependent) in=open_dependent@31:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+33:22-33:23  operator  '+' -> (builtin) spec=open_dependent<Has>@31:24 how=builtin routes=none
+33:22-33:23  operator  '+' -> (builtin) spec=open_dependent<Plain>@31:24 how=builtin routes=none
+35:12-35:14  type  'B1' -> B1@9:8 in=GB@35:7 routes=ord(::->B1@9:8)
+36:44-36:45  type  'T' -> T@36:17 in=(anonymous)@36:45
+37:14-37:15  base  'T' -> T@36:17 in=L@37:10
+38:10-38:11  expr  'l' -> l@37:19 in=open_dependent_type@36:24
+38:12-38:14  nns  'GB' -> GB@35:7 in=open_dependent_type@36:24
+38:12-38:14  nns  'GB' -> GB@35:7 spec=open_dependent_type<Plain>@36:24
+38:16-38:17  member  'm' -> (dependent) q=38:12 in=open_dependent_type@36:24
+38:16-38:17  member  'm' -> B1::m@9:17 spec=open_dependent_type<Plain>@36:24
+41:30-41:31  type  'T' -> T@41:17 in=t@41:32
+41:35-41:38  type  'Has' -> Has@13:8 in=o@41:40 routes=ord(::->Has@13:8)
+41:52-41:53  expr  'o' -> o@41:40 in=known@41:24
+41:54-41:55  nns  'N' -> HN::N@11:20 in=known@41:24
+41:57-41:58  nns  'B' -> HN::N::B@11:30 q=41:54 in=known@41:24
+41:60-41:62  member  'ov' -> (dependent) q=41:57 in=known@41:24 def=2
+41:60-41:62  member  'ov' def=B2::ov@10:33
+41:60-41:62  member  'ov' def=B2::ov@10:46
+41:63-41:64  expr  't' -> t@41:32 in=known@41:24
+41:65-41:66  member  'i' -> (dependent) in=known@41:24
+42:36-42:37  type  'T' -> T@42:17 in=t@42:38
+43:14-43:16  base  'B1' -> B1@9:8 in=L@43:10 routes=ord(::->B1@9:8)
+44:10-44:11  expr  'l' -> l@43:20 in=known_local@42:24
+44:12-44:13  nns  'N' -> N@12:11 in=known_local@42:24 routes=ord(::->N@12:11)
+44:15-44:16  nns  'B' -> N::B@12:21 q=44:12 in=known_local@42:24 routes=qual(N@12:11->N::B@12:21)
+44:18-44:20  member  'ov' -> (dependent) q=44:15 in=known_local@42:24 def=2
+44:18-44:20  member  'ov' def=B1::ov@9:33
+44:18-44:20  member  'ov' def=B1::ov@9:46
+44:18-44:20  member  'ov' -> B1::ov@9:33 spec=known_local<PlainI>@42:24
+44:21-44:22  expr  't' -> t@42:38 in=known_local@42:24
+44:23-44:24  member  'i' -> (dependent) in=known_local@42:24
+44:23-44:24  member  'i' -> PlainI::i@49:29 spec=known_local<PlainI>@42:24
+47:34-47:35  type  'T' -> T@47:17 in=t@47:36
+47:48-47:49  expr  't' -> t@47:36 in=dependent@47:24
+47:50-47:51  nns  'N' -> N@12:11 in=dependent@47:24 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+47:50-47:51  nns  'N' -> HN::N@11:20 spec=dependent<Has>@47:24
+47:53-47:54  nns  'B' -> N::B@12:21 q=47:50 in=dependent@47:24 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@12:21)
+47:53-47:54  nns  'B' -> HN::N::B@11:30 spec=dependent<Has>@47:24
+47:56-47:57  member  'm' -> (dependent) q=47:53 in=dependent@47:24
+47:56-47:57  member  'm' -> B2::m@10:17 spec=dependent<Has>@47:24
+48:15-48:17  base  'B2' -> B2@10:8 in=HasI@48:8 routes=ord(::->B2@10:8)
+48:19-48:21  base  'HN' -> HN@11:8 in=HasI@48:8 routes=ord(::->HN@11:8)
+49:17-49:22  base  'Plain' -> Plain@14:8 in=PlainI@49:8 routes=ord(::->Plain@14:8)
+50:9-50:23  expr  'open_dependent' -> open_dependent<Has>@31:24 found=open_dependent@31:24 in=a@50:5 how=both adl-ns=:: adl-cls=Has@13:8,B1@9:8,B2@10:8,HN@11:8 adl-bring=::<-Has@13:8,B1@9:8,B2@10:8,HN@11:8 routes=ord(::->open_dependent@31:24),adl-ns(::->open_dependent@31:24)
+50:24-50:27  type  'Has' -> Has@13:8 in=a@50:5 routes=ord(::->Has@13:8)
+50:33-50:47  expr  'open_dependent' -> open_dependent<Plain>@31:24 found=open_dependent@31:24 in=a@50:5 how=both adl-ns=:: adl-cls=Plain@14:8,B1@9:8 adl-bring=::<-Plain@14:8,B1@9:8 routes=ord(::->open_dependent@31:24),adl-ns(::->open_dependent@31:24)
+50:48-50:53  type  'Plain' -> Plain@14:8 in=a@50:5 routes=ord(::->Plain@14:8)
+50:59-50:68  expr  'dependent' -> dependent<Has>@47:24 found=dependent@47:24 in=a@50:5 how=both adl-ns=:: adl-cls=Has@13:8,B1@9:8,B2@10:8,HN@11:8 adl-bring=::<-Has@13:8,B1@9:8,B2@10:8,HN@11:8 routes=ord(::->dependent@47:24),adl-ns(::->dependent@47:24)
+50:69-50:72  type  'Has' -> Has@13:8 in=a@50:5 routes=ord(::->Has@13:8)
+51:10-51:29  expr  'open_dependent_type' -> open_dependent_type<Plain>@36:24 found=open_dependent_type@36:24 in=a2@51:5 how=both adl-ns=:: adl-cls=Plain@14:8,B1@9:8 adl-bring=::<-Plain@14:8,B1@9:8 routes=ord(::->open_dependent_type@36:24),adl-ns(::->open_dependent_type@36:24)
+51:30-51:35  type  'Plain' -> Plain@14:8 in=a2@51:5 routes=ord(::->Plain@14:8)
+52:7-52:8  template  'A' -> A@21:27 in=o@52:15 routes=ord(::->A@21:27)
+52:18-52:19  nns  'A' -> A@21:27 in=m@52:29 routes=ord(::->A@21:27)
+52:26-52:27  type  'M' -> A<int>::M@22:10 q=52:18 in=m@52:29
+52:41-52:42  expr  'o' -> o@52:15 in=b@52:5
+52:43-52:55  member  'member_class' -> A<int>::member_class@23:7 in=b@52:5
+52:56-52:57  expr  'm' -> m@52:29 in=b@52:5
+53:8-53:9  template  'A' -> A@21:27 in=o@53:17 routes=ord(::->A@21:27)
+53:20-53:21  nns  'A' -> A@21:27 in=m@53:32 routes=ord(::->A@21:27)
+53:29-53:30  type  'M' -> A<long>::M@22:10 q=53:20 in=m@53:32
+53:44-53:45  expr  'o' -> o@53:17 in=b2@53:5
+53:46-53:58  member  'member_class' -> A<long>::member_class@23:7 in=b2@53:5
+53:59-53:60  expr  'm' -> m@53:32 in=b2@53:5
+54:17-54:19  base  'B2' -> B2@10:8 in=OnlyB2@54:8 routes=ord(::->B2@10:8)
+54:21-54:23  base  'HN' -> HN@11:8 in=OnlyB2@54:8 routes=ord(::->HN@11:8)
+55:10-55:16  type  'OnlyB2' -> OnlyB2@54:8 in=o@55:19 routes=ord(::->OnlyB2@54:8)
+55:8-55:9  template  'C' -> C@26:27 in=o@55:19 routes=ord(::->C@26:27)
+55:24-55:30  type  'OnlyB2' -> OnlyB2@54:8 in=m@55:36 routes=ord(::->OnlyB2@54:8)
+55:22-55:23  nns  'C' -> C@26:27 in=m@55:36 routes=ord(::->C@26:27)
+55:33-55:34  type  'M' -> C<OnlyB2>::M@27:10 q=55:22 in=m@55:36
+55:48-55:49  expr  'o' -> o@55:19 in=b3@55:5
+55:50-55:72  member  'member_class_with_base' -> C<OnlyB2>::member_class_with_base@28:7 in=b3@55:5
+55:73-55:74  expr  'm' -> m@55:36 in=b3@55:5
+56:10-56:17  type  'HasNone' -> HasNone@15:8 in=o@56:20 routes=ord(::->HasNone@15:8)
+56:8-56:9  template  'C' -> C@26:27 in=o@56:20 routes=ord(::->C@26:27)
+56:25-56:32  type  'HasNone' -> HasNone@15:8 in=m@56:38 routes=ord(::->HasNone@15:8)
+56:23-56:24  nns  'C' -> C@26:27 in=m@56:38 routes=ord(::->C@26:27)
+56:35-56:36  type  'M' -> C<HasNone>::M@27:10 q=56:23 in=m@56:38
+56:50-56:51  expr  'o' -> o@56:20 in=b4@56:5
+56:52-56:74  member  'member_class_with_base' -> C<HasNone>::member_class_with_base@28:7 in=b4@56:5
+56:75-56:76  expr  'm' -> m@56:38 in=b4@56:5
+57:9-57:18  expr  'open_base' -> open_base<HasI>@17:24 found=open_base@17:24 in=c@57:5 how=both adl-ns=:: adl-cls=HasI@48:8,B2@10:8,HN@11:8 adl-bring=::<-HasI@48:8,B2@10:8,HN@11:8 routes=ord(::->open_base@17:24),adl-ns(::->open_base@17:24)
+57:19-57:23  type  'HasI' -> HasI@48:8 in=c@57:5 routes=ord(::->HasI@48:8)
+57:29-57:40  expr  'known_local' -> known_local<PlainI>@42:24 found=known_local@42:24 in=c@57:5 how=both adl-ns=:: adl-cls=PlainI@49:8,Plain@14:8,B1@9:8 adl-bring=::<-PlainI@49:8,Plain@14:8,B1@9:8 routes=ord(::->known_local@42:24),adl-ns(::->known_local@42:24)
+57:41-57:47  type  'PlainI' -> PlainI@49:8 in=c@57:5 routes=ord(::->PlainI@49:8)

@@ -298,11 +298,16 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
-/// Version 303 (WP-5661) has the layout of 238 with other rows: proven
+/// Version 306 (WP-5792) has the layout of version 238 and requires the
+/// written qualifier of a destructor name (`x.N::B::~B()`) and the lookup of
+/// a member access's qualifier in the object's class at the instantiation:
+/// stored patterns, bodies and values of an older image can name what the
+/// definition found.
+/// Version 309 (WP-5661) has the layout of 238 with other rows: proven
 /// routes for member qualifiers on objects of a local class, definition-only
 /// routes for a type named first on an object of dependent type, and the
 /// qualifier rows of specializations that keep the definition's names.
-pub const IMAGE_VERSION: u32 = 303;
+pub const IMAGE_VERSION: u32 = 309;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

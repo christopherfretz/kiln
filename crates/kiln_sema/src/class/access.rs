@@ -463,11 +463,15 @@ impl Sema<'_, '_> {
     /// one ([temp.dep.type]/1.5). A member class of a class template can be
     /// specialized or defined elsewhere ([temp.expl.spec]/1), a local class
     /// and its members cannot.
+    ///
+    /// [`Sema::is_open_object_class`] asks the related question whether a
+    /// specialization looks the qualifier up again; a class it calls open must
+    /// not have proven routes.
     fn class_definition_is_final(&self, c: DeclId) -> bool {
         self.is_current_instantiation_here(c) || self.is_local_class(c)
     }
 
-    fn has_dependent_bases_fail_closed(&self, c: DeclId, depth: u32) -> bool {
+    pub(super) fn has_dependent_bases_fail_closed(&self, c: DeclId, depth: u32) -> bool {
         if depth > 64 {
             return true;
         }

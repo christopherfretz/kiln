@@ -136,6 +136,16 @@ fn rows_equal_the_entries_of_a_concrete_object() {
             ),
         ),
         (
+            "array",
+            format!("template <class T> int g() {{ T x[1]; return x->{q}; }} int u = g<D>();"),
+        ),
+        (
+            "operator_arrow",
+            format!(
+                "template <class T> struct P {{ T *t; T *operator->() {{ return t; }} }}; template <class T> int g(P<T> x) {{ return x->{q}; }} int c(P<D> p) {{ return g(p); }}"
+            ),
+        ),
+        (
             "this",
             format!(
                 "template <class T> struct C : T {{ int g() {{ return this->{q}; }} }}; int u = C<D>{{}}.g();"
@@ -356,8 +366,11 @@ fn another_entity_in_the_class() {
     });
 }
 
-/// Names that get no row: proven at the definition (`::legacy`), the
-/// template's own (`U`), and a template named first.
+/// Names that get no row: proven at the definition (`::legacy`), a template
+/// parameter (`U`), a template named first, a destructor name's qualifier, a
+/// name of the template itself, and a namespace before a member of a member or
+/// local class. The last three have none because the class has no such name
+/// (else: `rows_on_an_object_of_an_open_class`, `rows_of_the_templates_name`).
 #[test]
 fn no_rows_for_other_first_names() {
     for (what, program) in [
@@ -380,6 +393,14 @@ fn no_rows_for_other_first_names() {
         (
             "local_class",
             "template <class T> int g(T) { struct L : T {} l; return l.legacy::In::Base::m(); } int u = g(D{});",
+        ),
+        (
+            "own_name",
+            "template <class T> struct A { using X = legacy::In::Base; int g(T x) { return x.X::m(); } }; int u = A<D>{}.g(D{});",
+        ),
+        (
+            "destructor",
+            "template <class T> void g(T *x) { x->legacy::In::Base::~Base(); } void u(D *d) { g(d); }",
         ),
     ] {
         let src = format!("{HEAD}\n/*P*/ {program}\n");
@@ -475,5 +496,127 @@ template <class T> auto l(T x) { return [=](auto) mutable { return x.legacy::In:
             let image = read(&["-fkiln-bmi-image", "-fmodule-file=n=n.pcm", "imp.cpp"]);
             assert_eq!(image, replayed, "{what} image");
         }
+    }
+}
+
+/// An object of a class that an instantiation can change: the row of the
+/// first name is the class's, once and with the class it was looked up in, and
+/// the member's found set says that another class can be searched.
+#[test]
+fn rows_on_an_object_of_an_open_class() {
+    let head = "using legacy::In::Base;
+struct Plain {}; struct Has : HL, HL::legacy::In::Base {};";
+    // The object is `x`, or `x->` for the array; `C` is its class.
+    for (what, program) in [
+        (
+            "local",
+            "template <class T> int g() { struct C : T, Base {} x; return x.QQ::m(); } int u = g<CC>();",
+        ),
+        (
+            "array",
+            "template <class T> int g() { struct C : T, Base {} x[1]; return x->QQ::m(); } int u = g<CC>();",
+        ),
+        (
+            "member",
+            "template <class T> struct A { struct C : T, Base {} x; int g() { return this->x.QQ::m(); } }; int u = A<CC>{}.g();",
+        ),
+        (
+            "friend",
+            "template <class T> struct A { struct C : T, Base {}; friend int g(A, C x) { return x.QQ::m(); } }; int u = g(A<CC>{}, A<CC>::C{});",
+        ),
+    ] {
+        // Its base class `Base` by the name in scope and in the class.
+        let same = program.replace("QQ", "Base").replace("CC", "Plain");
+        // `HL::legacy` hides the namespace.
+        let other = program.replace("QQ", "legacy::In::Base").replace("CC", "Has");
+        let src = format!("{HEAD}{head}\n/*S*/ {same}\n");
+        each_mode(&format!("member_rows_open_{what}_same"), &src, |dump, mode| {
+            let line = line_of(&src, "/*S*/");
+            let rows = nns(dump, line, true);
+            assert_eq!(rows.len(), 1, "{mode}: {rows:?}");
+            let naming = rows[0].split_once(" naming=").map(|(_, n)| n);
+            let class = |n: &str| n.starts_with("C@") || n.contains("::C@");
+            assert!(naming.is_some_and(class), "{mode}: {rows:?}");
+            assert!(rows[0].ends_with(" how=member"), "{mode}: {rows:?}");
+            assert!(!rows[0].contains("routes="), "{mode}: {rows:?}");
+            assert!(open_member_set(dump, line), "{mode}: {dump}");
+        });
+        let src = format!("{HEAD}{head}\n/*O*/ {other}\n");
+        each_mode(&format!("member_rows_open_{what}_other"), &src, |dump, mode| {
+            let line = line_of(&src, "/*O*/");
+            let rows = nns(dump, line, true);
+            assert_eq!(rows.len(), 3, "{mode}: {rows:?}");
+            assert!(rows[0].contains("-> HL::legacy@"), "{mode}: {rows:?}");
+            assert!(!rows.concat().contains("routes="), "{mode}: {rows:?}");
+            let bound =
+                |l: &str| l.contains(" -> HL::legacy::In::Base::m@") && l.contains(" spec=");
+            assert!(members(dump, line).any(bound), "{mode}: {dump}");
+            assert!(open_member_set(dump, line), "{mode}: {dump}");
+        });
+    }
+}
+
+/// The entries and rows of members named on source line `line`.
+fn members(dump: &str, line: usize) -> impl Iterator<Item = &str> {
+    let at = format!("{line}:");
+    dump.lines().filter(move |l| l.starts_with(&at) && l.contains("  member  'm'"))
+}
+
+/// Whether the member's entry on `line` says that an instantiation can search
+/// another class.
+fn open_member_set(dump: &str, line: usize) -> bool {
+    members(dump, line).any(|l| l.contains("(dependent)") && l.ends_with("def=1+base"))
+}
+
+/// A name of the template itself and a destructor name's qualifier have a row
+/// where the object's class has the name, as the definition's entity (one row,
+/// with the class) or as another; on `*this` they have none.
+#[test]
+fn rows_of_the_templates_name() {
+    let head = "struct DX : legacy::In::Base { using X = legacy::In::Base; };
+struct Q { using Base = legacy::In::Base; }; struct DQ : legacy::In::Base, Q {};";
+    for (what, program, row) in [
+        (
+            "object",
+            "template <class T> struct A { using X = legacy::In::Base; int g(T x) { return x.X::m(); } }; int u = A<DX>{}.g(DX{});",
+            Some("'X' -> DX::X"),
+        ),
+        (
+            "member_class",
+            "template <class T> struct A { using X = legacy::In::Base; struct M : T {} x; int g() { return x.X::m(); } }; int u = A<DX>{}.g();",
+            Some("'X' -> DX::X"),
+        ),
+        (
+            "this",
+            "template <class T> struct A : T { using X = legacy::In::Base; int g() { return this->X::m(); } }; int u = A<DX>{}.g();",
+            None,
+        ),
+        (
+            "destructor",
+            "template <class T> void g(T *x) { x->Q::Base::~Base(); } void u(DQ *d) { g(d); }",
+            Some("'Q' -> Q@"),
+        ),
+        (
+            "destructor_this",
+            "template <class T> struct A : T { void g() { this->Q::Base::~Base(); } }; void u(A<DQ> *d) { d->g(); }",
+            None,
+        ),
+    ] {
+        let src = format!("{HEAD}{head}\n/*P*/ {program}\n");
+        each_mode(&format!("member_rows_own_{what}"), &src, |dump, mode| {
+            let rows = nns(dump, line_of(&src, "/*P*/"), true);
+            assert_eq!(rows.len(), usize::from(row.is_some()), "{mode}: {rows:?}");
+            if let Some(row) = row {
+                assert!(rows[0].starts_with(row), "{mode}: {rows:?}");
+                assert!(rows[0].ends_with(" how=member"), "{mode}: {rows:?}");
+                // `DX::X` is that class's own, which the row does not repeat.
+                assert_eq!(
+                    rows[0].contains(" naming=DQ@"),
+                    what == "destructor",
+                    "{mode}: {rows:?}"
+                );
+                assert!(!rows[0].contains("routes="), "{mode}: {rows:?}");
+            }
+        });
     }
 }

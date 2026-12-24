@@ -5284,33 +5284,95 @@ here because the GCC cases reaching them are template tests:
 - **Dependent forms** are resolved:
   - `DependentScopeDeclRefExpr` becomes qualified lookup;
   - `UnresolvedLookupExpr` becomes an overload set plus ADL (§3.5);
-  - `CXXDependentScopeMemberExpr` becomes member lookup. Its qualifier's
-    first component `N` (`t.N::m`, `p->N::m`) is a member-qualified name
-    whose lookup context, the object's type, was dependent at the
-    definition, so `N` was found there by unqualified lookup only
-    ([basic.lookup.qual.general]/2-3); in the specialization nothing is
-    dependent (/3, note 2), and `N` is looked up in the object's class
-    first: when the class has an `N` naming something else, the
-    qualifier is formed again from it, each later component (a name, or
-    a template-id with its arguments substituted) looked up in what the
-    one before it now names (`Substituter::relook_member_root`); the
-    definition's `N` stands when the class has none (clang's
-    `FirstQualifierInScope`). Not looked up again (as clang): a first
-    component that is a template-id (`t.TB<int>::f()`: the template name
-    found at the definition is kept), `::`, `decltype`; an object that
-    was the current instantiation at the definition (`this->N::f()`,
-    `p->N::f()` with `p` an `S*` in `S`: the class was known there,
-    `pattern_object_dependent`); a destructor name's qualifier
-    (`t.T::~T()` destroys the object whatever `T` names in its class).
-    At the definition, a later component the definition's `N` does not
-    have (`t.acme::Only::f()` with `Only` only in the class's `acme`)
-    makes the specifier dependent (`acme::Only::` as identifiers, looked
-    up at instantiation), not an error (`Sema::act_on_nested_name_component`,
-    `TemplState::member_dependent_chain`; WP-3406). Tests:
-    `tests/conformance/basic.lookup.qual.general/p3-member-qualifier-{object-class-first,definition-binding}-run.cpp`,
-    `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`;
+  - `CXXDependentScopeMemberExpr` becomes member lookup, its qualifier
+    looked up as follows;
   - `CXXUnresolvedConstructExpr` becomes [expr.type.conv];
   - `ParenListExpr` becomes the initialization of its variable.
+- **The first name of a member access's qualifier** (`N` of `x.N::B::m`,
+  `p->N::B::m`, and of the destructor form `x.N::B::~B()`) is a
+  member-qualified name: its lookup context is the type of the object
+  expression ([basic.lookup.qual.general]/2). There is one rule for all
+  objects (WP-3406, WP-5792):
+  1. *At the definition* `N` is looked up in the object's class if it is
+     known, then where the expression is.
+  2. *In an instantiation* `N` is looked up again in the class of the
+     substituted object, if that class was **open** at the definition.
+     When it has an `N` that names something else, the qualifier is
+     formed again from it, each later component (a name, or a
+     template-id with its arguments substituted) looked up in what the
+     one before it now names (`Substituter::relook_member_root`);
+     ambiguity and access are diagnosed there. When it has none, the
+     definition's `N` stands (clang's `FirstQualifierInScope`).
+  3. The definition's answer is final when the class was not open.
+
+  An object's class is open when an instantiation can find another
+  member `N` in it:
+  - the object is of a dependent type other than the current
+    instantiation (`T`, `T *`, `S<T>` outside `S`), or its class comes
+    from an `operator->` found or completed only in the instantiation
+    (`t->N::B::m()` with `t` an `SP<T>`: `t.operator->()->N::B::m()`,
+    [over.ref]/1; `Substituter::member_object_for_qualifier`); or
+  - it is of a class declared in a template (a member class, or a local
+    class of a function template) that does not enclose the access and
+    is no template's or partial specialization's own pattern
+    (`Sema::is_open_object_class`), and that is incomplete at the
+    access, or is a member class (an explicit specialization can replace
+    it), or has a base, at any depth, that is dependent, incomplete or
+    itself open. A local class's own member `N` closes it: nothing in a
+    base can hide it.
+
+  The class that encloses the access (`this->N::f()`, `p->N::f()` with
+  `p` an `S *` in `S`, in a friend defined in `S` too) is the current
+  instantiation, or as a local class cannot change without its member
+  function, and is not open. An access on an open class is a
+  `CXXDependentScopeMemberExpr` at the definition although the
+  definition found every name: the member, its type and value category
+  are the instantiation's, so `decltype`, `noexcept`, `sizeof` and a
+  declaration's signature that hold it are dependent.
+
+  *The standard.* [basic.lookup.qual.general]/3 looks a qualified name
+  up in its lookup context "unless the lookup context [...] is
+  dependent and is not the current instantiation", and in a
+  specialization "no names are dependent" (note 2). A member class of
+  the current instantiation is a dependent type ([temp.dep.type]/10.3
+  of the working draft, /7.3 in C++23). The list of dependent types in
+  that paragraph does not name a local class of a function template; a
+  local class with a dependent base is taken as one here, as clang does.
+  g++ 13, 14 and 16.1 look nothing up again for any of these objects
+  (docs/status/deviations.md).
+
+  *Only the class is searched again.* A namespace that the qualifier
+  names is not: with `namespace N1 { using B = B1; }`,
+  `namespace O { using namespace N1; }` and `x.O::B::m()` in a template,
+  a `using B = B2;` added to `O` between the definition and the
+  instantiation is not seen, and `B1::m` is called: what is declared
+  after the definition is not found by a lookup made there
+  ([temp.res.general]/1), and no name of the qualifier is found in the
+  object's class. g++ 13, 14 and 16.1 do the same; clang 19 and 22
+  rebuild the specifier in the instantiation and find `O::B`.
+
+  *Not looked up again* (as clang): a first component that is a
+  template-id (`t.TB<int>::f()`: the template name found at the
+  definition is kept), `::`, `decltype`. In `x.F::~Q()`, with one
+  component, `F` stays too (`t.T::~T()` destroys the object whatever
+  `T` names in its class). In `x.S::F::~Q()`, `F` and `Q` are both
+  looked up in what `S` names ([basic.lookup.qual.general]/4), each as
+  the typename-specifier `S::F`, `S::Q`, `Q` first, as clang 22
+  (`Substituter::pseudo_destructor_relooked`). clang 19 rejects these
+  forms when only the object's class supplies `S`; kiln accepts them at
+  level 19 too (`p3-member-qualifier-destructor-cxx19-run.cpp`).
+
+  A later component that the definition's `N` does not have
+  (`t.acme::Only::f()` with `Only` only in the class's `acme`) makes the
+  specifier dependent (`acme::Only::` as identifiers, looked up at
+  instantiation), not an error, for open classes
+  (`Sema::act_on_nested_name_component`,
+  `TemplState::member_dependent_chain`). Tests:
+  `tests/conformance/basic.lookup.qual.general/p3-member-qualifier-*.cpp`,
+  `p4-member-qualifier-destructor-diag.cpp`,
+  `tests/conformance/class.local/member-class-defined-later*-run.cpp`,
+  `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`,
+  `spec-member-qualifier-open-class.cpp`.
 - **A resolved `MemberExpr` naming a member function template
   specialization** is rebuilt from the member name and the template
   arguments *as written* ([temp.arg.explicit]/4; clang

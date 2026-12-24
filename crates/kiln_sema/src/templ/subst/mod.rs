@@ -19,6 +19,7 @@ mod shared;
 mod stmts;
 mod types;
 
+pub(crate) use exprs::RootInClass;
 pub(crate) use local::{LocalLate, LocalMethod};
 
 use kiln_ast::DeclId;

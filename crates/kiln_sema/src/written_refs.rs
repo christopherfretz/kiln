@@ -332,6 +332,54 @@ impl Sema<'_, '_> {
         Some(id)
     }
 
+    /// Whether pseudo-destructor `x` keeps the qualifier the definition
+    /// found, to be looked up again in the object's class
+    /// (`Sema::note_dtor_qualifier`; WP-5792).
+    pub(crate) fn dtor_keeps_qualifier(&self, x: ExprId) -> bool {
+        self.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
+            && self.ast.templates.expr_nns.contains(x)
+            && !self.ast.templates.pseudo_dtor_name.contains(x)
+    }
+
+    /// Registers the entry of `F` (type `ty`, written at `at`) of the
+    /// pseudo-destructor `x`, `p->S::F::~Q()`, for its per-specialization
+    /// rows, if `x` [keeps its qualifier](Self::dtor_keeps_qualifier).
+    pub(crate) fn note_written_dtor_first_node(&mut self, x: ExprId, ty: QualType, at: Loc) {
+        if self.ast.written_refs.records_pattern_nodes()
+            && self.dtor_keeps_qualifier(x)
+            && let Some(id) = self.ast.written_refs.last_entry_at(at)
+            && self.ast.written_refs.get(id).role == RefRole::Type
+        {
+            let node = PatternNode::Type(ty.without_quals(), at);
+            self.ast.written_refs.note_pattern_node(node, id);
+        }
+    }
+
+    /// [`Sema::note_written_dtor_first_node`] for `x.S::F<A>::~Q()`, whose
+    /// `F<A>` was parsed as the last component of the qualifier (`link`),
+    /// where [`crate::templ::subst`] looks for it.
+    pub fn note_written_dtor_qualifier_node(&mut self, x: ExprId, link: RefQualifier) {
+        if self.ast.written_refs.records_pattern_nodes()
+            && self.dtor_keeps_qualifier(x)
+            && let QualLink::Entry(id) = link.link()
+            && let Some(&nns) = self.ast.templates.expr_nns.get(x)
+            && let Nns::Type { ty, .. } = self.ast.types.nns_view(nns)
+        {
+            let at = self.dtor_first_loc(x, nns);
+            let node = PatternNode::Type(ty.without_quals(), at);
+            self.ast.written_refs.note_pattern_node(node, id);
+        }
+    }
+
+    /// Where `F` of the pseudo-destructor `x`, `p->S::F::~Q()` with
+    /// qualifier `nns` (`S::F::`), is written; the qualifier's start if
+    /// that was not recorded.
+    pub(crate) fn dtor_first_loc(&self, x: ExprId, nns: NnsId) -> Loc {
+        let loc = self.ast.exprs.get(x).loc();
+        self.last_written_before(crate::templ::written::WrittenKey::Nns(nns), loc)
+            .unwrap_or_else(|| self.ast.templates.expr_begin.get(x).copied().unwrap_or(loc))
+    }
+
     /// Attaches lookup provenance, using-directive paths, overload walks, and
     /// route sets to newly pushed written-reference entry `id` (WP-4964).
     #[allow(clippy::too_many_arguments, reason = "forwards note_written_name row fields")]
@@ -472,6 +520,13 @@ impl Sema<'_, '_> {
             self.note_pattern_found(id, x);
         } else if let Some(x) = resolved_dep_node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
+        } else if let Some(x) = peeled_expr
+            && let Target::Type(t) = target
+            && self.dtor_keeps_qualifier(x)
+        {
+            self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
+            let t = self.unelaborated(t).without_quals();
+            self.ast.written_refs.note_pattern_node(PatternNode::Type(t, at), id);
         } else if let Some(t) = dtor_dep_ty {
             self.note_written_type_pattern_node(id, t, at);
             self.note_written_loc(crate::templ::written::WrittenKey::Type(t.without_quals()), at);
@@ -983,7 +1038,14 @@ impl Sema<'_, '_> {
                     let dep_found = self.ast.dependent_member_found(x);
                     if dep_found.is_empty() {
                         let Some((f, class)) = self.written_member_found(&r, x) else { return };
-                        (f.decls, f.found, f.naming.or(Some(class)), 0)
+                        // The instantiation looks the qualifier up again in
+                        // the object's class, so it can leave the set.
+                        let open = self.written_member_qualifier_open(x);
+                        if open && f.decls.is_empty() {
+                            return;
+                        }
+                        let flags = if open { FOUND_DEPENDENT_BASE } else { 0 };
+                        (f.decls, f.found, f.naming.or(Some(class)), flags)
                     } else {
                         let decls: Vec<DeclId> =
                             dep_found.iter().map(|&f| self.ast.strip_shadow(f)).collect();
@@ -1038,6 +1100,19 @@ impl Sema<'_, '_> {
                 self.kind_of(self.ast.strip_shadow(d)) != DeclKind::UnresolvedUsingValue
                     && self.ast.semantic_parent(seen).is_some_and(|p| self.ast.first(p) == key)
             })
+    }
+
+    /// Whether the first name of the qualifier of member access `x` is
+    /// looked up again in the object's class at instantiation although that
+    /// class is known ([`Sema::object_class_qualifier_open`]).
+    fn written_member_qualifier_open(&self, x: ExprId) -> bool {
+        let n = self.ast.exprs.get(x);
+        let Some(b) = <ExprId as kiln_ast::ids::RawId>::from_raw(n.a()) else { return false };
+        self.ast
+            .templates
+            .expr_nns
+            .get(x)
+            .is_some_and(|&q| self.object_class_qualifier_open(self.ety(b), n.aux() & 1 != 0, q))
     }
 
     /// What the class member lookup at the definition found for the
@@ -2274,6 +2349,7 @@ impl Sema<'_, '_> {
                 r.how,
                 refs.adl_set(id).is_some(),
                 false,
+                |_| false,
                 refs.route_state(id),
             );
         }
@@ -2286,6 +2362,10 @@ impl Sema<'_, '_> {
                 r.how,
                 refs.spec_adl_set(r).is_some(),
                 r.naming_class.is_some(),
+                |q| {
+                    refs.specs_for(r.spec)
+                        .any(|(_, s)| s.entry == q && self.row_names_class(s.entity))
+                },
                 refs.spec_route_state(r),
             );
         }
@@ -2299,6 +2379,11 @@ impl Sema<'_, '_> {
                     r.how,
                     refs.subst_adl_set(r).is_some(),
                     r.naming_class.is_some(),
+                    |q| {
+                        refs.subst_rows(kid)
+                            .iter()
+                            .any(|s| s.entry == q && self.row_names_class(s.entity))
+                    },
                     refs.subst_route_state(r),
                 );
             }
@@ -2326,6 +2411,15 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether a row's `entity` is a type or template.
+    fn row_names_class(&self, entity: Option<DeclId>) -> bool {
+        entity.is_some_and(|d| self.kind_of(self.ast.resolve_alias(d)) != DeclKind::Namespace)
+    }
+
+    /// `class_prefix`: whether a qualifier entry that names a namespace at
+    /// the definition names a class in the row's specialization (`N` of
+    /// `t->N::B::~B()`, found in the object's class): a name after it is
+    /// looked up in that class.
     #[allow(clippy::too_many_arguments, reason = "row fields for invariant P check")]
     fn check_route_presence(
         &self,
@@ -2336,6 +2430,7 @@ impl Sema<'_, '_> {
         how: RefLookup,
         has_adl: bool,
         class_lookup: bool,
+        class_prefix: impl Fn(WrittenRefId) -> bool,
         state: kiln_ast::written_refs::RouteState,
     ) {
         use kiln_ast::written_refs::{
@@ -2425,9 +2520,11 @@ impl Sema<'_, '_> {
             && r.flags & REF_MEMBER == 0
             && match r.qualifier.link() {
                 QualLink::Global => true,
-                QualLink::Entry(q) => refs.get(q).entity.is_some_and(|d| {
-                    self.kind_of(self.ast.resolve_alias(d)) == DeclKind::Namespace
-                }),
+                QualLink::Entry(q) => {
+                    refs.get(q).entity.is_some_and(|d| {
+                        self.kind_of(self.ast.resolve_alias(d)) == DeclKind::Namespace
+                    }) && !class_prefix(q)
+                }
                 QualLink::Specifier => refs.specifier_namespace(w).is_some(),
                 QualLink::None => false,
             };

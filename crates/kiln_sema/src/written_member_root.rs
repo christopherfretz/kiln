@@ -87,8 +87,8 @@ impl Sema<'_, '_> {
     /// when the qualifier gets no such rows: nothing is recorded, its first
     /// component was not bound at the definition, its routes hold at the
     /// definition already, it names a template, the object's class is not
-    /// known, or it is a member or local class of the template (its
-    /// qualifier is not looked up again yet, WP-5792).
+    /// known, or it is a member or local class of the template and the first
+    /// name is a namespace's.
     pub(crate) fn member_root_of(
         &self,
         pattern: ExprId,
@@ -109,7 +109,7 @@ impl Sema<'_, '_> {
         }
         let t = &self.ast.types;
         let bt = self.ety(base);
-        let obj = if arrow { t.pointee(bt)? } else { bt };
+        let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt))? } else { bt };
         if t.is_dependent(obj) {
             return None;
         }

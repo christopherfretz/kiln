@@ -15228,6 +15228,12 @@ classification for the supported patterns.
   than the entry (`W::acme`, `W::acme::B`), with the member's row
   (`WB::f`) (WP-3406;
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`).
+  Objects of an open local or member class (spec/sema-templates.md, "The
+  first name of a member access's qualifier") and what an `operator->`
+  returns have the same rows. So has the destructor form
+  `t->acme::B::~B()`: `acme`, the first `B` (resolved entries) and the
+  destroyed type `B` (WP-5792;
+  `tests/conformance/written_refs/spec-member-qualifier-open-class.cpp`).
 - **Member qualifiers that keep the definition's names (WP-5661).** A
   specialization that binds such a qualifier to what the definition found
   gets a row for each component too. The row says what the same component
@@ -15242,8 +15248,13 @@ classification for the supported patterns.
     `using legacy::Base;` before the template, and `x` of a class derived
     from `legacy::Base`, whose injected-class-name is `Base`). The name is
     the class's: the first component's row has `how` `Member`, the class as
-    `naming_class`, what the class lookup found, and **no route**. A
-    using-declaration that the definition found has no part in it.
+    `naming_class`, what the class lookup found, and **no route** and no
+    using-directive. No scope, using-declaration or using-directive of the
+    definition brought the name in, and a reader that asks whether one is
+    used must not take this row for a use. The member's own row is in the
+    class the qualifier names; the definition's found set of a member on an
+    open class has `DEPENDENT_BASE` (§18.12.2; test
+    `rows_on_an_object_of_an_open_class`).
   - The class has another entity by the name, or more than one (the
     definition's can be among them), and kiln keeps the definition's: the
     object is `*this` of a class with a dependent base, whose qualifier is
@@ -15254,17 +15265,23 @@ classification for the supported patterns.
   The contract for a client: A row on a specialization states what that
   component of the qualifier is bound to in that specialization. Its routes,
   when present, are proven for that specialization; a row without routes
-  proves none, for example because the object's class has the name itself.
-  A missing row states nothing: it is not evidence that the specialization
-  kept the definition's name. Forms without rows are a qualifier that starts
-  with `::`, names of the template itself, a template named first, an object
-  of a member or local class of the template, and an access whose
-  substitution failed.
+  proves none, for example because the object's class has the name itself. A
+  missing row states nothing: it is not evidence that the specialization kept
+  the definition's name. Forms without rows are a component whose entry has
+  proven routes (for example in a qualifier that starts with `::`), an access
+  that does not depend on the template's arguments, a template parameter or a
+  template named first, and an access whose substitution failed. Three forms
+  have rows only where the specialization finds the first name in the object's
+  class: a name that the template itself declares, the qualifier of a
+  destructor name, and a namespace named first on an object of a member or
+  local class of the template, where the access is outside that class. The
+  first two have none on an object of a class that the access is in.
 
   Examples are `x.::acme::B::f()`, whose routes are proven at the definition,
   `U` in `x.U::f()`, and `x.TB<int>::k()`, which has no definition-only record
   either. A component behind one of these that the definition bound has no row
-  either.
+  either. A type named first on an object of a member or local class has rows
+  without routes, because its entry has no definition-only record (§18.16.9).
   Tests: `crates/kiln_driver/tests/member_qualifier_rows.rs`.
 - **A qualifier before a member template's arguments (WP-5661).** The
   dependent components of the qualifier in `x.T::X::template f<int>()` have
@@ -15272,6 +15289,13 @@ classification for the supported patterns.
   specialization. Only the member had one before, because the access is
   rebuilt as an overload set, which has no qualifier of its own, before its
   call selects a member (test `rows_before_member_template_arguments`).
+- **Where only a name in the class has a row (WP-5792).** For a name that the
+  template itself declares and for a destructor name, the substitution leaves
+  no other record than what the object's class finds: an entity other than the
+  definition's has the rows of a member qualifier looked up again, the same
+  entity has the first component's row with `how` `Member` and `naming_class`
+  as above (`Sema::note_written_spec_root_in_class`), and nothing in the class
+  has no row.
 - **The using-directive.** Ordinary unqualified lookup of a dependent
   name runs at the pattern's definition ([temp.dep.candidate]/1,
   [temp.res.general]/1); only argument-dependent lookup runs at the
@@ -17198,6 +17222,7 @@ instantiated. The found set is that result.
 | a friend function template specialization with dependent arguments or type (`friend void f<>(T);`, `friend void n::f<T>(T);`, §18.4) | the function templates ordinary or qualified lookup of the name found at the definition | none: closed, each instantiation matches one of them ([temp.friend]/1.3) |
 | one visible `f` with argument-dependent lookup suppressed (a block-scope declaration, a class member), one member found by `this->a(t)` | no set: resolved at the definition, the entry has its entity | |
 | `this->a(t)`, `C::a(t)`, `a(t)` (implicit `this`), `this->mt(t)`, `this->template mt<T>(t)`: members of the current instantiation (`CXXDependentScopeMemberExpr`, or an overloaded member access) | class member lookup in the current instantiation: members of the pattern class and its non-dependent bases | none when the class searched has no dependent base, or declares the name itself (its declaration set is the result, a base's member of the name is hidden, [class.member.lookup]/2; a using-declaration of a non-dependent base's member counts, one of a dependent base's member does not; WP-3450); else `DEPENDENT_BASE`: the instantiation looks the name up again, and a different result is ill-formed ([temp.dep.type]/6; not diagnosed, §18.12.6) |
+| `x.N::B::m`, where the object's class is known but open, so that the instantiation looks `N` up again in it (spec/sema-templates.md, "The first name of a member access's qualifier"; WP-5792) | class member lookup in the class the definition's `N::B` names; no set (`None`) when that finds nothing, or when the definition cannot tell | `DEPENDENT_BASE`: the instantiation can search another class |
 | a name a dependent using-declarator introduces (`using B<T>::bm; ... bm(t)`) | the class's lookup result, the `UnresolvedUsingValue` an element | `UNRESOLVED_USING`: what it names exists per specialization only |
 | `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
 | a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; recorded unconditionally for `co_await`, WP-3805, and for binary `->*` folds, WP-3842, even when written operands are non-overloadable) | `ADL` |
@@ -17288,7 +17313,8 @@ specialization to its template. A row whose `how` is `Both` is from
 `S` too. Exceptions, each visible to the client: an ill-formed
 specialization (kiln's two-phase recovery selects a declaration found
 after an error, spec/sema-templates.md §3.5), `DEPENDENT_BASE` (a member
-of a dependent base), `UNRESOLVED_USING`, a `SPEC_BUILTIN` row (a built-in
+of a dependent base, or of another class that the qualifier names in the
+specialization), `UNRESOLVED_USING`, a `SPEC_BUILTIN` row (a built-in
 operator selects no declaration, §18.13.6), an `operator` row whose `how`
 is `Member` (a member operator function, a function call operator or a
 surrogate's conversion function is looked up in the operand's class at
