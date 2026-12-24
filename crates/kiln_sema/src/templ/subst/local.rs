@@ -186,6 +186,7 @@ impl Substituter<'_, '_, '_> {
                 let caps = std::mem::take(&mut self.sema.potential_caps);
                 let tid = std::mem::take(&mut self.sema.special.pending_tid_uses);
                 self.function_def(m.f, m.pdef, m.body);
+                self.sema.replay_dependent_access(m.pdef, m.f);
                 self.sema.pending_odr = odr;
                 self.sema.potential_caps = caps;
                 let inner = std::mem::replace(&mut self.sema.special.pending_tid_uses, tid);
