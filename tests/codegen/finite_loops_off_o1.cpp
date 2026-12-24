@@ -1,6 +1,6 @@
 // `-fno-finite-loops`: no function and no loop has `mustprogress`,
 // optimizing (WP-6267).
-//@ args: -fno-finite-loops -O1
+//@ args: -fno-finite-loops -O1 -Xclang -disable-llvm-passes
 int g;
 int counted(int n) { int s = 0; for (int i = 0; i < n; i++) s += i; return s; }
 int with_while(int n) { while (n > 1) n /= 2; return n; }
