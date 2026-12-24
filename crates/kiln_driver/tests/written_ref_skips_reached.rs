@@ -1,0 +1,542 @@
+//! What a failed substitution key takes for substituted (spec/ast.md
+//! §18.14.15, "What was reached", WP-5745). Every program here holds one
+//! template whose instantiation is a hard error, next to the place that
+//! fails. A program that compiles shows that kiln did not reach it, and then
+//! the key must say so: `cert=0` and `unaccounted` above 0.
+
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::thread;
+
+use scratch::scratch;
+
+/// `A<T>` is a hard error (`TRAP`). `C<T>` is `int`. `B` has no member `x`.
+const COMMON: &str = "\
+template <class T> struct Trap { static_assert(sizeof(T) == 0, \"TRAP\"); using type = int; };
+template <class T> struct Fine { using type = int; };
+template <class T> using A = typename Trap<T>::type;
+template <class T> using C = typename Fine<T>::type;
+template <class T, class U> concept Same = __is_same(T, U);
+template <class...> struct H {};
+template <class T, int N> struct Arr {};
+struct B { static constexpr int n = 1; static int *p; using y = int; template <class> using z = int; };
+struct R { using x = int; static constexpr int v = 1; };
+namespace adl { struct S { using y = int; }; int plus(S); }
+template <class T, class... U> int f(U...);
+#define ARROW ->
+int f(...);
+";
+
+struct Out {
+    ok: bool,
+    dump: String,
+    err: String,
+}
+
+fn kiln(dir: &Path, level: u32, args: &[&str]) -> Out {
+    let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
+        .args(["--driver-mode=g++", "--target=aarch64-unknown-linux-gnu", "-w", "-std=c++20"])
+        .args(["-fkiln-written-ref-keys", &format!("-fclang-compat={level}")])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    Out {
+        ok: out.status.success(),
+        dump: String::from_utf8(out.stdout).unwrap(),
+        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// The account and the certificate of each key by its text.
+fn keys(dump: &str) -> BTreeMap<String, (String, String)> {
+    let word = |line: &str, name: &str| {
+        line.rsplit_once(name).map(|(_, v)| v.split(' ').next().unwrap().to_owned())
+    };
+    dump.lines()
+        .filter_map(|l| l.strip_prefix("keys  key="))
+        .filter_map(|l| Some((l, l.split_once(" rows=")?.0)))
+        .map(|(l, k)| {
+            (k.to_owned(), (word(l, " unaccounted=").unwrap(), word(l, " cert=").unwrap()))
+        })
+        .collect()
+}
+
+fn text(dir: &Path, level: u32, source: &str) -> Out {
+    fs::write(dir.join("u.cpp"), source).unwrap();
+    kiln(dir, level, &["-fsyntax-only", "-fkiln-dump-written-refs", "u.cpp"])
+}
+
+/// The account and certificate of the one failed key that starts with `name`.
+fn state(out: &Out, name: &str, tag: &str) -> (u32, bool) {
+    assert!(out.ok, "{tag}: {}", out.err);
+    let keys = keys(&out.dump);
+    let of: Vec<_> = keys.iter().filter(|(k, _)| k.starts_with(name)).collect();
+    assert_eq!(of.len(), 1, "{tag}: {name}: {keys:?}");
+    let (n, cert) = of[0].1;
+    (n.parse().unwrap(), cert == "1")
+}
+
+/// How the text of a form becomes a key: a requirement of a concept, a
+/// deduction from the call, one with a given argument, and the same with a
+/// leading return type.
+const KINDS: [(&str, &str, &str); 4] = [
+    (
+        "sat:K@",
+        "template <class T, class... U> concept K = requires { ",
+        "; };\nbool b = K<B, R, B, R>;\n",
+    ),
+    (
+        "deduce:q(",
+        "template <class T, class... U> auto q(T, H<U...>) -> decltype((",
+        "), 0);\nlong q(...);\nlong b = sizeof(q(B(), H<R, B, R>()));\n",
+    ),
+    (
+        "deduce:q(",
+        "template <class T, class... U> auto q(int) -> decltype((",
+        "), 0);\ntemplate <class...> long q(...);\nlong b = sizeof(q<B, R, B, R>(0));\n",
+    ),
+    (
+        "deduce:q(",
+        "template <class T, class... U> decltype((",
+        "), 0) q(int);\ntemplate <class...> long q(...);\nlong b = sizeof(q<B, R, B, R>(0));\n",
+    ),
+];
+
+/// Compiles every form in every kind; each program either reaches the trap or
+/// has a key that counts it. Returns how many did not reach it.
+fn check(tag: &str, forms: &[&str], kinds: &[(&str, &str, &str)]) -> usize {
+    let mut work: Vec<(usize, u32, &str, String)> = Vec::new();
+    for form in forms {
+        for (name, before, after) in kinds {
+            for level in [19, 22] {
+                work.push((work.len(), level, name, format!("{COMMON}{before}{form}{after}")));
+            }
+        }
+    }
+    let run = |part: &[(usize, u32, &str, String)]| {
+        let mut skipped = 0;
+        for (n, level, name, source) in part {
+            let tag = format!("reached-{tag}-{n}");
+            let out = text(&scratch(&tag), *level, source);
+            // A deduction that made a closure type commits no key.
+            let closure = source.contains("[](") || source.contains("[]<");
+            if out.ok && closure && !keys(&out.dump).keys().any(|k| k.starts_with(name)) {
+                skipped += 1;
+            } else if out.ok {
+                let (count, cert) = state(&out, name, &tag);
+                assert!(count > 0 && !cert, "{tag}, level {level}: {count} {cert}\n{source}");
+                skipped += 1;
+            } else {
+                assert!(out.err.contains("TRAP"), "{tag}, level {level}: {}\n{source}", out.err);
+            }
+        }
+        skipped
+    };
+    thread::scope(|s| {
+        let parts: Vec<_> =
+            work.chunks(work.len().div_ceil(6)).map(|p| s.spawn(move || run(p))).collect();
+        parts.into_iter().map(|p| p.join().unwrap()).sum()
+    })
+}
+
+/// A key never reads `cert=1` when text next to the failure was not
+/// substituted. Where it can, a form has the trap in front of the failure and
+/// something behind that was not substituted either.
+#[test]
+fn an_unreached_place_is_counted_in_every_form() {
+    let skipped = check("forms", FORMS, &KINDS);
+    assert!(skipped > 100, "{skipped}");
+}
+
+const FORMS: &[&str] = &[
+    "new (T::q) A<T>[T::m]{C<T>()}",
+    "new A<T>(T::x)",
+    "new (A<T>()) C<T>[T::x]{A<T>()}",
+    "delete (A<T> *)T::x",
+    "(delete T().x, A<T>())",
+    "f<sizeof...(U)>(T::x, A<T>())",
+    "T::template x<sizeof...(U)>(A<T>())",
+    "A<T>(T::x)",
+    "(A<T>)T::x",
+    "static_cast<A<T>>(T::x)",
+    "reinterpret_cast<A<T> *>(T::x)",
+    "typename T::x(A<T>())",
+    "A<T>{T::x}",
+    "H<A<T>>{T::x}",
+    "typename T::x{A<T>()}",
+    "f<A<T>>(T::x)",
+    "nofn<A<T>>(T())",
+    "nofn(T(), T::x, A<T>())",
+    "T::template x<A<T>>",
+    "T::template x<A<T>>()",
+    "T::x(A<T>())",
+    "T().x(A<T>())",
+    "T().template x<A<T>>()",
+    "T().template x<A<T>>(T::x)",
+    "T()(T::x, A<T>())",
+    "T()()(A<T>())",
+    "f(T::x)(A<T>())",
+    "f(U::x..., A<T>())",
+    "f(H<typename U::x, A<U>>()...)",
+    "(U::x + ...) + sizeof(A<T>)",
+    "(... + (U::x, sizeof(A<U>)))",
+    "(sizeof(A<T>) + ... + U::x)",
+    "(... + sizeof(A<U>)) + T::x",
+    "[a = T::x] { A<T> b; }",
+    "[a = T::x, b = A<T>()] {}",
+    "[](typename T::x, A<T>) {}",
+    "[](A<T>, typename T::x) {}",
+    "[](A<T>) -> typename T::x { return 0; }",
+    "[](int) -> typename T::x { A<T> b; }",
+    "[]<class V = typename T::x>(A<T>) {}",
+    "noexcept(T::x) && noexcept(A<T>())",
+    "noexcept(A<T>(T::x))",
+    "T::x ? A<T>() : C<T>()",
+    "true ? T::x : A<T>()",
+    "true ? A<T>() : T::x",
+    "A<T>() ? T::x : C<T>()",
+    "(T::x, A<T>())",
+    "(A<T>(), T::x)",
+    "T() % T() + A<T>()",
+    "A<T>() + T() % T()",
+    "T() % A<T>()",
+    "T()[T::x, A<T>()]",
+    "T().y + A<T>()",
+    "sizeof(typename T::x (*)(A<T>))",
+    "sizeof(A<T> (*)(typename T::x))",
+    "sizeof(A<T> (T::*)(typename T::x))",
+    "sizeof(typename H<typename T::x, A<T>>::y)",
+    "Arr<A<T>, T::x>()",
+    "Arr<typename T::x, sizeof(A<T>)>()",
+];
+
+/// Whole constraints: the return type requirement, requirements that follow
+/// each other or nest, the parameters of a requires-expression.
+#[test]
+fn an_unreached_place_is_counted_in_every_constraint() {
+    let whole =
+        ("sat:K@", "template <class T, class... U> concept K = ", ";\nbool b = K<B, R, B, R>;\n");
+    let skipped = check("atoms", ATOMS, &[whole]);
+    assert!(skipped >= 30, "{skipped}");
+}
+
+const ATOMS: &[&str] = &[
+    "requires { { A<T>() } -> Same<typename T::x>; }",
+    "requires { { T::x } -> Same<A<T>>; }",
+    "requires { { T() } -> Same<A<T>>; }",
+    "requires { { T() % T() } noexcept -> Same<A<T>>; }",
+    "requires { requires sizeof(A<T>) > 0; requires T::x; }",
+    "requires { requires T::x; requires sizeof(A<T>) > 0; }",
+    "requires { requires T::n == 2; requires sizeof(A<T>) > 0; }",
+    "requires { requires sizeof(A<T>) == T::x; }",
+    "requires { requires requires { T::x; A<T>(); }; }",
+    "requires { requires requires { T::x; }; A<T>(); }",
+    "requires { requires !requires { T::x + A<T>(); }; T().x; }",
+    "requires { requires !requires { T::x; A<T>(); }; T().x; }",
+    "requires { requires requires { T::x; } || requires { A<T>(); }; T::x; }",
+    "requires { requires !requires { T::x; }; T().x(A<T>()); }",
+    "requires { typename H<typename T::x, A<T>>; }",
+    "requires { typename T::template x<A<T>>; }",
+    "requires { typename T::x::template z<A<T>>; }",
+    "requires (T t, typename T::x x, A<T> a) { C<T>(); }",
+    "requires (typename T::x x, H<A<T>> *a) { C<T>(); }",
+    "requires (T t, H<A<T>> *a) { t.x; }",
+    "requires (T t, int a[sizeof(A<T>)][T::x]) { C<T>(); }",
+    "requires (T t, C<T> c = T::x) { A<T>(); }",
+    "!requires { T::x; } && !requires { T::x; A<T>(); } && T::x",
+    "!requires { T::x + sizeof(A<T>); }",
+];
+
+/// The forms that are not substituted in the order they are written in, each
+/// with the trap in front of the failure and behind it. One of the two is not
+/// reached, and it is the one in front. A comment, a macro and a template
+/// argument in between change nothing.
+#[test]
+fn a_form_substituted_out_of_order_is_counted() {
+    for (n, (front, behind)) in TWINS.iter().enumerate() {
+        for kind in KINDS {
+            let one = |which, form| check(&format!("twin-{which}-{n}"), &[form], &[kind]);
+            assert_eq!(one("front", front), 2, "{front}: {kind:?}");
+            assert_eq!(one("behind", behind), 0, "{behind}: {kind:?}");
+        }
+    }
+}
+
+const TWINS: &[(&str, &str)] = &[
+    ("sizeof(auto (*)(A<T>) -> typename T::x)", "sizeof(auto (*)(typename T::x) -> A<T>)"),
+    ("sizeof(int[sizeof(A<T>)][T::x])", "sizeof(int[T::x][sizeof(A<T>)])"),
+    ("(sizeof(A<U>) + ... + T::x)", "(U::x + ... + sizeof(A<T>))"),
+    ("__builtin_convertvector(A<T>(), typename T::x)", "__builtin_convertvector(T::x, A<T>)"),
+    (
+        "sizeof(auto (*)(A<T>) /* > */ -> typename T::x)",
+        "sizeof(auto (*)(typename T::x) /* > */ -> A<T>)",
+    ),
+    ("sizeof(auto (*)(A<T>) ARROW typename T::x)", "sizeof(auto (*)(typename T::x) ARROW A<T>)"),
+    ("H<auto (*)(A<T>) -> typename T::x>()", "H<auto (*)(typename T::x) -> A<T>>()"),
+    ("H<int (*)[sizeof(A<T>)][T::x]>()", "H<int (*)[T::x][sizeof(A<T>)]>()"),
+];
+
+/// The two programs of a wrong certificate: kiln read `unaccounted=0 cert=1`
+/// for both before this account existed. The given argument is not
+/// substituted into `sizeof(A<T>)`: g++ goes on there and rejects the
+/// program, clang does not.
+#[test]
+fn an_operand_behind_the_failure_is_counted_in_both_return_types() {
+    let trailing =
+        "template <class T> auto q(int) -> decltype(sizeof(typename T::x) + sizeof(A<T>));";
+    let leading = "template <class T> decltype(sizeof(typename T::x) + sizeof(A<T>)) q(int);";
+    for (n, form) in [trailing, leading].into_iter().enumerate() {
+        for level in [19, 22] {
+            let source = format!(
+                "{COMMON}{form}\ntemplate <class T> long q(...);\nlong b = sizeof(q<B>(0));\n"
+            );
+            let tag = format!("reached-return-{n}-{level}");
+            let out = text(&scratch(&tag), level, &source);
+            assert_eq!(state(&out, "deduce:q(", &tag), (1, false), "{tag}: {source}");
+        }
+    }
+}
+
+/// What a lookup needed was substituted before it, and the `,` around the
+/// operand is behind the failure: the key keeps its certificate when nothing
+/// else is left out.
+#[test]
+fn text_a_lookup_needed_is_not_counted() {
+    const ALL: &[&str] = &[
+        "T::x",
+        "typename T::x()",
+        "typename H<T>::x()",
+        "typename Fine<T>::x()",
+        "T().x",
+        "H<T>().x",
+        "T() % T()",
+        "H<T>() % sizeof(T)",
+        "nofn(T())",
+        "nofn(sizeof(H<T>), T())",
+        "del(T())",
+    ];
+    for (n, form) in ALL.iter().enumerate() {
+        for (k, (name, before, after)) in KINDS.iter().enumerate() {
+            for level in [19, 22] {
+                let tag = format!("reached-needed-{n}-{k}-{level}");
+                let source = format!("{COMMON}{before}{form}{after}");
+                let out = text(&scratch(&tag), level, &source);
+                assert_eq!(state(&out, name, &tag), (0, true), "{tag}: {source}");
+            }
+        }
+    }
+}
+
+/// A member the class declares itself is found without its bases, so the key
+/// that reads it says nothing about the choice of the base and keeps its
+/// certificate when that choice changes. A member read through the base is
+/// not certified: the choice looked something up that has no record.
+#[test]
+fn an_own_member_does_not_depend_on_the_choice_of_a_base() {
+    let source = |size: u32, read: &str| {
+        format!(
+            "struct Meta {{}};\nstruct Other {{ using y = int; }};\n\
+             template <class T> struct W {{ W() noexcept(sizeof(T) == {size}); }};\n\
+             template <bool B, class A, class C> struct Pick {{ using type = A; }};\n\
+             template <class A, class C> struct Pick<false, A, C> {{ using type = C; }};\n\
+             template <class T> struct Tr {{\n  \
+             using type = typename Pick<noexcept(W<T>()), Meta, Other>::type;\n}};\n\
+             template <class T> struct V : Tr<T>::type {{ using own = T; }};\n\
+             template <class X> using Own = typename X::own;\n\
+             template <class X> using Base = typename X::y;\n\
+             using a = Own<V<long>>;\n{read}"
+        )
+    };
+    for level in [19, 22] {
+        let dump = |size: u32, read: &str| {
+            let tag = format!("reached-base-{size}-{}-{level}", read.len());
+            let out = text(&scratch(&tag), level, &source(size, read));
+            assert!(out.ok, "{tag}: {}", out.err);
+            out
+        };
+        let lines = |out: &Out| -> Vec<String> {
+            let own = |l: &&str| l.starts_with("keys  key=alias:Own");
+            out.dump.lines().filter(own).map(str::to_owned).collect()
+        };
+        let (meta, other) = (dump(8, ""), dump(4, ""));
+        assert_eq!(state(&meta, "alias:Own", "own member"), (0, true));
+        assert_eq!(lines(&meta), lines(&other), "level {level}");
+        let through = dump(4, "using b = Base<V<long>>;\n");
+        assert!(!state(&through, "alias:Base", "member of the base").1, "level {level}");
+    }
+}
+
+/// A module file that writes a declaration image carries the account, the
+/// skipped places and what the certificates of its keys leave out, and the
+/// importer reads them from the image. Both sides say that it was the image.
+#[test]
+fn carried_through_a_declaration_image() {
+    let text = "\
+template <class T> struct Box {};
+template <class T> auto q(T) -> Box<typename T::missing[sizeof(Box<T>)]>;
+inline long q(...) { return 0; }
+struct Empty {};
+inline long in_module() { return q(Empty{}); }
+template <bool V> struct Bool { static constexpr bool value = V; using type = Bool; };
+template <class T> struct P : Bool<__is_complete_type(T)> {};
+template <class T> struct SA { static_assert(P<T>::value, \"\"); using type = int; };
+template <class T> struct UM { using type = int; using other = typename P<T>::type; };
+template <class T> using Assert = typename SA<T>::type;
+template <class T> using Member = typename UM<T>::type;
+inline Assert<Empty> i;
+struct Other {};
+inline Member<Other> j;
+";
+    let user = "long c() { return q(Empty{}); }\nAssert<Empty> k;\nMember<Other> l;\n";
+    for level in [19, 22] {
+        let dir = scratch(&format!("reached-image-{level}"));
+        fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{text}}}\n")).unwrap();
+        fs::write(dir.join("t.cpp"), format!("\n\n{text}\n{user}")).unwrap();
+        fs::write(dir.join("u.cpp"), format!("import m;\n{user}")).unwrap();
+        let made =
+            kiln(&dir, level, &["-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert!(made.err.contains("with a declaration image of"), "{}", made.err);
+        let read = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+        let image = [&read[..], &["-v", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "u.cpp"]];
+        let image = kiln(&dir, level, &image.concat());
+        assert!(image.err.contains("imported 'm' from its declaration image"), "{}", image.err);
+        let source = kiln(&dir, level, &[&read[..], &["t.cpp"]].concat());
+        let of = |out: &Out| -> Vec<String> {
+            assert!(out.ok, "{}", out.err);
+            let line = |l: &&str| {
+                let words = [" rows=", " skipped=", " skipped-reason=", " skipped-at=", " exempt="];
+                ["deduce:q(", "alias:Assert@", "alias:Member@"]
+                    .iter()
+                    .any(|k| l.starts_with(&format!("keys  key={k}")))
+                    && words.iter().any(|w| l.contains(w))
+            };
+            let plain = |l: &str| l.replace("m.cppm:", "");
+            out.dump.lines().filter(line).map(plain).collect()
+        };
+        let lines = of(&image);
+        assert_eq!(lines.len(), 8, "{lines:?}");
+        for end in
+            [" unaccounted=1 failed cert=0", " exempt=static-assert:1", " exempt=unread-member:1"]
+        {
+            assert!(lines.iter().any(|l| l.ends_with(end)), "{end}: {lines:?}");
+        }
+        assert_eq!(lines, of(&source), "level {level}");
+    }
+}
+
+/// The arguments of a call that failed were substituted for it, also when
+/// they are written as the plain name of a function parameter: these keys
+/// have a certificate, and a reader that answers from the records can use
+/// them.
+#[test]
+fn the_arguments_of_a_failed_call_are_not_counted() {
+    let pick = "template <class T> auto pick(T t, int) -> decltype(g(t, 0), 1) { return 1; }\n\
+                template <class T> int pick(T, long) { return 9; }\n\
+                int b = pick(X{}, 0);\n";
+    let clause = "template <class T> concept HasG = requires(T t) { g(t); };\nbool b = HasG<X>;\n";
+    let programs = [
+        ("deduce:pick(", "int g(X, long); int g(X, char);", pick),
+        ("deduce:pick(", "int g(X, int) = delete;", pick),
+        ("deduce:pick(", "int g(int, int);", pick),
+        ("deduce:pick(", "", pick),
+        ("sat:HasG@", "int g(X, int);", clause),
+        ("sat:HasG@", "int g(X) = delete;", clause),
+        ("sat:HasG@", "", clause),
+    ];
+    for (n, (name, g, rest)) in programs.into_iter().enumerate() {
+        for level in [19, 22] {
+            let tag = format!("reached-call-{n}-{level}");
+            let out = text(&scratch(&tag), level, &format!("struct X {{}};\n{g}\n{rest}"));
+            assert_eq!(state(&out, name, &tag), (0, true), "{tag}: {}", out.dump);
+        }
+    }
+}
+
+/// A dependent use of an alias whose substitution succeeds can be left
+/// without a key and without an edge from its reader. What it skipped is then
+/// on the reader's account, and nowhere else.
+#[test]
+fn a_skip_of_an_alias_without_a_key_is_counted_by_its_reader() {
+    let source = format!(
+        "{COMMON}template <class T, class U> using L =\n    \
+         Arr<U, requires {{ T::none; sizeof(C<T>); }} || sizeof(U)>;\n\
+         template <class T> concept K = requires {{ [](auto a) -> L<T, decltype(a)> {{ return {{}}; }}; }};\n\
+         bool b = K<R>;\n"
+    );
+    for level in [19, 22] {
+        let tag = format!("reached-alias-{level}");
+        let out = text(&scratch(&tag), level, &source);
+        assert_eq!(state(&out, "sat:K@", &tag), (1, false), "{tag}: {}", out.dump);
+        assert!(!out.dump.contains("key=alias:L@"), "{tag}: {}", out.dump);
+    }
+}
+
+/// `pack-element-after-failed` speaks of the expansion a deduction does. The
+/// element an alias leaves out is not proved for every compiler.
+#[test]
+fn a_pack_element_outside_a_deduction_has_no_word() {
+    let source = format!(
+        "{COMMON}template <class... U> using M = H<typename U::x...>;\n\
+         template <class... U> M<U...> *q(U...);\nlong q(...);\nlong b = sizeof(q(R(), B(), R()));\n"
+    );
+    for level in [19, 22] {
+        let tag = format!("reached-pack-{level}");
+        let out = text(&scratch(&tag), level, &source);
+        assert!(out.ok, "{tag}: {}", out.err);
+        let of = |l: &&str| l.starts_with("keys  key=alias:M@") && l.contains(" skipped-reason=");
+        let words: Vec<&str> = out.dump.lines().filter(of).collect();
+        assert_eq!(words.len(), 1, "{tag}: {}", out.dump);
+        assert!(words[0].ends_with(" skipped-reason=unknown:1"), "{tag}: {words:?}");
+    }
+}
+
+/// The condition of a `static_assert` can reach a substitution through
+/// others that leave no key: a call, its default template argument, a
+/// variable template. It is left out of the certificate, and said, as if the
+/// condition named it itself (§18.14.11).
+#[test]
+fn a_static_assert_says_what_it_reached_without_a_key() {
+    let forms = [
+        ("P<T>::value", ""),
+        ("ok(Fine<T>{})", "template <class T> constexpr bool ok(Fine<T>) { return P<T>::value; }"),
+        (
+            "ok(Fine<T>{})",
+            "template <class T, bool V = P<T>::value> constexpr bool ok(Fine<T>) { return V; }",
+        ),
+        (
+            "ok(Fine<T>{})",
+            "template <class T> constexpr Bool<P<T>::value> ok(Fine<T>) { return {}; }",
+        ),
+        (
+            "ok(Fine<T>{})",
+            "template <class T> constexpr bool tv = P<T>::value;\n\
+             template <class T> constexpr bool ok(Fine<T>) { return tv<T>; }",
+        ),
+    ];
+    for (n, (condition, helper)) in forms.into_iter().enumerate() {
+        for level in [19, 22] {
+            let source = format!(
+                "{COMMON}template <bool V> struct Bool {{\n  static constexpr bool value = V;\n  \
+                 constexpr operator bool() const {{ return V; }}\n}};\n\
+                 template <class T> struct P : Bool<__is_complete_type(T)> {{}};\n{helper}\n\
+                 template <class T> struct SA {{\n  static_assert({condition}, \"\");\n  \
+                 static constexpr int n = 1;\n}};\n\
+                 template <class T> concept First = SA<T>::n == 1;\nbool b = First<R>;\n"
+            );
+            let tag = format!("reached-assert-{n}-{level}");
+            let out = text(&scratch(&tag), level, &source);
+            assert_eq!(state(&out, "sat:First@", &tag), (0, true), "{tag}: {}", out.dump);
+            let of = |l: &&str| l.starts_with("keys  key=sat:First@") && l.contains(" exempt=");
+            let said: Vec<&str> = out.dump.lines().filter(of).collect();
+            assert_eq!(said.len(), 1, "{tag}: {}", out.dump);
+            assert!(said[0].ends_with(" exempt=static-assert:1"), "{tag}: {said:?}");
+        }
+    }
+}

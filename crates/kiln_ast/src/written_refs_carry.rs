@@ -304,7 +304,6 @@ fn groups_ok(s: &WrittenRefsSection) -> bool {
 }
 
 impl WrittenRefs {
-    #[allow(clippy::too_many_lines, reason = "packs all written-reference table sections")]
     /// The skip records by key id, and their pool in the same order.
     fn skips_section(&self) -> (Vec<(SubstKeyId, KeySkipRec)>, Vec<SkippedName>) {
         let mut records = sorted(&self.subst.key_skips);
@@ -316,6 +315,7 @@ impl WrittenRefs {
         (records, names)
     }
 
+    #[allow(clippy::too_many_lines, reason = "packs all written-reference table sections")]
     fn section(&self) -> WrittenRefsSection {
         let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
         let mut token_less = Vec::with_capacity(self.token_less_len());
@@ -1010,8 +1010,6 @@ impl WrittenRefs {
         })
     }
 
-    /// The sparse evidence of failed or divergent attempts. The common
-    /// key, row and delegation ranges were checked by the caller.
     /// What the keys skipped and left out (§18.14.15, §18.14.11): one record
     /// a key, none of them empty, the records' runs tiling the pool, a charge
     /// that the key's account and its counted places cover.
@@ -1049,6 +1047,8 @@ impl WrittenRefs {
         Ok(())
     }
 
+    /// The sparse evidence of failed or divergent attempts. The common
+    /// key, row and delegation ranges were checked by the caller.
     fn check_subst_attempts(s: &WrittenRefsSection) -> Result<(), &'static str> {
         let key = |id: SubstKeyId| s.subst_keys.get(id.index());
         let failures = &s.subst_key_failures;

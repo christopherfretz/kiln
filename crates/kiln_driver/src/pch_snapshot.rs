@@ -2908,7 +2908,7 @@ mod changed_file_tests {
     #[test]
     #[allow(clippy::too_many_lines, reason = "builds, restores, and checks real PCH snapshot")]
     fn deduction_region_coordinates_survive_real_pch_restore() {
-        use kiln_ast::written_refs::{RegionPart, SubstKind};
+        use kiln_ast::written_refs::{KeySkips, RegionPart, SubstKind};
 
         use super::{Capture, open};
         use crate::SharedWriter;
@@ -3036,7 +3036,6 @@ long trigger_consumer() {
         let refs = &ast.written_refs;
         let mut got = std::collections::BTreeMap::new();
         for (id, k) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
-            assert_eq!(k.unaccounted(), Some(0));
             let tname = ast
                 .decls
                 .get(k.template)
@@ -3044,6 +3043,17 @@ long trigger_consumer() {
                 .as_ident()
                 .map(|s| ast.symbols().as_str(s).to_owned())
                 .unwrap_or_default();
+            // `req_fn` skipped the requires-clause, which names `T::req_ok`;
+            // what the others skipped is the plain `T t`, which does not
+            // count (WP-5745). Nothing else is missing in any of them.
+            let skips = refs.subst_skips(ast, id);
+            let count = |f: &dyn Fn(&KeySkips) -> u32| skips.as_ref().map_or(0, f);
+            let skipped = count(&|s| s.skipped.unwrap());
+            let plain = count(&|s| s.parameter_only);
+            assert_eq!(skipped, u32::from(tname == "req_fn"), "{tname}");
+            assert_eq!(plain, u32::from(!matches!(&*tname, "param_fn" | "trail_fn")), "{tname}");
+            assert_eq!(k.unaccounted(), Some(skipped as u16), "{tname}");
+            assert_eq!(refs.subst_lookup_account(id), Some(0), "{tname}");
             let region: Vec<_> = refs
                 .subst_region(ast, id)
                 .map(|(e, p, i)| {

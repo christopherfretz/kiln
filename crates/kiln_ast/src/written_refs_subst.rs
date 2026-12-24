@@ -3582,8 +3582,8 @@ impl WrittenRefs {
     }
 
     /// The header line of key `id`'s block: `keys  <key> rows=<n>
-    /// unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>][ parameter-only=<p>]
-    /// cert=<0|1>`.
+    /// unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>][ parameter-only=<p>][
+    /// behind-failure=<b>] cert=<0|1>`.
     fn key_header_line(&self, id: SubstKeyId, key: &str, certified: bool) -> String {
         let k = self.subst_key(id);
         let mut l = format!("keys  {key} rows={}", k.rows.1);
@@ -3605,13 +3605,17 @@ impl WrittenRefs {
         if plain != 0 {
             let _ = write!(l, " parameter-only={plain}");
         }
+        let behind = self.subst_behind_failure(id);
+        if behind != 0 {
+            let _ = write!(l, " behind-failure={behind}");
+        }
         let _ = write!(l, " cert={}", u8::from(certified));
         l.push('\n');
         l
     }
 
     /// The `keys` block (§18.14.6, WP-4245 §5.5), after the entries: per key
-    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>][ parameter-only=<p>] cert=<0|1>`
+    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>][ parameter-only=<p>][ behind-failure=<b>] cert=<0|1>`
     /// (`unaccounted=?` when no account is available; `cert` the consumer's
     /// verdict, [`Self::subst_certified`]), then one line per slot
     /// of its root (`root[<i>]=<text>`, as written: [`Self::write_root_slot`]);

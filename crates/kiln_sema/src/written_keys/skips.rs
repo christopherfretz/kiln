@@ -13,10 +13,10 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
 use kiln_ast::types::{ArgView, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    DeductionExtra, DeductionStep, ExemptReach, ExemptReason, FailReason, REF_BUILTIN,
-    REF_DEPENDENT, RefRole, RegionPart, RegionSpan, SPEC_BUILTIN, SUBST_NO_ACCOUNT, SkipReason,
-    SkippedName, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, WrittenRefId,
-    WrittenRefs,
+    DeductionExtra, DeductionStep, ExemptReach, ExemptReason, FailReason, QualLink, REF_BUILTIN,
+    REF_DEPENDENT, REF_UNRESOLVED, RefRole, RegionPart, RegionSpan, SPEC_BUILTIN, SUBST_NO_ACCOUNT,
+    SkipReason, SkippedName, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome,
+    WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
@@ -65,6 +65,19 @@ impl Sema<'_, '_> {
         }
         let Some(id) = self.written_key_scope() else { return };
         self.key_scopes.scopes[id.0 as usize].events.push(ScopeEvent::Skipped(e, reason, whole));
+    }
+
+    /// Notes on the recording key scope that requires-expression `e` failed
+    /// at the requirement that begins at `from` (none when that is not
+    /// known). `left`: requirements stand behind it.
+    pub(crate) fn note_skipped_requirements(&mut self, e: ExprId, from: Option<Loc>, left: bool) {
+        if self.key_scopes.scopes.is_empty() {
+            return;
+        }
+        let Some(id) = self.written_key_scope() else { return };
+        let events = &mut self.key_scopes.scopes[id.0 as usize].events;
+        events.extend(from.map(ScopeEvent::SkipFrom));
+        events.push(ScopeEvent::Skipped(e, SkipReason::Unknown, left));
     }
 
     /// Notes that `part` of the signature of the open deduction (parameter
@@ -119,7 +132,7 @@ impl Sema<'_, '_> {
         };
         if self.in_enclosing_template(template)
             || !self.ast.exprs.get(self.ignore_parens(e)).is_instantiation_dependent()
-            || !self.only_dependent_names(region, self.expr_range(e))
+            || !self.only_dependent_names(region, self.whole_range(e))
         {
             return false;
         }
@@ -154,7 +167,7 @@ impl Sema<'_, '_> {
                     let body =
                         concept.and_then(|d| self.ast.template_info(d)).and_then(|i| i.constraint);
                     let (Some(d), Some(c)) = (concept, body) else { return false };
-                    if !self.only_dependent_names(d, self.expr_range(c)) {
+                    if !self.only_dependent_names(d, self.whole_range(c)) {
                         return false;
                     }
                     stack.push(c);
@@ -317,7 +330,7 @@ impl Sema<'_, '_> {
             .events
             .iter()
             .filter_map(|&e| match e {
-                ScopeEvent::Skipped(e, ..) => Some(self.expr_range(e).lo),
+                ScopeEvent::Skipped(e, ..) => Some(self.whole_range(e).lo),
                 ScopeEvent::SkippedAt(at, _) => Some(at),
                 _ => None,
             })
@@ -379,6 +392,20 @@ impl Sema<'_, '_> {
 
         // Entry -> its reason and whether the account counts it already.
         let mut names: BTreeMap<WrittenRefId, (SkipReason, bool)> = BTreeMap::new();
+        // Whether the failure is on record: a row of the key binds the name
+        // that failed, or the key it failed through is in the table.
+        let recorded = failed
+            && failure.is_some_and(|f| match f.entry {
+                Some(w) => s.rows.iter().any(|r| r.entry == w),
+                None => s
+                    .delegations
+                    .get(usize::from(f.child))
+                    .and_then(|&d| refs.subst_delegation_key(d))
+                    .is_some_and(|k| refs.subst_fail(k).is_some()),
+            });
+        let origin = if recorded { self.failure_origin(s, failure) } else { None };
+        let origin = origin.and_then(|f| f.reason.diag());
+        let ends_pack = origin.is_some_and(ends_a_pack);
         let mut gap: FxHashSet<WrittenRefId> = FxHashSet::default();
         let mut put = |w: WrittenRefId, counted: bool| {
             if seen_of(w).looked() {
@@ -399,6 +426,28 @@ impl Sema<'_, '_> {
         for (w, slot) in names.iter_mut().filter(|(w, _)| later.contains(w)) {
             debug_assert!(!seen_of(*w).looked());
             slot.0 = SkipReason::RestOfDeclaration;
+        }
+
+        // What needs the operand that failed.
+        let around = if origin.is_some_and(|d| ends_a_pack(d) || is_deleted_call(d))
+            && (names.values().any(|(_, counted)| !counted)
+                || s.events.iter().any(|e| matches!(e, ScopeEvent::Skipped(..))))
+        {
+            self.lookups_around_failure(s, failure)
+        } else {
+            FxHashSet::default()
+        };
+        let needs_failed = |w: WrittenRefId| {
+            let r = refs.get(w);
+            matches!(r.role, RefRole::Operator | RefRole::Expr)
+                && around.contains(&(r.range.lo, r.role == RefRole::Operator))
+        };
+        let mut left: FxHashSet<WrittenRefId> = FxHashSet::default();
+        for (&w, slot) in names.iter_mut() {
+            if !slot.1 && slot.0 == SkipReason::Unknown && needs_failed(w) {
+                slot.0 = SkipReason::NeedsFailedOperand;
+                left.insert(w);
+            }
         }
 
         // Elements after the failed one of a pack expansion.
@@ -426,38 +475,38 @@ impl Sema<'_, '_> {
             if is_failure {
                 gap.remove(&w);
             }
-            names.insert(w, (r, is_failure && account.reach_short.contains(&w)));
+            let counted = is_failure && account.reach_short.contains(&w);
+            let claimed = r != SkipReason::PackElement || (ends_pack && !counted);
+            names.insert(w, (if claimed { r } else { SkipReason::Unknown }, counted));
         }
 
         // Operands left out.
         let mut operands: Vec<SkippedName> = Vec::new();
         let mut assigned: FxHashSet<WrittenRefId> = FxHashSet::default();
         let mut done: FxHashSet<ExprId> = FxHashSet::default();
-        let mut failed_at: Option<Loc> = None;
+        let mut from: Option<Loc> = None;
         for &ev in &s.events {
             let (e, reason, whole) = match ev {
                 ScopeEvent::Skipped(e, reason, whole) => (e, reason, whole),
                 ScopeEvent::SkippedAt(at, reason) => {
+                    let claimed = reason != SkipReason::PackElement || ends_pack;
+                    let reason = if claimed { reason } else { SkipReason::Unknown };
                     if !operands.iter().any(|o| o.at == at) {
                         operands.push(SkippedName::operand(at, reason));
                     }
                     continue;
                 }
-                ScopeEvent::FailedLookup(w) | ScopeEvent::FailedSite(w) => {
-                    failed_at = Some(self.name_end(refs.get(w).range));
-                    continue;
-                }
-                ScopeEvent::FailedChild(i) => {
-                    failed_at =
-                        s.delegations.get(i as usize).and_then(|d| self.child_site_end(s, *d));
+                ScopeEvent::SkipFrom(at) => {
+                    from = Some(at);
                     continue;
                 }
                 _ => continue,
             };
+            let from = from.take();
             if !done.insert(e) {
                 continue;
             }
-            let range = self.expr_range(e);
+            let range = self.whole_range(e);
             let within = |w: WrittenRefId| {
                 let r = refs.get(w).range;
                 range.lo <= r.lo && r.lo <= r.hi && r.hi <= range.hi
@@ -466,12 +515,25 @@ impl Sema<'_, '_> {
             if range.lo.is_file() && range.hi.is_file() {
                 if s.kind == SubstKind::Deduction {
                     for w in self.unexplained_entries(s, within) {
-                        if !seen_of(w).looked() && !seen_of(w).not_reached {
-                            names.entry(w).or_insert((SkipReason::Unknown, false));
+                        if !seen_of(w).looked()
+                            && !seen_of(w).not_reached
+                            && !names.contains_key(&w)
+                        {
+                            let needs = needs_failed(w);
+                            if needs {
+                                left.insert(w);
+                            }
+                            let word = if needs {
+                                SkipReason::NeedsFailedOperand
+                            } else {
+                                SkipReason::Unknown
+                            };
+                            names.insert(w, (word, false));
                         }
                     }
                 }
-                for (&w, slot) in names.iter_mut().filter(|(w, _)| within(**w)) {
+                for (&w, slot) in names.iter_mut().filter(|(w, _)| within(**w) && !left.contains(w))
+                {
                     any = true;
                     slot.0 = if assigned.insert(w) { reason } else { SkipReason::Unknown };
                 }
@@ -481,21 +543,34 @@ impl Sema<'_, '_> {
             }
             if whole {
                 operands.push(SkippedName::operand(range.lo, reason));
-            } else if let Some(at) = self.parameter_behind(
-                self.region_names(s, |_, _| true).filter(|&(w, _, _)| within(w)).map(|x| x.0),
-                None,
-                failed_at.filter(|&p| range.lo <= p && p <= range.hi),
-            ) {
-                operands.push(SkippedName::operand(at, reason));
+            } else {
+                // What a lookup that took place needed was substituted
+                // before it, whatever the order of the rest is.
+                let done = self.needed_by_lookups(s, &[e], Some(range), failure);
+                let open = |w: WrittenRefId| {
+                    let at = refs.get(w).range.lo;
+                    !done.iter().any(|d| d.lo <= at && at < d.hi)
+                };
+                if let Some(at) = self.parameter_behind(
+                    self.region_names(s, |_, _| true)
+                        .map(|x| x.0)
+                        .filter(|&w| within(w) && open(w)),
+                    None,
+                    from.filter(|&p| range.lo <= p && p <= range.hi),
+                ) {
+                    operands.push(SkippedName::operand(at, reason));
+                }
             }
         }
         if failed && s.kind != SubstKind::Satisfaction {
-            let taken: FxHashSet<WrittenRefId> = names.keys().copied().collect();
+            // An operand beside one that failed has its own place.
+            let taken: FxHashSet<WrittenRefId> =
+                names.keys().copied().filter(|w| !left.contains(w)).collect();
             operands.extend(self.plain_parts_behind(s, failure, &taken));
         }
 
         out.charged = u16::try_from(
-            names.values().filter(|(_, counted)| !counted).count()
+            names.values().filter(|(r, counted)| !counted && r.counts()).count()
                 + operands.iter().filter(|o| o.reason.counts()).count(),
         )
         .unwrap_or(u16::MAX);
@@ -680,7 +755,14 @@ impl Sema<'_, '_> {
         }
         let refs = &self.ast.written_refs;
         let end = failure.and_then(|f| match f.entry {
-            Some(w) => Some(self.name_end(refs.get(w).range)),
+            // Only the arguments behind a type's name are substituted
+            // before its lookup.
+            Some(w)
+                if matches!(refs.get(w).role, RefRole::Type | RefRole::Template | RefRole::Nns) =>
+            {
+                Some(self.name_end(refs.get(w).range))
+            }
+            Some(w) => Some(refs.get(w).range.hi),
             None => {
                 s.delegations.get(usize::from(f.child)).and_then(|d| self.child_site_end(s, *d))
             }
@@ -705,6 +787,11 @@ impl Sema<'_, '_> {
         // The given arguments went into the signature and what came after it
         // failed: the call does not match, or the constraints do not hold.
         let in_signature = failure.is_none_or(|f| f.reason == FailReason::CONSTRAINT);
+        let mut reorders: Option<bool> = None;
+        let region = self
+            .written_key_pattern_region(s.region_decl, s.kind)
+            .unwrap_or_else(|| WrittenRefs::subst_written_decl(&self.ast, s.region_decl));
+        let mut needed: Option<Vec<Span>> = None;
         let mut out = Vec::new();
         for ((part, index), names) in parts {
             if names.iter().any(|w| taken.contains(w)) {
@@ -713,31 +800,60 @@ impl Sema<'_, '_> {
             let later = extra
                 .zip(RegionPart::from_u8(part))
                 .is_some_and(|(x, p)| self.is_rest_of_declaration(decl, (p, index), x, failed));
-            let from = if later { None } else { end };
+            let from = if later {
+                None
+            } else {
+                end.filter(|&at| {
+                    let lo = names.iter().map(|&w| refs.get(w).range.lo).min();
+                    let hi = names.iter().map(|&w| refs.get(w).range.hi).max();
+                    lo.zip(hi).is_none_or(|(lo, hi)| {
+                        at <= lo
+                            || !(*reorders.get_or_insert_with(|| self.ast.pattern_reorders(region))
+                                || self.order_is_reversed(lo, at.min(hi)))
+                    })
+                })
+            };
             // The given arguments are in the signature already, unless that
             // substitution is what failed.
             let given = extra
                 .filter(|x| {
                     x.step != DeductionStep::Explicit
                         && (x.step != DeductionStep::Deduce || in_signature)
-                        && matches!(
-                            RegionPart::from_u8(part),
-                            Some(RegionPart::ParamType | RegionPart::ReturnType)
-                        )
+                        && match RegionPart::from_u8(part) {
+                            Some(RegionPart::ParamType) => true,
+                            // A trailing one is left for the final step.
+                            Some(RegionPart::ReturnType) => !self.returns_trailing(decl),
+                            _ => false,
+                        }
                 })
                 .map_or(0, |x| u16::from(x.explicit_count));
-            if let Some(at) = self.parameter_behind(names.into_iter(), Some((own, given)), from) {
-                let reason = if RegionPart::from_u8(part)
-                    .is_some_and(|p| self.is_parameter_only(decl, p, index))
-                {
-                    SkipReason::ParameterOnly
-                } else if later && stops {
-                    SkipReason::RestOfDeclaration
-                } else {
-                    SkipReason::Unknown
+            let first = |names: &[WrittenRefId]| {
+                self.parameter_behind(names.iter().copied(), Some((own, given)), from)
+            };
+            let Some(mut at) = first(&names) else { continue };
+            // What a lookup needed is no open place, wherever it stands.
+            let done = needed.get_or_insert_with(|| {
+                self.needed_by_lookups(s, &self.pattern_exprs(region), None, failure)
+            });
+            if !done.is_empty() {
+                let open = |w: &WrittenRefId| {
+                    let at = refs.get(*w).range.lo;
+                    !done.iter().any(|d| d.lo <= at && at < d.hi)
                 };
-                out.push(SkippedName::operand(at, reason));
+                let left: Vec<WrittenRefId> = names.iter().copied().filter(open).collect();
+                let Some(other) = first(&left) else { continue };
+                at = other;
             }
+            let reason = if RegionPart::from_u8(part)
+                .is_some_and(|p| self.is_parameter_only(decl, p, index))
+            {
+                SkipReason::ParameterOnly
+            } else if later && stops {
+                SkipReason::RestOfDeclaration
+            } else {
+                SkipReason::Unknown
+            };
+            out.push(SkippedName::operand(at, reason));
         }
         out
     }
@@ -823,10 +939,175 @@ impl Sema<'_, '_> {
         None
     }
 
+    /// The expressions written in pattern `region`, outside its body.
+    fn pattern_exprs(&self, region: DeclId) -> Vec<ExprId> {
+        let mut out = Vec::new();
+        let info = self.ast.template_info(region);
+        self.ast.decl_written_exprs(info.and_then(|i| i.pattern).unwrap_or(region), &mut out);
+        let mut params = vec![region];
+        for info in self.ast.redecls_of(region).filter_map(|r| self.ast.template_info(r)) {
+            let list = self.ast.templates.param_list(info.params).params;
+            params.extend(self.ast.lists.iter::<DeclId>(list));
+        }
+        for p in params {
+            if self.ast.decls.get(p).kind() == DeclKind::NonTypeTemplateParm
+                && let Some(ty) = self.ast.decls.get(p).ty()
+            {
+                self.ast.types.written_exprs(ty, &mut out);
+            }
+            if let Some(&arg) = self.ast.templates.defaults.get(p) {
+                self.ast.types.written_arg_expr(arg, &mut out);
+            }
+        }
+        out
+    }
+
+    /// The text of the expressions `roots` (in `range`, when one is given)
+    /// that the lookups of `s` needed: the qualifier of a name, the object
+    /// expression of a member, the operands of an operator, the arguments of
+    /// a call by an unqualified name that no declaration was chosen for and
+    /// of the call whose overload resolution failed. No lookup can take
+    /// place before they are substituted, so this does not rest on an order
+    /// between other parts, which the language does not give (a conversion
+    /// to a type, a trailing return type, the operand of a fold).
+    fn needed_by_lookups(
+        &self,
+        s: &KeyScope,
+        roots: &[ExprId],
+        range: Option<Span>,
+        failure: Option<SubstFail>,
+    ) -> Vec<Span> {
+        let refs = &self.ast.written_refs;
+        let mut done = Vec::new();
+        for row in &s.rows {
+            let r = refs.get(row.entry);
+            let missed = row.flags & REF_UNRESOLVED != 0;
+            if (row.entity.is_none() && !missed)
+                || range.is_some_and(|x| r.range.lo < x.lo || x.hi < r.range.hi)
+            {
+                continue;
+            }
+            let mut lo = r.range.lo;
+            let mut link = r.qualifier.link();
+            while let QualLink::Entry(q) = link {
+                lo = refs.get(q).range.lo;
+                link = refs.get(q).qualifier.link();
+            }
+            let rejected = failure.is_some_and(|f| {
+                f.entry == Some(row.entry) && f.reason.diag().is_some_and(is_failed_call)
+            });
+            let unqualified = r.role == RefRole::Expr
+                && missed
+                && lo == r.range.lo
+                && self.template_args_end(r.range.hi).is_none();
+            let node = match r.role {
+                RefRole::Expr | RefRole::Member if rejected || unqualified => {
+                    self.expr_naming(roots, r.range.lo, RefRole::Expr)
+                }
+                RefRole::Member | RefRole::Operator => self.expr_naming(roots, r.range.lo, r.role),
+                _ => None,
+            };
+            // The arguments written behind a name are not among it: only
+            // those of a type are substituted before its lookup.
+            let mut hi = match r.role {
+                RefRole::Type | RefRole::Template | RefRole::Nns => self.name_end(r.range),
+                _ => r.range.hi,
+            };
+            if let Some(x) = node.map(|x| self.whole_range(x)) {
+                lo = lo.min(x.lo);
+                if r.role != RefRole::Member || rejected {
+                    hi = hi.max(x.hi);
+                }
+            }
+            if lo.is_file() && hi.is_file() {
+                done.push(Span::new(lo, hi));
+            }
+        }
+        done
+    }
+
+    /// The expression in `roots` whose lookup is the entry at `at`: the
+    /// member access with that name, the operator with that token, the
+    /// innermost call with that name in its callee (`role` [`RefRole::Expr`]).
+    fn expr_naming(&self, roots: &[ExprId], at: Loc, role: RefRole) -> Option<ExprId> {
+        let (exprs, lists) = (&self.ast.exprs, &self.ast.lists);
+        let mut stack = roots.to_vec();
+        let mut seen: FxHashSet<ExprId> = FxHashSet::default();
+        let mut call: Option<(ExprId, Span)> = None;
+        while let Some(e) = stack.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            let n = exprs.get(e);
+            let kids = exprs.children(e, lists);
+            match (role, n.kind()) {
+                (RefRole::Member, ExprKind::MemberExpr | ExprKind::CXXDependentScopeMemberExpr) => {
+                    let base = kids.first().map(|&b| self.whole_range(b).hi);
+                    if base.is_some_and(|hi| hi <= at) && at <= self.whole_range(e).hi {
+                        return Some(e);
+                    }
+                }
+                (
+                    RefRole::Operator,
+                    ExprKind::BinaryOperator
+                    | ExprKind::CompoundAssignOperator
+                    | ExprKind::UnaryOperator
+                    | ExprKind::CXXOperatorCallExpr,
+                ) if n.loc() == at => return Some(e),
+                (RefRole::Expr, ExprKind::CallExpr | ExprKind::CXXMemberCallExpr) => {
+                    if let Some(f) = kids.first().map(|&f| self.whole_range(f))
+                        && f.lo <= at
+                        && at < f.hi
+                        && call.is_none_or(|(_, x)| f.hi < x.hi)
+                    {
+                        call = Some((e, f));
+                    }
+                }
+                _ => {}
+            }
+            stack.extend(kids);
+            self.ast.expr_written_exprs(e, &mut stack);
+        }
+        call.map(|x| x.0)
+    }
+
     /// The end of the name at `range`, with the template argument list
     /// written behind it.
     fn name_end(&self, range: Span) -> Loc {
         self.template_args_end(range.hi).unwrap_or(range.hi)
+    }
+
+    /// Whether function template `decl` has a trailing return type.
+    fn returns_trailing(&self, decl: DeclId) -> bool {
+        self.ast
+            .template_info(decl)
+            .and_then(|i| i.pattern)
+            .and_then(|f| self.ast.decls.get(f).ty())
+            .and_then(|t| self.ast.types.proto_of(t.ty()))
+            .is_none_or(|p| p.info().trailing_return())
+    }
+
+    /// Whether the text between `lo` and `at`, two places in one part of a
+    /// signature, shows one of the forms of
+    /// [`kiln_ast::Ast::pattern_reorders`], which is asked first: a second
+    /// look, by the text alone, for a form that no walk of the tree reaches.
+    /// `f()->x` reads as one too, which only counts more.
+    fn order_is_reversed(&self, lo: Loc, at: Loc) -> bool {
+        let sm = self.diags.sm();
+        let (Some((file, a)), Some((other, b))) = (sm.offset_of(lo), sm.offset_of(at)) else {
+            return true;
+        };
+        if file != other || b < a {
+            return true;
+        }
+        let text: Vec<u8> = sm.text(file).as_bytes()[a as usize..b as usize]
+            .iter()
+            .copied()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
+        [&b")->"[..], b"][", b"__builtin_convertvector", b",...,"]
+            .iter()
+            .any(|p| text.windows(p.len()).any(|w| w == *p))
     }
 
     /// The end of the first template-id in the region of `s` that names the
@@ -950,21 +1231,165 @@ impl Sema<'_, '_> {
             }
             _ => false,
         };
-        let Some(f) = failure else { return false };
+        self.failure_origin(s, failure).is_some_and(missing_type)
+    }
+
+    /// The origin of `failure` of `s`, followed down the keys it failed
+    /// through; `None` when one of them is not in the table.
+    fn failure_origin(&self, s: &KeyScope, failure: Option<SubstFail>) -> Option<SubstFail> {
+        let refs = &self.ast.written_refs;
+        let f = failure?;
         if f.child == SubstFail::NO_CHILD {
-            return missing_type(f);
+            return Some(f);
         }
         let mut next =
             s.delegations.get(usize::from(f.child)).and_then(|&d| refs.subst_delegation_key(d));
         for _ in 0..64 {
-            let Some(id) = next else { return false };
-            let Some(f) = refs.subst_fail(id) else { return false };
+            let id = next?;
+            let f = refs.subst_fail(id)?;
             if f.child == SubstFail::NO_CHILD {
-                return missing_type(f);
+                return Some(f);
             }
             next = refs.subst_fail_child_key(id);
         }
-        false
+        None
+    }
+
+    /// [`Sema::expr_range`] of `e`, up to the end of its last operand: the
+    /// `)` of `sizeof (x)` is not stored, and the range of the expression, or
+    /// of one that ends with it, would stop at `sizeof`.
+    fn whole_range(&self, e: ExprId) -> Span {
+        let mut r = self.expr_range(e);
+        let mut last = e;
+        while self.ast.exprs.end_loc(last).is_none()
+            && let Some(&kid) = self.ast.exprs.children(last, &self.ast.lists).last()
+        {
+            last = kid;
+            let hi = self.expr_range(kid).hi;
+            if r.hi.is_file() && hi.is_file() {
+                r.hi = r.hi.max(hi);
+            }
+        }
+        r
+    }
+
+    /// The lookups that cannot take place without the operand that failed:
+    /// the operator tokens (`true`) and the unqualified names called
+    /// (`false`) of every expression with the failure of `s` inside one of
+    /// its operands or arguments, at any depth. A closed list of
+    /// expressions: a failure inside a lambda, a statement expression or a
+    /// requires-expression does not end what is around it. Empty when the
+    /// place of the failure is not known for certain.
+    fn lookups_around_failure(
+        &self,
+        s: &KeyScope,
+        failure: Option<SubstFail>,
+    ) -> FxHashSet<(Loc, bool)> {
+        let mut out = FxHashSet::default();
+        let refs = &self.ast.written_refs;
+        let at = failure.and_then(|f| match f.entry {
+            Some(w) => Some(refs.get(w).range.lo),
+            None => s.delegations.get(usize::from(f.child)).and_then(|d| self.only_site_of(s, *d)),
+        });
+        let Some(at) = at.filter(|at| at.is_file()) else { return out };
+        let region = self
+            .written_key_pattern_region(s.region_decl, s.kind)
+            .unwrap_or_else(|| WrittenRefs::subst_written_decl(&self.ast, s.region_decl));
+        let mut roots = self.pattern_exprs(region);
+        roots.extend(s.events.iter().filter_map(|&ev| match ev {
+            ScopeEvent::Skipped(e, ..) => Some(e),
+            _ => None,
+        }));
+        let (exprs, lists) = (&self.ast.exprs, &self.ast.lists);
+        let holds = |e: ExprId| {
+            let r = self.whole_range(e);
+            r.lo <= at && at < r.hi.max(r.lo.with_offset(1))
+        };
+        let mut seen: FxHashSet<ExprId> = FxHashSet::default();
+        // An expression around the failure, with the lookups outside it. A
+        // root can be part of another: the outer one comes first.
+        roots.retain(|&e| holds(e));
+        roots.sort_by_key(|&e| {
+            let r = self.whole_range(e);
+            (r.lo, std::cmp::Reverse(r.hi))
+        });
+        let mut work: Vec<(ExprId, Vec<(Loc, bool)>)> =
+            roots.into_iter().rev().map(|e| (e, Vec::new())).collect();
+        while let Some((e, mut around)) = work.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            let n = exprs.get(e);
+            let kids = exprs.children(e, lists);
+            let mut inner: Vec<ExprId> = kids.clone();
+            self.ast.expr_written_exprs(e, &mut inner);
+            inner.retain(|&k| holds(k));
+            if inner.is_empty() {
+                out.extend(around);
+                continue;
+            }
+            match n.kind() {
+                ExprKind::BinaryOperator
+                | ExprKind::CompoundAssignOperator
+                | ExprKind::UnaryOperator
+                | ExprKind::CXXOperatorCallExpr => around.push((n.loc(), true)),
+                ExprKind::CallExpr => {
+                    if let Some(&f) = kids.first()
+                        && !holds(f)
+                        && exprs.get(f).kind() == ExprKind::UnresolvedLookupExpr
+                    {
+                        around.push((self.whole_range(f).lo, false));
+                    }
+                }
+                ExprKind::ParenExpr
+                | ExprKind::ConditionalOperator
+                | ExprKind::BinaryConditionalOperator
+                | ExprKind::ArraySubscriptExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::MemberExpr
+                | ExprKind::CXXDependentScopeMemberExpr
+                | ExprKind::UnresolvedMemberExpr
+                | ExprKind::DependentScopeDeclRefExpr
+                | ExprKind::UnresolvedLookupExpr
+                | ExprKind::DeclRefExpr
+                | ExprKind::ParenListExpr
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::CStyleCastExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::CXXStaticCastExpr
+                | ExprKind::CXXConstCastExpr
+                | ExprKind::CXXReinterpretCastExpr
+                | ExprKind::CXXDynamicCastExpr
+                | ExprKind::CXXUnresolvedConstructExpr
+                | ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXScalarValueInitExpr
+                | ExprKind::InitListExpr
+                | ExprKind::CXXNewExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::TypeTraitExpr
+                | ExprKind::ConceptSpecializationExpr => {}
+                _ => around.clear(),
+            }
+            work.extend(inner.into_iter().map(|k| (k, around.clone())));
+        }
+        out
+    }
+
+    /// Where the template of child key `d` is named in the region of `s`,
+    /// when it is named there once.
+    fn only_site_of(&self, s: &KeyScope, d: SubstDelegation) -> Option<Loc> {
+        let refs = &self.ast.written_refs;
+        let of = |t: DeclId| self.ast.first(WrittenRefs::subst_written_decl(&self.ast, t));
+        let want = of(d.template);
+        let mut sites = self
+            .region_names(s, |_, _| true)
+            .map(|(w, _, _)| refs.get(w))
+            .filter(|r| r.entity.is_some_and(|e| of(e) == want))
+            .map(|r| r.range.lo);
+        let first = sites.next()?;
+        sites.all(|x| x == first).then_some(first)
     }
 
     /// Whether parameter `index` of function template `decl` is a pack.
@@ -1076,6 +1501,58 @@ fn failed_part(s: &KeyScope) -> Option<(RegionPart, u16)> {
     })
 }
 
+/// Whether `diag` says that overload resolution chose no usable function
+/// for a call: its arguments were substituted by then.
+fn is_failed_call(diag: DiagId) -> bool {
+    matches!(
+        diag,
+        DiagId::sema_ovl_no_viable_function_in_call
+            | DiagId::sema_ovl_no_viable_member_function_in_call
+            | DiagId::sema_ovl_ambiguous_call
+            | DiagId::sema_ovl_ambiguous_member_call
+            | DiagId::sema_call_deleted_function
+            | DiagId::sema_use_deleted_function
+            | DiagId::sema_ovl_deleted_member_call
+    )
+}
+
+/// Whether a failure with `diag` ends the expression or the pack expansion
+/// it stands in for every supported compiler, a deleted function apart (clang
+/// goes on behind one). A closed list, each kind shown by a program for each
+/// compiler (spec/ast.md §18.14.15): a type, a name or an operator that is
+/// not there and a call that no function, or no single one, takes. Not on it:
+/// a name that is not accessible, a narrowing conversion, an array of size
+/// zero.
+fn ends_a_pack(diag: DiagId) -> bool {
+    matches!(
+        diag,
+        DiagId::sema_typename_nested_not_found
+            | DiagId::sema_typename_nested_not_found_enable_if
+            | DiagId::sema_typename_nested_not_found_requirement
+            | DiagId::sema_nested_name_spec_non_tag
+            | DiagId::sema_no_member
+            | DiagId::sema_undeclared_var_use
+            | DiagId::sema_ovl_no_viable_function_in_call
+            | DiagId::sema_ovl_ambiguous_call
+            | DiagId::sema_ovl_ambiguous_member_call
+            | DiagId::sema_call_too_few_args
+            | DiagId::sema_indirection_requires_pointer
+            | DiagId::sema_invalid_operands
+            | DiagId::sema_no_subscript_operator
+            | DiagId::sema_no_call_operator
+    )
+}
+
+/// Whether `diag` says that a call chose a deleted function.
+fn is_deleted_call(diag: DiagId) -> bool {
+    matches!(
+        diag,
+        DiagId::sema_call_deleted_function
+            | DiagId::sema_use_deleted_function
+            | DiagId::sema_ovl_deleted_member_call
+    )
+}
+
 /// Whether `r` binds its entry for concrete arguments.
 fn is_bound_row(r: &kiln_ast::written_refs::SubstRef) -> bool {
     use kiln_ast::written_refs::{SUBST_DEPENDENT, SUBST_EXPANDED};
@@ -1129,15 +1606,25 @@ impl Sema<'_, '_> {
     }
 
     /// The substitution `target` was committed or used: it is noted when it
-    /// happens at an exempt place.
+    /// happens at an exempt place. Around a scope that began at one, it is
+    /// kept in case that scope closes without a key ([`Self::pass_exempt`]).
     pub(super) fn note_exempt_reach(&mut self, target: SubstDelegation) {
+        let ks = &self.key_scopes;
+        if ks.no_value_extents.is_empty() && ks.member_aliases.is_empty() {
+            return;
+        }
         if let Some((scope, reason)) = self.exempt_place() {
             self.key_scopes.scopes[scope].add_exempt(ExemptReach { target, reason });
+        } else if let Some(s) = self.key_scopes.scopes.last_mut()
+            && !s.keyless.contains(&target)
+        {
+            s.keyless.push(target);
         }
     }
 
     /// Scope `s` closed without a key: what it noted belongs to the scope
-    /// around it, and at an exempt place everything `s` relied on does.
+    /// around it, and at an exempt place everything `s` relied on does,
+    /// itself or through further scopes without a key.
     pub(super) fn pass_exempt(&mut self, s: &KeyScope) {
         if s.exempt.is_empty()
             && self.key_scopes.no_value_extents.is_empty()
@@ -1145,9 +1632,14 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        if let Some((scope, reason)) = self.exempt_place() {
-            for &target in &s.delegations {
+        let place = self.exempt_place();
+        for &target in s.delegations.iter().chain(&s.keyless) {
+            if let Some((scope, reason)) = place {
                 self.key_scopes.scopes[scope].add_exempt(ExemptReach { target, reason });
+            } else if let Some(around) = self.key_scopes.scopes.last_mut()
+                && !around.keyless.contains(&target)
+            {
+                around.keyless.push(target);
             }
         }
         if let Some(around) = self.key_scopes.scopes.last_mut() {

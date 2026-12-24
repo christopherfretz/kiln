@@ -54,17 +54,22 @@ pub enum SkipReason {
     RestOfTrial = 11,
     /// The rest of a deduction. Reserved.
     RestOfDeduction = 12,
-    /// Later parameters and default template arguments. Reserved.
+    /// A later part of the declaration of a function template, for the closed
+    /// list of failures and forms of spec/ast.md §18.14.15.
     RestOfDeclaration = 13,
     /// A part behind a failure that is nothing but a template parameter with
     /// `const`, `volatile`, pointers and references around it. It names no
     /// entity and instantiates nothing, so it is listed and not counted.
     ParameterOnly = 14,
+    /// The lookup of an operator, or of the unqualified name of a call, with
+    /// the recorded failure inside one of its operands or arguments: without
+    /// that operand there is nothing to look up for.
+    NeedsFailedOperand = 15,
 }
 
 impl SkipReason {
     /// Every reason, by discriminant.
-    pub const ALL: [SkipReason; 15] = [
+    pub const ALL: [SkipReason; 16] = [
         Self::Unknown,
         Self::PackElement,
         Self::Conjunct,
@@ -80,6 +85,7 @@ impl SkipReason {
         Self::RestOfDeduction,
         Self::RestOfDeclaration,
         Self::ParameterOnly,
+        Self::NeedsFailedOperand,
     ];
 
     /// The reason of discriminant `b`.
@@ -88,9 +94,18 @@ impl SkipReason {
     }
 
     /// Whether a place skipped for this reason counts as skipped: not when
-    /// nothing in it could be looked up or instantiated.
+    /// nothing in it could be looked up or instantiated, nor when it stands
+    /// behind a recorded failure that ends the substitution for every
+    /// supported compiler ([`Self::is_behind_failure`]).
     pub const fn counts(self) -> bool {
-        !matches!(self, Self::ParameterOnly)
+        !matches!(self, Self::ParameterOnly) && !self.is_behind_failure()
+    }
+
+    /// Whether the word says that the place stands behind a failure the key
+    /// records and that no lookup in it takes place then (spec/ast.md
+    /// §18.14.15, "Behind a failure").
+    pub const fn is_behind_failure(self) -> bool {
+        matches!(self, Self::PackElement | Self::RestOfDeclaration | Self::NeedsFailedOperand)
     }
 
     /// The word the dump prints.
@@ -111,6 +126,7 @@ impl SkipReason {
             Self::RestOfDeduction => "rest-of-deduction",
             Self::RestOfDeclaration => "rest-of-declaration",
             Self::ParameterOnly => "parameter-only",
+            Self::NeedsFailedOperand => "needs-failed-operand",
         }
     }
 }
@@ -224,6 +240,10 @@ pub struct KeySkips {
     /// ([`SkipReason::ParameterOnly`]). They are not in `skipped` and do not
     /// keep a key from being certified.
     pub parameter_only: u32,
+    /// The places left out behind a failure the key records
+    /// ([`SkipReason::is_behind_failure`]). They are not in `skipped` and do
+    /// not keep a key from being certified.
+    pub behind_failure: u32,
 }
 
 impl WrittenRefs {
@@ -320,7 +340,15 @@ impl WrittenRefs {
     /// The places key `id` itself left out that are nothing but a template
     /// parameter ([`SkipReason::ParameterOnly`]).
     pub fn subst_parameter_only(&self, id: SubstKeyId) -> u32 {
-        self.subst_skipped_names(id).len() as u32 - self.subst_counted_skips(id)
+        let plain = |n: &&SkippedName| n.reason == SkipReason::ParameterOnly;
+        self.subst_skipped_names(id).iter().filter(plain).count() as u32
+    }
+
+    /// The places key `id` itself left out behind a failure it records
+    /// ([`SkipReason::is_behind_failure`]).
+    pub fn subst_behind_failure(&self, id: SubstKeyId) -> u32 {
+        let behind = |n: &&SkippedName| n.reason.is_behind_failure();
+        self.subst_skipped_names(id).iter().filter(behind).count() as u32
     }
 
     /// How many of the places key `id` itself skipped count.
@@ -342,6 +370,7 @@ impl WrittenRefs {
                 unrecorded: None,
                 reasons: Vec::new(),
                 parameter_only: 0,
+                behind_failure: 0,
             });
         }
         let names = self.subst_skipped_names(id);
@@ -353,8 +382,9 @@ impl WrittenRefs {
         counts[SkipReason::Unknown as usize] += absent;
         let skipped = self.subst_counted_skips(id) + absent;
         let parameter_only = self.subst_parameter_only(id);
+        let behind_failure = self.subst_behind_failure(id);
         let unrecorded = self.subst_unrecorded(id);
-        (skipped != 0 || unrecorded != 0 || parameter_only != 0).then(|| KeySkips {
+        (skipped + unrecorded + parameter_only + behind_failure != 0).then(|| KeySkips {
             skipped: Some(skipped),
             unrecorded: Some(unrecorded),
             reasons: SkipReason::ALL
@@ -363,6 +393,7 @@ impl WrittenRefs {
                 .map(|r| (r, counts[r as usize]))
                 .collect(),
             parameter_only,
+            behind_failure,
         })
     }
 

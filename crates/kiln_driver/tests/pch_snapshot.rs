@@ -504,9 +504,8 @@ static_assert(alignof(typename [: saved :]) == 16);
             );
             assert_eq!(note(&o), why);
             assert!(
-                o.stdout
-                    .lines()
-                    .any(|l| l.starts_with("keys  key=deduce:f(") && l.ends_with(" failed cert=1")),
+                o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:f(")
+                    && l.ends_with(" failed parameter-only=1 cert=1")),
                 "{}",
                 o.stdout
             );

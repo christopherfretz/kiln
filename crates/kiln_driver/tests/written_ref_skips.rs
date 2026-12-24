@@ -17,6 +17,8 @@ use std::process::Command;
 use scratch::scratch;
 
 const REST: &str = "rest-of-declaration";
+/// The words that do not count: spec/ast.md §18.14.15, "Behind a failure".
+const BEHIND: [&str; 3] = [REST, "pack-element-after-failed", "needs-failed-operand"];
 
 /// `Trap<T>` is a hard error when it is instantiated.
 const COMMON: &str = "\
@@ -53,10 +55,13 @@ struct Key {
     /// The places left out that are nothing but a template parameter, from
     /// the key's first line.
     parameter_only: u32,
+    /// The places behind the failure that do not count, from the same line.
+    behind: u32,
     skipped: Option<String>,
     unrecorded: Option<String>,
     text_only: bool,
     through: bool,
+    /// The words of all places, counted or behind the failure.
     reasons: BTreeMap<String, u32>,
     at: Vec<(String, String)>,
     /// What the certificate leaves out, by reason.
@@ -108,7 +113,12 @@ fn keys(dump: &str) -> BTreeMap<String, Key> {
         } else if let Some(k) = text("skipped-at") {
             let at = word("skipped-at").unwrap();
             let at = at.rsplit_once('/').map_or(at.as_str(), |x| x.1);
-            out.entry(k).or_default().at.push((at.to_owned(), word("reason").unwrap()));
+            let key = out.entry(k).or_default();
+            let reason = word("reason").unwrap();
+            if BEHIND.contains(&reason.as_str()) {
+                *key.reasons.entry(reason.clone()).or_default() += 1;
+            }
+            key.at.push((at.to_owned(), reason));
         } else if let Some(k) = text("skipped") {
             let key = out.entry(k).or_default();
             key.skipped = word("skipped");
@@ -120,9 +130,20 @@ fn keys(dump: &str) -> BTreeMap<String, Key> {
             key.cert = cert;
             key.unaccounted = word("unaccounted").unwrap();
             key.parameter_only = word("parameter-only").map_or(0, |n| n.parse().unwrap());
+            key.behind = word("behind-failure").map_or(0, |n| n.parse().unwrap());
         }
     }
     out
+}
+
+impl Key {
+    /// Whether the key is certified exactly when every place it left out is
+    /// behind its failure, and says how many are.
+    fn cert_fits(&self) -> bool {
+        let behind: u32 = BEHIND.iter().filter_map(|w| self.reasons.get(*w)).sum();
+        let all = self.reasons.values().sum::<u32>();
+        self.behind == behind && (self.cert == "1") == (all == behind)
+    }
 }
 
 /// The one key of `source` whose text holds `mark` and that skipped
@@ -135,7 +156,7 @@ fn skipping_key(tag: &str, source: &str, std: &str, level: u32, mark: &str) -> K
         .collect();
     assert_eq!(found.len(), 1, "{tag}, C++{std}, level {level}: {found:#?}\n{source}");
     let (_, key) = found.pop().unwrap();
-    assert_eq!(key.cert, "0", "{tag}: a key that skipped something is not certified");
+    assert!(key.cert_fits(), "{tag}: {key:?}");
     key
 }
 
@@ -286,7 +307,7 @@ fn rest_of_declaration_forms() {
             let found: Vec<(String, Key)> =
                 keys(&dump).into_iter().filter(|(_, v)| !v.reasons.is_empty()).collect();
             for (k, v) in &found {
-                if v.cert != "0" || !has_word(v) {
+                if v.cert != "1" || !v.cert_fits() || !has_word(v) {
                     wrong.push(format!("{tag}: {k}: {v:?}"));
                 }
             }
@@ -314,11 +335,6 @@ fn no_word_without_evidence() {
             "deleted",
             "17",
             "template <class T> int f(T t, decltype(del(t)) = 0, typename Box<T>::type * = 0);\nint x = f(1);",
-        ),
-        (
-            "private_type",
-            "17",
-            "template <class T> int f(T, typename T::type = 0, typename Box<T>::type * = 0);\nint x = f(Closed());",
         ),
         // The place that failed is where kiln stops; a compiler that narrows
         // goes on, and kiln too: the first of two failures decides.
@@ -392,8 +408,9 @@ fn no_word_without_evidence() {
                 "deduce:",
             );
             assert!(key.reasons.contains_key("unknown"), "{tag}: {key:?}");
-            // Only the pack's program has a place that is told apart.
-            let words = usize::from(name == "pack_behind_default");
+            // A place is told apart in the pack's program and, for the operator
+            // around the failure, in the one with a single parameter.
+            let words = usize::from(["pack_behind_default", "same_parameter"].contains(&name));
             assert_eq!(key.reasons.len(), 1 + words, "{tag}: {key:?}");
         }
     }
@@ -405,6 +422,16 @@ fn no_word_without_evidence() {
     );
     let key = skipping_key("skips-none-constraint", &source, "20", 19, "deduce:");
     assert!(!key.reasons.contains_key(REST), "{key:?}");
+    // Kiln goes on behind a name that is not accessible: nothing is left out.
+    let source = format!(
+        "{COMMON}{COMMON_OF_KIND}template <class T> int f(T, typename T::type = 0, typename Box<T>::type * = 0);\n\
+         int x = f(Closed());\n"
+    );
+    for level in [19, 22] {
+        let keys = keys(&dump("skips-none-private", &source, "17", level));
+        let key = only(&keys, "deduce:f(", "skips-none-private");
+        assert_eq!((key.cert.as_str(), key.at.len(), key.behind), ("1", 0, 0), "{key:?}");
+    }
 }
 
 /// A constructor template of a class template specialization, with a failed
@@ -458,7 +485,7 @@ fn names_of_the_enclosing_specialization() {
             let of = |k: &Key| k.at.iter().map(|(at, _)| at.clone()).collect::<Vec<_>>();
             let found: Vec<Key> = keys(&dump)
                 .into_iter()
-                .filter(|(k, v)| k.contains("::fref(") && v.cert == "0")
+                .filter(|(k, _)| k.contains("::fref("))
                 .map(|(_, v)| v)
                 .collect();
             let skipping: Vec<&Key> = found.iter().filter(|k| !k.reasons.is_empty()).collect();
@@ -468,8 +495,9 @@ fn names_of_the_enclosing_specialization() {
             }
             assert_eq!(skipping.len(), 1, "{tag}: {found:#?}");
             assert_eq!(of(skipping[0]), places, "{tag}");
-            assert_eq!(skipping[0].skipped.as_deref(), Some(places.len().to_string().as_str()));
-            assert!(has_word(skipping[0]), "{tag}: {:?}", skipping[0]);
+            assert_eq!(skipping[0].behind as usize, places.len(), "{tag}");
+            let fits = skipping[0].cert_fits() && has_word(skipping[0]);
+            assert!(fits, "{tag}: {:?}", skipping[0]);
         }
     }
 }
@@ -503,8 +531,8 @@ fn parameter_only_parts() {
     let mut texts = Vec::new();
     for v in plain {
         for a in ["Abstract", "Incomplete", "Hard<int>", "Open", "void", "int(int)", "int[2]"] {
-            // With the plain and the counted parts left out.
-            for (text, tag, plain, counted) in [
+            // With the plain and the behind parts left out.
+            for (text, tag, plain, behind) in [
                 (
                     "template <class T, class V> int g$N(T, Tag<V>, typename T::type * = 0, PLAIN = Any());",
                     "Tag",
@@ -534,7 +562,7 @@ fn parameter_only_parts() {
                     "{}\nint g$N(...);\nint x$N = sizeof(::g$N(1, {tag}<{a}>()));",
                     text.replace("PLAIN", v)
                 );
-                texts.push((text, plain, counted));
+                texts.push((text, plain, behind));
             }
         }
     }
@@ -544,19 +572,15 @@ fn parameter_only_parts() {
         for level in [19, 22] {
             let tag = format!("skips-plain-{std}-{level}");
             let keys = keys(&dump(&tag, &source, std, level));
-            for (n, (text, plain, counted)) in texts.iter().enumerate() {
+            for (n, (text, plain, behind)) in texts.iter().enumerate() {
                 let key = failed_deduction(&keys, n, &tag);
-                let state = (key.cert == "1", key.unaccounted.as_str(), key.parameter_only);
-                let counted_text = counted.to_string();
-                assert_eq!(
-                    state,
-                    (*counted == 0, counted_text.as_str(), *plain),
-                    "{tag}: {key:?}\n{text}"
-                );
-                assert_eq!(key.skipped.is_some(), *counted != 0, "{tag}: {text}");
+                let state =
+                    (key.cert.as_str(), key.unaccounted.as_str(), key.parameter_only, key.behind);
+                assert_eq!(state, ("1", "0", *plain, *behind), "{tag}: {key:?}\n{text}");
+                assert!(key.skipped.is_none(), "{tag}: {text}");
                 let listed = key.at.iter().filter(|(_, word)| word == "parameter-only").count();
                 assert_eq!(listed, *plain as usize, "{tag}: {text}");
-                assert_eq!(key.at.len(), listed + *counted, "{tag}: {text}");
+                assert_eq!(key.at.len(), listed + *behind as usize, "{tag}: {text}");
             }
         }
     }
@@ -565,7 +589,7 @@ fn parameter_only_parts() {
 /// Every other part that names a parameter counts, however little it needs:
 /// the definition of a plain parameter is closed.
 #[test]
-fn counted_parts() {
+fn behind_parts() {
     let texts = [
         // An array, a function type, a pointer to member.
         "template <class T> int g$N(T, typename T::type * = 0, T (*)[2] = 0);",
@@ -599,14 +623,15 @@ fn counted_parts() {
         format!("template <auto> struct Value;\ntemplate <auto> struct Pointed;\n{source}");
     for std in ["17", "23"] {
         for level in [19, 22] {
-            let tag = format!("skips-counted-{std}-{level}");
+            let tag = format!("skips-behind-{std}-{level}");
             let keys = keys(&dump(&tag, &source, std, level));
             for (n, text) in texts.iter().enumerate() {
                 let key = failed_deduction(&keys, n, &tag);
                 // The function parameter `T` behind a failed default.
                 let plain = u32::from(text.contains("class = typename"));
-                assert_eq!((key.cert.as_str(), key.parameter_only), ("0", plain), "{tag}: {text}");
-                assert!(key.reasons.values().sum::<u32>() >= 1, "{tag}: {key:?}\n{text}");
+                assert_eq!(key.parameter_only, plain, "{tag}: {text}");
+                let listed = key.reasons.values().sum::<u32>() >= 1;
+                assert!(listed && key.cert_fits(), "{tag}: {key:?}\n{text}");
             }
         }
     }
@@ -641,7 +666,7 @@ fn parameter_of_the_enclosing_template() {
 /// template's own parameter is judged like any other.
 #[test]
 fn parameter_of_the_enclosing_template_with_bad_classes() {
-    // With the plain and the counted parts.
+    // With the plain and the behind parts.
     let forms = [
         ("template <class T> static int g(T, typename T::type * = 0, S = Any());", 0, 0),
         ("template <class T> static int g(T, typename T::type * = 0, const S = Any());", 0, 0),
@@ -672,7 +697,7 @@ fn parameter_of_the_enclosing_template_with_bad_classes() {
             for level in [19, 22] {
                 let tag = format!("skips-enclosing-bad-{n}-{std}-{level}");
                 let keys = keys(&dump(&tag, &source, std, level));
-                for (i, (form, plain, counted)) in forms.iter().enumerate() {
+                for (i, (form, plain, behind)) in forms.iter().enumerate() {
                     let name = format!("deduce:M{i}<");
                     let of: Vec<&Key> = keys
                         .iter()
@@ -680,10 +705,11 @@ fn parameter_of_the_enclosing_template_with_bad_classes() {
                         .map(|(_, v)| v)
                         .collect();
                     assert_eq!(of.len(), 1, "{tag}: {form}: {of:?}");
-                    let state = (of[0].cert == "1", of[0].parameter_only, of[0].at.len());
+                    let state =
+                        (of[0].cert.as_str(), of[0].parameter_only, of[0].behind, of[0].at.len());
                     assert_eq!(
                         state,
-                        (*counted == 0, *plain, *plain as usize + *counted),
+                        ("1", *plain, *behind, (*plain + *behind) as usize),
                         "{tag}: {form}: {:?}",
                         of[0]
                     );
@@ -768,7 +794,7 @@ fn arguments_name_an_entity_at_any_depth() {
                  template <class T> struct Of {{}};\ntemplate <auto V> struct Val {{}};\n\
                  template <auto &V> struct Bound {{}};\n\
                  template <template <class> class X> struct Named {{}};\n\
-                 template <class T> int g(T, typename T::type * = 0, As<T, T> * = 0);\n\
+                 template <class T> int g(T, decltype(del(T())) * = 0, As<T, T> * = 0);\n\
                  int g(...);\nint x = sizeof(::g({arg}()));\n"
             );
             let unit = dir.join("unit.cpp");
@@ -827,8 +853,8 @@ fn nothing_skipped_is_said_of_the_key_alone() {
     for level in [19, 22] {
         for (n, (class, edge)) in classes.into_iter().enumerate() {
             let source = format!(
-                "{COMMON}template <class T, class = typename T::none, \
-                 class = typename Trap<T>::type> int g(T);\nchar g(...);\n\
+                "{COMMON}template <class T, \
+                 class = List<typename T::none, typename Trap<T>::type>> int g(T);\nchar g(...);\n\
                  template <class T> using Sk = char[sizeof(g(T()))];\n\
                  template <class T> struct J {class};\n\
                  template <class I> concept N = requires {{ typename I::a; }};\n\
@@ -881,9 +907,8 @@ fn substituted_for_a_static_assert() {
                 assert_eq!(certs("base-clause:P@"), ["0"], "{tag}: {keys:?}");
                 let first: &[&str] = if ok { &["1"] } else { &[] };
                 assert_eq!(certs("sat:First@"), first, "{tag}: {keys:?}");
-                let kept = ok || before;
-                assert_eq!(certs("sat:Later@"), [if kept { "1" } else { "0" }], "{tag}: {keys:?}");
-                let over: &[&str] = if kept { &["1"] } else { &[] };
+                assert_eq!(certs("sat:Later@"), ["1"], "{tag}: {keys:?}");
+                let over: &[&str] = if ok || before { &["1"] } else { &[] };
                 assert_eq!(certs("alias:Over@"), over, "{tag}: {keys:?}");
                 // The key that completed the class says what it leaves out.
                 for (k, v) in &keys {
@@ -953,6 +978,130 @@ fn skipped_with_given_arguments() {
     }
 }
 
+/// The other words that claim something of every compiler, each beside places
+/// of its shape that do not get it. The skipped text is a hard error when
+/// evaluated wherever it can be; g++ 13, 14 and 16.1 and clang 19 and 22
+/// accept every program but the last, where clang evaluates the element
+/// behind the failed one.
+#[test]
+fn words_of_operands_and_elements() {
+    const PACK: &str = "pack-element-after-failed";
+    const CONJUNCT: &str = "conjunct-after-unsatisfied";
+    const DISJUNCT: &str = "disjunct-after-satisfied";
+    const UNKNOWN: &str = "unknown";
+    const TT: &str = "template <class T> struct TT { using type = typename Trap<T>::type; };\n\
+                      template <> struct TT<Open> {};\n";
+    let concept = |params: &str, text: &str, args: &str| {
+        format!("template <{params}> concept C = {text};\nbool x = C<{args}>;")
+    };
+    let call = |param: &str| {
+        format!(
+            "{TT}template <class... T> int f(List<T...>, {param});\nint x = f(List<Open, int>(), 0, 0);"
+        )
+    };
+    let programs = [
+        (
+            "conjunct",
+            concept("class T", "sizeof(T) == 1 && Trap<T>::b", "int"),
+            vec![(CONJUNCT, 1)],
+        ),
+        (
+            "conjunct_requires",
+            "template <class T> requires (sizeof(T) == 1) && Trap<T>::b int f(T);\nint x = f(1);"
+                .to_owned(),
+            vec![(CONJUNCT, 1)],
+        ),
+        (
+            "disjunct",
+            concept("class T", "sizeof(T) == 4 || Trap<T>::b", "int"),
+            vec![(DISJUNCT, 1)],
+        ),
+        // A fold in the operand; the argument of a concept-id, which is
+        // substituted with the parameter mapping; the arguments of an
+        // enclosing template, substituted before the check.
+        (
+            "conjunct_fold",
+            concept("class... T", "(sizeof...(T) == 0) && (Trap<T>::b && ...)", "int"),
+            vec![(UNKNOWN, 2)],
+        ),
+        (
+            "disjunct_fold",
+            concept("class... T", "(sizeof...(T) == 1) || (Trap<T>::b && ...)", "int"),
+            vec![(UNKNOWN, 2)],
+        ),
+        (
+            "conjunct_argument",
+            format!(
+                "template <class T> concept N = sizeof(T) == 4;\n{}",
+                concept("class T", "sizeof(T) == 1 && N<typename Trap<T>::type>", "int")
+            ),
+            vec![(UNKNOWN, 1)],
+        ),
+        (
+            "disjunct_argument",
+            format!(
+                "template <class T> concept N = sizeof(T) == 4;\n{}",
+                concept("class T", "sizeof(T) == 4 || N<typename Trap<T>::type>", "int")
+            ),
+            vec![(UNKNOWN, 1)],
+        ),
+        (
+            "conjunct_member",
+            "template <class U> struct W { template <class T> requires (sizeof(T) == 1 && \
+             Trap<T>::b) int m(T); int m(...); };\nint x = W<int>().m(1);"
+                .to_owned(),
+            vec![(UNKNOWN, 1)],
+        ),
+        ("elements_of_parameters", call("typename TT<T>::type..."), vec![(PACK, 1)]),
+        (
+            "elements_of_arguments",
+            call("List<typename TT<T>::type...> * = 0, int = 0"),
+            vec![(PACK, 1)],
+        ),
+        // Outside a deduction; an expansion of two packs; a call's
+        // arguments.
+        (
+            "elements_in_a_concept",
+            format!(
+                "{TT}{}",
+                concept(
+                    "class... T",
+                    "requires { typename List<typename TT<T>::type...>; }",
+                    "Open, int"
+                )
+            ),
+            vec![(UNKNOWN, 1)],
+        ),
+        (
+            "elements_of_a_fold",
+            format!(
+                "template <class T> struct TB {{ static constexpr bool v = Trap<T>::b; }};\n\
+                 template <> struct TB<Open> {{}};\n{}",
+                concept("class... T", "(TB<T>::v && ...)", "Open, int")
+            ),
+            vec![(UNKNOWN, 2)],
+        ),
+    ];
+    let mut wrong = String::new();
+    for (tag, program, want) in &programs {
+        let source = format!("{COMMON}{COMMON_OF_KIND}{program}\n");
+        for level in [19, 22] {
+            let mark = if program.contains("int f(T") || program.contains("int f(List") {
+                "f"
+            } else {
+                "sat:"
+            };
+            let key =
+                skipping_key(&format!("skips-word-{tag}-{level}"), &source, "20", level, mark);
+            let got: Vec<(&str, u32)> = key.reasons.iter().map(|(r, &n)| (r.as_str(), n)).collect();
+            if got != *want {
+                let _ = writeln!(wrong, "{tag}, level {level}: {got:?}, expected {want:?}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
 /// A header with everything a key's record can hold, and a unit that uses
 /// its keys and makes some of its own.
 const HEADER: &str = "\
@@ -960,8 +1109,10 @@ struct A { using x = int; static constexpr bool v = false; };
 template <class T, class = typename ei<T::v>::type, class U = typename T::x> int f(T);
 template <class T, class = typename ei<T::v>::type> auto g(T) -> typename T::x;
 template <class T> int h(T, typename T::none, T *);
-int g(...); int h(...);
-template <class T> struct R { static constexpr int n = sizeof(f(T{})) + sizeof(g(T{})) + sizeof(h(T{}, 0, 0)); };
+template <class T> int hit(T);
+template <class T> auto c(T) -> decltype(typename T::none() + hit(T()));
+int g(...); int h(...); int c(...);
+template <class T> struct R { static constexpr int n = sizeof(f(T{})) + sizeof(g(T{})) + sizeof(h(T{}, 0, 0)) + sizeof(c(T{})); };
 struct Fw {};
 template <class T> struct SA { static_assert(P<T>::value, \"\"); static constexpr int n = 1; };
 template <class T> concept First = SA<T>::n == 1;
@@ -1008,6 +1159,7 @@ fn carried_through_a_header_and_a_module() {
         for holds in [
             |k: &Key| k.skipped.is_some() && !k.at.is_empty() && !k.reasons.is_empty(),
             |k: &Key| k.parameter_only != 0,
+            |k: &Key| k.behind != 0 && k.cert == "1",
             |k: &Key| k.exempt.contains_key("static-assert"),
             |k: &Key| k.exempt.contains_key("unread-member"),
         ] {
@@ -1120,4 +1272,116 @@ std::function<int(int)> f = one;
     let (ok, carried, err) = run(&[&DUMP, &[image, "-fmodule-file=m=m.pcm", "t.cpp"]]);
     assert!(ok, "{err}");
     assert!(included == carried, "module");
+}
+
+/// The constraints of two candidates differ only in an operand that is not
+/// checked, because the one to its left decides. That operand is still part
+/// of the normal form that orders the candidates ([temp.constr.order]), so
+/// an edit of a concept named only there picks the other candidate, and no
+/// row and no other key says so: it counts. clang 19 and 22 and g++ 13, 14
+/// and 16.1 read 1 before the edit and 8 after it in every form.
+const ORDERED_BY_A_SKIPPED_OPERAND: [(&str, &str); 8] = [
+    (
+        "function",
+        "template <class T> requires (P<T> || c::X<T>) char f(T);
+template <class T> requires (P<T> || c::Y<T>) long f(T);
+template <class T> using R = decltype(f(T()));",
+    ),
+    (
+        "concept",
+        "template <class T> requires L<T> char f(T);
+template <class T> requires M<T> long f(T);
+template <class T> using R = decltype(f(T()));",
+    ),
+    (
+        "abbreviated",
+        "char f(L auto);
+long f(M auto);
+template <class T> using R = decltype(f(T()));",
+    ),
+    (
+        "conjunction",
+        "template <class T> requires ((N<T> && c::X<T>) || G<T>) char f(T);
+template <class T> requires ((N<T> && c::Y<T>) || G<T>) long f(T);
+template <class T> using R = decltype(f(T()));",
+    ),
+    (
+        "partial",
+        "template <class T> struct Pr;
+template <class T> requires (P<T> || c::X<T>) struct Pr<T> { using t = char; };
+template <class T> requires (P<T> || c::Y<T>) struct Pr<T> { using t = long; };
+template <class T> using R = typename Pr<T>::t;",
+    ),
+    (
+        "size",
+        "template <class T> struct R;
+template <class T> requires (P<T> || c::X<T>) struct R<T> { char a[1]; };
+template <class T> requires (P<T> || c::Y<T>) struct R<T> { char a[8]; };",
+    ),
+    (
+        "member",
+        "template <class T> struct S {
+  char f() requires (P<T> || c::X<T>);
+  long f() requires (P<T> || c::Y<T>);
+};
+template <class T> using R = decltype(S<T>().f());",
+    ),
+    (
+        "member-template",
+        "template <class T> struct S {
+  template <class U> requires (P<U> || c::X<U>) char f(U);
+  template <class U> requires (P<U> || c::Y<U>) long f(U);
+};
+template <class T> using R = decltype(S<T>().f(T()));",
+    ),
+];
+
+#[test]
+fn a_skipped_operand_orders_the_candidates() {
+    let edit = [
+        "template <class T> concept Y = Z<T>;\ntemplate <class T> concept X = Y<T> && W<T>;",
+        "template <class T> concept X = Z<T>;\ntemplate <class T> concept Y = X<T> && W<T>;",
+    ];
+    for (name, form) in ORDERED_BY_A_SKIPPED_OPERAND {
+        for level in [19, 22] {
+            for (concepts, size) in edit.iter().zip([1, 8]) {
+                let header = format!(
+                    "namespace c {{
+template <class T> concept Z = sizeof(T) < 100;
+template <class T> concept W = sizeof(T) < 200;
+{concepts}
+}}
+template <class T> concept P = sizeof(T) > 0;
+template <class T> concept N = sizeof(T) < 1;
+template <class T> concept G = sizeof(T) == 4;
+template <class T> concept L = P<T> || c::X<T>;
+template <class T> concept M = P<T> || c::Y<T>;
+{form}
+template <class T> struct Q {{ static constexpr int v = sizeof(R<T>); }};
+"
+                );
+                let dir = scratch(&format!("skips-ordered-{name}-{level}-{size}"));
+                fs::write(dir.join("h.h"), header).unwrap();
+                fs::write(dir.join("u.cpp"), format!("static_assert(Q<int>::v == {size});\n"))
+                    .unwrap();
+                let kiln = |args: &[&[&str]]| kiln_in(&dir, level, &args.concat());
+                let included = kiln(&[&DUMP, &["-include", "h.h", "u.cpp"]]);
+                // What depends on the choice, and the constraints compared.
+                let refused = |k: &str| match name {
+                    "concept" | "abbreviated" => {
+                        ["alias:R@", "sat:L@", "sat:M@"].iter().any(|n| k.starts_with(n))
+                    }
+                    _ => true,
+                };
+                let of: Vec<_> = included.iter().filter(|(k, _)| refused(k)).collect();
+                assert!(of.len() >= 3, "{name}, level {level}: {included:#?}");
+                for (k, v) in of {
+                    assert_eq!(v.cert, "0", "{name}, level {level}, {k}: {v:?}");
+                }
+                let _ = kiln(&[&[KEYS, "-x", "c++-header", "h.h", "-o", "h.pch"]]);
+                let carried = kiln(&[&DUMP, &["-include-pch", "h.pch", "u.cpp"]]);
+                assert_eq!(included, carried, "{name}, level {level}");
+            }
+        }
+    }
 }

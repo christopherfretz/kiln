@@ -20431,7 +20431,7 @@ instantiation is a substitution, and what that looked up has its own record or
 is counted as unaccounted. `cert=1` does not say the list of places is
 complete; a key with an unplaced place is marked place-incomplete.
 
-Two kinds of substitution made by the completion of a class are exempt, as a
+Three kinds of substitution made by the completion of a class are exempt, as a
 stated limit: the key that completed the class can keep its certificate
 although an account they opened stays open.
 
@@ -20449,6 +20449,13 @@ although an account they opened stays open.
   certified key names that member. Once the key, or anything it reaches, looks
   the member up, the member's account is charged to it. The records decide
   this, not the text of the pattern.
+- **The choice of a base class, for a key that finds its member in the class
+  itself** (the charges for a `BaseClause` key are listed below). Such a
+  lookup never enters the bases, so there is no miss: whatever base an edit
+  selects, the key's answer stays. A key that reads a member through the base
+  reaches the choice and is charged for it.
+  This kind has no count, because the key looked nothing up there that a count
+  could stand for.
 
 The dump says how many substitutions a certificate leaves out:
 `keys  key=<text> exempt=static-assert:<n>` and
@@ -24419,10 +24426,7 @@ records each place it skipped, with a reason.
   template is a member of, and depends on nothing else. In the same way a
   part with no parameter of the template being deduced is not a skipped
   substitution. Text that was substituted before the failure is not
-  skipped wherever it is written: given template arguments are in the whole
-  signature before anything is deduced (unless that substitution is what
-  failed), and the arguments of a partial specialization come before its
-  constraints.
+  skipped wherever it is written, by the rules under **What was reached**.
 - **`parameter-only`** is listed and does **not** count: a function
   parameter's declared type or the return type that consists of one type
   parameter of the template being deduced (or its pack expansion) with
@@ -24436,10 +24440,13 @@ records each place it skipped, with a reason.
   argument.
 - **Unrecorded** is a name that was looked up and has no row. It is no
   skip and has its own count.
-- `cert=1`: **nothing was skipped that names an entity or can
-  instantiate**, and nothing is unrecorded, in the key and in every key it
-  relies on. The stored account of a key includes
-  its skipped places, so `unaccounted()` is above 0 and `subst_certified()`
+- `cert=1`: **every lookup and substitution the standard performs for the
+  key has its record**, in the key and in every key it relies on. It does
+  not say that nothing was left out: the first failure ends a substitution
+  ([temp.deduct]/8), and what stands behind it is listed. Only the places
+  under **Behind a failure** and the `parameter-only` parts are listed
+  without counting. The stored account of a key includes
+  its other skipped places, so `unaccounted()` is above 0 and `subst_certified()`
   is false for a reader that knows nothing of this section. No answer
   given here turns `cert=0` into `cert=1`.
 - **The verdict is `cert=`, never the printed edges.** A miss of something
@@ -24466,15 +24473,103 @@ records each place it skipped, with a reason.
 - The order of the keys (`SubstKeyId::index()`) is the order in which they
   were committed, the inner key first. It is not part of the contract.
 
+**What was reached.** Text with a parameter but no dependent name (`B<T>`,
+`sizeof(T)`) leaves no record of its own, so what stands beside a failure is
+taken for substituted only on one of these grounds. Anything else counts.
+
+- *A recorded lookup needed it*: the qualifier of the name, with its template
+  arguments; the template arguments of a type's name, but not those of a
+  function's or a variable's; the object expression of a member; the operands
+  of an operator; the arguments of a call by an unqualified name without
+  template arguments that no declaration was chosen for, and of a call whose
+  overload resolution failed. An argument is substituted as a whole, whatever
+  its type depends on. This ground does not rest on an order the language
+  leaves open, and it is the only one inside a requirement of a constraint.
+- *It stands in an earlier requirement*, or in the parameters, of the
+  requires-expression that failed. A requirement of another
+  requires-expression is judged there.
+- *It stands in front of the failure in the same part of a deduction*, or of
+  the pattern of an alias, a default argument or a partial specialization.
+  This ground is not used at all for a declaration that holds, anywhere in
+  those parts, a form that is not substituted in the order it is written in:
+  a function type with a trailing return type (the declaration's own is
+  none), an array of arrays, a fold with an initial value,
+  `__builtin_convertvector`, or a lambda or statement expression, whose
+  inside is not looked at.
+- *It is a given template argument's place*: given arguments are in the
+  whole signature before anything is deduced, unless that substitution is
+  what failed. A trailing return type is left for the last step and is not
+  covered.
+- *It is an argument of a partial specialization* whose constraints failed.
+
+**Behind a failure.** A place behind the failure of a key does not count,
+and is listed under `behind-failure=`, when the failure is on record (a row
+of the key binds the name that failed, or the key it failed through is in
+the table with its own failure) and one of these holds:
+
+1. The place is **the lookup of an operator with the failure inside one of
+   its operands**, at any depth (`needs-failed-operand`). In
+   `h(g(t, 0), A<T>()) + t` with a failed `g` the `+` does not count, and
+   `A<T>` and the name `h` do: a called name was looked up at the definition,
+   and the second half of that lookup has no row (`unrecorded=`).
+2. It has the word `pack-element-after-failed` or `rest-of-declaration`,
+   which are given only by the closed lists below.
+
+Everything else counts, above all **an operand beside the one that failed**:
+g++ 13, 14 and 16.1 substitute it and look up its names, and a program's
+value can depend on it. In detail:
+
+- `c ? f : x` with a failed `f`: `x` counts. So does an operator's other
+  operand, a later argument of a call and a later element of a braced list.
+- The depth goes through parentheses, unary, binary, conditional, cast,
+  construction, `new`, `sizeof`, `noexcept`, type trait and member
+  expressions, through braced lists and through the types and template
+  arguments written in them (`decltype(f)`). It is a closed list. It does
+  **not** go through the body of a lambda (a failure there is a hard error
+  for clang and kiln, and g++ goes on) or through a `requires { }` inside
+  the operand (its failure is an answer, not a failure of the operand).
+- A cast has no lookup of its own on record. The type it names is an operand
+  like any other and counts when it was not reached. The name of a member of
+  the failed object counts too.
+- The key of a constraint does not record which step failed, so point 1 is
+  not applied to it: the operator around the failure counts.
+- The place of the failure must be known for certain: a template named twice
+  in the pattern, one use of which failed, takes nothing out.
+
+*The failures* are a closed list, for the origin of the failure in the key it
+failed through: a missing nested type; a missing member; `X::` with an `X`
+that is no class; a name nobody declares; no matching function or too few
+arguments; an ambiguous call; an operator that is not there (binary, `*`,
+`[]`, `()`); and, for point 1 alone, a call of a deleted function. Not on
+it: a name or constructor that is not accessible (every compiler goes on), a
+narrowing conversion, an array of size zero (clang 19 goes on), and every
+kind not named here.
+
+*Limit.* Clang 19 and 22 go on behind a call of a deleted function: they look
+up the operator around it, and a program whose operator is a hard
+error there is accepted by kiln and by g++ 13, 14 and 16.1. A certificate
+does not speak for that lookup.
+
+*Counted although nothing is known to depend on it.* These refuse a
+certificate and never give one: a bare parameter as an argument of a partial
+specialization that does not match (so `std::conjunction` and
+`std::disjunction` read `cert=0` when their recursive partial specialization
+stops), and the operator around a use of an incomplete class
+(`&U::member`), whose failure is not on the list.
+
+Every listed failure is tested in each form
+(`crates/kiln_driver/tests/written_ref_skips_behind.rs`).
+
 **The words.** Each skipped place has one. The last column says whether a
 word is a claim about what every supported compiler does.
 
 | Word | Place | Claim |
 |---|---|---|
-| `pack-element-after-failed` | a later element of a pack expansion in a template argument list or parameter list | yes |
+| `pack-element-after-failed` | a later element of a pack expansion in a template argument list or parameter list, behind a failure of the list above; not counted | yes |
+| `needs-failed-operand` | the lookup of an operator around the failure, by point 1 above; not counted | yes, a deleted function apart |
 | `conjunct-after-unsatisfied` | the right side of `&&` in a constraint, skipped whole | yes |
 | `disjunct-after-satisfied` | the right side of `\|\|` in a constraint, skipped whole | yes |
-| `rest-of-declaration` | a later part of a function template's declaration, by the list below | yes |
+| `rest-of-declaration` | a later part of a function template's declaration, by the list below; not counted | yes |
 | `fold-element-after-deciding` | a fold element behind the one that decided | no |
 | `parameter-only` | a part that is nothing but a parameter, by the definition above; not counted | no |
 | `unknown` | everything else | no |
@@ -24487,6 +24582,14 @@ never another word. `discarded-statement`, `concept-argument-of-skipped`,
 A skipped operand of a constraint is `unknown` when the constraint can be
 substituted with the arguments of an enclosing template first (a friend,
 a member of a templated class).
+
+**A skipped operand of a constraint counts**, although no compiler checks it
+once the operand to its left decides. It stays part of the normal form of the
+constraint, and normal forms order the candidates ([temp.constr.order]): a
+change of a concept named only there can make another overload, partial
+specialization or member the more constrained one, in every compiler, and no
+row and no other key shows it, because the comparison itself leaves no record.
+It counts wherever it stands, also where nothing is compared.
 
 **`rest-of-declaration`** says that g++ 13, 14 and 16.1 and clang 19 and 22
 stop at the failure and leave the place alone, as kiln does. It is given
@@ -24541,8 +24644,9 @@ arguments. The arguments of every specialization the template is a member
 of are arguments of the key too, and a template template argument stands
 for its template. `complete` is false when a list may lack something.
 
-**The dump** prints ` parameter-only=<n>` on the key's first line, in front
-of ` cert=`, when the key left out such parts. Below that line, for a key
+**The dump** prints ` parameter-only=<n>` and ` behind-failure=<n>` on the
+key's first line, in front of ` cert=`, when the key left out such parts or
+has places behind a failure that do not count. Below that line, for a key
 with a skipped or unrecorded place, or one with `through=1`:
 
 ```
@@ -24552,8 +24656,8 @@ keys  key=<text> skipped-at=<position> reason=<word>
 ```
 
 The numbers of the `skipped-reason=` lines add up to `skipped`; the charge
-for an absent key has no position. A `parameter-only` part has a
-`skipped-at=` line and is in no other number. With `-fkiln-dump-key-entities` each key
+for an absent key has no position. A `parameter-only` part and a place of
+`behind-failure=` have a `skipped-at=` line and are in no other number. With `-fkiln-dump-key-entities` each key
 with a skipped place has one more line:
 
 ```
@@ -24578,7 +24682,12 @@ unit that reads them. An importer that already has a key keeps its own record.
 **Limits.** A run that commits no key (§18.14.3) leaves no trace here, and
 neither does the edge its caller omits (WP-5753); only the operands and
 pack elements such a run left out are passed to its caller, as `unknown`.
-A failure without any lookup commits no key either. Function default
+A failure without any lookup commits no key either when it left nothing
+out: it follows from the arguments. When it left something out
+(`static_cast<int *>(T())`, whose conversion functions have no record) it
+commits a key without rows, and its readers are not certified. A template
+whose text holds no name with a row at all has no key in either case: it is a
+trivial target (§18.14.11). Function default
 arguments and `noexcept` are in no key's region. A parameter pack behind a
 failure counts though it may turn out empty. A statement an
 `if constexpr` drops in a function's body has no key. The type of an `auto`

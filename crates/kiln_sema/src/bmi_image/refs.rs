@@ -4650,16 +4650,14 @@ fn key_failure_ok(key: &KeyRec, outcome: SubstOutcome, entries: &[EntryRec]) -> 
 fn skips_ok(s: &SkipsRec, unaccounted: u16, entries: u32) -> bool {
     let reason = |n: &SkipNameRec| SkipReason::from_u8(n.reason);
     let counted = s.names.iter().filter(|n| reason(n).is_some_and(SkipReason::counts)).count();
+    let mut seen = FxHashSet::default();
     (!s.names.is_empty() || s.unrecorded != 0)
         && unaccounted != SUBST_NO_ACCOUNT
         && s.charged <= unaccounted
         && usize::from(s.charged) <= counted
-        && s.names.iter().enumerate().all(|(i, n)| {
+        && s.names.iter().all(|n| {
             reason(n).is_some()
-                && (n.entry == NONE
-                    || n.entry < entries
-                        && n.at == NONE
-                        && s.names[..i].iter().all(|m| m.entry != n.entry))
+                && (n.entry == NONE || n.entry < entries && n.at == NONE && seen.insert(n.entry))
         })
 }
 
