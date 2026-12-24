@@ -1,0 +1,516 @@
+diff --git a/crates/kiln_ast/src/written_refs.rs b/crates/kiln_ast/src/written_refs.rs
+index cbcf3db7e2..c0b6925954 100644
+--- a/crates/kiln_ast/src/written_refs.rs
++++ b/crates/kiln_ast/src/written_refs.rs
+@@ -10196,3 +10196,157 @@ mod tests {
+         }
+     }
+ }
++
++/// Scratch counter (WP-6350, never committed).
++#[allow(missing_docs)]
++pub mod cnt6350 {
++    use std::collections::{BTreeMap, BTreeSet};
++    use std::fmt::Write as _;
++    use std::sync::Mutex;
++    use std::sync::atomic::{AtomicU8, Ordering};
++
++    use kiln_source::Loc;
++
++    use super::SubstDelegation;
++    use crate::types::TypeNames as _;
++    use crate::DeclId;
++
++    static ON: AtomicU8 = AtomicU8::new(2);
++    pub fn on() -> bool {
++        match ON.load(Ordering::Relaxed) {
++            2 => {
++                let v = std::env::var_os("KILN_CNT6350").is_some();
++                ON.store(u8::from(v), Ordering::Relaxed);
++                v
++            }
++            v => v == 1,
++        }
++    }
++    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
++    pub struct Note {
++        pub key: SubstDelegation,
++        pub class: DeclId,
++        pub ptr: bool,
++        pub nondep: bool,
++        pub form: String,
++        pub at: Loc,
++    }
++    /// Class-typed expressions looked at, pointers to a class, expressions.
++    pub static SEEN: [std::sync::atomic::AtomicU64; 3] =
++        [const { std::sync::atomic::AtomicU64::new(0) }; 3];
++    pub static NOTES: Mutex<BTreeSet<Note>> = Mutex::new(BTreeSet::new());
++    /// Skipped operands of a key that name no template parameter but a member
++    /// of an enclosing class template (WP-6348).
++    pub static MEMBERS: Mutex<BTreeSet<(SubstDelegation, DeclId, Loc)>> = Mutex::new(BTreeSet::new());
++    thread_local! {
++        pub static STACK: std::cell::RefCell<Vec<crate::ExprId>> = const { std::cell::RefCell::new(Vec::new()) };
++    }
++    pub static EDGES: Mutex<BTreeSet<(SubstDelegation, SubstDelegation)>> = Mutex::new(BTreeSet::new());
++
++    fn completable(ast: &crate::Ast, c: DeclId) -> bool {
++        if let Some((_, i)) = ast.spec_info(c) {
++            let t = i.template;
++            let own = std::iter::once(t).chain(ast.redecls_of(t)).any(|t| {
++                ast.template_info(t)
++                    .and_then(|i| i.pattern)
++                    .is_some_and(|p| ast.definition_unaudited(p).is_some())
++            });
++            return own || !ast.templates.partials_of(ast.first(t)).is_empty();
++        }
++        ast.instantiated_from(c).is_some_and(|p| ast.definition_unaudited(p).is_some())
++    }
++
++    pub fn dump(ast: &crate::Ast, sm: &kiln_source::SourceManager, main: Option<kiln_source::FileId>, out: &mut String) {
++        let refs = &ast.written_refs;
++        let cert = refs.subst_certified(ast);
++        let notes = NOTES.lock().unwrap();
++        let edges = EDGES.lock().unwrap();
++        let _ = writeln!(out, "cnt6350-total class-exprs={} pointer-exprs={} exprs={} keys={} certified={} notes={}", SEEN[0].load(Ordering::Relaxed), SEEN[1].load(Ordering::Relaxed), SEEN[2].load(Ordering::Relaxed), cert.len(), cert.iter().filter(|&&c| c).count(), notes.len());
++        let names = super::dump_names(ast, sm);
++        let loc = |l: Loc| -> String {
++            let l = if sm.is_macro_loc(l) { sm.expansion_loc(l) } else { l };
++            let (f, lc) = super::dump_position(sm, main, l);
++            f + &lc
++        };
++        let subst_names = (refs.subst_key_len() != 0)
++            .then(|| crate::diag_names::SubstKeyNames::new(ast, main));
++        let canon = names.canonical_args().with_subst_names(subst_names.as_ref());
++        let headers = refs.subst_headers(ast, &canon, &loc);
++        let head = |id: Option<crate::written_refs::SubstKeyId>| {
++            id.map_or("-", |i| headers[i.index()].as_str())
++        };
++        let name = |d: DeclId| {
++            let mut s = String::new();
++            canon.write_decl_name(d, true, &mut s);
++            format!("{s}@{}", loc(ast.decls.get(d).loc()))
++        };
++        let mut open: BTreeSet<SubstDelegation> = BTreeSet::new();
++        let mut seeds: BTreeSet<SubstDelegation> = BTreeSet::new();
++        for n in notes.iter() {
++            let id = refs.subst_key_of(n.key.kind, n.key.template, n.key.args, n.key.extra);
++            let late = ast.definition_unaudited(n.class).is_some();
++            let cov = id.is_some_and(|id| {
++                refs.subst_rows(id).iter().any(|r| {
++                    refs.subst_adl_set(r).is_some_and(|s| s.classes().contains(&ast.first(n.class)))
++                })
++            });
++            let c = id.map(|i| cert[i.index()]);
++            let comp = completable(ast, n.class);
++            if !late && !cov && comp {
++                seeds.insert(n.key);
++                if id.is_none() {
++                    open.insert(n.key);
++                }
++            }
++            let _ = writeln!(
++                out,
++                "cnt6350 key={:?}:{}:{}:{} cert={} late={} cov={} comp={} ptr={} nondep={} form={} cls={}#{} at={} tmpl={} head={}",
++                n.key.kind, crate::RawId::raw(n.key.template), crate::RawId::raw(n.key.args), n.key.extra,
++                c.map_or("-", |c| if c { "1" } else { "0" }),
++                u8::from(late), u8::from(cov), u8::from(comp), u8::from(n.ptr), u8::from(n.nondep),
++                n.form, name(n.class), crate::RawId::raw(n.class), loc(n.at), name(n.key.template), head(id),
++            );
++        }
++        for &(k, d, at) in MEMBERS.lock().unwrap().iter() {
++            let id = refs.subst_key_of(k.kind, k.template, k.args, k.extra);
++            let c = id.map(|i| cert[i.index()]);
++            let _ = writeln!(
++                out,
++                "cnt6348 key={:?}:{}:{}:{} cert={} member={} at={} tmpl={} head={}",
++                k.kind, crate::RawId::raw(k.template), crate::RawId::raw(k.args), k.extra,
++                c.map_or("-", |c| if c { "1" } else { "0" }),
++                name(d), loc(at), name(k.template), head(id),
++            );
++        }
++        // Keys over a noted substitution that has no key of its own, and every
++        // certified key that reaches a noted one.
++        let mut back: BTreeMap<SubstDelegation, Vec<SubstDelegation>> = BTreeMap::new();
++        for &(f, t) in edges.iter() {
++            back.entry(t).or_default().push(f);
++        }
++        for (label, start, through_unkeyed) in [("over-unkeyed", &open, true), ("reaches", &seeds, false)] {
++            let mut seen: BTreeSet<SubstDelegation> = start.clone();
++            let mut work: Vec<SubstDelegation> = start.iter().copied().collect();
++            let mut hit = 0usize;
++            while let Some(t) = work.pop() {
++                for &f in back.get(&t).map_or(&[][..], Vec::as_slice) {
++                    if !seen.insert(f) {
++                        continue;
++                    }
++                    let id = refs.subst_key_of(f.kind, f.template, f.args, f.extra);
++                    let certified = id.is_some_and(|i| cert[i.index()]);
++                    if certified {
++                        hit += 1;
++                        if through_unkeyed {
++                            let _ = writeln!(out, "cnt6350-over under-key={:?}:{}:{}:{} key={:?}:{}:{}:{} tmpl={} under={} head={}", t.kind, crate::RawId::raw(t.template), crate::RawId::raw(t.args), t.extra, f.kind, crate::RawId::raw(f.template), crate::RawId::raw(f.args), f.extra, name(f.template), name(t.template), head(id));
++                        }
++                    }
++                    if !through_unkeyed || id.is_none() {
++                        work.push(f);
++                    }
++                }
++            }
++            let _ = writeln!(out, "cnt6350-{label} certified={hit}");
++        }
++    }
++}
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 1739663c2d..bc1f03716c 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -765,6 +765,9 @@ impl SyntaxJob<'_> {
+             tu.ast.written_refs.set_entity_dump(a.dump_key_entities);
+             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
+         }
++        if kiln_ast::written_refs::cnt6350::on() {
++            kiln_ast::written_refs::cnt6350::dump(&tu.ast, sm, main_id, &mut result.output);
++        }
+         if a.dump_selection_coverage {
+             result
+                 .output
+diff --git a/crates/kiln_sema/src/templ/concepts/sat.rs b/crates/kiln_sema/src/templ/concepts/sat.rs
+index 3f2370dffc..c0769018aa 100644
+--- a/crates/kiln_sema/src/templ/concepts/sat.rs
++++ b/crates/kiln_sema/src/templ/concepts/sat.rs
+@@ -514,6 +514,11 @@ impl Sema<'_, '_> {
+                 let written = usize::from(sp.written);
+                 s.key_scope_set_spelling(id, sp.args, written, sp.formed, sp.rest);
+             }
++            let cnt = key.is_none() && identity.is_some() && kiln_ast::written_refs::cnt6350::on();
++            if cnt && let Some(d) = identity {
++                let depth = s.inst.stack.frames.len();
++                crate::written_keys::CNT_TRIVIAL.with_borrow_mut(|t| t.push((d, depth)));
++            }
+             let errors = s.errors_so_far();
+             let mut roots = key.filter(|&id| s.key_scope_records(id)).map(|_| Vec::new());
+             let mut records = Vec::new();
+@@ -528,6 +533,9 @@ impl Sema<'_, '_> {
+                     }
+                 }
+             }
++            if cnt {
++                crate::written_keys::CNT_TRIVIAL.with_borrow_mut(|t| t.pop());
++            }
+             let completed = (ok || !records.is_empty()) && s.errors_so_far() == errors;
+             if let Some(id) = key {
+                 if let Some(roots) = roots {
+diff --git a/crates/kiln_sema/src/templ/subst/exprs.rs b/crates/kiln_sema/src/templ/subst/exprs.rs
+index da92f7323a..59bc45a30d 100644
+--- a/crates/kiln_sema/src/templ/subst/exprs.rs
++++ b/crates/kiln_sema/src/templ/subst/exprs.rs
+@@ -211,6 +211,129 @@ impl Substituter<'_, '_, '_> {
+         }
+     }
+ 
++    fn cnt_transparent(k: ExprKind) -> bool {
++        matches!(
++            k,
++            ExprKind::ParenExpr
++                | ExprKind::ImplicitCastExpr
++                | ExprKind::ConstantExpr
++                | ExprKind::MaterializeTemporaryExpr
++                | ExprKind::CXXBindTemporaryExpr
++                | ExprKind::ExprWithCleanups
++        )
++    }
++
++    fn cnt_label(&self, p: ExprId) -> String {
++        let ex = &self.sema.ast.exprs;
++        let k = ex.get(p).kind();
++        if k == ExprKind::BinaryOperator {
++            format!("{k:?}[{}]", ex.binary_op(p).spelling())
++        } else if k == ExprKind::UnaryOperator {
++            format!("{k:?}[{:?}]", ex.unary_op(p))
++        } else if self.sema.ast.types.is_void(self.sema.ety(p)) {
++            format!("{k:?}[void]")
++        } else {
++            format!("{k:?}")
++        }
++    }
++
++    /// The use of pattern node `e` in its parent pattern node.
++    fn cnt_use(&self, e: ExprId) -> String {
++        let (ex, lists) = (&self.sema.ast.exprs, &self.sema.ast.lists);
++        let stack = kiln_ast::written_refs::cnt6350::STACK.with_borrow(Clone::clone);
++        let mut st = stack.iter().rev().copied().peekable();
++        while st.peek().is_some_and(|&p| Self::cnt_transparent(ex.get(p).kind())) {
++            st.next();
++        }
++        let Some(p) = st.next() else { return "root".into() };
++        for (i, c) in ex.children(p, lists).into_iter().enumerate() {
++            let mut c = c;
++            for _ in 0..8 {
++                if c == e {
++                    return format!("{}#{i}", self.cnt_label(p));
++                }
++                if !Self::cnt_transparent(ex.get(c).kind()) {
++                    break;
++                }
++                let Some(x) = ex.first_child(c, lists) else { break };
++                c = x;
++            }
++        }
++        format!("in:{}", self.cnt_label(p))
++    }
++
++    fn cnt_note_form(&self, r: ExprId, form: impl FnOnce(&Self) -> String, nondep: bool) {
++        if self.sema.is_err_expr(r) || Self::cnt_transparent(self.sema.ast.exprs.get(r).kind()) {
++            return;
++        }
++        let q = self.sema.ety(r);
++        if self.sema.cnt_trivial().is_some() || self.sema.written_key_scope().is_some() {
++            let seen = &kiln_ast::written_refs::cnt6350::SEEN;
++            let o = std::sync::atomic::Ordering::Relaxed;
++            seen[2].fetch_add(1, o);
++            let t = &self.sema.ast.types;
++            if t.as_record(q).is_some() {
++                seen[0].fetch_add(1, o);
++            } else if t.is_pointer(q)
++                && self.sema.pointee_sugared(q).is_some_and(|p| t.as_record(p).is_some())
++            {
++                seen[1].fetch_add(1, o);
++            }
++        }
++        let (class, ptr) = match self.sema.undefined_spec(q) {
++            Some(c) => (c, false),
++            None if self.sema.ast.types.is_pointer(q) => {
++                let Some(c) = self.sema.pointee_sugared(q).and_then(|t| self.sema.undefined_spec(t))
++                else {
++                    return;
++                };
++                (c, true)
++            }
++            None => return,
++        };
++        let key = match (self.sema.cnt_trivial(), self.sema.written_key_scope()) {
++            (Some(d), _) => d,
++            (None, Some(id)) => self.sema.key_scopes.scopes[id.0 as usize].cnt_identity(),
++            (None, None) => return,
++        };
++        let node = self.sema.ast.exprs.get(r);
++        let form = format!("{}/{:?}/{:?}", form(self), node.kind(), node.value_category());
++        kiln_ast::written_refs::cnt6350::NOTES.lock().unwrap().insert(
++            kiln_ast::written_refs::cnt6350::Note {
++                key,
++                class: self.sema.ast.first(class),
++                ptr,
++                nondep,
++                form,
++                at: node.loc(),
++            },
++        );
++    }
++
++    fn cnt_note(&self, e: ExprId, r: ExprId) {
++        self.cnt_note_form(r, |s| s.cnt_use(e), false);
++    }
++
++    /// Every node of a shared (non-dependent) operand.
++    fn cnt_shared(&self, e: ExprId) {
++        self.cnt_note_form(e, |s| s.cnt_use(e), true);
++        let mut work = vec![e];
++        while let Some(p) = work.pop() {
++            let kids = self.sema.ast.exprs.children(p, &self.sema.ast.lists);
++            for (i, c) in kids.into_iter().enumerate() {
++                let mut c = c;
++                while Self::cnt_transparent(self.sema.ast.exprs.get(c).kind()) {
++                    let Some(x) = self.sema.ast.exprs.first_child(c, &self.sema.ast.lists) else {
++                        break;
++                    };
++                    c = x;
++                }
++                self.cnt_note_form(c, |s| format!("{}#{i}", s.cnt_label(p)), true);
++                work.push(c);
++            }
++        }
++    }
++
+     /// Substitutes into `e`.
+     #[allow(
+         clippy::too_many_lines,
+@@ -242,6 +365,9 @@ impl Substituter<'_, '_, '_> {
+             self.sema.note_shared_throws(e);
+             self.sema.reissue_designator_warnings(e);
+             self.sema.note_shared_temporaries(e);
++            if kiln_ast::written_refs::cnt6350::on() {
++                self.cnt_shared(e);
++            }
+             return Ok(e);
+         }
+         self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
+@@ -271,6 +397,10 @@ impl Substituter<'_, '_, '_> {
+         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
+         let saved_callee_noted = self.callee_noted.take();
+         let saved_arrow = std::mem::take(&mut self.sema.written_walk_prov.applied_arrow);
++        let cnt = kiln_ast::written_refs::cnt6350::on();
++        if cnt {
++            kiln_ast::written_refs::cnt6350::STACK.with_borrow_mut(|s| s.push(e));
++        }
+         let r = if self.written_locs && self.writes_template_args(e) {
+             // Its template arguments are written after its name, inside
+             // it (spec/sema-templates.md §5.8).
+@@ -280,6 +410,12 @@ impl Substituter<'_, '_, '_> {
+         } else {
+             self.expr_node(e)
+         };
++        if cnt {
++            kiln_ast::written_refs::cnt6350::STACK.with_borrow_mut(|s| s.pop());
++            if let Ok(r) = r {
++                self.cnt_note(e, r);
++            }
++        }
+         let expr_nns = if written.is_some() {
+             let n = self.subst_expr_nns.take().filter(|(p, _)| *p == e).map(|(_, n)| n);
+             self.subst_expr_nns = saved_expr_nns;
+diff --git a/crates/kiln_sema/src/written_keys.rs b/crates/kiln_sema/src/written_keys.rs
+index 7ae9db19d3..38079255fa 100644
+--- a/crates/kiln_sema/src/written_keys.rs
++++ b/crates/kiln_sema/src/written_keys.rs
+@@ -705,6 +705,29 @@ impl PurityWalk {
+     }
+ }
+ 
++thread_local! {
++    pub(crate) static CNT_TRIVIAL: std::cell::RefCell<Vec<(SubstDelegation, usize)>> =
++        const { std::cell::RefCell::new(Vec::new()) };
++}
++
++impl Sema<'_, '_> {
++    /// The concept or constraint without a lookup whose pattern is being
++    /// substituted, which opens no key scope.
++    pub(crate) fn cnt_trivial(&self) -> Option<SubstDelegation> {
++        let (d, depth) = CNT_TRIVIAL.with_borrow(|t| t.last().copied())?;
++        self.inst.stack.frames[depth.min(self.inst.stack.frames.len())..]
++            .iter()
++            .all(|f| {
++                f.kind.is_constraint_substitution()
++                    || matches!(
++                        f.kind,
++                        FrameKind::LambdaSubstitution | FrameKind::RequirementInstantiation
++                    )
++            })
++            .then_some(d)
++    }
++}
++
+ /// An open key scope: its index on the scope stack.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(crate) struct KeyScopeId(pub(crate) u32);
+@@ -1543,7 +1566,20 @@ impl KeyScope {
+     /// if not already present, switching to `self.delegation_set` above 16 entries
+     /// for O(1) dedup (WP-4999). If `deleg` is already present, merges roles with
+     /// lattice join `Produced | Attempt == Produced` (never downgrades; WP-5479).
++    pub(crate) fn cnt_identity(&self) -> SubstDelegation {
++        let extra = if self.kind == SubstKind::PartialMatch {
++            self.payload.map_or(0, RawId::raw)
++        } else {
++            self.extra
++        };
++        SubstDelegation { kind: self.kind, template: self.template, args: self.args, extra }
++    }
++
+     pub(crate) fn push_delegation(&mut self, deleg: SubstDelegation, role: DelegationRole) {
++        if kiln_ast::written_refs::cnt6350::on() {
++            let me = self.cnt_identity();
++            kiln_ast::written_refs::cnt6350::EDGES.lock().unwrap().insert((me, deleg));
++        }
+         if self.delegation_set.is_empty() {
+             if let Some(pos) = self.delegations.iter().position(|&d| d == deleg) {
+                 if role == DelegationRole::Produced {
+@@ -20740,6 +20776,12 @@ impl Sema<'_, '_> {
+             let key = self.ast.written_refs.subst_key_of(kind, template, args, extra);
+             self.conserve_child_key(key, identity);
+         }
++        if kiln_ast::written_refs::cnt6350::on()
++            && let Some(d) = self.cnt_trivial()
++        {
++            let to = SubstDelegation { kind, template, args, extra: 0 };
++            kiln_ast::written_refs::cnt6350::EDGES.lock().unwrap().insert((d, to));
++        }
+         if self.key_scopes.scopes.is_empty() {
+             return;
+         }
+diff --git a/crates/kiln_sema/src/written_keys/skips.rs b/crates/kiln_sema/src/written_keys/skips.rs
+index 1cebcb0a67..fcaa38c817 100644
+--- a/crates/kiln_sema/src/written_keys/skips.rs
++++ b/crates/kiln_sema/src/written_keys/skips.rs
+@@ -558,6 +558,14 @@ impl Sema<'_, '_> {
+                     from.filter(|&p| range.lo <= p && p <= range.hi),
+                 ) {
+                     operands.push(SkippedName::operand(at, reason));
++                } else {
++                    self.cnt_members(
++                        s,
++                        self.region_names(s, |_, _| true)
++                            .map(|x| x.0)
++                            .filter(|&w| within(w) && open(w)),
++                        from.filter(|&p| range.lo <= p && p <= range.hi),
++                    );
+                 }
+             }
+         }
+@@ -830,7 +838,10 @@ impl Sema<'_, '_> {
+             let first = |names: &[WrittenRefId]| {
+                 self.parameter_behind(names.iter().copied(), Some((own, given)), from)
+             };
+-            let Some(mut at) = first(&names) else { continue };
++            let Some(mut at) = first(&names) else {
++                self.cnt_members(s, names.iter().copied(), from);
++                continue;
++            };
+             // What a lookup needed is no open place, wherever it stands.
+             let done = needed.get_or_insert_with(|| {
+                 self.needed_by_lookups(s, &self.pattern_exprs(region), None, failure)
+@@ -897,6 +908,46 @@ impl Sema<'_, '_> {
+         }
+     }
+ 
++    /// Counts the names of a skipped operand without a template parameter
++    /// that are members of an enclosing class template (WP-6348).
++    fn cnt_members(
++        &self,
++        s: &KeyScope,
++        names: impl Iterator<Item = WrittenRefId>,
++        from: Option<Loc>,
++    ) {
++        if !kiln_ast::written_refs::cnt6350::on() {
++            return;
++        }
++        for w in names {
++            let r = self.ast.written_refs.get(w);
++            let Some(d) = r.entity else { continue };
++            if from.is_some_and(|f| f > r.range.lo) || matches!(
++                    self.kind_of(d),
++                    DeclKind::ParmVar
++                        | DeclKind::TemplateTypeParm
++                        | DeclKind::NonTypeTemplateParm
++                        | DeclKind::TemplateTemplateParm
++                )
++            {
++                continue;
++            }
++            let mut cur = self.ast.decls.get(d).ctx();
++            while let Some(c) = cur {
++                if self.ast.described_template(c).is_some()
++                    || self.kind_of(c) == DeclKind::ClassTemplatePartialSpecialization
++                {
++                    kiln_ast::written_refs::cnt6350::MEMBERS
++                        .lock()
++                        .unwrap()
++                        .insert((s.cnt_identity(), d, r.range.lo));
++                    break;
++                }
++                cur = self.ast.decls.get(c).ctx();
++            }
++        }
++    }
++
+     /// Where the first of `names` stands that takes part in a use of a
+     /// template parameter behind `from` (anywhere when that is not known):
+     /// the template name in front of the parameter if there is one, else the

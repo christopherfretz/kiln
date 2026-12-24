@@ -1,0 +1,72 @@
+48 forms: one use of a class nobody has completed, per program (programs/forms/<program>.cpp).
+u: U &, p and q: U *, with U = X<int>. "decltype": the expression stands in decltype((...)) as a
+template argument; "requirement": it is a requirement by itself, so its value is discarded.
+A cell is the exit code without > with -DB. 7>50: the compiler completed X<int> and found its friend.
+
+## only g++ 13 completes the class (8)
+
+program      where        expression                  g++ 13.3 14.2 16.1 | clang 19 22 | kiln 22 19
+cast_void    decltype     (void)u                     7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+comma_l      decltype     (void)u, 1                  7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+stmt_deref   requirement  *p                          7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+stmt_id      requirement  n::id(u)                    7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+stmt_mv      requirement  n::mv(u)                    7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+stmt_noex    requirement  { u }                       7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+stmt_ref     requirement  u                           7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+stmt_void    requirement  (void)u                     7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+
+## the three g++ complete the class, clang and kiln do not (2)
+
+program      where        expression                  g++ 13.3 14.2 16.1 | clang 19 22 | kiln 22 19
+ptrmem       decltype     u.*(int U::*)nullptr        7>50 7>50 7>50 | 7>7 7>7 | 7>7 7>7
+ptrmem_a     decltype     p->*(int U::*)nullptr       7>50 7>50 7>50 | 7>7 7>7 | 7>7 7>7
+
+## all five others complete the class, kiln does not (5)
+
+program      where        expression                  g++ 13.3 14.2 16.1 | clang 19 22 | kiln 22 19
+cast_cref    decltype     static_cast<const U &>(u)   7>50 7>50 7>50 | 7>50 7>50 | 7>7 7>7
+cast_lref    decltype     static_cast<U &>(u)         7>50 7>50 7>50 | 7>50 7>50 | 7>7 7>7
+cast_xref    decltype     static_cast<U &&>(u)        7>50 7>50 7>50 | 7>50 7>50 | 7>7 7>7
+init_ref     decltype     static_cast<U &&>(n::mv(u)) 7>50 7>50 7>50 | 7>50 7>50 | 7>7 7>7
+stmt_cast    requirement  static_cast<U &>(u)         7>50 7>50 7>50 | 7>50 7>50 | 7>7 7>7
+
+## every compiler completes the class (7)
+
+program      where        expression                  g++ 13.3 14.2 16.1 | clang 19 22 | kiln 22 19
+addr         decltype     &u                          7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50
+comma_r      decltype     1, u                        7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50
+comma_v      decltype     u, 1                        7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50
+deref_a      decltype     *&u                         7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50
+stmt_pr      requirement  n::pr<U>()                  7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50
+stmt_vpr     requirement  (void)n::pr<U>()            7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50
+szr          decltype     sizeof(&u)                  7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50
+
+## no compiler completes the class (26)
+
+program      where        expression                  g++ 13.3 14.2 16.1 | clang 19 22 | kiln 22 19
+cast_c       decltype     (U &)u                      7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+cast_const   decltype     const_cast<const U &>(u)    7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+cast_ptr     decltype     static_cast<U *>(p)         7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+cast_pv      decltype     static_cast<void *>(p)      7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+cast_rein    decltype     reinterpret_cast<char &>(u) 7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+cmp_p        decltype     p == q                      7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+cond         decltype     true ? u : u                7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+cond_p       decltype     true ? p : q                7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+deref        decltype     *p                          7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+deref_id     decltype     *n::id(p)                   7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+lt_p         decltype     p < q                       7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+noex         decltype     noexcept(u)                 7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+noex_c       decltype     noexcept(n::id(u))          7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+not_p        decltype     !p                          7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+paren        decltype     ((u))                       7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+ptr          decltype     p                           7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+q_cr         decltype     n::cr(u)                    7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+q_id         decltype     n::id(u)                    7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+q_mv         decltype     n::mv(u)                    7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+q_pr         decltype     n::pr<U>()                  7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+q_tp         decltype     n::tp(p)                    7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+q_vp         decltype     n::vp(p)                    7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+ref          decltype     u                           7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+stmt_cr      requirement  n::cr(u)                    7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+stmt_ptr     requirement  p                           7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7
+szp          decltype     sizeof(p)                   7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7

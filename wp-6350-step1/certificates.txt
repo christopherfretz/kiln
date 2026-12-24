@@ -1,0 +1,103 @@
+26 programs (programs/table/<program>.cpp). A cell is the exit code without > with -DB.
+cert: the key line of the concept C, level 22 without and with -DB, then level 19 without and with.
+n_*: the key of the concept D instead; its atom C (n_b apart) has no key, since it names nothing dependent.
+nd_*: r is not dependent; in nd_b and nd_ok_b the class is completed at the concept's definition,
+for the g++ too, so the key is not what is wrong there.
+FALSE: the certificate holds in both variants, kiln's value stays, another compiler's changes.
+
+program   g++ 13.3 14.2 16.1 | clang 19 22 | kiln 22 19   cert
+a         7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7               cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          template <class T, class U> concept C = requires(T t, U &u) { f(t, ((void)u, 1)); };
+
+b         7>50 7>50 7>50 | 7>7 7>7 | 7>7 7>7             cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          template <class T, class U> concept C = requires(T t, U &u) { f(t, u.*(int U::*)nullptr); };
+
+c         7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50         cert=1 cert=1 cert=1 cert=1  
+          template <class T, class U> concept C = requires(T t, U &u) { f(static_cast<U &>(u), t, 1); };
+
+ctl_1     7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7                cert=1 cert=1 cert=1 cert=1  
+          template <class T, class U> concept C = requires(T t, U &u) { f(t, 1); };
+
+ctl_mp    7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50         cert=1 cert=1 cert=1 cert=1  
+          template <class T, class U> concept C = requires(T t, U &u) { f(t, (int U::*)nullptr); };
+
+n_1       7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7               cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          template <class T, class U> concept C = requires(T t, U &u) { u; };
+          int k(int *);
+          template <class T, class U> concept D = C<T, U> && requires(T t) { k(t); };
+
+n_a       7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7               cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          template <class T, class U> concept C = requires(T t, U &u) { ((void)u, 1); };
+          int k(int *);
+          template <class T, class U> concept D = C<T, U> && requires(T t) { k(t); };
+
+n_b       7>50 7>50 7>50 | 7>7 7>7 | 7>7 7>7             cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          template <class T, class U> concept C = requires(T t, U &u) { u.*(int U::*)nullptr; };
+          int k(int *);
+          template <class T, class U> concept D = C<T, U> && requires(T t) { k(t); };
+
+n_c       7>50 7>50 7>50 | 7>50 7>50 | 7>7 7>7           cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          template <class T, class U> concept C = requires(T t, U &u) { static_cast<U &>(u); };
+          int k(int *);
+          template <class T, class U> concept D = C<T, U> && requires(T t) { k(t); };
+
+nd_a      7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7               cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          template <class T, class U> concept C = requires(T t, U &u) { f(t, ((void)r, 1)); };
+
+nd_b      7>50 7>50 7>50 | 7>7 7>7 | 7>7 7>7             cert=1 cert=1 cert=1 cert=1  at the definition, not the key
+          template <class T, class U> concept C = requires(T t, U &u) { f(t, r.*(int X<int>::*)nullptr); };
+
+nd_ok_a   7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7               cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          int h(int *, int); int h(float, double); extern X<int> &r;
+          template <class T, class U> concept C = requires(T t, U &u) { h(t, ((void)r, 1)); };
+
+nd_ok_b   7>50 7>50 7>50 | 7>7 7>7 | 7>7 7>7             cert=1 cert=1 cert=1 cert=1  at the definition, not the key
+          int h(int *, int); int h(float, double); extern X<int> &r;
+          template <class T, class U> concept C = requires(T t, U &u) { h(t, r.*(int X<int>::*)nullptr); };
+
+ok_1      7>7 7>7 7>7 | 7>7 7>7 | 7>7 7>7                cert=1 cert=1 cert=1 cert=1  
+          int h(int *, int); int h(float, double);
+          template <class T, class U> concept C = requires(T t, U &u) { h(t, 1); };
+
+ok_a      7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7               cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          int h(int *, int); int h(float, double);
+          template <class T, class U> concept C = requires(T t, U &u) { h(t, ((void)u, 1)); };
+
+ok_b      not run yet                                        
+          int h(int *, int); int h(float, double);
+          template <class T, class U> concept C = requires(T t, U &u) { h(t, u.*(int U::*)nullptr); };
+
+ok_c      7>50 7>50 7>50 | 7>50 7>50 | 7>50 7>50         cert=1 cert=1 cert=1 cert=1  
+          template <class A> int h(A &, int *, int);
+          template <class T, class U> concept C = requires(T t, U &u) { h(static_cast<U &>(u), t, 1); };
+
+op_a      7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7               cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          template <class T, class U> concept C = requires(T t, U &u) { t + ((void)u, 1); };
+
+op_b      7>50 7>50 7>50 | 7>7 7>7 | 7>7 7>7             cert=1 cert=1 cert=1 cert=1  FALSE at 22 and 19
+          template <class T, class U> concept C = requires(T t, U &u) { t + u.*(int U::*)nullptr; };
+
+own_a     7>50 7>7 7>7 | 7>7 7>7 | 7>7 7>7               no key no key no key no key  
+          template <class T, class U> concept C = requires(T t, U &u) { ((void)u, 1); };
+
+own_b     not run yet                                        
+          template <class T, class U> concept C = requires(T t, U &u) { u.*(int U::*)nullptr; };
+
+own_c     not run yet                                        
+          template <class T, class U> concept C = requires(T t, U &u) { static_cast<U &>(u); };
+
+q_a       not run yet                                        
+          namespace n { int f(float, char *); int f(float, double); }
+          template <class T, class U> concept C = requires(T t, U &u) { n::f(t, ((void)u, 1)); };
+
+q_b       not run yet                                        
+          namespace n { int f(float, char *); int f(float, double); }
+          template <class T, class U> concept C = requires(T t, U &u) { n::f(t, u.*(int U::*)nullptr); };
+
+r_c       not run yet                                        
+          template <class T, class U> concept C = requires(T t, U &u) { (static_cast<U &>(u), 1); };
+
+r_d       not run yet                                        
+          int g2(int *);
+          template <class T, class U> concept C = requires(T t, U &u) { (void)static_cast<U &>(u), g2(t); };
+
