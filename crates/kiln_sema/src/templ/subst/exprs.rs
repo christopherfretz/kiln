@@ -2159,6 +2159,8 @@ impl Substituter<'_, '_, '_> {
         };
         let mut arrow = n.aux() & 1 != 0;
         let bound = n.has(ExprFlags::QUALIFIER_BOUND);
+        // Of the object as the pattern has it: a substituted one always has a class,
+        // and `member_object_for_qualifier` can change `arrow`.
         let class_known = self.sema.plain_object_class(self.sema.ety(orig_base), arrow).is_some();
         let (mut base, this_at) = self.member_base_deferred(orig_base)?;
         let orig_q = self.sema.ast.templates.expr_nns.get(e).copied();
