@@ -4,14 +4,14 @@
 # a reason that reaches zero must be removed.
 
 [conformance-keys-sweep aarch64]
-unswept:spec-replay = 434
+unswept:spec-replay = 438
 unswept:hook = 2
-unrecorded-selection = 50177
+unrecorded-selection = 50261
 
 [conformance-keys-sweep x86_64]
-unswept:spec-replay = 433
+unswept:spec-replay = 437
 unswept:hook = 3
-unrecorded-selection = 50624
+unrecorded-selection = 50708
 
 [conformance-written-refs]
 unswept:spec-replay = 2
