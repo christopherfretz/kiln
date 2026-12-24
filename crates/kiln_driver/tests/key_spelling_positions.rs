@@ -14,6 +14,7 @@
 
 mod scratch;
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -1148,7 +1149,7 @@ fn import(
         let (src, pcm) = (format!("{n}.cppm"), format!("{n}.pcm"));
         run(strs(&args, &["-fkiln-written-ref-keys", "--precompile", &src, "-o", &pcm]));
         args.push(format!("-fmodule-file={n}={}", dir.join(pcm).display()));
-        text += &format!("import {n};\n");
+        writeln!(text, "import {n};").unwrap();
     }
     let file = dir.join("u.cpp");
     std::fs::write(&file, format!("{text}{user}\n")).unwrap();
@@ -1229,7 +1230,7 @@ fn one_entity_of_two_module_files() {
             }
             let (r, read) = import(&dir, "-fclang-compat=22", names, "");
             assert!(!read, "{names:?}");
-            assert_eq!(one(&r, "default:bs", used).2, false, "{names:?} {used}: {r:?}");
+            assert!(!one(&r, "default:bs", used).2, "{names:?} {used}: {r:?}");
         }
     }
 }
@@ -1327,21 +1328,14 @@ static_assert(is_char<decltype(S<long>::f(0))> == CHOSEN);\n";
                     (0, moves),
                     "{compat} {through_pch} {alias}:\n{a}"
                 );
-                let bare = |d: &str| d.replace(" order-dependent", "");
-                assert_eq!(bare(&b), bare(&a), "{compat} {through_pch} {alias}");
+                let unflagged = |d: &str| d.replace(" order-dependent", "");
+                assert_eq!(unflagged(&b), unflagged(&a), "{compat} {through_pch} {alias}");
             }
         }
     }
 }
 
-/// The printer writes some types as they are written and others in their
-/// canonical form. The comparison reads the declarations that the text names
-/// and no others: a typedef behind a canonical text is no difference. One row
-/// per place where the printer decides: the place, two uses, the key, and
-/// whether it is flagged.
-#[test]
-fn a_name_that_the_text_does_not_hold_does_not_mark_the_record() {
-    let decls = "\
+const HIDDEN: &str = "\
 template <class T> struct wr { };
 template <class T> using pk = wr<T>;
 template <class T> using al = pk<T>;
@@ -1355,6 +1349,14 @@ namespace q { typedef long t; typedef int j; typedef M r; typedef int brr[3]; en
 template <class T> using mx = pk<typename T::x>;
 template <class T> using sz = pk<decltype(sizeof(T))>;
 ";
+
+/// The printer writes some types as they are written and others in their
+/// canonical form. The comparison reads the declarations that the text names
+/// and no others: a typedef behind a canonical text is no difference. One row
+/// per place where the printer decides: the place, two uses, the key, and
+/// whether it is flagged.
+#[test]
+fn a_name_that_the_text_does_not_hold_does_not_mark_the_record() {
     let dir = scratch("spelling-hidden-names");
     let mut bad = Vec::new();
     for (what, a, b, key, real) in [
@@ -1433,7 +1435,7 @@ template <class T> using sz = pk<decltype(sizeof(T))>;
         ),
     ] {
         for (x, y) in [(a, b), (b, a)] {
-            let body = format!("{decls}{}\n{}", x.replace('$', "u1"), y.replace('$', "u2"));
+            let body = format!("{HIDDEN}{}\n{}", x.replace('$', "u1"), y.replace('$', "u2"));
             let r = unit(&dir, 22, &body);
             let of_key: Vec<_> = r.iter().filter(|r| r.0 == key).collect();
             assert!(!of_key.is_empty(), "{what}: {r:?}");
