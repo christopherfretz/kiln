@@ -27550,7 +27550,8 @@ What a friend with a template head opens depends on what is known of it:
   class template, a name that a using-declaration brings. A class template
   is opened with its head and so with the copies of that head. An
   unqualified friend in a class template is bound in each instance of that
-  class and opens in the same way.
+  class, one that names a member template of an enclosing class is bound to
+  that member, and both open in the same way.
 - *Its qualifier names a class template or a partial specialization*: the
   member that its name and type select in the primary template
   (`Ast::friend_form`, §23), and no other overload. If none is selected, every
