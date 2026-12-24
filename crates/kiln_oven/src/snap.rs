@@ -39,7 +39,7 @@
 //! | `hooks` | configuration + transient | the trace and profile switches and sink (`-ftime-trace`, `-fconstexpr-stats`, `-fconstexpr-profile`); no call mark open |
 //! | `step_stop`, `sess` | transient, at rest | the step budget; no evaluation session open (spec/eval-session.md §11) |
 //! | `cev_warn_next`, `ub_check_next`, `contracts_off_next`, `potential_next`, `plain_next`, `void_next`, `addr_next`, `unchecked_next` | transient, at rest | set by a caller just before one evaluation: false / `None` |
-//! | `fold_float_ub`, `addr_int`, `fold_leaks`, `fold_c_static` | transient, at rest | set by codegen around its folds: false |
+//! | `fold_float_ub`, `addr_int`, `fold_leaks`, `fold_notes`, `fold_c_static` | transient, at rest | set by codegen around its folds: false |
 //! | `srcloc_root`, `bound_obj`, `let_pending` | transient, at rest | `None`, empty |
 //! | `stack`, `cleanups`, `ctx_depth` | transient, at rest | empty, 0: no evaluation runs |
 //! | `observe_indirect_calls` | transient, at rest | false: no indirect call observer is active |
@@ -187,6 +187,7 @@ impl Oven {
             ("fold_float_ub", self.fold_float_ub),
             ("addr_int", self.addr_int),
             ("fold_leaks", self.fold_leaks),
+            ("fold_notes", self.fold_notes),
             ("fold_c_static", self.fold_c_static),
             ("srcloc_root", self.srcloc_root.is_some()),
             ("bound_obj", self.bound_obj.is_some()),
@@ -291,6 +292,7 @@ impl Oven {
             fold_float_ub: _,
             addr_int: _,
             fold_leaks: _,
+            fold_notes: _,
             fold_c_static: _,
             addr_int_disps,
             synth,

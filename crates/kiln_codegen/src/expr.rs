@@ -6014,8 +6014,7 @@ impl Cg<'_> {
             }
             // GNU: a flexible array member is stored as an array of its
             // initializer's type (as for a structure's, below).
-            let fam =
-                crate::fold::flexible_elements_init(ast, e).filter(|x| inits.first() == Some(x));
+            let fam = ast.flexible_elements_init(e).filter(|x| inits.first() == Some(x));
             let lv = match fam {
                 Some(x) => self.field_lvalue(base, f, ast.exprs.get(x).ty())?,
                 None => self.init_field_lvalue(base, f, fq)?,
@@ -6086,7 +6085,7 @@ impl Cg<'_> {
             // they are stored as an array of the initializer's type.
             if matches!(ast.types.canonical_view(fq), kiln_ast::types::TypeView::IncompleteArray(_))
             {
-                if let Some(x) = crate::fold::flexible_elements_init(ast, e)
+                if let Some(x) = ast.flexible_elements_init(e)
                     && inits.get(k) == Some(&x)
                 {
                     let lv = self.field_lvalue(base, f, ast.exprs.get(x).ty())?;

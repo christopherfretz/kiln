@@ -136,6 +136,8 @@ impl EvalAnswer for kiln_oven::StaticInitEval {
             Self::NotConstant(k) => {
                 out.mix_val_u64(0x12, k as u64);
             }
+            // No `FailKind` has this number.
+            Self::Noted => out.mix_val_u64(0x12, u64::MAX),
         }
     }
 }
@@ -1048,14 +1050,14 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         })
     }
 
-    /// Code generation's fold of a static variable's scalar or
-    /// initializer-list initializer `e` that is not a constant initializer
+    /// Code generation's fold of the scalar or initializer-list
+    /// initializer `e` of static variable `var` that is not a constant initializer
     /// ([`Oven::fold_static_fallback`]; spec/ast.md §25). Silent.
-    pub(crate) fn fold_static_fallback(&mut self, e: ExprId) -> Option<ConstValueId> {
+    pub(crate) fn fold_static_fallback(&mut self, e: ExprId, var: DeclId) -> Option<ConstValueId> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_fallback(b, e))
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_fallback(b, e, var))
     }
 
     /// Whether the native stack allows evaluating `e` (without the

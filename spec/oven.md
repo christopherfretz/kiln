@@ -1112,7 +1112,13 @@ pays nothing for it.
   a fold (`int a[cx]` is folded to a constant array, `__builtin_constant_p(cx)`
   is true) while a strict read still faults with that note; an
   initializer that does not fold either (`const int cy = x;`) leaves an
-  external object. `__builtin_constant_p`'s speculation is itself a lax
+  external object. A reference is read through that value only when
+  its initializer is not constant because of what clang notes and nothing else
+  (spec/ast.md §25.1; `const int &r = a[1.0 / 0.0 > 0];`: code generation
+  folds `return r;`, as clang does) and only by an evaluation that is a lax
+  fold as a whole; any other names the unknown object ("Unknown references").
+  The two see different objects, so such a reference is resolved for one
+  evaluation at a time (`Oven::bind_unknown`). `__builtin_constant_p`'s speculation is itself a lax
   fold (`RunState::lax` and `Memory::lax` set for its region, as clang's
   `EvaluateBuiltinConstantP` folds): `__builtin_constant_p(d)` of
   `const double d = 2.5;` is true. Validation:
@@ -3259,7 +3265,9 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   (*)())&f;` folds `p(1)` to a direct call): `VarDecl::evaluateValue`
   re-evaluates any variable without constant initialization in
   `EM_ConstantFold`. In C++ that re-fold keeps an infinite or NaN result
-  whatever `set_fold_float_ub` says (`Oven::refold_var_init`): the object
+  whatever `set_fold_float_ub` says, and fails at an array of
+  constructed elements as the fallback fold does
+  (`Oven::refold_var_init`): the object
   is cached, so its value cannot depend on which fold reads it first
   (WP-5584).
 - *Arrays of unknown bound* (WP-5584): the storage of `extern const int
@@ -3369,7 +3377,14 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `FoldConstant`, a GNU extension, GCC PR38377; WP-802): `Op::Fold`
   (aux 1) saves `RunState::fold` in a register and sets it before the
   condition, and `Op::Fold` (aux 0) restores it after the chosen arm,
-  in the rvalue, glvalue and initialization lowerings. So
+  in the rvalue, glvalue and initialization lowerings. In it a floating
+  division by zero and a NaN are values in every evaluation
+  (`Oven::folds_float_ub`). The register also holds (bit 8) whether
+  nothing clang notes was relied on before (`Oven::noted_so_far`); then
+  the restore forgets what was relied on inside (`Oven::drop_fold_notes`;
+  `FoldConstant` drops the notes it made), so that
+  `__builtin_constant_p(1) ? 1.0 / 0.0 : 0` is a constant initializer
+  and a constant expression (WP-5584). So
   `__builtin_constant_p(E) ? E : E` is a constant expression where `E`
   is a glvalue `reinterpret_cast` (which outside a fold is
   `Cce`'s "reinterpret_cast is not allowed in a constant expression":
@@ -3377,6 +3392,20 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   fold failure inside such a conditional reports the failing access's
   note, where clang keeps the first `Cce` note (a wording difference
   only).
+  **The fallback fold of a static initializer**
+  (`Oven::fold_static_fallback`, spec/ast.md §25.1; clang
+  `ConstantEmitter::tryEmitPrivateForVarInit`) runs outside a constant
+  context with `fold_float_ub`, `fold_leaks` and `addr_int`. In C++, for
+  an initializer that is no `InitListExpr`, also with `fold_notes`: at the
+  end of an array whose elements a constructor call initializes (a
+  variable, a member, `new T[n]`) the compiler emits `bi::CTOR_ARRAY`,
+  which fails that fold if a rejected behaviour (`FoldFlags`; an
+  out-of-range enumeration value at compat >= 22 only) was relied on
+  since it began, in the calls around too. clang evaluates such an
+  initializer with a list for diagnostics, and its array evaluator takes
+  any of them for a failure. The fold is then checked
+  (`Memory::set_checking`), because a read of a lax variable counts, and
+  its answer is not memoized (WP-5584).
   Codegen's folds
   share the TU's bytecode, so they see the TU's language mode
   (`Oven::set_cxx_year`, recorded by sema; before WP-407 they compiled
@@ -4064,7 +4093,14 @@ checkpoint around its region:
   it fails the fold as clang's `EvaluateBuiltinConstantP` caller does
   (WP-403: `x && __builtin_constant_p(x)` gets no
   `-Wconstant-logical-operand`,
-  `tests/conformance/expr.log.and/constant-operand.cpp`). A resource limit (steps, depth, memory) is still
+  `tests/conformance/expr.log.and/constant-operand.cpp`), unless the
+  argument may have side effects (clang `Expr::HasSideEffects`: any call
+  has; aux 4), when it is 0 there too (WP-5584: `int s = (1.0 / 0.0 > 0) +
+  (__builtin_constant_p(late(1)) ? 1 : 2);` is 3). An argument that is no
+  scalar and has none fails that fold as well. In the trial a floating
+  division by zero and a NaN are values (clang only notes them):
+  `__builtin_constant_p(1.0 / 0.0)` is 1 in every context (WP-5584).
+  A resource limit (steps, depth, memory) is still
   rolled back first, and then fails the evaluation.
 
 **Divergence from clang 19.** A failed speculative evaluation that wrote a
@@ -4816,9 +4852,17 @@ supported", a read of another union member names the active one); the
 code generator folds and emits the elements past the object's size on
 its own, with clang's and GCC's bytes and `.size`
 (`ext.gnu.flexible.array/run-union-constexpr-elements.cpp`,
-`union-constexpr-elements-errors.cpp`). A structure's, clang 22 rejects
+`union-constexpr-elements-errors.cpp`). Whether a union is
+constant-initialized depends on both: `Oven::static_init` evaluates the
+elements (`Ast::flexible_elements_init`) after the object, with the same
+rules (WP-5584). A structure's, clang 22 rejects
 in a `constexpr` variable ("flexible array initialization is not yet
-supported"); kiln and GCC 16.1 accept it.
+supported"); kiln and GCC 16.1 accept it. Any other static structure
+given elements is not constant-initialized in clang for that reason, so
+`Oven::static_init` only folds it, object and elements, outside a constant
+context: with `constexpr int f() { return
+__builtin_is_constant_evaluated() ? 1 : 2; }`, `X x{f(), {f()}};` holds 2
+and 2, as in clang (kiln had 1 and 2).
 
 ### Virtual bases — Landed (WP-388)
 
