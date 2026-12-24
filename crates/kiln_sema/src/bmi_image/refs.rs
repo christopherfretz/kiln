@@ -5245,8 +5245,11 @@ impl Sema<'_, '_> {
             if let Some(kid) = key_ids.get(key as usize).copied().flatten() {
                 let r = PlaceIncomplete::from_u8_fail_closed(reason);
                 // The account of a key this image committed holds the charge
-                // of a missing place already (WP-5838); the account of a key
-                // the importer had does not.
+                // of a missing place already (WP-5838). The other branch is a
+                // safe default that no import takes: the template of an
+                // image's key is a record of that image, an image that
+                // declares a name the importer has is not merged (its source
+                // is replayed), and building an image commits no key.
                 if kid.index() >= keys_before {
                     self.ast.written_refs.restore_place_incomplete(kid, r);
                 } else {

@@ -20922,6 +20922,22 @@ fn a_reader_of_a_key_with_a_bare_missing_place_is_charged_once() {
     }
 }
 
+/// A `template for` whose way out before C++26 marks neither of its two keys,
+/// `std::tuple_size<Tup<int>>` and `std::tuple_element<0UL, Tup<int>>`.
+const WP5838_UNMARKED: &str = "namespace std {\n\
+     template <class T> struct tuple_size;\n\
+     template <unsigned long I, class T> struct tuple_element;\n\
+     }\n\
+     template <class T> struct Tup { T a; };\n\
+     template <class T> struct std::tuple_size<Tup<T>> {\n\
+     static constexpr unsigned long value = 1;\n\
+     };\n\
+     template <unsigned long I, class T>\n\
+     struct std::tuple_element<I, Tup<T>> { using type = T; };\n\
+     template <unsigned long I, class T>\n\
+     constexpr T &&get(Tup<T> &&t) { return static_cast<T &&>(t.a); }\n\
+     void f() { template for (constexpr auto &&x : Tup<int>{1}) {} }\n";
+
 /// spec/ast.md §18.14.12 (WP-5838), "At the end of the unit": two keys with
 /// neither a place nor a reason. Before C++26 the hidden range variable of a
 /// `template for` over a tuple-like temporary is no constant (P2686), and
@@ -20930,21 +20946,8 @@ fn a_reader_of_a_key_with_a_bare_missing_place_is_charged_once() {
 /// C++26 the program is accepted and both keys have a reason.
 #[test]
 fn a_key_that_no_site_marks_is_charged_at_the_end_of_the_unit() {
-    let src = "namespace std {\n\
-         template <class T> struct tuple_size;\n\
-         template <unsigned long I, class T> struct tuple_element;\n\
-         }\n\
-         template <class T> struct Tup { T a; };\n\
-         template <class T> struct std::tuple_size<Tup<T>> {\n\
-         static constexpr unsigned long value = 1;\n\
-         };\n\
-         template <unsigned long I, class T>\n\
-         struct std::tuple_element<I, Tup<T>> { using type = T; };\n\
-         template <unsigned long I, class T>\n\
-         constexpr T &&get(Tup<T> &&t) { return static_cast<T &&>(t.a); }\n\
-         void f() { template for (constexpr auto &&x : Tup<int>{1}) {} }\n";
     let dir = scratch("wp5838-end-of-unit");
-    std::fs::write(dir.join("t.cpp"), src).unwrap();
+    std::fs::write(dir.join("t.cpp"), WP5838_UNMARKED).unwrap();
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for (std, charged) in [("-std=c++23", true), ("-std=c++26", false)] {
             let what = format!("{compat} {std}");
@@ -20990,6 +20993,75 @@ fn a_key_that_no_site_marks_is_charged_at_the_end_of_the_unit() {
                 charged,
                 "{what}:\n{census}"
             );
+        }
+    }
+}
+
+/// spec/ast.md §18.14.12 (WP-5838), "At the end of the unit": behind a PCH
+/// that was built without keys, the table has a gap and the end of the unit
+/// marks and charges nothing. Behind one with keys the same unit is charged.
+#[test]
+fn a_key_gap_leaves_the_end_of_the_unit_without_a_charge() {
+    let dir = scratch("wp5838-key-gap");
+    std::fs::write(dir.join("p.h"), "int other;\n").unwrap();
+    std::fs::write(dir.join("t.cpp"), WP5838_UNMARKED).unwrap();
+    let keys = "-fkiln-written-ref-keys";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (pch_keys, charged) in [(None, false), (Some(keys), true)] {
+            let what = format!("{compat} pch keys {pch_keys:?}");
+            let common = ["--target=x86_64-unknown-linux-gnu", "-std=c++23", compat];
+            let mut args = common.to_vec();
+            args.extend(pch_keys);
+            args.extend(["-x", "c++-header", "p.h", "-o", "p.pch"]);
+            let o = kiln(&dir, &args);
+            assert_eq!(o.code, 0, "{what}: {}", o.stderr);
+            let mut args = common.to_vec();
+            args.extend([keys, "-fkiln-dump-written-refs", "-include-pch", "p.pch"]);
+            args.extend(["-fsyntax-only", "t.cpp"]);
+            let o = kiln(&dir, &args);
+            assert_eq!(o.code, 1, "{what}: {}", o.stderr);
+            assert_eq!(
+                o.stderr.matches("is marked PLACE_INCOMPLETE (unplaced)").count(),
+                if charged { 2 } else { 0 },
+                "{what}: {}",
+                o.stderr
+            );
+            for (name, args) in
+                [("std::tuple_size", "<Tup<int>>"), ("std::tuple_element", "<0UL, Tup<int>>")]
+            {
+                let account = if charged {
+                    "rows=0 unaccounted=1 cert=0"
+                } else {
+                    "rows=0 unaccounted=0 cert=1"
+                };
+                let lines = wp5838_lines(&o.stdout, name);
+                assert_eq!(lines[0], format!("{args} {account}"), "{what}:\n{}", o.stdout);
+                let charge = format!("{args} unaccounted-place=1");
+                assert_eq!(lines.contains(&charge), charged, "{what}:\n{}", o.stdout);
+            }
+        }
+    }
+}
+
+/// spec/ast.md §18.14.12 (WP-5838), "At the end of the unit": the end of a PCH
+/// prefix marks nothing. In the run that writes the header's PCH the two keys
+/// are still without a place, so the self-check says that, and not that they
+/// are marked.
+#[test]
+fn the_end_of_a_pch_prefix_marks_no_key() {
+    let dir = scratch("wp5838-prefix-end");
+    std::fs::write(dir.join("t.h"), WP5838_UNMARKED).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let (keys, dump) = ("-fkiln-written-ref-keys", "-fkiln-dump-written-refs");
+        let args =
+            [target, "-std=c++23", compat, keys, dump, "-x", "c++-header", "t.h", "-o", "t.pch"];
+        let o = kiln(&dir, &args);
+        assert_eq!(o.code, 1, "{compat}: {}", o.stderr);
+        for (text, count) in
+            [("has no linked selection place", 2), ("is marked PLACE_INCOMPLETE", 0)]
+        {
+            assert_eq!(o.stderr.matches(text).count(), count, "{compat}: {}", o.stderr);
         }
     }
 }

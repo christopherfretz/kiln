@@ -5014,6 +5014,90 @@ mod tests {
         assert!(!t.subst_place_charged(reasoned));
     }
 
+    /// §18.14.12 (WP-5838): a key gap (a prefix or a module unit without keys)
+    /// leaves the unplaced keys of the unit unmarked at its end, because their
+    /// places can be what is missing from the table.
+    #[test]
+    fn keys_without_a_place_are_not_charged_behind_a_key_gap() {
+        for gap in [false, true] {
+            let mut t = table(true);
+            if gap {
+                t.note_unrecorded_keys(Unrecorded::PrefixKeys { files: 1 });
+            }
+            assert_eq!(t.subst_keys_complete(), !gap);
+            let key = t
+                .commit_subst_with_account(
+                    SubstKind::Alias,
+                    SubstOutcome::Substituted,
+                    DeclId::new(2),
+                    args(1),
+                    0,
+                    &[],
+                    &[],
+                    SubstAccountCommit { unaccounted: 0, ..Default::default() },
+                )
+                .unwrap();
+            t.mark_keys_without_a_place();
+            assert_eq!(t.subst_place_charged(key), !gap);
+            assert_eq!(t.subst_key(key).unaccounted(), Some(u16::from(!gap)));
+        }
+    }
+
+    /// §18.14.11 (WP-4998, WP-5838): a late target takes the charge of its
+    /// waiting edge back and nothing below it: not the one of a `diverged`
+    /// mark and not the one of a bare missing place. The third column is a
+    /// module image's unknown reason byte on an account that holds the
+    /// waiting edge only: that one unit is kept as the charge of the place.
+    #[test]
+    fn a_settled_delegation_keeps_the_charge_of_a_missing_place() {
+        for (diverged, live, unknown, want) in [
+            (false, false, false, 0),
+            (true, false, false, 1),
+            (false, true, false, 1),
+            (true, true, false, 2),
+            (false, false, true, 1),
+        ] {
+            let mut t = table(true);
+            let commit = |t: &mut WrittenRefs, template: u32, unaccounted: u16| {
+                let account = SubstAccountCommit { unaccounted, ..Default::default() };
+                let (kind, done) = (SubstKind::Alias, SubstOutcome::Substituted);
+                t.commit_subst_with_account(
+                    kind,
+                    done,
+                    DeclId::new(template),
+                    args(1),
+                    0,
+                    &[],
+                    &[],
+                    account,
+                )
+                .unwrap()
+            };
+            let caller = commit(&mut t, 2, 1);
+            let target = SubstDelegation {
+                kind: SubstKind::Alias,
+                template: DeclId::new(3),
+                args: args(1),
+                extra: 0,
+            };
+            t.note_subst_unlinked_delegation(caller, target);
+            if diverged {
+                t.mark_subst_diverged(caller);
+            }
+            if live {
+                t.note_place_incomplete(caller, PlaceIncomplete::Unplaced);
+            }
+            if unknown {
+                t.restore_place_incomplete(caller, PlaceIncomplete::from_u8_fail_closed(250));
+                assert_eq!(t.subst_key(caller).unaccounted(), Some(1));
+            }
+            commit(&mut t, 3, 0);
+            let what = format!("diverged {diverged}, live {live}, unknown {unknown}");
+            assert_eq!(t.subst_key(caller).unaccounted(), Some(want), "{what}");
+            assert_eq!(t.subst_place_charged(caller), live || unknown, "{what}");
+        }
+    }
+
     /// spec/ast.md §18.14.1, §18.14.2: a key is 24 bytes and a keyed row is
     /// 32 bytes.
     #[test]

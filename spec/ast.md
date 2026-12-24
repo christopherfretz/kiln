@@ -20608,7 +20608,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   `outer_bound` records, and keys (including zero-row keys) whose region lost
   an entry.
 - **Close accounting.** For a committed key `K`,
-  `unaccounted(K) = region_unaccounted + misses + unlinked_delegations`,
+  `unaccounted(K) = region_unaccounted + misses + unlinked_delegations`
+  when it commits (a later `diverged` mark and a bare missing place,
+  §18.14.12, add one each),
   stored as a saturating `u16` (`0..=0xFFFE`) in `SubstKey`'s two padding
   bytes (keeping `size_of::<SubstKey>() == 24`), with `0xFFFF`
   (`SUBST_NO_ACCOUNT`, `unaccounted=?`) when no region table exists for the
@@ -22358,8 +22360,9 @@ Over-reporting is acceptable; under-reporting is a defect.
     committed key's stored `unaccounted()` can decrease in place when
     `commit_subst_with_account` commits a target identity with a numeric
     account: each waiting caller key's `unaccounted` decrements by 1 per
-    waiting edge (clamped below at `1` when `subst_diverged` is set, and
-    unchanged if the target commits with `SUBST_NO_ACCOUNT`). The transient
+    waiting edge (never below the charges that no commit takes back: one when
+    `subst_diverged` is set and one for a bare missing place, so 2 with both,
+    WP-5838; and unchanged if the target commits with `SUBST_NO_ACCOUNT`). The transient
     `unlinked_waiters` index is populated on live commits (`commit_recorded_key`),
     BMI delegation reconciliation, and rollback truncation, and is rebuilt on
     PCH snapshot restore (`Ast::get_written_refs`) without changing the
@@ -22425,7 +22428,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   differential verifier independently recomputes committed key accounts from
   committed tables and checks invariants 1–3. The ordinary-miss part of
   check 3 applies when all committed `PartialMatch` keys for a written
-  partial have `unaccounted=0` and the table has no prefix or module gap.
+  partial have all their rows (`subst_rows_accounted`: `unaccounted=0`, or a
+  count that is only the charge of a bare missing place, §18.14.12) and the
+  table has no prefix or module gap.
   It requires the absence of a match miss naming that written partial
   at its template-id anchor. A shared source range does not identify
   the lookup owner. An alias, default argument or other ordinary lookup
@@ -22930,8 +22935,10 @@ Under `KILN_VERIFY_WRITTEN_REFS=1` the verifier additionally checks every
 key's failure-point presence, reason, child delegation bounds, and
 `after_failure` ordering; verifies that every reached occurrence of a
 discarded attempt (and every dependent qualifier component bound during a
-still-dependent carry) has either a covering keyed row or a `SpecMiss` (never
-`unaccounted=0` without a covering row for a bound qualifier); verifies that a
+still-dependent carry) has either a covering keyed row or a `SpecMiss` (a
+bound qualifier without a covering row is an error, `SpecMiss` or not, under a
+key that claims all its rows: `unaccounted=0`, or only the charge of a bare
+missing place, §18.14.12); verifies that a
 still-dependent carry drops its occurrence from the attempt's reached set only
 when every semantic lookup that bound while substituting it was recorded as a
 concrete row under a committing key or already charged by a completed child
@@ -23411,6 +23418,15 @@ special-member, type-trait, and partial-specialization match attempts:
     many ways lead to the charged key. Its lines tell the two apart: only the
     key without the place has `unaccounted-place=1`, a caller has
     `unaccounted-misses`.
+  - *Selection coverage* (§18.19) asks for rows, and the charged key has all of
+    them: it does not open its template. A caller's miss does. Nothing in the
+    miss says that only a place is missing, so each site in a part of the
+    caller's template that would answer `Complete` answers
+    `Incomplete(KeyAccount)`, though the caller has its rows as well. The
+    answer is on the safe side, and it is a loss: in
+    `template <class T> concept K = F<T()>::n == 1;`, `n` and `==` are complete
+    until a key of the partial `F<R()>` that `K<T1>` relies on has a bare
+    missing place anywhere in the unit.
   - *At the end of the unit* every key with neither a place nor a reason is
     marked `Unplaced` and charged, except in a table with a prefix or module
     gap in its keys. The end of a PCH prefix marks nothing: the unit that
@@ -27259,7 +27275,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
 | `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
-| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
+| `KeyAccount{key}` | a committed key over a part of the group does not have all its rows: its `unaccounted()` is `None`, or counts more than the charge of a bare missing place (`!subst_rows_accounted(key)`, §18.14.12, WP-5838). A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.

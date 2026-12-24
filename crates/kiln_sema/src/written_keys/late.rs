@@ -582,7 +582,10 @@ impl Sema<'_, '_> {
 
     /// The end of the unit (spec/ast.md §18.14.12, WP-5838): a key with
     /// neither a place nor a reason is marked and charged. Not at the end of
-    /// a PCH prefix: the unit that includes it can still place its keys.
+    /// a PCH prefix: the unit that includes it can still place its keys. The
+    /// tables of this run over the header are not the stored ones (the
+    /// snapshot's own parse does not end a unit), so the condition decides
+    /// only what the self-check of a prefix says about such a key.
     pub fn mark_keys_without_a_place(&mut self) {
         if !self.tu_prefix {
             self.ast.written_refs.mark_keys_without_a_place();
