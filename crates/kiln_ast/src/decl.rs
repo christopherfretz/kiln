@@ -1259,8 +1259,10 @@ bit_accessors!(VarSpec:
     /// With [`VarEvalState::NotConstant`]: the variable's initializer has a
     /// value at its declaration but relied on a behaviour that is not
     /// constant (a floating division by zero, an enumeration value out of
-    /// range at compat >= 22), and code generation folds it again whatever
-    /// its type ([`DeclArena::set_init_noted`]). With
+    /// range at compat >= 22), or the variable is a class object that is
+    /// emitted at a later place than its declaration (the end of the unit
+    /// or of a namespace), and code generation folds it again whatever its
+    /// type ([`DeclArena::set_init_noted`]). With
     /// [`VarEvalState::Value`]: the value is that fold's, taken where the
     /// variable is emitted ([`DeclArena::set_static_fold`]): it is
     /// initialized statically, but not constant-initialized (spec/ast.md
@@ -3446,8 +3448,8 @@ impl DeclArena {
         d.spec = d.spec.with_init_final(true);
     }
 
-    /// Notes that variable `v`'s initializer has a value that is not a
-    /// constant one ([`VarSpec::is_init_noted`]).
+    /// Notes that code generation folds variable `v`'s initializer again
+    /// whatever its type ([`VarSpec::is_init_noted`]).
     pub fn set_init_noted(&mut self, v: DeclId) {
         let d = self.var_mut(v);
         d.spec = d.spec.with_init_noted(true);

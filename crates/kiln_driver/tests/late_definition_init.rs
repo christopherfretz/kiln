@@ -400,6 +400,60 @@ fn reads_of_a_noted_reference() {
     }
 }
 
+/// The two members of `shared_init_two_members` share an initializer. A read
+/// of the first through an object, which is not constant-initialized, loads
+/// it as in clang; the second reads as its value.
+#[test]
+fn reads_through_an_object() {
+    let src = dir().join("shared_init_two_members.cpp").to_str().unwrap().to_owned();
+    for level in LEVELS {
+        for facts in [&[][..], &[FACTS]] {
+            let mut args = vec![TRIPLE, level, "-S", "-emit-llvm", "-o", "-", &src];
+            args.extend(facts);
+            let ir = output(&args);
+            let body = |name: &str| {
+                let start = ir.find(&format!("@{name}(")).unwrap();
+                ir[start..].split("\n}").next().unwrap().to_owned()
+            };
+            let (first, second) = (body("_Z1uv"), body("_Z1wv"));
+            assert!(first.contains("load i32, ptr @_ZN1XIiE1mE"), "{level}\n{first}");
+            assert!(second.contains("ret i32 10"), "{level}\n{second}");
+        }
+    }
+}
+
+/// The clang of each level inlines `g` and reads the constant `p` without a
+/// guard; either object file can give the program its `p`, so kiln's holds
+/// the constant too.
+#[test]
+fn linked_with_an_object_of_clang() {
+    let dir = scratch::scratch("late_definition_init_link");
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let class = "constexpr int f();\nstruct P { int n; };\n\
+                 inline P *g() { static P p = P{f()}; return &p; }\n\
+                 constexpr int f() { return 10; }\n";
+    let (a, b, x) = (file("a.cpp"), file("b.cpp"), file("x"));
+    std::fs::write(&a, format!("{class}int side() {{ return 0; }}\nP *(*keep)() = g;\n")).unwrap();
+    std::fs::write(&b, format!("{class}int side();\nint main() {{ return g()->n + side(); }}\n"))
+        .unwrap();
+    for (level, clang) in LEVELS.into_iter().zip(["clang++-22", "clang++-19"]) {
+        if Command::new(clang).arg("--version").output().is_err() {
+            eprintln!("skipping: {clang} not found");
+            continue;
+        }
+        let (ours, theirs) = (file("a.o"), file("b.o"));
+        output(&[level, "-c", &a, "-o", &ours]);
+        let ok = |args: &[&str]| {
+            assert!(Command::new(clang).args(args).status().unwrap().success(), "{clang} {args:?}");
+        };
+        ok(&["-O1", "-c", &b, "-o", &theirs]);
+        for order in [[&ours, &theirs], [&theirs, &ours]] {
+            ok(&[order[0], order[1], "-o", &x]);
+            assert_eq!(Command::new(&x).status().unwrap().code(), Some(10), "{level} {order:?}");
+        }
+    }
+}
+
 /// An initializer the walk gives up on has the mark: one with a reflection,
 /// whose queries it does not follow, and one with too many nodes.
 #[test]

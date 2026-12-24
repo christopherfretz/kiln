@@ -15,7 +15,7 @@
 
 use kiln_abi::emission::{EmissionOpts, Emit};
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{ExprKind, StorageDuration};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
@@ -186,16 +186,21 @@ impl Sema<'_, '_> {
         if !self.ast.decls.var(v).is_some_and(|x| x.eval.state() == VarEvalState::NotConstant) {
             return;
         }
-        match self.emission(v, e, ty) {
-            Emission::Declaration => {}
-            Emission::BlockEnd if self.vis_namespaces.blocks == 0 => {}
-            Emission::BlockEnd => {
-                self.vis_namespaces.unemitted.push(v);
-                return;
-            }
-            Emission::UnitEnd => return,
+        let emission = self.emission(v, e, ty);
+        if emission == Emission::Declaration
+            || emission == Emission::BlockEnd && self.vis_namespaces.blocks == 0
+        {
+            self.settle_dynamic_init(v, e, ty);
+            return;
         }
-        self.settle_dynamic_init(v, e, ty);
+        // clang folds any initializer again where it emits the variable; at
+        // the declaration kiln does so only for some (WP-5683).
+        if self.ast.types.as_record(ty).is_some() {
+            self.ast.decls.set_init_noted(v);
+        }
+        if emission == Emission::BlockEnd {
+            self.vis_namespaces.unemitted.push(v);
+        }
     }
 
     /// Whether `e` is a scalar literal, signed or converted: nothing
@@ -318,9 +323,9 @@ impl Sema<'_, '_> {
     }
 
     /// Whether code generation folds the initializer of variable `v` again
-    /// although it is not a scalar's or an initializer list:
-    /// its evaluation had a value and is not constant only because of what
-    /// clang notes.
+    /// although it is not a scalar's or an initializer list: its evaluation
+    /// had a value and is not constant only because of what clang notes, or
+    /// it is a class object that waits for the place where clang emits it.
     fn folds_noted(&self, v: DeclId) -> bool {
         self.ast.decls.var(v).is_some_and(|x| x.spec.is_init_noted())
     }
@@ -353,6 +358,15 @@ impl Sema<'_, '_> {
                 return Emission::UnitEnd;
             }
         }
+        // An aggregate's initializer list is folded element by element where
+        // the variable is emitted (`ConstExprEmitter`), without the value or
+        // the failure that an evaluation at the declaration keeps.
+        let by_element = self.is_aggregate_list(e, ty);
+        // A `constexpr` destructor has the initializer evaluated at the
+        // declaration (`Sema::FinalizeVarWithDestructor`).
+        if !by_element && self.has_constexpr_destructor(ty) {
+            return Emission::Declaration;
+        }
         if self.is_local_var(v) {
             let mut c = self.ast.decls.get(v).ctx();
             while let Some(x) = c {
@@ -369,16 +383,14 @@ impl Sema<'_, '_> {
         }
         let required = !em.discardable_var(v)
             || self.ast.inherited_attr(v, AttrKind::USED).is_some()
-            || (!self.ast.types.is_reference(ty)
-                && self.ast.needs_destruction(ty)
-                && !self.has_constant_destruction(v, None, false));
-        // The failed evaluation is kept, but an aggregate's initializer list
-        // is folded element by element without it (`ConstExprEmitter`).
-        let by_element = self.ast.exprs.get(e).kind() == ExprKind::InitListExpr
-            && (self.ast.types.as_record(ty).is_some() || self.ast.types.is_array(ty));
+            || self.ast.is_dtor_final(v);
         if !required {
             let em = Emit::new(&self.ast, EmissionOpts { clang_compat, ..EmissionOpts::default() });
-            if !em.may_have_side_effects(e) {
+            // With a value it has no side effects and waits for its use
+            // (`VarDecl::hasInitWithSideEffects`).
+            if !em.may_have_side_effects(e)
+                || by_element && self.fold_static_fallback(e, v).is_some()
+            {
                 return Emission::UnitEnd;
             }
         }
@@ -393,6 +405,31 @@ impl Sema<'_, '_> {
         } else {
             Emission::BlockEnd
         }
+    }
+
+    /// Whether `e` is the initializer list of an array or a class object of
+    /// type `ty`, written with the class name or without.
+    fn is_aggregate_list(&self, mut e: ExprId, ty: QualType) -> bool {
+        while self.ast.exprs.get(e).kind() == ExprKind::CXXFunctionalCastExpr {
+            e = self.ast.exprs.operand(e);
+        }
+        self.ast.exprs.get(e).kind() == ExprKind::InitListExpr
+            && (self.ast.types.as_record(ty).is_some() || self.ast.types.is_array(ty))
+    }
+
+    /// Whether destroying an object of type `ty` calls a `constexpr`
+    /// destructor that is not trivial.
+    fn has_constexpr_destructor(&self, ty: QualType) -> bool {
+        if self.ast.types.is_reference(ty) || !self.ast.needs_destruction(ty) {
+            return false;
+        }
+        self.ast
+            .types
+            .as_record(self.base_element(ty))
+            .and_then(|r| self.ast.definition(r))
+            .and_then(|r| self.ast.destructor(r))
+            .and_then(|d| self.ast.decls.function(d))
+            .is_some_and(|f| f.spec.constexpr_kind() != ConstexprKind::None)
     }
 
     /// Whether variable `v` is an instantiation, not written in the source:
