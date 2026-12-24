@@ -5,7 +5,13 @@
 
 mod common;
 
-use kiln_pp::{MemoryResolver, PrintOptions};
+use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+use kiln_lex::{Interner, Std};
+use kiln_pp::{
+    IncludeRequest, IncludeResolver, MemoryResolver, PpOptions, Preprocessor, PrintOptions,
+    ResolvedInclude, print_preprocessed,
+};
+use kiln_source::{FileId, InclusionRoot, SourceManager};
 
 /// [cpp.include]/2
 #[test]
@@ -634,4 +640,65 @@ main
 "#,
         &[],
     );
+}
+
+/// A resolver whose one header is a file the source manager has.
+struct One(FileId);
+
+impl IncludeResolver for One {
+    fn resolve(&mut self, _: &SourceManager, _: &IncludeRequest) -> Option<ResolvedInclude> {
+        Some(ResolvedInclude {
+            file: self.0,
+            lookup_index: None,
+            system: false,
+            extern_c: false,
+            path: None,
+        })
+    }
+}
+
+/// [cpp.include]: a file entered when no location space is left for an
+/// inclusion is read in its buffer's own range. Its chain is cut: it does
+/// not end in the main file (spec/source.md "Inclusion chains", WP-6058). A
+/// main file that includes itself then has one range for both entries, and
+/// its locations do not say which one they are of.
+#[test]
+fn include_without_location_space_has_an_unknown_chain() {
+    let interner = Interner::new();
+    for itself in [false, true] {
+        let sm = SourceManager::new();
+        let text = "#ifndef A\n#define A\n#error first\n#include \"a.h\"\n#else\n\
+                    #error second\n#endif\n";
+        let main = sm.add_virtual("t.cpp", text.into()).unwrap();
+        let header = format!("#error second\n{}\n", " ".repeat(40));
+        let header = sm.add_virtual("a.h", header).unwrap();
+        let big = sm.add_virtual("big", " ".repeat((1 << 20) - 1)).unwrap();
+        while sm.add_inclusion(big, sm.loc(main, 0)).is_ok() {}
+        // Leave room for the predefines (none), not for either file.
+        let one = sm.add_virtual("one", " ".to_owned()).unwrap();
+        let mut last = sm.loc(one, 0);
+        while (1 << 31) - last.to_raw() > 30 {
+            last = sm.add_inclusion(one, sm.loc(main, 0)).unwrap();
+        }
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx26));
+        pp.set_include_resolver(Box::new(One(if itself { main } else { header })));
+        pp.enter_main_file(main);
+        let first = sm.inclusion_chain(sm.loc(main, 0));
+        assert_eq!(first, (vec![], InclusionRoot::MainFile));
+        print_preprocessed(&mut pp, PrintOptions::default(), &mut String::new());
+        drop(pp);
+        let got: Vec<_> = sink
+            .take()
+            .iter()
+            .map(|d| (d.message.clone(), sm.inclusion_chain(d.span.lo)))
+            .collect();
+        let first = if itself { InclusionRoot::Unknown } else { InclusionRoot::MainFile };
+        let want = [
+            ("first".to_owned(), (vec![], first)),
+            ("second".to_owned(), (vec![], InclusionRoot::Unknown)),
+        ];
+        assert_eq!(got, want, "itself: {itself}");
+    }
 }
