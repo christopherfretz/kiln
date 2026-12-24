@@ -3905,9 +3905,9 @@ never sets `HOD_FALLBACK_LLC`/`--fallback`.
   a symbolic link is written through (WP-6019; before, the path was
   removed). An input that fails after hod failed (an error here, or `opt`
   or `llc` failing in the fallback) leaves no stale or partial object: a
-  regular file is removed; the regular file a symbolic link names is
-  emptied, as is a file that cannot be removed; anything else is not
-  touched, nor is a file that cannot be opened for writing, which neither
+  regular file is removed (its other names, hard links, keep what hod or
+  `llc` wrote); the regular file a symbolic link names is emptied, as is
+  a file that cannot be removed; anything else is not touched, nor is a file that cannot be opened for writing, which neither
   hod nor `llc` can have cut. kiln itself never removes the link; `llc`
   does when it fails after it opened the output (a bad `asm`), as without
   hod, so the link is resolved before hod runs. The default route keeps
@@ -4389,6 +4389,19 @@ its functions to bytecode.
   files. Standard output still receives the text, as clang does.
 - An output that cannot be opened reports
   `unable to open output file '<f>': '<reason>'`.
+- An output that is one of the run's input files, by its name, through
+  symbolic links or as a hard link, is an error before any output is
+  opened, and nothing is written (WP-6019): `unable to open output file
+  '<f>': 'it is the input file <input>'`. This holds for every output a job
+  writes, named (`-o`, `-MF`, `-MJ`, `-fmodule-output=`, `-ftime-trace=`,
+  `-fconstexpr-report=`, `-fconstexpr-profile=`) or by default (`x.o`,
+  `x.pcm`, `x.d`, `a.out`, ...), and under `-###` too. Only regular files
+  count: `-x c++ /dev/null -o /dev/null` works. The inputs are the command
+  line's input files, with a `-fmodule-header=user|system` header as it is
+  found; included headers, `-include` files, imported module files and
+  standard input are not compared. clang overwrites the input (under
+  `-fsyntax-only` it ignores `-o`, where kiln makes an empty file); g++ has
+  the error for `-o` (`tests/output_paths.rs`).
 
 Driver diagnostics, in clang's wording:
 

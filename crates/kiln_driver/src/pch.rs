@@ -1206,6 +1206,17 @@ pub(crate) fn produce(
     errors
 }
 
+/// Where the PCH of `input` goes: `-o`, unless a link follows
+/// (spec/driver.md "Precompiled headers").
+pub(crate) fn output_path(args: &Args, input: &Input, link_follows: bool) -> String {
+    let phase = Phase::of(args);
+    match &args.output {
+        Some(o) if !link_follows => o.clone(),
+        _ if args.is_header_input(input) || phase == Phase::Link => format!("{}.pch", input.path),
+        _ => codegen_cmd::default_output(&input.path, phase),
+    }
+}
+
 fn produce_one(
     args: &Args,
     tc: &Toolchain,
@@ -1235,11 +1246,7 @@ fn produce_one(
     check_args.pch.header_main = args.is_header_input(input);
     check_args.pch.producing = true;
     let stdin = None;
-    let out = match &args.output {
-        Some(o) if !link_follows => o.clone(),
-        _ if args.is_header_input(input) || phase == Phase::Link => format!("{}.pch", input.path),
-        _ => codegen_cmd::default_output(&input.path, phase),
-    };
+    let out = output_path(args, input, link_follows);
     // spec/driver.md "Time trace": the precompile job's trace (`Frontend`,
     // then `WriteAST`), named as clang's (`<-o or a>-<input>.json` when
     // the final phase is a link).

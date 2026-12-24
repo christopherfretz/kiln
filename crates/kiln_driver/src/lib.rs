@@ -87,6 +87,7 @@ pub use placement::{
 mod using_decl;
 pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
 mod designator;
+mod output_input;
 pub mod pp_cmd;
 pub use designator::{
     DesignatorError, DesignatorOptions, DesignatorSession, designator_lookup,
@@ -1532,6 +1533,15 @@ fn run_jobs(
     diag_opts: &DiagOptions,
     io: &mut Io,
 ) -> i32 {
+    if let Some((output, input)) = output_input::clash(args, tc, &inputs) {
+        report_output_error(
+            diag_opts,
+            &io.stderr,
+            &output,
+            &format!("it is the input file {input}"),
+        );
+        return 1;
+    }
     let Ok(job_args) = jobs_stage(args, tc, &inputs, diag_opts, &io.stderr, &io.stderr, None)
     else {
         return 1;

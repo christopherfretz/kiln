@@ -1386,7 +1386,8 @@ virtual/in-memory buffers), and a relative one is rejected as
   checksum: a flipped byte is always "corrupt", and a truncated file
   fails the length or checksum check.
 - **Written atomically**: to `<path>.tmp.<pid>` and renamed, so a failed
-  or interrupted compile never leaves a half-written module file. A
+  or interrupted compile leaves no half-written module file, except where
+  the file is written in place through a symbolic link (below). A
   compile with errors writes no module file (and removes nothing). An
   output path that exists and is not a regular file (`-o /dev/null`, a
   FIFO) is written in place, as clang does: renaming over it would
@@ -1398,10 +1399,15 @@ virtual/in-memory buffers), and a relative one is rejected as
   loop of links is an error, and so is a file that may not be opened for
   writing, though the directory would allow the rename. Two limits of
   writing through a link. The rename makes a new file: one that is open
-  elsewhere keeps the old content there, and in a sticky directory another
-  user's file cannot be replaced, which is an error. Where the file is
-  written in place, a concurrent reader can see a half-written file, which
-  it rejects with a checksum error. A path that is not a link is replaced
+  elsewhere keeps the old content there, and so does another name of it
+  (a hard link); the file gets the mode of a new file, not the old one's;
+  and in a sticky directory another user's file cannot be replaced, which
+  is an error. Where the file is written in place, its old content is lost
+  when the write begins: a write that fails removes the file if the run
+  made it and empties it otherwise, a run that is killed leaves a part of
+  it, and a concurrent reader can see one; a reader rejects a part with a
+  checksum error. A module file is never written over an input of the run
+  (spec/driver.md "Output, diagnostics, exit status"). A path that is not a link is replaced
   even if the file there is read-only (WP-6122). All of this holds for
   the `-emit-pch` record too. A stamp of the module cache is also renamed
   into place, or written in place where a file that is not a regular one

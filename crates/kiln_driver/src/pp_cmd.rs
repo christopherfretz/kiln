@@ -431,24 +431,7 @@ impl Job<'_> {
         angled: bool,
     ) -> Option<FileId> {
         let list = self.search_list_in(sm.overlay());
-        let req = IncludeRequest {
-            kind: IncludeKind::Include,
-            name: self.path.to_owned(),
-            angled,
-            includer: None,
-            lookup_from: None,
-            name_span: Span::INVALID,
-            directive_span: Span::INVALID,
-        };
-        // Through the overlay, if any (spec/source.md "Overlay").
-        let wd = self.args.work_dir.clone();
-        let found = match sm.overlay() {
-            Some(o) => {
-                let fs = OverlayFs::new(wd, Arc::clone(o)).noting(sm.overlay_failures().clone());
-                HeaderSearch::new(fs, list).resolve(sm, &req)
-            }
-            None => HeaderSearch::new(RealFs::in_dir(wd), list).resolve(sm, &req),
-        };
+        let found = resolve_module_header(self.args, list, sm, self.path, angled);
         if found.is_none() {
             Diag::new(DiagId::drv_module_header_not_found, Span::INVALID)
                 .arg(self.path)
@@ -935,29 +918,9 @@ impl Job<'_> {
         fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
     }
 
-    /// Where this job's module file goes (spec/modules.md §11.6):
-    /// `--precompile`'s `-o` or `<stem>.pcm`; `-fmodule-output=<path>`;
-    /// for `-fmodule-output`, the `-c` object's path with `.pcm`, else
-    /// `<stem>.pcm`. `None` when no module file is requested.
+    /// Where this job's module file goes ([`module_output_path`]).
     pub(crate) fn module_output_path(&self) -> Option<String> {
-        let a = self.args;
-        let stem = || module_file_stem(self.path);
-        if a.action == crate::args::Action::Precompile {
-            return Some(precompile_output(a, self.path));
-        }
-        if !matches!(a.action, crate::args::Action::Compile | crate::args::Action::Link) {
-            return None;
-        }
-        match &a.module_output {
-            None => None,
-            Some((_, Some(p))) => Some(p.clone()),
-            Some((_, None)) => Some(match (&a.output, a.action) {
-                (Some(o), crate::args::Action::Compile) => {
-                    Path::new(o).with_extension("pcm").display().to_string()
-                }
-                _ => stem(),
-            }),
-        }
+        module_output_path(self.args, self.path)
     }
 
     /// With `-v`, one note per imported module file that holds a
@@ -1329,6 +1292,72 @@ fn module_file_stem(path: &str) -> String {
         .file_stem()
         .map_or_else(|| path.to_owned(), |s| s.to_string_lossy().into_owned());
     format!("{s}.pcm")
+}
+
+/// The header `name` of a `-fmodule-header=user|system` input, through
+/// the overlay of `sm`, if any (spec/source.md "Overlay").
+fn resolve_module_header(
+    args: &Args,
+    list: SearchList,
+    sm: &SourceManager,
+    name: &str,
+    angled: bool,
+) -> Option<kiln_pp::ResolvedInclude> {
+    let req = IncludeRequest {
+        kind: IncludeKind::Include,
+        name: name.to_owned(),
+        angled,
+        includer: None,
+        lookup_from: None,
+        name_span: Span::INVALID,
+        directive_span: Span::INVALID,
+    };
+    let wd = args.work_dir.clone();
+    match sm.overlay() {
+        Some(o) => {
+            let fs = OverlayFs::new(wd, Arc::clone(o)).noting(sm.overlay_failures().clone());
+            HeaderSearch::new(fs, list).resolve(sm, &req)
+        }
+        None => HeaderSearch::new(RealFs::in_dir(wd), list).resolve(sm, &req),
+    }
+}
+
+/// The path of the header `name` that a `-fmodule-header=user|system`
+/// input finds on disk, as the job will.
+pub(crate) fn module_header_path(
+    args: &Args,
+    tc: &Toolchain,
+    name: &str,
+    angled: bool,
+) -> Option<String> {
+    let sm = SourceManager::new();
+    sm.set_work_dir(args.work_dir.clone());
+    let list = build_search_list(args, tc, true, None);
+    resolve_module_header(args, list, &sm, name, angled)?.path
+}
+
+/// Where the module file of the job of `path` goes (spec/modules.md
+/// §11.6): `--precompile`'s `-o` or `<stem>.pcm`; `-fmodule-output=<path>`;
+/// for `-fmodule-output`, the `-c` object's path with `.pcm`, else
+/// `<stem>.pcm`. `None` when no module file is requested.
+pub(crate) fn module_output_path(a: &Args, path: &str) -> Option<String> {
+    let stem = || module_file_stem(path);
+    if a.action == crate::args::Action::Precompile {
+        return Some(precompile_output(a, path));
+    }
+    if !matches!(a.action, crate::args::Action::Compile | crate::args::Action::Link) {
+        return None;
+    }
+    match &a.module_output {
+        None => None,
+        Some((_, Some(p))) => Some(p.clone()),
+        Some((_, None)) => Some(match (&a.output, a.action) {
+            (Some(o), crate::args::Action::Compile) => {
+                Path::new(o).with_extension("pcm").display().to_string()
+            }
+            _ => stem(),
+        }),
+    }
 }
 
 /// The module file `--precompile` writes for `path`: `-o`, else

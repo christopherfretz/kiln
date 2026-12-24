@@ -848,9 +848,9 @@ fn sections(r: &mut R<'_>) -> Res<Vec<Section>> {
 }
 
 /// Writes `bytes` to `path` atomically: to a temporary file beside it,
-/// then renamed over it, so an interrupted compile never leaves a
-/// half-written module file. A path the user named never becomes another
-/// kind of file:
+/// then renamed over it, so an interrupted compile leaves no half-written
+/// module file (one written in place, below, can). A path the user named
+/// never becomes another kind of file:
 /// - one that is not a regular file (a device, a FIFO, or a link to one)
 ///   is written in place, as clang does: renaming over it would replace
 ///   the device with a regular file. A directory is an error;
@@ -858,17 +858,19 @@ fn sections(r: &mut R<'_>) -> Res<Vec<Section>> {
 ///   number of links, is the one replaced, with the temporary file beside
 ///   that. Where none can be made there, or the link names no file yet,
 ///   the file is written in place, as opening the link for writing does.
-///   A file that opening the link for writing would refuse (a read-only
-///   one) is an error and stays.
+///   Its old content is then lost at once: a write that fails removes the
+///   file if it made it and empties it otherwise, and a process that is
+///   killed leaves a part of the module file. A file that opening the link
+///   for writing would refuse (a read-only one) is an error and stays.
 ///
 /// # Errors
 /// The I/O error of resolving the link or opening its file, or of
 /// creating, writing or renaming the file.
 pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let in_place =
-        |mut f: std::fs::File| -> io::Result<()> { f.write_all(bytes).and_then(|()| f.flush()) };
+        |mut f: &std::fs::File| -> io::Result<()> { f.write_all(bytes).and_then(|()| f.flush()) };
     if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
-        return in_place(std::fs::OpenOptions::new().write(true).open(path)?);
+        return in_place(&std::fs::OpenOptions::new().write(true).open(path)?);
     }
     let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
     let target = if link {
@@ -879,7 +881,14 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
                 target
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return in_place(std::fs::File::create(path)?);
+                let file = std::fs::File::create(path)?;
+                let made = std::fs::canonicalize(path);
+                return in_place(&file).inspect_err(|_| {
+                    // The file the link names, never the link.
+                    if made.and_then(std::fs::remove_file).is_err() {
+                        let _ = file.set_len(0);
+                    }
+                });
             }
             Err(e) => return Err(e),
         }
@@ -892,11 +901,14 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let file = match std::fs::File::create(&tmp) {
         Ok(file) => file,
         Err(_) if link => {
-            return in_place(std::fs::OpenOptions::new().write(true).truncate(true).open(&target)?);
+            let file = std::fs::OpenOptions::new().write(true).truncate(true).open(&target)?;
+            return in_place(&file).inspect_err(|_| {
+                let _ = file.set_len(0);
+            });
         }
         Err(e) => return Err(e),
     };
-    let res = in_place(file).and_then(|()| std::fs::rename(&tmp, &target));
+    let res = in_place(&file).and_then(|()| std::fs::rename(&tmp, &target));
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }

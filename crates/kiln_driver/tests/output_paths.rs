@@ -97,17 +97,25 @@ fn run(d: &Path, k: &Kind) -> Output {
     run_to(d, k, "T")
 }
 
+/// `cmd` in `d`, without the variables that would add outputs.
+fn in_dir(mut cmd: Command, d: &Path) -> Command {
+    cmd.current_dir(d).env_remove("KILN_BACKEND").env_remove("KILN_STATS_LOG");
+    cmd
+}
+
+fn kilnpp() -> std::path::PathBuf {
+    Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
+}
+
 /// [`run`] with the output `out` in place of `T`.
 #[track_caller]
 fn run_to(d: &Path, k: &Kind, out: &str) -> Output {
-    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
-    let mut c = Command::new(kilnpp);
+    let mut c = in_dir(Command::new(kilnpp()), d);
     let args = k.args.iter().map(|a| match a.strip_suffix('T') {
         Some(option) if option.is_empty() || option.ends_with('=') => format!("{option}{out}"),
         _ => (*a).to_owned(),
     });
-    c.args(args).current_dir(d).env_remove("KILN_BACKEND").env_remove("KILN_STATS_LOG");
-    output(&mut c)
+    output(c.args(args))
 }
 
 #[track_caller]
@@ -349,5 +357,206 @@ fn a_directory_is_an_error_and_stays() {
         std::fs::create_dir(d.join("T")).unwrap();
         assert!(!run(&d, k).status.success(), "{}", k.name);
         assert!(std::fs::symlink_metadata(d.join("T")).unwrap().is_dir(), "{}", k.name);
+    }
+}
+
+/// Every file under `d` with its content, links as such.
+fn tree(d: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut all = Vec::new();
+    for e in std::fs::read_dir(d).unwrap() {
+        let path = e.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if is_link(&path) {
+            let to = std::fs::read_link(&path).unwrap();
+            all.push((name, format!("-> {}", to.display()).into_bytes()));
+        } else if path.is_dir() {
+            all.extend(tree(&path).into_iter().map(|(n, b)| (format!("{name}/{n}"), b)));
+        } else {
+            all.push((name, std::fs::read(&path).unwrap()));
+        }
+    }
+    all.sort();
+    all
+}
+
+/// `run` is refused because `out` is the input file `input`, and nothing
+/// in `d` has changed.
+#[track_caller]
+fn refused(d: &Path, what: &str, out: &str, input: &str, run: impl FnOnce() -> Output) {
+    let before = tree(d);
+    let o = run();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{what}: {err}");
+    let want = format!("unable to open output file '{out}': 'it is the input file {input}'");
+    assert!(err.contains(&want), "{what}: {err}");
+    assert!(tree(d) == before, "{what}: a file changed: {err}");
+}
+
+/// Each kind of output given the job's own input: by its name, through a
+/// link, through a link to a link, and as the file's other name.
+#[test]
+fn an_output_that_is_the_input_is_an_error() {
+    for k in kinds() {
+        let d = scratch::scratch("out-is-input");
+        sources(&d);
+        let input = *k.args.iter().find(|a| d.join(a).is_file()).unwrap();
+        refused(&d, k.name, input, input, || run_to(&d, k, input));
+        symlink(input, d.join("T")).unwrap();
+        refused(&d, k.name, "T", input, || run(&d, k));
+        symlink("T", d.join("T2")).unwrap();
+        refused(&d, k.name, "T2", input, || run_to(&d, k, "T2"));
+        std::fs::hard_link(d.join(input), d.join("other")).unwrap();
+        refused(&d, k.name, "other", input, || run_to(&d, k, "other"));
+    }
+}
+
+/// The other ways to name an input as an output: a second input, the
+/// output of a link, a default name, a header found in the include path.
+#[test]
+fn every_way_to_name_an_input_as_an_output_is_an_error() {
+    const CXX: &str = "int f(int x) { return x + 1; }\n";
+    // (the file, the output, the input as reported, the command line)
+    #[rustfmt::skip]
+    let forms: &[(&str, &str, &str, &[&str])] = &[
+        ("a.cpp", "a.cpp", "a.cpp", &["-fsyntax-only", "a.cpp", "-o", "a.cpp"]),
+        ("a.cpp", "./a.cpp", "a.cpp", &["-c", "a.cpp", "-o", "./a.cpp"]),
+        ("b.cpp", "b.cpp", "b.cpp", &["-c", "a.cpp", "b.cpp", "-MJ", "b.cpp"]),
+        ("b.cpp", "b.cpp", "b.cpp", &["-c", "a.cpp", "b.cpp", "-MD", "-MF", "b.cpp"]),
+        ("b.cpp", "b.cpp", "b.cpp", &["-E", "a.cpp", "b.cpp", "-o", "b.cpp"]),
+        ("b.o", "b.o", "b.o", &["a.cpp", "b.o", "-o", "b.o"]),
+        ("b.o", "b.o", "b.o", &["b.o", "-o", "b.o"]),
+        ("a.out", "a.out", "a.out", &["-x", "c++", "a.out"]),
+        ("d.o", "d.o", "d.o", &["-c", "-x", "c++", "d.o"]),
+        ("d.s", "d.s", "d.s", &["-S", "-x", "c++", "d.s"]),
+        ("d.ll", "d.ll", "d.ll", &["-S", "-emit-llvm", "-x", "c++", "d.ll"]),
+        ("d.d", "d.d", "d.d", &["-c", "-MD", "-x", "c++", "d.d"]),
+        ("d.dwo", "d.dwo", "d.dwo", &["-c", "-g", "-gsplit-dwarf", "-x", "c++", "d.dwo"]),
+        ("d.json", "d.json", "d.json", &["-c", "-ftime-trace", "-x", "c++", "d.json"]),
+        ("d.gcno", "/d.gcno", "d.gcno", &["-c", "--coverage", "-x", "c++", "d.gcno"]),
+        ("d.pcm", "d.pcm", "d.pcm", &["-std=c++20", "--precompile", "-x", "c++-module", "d.pcm"]),
+        ("d.pcm", "d.pcm", "d.pcm", &["-std=c++20", "-c", "-fmodule-output", "-x", "c++-module", "d.pcm"]),
+        ("h.h", "h.h", "h.h", &["-std=c++20", "-x", "c++-header-unit-header", "h.h", "-o", "h.h"]),
+        ("h.h", "h.h", "h.h", &["-std=c++20", "-fmodule-header", "h.h", "-o", "h.h"]),
+        ("inc/i.h", "inc/i.h", "inc/i.h", &["-std=c++20", "-Iinc", "-x", "c++-user-header", "i.h", "-o", "inc/i.h"]),
+        ("inc/i.h", "inc/i.h", "inc/i.h", &["-std=c++20", "-Iinc", "-x", "c++-system-header", "i.h", "-o", "inc/i.h"]),
+        ("inc/i.h", "inc/i.h", "inc/i.h", &["-std=c++20", "-Iinc", "-fmodule-header=user", "i.h", "-o", "inc/i.h"]),
+    ];
+    for (file, out, input, args) in forms {
+        let d = scratch::scratch("out-input-forms");
+        sources(&d);
+        std::fs::create_dir(d.join("inc")).unwrap();
+        std::fs::write(d.join(file), CXX).unwrap();
+        // The notes file is absolute.
+        let abs = d.join(file).display().to_string();
+        let out = if out.starts_with('/') { &abs } else { *out };
+        refused(&d, &args.join(" "), out, input, || {
+            output(in_dir(Command::new(kilnpp()), &d).args(*args))
+        });
+    }
+}
+
+/// A looked-up header behind a link, and an input under
+/// `-working-directory`.
+#[test]
+fn an_input_is_found_where_the_job_finds_it() {
+    let d = scratch::scratch("out-input-lookup");
+    sources(&d);
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::write(d.join("inc/i.h"), "int g();\n").unwrap();
+    symlink("inc/i.h", d.join("T")).unwrap();
+    let kiln = |args: &[&str]| output(in_dir(Command::new(kilnpp()), &d).args(args));
+    let args = ["-std=c++20", "-Iinc", "-x", "c++-user-header", "i.h", "-o", "T"];
+    refused(&d, "user header", "T", "inc/i.h", || kiln(&args));
+    std::fs::write(d.join("inc/a.cpp"), "int f();\n").unwrap();
+    let args = ["-working-directory", "inc", "-c", "a.cpp", "-o", "../inc/a.cpp"];
+    refused(&d, "-working-directory", "../inc/a.cpp", "a.cpp", || kiln(&args));
+}
+
+/// What stays as it was: a run that writes no file where the input is, an
+/// input that does not exist, and a device as input.
+#[test]
+fn an_input_that_no_job_writes_to_is_no_error() {
+    let d = scratch::scratch("out-input-none");
+    sources(&d);
+    let kiln = |args: &[&str]| output(in_dir(Command::new(kilnpp()), &d).args(args));
+    let text = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(kiln(&["-std=c++20", "--precompile", "m.cppm"]).status.success());
+    let pcm = std::fs::read(d.join("m.pcm")).unwrap();
+    for args in [
+        &["-S", "-emit-llvm", "m.pcm", "-fmodule-output", "-std=c++20"][..],
+        &["-S", "-emit-llvm", "m.pcm", "-fmodule-output=m.pcm", "-std=c++20"],
+        &["-S", "s.s"],
+        &["-S", "-emit-llvm", "a.cpp", "-MF", "a.cpp"],
+        &["-S", "-emit-llvm", "-x", "c++", "/dev/null", "-o", "null.ll"],
+        // The output is there from the run before.
+        &["-S", "-emit-llvm", "-x", "c++", "/dev/null", "-o", "null.ll"],
+        &["-E", "a.cpp", "-o", "-"],
+    ] {
+        let o = kiln(args);
+        assert!(o.status.success(), "{args:?}: {}", text(&o));
+    }
+    assert!(std::fs::read(d.join("m.pcm")).unwrap() == pcm);
+    let before = tree(&d);
+    let o = kiln(&["-c", "none.cpp", "-o", "a.cpp"]);
+    assert!(text(&o).contains("no such file or directory: 'none.cpp'"), "{}", text(&o));
+    assert!(!text(&o).contains("unable to open output file"), "{}", text(&o));
+    assert!(tree(&d) == before);
+}
+
+/// The write itself fails (here at the file-size limit), without a link
+/// and in both cases that write in place: a file the run made is removed,
+/// one that was there is emptied (its old content is gone by then), and
+/// the link stays. Where a temporary file can be made (without a link, and
+/// as root in the read-only directory) the old file stays whole.
+#[test]
+fn a_failed_write_leaves_no_part_of_a_file() {
+    for k in renamed_kinds() {
+        let d = scratch::scratch("out-limit");
+        sources(&d);
+        let limited = |out: &str| {
+            let mut c = in_dir(Command::new("sh"), &d);
+            c.args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$@\"", "sh"]).arg(kilnpp());
+            c.args(k.args.iter().map(|a| match a.strip_suffix('T') {
+                Some(option) if option.is_empty() || option.ends_with('=') => {
+                    format!("{option}{out}")
+                }
+                _ => (*a).to_owned(),
+            }));
+            let o = output(&mut c);
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(1), "{}: {err}", k.name);
+            assert!(err.contains(&format!("unable to open output file '{out}'")), "{err}");
+        };
+        std::fs::write(d.join("direct"), "OLD").unwrap();
+        limited("direct");
+        assert_eq!(std::fs::read(d.join("direct")).unwrap(), b"OLD", "{}", k.name);
+
+        symlink("new", d.join("T")).unwrap();
+        limited("T");
+        assert!(is_link(&d.join("T")), "{}", k.name);
+        assert!(!d.join("new").exists(), "{}: a part of the file is left", k.name);
+
+        let long = "n".repeat(255);
+        std::fs::write(d.join(&long), "OLD").unwrap();
+        symlink(&long, d.join("L")).unwrap();
+        limited("L");
+        assert!(is_link(&d.join("L")), "{}", k.name);
+        assert_eq!(std::fs::read(d.join(&long)).unwrap(), b"", "{}", k.name);
+
+        let dir = d.join("read-only");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("real"), "OLD").unwrap();
+        symlink("read-only/real", d.join("R")).unwrap();
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let root = std::fs::write(dir.join("probe"), "").is_ok();
+        limited("R");
+        mode(0o755);
+        assert!(is_link(&d.join("R")), "{}", k.name);
+        let old: &[u8] = if root { b"OLD" } else { b"" };
+        assert_eq!(std::fs::read(dir.join("real")).unwrap(), old, "{}", k.name);
+        for at in [&d, &dir] {
+            assert_eq!(temporaries(at), [""; 0], "{}", k.name);
+        }
     }
 }

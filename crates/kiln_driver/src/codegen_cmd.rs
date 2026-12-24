@@ -858,13 +858,28 @@ pub(crate) fn print_ir(module: Module) -> String {
     text
 }
 
+/// The `(notes, data)` files of `input` ([`CoverageFlags::gcov_files`]).
+///
+/// [`CoverageFlags::gcov_files`]: crate::coverage_flags::CoverageFlags::gcov_files
+fn gcov_files(a: &Args, input: &str) -> (String, String) {
+    a.coverage.gcov_files(input, a.output.as_deref(), Phase::of(a) == Phase::Link, &cwd_text(a))
+}
+
+/// The working directory of the jobs, as text.
+fn cwd_text(a: &Args) -> String {
+    a.work_dir.current().map(|d| d.display().to_string()).unwrap_or_default()
+}
+
+/// The `.gcno` file of `input`.
+pub(crate) fn gcov_notes_file(a: &Args, input: &str) -> String {
+    gcov_files(a, input).0
+}
+
 /// The codegen coverage options of the compile of `input` (WP-941).
 fn coverage_options(a: &Args, input: &str) -> kiln_codegen::CoverageOptions {
     let c = &a.coverage;
-    let cwd = a.work_dir.current().map(|d| d.display().to_string()).unwrap_or_default();
     let gcov = c.gcov().then(|| {
-        let (notes, data) =
-            c.gcov_files(input, a.output.as_deref(), Phase::of(a) == Phase::Link, &cwd);
+        let (notes, data) = gcov_files(a, input);
         (
             if c.gcov_notes() { notes } else { String::new() },
             if c.gcov_data() { data } else { String::new() },
@@ -881,7 +896,7 @@ fn coverage_options(a: &Args, input: &str) -> kiln_codegen::CoverageOptions {
             .flatten()
             .filter(|p| !p.is_empty() && !a.disable_llvm_passes),
         mapping: c.mapping(),
-        comp_dir: c.comp_dir.clone().unwrap_or(cwd),
+        comp_dir: c.comp_dir.clone().unwrap_or_else(|| cwd_text(a)),
         prefix_map: c.prefix_map.clone(),
         skipped: Vec::new(),
         expanded: Vec::new(),
