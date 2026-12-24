@@ -418,6 +418,7 @@ tests/conformance/stmt.expand/constexpr-destructuring-in-template.cpp unrecorded
 tests/conformance/stmt.expand/constexpr-elements-in-template.cpp unswept:spec-replay=1 unrecorded-selection=143
 tests/conformance/stmt.expand/destructuring-xvalue-elements-run.cpp unrecorded-selection=57
 tests/conformance/stmt.expand/reflection-info-range-run.cpp unswept:spec-replay=1 unrecorded-selection=241
+tests/conformance/stmt.for/increment-co-await-run.cpp unrecorded-selection=33
 tests/conformance/stmt.ranged/constexpr-sum.cpp unrecorded-selection=31
 tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand-run.cpp unrecorded-selection=33
 tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrecorded-selection=1
