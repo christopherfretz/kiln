@@ -2299,6 +2299,11 @@ an error (§3.4).
   unchanged: binding it again destroyed the CWG2327 result of `S{tl}`
   (`TL::operator S()`) twice (WP-811,
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
+  A prvalue `y` of the class that initializes the object of `T{y}` itself
+  (C++17, [dcl.init.general]/16.6.1) is not bound for `T{y}` either: it was
+  bound when it was built, also inside parentheses (`C{(C{})}` was destroyed
+  twice, WP-6087,
+  `tests/conformance/class.temporary/run-braced-parenthesized-temporary-destroyed-once-cxx17.cpp`).
 - A by-value class parameter is a temporary the caller destroys at the end of
   the full-expression ([expr.call]/7; clang `shouldBindAsTemporary` is true
   for a parameter entity). This holds however the parameter is initialized:
