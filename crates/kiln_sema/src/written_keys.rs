@@ -1960,7 +1960,8 @@ pub(crate) struct KeyScopes {
     /// Verifier-only ledger of discarded attempts (WP-4670 PR 5).
     pub(crate) failed_attempts: Option<Vec<FailedAttemptCheck>>,
     /// Verifier-only set of `(first(spec), at)` `SpecMiss` entries emitted outside
-    /// discarded attempts (WP-4670 PR 5).
+    /// discarded attempts (WP-4670 PR 5), or loaded from a snapshot or a
+    /// declaration image: the attempts behind those are not carried (WP-6033).
     pub(crate) non_attempt_spec_misses: Option<FxHashSet<(DeclId, Loc)>>,
     /// Verifier-only ledger of failed function template deductions and
     /// partial specialization matches that buffered evidence but lost their
@@ -2707,12 +2708,17 @@ impl Sema<'_, '_> {
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
-    /// Collect the semantic outcomes for the independent key verifier.
+    /// Collect the semantic outcomes for the independent key verifier. The
+    /// misses the table already holds came with a restored prefix, whose
+    /// attempts this unit never sees: they count as justified.
     pub fn set_verify_written_substitutions(&mut self, verify: bool) {
         self.key_scopes.completed_substitutions = verify.then(Default::default);
         self.key_scopes.errored_substitutions = verify.then(Default::default);
         self.key_scopes.failed_attempts = verify.then(Vec::new);
-        self.key_scopes.non_attempt_spec_misses = verify.then(FxHashSet::default);
+        self.key_scopes.non_attempt_spec_misses = verify.then(|| {
+            let misses = self.ast.written_refs.spec_misses();
+            misses.iter().map(|m| (self.ast.first(m.spec), m.at)).collect()
+        });
         self.key_scopes.dropped_attempts = verify.then(Vec::new);
         if !verify {
             self.key_scopes.shadow_failed_repeats.clear();
@@ -27029,6 +27035,113 @@ mod tests {
             assert!(
                 s.ast.written_refs.spec(uncovered_spec).was_unkeyed(SpecUnkeyedKind::DefaultArg)
             );
+        });
+    }
+
+    /// WP-6033: a miss that came with a restored prefix or a declaration image
+    /// is justified, although the attempt that made it is not carried; a
+    /// spurious miss of the unit's own stays a fault beside it. The limit: the
+    /// table keeps one miss per template and place, so a spurious one of the
+    /// unit at a place with a loaded miss is not seen.
+    #[test]
+    fn a_loaded_spec_miss_is_justified_and_an_own_spurious_one_is_not() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            AttemptOwner, DeductionExtra, DeductionStep, FailReason, REF_UNRESOLVED,
+            SelectionPlace, SubstAccountCommit, SubstFail, SubstOutcome,
+        };
+
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("u.cpp", "x y z".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let entries = [0, 2, 4].map(|off| {
+                let entry = WrittenRef {
+                    range: Span::new(lo(off), lo(off + 1)),
+                    entity: None,
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Type,
+                    flags: REF_DEPENDENT,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                };
+                s.ast.written_refs.push(entry).expect("on")
+            });
+            let miss =
+                |off| SpecMiss { spec: tu, at: lo(off), frame: SpecMissFrame::DiscardedNoKey };
+
+            // The restored table has a miss at the first place; the
+            // continuation turns the verifier on. An image adds the second.
+            s.ast.written_refs.note_spec_miss(miss(0));
+            s.set_verify_written_substitutions(true);
+            s.note_verifier_non_attempt_spec_miss(tu, lo(2));
+            s.ast.written_refs.note_spec_miss(miss(2));
+
+            // An attempt of the unit whose failed key covers all three.
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let rows = entries.map(|entry| SubstRef {
+                entry,
+                entity: None,
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: REF_UNRESOLVED,
+                how: RefLookup::None,
+            });
+            let failure = SubstFail {
+                entry: Some(entries[2]),
+                child: SubstFail::NO_CHILD,
+                reason: FailReason::MISMATCH,
+            };
+            let account = SubstAccountCommit {
+                unaccounted: 0,
+                failure: Some(failure),
+                ..SubstAccountCommit::default()
+            };
+            let key = s
+                .ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Failed,
+                    tu,
+                    args,
+                    DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
+                    &rows,
+                    &[],
+                    account,
+                )
+                .unwrap();
+            s.ast.link_attempt(SelectionPlace::Written(entries[0]), key, AttemptOwner::Unit);
+            s.key_scopes.failed_attempts.as_mut().unwrap().push(super::FailedAttemptCheck {
+                owner: tu,
+                key: Some(key),
+                occurrences: entries.to_vec(),
+                covered: Vec::new(),
+                missed_locs: Vec::new(),
+                carried_bound_quals: Vec::new(),
+                carried_lookups: Vec::new(),
+            });
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty(), "loaded misses are justified");
+
+            // The limit: one miss per template and place.
+            s.ast.written_refs.note_spec_miss(miss(0));
+            assert_eq!(s.ast.written_refs.spec_misses().len(), 2);
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty(), "an own miss at a loaded one's place is not seen");
+
+            s.ast.written_refs.note_spec_miss(miss(4));
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 1, "{diags:?}");
+            assert!(diags[0].message.contains("spurious SpecMiss"), "{diags:?}");
+            assert_eq!(diags[0].span.lo, lo(4));
         });
     }
 

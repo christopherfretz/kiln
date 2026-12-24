@@ -1953,11 +1953,13 @@ The `<built-in>` buffer is `kiln_pp::build_predefines(base, cfg, -D/-U)`.
 (`19` or `22`), `kiln++ -E -dM` matches `clang++-N -E -dM` except for
 these intended classes:
 
-- GCC 14's P1467 extended-float limit macros (`__BFLT16_*`,
-  `__FLT32/64/128/32X/64X_*`, `__FLT16_IS_IEC_60559__`; WP-361/380), plus
-  from C++23 under default libstdc++ the P1467 alias macros
+- the 102 extended floating-point macros of GCC, which clang does not
+  define: in every mode the 97 limit macros (`__BFLT16_*`,
+  `__FLT32/64/128/32X/64X_*`, `__FLT16_IS_IEC_60559__`; WP-361/380), and
+  from C++23 under default libstdc++ the 5 P1467 alias macros
   (`__STDCPP_FLOAT16_T__`, `__STDCPP_FLOAT32_T__`, `__STDCPP_FLOAT64_T__`,
-  `__STDCPP_FLOAT128_T__`, `__STDCPP_BFLOAT16_T__`);
+  `__STDCPP_FLOAT128_T__`, `__STDCPP_BFLOAT16_T__`). Their values are those
+  of g++ 13.3 (below);
 - `__cpp_*` feature-test macros match `clang++-22`'s set at every compat
   level (`docs/STANDARD_SUPPORT.md`), omitting P2786's removed
   `__cpp_trivial_relocatability`, and in `-std=c++26` defining kiln's
@@ -1973,8 +1975,26 @@ these intended classes:
   `22.1.8 (1~deb13u4)` for `-fclang-compat=22`).
 
 Pinned by `predefines_match_clang_except_intended_classes` in
-`crates/kiln_driver/tests/driver.rs` across `-std=c++17`, `-std=c++20`,
-`-std=c++23`, and `-std=c++26` against `clang++-19` and `clang++-22`.
+`crates/kiln_driver/tests/driver.rs` against `clang++-19` and `clang++-22`,
+in 32 configurations (`predefine_configs`): C++17, C++20, C++23 and C++26,
+each as `-std=c++NN` and as `-std=gnu++NN`, with and without `-fPIC`, on
+`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (WP-5911). The
+intended classes do not depend on the dialect. The same test requires
+`linux` and `unix` in the GNU dialect alone, `__STRICT_ANSI__` in the strict
+one alone, and `__PIE__` only without `-fPIC`.
+
+**Values of the extended floating-point macros (WP-5911).** libstdc++'s
+`<limits>`, `<cmath>`, `<charconv>` and `<format>` choose their `_FloatN`
+parts by these macros, so they have the values that g++ 13.3 gives them (g++
+14.2 gives the same). Pinned by `extended_float_predefines_have_gcc_13_values`
+in `crates/kiln_driver/tests/driver.rs`: all 102, from the output of
+`g++-13 -std=gnu++23 -dM -E` on x86-64
+(`tests/fixtures/extended_float_predefines_gcc13_x86_64.txt`), at
+`-fclang-compat=19` and `22`, for `c++` and `gnu++` 17, 20 and 23, on both
+targets; and that the alias macros are absent below C++23. On AArch64
+`_Float64x` has another format, so the test leaves out the 16 `__FLT64X_*`
+macros there; `conformance/basic.extended.fp/float-nx-aarch64.cpp` covers
+that type.
 
 The layout follows clang:
 

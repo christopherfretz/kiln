@@ -4135,32 +4135,59 @@ fn is_intended_predef_diff(
     false
 }
 
+/// The option lists WP-4221's test compares under: target, dialect and
+/// year, and `-fPIC` or no third option.
+fn predefine_configs() -> Vec<Vec<String>> {
+    let mut configs: Vec<Vec<String>> = Vec::new();
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        for dialect in ["c++", "gnu++"] {
+            for year in ["17", "20", "23", "26"] {
+                for pic in [None, Some("-fPIC")] {
+                    let mut flags =
+                        vec![format!("--target={target}"), format!("-std={dialect}{year}")];
+                    flags.extend(pic.map(str::to_owned));
+                    configs.push(flags);
+                }
+            }
+        }
+    }
+    configs
+}
+
+/// The predefined macros of `clang_bin` under `flags`.
+fn clang_predefines(
+    clang_bin: &str,
+    flags: &[String],
+) -> std::collections::BTreeMap<String, String> {
+    let co = std::process::Command::new(clang_bin)
+        .args(["-E", "-dM"])
+        .args(flags)
+        .args(["-x", "c++", "/dev/null"])
+        .output()
+        .unwrap();
+    assert!(
+        co.status.success(),
+        "{clang_bin} {flags:?} failed: {}",
+        String::from_utf8_lossy(&co.stderr)
+    );
+    parse_dm_defines(&String::from_utf8_lossy(&co.stdout))
+}
+
 /// WP-4221: `kiln++ -E -dM` at `-fclang-compat=N` matches `clang++-N -E -dM`
-/// across `-std=c++17`, `-std=c++20`, `-std=c++23`, `-std=c++26` except for
-/// the documented intended classes (`spec/driver.md` "Predefines").
+/// across `-std={c++,gnu++}{17,20,23,26}`, with and without `-fPIC`, on
+/// x86-64 and aarch64 Linux, except for the documented intended classes
+/// (`spec/driver.md` "Predefines"). WP-5911 added the gnu dialects, `-fPIC`
+/// and the pinned targets.
 #[test]
 fn predefines_match_clang_except_intended_classes() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    let stds = ["c++17", "c++20", "c++23", "c++26"];
-    let dump_clang = |clang_bin: &str, std: &str| -> BTreeMap<String, String> {
-        let std_flag = format!("-std={std}");
-        let co = std::process::Command::new(clang_bin)
-            .args(["-E", "-dM", &std_flag, "-x", "c++", "/dev/null"])
-            .output()
-            .unwrap();
-        assert!(
-            co.status.success(),
-            "{clang_bin} {std_flag} failed: {}",
-            String::from_utf8_lossy(&co.stderr)
-        );
-        parse_dm_defines(&String::from_utf8_lossy(&co.stdout))
-    };
+    let configs = predefine_configs();
     let has_bin = |bin: &str| {
         std::process::Command::new(bin).arg("--version").output().is_ok_and(|o| o.status.success())
     };
-    let clang22_by_std: Option<BTreeMap<&str, BTreeMap<String, String>>> = has_bin("clang++-22")
-        .then(|| stds.iter().map(|&std| (std, dump_clang("clang++-22", std))).collect());
+    let clang22_tables: Option<Vec<BTreeMap<String, String>>> = has_bin("clang++-22")
+        .then(|| configs.iter().map(|flags| clang_predefines("clang++-22", flags)).collect());
 
     let mut checked = 0;
     for (compat, clang_bin) in [(19u32, "clang++-19"), (22u32, "clang++-22")] {
@@ -4172,16 +4199,33 @@ fn predefines_match_clang_except_intended_classes() {
         }
         checked += 1;
         let compat_flag = format!("-fclang-compat={compat}");
-        for std in stds {
-            let std_flag = format!("-std={std}");
-            let ko = kiln(&["-E", "-dM", &compat_flag, &std_flag, "-x", "c++", "/dev/null"], "");
+        for (index, flags) in configs.iter().enumerate() {
+            let std_flag = flags.join(" ");
+            // The intended classes depend on the year, not on the dialect.
+            let gnu = flags[1].starts_with("-std=gnu++");
+            let std = format!("c++{}", &flags[1][flags[1].len() - 2..]);
+            let std = std.as_str();
+            let mut args = vec!["-E", "-dM", &compat_flag];
+            args.extend(flags.iter().map(String::as_str));
+            args.extend(["-x", "c++", "/dev/null"]);
+            let ko = kiln(&args, "");
             assert_eq!(ko.code, 0, "kiln++ {compat_flag} {std_flag}: {}", ko.stderr);
             let km = parse_dm_defines(&ko.stdout);
-            let cm = match (compat, &clang22_by_std) {
-                (22, Some(m)) => m[std].clone(),
-                _ => dump_clang(clang_bin, std),
+            assert_eq!(
+                ["linux", "unix", "__STRICT_ANSI__"].map(|name| km.contains_key(name)),
+                [gnu, gnu, !gnu],
+                "linux, unix, __STRICT_ANSI__ at {compat_flag} {std_flag}"
+            );
+            assert_eq!(
+                km.contains_key("__PIE__"),
+                flags.len() == 2,
+                "__PIE__ at {compat_flag} {std_flag}"
+            );
+            let cm = match (compat, &clang22_tables) {
+                (22, Some(tables)) => tables[index].clone(),
+                _ => clang_predefines(clang_bin, flags),
             };
-            let map22 = clang22_by_std.as_ref().map(|m| &m[std]);
+            let map22 = clang22_tables.as_ref().map(|tables| &tables[index]);
             assert_eq!(
                 km.get("__clang_major__").map(String::as_str),
                 Some(compat.to_string().as_str()),
@@ -4236,5 +4280,44 @@ fn predefines_match_clang_except_intended_classes() {
     }
     if checked == 0 {
         eprintln!("skipping WP-4221 predefines diff: neither clang++-19 nor clang++-22 installed");
+    }
+}
+
+/// WP-5911: the extended floating-point macros that clang does not define
+/// (`__FLT32_*__`, `__FLT64_*__`, `__FLT128_*__`, `__FLT32X_*__`,
+/// `__FLT64X_*__`, `__BFLT16_*__`, `__FLT16_IS_IEC_60559__` and, from C++23,
+/// `__STDCPP_FLOATN_T__` and `__STDCPP_BFLOAT16_T__`) have g++ 13.3's values.
+/// libstdc++ 13's `<limits>`, `<cmath>`, `<charconv>` and `<format>` choose
+/// their `_FloatN` parts by them. The fixture is those lines of
+/// `g++-13 -std=gnu++23 -dM -E` on x86-64; on aarch64 `_Float64x` is another
+/// format, so its macros are left out there.
+#[test]
+fn extended_float_predefines_have_gcc_13_values() {
+    let expected =
+        parse_dm_defines(include_str!("fixtures/extended_float_predefines_gcc13_x86_64.txt"));
+    assert_eq!(expected.len(), 102);
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        for compat in ["19", "22"] {
+            for std in ["c++17", "gnu++17", "c++20", "gnu++20", "c++23", "gnu++23"] {
+                let flags = [
+                    format!("--target={target}"),
+                    format!("-fclang-compat={compat}"),
+                    format!("-std={std}"),
+                ];
+                let mut args: Vec<&str> = flags.iter().map(String::as_str).collect();
+                args.extend(["-E", "-dM", "-x", "c++", "/dev/null"]);
+                let output = kiln(&args, "");
+                assert_eq!(output.code, 0, "{flags:?}: {}", output.stderr);
+                let actual = parse_dm_defines(&output.stdout);
+                for (name, value) in &expected {
+                    if target.starts_with("aarch64") && name.starts_with("__FLT64X_") {
+                        continue;
+                    }
+                    let expected_here =
+                        (!name.starts_with("__STDCPP_") || std.ends_with("23")).then_some(value);
+                    assert_eq!(actual.get(name), expected_here, "{name} at {flags:?}");
+                }
+            }
+        }
     }
 }

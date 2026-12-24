@@ -287,6 +287,9 @@ impl Substituter<'_, '_, '_> {
         } else {
             None
         };
+        // Put the caller's note back, not `Unapplied`: a member access applies
+        // its `->` before its class is complete, and instantiating that class
+        // comes here for the expressions in it (WP-6033).
         let arrow = std::mem::replace(&mut self.sema.written_walk_prov.applied_arrow, saved_arrow);
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
