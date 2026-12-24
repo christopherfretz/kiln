@@ -296,12 +296,14 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template's defaulted comparisons to use the operators unqualified lookup
 /// finds at the `= default`: stored bodies, types and rows of an older image
 /// can name the operator argument-dependent lookup alone selected.
-/// Version 233 (WP-5693) keeps the layout. The `order_dependent` flag of a
+/// Version 238 (WP-5764) carries the definition-only routes of member-access
+/// qualifier components (`def_only`, after `formed`) in `refs`.
+/// Version 248 (WP-5693) keeps the layout. The `order_dependent` flag of a
 /// key's spelling record compares template parameters by identity (position,
 /// or place where they are written) and not by name: an older image can lack
 /// the flag for two parameters of one name, and can hold it for a mere
 /// difference in names.
-pub const IMAGE_VERSION: u32 = 233;
+pub const IMAGE_VERSION: u32 = 248;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

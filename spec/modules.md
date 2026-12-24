@@ -6276,7 +6276,7 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 233 (WP-5693) keeps the layout:
+**Versioning and the fingerprint.** Version 248 (WP-5693) keeps the layout:
 the `order_dependent` flag of a key's spelling record compares template
 parameters by identity and not by name (spec/ast.md §18.14.13), and an older
 image can lack the flag for two parameters of one name. Version 231 (WP-5557)
