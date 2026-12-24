@@ -14446,8 +14446,8 @@ impl Sema<'_, '_> {
                             return Some(ExtentChargeEvent::Unevaluated);
                         }
                     }
-                    // A closure's call operator is walked where it is called.
-                    ExprKind::LambdaExpr => descend = false,
+                    // A lambda's children are its captures' initializers, evaluated
+                    // here; its call operator is walked where it is called.
                     _ => {}
                 }
                 for g in named.into_iter().flatten() {
