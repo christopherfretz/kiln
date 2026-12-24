@@ -50,10 +50,9 @@ impl Record<'_> {
             // Code generation gets an implicitly instantiated member only
             // when a use instantiates its definition, although Sema has the
             // initializer of an `auto` member with a lambda in it before.
-            // What an imported unit instantiated is not in these lists.
+            // The same for what an imported unit instantiated.
             let handed_over = inst != Some(VariableInstantiation::Implicit)
                 || !is_member(ast, d)
-                || self.emit.owned_by_imported_unit(def)
                 || self.instantiated_vars.contains(&d);
             let retained = ast.inherited_attr(def, AttrKind::USED).is_some()
                 || handed_over

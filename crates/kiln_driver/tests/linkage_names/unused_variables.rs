@@ -97,8 +97,8 @@ fn an_unused_member_of_a_class_template_instance_is_not_retained() {
         "G{}",
     ] {
         for used in [false, true] {
-            // Known gap: a member with a lambda in its initializer that only
-            // an unused inline function names is not started (clang does).
+            // Known gap (WP-6003): a member with a lambda in its initializer
+            // that only an unused inline function names is not started.
             if used && init != "G{}" {
                 continue;
             }
@@ -130,6 +130,73 @@ fn an_unused_member_of_a_class_template_instance_is_not_retained() {
                     parse(&path, compat, None, &["-w".to_owned()], |fe| linkage_names(fe, None));
                 let retained = row(&tu, "S<int>::a").emission == Emission::Always(Always::Retained);
                 assert_eq!(retained, used, "query at {compat}:\n{source}");
+            }
+        }
+    }
+}
+
+/// The importer's object against the query for the members of class template
+/// instances the module interface has, used in it or not.
+#[test]
+fn an_importer_retains_the_members_the_interface_instantiated() {
+    let dir = scratch::scratch("abi-imported-template-members");
+    let interface = dir.join("m.cppm");
+    let client = dir.join("client.cpp");
+    let obj = dir.join("client.o");
+    let lambda = "static inline auto a = [q = G{}] { return 0; };
+                  static inline auto b = [] { return e(); }();";
+    for (members, image) in [(lambda, false), ("", false), ("", true)] {
+        let (uses, all) = if members.is_empty() {
+            ("", &["h"][..])
+        } else {
+            ("(void)&U<int>::a; (void)&U<int>::b; ", &["a", "b", "h"][..])
+        };
+        std::fs::write(
+            &interface,
+            format!(
+                "export module m;\nexport int e();\nexport struct G {{ int f = e(); }};\n\
+                 export template <class T> struct S {{ {members} static inline int h = e(); }};\n\
+                 export template <class T> struct U {{ {members} static inline int h = e(); }};\n\
+                 export S<int> s;\n\
+                 export inline int *use() {{ {uses}return &U<int>::h; }}\n"
+            ),
+        )
+        .unwrap();
+        for (body, named) in [("", false), ("int *p = &S<int>::h;", true)] {
+            std::fs::write(&client, format!("import m;\n{body}\n")).unwrap();
+            for compat in [19, 22] {
+                let mut flags = vec!["-std=c++20".to_owned(), format!("-fclang-compat={compat}")];
+                flags.extend(image.then(|| "-fkiln-bmi-image".to_owned()));
+                let kiln = |args: &[&str]| {
+                    let mut cmd = Command::new(env!("CARGO_BIN_EXE_kiln"));
+                    let output = cmd.current_dir(&dir).args(&flags).args(args).output().unwrap();
+                    let notes = String::from_utf8(output.stderr).unwrap();
+                    assert!(output.status.success(), "{notes}");
+                    notes
+                };
+                kiln(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+                let notes =
+                    kiln(&["-v", "-c", "client.cpp", "-fmodule-file=m=m.pcm", "-o", "client.o"]);
+                assert_eq!(notes.contains("from its declaration image"), image, "{notes}");
+                let object = nm(&obj);
+                let mut more = vec![format!("-fmodule-file=m={}", dir.join("m.pcm").display())];
+                more.extend(image.then(|| "-fkiln-bmi-image".to_owned()));
+                let tu = parse(&client, compat, None, &more, |fe| linkage_names(fe, None));
+                for (class, member) in
+                    ["S", "U"].into_iter().flat_map(|c| all.iter().map(move |&m| (c, m)))
+                {
+                    let retained = row(&tu, &format!("{class}<int>::{member}")).emission
+                        == Emission::Always(Always::Retained);
+                    let defined = object
+                        .get(&format!("_ZNW1m1{class}IiE1{member}E"))
+                        .is_some_and(|&k| k != 'U');
+                    let expected = member == "h" && (class == "U" || named);
+                    assert_eq!(
+                        (defined, retained),
+                        (expected, expected),
+                        "object, query for {class}<int>::{member} at {compat}, image {image}, `{body}`"
+                    );
+                }
             }
         }
     }
