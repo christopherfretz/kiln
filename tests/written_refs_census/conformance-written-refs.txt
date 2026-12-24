@@ -1,4 +1,4 @@
-files=575
+files=576
 spec-misses=28
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 12
 withheld-run=1010
@@ -7,14 +7,14 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 516  unswept:spec-replay 2
 written-rows-under-declared-performer=42
-extent-charges: a=345 b=302 c=278 d=454 e=69 f=13 g=3747 h=43 i=1454 j=80
-extent-drops: none=2041 blocked=524 repeat=46  by-decl: ns=1999 class=11 class-tmpl=28 fn=247 fn-tmpl=8 var=293 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
+extent-charges: a=345 b=303 c=278 d=454 e=69 f=14 g=3749 h=43 i=1456 j=80
+extent-drops: none=2043 blocked=524 repeat=46  by-decl: ns=2001 class=11 class-tmpl=28 fn=247 fn-tmpl=8 var=293 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=651 reason=20 cycle=0 dead=0
 operand-rows: made=3089 unkeyed=41 unattributed=0
 discarded-only: keys=498 roots=750 more=3 unplaced=3
-kind=alias keys=2206 complete=892 certified=866 no-account=0 rows=1605 unkeyed=14 failed=60 rejected=0 diverged=3
+kind=alias keys=2210 complete=894 certified=868 no-account=0 rows=1605 unkeyed=14 failed=60 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 1313  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 1315  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=555 complete=230 certified=219 no-account=0 rows=510 unkeyed=0
@@ -821,6 +821,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=Q7
   kind=alias unaccounted=1 no-account=0 tus=1 template=Q8
   kind=alias unaccounted=1 no-account=0 tus=1 template=Q9
+  kind=alias unaccounted=1 no-account=0 tus=1 template=QB
   kind=alias unaccounted=1 no-account=0 tus=1 template=QNarrow
   kind=alias unaccounted=1 no-account=0 tus=1 template=QPromoted
   kind=alias unaccounted=1 no-account=0 tus=1 template=QRanked
@@ -829,6 +830,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=R55
   kind=alias unaccounted=1 no-account=0 tus=1 template=R7
   kind=alias unaccounted=1 no-account=0 tus=1 template=RA
+  kind=alias unaccounted=1 no-account=0 tus=1 template=RB
   kind=alias unaccounted=1 no-account=0 tus=1 template=RQ
   kind=alias unaccounted=1 no-account=0 tus=1 template=ReadNtV
   kind=alias unaccounted=1 no-account=0 tus=1 template=RetG
