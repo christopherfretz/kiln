@@ -1,0 +1,1 @@
+template<class T> struct M; template<class T> constexpr int data(const M<T>&); template<class T> struct M { friend int data<T>(const M&); T v; }; template<class T> constexpr int data(const M<T>& x) { return x.v; } constexpr M<int> m{5}; static_assert(data(m) == 5); int main() { return data(m); }

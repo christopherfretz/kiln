@@ -1,0 +1,108 @@
+### x86_64 gnu++23 -fPIC level 22: kiln 602 clang 497 g++13 487
+kiln only (neither) 4 ['__KILN_MAJOR__', '__KILN_MINOR__', '__KILN_PATCH__', '__KILN__']
+kiln and g++13, not clang 102 ['__BFLT16_*(16)', '__FLT128_*(16)', '__FLT16_*(1)', '__FLT32X_*(16)', '__FLT32_*(16)', '__FLT64X_*(16)', '__FLT64_*(16)', '__STDCPP_BFLOAT16_T__', '__STDCPP_FLOAT128_T__', '__STDCPP_FLOAT16_T__', '__STDCPP_FLOAT32_T__', '__STDCPP_FLOAT64_T__'] | value differs from g++: []
+kiln and clang, not g++13 166 ['__BITINT_MAXWIDTH__', '__BOOL_WIDTH__', '__CLANG_ATOMIC_BOOL_LOCK_FREE', '__CLANG_ATOMIC_CHAR16_T_LOCK_FREE', '__CLANG_ATOMIC_CHAR32_T_LOCK_FREE', '__CLANG_ATOMIC_CHAR8_T_LOCK_FREE', '__CLANG_ATOMIC_CHAR_LOCK_FREE', '__CLANG_ATOMIC_INT_LOCK_FREE', '__CLANG_ATOMIC_LLONG_LOCK_FREE', '__CLANG_ATOMIC_LONG_LOCK_FREE', '__CLANG_ATOMIC_POINTER_LOCK_FREE', '__CLANG_ATOMIC_SHORT_LOCK_FREE', '__CLANG_ATOMIC_WCHAR_T_LOCK_FREE', '__CONSTANT_CFSTRINGS__', '__FLOAT128__', '__FPCLASS_NEGINF', '__FPCLASS_NEGNORMAL', '__FPCLASS_NEGSUBNORMAL', '__FPCLASS_NEGZERO', '__FPCLASS_POSINF', '__FPCLASS_POSNORMAL', '__FPCLASS_POSSUBNORMAL', '__FPCLASS_POSZERO', '__FPCLASS_QNAN', '__FPCLASS_SNAN', '__GNUC_GNU_INLINE__', '__INT16_C_SUFFIX__', '__INT16_FMTd__', '__INT16_FMTi__', '__INT32_C_SUFFIX__', '__INT32_FMTd__', '__INT32_FMTi__', '__INT64_C_SUFFIX__', '__INT64_FMTd__', '__INT64_FMTi__', '__INT8_C_SUFFIX__', '__INT8_FMTd__', '__INT8_FMTi__', '__INTMAX_C_SUFFIX__', '__INTMAX_FMTd__', '__INTMAX_FMTi__', '__INTPTR_FMTd__', '__INTPTR_FMTi__', '__INT_FAST16_FMTd__', '__INT_FAST16_FMTi__', '__INT_FAST32_FMTd__', '__INT_FAST32_FMTi__', '__INT_FAST64_FMTd__', '__INT_FAST64_FMTi__', '__INT_FAST8_FMTd__', '__INT_FAST8_FMTi__', '__INT_LEAST16_FMTd__', '__INT_LEAST16_FMTi__', '__INT_LEAST32_FMTd__', '__INT_LEAST32_FMTi__', '__INT_LEAST64_FMTd__', '__INT_LEAST64_FMTi__', '__INT_LEAST8_FMTd__', '__INT_LEAST8_FMTi__', '__LITTLE_ENDIAN__', '__LLONG_WIDTH__', '__MEMORY_SCOPE_CLUSTR', '__MEMORY_SCOPE_DEVICE', '__MEMORY_SCOPE_SINGLE', '__MEMORY_SCOPE_SYSTEM', '__MEMORY_SCOPE_WRKGRP', '__MEMORY_SCOPE_WVFRNT', '__NO_MATH_INLINES', '__OBJC_BOOL_IS_BOOL', '__OPENCL_MEMORY_SCOPE_ALL_SVM_DEVICES', '__OPENCL_MEMORY_SCOPE_DEVICE', '__OPENCL_MEMORY_SCOPE_SUB_GROUP', '__OPENCL_MEMORY_SCOPE_WORK_GROUP', '__OPENCL_MEMORY_SCOPE_WORK_ITEM', '__POINTER_WIDTH__', '__PTRDIFF_FMTd__', '__PTRDIFF_FMTi__', '__SIZE_FMTX__', '__SIZE_FMTo__', '__SIZE_FMTu__', '__SIZE_FMTx__', '__STDC_EMBED_EMPTY__', '__STDC_EMBED_FOUND__', '__STDC_EMBED_NOT_FOUND__', '__UINT16_C_SUFFIX__', '__UINT16_FMTX__', '__UINT16_FMTo__', '__UINT16_FMTu__', '__UINT16_FMTx__', '__UINT32_C_SUFFIX__', '__UINT32_FMTX__', '__UINT32_FMTo__', '__UINT32_FMTu__', '__UINT32_FMTx__', '__UINT64_C_SUFFIX__', '__UINT64_FMTX__', '__UINT64_FMTo__', '__UINT64_FMTu__', '__UINT64_FMTx__', '__UINT8_C_SUFFIX__', '__UINT8_FMTX__', '__UINT8_FMTo__', '__UINT8_FMTu__', '__UINT8_FMTx__', '__UINTMAX_C_SUFFIX__', '__UINTMAX_FMTX__', '__UINTMAX_FMTo__', '__UINTMAX_FMTu__', '__UINTMAX_FMTx__', '__UINTMAX_WIDTH__', '__UINTPTR_FMTX__', '__UINTPTR_FMTo__', '__UINTPTR_FMTu__', '__UINTPTR_FMTx__', '__UINTPTR_WIDTH__', '__UINT_FAST16_FMTX__', '__UINT_FAST16_FMTo__', '__UINT_FAST16_FMTu__', '__UINT_FAST16_FMTx__', '__UINT_FAST32_FMTX__', '__UINT_FAST32_FMTo__', '__UINT_FAST32_FMTu__', '__UINT_FAST32_FMTx__', '__UINT_FAST64_FMTX__', '__UINT_FAST64_FMTo__', '__UINT_FAST64_FMTu__', '__UINT_FAST64_FMTx__', '__UINT_FAST8_FMTX__', '__UINT_FAST8_FMTo__', '__UINT_FAST8_FMTu__', '__UINT_FAST8_FMTx__', '__UINT_LEAST16_FMTX__', '__UINT_LEAST16_FMTo__', '__UINT_LEAST16_FMTu__', '__UINT_LEAST16_FMTx__', '__UINT_LEAST32_FMTX__', '__UINT_LEAST32_FMTo__', '__UINT_LEAST32_FMTu__', '__UINT_LEAST32_FMTx__', '__UINT_LEAST64_FMTX__', '__UINT_LEAST64_FMTo__', '__UINT_LEAST64_FMTu__', '__UINT_LEAST64_FMTx__', '__UINT_LEAST8_FMTX__', '__UINT_LEAST8_FMTo__', '__UINT_LEAST8_FMTu__', '__UINT_LEAST8_FMTx__', '__WINT_UNSIGNED__', '__clang__', '__clang_literal_encoding__', '__clang_major__', '__clang_minor__', '__clang_patchlevel__', '__clang_version__', '__clang_wide_literal_encoding__', '__cpp_deleted_function', '__cpp_explicit_this_parameter', '__cpp_modules', '__cpp_pack_indexing', '__cpp_placeholder_variables', '__cpp_variadic_friend', '__llvm__', '__private_extern__', '__seg_fs', '__seg_gs', '__tune_k8__']
+clang only ['__cpp_trivial_relocatability'] | g++ and clang not kiln []
+g++13, not kiln 55 ['_STDC_PREDEF_H', '__ATOMIC_HLE_ACQUIRE', '__ATOMIC_HLE_RELEASE', '__CHAR8_TYPE__', '__DBL_IS_IEC_60559__', '__DEC128_*(7)', '__DEC32_*(7)', '__DEC64_*(7)', '__DECIMAL_BID_FORMAT__', '__DEC_EVAL_METHOD__', '__FLOAT_WORD_ORDER__', '__FLT_EVAL_METHOD_TS_18661_3__', '__FLT_EVAL_METHOD__', '__FLT_IS_IEC_60559__', '__GCC_IEC_559', '__GCC_IEC_559_COMPLEX', '__GNUC_EXECUTION_CHARSET_NAME', '__GNUC_STDC_INLINE__', '__GNUC_WIDE_EXECUTION_CHARSET_NAME', '__HAVE_SPECULATION_SAFE_VALUE', '__LDBL_IS_IEC_60559__', '__LONG_LONG_WIDTH__', '__MMX_WITH_SSE__', '__SCHAR_WIDTH__', '__SIG_ATOMIC_MIN__', '__SIG_ATOMIC_TYPE__', '__SIZEOF_FLOAT80__', '__STDC_IEC_559_COMPLEX__', '__STDC_IEC_559__', '__STDC_IEC_60559_BFP__', '__STDC_IEC_60559_COMPLEX__', '__STDC_ISO_10646__', '__WCHAR_MIN__', '__WINT_MIN__', '__cpp_nontype_template_parameter_class', '__cpp_runtime_arrays', '__cpp_rvalue_reference']
+value differs from clang [('__VERSION__', '"kiln 1.4.0"', '"Debian Clang 22.1.8 (1~deb13u5)"'), ('__clang_version__', '"22.1.8 (1~deb13u4)"', '"22.1.8 (1~deb13u5)"')]
+value differs from g++13 91
+    __CHAR16_TYPE__ | kiln unsigned short | clang unsigned short | g++ short unsigned int
+    __DBL_DENORM_MIN__ | kiln 4.9406564584124654e-324 | clang 4.9406564584124654e-324 | g++ double(4.94065645841246544176568792868221372e-324L)
+    __DBL_EPSILON__ | kiln 2.2204460492503131e-16 | clang 2.2204460492503131e-16 | g++ double(2.22044604925031308084726333618164062e-16L)
+    __DBL_MAX__ | kiln 1.7976931348623157e+308 | clang 1.7976931348623157e+308 | g++ double(1.79769313486231570814527423731704357e+308L)
+    __DBL_MIN__ | kiln 2.2250738585072014e-308 | clang 2.2250738585072014e-308 | g++ double(2.22507385850720138309023271733240406e-308L)
+    __DBL_NORM_MAX__ | kiln 1.7976931348623157e+308 | clang 1.7976931348623157e+308 | g++ double(1.79769313486231570814527423731704357e+308L)
+    __DECIMAL_DIG__ | kiln __LDBL_DECIMAL_DIG__ | clang __LDBL_DECIMAL_DIG__ | g++ 21
+    __FLT16_DENORM_MIN__ | kiln 5.9604644775390625e-8F16 | clang 5.9604644775390625e-8F16 | g++ 5.96046447753906250000000000000000000e-8F16
+    __FLT16_EPSILON__ | kiln 9.765625e-4F16 | clang 9.765625e-4F16 | g++ 9.76562500000000000000000000000000000e-4F16
+    __FLT16_MAX__ | kiln 6.5504e+4F16 | clang 6.5504e+4F16 | g++ 6.55040000000000000000000000000000000e+4F16
+    __FLT16_MIN__ | kiln 6.103515625e-5F16 | clang 6.103515625e-5F16 | g++ 6.10351562500000000000000000000000000e-5F16
+    __FLT16_NORM_MAX__ | kiln 6.5504e+4F16 | clang 6.5504e+4F16 | g++ 6.55040000000000000000000000000000000e+4F16
+    __FLT_DENORM_MIN__ | kiln 1.40129846e-45F | clang 1.40129846e-45F | g++ 1.40129846432481707092372958328991613e-45F
+    __FLT_EPSILON__ | kiln 1.19209290e-7F | clang 1.19209290e-7F | g++ 1.19209289550781250000000000000000000e-7F
+    __FLT_MAX__ | kiln 3.40282347e+38F | clang 3.40282347e+38F | g++ 3.40282346638528859811704183484516925e+38F
+    __FLT_MIN__ | kiln 1.17549435e-38F | clang 1.17549435e-38F | g++ 1.17549435082228750796873653722224568e-38F
+    __FLT_NORM_MAX__ | kiln 3.40282347e+38F | clang 3.40282347e+38F | g++ 3.40282346638528859811704183484516925e+38F
+    __GNUC_MINOR__ | kiln 2 | clang 2 | g++ 3
+    __GNUC_PATCHLEVEL__ | kiln 1 | clang 1 | g++ 0
+    __GNUC__ | kiln 4 | clang 4 | g++ 13
+    __GNUG__ | kiln 4 | clang 4 | g++ 13
+    __GXX_ABI_VERSION | kiln 1002 | clang 1002 | g++ 1018
+    __INT16_MAX__ | kiln 32767 | clang 32767 | g++ 0x7fff
+    __INT16_TYPE__ | kiln short | clang short | g++ short int
+    __INT32_MAX__ | kiln 2147483647 | clang 2147483647 | g++ 0x7fffffff
+    __INT64_C | kiln (c) c##L | clang (c) c##L | g++ (c) c ## L
+    __INT64_MAX__ | kiln 9223372036854775807L | clang 9223372036854775807L | g++ 0x7fffffffffffffffL
+    __INT8_MAX__ | kiln 127 | clang 127 | g++ 0x7f
+    __INTMAX_C | kiln (c) c##L | clang (c) c##L | g++ (c) c ## L
+    __INTMAX_MAX__ | kiln 9223372036854775807L | clang 9223372036854775807L | g++ 0x7fffffffffffffffL
+    __INTPTR_MAX__ | kiln 9223372036854775807L | clang 9223372036854775807L | g++ 0x7fffffffffffffffL
+    __INT_FAST16_MAX__ | kiln 32767 | clang 32767 | g++ 0x7fffffffffffffffL
+    __INT_FAST16_TYPE__ | kiln short | clang short | g++ long int
+    __INT_FAST16_WIDTH__ | kiln 16 | clang 16 | g++ 64
+    __INT_FAST32_MAX__ | kiln 2147483647 | clang 2147483647 | g++ 0x7fffffffffffffffL
+    __INT_FAST32_TYPE__ | kiln int | clang int | g++ long int
+    __INT_FAST32_WIDTH__ | kiln 32 | clang 32 | g++ 64
+    __INT_FAST64_MAX__ | kiln 9223372036854775807L | clang 9223372036854775807L | g++ 0x7fffffffffffffffL
+    __INT_FAST8_MAX__ | kiln 127 | clang 127 | g++ 0x7f
+    __INT_LEAST16_MAX__ | kiln 32767 | clang 32767 | g++ 0x7fff
+    __INT_LEAST16_TYPE__ | kiln short | clang short | g++ short int
+    __INT_LEAST32_MAX__ | kiln 2147483647 | clang 2147483647 | g++ 0x7fffffff
+    __INT_LEAST64_MAX__ | kiln 9223372036854775807L | clang 9223372036854775807L | g++ 0x7fffffffffffffffL
+    __INT_LEAST8_MAX__ | kiln 127 | clang 127 | g++ 0x7f
+    __INT_MAX__ | kiln 2147483647 | clang 2147483647 | g++ 0x7fffffff
+    __LDBL_DENORM_MIN__ | kiln 3.64519953188247460253e-4951L | clang 3.64519953188247460253e-4951L | g++ 3.64519953188247460252840593361941982e-4951L
+    __LDBL_EPSILON__ | kiln 1.08420217248550443401e-19L | clang 1.08420217248550443401e-19L | g++ 1.08420217248550443400745280086994171e-19L
+    __LDBL_MAX__ | kiln 1.18973149535723176502e+4932L | clang 1.18973149535723176502e+4932L | g++ 1.18973149535723176502126385303097021e+4932L
+    __LDBL_MIN__ | kiln 3.36210314311209350626e-4932L | clang 3.36210314311209350626e-4932L | g++ 3.36210314311209350626267781732175260e-4932L
+    __LDBL_NORM_MAX__ | kiln 1.18973149535723176502e+4932L | clang 1.18973149535723176502e+4932L | g++ 1.18973149535723176502126385303097021e+4932L
+    __LONG_LONG_MAX__ | kiln 9223372036854775807LL | clang 9223372036854775807LL | g++ 0x7fffffffffffffffLL
+    __LONG_MAX__ | kiln 9223372036854775807L | clang 9223372036854775807L | g++ 0x7fffffffffffffffL
+    __PTRDIFF_MAX__ | kiln 9223372036854775807L | clang 9223372036854775807L | g++ 0x7fffffffffffffffL
+    __SCHAR_MAX__ | kiln 127 | clang 127 | g++ 0x7f
+    __SHRT_MAX__ | kiln 32767 | clang 32767 | g++ 0x7fff
+    __SIG_ATOMIC_MAX__ | kiln 2147483647 | clang 2147483647 | g++ 0x7fffffff
+    __SIZE_MAX__ | kiln 18446744073709551615UL | clang 18446744073709551615UL | g++ 0xffffffffffffffffUL
+    __STDCPP_DEFAULT_NEW_ALIGNMENT__ | kiln 16UL | clang 16UL | g++ 16
+    __UINT16_MAX__ | kiln 65535 | clang 65535 | g++ 0xffff
+    __UINT16_TYPE__ | kiln unsigned short | clang unsigned short | g++ short unsigned int
+    __UINT32_C | kiln (c) c##U | clang (c) c##U | g++ (c) c ## U
+    __UINT32_MAX__ | kiln 4294967295U | clang 4294967295U | g++ 0xffffffffU
+    __UINT64_C | kiln (c) c##UL | clang (c) c##UL | g++ (c) c ## UL
+    __UINT64_MAX__ | kiln 18446744073709551615UL | clang 18446744073709551615UL | g++ 0xffffffffffffffffUL
+    __UINT8_MAX__ | kiln 255 | clang 255 | g++ 0xff
+    __UINTMAX_C | kiln (c) c##UL | clang (c) c##UL | g++ (c) c ## UL
+    __UINTMAX_MAX__ | kiln 18446744073709551615UL | clang 18446744073709551615UL | g++ 0xffffffffffffffffUL
+    __UINTPTR_MAX__ | kiln 18446744073709551615UL | clang 18446744073709551615UL | g++ 0xffffffffffffffffUL
+    __UINT_FAST16_MAX__ | kiln 65535 | clang 65535 | g++ 0xffffffffffffffffUL
+    __UINT_FAST16_TYPE__ | kiln unsigned short | clang unsigned short | g++ long unsigned int
+    __UINT_FAST32_MAX__ | kiln 4294967295U | clang 4294967295U | g++ 0xffffffffffffffffUL
+    __UINT_FAST32_TYPE__ | kiln unsigned int | clang unsigned int | g++ long unsigned int
+    __UINT_FAST64_MAX__ | kiln 18446744073709551615UL | clang 18446744073709551615UL | g++ 0xffffffffffffffffUL
+    __UINT_FAST8_MAX__ | kiln 255 | clang 255 | g++ 0xff
+    __UINT_LEAST16_MAX__ | kiln 65535 | clang 65535 | g++ 0xffff
+    __UINT_LEAST16_TYPE__ | kiln unsigned short | clang unsigned short | g++ short unsigned int
+    __UINT_LEAST32_MAX__ | kiln 4294967295U | clang 4294967295U | g++ 0xffffffffU
+    __UINT_LEAST64_MAX__ | kiln 18446744073709551615UL | clang 18446744073709551615UL | g++ 0xffffffffffffffffUL
+    __UINT_LEAST8_MAX__ | kiln 255 | clang 255 | g++ 0xff
+    __VERSION__ | kiln "kiln 1.4.0" | clang "Debian Clang 22.1.8 (1~deb13u5)" | g++ "13.3.0"
+    __WCHAR_MAX__ | kiln 2147483647 | clang 2147483647 | g++ 0x7fffffff
+    __WINT_MAX__ | kiln 4294967295U | clang 4294967295U | g++ 0xffffffffU
+    __cplusplus | kiln 202302L | clang 202302L | g++ 202100L
+    __cpp_concepts | kiln 202002 | clang 202002 | g++ 202002L
+    __cpp_consteval | kiln 202211L | clang 202211L | g++ 201811L
+    __cpp_deduction_guides | kiln 201703L | clang 201703L | g++ 201907L
+    __cpp_nontype_template_args | kiln 201411L | clang 201411L | g++ 201911L
+    __cpp_range_based_for | kiln 202211L | clang 202211L | g++ 201603L
+    __cpp_static_assert | kiln 202306L | clang 202306L | g++ 201411L
+    __cpp_structured_bindings | kiln 202411L | clang 202411L | g++ 201606L
+    __cpp_unicode_characters | kiln 200704L | clang 200704L | g++ 201411L
+### x86_64 gnu++23 -fPIC level 19: kiln 591 clang 482 g++13 487
+kiln only (neither) 7 ['__KILN_MAJOR__', '__KILN_MINOR__', '__KILN_PATCH__', '__KILN__', '__cpp_explicit_this_parameter', '__cpp_modules', '__cpp_variadic_friend']
+kiln and g++13, not clang 102 ['__BFLT16_*(16)', '__FLT128_*(16)', '__FLT16_*(1)', '__FLT32X_*(16)', '__FLT32_*(16)', '__FLT64X_*(16)', '__FLT64_*(16)', '__STDCPP_BFLOAT16_T__', '__STDCPP_FLOAT128_T__', '__STDCPP_FLOAT16_T__', '__STDCPP_FLOAT32_T__', '__STDCPP_FLOAT64_T__'] | value differs from g++: []
+kiln and clang, not g++13 162 ['__BITINT_MAXWIDTH__', '__BOOL_WIDTH__', '__CLANG_ATOMIC_BOOL_LOCK_FREE', '__CLANG_ATOMIC_CHAR16_T_LOCK_FREE', '__CLANG_ATOMIC_CHAR32_T_LOCK_FREE', '__CLANG_ATOMIC_CHAR8_T_LOCK_FREE', '__CLANG_ATOMIC_CHAR_LOCK_FREE', '__CLANG_ATOMIC_INT_LOCK_FREE', '__CLANG_ATOMIC_LLONG_LOCK_FREE', '__CLANG_ATOMIC_LONG_LOCK_FREE', '__CLANG_ATOMIC_POINTER_LOCK_FREE', '__CLANG_ATOMIC_SHORT_LOCK_FREE', '__CLANG_ATOMIC_WCHAR_T_LOCK_FREE', '__CONSTANT_CFSTRINGS__', '__FLOAT128__', '__FPCLASS_NEGINF', '__FPCLASS_NEGNORMAL', '__FPCLASS_NEGSUBNORMAL', '__FPCLASS_NEGZERO', '__FPCLASS_POSINF', '__FPCLASS_POSNORMAL', '__FPCLASS_POSSUBNORMAL', '__FPCLASS_POSZERO', '__FPCLASS_QNAN', '__FPCLASS_SNAN', '__GNUC_GNU_INLINE__', '__INT16_C_SUFFIX__', '__INT16_FMTd__', '__INT16_FMTi__', '__INT32_C_SUFFIX__', '__INT32_FMTd__', '__INT32_FMTi__', '__INT64_C_SUFFIX__', '__INT64_FMTd__', '__INT64_FMTi__', '__INT8_C_SUFFIX__', '__INT8_FMTd__', '__INT8_FMTi__', '__INTMAX_C_SUFFIX__', '__INTMAX_FMTd__', '__INTMAX_FMTi__', '__INTPTR_FMTd__', '__INTPTR_FMTi__', '__INT_FAST16_FMTd__', '__INT_FAST16_FMTi__', '__INT_FAST32_FMTd__', '__INT_FAST32_FMTi__', '__INT_FAST64_FMTd__', '__INT_FAST64_FMTi__', '__INT_FAST8_FMTd__', '__INT_FAST8_FMTi__', '__INT_LEAST16_FMTd__', '__INT_LEAST16_FMTi__', '__INT_LEAST32_FMTd__', '__INT_LEAST32_FMTi__', '__INT_LEAST64_FMTd__', '__INT_LEAST64_FMTi__', '__INT_LEAST8_FMTd__', '__INT_LEAST8_FMTi__', '__LITTLE_ENDIAN__', '__LLONG_WIDTH__', '__MEMORY_SCOPE_DEVICE', '__MEMORY_SCOPE_SINGLE', '__MEMORY_SCOPE_SYSTEM', '__MEMORY_SCOPE_WRKGRP', '__MEMORY_SCOPE_WVFRNT', '__NO_MATH_INLINES', '__OBJC_BOOL_IS_BOOL', '__OPENCL_MEMORY_SCOPE_ALL_SVM_DEVICES', '__OPENCL_MEMORY_SCOPE_DEVICE', '__OPENCL_MEMORY_SCOPE_SUB_GROUP', '__OPENCL_MEMORY_SCOPE_WORK_GROUP', '__OPENCL_MEMORY_SCOPE_WORK_ITEM', '__POINTER_WIDTH__', '__PTRDIFF_FMTd__', '__PTRDIFF_FMTi__', '__SIZE_FMTX__', '__SIZE_FMTo__', '__SIZE_FMTu__', '__SIZE_FMTx__', '__STDC_EMBED_EMPTY__', '__STDC_EMBED_FOUND__', '__STDC_EMBED_NOT_FOUND__', '__UINT16_C_SUFFIX__', '__UINT16_FMTX__', '__UINT16_FMTo__', '__UINT16_FMTu__', '__UINT16_FMTx__', '__UINT32_C_SUFFIX__', '__UINT32_FMTX__', '__UINT32_FMTo__', '__UINT32_FMTu__', '__UINT32_FMTx__', '__UINT64_C_SUFFIX__', '__UINT64_FMTX__', '__UINT64_FMTo__', '__UINT64_FMTu__', '__UINT64_FMTx__', '__UINT8_C_SUFFIX__', '__UINT8_FMTX__', '__UINT8_FMTo__', '__UINT8_FMTu__', '__UINT8_FMTx__', '__UINTMAX_C_SUFFIX__', '__UINTMAX_FMTX__', '__UINTMAX_FMTo__', '__UINTMAX_FMTu__', '__UINTMAX_FMTx__', '__UINTMAX_WIDTH__', '__UINTPTR_FMTX__', '__UINTPTR_FMTo__', '__UINTPTR_FMTu__', '__UINTPTR_FMTx__', '__UINTPTR_WIDTH__', '__UINT_FAST16_FMTX__', '__UINT_FAST16_FMTo__', '__UINT_FAST16_FMTu__', '__UINT_FAST16_FMTx__', '__UINT_FAST32_FMTX__', '__UINT_FAST32_FMTo__', '__UINT_FAST32_FMTu__', '__UINT_FAST32_FMTx__', '__UINT_FAST64_FMTX__', '__UINT_FAST64_FMTo__', '__UINT_FAST64_FMTu__', '__UINT_FAST64_FMTx__', '__UINT_FAST8_FMTX__', '__UINT_FAST8_FMTo__', '__UINT_FAST8_FMTu__', '__UINT_FAST8_FMTx__', '__UINT_LEAST16_FMTX__', '__UINT_LEAST16_FMTo__', '__UINT_LEAST16_FMTu__', '__UINT_LEAST16_FMTx__', '__UINT_LEAST32_FMTX__', '__UINT_LEAST32_FMTo__', '__UINT_LEAST32_FMTu__', '__UINT_LEAST32_FMTx__', '__UINT_LEAST64_FMTX__', '__UINT_LEAST64_FMTo__', '__UINT_LEAST64_FMTu__', '__UINT_LEAST64_FMTx__', '__UINT_LEAST8_FMTX__', '__UINT_LEAST8_FMTo__', '__UINT_LEAST8_FMTu__', '__UINT_LEAST8_FMTx__', '__WINT_UNSIGNED__', '__clang__', '__clang_literal_encoding__', '__clang_major__', '__clang_minor__', '__clang_patchlevel__', '__clang_version__', '__clang_wide_literal_encoding__', '__cpp_deleted_function', '__cpp_pack_indexing', '__cpp_placeholder_variables', '__llvm__', '__private_extern__', '__seg_fs', '__seg_gs', '__tune_k8__']
+clang only [] | g++ and clang not kiln []
+g++13, not kiln 65 ['_STDC_PREDEF_H', '__ATOMIC_HLE_ACQUIRE', '__ATOMIC_HLE_RELEASE', '__CHAR8_TYPE__', '__DBL_IS_IEC_60559__', '__DEC128_*(7)', '__DEC32_*(7)', '__DEC64_*(7)', '__DECIMAL_BID_FORMAT__', '__DEC_EVAL_METHOD__', '__FLOAT_WORD_ORDER__', '__FLT_EVAL_METHOD_TS_18661_3__', '__FLT_EVAL_METHOD__', '__FLT_IS_IEC_60559__', '__GCC_IEC_559', '__GCC_IEC_559_COMPLEX', '__GNUC_EXECUTION_CHARSET_NAME', '__GNUC_STDC_INLINE__', '__GNUC_WIDE_EXECUTION_CHARSET_NAME', '__HAVE_SPECULATION_SAFE_VALUE', '__INT16_C', '__INT32_C', '__INT64_C', '__INT8_C', '__INTMAX_C', '__LDBL_IS_IEC_60559__', '__LONG_LONG_WIDTH__', '__MMX_WITH_SSE__', '__SCHAR_WIDTH__', '__SIG_ATOMIC_MIN__', '__SIG_ATOMIC_TYPE__', '__SIZEOF_FLOAT80__', '__STDC_IEC_559_COMPLEX__', '__STDC_IEC_559__', '__STDC_IEC_60559_BFP__', '__STDC_IEC_60559_COMPLEX__', '__STDC_ISO_10646__', '__UINT16_C', '__UINT32_C', '__UINT64_C', '__UINT8_C', '__UINTMAX_C', '__WCHAR_MIN__', '__WINT_MIN__', '__cpp_nontype_template_parameter_class', '__cpp_runtime_arrays', '__cpp_rvalue_reference']
+value differs from clang [('__VERSION__', '"kiln 1.4.0"', '"Debian Clang 19.1.7 (3+b1)"'), ('__cpp_static_assert', '202306L', '201411L'), ('__cpp_structured_bindings', '202411L', '202403L')]
+value differs from g++13 86
+   not in the level 22 list or other kiln value: [] gone: ['__INT64_C', '__INTMAX_C', '__UINT32_C', '__UINT64_C', '__UINTMAX_C']
