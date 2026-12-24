@@ -19,7 +19,9 @@ pub(crate) fn class_name(a: &AttrNode) -> Option<&'static str> {
         AttrKind::NOMERGE => "NoMerge",
         AttrKind::MAYBE_UNUSED | AttrKind::UNUSED => "Unused",
         AttrKind::NODISCARD => "WarnUnusedResult",
-        AttrKind::NORETURN if a.syntax == AttrSyntax::Cxx11 => "CXX11NoReturn",
+        AttrKind::NORETURN if a.syntax == AttrSyntax::Cxx11 && !a.is_gnu_spelling() => {
+            "CXX11NoReturn"
+        }
         AttrKind::NORETURN => "NoReturn",
         AttrKind::NO_UNIQUE_ADDRESS => "NoUniqueAddress",
         AttrKind::ANNOTATION => "Annotation",
@@ -87,6 +89,8 @@ pub(crate) fn class_name(a: &AttrNode) -> Option<&'static str> {
         AttrKind::MINSIZE => "MinSize",
         AttrKind::NAKED => "Naked",
         AttrKind::INIT_PRIORITY => "InitPriority",
+        AttrKind::CONSTRUCTOR => "Constructor",
+        AttrKind::DESTRUCTOR => "Destructor",
         AttrKind::NONNULL => "NonNull",
         AttrKind::NONSTRING => "NonString",
         AttrKind::NOCOMMON => "NoCommon",

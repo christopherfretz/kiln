@@ -2534,6 +2534,14 @@ impl<'a, W: io::Write> Dumper<'a, W> {
         if node.kind == AttrKind::BUILTIN || node.kind == AttrKind::MIN_VECTOR_WIDTH {
             let _ = write!(self.line, " {}", node.a);
         }
+        if matches!(node.kind, AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR) {
+            // The priority (clang 19; clang 22 prints its expression below).
+            if node.flags & crate::attr::AttrNode::PRIORITY_DEPENDENT != 0 {
+                self.line.push_str(" dependent");
+            } else {
+                let _ = write!(self.line, " {}", node.a);
+            }
+        }
         if node.kind == AttrKind::FORMAT {
             // kiln_sema's archetype numbering; only `printf`, `strftime`
             // and `scanf` are told apart.

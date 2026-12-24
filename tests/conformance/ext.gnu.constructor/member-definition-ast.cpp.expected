@@ -1,0 +1,35 @@
+TranslationUnitDecl
+|-ClassTemplateDecl K
+| |-TemplateTypeParmDecl class depth 0 index 0 T
+| |-CXXRecordDecl struct K definition
+| | |-CXXMethodDecl on_definition 'void ()' static
+| | |-CXXMethodDecl both 'void ()' static
+| | | `-ConstructorAttr 300
+| | `-CXXMethodDecl in_class 'void ()' static
+| |   `-DestructorAttr 65535
+| `-ClassTemplateSpecialization 'K'
+|-CXXMethodDecl parent on_definition 'void ()'
+| |-CompoundStmt
+| `-ConstructorAttr 200
+|-CXXMethodDecl parent both 'void ()'
+| |-CompoundStmt
+| `-ConstructorAttr 250
+|-CXXMethodDecl parent in_class 'void ()'
+| `-CompoundStmt
+|-ClassTemplateSpecializationDecl struct K definition explicit_instantiation_definition
+| |-TemplateArgument type 'int'
+| |-CXXMethodDecl on_definition 'void ()' static
+| | |-CompoundStmt
+| | `-ConstructorAttr 200
+| |-CXXMethodDecl both 'void ()' static
+| | |-CompoundStmt
+| | `-ConstructorAttr 250
+| `-CXXMethodDecl in_class 'void ()' static
+|   |-CompoundStmt
+|   `-DestructorAttr 65535
+|-FunctionDecl plain 'void ()'
+| |-CompoundStmt
+| `-ConstructorAttr 65535
+`-FunctionDecl scoped 'void ()'
+  |-CompoundStmt
+  `-DestructorAttr 101

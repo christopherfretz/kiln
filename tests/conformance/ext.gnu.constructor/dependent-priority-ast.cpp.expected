@@ -1,0 +1,10 @@
+TranslationUnitDecl
+|-FunctionTemplateDecl f
+| |-NonTypeTemplateParmDecl referenced 'int' depth 0 index 0 N
+| |-FunctionDecl f 'void ()'
+| | |-CompoundStmt
+| | `-ConstructorAttr dependent
+| `-Function 'f'
+`-FunctionDecl f 'void ()'
+  |-CompoundStmt
+  `-ConstructorAttr 300
