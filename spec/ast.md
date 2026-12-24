@@ -15864,6 +15864,15 @@ classification for the supported patterns.
   trailing `requires`-clause or contract specifier; WP-4819, WP-4836) — and
   emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
+  A requirement that failed ([expr.prim.req.general]/5) is left out: a name
+  whose lookup failed in it, or that was not reached behind the failure, has
+  neither (§18.9.3). The verifier keeps, per specialization, the range from the
+  start of the failed requirement to the end of its requires-expression, in no
+  stored field, and does not check that range for that specialization. The
+  price: inside the failed requirement itself a name that resolved before the
+  failure is not checked for that specialization either. A snapshot does not
+  hold the ranges, so a unit that restores a specialization does not check the
+  names of its requires-expressions; the unit that made it does (WP-6252).
   Occurrences carrying an unexpanded pack or lying inside a
   `PackExpansionExpr` pattern, a `CXXFoldExpr`'s pack-bearing operand, or a
   `TypeView::PackExpansion` within the written pattern declaration's declared

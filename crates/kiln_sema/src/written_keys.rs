@@ -1955,6 +1955,12 @@ pub(crate) struct KeyScopes {
     /// observed at instantiation time (WP-4755, WP-4805). Absent unless
     /// `KILN_VERIFY_WRITTEN_REFS=1` is active.
     pub(crate) verified_inst_patterns: Option<FxHashMap<DeclId, (DeclId, Option<DeclId>)>>,
+    /// Verifier-only ranges `[from, to]` per specialization: from the start of
+    /// a requirement that failed to the end of its requires-expression. The
+    /// names in it that did not resolve, or were not reached, have neither a
+    /// row nor a miss (spec/ast.md §18.9.3, WP-6252). Absent like
+    /// `verified_inst_patterns`.
+    pub(crate) failed_requirements: Option<FxHashMap<DeclId, Vec<(Loc, Loc)>>>,
     /// Only concrete, recording satisfaction runs populate these facts.
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// Active direct (non-deduction-scope) function-signature key captures
@@ -2723,6 +2729,7 @@ impl Sema<'_, '_> {
     /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
     pub fn set_verify_written_refs(&mut self, verify: bool) {
         self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
+        self.key_scopes.failed_requirements = verify.then(FxHashMap::default);
         self.key_scopes.unbound_holders = verify.then(Vec::new);
         self.written_memos.selection_satisfactions = verify.then(FxHashMap::default);
         self.ast.written_refs.enable_arg_list_verify(verify);

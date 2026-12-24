@@ -502,12 +502,42 @@ impl Sema<'_, '_> {
         if index.miss_locs.contains(&r.range.lo)
             || index.miss_locs.contains(&occ.at)
             || self.miss_covers_decl(&index.miss_by_spec, specs, pat_template, self.ast.tu, pat_loc)
+            || self.in_failed_requirement(occ.at, specs)
+            || (self.ast.is_restored_decl(spec) && self.in_requires_expr(occ.at))
         {
             return;
         }
         if reported.insert((occ.wid, spec)) {
             self.emit_missing_occ_fault(occ.wid, pat);
         }
+    }
+
+    /// Whether `at` stands in a requirement that failed for one of `specs`, or
+    /// behind it in the same requires-expression (§18.9.3, WP-6252). For other
+    /// specializations, and in the requirements before it, a name must still
+    /// have its row.
+    fn in_failed_requirement(&self, at: Loc, specs: &[DeclId]) -> bool {
+        let Some(map) = &self.key_scopes.failed_requirements else { return false };
+        let sm = self.diags.sm();
+        specs
+            .iter()
+            .filter_map(|s| map.get(s))
+            .flatten()
+            .any(|&(from, to)| !token_cmp(sm, at, from).is_lt() && token_cmp(sm, at, to).is_lt())
+    }
+
+    /// Whether `at` stands in a requires-expression. A snapshot does not hold
+    /// [`Self::in_failed_requirement`]'s ranges, so for a specialization it
+    /// restored the check leaves out these names; the unit that made it
+    /// checked them.
+    fn in_requires_expr(&self, at: Loc) -> bool {
+        let (sm, exprs) = (self.diags.sm(), &self.ast.exprs);
+        exprs.cold.end_loc.iter().any(|(e, &end)| {
+            let n = exprs.get(e);
+            n.kind() == ExprKind::RequiresExpr
+                && !token_cmp(sm, at, n.loc()).is_lt()
+                && token_cmp(sm, at, end).is_lt()
+        })
     }
 
     fn lambda_proto_entries_for<'a>(

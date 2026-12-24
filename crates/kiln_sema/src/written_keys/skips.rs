@@ -71,6 +71,7 @@ impl Sema<'_, '_> {
     /// at the requirement that begins at `from` (none when that is not
     /// known). `left`: requirements stand behind it.
     pub(crate) fn note_skipped_requirements(&mut self, e: ExprId, from: Option<Loc>, left: bool) {
+        self.note_failed_requirement(e, from);
         if self.key_scopes.scopes.is_empty() {
             return;
         }
@@ -78,6 +79,20 @@ impl Sema<'_, '_> {
         let events = &mut self.key_scopes.scopes[id.0 as usize].events;
         events.extend(from.map(ScopeEvent::SkipFrom));
         events.push(ScopeEvent::Skipped(e, SkipReason::Unknown, left));
+    }
+
+    /// Records the range of [`KeyScopes::failed_requirements`] for
+    /// requires-expression `e`, whole when `from` is not known.
+    fn note_failed_requirement(&mut self, e: ExprId, from: Option<Loc>) {
+        if self.key_scopes.failed_requirements.is_none() {
+            return;
+        }
+        let Some(spec) = self.written_spec_key().map(|s| self.ast.first(s)) else { return };
+        let at = self.ast.exprs.get(e).loc();
+        let end = self.ast.exprs.cold.end_loc.get(e).copied().unwrap_or(at);
+        if let Some(map) = &mut self.key_scopes.failed_requirements {
+            map.entry(spec).or_default().push((from.unwrap_or(at), end));
+        }
     }
 
     /// Notes that `part` of the signature of the open deduction (parameter

@@ -1230,3 +1230,45 @@ fn an_equal_attempt_with_a_row_over_its_closure_marks_the_key() {
         }
     }
 }
+
+const REFLECT: [&str; 2] = ["-std=c++26", "-freflection"];
+
+/// WP-6252, WP-5932 ([expr.prim.req.general]/5): a declared type whose
+/// requirement fails for `N` and holds for `S`. The checks of the table stop
+/// neither the unit that instantiates it nor one that restores it.
+#[test]
+fn a_failed_requirement_in_a_declared_type_passes_the_checks() {
+    let mut hdr = String::from(
+        "struct N { int ok; }; struct S { int ok, zz; using ty = int; };\n\
+         template<bool> struct Q {}; inline int any(...) { return 0; } inline int use() { return 0; }\n",
+    );
+    let requirements = [
+        "^^T::zz;",
+        "T::zz;",
+        "typename T::ty;",
+        "any(T::ok, ^^T::zz, T::ok);",
+        "T::ok; T::zz; ^^T::zz; sizeof(typename T::ty);",
+        "requires requires { ^^T::zz; };",
+    ];
+    for (n, requirement) in requirements.iter().enumerate() {
+        hdr += &"namespace n% {
+template<class T> int f(int (*)[R ? 1 : 2]) { return 0; }
+template<class T> int g(Q<R> *) { return 0; }
+template<class T> int v[R ? 1 : 2];
+template<class T> int l() { int a[R ? 1 : 2]; return sizeof(a); }
+template<class T> struct D {
+  D(int (*)[R ? 1 : 2]) {}
+  void m(int (*)[R ? 1 : 2]) {}
+  int d[R ? 1 : 2]; static int s[R ? 1 : 2]; using t = int[R ? 1 : 2];
+};
+inline int x = f<N>(0) + f<S>(0) + g<N>(0) + g<S>(0) + *v<N> + *v<S> + l<N>() + l<S>();
+inline D<N> dn(0); inline D<S> ds(0);
+}
+"
+        .replace('%', &n.to_string())
+        .replace('R', &format!("requires {{ {requirement} }}"));
+    }
+    for (level, keys) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+        dump_each_way("failed-requirement", &REFLECT, level, keys, &hdr);
+    }
+}
