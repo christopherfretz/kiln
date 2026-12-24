@@ -26286,12 +26286,13 @@ pub struct DefOnlyRoutes {
     pub site: DefOnlySite,           // why the routes are not proven
     pub object_dependent_base: DependentBaseAnswer, // Unknown, Yes or No
     pub complete: bool,              // else a route could not be computed
-    pub ambiguous: bool,
+    pub ambiguous: bool,             // `routes` lead to different entities
     pub routes: Box<[DefOnlyRoute]>, // in lookup order; empty unless complete
 }
 pub struct DefOnlyRoute {
     pub found: DeclId,               // as lookup returned it, like Route::found
-    pub scope: DeclId,               // first component: where `found` appears;
+    pub scope: DeclId,               // first component: where `found` appears, a
+                                     // namespace or, for a block, the function;
                                      // later ones: the namespace before it
     pub steps: Box<[QualStep]>,      // the namespace steps from scope to found
 }
@@ -26315,9 +26316,14 @@ result of an edit some other way, per specialization.
 exception named below: the unrooted
 first component of a qualifier after `.` or `->` for which one of the forms
 below holds and which lookup outside the object's class found at namespace
-scope, and every component rooted at it that a namespace holds. A first
-component that names a namespace or a namespace alias has a record in each
-form. One that names a type or a template (`this->AL::m()` with
+scope or in a block, and every component rooted at it that a namespace holds.
+In a block these are a namespace alias
+(`namespace Z = legacy; this->Z::B::m()`) and a using-declaration of a class
+template (`using legacy::TB; this->TB<int>::m()`); `scope` is then the
+function, not a namespace. A typedef, an alias declaration or a
+using-declaration of a class in a block gives no record. A first component
+that names a namespace or a namespace alias has a record in each form. One
+that names a type or a template (`this->AL::m()` with
 `using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
 object's class is not a dependent type, which is so for the pattern of a
 class template and not for an object of dependent type (`t.AL::m()`) or a
@@ -26371,6 +26377,16 @@ a template argument list or a `decltype(...)` specifier, and a qualifier on
 an object that is none of the three have proven routes and no
 definition-only ones.
 
+**Ambiguous lookup.** A record with `ambiguous` set is complete and lists the
+routes of every candidate, so `complete` alone does not say that they lead to
+one entity. It exists only in an ill-formed program, for a component behind a
+namespace that has an entry although its name is ambiguous: a class template
+or an alias template (`t.both::TT<int>::m()`), and a class name before a
+destructor (`t->both::B::~B()`), where two using-directives of `both` find
+different ones. Any other ambiguous component has an incomplete record or
+none. Several routes to one entity are not ambiguous. The dump does not print
+the flag.
+
 **Kept apart from proven routes.** The records have their own table, types
 and storage. For such an entry `routes(id)` is empty, `route_set_id(id)` is
 `None` and `route_state(id)` is `NotInScope`, so invariant P, the
@@ -26393,7 +26409,8 @@ Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
 (`def_only_routes_stay_apart_and_validate`, `def_only_routes_intern_nothing`,
 `def_only_enums_refuse_unknown_values`),
 `crates/kiln_sema/src/bmi_image/refs.rs`
-(`def_only_routes_round_trip_and_validate`).
+(`def_only_routes_round_trip_and_validate`,
+`def_only_flags_survive_writer_and_importer`).
 
 #### 18.16.10 What instantiations find in the object's class (WP-5770)
 

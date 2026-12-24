@@ -7729,6 +7729,8 @@ mod tests {
         ];
         t.entries[3].words[8] = NONE;
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        table(&mut img).def_only[0].flags |= ROUTES_AMBIGUOUS;
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
         let corrupt: [Corrupt; 12] = [
             ("unsorted", |t| t.def_only.swap(0, 1)),
             ("twice", |t| t.def_only[1].entry = 0),
@@ -7752,6 +7754,54 @@ mod tests {
             let bytes = encode(&bad);
             assert!(decode(&bytes).is_err(), "{what}");
             assert!(decode_with(&bytes, false).is_ok(), "{what}: skipped when recording off");
+        }
+    }
+
+    /// WP-5764: the writer and the importer keep `complete` and `ambiguous`.
+    /// No module file is written for the ill-formed unit an ambiguous record
+    /// needs, so the two are called directly.
+    #[test]
+    fn def_only_flags_survive_writer_and_importer() {
+        use kiln_ast::Ast;
+        use kiln_ast::types::{TargetTypes, TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("m.cppm", String::new()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = TargetTypes::default();
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.clone()));
+        let mut s = Sema::new(ast, &engine, target);
+        let tu = s.ast.tu;
+        s.ast.written_refs.set_on(true);
+        let entry = WrittenRef {
+            range: Span::new(Loc::INVALID, Loc::INVALID),
+            entity: None,
+            found: None,
+            enclosing: None,
+            role: RefRole::Nns,
+            flags: 0,
+            extra_flags: 0,
+            how: RefLookup::default(),
+            qualifier: RefQualifier::NONE,
+        };
+        let id = s.ast.written_refs.push(entry).unwrap();
+        for (complete, ambiguous) in [(true, true), (true, false), (false, false)] {
+            let route = DefOnlyRoute { found: tu, scope: tu, steps: Box::default() };
+            let set = DefOnlyRoutes {
+                site: DefOnlySite::TemplatedClass,
+                object_dependent_base: DependentBaseAnswer::No,
+                complete,
+                ambiguous,
+                routes: if complete { [route].into() } else { Box::default() },
+            };
+            let Ok(writer) = Writer::new(&s, main, false) else { panic!("no writer") };
+            let rec = writer.ref_def_only(0, &set);
+            let t = RefsRec { def_only: vec![rec], ..RefsRec::default() };
+            s.image_def_only(&t, &[id], &|w| (w == LEX_TU).then_some(tu));
+            assert_eq!(s.ast.written_refs.def_only_routes(id), Some(&set));
         }
     }
 
