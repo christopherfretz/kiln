@@ -330,8 +330,9 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5557 (10 and 11). The importer validates older constant sections
-/// and re-evaluates their source under the current policy.
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5796 (12). The importer
+/// validates older constant sections and re-evaluates their source under the
+/// current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
@@ -352,12 +353,71 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11] {
+    for version in [7u32, 8, 9, 10, 11, 12] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
         std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
         ok(&d, args);
+    }
+}
+
+/// WP-5796, [over.match.viable]/3. A kiln that did not check the clause of a
+/// lambda called in a function's constraint stored the value of the wrong
+/// function. The files here are like its files: the stored value is 4 and
+/// the source gives 9. The importer takes the 4 from sections of the current
+/// versions, and computes 9 from the source where they are the older ones
+/// (constants 12, image 231), at both levels.
+#[test]
+fn unchecked_lambda_clause_values_are_computed_again() {
+    use kiln_pp::bmi;
+
+    let d = scratch("unchecked-lambda-clause");
+    let module = "export module m;\n\
+        export struct N { static constexpr bool v = 1; };\n\
+        export template <class T> constexpr int f(T *)\n\
+          requires ([]() requires (T::v) { return true; }()) { return 4; }\n\
+        export template <class T> constexpr int f(const T *) { return 9; }\n\
+        export inline constexpr int value = f((N *)nullptr);\n";
+    std::fs::write(d.join("m.cppm"), module).unwrap();
+    let user = "import m;\nchar bound[value];\nstatic_assert(sizeof(bound) == WANT);\n";
+    std::fs::write(d.join("u.cpp"), user).unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [false, true] {
+            let mut flags = vec!["-std=c++20", compat, "-v"];
+            if image {
+                flags.push("-fkiln-bmi-image");
+            }
+            ok(&d, &[&flags[..], &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+            let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+            let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+            // The same offsets, another value than the stored one.
+            source.text = source.text.replace("v = 1", "v = 0");
+            let mut read = |want: &str, older: bool| {
+                if older {
+                    for s in &mut capsule.sections {
+                        if s.tag == bmi::SECTION_CONSTS {
+                            assert_eq!(&s.bytes[..4], &u32::MAX.to_le_bytes());
+                            s.bytes[4..8].copy_from_slice(&12u32.to_le_bytes());
+                        } else if s.tag == bmi::SECTION_IMAGE {
+                            s.bytes[..4].copy_from_slice(&231u32.to_le_bytes());
+                        }
+                    }
+                }
+                std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+                let args = ["-fsyntax-only", "-fmodule-file=m=m.pcm", want, "u.cpp"];
+                let o = kiln(&d, &[&flags[..], &args].concat());
+                assert_eq!(o.code, 0, "{compat} image {image} older {older}: {}", o.stderr);
+                let note = if older {
+                    "replayed 'm': its declaration image version is 231"
+                } else {
+                    "imported 'm' from its declaration image"
+                };
+                assert_eq!(o.stderr.contains(note), image, "{compat} older {older}: {}", o.stderr);
+            };
+            read("-DWANT=4", false);
+            read("-DWANT=9", true);
+        }
     }
 }
 
@@ -2115,7 +2175,8 @@ fn kind2_declaration_image_fallback() {
 
 /// The source capsule remains usable when its declaration image is older:
 /// also the version 225 of a kiln that had the same layout and another
-/// lookup for a template's defaulted comparison (WP-5557).
+/// lookup for a template's defaulted comparison (WP-5557), and the version
+/// 231 of one that did not check a lambda's clause (WP-5796).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2123,7 +2184,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, version - 1] {
+    for older in [225, 231, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();

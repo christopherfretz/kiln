@@ -296,7 +296,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template's defaulted comparisons to use the operators unqualified lookup
 /// finds at the `= default`: stored bodies, types and rows of an older image
 /// can name the operator argument-dependent lookup alone selected.
-pub const IMAGE_VERSION: u32 = 231;
+/// Version 311 (WP-5796) has the layout of version 231 and requires the
+/// check of the requires-clause of a lambda (or of a local class's member)
+/// called in a function's constraint: stored values, types and bodies of an
+/// older image can come from a function whose constraints are not satisfied.
+pub const IMAGE_VERSION: u32 = 311;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
