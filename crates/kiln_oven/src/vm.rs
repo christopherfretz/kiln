@@ -1684,22 +1684,13 @@ impl Oven {
                         None => match self.ptr_add_member(raw, v, aux, elem, reg!(1)) {
                             Some(p) => p,
                             None => {
-                                match self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(reg!(1)))
-                                {
-                                    Ok(p) => p,
-                                    Err(f) => match unsized_add(
-                                        &mut self.types,
-                                        &self.mem,
-                                        &mut self.run,
-                                        b,
-                                        raw,
-                                        Self::ptr_add_index(v, aux),
-                                        elem,
-                                    ) {
-                                        Some(p) => p,
-                                        None => fail!(f),
-                                    },
+                                let (d, ptr) = (fb + arg!(0), reg!(1));
+                                match self.ptr_add_or_unsized(b, ptr, v, aux, elem) {
+                                    Ok(p) => self.regs[d] = p,
+                                    Err(f) => fail!(f),
                                 }
+                                pc += 5;
+                                continue;
                             }
                         },
                     };
@@ -1720,19 +1711,17 @@ impl Oven {
                     if dp | dq != 0 && self.desig_apart(p, dp, q, dq) {
                         fail!(Fault::PtrSub);
                     }
-                    match self.ptr_sub_desig(p, q, elem, dp, dq) {
-                        Ok(d) => reg!(0) = d as u128,
-                        Err(f) => match unsized_sub(&mut self.types, &self.mem, b, p, q, elem) {
-                            Some(d) => reg!(0) = d as u128,
-                            None => fail!(f),
-                        },
+                    let d = fb + arg!(0);
+                    match self.ptr_sub_or_unsized(b, p, q, elem, dp, dq) {
+                        Ok(n) => self.regs[d] = n as u128,
+                        Err(f) => fail!(f),
                     }
                     pc += 5;
                 }
                 Op::PtrCmp => {
                     let (p, q) = (reg!(1) as u64, reg!(2) as u64);
                     let weak = (self.is_weak_ptr(b, p), self.is_weak_ptr(b, q));
-                    match self.ptr_cmp(b.ast(), p, q, OTy(arg!(3) as u32), aux, weak) {
+                    match self.ptr_cmp(b, p, q, OTy(arg!(3) as u32), aux, weak) {
                         Ok(r) => reg!(0) = u128::from(r),
                         Err(f) => fail!(f),
                     }
@@ -3660,6 +3649,44 @@ impl Oven {
         self.ptr_add_desig(raw, Self::ptr_add_index(v, aux), elem, desig)
     }
 
+    /// The `PtrAdd` op off its fast paths, for the register value `ptr`:
+    /// [`Oven::ptr_add_op`], then [`unsized_add`]. One call, out of line: the
+    /// size of [`Oven::run_loop`]'s frame is part of the cost of every op.
+    #[cold]
+    #[inline(never)]
+    fn ptr_add_or_unsized(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        ptr: u128,
+        v: u128,
+        aux: u32,
+        elem: OTy,
+    ) -> Result<u128, Fault> {
+        let raw = ptr as u64;
+        let p = self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(ptr)).or_else(|f| {
+            let i = Self::ptr_add_index(v, aux);
+            unsized_add(&mut self.types, &self.mem, &mut self.run, b, raw, i, elem).ok_or(f)
+        })?;
+        Ok(u128::from(p) | udesig::desig_bits(ptr))
+    }
+
+    /// [`Oven::ptr_sub_desig`], then [`unsized_sub`], out of line as
+    /// [`Oven::ptr_add_or_unsized`] is.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn ptr_sub_or_unsized(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        p: u64,
+        q: u64,
+        elem: OTy,
+        dp: u32,
+        dq: u32,
+    ) -> Result<i64, Fault> {
+        self.ptr_sub_desig(p, q, elem, dp, dq)
+            .or_else(|f| unsized_sub(&mut self.types, &self.mem, b, p, q, elem).ok_or(f))
+    }
+
     /// The index a `PtrAdd` op with `aux` reads from the value `v`.
     fn ptr_add_index(v: u128, aux: u32) -> i128 {
         let i = if aux >> 8 & 1 != 0 || (aux & 0xFF) < 128 {
@@ -4156,6 +4183,13 @@ impl Oven {
                 .is_some_and(|a| matches!(a.origin, Origin::Unknown(_)))
     }
 
+    /// `p` or `q` points into an array whose bound is not known here.
+    #[cold]
+    #[inline(never)]
+    fn is_unsized_pair(&self, b: &dyn SemaBridge, p: u64, q: u64) -> bool {
+        self.is_unsized_array(b.ast(), p) || self.is_unsized_array(b.ast(), q)
+    }
+
     /// A pointer into a variable that is an array of unknown bound here.
     fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
         self.alloc_any(Ptr::decode(raw)).is_some_and(|a| {
@@ -4206,7 +4240,7 @@ impl Oven {
     /// ([`Self::is_weak_ptr`]).
     fn ptr_cmp(
         &self,
-        ast: &kiln_ast::Ast,
+        bridge: &dyn SemaBridge,
         p: u64,
         q: u64,
         pointee: OTy,
@@ -4273,7 +4307,7 @@ impl Oven {
         }
         // clang: an array of unknown bound may have no elements, and then
         // be at the address of any other object.
-        if p != 0 && q != 0 && (self.is_unsized_array(ast, p) || self.is_unsized_array(ast, q)) {
+        if p != 0 && q != 0 && self.is_unsized_pair(bridge, p, q) {
             return Err(Fault::PtrZeroCmp { p, q, pointee });
         }
         // clang: an object of unknown identity may be any other object.
