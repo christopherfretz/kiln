@@ -221,36 +221,154 @@ impl Substituter<'_, '_, '_> {
         self.sema.builder().append_attrs(spec, &out);
     }
 
-    /// A class specialization takes the member function's availability as
-    /// of its instantiation, including any out-of-line redeclaration.
+    /// The attributes of member function `spec` of a class specialization,
+    /// instantiated from pattern member `pat` (clang
+    /// `InitFunctionInstantiation` → `InstantiateAttrs`): those of the
+    /// pattern's definition when it has been seen, merged with the earlier
+    /// declarations' ([`Self::merged_redecl_attrs`]); else `pat`'s own.
+    /// `availability` is the chain's effective set. A definition seen
+    /// later adds nothing; one whose body is being parsed counts (clang's
+    /// `willHaveBody`): it is the latest declaration, as a member is
+    /// redeclared outside its class only by a definition ([class.mfct]/1).
+    /// spec/sema-templates.md "Attributes of a specialization" (WP-4468,
+    /// WP-4505).
     pub(crate) fn member_function_attrs(&mut self, spec: DeclId, pat: DeclId) {
-        self.class_attrs(spec, pat);
         let latest = self.sema.ast.latest(pat);
+        let def = self.sema.ast.definition(pat).unwrap_or(latest);
+        match Some(def).filter(|&d| d != pat) {
+            None => self.class_attrs(spec, pat),
+            Some(def) => {
+                self.copy_annotations(spec, pat);
+                let mut out = Vec::new();
+                for (r, nodes) in self.merged_redecl_attrs(def) {
+                    out.extend(self.subst_redecl_attr_nodes(spec, pat, r, &nodes));
+                }
+                self.instantiated_pure_const(spec, &mut out);
+                self.sema.builder().append_attrs(spec, &out);
+            }
+        }
         self.copy_function_availability(spec, latest);
     }
 
-    /// Index attributes already visible on an out-of-line redeclaration
-    /// when the enclosing class instantiates a static method.
-    pub(crate) fn static_member_index_attrs(&mut self, spec: DeclId, pat: DeclId) {
+    /// The attributes an instantiation takes from declaration `def` of a
+    /// pattern and its earlier declarations, by declaration, the first one
+    /// first: clang's `mergeDeclAttributes` carries an earlier
+    /// declaration's attribute onto a later one that has none of its kind.
+    /// The exceptions are listed in spec/sema-templates.md "Attributes of a
+    /// specialization".
+    fn merged_redecl_attrs(&self, def: DeclId) -> Vec<(DeclId, Vec<(AttrId, AttrNode)>)> {
         let ast = &self.sema.ast;
-        let nodes =
-            |d| ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).map(|a| (a, *ast.attrs.get(a)));
-        let mut have: Vec<_> = nodes(spec).map(|(_, n)| (n.kind, n.loc)).collect();
-        let mut extra = Vec::new();
-        for (a, n) in ast.redecls_of(pat).filter(|&d| d != pat).flat_map(nodes) {
-            if matches!(
-                n.kind,
-                AttrKind::ALLOC_SIZE | AttrKind::ALLOC_ALIGN | AttrKind::NONNULL | AttrKind::FORMAT
-            ) && !have
-                .iter()
-                .any(|&(kind, loc)| kind == n.kind && (kind != AttrKind::NONNULL || loc == n.loc))
-            {
-                have.push((n.kind, n.loc));
-                extra.push((a, n));
+        let own = |d: DeclId| {
+            ast.lists
+                .iter::<AttrId>(ast.attrs.of_decl(d))
+                .map(|a| (a, *ast.attrs.get(a)))
+                .filter(|(_, n)| !Self::never_instantiated(n.kind))
+        };
+        let mut taken: Vec<AttrNode> = Vec::new();
+        let mut by_decl: Vec<(DeclId, Vec<(AttrId, AttrNode)>)> = Vec::new();
+        let mut cur = Some(def);
+        while let Some(r) = cur {
+            cur = ast.prev(r);
+            let mut nodes: Vec<(AttrId, AttrNode)> = own(r).collect();
+            if cur.is_some() {
+                // A function type's GNU `noreturn` is the first
+                // declaration's; a later one is not merged into it.
+                nodes.retain(|(_, n)| {
+                    n.kind != AttrKind::NORETURN || n.syntax != kiln_ast::attr::AttrSyntax::Gnu
+                });
+            }
+            if r == def {
+                taken.extend(nodes.iter().map(|&(_, n)| n));
+            } else {
+                let dependent_alignment = nodes
+                    .iter()
+                    .map(|(_, n)| n)
+                    .chain(&taken)
+                    .any(|n| n.kind == AttrKind::ALIGNED && self.dependent_alignment(n));
+                nodes.retain(|(_, n)| {
+                    let keep = match n.kind {
+                        // The strictest alignment wins, so all are taken;
+                        // clang `mergeAlignedAttrs` merges none when one is
+                        // dependent.
+                        AttrKind::ALIGNED => !dependent_alignment,
+                        AttrKind::NONNULL
+                        | AttrKind::FORMAT
+                        | AttrKind::ENABLE_IF
+                        | AttrKind::DIAGNOSE_IF
+                        | AttrKind::AVAILABILITY => {
+                            !taken.iter().any(|t| (t.kind, t.a, t.b) == (n.kind, n.a, n.b))
+                        }
+                        _ => !taken.iter().any(|t| self.sema.same_inherited_attr(t, n)),
+                    };
+                    if keep {
+                        taken.push(*n);
+                    }
+                    keep
+                });
+            }
+            if !nodes.is_empty() {
+                by_decl.push((r, nodes));
             }
         }
-        let attrs = self.subst_attr_nodes(spec, pat, &extra);
-        self.sema.builder().append_attrs(spec, &attrs);
+        by_decl.reverse();
+        by_decl
+    }
+
+    /// Whether the operand of `aligned` attribute `n` is dependent.
+    fn dependent_alignment(&self, n: &AttrNode) -> bool {
+        QualType::from_raw(n.b).is_some_and(|t| self.sema.is_instantiation_dependent_type(t))
+            || (n.b == 0
+                && ExprId::from_raw(n.a).is_some_and(|e| self.sema.expr_is_value_dependent(e)))
+    }
+
+    /// Whether an instantiation never copies attribute kind `k`: clang does
+    /// not clone a visibility attribute (`Clone = 0`; codegen reads the
+    /// pattern's, spec/codegen.md "Symbol visibility"), and a `mode` is
+    /// applied to the substituted type.
+    fn never_instantiated(k: AttrKind) -> bool {
+        matches!(k, AttrKind::VISIBILITY | AttrKind::TYPE_VISIBILITY | AttrKind::MODE)
+    }
+
+    /// [`Self::subst_attr_nodes`] for the attributes `nodes` of
+    /// declaration `r` of pattern `pat`. An interned type operand of a later
+    /// declaration's `aligned` can also occur in `pat` or in another
+    /// attribute: its written occurrence is looked up inside the specifier.
+    fn subst_redecl_attr_nodes(
+        &mut self,
+        spec: DeclId,
+        pat: DeclId,
+        r: DeclId,
+        nodes: &[(AttrId, AttrNode)],
+    ) -> Vec<AttrId> {
+        if r == pat {
+            return self.subst_attr_nodes(spec, r, nodes);
+        }
+        let mut attrs = Vec::with_capacity(nodes.len());
+        let decl_loc = self.sema.ast.decls.get(r).loc();
+        for (i, &(id, node)) in nodes.iter().enumerate() {
+            if node.kind != AttrKind::ALIGNED {
+                attrs.extend(self.subst_attr_nodes(spec, r, &[(id, node)]));
+                continue;
+            }
+            let following = nodes.get(i + 1).map_or(decl_loc, |(_, n)| n.loc);
+            let limit = if self.sema.expansion_loc_order(node.loc)
+                < self.sema.expansion_loc_order(following)
+            {
+                following
+            } else {
+                kiln_source::Loc::INVALID
+            };
+            let scope = WrittenScope {
+                anchor: node.loc,
+                side: WrittenSide::Expansion { include_end: false, or_nearest: false },
+                bound: node.loc,
+                limit,
+            };
+            attrs.extend(
+                self.with_written_scope(scope, |s| s.subst_attr_nodes(spec, r, &[(id, node)])),
+            );
+        }
+        attrs
     }
 
     /// [`Self::class_attrs`] for function template specialization `spec`
@@ -371,39 +489,30 @@ impl Substituter<'_, '_, '_> {
         self.copy_attrs(spec, def, true);
     }
 
-    /// Instantiates the alignment specifiers owned by a static data member's
-    /// out-of-line definition. The earlier declaration has its own attributes.
-    pub(crate) fn static_member_def_alignment(&mut self, spec: DeclId, def: DeclId) {
-        let mut aligned = self.sema.own_aligned(def).into_iter().peekable();
-        if aligned.peek().is_none() {
+    /// The attributes of a static data member's out-of-line definition
+    /// `def` on its instantiation `spec`, a redeclaration of the member the
+    /// class specialization declared with the earlier declaration's own
+    /// (clang `InstantiateVariableDefinition` → `InstantiateAttrs`): taken
+    /// whenever the definition is instantiated, also one written after the
+    /// class was. spec/sema-templates.md "Attributes of a specialization"
+    /// (WP-4505).
+    pub(crate) fn static_member_def_attrs(&mut self, spec: DeclId, def: DeclId, member: DeclId) {
+        let ast = &self.sema.ast;
+        let nodes: Vec<(AttrId, AttrNode)> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(def))
+            .map(|a| (a, *ast.attrs.get(a)))
+            .filter(|(_, n)| !Self::never_instantiated(n.kind))
+            .collect();
+        if nodes.is_empty() {
             return;
         }
-        let mut attrs = Vec::with_capacity(aligned.len());
-        let decl_loc = self.sema.ast.decls.get(def).loc();
-        while let Some(id) = aligned.next() {
-            let node = *self.sema.ast.attrs.get(id);
-            // An interned type operand can also occur in the declaration
-            // or another attribute. Keep the search inside this specifier.
-            let following = aligned.peek().map_or(decl_loc, |&id| self.sema.ast.attrs.get(id).loc);
-            let limit = if self.sema.expansion_loc_order(node.loc)
-                < self.sema.expansion_loc_order(following)
-            {
-                following
-            } else {
-                kiln_source::Loc::INVALID
-            };
-            let scope = WrittenScope {
-                anchor: node.loc,
-                side: WrittenSide::Expansion { include_end: false, or_nearest: false },
-                bound: node.loc,
-                limit,
-            };
-            attrs.extend(
-                self.with_written_scope(scope, |s| s.subst_attr_nodes(spec, def, &[(id, node)])),
-            );
+        let mut out = self.subst_redecl_attr_nodes(spec, member, def, &nodes);
+        if nodes.iter().any(|(_, n)| n.kind == AttrKind::ALIGNED) {
+            self.sema.finish_decl_alignment(spec, &mut out);
         }
-        self.sema.finish_decl_alignment(spec, &mut attrs);
-        self.sema.builder().append_attrs(spec, &attrs);
+        self.sema.check_section_redecl(Some(spec), &out);
+        self.sema.builder().append_attrs(spec, &out);
     }
 
     /// Copies `def`'s attributes onto `spec`: only `aligned`/`cleanup`/
@@ -437,9 +546,7 @@ impl Substituter<'_, '_, '_> {
             // clang does not clone a visibility attribute (`Clone = 0`):
             // codegen reads the pattern's (spec/codegen.md "Symbol
             // visibility"); a `mode` is applied to the substituted type.
-            .filter(|(_, n)| {
-                !matches!(n.kind, AttrKind::VISIBILITY | AttrKind::TYPE_VISIBILITY | AttrKind::MODE)
-            })
+            .filter(|(_, n)| !Self::never_instantiated(n.kind))
             .collect();
         if nodes.is_empty() || ast.attrs.of_decl(spec) != kiln_ast::ids::ListId::EMPTY {
             return;

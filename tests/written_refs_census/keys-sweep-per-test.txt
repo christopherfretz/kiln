@@ -237,12 +237,14 @@ tests/conformance/ext.clang.address_space/address-space-types.cpp unrecorded-sel
 tests/conformance/ext.complex/libstdcxx-complex-bf16.cpp unrecorded-selection=397
 tests/conformance/ext.gnu.builtins/is-invocable.cpp unrecorded-selection=101
 tests/conformance/ext.gnu.clear_padding/run-atomic-cas-nullptr-member.cpp unrecorded-selection=33
+tests/conformance/ext.gnu.constructor/member-definition-priority-run.cpp unrecorded-selection=1
 tests/conformance/ext.gnu.mode/mode-complex-run.cpp unrecorded-selection=4
 tests/conformance/ext.gnu.mode/mode-complex-x86.cpp unrecorded-selection=5
 tests/conformance/ext.gnu.mode/mode-enum-run.cpp unrecorded-selection=5
 tests/conformance/ext.gnu.mode/mode-run.cpp unrecorded-selection=5
 tests/conformance/ext.gnu.mode/mode-vector-run.cpp unrecorded-selection=6
 tests/conformance/ext.gnu.mode/mode-word.cpp unrecorded-selection=4
+tests/conformance/ext.gnu.section/section-mismatch-static-member.cpp unrecorded-selection=1
 tests/conformance/ext.gnu.tls_model/tls-model-run.cpp unrecorded-selection=473
 tests/conformance/ext.gnu.typeof/semantics.cpp unrecorded-selection=16
 tests/conformance/ext.kiln.host_call/host-call-buffers.cpp unswept:spec-replay=1 unrecorded-selection=130

@@ -628,6 +628,8 @@ impl Sema<'_, '_> {
         self.check_new_attrs_after_def(d, attrs, false);
         self.merge_availability_attrs(d, attrs);
         self.unify_fn_section(d, attrs);
+        let earlier = self.attr_merge_prev(d).or_else(|| self.first_function_spec_attr_match(d));
+        self.check_section_redecl(earlier, attrs);
         self.check_no_builtin_attrs(d, attrs);
         self.check_pure_const(d, attrs);
         self.ast.attrs.mark_checked(attrs);

@@ -184,6 +184,7 @@ ReorderInitList = "reorder-init-list" [];
 ReturnStackAddress = "return-stack-address" [];
 ReturnType = "return-type" [];
 RewriteNotBool = "rewrite-not-bool" [];
+Section = "section" [];
 ShadowField = "shadow-field" [];
 ShadowFieldInConstructorModified = "shadow-field-in-constructor-modified" [];
 ShadowUncapturedLocal = "shadow-uncaptured-local" [];

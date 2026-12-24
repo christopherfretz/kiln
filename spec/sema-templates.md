@@ -3482,7 +3482,9 @@ errors.
      `act_on_class_final` before the bases (WP-446), so `__is_final` and
      the final-base check see it on the specialization. Test:
      `tests/conformance/temp.inst/final-class-template.cpp`.
-   - A member function's declaration, and a function template
+   - A member function's declaration (from the pattern's definition, if it
+     has been seen, merged with its earlier declarations; §5.6 "Attributes
+     of a specialization", WP-4505), and a function template
      specialization's (at `function_spec_signature`), gets the pattern's
      attributes (`class_attrs`; clang `InitFunctionInstantiation` →
      `InstantiateAttrs`; WP-182): `const`/`pure`, `[[noreturn]]`,
@@ -5813,13 +5815,62 @@ here because the GCC cases reaching them are template tests:
   result leaves it uninitialized) rather than marking it failed.
 
 #### Attributes of a specialization
-When a class specialization instantiates a member function declaration,
-the member takes the effective `availability` attributes of its visible
-redeclarations, including an out-of-line definition (WP-4468).
-`Substituter::member_function_attrs` replays the pattern's redeclaration
-chain and attaches the merged, per-platform attributes to the instantiated
-member. A later out-of-line definition leaves an existing specialization's
-member availability as it was when formed.
+
+**Merge rule.** The declarations of one entity merge their attributes
+(clang `mergeDeclAttributes`): a later declaration carries, besides its
+own, each attribute of an earlier one of a kind it does not have itself.
+An instantiation takes the attributes of one declaration of its pattern,
+merged this way (clang `InstantiateAttrs`), with dependent operands
+substituted. Refinements (`Substituter::merged_redecl_attrs`):
+
+- `aligned`: every declaration's are taken, so the strictest counts;
+  none of an earlier declaration when an operand of either is
+  value-dependent (clang `mergeAlignedAttrs`).
+- `nonnull`, `format`, `enable_if`, `diagnose_if`: each that is not the
+  same attribute with the same operands; `annotate`: each with another
+  string (clang `DeclHasAttr`).
+- `availability`: the chain's effective set, per platform (WP-4468).
+- **Not taken by an instantiation at all:** `visibility` and
+  `type_visibility` (clang does not clone them; codegen reads the
+  pattern's, spec/codegen.md "Symbol visibility"), and `mode` (it is
+  applied to the substituted type).
+- **GNU `noreturn` of a later declaration** (`__attribute__((noreturn))`,
+  `[[gnu::noreturn]]`): part of the function type, which is the first
+  declaration's. One on the first declaration is taken. `[[noreturn]]` is
+  an ordinary attribute here.
+
+**Member functions of a class template** (`Substituter::member_function_attrs`,
+WP-4505). When the class specialization declares the member, it takes the
+attributes of the pattern member's definition if one has been seen, merged
+with the earlier declarations'; else those of the declaration in the class.
+So `template<class T> [[gnu::constructor]] void K<T>::f() {...}` makes
+`K<int>::f` a constructor function, `constructor(200)` on the definition
+wins over `constructor(300)` in the class, and an attribute written in both
+places is there once. This is clang's behaviour; g++ makes a member a
+constructor function only when the attribute is on the declaration in the
+class. Consequences:
+
+- A definition that follows the instantiation of the class adds nothing to
+  that specialization's member; one whose body is being parsed when the
+  class is instantiated (from that body) counts.
+- The attributes start no instantiation: a `constructor` member that is
+  never odr-used is not instantiated and does not run ([temp.inst]/3).
+  `used` does, as written in the class.
+- An explicit specialization of the member ([temp.expl.spec]) redeclares the
+  instantiated member and so has its attributes, without repeating them. One
+  declared before the attributed definition has none of them, and an
+  attribute of its own wins over the taken one of its kind.
+
+**Static data members of a class template**
+(`Substituter::static_member_def_attrs`, WP-4505). The declaration in the
+class gives the instantiated member its attributes with the class
+specialization; the out-of-class definition's are attached to the
+instantiated definition when that is instantiated, also when it was written
+after the class was instantiated (clang `InstantiateVariableDefinition`).
+
+Tests: `tests/conformance/ext.gnu.constructor/member-definition-*.cpp`,
+`tests/conformance/dcl.attr/member-definition-attributes*.cpp`,
+`tests/conformance/dcl.attr.noreturn/gnu-member-definition.cpp`.
 
 A function template specialization copies its pattern's attributes
 (substituting dependent operands), and takes as written every attribute
@@ -5840,10 +5891,13 @@ Tests: `tests/codegen/member_template_late_attrs.cpp` (IR),
 
 An explicit specialization ([temp.expl.spec]) is a declaration of its
 own: its attributes are checked and attached to it (`declare_explicit_spec`
-runs `check_decl_attrs` + `attach_attrs`), never taken from the primary
-template, so `[[deprecated]]`, `[[nodiscard]]` / GNU `warn_unused_result`,
-`[[noreturn]]` and `__attribute__((deprecated))` on `f<int>` warn for
-`f<int>` alone, for member and class-template-member specializations too.
+runs `check_decl_attrs` + `attach_attrs`), so `[[deprecated]]`,
+`[[nodiscard]]` / GNU `warn_unused_result`, `[[noreturn]]` and
+`__attribute__((deprecated))` on `f<int>` warn for `f<int>` alone, for
+member and class-template-member specializations too. It redeclares the
+specialization instantiated from the template or the member the class
+specialization declared, whose attributes stay on that earlier declaration
+and apply to it as well.
 A use finds them on the latest declaration (`unused_call_result` looks at
 `latest(f)`; the warning names the attribute's spelling). A `noreturn`
 missing on the first declaration notes the specialization's first

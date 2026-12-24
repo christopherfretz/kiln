@@ -1428,52 +1428,6 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.class_attrs(f, d);
         }
-        if friend.is_none() && self.sema.is_static_method(f) {
-            self.static_member_index_attrs(f, d);
-        }
-        // A `weak` attribute written on an out-of-line redeclaration or
-        // definition of the pattern already seen when the class
-        // specialization is instantiated makes the instantiated member
-        // declaration weak too (`extern_weak` under `extern template`,
-        // WP-3952), as clang's `mergeDeclAttributes` + `InstantiateAttrs`.
-        if !self.sema.ast.is_weak_decl(f) {
-            let ast = &self.sema.ast;
-            let weak = ast.redecls_of(d).filter(|&r| r != d).find_map(|r| {
-                ast.lists
-                    .iter::<AttrId>(ast.attrs.of_decl(r))
-                    .map(|a| *ast.attrs.get(a))
-                    .find(|n| n.kind == AttrKind::WEAK)
-            });
-            if let Some(n) = weak {
-                let a = self.sema.ast.attrs.push(n);
-                self.sema.builder().append_attrs(f, &[a]);
-            }
-        }
-        // Similarly, `optnone` (explicit or from `#pragma clang optimize off`)
-        // on an out-of-line redeclaration or definition of the pattern already
-        // seen when the class specialization is instantiated carries onto `f`
-        // (WP-4111), unless `f` already has `optnone`, `always_inline`, or
-        // `minsize`.
-        let has_opt_attr =
-            self.sema.ast.lists.iter::<AttrId>(self.sema.ast.attrs.of_decl(f)).any(|a| {
-                matches!(
-                    self.sema.ast.attrs.get(a).kind,
-                    AttrKind::OPTNONE | AttrKind::ALWAYS_INLINE | AttrKind::MINSIZE
-                )
-            });
-        if !has_opt_attr {
-            let ast = &self.sema.ast;
-            let optnone = ast.redecls_of(d).filter(|&r| r != d).find_map(|r| {
-                ast.lists
-                    .iter::<AttrId>(ast.attrs.of_decl(r))
-                    .map(|a| *ast.attrs.get(a))
-                    .find(|n| n.kind == AttrKind::OPTNONE)
-            });
-            if let Some(n) = optnone {
-                let a = self.sema.ast.attrs.push(n);
-                self.sema.builder().append_attrs(f, &[a]);
-            }
-        }
         // The pattern's GNU `noreturn` function type (spec/types.md §5.4;
         // clang's `TransformFunctionProtoType` keeps the `ExtInfo`): the
         // rebuilt declarator carries no attributes, so the bit is set on
