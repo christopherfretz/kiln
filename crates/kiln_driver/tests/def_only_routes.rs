@@ -6,8 +6,9 @@
 
 mod scratch;
 
+use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{
-    DefOnlySite, QualStep, RefRole, RouteKind, RouteState, WrittenRefId, WrittenRefs,
+    DefOnlySite, QualLink, QualStep, RefRole, RouteKind, RouteState, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -15,23 +16,38 @@ use scratch::scratch;
 
 const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
 
+/// Another target, and another signedness of `char`.
+const TARGETS: [&[&str]; 3] =
+    [&[TARGET], &["--target=aarch64-linux-gnu"], &[TARGET, "-funsigned-char"]];
+
 /// Parses `src` at both compatibility levels, in C++17, 20 and 23, with and
 /// without keys.
 fn each_mode(label: &str, src: &str, errors: bool, check: impl Fn(&FrontEnd<'_, '_>, &str) + Sync) {
+    each_mode_with(label, src, errors, &[TARGET], check);
+}
+
+/// [`each_mode`] with other options for the target.
+fn each_mode_with(
+    label: &str,
+    src: &str,
+    errors: bool,
+    target: &[&str],
+    check: impl Fn(&FrontEnd<'_, '_>, &str) + Sync,
+) {
     let dir = scratch(label);
     let main = dir.join("t.cpp");
     std::fs::write(&main, src).unwrap();
     for level in ["19", "22"] {
         for std in ["17", "20", "23"] {
             for keys in [false, true] {
-                let what = format!("{label}, level {level}, C++{std}, keys={keys}");
-                let args = [
+                let what = format!("{label}, {target:?}, level {level}, C++{std}, keys={keys}");
+                let mut args = vec![
                     format!("-std=c++{std}"),
-                    TARGET.to_owned(),
                     format!("-fclang-compat={level}"),
                     "-fsyntax-only".to_owned(),
                     main.to_str().unwrap().to_owned(),
                 ];
+                args.extend(target.iter().map(|&t| t.to_owned()));
                 let mut opts = FrontEndOptions::default();
                 opts.written_refs = true;
                 opts.written_ref_keys = keys;
@@ -254,9 +270,12 @@ int main() { return 0; }
     );
 }
 
-/// The definition context's lookup is ambiguous or finds nothing it can
-/// give the routes of: no complete record. Two routes to one entity are not
-/// ambiguous.
+/// The definition context's lookup finds nothing it can give the routes of
+/// (`both::Only`): an incomplete record. It is ambiguous for a class name
+/// before `::m` (`both::B::m`): no entry, so no record. The ambiguous names
+/// that have an entry have a complete record
+/// ([`ambiguous_records_have_every_route`]). Two routes to one entity are
+/// not ambiguous.
 #[test]
 fn no_complete_record_without_one_answer() {
     const HEAD: &str = "\
@@ -284,7 +303,8 @@ int main() {{ return C<int>{{}}.g(); }}
             "8 Only dependent-object unknown: incomplete",
         ],
     );
-    // The ambiguous component has no entry at all.
+    // An ambiguous class name before `::m` has no entry at all, unlike an
+    // ambiguous class template or a class name before `::~B()`.
     expect(
         "def_only_ambiguous",
         &format!(
@@ -297,6 +317,95 @@ int main() {{ return 0; }}
         true,
         &["7 both dependent-base yes: ::->both", "8 both dependent-object unknown: ::->both"],
     );
+}
+
+/// An ambiguous class template, and an ambiguous class name before `::~B()`,
+/// have an entry and so a record: complete, marked ambiguous, with the routes
+/// of both candidates. The program is ill-formed.
+#[test]
+fn ambiguous_records_have_every_route() {
+    let src = "\
+namespace l1 { template <class T> struct TT { int m(); }; struct B {}; }
+namespace l3 { template <class T> struct TT { int m(); }; struct B {}; }
+namespace both { using namespace l1; using namespace l3; }
+template <class T> int f(T t) { return t.both::TT<int>::m(); }
+template <class T> void g(T *t) { t->both::B::~B(); }
+";
+    for target in TARGETS {
+        each_mode_with("def_only_ambiguous_routes", src, true, target, |fe, what| {
+            let refs = &fe.ast.written_refs;
+            let mut seen = Vec::new();
+            for (id, set) in refs.def_only_entries() {
+                assert_not_proven(refs, id);
+                assert!(set.complete, "{what}: {set:?}");
+                let text = fe.sm.span_text(refs.get(id).range).unwrap();
+                let found: Vec<_> = set.routes.iter().map(|r| name(fe.ast, r.found)).collect();
+                seen.push(format!("{text} {} {}", set.ambiguous, found.join(" ")));
+            }
+            assert_eq!(
+                seen,
+                [
+                    "both false both",
+                    "TT true l1::TT l3::TT",
+                    "both false both",
+                    "B true l1::B l3::B",
+                ],
+                "{what}"
+            );
+            assert_eq!(
+                def_only(fe),
+                [
+                    "4 both dependent-object unknown: ::->both",
+                    "4 TT dependent-object unknown: ambiguous both>udir l1->l1::TT, both>udir l3->l3::TT",
+                    "5 both dependent-object unknown: ::->both",
+                    "5 B dependent-object unknown: ambiguous both>udir l1->l1::B, both>udir l3->l3::B",
+                ],
+                "{what}"
+            );
+        });
+    }
+}
+
+/// A first component that lookup finds in a block: a namespace alias in each
+/// site form, and a using-declaration of a class template. The scope of the
+/// route is the function.
+#[test]
+fn block_scope_names() {
+    let src = "\
+namespace P { struct B { int m() { return 1; } }; template <class T> struct TB { int m() { return 2; } }; }
+template <class T> struct A {};
+template <class T> struct C : A<T>, P::B, P::TB<int> {
+  int a() { namespace Z = P; return this->Z::B::m(); }
+  int d() { using P::TB; return this->TB<int>::m(); }
+};
+template <class T> int l(T) { struct L : P::B {} l; namespace Z = P; return l.Z::B::m(); }
+template <class T> int f(T t) { namespace Z = P; return t.Z::B::m(); }
+struct D : P::B {};
+int main() { C<int> c; return c.a() + c.d() + l(1) + f(D{}); }
+";
+    for target in TARGETS {
+        each_mode_with("def_only_block", src, false, target, |fe, what| {
+            assert_eq!(
+                def_only(fe),
+                [
+                    "4 Z dependent-base yes: C::a->Z",
+                    "4 B dependent-base yes: P->P::B",
+                    "5 TB dependent-base yes: C::d->TB",
+                    "7 Z templated-class no: l->Z",
+                    "7 B templated-class no: P->P::B",
+                    "8 Z dependent-object unknown: f->Z",
+                    "8 B dependent-object unknown: P->P::B",
+                ],
+                "{what}"
+            );
+            for (id, set) in fe.ast.written_refs.def_only_entries() {
+                let scope = fe.ast.decls.get(set.routes[0].scope).kind();
+                let first = fe.ast.written_refs.get(id).qualifier.link() == QualLink::None;
+                let block = matches!(scope, DeclKind::Function | DeclKind::CXXMethod);
+                assert_eq!(block, first, "{what}: {scope:?}");
+            }
+        });
+    }
 }
 
 /// An object of dependent type.
@@ -614,6 +723,50 @@ fn object_dependent_base_is_carried() {
     }
     let use_of = "int use() { return legacy::B{}.m(); }\n";
     carried("def_only_carried_base", body, &(exported + "}\n"), use_of, 30);
+}
+
+/// One of two routes goes through a using-directive in an unnamed namespace,
+/// which the declaration image does not carry: the record of an import from
+/// the image is incomplete, not a complete one with the other route. The
+/// replayed unit has both routes.
+#[test]
+fn route_the_image_does_not_carry() {
+    let dir = scratch("def_only_uncarried");
+    let unit = "\
+export module m;
+export namespace l1 { struct B { int m(); }; }
+export namespace l2 { using l1::B; }
+namespace w { namespace { using namespace l1; } using namespace l2; }
+export template <class T> int f(T t) { return t.w::B::m(); }
+";
+    std::fs::write(dir.join("m.cppm"), unit).unwrap();
+    std::fs::write(dir.join("imp.cpp"), "import m;\n").unwrap();
+    let object = "def-only=dependent-object,base=unknown:";
+    let imported = "imported 'm' from its declaration image";
+    for target in TARGETS {
+        for level in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for keys in [&[][..], &["-fkiln-written-ref-keys"][..]] {
+                let base = [&["-std=c++20", level, "-fkiln-written-refs", "-v"], target, keys];
+                let base = base.concat();
+                let what = format!("{base:?}");
+                let read = |image: &[&str]| {
+                    let unit = ["--precompile", "m.cppm", "-o", "m.pcm"];
+                    kiln(&dir, &[&base[..], image, &unit].concat());
+                    let import = ["-fsyntax-only", "-fkiln-dump-written-refs", "imp.cpp"];
+                    let file = ["-fmodule-file=m=m.pcm"];
+                    let (out, err) = kiln(&dir, &[&base[..], image, &file, &import].concat());
+                    assert_eq!(err.contains(imported), !image.is_empty(), "{what}: {err}");
+                    fields(&out)
+                };
+                let (replayed, image) = (read(&[]), read(&["-fkiln-bmi-image"]));
+                assert_eq!((replayed.len(), image.len()), (2, 2), "{what}: {replayed:?} {image:?}");
+                assert_eq!(image[0], replayed[0], "{what}");
+                assert!(replayed[1].starts_with(object), "{what}: {replayed:?}");
+                assert_eq!(replayed[1].matches("qual(").count(), 2, "{what}: {replayed:?}");
+                assert_eq!(image[1], format!("{object}incomplete"), "{what}");
+            }
+        }
+    }
 }
 
 /// Compares the records of `body` read as text, from a PCH, from a replayed
