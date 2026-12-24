@@ -667,17 +667,17 @@ int vuse(V d, V* p) { return k(d.twice<7>) + k(p->twice<2>); }
 /// Every expression's `(kind, client extent text, Ast::begin_loc..end_loc
 /// text)` of `src` parsed with the written-reference table `on` or off.
 fn both_views(src: &str, on: bool) -> Vec<(String, Option<String>, Option<String>)> {
-    views(src, ParseOptions { written_refs: on, ..ParseOptions::default() })
+    views(src, &ParseOptions { written_refs: on, ..ParseOptions::default() })
 }
 
 /// [`both_views`] with any options.
-fn views(src: &str, opts: ParseOptions) -> Vec<(String, Option<String>, Option<String>)> {
+fn views(src: &str, opts: &ParseOptions) -> Vec<(String, Option<String>, Option<String>)> {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
     let target = Target::for_arch(Arch::X86_64);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     assert_eq!(engine.error_count(), 0, "the source has errors");
     drop(engine);
     let lexo = LexOptions::new(opts.std);
@@ -747,7 +747,7 @@ A h(A a) { return A{a}; }
     for clang_compat in [19, 22] {
         for written_refs in [false, true] {
             let opts = ParseOptions { clang_compat, written_refs, ..ParseOptions::default() };
-            let v = views(src, opts);
+            let v = views(src, &opts);
             let kinds = |text: &str| -> Vec<&str> {
                 let whole = |e: &Option<String>| e.as_deref() == Some(text);
                 let mut k: Vec<&str> = v
