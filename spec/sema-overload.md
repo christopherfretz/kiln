@@ -1408,21 +1408,22 @@ repeated at instantiation. A call that does not depend on a template
 parameter takes the newest declaration written before it; a dependent
 call takes the newest one before the instantiation. The substitution
 records the call (`Sema::inst_call`), `call_depends` decides, and a call
-it does not recognize counts as not dependent. A function named outside
-of a call (`new`, an address) keeps the declaration the using-declaration
-named. In a template of an imported module, a redeclaration in the
-importing file is written after the call; in the importing file's own
-template, one in the module before it. The same call without a
+it does not recognize counts as not dependent. An allocation function
+that is looked up again (`new (t) D`) keeps the declaration the
+using-declaration named. A variable that is looked up again (`d.al`) is
+read as it is at the instantiation, one that is not (`D::al`) as at the
+definition. What an imported module declares precedes all
+templates of the importing file. The same call without a
 using-declaration is not covered: a redeclaration of a member reaches a
 non-dependent call in a template (open, WP-5948).
 
-An inherited constructor
-([class.inhctor.init]) keeps the parameters of the declaration the
-using-declaration found, as in clang and GCC. A diagnostic about an
-entity found this way is worded from, and points at, the declaration in
-`Found::decls`, as for a direct lookup (the note for a deleted function
-should name the deleted declaration instead: open, WP-6024). clang reads the
-declaration the using-declaration named (docs/status/deviations.md;
+An inherited constructor ([class.inhctor.init]) keeps the parameters of
+the declaration the using-declaration found, as in clang and GCC. A
+diagnostic about an entity found this way is worded from, and points at,
+the declaration in `Found::decls`, as for a direct lookup (the note for a
+deleted function should name the deleted declaration instead: open,
+WP-6024). clang reads the declaration the using-declaration named
+(docs/status/deviations.md;
 tests/conformance/namespace.udecl/redeclared-after-using-*.cpp).
 
 ## 8. Resulting AST (dump goldens must match clang)
