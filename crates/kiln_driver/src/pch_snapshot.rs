@@ -3698,7 +3698,12 @@ int g = a + b;
                 cl.iter().chain(&[&*header, &source]).map(|&a| a.into()).collect();
             let text = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| words(fe.ast));
             let text = text.unwrap().value.unwrap();
-            for want in ["m constant yes", "n dynamic overflow", "v early-static non_finite"] {
+            for want in [
+                "m constant yes",
+                "n dynamic overflow",
+                "v early-static non_finite",
+                "to_later constant other",
+            ] {
                 assert!(text.iter().any(|w| w == want), "{want}: {text:?}");
             }
             for producer in [&[][..], &[FACTS]] {

@@ -277,12 +277,34 @@ fn addresses_chosen_at_load_time() {
                __attribute__((target(\"avx2\"))) int one_target();\n\
                int imported() __attribute__((weak_import));\n\
                int (*a)() = resolved; int (*b)() = versions; int (*c)() = clones;\n\
-               int (*d)() = imported; int (*e)() = one_target;\n";
+               int (*d)() = imported; int (*e)() = one_target;\n\
+               int defined() __attribute__((weak_import)); int defined() { return 3; }\n\
+               int (*f)() = defined;\n\
+               extern \"C\" int later(); int (*g)() = later;\n\
+               extern \"C\" int later() __attribute__((ifunc(\"pick\")));\n";
+    // On AArch64 a `target_version` twin is hidden, and the default version
+    // is the function (spec/sema.md): no compiler runs code for either.
+    let versions = "int f() { return 0; }\n\
+                    int (*a)() = f;\n\
+                    __attribute__((target_version(\"sve\"))) int f() { return 1; }\n\
+                    int (*b)() = f;\n\
+                    __attribute__((target_clones(\"sve\", \"default\"))) int g() { return 2; }\n\
+                    int (*c)() = g;\n";
     for level in LEVELS {
+        let args = ["-std=c++20", "--target=aarch64-linux-gnu", level];
+        for (name, want) in [("a", "yes"), ("b", "yes"), ("c", "other")] {
+            assert_eq!(word(versions, &args, name), want, "{name}");
+        }
         let args = ["-std=c++20", "--target=x86_64-linux-gnu", level];
-        for (name, want) in
-            [("a", "other"), ("b", "other"), ("c", "other"), ("d", "other"), ("e", "yes")]
-        {
+        for (name, want) in [
+            ("a", "other"),
+            ("b", "other"),
+            ("c", "other"),
+            ("d", "other"),
+            ("e", "yes"),
+            ("f", "other"),
+            ("g", "other"),
+        ] {
             assert_eq!(word(src, &args, name), want, "{name}");
         }
     }
@@ -451,6 +473,7 @@ fn same_through_module_and_image() {
         assert!(text.iter().any(|w| w == "v (EarlyStatic, \"non_finite\")"), "{text:?}");
         assert!(text.iter().any(|w| w == "bad (Dynamic, \"overflow\")"), "{text:?}");
         assert!(text.iter().any(|w| w == "o (Constant, \"builtin_call\")"), "{text:?}");
+        assert!(text.iter().any(|w| w == "to_later (Constant, \"other\")"), "{text:?}");
         // A module file has facts of its own only where the importer's
         // copies are definitions: compare by name.
         let by_name = |w: Vec<String>| w.into_iter().collect::<BTreeSet<_>>();

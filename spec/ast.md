@@ -29658,8 +29658,9 @@ one of:
   duration, a member `x.m` or an element `x[i]` of one with `i` listed and
   less than the bound, an array decaying to a pointer. Not when the
   address can be chosen or be null at load time (`weak`, `weakref`,
-  `ifunc`, `selectany`, a multiversioned function), nor for a reference or
-  a `thread_local` variable;
+  `ifunc`, `selectany`, a multiversioned function), wherever in the unit
+  the attribute is, nor for a reference or a `thread_local` variable. A
+  `target_version` twin on AArch64 is hidden and changes nothing;
 - an initializer list of an array, an aggregate class, a union or a scalar
   whose elements are listed, with the rest zero-filled; a bit-field's
   value fits its width;

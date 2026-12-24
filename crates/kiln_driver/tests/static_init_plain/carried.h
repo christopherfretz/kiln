@@ -10,3 +10,5 @@ template <class T> int X<T>::p = 1 < 2;
 template <class T> T *X<T>::q = nullptr;
 template <class T> T v = 1.0 / 0.0;
 inline int table[2] = {k, 6};
+extern "C" void later();
+inline void (*to_later)() = later;

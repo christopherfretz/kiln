@@ -14,7 +14,7 @@
 use kiln_ast::attr::AttrKind;
 use kiln_ast::consts::Scalar;
 use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
-use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, TraitKind, UnaryOp};
+use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::lambda::CaptureDefault;
 use kiln_ast::static_init::{NotPlain, StaticInit, StaticPlain};
 use kiln_ast::types::{BuiltinType, TypeView};
@@ -69,18 +69,11 @@ pub(crate) struct PlainMemo {
 }
 
 /// The attributes that let the address of a function or variable be
-/// chosen, or be null, at load time.
-const LOAD_TIME_ADDRESS: [AttrKind; 9] = [
-    AttrKind::WEAK,
-    AttrKind::WEAKREF,
-    AttrKind::WEAK_IMPORT,
-    AttrKind::SELECTANY,
-    AttrKind::IFUNC,
-    AttrKind::TARGET_CLONES,
-    AttrKind::TARGET_VERSION,
-    AttrKind::CPU_DISPATCH,
-    AttrKind::CPU_SPECIFIC,
-];
+/// chosen, or be null, at load time, beside those of
+/// [`kiln_ast::ast::Ast::is_weak`] and
+/// [`kiln_ast::ast::Ast::is_multiversion`].
+const LOAD_TIME_ADDRESS: [AttrKind; 3] =
+    [AttrKind::WEAK_IMPORT, AttrKind::SELECTANY, AttrKind::IFUNC];
 
 impl Sema<'_, '_> {
     /// The plain answer of the variable whose initializer is on
@@ -153,7 +146,8 @@ impl Sema<'_, '_> {
         let (invalid, ty) = (n.has(DeclFlags::INVALID), n.ty());
         let (Some(var), Some(ty)) = (self.ast.decls.var(holder), ty) else { return OTHER };
         let (init, tls, state) = (var.init, var.spec.tls(), var.eval.state());
-        if invalid || tls != TlsKind::None || self.ast.types.is_reference(ty) {
+        // A reference's initializer is a glvalue: not on the list.
+        if invalid || tls != TlsKind::None {
             return OTHER;
         }
         let Some(e) = init else {
@@ -364,7 +358,7 @@ impl Sema<'_, '_> {
             }
             return self.plain_object(x, reader, depth, memo);
         }
-        let Some((_, signed)) = self.plain_arithmetic_type(ty) else { return OTHER };
+        let Some((_, signed)) = self.plain_int_type(ty) else { return OTHER };
         if !matches!(op, UnaryOp::Plus | UnaryOp::Minus | UnaryOp::Not) {
             return OTHER;
         }
@@ -383,14 +377,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The type of integer arithmetic: a standard integer type.
-    fn plain_arithmetic_type(&self, ty: QualType) -> Option<(u32, bool)> {
-        match self.ast.types.canonical_view(ty) {
-            TypeView::Builtin(b) if b != BuiltinType::Bool => self.plain_int_type(ty),
-            _ => None,
-        }
-    }
-
     /// The integer operators `* / % + - << >> & ^ |`.
     fn plain_binary(
         &mut self,
@@ -401,7 +387,7 @@ impl Sema<'_, '_> {
         memo: &mut PlainMemo,
     ) -> Answer {
         let op = self.ast.exprs.binary_op(e);
-        let Some((width, signed)) = self.plain_arithmetic_type(ty) else { return OTHER };
+        let Some((width, signed)) = self.plain_int_type(ty) else { return OTHER };
         if !matches!(
             op,
             BinaryOp::Mul
@@ -499,7 +485,7 @@ impl Sema<'_, '_> {
             // ([conv.integral]/3), but not on the list.
             CastKind::IntegralCast => {
                 let v = self.plain_walk(x, reader, depth, memo)?;
-                match (v, self.plain_arithmetic_type(ty)) {
+                match (v, self.plain_int_type(ty)) {
                     (Val::Int(v), Some(_)) => self.plain_int(v, ty, OTHER),
                     _ => OTHER,
                 }
@@ -554,9 +540,9 @@ impl Sema<'_, '_> {
             ExprKind::DeclRefExpr if self.has_plain_address(self.ast.exprs.decl(e)) => {
                 Ok(Val::Other)
             }
-            // `x.m`; `p->m` reads a pointer, and a member of reference type
-            // is not in the object.
-            ExprKind::MemberExpr if !self.ast.exprs.get(e).has(ExprFlags::ARROW) => {
+            // `x.m`. In `p->m`, `p` reads a pointer and is none of these.
+            // A member of reference type is not in the object.
+            ExprKind::MemberExpr => {
                 let m = self.ast.exprs.decl(e);
                 let n = self.ast.decls.get(m);
                 if n.kind() != DeclKind::Field
@@ -594,9 +580,9 @@ impl Sema<'_, '_> {
     fn has_plain_address(&self, d: DeclId) -> bool {
         let n = self.ast.decls.get(d);
         let object = match n.kind() {
-            k if k.is_function() => {
-                self.ast.decls.builtin_id(d).is_none() && !self.ast.is_multiversion(d)
-            }
+            // A `target_version` twin is not in the tree: this compiler
+            // calls the default version.
+            k if k.is_function() => !self.ast.is_multiversion(d),
             DeclKind::Var | DeclKind::VarTemplateSpecialization => {
                 self.has_static_storage(d)
                     && n.ty().is_some_and(|t| !self.ast.types.is_reference(t))
@@ -755,10 +741,8 @@ impl Sema<'_, '_> {
                 // The walk goes on, to find every constant without an
                 // answer at once.
                 Err(Why::Pending) => pending = true,
-                // An element's reason stands for the whole; its floating
-                // value is not the variable's.
+                // An element's reason stands for the whole.
                 Err(_) if pending => break,
-                Err(Why::Floating) => return OTHER,
                 Err(why) => return Err(why),
             }
         }

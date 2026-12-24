@@ -163,6 +163,22 @@ int *b23 = &vo.v;                     //= b23 other
 int *b24 = &2[arr];                   //= b24 other
 int *b25 = &(&to)->a;                 //= b25 other
 int *b26 = __null;                    //= b26 other
+constexpr struct R { int &r; } rs = {a0}; //= rs other
+int *b27 = &rs.r;                     //= b27 other
+template <class U> __attribute__((weak)) void weak_template();
+template <class U> struct W {
+    static int m __attribute__((weak));
+    __attribute__((weak)) static void f() {}
+};
+template <class U> int W<U>::m = 0;   //= m yes
+void (*b28)() = weak_template<int>;   //= b28 other
+int *b29 = &W<int>::m;                //= b29 other
+void (*b30)() = W<int>::f;            //= b30 other
+void weak_later();
+void (*b31)() = weak_later;           //= b31 other
+void weak_later() __attribute__((weak));
+extern int any __attribute__((selectany)); //= any yes
+int *b32 = &any;                      //= b32 other
 } // namespace addresses
 
 namespace constants {
@@ -172,6 +188,11 @@ constexpr int one() { return 1; }
 const int from_call = one();          //= from_call other
 const int over = 2147483647 + 1;      //= over overflow
 const volatile int vol = 1;           //= vol yes
+const double zero_double = {};        //= zero_double yes
+double from_double = zero_double;     //= from_double other
+static int target;                    //= target yes
+int *const const_pointer = &target;   //= const_pointer yes
+int *from_pointer = const_pointer;    //= from_pointer other
 int plain_int = 1;                    //= plain_int yes
 const double dbl = 0.5;               //= dbl other
 struct K { static const int split; };
@@ -185,7 +206,27 @@ int r6 = table.b[1];                   //= r6 other
 int r7 = K::split;                    //= r7 other
 double r8 = dbl;                      //= r8 other
 struct Dm { int a = 3; } r9 = {};     //= r9 other
+Dm r13[3] = {{5}};                    //= r13 other
 struct Bits { unsigned b : 3; } r10 = {8}; //= r10 other
 struct Bits r11 = {7};                //= r11 yes
 int f() { constexpr int local = 3; static int r12 = local; return r12; } //= r12 other
 } // namespace constants
+
+// A default member initializer that calls a function runs at start-up
+// however the object is declared (WP-5909: not a question of side effects).
+namespace member_initializers {
+int e();
+struct G { int f = e(); };
+static G unused{};                    //= unused other
+static G used{};                      //= used other
+inline G inline_var{};                //= inline_var other
+struct Z { inline static G member{}; }; //= member other
+template <class U> struct X { static G outside; inline static G inside{}; }; //= inside other
+template <class U> G X<U>::outside{}; //= outside other
+template struct X<int>;
+template <class U> G variable{};      //= variable other
+G *uses[] = {&used, &variable<int>};  //= uses yes
+G array[2] = {};                      //= array other
+struct Nested { int a; G g; } nested{1}; //= nested other
+int read = G{}.f;                     //= read other
+} // namespace member_initializers
