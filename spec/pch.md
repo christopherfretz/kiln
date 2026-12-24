@@ -567,6 +567,16 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
+Version 369 (WP-5603) changes no type. It reads `failed` for every failed
+root slot of a failed partial match, also before an argument slot, and
+carries the `->` row of a failed member access (spec/ast.md §18.14.10 and
+§18.14.12). A snapshot of an earlier version holds the earlier roots, so
+its header is replayed (`tests/pch_snapshot.rs`
+`a_snapshot_with_the_earlier_failed_roots_is_replayed`).
+
+Version 370 (WP-5749) has two new diagnostic ids, which change the
+schema hash; the layout is that of version 369.
+
 Version 386 (WP-5928) adds the `sema_friend_spec_requires_clause`
 diagnostic id, which changes `DiagId`'s schema hash.
 
@@ -641,7 +651,9 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another snapshot format version | warning `-Wpch-snapshot-unused`, replay |
 | another schema hash | warning `-Wpch-snapshot-unused`, replay |
 | no snapshot section (kiln 1.1.0's, or `-fno-kiln-pch-snapshot`) | replay, `-v` note only |
-| another `kiln` line in the record | `error: PCH file built from a different branch (<theirs>) than the compiler (<ours>)`; with `-fno-validate-pch` the record is not checked, and the snapshot is judged by its own identity |
+| another build in the record's `kiln` line, of another version or the same (WP-5749) | warning `-Wpch-snapshot-unused` (`another build of kiln wrote it: <theirs>; this is <ours>`), replay: nothing the other build computed is used; with `-fno-validate-pch` the record is not checked, and the snapshot is judged by its own identity |
+| another `-fclang-compat` level in the record's `kiln` line | `error: PCH file built from a different branch (<theirs>) than the compiler (<ours>)`; not checked with `-fno-validate-pch` |
+| a kiln without a build identity reads (spec/driver.md "Build identity") | warning `-Wpch-snapshot-unused` (`this kiln has no build identity, because it was built without all of its sources ('--version' says 'Build: none')`), replay |
 | another kiln build in the snapshot's identity (same schema) | warning `-Wpch-snapshot-unused` (`kiln build differs`), replay |
 | another or missing closure numbering policy | warning `-Wpch-snapshot-unused` (`Itanium closure numbering differs`), replay even with `-fno-validate-pch` |
 | another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
@@ -688,6 +700,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | decltype member validation | `1` since WP-4549 | the producer checked each decltype operand for uses of non-static member functions without an object (spec/sema-class.md §2.5) |
 | defaulted member macro locations | `1` since WP-4548 | the recorded end of a member defaulted in its class through a macro (spec/ast.md §26.2) |
 | designated initializer profiles | `1` since WP-4552 | the written designators and braces in stored dependent expression profiles (spec/types.md §7.2) |
+| source-location positions | `1` since WP-5556 | the position of a source-location builtin in a macro invocation, whose values are stored in the AST (spec/ast.md §5.8 "Position"), including when the producer lacks a commit ID |
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
@@ -697,7 +710,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
 | written-reference enum fact evidence | `2` since WP-5111, present in C++ | extent and key accounting for reads of enum size, alignment, underlying and promoted types (spec/ast.md §18.14.11) |
 | written-reference folded operand coverage | `1` since WP-5244, present in C++ | marks dependent names inside instantiation-dependent arguments omitted from later substitution (spec/ast.md §18.19) |
-| kiln build | `kiln <version> <commit>` | the build that wrote it |
+| kiln build | `kiln <version> <build identity>` (spec/driver.md "Build identity"; WP-5749) | the build that wrote it; a consumer without an identity refuses every snapshot |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
 | member template default origins | `1` since WP-4637, present for C++ | the origin of an instantiated member-template parameter with a substituted default, including when written-reference recording is disabled |
@@ -979,7 +992,7 @@ legitimately depend on the invocation:
 |---|---|
 | the record's `cwd` line and the identity's `working directory` | the absolute working directory |
 | each `file` line | the file's absolute path, size, modification time (nanoseconds) and content |
-| the record's `kiln` line, the identity's `kiln build` | the kiln version and commit |
+| the record's `kiln` line, the identity's `kiln build` | the kiln version and build identity (spec/driver.md "Build identity") |
 | the identity's `include search path`, `predefined macros`, `target`, `options` | the command line and what it resolves to: the search directories as found (absolute where the toolchain's are), the target, the predefines |
 | the identity's `reproducible time`; the text of `__DATE__`, `__TIME__` and `__TIMESTAMP__` the header expanded | `-fkiln-reproducible-time`, `KILN_REPRODUCIBLE_TIME`, `SOURCE_DATE_EPOCH` (spec/driver.md "Reproducible time"); without them, the time of the build and the header's modification time |
 | the roots' file names (and `__FILE__` spellings) | the names as the header and the search list spell them: relative for a relative `-I`, absolute for an absolute one; `-fmacro-prefix-map` rewrites `__FILE__` |
@@ -1011,12 +1024,21 @@ probe, or picked from `-include-pch <dir>`) takes these steps in order
    `stale_missing_and_foreign`; `tests/pch_snapshot.rs` `cross_version`.
 2. **`-E` and `-M`** replay without validating: they preprocess the
    header the PCH was built from, then the `-include`s.
-3. **Validate the record** (unless `-fno-validate-pch`): the `kiln` line
-   ("built from a different branch"), the language options, the target,
+3. **Validate the record** (unless `-fno-validate-pch`): the clang level
+   in the `kiln` line ("built from a different branch"), the language
+   options, the target,
    the macros, then every non-system file's size and content, with
    clang's diagnostics and order (spec/driver.md "Precompiled headers").
    Any failure is an error and the compile stops. `tests/pch.rs`
    `option_mismatches`, `stale_missing_and_foreign`.
+   A record of another build passes this step when nothing else differs,
+   and the consumer then replays, with the warning, before it looks at
+   the snapshot (WP-5749). It takes from the record only what a replay of
+   any PCH takes: the names of the header, of the producer's `-include`s
+   and of the files for the dependency output. A header that is gone is
+   an error, here or at the replay. `tests/pch_snapshot.rs`
+   `another_build_at_the_same_path`, `another_build_without_the_header`,
+   `another_build_with_a_changed_header`.
 4. **Consumers that always replay**, with a `-v` note
    (`pch::snapshot_refused`): a module unit (an input whose first
    declaration, after comments and directives, is `module` or `export
@@ -1087,6 +1109,7 @@ processed again [-Wpch-snapshot-unused]` (`drv_pch_snapshot_unused`).
 | the PCH has no snapshot section | no |
 | the section block cannot be read (`<why> in its section block`) | no |
 | the section is truncated, or has another magic | no |
+| another build wrote the record, or this kiln has no build identity (step 3; not with `-fno-validate-pch`) | **yes** |
 | the section has another format version | **yes** |
 | another schema hash (`written by another build (schema hash)`) | **yes** |
 | the head or the lookup log cannot be decoded | no |
