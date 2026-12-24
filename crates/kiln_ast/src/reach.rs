@@ -66,13 +66,13 @@ impl<'a> Reach<'a> {
         r
     }
 
-    /// The finished walk from every statement expression of the arena,
-    /// reachable from a root or not.
-    pub(crate) fn from_stmt_exprs(ast: &'a Ast) -> Self {
+    /// The finished walk from every statement expression and lambda of the
+    /// arena, reachable from a root or not.
+    pub(crate) fn from_block_exprs(ast: &'a Ast) -> Self {
         let mut r = Reach::new(ast);
         for i in 1..=ast.exprs.len() {
             let e = ExprId::new(i as u32);
-            if ast.exprs.get(e).kind() == ExprKind::StmtExpr {
+            if matches!(ast.exprs.get(e).kind(), ExprKind::StmtExpr | ExprKind::LambdaExpr) {
                 r.mark_expr(e);
             }
         }

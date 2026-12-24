@@ -10926,10 +10926,10 @@ struct ExprNode {        // 20 bytes
      declared by a statement (a `DeclStmt`, a condition, a
      range-based `for`, a handler, an init-capture, a coroutine body, a
      structured binding declaration for the variables of its bindings).
-     A walk from the roots reaches that statement, unless it is in an
-     expression that sema substituted into and did not keep: the
-     requires-clause of a member of a local class or of a lambda, a
-     `requires`-expression, a pack element whose first attempt failed.
+     A walk from the roots reaches that statement or lambda, unless it is
+     in a statement expression or a lambda that sema substituted into and
+     did not keep: in a requires-clause, a `requires`-expression, a pack
+     element whose first attempt failed.
      The statements of a body that sema made and discarded do not count.
      And no expression, capture, constant or written reference that such a
      walk reaches and no odr-use record names a retired variable, or

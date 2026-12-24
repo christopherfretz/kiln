@@ -1202,14 +1202,33 @@ mod tests {
             r.note(d, at, None, unit, OdrUseKind::Pattern);
             r.note_implicit_site(d, at);
         }
-        r.forget(gone);
+        r.forget(gone, None);
         assert_eq!(r.named().collect::<Vec<_>>(), [kept]);
         assert_eq!(r.patterns.iter().map(|p| p.entity).collect::<Vec<_>>(), [kept]);
         assert_eq!(r.pattern_seen, FxHashSet::from_iter([(kept, unit)]));
         assert_eq!(r.implicit_sites, FxHashSet::from_iter([(kept, at)]));
         // One without a record.
-        r.forget(gone);
+        r.forget(gone, None);
         assert_eq!(r.len(), 1);
+    }
+
+    /// Of the marks made in default member initializers, only those from
+    /// the given one on are searched, and only the entity's own go.
+    #[test]
+    fn a_forgotten_entity_has_no_mark_in_an_open_member_initializer() {
+        let (gone, kept, field) = (DeclId::new(1), DeclId::new(2), DeclId::new(3));
+        let at = Loc::from_raw(10);
+        let mut r = OdrUses::default();
+        r.enable();
+        r.note_dmi(field, kept, at, OdrUseKind::Named);
+        let open = r.dmi_marks();
+        for d in [gone, kept, gone] {
+            r.note_dmi(field, d, at, OdrUseKind::Named);
+        }
+        r.forget(gone, None);
+        assert_eq!(r.dmi_marks(), 4);
+        r.forget(gone, Some(open));
+        assert_eq!(r.dmi.iter().map(|m| m.entity).collect::<Vec<_>>(), [kept, kept]);
     }
 
     /// The reasons of `Unknown` are a stable, closed list (spec/ast.md

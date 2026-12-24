@@ -62,7 +62,7 @@ fn parse_all(src: &str, opts: ParseOptions) -> (Ast, Vec<(Level, String)>) {
 }
 
 /// `NAME I+N` for every variable sema made in a function, and a check that
-/// one without an initializer has none through any accessor.
+/// one without an initializer is retired and has none through any accessor.
 fn made(ast: &Ast) -> String {
     let mut n: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for d in ast.decls.ids() {
@@ -81,6 +81,7 @@ fn made(ast: &Ast) -> String {
             continue;
         }
         c.1 += 1;
+        assert!(ast.decls.var_is_retired(d), "{name}");
         assert_eq!(v.eval.state(), VarEvalState::NotEvaluated, "{name}");
         assert!(!v.spec.is_constexpr(), "{name}");
         assert_eq!(ast.static_init_fact(d), None, "{name}");
@@ -612,7 +613,8 @@ fn a_retired_variable_is_one_in_every_context() {
 }
 
 /// Where sema substitutes into an expression with a statement expression
-/// `X` and keeps nothing of the result, or fails in it.
+/// `X` and keeps nothing of the result, or fails in one after its
+/// statements `Y`.
 const DROPPED: &[(&str, &str)] = &[
     (
         "member requires-clause",
@@ -637,8 +639,26 @@ const DROPPED: &[(&str, &str)] = &[
     ),
     (
         "failed requires-expression",
-        "template <class T> int f() { return requires { ({ X; T::none; 4; }); }; }
+        "template <class T> int f() { return requires { ({ Y T::none; 4; }); }; }
          template int f<int>();",
+    ),
+    (
+        "failed declaration in a requires-expression",
+        "template <class T> int f() { return requires { ({ Y { Y typename T::none z; { Y } } 4; }); }; }
+         template int f<int>();",
+    ),
+    (
+        "failed member requires-clause",
+        "template <class T> int f() { struct S {
+             int h() requires (({ Y T::none; 4; }) == 4) { return 1; } int h() { return 2; } };
+           return S().h(); } template int f<int>();",
+    ),
+    (
+        "failed defaulted member requires-clause",
+        "template <class T> int f() { struct S { int a = 1;
+             bool operator==(const S &) const requires (({ Y T::none; 4; }) == 4) = default;
+             bool operator==(const S &o) const { return a == o.a; } };
+           return S() == S(); } template int f<int>();",
     ),
     (
         "pack element",
@@ -648,18 +668,23 @@ const DROPPED: &[(&str, &str)] = &[
 ];
 
 /// A variable of an expression that sema dropped is declared by a
-/// statement of it: no fault, for one the source wrote or one of an
-/// expansion statement.
+/// statement of it, or is an init-capture of a lambda in it: no fault, for
+/// one the source wrote or one of an expansion statement.
 #[test]
 fn a_variable_of_a_dropped_expression_is_no_fault() {
     let mut wrong = Vec::new();
     for &(name, body) in DROPPED {
-        for x in ["({ int y = 4; y; })", "({ template for (constexpr int v : r) (void)v; 4; })"] {
+        const LAMBDA: &str = "[k = 4] { return k; }()";
+        for (x, y) in [
+            ("({ Y 4; })", "int y = 4;"),
+            ("({ Y 4; })", "template for (constexpr int v : r) (void)v;"),
+            (LAMBDA, "int y = [k = 4] { return k; }();"),
+        ] {
             let src = format!(
                 "struct R {{ int d[2]; constexpr const int *begin() const {{ return d; }}
                    constexpr const int *end() const {{ return d + 2; }} }}; constexpr R r{{{{3, 4}}}};
                  {}",
-                body.replace('X', x)
+                body.replace('X', x).replace('Y', y)
             );
             let (ast, errors) =
                 parse_with(&src, ParseOptions { gnu: true, ..ParseOptions::default() });
