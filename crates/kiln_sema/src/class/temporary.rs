@@ -11,11 +11,12 @@
 //! (`ExprArena::extend_temporary`, spec/sema-class.md §8.2).
 
 use kiln_ast::decl::{
-    ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits, TlsKind, VarStorage,
+    ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits, InitStyle, TlsKind, VarStorage,
 };
 use kiln_ast::expr::{
-    BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, StorageDuration, ValueCategory,
+    BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, StorageDuration, UnaryOp, ValueCategory,
 };
+use kiln_ast::lambda::CaptureKind;
 use kiln_ast::odr_uses::OdrUseKind;
 use kiln_ast::types::Quals;
 use kiln_ast::{DeclId, ExprId, QualType};
@@ -432,6 +433,14 @@ impl Sema<'_, '_> {
         let mut found = Vec::new();
         if self.ast.types.is_reference(vty) {
             self.temporaries_bound_by(init, &mut found);
+        } else if self.is_closure_type(vty)
+            && self.ast.decls.var(v).is_some_and(|d| d.spec.init_style() == InitStyle::List)
+        {
+            // `auto l{[&z = ...] {}}`: a closure type is not an aggregate,
+            // so the list goes through its move constructor
+            // ([dcl.init.list]/3.7) and the closure that binds the
+            // temporary is itself a temporary (clang extends nothing
+            // either; GCC does).
         } else {
             self.temporaries_in_aggregate(init, &mut found);
         }
@@ -1050,10 +1059,10 @@ impl Sema<'_, '_> {
     }
 
     /// The temporaries bound by the reference members of the aggregate
-    /// prvalue `e` (an `InitListExpr`, through no-op casts), recursively.
-    /// Not by those of a parenthesized aggregate initialization: what
-    /// binds there persists to the end of the full-expression
-    /// ([class.temporary]/6).
+    /// prvalue `e` (an `InitListExpr`, through no-op casts), or by the
+    /// captures of a *lambda-expression*, recursively. Not by those of a
+    /// parenthesized aggregate initialization: what binds there persists
+    /// to the end of the full-expression ([class.temporary]/6).
     fn temporaries_in_aggregate(&mut self, e: ExprId, out: &mut Vec<ExprId>) {
         self.extension_walk(ExtensionStep::Aggregate(e), out);
     }
@@ -1104,12 +1113,58 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The next steps of [`Sema::temporaries_in_aggregate`] at the
+    /// *lambda-expression* `e`: what its captures bind lives as long as
+    /// the closure object ([expr.prim.lambda.capture]/6: a reference
+    /// init-capture declares a reference variable whose lifetime ends
+    /// with the closure object's). A by-copy capture is a member like an
+    /// aggregate's: `[z = Agg{mk()}]` holds what `Agg`'s reference
+    /// member binds, a nested closure what its own captures bind.
+    fn closure_steps(&self, e: ExprId, next: &mut Vec<ExtensionStep>) {
+        let data = self.ast.exprs.lambda(e);
+        let Some(inits) = data.inits else { return };
+        let inits = self.ast.lists.iter::<ExprId>(inits);
+        next.extend(data.captures.iter().zip(inits).filter(|(c, _)| c.init).map(|(c, i)| {
+            if c.kind == CaptureKind::ByRef {
+                ExtensionStep::Bound(i)
+            } else {
+                ExtensionStep::Aggregate(i)
+            }
+        }));
+    }
+
+    /// Whether `ty` is a closure type.
+    fn is_closure_type(&self, ty: QualType) -> bool {
+        self.ast.types.as_record(ty).is_some_and(|r| self.ast.closure_lambda(r).is_some())
+    }
+
     /// One node of [`Sema::temporaries_in_aggregate`]: the operands to
     /// visit (in order) on `next`.
     fn aggregate_step(&mut self, e: ExprId, next: &mut Vec<ExtensionStep>) {
         use ExtensionStep::{Aggregate, Bound};
         let n = *self.ast.exprs.get(e);
         match n.kind() {
+            ExprKind::LambdaExpr => self.closure_steps(e, next),
+            // A closure prvalue that is the value of a comma expression,
+            // `__extension__` or `__builtin_choose_expr` initializes the
+            // object itself ([basic.lval]/2), as clang takes it.
+            ExprKind::BinaryOperator
+                if self.ast.exprs.binary_op(e) == BinaryOp::Comma
+                    && self.is_closure_type(n.ty()) =>
+            {
+                next.push(Aggregate(self.ast.exprs.operands(e)[1]));
+            }
+            ExprKind::UnaryOperator
+                if self.ast.exprs.unary_op(e) == UnaryOp::Extension
+                    && self.is_closure_type(n.ty()) =>
+            {
+                next.push(Aggregate(self.ast.exprs.operand(e)));
+            }
+            ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr
+                if self.is_closure_type(n.ty()) =>
+            {
+                next.extend(self.ast.exprs.selected_operand(e).map(Aggregate));
+            }
             ExprKind::ParenExpr
             | ExprKind::ExprWithCleanups
             | ExprKind::CXXBindTemporaryExpr

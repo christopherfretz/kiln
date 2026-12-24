@@ -301,7 +301,7 @@ impl Sema<'_, '_> {
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {
             match ast.exprs.get(x).kind() {
-                ExprKind::LambdaExpr | ExprKind::RequiresExpr => continue,
+                ExprKind::RequiresExpr => continue,
                 ExprKind::MaterializeTemporaryExpr
                     if matches!(
                         ast.exprs.temporary_storage(x),

@@ -8928,8 +8928,9 @@ pub(crate) fn is_std_function(ast: &kiln_ast::Ast, d: DeclId, name: &str) -> boo
 
 /// Whether `d` is a variable of reference type.
 /// Whether the initializer of non-reference variable `d` extends a
-/// temporary to `d`'s lifetime ([class.temporary]/8, CWG3043: only an
-/// enumerating expansion statement's element does). Its temporaries
+/// temporary to `d`'s lifetime (an enumerating expansion statement's
+/// element, [class.temporary]/8, CWG3043; an aggregate's reference member;
+/// a closure's capture, [expr.prim.lambda.capture]/6). Its temporaries
 /// sit under an `ExprWithCleanups`; any other initializer is not walked.
 fn extends_temporaries(ast: &kiln_ast::Ast, d: DeclId) -> bool {
     let Some(init) = ast.decls.var(d).and_then(|v| v.init) else { return false };
@@ -8947,7 +8948,7 @@ fn extends_temporaries(ast: &kiln_ast::Ast, d: DeclId) -> bool {
             ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => {
                 work.extend(ast.exprs.default_arg_rewritten(e));
             }
-            ExprKind::LambdaExpr | ExprKind::StmtExpr | ExprKind::ExprWithCleanups => {}
+            ExprKind::StmtExpr | ExprKind::ExprWithCleanups => {}
             _ => ast.exprs.children_into(e, &ast.lists, &mut work),
         }
     }

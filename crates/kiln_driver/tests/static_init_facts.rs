@@ -193,14 +193,17 @@ fn constant_and_registered_destruction() {
 
 /// A reference bound to a temporary: a constant one is constant and
 /// destroys nothing; a dynamic one registers the temporary's destructor
-/// when it has one.
+/// when it has one. A closure's reference init-capture extends what it
+/// binds too ([expr.prim.lambda.capture]/6).
 #[test]
 fn references_bound_to_temporaries() {
     let src = "int f();\nstruct D { ~D(); };\n\
                const int &ri = 3;\n\
                const int &rf = f();\n\
                const D &rd = D();\n\
-               int g;\nint &rg = g;\n";
+               int g;\nint &rg = g;\n\
+               const auto &rl = [&z = static_cast<const D &>(D())] {};\n\
+               const auto &rc = [&z = static_cast<const int &>(3)] {};\n";
     check(
         src,
         &[],
@@ -209,6 +212,8 @@ fn references_bound_to_temporaries() {
             ("rf", fact(Dynamic, Trivial)),
             ("rd", fact(Dynamic, Registered)),
             ("rg", fact(Constant, Trivial)),
+            ("rl", fact(Dynamic, Registered)),
+            ("rc", fact(Constant, Trivial)),
         ],
     );
 }

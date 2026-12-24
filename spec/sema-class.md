@@ -2411,6 +2411,23 @@ GCC 16.1 destroys the temporary early through a nested member access of a
 19 and 22 extend all of them (`class.temporary/extension-operand-forms-run.cpp`
 and its `-constexpr` twin).
 
+A *lambda-expression* is walked like a braced aggregate (WP-6207): a
+reference init-capture declares a reference whose lifetime ends with the
+closure object's ([expr.prim.lambda.capture]/6), so what its initializer binds
+is extended by the variable that holds the closure, with that variable's
+storage duration; a by-copy init-capture is walked as an aggregate element
+(`[z = Agg{mk()}]`, a nested closure). Simple captures bind no temporary. The
+closure is found through the forms above and, for a closure prvalue only (as
+clang), as the right operand of a comma, under `__extension__`, and as the
+selected operand of `__builtin_choose_expr` and `_Generic`. A closure that is
+itself a temporary (a call's argument or object, a returned or `new`
+closure) extends nothing. Two forms where the compilers differ:
+`auto l{[&z = ...] {}}` (a variable of closure type in the list form) goes through the closure's move constructor
+([dcl.init.list]/3.7: not an aggregate) and extends nothing, as clang; GCC 16.1
+extends. `auto g = G{[&z = ...] {}, 1}` extends, as GCC and as every
+`auto x = Agg{mk()}` here; clang 19 and 22 do not. Tests:
+`expr.prim.lambda.capture/init-capture-extended-temporary-*.cpp`.
+
 A parenthesized aggregate initialization (`CXXParenListInitExpr`) ends the
 walk: a temporary bound to a reference element of an aggregate initialized
 from a parenthesized *expression-list* persists until the completion of the

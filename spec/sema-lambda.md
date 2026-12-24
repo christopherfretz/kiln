@@ -1031,7 +1031,9 @@ cleanups. An init-capture's member is initialized by its variable's
 initializer as built (clang's shape: `[x{1}]` an `InitListExpr`, `[y(2)]`
 the bare expression, `[&r(a)]` the `DeclRefExpr`, a class type its
 `CXXConstructExpr`); the Oven and codegen evaluate it as any member
-initializer.
+initializer. A temporary that a reference init-capture's initializer binds
+lives as long as the closure object ([expr.prim.lambda.capture]/6):
+`sema-class.md` §5.4.
 
 ### 4.4 Names of captured entities in the body
 
