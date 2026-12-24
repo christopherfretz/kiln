@@ -4,12 +4,15 @@
 //@ expect: compile-fail
 //@ std: c++17
 //@ strict-diags
-//@ diag: 29:15 error "constexpr function never produces a constant expression"
-//@ diag: 30:15 note "non-constexpr constructor 'Uninit' cannot be used in a constant expression"
-//@ diag: 16:3 note "declared here"
-//@ diag: 35:13 error "constexpr constructor never produces a constant expression"
-//@ diag: 35:13 note "non-constexpr constructor 'Uninit' cannot be used in a constant expression"
-//@ diag: 16:3 note "declared here"
+//@ diag: 32:15 error "constexpr function never produces a constant expression"
+//@ diag: 33:15 note "non-constexpr constructor 'Uninit' cannot be used in a constant expression"
+//@ diag: 19:3 note "declared here"
+//@ diag: 38:13 error "constexpr constructor never produces a constant expression"
+//@ diag: 38:13 note "non-constexpr constructor 'Uninit' cannot be used in a constant expression"
+//@ diag: 19:3 note "declared here"
+//@ diag: 56:24 error "constexpr variable 'variant' must be initialized by a constant expression"
+//@ diag: 56:24 note "non-constexpr constructor 'Variant' cannot be used in a constant expression"
+//@ diag: 53:3 note "declared here"
 template <class T> struct Uninit {
   T y = 1;
   T z;
@@ -41,3 +44,13 @@ struct Uses {
 };
 constexpr Init<int> init(1);
 static_assert(init.y == 1);
+
+template <class T> struct Variant : Init<T> {
+  union {
+    T a;
+    char b;
+  };
+  Variant() = default;
+  constexpr Variant(int) : Variant() {}
+};
+constexpr Variant<int> variant{};
