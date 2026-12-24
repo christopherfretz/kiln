@@ -25,6 +25,7 @@ use crate::templ::args::{ConvertedArgs, LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
 use crate::templ::written;
+use crate::trait_hold::HeldStep;
 
 /// The parse state set aside while an instantiation runs in the context
 /// of its template (§4.5): an instantiation can be triggered from deep
@@ -3309,6 +3310,9 @@ impl Sema<'_, '_> {
             sub.nsdmi(f, init);
             s.act_on_finish_delayed_class(spec, prev);
         });
+        if self.ast.decls.get(f).has(DeclFlags::INVALID) {
+            self.note_held_step(HeldStep::Nsdmi { field: f, spec, init });
+        }
         self.sess_window_end(crate::session::Key::Nsdmi(f), unit);
         self.pop_inst_frame();
     }

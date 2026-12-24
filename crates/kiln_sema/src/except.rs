@@ -17,6 +17,7 @@ use kiln_source::Loc;
 use crate::Sema;
 use crate::conv::{self, ConvCtx};
 use crate::declspec::Declarator;
+use crate::trait_hold::HeldStep;
 
 /// How a `noexcept` specifier argument converts to `bool`.
 enum BoolCce {
@@ -406,7 +407,7 @@ impl Sema<'_, '_> {
                 ExprKind::CXXBindTemporaryExpr => fns.extend(
                     self.ast
                         .types
-                        .as_record(n.ty())
+                        .as_record(self.base_element(n.ty()))
                         .and_then(|r| self.ast.definition(r))
                         .and_then(|r| self.ast.destructor(r)),
                 ),
@@ -527,11 +528,12 @@ impl Sema<'_, '_> {
                 {
                     return true;
                 }
+                // Of an array, its elements' class.
                 ExprKind::CXXBindTemporaryExpr
                     if self
                         .ast
                         .types
-                        .as_record(n.ty())
+                        .as_record(self.base_element(n.ty()))
                         .and_then(|r| self.ast.definition(r))
                         .and_then(|r| self.ast.destructor(r))
                         .is_some_and(|d| !self.decl_is_nothrow(d)) =>
@@ -1092,12 +1094,14 @@ impl Sema<'_, '_> {
         if !redecls.contains(&f) {
             redecls.push(f);
         }
+        self.note_held_step(HeldStep::Uninstantiated { f, pattern });
         for d in redecls {
             let Some(ty) = self.ast.decls.get(d).ty() else { continue };
             if !matches!(self.written_exc_spec(ty), ExcSpec::Deferred(_)) {
                 continue;
             }
             let t = self.with_exc_spec(ty, spec);
+            self.note_held_step(HeldStep::Type { decl: d, ty });
             self.ast.decls.set_ty(d, t);
         }
     }

@@ -17,6 +17,7 @@ use kiln_source::Loc;
 use super::define::{SynthContext, SynthKind};
 use super::{Selected, SpecialKind};
 use crate::Sema;
+use crate::trait_hold::HeldStep;
 
 /// The recursion bound of nested subobject resolution.
 const MAX_DEPTH: usize = 256;
@@ -160,6 +161,7 @@ impl Sema<'_, '_> {
         for d in redecls {
             let Some(ty) = self.ast.decls.get(d).ty() else { continue };
             let t = self.with_exc_spec(ty, spec);
+            self.note_held_step(HeldStep::Type { decl: d, ty });
             self.ast.decls.set_ty(d, t);
             // Computed, not written (spec/ast.md §4.2; WP-2505).
             if self.ast.decls.function(d).is_some() {
