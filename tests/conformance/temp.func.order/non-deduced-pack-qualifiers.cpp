@@ -1,7 +1,7 @@
-// [temp.deduct.partial]/4: a parameter that names no template parameter in a
-// deduced context does not take part in partial ordering, so its
-// cv-qualifiers do not make two templates ambiguous when one of them has it
-// as a function parameter pack (p1-non-deduced-pack-conversion.cpp).
+// [temp.deduct.partial]: the cv-qualifiers of a parameter that names no
+// template parameter in a deduced context do not make two templates ambiguous
+// when one of them has it as a function parameter pack (clang and GCC; see
+// p1-non-deduced-pack-conversion.cpp).
 //@ std: c++17
 //@ expect: compile-ok
 template <class...> struct List {};

@@ -1719,8 +1719,13 @@ impl Sema<'_, '_> {
                 // [temp.deduct.call]/1: the trailing function parameter
                 // pack's pattern against each remaining argument; the
                 // elements given explicitly are not deduced.
-                let rest = &args[i..];
                 let before = &ptys[..pi - 1];
+                let variadic =
+                    self.ast.types.proto(pfn).is_some_and(kiln_ast::types::FuncProto::variadic);
+                let mut rest = &args[i..];
+                if variadic {
+                    rest = &rest[..self.args_before_ellipsis(pat, before, skip, rest.len(), &d)];
+                }
                 let r = self.deduce_trailing_pack(pat, before, skip, rest, &mut d);
                 let named = match r {
                     Ok(named) => named,
@@ -2838,7 +2843,7 @@ impl Sema<'_, '_> {
         let total = lens.iter().flatten().map(|x| x.1).sum::<usize>();
         // The packs would take another number of arguments than the call
         // has (clang gives each pack before the trailing one its arguments
-        // and compares what is left; an ellipsis after them takes none).
+        // and compares what is left).
         if let Some(&(_, last)) = lens.as_ref().and_then(|x| x.last())
             && !d.aggregate
             && n != total
@@ -2923,6 +2928,35 @@ impl Sema<'_, '_> {
             return Err(r);
         }
         Ok(named)
+    }
+
+    /// The number of the `n` arguments left for the trailing function
+    /// parameter pack of pattern `pat` and the packs in a row before it that
+    /// these packs take, in a function with an ellipsis. A pack that deduces
+    /// nothing has the length its packs were given elsewhere
+    /// ([temp.deduct.call]/1, [temp.deduct.type]/4), and an argument more
+    /// matches the ellipsis ([over.match.viable]/2.2). It is `n` when a
+    /// length is not known, when there are not more arguments than elements,
+    /// or when `pat` deduces: one argument more is then one element more. A
+    /// pack that is not last never deduces ([temp.deduct.type]/5.7).
+    fn args_before_ellipsis(
+        &mut self,
+        pat: QualType,
+        before: &[QualType],
+        explicit: Option<(u16, usize)>,
+        n: usize,
+        d: &DeducedArgs,
+    ) -> usize {
+        let first = before
+            .iter()
+            .position(|&t| crate::templ::pack::type_pattern(self, t).is_some())
+            .unwrap_or(before.len());
+        let Some(lens) = self.pack_lens(&before[first..], pat, explicit, d) else { return n };
+        let total = lens.iter().map(|x| x.1).sum();
+        let more = n > total
+            && !self.has_deducible_params(pat, d, true)
+            && !self.has_deducible_pack_expansion(pat, d);
+        if more { total } else { n }
     }
 
     /// The pattern of each of the function parameter packs `packs` and of

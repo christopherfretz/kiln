@@ -1982,9 +1982,11 @@ impl Sema<'_, '_> {
         ok && !failed
     }
 
-    /// [temp.deduct.partial]/4 for type `x` of template `a` that does not
-    /// match the pattern `p` of the trailing function parameter pack of
-    /// `b`: whether the two take no part in the ordering. They do not when
+    /// For type `x` of template `a` that does not match the pattern `p` of
+    /// the trailing function parameter pack of `b`: whether the two take no
+    /// part in the ordering. No text says so since CWG2235 took the sentence
+    /// out of [temp.deduct.partial]/4, but GCC still orders this way, and
+    /// clang does if only cv-qualifiers differ. They take none when
     /// neither names a template parameter in a deduced context and `p`
     /// does not match `x` either (`const typename Box<P>::type *...` and
     /// `typename Box<T>::type *`). A type of `a` that is no pack never

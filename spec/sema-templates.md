@@ -6777,7 +6777,18 @@ type is kept.
      `check_named_packs` compares each pack with the number of arguments
      (clang `PackDeductionScope::finish`). If an earlier parameter deduced
      it with another length, deduction fails with `Inconsistent` before
-     anything is substituted, also when the function has an ellipsis. A pack deduced as empty has the length 0,
+     anything is substituted. When the function has an ellipsis, there are
+     more arguments than the packs have elements, every length is known and
+     the last pattern deduces nothing, the packs take as many arguments as they
+     have elements and the ellipsis takes the rest
+     (`args_before_ellipsis`): the packs are at the end of the
+     parameter-declaration-list and nothing is deduced for them
+     ([temp.deduct.call]/1), so the template is viable
+     ([over.match.viable]/2.2) and its function type is formed. GCC does
+     the same; clang drops the template (docs/status/deviations.md). A
+     pattern that deduces (`P *...`) gets a second element from the
+     argument one too many, which is `Inconsistent`.
+     A pack deduced as empty has the length 0,
      from a template argument list (`List<P...>` against `List<>`) and from
      the parameter list of a function type (`void (*)(P...)` against
      `void ()`) alike (`empty_packs`: only the packs an expansion without
@@ -6792,10 +6803,8 @@ type is kept.
      (`f(List<P...>, typename Box<P>::type *..., typename Box<P>::type
      *...)`), the arguments left after the last parameter before them must
      be as many as all these packs have elements together (`pack_lens`);
-     another number fails deduction with `Inconsistent`, also when the
-     function has an ellipsis: as in clang, it takes no argument that is one
-     too many for the packs. GCC gives it to the ellipsis
-     (docs/status/deviations.md). With the right number each pack takes
+     another number fails deduction with `Inconsistent`, except for the
+     arguments an ellipsis takes. With the right number each pack takes
      as many arguments as it has elements, and is then treated like a
      trailing one, the CWG1391 conversions of step 2 included. Except: a
      pack before the last whose pattern also names a pack substituted
@@ -6813,6 +6822,7 @@ type is kept.
      overload.
      Tests: `temp.deduct.call/p1-non-deduced-pack-*.cpp`,
      `p1-empty-pack-of-function-type.cpp`, `p1-packs-before-ellipsis.cpp`,
+     `p1-packs-before-ellipsis-return-type.cpp`,
      `p1-outer-pack-before-last.cpp`.
    - **A P without template params.** It is not deduced. Its conversion
      is checked after deduction (CWG1391) and gives
@@ -7943,8 +7953,10 @@ guides.
    `tests/conformance/temp.func.order/p3-pack-expansion-other-index.cpp`).
    A type that the pattern of a trailing function parameter pack does not
    match takes no part when neither names a template parameter in a
-   deduced context ([temp.deduct.partial]/4) and the other direction does
-   not match either (`pair_not_used`; WP-5816): `const typename
+   deduced context and the other direction does not match either
+   (`pair_not_used`; WP-5816). [temp.deduct.partial]/4 said so until
+   CWG2235; GCC still orders this way, and clang does if only the
+   cv-qualifiers differ. So `const typename
    Box<P>::type *...` does not make `f(List<P...>, ...)` ambiguous with
    `f(List<T>, typename Box<T>::type *)`
    (`tests/conformance/temp.func.order/non-deduced-pack-qualifiers.cpp`).
@@ -7953,8 +7965,15 @@ guides.
    parameter packs: the types left for the trailing pack then include those
    of another pack. The calls of
    `tests/conformance/temp.func.order/non-deduced-pack-row-ambiguous.cpp`
-   are ambiguous for it, as in clang; between a template without a pack and
-   one with two GCC chooses the first (docs/status/deviations.md).
+   are ambiguous for it, as in clang and by CWG2235; between a template
+   without a pack and one with two GCC chooses the first
+   (docs/status/deviations.md).
+   Known limit: this comparison also finds `f(List<T>, const typename
+   Box<T>::type *, typename Box<T>::type *)` ambiguous with `f(List<P...>,
+   const typename Box<P>::type *..., typename Box<P>::type *...)`, whose
+   types are the same one by one. The first is the more specialized one in
+   any useful reading (GCC chooses it, clang finds the call ambiguous); the
+   text does not say which parameters a pack that is not last stands for.
    Known limits: for some templates with packs in a row the comparison
    still prefers one where clang finds the call ambiguous (`typename
    Box<P>::type *..., int (*...)[sizeof(P)]` beside the same two packs in

@@ -1,15 +1,16 @@
-// [temp.deduct.partial]/4: with several function parameter packs in a row the
-// types left for the trailing pack include those of another one, so a pair
-// that does not match is no reason to prefer a template: the calls are
+// [temp.deduct.partial]/8, CWG2235: with several function parameter packs in a
+// row the types left for the trailing pack include those of another one, and a
+// pair that does not match counts although it deduces nothing: the calls are
 // ambiguous.
 //@ std: c++17
 //@ expect: compile-fail
-//@ diag: 20:16 error "call to 'f' is ambiguous"
-//@ diag: 26:16 error "call to 'g' is ambiguous"
-//@ diag: 33:16 error "call to 'h' is ambiguous"
-//@ diag: 40:16 error "call to 'k' is ambiguous"
-//@ diag: 47:16 error "call to 'd' is ambiguous"
-//@ diag: 50:16 error "call to 'e' is ambiguous"
+//@ diag: 21:16 error "call to 'f' is ambiguous"
+//@ diag: 27:16 error "call to 'g' is ambiguous"
+//@ diag: 34:16 error "call to 'h' is ambiguous"
+//@ diag: 41:16 error "call to 'k' is ambiguous"
+//@ diag: 48:16 error "call to 'd' is ambiguous"
+//@ diag: 51:16 error "call to 'e' is ambiguous"
+//@ diag: 59:16 error "call to 's' is ambiguous"
 template <class...> struct List {};
 template <class T> struct Box { using type = int; };
 template <class> using Drop = int *;
@@ -48,4 +49,12 @@ int n = sizeof(d(List<int>(), {}));
 template <class T, class... P> char e(List<P...>, T, Drop<P>...);
 template <class... P> char (&e(List<P...>, int, const P *...))[3];
 int m = sizeof(e(List<int>(), 1, {}));
+}
+
+// Known limit: the types are the same one by one, and the template without a
+// pack would be the sensible choice (GCC; clang finds the call ambiguous).
+namespace same_types {
+template <class T> char s(List<T>, const typename Box<T>::type *, typename Box<T>::type *);
+template <class... P> char (&s(List<P...>, const typename Box<P>::type *..., typename Box<P>::type *...))[3];
+int n = sizeof(s(List<int>(), nullptr, nullptr));
 }
