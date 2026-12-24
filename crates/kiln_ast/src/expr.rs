@@ -2204,10 +2204,10 @@ impl ExprArena {
     /// # Panics
     /// If `e` is of another kind or `arm` differs in type or category.
     pub fn set_cond_arm(&mut self, lists: &mut IdLists, e: ExprId, i: usize, arm: ExprId) {
-        let (kind, b) = (self.get(e).kind, self.get(e).b);
+        let (kind, index) = (self.get(e).kind, self.get(e).b);
         let old = match kind {
             ExprKind::ConditionalOperator => {
-                std::mem::replace(&mut self.cond_arms[b as usize][i], arm)
+                std::mem::replace(&mut self.cond_arms[index as usize][i], arm)
             }
             ExprKind::BinaryConditionalOperator => {
                 let mut ops = self.binary_conditional_operands(e, lists);
@@ -2217,9 +2217,9 @@ impl ExprArena {
             }
             k => panic!("expected a conditional operator, found {k:?}"),
         };
-        let (o, n) = (self.get(old), self.get(arm));
+        let (old, new) = (self.get(old), self.get(arm));
         assert!(
-            o.ty == n.ty && o.value_category() == n.value_category(),
+            old.ty == new.ty && old.value_category() == new.value_category(),
             "a conditional arm keeps its type and value category"
         );
     }
