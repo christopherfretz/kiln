@@ -281,6 +281,7 @@ impl Walk<'_> {
     /// function or an array of the type gives reads it too), nor with an
     /// exception specification that the canonical type lacks. Every kind of
     /// type is named here, as in [`Walk::ty`].
+    #[allow(clippy::too_many_lines, reason = "one arm per TypeView variant")]
     fn plain_sugar(&self, q: QualType) -> bool {
         let ast = self.ast;
         let types = &ast.types;
@@ -1082,6 +1083,11 @@ impl Walk<'_> {
             // operator (the callee's name), or an answer kept when it was
             // computed.
             K::IntegerLiteral
+            // The answer (`b`), and the function that `delete` calls, are
+            // fixed at the use, and a class can be completed after it. (`aux`
+            // of a `delete` is what that function takes.)
+            | K::CXXNoexceptExpr
+            | K::CXXDeleteExpr
             | K::MemberExpr
             | K::CXXOperatorCallExpr
             | K::ConceptSpecializationExpr
@@ -1090,18 +1096,6 @@ impl Walk<'_> {
             | K::CallExpr
             | K::CXXMemberCallExpr
             | K::PackIndexingExpr => {
-                self.word(role_b, b);
-                self.word(role_a, a);
-            }
-            // The answer, and the function that `delete` calls, are fixed at
-            // the use, and a class can be completed after it. (`aux` of a
-            // `delete` is what that function takes.)
-            K::CXXNoexceptExpr | K::CXXDeleteExpr => {
-                self.word(role_b, b);
-                self.word(role_a, a);
-            }
-            K::TypeTraitExpr => {
-                self.word(role_aux, u32::from(aux));
                 self.word(role_b, b);
                 self.word(role_a, a);
             }
@@ -1114,6 +1108,8 @@ impl Walk<'_> {
                 self.word(role_a, a);
             }
             K::BinaryOperator
+            // `b` is the answer, fixed at the use as above.
+            | K::TypeTraitExpr
             | K::CXXDependentScopeMemberExpr
             | K::CXXPseudoDestructorExpr
             | K::CXXFoldExpr => {
