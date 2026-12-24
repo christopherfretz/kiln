@@ -37,6 +37,8 @@ mod marks;
 mod ns_layout;
 #[path = "written_refs_outcome.rs"]
 mod outcome;
+#[path = "written_refs_pseudo_dtor.rs"]
+mod pseudo_dtor;
 #[path = "written_refs_search.rs"]
 mod search;
 #[path = "written_refs_selcov.rs"]
@@ -46,6 +48,8 @@ pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,
 };
+#[path = "written_refs_named.rs"]
+mod named;
 #[path = "written_refs_spelling.rs"]
 mod spelling;
 #[path = "written_refs_subst.rs"]
@@ -70,6 +74,7 @@ pub use outcome::{
     OutcomeRouteStep, OutcomeRoutes, OutcomeRow, OutcomeRowRef, SubstKeyIdentity, SubstKeyOutcome,
     SubstKeyOutcomeHandles, SubstKeyOwner, SubstOutcomeContext, SubstOutcomeIndex,
 };
+pub use pseudo_dtor::PseudoDtorLink;
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
@@ -1887,6 +1892,10 @@ pub struct WrittenRefs {
     /// (spec/ast.md §18.4, WP-4721). Empty (0 bytes) when recording is off or
     /// no class destructor call has a companion type row.
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The written qualifier and destroyed type's name of each qualified
+    /// `CXXPseudoDestructorExpr`, strictly sorted by expression (§18.11.1,
+    /// WP-5579): empty, and never allocated, when off.
+    pseudo_dtors: pseudo_dtor::PseudoDtorTable,
     /// The location of every leading `::` handed out as a link
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
@@ -7407,6 +7416,7 @@ impl WrittenRefs {
             let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
             self.dtor_companions.truncate(k);
         }
+        self.truncate_pseudo_dtors(n);
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);

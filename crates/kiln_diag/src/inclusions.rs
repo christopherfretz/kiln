@@ -17,10 +17,12 @@ pub enum InclusionEnd {
     /// The chain is complete: its outermost file was entered by an
     /// `-include` or `-imacros` of the command line, or is the header of
     /// the precompiled header it names (whether its snapshot was restored
-    /// or the header was read as text).
+    /// or the header was read as text). An `-include <h>` for which a
+    /// `<h>.pch` was found and used is a precompiled header too.
     CommandLine {
-        /// The file name as given to the option; the precompiled header's
-        /// header, not its `.pch`.
+        /// The file name as given to `-include` or `-imacros`. For a
+        /// precompiled header, the name of the header it was built from:
+        /// not its `.pch`, and not the `<h>` of an `-include` that found it.
         header: String,
     },
     /// The chain may go on: the outermost file known was not entered by a
@@ -87,4 +89,29 @@ fn command_line_header(sm: &SourceManager, name: Loc) -> Option<String> {
         out.push(if c == '\\' { chars.next()? } else { c });
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The name in the predefines' line, as the option had it.
+    #[test]
+    fn the_header_of_a_predefines_line() {
+        let header = |name: &str| {
+            let sm = SourceManager::new();
+            let text = format!("#include {name}\nint next;\n");
+            let f = sm.add_virtual("<built-in>", text).unwrap();
+            command_line_header(&sm, sm.loc(f, 9))
+        };
+        assert_eq!(header(r#""d/a.h""#).as_deref(), Some("d/a.h"));
+        // `\\` and `\"` are escaped there.
+        assert_eq!(header(r#""d\\a \"b\".h""#).as_deref(), Some(r#"d\a "b".h"#));
+        assert_eq!(header("<d/a.h>").as_deref(), Some("d/a.h"));
+        // Nothing is an escape between angle brackets.
+        assert_eq!(header(r"<d\\a.h>").as_deref(), Some(r"d\\a.h"));
+        for odd in [r#""a.h"#, "<a.h", "NAME"] {
+            assert_eq!(header(odd), None, "{odd}");
+        }
+    }
 }

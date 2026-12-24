@@ -479,6 +479,54 @@ fn cpp_replace_multiline_invocation_span() {
     assert_eq!((hi.line, hi.col), (3, 5));
 }
 
+// [support.srcloc.cons] (clang `getExpansionRange(Loc).getEnd()`): the last
+// token of the outermost invocation, as the start of that token.
+#[test]
+fn cpp_rescan_last_token_of_the_outermost_invocation() {
+    // The entry for `M(...)` in `src`, its name ending at `name_end`, its
+    // `)` the last one of the text; the offset the query gives.
+    let last = |src: &str, trigraphs: bool| {
+        let sm = SourceManager::new();
+        let f = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+        let (at, end) = (nth(src, "M", 0), src.rfind(')').unwrap() as u32 + 1);
+        let name = Span::new(sm.loc(f, at), sm.loc(f, at + 1));
+        let inv = Span::new(name.lo, sm.loc(f, end));
+        let e = sm.add_expansion(sm.loc(f, at + 2), 1, inv, ExpansionKind::Macro { name }).unwrap();
+        // An argument's token is inside the same invocation.
+        let arg = Span::new(e, e.with_offset(1));
+        let a = sm.add_expansion(sm.loc(f, at + 2), 1, arg, ExpansionKind::MacroArg).unwrap();
+        let got = sm.expansion_last_token_loc(e, trigraphs);
+        assert_eq!(sm.expansion_last_token_loc(a, trigraphs), got);
+        let (file, off) = sm.offset_of(got).unwrap();
+        assert_eq!(file, f);
+        off as usize
+    };
+    for t in [false, true] {
+        assert_eq!(last("M(1)", t), 3);
+        assert_eq!(last("M(1\n  )", t), 6);
+        assert_eq!(last("M(1\r\n)", t), 5);
+        // A `)` after line splices starts at the first of them.
+        assert_eq!(last("M(1\\\n)", t), 3);
+        assert_eq!(last("M(1\\\r\n)", t), 3);
+        assert_eq!(last("M(1 \\ \t\n\\\n)", t), 4);
+        // Not when a blank or another line comes between.
+        assert_eq!(last("M(1\\\n )", t), 6);
+        assert_eq!(last("M(1\\\n\n)", t), 6);
+    }
+    assert_eq!(last("M(1??/\n)", true), 3);
+    assert_eq!(last("M(1??/\n)", false), 7);
+
+    // Nested: `B` is object-like in the file, `A(2)` in its body is not.
+    let (sm, f, toks, _) = nested_expansion();
+    let b_use = sm.loc(f, nth("#define A(x) x+1\n#define B A(2)\nB\n", "B", 1));
+    for t in toks {
+        assert_eq!(sm.expansion_last_token_loc(t, false), b_use);
+    }
+    // A file location is its own; an unknown macro location is invalid.
+    assert_eq!(sm.expansion_last_token_loc(b_use, false), b_use);
+    assert_eq!(SourceManager::new().expansion_last_token_loc(toks[0], false), Loc::INVALID);
+}
+
 // Unknown macro locations are treated as invalid rather than panicking.
 #[test]
 fn unknown_macro_locations() {
@@ -807,6 +855,26 @@ fn cpp_include_chain_and_where_it_ends() {
     assert_eq!(sm.inclusion_chain(Loc::INVALID), (vec![], Unknown));
     sm.note_own_range_entry(main);
     assert_eq!(sm.inclusion_chain(sm.loc(main, 0)), (vec![], Unknown));
+}
+
+// spec: source.md "Inclusion chains" (WP-6058): only the main file's own
+// range is the main file. Another range of the same buffer without an
+// includer is an entry nobody recorded.
+#[test]
+fn cpp_include_chain_in_a_second_range_of_the_main_file() {
+    use InclusionRoot::{MainFile, Unknown};
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("self.h", "#include \"h\"\n".into()).unwrap();
+    let h = sm.add_virtual("h", "int a;\n".into()).unwrap();
+    sm.set_main_file(main);
+    let own = sm.loc(main, 0);
+    let second = sm.add_inclusion_as(main, Loc::INVALID, None).unwrap();
+    assert_ne!(second, own);
+    for (start, end) in [(own, MainFile), (second, Unknown)] {
+        assert_eq!(sm.inclusion_chain(start.with_offset(3)), (vec![], end));
+        let below = sm.add_inclusion(h, start.with_offset(9)).unwrap();
+        assert_eq!(sm.inclusion_chain(below), (vec![start], end));
+    }
 }
 
 // spec: source.md "Ranges are half-open and the mapping is monotone",

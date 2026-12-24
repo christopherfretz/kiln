@@ -505,6 +505,27 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Links the `CXXPseudoDestructorExpr` `e` to the names it was written
+    /// with: `qualifier`, the last component before the `::~`, and `name`,
+    /// the entry of the type name after the `~` (spec/ast.md §18.11.1,
+    /// WP-5579). Nothing for a destructor call (a `MemberExpr` has its own
+    /// qualifier).
+    pub fn note_written_pseudo_dtor(
+        &mut self,
+        e: Option<ExprId>,
+        qualifier: RefQualifier,
+        name: Option<WrittenRefId>,
+    ) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(e) = e else { return };
+        let x = self.peel_written_expr(e);
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr {
+            self.ast.written_refs.note_pseudo_dtor_link(x, qualifier, name);
+        }
+    }
+
     /// Records the written destructor type-name row (`RefRole::Type`, with
     /// `tilde`, a typed companion link to `member_id`, and the same lookup
     /// mark as `member_id`) alongside the tilde `Member` (or `Expr` for
