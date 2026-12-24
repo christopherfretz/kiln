@@ -20772,7 +20772,9 @@ in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
 `unaccounted=?` when `unaccounted()` is `None`, `foreign=<f>` only when
 non-zero, and ` unsatisfied` for an `Unsatisfied` key), then one line per
-root slot, `keys  key=<...> root[<i>]=<text>`, in slot order. The blocks are sorted
+root slot, `keys  key=<...> root[<i>]=<text>`, in slot order. A key whose
+account holds the charge of a bare missing place has the line
+`keys  key=<...> unaccounted-place=1` (§18.14.12). The blocks are sorted
 by their key. A slot's text: an `Args` slot's elements as written, not
 canonicalised (an alias template-id with its arguments, a `decltype`
 with its operand), comma-separated, `<empty>` for none; `-` for
@@ -21189,7 +21191,9 @@ no key when it names nothing.
   `outer_bound` records, and keys (including zero-row keys) whose region lost
   an entry.
 - **Close accounting.** For a committed key `K`,
-  `unaccounted(K) = region_unaccounted + misses + unlinked_delegations`,
+  `unaccounted(K) = region_unaccounted + misses + unlinked_delegations`
+  when it commits (a later `diverged` mark and a bare missing place,
+  §18.14.12, add one each),
   stored as a saturating `u16` (`0..=0xFFFE`) in `SubstKey`'s two padding
   bytes (keeping `size_of::<SubstKey>() == 24`), with `0xFFFF`
   (`SUBST_NO_ACCOUNT`, `unaccounted=?`) when no region table exists for the
@@ -22940,14 +22944,22 @@ no key when it names nothing.
     committed key's stored `unaccounted()` can decrease in place when
     `commit_subst_with_account` commits a target identity with a numeric
     account: each waiting caller key's `unaccounted` decrements by 1 per
-    waiting edge (clamped below at `1` when `subst_diverged` is set, and
-    unchanged if the target commits with `SUBST_NO_ACCOUNT`). The transient
+    waiting edge (never below the charges that no commit takes back: one when
+    `subst_diverged` is set and one for a bare missing place, so 2 with both,
+    WP-5838; and unchanged if the target commits with `SUBST_NO_ACCOUNT`). The transient
     `unlinked_waiters` index is populated on live commits (`commit_recorded_key`),
     BMI delegation reconciliation, and rollback truncation, and is rebuilt on
     PCH snapshot restore (`Ast::get_written_refs`) without changing the
     snapshot wire schema (WP-4998).
-    A consumer certifying completeness must follow the delegation records
-    recursively, requiring `unaccounted() == Some(0)` on every reached key.
+    For a key that did not fail, a consumer certifying completeness reads
+    `WrittenRefs::subst_certified(ast)`. A consumer that walks the table
+    itself must follow both kinds of edge recursively: the key's delegation
+    records (`subst_delegations`), and the keys attempted at the key's own
+    selection place (`subst_attempts_at(SelectionPlace::Subst(key))`), except
+    `BaseClause` attempts and the key's attempt on itself. It requires
+    `unaccounted() == Some(0)` on every reached key: a numeric zero on the
+    key and on all it delegates to is not enough, because a key attempted at
+    its place can be charged (WP-5838).
     It can accept a missing target key only when
     `WrittenRefs::is_delegation_trivial` proves the target trivial. Use the
     key identity to avoid revisiting a key. A parent's numeric zero accounts
@@ -23000,7 +23012,9 @@ no key when it names nothing.
   differential verifier independently recomputes committed key accounts from
   committed tables and checks invariants 1–3. The ordinary-miss part of
   check 3 applies when all committed `PartialMatch` keys for a written
-  partial have `unaccounted=0` and the table has no prefix or module gap.
+  partial have all their rows (`subst_rows_accounted`: `unaccounted=0`, or a
+  count that is only the charge of a bare missing place, §18.14.12) and the
+  table has no prefix or module gap.
   It requires the absence of a match miss naming that written partial
   at its template-id anchor. A shared source range does not identify
   the lookup owner. An alias, default argument or other ordinary lookup
@@ -23552,8 +23566,10 @@ Under `KILN_VERIFY_WRITTEN_REFS=1` the verifier additionally checks every
 key's failure-point presence, reason, child delegation bounds, and
 `after_failure` ordering; verifies that every reached occurrence of a
 discarded attempt (and every dependent qualifier component bound during a
-still-dependent carry) has either a covering keyed row or a `SpecMiss` (never
-`unaccounted=0` without a covering row for a bound qualifier); verifies that a
+still-dependent carry) has either a covering keyed row or a `SpecMiss` (a
+bound qualifier without a covering row is an error, `SpecMiss` or not, under a
+key that claims all its rows: `unaccounted=0`, or only the charge of a bare
+missing place, §18.14.12); verifies that a
 still-dependent carry drops its occurrence from the attempt's reached set only
 when every semantic lookup that bound while substituting it was recorded as a
 concrete row under a committing key or already charged by a completed child
@@ -23953,7 +23969,8 @@ special-member, type-trait, and partial-specialization match attempts:
   closed to `Unplaced`):
   1. `Unplaced` (tag `0`, dump `place=unplaced`): no performer was open, a link
      was rejected by the sink, or a head check failed (`"misheaded link"`).
-     Fails `KILN_VERIFY_WRITTEN_REFS=1`.
+     Fails `KILN_VERIFY_WRITTEN_REFS=1`. The key's account is charged by one
+     (WP-5838, "The charge of a bare missing place" below).
   2. `UnsweptTypeHead` (tag `1`, dump `place=unplaced reason=unswept:type-head`):
      a type-headed construct whose type specifier did not hand over a handle.
   3. `UnsweptSpecReplay` (tag `2`, dump `place=unplaced reason=unswept:spec-replay`):
@@ -24010,6 +24027,68 @@ special-member, type-trait, and partial-specialization match attempts:
      it drops the `Subst(outer)` link, and the importer when a `place_attempts`
      tag-`3` link names a parent key that did not import. The child's chain
      is cut, so it proves nothing (see "Nested attempts and made-by links").
+
+  **The charge of a bare missing place (WP-5838).** When a key first gets the
+  mark `Unplaced`, its account (§18.14.4) is charged by one, so a reader of
+  `unaccounted` alone sees that a place is missing, and the key is not
+  certified (`cert=0`). The dump names the charge on a line of its own,
+  `keys  key=<...> unaccounted-place=1`, beside `unaccounted-misses` and
+  `unaccounted-other`.
+  - *Once per key.* A second mark charges nothing, whether it is `Unplaced`
+    again or a weaker reason. A key that had an exempt reason (tags 1 to 9) and
+    then gets `Unplaced` is charged at that moment. An exempt reason alone
+    charges nothing. An account of `?` stays `?`.
+  - *Never taken back.* A key that is merely not placed yet has no mark and no
+    charge, so a key placed later in the unit is not charged. A key marked at
+    one site and linked at another stays charged: the place at the first site
+    is still missing. Settling another key's delegation does not take the
+    charge back either, just as with `diverged`.
+  - *Callers.* A key that relies on the charged key is not certified either,
+    exactly as with a `diverged` one: it takes one miss, at the end of the
+    unit if it relied on the key before the mark (§18.14.11), once however
+    many ways lead to the charged key. Its lines tell the two apart: only the
+    key without the place has `unaccounted-place=1`, a caller has
+    `unaccounted-misses`.
+  - *Selection coverage* (§18.19) asks for rows, and the charged key has all of
+    them: it does not open its template. A caller's miss does. Nothing in the
+    miss says that only a place is missing, so each site in a part of the
+    caller's template that would answer `Complete` answers
+    `Incomplete(KeyAccount)`, though the caller has its rows as well. The
+    answer is on the safe side, and it is a loss: in
+    `template <class T> concept K = F<T()>::n == 1;`, `n` and `==` are complete
+    until a key of the partial `F<R()>` that `K<T1>` relies on has a bare
+    missing place anywhere in the unit. The same miss changes the answer of
+    `holder_coverage` (§18.19) for the token-less selections of the caller's
+    template: for `K` it is `Incomplete(KeyAccount)` where it was `Complete`.
+    `-fkiln-dump-selection-coverage` does not print the holder answers.
+  - *At the end of the unit* every key with neither a place nor a reason is
+    marked `Unplaced` and charged, except in a table with a prefix or module
+    gap in its keys. The end of a PCH prefix marks nothing: the unit that
+    includes it can still place the key.
+  - *Carried accounts.* A PCH and a module declaration image store the account
+    with the charge in it, and a load adds nothing. An unknown reason byte
+    is read as `Unplaced` and charges an account of zero by one. A stored
+    `Unplaced` on an account of zero is malformed: the snapshot or the image is
+    refused. A kiln before WP-5838 wrote such accounts, so neither of its files
+    gets that far: its snapshot is processed again (spec/pch.md "Identity"), and
+    an image older than version 262 is not decoded, but the module's source is
+    replayed (spec/modules.md §11.11).
+
+  What the charge says depends on where a body is instantiated, because only
+  the verifier's head check (`"misheaded link"`) drops a link whose place has
+  another head. The verifier runs under `KILN_VERIFY_WRITTEN_REFS=1` and under
+  `-fkiln-dump-written-refs`:
+  1. *Keys only in the unit that writes the PCH, and the body instantiated
+     there:* no head check runs. The links stay, and a key with all its places
+     has no `Unplaced` mark and no charge for one.
+  2. *Keys only in the writer, and the body instantiated only in the unit that
+     reads the PCH and dumps:* the head check runs in the reader. A misheaded
+     link is dropped, the key is `Unplaced`, and the run fails.
+  3. *The verifier on in the writer:* as in 2, already in the writer.
+
+  A misheaded link is therefore the one case where the account differs with and
+  without the verifier; the row that gives such a place the wrong head is
+  WP-5067's.
 
   Every `Deduction` or `PartialMatch` key where `subst_place_incomplete(key)`
   is `Some(_)` (carrying `PLACE_INCOMPLETE` for any reason — including
@@ -25597,7 +25676,7 @@ keys  key=<text> entities files=[<string>,...] namespaces=[<string>,...] complet
 ```
 
 **Carriage.** A PCH snapshot (`FORMAT_VERSION = 390`) and a module image
-(`IMAGE_VERSION = 261`) carry with each key its skipped places, the
+(`IMAGE_VERSION = 262`) carry with each key its skipped places, the
 `unrecorded` count, the part of the stored account that stands for skipped
 places, and the keys its certificate leaves out (§18.14.11). In the snapshot
 the records are sorted by key and their runs tile the pool in that order. The
@@ -28406,7 +28485,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
 | `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
-| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
+| `KeyAccount{key}` | a committed key over a part of the group has an open account, beyond the charge of a bare missing place: its `unaccounted()` is `None`, or counts more than the charge of a bare missing place (`!subst_rows_accounted(key)`, §18.14.12, WP-5838). A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.

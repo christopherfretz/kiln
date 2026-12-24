@@ -20863,3 +20863,437 @@ fn an_uncalled_function_arrow_stays_charged_in_a_module_image() {
     assert!(used.stderr.contains("imported 'm' from its declaration image"), "{}", used.stderr);
     assert_eq!(uncalled_arrow_keys(&used, "m.cppm"), text);
 }
+
+/// A key-only partial match (`F<void ()>`) that no site places: the operand
+/// of `++` is completed with no performer open (WP-5819).
+const WP5838_UNPLACED: &str = "template <class T> struct F;\n\
+     template <class R> struct F<R()> { int x; };\n\
+     void g(F<void()> *p) { ++p; }\n";
+
+/// The lines of `dump` about the partial matches of class template `name`,
+/// without file names.
+fn wp5838_lines(dump: &str, name: &str) -> Vec<String> {
+    let key = format!("keys  key=partial:{name}@");
+    dump.lines()
+        .filter_map(|l| l.strip_prefix(&key))
+        .filter(|l| {
+            l.contains(" unaccounted") || l.contains(" place=unplaced") || l.contains(" cert=")
+        })
+        .map(|l| l[l.find('<').unwrap()..].to_owned())
+        .collect()
+}
+
+/// spec/ast.md §18.14.12 (WP-5838): a key with a bare missing place says so
+/// in its account in every mode: in a plain compile (which runs no
+/// verifier), directly under the dump, through a PCH and through a module's
+/// declaration image and its replayed source. The self-check of the dump
+/// fires in the same units.
+#[test]
+fn a_bare_missing_place_is_in_the_account_in_every_mode() {
+    let want = [
+        "<void ()> rows=0 unaccounted=1 cert=0",
+        "<void ()> place=unplaced",
+        "<void ()> unaccounted-place=1",
+    ];
+    let check = |o: &Out, what: &str| {
+        assert_eq!(wp5838_lines(&o.stdout, "F"), want, "{what}:\n{}", o.stdout);
+        assert_eq!(o.code, 1, "{what}:\n{}", o.stderr);
+        assert!(o.stderr.contains("is marked PLACE_INCOMPLETE (unplaced)"), "{what}: {}", o.stderr);
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch("wp5838-modes");
+        std::fs::write(dir.join("p.h"), WP5838_UNPLACED).unwrap();
+        std::fs::write(dir.join("empty.cpp"), "").unwrap();
+        std::fs::write(dir.join("use.cpp"), "import m;\n").unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport {{\n{WP5838_UNPLACED}}}\n"),
+        )
+        .unwrap();
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let run = |extra: &[&str]| kiln(&dir, &[&base[..], extra].concat());
+        let ok = |extra: &[&str]| {
+            let o = run(extra);
+            assert_eq!(o.code, 0, "{compat} {extra:?}:\n{}", o.stderr);
+            o
+        };
+        let dump = "-fkiln-dump-written-refs";
+
+        let plain =
+            ok(&["-fkiln-dump-written-ref-census", "-fsyntax-only", "-x", "c++", "p.h"]).stdout;
+        assert!(plain.contains("census-place-incomplete unplaced 1\n"), "{plain}");
+        assert!(
+            plain.lines().any(|l| l.starts_with("census kind=partial ")
+                && l.contains(" unaccounted=1 ")
+                && l.contains(" certified=0")),
+            "{plain}"
+        );
+        check(&run(&[dump, "-fsyntax-only", "-x", "c++", "p.h"]), "direct");
+
+        ok(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+        check(&run(&[dump, "-fsyntax-only", "-include-pch", "p.pch", "empty.cpp"]), "PCH");
+
+        for image in [&["-fkiln-bmi-image"][..], &[]] {
+            ok(&[image, &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+            let o =
+                run(&[image, &["-v", dump, "-fsyntax-only", "-fmodule-file=m=m.pcm", "use.cpp"]]
+                    .concat());
+            check(&o, "module");
+            assert_eq!(
+                o.stderr.contains("imported 'm' from its declaration image"),
+                !image.is_empty(),
+                "{}",
+                o.stderr
+            );
+        }
+    }
+}
+
+/// WP-5838: a declaration image of version 238, the last without the charge,
+/// can hold a key with a bare missing place and an account of zero. The module
+/// is replayed from its source, with the charge, and never read as corrupt:
+/// only the header is looked at, so the records behind it can be anything
+/// (`damaged`, which is a corrupt file at the current version).
+#[test]
+fn an_image_without_the_charge_of_a_missing_place_is_replayed() {
+    use kiln_pp::bmi;
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    let replayed =
+        format!("replayed 'm': its declaration image version is 238, expected {version}");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch("wp5838-older-image");
+        std::fs::write(dir.join("use.cpp"), "import m;\n").unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport {{\n{WP5838_UNPLACED}}}\n"),
+        )
+        .unwrap();
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys", "-fkiln-bmi-image", "-v"];
+        let run = |extra: &[&str]| kiln(&dir, &[&base[..], extra].concat());
+        let o = run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains("with a declaration image"), "{}", o.stderr);
+        let current = bmi::read_file(&dir.join("m.pcm")).unwrap();
+        for (stored, damaged) in [(238, false), (238, true), (version, true)] {
+            let mut capsule = current.clone();
+            let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+            image.bytes[..4].copy_from_slice(&stored.to_le_bytes());
+            if damaged {
+                let half = image.bytes.len() / 2;
+                image.bytes[half..].fill(0xff);
+            }
+            std::fs::write(dir.join("older.pcm"), bmi::write(&capsule)).unwrap();
+            let import = ["-fsyntax-only", "-fmodule-file=m=older.pcm", "use.cpp"];
+            let plain = run(&import);
+            if stored == version {
+                assert_eq!(plain.code, 1, "{compat}: {}", plain.stderr);
+                assert!(plain.stderr.contains("'older.pcm' is corrupt"), "{}", plain.stderr);
+                continue;
+            }
+            assert_eq!(plain.code, 0, "{compat}: {}", plain.stderr);
+            assert!(plain.stderr.contains(&replayed), "{compat}: {}", plain.stderr);
+            let o = run(&[&["-fkiln-dump-written-refs"][..], &import].concat());
+            assert!(o.stderr.contains(&replayed), "{compat}: {}", o.stderr);
+            assert!(!o.stderr.contains("corrupt"), "{compat}: {}", o.stderr);
+            assert_eq!(
+                wp5838_lines(&o.stdout, "F"),
+                [
+                    "<void ()> rows=0 unaccounted=1 cert=0",
+                    "<void ()> place=unplaced",
+                    "<void ()> unaccounted-place=1",
+                ],
+                "{compat}:\n{}",
+                o.stdout
+            );
+        }
+    }
+}
+
+/// spec/ast.md §18.14.12 (WP-5838), "The charge of a bare missing place":
+/// what the account says in the three modes. `ebo::` names the base of `B`
+/// at two places of `swap`; the second place has no occurrence of its own,
+/// so the verifier's head check drops its link (WP-5067, which makes the
+/// three modes equal: this test then expects the first answer in all).
+#[test]
+fn a_misheaded_link_is_charged_only_where_the_head_check_runs() {
+    let clean = [
+        "<int, true> rows=0 unaccounted=0 cert=1",
+        "<int, true> place=unplaced reason=unrecorded-selection",
+    ];
+    let charged = [
+        "<int, true> rows=0 unaccounted=1 cert=0",
+        "<int, true> place=unplaced",
+        "<int, true> unaccounted-place=1",
+    ];
+    let pattern = "template <class T, bool E = true> struct H;\n\
+         template <class T> struct H<T, true> { int get(); };\n\
+         template <class F> struct B : H<F> {\n\
+         using ebo = H<F>;\n\
+         AUTO swap(B &x) { ebo::get(); x.ebo::get(); }\n\
+         };\n\
+         inline void f(B<int> &a) { a.swap(a); }\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch("wp5838-misheaded");
+        std::fs::write(dir.join("empty.cpp"), "").unwrap();
+        // A deduced return type instantiates the body where it is called, in
+        // the unit that writes the PCH; `void` leaves it to the end of the
+        // unit, which for a PCH is the reader's.
+        std::fs::write(dir.join("writer.h"), pattern.replace("AUTO", "auto")).unwrap();
+        std::fs::write(dir.join("reader.h"), pattern.replace("AUTO", "void")).unwrap();
+        for (header, verified_writer, want) in [
+            ("writer.h", false, &clean[..]),
+            ("reader.h", false, &charged[..]),
+            ("writer.h", true, &charged[..]),
+        ] {
+            let what = format!("{compat} {header} verified={verified_writer}");
+            let args = [
+                "-std=c++20",
+                compat,
+                "-fkiln-written-ref-keys",
+                "-x",
+                "c++-header",
+                header,
+                "-o",
+                "p.pch",
+            ];
+            let made = if verified_writer { kiln_verified(&dir, &args) } else { kiln(&dir, &args) };
+            assert_eq!(made.code, i32::from(verified_writer), "{what}: {}", made.stderr);
+            if verified_writer {
+                assert!(made.stderr.contains("misheaded link"), "{what}: {}", made.stderr);
+                continue;
+            }
+            let o = kiln(
+                &dir,
+                &[
+                    "-std=c++20",
+                    compat,
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "-fsyntax-only",
+                    "-include-pch",
+                    "p.pch",
+                    "empty.cpp",
+                ],
+            );
+            assert_eq!(wp5838_lines(&o.stdout, "H"), want, "{what}:\n{}", o.stdout);
+            let fails = want == charged;
+            assert_eq!(o.code, i32::from(fails), "{what}: {}", o.stderr);
+            assert_eq!(o.stderr.contains("misheaded link"), fails, "{what}: {}", o.stderr);
+        }
+    }
+}
+
+/// spec/ast.md §18.14.12 (WP-5838): a key that relied on a key with a bare
+/// missing place gets one miss, however many ways lead to it (`B` reads it
+/// itself and through two variables), whether it was committed before (`1`)
+/// or after (`2`) the mark or the mark came first of all (`3`). Only the key
+/// without the place has the `unaccounted-place` line. Without a mark (`4`)
+/// nothing is charged.
+#[test]
+fn a_reader_of_a_key_with_a_bare_missing_place_is_charged_once() {
+    let vars = |i: u32| {
+        format!(
+            "constexpr long v{i} = F<Tag{i}()>::n;\n\
+             constexpr long w{i} = v{i} + 1;\n\
+             template <class T> using A{i} = IC<long, v{i} + 0 * sizeof(T)>;\n\
+             template <class T> using B{i} = \
+             IC<long, w{i} + v{i} + F<Tag{i}()>::n + 0 * sizeof(T)>;\n"
+        )
+    };
+    let readers = |i: u32| format!("using a{i} = A{i}<char>;\nusing b{i} = B{i}<char>;\n");
+    let mark = |i: u32| format!("inline void g{i}(F<Tag{i}()> *p) {{ ++p; }}\n");
+    let src = [
+        "template <class T, T V> struct IC { static constexpr T value = V; };\n\
+         template <class T> struct F;\n\
+         template <class R> struct F<R()> { static constexpr long n = 1; };\n\
+         struct Tag1 {}; struct Tag2 {}; struct Tag3 {}; struct Tag4 {};\n"
+            .to_owned(),
+        vars(1) + &readers(1) + &mark(1),
+        vars(2) + &mark(2) + &readers(2),
+        mark(3) + &vars(3) + &readers(3),
+        vars(4) + &readers(4),
+    ]
+    .concat();
+    let dir = scratch("wp5838-readers");
+    std::fs::write(dir.join("p.h"), src).unwrap();
+    std::fs::write(dir.join("empty.cpp"), "").unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let made = kiln(&dir, &[&base[..], &["-x", "c++-header", "p.h", "-o", "p.pch"]].concat());
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        for unit in [&["-x", "c++", "p.h"][..], &["-include-pch", "p.pch", "empty.cpp"]] {
+            let o = kiln(
+                &dir,
+                &[&base[..], &["-fsyntax-only", "-fkiln-dump-written-refs"], unit].concat(),
+            );
+            let line = |kind: &str, args: &str, has: &str| {
+                o.stdout
+                    .lines()
+                    .filter(|l| {
+                        l.starts_with(&format!("keys  key={kind}@"))
+                            && l.contains(args)
+                            && l.contains(has)
+                    })
+                    .count()
+            };
+            for i in 1..=4 {
+                let marked = usize::from(i != 4);
+                let account = if i == 4 { "unaccounted=0 cert=1" } else { "unaccounted=1 cert=0" };
+                for reader in ["alias:A", "alias:B"] {
+                    let reader = format!("{reader}{i}");
+                    assert_eq!(line(&reader, "<char>", account), 1, "{reader}: {}", o.stdout);
+                    assert_eq!(line(&reader, "<char>", " unaccounted-misses=1"), marked);
+                    assert_eq!(line(&reader, "<char>", " unaccounted-place="), 0);
+                }
+                let args = format!("<Tag{i} ()>");
+                assert_eq!(line("partial:F", &args, account), 1, "{i}: {}", o.stdout);
+                assert_eq!(line("partial:F", &args, " unaccounted-place=1"), marked);
+                assert_eq!(line("partial:F", &args, " unaccounted-misses="), 0);
+            }
+        }
+    }
+}
+
+/// A `template for` whose way out before C++26 marks neither of its two keys,
+/// `std::tuple_size<Tup<int>>` and `std::tuple_element<0UL, Tup<int>>`.
+const WP5838_UNMARKED: &str = "namespace std {\n\
+     template <class T> struct tuple_size;\n\
+     template <unsigned long I, class T> struct tuple_element;\n\
+     }\n\
+     template <class T> struct Tup { T a; };\n\
+     template <class T> struct std::tuple_size<Tup<T>> {\n\
+     static constexpr unsigned long value = 1;\n\
+     };\n\
+     template <unsigned long I, class T>\n\
+     struct std::tuple_element<I, Tup<T>> { using type = T; };\n\
+     template <unsigned long I, class T>\n\
+     constexpr T &&get(Tup<T> &&t) { return static_cast<T &&>(t.a); }\n\
+     void f() { template for (constexpr auto &&x : Tup<int>{1}) {} }\n";
+
+/// spec/ast.md §18.14.12 (WP-5838), "At the end of the unit": two keys with
+/// neither a place nor a reason. Before C++26 the hidden range variable of a
+/// `template for` over a tuple-like temporary is no constant (P2686), and
+/// that way out of the statement marks none of its keys. The end of the unit
+/// marks and charges them, with the self-check of the dump and without it. In
+/// C++26 the program is accepted and both keys have a reason.
+#[test]
+fn a_key_that_no_site_marks_is_charged_at_the_end_of_the_unit() {
+    let dir = scratch("wp5838-end-of-unit");
+    std::fs::write(dir.join("t.cpp"), WP5838_UNMARKED).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (std, charged) in [("-std=c++23", true), ("-std=c++26", false)] {
+            let what = format!("{compat} {std}");
+            let run = |dump: &str| {
+                let target = "--target=x86_64-unknown-linux-gnu";
+                let keys = "-fkiln-written-ref-keys";
+                kiln(&dir, &[target, std, compat, keys, dump, "-fsyntax-only", "t.cpp"])
+            };
+            let o = run("-fkiln-dump-written-refs");
+            assert_eq!(o.code, i32::from(charged), "{what}: {}", o.stderr);
+            assert_eq!(
+                o.stderr.contains("constexpr variable '[__u]' must be initialized by a constant"),
+                charged,
+                "{what}: {}",
+                o.stderr
+            );
+            assert_eq!(
+                o.stderr.matches("is marked PLACE_INCOMPLETE (unplaced)").count(),
+                if charged { 2 } else { 0 },
+                "{what}: {}",
+                o.stderr
+            );
+            for (name, args) in
+                [("std::tuple_size", "<Tup<int>>"), ("std::tuple_element", "<0UL, Tup<int>>")]
+            {
+                let want = if charged {
+                    vec![
+                        format!("{args} rows=0 unaccounted=1 cert=0"),
+                        format!("{args} place=unplaced"),
+                        format!("{args} unaccounted-place=1"),
+                    ]
+                } else {
+                    vec![
+                        format!("{args} rows=0 unaccounted=0 cert=1"),
+                        format!("{args} place=unplaced reason=unrecorded-selection"),
+                    ]
+                };
+                assert_eq!(wp5838_lines(&o.stdout, name), want, "{what}:\n{}", o.stdout);
+            }
+            let census = run("-fkiln-dump-written-ref-census").stdout;
+            assert_eq!(
+                census.contains("census-place-incomplete unplaced 2\n"),
+                charged,
+                "{what}:\n{census}"
+            );
+        }
+    }
+}
+
+/// spec/ast.md §18.14.12 (WP-5838), "At the end of the unit": behind a PCH
+/// that was built without keys, the table has a gap and the end of the unit
+/// marks and charges nothing. Behind one with keys the same unit is charged.
+#[test]
+fn a_key_gap_leaves_the_end_of_the_unit_without_a_charge() {
+    let dir = scratch("wp5838-key-gap");
+    std::fs::write(dir.join("p.h"), "int other;\n").unwrap();
+    std::fs::write(dir.join("t.cpp"), WP5838_UNMARKED).unwrap();
+    let keys = "-fkiln-written-ref-keys";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (pch_keys, charged) in [(None, false), (Some(keys), true)] {
+            let what = format!("{compat} pch keys {pch_keys:?}");
+            let common = ["--target=x86_64-unknown-linux-gnu", "-std=c++23", compat];
+            let mut args = common.to_vec();
+            args.extend(pch_keys);
+            args.extend(["-x", "c++-header", "p.h", "-o", "p.pch"]);
+            let o = kiln(&dir, &args);
+            assert_eq!(o.code, 0, "{what}: {}", o.stderr);
+            let mut args = common.to_vec();
+            args.extend([keys, "-fkiln-dump-written-refs", "-include-pch", "p.pch"]);
+            args.extend(["-fsyntax-only", "t.cpp"]);
+            let o = kiln(&dir, &args);
+            assert_eq!(o.code, 1, "{what}: {}", o.stderr);
+            assert_eq!(
+                o.stderr.matches("is marked PLACE_INCOMPLETE (unplaced)").count(),
+                if charged { 2 } else { 0 },
+                "{what}: {}",
+                o.stderr
+            );
+            for (name, args) in
+                [("std::tuple_size", "<Tup<int>>"), ("std::tuple_element", "<0UL, Tup<int>>")]
+            {
+                let account = if charged {
+                    "rows=0 unaccounted=1 cert=0"
+                } else {
+                    "rows=0 unaccounted=0 cert=1"
+                };
+                let lines = wp5838_lines(&o.stdout, name);
+                assert_eq!(lines[0], format!("{args} {account}"), "{what}:\n{}", o.stdout);
+                let charge = format!("{args} unaccounted-place=1");
+                assert_eq!(lines.contains(&charge), charged, "{what}:\n{}", o.stdout);
+            }
+        }
+    }
+}
+
+/// spec/ast.md §18.14.12 (WP-5838), "At the end of the unit": the end of a PCH
+/// prefix marks nothing. In the run that writes the header's PCH the two keys
+/// are still without a place, so the self-check says that, and not that they
+/// are marked.
+#[test]
+fn the_end_of_a_pch_prefix_marks_no_key() {
+    let dir = scratch("wp5838-prefix-end");
+    std::fs::write(dir.join("t.h"), WP5838_UNMARKED).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let (keys, dump) = ("-fkiln-written-ref-keys", "-fkiln-dump-written-refs");
+        let args =
+            [target, "-std=c++23", compat, keys, dump, "-x", "c++-header", "t.h", "-o", "t.pch"];
+        let o = kiln(&dir, &args);
+        assert_eq!(o.code, 1, "{compat}: {}", o.stderr);
+        for (text, count) in
+            [("has no linked selection place", 2), ("is marked PLACE_INCOMPLETE", 0)]
+        {
+            assert_eq!(o.stderr.matches(text).count(), count, "{compat}: {}", o.stderr);
+        }
+    }
+}

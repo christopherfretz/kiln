@@ -19162,7 +19162,7 @@ impl Sema<'_, '_> {
         }
         let key = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)?;
         let previous = *self.ast.written_refs.subst_key(key);
-        let lookups = self.ast.written_refs.subst_lookup_account(key);
+        let lookups_accounted = self.ast.written_refs.subst_reached_accounted(key);
         let partial_deduced_differs = s.kind == SubstKind::PartialMatch
             && matches!(
                 (s.payload, previous.deduced()),
@@ -19199,7 +19199,7 @@ impl Sema<'_, '_> {
                                 }
                             }
                     })
-                    || (lookups == Some(0)
+                    || (lookups_accounted
                         && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(key), w)));
                 if changed {
                     refs.mark_subst_diverged(key);
@@ -19274,10 +19274,10 @@ impl Sema<'_, '_> {
         });
         let refs = &mut self.ast.written_refs;
         let previous = *refs.subst_key(existing);
-        let lookups = refs.subst_lookup_account(existing);
+        let lookups_accounted = refs.subst_reached_accounted(existing);
         if previous.outcome != SubstOutcome::Failed
             || binding_differs
-            || (lookups == Some(0)
+            || (lookups_accounted
                 && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(existing), w)))
         {
             refs.mark_subst_diverged(existing);
@@ -27058,6 +27058,170 @@ mod tests {
                 "{diags:?}"
             );
         });
+    }
+
+    /// Commits a failed key of `kind` with `rows` and the account
+    /// `unaccounted`, then gives it a bare missing place, which charges the
+    /// account by one (WP-5838). Its template is the unit, at no place of the
+    /// text; `region_decl` is the declaration it matched.
+    fn place_charged_failed_key(
+        s: &mut Sema<'_, '_>,
+        kind: SubstKind,
+        region_decl: Option<DeclId>,
+        rows: &[SubstRef],
+        unaccounted: u16,
+    ) -> kiln_ast::written_refs::SubstKeyId {
+        use kiln_ast::written_refs::{
+            FailReason, PlaceIncomplete, SubstAccountCommit, SubstFail, SubstOutcome,
+        };
+        let failure = SubstFail {
+            entry: rows.first().map(|r| r.entry),
+            child: SubstFail::NO_CHILD,
+            reason: FailReason::MISMATCH,
+        };
+        let account = SubstAccountCommit {
+            unaccounted,
+            region_decl,
+            failure: Some(failure),
+            ..Default::default()
+        };
+        let (template, args) = (s.ast.tu, s.ast.types.arg_list(&[]));
+        let refs = &mut s.ast.written_refs;
+        let key = refs
+            .commit_subst_with_account(
+                kind,
+                SubstOutcome::Failed,
+                template,
+                args,
+                0,
+                rows,
+                &[],
+                account,
+            )
+            .unwrap();
+        refs.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+        assert_eq!(refs.subst_key(key).unaccounted(), Some(unaccounted + 1));
+        assert_eq!(refs.subst_rows_accounted(key), unaccounted == 0);
+        key
+    }
+
+    /// WP-5838 (spec/ast.md §18.14.12): the charge of a bare missing place is
+    /// no missing row, so a failed repeat that reached an occurrence the key
+    /// has no row for still contradicts the key: a skipped repeat, and a
+    /// recording one that finds the key committed when it closes. A key with
+    /// another charge says already that a row can be missing.
+    #[test]
+    fn a_failed_repeat_contradicts_a_key_without_a_place() {
+        use kiln_ast::written_refs::FailReason;
+
+        for skipped in [true, false] {
+            for (unaccounted, reaches, diverged) in
+                [(0, true, true), (0, false, false), (1, true, false)]
+            {
+                with_sema(|s| {
+                    let t = s.ast.tu;
+                    let (w, uncovered) = (entry(s), entry(s));
+                    let args = s.ast.types.arg_list(&[]);
+                    let covering = [row(w, t)];
+                    let mut recording = None;
+                    if !skipped {
+                        recording = s.key_scope_open(SubstKind::Alias, t, args, 0, None);
+                    }
+                    let k =
+                        place_charged_failed_key(s, SubstKind::Alias, None, &covering, unaccounted);
+                    let repeat = recording
+                        .or_else(|| s.key_scope_open(SubstKind::Alias, t, args, 0, None))
+                        .unwrap();
+                    let scope = &mut s.key_scopes.scopes[repeat.0 as usize];
+                    assert_eq!(scope.mode, if skipped { KeyMode::Skip } else { KeyMode::Record });
+                    scope.skip_failed_entry = Some(w);
+                    let reached = [w, uncovered];
+                    let close = super::CloseKind::Failed {
+                        reason: FailReason::MISMATCH,
+                        reached: if reaches { &reached } else { &reached[..1] },
+                        stable: true,
+                    };
+                    assert_eq!(s.close_attempt_key(repeat, close), Some(k));
+                    assert_eq!(
+                        s.ast.written_refs.subst_diverged(k),
+                        diverged,
+                        "skipped {skipped}, unaccounted {unaccounted}, reaches {reaches}"
+                    );
+                });
+            }
+        }
+    }
+
+    /// WP-5838 (spec/ast.md §18.14.12): the verifier holds a key whose only
+    /// charge is that of a bare missing place to all its rows, though a
+    /// `SpecMiss` names the occurrence: a qualifier component bound in a
+    /// still-dependent carry, a carry's own lookup, and a match miss at a
+    /// partial specialization. A key with another charge is excused.
+    #[test]
+    fn verifier_holds_a_key_without_a_place_to_its_rows() {
+        use kiln_ast::DeclHead;
+        use kiln_ast::names::DeclName;
+
+        const QUALIFIER: &str = "has no covering row under complete key";
+        const LOOKUP: &str = "(2 bound, 1 recorded, 0 child-verified) under complete key";
+        const PARTIAL: &str = "has complete keys and a match miss";
+        for (case, message) in [QUALIFIER, LOOKUP, PARTIAL].into_iter().enumerate() {
+            for unaccounted in [0, 1] {
+                with_diagnostics(|s, sink| {
+                    let f = s.diags.sm().add_virtual("p.cpp", "a b c".to_owned()).unwrap();
+                    let at = s.diags.sm().loc(f, 2);
+                    let name = DeclName::ident(s.ast.symbols().intern("n"));
+                    let tu = s.ast.tu;
+                    let owner = s.ast.builder().namespace(DeclHead::new(tu, name, at), false, None);
+                    let w = entry(s);
+                    let uncovered = WrittenRef {
+                        range: Span::new(at, s.diags.sm().loc(f, 3)),
+                        ..*s.ast.written_refs.get(w)
+                    };
+                    let uncovered = s.ast.written_refs.push(uncovered).expect("on");
+                    let kind = if case == 2 { SubstKind::PartialMatch } else { SubstKind::Alias };
+                    let k =
+                        place_charged_failed_key(s, kind, Some(owner), &[row(w, tu)], unaccounted);
+                    s.ast.written_refs.note_spec_miss(SpecMiss {
+                        spec: owner,
+                        at,
+                        frame: SpecMissFrame::DiscardedNoKey,
+                    });
+                    s.set_verify_written_substitutions(true);
+                    if case != 2 {
+                        let lookup = super::CarriedLookupCheck {
+                            entry: uncovered,
+                            node_id: 1,
+                            bound: 2,
+                            recorded: 1,
+                        };
+                        s.key_scopes.failed_attempts.as_mut().unwrap().push(
+                            super::FailedAttemptCheck {
+                                owner,
+                                key: Some(k),
+                                occurrences: Vec::new(),
+                                covered: Vec::new(),
+                                missed_locs: Vec::new(),
+                                carried_bound_quals: if case == 0 {
+                                    vec![uncovered]
+                                } else {
+                                    Vec::new()
+                                },
+                                carried_lookups: if case == 1 { vec![lookup] } else { Vec::new() },
+                            },
+                        );
+                    }
+                    s.report_written_ref_faults();
+                    let diags = sink.take();
+                    let found = diags.iter().filter(|d| d.message.contains(message)).count();
+                    assert_eq!(
+                        found,
+                        usize::from(unaccounted == 0),
+                        "{message}, unaccounted {unaccounted}: {diags:?}"
+                    );
+                });
+            }
+        }
     }
 
     /// WP-4761 (F8, `[over.ref]/1`, `[temp.deduct.general]/8`): two sibling
