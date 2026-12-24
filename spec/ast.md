@@ -10940,9 +10940,10 @@ struct ExprNode {        // 20 bytes
      error (`drv_verify_held_vars`), and the conformance harness sets it
      for every compile (`spec/harness.md` "The held-variable check"). The
      `kiln_sema` feature `held-verify-mutation` (enabled only by
-     `kiln_driver`'s tests) retires no variable of a function named
-     `held_verify_kept`, so that a test sees both commands of the driver
-     report one (`crates/kiln_driver/tests/retired_vars.rs`).
+     `kiln_driver`'s tests) retires no variable of a function or class named
+     `held_verify_kept`, nor of a function or class nested in one, so that
+     a test sees both commands of the driver report one
+     (`crates/kiln_driver/tests/retired_vars.rs`).
   4. **Folded `NoOp` casts and error recovery** (replacing an inner
      `ImplicitCastExpr <NoOp>` with a combined one under write-once
      immutability, and discarded operands of `RecoveryExpr`).

@@ -659,3 +659,35 @@ fn retired_variables_of_a_member_initializer() {
         }
     }
 }
+
+/// WP-5619: n default member initializers in one class, with the odr-uses
+/// recorded. The end of each looks for marks of retired variables among
+/// its own marks only; a search from the first mark of the unit visits
+/// those of every earlier initializer.
+#[test]
+fn marks_of_many_member_initializers() {
+    let generate = |n: usize| {
+        let mut s = String::from("int g(int); inline int k = 1;\nstruct S {\n");
+        for i in 0..n {
+            let _ = writeln!(s, "int x{i} = g(k);");
+        }
+        s.push_str("};\nint f() { S s; return s.x0; }\n");
+        s
+    };
+    let what = "marks of many member initializers";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: Std::Cxx26,
+            odr_uses: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        let small = cost(what, generate(250), opts.clone()).steps;
+        let large = cost(what, generate(1000), opts).steps;
+        if kiln_ast::expr::search_steps().is_some() {
+            let r = ratio(small, large);
+            eprintln!("{what} (clang {clang_compat}): {small} -> {large} steps, {r:.2}x");
+            assert!(r <= MAX_RATIO, "{what}: {small} -> {large} steps: {r:.2}x");
+        }
+    }
+}
