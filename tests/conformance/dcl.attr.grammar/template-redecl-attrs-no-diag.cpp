@@ -45,3 +45,10 @@ int l = later<int>;
 struct S { template <class T> static int member; };
 template <class T> [[deprecated]] int S::member = 1;
 int m = S::member<int>;
+
+// `unused` and `maybe_unused` are one attribute, for an ordinary class too:
+// after the definition the other spelling adds nothing.
+struct [[maybe_unused]] V {};
+struct ATTR(unused) V;
+struct ATTR(unused) W {};
+struct [[maybe_unused]] W;
