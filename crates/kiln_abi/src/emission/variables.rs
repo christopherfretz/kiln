@@ -1,5 +1,4 @@
 //! Variable linkage decisions shared with object generation.
-use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclKind, TemplLinkKind, TlsKind};
 use kiln_ast::expr::{CastKind, ExprKind, ValueCategory};
 use kiln_ast::modules::UnitKind;
@@ -171,20 +170,6 @@ impl Emit<'_> {
                 {
                     return true;
                 }
-                // A call to a `const` or `pure` function has the effects of
-                // its operands.
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral => {
-                    if kiln_ast::side_effects::callee_decl(ast, x).is_none_or(|f| {
-                        ast.inherited_attr(f, AttrKind::CONST).is_none()
-                            && ast.inherited_attr(f, AttrKind::PURE).is_none()
-                    }) {
-                        return true;
-                    }
-                    exprs.children_into(x, &ast.lists, &mut stack);
-                }
                 ExprKind::CXXDefaultInitExpr => {
                     let field = exprs.default_init_field(x);
                     if fields.contains(&field) {
@@ -215,7 +200,15 @@ impl Emit<'_> {
                 {
                     return true;
                 }
-                ExprKind::StmtExpr
+                // Every call, also one to a `const` or `pure` function: clang
+                // drops a variable initialized by one, but which declaration
+                // the attribute is from is not decided well enough here to
+                // lose an initialization over it.
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::UserDefinedLiteral
+                | ExprKind::StmtExpr
                 | ExprKind::CXXNewExpr
                 | ExprKind::CXXDeleteExpr
                 | ExprKind::AtomicExpr
