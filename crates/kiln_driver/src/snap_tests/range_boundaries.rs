@@ -277,11 +277,10 @@ fn late_requests_in_a_requal_session() {
 fn late_requests_in_an_exact_path_rerun() {
     let main = format!("#include \"prefix.h\"\nint first = 1;\n{MAIN_CPP}");
     let t = Tree::new("exact", &[("prefix.h", PREFIX_H), ("main.cpp", &main)]);
-    let options = || {
-        let mut o = FrontEndOptions::default();
-        o.decl_extents = true;
-        o.record_lookups = true;
-        o
+    let options = || FrontEndOptions {
+        decl_extents: true,
+        record_lookups: true,
+        ..FrontEndOptions::default()
     };
     for level in LEVELS {
         let args: Vec<String> =
