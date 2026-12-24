@@ -19250,6 +19250,41 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// A failed attempt whose key is on record already: the key, marked
+    /// diverged if this run saw something else. None if the record is not a
+    /// failed one.
+    fn repeat_failed_key(
+        &mut self,
+        existing: SubstKeyId,
+        s: &KeyScope,
+        reached: &[WrittenRefId],
+    ) -> Option<SubstKeyId> {
+        let committed = self.ast.written_refs.subst_rows(existing);
+        let binding_differs = s.rows.iter().any(|r| {
+            let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
+            concrete
+                && !rows_cover_written_binding(
+                    &self.ast,
+                    committed,
+                    r.entry,
+                    r.entity,
+                    r.found,
+                    r.flags & SPEC_BUILTIN != 0,
+                )
+        });
+        let refs = &mut self.ast.written_refs;
+        let previous = *refs.subst_key(existing);
+        let lookups = refs.subst_lookup_account(existing);
+        if previous.outcome != SubstOutcome::Failed
+            || binding_differs
+            || (lookups == Some(0)
+                && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(existing), w)))
+        {
+            refs.mark_subst_diverged(existing);
+        }
+        (previous.outcome == SubstOutcome::Failed).then_some(existing)
+    }
+
     fn finish_failed_key(
         &mut self,
         s: &mut KeyScope,
@@ -19264,30 +19299,7 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
-            let committed = self.ast.written_refs.subst_rows(existing);
-            let binding_differs = s.rows.iter().any(|r| {
-                let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
-                concrete
-                    && !rows_cover_written_binding(
-                        &self.ast,
-                        committed,
-                        r.entry,
-                        r.entity,
-                        r.found,
-                        r.flags & SPEC_BUILTIN != 0,
-                    )
-            });
-            let refs = &mut self.ast.written_refs;
-            let previous = *refs.subst_key(existing);
-            let lookups = refs.subst_lookup_account(existing);
-            if previous.outcome != SubstOutcome::Failed
-                || binding_differs
-                || (lookups == Some(0)
-                    && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(existing), w)))
-            {
-                refs.mark_subst_diverged(existing);
-            }
-            return (previous.outcome == SubstOutcome::Failed).then_some(existing);
+            return self.repeat_failed_key(existing, s, reached);
         }
         if self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent {
             return None;

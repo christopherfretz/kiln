@@ -17363,6 +17363,33 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
     }
 }
 
+/// The controls of `wp5059_var_template_trait_initializer_reads`: a base that
+/// throws or not, by the size of `t`.
+fn wp5059_control(t: &str) -> String {
+    format!(
+        "\
+#include <optional>
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(int)); }};
+template <bool B> struct Dt {{}};
+template <> struct Dt<false> {{ Dt() = delete; }};
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{
+  Dt<noexcept(W<T>())> d;
+}};
+template <class T> struct DT {{ H<T> h; }};
+namespace n {{
+struct MA : std::optional<DT<{t}>> {{}};
+bool operator==(MA, std::nullopt_t);
+struct M {{ int v; friend bool operator==(const M &l, const M &r) {{ return l.v == r.v; }} }};
+}}
+bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a == b; }}
+"
+    )
+}
+
 /// WP-5059 (spec/ast.md §18.14.11): real libstdc++ `<optional>`. In `pre`,
 /// ADL for `n::M == n::M` finds `operator==(MA, nullopt_t)`, so compat 19
 /// forms the conversion `const M &` -> `MA` and declares `optional<int>`'s
@@ -17407,34 +17434,10 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) { return a =
         "inline MA copy(const MA &x) { return x; }\n}\nnamespace b {\n",
     );
     let post = post.replace("std::optional<n::M>", "std::optional<b::M>");
-    let ctl = |t: &str| {
-        format!(
-            "\
-#include <optional>
-template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(int)); }};
-template <bool B> struct Dt {{}};
-template <> struct Dt<false> {{ Dt() = delete; }};
-template <bool B, class A, class B2> struct Pick {{ using type = A; }};
-template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
-struct Meta {{}};
-struct Other {{}};
-template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{
-  Dt<noexcept(W<T>())> d;
-}};
-template <class T> struct DT {{ H<T> h; }};
-namespace n {{
-struct MA : std::optional<DT<{t}>> {{}};
-bool operator==(MA, std::nullopt_t);
-struct M {{ int v; friend bool operator==(const M &l, const M &r) {{ return l.v == r.v; }} }};
-}}
-bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a == b; }}
-"
-        )
-    };
     std::fs::write(dir.join("pre.cpp"), pre).unwrap();
     std::fs::write(dir.join("post.cpp"), post).unwrap();
-    std::fs::write(dir.join("ctl_int.cpp"), ctl("int")).unwrap();
-    std::fs::write(dir.join("ctl_long.cpp"), ctl("long")).unwrap();
+    std::fs::write(dir.join("ctl_int.cpp"), wp5059_control("int")).unwrap();
+    std::fs::write(dir.join("ctl_long.cpp"), wp5059_control("long")).unwrap();
     let keys = [
         "std::__optional_eq_t<n::M, n::M>",
         "std::__optional_eq_t<n::M, std::optional<n::M>>",

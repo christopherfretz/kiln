@@ -978,27 +978,46 @@ fn skipped_with_given_arguments() {
     }
 }
 
+/// `bool x = C<args>` with a concept `C` of that text.
+fn concept_program(params: &str, text: &str, args: &str) -> String {
+    format!("template <{params}> concept C = {text};\nbool x = C<{args}>;")
+}
+
+/// A program: its name, its text and the count wanted for each reason.
+type Worded<'a> = (&'a str, String, Vec<(&'a str, u32)>);
+
+/// Checks the words of the one key of each program that skipped something.
+fn words_are(programs: &[Worded<'_>]) {
+    let mut wrong = String::new();
+    for (tag, program, want) in programs {
+        let source = format!("{COMMON}{COMMON_OF_KIND}{program}\n");
+        for level in [19, 22] {
+            let mark = if program.contains("int f(T") || program.contains("int f(List") {
+                "f"
+            } else {
+                "sat:"
+            };
+            let key =
+                skipping_key(&format!("skips-word-{tag}-{level}"), &source, "20", level, mark);
+            let got: Vec<(&str, u32)> = key.reasons.iter().map(|(r, &n)| (r.as_str(), n)).collect();
+            if got != *want {
+                let _ = writeln!(wrong, "{tag}, level {level}: {got:?}, expected {want:?}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
 /// The other words that claim something of every compiler, each beside places
 /// of its shape that do not get it. The skipped text is a hard error when
 /// evaluated wherever it can be; g++ 13, 14 and 16.1 and clang 19 and 22
-/// accept every program but the last, where clang evaluates the element
-/// behind the failed one.
+/// accept every program.
 #[test]
-fn words_of_operands_and_elements() {
-    const PACK: &str = "pack-element-after-failed";
+fn words_of_operands() {
     const CONJUNCT: &str = "conjunct-after-unsatisfied";
     const DISJUNCT: &str = "disjunct-after-satisfied";
     const UNKNOWN: &str = "unknown";
-    const TT: &str = "template <class T> struct TT { using type = typename Trap<T>::type; };\n\
-                      template <> struct TT<Open> {};\n";
-    let concept = |params: &str, text: &str, args: &str| {
-        format!("template <{params}> concept C = {text};\nbool x = C<{args}>;")
-    };
-    let call = |param: &str| {
-        format!(
-            "{TT}template <class... T> int f(List<T...>, {param});\nint x = f(List<Open, int>(), 0, 0);"
-        )
-    };
+    let concept = concept_program;
     let programs = [
         (
             "conjunct",
@@ -1052,6 +1071,26 @@ fn words_of_operands_and_elements() {
                 .to_owned(),
             vec![(UNKNOWN, 1)],
         ),
+    ];
+    words_are(&programs);
+}
+
+/// The word of the pack elements behind one that failed, as
+/// [`words_of_operands`]; clang evaluates the element behind the failed one
+/// in the last program.
+#[test]
+fn words_of_elements() {
+    const PACK: &str = "pack-element-after-failed";
+    const UNKNOWN: &str = "unknown";
+    const TT: &str = "template <class T> struct TT { using type = typename Trap<T>::type; };\n\
+                      template <> struct TT<Open> {};\n";
+    let concept = concept_program;
+    let call = |param: &str| {
+        format!(
+            "{TT}template <class... T> int f(List<T...>, {param});\nint x = f(List<Open, int>(), 0, 0);"
+        )
+    };
+    let programs = [
         ("elements_of_parameters", call("typename TT<T>::type..."), vec![(PACK, 1)]),
         (
             "elements_of_arguments",
@@ -1082,24 +1121,7 @@ fn words_of_operands_and_elements() {
             vec![(UNKNOWN, 2)],
         ),
     ];
-    let mut wrong = String::new();
-    for (tag, program, want) in &programs {
-        let source = format!("{COMMON}{COMMON_OF_KIND}{program}\n");
-        for level in [19, 22] {
-            let mark = if program.contains("int f(T") || program.contains("int f(List") {
-                "f"
-            } else {
-                "sat:"
-            };
-            let key =
-                skipping_key(&format!("skips-word-{tag}-{level}"), &source, "20", level, mark);
-            let got: Vec<(&str, u32)> = key.reasons.iter().map(|(r, &n)| (r.as_str(), n)).collect();
-            if got != *want {
-                let _ = writeln!(wrong, "{tag}, level {level}: {got:?}, expected {want:?}");
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong}");
+    words_are(&programs);
 }
 
 /// A header with everything a key's record can hold, and a unit that uses

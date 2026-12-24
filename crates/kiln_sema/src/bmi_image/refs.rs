@@ -6786,6 +6786,33 @@ mod tests {
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
     }
 
+    /// The passed steps and the failed region of the deduction `t.keys[3]`.
+    fn add_deduction_passes(t: &mut RefsRec) {
+        // A passed `Deduction` step (WP-5001).
+        let pass = &t.keys[3];
+        t.key_passes.push(DelegRec {
+            kind: SubstKind::Deduction as u8,
+            linked: false,
+            attempt: false,
+            template: pass.template,
+            args: pass.args.clone(),
+            extra: DeductionExtra::new(DeductionStep::Signature, 1, 0).encode(),
+        });
+        let deduce = DeductionExtra::new(DeductionStep::Deduce, 1, 0).encode();
+        let rec = |extra| DelegRec {
+            kind: SubstKind::Deduction as u8,
+            linked: false,
+            attempt: false,
+            template: pass.template,
+            args: pass.args.clone(),
+            extra,
+        };
+        let (passed, failed) =
+            (rec(DeduceRegions::CALL.tag(deduce)), rec(DeduceRegion::TrailingReturn.tag(deduce)));
+        t.key_passes.push(passed);
+        t.key_fail_regions.push(failed);
+    }
+
     fn with_attempt_keys() -> Image {
         let mut img = template_sample();
         let deduction_template = u32::try_from(img.decls.len() - 1).unwrap();
@@ -6873,29 +6900,7 @@ mod tests {
             args: partial_args,
             extra: 0,
         });
-        // A passed `Deduction` step (WP-5001).
-        let pass = &t.keys[3];
-        t.key_passes.push(DelegRec {
-            kind: SubstKind::Deduction as u8,
-            linked: false,
-            attempt: false,
-            template: pass.template,
-            args: pass.args.clone(),
-            extra: DeductionExtra::new(DeductionStep::Signature, 1, 0).encode(),
-        });
-        let deduce = DeductionExtra::new(DeductionStep::Deduce, 1, 0).encode();
-        let rec = |extra| DelegRec {
-            kind: SubstKind::Deduction as u8,
-            linked: false,
-            attempt: false,
-            template: pass.template,
-            args: pass.args.clone(),
-            extra,
-        };
-        let (passed, failed) =
-            (rec(DeduceRegions::CALL.tag(deduce)), rec(DeduceRegion::TrailingReturn.tag(deduce)));
-        t.key_passes.push(passed);
-        t.key_fail_regions.push(failed);
+        add_deduction_passes(t);
         img
     }
 
