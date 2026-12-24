@@ -1698,7 +1698,11 @@ const EXPANSION_OPERATORS: &[OverloadedOperator] = &[
 /// /1.6). `switch`, `asm`, a coroutine keyword, `__builtin_offsetof` and
 /// `__builtin_va_arg` have a row only for the class they complete, or for
 /// the promise's initialization, which looks up class members only
-/// (WP-5819). Any other keyword is read as a lookup of any name.
+/// (WP-5819). `decltype` has one only as the type of a non-type template
+/// parameter (`template <decltype(e) V>`), for the class whose structure
+/// is checked. A trait that such a check runs, or whose operand is written
+/// `decltype(...)`, has a row of its own at its keyword, or one that names
+/// it (WP-5437). Any other keyword is read as a lookup of any name.
 #[allow(clippy::too_many_lines)] // One line per trait.
 fn type_query(word: Option<&str>) -> Anchor {
     let Some(word) = word else { return Anchor::No };
@@ -1831,7 +1835,8 @@ fn type_query(word: Option<&str>) -> Anchor {
 /// Whether the operator spelled at `loc` is one whose `type-query` row
 /// only completes the class behind a pointer or of an operand (`++`, `--`,
 /// `[]`, `?:`, a discarded `*p`; WP-5819): the built-in operator looks up
-/// nothing, and an overloaded one has an operator row.
+/// nothing, and an overloaded one has an operator row. A discarded result
+/// of an overloaded `*` is a call, which completes nothing here.
 fn completing_punctuator_at(sm: &SourceManager, loc: Loc) -> bool {
     let at = || {
         let (file, offset) = sm.offset_of(sm.spelling_loc(loc))?;

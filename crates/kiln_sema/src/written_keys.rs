@@ -1807,6 +1807,8 @@ pub(crate) enum FnSigKeyCapture {
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
+    /// [`Sema::set_omit_completion_places`].
+    omit_completion_places: bool,
     /// Prototype (WP-5127): the discarded-candidate use graph.
     pub(crate) dm: crate::discard_marks::UseGraph,
     /// Transient in-flight deduction-input provenance payloads awaiting
@@ -4759,6 +4761,15 @@ impl Sema<'_, '_> {
             .is_some_and(|i| self.key_scopes.attempt_collectors[i].holds_completions)
     }
 
+    /// `-fkiln-omit-completion-places-for-testing` (spec/driver.md): while
+    /// on, [`Self::completing_at`] runs its check without collecting the
+    /// choices, so they have no place unless an enclosing construct holds
+    /// them. This only takes a place away: a key can lose its certificate
+    /// and never gains one.
+    pub fn set_omit_completion_places(&mut self, on: bool) {
+        self.key_scopes.omit_completion_places = on;
+    }
+
     /// Runs `f`, a check at `loc` that needs a complete class although no
     /// type is written there: `++p` and `p[i]` on a pointer
     /// ([expr.pre.incr], [expr.sub]), the arms of `?:`, the condition of a
@@ -4770,7 +4781,10 @@ impl Sema<'_, '_> {
     pub(crate) fn completing_at<R>(&mut self, loc: Loc, f: impl FnOnce(&mut Self) -> R) -> R {
         // An instantiation replays a dependent operator with its row declared.
         let own = self.current_declared_performer().filter(|p| p.is_placed() && p.head() == loc);
-        if self.collector_holds_completions() || !self.push_attempt_collector() {
+        if self.key_scopes.omit_completion_places
+            || self.collector_holds_completions()
+            || !self.push_attempt_collector()
+        {
             return f(self);
         }
         let r = f(self);

@@ -552,7 +552,19 @@ static_assert(alignof(typename [: saved :]) == 16);
         .unwrap();
         std::fs::write(d.join("t.cpp"), "").unwrap();
         let written = "-fkiln-written-ref-keys";
-        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let omit = "-fkiln-omit-completion-places-for-testing";
+        let census = "-fkiln-dump-written-ref-census";
+        // Without the option the `++` holds the choice (WP-5819).
+        let o = ok(&d, &["-std=c++20", written, census, "-fsyntax-only", "-x", "c++", "h.h"]);
+        assert!(!o.stdout.contains("census-place-incomplete unplaced"), "{}", o.stdout);
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("census kind=partial ")
+                && l.contains(" unaccounted=0 ")
+                && l.contains(" certified=1")),
+            "{}",
+            o.stdout
+        );
+        ok(&d, &["-std=c++20", written, omit, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let name = "written-reference unplaced key charges";
         let why = "not used: written-reference unplaced key charges differ";
@@ -562,7 +574,7 @@ static_assert(alignof(typename [: saved :]) == 16);
             (with_identity_component(&pch, name, Some("0")), why),
         ] {
             std::fs::write(d.join("h.pch"), bytes).unwrap();
-            let args = ["-Xclang", "-fno-validate-pch", written, "-fkiln-dump-written-ref-census"];
+            let args = ["-Xclang", "-fno-validate-pch", written, omit, census];
             let o = ok(&d, &consume(&args));
             assert_eq!(note(&o), why);
             assert!(o.stdout.contains("census-place-incomplete unplaced 1\n"), "{}", o.stdout);

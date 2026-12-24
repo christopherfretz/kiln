@@ -1410,7 +1410,9 @@ effective value: `-std=`, the target triple, `-f[no-]exceptions`,
 `-f[no-]sized-deallocation`, `-f[no-]aligned-allocation` and
 `-fnew-alignment=` (WP-1485), `-ffreestanding`, `-f[no-]short-enums`
 (WP-1461), `-f[no-]reflection`,
-`-fkiln-reflection-mangling=` and `-fclang-compat=`. Options a unit is
+`-fkiln-reflection-mangling=` and `-fclang-compat=`. A module file built with
+the hidden `-fkiln-omit-completion-places-for-testing` has one more field,
+`completion-places` (WP-5819). Options a unit is
 isolated from (`-D`, `-I`, warnings) or that only affect the object file
 (`-O`, `-g`, `-fPIC`) are not part of it.
 

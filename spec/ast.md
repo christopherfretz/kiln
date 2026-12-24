@@ -23569,7 +23569,9 @@ special-member, type-trait, and partial-specialization match attempts:
   construct. In an instantiation the row is the specialization's, so each
   specialization has its own. Pointer `+`, `-`, `+=`, `-=` and a comparison
   of pointers still refuse the choice as `unswept:hook`. A completion no
-  site places stays `Unplaced`, a defect.
+  site places stays `Unplaced`, a defect. The hidden
+  `-fkiln-omit-completion-places-for-testing` (spec/driver.md) makes such a
+  key on purpose.
 - **Places of the other key kinds (WP-4981):** an `Alias`, `DefaultArg`,
   `Satisfaction` or `NttpType` key is placed by the same rule and the same
   sink as an attempt, so every key kind that can appear as a `Subst(k)` place
@@ -26022,8 +26024,10 @@ moved declaration. A `type-query` row is read by the keyword spelled at
 its location: `sizeof`, `alignof`, `__alignof`, `__datasizeof` and
 `typeid` complete types, and so do the tokens of §18.14.12 "Completions
 no type names" (`++`, `--`, `[`, `?`, `*`, `switch`, `asm`, a coroutine
-keyword): their built-in operator looks up nothing, and an overloaded one
-has an operator row. Every other trait reads types and classes
+keyword, `decltype` as the type of a non-type template parameter,
+`__builtin_offsetof`, `__builtin_va_arg`): their built-in operator looks up
+nothing, an overloaded one has an operator row, and a trait that the
+completion runs has its own row. Every other trait reads types and classes
 (their bits, layout, bases and fields), selects special members as class
 members, or forms an initialization (`__is_constructible`,
 `__is_convertible`, the reference-from-temporary traits), an assignment

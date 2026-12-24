@@ -350,3 +350,187 @@ fn check_modes(dir: &Path, level: &str, header: &str, placed: usize, image: bool
         assert_eq!(positions(&o.stdout), want, "{level}: module {flag:?}");
     }
 }
+
+const OMIT: &str = "-fkiln-omit-completion-places-for-testing";
+
+/// `unaccounted` and `cert` of each key of `dump`, in the order of the dump.
+fn accounts(dump: &str) -> Vec<(&str, u64, u64)> {
+    let number = |l: &str, name: &str| {
+        let (_, v) = l.split_once(name).unwrap();
+        v.split(' ').next().unwrap().parse().unwrap()
+    };
+    dump.lines()
+        .filter(|l| l.starts_with("keys  key=") && l.contains(" rows=") && l.contains(" cert="))
+        .map(|l| {
+            let key = l.split_once(" rows=").unwrap().0;
+            (key, number(l, " unaccounted="), number(l, " cert="))
+        })
+        .collect()
+}
+
+/// `-fkiln-omit-completion-places-for-testing` (spec/driver.md "Omitted
+/// completion places") takes the place of `++p`: the key loses its
+/// certificate, its `unaccounted` count rises by one, and nothing else in
+/// the dump changes but the row that held the place.
+#[test]
+fn the_testing_option_takes_one_place_away() {
+    let dir = scratch("completion_places_omitted");
+    let file = dir.join("t.cpp");
+    let text = "template <class T> struct F;\n\
+         template <class R> struct F<R()> { int x; };\n\
+         using G = F<int()>;\n\
+         int f(F<int()> &r) { return r.x; }\n\
+         void g(F<void()> *p) { ++p; }\n";
+    std::fs::write(&file, text).unwrap();
+    for level in LEVELS {
+        let compat = format!("-fclang-compat={level}");
+        let run = |extra: &[&str]| {
+            kiln(
+                &[&[&compat, DUMP[0], DUMP[1], DUMP[2]], extra, &[file.to_str().unwrap()]].concat(),
+            )
+        };
+        let (on, off) = (run(&[]), run(&[OMIT]));
+        assert!(on.ok, "{level}: {}", on.stderr);
+        assert!(!off.ok && off.stderr.contains("is marked PLACE_INCOMPLETE (unplaced)"));
+        let (mut placed, mut omitted) = (Vec::new(), Vec::new());
+        for (o, lines) in [(&on, &mut placed), (&off, &mut omitted)] {
+            lines.extend(o.stdout.lines().filter(|l| !l.contains("<void ()>")));
+        }
+        placed.retain(|l| !l.starts_with("token-less  5:24  type-query"));
+        assert_eq!(placed, omitted, "{level}");
+        let key = |o: &Out| -> Vec<String> {
+            let lines = o.stdout.lines().filter_map(|l| l.split_once("<void ()> "));
+            lines.map(|(_, l)| l.to_owned()).filter(|l| !l.starts_with("root[")).collect()
+        };
+        assert_eq!(
+            key(&on),
+            [
+                "rows=0 unaccounted=0 cert=1",
+                "place=tokenless:type-query@5:24",
+                "place=unplaced reason=unrecorded-selection"
+            ]
+        );
+        assert_eq!(
+            key(&off),
+            ["rows=0 unaccounted=1 cert=0", "place=unplaced", "unaccounted-place=1"]
+        );
+    }
+}
+
+/// Over every form: the option raises no certificate and lowers no count.
+#[test]
+fn the_testing_option_only_takes_places_away() {
+    let dir = scratch("completion_places_monotone");
+    let forms = forms();
+    let next = AtomicUsize::new(0);
+    let taken: usize = std::thread::scope(|s| {
+        let work = || {
+            let mut taken = 0;
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(f) = forms.get(i / 2) else { return taken };
+                if f.places[i % 2] == "-" {
+                    continue;
+                }
+                let text = program(f, Class::Selected, i % 2 == 1);
+                let file = dir.join(format!("f{i}.cpp"));
+                std::fs::write(&file, &text).unwrap();
+                for level in LEVELS {
+                    let compat = format!("-fclang-compat={level}");
+                    let args = [&compat, DUMP[0], DUMP[1], DUMP[2], file.to_str().unwrap()];
+                    let (on, off) = (kiln(&args), kiln(&[&args[..], &[OMIT]].concat()));
+                    let (a, b) = (accounts(&on.stdout), accounts(&off.stdout));
+                    assert_eq!(a.len(), b.len(), "{level}: {text}");
+                    for (x, y) in a.iter().zip(&b) {
+                        assert_eq!(x.0, y.0, "{level}: {text}");
+                        assert!(y.1 >= x.1 && y.2 <= x.2, "{level}: {x:?} {y:?}\n{text}");
+                    }
+                    taken += usize::from(a != b);
+                }
+            }
+        };
+        let workers: Vec<_> = (0..8).map(|_| s.spawn(work)).collect();
+        workers.into_iter().map(|w| w.join().unwrap()).sum()
+    });
+    assert!(taken > 0);
+}
+
+/// A program without such a completion has the same dump with the option.
+#[test]
+fn the_testing_option_changes_nothing_without_a_completion() {
+    let dir = scratch("completion_places_unchanged");
+    let file = dir.join("t.cpp");
+    let text = "template <class F> struct uf;\n\
+         template <class A> struct uf<A *> { int x; };\n\
+         template <class Q> struct D : uf<Q *> { uf<Q *> m; };\n\
+         int a(uf<int *> &r) { return r.x; }\n\
+         unsigned long b(uf<long *> *p) { return sizeof(*p); }\n\
+         template <class Q> int c(uf<Q *> *p) { return p->x; }\n\
+         int d(uf<char *> *p, D<short> &d) { return c(p) + d.x + d.m.x; }\n";
+    std::fs::write(&file, text).unwrap();
+    for level in LEVELS {
+        let compat = format!("-fclang-compat={level}");
+        let args = [&compat, DUMP[0], DUMP[1], DUMP[2], file.to_str().unwrap()];
+        let (on, off) = (kiln(&args), kiln(&[&args[..], &[OMIT]].concat()));
+        assert!(on.ok && off.ok, "{level}: {}{}", on.stderr, off.stderr);
+        assert!(positions(&on.stdout).iter().filter(|l| !l.contains("unplaced")).count() > 3);
+        assert_eq!(on.stdout, off.stdout, "{level}");
+    }
+}
+
+/// A PCH and a module file made with the option are not read without it, nor
+/// the reverse: the PCH's header is replayed, also with
+/// `-fno-validate-pch`, and the module file is refused. The answer is the
+/// reader's own.
+#[test]
+fn the_testing_option_is_part_of_the_stored_identity() {
+    let dir = scratch("completion_places_identity");
+    let path = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    let write = |n: &str, text: &str| {
+        std::fs::write(path(n), text).unwrap();
+        path(n)
+    };
+    let class = "template <class F> struct uf;\ntemplate <class A> struct uf<A *> { int x; };\n";
+    let fun = "inline void f(uf<int *> *p) { ++p; }\n";
+    let header = write("p.h", &format!("{class}{fun}"));
+    let empty = write("empty.cpp", "");
+    let user = write("use.cpp", "import m;\n");
+    let unit = write("m.cppm", &format!("export module m;\nexport {{\n{class}{fun}}}\n"));
+    let (pch, pcm) = (path("p.pch"), path("m.pcm"));
+    let import = format!("-fmodule-file=m={pcm}");
+    let refused = "written-reference completion places differ";
+    for level in LEVELS {
+        let compat = format!("-fclang-compat={level}");
+        let with = |omit: bool, args: &[&str]| {
+            let omit: &[&str] = if omit { &[OMIT] } else { &[] };
+            kiln(&[&[&compat, DUMP[1], "-v"], omit, args].concat())
+        };
+        for (writer, reader) in [(false, false), (false, true), (true, false), (true, true)] {
+            let what = format!("{level} writer={writer} reader={reader}");
+            let made = with(writer, &["-x", "c++-header", &header, "-o", &pch]);
+            assert!(made.ok, "{what}: {}", made.stderr);
+            for validate in [&[][..], &["-Xclang", "-fno-validate-pch"]] {
+                let args = [validate, &[DUMP[0], DUMP[2], "-include-pch", &pch, &empty]].concat();
+                let o = with(reader, &args);
+                assert_eq!(o.stderr.contains(refused), writer != reader, "{what}: {}", o.stderr);
+                let used = o.stderr.contains("matches; restoring it");
+                assert_eq!(used, writer == reader, "{what}: {}", o.stderr);
+                assert_eq!(bare(&o.stdout).is_some(), reader, "{what}: {}", o.stdout);
+                assert_eq!(o.ok, !reader, "{what}: {}", o.stderr);
+            }
+            for image in [&["-fkiln-bmi-image"][..], &[]] {
+                let made = with(writer, &[image, &["--precompile", &unit, "-o", &pcm]].concat());
+                assert!(made.ok, "{what}: {}", made.stderr);
+                let o = with(reader, &[image, &[DUMP[0], DUMP[2], &import, &user]].concat());
+                let mismatch = o.stderr.contains("due to a configuration mismatch");
+                assert_eq!(mismatch, writer != reader, "{what}: {}", o.stderr);
+                assert_eq!(o.stderr.contains(OMIT), writer != reader, "{what}: {}", o.stderr);
+                let read = o.stderr.contains("imported 'm' from its declaration image");
+                assert_eq!(read, writer == reader && !image.is_empty(), "{what}: {}", o.stderr);
+                if writer == reader {
+                    assert_eq!(bare(&o.stdout).is_some(), reader, "{what}: {}", o.stdout);
+                }
+            }
+        }
+    }
+}

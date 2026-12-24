@@ -175,6 +175,11 @@ pub struct ParseOptions {
     /// (`-fkiln-written-ref-marks`; spec/ast.md §18.17): off by default,
     /// effective only with `written_refs`.
     pub written_ref_marks: bool,
+    /// The choice made by a completion that no type names keeps no place
+    /// of its own (`Sema::completing_at`; the hidden
+    /// `-fkiln-omit-completion-places-for-testing`, spec/driver.md): off
+    /// by default.
+    pub omit_completion_places: bool,
     /// What the use graph of the discarded-only marks does
     /// (spec/ast.md §18.14.14): marks by default; the hidden driver
     /// switches turn it off or run a pass of the two-pass check.
@@ -339,6 +344,7 @@ impl Default for ParseOptions {
             written_refs: false,
             written_ref_keys: false,
             written_ref_marks: false,
+            omit_completion_places: false,
             discard_check: kiln_sema::DiscardCheck::Marks,
             static_init_facts: false,
             fn_names: false,
@@ -624,6 +630,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.set_fault_no_boundary(opts.fault_no_boundary);
     s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     s.set_written_ref_marks(opts.written_ref_marks);
+    s.set_omit_completion_places(opts.omit_completion_places);
     s.set_discard_check(opts.discard_check.clone());
     s.ast.static_init_facts = opts.static_init_facts;
     if opts.odr_uses || opts.verify_odr_uses {
@@ -1100,6 +1107,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.set_fault_no_boundary(opts.fault_no_boundary);
     p.s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     p.s.set_written_ref_marks(opts.written_ref_marks);
+    p.s.set_omit_completion_places(opts.omit_completion_places);
     p.s.set_discard_check(opts.discard_check.clone());
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;

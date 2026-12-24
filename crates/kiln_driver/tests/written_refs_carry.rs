@@ -20632,11 +20632,27 @@ export void noninline_check() {
     }
 }
 
-/// A key-only partial match (`F<void ()>`) that no site places: the operand
-/// of `++` is completed with no performer open (WP-5819).
+/// A key-only partial match (`F<void ()>`) that no site places with
+/// [`OMIT_COMPLETION_PLACES`]; without it, the choice is at the `++`
+/// (WP-5819).
 const WP5838_UNPLACED: &str = "template <class T> struct F;\n\
      template <class R> struct F<R()> { int x; };\n\
      void g(F<void()> *p) { ++p; }\n";
+
+/// The testing option that takes the place of `++p`'s completion away
+/// (spec/driver.md "Omitted completion places").
+const OMIT_COMPLETION_PLACES: &str = "-fkiln-omit-completion-places-for-testing";
+
+/// Without the option, the key of [`WP5838_UNPLACED`] has its place and its
+/// certificate.
+fn wp5838_placed_without_the_option(dir: &Path, flags: &[&str], unit: &[&str]) {
+    let dump = ["-fkiln-written-ref-keys", "-fkiln-dump-written-refs", "-fsyntax-only"];
+    let o = kiln(dir, &[flags, &dump, unit].concat());
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains("<void ()> place=tokenless:type-query@"), "{}", o.stdout);
+    let lines = wp5838_lines(&o.stdout, "F");
+    assert_eq!(lines[0], "<void ()> rows=0 unaccounted=0 cert=1", "{lines:#?}");
+}
 
 /// The lines of `dump` about the partial matches of class template `name`,
 /// without file names.
@@ -20678,7 +20694,7 @@ fn a_bare_missing_place_is_in_the_account_in_every_mode() {
             format!("export module m;\nexport {{\n{WP5838_UNPLACED}}}\n"),
         )
         .unwrap();
-        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys", OMIT_COMPLETION_PLACES];
         let run = |extra: &[&str]| kiln(&dir, &[&base[..], extra].concat());
         let ok = |extra: &[&str]| {
             let o = run(extra);
@@ -20686,6 +20702,7 @@ fn a_bare_missing_place_is_in_the_account_in_every_mode() {
             o
         };
         let dump = "-fkiln-dump-written-refs";
+        wp5838_placed_without_the_option(&dir, &["-std=c++20", compat], &["-x", "c++", "p.h"]);
 
         let plain =
             ok(&["-fkiln-dump-written-ref-census", "-fsyntax-only", "-x", "c++", "p.h"]).stdout;
@@ -20736,8 +20753,16 @@ fn an_image_without_the_charge_of_a_missing_place_is_replayed() {
             format!("export module m;\nexport {{\n{WP5838_UNPLACED}}}\n"),
         )
         .unwrap();
-        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys", "-fkiln-bmi-image", "-v"];
+        let base = [
+            "-std=c++20",
+            compat,
+            "-fkiln-written-ref-keys",
+            OMIT_COMPLETION_PLACES,
+            "-fkiln-bmi-image",
+            "-v",
+        ];
         let run = |extra: &[&str]| kiln(&dir, &[&base[..], extra].concat());
+        wp5838_placed_without_the_option(&dir, &["-std=c++20", compat], &["m.cppm"]);
         let o = run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
         assert_eq!(o.code, 0, "{}", o.stderr);
         assert!(o.stderr.contains("with a declaration image"), "{}", o.stderr);
@@ -20886,7 +20911,15 @@ fn a_reader_of_a_key_with_a_bare_missing_place_is_charged_once() {
     std::fs::write(dir.join("p.h"), src).unwrap();
     std::fs::write(dir.join("empty.cpp"), "").unwrap();
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys", OMIT_COMPLETION_PLACES];
+        let placed = kiln(
+            &dir,
+            &[&base[..3], &["-fkiln-dump-written-refs", "-fsyntax-only", "-x", "c++", "p.h"]]
+                .concat(),
+        );
+        assert_eq!(placed.code, 0, "{}", placed.stderr);
+        assert_eq!(placed.stdout.matches(" place=tokenless:type-query@").count(), 3);
+        assert!(!placed.stdout.contains(" cert=0"), "{}", placed.stdout);
         let made = kiln(&dir, &[&base[..], &["-x", "c++-header", "p.h", "-o", "p.pch"]].concat());
         assert_eq!(made.code, 0, "{}", made.stderr);
         for unit in [&["-x", "c++", "p.h"][..], &["-include-pch", "p.pch", "empty.cpp"]] {

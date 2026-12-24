@@ -615,6 +615,8 @@ fn excluded(args: &Args) -> Args {
         no_crash_diagnostics: d.no_crash_diagnostics,
         crash_diagnostics_dir: d.crash_diagnostics_dir,
         crash_for_testing: d.crash_for_testing,
+        // In C++ a component of its own, compared by name.
+        omit_completion_places: d.omit_completion_places,
         // A library entry's (which refuses `-include-pch`).
         env: d.env,
         no_side_outputs: d.no_side_outputs,
@@ -824,6 +826,12 @@ const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 const UNPLACED_CHARGES: &str = "written-reference unplaced key charges";
 const UNPLACED_CHARGE_POLICY: &str = "1";
 
+/// The producer ran with `-fkiln-omit-completion-places-for-testing`
+/// (WP-5819), whose keys lack places. Only such a producer has the
+/// component, and only a consumer with the option reads its snapshot.
+const COMPLETION_PLACES: &str = "written-reference completion places";
+const COMPLETION_PLACES_OMITTED: &str = "omitted for testing";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -872,6 +880,9 @@ fn identity_and_list(
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
         add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
         add(UNPLACED_CHARGES, UNPLACED_CHARGE_POLICY.to_owned());
+        if args.omit_completion_places {
+            add(COMPLETION_PLACES, COMPLETION_PLACES_OMITTED.to_owned());
+        }
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1520,6 +1531,12 @@ fn snapshot_head(
     }
     if let Some(why) = cxx_policy_difference(&id, std) {
         return Err((Refusal::configuration(why), false));
+    }
+    let omitted = component(&id, COMPLETION_PLACES);
+    if omitted
+        != (std.cplusplus && args.omit_completion_places).then_some(COMPLETION_PLACES_OMITTED)
+    {
+        return Err((Refusal::configuration("written-reference completion places differ"), false));
     }
     if args.records_odr_uses() && component(&id, ODR_USE_RECORDS) != Some(ODR_USE_RECORDS_VERSION) {
         return Err((Refusal::configuration("odr-use records differ"), false));
