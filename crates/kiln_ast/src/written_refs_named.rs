@@ -124,6 +124,9 @@ impl Walk<'_> {
             DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm => {}
             DeclKind::TemplateTemplateParm => self.parm_defaults(first),
             DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
+                // No type name gets here: lookup through a using-declaration
+                // gives the type of its target, and Sema makes no `Using`
+                // type.
                 let target = ast.strip_shadow(d);
                 let ctx = ast.decls.get(d).ctx().map_or(0, |c| ast.first(c).raw());
                 self.out.extend([Tag::Through as u32, ctx]);

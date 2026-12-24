@@ -360,6 +360,8 @@ fn a_record_of_a_pch_is_compared_by_position() {
 
 /// The record of a module's declaration image against a later run of the
 /// importer, and two runs inside the image.
+/// `kiln++ -v`, which says whether the image was used, is a run of its own on
+/// the files and arguments of the parse.
 #[test]
 fn a_record_of_a_module_image_is_compared_by_position() {
     let dir = scratch("spelling-image");
@@ -605,6 +607,8 @@ fn a_member_templates_parameter_survives_a_pch() {
 /// The same with the first run, or both, in a module. A class template with
 /// such a member gets no declaration image and is replayed; the function
 /// templates are read from the image.
+/// `kiln++ -v`, which says whether the image was used, is a run of its own on
+/// the files and arguments of the parse.
 #[test]
 fn a_member_templates_parameter_survives_a_module() {
     let dir = scratch("spelling-members-module");
@@ -627,7 +631,7 @@ fn a_member_templates_parameter_survives_a_module() {
             let v = ["-fkiln-written-ref-keys", "-v", "-fsyntax-only", "-fmodule-file=m=m.pcm"];
             let v = kiln(&dir, &[&base[..], &v, &["u.cpp"]].concat());
             let note = "imported 'm' from its declaration image";
-            assert!(v.stderr.contains(note) || !image, "{decls}: {}", v.stderr);
+            assert_eq!(v.stderr.contains(note), image, "{decls}: {}", v.stderr);
             let pcm = format!("-fmodule-file=m={}", dir.join("m.pcm").display());
             let user_file = dir.join("u.cpp");
             let args = ["-fsyntax-only", pcm.as_str(), user_file.to_str().unwrap()];
@@ -1101,6 +1105,8 @@ fn a_record_of_a_pch_names_its_declarations() {
 /// Imports the modules `names`, each built from `<name>.cppm`, into a unit
 /// with `user`: its records, and whether every module had a declaration
 /// image and was read from it (without one it is replayed).
+/// `kiln++ -v`, which says that, is a run of its own on the files and arguments
+/// of the parse that gives the records.
 fn import(
     dir: &Path,
     compat: &str,
@@ -1155,8 +1161,11 @@ fn a_record_of_a_module_image_names_its_declarations() {
             }
         }
     }
-    // These modules get no declaration image and are replayed; the other
-    // kinds are read from it.
+    // These kinds are not tested through an image, since the writer makes
+    // none: "a dependent written name outside the image's bodies" (sizeof,
+    // noexcept, variable template), "a requires-expression in a type", "an
+    // expression the image does not carry yet" (offsetof). Their modules are
+    // replayed. Every other kind is read from the image.
     assert_eq!(
         replayed,
         [
