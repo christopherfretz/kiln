@@ -1,0 +1,547 @@
+//! The mark of an instantiated variable whose verdict was taken at the end
+//! of the translation unit ([`StaticInitFact::late`], spec/ast.md §25.1
+//! "The limit", WP-5584).
+//!
+//! Such a variable has earlier points of instantiation too ([temp.point]),
+//! and another compiler may decide it at the first. Its *constant* is
+//! marked when its initializer can reach something declared or defined
+//! after that point ([`kiln_ast::dump::reaches_late`]). For this every
+//! reference to an instantiated function or variable is recorded while the
+//! unit records the facts: with the place in the source where nothing
+//! instantiated made it, else with the instantiation that made it, so that
+//! a definition is first needed where the first chain of instantiations
+//! leading to it starts.
+//!
+//! [`StaticInitFact::late`]: kiln_ast::static_init::StaticInitFact::late
+
+use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, PayloadClass};
+use kiln_ast::dump::{Late, reaches_late};
+use kiln_ast::expr::ExprKind;
+use kiln_ast::ids::ArgListId;
+use kiln_ast::templates::SpecKind;
+use kiln_ast::{Ast, DeclId, ExprId};
+use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::{Loc, SourceManager};
+
+use crate::Sema;
+use crate::implicit_fallthrough::before_in_tu;
+
+/// How many nodes the walk of one initializer visits before it gives up
+/// (marked).
+const REACH_BUDGET: u32 = 200_000;
+
+/// Where a definition is needed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Need {
+    /// The place in the source.
+    loc: Loc,
+    /// The number of declarations then.
+    clock: u32,
+    /// The innermost class or enumeration being defined there. It and those
+    /// around it are incomplete, and the bodies of their member functions
+    /// are not parsed yet.
+    open: Option<DeclId>,
+}
+
+/// What [`Sema::note_need`] records while the unit records the
+/// static-initialization facts (all by first declaration).
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+pub(crate) struct Needs {
+    /// The first reference that no instantiation made.
+    roots: FxHashMap<DeclId, Need>,
+    /// The references made in an instantiated definition, by it.
+    uses: FxHashSet<(DeclId, DeclId)>,
+    /// The definitions used so.
+    used: FxHashSet<DeclId>,
+    /// The needs of a precompiled header, which records none, are taken
+    /// over ([`Sema::take_prefix_needs`]).
+    prefix: bool,
+    /// The definition the drain at the end of the unit instantiates.
+    current: Option<DeclId>,
+    /// The variables whose initialization was decided in the drain.
+    late: FxHashSet<DeclId>,
+    /// For an entity whose substitution or unevaluated operand looked a
+    /// name up by argument-dependent lookup, the latest declaration found.
+    adl: FxHashMap<DeclId, u32>,
+    /// The latest declaration found so in the satisfaction check that is
+    /// running.
+    checked: u32,
+    /// The same for every check made, whose answer is kept (0 for none).
+    satisfied: FxHashMap<(DeclId, ArgListId), u32>,
+    /// The number of declarations a precompiled header left (0 without one).
+    prefix_len: u32,
+    /// The first need of everything needed, once settled.
+    first: Option<FxHashMap<DeclId, Need>>,
+}
+
+impl Needs {
+    /// Whether no definition is being instantiated.
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.current.is_none()
+    }
+}
+
+impl Sema<'_, '_> {
+    /// Whether the needs of instantiated definitions are recorded.
+    #[inline]
+    fn notes_needs(&self) -> bool {
+        self.ast.static_init_facts && !self.ast.lang_c
+    }
+
+    /// Whether `d` is an implicit or explicit instantiation, not written in
+    /// the source, or a special member the compiler defines.
+    fn is_generated(&self, d: DeclId) -> bool {
+        let first = self.ast.first(d);
+        spec_kind(&self.ast, first).is_some_and(|k| k != SpecKind::ExplicitSpecialization)
+            || self.ast.decls.get(first).has(DeclFlags::IMPLICIT)
+            || self.ast.decls.function(first).is_some_and(|f| f.spec.defaulted() != Defaulted::No)
+    }
+
+    /// The outermost function around `d`.
+    fn outermost_function(&self, d: DeclId) -> Option<DeclId> {
+        let mut out = None;
+        let mut c = Some(d);
+        while let Some(x) = c {
+            let n = self.ast.decls.get(x);
+            if n.kind().is_function() {
+                out = Some(self.ast.first(x));
+            }
+            c = n.ctx();
+        }
+        out
+    }
+
+    /// Whether `d` is declared inside class `c`.
+    fn is_inside(&self, d: DeclId, c: DeclId) -> bool {
+        let c = self.ast.first(c);
+        let mut x = self.ast.decls.get(d).ctx();
+        while let Some(y) = x {
+            if self.ast.first(y) == c {
+                return true;
+            }
+            x = self.ast.decls.get(y).ctx();
+        }
+        false
+    }
+
+    /// The instantiated definition being made, by first declaration.
+    fn need_maker(&self) -> Option<DeclId> {
+        self.func
+            .as_ref()
+            .and_then(|s| self.outermost_function(s.decl))
+            .filter(|&f| self.is_generated(f))
+            .or(self.vis_namespaces.needs.current)
+    }
+
+    /// `d` (a function, a variable, or the class of a used vtable) is
+    /// referenced at `loc`.
+    pub(crate) fn note_need(&mut self, d: DeclId, loc: Loc) {
+        if self.notes_needs() {
+            self.note_need_slow(d, loc);
+        }
+    }
+
+    /// The default argument of parameter `p`, or the default member
+    /// initializer of field `p`, is used at `loc`: what it names is needed
+    /// there too. The argument is built once, so only its first use refers
+    /// to that otherwise.
+    pub(crate) fn note_default_needs(&mut self, p: DeclId, loc: Loc) {
+        if self.notes_needs() && !self.in_template() {
+            self.note_default_needs_slow(p, loc);
+        }
+    }
+
+    #[cold]
+    fn note_default_needs_slow(&mut self, p: DeclId, loc: Loc) {
+        let mut seen: FxHashSet<DeclId> = FxHashSet::default();
+        let mut defaults = vec![p];
+        let mut stack = Vec::new();
+        while let Some(p) = defaults.pop() {
+            if !seen.insert(p) {
+                continue;
+            }
+            let named = self.deferred_default_arg_uses(p).unwrap_or_default();
+            let mut named: Vec<DeclId> = named.iter().map(|&(d, _)| d).collect();
+            stack.extend(self.default_arg_or_init(p));
+            while let Some(x) = stack.pop() {
+                match self.ast.exprs.get(x).kind() {
+                    ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                        named.push(self.ast.exprs.decl(x));
+                    }
+                    ExprKind::CXXDefaultArgExpr => {
+                        defaults.push(self.ast.exprs.default_arg_param(x));
+                    }
+                    ExprKind::CXXDefaultInitExpr => {
+                        defaults.push(self.ast.exprs.default_init_field(x));
+                    }
+                    _ => {}
+                }
+                self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+            }
+            for d in named {
+                let kind = self.ast.decls.get(d).kind();
+                if kind == DeclKind::Var || kind.is_function() {
+                    self.note_need_slow(d, loc);
+                }
+            }
+        }
+    }
+
+    /// This unit goes on from the snapshot of a precompiled header, which
+    /// does not hold the header's needs.
+    pub(crate) fn note_restored_prefix(&mut self) {
+        self.vis_namespaces.needs.prefix_len = self.decl_clock();
+    }
+
+    /// What a precompiled header left to instantiate at the end of the unit
+    /// is needed there, before everything the unit itself declares.
+    fn take_prefix_needs(&mut self) {
+        if std::mem::replace(&mut self.vis_namespaces.needs.prefix, true)
+            || self.vis_namespaces.needs.prefix_len == 0
+        {
+            return;
+        }
+        let pending = self.inst.pending.iter().map(|p| (p.decl, p.poi));
+        let vtables = self.vtable_uses.iter().map(|u| (u.class, u.loc));
+        for (d, loc) in pending.chain(vtables) {
+            let need = Need { loc, clock: 0, open: None };
+            self.vis_namespaces.needs.roots.insert(self.ast.first(d), need);
+        }
+    }
+
+    #[cold]
+    fn note_need_slow(&mut self, d: DeclId, loc: Loc) {
+        self.take_prefix_needs();
+        let d = self.ast.first(d);
+        if self.ast.decls.record(d).is_none() && !self.is_generated(d) {
+            return;
+        }
+        if let Some(m) = self.need_maker() {
+            let needs = &mut self.vis_namespaces.needs;
+            let current = needs.current;
+            if m != d && needs.uses.insert((m, d)) {
+                needs.used.insert(d);
+            }
+            // A function defined where only its type was asked for (a
+            // deduced return type): nothing referenced it before.
+            if needs.used.contains(&m) || needs.roots.contains_key(&m) || current == Some(m) {
+                return;
+            }
+            match current {
+                Some(c) => {
+                    needs.uses.insert((c, m));
+                    needs.used.insert(m);
+                }
+                None => self.note_root(m, loc),
+            }
+            return;
+        }
+        self.note_root(d, loc);
+    }
+
+    /// The number of declarations now.
+    fn decl_clock(&self) -> u32 {
+        u32::try_from(self.ast.decls.len()).unwrap_or(0)
+    }
+
+    /// `d` is needed at `loc`, by nothing instantiated.
+    fn note_root(&mut self, d: DeclId, loc: Loc) {
+        if self.vis_namespaces.needs.roots.contains_key(&d) {
+            return;
+        }
+        let mut open = self
+            .suspended_defining
+            .iter()
+            .chain(&self.defining)
+            .copied()
+            .rfind(|&c| !self.is_generated(c));
+        if let Some(e) = self.enums.last().map(|e| e.decl)
+            && !self.is_generated(e)
+            && open.is_none_or(|c| self.is_inside(e, c))
+        {
+            open = Some(e);
+        }
+        let need = Need {
+            loc: self.inst.stack.own_frames().first().map_or(loc, |f| f.poi),
+            clock: self.decl_clock(),
+            open,
+        };
+        self.vis_namespaces.needs.roots.insert(d, need);
+    }
+
+    /// The drain at the end of the unit starts on `d`'s definition (a used
+    /// vtable's class); returns what [`Self::leave_need`] restores.
+    pub(crate) fn enter_need(&mut self, d: DeclId) -> Option<DeclId> {
+        if !self.notes_needs() {
+            return None;
+        }
+        self.take_prefix_needs();
+        let d = self.ast.first(d);
+        self.vis_namespaces.needs.current.replace(d)
+    }
+
+    /// The end of what [`Self::enter_need`] started.
+    pub(crate) fn leave_need(&mut self, outer: Option<DeclId>) {
+        self.vis_namespaces.needs.current = outer;
+    }
+
+    /// The initialization of `v` is decided now.
+    pub(crate) fn note_settled(&mut self, v: DeclId) {
+        if self.inst.at_end_of_tu && self.notes_needs() {
+            let first = self.ast.first(v);
+            let needs = &mut self.vis_namespaces.needs;
+            needs.late.insert(first);
+            // One that only a constraint names: it is needed here.
+            if !needs.roots.contains_key(&first) && !needs.used.contains(&first) {
+                self.note_need_slow(v, self.ast.decls.get(v).loc());
+            }
+        }
+    }
+
+    /// Argument-dependent lookup added `found`, in an operand that is not
+    /// evaluated or in a substitution: whether the enclosing
+    /// instantiations succeed, and which overload they choose, can depend
+    /// on them, although nothing they evaluate names them.
+    pub(crate) fn note_adl_candidates(&mut self, found: &[(DeclId, DeclId)]) {
+        if !self.notes_needs() || self.unevaluated == 0 && !self.inst.stack.is_sfinae() {
+            return;
+        }
+        if let Some(at) = found.iter().map(|&(d, _)| self.ast.first(d).index()).max() {
+            self.note_found(at);
+        }
+    }
+
+    /// What is instantiated now depends on the declaration numbered `at`.
+    fn note_found(&mut self, at: u32) {
+        let frames = self.inst.stack.own_frames().iter().map(|f| self.ast.first(f.entity));
+        let makers: Vec<DeclId> = frames.collect();
+        let needs = &mut self.vis_namespaces.needs;
+        needs.checked = at.max(needs.checked);
+        for m in makers {
+            let last = needs.adl.entry(m).or_insert(0);
+            *last = at.max(*last);
+        }
+    }
+
+    /// A satisfaction check starts; returns what
+    /// [`Self::leave_satisfaction`] takes.
+    pub(crate) fn enter_satisfaction(&mut self) -> u32 {
+        std::mem::take(&mut self.vis_namespaces.needs.checked)
+    }
+
+    /// The satisfaction check `key` ends.
+    pub(crate) fn leave_satisfaction(&mut self, key: (DeclId, ArgListId), outer: u32) {
+        if self.notes_needs() {
+            self.take_prefix_needs();
+            let needs = &mut self.vis_namespaces.needs;
+            needs.satisfied.insert(key, needs.checked);
+            needs.checked = outer.max(needs.checked);
+        }
+    }
+
+    /// The kept answer of the satisfaction check `key` is used: what it
+    /// depends on, the current instantiations depend on too. One without a
+    /// record comes from the precompiled header.
+    pub(crate) fn note_satisfaction_reused(&mut self, key: (DeclId, ArgListId)) {
+        if self.notes_needs() {
+            self.take_prefix_needs();
+            let needs = &self.vis_namespaces.needs;
+            let at = needs.satisfied.get(&key).copied();
+            let at = at.unwrap_or(needs.prefix_len.saturating_sub(1));
+            if at > 0 {
+                self.note_found(at);
+            }
+        }
+    }
+
+    /// Whether variable `v`, whose word is *constant* with initializer `e`,
+    /// gets the mark.
+    pub(crate) fn decided_late(&mut self, v: DeclId, e: ExprId) -> bool {
+        let first = self.ast.first(v);
+        if !self.vis_namespaces.needs.late.contains(&first) {
+            return false;
+        }
+        let maker = self.outermost_function(first).unwrap_or(first);
+        let needs = &mut self.vis_namespaces.needs;
+        let all = needs.first.get_or_insert_with(|| first_needs(&needs.roots, &needs.uses));
+        // One without a need, or without a place in the source, is not known
+        // to come before anything: marked.
+        let Some(&need) = all.get(&maker).filter(|n| n.loc.is_valid()) else { return true };
+        let needs = &self.vis_namespaces.needs;
+        if [first, maker].iter().any(|d| needs.adl.get(d).is_some_and(|&at| at >= need.clock)) {
+            return true;
+        }
+        let sm = self.diags.sm();
+        let own = (self.ast.decls.get(v).loc(), self.ast.end_loc(e));
+        // Not before the variable's own definition is seen.
+        // What a precompiled header needed first, and where, is not known:
+        // the place of what it left to instantiate can be a later one. The
+        // variable's own definition comes before all of them.
+        let prefix_len = needs.prefix_len;
+        let lost = need.clock == 0 || first.index().min(maker.index()) < prefix_len;
+        // Neither is before the other in different trees of included files
+        // (`-include`): the need decides.
+        let after = lost || before_in_tu(sm, need.loc, own.1) && !before_in_tu(sm, own.1, need.loc);
+        let from = if after { own.1 } else { need.loc };
+        // Then a class is still open only around the definition.
+        let mut open = Vec::new();
+        let mut at = if lost { Some(first) } else { need.open };
+        while let Some(c) = at {
+            let n = self.ast.decls.get(c);
+            let class = matches!(n.kind().payload(), PayloadClass::Record | PayloadClass::Enum);
+            if class && (!after || self.is_inside(first, c)) {
+                open.push(self.ast.first(c));
+            }
+            at = n.ctx();
+        }
+        let mut late = LateAt {
+            ast: &self.ast,
+            sm,
+            from,
+            text: open.last().map_or(from, |&c| self.ast.decls.get(c).loc()),
+            open,
+            own,
+            clock: if lost { 0 } else { need.clock },
+            prefix_len: if lost { prefix_len } else { 0 },
+            adl: &needs.adl,
+            last: (Loc::INVALID, false),
+        };
+        reaches_late(&self.ast, first, e, REACH_BUDGET, &mut late)
+    }
+}
+
+/// How `first`, a first declaration, was instantiated or specialized.
+pub(crate) fn spec_kind(ast: &Ast, first: DeclId) -> Option<SpecKind> {
+    match ast.spec_info(first) {
+        Some((_, i)) => Some(i.kind),
+        None => ast.member_spec_info(first).map(|(_, i)| i.kind),
+    }
+}
+
+/// The first need of every definition: of all chains of `uses` that lead to
+/// it, the one that starts at the earliest of `roots`.
+fn first_needs(
+    roots: &FxHashMap<DeclId, Need>,
+    uses: &FxHashSet<(DeclId, DeclId)>,
+) -> FxHashMap<DeclId, Need> {
+    let mut order: Vec<(DeclId, Need)> = roots.iter().map(|(&d, &n)| (d, n)).collect();
+    order.sort_by_key(|&(d, n)| (n.clock, d));
+    let mut by_maker: Vec<(DeclId, DeclId)> = uses.iter().copied().collect();
+    by_maker.sort_unstable();
+    let mut first = FxHashMap::default();
+    let mut todo = Vec::new();
+    for (root, need) in order {
+        todo.push(root);
+        while let Some(d) = todo.pop() {
+            if first.contains_key(&d) {
+                continue;
+            }
+            first.insert(d, need);
+            let at = by_maker.partition_point(|&(m, _)| m < d);
+            todo.extend(by_maker[at..].iter().take_while(|&&(m, _)| m == d).map(|&(_, u)| u));
+        }
+    }
+    first
+}
+
+/// What comes after a variable's first point of instantiation.
+struct LateAt<'a> {
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    /// The declarations in the source from here on.
+    from: Loc,
+    /// The expressions and function bodies in the source from here on: the
+    /// beginning of the outermost of `open`, which are parsed at its end.
+    text: Loc,
+    /// The classes and enumerations then being defined.
+    open: Vec<DeclId>,
+    /// The variable's own definition, up to the end of its initializer.
+    own: (Loc, Loc),
+    /// The declarations from this index on, for one that is imported or
+    /// not in the same tree of included files as `from`.
+    clock: u32,
+    /// What is instantiated below this index is a precompiled header's: what
+    /// argument-dependent lookup found for it is not known.
+    prefix_len: u32,
+    adl: &'a FxHashMap<DeclId, u32>,
+    /// The last answer.
+    last: (Loc, bool),
+}
+
+impl LateAt<'_> {
+    /// Whether `l` is in the variable's own definition.
+    fn in_own(&self, l: Loc) -> bool {
+        !before_in_tu(self.sm, l, self.own.0)
+            && (before_in_tu(self.sm, l, self.own.1) || l == self.own.1)
+    }
+}
+
+impl Late for LateAt<'_> {
+    fn loc(&mut self, l: Loc) -> bool {
+        if self.last.0 != l {
+            let sm = self.sm;
+            let late = !before_in_tu(sm, l, self.text) && !self.in_own(l);
+            self.last = (l, late);
+        }
+        self.last.1
+    }
+
+    fn decl(&mut self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let first = ast.first(d);
+        if self.adl.get(&first).is_some_and(|&at| at >= self.clock) {
+            return true;
+        }
+        // A function declared elsewhere and defined by a friend declaration
+        // of an instantiated class, which this did not need.
+        if first != d
+            && let Some(l) = ast.decls.lexical_ctx(d)
+            && Some(l) != ast.decls.get(d).ctx()
+            && ast.decls.record(l).is_some()
+            && (ast.spec_info(ast.first(l)).is_some()
+                || ast.member_spec_info(ast.first(l)).is_some())
+        {
+            return true;
+        }
+        // One written in the source was declared then or not, wherever: a
+        // member function's body sees the whole class. An implicit member
+        // comes with its class.
+        let written = match ast.decls.get(d).ctx() {
+            Some(c)
+                if ast.decls.get(d).has(DeclFlags::IMPLICIT) && ast.decls.record(c).is_some() =>
+            {
+                c
+            }
+            _ => d,
+        };
+        if self.open.contains(&ast.first(written)) {
+            return true;
+        }
+        let generated = |d| ast.spec_info(d).is_some() || ast.member_spec_info(d).is_some();
+        if first.index() < self.prefix_len && generated(first) {
+            return true;
+        }
+        if written.index() < self.clock && !generated(ast.first(written)) {
+            return false;
+        }
+        let l = ast.decls.get(d).loc();
+        // The location does not tell for another tree of included files (a
+        // precompiled header's, `-include`'s): there each precedes.
+        // One without a pattern of its own (a closure type) is written in
+        // the pattern of what it is declared in, an explicit specialization
+        // where it stands.
+        let mut pattern = None;
+        let mut at = Some(d);
+        while let Some(x) = at
+            && pattern.is_none()
+            && spec_kind(ast, ast.first(x)) != Some(SpecKind::ExplicitSpecialization)
+        {
+            pattern = ast.instantiated_from(x);
+            at = ast.decls.get(x).ctx();
+        }
+        let pattern = pattern.unwrap_or(d);
+        !before_in_tu(self.sm, l, self.from)
+            // Neither before the other.
+            || pattern.index() >= self.clock && before_in_tu(self.sm, self.from, l)
+    }
+}

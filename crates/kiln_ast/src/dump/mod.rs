@@ -22,6 +22,7 @@
 pub(crate) mod attrs;
 mod names;
 mod pretty;
+mod reached;
 
 use std::fmt::Write as _;
 use std::io;
@@ -30,6 +31,7 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 pub use names::AstNames;
 pub use pretty::pretty_function;
+pub use reached::{Late, reaches_late};
 
 use crate::Ast;
 use crate::attr::AttrKind;
@@ -1694,6 +1696,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 if let Some(x) = f.destruction {
                     self.line.push_str(" static-destroy=");
                     self.line.push_str(x.name());
+                }
+                if f.late {
+                    self.line.push_str(" static-init-late");
                 }
             }
         } else if let Some(p) = decls.param(d) {

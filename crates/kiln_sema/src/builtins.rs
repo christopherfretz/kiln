@@ -4231,6 +4231,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         ctx: DeclId,
     ) {
+        self.note_default_needs(field, loc);
         self.queue_default_arg_uses(field);
         let kinds = self.default_arg_srcloc_kinds(field);
         if kinds != 0 {

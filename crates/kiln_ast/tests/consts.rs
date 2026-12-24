@@ -826,8 +826,10 @@ fn malformed_images_are_rejected() {
     malformed(&mut st, img(&z, &[r(8, n)], &[p(0, 9)], &[])); // padding over reloc start
     malformed(&mut st, img(&z, &[], &[], &[u(4, 1), u(0, 1)])); // unsorted unions
     malformed(&mut st, img(&z, &[], &[], &[u(0, 1), u(0, 1)])); // duplicate
-    malformed(&mut st, img(&z, &[], &[], &[u(32, 1)])); // out of bounds
-    // The well-formed neighbours are accepted.
+    malformed(&mut st, img(&z, &[], &[], &[u(33, 1)])); // out of bounds
+    // The well-formed neighbours are accepted, one of them a union of size 0
+    // at the end of the object.
+    st.push_aggregate(img(&z, &[], &[], &[u(32, 1)])).unwrap();
     st.push_aggregate(img(
         &z,
         &[r(0, n), r(8, n)],

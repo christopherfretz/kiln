@@ -452,7 +452,7 @@ pub enum AttrArg {
 /// The state of an enumeration whose body is being processed.
 #[derive(Clone, Debug)]
 pub struct EnumBuild {
-    decl: DeclId,
+    pub(crate) decl: DeclId,
     /// The context current where the definition began, restored at `}` (WP-3874).
     outer: DeclId,
     /// The fixed underlying type, if any.
