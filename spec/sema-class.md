@@ -306,6 +306,32 @@ WP-5928, `class.friend/friend-spec-constexpr-{instantiated,uninstantiated}.cpp`,
 `class.friend/friend-explicit-spec-constexpr-class-template-run.cpp`,
 `class.friend/friend-nonspec-constexpr-redecl.cpp`).
 
+A qualified friend function declaration without a template argument list
+([temp.friend]/1; WP-5992, WP-4031) names, in this order: a non-template
+function of the qualifier's class or namespace with the friend's type; else
+the specialization of a function template that the type deduces, as an
+explicit specialization's does ([temp.deduct.decl],
+`declare_deduced_spec_friend`); else nothing, "does not match any
+declaration". Lookup is the qualified declarator's
+(`qualified_ns_friend_templates`): inline namespaces and templates that only
+a friend declaration introduced are seen, using-directives and
+using-declarations are not. Two templates of which neither is more
+specialized are the error "ambiguously refers to more than one function
+template" alone. The friend is checked against the specialization: exception
+specification, calling convention, `= 0`, default arguments, and that it
+defines nothing. Only that specialization gets access.
+
+In a class template, a friend whose type depends on the class's parameters
+is matched for each specialization of the class, among the functions and
+templates declared by then. One whose type does not is matched at the
+definition, and an error is given there without an instantiation; for a
+namespace it is matched again in each specialization
+(`instantiate_deduced_spec_friend`), for a class the member's specialization
+stays the friend. GCC 13, 14 and 16.1 accept the friends of a class template
+and give them no access. Tests:
+`temp.friend/qualified-friend-deduced-specialization-*.cpp`,
+`temp.friend/qualified-friend-class-and-class-template-{run,denied}.cpp`.
+
 `constinit` on any function or friend function declaration is diagnosed with
 clang's `"constinit can only be used in variable declarations"` ([dcl.constinit]/1,
 `sema_constinit_non_var`; WP-3732, `class.friend/friend-constinit-invalid.cpp`).

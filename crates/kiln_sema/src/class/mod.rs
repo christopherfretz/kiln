@@ -32,7 +32,7 @@ pub(crate) use r#virtual::VtableUse;
 
 use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, FnSpec, TagKind};
 use kiln_ast::expr::ExprKind;
-use kiln_ast::types::ExcSpec;
+use kiln_ast::types::{ExcSpec, NoexceptValue};
 use kiln_ast::written_refs::RefRole;
 use kiln_ast::{AttrId, DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
@@ -622,10 +622,32 @@ impl Sema<'_, '_> {
         {
             self.builder().set_written_decl_type(fd, nty);
         }
+        // In a class template's pattern, a friend whose type depends on
+        // nothing but which names a function template's specialization:
+        // checked now, and one that writes a dependent `noexcept(...)`
+        // matches no known one (clang; as for a non-template function).
+        let loc = self.ast.decls.get(fd).loc();
+        if self.in_template()
+            && let Some(target) = target_decl
+            && self.kind_of(target) == DeclKind::Function
+            && self.is_function_spec(target)
+        {
+            if matches!(
+                spec,
+                ExcSpec::DependentNoexcept(_)
+                    | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
+            ) {
+                let e = self
+                    .diag(DiagId::sema_exception_spec_mismatch, loc)
+                    .with_note(self.diag(DiagId::note_previous_declaration, loc));
+                self.emit(e);
+            } else {
+                let _ = self.check_spec_exc_spec(target, nty, loc, None);
+            }
+        }
         if !self.in_template()
             && let Some(target) = target_decl
         {
-            let loc = self.ast.decls.get(fd).loc();
             match self.kind_of(target) {
                 DeclKind::CXXConstructor => {
                     let _ = self.check_friend_exc_spec(

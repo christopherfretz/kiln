@@ -10,7 +10,7 @@ mod selection_verify;
 mod template_id;
 pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
@@ -1921,6 +1921,35 @@ impl Sema<'_, '_> {
         let flags = r.flags & !(REF_DEPENDENT | REF_UNRESOLVED);
         self.ast.written_refs.set_target(id, Some(t), None, flags);
         self.fill_written_provenance(id);
+    }
+
+    /// How the declarator-id of a friend that names a function template
+    /// specialization by deduction (`friend int N::f(S &);`) is recorded:
+    /// its role, and whether each specialization of a class template
+    /// that a dependent one belongs to has a row of its own (spec/ast.md
+    /// §18.9.4). This function alone decides both; for the rows of a
+    /// friend with a template argument list (§18.4) it would return
+    /// `(RefRole::Elaborated, true)`.
+    pub fn deduced_friend_rows() -> (RefRole, bool) {
+        (RefRole::SpecTarget, false)
+    }
+
+    /// The dependent friend function `fd` of a class template pattern,
+    /// whose entry is `id`: its pattern node, for the rows of the
+    /// specializations that match a function template specialization
+    /// ([`Self::note_written_spec_deduced_friend`]).
+    pub fn note_written_deduced_friend(&mut self, id: WrittenRefId, fd: DeclId) {
+        let function = match self.ast.decls.friend_target(fd) {
+            FriendTarget::Decl(f) => self.kind_of(f).is_function(),
+            FriendTarget::Type { ty, .. } => self.ast.types.is_function(ty),
+        };
+        if function
+            && Self::deduced_friend_rows().1
+            && self.records_written_refs()
+            && self.inst.stack.is_empty()
+        {
+            self.ast.written_refs.note_pattern_node(PatternNode::Decl(fd), id);
+        }
     }
 
     /// What the qualified friend `fd` written with declarator `d` names

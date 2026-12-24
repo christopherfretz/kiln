@@ -1406,6 +1406,31 @@ impl Substituter<'_, '_, '_> {
             // Recovery declared something else (an invalid redeclaration).
             return Ok(r);
         }
+        // A friend whose substituted type deduced a specialization of a
+        // function template ([temp.friend]/1.3) declares nothing: the
+        // specialization keeps its own attributes, type and definition.
+        // Its exception specification must agree ([except.spec]/5).
+        if friend.is_some() && self.sema.is_function_spec(f) {
+            if self.sema.kind_of(f) == DeclKind::Function
+                && let Some(ty) = self.sema.declared_fn_type(f)
+            {
+                if lazy_exc {
+                    let exc = self.exc_spec(&p, d, loc)?;
+                    let ty = self.sema.with_exc_spec(ty, exc);
+                    self.sema.check_spec_exc_spec(f, ty, loc, None);
+                }
+                let written = |i: kiln_ast::types::FuncInfo| {
+                    let cc = Some(info.cc()).filter(|&c| c != kiln_ast::types::CallConv::Default);
+                    i.with_cc(cc.unwrap_or(i.cc()))
+                        .with_no_caller_saved_regs(info.no_caller_saved_regs())
+                        .with_sme(info.sme())
+                };
+                if let Some(ty) = self.sema.with_fn_info(ty, &written, false) {
+                    self.sema.check_spec_friend_cc(f, ty, loc);
+                }
+            }
+            return Ok(r);
+        }
         // A class-scope explicit specialization is defined by the pattern
         // class's (CWG 727; clang's member specialization info of a
         // function template specialization): its definition is
@@ -3073,6 +3098,13 @@ impl Substituter<'_, '_, '_> {
                 self.sema.push_friend(first);
                 Ok(Some(fd))
             }
+            // `friend int N::f(A &);` that named a specialization of a
+            // function template where it was written.
+            FriendTarget::Decl(f) if self.sema.is_function_spec(f) => {
+                let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
+                let r = self.sema.instantiate_deduced_spec_friend(record, d, f, loc);
+                r.map(Some).ok_or(SubstFail)
+            }
             FriendTarget::Decl(f)
                 if matches!(self.sema.kind_of(f), DeclKind::Function | DeclKind::CXXMethod) =>
             {
@@ -3106,6 +3138,8 @@ impl Substituter<'_, '_, '_> {
                     self.member_link(x, f);
                 }
                 self.check_member_friend_access(f, r, loc);
+                // Its written name's row (spec/ast.md §18.9.4).
+                self.sema.note_written_spec_deduced_friend(d, r);
                 Ok(Some(r))
             }
             // [class.friend]/2, /3: a friend is a class or a function. A

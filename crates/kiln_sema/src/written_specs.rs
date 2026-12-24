@@ -2288,6 +2288,22 @@ impl Sema<'_, '_> {
         self.push_written_spec(w, keys, entity, found, None);
     }
 
+    /// The dependent friend function `pattern` of a class template
+    /// (`friend int N::f(S &);`) was instantiated as `inst`: where its
+    /// type deduced a function template specialization, its row, as for
+    /// a friend with a template argument list
+    /// ([`Self::note_written_spec_friend`]).
+    pub(crate) fn note_written_spec_deduced_friend(&mut self, pattern: DeclId, inst: DeclId) {
+        if Self::deduced_friend_rows().1
+            && let Some(errors) = self.written_spec_errors()
+            && self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)).is_some()
+            && matches!(self.ast.decls.friend_target(inst), FriendTarget::Decl(f)
+                if self.is_function_spec(f))
+        {
+            self.note_written_spec_friend(pattern, Some(inst), errors);
+        }
+    }
+
     /// Overload resolution chose `d` (found as `found`; `None`: it failed)
     /// for the rebuilt overload set `x` of an instantiation: its
     /// per-specialization entry (§18.9.4) and its key scope's row
