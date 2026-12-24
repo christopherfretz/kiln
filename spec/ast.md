@@ -21209,7 +21209,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   bit before the extent ends. The consumer's verdict on a key is **certified**: its own account is zero,
   every delegation it records is certified (with no committed target, only a trivial one), and every key
   attempted at its own selection place is certified (the greatest fixpoint: a cycle adds no uncertainty
-  of its own). **Order independence** (rule O): the account of a holder is a function of what the holder
+  of its own). `WrittenRefs::subst_relies_on(ast, key)` gives these edges one step at a time (WP-5950), and
+  a key is certified exactly when, over all keys reached from it by `SubstRelied::Key`, itself included, each
+  has an account of zero and is not `diverged`, and each `SubstRelied::Keyless` is trivial (§18.14 "Explicit
+  delegation records" says what is an edge and what is not). **Order independence** (rule O): the account of a holder is a function of what the holder
   consumed, never of what the unit had already computed. A memoized result carries its answer (a bit, or
   a key with an account); every consumer reads that answer where it takes the result, whether or not
   this consumption computed it: a reused committed key and an alias, satisfaction, or atomic-constraint
@@ -22357,16 +22360,21 @@ Over-reporting is acceptable; under-reporting is a defect.
     PCH snapshot restore (`Ast::get_written_refs`) without changing the
     snapshot wire schema (WP-4998).
     For a key that did not fail, a consumer certifying completeness reads
-    `WrittenRefs::subst_certified(ast)`. A consumer that walks the table
-    itself must follow both kinds of edge recursively: the key's delegation
-    records (`subst_delegations`), and the keys attempted at the key's own
-    selection place (`subst_attempts_at(SelectionPlace::Subst(key))`), except
-    `BaseClause` attempts and the key's attempt on itself. It requires
-    `unaccounted() == Some(0)` on every reached key: a numeric zero on the
-    key and on all it delegates to is not enough, because a key attempted at
-    its place can be charged (WP-5838).
-    It can accept a missing target key only when
-    `WrittenRefs::is_delegation_trivial` proves the target trivial. Use the
+    `WrittenRefs::subst_certified(ast)`. A consumer that must keep its
+    reasons apart (a reached key without an account, a charged one, a
+    diverged one) walks the closure itself over
+    `WrittenRefs::subst_relies_on(ast, key)` (WP-5950), which gives what one
+    key relies on directly: the target of each of its delegation records
+    (`subst_delegations`), and each key attempted at the key's own selection
+    place (`subst_attempts_at(SelectionPlace::Subst(key))`), except
+    `BaseClause` attempts and the key's attempt on itself. A target with a
+    key is `SubstRelied::Key`. A delegation without one is
+    `SubstRelied::Keyless`, with `trivial` set when
+    `WrittenRefs::is_delegation_trivial` proves the target trivial. The
+    consumer requires `unaccounted() == Some(0)` on every reached key: a
+    numeric zero on the key and on all it delegates to is not enough,
+    because a key attempted at its place can be charged (WP-5838).
+    It can accept a missing target key only when it is trivial. Use the
     key identity to avoid revisiting a key. A parent's numeric zero accounts
     for its own lookups and links, so a delegated key can still have missing
     rows (WP-4476). The satisfaction cache replays a cached answer to

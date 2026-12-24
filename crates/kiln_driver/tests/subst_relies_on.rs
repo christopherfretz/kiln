@@ -18,12 +18,16 @@
 
 mod scratch;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use kiln_ast::Ast;
-use kiln_ast::written_refs::{SelectionPlace, SubstKeyId, SubstKind, SubstRelied, WrittenRefs};
-use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+use kiln_ast::written_refs::{
+    SelectionPlace, SubstKeyId, SubstKeyIdentity, SubstKind, SubstRelied, WrittenRefs,
+};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use scratch::scratch;
 
 /// Which attempts at a key's own place [`stated`] counts as reliance.
@@ -128,6 +132,8 @@ struct Used {
     self_attempts: usize,
     base_attempts: usize,
     cycles: usize,
+    /// Edges that only an attempt gives.
+    attempt_only: usize,
     /// Keys whose verdict is another one without the attempts.
     by_attempt: usize,
     /// Keys whose verdict would be another one with the `BaseClause`
@@ -148,6 +154,7 @@ impl Used {
         self.self_attempts += o.self_attempts;
         self.base_attempts += o.base_attempts;
         self.cycles += o.cycles;
+        self.attempt_only += o.attempt_only;
         self.by_attempt += o.by_attempt;
         self.by_exception += o.by_exception;
         self.reached += o.reached;
@@ -199,6 +206,7 @@ fn check_unit(name: &str, ast: &Ast, failures: &mut String) -> Used {
             used.base_attempts +=
                 usize::from(t != id && refs.subst_key(t).kind == SubstKind::BaseClause);
         }
+        used.attempt_only += rule[i].iter().filter(|&e| !without[i].contains(e)).count();
         used.certified += usize::from(certified[i]);
         used.cycles += usize::from(reached.cycle);
         used.by_attempt += usize::from(walk_without.from(id).clean != certified[i]);
@@ -287,4 +295,179 @@ fn certified_is_the_closure_over_the_corpus() {
         eprintln!("corpus {compat}: {units} of {} files, {used:?}", files.len());
     }
     assert!(failures.is_empty(), "{failures}");
+}
+
+/// The C++20 library headers, each included when the library has it.
+const HEADERS: &str = "algorithm any array atomic barrier bit bitset charconv chrono codecvt \
+compare complex concepts condition_variable coroutine deque exception expected filesystem format \
+forward_list fstream functional future initializer_list iomanip ios iosfwd iostream istream \
+iterator latch limits list locale map memory memory_resource mutex new numbers numeric optional \
+ostream queue random ranges ratio regex scoped_allocator semaphore set shared_mutex \
+source_location span sstream stack stdexcept stop_token streambuf string string_view syncstream \
+system_error thread tuple type_traits typeindex typeinfo unordered_map unordered_set utility \
+valarray variant vector version";
+
+/// All C++20 headers of each installed standard library, at both levels:
+/// the largest closures there are.
+#[test]
+fn certified_is_the_closure_over_all_library_headers() {
+    let dir = scratch("headers");
+    let mut src = String::new();
+    for h in HEADERS.split_whitespace() {
+        let _ = writeln!(src, "#if __has_include(<{h}>)\n#include <{h}>\n#endif");
+    }
+    let file = dir.join("all.cpp");
+    std::fs::write(&file, src).unwrap();
+    std::fs::write(dir.join("probe.cpp"), "#include <cstddef>\n").unwrap();
+    let mut failures = String::new();
+    for lib in ["-stdlib=libstdc++", "-stdlib=libc++"] {
+        let args = |compat: &str, file: &Path| -> Vec<String> {
+            let file = file.display().to_string();
+            ["-std=c++20", "-w", lib, compat, "-fsyntax-only", &file].map(str::to_owned).to_vec()
+        };
+        let probe = args("-fclang-compat=22", &dir.join("probe.cpp"));
+        if !run_front_end("kiln++", &probe, keys_on(), |_| ()).is_ok_and(|r| r.errors == 0) {
+            eprintln!("skipping {lib}: <cstddef> not found");
+            continue;
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let name = format!("{lib} {compat}");
+            let report = run_front_end("kiln++", &args(compat, &file), keys_on(), |fe| {
+                let refs = &fe.ast.written_refs;
+                let mut lines = String::new();
+                let start = std::time::Instant::now();
+                let used = check_unit(&name, fe.ast, &mut lines);
+                let check = start.elapsed();
+                // What the accessor costs a reader that asks for every key,
+                // beside the verdict it is part of.
+                let best = |f: &dyn Fn() -> usize| {
+                    (0..5)
+                        .map(|_| {
+                            let start = std::time::Instant::now();
+                            std::hint::black_box(f());
+                            start.elapsed()
+                        })
+                        .min()
+                        .unwrap()
+                };
+                let accessor = best(&|| {
+                    refs.subst_keys().map(|(id, _)| refs.subst_relies_on(fe.ast, id).count()).sum()
+                });
+                let verdict = best(&|| refs.subst_certified(fe.ast).len());
+                eprintln!(
+                    "headers {name}: {used:?}, check {check:?}, accessor {accessor:?}, \
+                     certified {verdict:?}"
+                );
+                (used, lines)
+            })
+            .unwrap();
+            let (used, lines) = report.value.unwrap();
+            assert!(used.keys > 1000 && used.attempt_only > 0, "{name}: {used:?}");
+            failures.push_str(&lines);
+        }
+    }
+    assert!(failures.is_empty(), "{failures}");
+}
+
+/// What every key of a unit relies on, by names that hold across units, and
+/// its verdict.
+type Table = BTreeMap<SubstKeyIdentity, (Vec<String>, bool)>;
+
+fn table(fe: &FrontEnd<'_, '_>) -> Table {
+    let refs = &fe.ast.written_refs;
+    let ctx = refs.subst_outcome_context(fe.ast, fe.sm, fe.main_file);
+    let certified = refs.subst_certified(fe.ast);
+    let mut out = Table::new();
+    for (id, _) in refs.subst_keys() {
+        let mut edges: Vec<String> = refs
+            .subst_relies_on(fe.ast, id)
+            .map(|edge| match edge {
+                SubstRelied::Key(t) => format!("{:?}", ctx.key_identity(t)),
+                SubstRelied::Keyless { delegation, trivial } => {
+                    format!("{:?} without a key, trivial {trivial}", ctx.delegation_identity(delegation))
+                }
+            })
+            .collect();
+        edges.sort();
+        let entry = (edges, certified[id.index()]);
+        assert_eq!(out.insert(ctx.key_identity(id), entry), None);
+    }
+    out
+}
+
+fn kiln(dir: &Path, args: &[&str]) -> String {
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let o = Command::new(kilnpp)
+        .args(args)
+        .current_dir(dir)
+        .env("KILN_SNAP_TIMING", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.success(), "kiln++ {args:?}:\n{stderr}");
+    stderr
+}
+
+/// The accessor answers the same for a unit restored from a precompiled
+/// header's snapshot, or imported from a module's declaration image, as for
+/// the unit read from its text; the restored table passes the same check.
+/// The two patterns hold attempts that no delegation repeats, and
+/// `BaseClause` attempts.
+#[test]
+fn restored_units_give_the_same_edges() {
+    for (file, base) in
+        [("subst-child-charges.cpp", false), ("extent-class-template-bases.cpp", true)]
+    {
+        let dir = scratch(&format!("restored-{base}"));
+        let text = std::fs::read_to_string(root().join("tests/conformance/written_refs").join(file))
+            .unwrap();
+        std::fs::write(dir.join("p.h"), &text).unwrap();
+        std::fs::write(dir.join("empty.cpp"), "").unwrap();
+        std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{text}}}\n"))
+            .unwrap();
+        std::fs::write(dir.join("use.cpp"), "import m;\n").unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let common = ["-std=c++20", "-w", compat];
+            let keys = "-fkiln-written-ref-keys";
+            // The command line first, for its word that the snapshot or the
+            // image was used, then the same read here.
+            let read = |used: &str, extra: &[&str]| -> Table {
+                let line = [&common[..], &["-v", "-fsyntax-only"], extra].concat();
+                let err = kiln(&dir, &[&line[..], &[keys]].concat());
+                assert!(err.contains(used), "{file} {compat} {extra:?}: {err}");
+                let mut opts = keys_on();
+                opts.working_directory = Some(dir.clone());
+                let line: Vec<String> = line.iter().map(|&s| s.to_owned()).collect();
+                let report = run_front_end("kiln++", &line, opts, |fe| {
+                    let mut lines = String::new();
+                    let used = check_unit(file, fe.ast, &mut lines);
+                    assert!(lines.is_empty(), "{extra:?}: {lines}");
+                    assert!(used.attempt_only > 0, "{extra:?}: {used:?}");
+                    assert!(used.base_attempts > 0 || !base, "{extra:?}: {used:?}");
+                    table(fe)
+                })
+                .unwrap();
+                assert_eq!(report.errors, 0, "{:?}", report.first_error);
+                report.value.unwrap()
+            };
+
+            let header = ["-x", "c++-header", "p.h", "-o", "p.pch"];
+            kiln(&dir, &[&common[..], &[keys], &header].concat());
+            let text = read("", &["-include", "p.h", "empty.cpp"]);
+            let restored = read("snapshot-timing: restore", &["-include-pch", "p.pch", "empty.cpp"]);
+            assert_eq!(restored, text, "{file} {compat}: PCH");
+
+            let image = "-fkiln-bmi-image";
+            let unit = ["--precompile", "m.cppm", "-o"];
+            kiln(&dir, &[&common[..], &[keys, image], &unit, &["image.pcm"]].concat());
+            kiln(&dir, &[&common[..], &[keys], &unit, &["text.pcm"]].concat());
+            let text = read("", &["-fmodule-file=m=text.pcm", "use.cpp"]);
+            let imported = read(
+                "imported 'm' from its declaration image",
+                &[image, "-fmodule-file=m=image.pcm", "use.cpp"],
+            );
+            assert_eq!(imported, text, "{file} {compat}: module image");
+        }
+    }
 }

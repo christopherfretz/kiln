@@ -4891,6 +4891,85 @@ mod tests {
         assert!(cert[class.index()], "a `BaseClause` attempt does not");
     }
 
+    /// §18.14.11 (WP-5950): what a key relies on directly, spelled out for a
+    /// table made by hand, and the verdict of each key: a cycle of clean keys
+    /// (one edge a delegation, one an attempt), a key that reaches a charge
+    /// through an attempt alone, a delegation without a key that is not
+    /// trivial, a key without an account, and the two attempts that are no
+    /// reliance.
+    #[test]
+    fn relies_on_gives_both_kinds_of_edge_and_no_exception() {
+        const PARTIAL: SubstKind = SubstKind::PartialMatch;
+        let to = |kind, template: u32| SubstDelegation {
+            kind,
+            template: DeclId::new(template),
+            args: ArgListId::new(1),
+            extra: 0,
+        };
+        let commit = |t: &mut WrittenRefs, d: SubstDelegation, unaccounted, delegations: &[_]| {
+            t.commit_subst_with_account(
+                d.kind,
+                SubstOutcome::Substituted,
+                d.template,
+                d.args,
+                d.extra,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted, delegations, ..Default::default() },
+            )
+            .unwrap()
+        };
+        let alias = |n| to(SubstKind::Alias, n);
+        let mut t = table(true);
+        // `first` delegates to `second`, whose place holds an attempt on
+        // `first`.
+        let second = commit(&mut t, alias(3), 0, &[]);
+        let first = commit(&mut t, alias(2), 0, &[alias(3)]);
+        let charged = commit(&mut t, alias(4), 1, &[]);
+        let base = commit(&mut t, to(SubstKind::BaseClause, 5), 1, &[]);
+        // `outer` attempts `charged`, `far` delegates to `outer`.
+        let outer = commit(&mut t, alias(6), 0, &[]);
+        let far = commit(&mut t, alias(7), 0, &[alias(6)]);
+        let keyless = to(PARTIAL, 99);
+        let open = commit(&mut t, alias(8), 0, &[keyless, alias(3)]);
+        let silent = commit(&mut t, alias(9), crate::written_refs::SUBST_NO_ACCOUNT, &[]);
+        let asks = commit(&mut t, alias(10), 0, &[alias(9)]);
+        for (place, key) in [(second, first), (outer, base), (outer, charged), (open, second)] {
+            t.restore_selection_attempt_link(SelectionPlace::Subst(place), key);
+        }
+        // No sink accepts a key at its own place; the accessor would leave it
+        // out all the same.
+        let own = SelectionPlace::Subst(outer);
+        t.restore_selection_attempt_link(own, outer);
+        assert_eq!(t.subst_attempts_at(own), [base, charged]);
+        t.insert_selection_attempt_unchecked(own, outer, DelegationRole::Attempt);
+        assert_eq!(t.subst_attempts_at(own).len(), 3);
+
+        let ast = crate::Ast::new(
+            std::sync::Arc::new(kiln_source::symbol::Interner::new()),
+            crate::types::TypeContext::default(),
+        );
+        let cert = t.subst_certified(&ast);
+        let key = SubstRelied::Key;
+        let keyless = SubstRelied::Keyless { delegation: keyless, trivial: false };
+        for (id, want, certified) in [
+            (first, &[key(second)][..], true),
+            (second, &[key(first)], true),
+            (charged, &[], false),
+            (base, &[], false),
+            (outer, &[key(charged)], false),
+            (far, &[key(outer)], false),
+            // `second` is named by a delegation and attempted.
+            (open, &[keyless, key(second), key(second)], false),
+            (silent, &[], false),
+            (asks, &[key(silent)], false),
+        ] {
+            let got: Vec<SubstRelied> = t.subst_relies_on(&ast, id).collect();
+            assert_eq!(got, want, "key {}", id.index());
+            assert_eq!(cert[id.index()], certified, "key {}", id.index());
+        }
+    }
+
     /// §18.14.12 (WP-5838): a bare missing place charges its key's account
     /// once, whatever other marks come before or after it; an exempt reason
     /// charges nothing; an account of `?` stays; a `diverged` mark adds its
