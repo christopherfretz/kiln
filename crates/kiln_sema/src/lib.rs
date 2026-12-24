@@ -861,10 +861,11 @@ pub struct Sema<'a, 'sm> {
     /// of per-specialization token-less rows (spec/ast.md §18.15.1,
     /// WP-3957). Empty unless written references are recorded.
     pub(crate) written_tl_patterns: kiln_source::fx::FxHashMap<DeclId, DeclId>,
-    /// The instantiated variable whose initializer is being substituted
-    /// and the context around it then: a per-specialization token-less row
-    /// recorded in that context is held by the variable, as the pattern's
-    /// names in the initializer are (spec/ast.md §18.15.1).
+    /// The instantiated variable whose initializer, or the pattern's
+    /// enumerator whose value, is being substituted and the context around
+    /// it then: a per-specialization token-less row recorded in that
+    /// context is held by that declaration, as the pattern's names in the
+    /// initializer are (spec/ast.md §18.15.1).
     pub(crate) written_tl_claimant: Option<(DeclId, DeclId)>,
     /// The structured binding packs `...xs` declared so far (P1061,
     /// spec/sema.md §4.9).

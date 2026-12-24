@@ -329,6 +329,8 @@ impl Sema<'_, '_> {
             }
         };
         match spec {
+            // The claimant of an enumerator's value is the pattern's.
+            Some(_) if self.kind_of(h) == DeclKind::EnumConstant => self.token_less_pattern_end(h),
             Some(s) => self.token_less_pattern_holder(h, s),
             None => h,
         }
@@ -343,9 +345,10 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The initializer of instantiated variable `v` is substituted next:
-    /// a per-specialization row recorded in the context around it is held
-    /// by `v`. Returns the claimant it replaces.
+    /// The initializer of instantiated variable `v`, or the value of the
+    /// pattern's enumerator `v`, is substituted next: a per-specialization
+    /// row recorded in the context around it is held by `v`. Returns the
+    /// claimant it replaces.
     pub(crate) fn enter_written_tl_claimant(&mut self, v: DeclId) -> Option<(DeclId, DeclId)> {
         let outer = self.written_tl_claimant;
         let next = self.records_written_refs().then(|| (v, self.written_holder_ctx()));
@@ -357,6 +360,18 @@ impl Sema<'_, '_> {
     /// (one step).
     fn token_less_pattern_step(&self, d: DeclId) -> Option<DeclId> {
         self.written_tl_patterns.get(&d).copied().or_else(|| self.ast.instantiated_from(d))
+    }
+
+    /// The declaration as written that pattern declaration `p` was
+    /// substituted from, through every enclosing instantiation, or `p`.
+    fn token_less_pattern_end(&self, mut p: DeclId) -> DeclId {
+        for _ in 0..16 {
+            match self.token_less_pattern_step(p) {
+                Some(q) if q != p => p = q,
+                _ => break,
+            }
+        }
+        p
     }
 
     /// The pattern's holder of a row of specialization `s` whose holder in
@@ -387,14 +402,8 @@ impl Sema<'_, '_> {
         let mut cur = if self.token_less_within(h, s) { Some(h) } else { Some(s) };
         for _ in 0..64 {
             let Some(d) = cur else { break };
-            if let Some(mut p) = self.token_less_pattern_step(d) {
-                for _ in 0..16 {
-                    match self.token_less_pattern_step(p) {
-                        Some(q) if q != p => p = q,
-                        _ => break,
-                    }
-                }
-                return p;
+            if let Some(p) = self.token_less_pattern_step(d) {
+                return self.token_less_pattern_end(p);
             }
             if self.ast.first(d) == first_s {
                 break;

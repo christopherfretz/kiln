@@ -2357,7 +2357,8 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, args);
             sub.entity = Some(parent);
             sub.map_contexts(outer);
-            let _ = sub.enum_definition(e, def);
+            // Its rows are held by the enumeration (WP-5991).
+            let _ = sub.enum_definition(e, def, false);
         });
         if unit.is_some() {
             self.sess_window_end(crate::session::Key::Class(self.ast.first(e)), unit);

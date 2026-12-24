@@ -2678,7 +2678,8 @@ impl Substituter<'_, '_, '_> {
         // ([basic.scope.pdecl]), so `e` is recorded as the instance of `d`
         // before the enumerators are substituted: a value that names the
         // enumeration names `e` (WP-5944). The callers do not record it.
-        if n.ctx().is_some_and(|c| self.sema.kind_of(c) == DeclKind::CXXRecord) {
+        let in_class = n.ctx().is_some_and(|c| self.sema.kind_of(c) == DeclKind::CXXRecord);
+        if in_class {
             self.member_link(e, d);
         } else {
             self.locals.insert(d, DeclOrPack::Decl(e));
@@ -2687,20 +2688,34 @@ impl Substituter<'_, '_, '_> {
         // definition (a `packed` one's underlying type).
         self.class_attrs(e, d);
         if let Some(src) = src {
-            self.enum_definition(e, src)?;
+            let claimant = self.sema.written_tl_claimant;
+            let defined = self.enum_definition(e, src, in_class);
+            self.sema.written_tl_claimant = claimant;
+            defined?;
         }
         Ok(e)
     }
 
     /// Defines enumeration `e` from the pattern's definition `src`: its
-    /// enumerators are substituted in order ([temp.inst]/3).
-    pub(crate) fn enum_definition(&mut self, e: DeclId, src: DeclId) -> SubstResult<()> {
+    /// enumerators are substituted in order ([temp.inst]/3). With `claim`
+    /// a token-less row made in a value is held by the pattern's
+    /// enumerator (spec/ast.md §18.15.1), and the caller restores
+    /// `Sema::written_tl_claimant`.
+    pub(crate) fn enum_definition(
+        &mut self,
+        e: DeclId,
+        src: DeclId,
+        claim: bool,
+    ) -> SubstResult<()> {
         self.sema.act_on_start_enum_definition(e);
         let ens: Vec<DeclId> = self.sema.ast.decls.members(src).collect();
         for en in ens {
             let m = *self.sema.ast.decls.get(en);
             if m.kind() != DeclKind::EnumConstant {
                 continue;
+            }
+            if claim {
+                self.sema.enter_written_tl_claimant(en);
             }
             let init = self.sema.ast.decls.enumerator(en).and_then(|x| x.init);
             // Manifestly constant-evaluated, as where it was written

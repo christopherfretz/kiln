@@ -24570,6 +24570,16 @@ the selection happens:
   names (`in=Box::@109:10` for a dependent structured binding,
   `in=f(type-parameter-0-0 &)::(lambda)::operator()` for a range-for in a
   lambda of `f`).
+  A row recorded while the value of an enumerator is substituted, in the
+  context of the member enumeration that is defined with its class (or
+  local class), is held by the pattern's enumerator in the same way
+  (WP-5944, `written_refs/token-less-enum-value-holder.cpp`). Three kinds
+  of row in a value do not have that holder yet (WP-5991): the conversion
+  of the whole value to an underlying type that is not fixed, made after
+  the last enumerator (held by the class, also outside a template), the
+  rows of a scoped member enumeration defined when it is required (held by
+  the enumeration), and those of a block-scope enumeration (held by the
+  function).
   Where the construct lies outside the specialization (a default
   template argument substituted while deducing at the call) the
   templated declaration holds it, as it holds its template-head's names
@@ -24823,7 +24833,8 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 `token-less-coroutines`, `token-less-defaulted-cmp`; holders and
 defaulted-comparison routes, WP-3957: `token-less-holders`,
 `token-less-cmp-routes`, `token-less-cmp-using-decl-enum`,
-`token-less-cmp-template`, `token-less-cmp-template-out-of-line`, and the PCH
+`token-less-cmp-template`, `token-less-cmp-template-out-of-line`; values of
+enumerators, WP-5944: `token-less-enum-value-holder`; and the PCH
 pair `token-less-pch` / `token-less-pch-include`).
 
 ### 18.16 Lookup routes (WP-3885, WP-4142)
