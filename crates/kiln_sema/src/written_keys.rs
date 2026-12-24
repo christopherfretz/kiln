@@ -9679,7 +9679,7 @@ impl Sema<'_, '_> {
             }
             match ex.get(e).kind() {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    let d = ex.decl(e);
+                    let d = self.closure_call_op(ex.decl(e));
                     let k = self.kind_of(d);
                     if k.is_function() {
                         if dependent && self.var_init_body_charges(d) {
@@ -9721,6 +9721,7 @@ impl Sema<'_, '_> {
                 | ExprKind::CXXOperatorCallExpr
                 | ExprKind::UserDefinedLiteral => {
                     if let Some(f) = self.callee_decl(e) {
+                        let f = self.closure_call_op(f);
                         if dependent && self.var_init_body_charges(f) {
                             return true;
                         }
@@ -9852,6 +9853,7 @@ impl Sema<'_, '_> {
         };
         let mut work = vec![f];
         while let Some(g) = work.pop() {
+            let g = self.closure_call_op(g);
             if !self.kind_of(g).is_function() || !constexpr(g) {
                 continue;
             }
@@ -14229,6 +14231,21 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The function a call of `f` runs (WP-5824): for a closure type's
+    /// conversion to a function pointer, and for the invoker that pointer
+    /// refers to, the call operator (that function has no body of its own
+    /// that says so); else `f`.
+    fn closure_call_op(&self, mut f: DeclId) -> DeclId {
+        use kiln_ast::lambda::ClosureThunk;
+        while let Some(thunk) = self.ast.closure_thunk(f) {
+            f = match thunk {
+                ClosureThunk::Conversion { target } => target,
+                ClosureThunk::Invoker { call_op } => call_op,
+            };
+        }
+        f
+    }
+
     /// Pushes the virtual member functions of the class of type `ty` (an
     /// array's element class) and of its bases: a virtual call on the
     /// constructed object can dispatch to any of them (spec/ast.md
@@ -14302,6 +14319,7 @@ impl Sema<'_, '_> {
         let mut nodes = 0usize;
         let enqueue =
             |this: &Self, f: DeclId, seen: &mut FxHashSet<DeclId>, work: &mut Vec<DeclId>| {
+                let f = this.closure_call_op(f);
                 if this
                     .ast
                     .decls
@@ -14464,13 +14482,15 @@ impl Sema<'_, '_> {
                         }
                     }
                     // A lambda's children are its captures' initializers, evaluated
-                    // here; its call operator is walked where it is called.
+                    // here; its call operator is walked where it is called, or
+                    // where the closure becomes a function pointer.
                     _ => {}
                 }
                 for g in named.into_iter().flatten() {
                     if !self.kind_of(g).is_function() {
                         continue;
                     }
+                    let g = self.closure_call_op(g);
                     if self.body_missed(g) {
                         return Some(ExtentChargeEvent::FunctionBody);
                     }

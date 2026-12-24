@@ -206,3 +206,220 @@ template <class T> using R = I<v<T>>;
 using r = R<int>;
 static_assert(r::n == 1);
 }
+
+// 6. The conversion to a function pointer leads to the call operator's body.
+// Two versions; `lamclean` stays complete.
+namespace lamlocal1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int g() { int (*p)() = [] { return rd() ? 1 : 2; }; return p(); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 2 && ri::n == 2);
+}
+namespace lamlocal2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int g() { int (*p)() = [] { return rd() ? 1 : 2; }; return p(); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 1 && ri::n == 1);
+}
+namespace lamplus1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int g() { return (+[] { return rd() ? 1 : 2; })(); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 2 && ri::n == 2);
+}
+namespace lamplus2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int g() { return (+[] { return rd() ? 1 : 2; })(); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 1 && ri::n == 1);
+}
+namespace lamarg1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int ap(int (*p)()) { return p(); }
+constexpr int g() { return ap([] { return rd() ? 1 : 2; }); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 2 && ri::n == 2);
+}
+namespace lamarg2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int ap(int (*p)()) { return p(); }
+constexpr int g() { return ap([] { return rd() ? 1 : 2; }); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 1 && ri::n == 1);
+}
+namespace lamgeneric1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int g() { int (*p)(int) = [](auto) { return rd() ? 1 : 2; }; return p(1); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 2 && ri::n == 2);
+}
+namespace lamgeneric2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int g() { int (*p)(int) = [](auto) { return rd() ? 1 : 2; }; return p(1); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 1 && ri::n == 1);
+}
+namespace lamgenericret1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int g() { int (*p)(int) = [](auto) -> int { return rd() ? 1 : 2; }; return p(1); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 2 && ri::n == 2);
+}
+namespace lamgenericret2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int g() { int (*p)(int) = [](auto) -> int { return rd() ? 1 : 2; }; return p(1); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 1 && ri::n == 1);
+}
+namespace lamvar1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int (*q)() = [] { return rd() ? 1 : 2; };
+constexpr int g() { return q(); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 2 && ri::n == 2);
+}
+namespace lamvar2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+constexpr int (*q)() = [] { return rd() ? 1 : 2; };
+constexpr int g() { return q(); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 1 && ri::n == 1);
+}
+namespace lamctor1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Y { int i; constexpr Y() : i((+[] { return rd() ? 1 : 2; })()) {} };
+constexpr int g() { return Y().i; }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 2 && ri::n == 2);
+}
+namespace lamctor2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Y { int i; constexpr Y() : i((+[] { return rd() ? 1 : 2; })()) {} };
+constexpr int g() { return Y().i; }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 1 && ri::n == 1);
+}
+namespace lamdirect1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+template <class T> constexpr T t = (+[] { return rd() ? 1 : 2; })();
+template <class T> constexpr int i = (+[] { return rd() ? 1 : 2; })();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 2 && ri::n == 2);
+}
+namespace lamdirect2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+template <class T> constexpr T t = (+[] { return rd() ? 1 : 2; })();
+template <class T> constexpr int i = (+[] { return rd() ? 1 : 2; })();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 1 && ri::n == 1);
+}
+namespace lamclean {
+constexpr int g() { int (*p)() = [] { return 1; }; return p(); }
+template <class T> constexpr T t = g();
+template <class T> constexpr int i = g();
+template <class T> using RT = I<t<T>>;
+template <class T> using RI = I<i<T>>;
+using rt = RT<int>;
+using ri = RI<int>;
+static_assert(rt::n == 1 && ri::n == 1);
+}

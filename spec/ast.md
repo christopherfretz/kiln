@@ -21523,18 +21523,27 @@ Over-reporting is acceptable; under-reporting is a defect.
   reaches its readers. An initializer that an importer runs again while it builds a module's declaration
   image comes before that module's keys: relying on one charges the variable, where the module's text
   leaves it complete (over-reporting, `extent-var-init-module-key-image.cpp`). A defaulted comparison has a body only once a use outside a template has defined
-  it, so a variable's walk charges for the comparison from its class alone, whatever the variable's type
-  and whatever uses the unit has: when it compares a base, or a member (or array element) of class or
-  enumeration type, whether or not the operator that compares it runs a body. A defaulted `!=`, `<`, `>`, `<=` or `>=` is read
-  through the class's own `==` or `<=>`: charged unless that is one defaulted operator over built-in
-  members. A comparison of built-in members only runs no body and stays complete (`struct Op { int m;
+  it, so a key or variable whose walk reaches one charges for it from its class alone, whatever uses the
+  unit has, unless the key's own evaluation defines the comparison, because an operand depends on a
+  template parameter (`T{} == T{}`): then the key walks the body. It is charged from the class in every
+  variable's initializer, whatever the variable's type, and for a key where no operand is dependent:
+  written in the alias template (`I<(Op{} == Op{}) ? 1 : 2>`), in a constexpr function that the key calls
+  (`constexpr bool fn() { return Op{} == Op{}; }`, `I<fn() ? 1 : 2>`) or in a concept (`template <class
+  U> concept C = (Op{} == Op{});`). The class charges when the comparison compares a base, or a member
+  (or array element) of class or enumeration type, whether or not the operator that compares it runs a
+  body; when the operator's declared return type is a class other than a comparison category of `std`,
+  since the result is converted to it (`RC operator<=>(const Op &) const = default;`); and when a
+  parameter is of class type by value (`friend bool operator==(Op, Op) = default;`), since a secondary
+  operator copies into it. A defaulted `!=`, `<`, `>`, `<=` or `>=` is read through the class's own `==` or
+  `<=>`, a member or a friend: charged unless that is one defaulted operator the class does not charge
+  for. Any other comparison of built-in members runs no body and stays complete (`struct Op { int m;
   bool operator==(const Op &) const = default; };`). This over-reports: `Op{} == Op{}` over a member
   whose `operator==` returns `true`, whose own `==` is defaulted over built-in members, or whose type
-  is an enumeration without an operator of its own charges the variable. A key that evaluates the comparison itself,
-  because an operand depends on a template parameter (`T{} == T{}`), walks its body, which that
-  evaluation defined; a comparison no operand of which is dependent, written in an alias template
-  (`I<(Op{} == Op{}) ? 1 : 2>`), charges the alias from the class as it does a variable. The functions of the comparison category types of
-  `std` are taken as built-in here. A pattern's value-dependent
+  is an enumeration without an operator of its own charges, and so do a return type and a copy
+  constructor that read nothing. The functions of the comparison category types of `std` are taken as
+  built-in here. A defaulted comparison of a class template's specialization is instantiated from a
+  pattern without a body, so once a use has defined it, it counts as a function with a dependent
+  definition and charges, over built-in members too (as before WP-5824; over-reporting). A pattern's value-dependent
   initializer is not walked this way: its `VarInit` key accounts it. The walk runs whether or not the
   unit has recorded a miss yet, so a reader's verdict does not follow what unrelated code precedes it.
   Whatever the variable's type, the walk also follows each
@@ -22394,7 +22403,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   of the class and its bases (a virtual call through a non-template
   function). In a lambda-expression it walks the initializers of the
   captures, evaluated there (`[m = rd()]`, the copy a captured `s` makes);
-  the call operator's body is walked where it is called (WP-5824). It is
+  the call operator's body is walked where it is called, and where the
+  closure is converted to a function pointer (`int (*p)() = [] { return
+  rd(); };`), whoever calls through it (WP-5824). It is
   bounded by 4096 statement and expression nodes, a
   property of the call graph: a key whose evaluation reaches a larger
   closure charges (a fail-closed over-charge), the function itself not

@@ -7,7 +7,7 @@ use kiln_ast::decl::{
 };
 use kiln_ast::friend_form::FriendBindingRule;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator as OO};
-use kiln_ast::types::{ExcSpec, FuncProto, Quals, RefQual, TypeView};
+use kiln_ast::types::{BuiltinType, ExcSpec, FuncProto, Quals, RefQual, TypeView};
 use kiln_ast::{DeclHead, DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -97,9 +97,12 @@ impl Sema<'_, '_> {
 
     /// Whether an evaluation of `f`, a defaulted comparison, may run a body
     /// that is not built-in (WP-5824): a comparison of a base, or of a member
-    /// (or array element) of class or enumeration type. A secondary operator
-    /// (`!=`, `<`, ...) runs the class's own `==` or `<=>`: a built-in one
-    /// when the class declares one that is defaulted over built-in members.
+    /// (or array element) of class or enumeration type; a declared return
+    /// type that is a class other than a comparison category (the result is
+    /// converted to it); a parameter of class type taken by value (a
+    /// secondary operator copies into it). A secondary operator (`!=`, `<`,
+    /// ...) runs the class's own `==` or `<=>`: a built-in one when the class
+    /// declares one, a member or a friend, that is defaulted and runs none.
     /// The functions of `std`'s comparison category types are taken as
     /// built-in. Read from the class alone, not from the synthesized body:
     /// that one exists only after a use in an evaluated operand outside a
@@ -110,6 +113,12 @@ impl Sema<'_, '_> {
             return false;
         }
         let Some(class) = self.cmp_class(f) else { return true };
+        let by_value = |&p: &DeclId| {
+            self.ast.decls.get(p).ty().is_none_or(|t| self.ast.types.as_record(t).is_some())
+        };
+        if self.cmp_returns_other_class(f) || self.param_decls(f).iter().any(by_value) {
+            return true;
+        }
         let called = match self.cmp_kind(f) {
             Some(CmpKind::Equal | CmpKind::ThreeWay) => None,
             Some(CmpKind::NotEqual) => Some(OO::EqualEqual),
@@ -117,13 +126,15 @@ impl Sema<'_, '_> {
             None => return true,
         };
         if called.is_some() {
-            let own = self.ast.decls.members(class).chain(self.friends_of(class));
-            let mut own = own.filter(|&d| self.fn_operator(d) == called);
-            return match (own.next(), own.next()) {
+            let mut own: Vec<DeclId> = self.ast.decls.members(class).collect();
+            own.extend(self.friends_of(class));
+            own.retain(|&d| self.fn_operator(d) == called);
+            // A friend defined in the class is a member and a friend.
+            own.sort_unstable();
+            own.dedup();
+            return match own[..] {
                 // Primary: no further step.
-                (Some(g), None) => {
-                    !self.is_defaulted_cmp(g) || self.defaulted_cmp_may_run_bodies(g)
-                }
+                [g] => !self.is_defaulted_cmp(g) || self.defaulted_cmp_may_run_bodies(g),
                 _ => true,
             };
         }
@@ -152,6 +163,18 @@ impl Sema<'_, '_> {
             }
         }
         false
+    }
+
+    /// Whether comparison `f` returns something else than `bool`, `auto` or
+    /// a comparison category of `std`.
+    fn cmp_returns_other_class(&self, f: DeclId) -> bool {
+        let types = &self.ast.types;
+        let ret = self.ast.decls.get(f).ty().and_then(|t| types.proto(t)).map(|p| p.ret());
+        ret.is_none_or(|t| {
+            self.cmp_category_of(t).is_none()
+                && types.builtin(t) != Some(BuiltinType::Bool)
+                && !matches!(types.canonical_view(t), TypeView::Auto { .. })
+        })
     }
 
     /// `= default` on comparison operator `f` (clang `SetDeclDefaulted`

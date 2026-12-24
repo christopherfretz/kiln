@@ -458,3 +458,589 @@ using k = K<int>;
 using d = D<Op>;
 static_assert(k::n == 1 && d::n == 1);
 }
+
+// 5. Bodies outside the members: the result converted to the operator's own
+// return type, a parameter copied by value (`!=` copies into the `==` it
+// calls), a user's `<=>` over an `int` read through a defaulted `<`, and an
+// inherited `==` read through a defaulted `!=`. Two versions, without and
+// with a use above (`u`).
+namespace retclass1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct RC {
+  bool k;
+  constexpr RC(std::strong_ordering) : k(rd()) {}
+  friend constexpr bool operator<(RC a, int) { return a.k; }
+  friend constexpr bool operator!=(RC, int) { return false; }
+};
+struct Op { int m; RC operator<=>(const Op &) const = default; };
+template <class T> constexpr int i = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> constexpr T t = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{1} < Op{1}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace retclass2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct RC {
+  bool k;
+  constexpr RC(std::strong_ordering) : k(rd()) {}
+  friend constexpr bool operator<(RC a, int) { return a.k; }
+  friend constexpr bool operator!=(RC, int) { return false; }
+};
+struct Op { int m; RC operator<=>(const Op &) const = default; };
+template <class T> constexpr int i = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> constexpr T t = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{1} < Op{1}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace retclassu1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct RC {
+  bool k;
+  constexpr RC(std::strong_ordering) : k(rd()) {}
+  friend constexpr bool operator<(RC a, int) { return a.k; }
+  friend constexpr bool operator!=(RC, int) { return false; }
+};
+struct Op { int m; RC operator<=>(const Op &) const = default; };
+constexpr bool used = Op{1} < Op{1};
+template <class T> constexpr int i = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> constexpr T t = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{1} < Op{1}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace retclassu2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct RC {
+  bool k;
+  constexpr RC(std::strong_ordering) : k(rd()) {}
+  friend constexpr bool operator<(RC a, int) { return a.k; }
+  friend constexpr bool operator!=(RC, int) { return false; }
+};
+struct Op { int m; RC operator<=>(const Op &) const = default; };
+constexpr bool used = Op{1} < Op{1};
+template <class T> constexpr int i = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> constexpr T t = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{1} < Op{1}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace retsecond1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct RC {
+  bool k;
+  constexpr RC(std::strong_ordering) : k(rd()) {}
+  friend constexpr bool operator<(RC a, int) { return a.k; }
+  friend constexpr bool operator!=(RC, int) { return false; }
+};
+struct Op { int m; RC operator<=>(const Op &) const = default; bool operator<(const Op &) const = default; };
+template <class T> constexpr int i = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> constexpr T t = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{1} < Op{1}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace retsecond2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct RC {
+  bool k;
+  constexpr RC(std::strong_ordering) : k(rd()) {}
+  friend constexpr bool operator<(RC a, int) { return a.k; }
+  friend constexpr bool operator!=(RC, int) { return false; }
+};
+struct Op { int m; RC operator<=>(const Op &) const = default; bool operator<(const Op &) const = default; };
+template <class T> constexpr int i = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> constexpr T t = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{1} < Op{1}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace retsecondu1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct RC {
+  bool k;
+  constexpr RC(std::strong_ordering) : k(rd()) {}
+  friend constexpr bool operator<(RC a, int) { return a.k; }
+  friend constexpr bool operator!=(RC, int) { return false; }
+};
+struct Op { int m; RC operator<=>(const Op &) const = default; bool operator<(const Op &) const = default; };
+constexpr bool used = Op{1} < Op{1};
+template <class T> constexpr int i = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> constexpr T t = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{1} < Op{1}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace retsecondu2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct RC {
+  bool k;
+  constexpr RC(std::strong_ordering) : k(rd()) {}
+  friend constexpr bool operator<(RC a, int) { return a.k; }
+  friend constexpr bool operator!=(RC, int) { return false; }
+};
+struct Op { int m; RC operator<=>(const Op &) const = default; bool operator<(const Op &) const = default; };
+constexpr bool used = Op{1} < Op{1};
+template <class T> constexpr int i = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> constexpr T t = (Op{1} < Op{1}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{1} < Op{1}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace byvalue1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr Op(int i) : m(i) {}
+  constexpr Op(const Op &o) : m(rd() ? 0 : o.m) {}
+  friend bool operator==(Op, Op) = default;
+};
+constexpr Op a(1), b(5);
+template <class T> constexpr int i = (a == b) ? 1 : 2;
+template <class T> constexpr T t = (a == b) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(a == b) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace byvalue2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr Op(int i) : m(i) {}
+  constexpr Op(const Op &o) : m(rd() ? 0 : o.m) {}
+  friend bool operator==(Op, Op) = default;
+};
+constexpr Op a(1), b(5);
+template <class T> constexpr int i = (a == b) ? 1 : 2;
+template <class T> constexpr T t = (a == b) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(a == b) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace byvalueu1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr Op(int i) : m(i) {}
+  constexpr Op(const Op &o) : m(rd() ? 0 : o.m) {}
+  friend bool operator==(Op, Op) = default;
+};
+constexpr Op a(1), b(5);
+constexpr bool used = a == b;
+template <class T> constexpr int i = (a == b) ? 1 : 2;
+template <class T> constexpr T t = (a == b) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(a == b) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace byvalueu2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr Op(int i) : m(i) {}
+  constexpr Op(const Op &o) : m(rd() ? 0 : o.m) {}
+  friend bool operator==(Op, Op) = default;
+};
+constexpr Op a(1), b(5);
+constexpr bool used = a == b;
+template <class T> constexpr int i = (a == b) ? 1 : 2;
+template <class T> constexpr T t = (a == b) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(a == b) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace byvaluene1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr Op(int i) : m(i) {}
+  constexpr Op(const Op &o) : m(rd() ? 0 : o.m) {}
+  friend bool operator==(Op, Op) = default;
+  bool operator!=(const Op &) const = default;
+};
+constexpr Op a(1), b(5);
+template <class T> constexpr int i = (!(a != b)) ? 1 : 2;
+template <class T> constexpr T t = (!(a != b)) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(a != b)) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace byvaluene2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr Op(int i) : m(i) {}
+  constexpr Op(const Op &o) : m(rd() ? 0 : o.m) {}
+  friend bool operator==(Op, Op) = default;
+  bool operator!=(const Op &) const = default;
+};
+constexpr Op a(1), b(5);
+template <class T> constexpr int i = (!(a != b)) ? 1 : 2;
+template <class T> constexpr T t = (!(a != b)) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(a != b)) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace byvalueneu1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr Op(int i) : m(i) {}
+  constexpr Op(const Op &o) : m(rd() ? 0 : o.m) {}
+  friend bool operator==(Op, Op) = default;
+  bool operator!=(const Op &) const = default;
+};
+constexpr Op a(1), b(5);
+constexpr bool used = !(a != b);
+template <class T> constexpr int i = (!(a != b)) ? 1 : 2;
+template <class T> constexpr T t = (!(a != b)) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(a != b)) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace byvalueneu2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr Op(int i) : m(i) {}
+  constexpr Op(const Op &o) : m(rd() ? 0 : o.m) {}
+  friend bool operator==(Op, Op) = default;
+  bool operator!=(const Op &) const = default;
+};
+constexpr Op a(1), b(5);
+constexpr bool used = !(a != b);
+template <class T> constexpr int i = (!(a != b)) ? 1 : 2;
+template <class T> constexpr T t = (!(a != b)) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(a != b)) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace ownway1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr std::strong_ordering operator<=>(const Op &) const {
+    return rd() ? std::strong_ordering::less : std::strong_ordering::equal;
+  }
+  bool operator<(const Op &) const = default;
+};
+template <class T> constexpr int i = (Op{} < Op{}) ? 1 : 2;
+template <class T> constexpr T t = (Op{} < Op{}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{} < Op{}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace ownway2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr std::strong_ordering operator<=>(const Op &) const {
+    return rd() ? std::strong_ordering::less : std::strong_ordering::equal;
+  }
+  bool operator<(const Op &) const = default;
+};
+template <class T> constexpr int i = (Op{} < Op{}) ? 1 : 2;
+template <class T> constexpr T t = (Op{} < Op{}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{} < Op{}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace ownwayu1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr std::strong_ordering operator<=>(const Op &) const {
+    return rd() ? std::strong_ordering::less : std::strong_ordering::equal;
+  }
+  bool operator<(const Op &) const = default;
+};
+constexpr bool used = Op{} < Op{};
+template <class T> constexpr int i = (Op{} < Op{}) ? 1 : 2;
+template <class T> constexpr T t = (Op{} < Op{}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{} < Op{}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace ownwayu2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Op {
+  int m;
+  constexpr std::strong_ordering operator<=>(const Op &) const {
+    return rd() ? std::strong_ordering::less : std::strong_ordering::equal;
+  }
+  bool operator<(const Op &) const = default;
+};
+constexpr bool used = Op{} < Op{};
+template <class T> constexpr int i = (Op{} < Op{}) ? 1 : 2;
+template <class T> constexpr T t = (Op{} < Op{}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{} < Op{}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace inherited1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Ba { constexpr bool operator==(const Ba &) const { return rd(); } };
+struct Op : Ba { bool operator!=(const Op &) const = default; };
+template <class T> constexpr int i = (!(Op{} != Op{})) ? 1 : 2;
+template <class T> constexpr T t = (!(Op{} != Op{})) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(Op{} != Op{})) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace inherited2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Ba { constexpr bool operator==(const Ba &) const { return rd(); } };
+struct Op : Ba { bool operator!=(const Op &) const = default; };
+template <class T> constexpr int i = (!(Op{} != Op{})) ? 1 : 2;
+template <class T> constexpr T t = (!(Op{} != Op{})) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(Op{} != Op{})) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace inheritedu1 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Ba { constexpr bool operator==(const Ba &) const { return rd(); } };
+struct Op : Ba { bool operator!=(const Op &) const = default; };
+constexpr bool used = !(Op{} != Op{});
+template <class T> constexpr int i = (!(Op{} != Op{})) ? 1 : 2;
+template <class T> constexpr T t = (!(Op{} != Op{})) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(Op{} != Op{})) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 2 && rt::n == 2 && k::n == 2);
+}
+namespace inheritedu2 {
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+template <> struct W<long> { W() noexcept; };
+constexpr bool rd() { return noexcept(W<long>()); }
+struct Ba { constexpr bool operator==(const Ba &) const { return rd(); } };
+struct Op : Ba { bool operator!=(const Op &) const = default; };
+constexpr bool used = !(Op{} != Op{});
+template <class T> constexpr int i = (!(Op{} != Op{})) ? 1 : 2;
+template <class T> constexpr T t = (!(Op{} != Op{})) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(Op{} != Op{})) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+
+// 6. A friend `==` or `<=>` over built-in members is one operator: complete.
+// In `friendmember` only `RI` is: the other two read an instantiated function.
+namespace friendne {
+struct Op { int m; friend bool operator==(const Op &, const Op &) = default; bool operator!=(const Op &) const = default; };
+template <class T> constexpr int i = (!(Op{1} != Op{1})) ? 1 : 2;
+template <class T> constexpr T t = (!(Op{1} != Op{1})) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(Op{1} != Op{1})) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace friendboth {
+struct Op { int m; friend bool operator==(const Op &, const Op &) = default; friend bool operator!=(const Op &, const Op &) = default; };
+template <class T> constexpr int i = (!(Op{1} != Op{1})) ? 1 : 2;
+template <class T> constexpr T t = (!(Op{1} != Op{1})) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(Op{1} != Op{1})) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace friendless {
+struct Op { int m; friend std::strong_ordering operator<=>(const Op &, const Op &) = default; bool operator<(const Op &) const = default; };
+template <class T> constexpr int i = (!(Op{1} < Op{1})) ? 1 : 2;
+template <class T> constexpr T t = (!(Op{1} < Op{1})) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(Op{1} < Op{1})) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace friendmember {
+template <class X> struct Ot { X m; friend bool operator==(const Ot &, const Ot &) = default; bool operator!=(const Ot &) const = default; };
+using Op = Ot<int>;
+template <class T> constexpr int i = (!(Op{1} != Op{1})) ? 1 : 2;
+template <class T> constexpr T t = (!(Op{1} != Op{1})) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(!(Op{1} != Op{1})) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+
+// 7. Conservative as in section 4, in the same way with a use above, and for
+// a key that reaches the comparison through a function (`F`) or a concept (`S`).
+namespace cleanabove {
+struct Mb { constexpr bool operator==(const Mb &) const { return true; } };
+struct Op { Mb m; bool operator==(const Op &) const = default; };
+constexpr bool used = Op{} == Op{};
+template <class T> constexpr int i = (Op{} == Op{}) ? 1 : 2;
+template <class T> constexpr T t = (Op{} == Op{}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<(Op{} == Op{}) ? 1 : 2>;
+using ri = RI<int>;
+using rt = RT<int>;
+using k = K<int>;
+static_assert(ri::n == 1 && rt::n == 1 && k::n == 1);
+}
+namespace cleanfn {
+struct Mb { constexpr bool operator==(const Mb &) const { return true; } };
+struct Op { Mb m; bool operator==(const Op &) const = default; };
+constexpr bool fn() { return Op{} == Op{}; }
+template <class U> concept C = (Op{} == Op{});
+template <class T> using F = I<fn() ? 1 : 2>;
+template <class T> using S = I<C<T> ? 1 : 2>;
+using f = F<int>;
+using s = S<int>;
+static_assert(f::n == 1 && s::n == 1);
+}
+namespace cleanfnabove {
+struct Mb { constexpr bool operator==(const Mb &) const { return true; } };
+struct Op { Mb m; bool operator==(const Op &) const = default; };
+constexpr bool used = Op{} == Op{};
+constexpr bool fn() { return Op{} == Op{}; }
+template <class U> concept C = (Op{} == Op{});
+template <class T> using F = I<fn() ? 1 : 2>;
+template <class T> using S = I<C<T> ? 1 : 2>;
+using f = F<int>;
+using s = S<int>;
+static_assert(f::n == 1 && s::n == 1);
+}
