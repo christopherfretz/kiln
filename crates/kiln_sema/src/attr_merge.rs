@@ -102,6 +102,7 @@ impl Sema<'_, '_> {
         let member = self.ast.decls.get(first).ctx().is_some_and(|c| {
             self.ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
         });
+        // Only a shortcut: `var_spec_attr_decls` gives a member's already.
         if member {
             return Vec::new();
         }
@@ -119,6 +120,18 @@ impl Sema<'_, '_> {
             out.extend(own.into_iter().map(|(a, n)| (d, a, n)));
         }
         out
+    }
+
+    /// Gives class specialization `spec` the alignment attributes that the
+    /// last of its pattern's declarations `chain` (oldest first) inherits.
+    /// They are never dependent: a copy says what the pattern's does.
+    pub(crate) fn inherit_aligned_of_chain(&mut self, spec: DeclId, chain: &[DeclId]) {
+        let mut out = Vec::new();
+        for a in self.inherited_aligned_of_chain(chain) {
+            let n = *self.ast.attrs.get(a);
+            out.push(self.ast.attrs.push(n));
+        }
+        self.builder().append_attrs(spec, &out);
     }
 
     /// Instantiates onto `v`, a specialization of a variable template
@@ -185,27 +198,13 @@ impl Substituter<'_, '_, '_> {
             out.extend(self.subst_attr_nodes(spec, r, &[(a, n)]));
         }
         if self.sema.image_aligned_waits(&chain) {
-            // The operands are not in yet: every earlier alignment
-            // attribute is instantiated, and those the definition does not
-            // inherit are taken off when they are.
-            let mut candidates = Vec::new();
-            for &r in earlier {
-                for a in self.sema.own_aligned(r) {
-                    let n = *self.sema.ast.attrs.get(a);
-                    let made = self.subst_attr_nodes(spec, r, &[(a, n)]);
-                    candidates.extend(made.iter().map(|&m| (m, a)));
-                    out.extend(made);
-                }
-            }
-            self.sema.image_merge_aligned_later(spec, chain.clone(), candidates);
+            // The operands are not in yet, and they decide.
+            self.sema.builder().append_attrs(spec, &out);
+            self.sema.image_merge_aligned_later(spec, chain);
         } else {
-            // Never dependent: a copy says what the pattern's does.
-            for a in self.sema.inherited_aligned_of_chain(&chain) {
-                let n = *self.sema.ast.attrs.get(a);
-                out.push(self.sema.ast.attrs.push(n));
-            }
+            self.sema.builder().append_attrs(spec, &out);
+            self.sema.inherit_aligned_of_chain(spec, &chain);
         }
-        self.sema.builder().append_attrs(spec, &out);
     }
 
     /// Instantiates the attributes of a variable template's pattern

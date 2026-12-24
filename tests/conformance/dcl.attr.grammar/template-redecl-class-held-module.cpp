@@ -13,6 +13,11 @@ static_assert(sizeof(HeldStrictFirst) == 128 && sizeof(StrictFirst<int>) == 64);
 static_assert(sizeof(HeldStrictLast) == 128 && sizeof(StrictLast<int>) == 64);
 static_assert(sizeof(HeldDepFirst) == 16 && sizeof(DepFirst<int>) == 8);
 static_assert(sizeof(HeldDepLast) == 16 && sizeof(DepLast<int>) == 8);
+static_assert(sizeof(BareFirst<int>) == 16 && alignof(BareFirst<int>) == 16);
+static_assert(sizeof(HeldBareFirst) == 32);
+static_assert(sizeof(BadMember<int>) == 8 && sizeof(BadPower<int>) == 8);
+static_assert(sizeof(BadType<int>) == 8 && sizeof(HeldBad) == 28);
+static_assert(sizeof(HeldBadThenGood) == 128 && sizeof(BadThenGood<int>) == 64);
 static_assert(sizeof(First<long>) == 64 && sizeof(DepLast<long>) == 16);
 #pragma clang diagnostic ignored "-Wgnu-alignof-expression"
 static_assert(alignof(var<int>) == 64 && alignof(var_later<int>) == 4);

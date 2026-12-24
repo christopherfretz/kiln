@@ -13,7 +13,25 @@ export template <class T> struct ALIGNED(sizeof(T) * 8) DepFirst;
 export template <class T> struct DepFirst BODY;
 export template <class T> struct ALIGNED(64) DepLast;
 export template <class T> struct ALIGNED(sizeof(T) * 2) DepLast BODY;
+// The definition's own operand decides too: 8 does not replace a bare
+// `aligned`, the target's largest alignment (16).
+export template <class T> struct __attribute__((aligned)) BareFirst;
+export template <class T> struct ALIGNED(8) BareFirst BODY;
+// Not inherited, and ill-formed for `int`: not substituted.
+export template <class T> struct ALIGNED(T::value) BadMember;
+export template <class T> struct BadMember BODY;
+export template <class T> struct ALIGNED(sizeof(T) * 3) BadPower;
+export template <class T> struct BadPower BODY;
+export template <class T> struct ALIGNED(sizeof(typename T::type)) BadType;
+export template <class T> struct BadType BODY;
+// The same with one that is inherited behind it.
+export template <class T> struct ALIGNED(T::value) BadThenGood;
+export template <class T> struct ALIGNED(64) BadThenGood;
+export template <class T> struct BadThenGood BODY;
 export struct HeldFirst { void *p; First<int> m; };
+export struct HeldBareFirst { char c; BareFirst<int> m; };
+export struct HeldBad { char a; BadMember<int> b; BadPower<int> c; BadType<int> d; };
+export struct HeldBadThenGood { void *p; BadThenGood<int> m; };
 export struct HeldStrictFirst { void *p; StrictFirst<int> m; };
 export struct HeldStrictLast { void *p; StrictLast<int> m; };
 export struct HeldDepFirst { void *p; DepFirst<int> m; };

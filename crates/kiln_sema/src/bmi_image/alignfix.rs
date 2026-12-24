@@ -34,16 +34,14 @@ struct Fix {
     pairs: Vec<(DeclId, DeclId)>,
 }
 
-/// A class specialization that has every alignment attribute of its
-/// pattern's earlier declarations until the definition's inherited ones
-/// can be told (WP-5800).
+/// A class specialization without the alignment attributes its pattern's
+/// definition inherits, until the operands are in and tell which those are
+/// (WP-5800).
 #[derive(Debug)]
 struct MergeFix {
     spec: DeclId,
     /// The pattern's declarations up to the definition, oldest first.
     chain: Vec<DeclId>,
-    /// Each attribute made, with the pattern's it was made from.
-    candidates: Vec<(AttrId, AttrId)>,
 }
 
 /// The `alignas` attributes whose operand is not in yet, and the
@@ -70,22 +68,19 @@ impl Sema<'_, '_> {
             && chain.iter().any(|&r| self.own_aligned(r).iter().any(|a| pending.contains(a)))
     }
 
-    /// Notes that class specialization `spec` has the attributes
-    /// `candidates`, made from those of the pattern's declarations `chain`
-    /// (oldest first), of which it keeps the ones the last declaration
-    /// inherits.
-    pub(crate) fn image_merge_aligned_later(
-        &mut self,
-        spec: DeclId,
-        chain: Vec<DeclId>,
-        candidates: Vec<(AttrId, AttrId)>,
-    ) {
-        self.image_texprs.aligned.merges.push(MergeFix { spec, chain, candidates });
+    /// Notes that class specialization `spec` still needs the alignment
+    /// attributes that the last of its pattern's declarations `chain`
+    /// (oldest first) inherits. An earlier one that is not inherited is
+    /// never substituted, as in a unit without an image: its operand may be
+    /// ill-formed for the arguments.
+    pub(crate) fn image_merge_aligned_later(&mut self, spec: DeclId, chain: Vec<DeclId>) {
+        self.image_texprs.aligned.merges.push(MergeFix { spec, chain });
     }
 
     /// Substitutes the operands of the `alignas` attributes instantiated
-    /// before their pattern's operand was in, now that it is; drops the
-    /// layouts computed meanwhile.
+    /// before their pattern's operand was in, now that it is; then gives
+    /// the specializations noted by [`Self::image_merge_aligned_later`]
+    /// what they inherit; drops the layouts computed meanwhile.
     pub(super) fn image_fix_aligned(&mut self) {
         let fixes = std::mem::take(&mut self.image_texprs.aligned.fixes);
         let merges = std::mem::take(&mut self.image_texprs.aligned.merges);
@@ -116,12 +111,7 @@ impl Sema<'_, '_> {
             }
         }
         for m in merges {
-            let inherited = self.inherited_aligned_of_chain(&m.chain);
-            for (made, from) in m.candidates {
-                if !inherited.contains(&from) {
-                    self.builder().remove_attr(m.spec, made);
-                }
-            }
+            self.inherit_aligned_of_chain(m.spec, &m.chain);
         }
         self.layout_cache.reset();
     }
