@@ -2209,12 +2209,14 @@ impl Oven {
         // when that variable is potentially-constant ([expr.const.init]/4:
         // `constexpr`, or of `const` integral or enumeration type), not
         // whenever it is `const`, as a temporary extended by a reference
-        // would be.
+        // would be. The value of one whose variable is initialized
+        // dynamically is its static data only (WP-5683).
         let is_const =
             ast.types.canonical(q).has_const_bit() || ast.types.effective_quals(q).is_const();
         let usable = l.is_some_and(|l| {
             var_info(ast, l.extending).usable
                 && match holding_object(ast, t) {
+                    Some(r) if ast.is_init_final(r) => false,
                     Some(r) => {
                         let c = ast.types.canonical(q);
                         let integral = ast.types.is_integral(c) || ast.types.as_enum(c).is_some();

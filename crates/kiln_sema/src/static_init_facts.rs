@@ -243,9 +243,9 @@ impl Sema<'_, '_> {
     /// Folds the initializer of each static or thread temporary that the
     /// dynamic initializer `e` binds: static data where that succeeds
     /// (clang `GetAddrOfGlobalTemporary`, reached with the variable's
-    /// initializer function; WP-5683), except one with a destructor to run
-    /// and the object of a structured binding (CWG 3135), whose value would
-    /// say that the binding is constant-initialized.
+    /// initializer function; WP-5683), except one with a destructor to run.
+    /// The value says nothing about the variable, not even about a structured
+    /// binding whose object it is (CWG 3135).
     fn settle_static_temporaries(&mut self, e: ExprId) {
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {
@@ -260,7 +260,6 @@ impl Sema<'_, '_> {
                     let sub = self.ast.exprs.operand(x);
                     if let Some(t) = self.ast.exprs.lifetime_extended_temporary(x)
                         && self.ast.decls.lifetime_extended(t).is_some_and(|l| l.value.is_none())
-                        && self.ast.holding_object(t).is_none()
                         && !self.ast.needs_destruction(self.ast.exprs.get(sub).ty())
                         && let Some(value) = self.fold_static_temporary(sub)
                     {
