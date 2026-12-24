@@ -73,6 +73,8 @@ struct New {
 // The function object again, without a macro.
 #line 230
 template <class T> static P call_plain() { return fn(); }
+template <class T> static P subscript_split() { return fn
+  [0]; }
 static void place(const char *name, P p) { std::printf("%s %u:%u\n", name, p.l, p.c); }
 static void literals_and_new() {
   struct Local { P p = ((const P[1]){ loc() })[0]; };
@@ -96,6 +98,7 @@ static void literals_and_new() {
   new (memory) New[2];           place("placement array", New::at_array);
   ID( new (memory) New[2]   );   place("placement array macro", New::at_array);
   place("call without macro", call_plain<int>());
+  place("split subscript", subscript_split<int>());
 }
 #line 47
 int main() {

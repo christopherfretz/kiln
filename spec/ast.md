@@ -11336,12 +11336,14 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   elements have the place they are written in, as in GCC. In clang they
   have the use's. A literal of class type, and one of array type in a
   class of a function, are objects of each evaluation and have the use's.
-  *Another column than clang's*, outside a macro invocation only: the
+  *Another token than clang's*, outside a macro invocation only: the
   allocation function's call by a *new-expression* with placement
   arguments outside a template has the column of `new` (of `::` in
   `::new`), in clang that of the `(` of the placement arguments; a call
   `f()` of a function object `f` in a template has the column of `f`, in
-  clang, and in kiln outside a template, that of the `(`.
+  clang, and in kiln outside a template, that of the `(`; a subscript
+  `x[i]` of such an object in a template has the place of the `[`, in
+  clang that right after `x`, another one when they are not adjacent.
   Diagnostics, debug locations, `[[clang::annotate]]`, sanitizer
   locations and the `(lambda at F:L:C)` names keep the start
   (`SourceManager::expansion_loc`), as in clang.

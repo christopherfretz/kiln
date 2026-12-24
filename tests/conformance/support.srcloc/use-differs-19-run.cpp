@@ -45,4 +45,5 @@
 //@ stdout: placement array 316:3
 //@ stdout: placement array macro 317:29
 //@ stdout: call without macro 230:51
+//@ stdout: split subscript 232:3
 #include "Inputs/use-differs.h"
