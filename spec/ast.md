@@ -20576,6 +20576,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   outside templates with a closed type and a closed initializer. Any other
   expression is not closed, one in parentheses included.
 
+  Where there is a reflection, no class and no enumeration is closed: a
+  splice leaves only what it names, and `define_aggregate` only the members it
+  adds, not how they were chosen. The rule is for the whole unit: one that
+  has a reflection anywhere, or imports or loads something with one, loses
+  its class-based certificates, true ones too. That is every unit that
+  includes `<meta>`. It is also a C++26 unit with almost any header of
+  libstdc++ 16.1: kiln defines `__cpp_impl_reflection` at plain
+  `-std=c++26`, and `<type_traits>` then writes `decltype(^^int)`. A rule
+  that only a splice or `define_aggregate` triggers is WP-6098.
   A reason to count that lies in a class made from a template is counted
   although the specialization could be named: a certificate of such a check
   comes back when the key reaches the records of the class (WP-5834). The

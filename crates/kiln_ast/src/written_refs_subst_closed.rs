@@ -74,6 +74,13 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn run(&mut self) -> bool {
+        // What a splice names and what `define_aggregate` adds do not say how
+        // they were chosen. Both begin with a reflection, here or in what is
+        // loaded; the null one is always there. This is coarse (WP-6098):
+        // `decltype(^^int)` in a header is enough.
+        if self.ast.reflections.len() > 1 {
+            return false;
+        }
         for _ in 0..MAX_STEPS {
             let closed = if let Some(e) = self.exprs.pop() {
                 self.expr(e)

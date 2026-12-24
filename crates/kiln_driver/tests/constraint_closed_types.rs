@@ -357,3 +357,182 @@ fn an_iterator_of_the_library_with_a_template_as_base_is_counted() {
         }
     }
 }
+
+/// Classes that a reflection made or shaped, `K` asked of `T`, and the same
+/// asked by an abbreviated template. `P` is an ordinary class.
+const REFLECTED: &str = "#include \"kiln_meta.h\"\n\
+    using namespace std::meta;\n\
+    template<class> struct Tr { using type = int; };\n\
+    template<class T> constexpr int n = 4;\n\
+    #ifdef FLIP\n\
+    template<> struct Tr<int> { using type = char; };\n\
+    template<> constexpr int n<int> = 1;\n\
+    #endif\n\
+    struct A; struct B; struct C;\n\
+    consteval {\n\
+      define_aggregate(^^A, {data_member_spec(^^Tr<int>::type, {.name = \"m\"})});\n\
+      define_aggregate(^^B, {data_member_spec(n<int> == 4 ? ^^int : ^^char, {.name = \"m\"})});\n\
+      define_aggregate(^^C, {data_member_spec(^^char, {.name = \"m\", .alignment = n<int>})});\n\
+    }\n\
+    struct D { char m[ [: n<int> == 4 ? reflect_constant(4) : reflect_constant(1) :] ]; };\n\
+    struct E { [: ^^Tr<int>::type :] m; };\n\
+    struct P { int i; };\n\
+    template<class> concept Any = true;\n\
+    template<class V> concept K = Any<V> && sizeof(V) == 4;\n\
+    char (&f(auto u))[2] requires (Any<decltype(u)> && sizeof(decltype(u)) == 4);\n\
+    char (&f(...))[1];\n\
+    template<class T> T &&DV() noexcept;\n";
+
+/// Checks `REFLECTED`, which `before` (options) or the first line of `source`
+/// loads, at `level`: no check is certified, and the answers are the ones
+/// that `flip` gives.
+fn reflected_is_counted(dir: &Path, before: &[&str], source: &str, level: &str, flip: bool) {
+    let size = if flip { 1 } else { 2 };
+    let mut text = source.to_owned();
+    for (class, size) in [("A", size), ("B", size), ("C", size), ("D", size), ("E", size), ("P", 2)]
+    {
+        writeln!(text, "static_assert(sizeof(int[K<{class}> ? 2 : 1]) == {size} * sizeof(int));")
+            .unwrap();
+        writeln!(text, "static_assert(sizeof(f(DV<{class}>())) == {size});").unwrap();
+    }
+    std::fs::write(dir.join("a.cpp"), text).unwrap();
+    let out = reflecting(dir, level, flip)
+        .args(["-fsyntax-only", "-fkiln-dump-written-refs"])
+        .args(before)
+        .arg("a.cpp")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{before:?}, level {level}, FLIP {flip}:\n{stderr}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    for of in ["K", "f"] {
+        let start = format!("keys  key=sat:{of}@");
+        let found = text.lines().filter(|l| l.starts_with(&start) && l.contains(" rows="));
+        let found: Vec<&str> = found.collect();
+        assert_eq!(found.len(), 6, "{before:?}, level {level}, FLIP {flip}:\n{text}");
+        for key in found {
+            assert!(!key.contains(" unaccounted=0 "), "{before:?}, level {level}: {key}");
+            assert!(key.ends_with(" cert=0"), "{before:?}, level {level}: {key}");
+        }
+    }
+}
+
+fn reflecting(dir: &Path, level: &str, flip: bool) -> Command {
+    let support = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/support");
+    let mut c = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"));
+    c.current_dir(dir)
+        .args(["--target=x86_64-unknown-linux-gnu", "-std=c++26", "-freflection", "-w"])
+        .args(["-I", support, "-fkiln-written-ref-keys"])
+        .arg(format!("-fclang-compat={level}"))
+        .args(flip.then_some("-DFLIP"));
+    c
+}
+
+/// What a splice names and what `define_aggregate` adds leave nothing in the
+/// class that says how it was chosen, so no class counts as closed where
+/// there is a reflection. This is on purpose too wide: the ordinary class `P`
+/// is not certified either (WP-6098). It holds as well where the reflection
+/// is in a PCH or in an imported unit.
+#[test]
+fn a_reflection_leaves_no_class_closed() {
+    let dir = scratch("constraint-closed-types-reflection");
+    std::fs::write(dir.join("h.h"), REFLECTED).unwrap();
+    // The class and what asks about it are exported; the header is not.
+    let (header, rest) = REFLECTED.split_once('\n').unwrap();
+    let (using, rest) = rest.split_once('\n').unwrap();
+    let module = format!("module;\n{header}\nexport module m;\n{using}\nexport {{\n{rest}}}\n");
+    std::fs::write(dir.join("m.cppm"), module).unwrap();
+    for level in ["22", "19"] {
+        for flip in [false, true] {
+            let make = |args: &[&str]| {
+                let out = reflecting(&dir, level, flip).args(args).output().unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success(), "{args:?}, level {level}, FLIP {flip}:\n{stderr}");
+            };
+            reflected_is_counted(&dir, &[], REFLECTED, level, flip);
+            make(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let pch = ["-fkiln-pch-snapshot=load", "-include-pch", "h.pch"];
+            reflected_is_counted(&dir, &pch, "", level, flip);
+            for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2", "-fkiln-bmi-image"] {
+                make(&[kind, "--precompile", "m.cppm", "-o", "m.pcm"]);
+                let import = [kind, "-fmodule-file=m=m.pcm"];
+                reflected_is_counted(&dir, &import, "import m;\n", level, flip);
+            }
+        }
+    }
+}
+
+/// What `K` says of a class without anything special, after the lines
+/// `before`: whether the check is certified.
+fn plain_class_is_certified(command: &mut Command, dir: &Path, before: &str) -> bool {
+    let source = format!(
+        "{before}\nstruct P {{ int i; }};\ntemplate<class> concept Any = true;\n\
+         template<class V> concept K = Any<V> && sizeof(V) == 4;\nstatic_assert(K<P>);\n"
+    );
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    let out = command
+        .current_dir(dir)
+        .args(["-w", "-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"])
+        .arg("a.cpp")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{before}:\n{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let mut keys = text.lines().filter(|l| l.starts_with("keys  key=sat:K@"));
+    let key = keys.find(|l| l.contains(" rows=")).unwrap();
+    let certified = key.ends_with(" rows=0 unaccounted=0 cert=1");
+    assert!(certified || key.ends_with(" rows=0 unaccounted=1 cert=0"), "{before}: {key}");
+    certified
+}
+
+/// The rule for reflections is for the whole unit (WP-6098): one `^^int`,
+/// which no class is made of, is enough. The option alone, or C++26 without a
+/// reflection, takes no certificate.
+#[test]
+fn any_reflection_in_the_unit_counts() {
+    let dir = scratch("constraint-closed-types-any-reflection");
+    for level in ["22", "19"] {
+        let ask =
+            |before| plain_class_is_certified(&mut reflecting(&dir, level, false), &dir, before);
+        assert!(ask(""), "level {level}");
+        assert!(!ask("using info = decltype(^^int);"), "level {level}");
+    }
+}
+
+/// libstdc++ 16's `<type_traits>` writes `decltype(^^int)` where
+/// `__cpp_impl_reflection` is defined, as it is at a plain `-std=c++26`: a
+/// C++26 unit with that header has no certificate for a class, and a C++23
+/// unit has. Needs g++ 16 (`KILN_GCC`, else `g++-16`) for its headers;
+/// without one it is skipped and says so, or fails with `KILN_REQUIRE_GCC=1`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_header_of_libstdcxx_16_has_a_reflection_in_cxx26() {
+    let gcc = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty());
+    let gcc = gcc.unwrap_or_else(|| "g++-16".into());
+    let ask = |what: &str| {
+        let out = Command::new(&gcc).arg(what).output().ok().filter(|o| o.status.success())?;
+        Some(String::from_utf8(out.stdout).unwrap().trim().to_owned())
+    };
+    let version = ask("-dumpversion").unwrap_or_default();
+    if version.split('.').next() != Some("16") {
+        let required = std::env::var_os("KILN_REQUIRE_GCC").is_some_and(|v| v == "1");
+        assert!(!required, "KILN_REQUIRE_GCC=1 and {gcc:?} is no g++ 16 ({version:?})");
+        eprintln!("skipping: {gcc:?} is no g++ 16 ({version:?}), its headers are needed");
+        return;
+    }
+    let libgcc = ask("-print-libgcc-file-name").unwrap();
+    let install = Path::new(&libgcc).parent().unwrap().to_owned();
+    let dir = scratch("constraint-closed-types-libstdcxx-16");
+    for level in ["22", "19"] {
+        for (std, certified) in [("c++26", false), ("c++23", true)] {
+            let mut kiln =
+                Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"));
+            kiln.arg(format!("-std={std}"))
+                .arg(format!("-fclang-compat={level}"))
+                .arg("-stdlib=libstdc++")
+                .arg(format!("--gcc-install-dir={}", install.display()));
+            let found = plain_class_is_certified(&mut kiln, &dir, "#include <type_traits>");
+            assert_eq!(found, certified, "{std}, level {level}");
+        }
+    }
+}
