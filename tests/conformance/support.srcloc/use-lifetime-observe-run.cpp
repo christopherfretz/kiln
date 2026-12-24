@@ -7,6 +7,7 @@
 //@ expect: run
 //@ std: c++26
 //@ args: -fcontract-evaluation-semantic=observe
+//@ requires: clang>=22
 //@ skip(clang): clang 22 does not implement P2900 contracts
 //@ stdout: 1
 extern "C" int printf(const char *, ...);
