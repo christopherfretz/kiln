@@ -311,6 +311,8 @@ impl DefHasher<'_> {
             // Casts written by the user: the cast kind (a C-style cast
             // becomes `static_cast` or `reinterpret_cast` depending on
             // what sema saw), the value category and type, the operand.
+            // Bit 7 of the category byte is the braces of a `T{y}` that is
+            // `y` itself (`kiln-odr-3`, WP-6087).
             K::CStyleCastExpr
             | K::CXXFunctionalCastExpr
             | K::CXXStaticCastExpr

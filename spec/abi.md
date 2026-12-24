@@ -1902,7 +1902,11 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   scope depth). Member
   access (`dt`/`pt`), pseudo-destructors (`dn`), `ix`, `cv`/`tl`
   construction (`tl` also for `T{y}` that is `y` itself, `C{C{x}}`:
-  `tl 1C tl 1C <x> E E`, spec/ast.md §21.2, WP-6087), `nw`/`na` new-expressions and the assignment operators
+  `tl 1C tl 1C <x> E E`, spec/ast.md §21.2, WP-6087; not clang's name
+  where `x` converts to `C` through a conversion function, `C{C{Conv{x}}}`:
+  the inner braces are lost and the call of the conversion function is
+  mangled, so the name and the signature are those of
+  `C{C(Conv{x}.operator C())}`, WP-6320), `nw`/`na` new-expressions and the assignment operators
   (`aS`, `pL`, ...) are added for these. A reference to a lambda's own
   init-capture inside its call operator's requires-clause encodes as an
   implicit-object member access (`dtdefpT <source-name>`) rather than a
@@ -3291,7 +3295,7 @@ O-10..O-13). This section is its contract: a later kiln reproduces these
 bytes, or changes `ODR_DEF_SCHEME`. Codegen's kind 2 rows call it
 (WP-1583, K-3c; spec/codegen.md §5.5 "Kind 2").
 
-**Scheme.** `ODR_DEF_SCHEME = "kiln-odr-2"`, separate from the layout
+**Scheme.** `ODR_DEF_SCHEME = "kiln-odr-3"`, separate from the layout
 serialization's scheme. Bump rule (O-11): every change to what is
 serialized or how changes the constant; the golden test
 `crates/kiln_codegen/tests/mason_def_hash.golden` pins the bytes and says
@@ -3320,10 +3324,14 @@ WP-2361; a tooling client's audit of 11-22): a local class's tag,
 `#pragma pack` value and layout attributes and a local enumeration's
 underlying type, a coroutine lambda's wrapped body, a tuple-like
 binding's holding variable, a local's `cleanup(f)`, and `offsetof`'s
-operand type and resolved designator (each below). Any later change to
-what is serialized or how is `kiln-odr-3`. Objects written under an
-older scheme (`kiln-odr-1.d0` .. `kiln-odr-1.d5`, `kiln-odr-1`) are
-incomparable with newer ones: the scheme names differ, so mortar treats
+operand type and resolved designator (each below). `kiln-odr-3`
+(WP-6087): `T{y}` with a prvalue `y` of the class `T` is a cast over `y`
+with a mark for its braces ("Expressions" below); `kiln-odr-2` hashed `y`
+alone, so `C{C{2}}` and `C{2}` had one digest. The digests of all other
+definitions keep their bytes. Any later change to
+what is serialized or how is `kiln-odr-4`. Objects written under an
+older scheme (`kiln-odr-1.d0` .. `kiln-odr-1.d5`, `kiln-odr-1`,
+`kiln-odr-2`) are incomparable with newer ones: the scheme names differ, so mortar treats
 such a pair as incomparable (a miss, never a finding) even where the
 bytes are equal.
 
@@ -3480,7 +3488,9 @@ names the resolved function), the argument count and arguments. A
 rewritten comparison: the written operator and the semantic form.
 `sizeof`/`alignof`: the trait, then the type or the operand. A cast
 written in the source: the cast kind sema chose, the value category, the
-type, the operand.
+type, the operand. Bit 7 of the value category's byte is set for a `T{y}`
+that is its element `y` itself (spec/ast.md §21.2, `kiln-odr-3`), so
+`C{C{2}}` and `C(C{2})` differ.
 
 **Init area** (`odr_def/init.rs`, K-3c). A construct expression: an
 ELIDABLE copy or move (`Ast::elidable_copy_source`) is transparent, its
