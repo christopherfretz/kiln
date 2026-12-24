@@ -30114,7 +30114,8 @@ same with the option on and off, `Ast::static_init_value`),
 initializer uses something defined later, with clang's IR and exit code,
 the words, each program split into a precompiled header, module units),
 `crates/kiln_driver/tests/static_init_plain.rs` (§25.7: every form of the
-closed list, the forms beside them with their reasons, the answers through
+closed list, the forms beside them with their reasons, constants declared
+more than once, attributes of templates, the answers through
 a precompiled header, a replayed module and its image).
 
 ### 25.7 Constant in every compiler (WP-5787)
@@ -30153,8 +30154,11 @@ one of:
   duration, a member `x.m` or an element `x[i]` of one with `i` listed and
   less than the bound, an array decaying to a pointer. Not when the
   address can be chosen or be null at load time (`weak`, `weakref`,
-  `ifunc`, `selectany`, a multiversioned function), wherever in the unit
-  the attribute is, nor for a reference or a `thread_local` variable. A
+  `weak_import`, `ifunc`, `selectany`, a multiversioned function). The
+  attribute counts on any declaration in the unit, of the entity itself
+  and of every template, partial specialization or member template it
+  comes from; an explicit specialization counts its template's too. Nor
+  for a reference or a `thread_local` variable. A
   `target_version` twin on AArch64 is hidden and changes nothing;
 - an initializer list of an array, an aggregate class, a union or a scalar
   whose elements are listed, with the rest zero-filled; a bit-field's
@@ -30179,13 +30183,38 @@ and a reference are never *yes*, nor is an initializer nested deeper than
 
 **A constant that is read** is a `constexpr` variable, or a non-volatile
 `const` one of integer or enumeration type, of static storage duration and
-itself *yes*. Its initializer must be on its first declaration (for an
-instantiation, the first declaration of its template): `plain` is not
-*yes* whenever a constant that the initializer needs is defined after the
-variable's first point of instantiation, and also when both of its
-declarations come before. When the first declaration itself comes after
-the point where the variable is first instantiated (`struct T; ...
-&X<T>::m; struct T { static const int k = 7; };`), it is not *yes* either.
+itself *yes*, whose address is on the list. **Every declaration of it in
+the unit must have the initializer**, for an instantiation also every
+declaration of the template it comes from. The one exception is a static
+data member with its initializer in the class: its definition outside the
+class repeats none. An explicit specialization of a member of a class
+template is never read as listed.
+
+The rule is about the entity, not about the declaration that the name
+finds, and so asks for more than any compiler needs. A compiler can take
+the value from the declaration that the name finds: g++ runs code at
+program start for the reads of `k` and `kk` in
+
+```c++
+extern const int k = 5;
+int *f() { extern const int k; static int a = k; return &a; }
+
+namespace A { extern "C" const int kk = 4; }
+namespace B { extern "C" const int kk; }
+int b = B::kk;
+
+template <class T> struct X { static const int k = 3; };
+template <> const int X<char>::k;   // a declaration: no value
+int c = X<char>::k;
+```
+
+From the rule it also follows that `plain` is not *yes* whenever a
+constant that the initializer needs is defined after the variable's first
+point of instantiation, nor when a declaration without the initializer
+and the definition both come before it. When the first declaration itself
+comes after the point where the variable is first instantiated
+(`struct T; ... &X<T>::m; struct T { static const int k = 7; };`), it is
+not *yes* either.
 
 **The reasons** (`NotPlain`, one table of words) name the first cause in
 the order of the initializer. They are given for *early static* and

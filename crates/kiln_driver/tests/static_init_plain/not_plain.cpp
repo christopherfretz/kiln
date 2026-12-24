@@ -2,7 +2,12 @@
 // the word of the reason (spec/ast.md 25.7). `other` does not say that a
 // compiler runs code for the variable.
 // `//= name word` names the expected word of variable `name`.
+// The word before each group says which compilers run start-up code (or a
+// guarded initialization) for which of its variables. Measured with clang
+// 19 and 22 and g++ 13, 14 and 16.1 for x86_64, as C++17, C++20 and C++23,
+// at -O0 and -O2, which agree where no level is named.
 extern "C++" int run();
+// Start-up code: none.
 namespace conversions {
 int n1 = 4294967295u;                 //= n1 other
 unsigned n2 = -1;                     //= n2 other
@@ -17,6 +22,7 @@ enum E { A } n10 = (E)0;              //= n10 other
 int n11 = -1LL;                       //= n11 yes
 } // namespace conversions
 
+// Start-up code: `o9` and `o10` in the three g++, in both clang at -O0 only.
 namespace arithmetic {
 int o1 = 2147483647 + 1;              //= o1 overflow
 int o2 = -2147483647 - 2;             //= o2 overflow
@@ -36,6 +42,7 @@ int o11[2] = {1, 2147483647 + 1};     //= o11 overflow
 } // namespace arithmetic
 
 // Two words: before C++20, from C++20 on ([expr.shift]).
+// Start-up code: `s3` in the three g++.
 namespace shifts {
 int s1 = 1 << 32;                     //= s1 overflow
 unsigned s2 = 1u << 32;               //= s2 overflow
@@ -48,6 +55,7 @@ unsigned s8 = 3u << 31;               //= s8 other
 int s9 = -8 >> 1;                     //= s9 other
 } // namespace shifts
 
+// Start-up code: none.
 namespace operators {
 int ob;                               //= ob yes
 const int k = 1;                      //= k yes
@@ -65,6 +73,9 @@ int q11 = __alignof__(int);           //= q11 other
 int q12 = int();                      //= q12 other
 } // namespace operators
 
+// Start-up code: `d2`, `d3`, `d9` and `d13` in the three g++, which do not
+// fold an infinity or a NaN made by arithmetic (g++ 13 and 14 for aarch64
+// neither), while both clang do; `d7` in g++ 16.1; `d12` in both clang.
 namespace floating {
 double d1 = 0.5;                      //= d1 other
 double d2 = 1.0 / 0.0;                //= d2 non_finite
@@ -80,8 +91,14 @@ double d11 = -__builtin_inf();        //= d11 builtin_call
 double d12 = __builtin_sqrt(2.0);     //= d12 builtin_call
 double d13 = 0.0 / 0.0;               //= d13 non_finite
 double d14{1.0};                      //= d14 other
+// The same as static data members of a class template.
+template <class T> struct X { static double m, n; };
+template <class T> double X<T>::m = 1.0 / 0.0;  //= m non_finite
+template <class T> double X<T>::n = 1e308 * 10; //= n non_finite
+double *members[] = {&X<int>::m, &X<long>::m, &X<int>::n, &X<long>::n}; //= members yes
 } // namespace floating
 
+// Start-up code: none.
 namespace strings {
 const char *t1 = "a";                 //= t1 other
 char t2[] = "a";                      //= t2 other
@@ -93,6 +110,7 @@ struct Raw { const char *p; unsigned long n; };
 constexpr Raw t6[] = {{"a", 1}};      //= t6 other
 } // namespace strings
 
+// Start-up code: `c2`, `c8` and `c15` in all five, `c12` and `c14` in clang 19.
 namespace calls {
 constexpr int one() { return 1; }
 struct Lit { int v; constexpr Lit(int x) : v(x) {} constexpr operator int() const { return v; } };
@@ -115,6 +133,7 @@ int c14[2] = {1, __builtin_abs(-1)};  //= c14 builtin_call
 Tr c15[2] = {{1}, {run()}};           //= c15 other
 } // namespace calls
 
+// Start-up code: none.
 namespace closures {
 extern int ob;
 auto l1 = [c = 1] { return c; };      //= l1 other
@@ -122,6 +141,8 @@ auto l2 = [p = &ob] { return p; };    //= l2 other
 auto l3 = [] { return 1; };           //= l3 yes
 } // namespace closures
 
+// Start-up code: `so`, `vo`, `b7` and `b8` in all five; the reads and
+// addresses of `weak` templates are in load_time.cpp.
 namespace addresses {
 int a0, arr[4];                       //= a0 yes  //= arr yes
 extern int unbounded[];
@@ -181,6 +202,7 @@ extern int any __attribute__((selectany)); //= any yes
 int *b32 = &any;                      //= b32 other
 } // namespace addresses
 
+// Start-up code: `r3` and `r4` in all five.
 namespace constants {
 struct T { int a; int b[2]; };
 constexpr T table = {1, {2, 3}};      //= table yes
@@ -217,6 +239,8 @@ int f() { constexpr int local = 3; static int r12 = local; return r12; } //= r12
 
 // A default member initializer that calls a function runs at start-up
 // however the object is declared (WP-5909: not a question of side effects).
+// Start-up code: every `other` row in all five, `unused` at -O0 only (at
+// -O2 the variable is dropped).
 namespace member_initializers {
 int e();
 struct G { int f = e(); };

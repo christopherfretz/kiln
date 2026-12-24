@@ -7,7 +7,8 @@
 //! with a fact is listed. A second word is the one from C++20 on. For
 //! `plain.cpp` and `instantiated.cpp` clang 19 and 22 and g++ 13, 14 and
 //! 16.1 emit neither start-up code nor a guard (measured at -O0 and -O2,
-//! C++17 to C++23).
+//! C++17 to C++23). The other files say in their comments which compilers
+//! run code.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -177,6 +178,62 @@ fn off_the_list() {
     check("not_plain.cpp");
 }
 
+/// A read of a constant that is declared more than once: the promise needs
+/// the initializer on every declaration.
+#[test]
+fn a_constant_declared_more_than_once() {
+    check("redeclared.cpp");
+}
+
+/// The attributes that let an address be null or be chosen at load time
+/// are seen on a template too, for a read and for an address.
+#[test]
+fn load_time_attributes_of_templates() {
+    check("load_time.cpp");
+}
+
+/// A member named only in an unevaluated operand is not instantiated: it
+/// has no fact, and the variable that names it has its own.
+#[test]
+fn named_only_in_an_unevaluated_operand() {
+    let src = "template <class T> struct Flag { static bool m; };\n\
+               template <class T> bool Flag<T>::m = false;\n\
+               struct Table { int (*call)(void *); void (*destroy)(void *); };\n\
+               template <class T> struct Holder {\n\
+                 static int call(void *) { return 1; }\n\
+                 static void destroy(void *) {}\n\
+                 static Table table;\n\
+                 template <class U> static Table inner; };\n\
+               template <class T> Table Holder<T>::table = {&call, &destroy};\n\
+               template <class T> template <class U>\n\
+               Table Holder<T>::inner = {&call, &destroy};\n\
+               int size = sizeof(Flag<int>::m) + sizeof(Holder<int>::table)\n\
+                 + sizeof(Holder<int>::inner<int>);\n\
+               decltype(Flag<int>::m) flag = false;\n\
+               decltype(Holder<int>::table) table_type = {};\n\
+               decltype(Holder<int>::inner<int>) inner_type = {};\n\
+               bool asks = noexcept(Flag<int>::m);\n";
+    let used =
+        "const void *use[] = {&Flag<long>::m, &Holder<long>::table, &Holder<long>::inner<int>};\n";
+    let own = ["size", "flag", "table_type", "inner_type", "asks"];
+    for level in LEVELS {
+        for std in ["-std=c++17", "-std=c++20"] {
+            let names = |src: &str| -> Vec<_> {
+                facts_of(src, &[std, level]).into_iter().map(|f| (f.1, f.2.plain.name())).collect()
+            };
+            let got = names(src);
+            let want = own.map(|n| (n.to_owned(), if n == "asks" { "other" } else { "yes" }));
+            assert_eq!(got, want);
+            // Instantiated for another argument: that member has a fact.
+            let all = names(&format!("{src}{used}"));
+            for name in ["m", "table", "inner"] {
+                let of: Vec<_> = all.iter().filter(|f| f.0 == name).map(|f| f.1).collect();
+                assert_eq!(of, ["yes"], "{name}");
+            }
+        }
+    }
+}
+
 /// The word speaks for the initializer; the destructor has its own fact.
 #[test]
 fn destruction_is_beside_it() {
@@ -190,8 +247,8 @@ fn destruction_is_beside_it() {
     assert_eq!(of("w").destruction, Some(StaticDestruction::Registered));
 }
 
-/// A constant that is read must have its initializer on its first
-/// declaration, and before the point where the reader is first
+/// A constant that is read must have its initializer on every declaration
+/// (so on the first one), and before the point where the reader is first
 /// instantiated.
 #[test]
 fn a_constant_defined_later() {
