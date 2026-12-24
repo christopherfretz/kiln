@@ -328,12 +328,12 @@ using-declaration names is seen: with the friend's parameter types it is the
 error "cannot befriend target of using declaration", as in clang. In a
 namespace that holds also beside a matching template of the namespace's own;
 in a class kiln then takes the class's own template, where clang gives the
-error. The friend defines nothing; it is checked as every friend that names a
-specialization (below) and, for a namespace, for another calling convention
-and `= 0`. Only that specialization gets access. An attribute after the
-declarator-id appertains to the function ([dcl.meaning.general]/1), so the
-friend need not be a definition ([dcl.attr.grammar]/7); it has no effect on
-the specialization.
+error (WP-6175). The friend defines nothing; it is checked as every friend that
+names a specialization (below) and, for a namespace, for another calling
+convention and `= 0`. Only that specialization gets access. An attribute after
+the declarator-id appertains to the function ([dcl.meaning.general]/1), so the
+friend need not be a definition ([dcl.attr.grammar]/7); it has no effect on the
+specialization.
 
 Of several templates that match, the most specialized one is chosen; without
 one, the friend is the error "ambiguously refers to more than one function

@@ -7,7 +7,7 @@
 // instantiation takes part in the match of the instantiation. A member
 // template's specialization named by a friend whose type does not depend on
 // the class (`friend int C::k(A &);`) was accepted, but was denied access.
-// g++ 13, 14 and 16 accept the friends and then deny them access.
+// g++ accepts the friends but denies them access; g++ 13 grants C::k its own.
 //@ expect: run
 //@ std: c++20
 //@ stdout: 1 2 3 4
