@@ -1224,10 +1224,13 @@ impl Substituter<'_, '_, '_> {
                         .sema
                         .with_selection_place(cast_place, |s| s.act_on_list_cast(ty, &l, loc)));
                 }
-                let o = self.expr(o)?;
-                Ok(self
-                    .sema
-                    .with_selection_place(cast_place, |s| s.act_on_cast(style, ty, o, loc, end)))
+                let written = self.expr(o)?;
+                if matches!(style, CastStyle::CStyle | CastStyle::Functional) {
+                    self.sema.use_cast_defaults(o);
+                }
+                Ok(self.sema.with_selection_place(cast_place, |s| {
+                    s.act_on_cast(style, ty, written, loc, end)
+                }))
             }
             ExprKind::CompoundLiteralExpr => {
                 // WP-180: clang's `TransformCompoundLiteralExpr` rebuilds

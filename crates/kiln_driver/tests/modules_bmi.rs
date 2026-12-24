@@ -2358,6 +2358,38 @@ fn kind2_image_edited_header() {
     }
 }
 
+/// A default argument whose uses a dependent cast left (WP-5674) does not cost
+/// the module its declaration image, and the importer makes these uses, through
+/// the cast or directly.
+#[test]
+fn kind2_image_uses_left_by_a_dependent_cast() {
+    let d = scratch("image-dependent-cast");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\n\
+         template<int N> int value() { return N; }\n\
+         export struct W { int a; template<class X> W(X x, int y = value<5>()) : a(x + y) {} };\n\
+         export template<class T> int cast() { return W(0 * (int)sizeof(T)).a; }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("cast.cpp"), "import m;\nint main() { return cast<int>() - 5; }\n")
+        .unwrap();
+    std::fs::write(d.join("direct.cpp"), "import m;\nint main() { return W(0).a - 5; }\n").unwrap();
+    let o = kiln(
+        &d,
+        &["-fkiln-bmi-image", "-fkiln-bmi-image-census", "--precompile", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stderr, "image census for 'm': 5 top-level declarations, 5 carried, 0 not\n");
+    ok(&d, &["-c", "m.pcm", "-o", "m.o"]);
+    for unit in ["cast", "direct"] {
+        let src = format!("{unit}.cpp");
+        ok(&d, &["-fmodule-file=m=m.pcm", &src, "m.o", "-o", unit]);
+        let run = Command::new(d.join(unit)).status().unwrap();
+        assert_eq!(run.code(), Some(0), "{unit}");
+    }
+}
+
 /// `-fkiln-bmi-image-census` (§11.11 "Fallback census") counts the first
 /// fallback reason of each top-level declaration, with an example, and
 /// writes the same module file as without it.

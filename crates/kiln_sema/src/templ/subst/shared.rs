@@ -841,6 +841,24 @@ impl Sema<'_, '_> {
         params
     }
 
+    /// The default arguments of the constructor that the cast of a template,
+    /// with the checked operand `o`, calls are used before the constructor
+    /// when the cast is formed again.
+    pub(crate) fn use_cast_defaults(&mut self, o: ExprId) {
+        let mut x = o;
+        while matches!(
+            self.ast.exprs.get(x).kind(),
+            ExprKind::ImplicitCastExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+        ) {
+            x = self.ast.exprs.operand(x);
+        }
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXConstructExpr {
+            self.replay_shared_unevaluated_defaults(x);
+        }
+    }
+
     /// The default arguments and member initializers among `kids` are
     /// used again at `at` ([`Sema::mark_shared_expr_referenced`]).
     fn note_default_uses(&mut self, kids: &[ExprId], at: Loc) {

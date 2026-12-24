@@ -3810,15 +3810,30 @@ reports a dropped statement, part or declaration lookup.
   fold-expression is the exception: its initial operand, then its elements
   from the first to the last, are substituted before they are combined, in a
   right fold too, where clang goes from the last element to the first and
-  combines each one before the next (docs/status/deviations.md). Three orders
+  combines each one before the next (docs/status/deviations.md). Five orders
   are not clang's yet, each among those that [basic.start.dynamic]/1 leaves
   open: a default argument or default member initializer
   outside a template makes its uses in the order in which it was parsed (clang
   walks it from the outside in); a member function that is not a template,
   called on an object that depends on a template parameter, is used after the
-  arguments; and the destructor of a temporary that is formed again because an
+  arguments; the destructor of a temporary that is formed again because an
   operand of it depends on a template parameter is always used after the
-  operands. The recorded template arguments are used where they stand among the
+  operands; a constructor whose argument has a dependent type is used before
+  its default arguments, a converting constructor before the conversion
+  function of its argument, a default member initializer of a parenthesized
+  list before its conversions; and a `new` with a value-dependent operand uses the
+  allocation function before the constructor.
+  A C-style or functional cast whose single operand is value-dependent makes
+  no use where the template is defined, as clang's is dependent there: the
+  definition checks it (`Sema::checking_dependent_cast`), and what a default
+  argument or default member initializer it calls uses is left under that
+  expression (`InstState::deferred_default_uses`). The next use of the default
+  argument makes these uses, before the function's own; in the template's
+  instantiation that is the cast (`use_cast_defaults`). `static_cast`, `T{...}`
+  and `T(a, b)` make them in the definition, as in clang. Tests:
+  `temp.inst/var-template-cast-order-run.cpp`, `var-template-cast-use-run.cpp`,
+  `var-template-cast-not-used.cpp`.
+  The recorded template arguments are used where they stand among the
   body's other uses
   (`begin_template_arg_uses`, `make_template_arg_uses_before`), not after the
   body. A use made by an instantiation of the drain puts a variable that waits
