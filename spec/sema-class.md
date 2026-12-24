@@ -440,7 +440,17 @@ specialization of a partial specialization of it, named in the pattern is
 accepted there as possibly accessible (clang's `MightInstantiateTo`) and
 re-checked in each instantiation, where only the specialization being
 instantiated has access (`might_instantiate_to`, `dependent_access`;
-WP-1496, sema-templates.md §5.7). Where substitution checks access
+WP-1496, sema-templates.md §5.7). In the same way a class that befriends a
+function `f` which is no template (`friend int F::f(int);`, or `F`'s implicit
+`operator=`) grants access, for the time being, to a pattern that looks like
+`f`: a function template, or a member of a class template, with the same name,
+the same namespace or class (any class, for a member of a class template), as
+many parameters, and a return type and parameter types that are equal or
+dependent. cv- and ref-qualifiers are not compared. The pattern never becomes
+`f`, so each instantiation reports the use, and a pattern that is never
+instantiated has no error (clang's `MightInstantiateTo` for two functions;
+`might_be_function`; WP-6009). Any other pattern is denied at its definition.
+Where substitution checks access
 (partial specialization matching, a function template's signature, a
 default template argument), the context is the substituted entity's, not
 the use's (sema-templates.md §4.4, §5.7).

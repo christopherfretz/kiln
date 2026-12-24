@@ -253,10 +253,12 @@ impl Sema<'_, '_> {
                     // the context is the member's pattern: decided in each
                     // instantiation of the pattern, where only the
                     // befriended one passes (clang's `MightInstantiateTo`).
+                    // So is a function of another entity that looks like
+                    // the befriended one.
                     let spec = self.ast.instantiated_from(f).is_some_and(|p| {
                         let p = self.ast.first(p);
                         ec.functions.contains(&p)
-                    });
+                    }) || ec.functions.iter().any(|&g| self.might_be_function(g, f));
                     if spec {
                         self.speculative_friend.set(true);
                     }
@@ -376,6 +378,44 @@ impl Sema<'_, '_> {
             return true;
         }
         friend
+    }
+
+    /// Whether the templated function `g`, whose definition is being
+    /// checked, might instantiate to the befriended function `f` (clang's
+    /// `MightInstantiateTo` for two functions): the same name, the same
+    /// namespace or class (any class if `g`'s is dependent), as many
+    /// parameters, and a return type and parameter types that are equal
+    /// or dependent. Conservative: `template<class U> int F::f(U);` never
+    /// instantiates to the non-template `int F::f(int);`, but its access
+    /// is decided in its instantiations all the same. Function
+    /// qualifiers are not compared.
+    fn might_be_function(&self, g: DeclId, f: DeclId) -> bool {
+        let dependent = |d: DeclId| {
+            self.ast.decls.get(d).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                || self.ast.described_template(d).is_some()
+                || self.ast.partial_spec_info(d).is_some()
+        };
+        let (ng, nf) = (self.ast.decls.get(g), self.ast.decls.get(f));
+        if ng.name() != nf.name() || !dependent(g) {
+            return false;
+        }
+        let (cg, cf) = (ng.ctx().map(|c| self.ast.first(c)), nf.ctx().map(|c| self.ast.first(c)));
+        let class = |c: DeclId| self.ast.decls.record(c).is_some();
+        if cg != cf && !(cg.is_some_and(|c| class(c) && dependent(c)) && cf.is_some_and(class)) {
+            return false;
+        }
+        let t = &self.ast.types;
+        let (Some(pg), Some(pf)) =
+            (ng.ty().and_then(|x| t.proto(x)), nf.ty().and_then(|x| t.proto(x)))
+        else {
+            return false;
+        };
+        let might =
+            |a: QualType, b: QualType| t.same_type(a, b) || t.is_dependent(a) || t.is_dependent(b);
+        let (xg, xf) = (t.params(pg), t.params(pf));
+        might(pg.ret(), pf.ret())
+            && xg.len() == xf.len()
+            && xg.iter().zip(xf).all(|(a, b)| might(*a, *b))
     }
 
     /// Whether the templated class `r` (a class template's pattern or a
