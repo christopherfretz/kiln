@@ -185,6 +185,10 @@ pub struct FnState {
     /// argument or default member initializer it uses is discarded too
     /// ([`Sema::default_use_discarded`]).
     pub(crate) in_discarded_class: bool,
+    /// The body of a lambda or of a local class's member function written
+    /// in a discarded statement of an enclosing function
+    /// ([`Sema::in_discarded_template`]).
+    pub(crate) in_discarded_body: bool,
     /// The coroutine state, once a coroutine keyword was seen
     /// (spec/sema.md §coroutines).
     pub(crate) coro: Option<Box<crate::coroutine::CoroState>>,
@@ -264,6 +268,7 @@ impl FnState {
             rt_quiet: 0,
             discarded: 0,
             in_discarded_class: false,
+            in_discarded_body: false,
             coro: None,
             first_return: None,
             first_vla: None,
@@ -1108,6 +1113,27 @@ impl Sema<'_, '_> {
     /// function is not (it has its own [`FnState`]).
     pub(crate) fn in_discarded_statement(&self) -> bool {
         self.func.as_ref().is_some_and(|f| f.discarded > 0)
+    }
+
+    /// Whether what an expression built now names is named in the
+    /// definition of a template written in a discarded statement (a
+    /// generic lambda, the statement's own lambdas and local classes when
+    /// it is in a template): like the statement, the definition
+    /// instantiates nothing for it. An instantiation of the template,
+    /// whose body is a context of its own, does.
+    pub(crate) fn in_discarded_template(&self) -> bool {
+        self.in_template() && self.func.as_ref().is_some_and(|f| f.in_discarded_body)
+    }
+
+    /// Marks the body of the function just begun as written in a
+    /// discarded statement if the function it is written in is there.
+    /// An instantiated body is written in none (its context was set aside).
+    pub(crate) fn note_body_discarded(&mut self) {
+        let outer = self.fn_saved.last().and_then(|s| s.func.as_ref());
+        let discarded = outer.is_some_and(|f| f.discarded > 0 || f.in_discarded_body);
+        if let Some(f) = &mut self.func {
+            f.in_discarded_body = discarded;
+        }
     }
 
     /// Before a variable's initializer: it is potentially evaluated even

@@ -1587,6 +1587,7 @@ impl Sema<'_, '_> {
             self.declare_init_captures(id, f);
         }
         self.begin_function_body(f, ret);
+        self.note_body_discarded();
         // clang `CheckConstexprFunctionDefinition` for a call operator
         // declared `constexpr` or `consteval` (not an implicitly
         // constexpr one).

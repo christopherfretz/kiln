@@ -2702,9 +2702,12 @@ impl Sema<'_, '_> {
         // Neither an unevaluated operand nor a discarded statement
         // ([stmt.if]/2) odr-uses `v`: only a variable usable in constant
         // expressions is instantiated there (clang `DoMarkVarDeclReferenced`).
-        // A discarded default initializer holds the use back.
-        let odr =
-            self.unevaluated == 0 && !self.in_discarded_statement() && !self.in_discarded_default();
+        // A discarded default initializer holds the use back, and so does
+        // a template written in a discarded statement.
+        let odr = self.unevaluated == 0
+            && !self.in_discarded_statement()
+            && !self.in_discarded_default()
+            && !self.in_discarded_template();
         // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
         // operand written in the source (`decltype(A<int>::value)`)
         // outside a constant-evaluated context needs only the declaration
@@ -2718,6 +2721,26 @@ impl Sema<'_, '_> {
             && !self.in_constant_evaluated()
             && self.inst.stack.frames.is_empty();
         self.note_var_reference(v, loc, odr, decl_only);
+    }
+
+    /// Whether variable `v`, which an expression kept from a template's
+    /// definition names, still waits for an odr-use to instantiate it:
+    /// the definition was written in a discarded statement
+    /// ([`Self::in_discarded_template`]). Any other one queued it. A
+    /// default argument that a generic lambda's call instantiates in the
+    /// statement itself is no such use ([`Self::default_use_discarded`]).
+    pub(crate) fn var_use_held_back(&self, v: DeclId) -> bool {
+        let user = self.fn_saved.last().and_then(|s| s.func.as_ref());
+        if self.func.is_none() && user.is_some_and(|f| f.discarded > 0) {
+            return false;
+        }
+        match self.inst.undefined_var_uses.get(&v) {
+            Some(&(_, used)) => !used,
+            None => {
+                (self.inst.member_defs.contains(&v) || self.inst.deferred_inits.contains(&v))
+                    && !self.inst.queued.contains(&v)
+            }
+        }
     }
 
     /// A reference to variable `v` that a declaration image's importer

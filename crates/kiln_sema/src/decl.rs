@@ -12245,6 +12245,7 @@ impl Sema<'_, '_> {
         if let Some(f) = &mut self.func {
             f.in_discarded_class = discarded;
         }
+        self.note_body_discarded();
         // A generic lambda's call operator instantiated later: `this` is
         // the enclosing one, not the closure's ([expr.prim.this]/2).
         let this_ty = if self.is_lambda_call_op(f) {
