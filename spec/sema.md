@@ -8008,12 +8008,6 @@ accounted for in the translation unit that instantiates the definition.
   `USED`. The inventory lists the extracted function and its callees
   when their definitions are unavailable. GCC 16.1 can link the pinned
   example without those definitions.
-- **Static data member initialization in template patterns (WP-4539).**
-  Naming a concrete specialization's static data member, such as
-  `SD<int>::s`, in a never-instantiated template can instantiate the
-  member's initializer in Kiln. Its callee is marked `USED` and is
-  listed if undefined. Clang leaves the callee `referenced` in the
-  pinned case.
 - **Library builtin exclusion (WP-4539).** The inventory excludes a
   first declaration that carries a compiler builtin ID or a recorded
   library builtin ID. Kiln records the latter when sema recognizes a
@@ -8028,10 +8022,9 @@ accounted for in the translation unit that instantiates the definition.
   implicit copy constructor `USED` when its only use is in a
   never-instantiated template.
 
-The `o`, `c`, and `s` markers in
-`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting,
-defaulted comparisons, and static data member initialization,
-respectively. The reflection case is pinned in
+The `o` and `c` markers in
+`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting and
+defaulted comparisons, respectively. The reflection case is pinned in
 `crates/kiln_driver/tests/used_undefined.rs`.
 
 #### Recording references

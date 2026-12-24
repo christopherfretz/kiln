@@ -103,8 +103,10 @@ impl Sema<'_, '_> {
         // Nor are the uses made here the enclosing default argument's or
         // default member initializer's: they are made now, as in clang.
         let default_uses = self.inst.default_arg_uses.take();
+        let dependent_cast = std::mem::take(&mut self.inst.dependent_cast);
         let r = self.setting_aside_uses_outside(&[], f);
         self.inst.default_arg_uses = default_uses;
+        self.inst.dependent_cast = dependent_cast;
         self.exit_inst_context(saved);
         r
     }
@@ -2704,6 +2706,16 @@ impl Sema<'_, '_> {
     /// leaves it undefined (spec/sema-templates.md §4.6 "Points of
     /// instantiation", WP-490).
     pub(crate) fn note_var_referenced(&mut self, v: DeclId, loc: Loc) {
+        self.use_var_named_before(v, loc);
+        self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
+    }
+
+    /// [`Self::note_var_referenced`] for a reference that was recorded or
+    /// shared: the expression that names `v` was formed before, and is not
+    /// formed again here. Its formation gave the substitution key of `v`'s
+    /// initializer its place (spec/ast.md §18.14.12), and this use gives it
+    /// no other (WP-5674).
+    pub(crate) fn use_var_named_before(&mut self, v: DeclId, loc: Loc) {
         // Neither an unevaluated operand nor a discarded statement
         // ([stmt.if]/2) odr-uses `v`: only a variable usable in constant
         // expressions is instantiated there (clang `DoMarkVarDeclReferenced`).
@@ -2732,7 +2744,7 @@ impl Sema<'_, '_> {
             && self.unevaluated > 0
             && !self.in_constant_evaluated()
             && self.inst.stack.frames.is_empty();
-        self.note_var_reference(v, loc, odr, decl_only);
+        self.note_var_reference_inner(v, loc, odr, decl_only);
     }
 
     /// A reference to variable `v` that a declaration image's importer
@@ -2745,6 +2757,11 @@ impl Sema<'_, '_> {
     /// the importer marked the reference unevaluated).
     pub(crate) fn note_var_rereferenced(&mut self, v: DeclId, loc: Loc, odr: bool) {
         self.note_var_reference(v, loc, odr, false);
+    }
+
+    /// [`Self::use_var_named_before`] for a use known to be an odr-use.
+    pub(crate) fn odr_use_var_named_before(&mut self, v: DeclId, loc: Loc) {
+        self.note_var_reference_inner(v, loc, true, false);
     }
 
     /// [`Self::note_var_referenced`] with its context decided: `odr`
@@ -3334,15 +3351,18 @@ impl Sema<'_, '_> {
         // one constructor may use it (spec/eval-session.md §5.1).
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
+        let defer = self.inst.dependent_cast;
         self.in_inst_context(parent, |s| {
             let prev = s.act_on_start_delayed_class(spec);
-            let mut sub = Substituter::new(s, &args);
-            sub.entity = Some(spec);
-            sub.pairs = pairs;
-            sub.seed_enclosing_from(pattern, f);
-            let outer_uses = sub.sema.begin_template_arg_uses(pattern);
-            sub.nsdmi(f, init);
-            sub.sema.end_template_arg_uses(outer_uses);
+            s.instantiating_default(f, defer, |s| {
+                let mut sub = Substituter::new(s, &args);
+                sub.entity = Some(spec);
+                sub.pairs = pairs;
+                sub.seed_enclosing_from(pattern, f);
+                let outer_uses = sub.sema.begin_template_arg_uses(pattern);
+                sub.nsdmi(f, init);
+                sub.sema.end_template_arg_uses(outer_uses);
+            });
             s.act_on_finish_delayed_class(spec, prev);
         });
         self.sess_window_end(crate::session::Key::Nsdmi(f), unit);
@@ -3590,6 +3610,45 @@ impl Sema<'_, '_> {
         e
     }
 
+    /// Runs `check`, the check of a C-style or functional cast whose operand
+    /// is value-dependent. clang keeps such a cast as a dependent one and
+    /// checks it at the instantiation (`CheckCXXCStyleCast`), so it uses
+    /// nothing here, and a default argument or default member initializer
+    /// that the check is the first to instantiate keeps its uses
+    /// ([`Self::instantiating_default`]) for [`Self::queue_default_arg_uses`]
+    /// (WP-5674).
+    pub(crate) fn checking_dependent_cast<R>(&mut self, check: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.inst.dependent_cast, true);
+        let saved = self.begin_default_arg_uses();
+        let r = check(self);
+        self.end_default_arg_uses(saved, None);
+        self.inst.dependent_cast = outer;
+        r
+    }
+
+    /// Runs `inst`, which instantiates the default argument of parameter `p`
+    /// or the default member initializer of field `p` in its own context. The
+    /// uses are made now, as in clang, unless `defer`: the instantiation is
+    /// one that clang does not make yet ([`Self::checking_dependent_cast`]).
+    /// The record then starts with `p` itself, until the uses are made.
+    pub(crate) fn instantiating_default(
+        &mut self,
+        p: DeclId,
+        defer: bool,
+        inst: impl FnOnce(&mut Self),
+    ) {
+        if !defer {
+            inst(self);
+            return;
+        }
+        self.inst.dependent_cast = true;
+        let saved = self.begin_default_arg_uses();
+        let _ = self.defer_default_use(p, Loc::INVALID);
+        inst(self);
+        self.end_default_arg_uses(saved, self.default_init_expr(p));
+        self.inst.dependent_cast = false;
+    }
+
     /// Whether the current declaration context is dependent: the definition
     /// of a templated function or class, whose instantiation makes the uses
     /// written in it. A template head alone leaves its enclosing declaration
@@ -3597,10 +3656,14 @@ impl Sema<'_, '_> {
     /// function template, a namespace template alias, the initializer of a
     /// variable template and a default template argument: a non-dependent use
     /// there is made where it is written, as in clang (spec/sema-templates.md
-    /// §4.6).
+    /// §4.6). A requires-clause makes none: its uses wait for the check of the
+    /// constraint.
     pub(crate) fn in_dependent_definition(&self) -> bool {
         if !self.in_template() {
             return false;
+        }
+        if self.in_requires_clause() {
+            return true;
         }
         let mut ctx = self.ast.redecl_context(self.context());
         while self.kind_of(ctx) == DeclKind::RequiresExprBody {
@@ -3617,13 +3680,22 @@ impl Sema<'_, '_> {
         if self.in_discarded_statement() {
             return;
         }
-        if self.in_dependent_definition() {
+        // Left by a dependent cast: the first other use makes them, also in
+        // a template definition, as clang's instantiates the argument.
+        let left = uses.first().is_some_and(|&(d, _)| d == p);
+        let uses = uses[usize::from(left)..].to_vec();
+        if self.inst.dependent_cast {
+            for (d, at) in uses {
+                self.defer_default_use(d, at);
+            }
+            return;
+        }
+        if self.in_dependent_definition() && !left {
             return;
         }
         // Clang marks these references at the call even when the call
         // is written in another default argument. Replay them without
         // transferring the inner argument's uses to the outer one.
-        let uses = uses.to_vec();
         let saved = self.inst.default_arg_uses.take();
         let kind = if self.kind_of(p) == DeclKind::Field {
             kiln_ast::odr_uses::OdrUseKind::DefaultMemberInit
@@ -3644,13 +3716,15 @@ impl Sema<'_, '_> {
     /// References recorded while parsing the default argument of parameter `p`
     /// or the default member initializer of field `p`.
     pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
-        let arg = self
-            .ast
-            .decls
-            .param(p)
-            .and_then(|x| x.default_arg)
-            .or_else(|| self.ast.decls.field(p).and_then(|x| x.init))?;
+        let arg = self.default_init_expr(p)?;
         self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
+    }
+
+    /// The default argument of parameter `p` or default member initializer of
+    /// field `p`.
+    fn default_init_expr(&self, p: DeclId) -> Option<kiln_ast::ExprId> {
+        let decls = &self.ast.decls;
+        decls.param(p).and_then(|x| x.default_arg).or_else(|| decls.field(p).and_then(|x| x.init))
     }
 }
 

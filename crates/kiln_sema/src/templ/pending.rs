@@ -89,7 +89,7 @@ impl Sema<'_, '_> {
                     {
                         let loc = self.eloc(x);
                         if !in_template || !self.record_template_arg_use(v, loc) {
-                            self.note_var_rereferenced(v, loc, true);
+                            self.odr_use_var_named_before(v, loc);
                         }
                     }
                 }
@@ -222,7 +222,7 @@ impl Sema<'_, '_> {
 
     fn make_template_arg_use(&mut self, d: DeclId, at: Loc) {
         if self.kind_of(d) == DeclKind::Var {
-            self.note_var_referenced(d, at);
+            self.use_var_named_before(d, at);
         } else {
             self.mark_function_referenced(d, at);
         }
@@ -239,7 +239,7 @@ impl Sema<'_, '_> {
         let key = self.ast.first(def);
         let Some(uses) = self.inst.template_arg_uses.get(&key).cloned() else { return };
         for (v, loc) in uses {
-            self.note_var_rereferenced(v, loc, true);
+            self.odr_use_var_named_before(v, loc);
         }
     }
 

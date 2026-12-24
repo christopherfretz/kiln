@@ -9199,7 +9199,13 @@ impl Sema<'_, '_> {
         if !self.misaligned.is_empty() && style != CastStyle::Dynamic {
             self.discard_misaligned_member_address(ty, e);
         }
-        let r = self.build_explicit_cast(style, ty, e, loc, rparen);
+        let r = if matches!(style, CastStyle::CStyle | CastStyle::Functional)
+            && self.expr_is_value_dependent(e)
+        {
+            self.checking_dependent_cast(|s| s.build_explicit_cast(style, ty, e, loc, rparen))
+        } else {
+            self.build_explicit_cast(style, ty, e, loc, rparen)
+        };
         if !self.is_err_expr(r) && !self.expr_is_type_dependent(r) {
             self.commit_template_id_use(e);
         }

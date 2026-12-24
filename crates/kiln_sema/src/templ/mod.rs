@@ -828,6 +828,7 @@ pub type DefaultArgUses = (Option<DeclId>, Vec<(DeclId, Loc)>);
 
 /// The instantiation engine's state (spec/sema-templates.md §11.2).
 #[derive(Debug, Default, kiln_snap::Snap)]
+#[allow(clippy::struct_excessive_bools, reason = "independent flags")]
 pub struct InstState {
     /// The active instantiations, innermost last (§10.1).
     pub(crate) stack: stack::InstantiationStack,
@@ -893,6 +894,11 @@ pub struct InstState {
     /// A default argument's deferred instantiations, keyed by the stored
     /// default argument: queued where a call uses it.
     pub(crate) deferred_default_uses: kiln_source::fx::FxHashMap<ExprId, Vec<(DeclId, Loc)>>,
+    /// While a cast that is dependent in clang is checked
+    /// (`Sema::checking_dependent_cast`): it uses nothing yet.
+    /// Not in a snapshot: transient, `false` at a snapshot point.
+    #[snap(skip)]
+    pub(crate) dependent_cast: bool,
     /// The function template specializations a template function
     /// definition names as non-type template arguments (`A<f>`), and the
     /// variables a function's or class's one does (`A<&v<int>>`,
@@ -3785,6 +3791,7 @@ impl InstState {
             ("selecting", !self.selecting.is_empty()),
             ("drain_capture", self.drain_capture.is_some()),
             ("default_arg_uses", self.default_arg_uses.is_some()),
+            ("dependent_cast", self.dependent_cast),
             ("at_end_of_tu", self.at_end_of_tu && !end_of_unit_verifier),
             ("deferring_init", self.deferring_init),
             ("suppress_next_error", self.suppress_next_error.get()),

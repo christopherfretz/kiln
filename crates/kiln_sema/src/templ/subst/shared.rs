@@ -129,7 +129,7 @@ impl Sema<'_, '_> {
             self.pending_odr.push(x);
             // The definition's reference instantiated nothing
             // ([`Sema::note_var_referenced`], WP-5674).
-            self.note_var_referenced(d, loc);
+            self.use_var_named_before(d, loc);
         } else if kind == ExprKind::DeclRefExpr
             && self.ast.decls.get(d).kind() == DeclKind::Binding
             && self.ast.exprs.get(x).has(ExprFlags::REFERS_TO_ENCLOSING)
@@ -839,6 +839,24 @@ impl Sema<'_, '_> {
         }
         self.put_walk_stack(stack);
         params
+    }
+
+    /// The default arguments of the constructor that the cast of a template,
+    /// with the checked operand `o`, calls are used before the constructor
+    /// when the cast is formed again.
+    pub(crate) fn use_cast_defaults(&mut self, o: ExprId) {
+        let mut x = o;
+        while matches!(
+            self.ast.exprs.get(x).kind(),
+            ExprKind::ImplicitCastExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+        ) {
+            x = self.ast.exprs.operand(x);
+        }
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXConstructExpr {
+            self.replay_shared_unevaluated_defaults(x);
+        }
     }
 
     /// The default arguments and member initializers among `kids` are

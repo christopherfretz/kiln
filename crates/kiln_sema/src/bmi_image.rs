@@ -5961,9 +5961,17 @@ impl Writer<'_, '_, '_> {
             .deferred_default_uses
             .iter()
             .filter_map(|(&e, uses)| {
-                (!uses.is_empty())
-                    .then(|| self.expr_word(e).ok().map(|ix| (ix, uses.clone())))
-                    .flatten()
+                // Without the parameter or field that marks uses a dependent
+                // cast left (`Sema::instantiating_default`): the importer's
+                // first use outside a template definition makes them.
+                let uses: Vec<_> = uses
+                    .iter()
+                    .filter(|&&(d, _)| {
+                        !matches!(self.s.kind_of(d), DeclKind::ParmVar | DeclKind::Field)
+                    })
+                    .copied()
+                    .collect();
+                (!uses.is_empty()).then(|| self.expr_word(e).ok().map(|ix| (ix, uses))).flatten()
             })
             .collect();
         entries.sort_unstable_by_key(|&(ix, _)| ix);
