@@ -162,7 +162,8 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// `formed` table (without its lines `refs.lines` has the earlier digest on
 /// the three units where that table is empty), WP-5479's
 /// `delegation_roles`, `produced_place_links`, and `fn_sig_keys` fields on
-/// `SubstTable` (+89 bytes in `refs.lines` on all four units), and WP-5763's
+/// `SubstTable` (+89 bytes in `refs.lines` on all four units), WP-5764's
+/// empty `def_only` table (+18 bytes, on all four units), and WP-5763's
 /// `candidates` table and `AdlSet::found` with the found sets that only they
 /// name (+82, +1180, +960, and +82 bytes in `refs.lines`; 82 is the empty
 /// table).

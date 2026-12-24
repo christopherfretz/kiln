@@ -296,6 +296,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template's defaulted comparisons to use the operators unqualified lookup
 /// finds at the `= default`: stored bodies, types and rows of an older image
 /// can name the operator argument-dependent lookup alone selected.
+/// Version 238 (WP-5764) carries the definition-only routes of member-access
+/// qualifier components (`def_only`, after `formed`) in `refs`.
 /// Version 239 (WP-5763) carries the candidates each resolved call and
 /// operator had (`AdlSetRec::found`, `cand_rows`, `token_less_cand_rows`) in
 /// `refs`: an older image has none, which would read as "not recorded".
