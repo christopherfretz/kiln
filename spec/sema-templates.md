@@ -9586,19 +9586,34 @@ computation can instantiate a *noexcept-specifier* or a default member
 initializer that is ill-formed. It is no part of the trait's immediate
 context, so the program is ill-formed, but no diagnostic is required
 while the template has no instantiation ([temp.res.general]/6). kiln
-holds the error (`kiln_sema::trait_hold`): nothing is printed, what the
-failed computation resolved is undone, and the trait becomes
-value-dependent without a value, so each instantiation evaluates it again
-and diagnoses the error. clang diagnoses it at the definition; g++ as
-kiln.
+holds the error (`kiln_sema::trait_hold`): nothing is printed, and the
+trait becomes value-dependent without a value, so each instantiation
+evaluates it again and diagnoses the error. clang diagnoses it at the
+definition; g++ as kiln.
+- Nothing outside the trait may rest on the failure. Each step of the
+  computation in which the error was met (an instantiated
+  *noexcept-specifier* or default member initializer, valid or not, an
+  implicit specification) is put back when that step ends, with the
+  numbers of its closure types, and the rest of the computation is not
+  run. The next use computes it again, so a value and a mangled name do
+  not depend on whether a template held the trait (tests
+  `temp.res.general/nothrow-trait-put-back-run.cpp`, `…-names-run.cpp`).
 - An error of the operation itself is never held: an operand that must be
   complete, or the *noexcept-specifier* of a function the operation names
   (`__is_nothrow_constructible(Y<int>)` with `Y`'s own ill-formed one).
-- Limit: an error inside a further instantiation (a class or function
-  template the specifier names) cannot be undone. It prints at the
-  template's definition, as in clang, where g++ accepts the program
-  (docs/status/deviations.md; test
-  `temp.res.general/nothrow-trait-deeper-error.cpp`).
+- Limit: only a *noexcept-specifier* and a default member initializer can
+  be put back. An error with anything else substituted or instantiated in
+  between prints at the template's definition, as in clang, where g++
+  accepts the program: a class template's member, a variable template, a
+  concept, a function template's signature, body or default argument, a
+  *lambda-expression* in the initializer or specifier
+  (docs/status/deviations.md; tests
+  `temp.res.general/nothrow-trait-deeper-error.cpp`, `…-kinds.cpp`).
+- The computation happens at the definition: a specialization it
+  instantiates can no longer be explicitly specialized after the template
+  ([temp.expl.spec]/7), and an argument of a partial specialization whose
+  error would be held is diagnosed there, for it may not wait for an
+  instantiation (test `temp.res.general/nothrow-trait-definition-context.cpp`).
 - The queries of `<meta>` do not hold: g++ diagnoses there too.
 
 ### 9.1 Type predicates (`TypeTraitExpr`, `bool` prvalue, unevaluated operands)

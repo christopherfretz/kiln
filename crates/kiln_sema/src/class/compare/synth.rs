@@ -39,7 +39,6 @@ use crate::init::Initializer;
 use crate::overload::OvlOutcome;
 use crate::overload::oper::{OperForm, binary_of};
 use crate::scope::{Scope, ScopeKind};
-use crate::trait_hold::HeldStep;
 
 /// The column offset of the last character of `default` from its first.
 const DEFAULT_KW_END: u32 = 6;
@@ -609,6 +608,10 @@ impl Sema<'_, '_> {
             }
             return false;
         }
+        if self.trait_computation_void() {
+            return false;
+        }
+        let step = self.begin_trait_step();
         let me = self.begin_member_extent(first, observed);
         let def = self
             .ast
@@ -638,6 +641,9 @@ impl Sema<'_, '_> {
             }
         }
         self.end_member_extent(me, None, crate::written_keys::MemberFact::ExceptionSpec);
+        if self.end_trait_step(step, None) {
+            return false;
+        }
         let spec = if nothrow {
             ExcSpec::BasicNoexcept
         } else {
@@ -647,7 +653,6 @@ impl Sema<'_, '_> {
         for d in redecls {
             let Some(ty) = self.ast.decls.get(d).ty() else { continue };
             let t = self.with_exc_spec(ty, spec);
-            self.note_held_step(HeldStep::Type { decl: d, ty });
             self.ast.decls.set_ty(d, t);
             // Computed, not written (spec/ast.md §4.2; WP-2505).
             if self.ast.decls.function(d).is_some() {

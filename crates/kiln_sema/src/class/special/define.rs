@@ -850,6 +850,10 @@ impl Sema<'_, '_> {
         if self.ast.decls.get(field).has(DeclFlags::INVALID) {
             return None;
         }
+        if self.trait_error_held() && self.inst.deferred_nsdmis.contains_key(&field) {
+            // Put back, or not instantiated ([`crate::trait_hold`]).
+            return None;
+        }
         if self.ast.decls.field(field).and_then(|x| x.init).is_none() {
             self.default_member_init_not_yet_parsed(field, loc);
             return None;

@@ -245,6 +245,11 @@ impl Substituter<'_, '_, '_> {
             return Ok(e);
         }
         self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
+        // The rest of an expression whose computation failed quietly: what
+        // it would instantiate must not depend on the failure.
+        if self.sema.trait_computation_void() {
+            return Err(SubstFail);
+        }
         self.sema.subst_expr_depth += 1;
         // An operation keeps its pattern's rounding mode and FP environment
         // (clang's `TreeTransform` sets `CurFPFeatures` from the pattern node).

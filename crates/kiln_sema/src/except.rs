@@ -17,7 +17,6 @@ use kiln_source::Loc;
 use crate::Sema;
 use crate::conv::{self, ConvCtx};
 use crate::declspec::Declarator;
-use crate::trait_hold::HeldStep;
 
 /// How a `noexcept` specifier argument converts to `bool`.
 enum BoolCce {
@@ -1055,12 +1054,13 @@ impl Sema<'_, '_> {
             }
             return;
         };
-        if self.exc_unparsed(pattern) {
+        if self.exc_unparsed(pattern) || self.trait_computation_void() {
             return;
         }
         self.uninstantiated_exc.remove(&f);
         let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
         let Some(pp) = self.sugared_proto(pty) else { return };
+        let step = self.begin_trait_step();
         let spec = match self.ast.types.exc_spec(&pp) {
             ExcSpec::NoexceptExpr { expr, value }
                 if matches!(value, NoexceptValue::Dependent(_)) || self.expr_needs_subst(expr) =>
@@ -1068,7 +1068,7 @@ impl Sema<'_, '_> {
                 let quals = pp.info().this_quals();
                 let what = ExcSource::Noexcept(expr, quals);
                 let resolved = self.substitute_exception_spec(f, pattern, what, poi);
-                resolved.unwrap_or(ExcSpec::None)
+                Some(resolved.unwrap_or(ExcSpec::None))
             }
             known @ ExcSpec::NoexceptExpr { expr, .. } => {
                 // Its operand is a constant expression, potentially
@@ -1076,32 +1076,35 @@ impl Sema<'_, '_> {
                 // specification is needed, as clang marks it (spec/sema.md
                 // §5.2).
                 self.mark_shared_expr_evaluated(expr);
-                known
+                Some(known)
             }
             ExcSpec::Dynamic(l) if self.deferred_dynamic_exc_spec(&pp) => {
                 let quals = pp.info().this_quals();
                 let what = ExcSource::Dynamic(l, quals);
                 let resolved = self.substitute_exception_spec(f, pattern, what, poi);
-                resolved.unwrap_or(ExcSpec::None)
+                Some(resolved.unwrap_or(ExcSpec::None))
             }
-            ExcSpec::Deferred(_) => return,
+            ExcSpec::Deferred(_) => None,
             // Known once the pattern's complete-class context was parsed.
-            other => other,
+            other => Some(other),
         };
+        if self.end_trait_step(step, Some(self.ast.first(f))) {
+            let _ = self.uninstantiated_exc.insert(f, pattern);
+            return;
+        }
+        let Some(spec) = spec else { return };
         // `f` itself too when it is a friend kept off its entity's chain
         // (`Ast::is_pattern_friend_link`, WP-5134).
         let mut redecls: Vec<DeclId> = self.ast.redecls_of(f).collect();
         if !redecls.contains(&f) {
             redecls.push(f);
         }
-        self.note_held_step(HeldStep::Uninstantiated { f, pattern });
         for d in redecls {
             let Some(ty) = self.ast.decls.get(d).ty() else { continue };
             if !matches!(self.written_exc_spec(ty), ExcSpec::Deferred(_)) {
                 continue;
             }
             let t = self.with_exc_spec(ty, spec);
-            self.note_held_step(HeldStep::Type { decl: d, ty });
             self.ast.decls.set_ty(d, t);
         }
     }

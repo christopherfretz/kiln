@@ -10,24 +10,31 @@
 //! while the template has no instantiation no diagnostic is required
 //! ([temp.res.general]/6), and g++ gives none. Such an error is *held*:
 //!
-//! - nothing is printed, and what the failed computation changed is undone
-//!   ([`HeldStep`]), so the next use computes and diagnoses it again;
+//! - nothing is printed, and each step of the computation it was met in
+//!   (an instantiated *noexcept-specifier* or default member initializer,
+//!   an implicit exception specification) is put back as that step ends
+//!   ([`Sema::end_trait_step`]), so nothing formed later reads its result
+//!   and the next use computes and diagnoses it again;
+//! - the rest of the computation is not run
+//!   ([`Sema::trait_computation_void`]);
 //! - the trait is left value-dependent, without a value, and the
 //!   instantiation evaluates it again outside a template definition, where
 //!   the error prints.
 //!
 //! Only errors of that computation are held. An error of the operation
 //! itself (an incomplete operand, or the *noexcept-specifier* of a
-//! function the operation names) prints at once, and so does one inside a
-//! further instantiation (a class or function template the specifier
-//! names), which could not be undone.
+//! function the operation names) prints at once, and so does one under
+//! anything else that is substituted or instantiated on the way (a class or
+//! variable template, a function template's signature, a concept, a
+//! *lambda-expression*): those outlive the trait and would keep what they
+//! read.
 
-use kiln_ast::decl::SubstFailedKind;
-use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_ast::DeclId;
 use kiln_diag::{Diag, Severity};
 
 use crate::Sema;
 use crate::class::SynthKind;
+use crate::lambda::ProbeEntry;
 use crate::subst_failed::Pending;
 use crate::templ::stack::FrameKind;
 
@@ -42,22 +49,18 @@ pub(crate) struct TraitHold {
     capture: Option<u32>,
     /// Whether an error was held.
     held: bool,
-    /// What was computed since the first held error, in order.
-    steps: Vec<HeldStep>,
     /// The declarations made invalid under it ([`crate::subst_failed`]).
     pub(crate) pending: Vec<Pending>,
 }
 
-/// A step of a computation that failed, to be undone.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum HeldStep {
-    /// The *noexcept-specifier* of `f` was instantiated from `pattern`'s.
-    Uninstantiated { f: DeclId, pattern: DeclId },
-    /// The exception specification of `decl`, of type `ty`, was resolved.
-    Type { decl: DeclId, ty: QualType },
-    /// The default member initializer of `field` of specialization `spec`
-    /// was instantiated from `init` and failed.
-    Nsdmi { field: DeclId, spec: DeclId, init: ExprId },
+/// A step of a computation, begun by [`Sema::begin_trait_step`].
+#[derive(Debug)]
+#[must_use = "a step ends with `end_trait_step`"]
+pub(crate) struct TraitStep {
+    /// Whether an error was held before it.
+    held: bool,
+    /// Under a trait hold, the enclosing journal of closure numbers.
+    numbers: Option<Option<Vec<ProbeEntry>>>,
 }
 
 impl Sema<'_, '_> {
@@ -73,7 +76,6 @@ impl Sema<'_, '_> {
             synth: self.synth.len(),
             capture: self.diag_capture.get_mut().as_ref().map(|c| c.serial),
             held: false,
-            steps: Vec::new(),
             pending: Vec::new(),
         });
         let r = f(self);
@@ -82,47 +84,45 @@ impl Sema<'_, '_> {
             self.file_pending(hold.pending);
             return (r, false);
         }
-        for step in hold.steps.into_iter().rev() {
-            self.undo_held_step(step);
-        }
         // What stays invalid failed silently.
         let silent = hold.pending.into_iter().filter(|p| self.is_invalid_decl(p.decl));
         self.subst_ledger.borrow_mut().confirmed.extend(silent);
         (r, true)
     }
 
-    fn undo_held_step(&mut self, step: HeldStep) {
-        match step {
-            HeldStep::Uninstantiated { f, pattern } => {
-                let _ = self.uninstantiated_exc.insert(f, pattern);
-            }
-            HeldStep::Type { decl, ty } => {
-                self.ast.decls.set_ty(decl, ty);
-                if let Some(spec) = self.ast.decls.function(decl).map(|x| x.spec)
-                    && spec.exc_spec_computed()
-                {
-                    self.ast.decls.respecify_function(decl, spec.with_exc_spec_computed(false));
-                }
-            }
-            HeldStep::Nsdmi { field, spec, init } => {
-                let _ = self.inst.deferred_nsdmis.insert(field, (spec, Some(init)));
-                self.clear_silent_failure(field, SubstFailedKind::OtherTrapped);
-            }
+    /// Begins a step of an exception specification's computation.
+    pub(crate) fn begin_trait_step(&mut self) -> TraitStep {
+        let open = self.subst_ledger.get_mut().trait_hold.as_ref().map(|h| h.held);
+        TraitStep {
+            held: open == Some(true),
+            numbers: open.is_some().then(|| self.lambda_mangle.begin_probe()),
         }
     }
 
-    /// Notes `step` when an error is held: it may rest on what failed.
-    pub(crate) fn note_held_step(&self, step: HeldStep) {
-        if let Some(h) = self.subst_ledger.borrow_mut().trait_hold.as_mut()
-            && h.held
-        {
-            h.steps.push(step);
-        }
+    /// Ends `step`, whose closures are numbered in `ctx`: true when an
+    /// error was held during it, so that the caller puts back what it
+    /// computed. Its closures' numbers are given again then.
+    pub(crate) fn end_trait_step(&mut self, step: TraitStep, ctx: Option<DeclId>) -> bool {
+        let Some(outer) = step.numbers else { return false };
+        let void = !step.held && self.trait_error_held();
+        self.lambda_mangle.end_probe_in(outer, ctx.filter(|_| void));
+        void
+    }
+
+    /// Whether the open trait hold has held an error.
+    pub(crate) fn trait_error_held(&self) -> bool {
+        self.subst_ledger.borrow().trait_hold.as_ref().is_some_and(|h| h.held)
+    }
+
+    /// Whether what would be computed now belongs to a computation that
+    /// has failed: no one reads it.
+    pub(crate) fn trait_computation_void(&self) -> bool {
+        self.trait_error_held() && self.trait_hold_covers()
     }
 
     /// Whether the open trait hold covers an error raised now: it belongs
-    /// to the computation of an implicit exception specification, and all
-    /// that is being instantiated for it can be undone.
+    /// to the computation of an implicit exception specification, and
+    /// each step open within it can be put back.
     pub(crate) fn trait_hold_covers(&self) -> bool {
         let l = self.subst_ledger.borrow();
         let Some(h) = &l.trait_hold else { return false };
@@ -131,12 +131,16 @@ impl Sema<'_, '_> {
             .borrow()
             .as_ref()
             .is_some_and(|c| Some(c.serial) != h.capture && self.capture_holds(c));
+        let Some(first) =
+            self.synth.iter().skip(h.synth).find(|c| c.kind == SynthKind::ExceptionSpec)
+        else {
+            return false;
+        };
         !captured
             && !self.sfinae_traps()
-            && self.synth.iter().skip(h.synth).any(|c| c.kind == SynthKind::ExceptionSpec)
-            && self.inst.stack.frames.iter().skip(h.frames).all(|f| {
-                f.sfinae == Some(true)
-                    || matches!(f.kind, FrameKind::ExceptionSpec | FrameKind::Nsdmi)
+            && self.inst.stack.frames.iter().enumerate().skip(h.frames).all(|(i, f)| {
+                matches!(f.kind, FrameKind::ExceptionSpec | FrameKind::Nsdmi)
+                    || (i < first.inst_depth && f.sfinae == Some(true))
             })
     }
 
