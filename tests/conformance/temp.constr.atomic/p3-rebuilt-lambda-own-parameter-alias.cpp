@@ -4,7 +4,7 @@
 // `call` (WP-5697). Checked only: kiln cannot yet mangle
 // the lambda in `call` (WP-5843).
 //@ std: c++20
-//@ skip(clang): clang 22 gives the second specialization of `same` and of `next` the answer of the first; clang 19 agrees with kiln
+//@ skip(clang): clang 22 gives the second specialization of `same` and of `next` the answer of the first, so two assertions fail; each assertion passes when it is the only one; clang 19 agrees with kiln
 template <int N> struct S {
   char c[N];
   using next = S<N + 1>;
