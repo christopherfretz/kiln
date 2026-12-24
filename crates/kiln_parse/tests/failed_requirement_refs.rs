@@ -1,7 +1,7 @@
 //! The table's checks around a requirement that failed (WP-6252, spec/ast.md
 //! §18.9.3, §18.14.15): a name that did not resolve in it, or was not reached,
-//! needs no row, and every other name still does. Each test runs the checks on
-//! the table as it was recorded, then damages the table and runs them again.
+//! needs no row, and every other name still does. The checks run on the table
+//! as it was recorded, and again after a test has damaged it.
 
 use std::sync::Arc;
 
@@ -146,6 +146,84 @@ A<S> s; A<N> n; A<M> m;
             let want = "incomplete Alias key for 'A' has an uncovered row without a alias mark";
             let found = damaged.iter().any(|(line, m)| *line == 5 && m.contains(want));
             assert!(found, "{reflect} {level}: {damaged:?}");
+        }
+    }
+}
+
+/// A requirement that fails goes on with the substitution, so the default
+/// argument or alias around it commits its key, whatever the operand; the key
+/// is no certificate (WP-6252). The dump alone and with keys, at both levels.
+#[test]
+fn a_failed_requirement_leaves_the_enclosing_default_or_alias_key() {
+    use kiln_ast::written_refs::SubstKind;
+    const OPERANDS: [&str; 9] = [
+        "^^T::zz",
+        "^^typename T::zz",
+        "^^T::template zz<int>",
+        "[:^^T::zz:]",
+        "^^T::type::zz",
+        "T::zz",
+        "typename T::zz",
+        "&T::zz",
+        "sizeof(T::zz)",
+    ];
+    // `%` is the operand.
+    const REQUIRES: [&str; 5] = [
+        "requires { %; }",
+        "!requires { %; }",
+        "requires { requires requires { %; }; }",
+        "requires { %; } && true",
+        "requires { ^^T::ok; %; }",
+    ];
+    // `R` is the requires-expression.
+    const HOLDERS: [(SubstKind, &str); 10] = [
+        (SubstKind::DefaultArg, "template<class T, bool B = R> struct D {}; D<N> d;"),
+        (SubstKind::DefaultArg, "template<class T, class U = Q<R>> struct D {}; D<N> d;"),
+        (SubstKind::DefaultArg, "template<class T, bool B = R> int v = 0; int x = v<N>;"),
+        (SubstKind::DefaultArg, "template<class T, bool B = R> using A = Q<B>; A<N> a;"),
+        (
+            SubstKind::DefaultArg,
+            "struct O { template<class T, bool B = R> struct D {}; }; O::D<N> d;",
+        ),
+        (
+            SubstKind::DefaultArg,
+            "template<class W> struct O { template<class T, bool B = R> struct D {}; }; O<int>::D<N> d;",
+        ),
+        (SubstKind::Alias, "template<class T> using X = Q<R>; X<N> x;"),
+        (SubstKind::Alias, "template<class T> using X = int[R ? 1 : 2]; X<N> x;"),
+        (
+            SubstKind::Alias,
+            "template<class T> using Y = Q<R>; template<class T> using X = Y<T>; X<N> x;",
+        ),
+        (
+            SubstKind::Alias,
+            "template<class T> using X = Q<R>; template<class T> struct H { X<T> x; }; H<N> h;",
+        ),
+    ];
+    for (kind, holder) in HOLDERS {
+        for requires in REQUIRES {
+            for operand in OPERANDS {
+                let requires = requires.replace('%', operand);
+                let src = format!(
+                    "struct N {{ int ok; struct type {{}}; }};\ntemplate<bool> struct Q {{}};\n{}\n",
+                    holder.replace('R', &requires)
+                );
+                for (level, keys) in [(19, false), (22, false), (19, true), (22, true)] {
+                    let [recorded, _] = faults(level, &src, keys, |sema| {
+                        let refs = &sema.ast.written_refs;
+                        let certified = refs.subst_certified(&sema.ast);
+                        let of_kind: Vec<_> =
+                            refs.subst_keys().filter(|k| k.1.kind == kind).collect();
+                        assert_eq!(!of_kind.is_empty(), keys, "{level}: {src}");
+                        // An alias key for its other argument has no name to read.
+                        let wrong = of_kind.iter().any(|&(id, _)| {
+                            certified[id.index()] && !refs.subst_rows(id).is_empty()
+                        });
+                        assert!(!wrong, "{level}: {src}");
+                    });
+                    assert_eq!(recorded, [], "{level} keys={keys}: {src}");
+                }
+            }
         }
     }
 }
