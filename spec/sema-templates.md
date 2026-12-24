@@ -4575,8 +4575,9 @@ and the §6.2 tests.
   succeeds and held back a warning (a deprecated class the alias names),
   the alias is formed once more outside it, which reports the warning as an
   ordinary use does. When it fails (`enable_if<false>` has no `type`), the
-  arguments are substituted as written, with no diagnostic, and the result
-  neither enters nor reads the cache. The value of an argument that still
+  arguments are substituted as written, with no diagnostic, and the use
+  neither enters nor reads the cache and has no `alias:` key, also where
+  another argument is dependent. The value of an argument that still
   holds an unexpanded pack is used only when every part of the expression
   is of a form that is evaluated there (`Sema::pack_value_is_evaluated`):
   `sizeof`, `alignof`, `noexcept`, a cast (C-style, functional, static or

@@ -698,8 +698,12 @@ impl Sema<'_, '_> {
         // instantiation-dependent (`sizeof(void_t<decltype(T::x)> *) != 0`),
         // so the value is what is substituted, as clang 19 does (spec §4.10,
         // WP-5845). A use whose value fails or is not known yet keeps its
-        // arguments as written; nothing may be stored or read under the key
-        // for it.
+        // arguments as written. The value in its canonical list can be the
+        // placeholder of a type trait over a pack, so the list names another
+        // specialization: such a use neither reads nor fills the alias cache,
+        // and it has no written-reference key, also where another argument is
+        // dependent (`Ct<__is_same(void_t<decltype(T::x)>, void), U>...` is not
+        // `Ct<false, U>`).
         let as_written =
             self.clang_compat < 22 && self.holds_inst_dependent_value(conv.sugared, conv.canonical);
         if as_written
@@ -710,7 +714,8 @@ impl Sema<'_, '_> {
         }
         // A dependent qualifier can denote another template after
         // substitution. The declaration alone cannot key that use.
-        let keyable = !name_flags.intersects(dependence) && (!dependent || dependent_args);
+        let keyable =
+            !as_written && !name_flags.intersects(dependence) && (!dependent || dependent_args);
         let deleg = (keyable
             && self.ast.written_refs.subst_keys_on()
             && (!dependent_args || !self.has_template_template_argument(conv.canonical)))
