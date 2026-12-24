@@ -1,6 +1,7 @@
 //! Count probe (not for merging). `KILN_SHAPE_COUNT=1` prints one
 //! `kiln-shape-count:` line per translation unit to stderr at its end: how
-//! often the shapes of WP-5863 (1), WP-5858 (2) and WP-5661 (3) occur.
+//! often the shapes of WP-5863 (1), WP-5858 (2) and WP-5661 (3) occur, and
+//! how many constrained declarations have one of three heads (4).
 
 use std::cell::{Cell, RefCell};
 use std::fmt::Write;
@@ -380,7 +381,7 @@ impl Sema<'_, '_> {
         let errors = self.diags.error_count();
         let fatal = u8::from(self.diags.has_fatal());
         let mut s = format!(
-            "kiln-shape-count: v1 level={} errors={errors} fatal={fatal}",
+            "kiln-shape-count: v2 level={} errors={errors} fatal={fatal}",
             self.clang_compat
         );
         let mut places = String::new();
@@ -388,12 +389,32 @@ impl Sema<'_, '_> {
         // Column 1.
         let mut shape: FxHashMap<DeclId, (usize, bool)> = FxHashMap::default();
         let (mut decl_at, mut plain_at) = (Vec::new(), Vec::new());
+        // Column 4: constrained heads, by shape.
+        let mut heads = [const { Vec::new() }; 3];
         let ids: Vec<DeclId> = self.ast.decls.ids().collect();
         for &d in &ids {
             if self.kind_of(d) != DeclKind::FunctionTemplate {
                 continue;
             }
             let Some(p) = self.ast.template_info(d).and_then(|i| i.pattern) else { continue };
+            if !self.associated_constraints(d).is_empty() {
+                let l = self.ast.decls.get(p).loc();
+                // A closure's conversion function and invoker repeat its head.
+                let closure =
+                    self.ast.decls.get(p).ctx().is_some_and(|c| {
+                        self.ast.decls.record(c).is_some_and(|r| r.lambda.is_some())
+                    });
+                if closure {
+                    if self.is_lambda_call_op(p) {
+                        heads[1].push(l);
+                    }
+                } else if self.shape_has_auto_parameter(d) {
+                    heads[0].push(l);
+                }
+                if self.kind_of(p) == DeclKind::CXXConstructor {
+                    heads[2].push(l);
+                }
+            }
             let uses = kiln_ast::written_refs::shape_alias_uses(&self.ast, p);
             if uses.is_empty() {
                 continue;
@@ -554,8 +575,39 @@ impl Sema<'_, '_> {
         self.shape_places(&mut places, "3-undecided", &distinct(undecided));
         self.shape_places(&mut places, "3-written", &distinct(c.written.iter().map(|x| x.0)));
         self.shape_places(&mut places, "3-plain-arrow", &distinct(c.plain_arrow));
+
+        // Column 4.
+        for (what, at) in ["4-auto", "4-lambda", "4-constructor"].iter().zip(heads) {
+            let mut by: [Vec<Loc>; 3] = Default::default();
+            for l in distinct(at) {
+                let sm = self.diags.sm();
+                let k = if self.in_main_file(l) {
+                    0
+                } else if sm.is_in_system_header(sm.expansion_loc(l)) {
+                    2
+                } else {
+                    1
+                };
+                by[k].push(l);
+            }
+            for (k, at) in ["main", "header", "library"].iter().zip(&by) {
+                let _ = write!(s, " {what}-{k}={}", at.len());
+                self.shape_places(&mut places, &format!("{what}-{k}"), at);
+            }
+        }
         CLOSED.set(false);
         eprintln!("{s}{}", places.replace('\n', " "));
+    }
+
+    /// Whether template `d` has a template parameter invented for `auto`.
+    fn shape_has_auto_parameter(&self, d: DeclId) -> bool {
+        self.ast.template_info(d).is_some_and(|i| {
+            let l = self.ast.templates.param_list(i.params).params;
+            self.ast.lists.iter::<DeclId>(l).any(|p| {
+                self.kind_of(p) == DeclKind::TemplateTypeParm
+                    && self.ast.decls.get(p).has(DeclFlags::IMPLICIT)
+            })
+        })
     }
 
     fn shape_places(&self, out: &mut String, what: &str, at: &[Loc]) {
