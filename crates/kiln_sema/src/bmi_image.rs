@@ -298,7 +298,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// can name the operator argument-dependent lookup alone selected.
 /// Version 238 (WP-5764) carries the definition-only routes of member-access
 /// qualifier components (`def_only`, after `formed`) in `refs`.
-pub const IMAGE_VERSION: u32 = 238;
+/// Version 242 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Older images hold the earlier roots.
+pub const IMAGE_VERSION: u32 = 242;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
