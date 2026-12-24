@@ -687,7 +687,7 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
   `x86_64`, a sharded run checks each shard's totals against the
   `x86_64` suite ceilings only, so a rise inside one shard can still pass
   there. The hosted aarch64 shards catch it unless it is x86_64-only: a
-  test gated to x86_64 (24 tests carry `requires: target-x86_64`), or a
+  test gated to x86_64 (26 tests carry `requires: target-x86_64`), or a
   count that depends on the architecture. Those are covered only by the
   `x86_64` suite ceilings, which only an unsharded, unfiltered x86_64 run
   checks in full;
@@ -1291,6 +1291,12 @@ before a release candidate, and after a change to header-heavy Sema paths.
 | Suite | Contents | Cost |
 |---|---|---|
 | `tests/header-guard/` | the libc++ header no-crash guard: one `expect: no-crash` test per libc++ header, in `libcxx/`, `libcxx/experimental/` and `libcxx-c/` (the pp corpus's directories, minus `sysroot/`), each with `-stdlib=libc++ -ferror-limit=0` and `mem<=2048` | 131 tests, about 75 s at `-j 2` (debug kiln, 2026-11): over the ~60 s budget for `ci` |
+| `tests/header-use/` | programs that use libstdc++'s public headers in the GNU dialect (`-std=gnu++23 -fPIC`): `expect: run` tests with the output of g++ 13 (WP-5911; its `README.md`) | 146 tests, about 340 s of CPU time, the oracle's compiles included (release kiln, measured under load, libstdc++ 14, 2026-12); a debug kiln compiles them about 13 times as slowly |
+
+`tests/header-use/` is written by hand. Run it with a release kiln
+(`--compiler <kiln++>`): compiling is nearly all of its time. A name on the
+command line runs with the suites, so for `tests/header-use/` alone use
+`cargo xtask test tests/header-use`.
 
 `cargo xtask gen-pp-corpus --no-crash` generates the guard. It uses the
 pp generator's header enumeration and exclusions and accepts `--std`,

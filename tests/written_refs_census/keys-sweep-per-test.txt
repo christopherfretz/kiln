@@ -7,6 +7,7 @@
 # image's toolchain (GCC 16.1 as KILN_GCC, libc++ 19 headers).
 
 [aarch64]
+tests/conformance/alg.fold/gnu23-ranges-algo.cpp unswept:spec-replay=2 unrecorded-selection=244
 tests/conformance/alg.min.max/depth-at-limit.cpp unrecorded-selection=31
 tests/conformance/alg.min.max/parens.cpp unrecorded-selection=31
 tests/conformance/alg.min.max/scalars.cpp unrecorded-selection=100
@@ -40,6 +41,9 @@ tests/conformance/basic.def.odr/odr-use/clang19/m08-protocols-used.cpp unrecorde
 tests/conformance/basic.def.odr/odr-use/m08-protocols-clean.cpp unrecorded-selection=32
 tests/conformance/basic.def.odr/odr-use/m08-protocols-used.cpp unrecorded-selection=37
 tests/conformance/basic.extended.fp/float-nx-builtins.cpp unrecorded-selection=31
+tests/conformance/basic.extended.fp/gnu23-bfloat16-misc.cpp unrecorded-selection=387
+tests/conformance/basic.extended.fp/gnu23-float16-cmath.cpp unrecorded-selection=31
+tests/conformance/basic.extended.fp/gnu23-float32-builtin-charconv.cpp unrecorded-selection=40
 tests/conformance/basic.extended.fp/libstdcxx-stdfloat.cpp unrecorded-selection=61
 tests/conformance/basic.life/constexpr-library-optional-variant-expected.cpp unrecorded-selection=148
 tests/conformance/basic.life/empty-member-recreated.cpp unrecorded-selection=13
@@ -149,6 +153,7 @@ tests/conformance/except.spec/run-dtor-dealloc-may-throw-cxx11.cpp unrecorded-se
 tests/conformance/except.spec/run-dynamic-spec-unexpected-O2-cxx11.cpp unrecorded-selection=22
 tests/conformance/except.spec/run-dynamic-spec-unexpected-cxx14.cpp unrecorded-selection=22
 tests/conformance/except.spec/run-throw-empty-terminate-cxx17.cpp unrecorded-selection=22
+tests/conformance/expected.object/gnu23-expected.cpp unrecorded-selection=340
 tests/conformance/expr.await/await-transform-operator-coawait-adl-run.cpp unrecorded-selection=33
 tests/conformance/expr.await/complex-result-ir.cpp unrecorded-selection=33
 tests/conformance/expr.await/dependent-coawait-nonoverloadable-ok.cpp unrecorded-selection=2
@@ -251,6 +256,7 @@ tests/conformance/ext.vector/dependent-alias.cpp unrecorded-selection=1
 tests/conformance/fn_names/scopes-specializations.cpp unrecorded-selection=1
 tests/conformance/format.functions/libcxx-chrono-format.cpp unswept:spec-replay=6 unrecorded-selection=319
 tests/conformance/format.functions/libcxx-format-run.cpp unswept:spec-replay=6 unrecorded-selection=272
+tests/conformance/format.string.std/gnu23-format-specs.cpp unrecorded-selection=444
 tests/conformance/intro.abstract/p1494-std-observable-checkpoint-run.cpp unrecorded-selection=32
 tests/conformance/lex.phases/p4143-consteval-block-complete-class-context-reflection.cpp unswept:spec-replay=1 unrecorded-selection=205
 tests/conformance/lex.string/u8-literal-char-before-cxx20-run.cpp unswept:spec-replay=4 unrecorded-selection=49
@@ -409,9 +415,19 @@ tests/conformance/over.match.oper/template-operator-calls-rebuilt-run.cpp unreco
 tests/conformance/over.match.viable/p3-friend-constraint-access.cpp unrecorded-selection=101
 tests/conformance/over.match.viable/select.cpp unrecorded-selection=3
 tests/conformance/over.oper/arrow-in-template-run.cpp unswept:spec-replay=13 unrecorded-selection=260
+tests/conformance/range.adaptors/gnu23-ranges-misc.cpp unswept:spec-replay=1 unrecorded-selection=312
+tests/conformance/range.adjacent/gnu23-ranges-adjacent.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/range.cartesian/gnu23-ranges-cartesian.cpp unswept:spec-replay=1 unrecorded-selection=287
+tests/conformance/range.chunk/gnu23-ranges-chunk.cpp unswept:spec-replay=1 unrecorded-selection=519
+tests/conformance/range.join.with/gnu23-ranges-join.cpp unswept:spec-replay=4 unrecorded-selection=339
+tests/conformance/range.zip.transform/gnu23-ranges-zip-transform.cpp unswept:spec-replay=1 unrecorded-selection=313
+tests/conformance/range.zip/gnu23-ranges-zip.cpp unswept:spec-replay=1 unrecorded-selection=372
 tests/conformance/re.alg/regex-match-libcxx.cpp unswept:spec-replay=15 unrecorded-selection=452
 tests/conformance/re.alg/regex-match-libstdcxx.cpp unswept:spec-replay=32 unswept:hook=1 unrecorded-selection=463
 tests/conformance/re.alg/regex-match-libstdcxx16.cpp unswept:spec-replay=34 unswept:hook=1 unrecorded-selection=382
+tests/conformance/span.streams/gnu23-spanstream.cpp unrecorded-selection=336
+tests/conformance/stacktrace/gnu23-stacktrace.cpp unswept:spec-replay=1 unrecorded-selection=446
+tests/conformance/stdatomic.h.syn/gnu23-stdatomic.cpp unrecorded-selection=33
 tests/conformance/stmt.expand/consteval-only-element-lambda.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/stmt.expand/consteval-only-element-run.cpp unswept:spec-replay=1 unrecorded-selection=195
 tests/conformance/stmt.expand/constexpr-destructuring-in-template.cpp unrecorded-selection=62
