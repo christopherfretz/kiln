@@ -164,7 +164,8 @@ impl Sema<'_, '_> {
     pub(crate) fn pattern_object(&self, bt: QualType, arrow: bool) -> PatternObject {
         let t = &self.ast.types;
         let of_class = arrow && !t.is_pointer(bt);
-        let obj = if of_class { bt } else { t.pointee(bt).filter(|_| arrow).unwrap_or(bt) };
+        // As written: canonical arguments do not name the parameters.
+        let obj = if arrow && !of_class { self.pointee_sugared(bt).unwrap_or(bt) } else { bt };
         if !t.is_dependent(obj) {
             return PatternObject::Known;
         }

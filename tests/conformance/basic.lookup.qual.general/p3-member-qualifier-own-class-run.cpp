@@ -14,7 +14,7 @@
 //@ stdout: reviewed: 1 1 1 1
 //@ stdout: partial: this 1, *this 1, pointer 1, written 1, alias 1, outside 1, nested 1
 //@ stdout: member template: this 1, pointer 1, written 1, partial 1
-//@ stdout: arguments: pack 1, value 1, constrained 1, template 1, default 1 1 1, pack destructor 1, primary 1 1
+//@ stdout: arguments: pack 1, value 1, constrained 1, template 1, default 1 1 1, pack destructor 1, primary 1 1 1 1
 //@ stdout: forms: overload 1, template 1, destructor 1, data 1
 //@ stdout: friends: own 1, written 1, partial 1, template 1, lambda 1, of nested 1, known base 1
 //@ stdout: other: parameter 2 2, swapped 2, one twice 2, value 2, dependent name 2, primary 2, outer parameter 2, friend 2, omitted 2, no pack 2 2
@@ -103,6 +103,8 @@ template <class T, int I, template <class> class TT, int... Is> struct Primary :
   typedef Primary<T, I, TT, Is...> Self;
   int f(Primary<T, I, TT, Is...> &c) { return c.N::B::m(); }
   int g(Self &c) { return c.N::B::m(); }
+  int pointer(Primary<T, I, TT, Is...> *c) { return c->N::B::m(); }
+  int array() { Primary<T, I, TT, Is...> c[2]; return c[0].N::B::m(); }
   int other(Primary<T, I, TT> &c) { return c.N::B::m(); }
 };
 template <class T> struct Constrained {};
@@ -173,8 +175,8 @@ int main() {
   SameDefault<X *> sd;
   MadeDefault<X *> md;
   OtherDefault<X *> od;
-  printf("arguments: pack %d, value %d, constrained %d, template %d, default %d %d %d, pack destructor %d, primary %d %d\n", pk.f(pk),
-         v.f(v), cs.f(cs), tt.f(tt), df.f(df), sd.f(sd), md.f(md), pk.d(object<Pack<X, int, char>>()), pr.f(pr), pr.g(pr));
+  printf("arguments: pack %d, value %d, constrained %d, template %d, default %d %d %d, pack destructor %d, primary %d %d %d %d\n", pk.f(pk),
+         v.f(v), cs.f(cs), tt.f(tt), df.f(df), sd.f(sd), md.f(md), pk.d(object<Pack<X, int, char>>()), pr.f(pr), pr.g(pr), pr.pointer(&pr), pr.array());
   printf("forms: overload %d, template %d, destructor %d, data %d\n", p.overload(), p.templ(),
          p.destructor(object<Part<X *>>()), p.data());
   Own<X> o;
