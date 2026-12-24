@@ -230,6 +230,25 @@ impl Sema<'_, '_> {
         res
     }
 
+    /// The alignment of `ty`, an array of unknown bound over a complete
+    /// type: the element type's, or that of a typedef with `aligned` in
+    /// `ty`'s sugar (`typedef int V[] __attribute__((aligned(32)));`).
+    /// [`Self::query_type_size_align`] answers `None` for it, as it has no
+    /// size. Records the element's layout and the answer.
+    pub(crate) fn query_unbounded_array_align(&mut self, ty: QualType) -> Option<u64> {
+        let TypeView::IncompleteArray(elem) = self.ast.types.canonical_view(ty) else {
+            return None;
+        };
+        self.query_type_size_align(elem)?;
+        let align = kiln_abi::type_size_align(&self.ast, ty, &self.abi).align;
+        self.record_answer("layout(array_align)", |out| {
+            out.mix_layout_tag(0x43);
+            out.mix_layout_u64(0);
+            out.mix_layout_u64(align);
+        });
+        Some(align)
+    }
+
     /// Immutable-receiver counterpart of [`Self::query_type_size_align`] for
     /// `&self` callers: records the exact same `(size, align)` + record layout
     /// digest into the current reader's `layout_digest` on EVERY call.

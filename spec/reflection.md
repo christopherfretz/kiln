@@ -742,7 +742,8 @@ before. Tested by
   alignment are read without asking whether they are current, so an entry
   that copies them from a type that may still change is provisional too,
   and is rebuilt in place right after that type's slot
-  (`Types::rebuild_arrays`): an array of any depth. No other entry copies
+  (`Types::rebuild_arrays`): an array of known or unknown bound, of any
+  depth. No other entry copies
   the layout of an incomplete type: a pointer, a reference and a pointer to
   member have their own size, and `_Atomic`, vectors, `_Complex` and
   members need a complete type.

@@ -5083,7 +5083,7 @@ impl Compiler<'_> {
             }
         }
         let t = self.ty(q);
-        if self.o.types.has_missing_layout(t) {
+        if self.o.types.has_missing_layout(self.b.ast(), t) {
             return self.trap(e, "");
         }
         let v = match kind {
@@ -5124,7 +5124,9 @@ impl Compiler<'_> {
             return None;
         }
         let (size, align) = self.b.opaque_size_align(q);
-        (size != 0).then_some(align)
+        // An array of unknown bound has an alignment and no size.
+        let unbounded = matches!(self.ast().types.canonical_view(q), TypeView::IncompleteArray(_));
+        (size != 0 || unbounded).then_some(align)
     }
 
     /// Encodes any non-default typedef/`TypeAttrKind::Aligned` alignments

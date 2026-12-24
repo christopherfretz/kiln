@@ -425,9 +425,11 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     }
 
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
-        self.sema
-            .query_type_size_align(ty)
-            .map_or((0, 1), |(size, align)| (size, u32::try_from(align).unwrap_or(1)))
+        let (size, align) = match self.sema.query_type_size_align(ty) {
+            Some(answer) => answer,
+            None => (0, self.sema.query_unbounded_array_align(ty).unwrap_or(1)),
+        };
+        (size, u32::try_from(align).unwrap_or(1))
     }
 
     // clang `getDeclAlign(D, /*ForAlignof=*/false)` (spec/abi.md §3.2).

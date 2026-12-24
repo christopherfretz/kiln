@@ -6265,7 +6265,9 @@ canonical type model drops it, WP-335; the sugar walk, `leaf.rs`
 `typedef_attributed`, also passes through a cv-qualified array, whose
 `desugar_once` is canonical, to its unqualified base, and through an
 array to its element, so `alignof(const T)`, `alignof(T[2])` and
-`alignof(const T[2])` are `T`'s, WP-1567);
+`alignof(const T[2])` are `T`'s, WP-1567; `alignof(T[])` is `T`'s too,
+the one property such an entry of the type table has: its size is 0 and
+never asked for, WP-5906);
 string literals (each evaluation of a `StringLiteral` is a distinct object;
 frozen pointers keep it through `PtrBase::StringLit { lit, origin }`, so
 `p + 1 != q` for `constexpr const char *p = "ab", *q = "ab";` is rejected

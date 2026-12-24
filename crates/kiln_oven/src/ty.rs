@@ -182,8 +182,9 @@ pub(crate) struct Types {
     /// rebuilt when the type is interned again.
     provisional: FxHashMap<DeclId, OTy>,
     /// The provisional slots, for [`Types::intern`]'s membership test:
-    /// those of `provisional`, and the arrays over one of them (their size
-    /// and alignment are the element's; [`Types::rebuild_arrays`]).
+    /// those of `provisional`, and the arrays of known and unknown bound
+    /// over one of them (their size and alignment are the element's;
+    /// [`Types::rebuild_arrays`]).
     provisional_slots: FxHashSet<OTy>,
     /// How many entries of `DeclArena::completed_records` (the AST's
     /// completion log: its length is the completion epoch) refresh has
@@ -690,12 +691,13 @@ impl Types {
     }
 
     /// Whether `t` is a record with no layout (`provisional_slots`: incomplete
-    /// or declined by a client bridge's `ensure_layout`) or an array thereof.
-    pub fn has_missing_layout(&self, t: OTy) -> bool {
+    /// or declined by a client bridge's `ensure_layout`) or an array thereof,
+    /// of known or unknown bound.
+    pub fn has_missing_layout(&self, ast: &Ast, t: OTy) -> bool {
         if self.provisional_slots.is_empty() {
             return false;
         }
-        let base = self.array_base(t);
+        let base = self.array_base(ast, t);
         self.kind(base) == TyKind::Opaque && self.provisional_slots.contains(&base)
     }
 
@@ -1008,7 +1010,17 @@ impl Types {
                 let info = self.array_info(c, elem, a.size);
                 let t = self.push(info);
                 let _ = self.const_arrays.insert((elem, a.size), t);
-                if self.provisional_slots.contains(&self.array_base(elem)) {
+                if self.provisional_slots.contains(&self.array_base(bridge.ast(), elem)) {
+                    self.provisional_slots.insert(t);
+                }
+                t
+            }
+            // Incomplete: no size and no value, but the element type's
+            // alignment ([expr.alignof]/3), as `kiln_abi` lays it out.
+            TypeView::IncompleteArray(elem) => {
+                let elem = self.intern(bridge, elem);
+                let t = self.simple(c, 0, self.info(elem).align, TyKind::Opaque);
+                if self.provisional_slots.contains(&self.array_base(bridge.ast(), elem)) {
                     self.provisional_slots.insert(t);
                 }
                 t
@@ -1099,10 +1111,24 @@ impl Types {
         }
     }
 
+    /// The element type of array type `t`, of known or unknown bound.
+    fn array_elem(&self, ast: &Ast, t: OTy) -> Option<OTy> {
+        match self.kind(t) {
+            TyKind::Array { elem, .. } => Some(elem),
+            TyKind::Opaque => match ast.types.canonical_view(self.info(t).q) {
+                TypeView::IncompleteArray(e) => {
+                    self.lookup(ast.types.canonical_unspaced(e).without_quals())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The innermost element type of `t`, itself when it is no array.
-    fn array_base(&self, mut t: OTy) -> OTy {
-        while let TyKind::Array { elem, .. } = self.kind(t) {
-            t = elem;
+    fn array_base(&self, ast: &Ast, mut t: OTy) -> OTy {
+        while let Some(e) = self.array_elem(ast, t) {
+            t = e;
         }
         t
     }
@@ -1110,7 +1136,7 @@ impl Types {
     /// Rebuilds in place every provisional array over `base`, whose slot
     /// was rebuilt. An array's slot is younger than its element's, so the
     /// inner arrays come first.
-    fn rebuild_arrays(&mut self, base: OTy) {
+    fn rebuild_arrays(&mut self, ast: &Ast, base: OTy) {
         // One slot per class or enumeration: with no more, none is an array.
         if self.provisional_slots.len() <= self.provisional.len() {
             return;
@@ -1119,13 +1145,15 @@ impl Types {
             .provisional_slots
             .iter()
             .copied()
-            .filter(|&t| t.0 > base.0 && self.array_base(t) == base)
+            .filter(|&t| t.0 > base.0 && self.array_base(ast, t) == base)
             .collect();
         arrays.sort_unstable_by_key(|t| t.0);
         for &t in &arrays {
-            if let TyKind::Array { elem, n } = self.kind(t) {
-                self.infos[t.0 as usize] = self.array_info(self.info(t).q, elem, n);
-            }
+            let elem = self.array_elem(ast, t).expect("an array has an element type");
+            self.infos[t.0 as usize] = match self.kind(t) {
+                TyKind::Array { n, .. } => self.array_info(self.info(t).q, elem, n),
+                _ => TyInfo { align: self.info(elem).align, ..*self.info(t) },
+            };
             self.provisional_slots.remove(&t);
         }
         if !arrays.is_empty() {
@@ -1140,7 +1168,7 @@ impl Types {
     /// every array over that type.
     fn upgrade(&mut self, bridge: &mut dyn SemaBridge, t: OTy) -> bool {
         let ast = bridge.ast();
-        let t = self.array_base(t);
+        let t = self.array_base(ast, t);
         // Else it is being rebuilt just now, and its arrays follow.
         if !self.provisional_slots.contains(&t) {
             return false;
@@ -1165,7 +1193,7 @@ impl Types {
             self.paths.clear();
             self.rebuilt = self.rebuilt.wrapping_add(1);
         }
-        self.rebuild_arrays(t);
+        self.rebuild_arrays(bridge.ast(), t);
         true
     }
 
