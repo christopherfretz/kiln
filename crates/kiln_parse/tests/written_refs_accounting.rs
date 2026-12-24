@@ -2929,8 +2929,18 @@ fn verify_routes_and_bringers_with(
             }
             let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }))
                 || (has_member && (has_class_specifier || unqual_member_key_shadow));
+            // An enumerator of a scoped enumeration, or of one in a class, is
+            // not a namespace member: ordinary lookup finds it only through a
+            // using-declaration or using-enum-declaration, so every route
+            // must be such a shadow of it (WP-5587).
+            let shadowed_enumerator = entity.is_some_and(|e| {
+                ast.decls.get(e).kind() == DeclKind::EnumConstant
+                    && routes.iter().all(|r| {
+                        ast.shadow_using(r.found).is_some() && ast.strip_shadow(r.found) == e
+                    })
+            });
             let ordinary_using = how == RefLookup::Unqualified
-                && entity.and_then(enclosing_ns).is_some()
+                && (entity.and_then(enclosing_ns).is_some() || shadowed_enumerator)
                 && routes.iter().all(|r| matches!(r.kind, RouteKind::Ordinary { .. }))
                 && routes.iter().any(|r| {
                     matches!(r.kind, RouteKind::Ordinary { udir: Some(_), .. })
