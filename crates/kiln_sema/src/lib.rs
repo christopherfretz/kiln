@@ -126,6 +126,13 @@ mod null_compare;
 mod null_deref;
 mod nullability;
 mod odr_uses;
+/// Whether this build has the mutation of the odr-use verifier's test,
+/// which changes what a program means: the driver names it in the identity
+/// of the build (spec/driver.md "Build identity", WP-5749).
+pub const ODR_VERIFY_MUTATION: bool = cfg!(feature = "odr-verify-mutation");
+/// The same for the mutation of the held-variable check's test, which
+/// leaves initializers in the tree that a stored file then holds.
+pub const HELD_VERIFY_MUTATION: bool = cfg!(feature = "held-verify-mutation");
 mod oven_bridge;
 pub mod overload;
 mod packed;
@@ -316,6 +323,10 @@ pub(crate) struct CandScratch {
     /// falls back to `set.loc`), cleared across nested operations so it never
     /// leaks to inner overload resolutions.
     pub(crate) enable_if_loc: Loc,
+    /// The class an implicit conversion sequence is completing without a
+    /// point of instantiation, and where its operand is: only the notes
+    /// name the place ([`templ::stack::InstFrame::noted_at`]).
+    pub(crate) completing: Option<(DeclId, Loc)>,
 }
 
 /// The semantic-analysis state of one translation unit (spec/sema.md §1).
@@ -405,8 +416,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) odr_pattern_vars: Vec<odr_uses::PatternVar>,
     /// The default member initializers being analysed while recording:
     /// (field, the function whose body was open, the instantiation
-    /// depth), innermost last ([`Sema::begin_odr_dmi`]).
-    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize)>,
+    /// depth, the marks made in such initializers before), innermost last
+    /// ([`Sema::begin_odr_dmi`]).
+    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize, usize)>,
     /// The consteval-only leaf of each default argument and default
     /// member initializer walked so far (`consteval_only.rs`).
     pub(crate) default_leaves: kiln_source::fx::FxHashMap<DeclId, Option<ExprId>>,
