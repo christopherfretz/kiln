@@ -143,6 +143,7 @@ impl ConstexprOpts {
     /// profile to its file if it names one; a write failure is an error
     /// diagnostic, and so is a file that is one of `inputs`), after
     /// flushing `engine`. Nothing without the flags.
+    #[allow(clippy::too_many_arguments)]
     pub fn write_profile(
         &self,
         inputs: &InputFiles,
