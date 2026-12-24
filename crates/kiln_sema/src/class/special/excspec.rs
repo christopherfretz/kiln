@@ -54,6 +54,7 @@ impl Sema<'_, '_> {
         self.resolve_exc_inner(f, depth, at, true)
     }
 
+    #[allow(clippy::too_many_lines, reason = "one computation, with what each early end puts back")]
     fn resolve_exc_inner(&mut self, f: DeclId, depth: usize, at: Loc, observed: bool) -> bool {
         let first = self.ast.first(f);
         self.mark_copied_exc_spec(first);

@@ -59,8 +59,10 @@ pub(crate) struct TraitHold {
 pub(crate) struct TraitStep {
     /// Whether an error was held before it.
     held: bool,
-    /// Under a trait hold, the enclosing journal of closure numbers.
-    numbers: Option<Option<Vec<ProbeEntry>>>,
+    /// Whether a trait hold was open.
+    open: bool,
+    /// The enclosing journal of closure numbers, when `open`.
+    numbers: Option<Vec<ProbeEntry>>,
 }
 
 impl Sema<'_, '_> {
@@ -97,7 +99,8 @@ impl Sema<'_, '_> {
         let open = self.subst_ledger.get_mut().trait_hold.as_ref().map(|h| h.held);
         TraitStep {
             held: open == Some(true),
-            numbers: open.is_some().then(|| self.lambda_mangle.begin_probe()),
+            open: open.is_some(),
+            numbers: if open.is_some() { self.lambda_mangle.begin_probe() } else { None },
         }
     }
 
@@ -105,9 +108,11 @@ impl Sema<'_, '_> {
     /// error was held during it, so that the caller puts back what it
     /// computed. Its closures' numbers are given again then.
     pub(crate) fn end_trait_step(&mut self, step: TraitStep, ctx: Option<DeclId>) -> bool {
-        let Some(outer) = step.numbers else { return false };
+        if !step.open {
+            return false;
+        }
         let void = !step.held && self.trait_error_held();
-        self.lambda_mangle.end_probe_in(outer, ctx.filter(|_| void));
+        self.lambda_mangle.end_probe_in(step.numbers, ctx.filter(|_| void));
         void
     }
 
