@@ -22,7 +22,8 @@
 //! - PCH snapshot and C++20 module-image round-trips, both with and without
 //!   `-fkiln-written-ref-keys`,
 //! - definition-time and per-instantiation diagnostics for ill-formed and
-//!   inaccessible `operator->` targets (including friend specialization access).
+//!   inaccessible `operator->` targets (including friend specialization access),
+//! - the known gap of a member splice after `operator->` (WP-5614).
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -893,4 +894,61 @@ template <class T> struct X {
         "befriended X<int> should not appear in diagnostics:\n{}",
         bad.stderr
     );
+}
+
+/// A known gap (WP-5614): a failed partial match whose `->` stands before a
+/// splice reads as complete and names no `->`, not even the `operator->` it
+/// called (spec/ast.md §18.14.12). The match of the twin with a name has the
+/// row. A match that succeeds and a satisfied constraint are charged for the
+/// `->`. The other forms are in `failed-attempt-arrow-splice.cpp`.
+#[test]
+fn a_splice_access_does_not_name_its_operator_arrow() {
+    let dir = scratch("splice-operator-arrow");
+    std::fs::write(
+        dir.join("t.cpp"),
+        "template <class...> using void_t = void;\n\
+         template <class T> T dv() noexcept;\n\
+         struct S { int size; };\n\
+         struct Z { int other; };\n\
+         struct ToZ { Z *operator->(); };\n\
+         template <class T, class = void> struct Sp { static constexpr bool v = false; };\n\
+         template <class T> struct Sp<T, void_t<decltype(dv<T>()->[:^^S::size:])>> {};\n\
+         template <class T, class = void> struct Tw { static constexpr bool v = false; };\n\
+         template <class T> struct Tw<T, void_t<decltype(dv<T>()->size)>> {};\n\
+         template <class T> concept SpSat = requires { dv<T>()->[:^^S::size:]; };\n\
+         static_assert(!Sp<ToZ>::v && !Tw<ToZ>::v);\n\
+         template struct Sp<S *>;\n\
+         static_assert(SpSat<S *>);\n",
+    )
+    .unwrap();
+    let out = run_kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-freflection",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "t.cpp",
+        ],
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    for (key, args, rows, named) in
+        [("key=partial:Sp@", "<ToZ, void>", 1, 0), ("key=partial:Tw@", "<ToZ, void>", 3, 1)]
+    {
+        let of: Vec<_> =
+            out.stdout.lines().filter(|l| l.contains(key) && l.contains(args)).collect();
+        let summary = format!(" rows={rows} unaccounted=0 failed cert=1");
+        assert_eq!(of.iter().filter(|l| l.ends_with(&summary)).count(), 1, "{of:#?}");
+        let arrow = "operator  '->' -> ToZ::operator->@";
+        assert_eq!(of.iter().filter(|l| l.contains(arrow)).count(), named, "{of:#?}");
+    }
+    // A match that succeeds and a satisfied constraint are charged for the `->`.
+    for key in ["key=partial:Sp@", "key=sat:SpSat@"] {
+        let of: Vec<_> =
+            out.stdout.lines().filter(|l| l.contains(key) && l.contains("<S *")).collect();
+        let charge = |l: &&&str| l.contains("unaccounted-silent=") && l.ends_with("operator '->'");
+        assert_eq!(of.iter().filter(charge).count(), 1, "{of:#?}");
+        assert_eq!(of.iter().filter(|l| l.ends_with(" cert=0")).count(), 1, "{of:#?}");
+    }
 }
