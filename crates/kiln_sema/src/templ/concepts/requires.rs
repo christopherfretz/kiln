@@ -160,14 +160,13 @@ impl Substituter<'_, '_, '_> {
         pat: Option<QualType>,
         loc: Loc,
     ) -> SubstResult<Expansion<(QualType, QualType)>> {
-        let mut types = match pat {
-            Some(pat) => self.expand_type_pattern(pat, loc, None, false, |s| {
+        let mut types = if let Some(pat) = pat {
+            self.expand_type_pattern(pat, loc, None, false, |s| {
                 s.element_ty(pat, loc).map(|t| (t, t))
-            })?,
-            None => {
-                let t = self.ty(ty, loc)?;
-                Expansion::Elements(vec![(t, t)])
-            }
+            })?
+        } else {
+            let t = self.ty(ty, loc)?;
+            Expansion::Elements(vec![(t, t)])
         };
         if let Expansion::Elements(v) = &mut types {
             for (t, declared) in v {
