@@ -22387,7 +22387,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   destructors of the local variables and subobjects it
   destroys, and, for a polymorphic class it constructs, the virtual members
   of the class and its bases (a virtual call through a non-template
-  function). It is bounded by 4096 statement and expression nodes, a
+  function). In a lambda-expression it walks the initializers of the
+  captures, evaluated there (`[m = rd()]`, the copy a captured `s` makes);
+  the call operator's body is walked where it is called (WP-5824). It is
+  bounded by 4096 statement and expression nodes, a
   property of the call graph: a key whose evaluation reaches a larger
   closure charges (a fail-closed over-charge), the function itself not
   being in `body_miss`. A completed walk of a plain non-dependent
