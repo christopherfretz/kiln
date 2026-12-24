@@ -28,10 +28,11 @@
 //! key is carried whole or left out and counted: the importer then lists
 //! it as a gap, since it does not make the key again.
 
-use super::body::PARAM;
+use super::body::{PARAM, PSEUDO_DTOR_LEFT_OUT};
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
 use crate::written_keys::{LateEdge, LateNode};
+use kiln_ast::expr::ExprKind;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
@@ -123,6 +124,7 @@ const FORMED_NO_CLASS: u8 = 2;
 const FORMED_FAILED: u8 = 3;
 const PROTO_PARAM_BYTES: usize = 4 * 4 + 5 + 2 + 2;
 const DTOR_COMPANION_BYTES: usize = 2 * 4;
+const PSEUDO_DTOR_BYTES: usize = 3 * 4;
 const STMT_ORD_ROUTE_BYTES: usize = 3 * 4;
 const STMT_UDIR_BYTES: usize = 3 * 4;
 const STMT_ORIGIN_BYTES: usize = 2 * 4;
@@ -432,6 +434,11 @@ pub(super) struct RefsRec {
     /// `Member`/`Expr` rows (`[companion, primary]`, strictly sorted in both
     /// columns with `primary < companion`; spec/ast.md §18.4, WP-4721).
     dtor_companions: Vec<[u32; 2]>,
+    /// The written qualifier and the destroyed type's name of each carried
+    /// pseudo-destructor written with a qualifier (`[expr, component, name]`,
+    /// strictly sorted by `expr`): `component` is an entry or [`Q_SPEC`],
+    /// `name` an entry or [`NONE`] (spec/ast.md §18.11.1, WP-5579).
+    pseudo_dtors: Vec<[u32; 3]>,
     /// Dependent range-for ordinary lookup routes (`[stmt_word, cand_word, route_set_idx]`,
     /// sorted; spec/ast.md §18.15.2, WP-4786).
     stmt_ord_routes: Vec<[u32; 3]>,
@@ -1248,13 +1255,8 @@ impl Writer<'_, '_, '_> {
         self.ref_found(&map, &mut found_memo, &mut out)?;
         self.ref_groups(&mut out)?;
         self.ref_leads(&map, &mut out)?;
-        for &(companion, primary) in t.dtor_companions() {
-            match (map[companion.index()], map[primary.index()]) {
-                (NONE, NONE) => {}
-                (c, p) if c != NONE && p != NONE => out.dtor_companions.push([c, p]),
-                _ => return Err("a written destructor companion crossing the preamble boundary"),
-            }
-        }
+        self.ref_dtor_companions(&map, &mut out)?;
+        self.ref_pseudo_dtors(&map, &mut out)?;
         for &(head, lo, hi) in t.arg_lists() {
             let mut img_lo = NONE;
             let mut img_hi = 0u32;
@@ -1279,6 +1281,58 @@ impl Writer<'_, '_, '_> {
         self.ref_friend_heads(&map, &mut out)?;
         self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
+        Ok(())
+    }
+
+    /// The companion destructor `Type` rows and their primary rows
+    /// (spec/ast.md §18.4).
+    fn ref_dtor_companions(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
+        for &(companion, primary) in self.s.ast.written_refs.dtor_companions() {
+            match (map[companion.index()], map[primary.index()]) {
+                (NONE, NONE) => {}
+                (c, p) if c != NONE && p != NONE => out.dtor_companions.push([c, p]),
+                _ => return Err("a written destructor companion crossing the preamble boundary"),
+            }
+        }
+        Ok(())
+    }
+
+    /// The written qualifiers of the pseudo-destructors of the image's
+    /// bodies (spec/ast.md §18.11.1). One the image does not have, outside
+    /// the preamble the importer replays, fails the image, wherever it is
+    /// written: a type or another written form the image goes on without
+    /// (an array bound, a specialization's arguments), or a body it leaves
+    /// out. No place is excused, because what a body holds can reach the
+    /// importer another way: in a deduced return type, or in the arguments
+    /// of a specialization first named there. One in a type's expression
+    /// has failed the image already if the walk came to it
+    /// ([`super::body::BodyState::pseudo_dtor_refused`]).
+    fn ref_pseudo_dtors(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
+        const PREAMBLE: &str = "a pseudo-destructor qualified by a name of the preamble";
+        let entry = |id: WrittenRefId| match map[id.index()] {
+            NONE => Err(PREAMBLE),
+            w => Ok(w),
+        };
+        // The expression as written is the first at its location: one an
+        // instantiation made from it comes later, and shares its fate.
+        let mut written: FxHashSet<Loc> = FxHashSet::default();
+        for &(e, l) in self.s.ast.written_refs.pseudo_dtor_links() {
+            let at = self.s.ast.exprs.get(e).loc();
+            let first = written.insert(at);
+            let Ok(expr) = self.expr_word(e) else {
+                if first && !self.ref_in_preamble(at) {
+                    return Err(PSEUDO_DTOR_LEFT_OUT);
+                }
+                continue;
+            };
+            let component = match l.qualifier.link() {
+                QualLink::Entry(q) => entry(q)?,
+                _ => Q_SPEC,
+            };
+            let name = l.name.map_or(Ok(NONE), entry)?;
+            out.pseudo_dtors.push([expr, component, name]);
+        }
+        out.pseudo_dtors.sort_unstable();
         Ok(())
     }
 
@@ -2942,6 +2996,12 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         b.u32(companion);
         b.u32(primary);
     }
+    b.len(t.pseudo_dtors.len());
+    for &[expr, component, name] in &t.pseudo_dtors {
+        b.u32(expr);
+        b.u32(component);
+        b.u32(name);
+    }
     b.len(t.stmt_ord_routes.len());
     for &[stmt, cand, rs] in &t.stmt_ord_routes {
         b.u32(stmt);
@@ -3621,6 +3681,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(DTOR_COMPANION_BYTES)? {
         t.dtor_companions.push([r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(PSEUDO_DTOR_BYTES)? {
+        t.pseudo_dtors.push([r.u32()?, r.u32()?, r.u32()?]);
     }
     for _ in 0..r.count(STMT_ORD_ROUTE_BYTES)? {
         t.stmt_ord_routes.push([r.u32()?, r.u32()?, r.u32()?]);
@@ -4323,6 +4386,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     && has_tilde(companion)
                     && has_tilde(primary)
             });
+    let ok_pseudo_dtors = pseudo_dtors_ok(img, t, has_tilde);
     let place_produced: u8 = 0x80;
     let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
         && t.place_attempts.windows(2).all(|w| {
@@ -4479,6 +4543,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_formed
         && def_only_ok(img, t, &word_ok)
         && ok_dtor_companions
+        && ok_pseudo_dtors
         && ok_place_attempts
         && ok_deduction_inputs
         && ok_place_incomplete
@@ -4495,6 +4560,25 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     } else {
         bad("bad written references")
     }
+}
+
+/// The pseudo-destructor links: each of its own carried pseudo-destructor,
+/// a component before the `~` of a role a qualifier has, and the destroyed
+/// type's name after it, with its `~`.
+fn pseudo_dtors_ok(img: &Image, t: &RefsRec, has_tilde: impl Fn(u32) -> bool) -> bool {
+    let role = |entry: u32| t.entries.get(entry as usize).and_then(|e| RefRole::from_u8(e.role));
+    t.pseudo_dtors.windows(2).all(|w| w[0][0] < w[1][0])
+        && t.pseudo_dtors.iter().all(|&[expr, component, name]| {
+            img.bodies.exprs.get(expr as usize).is_some_and(|e| {
+                super::body::EXPR_KINDS.get(usize::from(e.kind))
+                    == Some(&ExprKind::CXXPseudoDestructorExpr)
+            }) && (component == Q_SPEC
+                || role(component).is_some_and(RefRole::supports_pseudo_dtor_qualifier))
+                && (name == NONE
+                    || role(name) == Some(RefRole::Type)
+                        && has_tilde(name)
+                        && (component == Q_SPEC || component < name))
+        })
 }
 
 /// The operator search records: a known operator and known flags; bits
@@ -4697,11 +4781,15 @@ fn keys_ok(
             return k.root.is_empty() && k.unaccounted != SUBST_NO_ACCOUNT;
         }
         if kind == SubstKind::PartialMatch {
+            // The slots after one that trapped an error but returned a result
+            // are substituted, so `Failed` can stand before or between the
+            // argument slots of a failed match (WP-5603).
             let failed = outcome == SubstOutcome::Failed;
-            if k.root.iter().skip_while(|x| matches!(x, SlotRec::Args(_))).any(|x| {
-                !matches!(x, SlotRec::Type(_) | SlotRec::NotReached(0))
-                    && (!failed || !matches!(x, SlotRec::Failed))
-            }) {
+            let failed_ok = |x: &SlotRec| failed && matches!(x, SlotRec::Failed);
+            let arg = |x: &SlotRec| matches!(x, SlotRec::Args(_)) || failed_ok(x);
+            let ty = |x: &SlotRec| matches!(x, SlotRec::Type(_) | SlotRec::NotReached(0));
+            let mut types = k.root.iter().skip_while(|x| arg(x));
+            if types.any(|x| !ty(x) && !failed_ok(x)) {
                 return false;
             }
         }
@@ -5152,6 +5240,14 @@ impl Sema<'_, '_> {
             self.ast
                 .written_refs
                 .set_dtor_companion(pushed[companion as usize], pushed[primary as usize]);
+        }
+        for &[expr, component, name] in &t.pseudo_dtors {
+            let qualifier = match component {
+                Q_SPEC => RefQualifier::SPECIFIER,
+                q => RefQualifier::entry(pushed[q as usize]),
+            };
+            let name = (name != NONE).then(|| pushed[name as usize]);
+            self.ast.written_refs.note_pseudo_dtor_link(cx.built.expr(expr), qualifier, name);
         }
         let mut found_ids = vec![None; t.found_sets.len()];
         self.image_found(t, &pushed, &dec, &mut found_ids);
@@ -6813,7 +6909,19 @@ mod tests {
             reason: FailReason::CHILD.raw(),
             after_failure: 0,
         });
-        partial.root[1] = SlotRec::Failed;
+        // An argument slot after a failed one, then a failed slot after a
+        // parameter type slot and after a not-reached one (WP-5603).
+        let (arg, ty) = (partial.root[0].clone(), partial.root[1].clone());
+        assert!(matches!((&arg, &ty), (SlotRec::Args(_), SlotRec::Type(_))));
+        partial.root = vec![
+            arg.clone(),
+            SlotRec::Failed,
+            arg,
+            ty,
+            SlotRec::Failed,
+            SlotRec::NotReached(0),
+            SlotRec::Failed,
+        ];
         partial.delegations[0].linked = true;
 
         let mut deduction = t.keys[1].clone();
@@ -6920,6 +7028,9 @@ mod tests {
             ("deduction of a non-template", |t| t.keys[3].template = LEX_TU),
             ("deduction without a numeric account", |t| t.keys[3].unaccounted = SUBST_NO_ACCOUNT),
             ("root on a deduction", |t| t.keys[3].root.push(SlotRec::Failed)),
+            ("a failed match's argument slot after a not-reached slot", |t| {
+                t.keys[2].root.swap(2, 3);
+            }),
             ("unknown delegated deduction step", |t| t.keys[1].delegations[0].extra = 0),
             ("delegated deduction index out of range", |t| t.keys[1].delegations[0].extra += 1),
             ("nonzero partial-match delegation payload", |t| t.keys[1].delegations[1].extra = 1),
@@ -7588,6 +7699,56 @@ mod tests {
             let bytes = encode(&bad);
             assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
             assert!(decode_with(&bytes, false).is_ok());
+        }
+    }
+
+    #[test]
+    fn pseudo_dtors_round_trip_and_validate() {
+        type Corrupt = fn(&mut RefsRec);
+        let mut img = with_table();
+        // `p->S::~Q()`, with `p` the sample's parameter.
+        let kind = super::super::body::EXPR_KINDS
+            .iter()
+            .position(|&k| k == ExprKind::CXXPseudoDestructorExpr)
+            .unwrap() as u8;
+        let p = 1;
+        let void = QRef { ty: BuiltinType::Void as u32, quals: 0 };
+        let mut dtor = img.bodies.exprs[p as usize].clone();
+        dtor.kind = kind;
+        dtor.cold = 0;
+        dtor.bits = 0;
+        dtor.ty = void;
+        dtor.words = vec![p, BuiltinType::Int as u32, 0];
+        // The two below the bodies' own: no body names them.
+        let first = img.bodies.exprs.len() as u32;
+        img.bodies.exprs.extend([dtor.clone(), dtor]);
+        let t = table(&mut img);
+        t.entries[1].role = RefRole::Template as u8;
+        t.entries[2].role = RefRole::Type as u8;
+        t.leads = vec![[2, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE]];
+        t.pseudo_dtors = vec![[first, 1, 2], [first + 1, Q_SPEC, NONE]];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+
+        let bad_cases: &[(&str, Corrupt)] = &[
+            ("an expression twice", |t| t.pseudo_dtors[1][0] = t.pseudo_dtors[0][0]),
+            ("out of order", |t| t.pseudo_dtors.swap(0, 1)),
+            ("another expression", |t| t.pseudo_dtors[0][0] = 1),
+            ("an expression out of range", |t| t.pseudo_dtors[1][0] += 1),
+            ("a component out of range", |t| t.pseudo_dtors[0][1] = 4),
+            ("no component", |t| t.pseudo_dtors[0][1] = NONE),
+            ("a `::` before the `~`", |t| t.pseudo_dtors[0][1] = Q_GLOBAL),
+            ("a name out of range", |t| t.pseudo_dtors[0][2] = 4),
+            ("a name before its component", |t| t.pseudo_dtors[0][1] = 3),
+            ("a component of another role", |t| t.entries[1].role = RefRole::Expr as u8),
+            ("a name of another role", |t| t.entries[2].role = RefRole::Nns as u8),
+            ("a name without its `~`", |t| t.leads[0][2] = NONE),
+        ];
+        for &(why, corrupt) in bad_cases {
+            let mut bad = img.clone();
+            corrupt(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
+            assert!(decode_with(&bytes, false).is_ok(), "{why}");
         }
     }
 

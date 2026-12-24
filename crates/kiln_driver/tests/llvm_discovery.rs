@@ -66,11 +66,17 @@ fn version_names_the_selected_llvm() {
     assert!(lines[0].starts_with("kiln version "), "{out}");
     assert!(lines[3].starts_with("InstalledDir: "), "{out}");
     assert_eq!(lines[4], want, "{out}");
+    // The build identity comes last, its digest cut to 12 digits; `-v` has
+    // it in full (spec/driver.md "Build identity").
+    let build = kiln_driver::version::build_id().unwrap();
+    assert!(lines[lines.len() - 1].starts_with(&format!("Build: {}", &build[..12])), "{out}");
+    assert!(!out.contains(&build[..13]), "{out}");
     assert!(!out.contains("clang version"), "{out}");
     let o = kiln(&d, Some(&d.join("llvm")), &["-v"]);
     assert_eq!(o.status.code(), Some(0));
     let err = text(&o.stderr);
     assert!(err.lines().any(|l| l == want), "{err}");
+    assert!(err.lines().any(|l| l.starts_with(&format!("Build: {build}"))), "{err}");
     assert!(!err.contains("clang version"), "{err}");
 }
 

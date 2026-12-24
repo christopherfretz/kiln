@@ -7,8 +7,8 @@
 // code): `visit1_t` and `visit2_t` both convert `get_t<0, Pack>...`, whose
 // `Tp` default (after the decltype default `AsV`) is one canonical key,
 // recorded with the sugar of whichever alias's definition formed it first.
-// That key is `order-dependent`: the other alias's definition spells it
-// differently. At clang 22 each alias's root decltype is written from its
+// That key is not `order-dependent` (WP-5693): the other alias spells it
+// with another parameter name only. At clang 22 each alias's root decltype is written from its
 // own root as built; at clang 19 (subst-spelling-shared-compat19.cpp,
 // aliases substituted with canonical arguments) the first alias borrows it
 // from the shared key, whose record names only its own parameters, and the

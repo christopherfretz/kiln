@@ -16,6 +16,7 @@ use kiln_ast::{AttrId, DeclHead, DeclId, QualType};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
+use super::friend_defaults::FriendDefaults;
 use super::{DeclOrPack, SubstFail, SubstResult, Substituter};
 use crate::declspec::{
     Chunk, DeclSpec, Declarator, DeclaratorContext, DefaultArg, ParamInfo, SpecialName,
@@ -851,7 +852,7 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The parameters of function `f`.
-    fn params_of(&self, f: DeclId) -> Vec<DeclId> {
+    pub(super) fn params_of(&self, f: DeclId) -> Vec<DeclId> {
         let ast = &self.sema.ast;
         ast.decls
             .function(f)
@@ -1542,11 +1543,15 @@ impl Substituter<'_, '_, '_> {
             let args = self.args.clone();
             self.record_member_constraints(f, d, args, loc)?;
         }
+        let mut defaults = FriendDefaults::Accepted;
         if friend.is_some() {
             // [dcl.contract.func]/7 on the redeclaration it now is: a
             // parameter of dependent type was not checked on the pattern.
             self.sema.check_friend_post_params(f);
-            self.friend_definition(f, d);
+            defaults = self.check_friend_defaults(d, f);
+            if defaults != FriendDefaults::Redefined || !self.friend_defined_before(d, f) {
+                self.friend_definition(f, d);
+            }
         }
         // Defined in its class: inline before its body is instantiated.
         if fs.is_some_and(kiln_ast::decl::FnSpec::implicit_inline) {
@@ -1555,7 +1560,9 @@ impl Substituter<'_, '_, '_> {
                 .decls
                 .mark_function(f, kiln_ast::decl::FnSpec::new().with_implicit_inline(true));
         }
-        self.defer_default_args(d, f);
+        if defaults == FriendDefaults::Accepted {
+            self.defer_default_args(d, f);
+        }
         if local_exc {
             self.push_local_late(super::local::LocalLate::ExcSpec { pat: d, f });
         }
@@ -2129,59 +2136,56 @@ impl Substituter<'_, '_, '_> {
             }
             return;
         }
-        let params = |s: &Self, x: DeclId| -> Vec<DeclId> {
-            s.sema
-                .ast
-                .decls
-                .function(x)
-                .map(|fd| s.sema.ast.lists.iter::<DeclId>(fd.params).collect())
-                .unwrap_or_default()
-        };
-        let pp = params(self, pat);
-        let fp = params(self, f);
+        for (a, b) in self.paired_params(pat, f) {
+            let Some(src) = self.default_source(pat, a) else { continue };
+            self.sema.ast.decls.mark_default_arg_pending(b);
+            self.sema.inst.lazy_defaults.insert(b, src);
+        }
+    }
+
+    /// The parameters of pattern `pat`, each with the one of its
+    /// instantiation `f` it became.
+    pub(super) fn paired_params(&mut self, pat: DeclId, f: DeclId) -> Vec<(DeclId, DeclId)> {
+        let pp = self.params_of(pat);
+        let fp = self.params_of(f);
         // A pack expanded (to any length, none included): the parameters
         // around it pair up as `map_params` maps them, so an explicit
         // argument before an empty pack does not instantiate its
         // parameter's default ([temp.inst]/12; EnTT's `sort(Compare =
         // Compare{}, Args&&...)` with a lambda `Compare`).
-        let pairs = if pp.len() == fp.len() {
-            pp.iter().copied().zip(fp.iter().copied()).collect()
-        } else {
-            let saved: Vec<_> = pp.iter().map(|&a| (a, self.locals.get(&a).copied())).collect();
-            let pairs = self.param_pairs(&pp, &fp);
-            for (a, old) in saved {
-                match old {
-                    Some(v) => self.locals.insert(a, v),
-                    None => self.locals.remove(&a),
-                };
-            }
-            pairs
-        };
-        for (a, b) in pairs {
-            let src = if let Some(&src) = self.sema.inst.lazy_defaults.get(&a) {
-                src
-            } else if self.sema.unparsed_default_args.contains_key(&a) {
-                // A member template can be matched against its explicit
-                // specialization before class completion replays its default.
-                (pat, a)
-            } else if self.sema.image_texprs.pending_defaults.contains(&a) {
-                // A declaration image's parameter whose default comes with
-                // the image's bodies (WP-5040, `bmi_image/protoparams.rs`).
-                (pat, a)
-            } else {
-                match self.sema.ast.decls.param(a).and_then(|x| x.default_arg) {
-                    Some(def)
-                        if self.sema.ast.exprs.get(def).kind()
-                            != kiln_ast::expr::ExprKind::CXXDefaultArgExpr =>
-                    {
-                        (pat, a)
-                    }
-                    _ => continue,
-                }
-            };
-            self.sema.ast.decls.mark_default_arg_pending(b);
-            self.sema.inst.lazy_defaults.insert(b, src);
+        if pp.len() == fp.len() {
+            return pp.into_iter().zip(fp).collect();
         }
+        let saved: Vec<_> = pp.iter().map(|&a| (a, self.locals.get(&a).copied())).collect();
+        let pairs = self.param_pairs(&pp, &fp);
+        for (a, old) in saved {
+            match old {
+                Some(v) => self.locals.insert(a, v),
+                None => self.locals.remove(&a),
+            };
+        }
+        pairs
+    }
+
+    /// Where the default argument of parameter `a` of pattern `pat` comes
+    /// from, if it has one: a parameter whose default is itself pending
+    /// names the original pattern's.
+    pub(super) fn default_source(&self, pat: DeclId, a: DeclId) -> Option<(DeclId, DeclId)> {
+        if let Some(&src) = self.sema.inst.lazy_defaults.get(&a) {
+            return Some(src);
+        }
+        // A member template can be matched against its explicit
+        // specialization before class completion replays its default.
+        if self.sema.unparsed_default_args.contains_key(&a)
+            // A declaration image's parameter whose default comes with
+            // the image's bodies (WP-5040, `bmi_image/protoparams.rs`).
+            || self.sema.image_texprs.pending_defaults.contains(&a)
+        {
+            return Some((pat, a));
+        }
+        let def = self.sema.ast.decls.param(a)?.default_arg?;
+        (self.sema.ast.exprs.get(def).kind() != kiln_ast::expr::ExprKind::CXXDefaultArgExpr)
+            .then_some((pat, a))
     }
 
     /// The default arguments of local class member `f` (from pattern
@@ -2733,7 +2737,7 @@ impl Substituter<'_, '_, '_> {
     /// The definition of the function a friend definition instantiated
     /// as `f` redeclares, if there already is one: a declaration with a
     /// body, or another instantiated friend whose pattern has one.
-    fn friend_prior_definition(&self, f: DeclId) -> Option<DeclId> {
+    pub(super) fn friend_prior_definition(&self, f: DeclId) -> Option<DeclId> {
         if let Some(def) = self.sema.ast.definition(f)
             && def != f
         {
