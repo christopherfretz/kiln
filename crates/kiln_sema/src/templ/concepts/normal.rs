@@ -408,35 +408,24 @@ impl Sema<'_, '_> {
         //   template;
         // - `A<U>::D` without `typename` for a constant, `D` also the name
         //   of a class template in scope, which is read as a type.
-        let braced = match a.view() {
-            ArgView::Expr { expr, .. } if self.is_err_expr(expr) => return Ok(a),
-            ArgView::Expr { expr, .. } => self.braced_template_arg(expr).is_some(),
-            ArgView::Type(t) => {
-                let unspelled = match self.kind_of(p) {
-                    DeclKind::TemplateTemplateParm => self.names_specialization_unspelled(t),
-                    DeclKind::NonTypeTemplateParm => self.is_dependent_name_untyped(t),
-                    _ => false,
-                };
-                if unspelled {
-                    return Ok(a);
-                }
-                false
+        let later = match a.view() {
+            ArgView::Expr { expr, .. } => {
+                self.is_err_expr(expr)
+                    || !self.constant_arg(a) && self.braced_template_arg(expr).is_some()
             }
+            ArgView::Type(t) => match self.kind_of(p) {
+                DeclKind::TemplateTemplateParm => self.names_specialization_unspelled(t),
+                DeclKind::NonTypeTemplateParm => self.is_dependent_name_untyped(t),
+                _ => false,
+            },
             _ => false,
         };
-        if braced && !self.constant_arg(a) {
+        if later {
             return Ok(a);
-        }
-        // The list initializes the parameter in a constant-expression, which
-        // is potentially evaluated in an unevaluated operand too
-        // (`{ e } -> C<{X<int>::n}>`).
-        let unevaluated = self.unevaluated;
-        if braced {
-            self.unevaluated = 0;
         }
         // The constrained type is no written argument of the list (spec/ast.md
         // §18.14.13).
-        let r = self.with_conv_spelling(c, true, |s| {
+        self.with_conv_spelling(c, true, |s| {
             let r = if s.kind_of(p) == DeclKind::NonTypeTemplateParm && s.constant_arg(a) {
                 if s.concept_param_type_pending(p, depth, prior) {
                     Ok(a)
@@ -451,9 +440,7 @@ impl Sema<'_, '_> {
             };
             s.discard_resolved_nttp_exprs(&[a]);
             r
-        });
-        self.unevaluated = unevaluated;
-        r
+        })
     }
 
     /// Whether type argument `t` is a dependent qualified name written

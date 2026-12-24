@@ -492,8 +492,13 @@ the errors of a concept-id at the argument (`template <C<300> T>` for a
 `char` parameter, `C<int>` for a constant, `C<n>` with a run-time `n`).
 An argument that depends on a template parameter, or whose parameter's
 type names a dependent argument before it (`U V` with a dependent `U`),
-waits until that is known, and a failure is then one of substitution. The
-constrained type is always dependent, but a parameter whose type does not
+waits until that is known, and a failure is then one of substitution. So
+do three arguments that kiln does not yet read as clang and GCC do, and
+that are valid there: a dependent braced list (`C<{N}> T`, WP-6285); for a
+template template parameter, the injected-class-name of a specialization,
+inside it or inherited from it (WP-6286); and for a constant, `E<U>::D`
+without `typename` where `D` is also a class template in scope, which is
+read as a type (WP-6284). The constrained type is always dependent, but a parameter whose type does not
 name it is not held back by it. The check is an ordinary one, in no
 instantiation frame: so its access checks wait for the declarator like
 those of the other names of the template-head (`template <S<Q{}> T> int
