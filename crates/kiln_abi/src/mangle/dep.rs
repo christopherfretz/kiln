@@ -1097,10 +1097,10 @@ impl Mangler<'_, '_> {
             TypeView::LValueRef(r) | TypeView::RValueRef(r) => r,
             _ => operand,
         };
+        // Not the alignment an `alignof` keeps (`ExprArena::fixed_alignof`): a
+        // name is made at the end of the unit, in clang too.
         let layout = || crate::layout::type_size_align(ast, operand, &target);
-        let fixed = ast.exprs.fixed_alignof(e);
         let value = match kind {
-            _ if fixed.is_some() => fixed.unwrap_or_default(),
             TraitKind::SizeOf => layout().size,
             // The preferred alignment is the ABI one on every supported
             // target (aarch64, x86-64).

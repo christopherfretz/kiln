@@ -2985,6 +2985,40 @@ mod tests {
         assert!(m.check(q, 16, true).is_ok());
     }
 
+    /// The unions of an array have no positions of their own ([`Types::unions`]):
+    /// the end of its storage forgets the active member of each all the same.
+    #[test]
+    fn the_unions_of_an_array_leave_with_it() {
+        let mut types = Types::default();
+        let u = types.test_union(8);
+        let row = types.array_of(u, 3);
+        let ty = types.array_of(row, 2);
+        assert!(types.info(ty).has_union);
+        assert_eq!(
+            types.unions(ty).iter().collect::<Vec<_>>(),
+            (0..6).map(|i| (8 * i, u)).collect::<Vec<_>>()
+        );
+        let activate = |m: &mut Memory, p: u64| {
+            types.unions(ty).each(|o, ut| m.union_put(Ptr::union_key(p, o, ut), Some(1)));
+            assert_eq!(m.unions.len(), 6);
+        };
+        let from = Origin::Heap(ExprId::new(7), 0);
+        let mut m = Memory::new(256 * MIB);
+        let mark = m.mark();
+        let p = m.alloc(ty, 48, flags::HAS_UNION, from).unwrap();
+        activate(&mut m, p);
+        m.release(mark, &types);
+        assert!(m.unions.is_empty(), "the frame");
+        let p = m.alloc_static(ty, 48, flags::HAS_UNION, from);
+        activate(&mut m, p);
+        m.free_static(p, &types);
+        assert!(m.unions.is_empty(), "a static object");
+        let p = m.heap_alloc(ty, 48, flags::HAS_UNION, from).unwrap();
+        activate(&mut m, p);
+        m.heap_free(p, DynKind::New, None, &types).unwrap();
+        assert!(m.unions.is_empty(), "the heap");
+    }
+
     #[test]
     fn delete_faults() {
         let mut m = Memory::new(256 * MIB);

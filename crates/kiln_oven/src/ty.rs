@@ -973,6 +973,23 @@ impl Types {
         self.simple(QualType::INT, size, 1, TyKind::Int { width: 8, signed: false })
     }
 
+    /// A union of `size` bytes without members for unit tests.
+    #[cfg(test)]
+    pub fn test_union(&mut self, size: u64) -> OTy {
+        let decl = DeclId::new(1);
+        let t = self.simple(
+            QualType::INT,
+            size,
+            1,
+            TyKind::Record { decl, union: true, first: 0, count: 0 },
+        );
+        let at = self.union_pos.len() as u32;
+        self.union_pos.push((0, t));
+        let i = &mut self.infos[t.0 as usize];
+        (i.has_union, i.upos, i.uhull) = (true, (at, at + 1), (0, size as u32));
+        t
+    }
+
     fn push(&mut self, info: TyInfo) -> OTy {
         let t = OTy(self.infos.len() as u32);
         self.infos.push(info);

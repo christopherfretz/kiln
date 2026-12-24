@@ -1914,7 +1914,9 @@ Redeclaration and linkage rules:
   the node (`ExprArena::fix_alignof`; `alignas(T)` becomes
   `alignas(alignof(T))`). For a value-dependent operand that place is the
   instantiation, so `alignof(T)` with `T` = `E` is the definition's when the
-  template is instantiated after it. A class laid out before the definition
+  template is instantiated after it. A mangled name made of such an `alignof`
+  holds the definition's alignment, as clang's: it is made at the end of the
+  unit. A class laid out before the definition
   has two layouts (WP-6246): `sizeof`, `offsetof` and constants keep the first
   one, emitted code lays the class out anew with the definition's alignment;
   clang and GCC keep the first. clang keeps the first

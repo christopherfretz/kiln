@@ -46,6 +46,15 @@ constexpr int copy_array_in_class_in_array() {
 }
 static_assert(copy_array_in_class_in_array() == 17);
 
+// A copy of whole arrays, element array by element array.
+constexpr int moved_arrays() {
+  S a[2][2] = {}, b[2][2] = {};
+  a[1][0].u[1].c = 'm';
+  __builtin_memmove(&b, &a, sizeof a);
+  return (a[1][0].u[1].c == 'm') + (b[1][0].u[1].c == 'm') + b[1][1].u[1].i;
+}
+static_assert(moved_arrays() == 2);
+
 // Initialization makes the first member of each active.
 constexpr int zeroed() {
   S a[2] = {};
@@ -111,7 +120,7 @@ static_assert(from_constants() == 12);
 int main() {
   int n = 3;
   bool ok = copy_array() == 8 && copy_array_of_arrays() == 7 &&
-            copy_array_in_class_in_array() == 17 && zeroed() == 1 && allocated(n) == 27 &&
+            copy_array_in_class_in_array() == 17 && moved_arrays() == 2 && zeroed() == 1 && allocated(n) == 27 &&
             from_constants() == 12;
   puts(ok ? "ok" : "wrong");
 }
