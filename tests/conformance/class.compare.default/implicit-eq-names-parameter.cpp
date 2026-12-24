@@ -37,6 +37,13 @@ static_assert(all<Second<Y>> == 7 && all<Second<N>> == 0);
 static_assert(all<Value<Y>> == 7 && all<Value<N>> == 0);
 static_assert(all<Object<Y>> == 7 && all<Object<N>> == 0);
 
+// A friend declared again after the instantiation of its class: the last
+// declaration names its parameters differently.
+template<class T> struct RF { int n; T t() const; friend std::strong_ordering operator<=>(const RF& a, const RF& b) requires requires { a.t().m; b.t().m; } = default; };
+template struct RF<Y>;
+std::strong_ordering operator<=>(const RF<Y>& p, const RF<Y>& q);
+static_assert(all<RF<Y>> == 7 && all<RF<N>> == 0);
+
 // Classes in a class template: their clauses name what each level gives.
 template<class T> struct Outer {
   struct In { int n; T t() const; auto operator<=>(const In& w) const requires requires { w.t().m; } = default; };
@@ -93,6 +100,12 @@ template<class T> struct None { int n; auto operator<=>(const None& w) const = d
 static_assert(all<Written<Y>> == 4 && all<Written<N>> == 3);
 static_assert(all<Template<Y>> == 4 && all<Template<N>> == 0);
 static_assert(all<None<Y>> == 7);
+
+// No implicit `==` either: the `<=>` is defaulted outside its class, so not
+// "in the member-specification". (g++ 13 and 14 declare one.)
+template<class T> struct RO { int n; T t() const; std::strong_ordering operator<=>(const RO& w) const requires requires { w.t().m; }; };
+template<class T> std::strong_ordering RO<T>::operator<=>(const RO& v) const requires requires { v.t().m; } = default;
+static_assert(all<RO<Y>> == 4 && all<RO<N>> == 0);
 
 // Two defaulted `<=>`: an implicit `==` "for each", with its own one's
 // clause. (g++ 13 to 16 declare one only for the first `<=>`.)
