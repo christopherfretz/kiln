@@ -3410,7 +3410,9 @@ impl Sema<'_, '_> {
     /// 1. Every reached occurrence of a failed attempt has a covering keyed row
     ///    or a `SpecMiss`.
     /// 2. No `SpecMiss` remains at an occurrence covered by failed key(s) when
-    ///    no uncovered attempt or non-attempt miss justifies it.
+    ///    no uncovered attempt or non-attempt miss justifies it. A miss loaded
+    ///    from a snapshot or a declaration image is justified: the unit that
+    ///    wrote it had the attempts, and ran this check if it verified.
     fn verify_failed_attempt_evidence(&self) {
         use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 

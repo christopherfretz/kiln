@@ -2066,6 +2066,9 @@ pub(crate) fn single_pass_blocker(
             args.env.var_os("KILN_PCH_SNAPSHOT_PASSES").is_some_and(|v| v == "2"),
             "KILN_PCH_SNAPSHOT_PASSES=2",
         ),
+        // The continuation starts a new ledger of attempts, so only the
+        // header pass checks the header's own (WP-6033).
+        (crate::env::verify_written_refs(&args.env), "KILN_VERIFY_WRITTEN_REFS=1"),
         (args.verbose, "-v"),
         (args.verify.is_some(), "-verify"),
         (crate::time_trace::settings(args).ok().flatten().is_some(), "a time trace"),
@@ -2288,7 +2291,7 @@ fn directives_only(text: &str) -> bool {
 /// and written root by root. Its diagnostics are not shown: the header
 /// pass shows them.
 ///
-/// With `single` (WP-1393, [`single_pass_allowed`]), the pass runs
+/// With `single` (WP-1393, [`single_pass_blocker`]), the pass runs
 /// before the header pass and goes on to the end of the translation
 /// unit; when [`stands_in`] holds, [`Produced::result`] is the header
 /// pass's result and the producer skips that pass.

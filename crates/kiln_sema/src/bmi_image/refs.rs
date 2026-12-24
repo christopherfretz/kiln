@@ -5884,7 +5884,8 @@ impl Sema<'_, '_> {
     }
 
     /// The section's per-specialization misses (spec/ast.md §18.9.4
-    /// "Misses", WP-3919), noted again.
+    /// "Misses", WP-3919), noted again. The exporter's attempts are not in
+    /// the image, so the verifier takes each miss as justified (WP-6033).
     fn image_spec_misses(
         &mut self,
         t: &RefsRec,
@@ -5896,6 +5897,7 @@ impl Sema<'_, '_> {
                 && let Some(frame) = SpecMissFrame::from_u8(frame)
             {
                 let m = kiln_ast::written_refs::SpecMiss { spec, at: loc(at), frame };
+                self.note_verifier_non_attempt_spec_miss(m.spec, m.at);
                 self.ast.written_refs.note_spec_miss(m);
             }
         }
